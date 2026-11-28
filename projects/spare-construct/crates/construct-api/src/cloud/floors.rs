@@ -167,6 +167,26 @@ impl Tool for FloorTool {
     }
 }
 
+/// The floor shape tool ([`Tool`]): editing a floor's top by its points, heights, split lines and
+/// supports (`floor.shape.*`). Its commands run with the floor tool's ([`apply`] hands them on to
+/// its shape module).
+pub struct FloorShapeTool;
+
+impl Tool for FloorShapeTool {
+    const NAME: &'static str = "floor-shape";
+    const COMMANDS: &'static [&'static str] = &shape::COMMANDS;
+
+    async fn apply<T: Txn>(
+        txn: &mut T,
+        project: &Id,
+        context: &kit_sync::Context<'_>,
+        edit: &Edit,
+        claim_ms: u64,
+    ) -> Result<Outcome, StoreError> {
+        apply(txn, project, context, edit, claim_ms).await
+    }
+}
+
 /// The arguments of every command here; each uses some of them.
 #[derive(Deserialize, Default)]
 struct Args {

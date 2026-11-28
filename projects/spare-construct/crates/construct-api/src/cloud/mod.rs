@@ -99,6 +99,7 @@ tool::tools! {
     hosting::HostingTool,
     rooms::RoomTool,
     floors::FloorTool,
+    floors::FloorShapeTool,
     walls::WallTool,
     roofs::RoofTool,
     stairs::StairTool,
