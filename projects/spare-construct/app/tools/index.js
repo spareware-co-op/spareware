@@ -24,3 +24,4 @@ import './architecture/component.js';
 import './project/families.js';
 import './architecture/opening.js';
 import './architecture/stair.js';
+import './help/report.js';
