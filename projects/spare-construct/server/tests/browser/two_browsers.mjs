@@ -5139,6 +5139,8 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   const mismatched = await page.evaluate(() => window.spare.mismatches);
   if (mismatched.length) console.log(`      bodies that differ on ${name}'s page: ${JSON.stringify(mismatched).slice(0, 4000)}`);
   check(mismatched.length === 0, `every body ${name}'s page built, after the view templates, matches the server's`);
+}
+
 console.log('\n   Room separation lines and area plans');
 // Anna places a room beside Studio A, in the seed building's west half: one open space, so one of
 // the two is redundant. She draws a room separation line between them with the Room separation
@@ -5373,6 +5375,7 @@ await ben.waitForTimeout(1500);
 for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   const mismatched = await page.evaluate(() => window.spare.mismatches);
   check(mismatched.length === 0, `every body ${name}'s page built, the lines and the area included, matches the server's`);
+}
 }
 console.log('\n   Schedules: grouping, totals, formulas, edits in a cell, and a schedule on a sheet');
 // Ben makes a door schedule. Anna sets every door's sill height, so she holds the doors and Ben
