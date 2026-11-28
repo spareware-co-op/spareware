@@ -6026,7 +6026,7 @@
     const piece = C.elements.get(S.sel);
     let html = '<div class="sec">';
     const floor = floorPalette(piece) || roofPalette(piece) || stairPalette(piece) || curtainPalette(piece);
-    const room = roomPalette(piece) || flatPalette(piece);
+    const room = roomPalette(piece);
     if (floor) {
       html += floor;
     } else if (room) {
@@ -6364,7 +6364,7 @@
         say(`${claim.name} is working on this.`);
         return;
       }
-      if (isRoom(C.elements.get(id)?.el) || isStair(C.elements.get(id)?.el) || isFlatThing(C.elements.get(id)?.el)) return; // a room or a stair is picked, not dragged: a room's point moves by room.move, a stair by stair.direction
+      if (isRoom(C.elements.get(id)?.el) || isStair(C.elements.get(id)?.el)) return; // a room or a stair is picked, not dragged: a room's point moves by room.move, a stair by stair.direction
       const { el } = C.elements.get(id);
       const placement = placementOf(el);
       edit('element.claim', { element: id });
