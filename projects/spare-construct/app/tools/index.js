@@ -10,6 +10,7 @@ import './project/schedules.js';
 import './project/crop.js';
 import './architecture/wall.js';
 import './architecture/floor.js';
+import './architecture/floor-shape.js';
 import './architecture/roof.js';
 import './architecture/room.js';
 import './architecture/area.js';
