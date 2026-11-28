@@ -4369,6 +4369,8 @@ for (const [line, along, want] of colPicks) {
     want,
   );
 }
+// The plan draws on the next frame, after the palette's words.
+await anna.waitForFunction(() => document.querySelectorAll('#pv-canvas circle.column-cross').length === 4);
 check(
   (await anna.locator('#pv-canvas circle.column-cross').count()) === 4,
   'four grid lines picked: the tool draws a dot at each of their four crossings, as the server lists them',
