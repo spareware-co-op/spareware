@@ -39,8 +39,10 @@
 //! Typed text is read with construct-params' metric display settings until a project keeps its
 //! own.
 
+use crate::cloud::elements::ElementTool;
 use crate::cloud::elements::write_record;
 use crate::cloud::levels;
+use crate::cloud::tool::Tool;
 use construct_levels::{Length, Tie, base_of, parse_length, show};
 use construct_model::element::Element;
 use construct_params::{Units, Value};
@@ -70,6 +72,39 @@ pub const COMMANDS: [&str; 6] = [
 #[must_use]
 pub fn is_command(cmd: &str) -> bool {
     COMMANDS.contains(&cmd)
+}
+
+/// The railing tool ([`Tool`]): railings along a sketched path or on a stair, their type, path and
+/// side.
+pub struct RailingTool;
+
+impl Tool for RailingTool {
+    const NAME: &'static str = "railing";
+    const COMMANDS: &'static [&'static str] = &COMMANDS;
+    const GUARDS: &'static [&'static str] = &[ElementTool::NAME];
+    const RULES: &'static [construct_warnings::Rule] = &[
+        construct_warnings::RAILING_HANDRAIL,
+        construct_warnings::RAILING_LOW,
+        construct_warnings::RAILING_OPENING,
+    ];
+
+    async fn apply<T: Txn>(
+        txn: &mut T,
+        project: &Id,
+        context: &kit_sync::Context<'_>,
+        edit: &Edit,
+        claim_ms: u64,
+    ) -> Result<Outcome, StoreError> {
+        apply(txn, project, context, edit, claim_ms).await
+    }
+
+    async fn guard<T: Txn>(
+        txn: &mut T,
+        project: &Id,
+        edit: &Edit,
+    ) -> Result<Result<(), String>, StoreError> {
+        generic_rules(txn, project, edit).await
+    }
 }
 
 /// The name a railing is given when none is.

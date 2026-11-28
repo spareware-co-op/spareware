@@ -109,6 +109,7 @@ tool::tools! {
     walls::WallTool,
     roofs::RoofTool,
     stairs::StairTool,
+    railings::RailingTool,
     curtains::CurtainTool,
     areas::AreaTool,
     modify::ModifyTool,
