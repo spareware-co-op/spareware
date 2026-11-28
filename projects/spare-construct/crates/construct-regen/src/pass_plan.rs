@@ -40,7 +40,7 @@ use crate::wall_index::{Grid, WallIndex};
 use construct_model::element::Element;
 use construct_model::keys::{Place, list};
 use construct_params::Length;
-use construct_rooms::{Bound, Outline, ROOM_KIND};
+use construct_rooms::{Bound, Outline, ROOM_KIND, ROOM_LINE_KIND};
 use kit_core::Id;
 use kit_store::{Key, Reader, StoreError, from_row, read_row};
 use std::collections::{BTreeMap, BTreeSet};
@@ -264,6 +264,8 @@ pub struct Plan {
     pub boxes: Listing,
     /// Its rooms.
     pub rooms: Listing,
+    /// Its room separation lines, which bound rooms as walls do.
+    pub lines: Listing,
     /// Each neighbour's plan as the join rule reads it ([`crate::joins`]).
     pub fills: Fills,
     /// Each layered wall's recipe as a room reads it ([`crate::rooms`]).
@@ -295,7 +297,7 @@ impl Plan {
             }
             return Ok(plan);
         }
-        for kind in [WALL_KIND, ROOM_KIND] {
+        for kind in [WALL_KIND, ROOM_KIND, ROOM_LINE_KIND] {
             let Ok(kind) = Id::parse(kind) else {
                 continue;
             };
@@ -338,6 +340,11 @@ impl Plan {
         } else {
             self.rooms.remove(&record.id);
         }
+        if record.kind == ROOM_LINE_KIND {
+            self.lines.put(record.clone());
+        } else {
+            self.lines.remove(&record.id);
+        }
     }
 
     /// Element `id` is listed no longer: a pass deleted its kind row `key`. What was worked out
@@ -347,6 +354,7 @@ impl Plan {
         self.walls.remove(id);
         self.boxes.remove(id);
         self.rooms.remove(id);
+        self.lines.remove(id);
         self.outlines.forget(id);
         self.loops.remove(id);
     }

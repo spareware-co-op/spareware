@@ -407,14 +407,18 @@ pub async fn bounds_among<R: Reader>(
             });
         }
     }
-    for line in of_kind(reader, project, document, ROOM_LINE_KIND, at).await? {
-        if level_of(&line).as_ref() == Some(level)
-            && let Some(bound) = line_bound(&line)
-        {
-            bounds.push(bound);
-        }
-    }
+    bounds.extend(lines_on(plan, level));
     Ok(bounds)
+}
+
+/// The room separation lines of `level` that `plan` holds, as bounds of the search, in the order
+/// of their IDs: they bound a room as walls do, so the search among the walls near a room takes
+/// them too ([`found_near`]).
+fn lines_on(plan: &Plan, level: &Id) -> Vec<Bound> {
+    plan.lines
+        .on_level(Some(level))
+        .filter_map(line_bound)
+        .collect()
 }
 
 /// A line record as a bound of the search, moved by its placement into the model's plan; `None`
@@ -488,6 +492,7 @@ fn found_near(
 ) -> Result<Outcome, GeometryError> {
     let on = Some(level);
     let all: Vec<Id> = plan.outlines.outlined_on(on).cloned().collect();
+    let lines = lines_on(plan, level);
     let bound_of = |id: &Id| {
         let corners = plan.outlines.get(id)?.outline.clone()?;
         Some(Bound {
@@ -512,7 +517,10 @@ fn found_near(
             }
             None => (all.clone(), true),
         };
-        let bounds: Vec<Bound> = ids.iter().filter_map(bound_of).collect();
+        // The level's separation lines bound rooms as walls do; one far from the room changes
+        // nothing, as a wall left out does not.
+        let mut bounds: Vec<Bound> = ids.iter().filter_map(bound_of).collect();
+        bounds.extend(lines.iter().cloned());
         let trusted = whole
             || match (find(&bounds, point), area) {
                 (Err(RoomError::PointInWall { .. } | RoomError::TooBig), _) => true,
