@@ -4309,8 +4309,8 @@ await anna.locator('#pv-side select[data-key="ceiling-grid-on"]').selectOption('
 await anna.waitForSelector('#pv-side input[data-key="ceiling-tool-width"]');
 
 // A click where no walls close: refused in the server's words, nothing made.
-const ceilingOutside = await onPlan(anna, 60000, 60000);
-await anna.mouse.click(ceilingOutside.x, ceilingOutside.y);
+const ceilingCanvas = await boxOf(anna.locator('#pv-canvas svg'), 'the drawing');
+await anna.mouse.click(ceilingCanvas.x + 30, ceilingCanvas.y + 30); // the plan's far corner, where no walls close
 await anna.waitForFunction(() => /No closed loop of walls/.test(document.querySelector('#pv-side')?.textContent ?? ''));
 check(
   (await anna.evaluate(() => [...window.spare.elements.values()].filter((p) => p.el.kind === 'ceiling').length)) === 0,

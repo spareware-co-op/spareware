@@ -171,6 +171,7 @@ CHG.stackceilingtype = (select) => {
 };
 CHG.stackceilingoffset = (input) => {
   C.ceilingTool.offset = input.value;
+  input.blur(); // so the palette may redraw while the next field is changed
 };
 CHG.stackceilinggridon = (select) => {
   C.ceilingTool.grid = select.value === 'yes';
@@ -178,6 +179,7 @@ CHG.stackceilinggridon = (select) => {
 };
 CHG.stackceilingtool = (input) => {
   C.ceilingTool[input.dataset.a] = input.value;
+  input.blur();
 };
 ACT.stackceilingmake = () => makeCeiling();
 
@@ -413,7 +415,7 @@ function ceilingInPlan(piece, data, scale) {
     group += `<g clip-path="url(#${clip})"><path class="ceiling-grid" data-ceiling-grid-lines="${esc(e.id)}" style="fill:none;stroke:var(--ink-3);stroke-width:1px;vector-effect:non-scaling-stroke;pointer-events:none" d="${lines}"/></g>`;
   }
   const cx = box.x + box.w / 2;
-  const cy = box.y + box.d / 2;
+  const cy = box.y + box.d / 2 + 700; // below the tag of the room under it, so neither covers the other
   group += `<g class="ceiling-tag" data-ceiling-tag="${esc(e.id)}">${TX(cx, cy, scale, esc(e.name), 'room-name', 260)}</g>`;
   const claim = heldClaim(e.id);
   if (claim) {
