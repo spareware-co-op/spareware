@@ -27,3 +27,8 @@ import './modify/copy.js';
 import './modify/rotate.js';
 import './modify/mirror.js';
 import './modify/array.js';
+import './annotate/detail.js';
+import './annotate/line.js';
+import './annotate/region.js';
+import './annotate/detail-component.js';
+import './annotate/slope.js';

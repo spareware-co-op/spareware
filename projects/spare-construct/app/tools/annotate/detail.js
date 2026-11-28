@@ -45,12 +45,12 @@ const typedPoint = ([x, y]) => ({ x: `${x} mm`, y: `${y} mm` });
 
 /**
  * Adds a kind of item. `type`: its name in the markup; `items(listing)`: its items, each with an
- * `id`; `draw(item, scale, picked)`: the shapes to pick it by and its halo, as SVG; `anchor(item)`:
+ * `id`; `label`: its name for a person; `draw(item, scale, picked)`: the shapes to pick it by and its halo, as SVG; `anchor(item)`:
  * where another person's claim is named; `properties(item)`: the palette of a picked one;
  * `remove`: `{ cmd, key }`, the command that deletes one and its argument.
  */
 function registerKind(def) {
-  for (const field of ['type', 'items', 'draw', 'anchor', 'properties', 'remove']) {
+  for (const field of ['type', 'label', 'items', 'draw', 'anchor', 'properties', 'remove']) {
     if (!def[field]) throw new TypeError(`registerKind(${def.type ?? '?'}): '${field}' is missing`);
   }
   KINDS.push(def);
@@ -70,6 +70,13 @@ function itemOf(id) {
   }
   return undefined;
 }
+
+// The modify tools (tools/modify) work on a view's detail items too: they ask which ids are items,
+// and for a name and kind to show. A listed item has the shape of an element's `el` for that.
+C.detailOf = (id) => {
+  const found = itemOf(id);
+  return found ? { id, name: `${found.kind.label} ${id}`, kind: `detail ${found.kind.type}` } : undefined;
+};
 
 /** An entry of the log arrived: what an item reads may have changed, so the view's are asked for again. */
 function detailChanged(entry) {
@@ -127,7 +134,7 @@ function detailSvg(scale) {
         const [x, y] = kind.anchor(item);
         g += TX(x, y + 330 * scale, scale, `${esc(claim.name)} editing`, 'claimt', 260);
       }
-      svg += `<g class="dtl own" data-detail="${esc(item.id)}" data-detail-type="${kind.type}"${picked ? ' data-picked="yes"' : ''}>${g}</g>`;
+      svg += `<g class="dtl own" data-id="${esc(item.id)}" data-detail="${esc(item.id)}" data-detail-type="${kind.type}"${picked ? ' data-picked="yes"' : ''}>${g}</g>`;
     }
   }
   return svg;

@@ -22,8 +22,9 @@ function worked(p) {
 }
 function hasShape(record) {
   // A schedule, a sheet, a viewport, a dimension and a dimension style are records with no shape
-  // too: the plan draws none of them as an element (a dimension is drawn by its own block).
-  return !['type', 'parameters', 'level', 'view', 'family.recipe', 'schedule', 'sheet', 'viewport', 'dimension', 'dimension.style'].includes(record.kind);
+  // too: the plan draws none of them as an element (a dimension is drawn by its own block), nor a
+  // detail item (every kind of it begins `detail.`: the server draws it over its view).
+  return !['type', 'parameters', 'level', 'view', 'family.recipe', 'schedule', 'sheet', 'viewport', 'dimension', 'dimension.style'].includes(record.kind) && !record.kind.startsWith('detail.');
 }
 C.params = null; // { key, view } of the selected element
 C.paramsEpoch = 0; // goes up when a type or a parameter changes

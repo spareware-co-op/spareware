@@ -21,6 +21,8 @@
 //! - [`SpotSlope`], [`Faces`], [`Plane`], [`Reading`], [`read`]: the slope of a floor or roof face
 //!   at a point, never stored, worked out each time; refused by name ([`SlopeRefusal`]) when the
 //!   face is missing, flat or upright, or the point is over none.
+//! - [`moved`], [`is_item`]: an item under the modify tools' motions (move, copy, turn, mirror,
+//!   array), each point moved once by construct-modify's exact rule.
 //! - [`Detailing`], [`ViewItems`], [`ItemKind`]: a document's items and the lookups a command
 //!   needs; [`render`], [`Settings`], [`Rendered`]: a view's items as what construct-drawing lays
 //!   over the model.
@@ -46,6 +48,7 @@ mod component;
 mod detailing;
 mod error;
 mod line;
+mod modify;
 mod num;
 mod placed;
 mod record;
@@ -61,6 +64,7 @@ pub use component::{
 pub use detailing::{Detailing, ItemKind, KIND_PREFIX, ViewItems, is_detail_kind};
 pub use error::{DetailError, SlopeRefusal};
 pub use line::{Curve, DetailLine, LINE_KIND, LINE_NAME};
+pub use modify::{is_item, moved};
 pub use placed::{
     COMPONENT_KIND, DetailComponent, DetailRepeat, MOST_REPEATS, REPEAT_KIND, normalised,
 };

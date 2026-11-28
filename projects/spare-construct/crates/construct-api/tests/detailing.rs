@@ -830,6 +830,253 @@ async fn a_spot_slope_on_a_thirty_degree_roof_reads_thirty_degrees_to_the_grid()
     assert_eq!(reading.text, "30.00 degrees, rise over run 0.5774");
 }
 
+// ---------------------------------------------------------------------------------------------
+// A sloped floor, and the modify tools
+
+/// A floor `F-1` of 8 m by 6 m on First with a slope arrow, by `floor.slope`.
+async fn with_sloped_floor(stack: &Stack, slope: Value) {
+    with_floor(stack).await;
+    stack
+        .edit("floor.slope", json!({ "element": "F-1", "slope": slope }))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_spot_slope_on_a_sloped_floor_reads_the_floors_own_slope() {
+    let stack = with_views().await;
+    // Rising 1 in 20 along a 4 m arrow along x: exactly 1/20, and water runs the other way.
+    let gradient = json!({ "tail": ["0", "0"], "head": ["4000", "0"], "at_tail": "0",
+                           "gradient": { "rise": 1, "run": 20 } });
+    with_sloped_floor(&stack, gradient).await;
+    stack
+        .edit(
+            "detail.slope.create",
+            slope("SS-1", "V-1", "F-1", "5 m", "3 m"),
+        )
+        .await
+        .unwrap();
+    let shown = &listing(&stack, "V-1").await.slopes[0];
+    let reading = shown.reading.as_ref().unwrap();
+    assert_eq!(reading.rise_over_run.as_deref(), Some("1/20"));
+    assert_eq!(reading.squared, "1/400");
+    assert_eq!(reading.fall, [-1, 0]);
+    assert!(shown.warnings.is_empty());
+    // The floor's arrow changes: the mark, untouched, reads the new slope (nothing is stored).
+    let record = stack.record("SS-1").await;
+    let steeper = json!({ "element": "F-1", "slope": { "tail": ["0", "0"], "head": ["3000", "4000"],
+                          "at_tail": "0", "gradient": { "rise": 1, "run": 10 } } });
+    stack.edit("floor.slope", steeper).await.unwrap();
+    let diagonal = listing(&stack, "V-1").await.slopes[0]
+        .reading
+        .clone()
+        .unwrap();
+    // The arrow is 5000 mm long and 1 in 10 along it: 1/10 up the steepest line, water running
+    // down the arrow's own direction reversed (3 across to 4 along).
+    assert_eq!(diagonal.rise_over_run.as_deref(), Some("1/10"));
+    assert_eq!(diagonal.fall, [-3, -4]);
+    assert_eq!(stack.record("SS-1").await, record);
+    // Cleared, the floor is flat again and the mark says so by name.
+    stack
+        .edit("floor.slope.clear", json!({ "element": "F-1" }))
+        .await
+        .unwrap();
+    let flat = &listing(&stack, "V-1").await.slopes[0];
+    assert!(flat.reading.is_none());
+    assert_eq!(flat.warnings.len(), 1);
+}
+
+/// The items of `V-1` that the modify tests move: a line, an L-shaped region, a placed component,
+/// a repeating one and a spot slope on a sloped floor.
+async fn with_items(stack: &Stack) {
+    let gradient = json!({ "tail": ["0", "0"], "head": ["4000", "0"], "at_tail": "0",
+                           "gradient": { "rise": 1, "run": 20 } });
+    with_sloped_floor(stack, gradient).await;
+    for (cmd, args) in [
+        (
+            "detail.line.create",
+            json!({ "line": "DL-1", "view": "V-1", "curve": straight(p("1 m", "0"), p("3 m", "0")) }),
+        ),
+        (
+            "detail.region.create",
+            json!({ "region": "FR-1", "view": "V-1", "kind": "filled", "outline": ell(),
+                    "pattern": "timber", "colour": "#102030" }),
+        ),
+        (
+            "detail.component.create",
+            json!({ "component": "C-1", "view": "V-1", "recipe": "timber-section-90x45",
+                    "position": p("1 m", "2 m"), "rotation": "30°" }),
+        ),
+        (
+            "detail.repeat.create",
+            json!({ "repeat": "RP-1", "view": "V-1", "recipe": "blocking-cross-90x45",
+                    "from": p("0", "3 m"), "to": p("3 m", "3 m"), "spacing": "600 mm" }),
+        ),
+        (
+            "detail.slope.create",
+            slope("SS-1", "V-1", "F-1", "5 m", "3 m"),
+        ),
+    ] {
+        stack.edit(cmd, args).await.unwrap();
+    }
+}
+
+const ALL: [&str; 5] = ["DL-1", "FR-1", "C-1", "RP-1", "SS-1"];
+
+#[tokio::test]
+async fn detail_items_move_with_the_modify_tools_each_in_its_own_view_and_as_one_step() {
+    let stack = with_views().await;
+    with_items(&stack).await;
+    // The tools take the items as they take any element; one entry, one step, undone whole.
+    undone_and_redone(
+        &stack,
+        "modify.move",
+        json!({ "elements": ALL, "by": ["1 m", "2 m"] }),
+    )
+    .await;
+    let moved = listing(&stack, "V-1").await;
+    assert_eq!(moved.lines[0].points[0].x, stored(mm(2000)));
+    assert_eq!(moved.lines[0].points[0].y, stored(mm(2000)));
+    assert_eq!(moved.components[0].position.x, stored(mm(2000)));
+    assert_eq!(moved.components[0].rotation, "angle:270000000");
+    assert_eq!(moved.repeats[0].from.y, stored(mm(5000)));
+    assert_eq!(moved.slopes[0].at.x, stored(mm(6000)));
+    // The region keeps its area exactly: 4000 x 2000 + 2000 x 2000 mm2.
+    assert_eq!(
+        moved.regions[0].area,
+        Param::Area(Area::from_mm2(12_000_000)).stored()
+    );
+    // The items stayed in their view: the ground plan has none of them.
+    let other = listing(&stack, "V-2").await;
+    assert!(other.lines.is_empty() && other.regions.is_empty() && other.slopes.is_empty());
+    // The spot slope still reads the floor under its new point.
+    assert_eq!(
+        moved.slopes[0]
+            .reading
+            .as_ref()
+            .unwrap()
+            .rise_over_run
+            .as_deref(),
+        Some("1/20")
+    );
+}
+
+#[tokio::test]
+async fn detail_items_turn_by_any_angle_and_copy_and_array_in_their_view() {
+    let stack = with_views().await;
+    with_items(&stack).await;
+    // A quarter turn about the origin: (x, y) goes to (-y, x), the component turns with it.
+    stack
+        .edit(
+            "modify.rotate",
+            json!({ "elements": ["DL-1", "C-1", "FR-1"], "about": ["0", "0"], "angle": "90°" }),
+        )
+        .await
+        .unwrap();
+    let turned = listing(&stack, "V-1").await;
+    assert_eq!(turned.lines[0].points[0].x, stored(mm(0)));
+    assert_eq!(turned.lines[0].points[0].y, stored(mm(1000)));
+    assert_eq!(turned.components[0].position.x, stored(mm(-2000)));
+    assert_eq!(turned.components[0].position.y, stored(mm(1000)));
+    assert_eq!(turned.components[0].rotation, "angle:1080000000");
+    assert_eq!(
+        turned.regions[0].area,
+        Param::Area(Area::from_mm2(12_000_000)).stored()
+    );
+    // A turn by an angle with no whole-millimetre answer is rounded once per point, never refused.
+    undone_and_redone(
+        &stack,
+        "modify.rotate",
+        json!({ "elements": ["DL-1", "RP-1"], "about": ["0", "0"], "angle": "37.5°" }),
+    )
+    .await;
+    // A copy is a new item of the same view; the ground plan has none.
+    undone_and_redone(
+        &stack,
+        "modify.copy",
+        json!({ "elements": ["FR-1", "C-1"], "by": ["10 m", "0"], "copy": "K" }),
+    )
+    .await;
+    let copied = listing(&stack, "V-1").await;
+    assert_eq!(copied.regions.len(), 2);
+    assert_eq!(copied.components.len(), 2);
+    assert!(listing(&stack, "V-2").await.regions.is_empty());
+    // An array in a row: count - 1 copies of each.
+    stack
+        .edit(
+            "modify.array",
+            json!({ "elements": ["DL-1"], "copy": "A", "count": 4, "spacing": ["0", "1 m"] }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(listing(&stack, "V-1").await.lines.len(), 4);
+}
+
+#[tokio::test]
+async fn a_mirror_takes_a_line_and_a_region_and_refuses_a_component_by_name() {
+    let stack = with_views().await;
+    with_items(&stack).await;
+    // About the y axis: x goes to -x. The region's area is unchanged, the line's ends swap sides.
+    stack
+        .edit(
+            "modify.mirror",
+            json!({ "elements": ["DL-1", "FR-1", "SS-1"], "line": [["0", "0"], ["0", "1 m"]] }),
+        )
+        .await
+        .unwrap();
+    let mirrored = listing(&stack, "V-1").await;
+    assert_eq!(mirrored.lines[0].points[0].x, stored(mm(-1000)));
+    assert_eq!(mirrored.lines[0].points[1].x, stored(mm(-3000)));
+    assert_eq!(
+        mirrored.regions[0].area,
+        Param::Area(Area::from_mm2(12_000_000)).stored()
+    );
+    // A mirrored arc still runs anticlockwise from its start: its ends swap.
+    stack
+        .edit(
+            "detail.line.create",
+            json!({ "line": "DL-2", "view": "V-1",
+                    "curve": { "kind": "arc", "centre": p("0", "0"), "start": p("1 m", "0"),
+                               "end": p("0", "1 m") } }),
+        )
+        .await
+        .unwrap();
+    stack
+        .edit(
+            "modify.mirror",
+            json!({ "elements": ["DL-2"], "line": [["0", "0"], ["1 m", "0"]] }),
+        )
+        .await
+        .unwrap();
+    let all = listing(&stack, "V-1").await;
+    let arc = all.lines.iter().find(|l| l.id == "DL-2").unwrap();
+    assert_eq!(arc.kind, "arc");
+    // The mirror of (0, 1 m) about the x axis is (0, -1 m); the arc now starts there.
+    assert_eq!(arc.points[1].y, stored(mm(-1000)));
+    assert_eq!(arc.points[2].x, stored(mm(1000)));
+    // A component is not mirrored, and the command writes nothing.
+    let before = stack.rows("piece").await;
+    for item in ["C-1", "RP-1"] {
+        let why = stack
+            .edit(
+                "modify.mirror",
+                json!({ "elements": [item], "line": [["0", "0"], ["0", "1 m"]] }),
+            )
+            .await
+            .unwrap_err();
+        assert!(why.contains("is a detail component"), "{why}");
+    }
+    assert_eq!(stack.rows("piece").await, before);
+}
+
+#[tokio::test]
+async fn the_listing_names_the_fill_patterns_a_region_may_use() {
+    let stack = with_views().await;
+    let patterns = listing(&stack, "V-1").await.patterns;
+    assert!(patterns.contains(&"insulation".to_owned()), "{patterns:?}");
+    assert!(patterns.windows(2).all(|pair| pair[0] < pair[1]));
+}
+
 #[tokio::test]
 async fn a_spot_slope_is_refused_by_name_on_a_flat_or_missing_face() {
     let stack = with_views().await;

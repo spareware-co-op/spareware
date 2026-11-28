@@ -810,10 +810,7 @@ fn fall_of(arrow: &SlopeArrow, shift: [i64; 2]) -> Option<Fall> {
     let (num, den) = arrow.gradient();
     Some(Fall {
         tail: corner_steps(tail.x, tail.y, shift)?,
-        along: [
-            head.x.checked_sub(tail.x)?,
-            head.y.checked_sub(tail.y)?,
-        ],
+        along: [head.x.checked_sub(tail.x)?, head.y.checked_sub(tail.y)?],
         z: arrow.at_tail().steps(),
         num,
         den,
