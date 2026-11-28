@@ -21,9 +21,10 @@ function worked(p) {
   return `${esc(p.shown ?? '')}<div class="f" data-formula="${esc(p.id)}">= ${esc(p.formula)}</div>${reason}`;
 }
 function hasShape(record) {
-  // A schedule, a sheet, a viewport, a dimension, a dimension style and an area scheme are records
-  // with no shape too: the plan draws none of them as an element (a dimension is drawn by its own block).
-  return !['type', 'parameters', 'level', 'view', 'family.recipe', 'schedule', 'sheet', 'viewport', 'dimension', 'dimension.style', 'area_scheme'].includes(record.kind);
+  // A schedule, its placement on a sheet, a sheet, a viewport, a dimension, a dimension style and an
+  // area scheme are records with no shape too: the plan draws none of them as an element (a dimension
+  // is drawn by its own block).
+  return !['type', 'parameters', 'level', 'view', 'family.recipe', 'schedule', 'schedule-placement', 'sheet', 'viewport', 'dimension', 'dimension.style', 'area_scheme'].includes(record.kind);
 }
 C.params = null; // { key, view } of the selected element
 C.paramsEpoch = 0; // goes up when a type or a parameter changes

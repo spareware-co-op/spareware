@@ -75,6 +75,22 @@ pub trait Tool {
     /// filter on and sort by. A quantity is one tool's.
     const FIELDS: &'static [Quantity] = &[];
 
+    /// Turns one of its commands into the command it stands for, which then runs as itself, behind
+    /// its own tool's guards (a schedule's cell is the element's own command): `None` when the
+    /// command runs as it is. The inner error is the refusal.
+    ///
+    /// # Errors
+    ///
+    /// A store error.
+    fn translate<T: Txn>(
+        txn: &mut T,
+        project: &Id,
+        edit: &Edit,
+    ) -> impl Future<Output = Result<Option<Result<Edit, String>>, StoreError>> + Send {
+        let _ = (txn, project, edit);
+        async { Ok(None) }
+    }
+
     /// Runs one of its commands.
     ///
     /// # Errors
@@ -200,6 +216,29 @@ macro_rules! tools {
             #[must_use]
             pub fn is_step(cmd: &str) -> bool {
                 Self::LISTED.iter().any(|tool| tool.steps.contains(&cmd))
+            }
+
+            /// The command a tool's command stands for ([`Tool::translate`]), from the tool whose
+            /// command it is; `None` when it runs as it is, or is no tool's.
+            ///
+            /// [`Tool::translate`]: crate::cloud::tool::Tool::translate
+            ///
+            /// # Errors
+            ///
+            /// A store error.
+            pub async fn translate<T: ::kit_store::Txn>(
+                txn: &mut T,
+                project: &::kit_core::Id,
+                edit: &::kit_ops::Edit,
+            ) -> Result<Option<Result<::kit_ops::Edit, String>>, ::kit_store::StoreError> {
+                let cmd = edit.cmd.as_str();
+                $(
+                    if <$module::$tool as $crate::cloud::tool::Tool>::COMMANDS.contains(&cmd) {
+                        return <$module::$tool as $crate::cloud::tool::Tool>::translate(txn, project, edit)
+                            .await;
+                    }
+                )+
+                Ok(None)
             }
 
             /// Runs the command with the tool whose command it is, behind the guards of the

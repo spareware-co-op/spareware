@@ -154,3 +154,11 @@ html:not([data-stack="signin"]) #stack-signin { display: none; }
 .dw .room-line.sel, .dw .area-line.sel { stroke: var(--danger); stroke-width: 2.5px; }
 .dw .room-line.sketch, .dw .area-line.sketch { opacity: .6; pointer-events: none; }
 .dw .line-hit { stroke: transparent; stroke-width: 12px; vector-effect: non-scaling-stroke; fill: none; }
+.sched-table tr.sched-head td { font-weight: 600; background: var(--hover, rgba(127, 127, 127, 0.12)); }
+.sched-table tr.sched-foot td { font-weight: 600; font-style: italic; }
+.sched-table tr.sched-grand td { border-top: 2px solid var(--hairline); }
+.sched-table td.cell-edit { cursor: text; }
+.sched-table td.editing { padding: 0 4px; }
+.sched-table td.editing input { width: 100%; min-width: 80px; }
+.sched-table td.sched-count { text-align: right; }
+.stack-sched svg.sched-sheet { width: 100%; max-height: 260px; margin: 4px 0 8px; border: 1px solid var(--hairline); color: var(--ink, currentColor); }

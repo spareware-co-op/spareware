@@ -201,6 +201,17 @@ impl<K: Kv, D: Decider> Commands<K> for ProjectCommands<K, D> {
             return Ok(Err("These commands act on a project.".to_owned()));
         };
         let mut staged = Staged::new(txn);
+        // A tool's command that stands for another's (a schedule's cell is the element's own
+        // command) is turned into it here, and run as it ([`Tools::translate`]).
+        let translated;
+        let edit = match Tools::translate(&mut staged, project, edit).await? {
+            Some(Ok(own)) => {
+                translated = own;
+                &translated
+            }
+            Some(Err(refused)) => return Ok(Err(refused)),
+            None => edit,
+        };
         let outcome = if let Some(outcome) =
             Tools::apply(&mut staged, project, context, edit, self.claim_ms).await?
         {
