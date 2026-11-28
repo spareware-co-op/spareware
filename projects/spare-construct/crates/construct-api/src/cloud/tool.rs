@@ -548,10 +548,10 @@ mod tests {
         }
     }
 
-    /// A category's quantities are offered in their order ([`fields_of_among`]), so the tools give
+    /// A category's quantities are offered in their order ([`fields_of`]), so the tools give
     /// each category's in the order construct-schedules' table gave them.
     ///
-    /// [`fields_of_among`]: construct_schedules::Basis::fields_of_among
+    /// [`fields_of`]: construct_schedules::Basis::fields_of
     #[test]
     fn each_categorys_quantities_keep_their_order() {
         let fields = Tools::fields();

@@ -98,6 +98,12 @@ impl Tool for SheetTool {
     const COMMANDS: &'static [&'static str] = &COMMANDS;
     const GUARDS: &'static [&'static str] = &[ElementTool::NAME];
     const UNDO_ORDER: u16 = 60;
+    const FIELDS: &'static [construct_schedules::Quantity] = &[
+        construct_schedules::SHEET_NUMBER,
+        construct_schedules::SHEET_PAPER,
+        construct_schedules::SHEET_VIEWS,
+        construct_schedules::SHEET_SCHEDULES,
+    ];
 
     async fn apply<T: Txn>(
         txn: &mut T,

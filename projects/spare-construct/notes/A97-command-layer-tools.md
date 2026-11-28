@@ -17,7 +17,7 @@ Every module of construct-api's `cloud` that runs commands is a tool: a unit typ
 
 Each tool registers its own warning rules (`RULES`, construct-warnings' `Rule`) and schedule fields (`FIELDS`, construct-schedules' `Quantity`). The warnings are worked out from ONE model, read once for each check (`cloud/warnings.rs`), and every tool's rules are asked of that same model, so no rule reads the store. A schedule is read against every tool's fields.
 
-construct-warnings and construct-schedules keep their own types and their tables (`RULES`, `QUANTITIES`), each entry now a constant of its own, which the tools register by name; the tables are what the crates' own plain forms (`warnings`, `Basis::definition` and the rest) and their tests read. The api layer hands them the tools' ones (`warnings_by`, the `_among` forms). A new tool's warnings and fields are its own constants, so adding them touches no shared list. The rule a door or window crossing a joined wall is the hosting tool's.
+construct-warnings and construct-schedules keep their own types and their tables (`RULES`, `QUANTITIES`), each entry now a constant of its own, which the tools register by name; the tables are what the crates' own plain forms (`warnings`, `Basis::definition` and the rest) and their tests read. The api layer hands them the tools' ones (`warnings_by`; a schedule's `Basis` carries the quantities it reads by, every tool's, since train 13). A new tool's warnings and fields are its own constants, so adding them touches no shared list. The rule a door or window crossing a joined wall is the hosting tool's.
 
 ## How a lane adds a tool
 

@@ -172,6 +172,12 @@ impl Tool for ViewTool {
     const COMMANDS: &'static [&'static str] = &COMMANDS;
     const GUARDS: &'static [&'static str] = &[ElementTool::NAME];
     const UNDO_ORDER: u16 = 40;
+    const FIELDS: &'static [construct_schedules::Quantity] = &[
+        construct_schedules::VIEW_KIND,
+        construct_schedules::VIEW_SCALE,
+        construct_schedules::VIEW_DETAIL,
+        construct_schedules::VIEW_SHEET,
+    ];
 
     async fn apply<T: Txn>(
         txn: &mut T,
