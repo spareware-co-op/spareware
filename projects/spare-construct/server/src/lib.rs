@@ -11,6 +11,7 @@ pub mod plan;
 pub mod recent;
 pub mod replay;
 pub mod report;
+pub mod section;
 pub mod seed;
 pub mod service;
 pub mod settings;
