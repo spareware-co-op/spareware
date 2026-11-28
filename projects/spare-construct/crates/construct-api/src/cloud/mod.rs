@@ -103,4 +103,5 @@ tool::tools! {
     roofs::RoofTool,
     stairs::StairTool,
     curtains::CurtainTool,
+    areas::AreaTool,
 }

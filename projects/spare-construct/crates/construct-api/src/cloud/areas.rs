@@ -32,6 +32,7 @@
 
 use crate::cloud::levels;
 use crate::cloud::rooms::{Answer, Args, Run, ends, length, need, point, why};
+use crate::cloud::tool::Tool;
 use construct_levels::Tie;
 use construct_model::element::Element;
 use construct_params::Length;
@@ -44,6 +45,7 @@ use construct_rooms::{
 use kit_core::Id;
 use kit_ops::Edit;
 use kit_store::{Reader, StoreError, Txn};
+use kit_sync::Outcome;
 use serde::{Deserialize, Serialize};
 
 /// Every command here.
@@ -66,6 +68,35 @@ pub const COMMANDS: [&str; 12] = [
 #[must_use]
 pub fn is_command(cmd: &str) -> bool {
     COMMANDS.contains(&cmd)
+}
+
+/// The area tool ([`Tool`]): area schemes, area boundary lines and areas. Its commands run with the
+/// room tool's ([`crate::cloud::rooms::apply`] hands them on here), and its guard is asked inside the
+/// room tool's ([`crate::cloud::rooms::generic_rules`]); its warning rule and schedule fields are its
+/// own.
+pub struct AreaTool;
+
+impl Tool for AreaTool {
+    const NAME: &'static str = "area";
+    const COMMANDS: &'static [&'static str] = &COMMANDS;
+    const RULES: &'static [construct_warnings::Rule] = &[construct_warnings::AREA_NOT_ENCLOSED];
+    const FIELDS: &'static [construct_schedules::Quantity] = &[
+        construct_schedules::AREA_NUMBER,
+        construct_schedules::AREA_SCHEME,
+        construct_schedules::AREA_STATE,
+        construct_schedules::AREA_AREA,
+        construct_schedules::AREA_PERIMETER,
+    ];
+
+    async fn apply<T: Txn>(
+        txn: &mut T,
+        project: &Id,
+        context: &kit_sync::Context<'_>,
+        edit: &Edit,
+        claim_ms: u64,
+    ) -> Result<Outcome, StoreError> {
+        crate::cloud::rooms::apply(txn, project, context, edit, claim_ms).await
+    }
 }
 
 /// The name an area is given when none is.
