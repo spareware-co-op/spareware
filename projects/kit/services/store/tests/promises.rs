@@ -6,6 +6,9 @@ use kit_core::Id;
 use kit_store::key::list;
 use kit_store::{Kv, Reader, Scope, StoreError, Txn};
 use kit_store_tikv::Tikv;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::Barrier;
 
 async fn tikv() -> Tikv {
     let pd = std::env::var("STACK_PD").unwrap_or_else(|_| "127.0.0.1:2379".to_owned());
@@ -180,6 +183,219 @@ async fn a_commit_that_loses_a_conflict_leaves_no_locks() {
     let mut snapshot = store.snapshot().await.unwrap();
     assert_eq!(snapshot.get(&scope.log(1)).await, Ok(None));
     assert_eq!(snapshot.get(&scope.head()).await, Ok(Some(b"1".to_vec())));
+}
+
+/// Leaves `log(1)` locked by a writer whose primary, `head`, holds no lock of that writer: the
+/// state two writers of the same keys put each other in when their prewrite batches cross (each
+/// holds a lock the other's other batch needs, and one holds the primary both name), and the
+/// state a writer killed between its batches leaves. It is made here as the conflict test above
+/// makes it, with the loser stopped before the rollback its failed commit is given, so the lock
+/// stays until its time to live, three seconds, runs out.
+async fn strand_a_lock_with_no_primary(store: &Tikv, scope: &Scope) {
+    let mut loser = store.begin().await.unwrap();
+    loser
+        .put(scope.head(), vec![b'x'; 20 * 1024])
+        .await
+        .unwrap();
+    loser.put(scope.log(1), b"a".to_vec()).await.unwrap();
+    let mut winner = store.begin().await.unwrap();
+    winner.put(scope.head(), b"1".to_vec()).await.unwrap();
+    winner.commit().await.unwrap();
+    fail::cfg("before-rollback", "return").unwrap();
+    let lost = loser.commit().await;
+    fail::remove("before-rollback");
+    assert_eq!(lost, Err(StoreError::Conflict));
+}
+
+/// A read that meets a lock whose primary holds no lock of its writer waits until the lock can
+/// be cleared, and reads past it. `tikv-client` asks after such a primary for 1.5 s and then
+/// gives the read up with `TxnNotFound`, half the lock's three seconds, so a page's read that met
+/// one failed: "Something went wrong."
+#[tokio::test]
+#[ignore = "needs a running TiKV"]
+async fn a_read_waits_out_a_lock_whose_primary_holds_none() {
+    let store = tikv().await;
+    let scope = fresh("no-primary-read");
+    let scenario = fail::FailScenario::setup();
+    strand_a_lock_with_no_primary(&store, &scope).await;
+
+    let mut snapshot = store.snapshot().await.unwrap();
+    assert_eq!(snapshot.get(&scope.log(1)).await, Ok(None));
+    assert_eq!(snapshot.scan(&list::log(&scope)).await, Ok(vec![]));
+    let mut txn = store.begin().await.unwrap();
+    assert_eq!(txn.get(&scope.log(1)).await, Ok(None));
+    txn.rollback().await.unwrap();
+    scenario.teardown();
+}
+
+/// A commit that meets such a lock, on a key it writes, while it holds the primary that lock
+/// names, is told another writer got there first, and lands when it is run again, as every
+/// caller runs a conflict again. This is what two passes of one project's regeneration met when
+/// their batches crossed: both write the same rows and name the same first row as their primary,
+/// and the one that held it failed with `TxnNotFound`, which reached a person as a failed read.
+#[tokio::test]
+#[ignore = "needs a running TiKV"]
+async fn a_commit_that_meets_a_lock_naming_its_own_primary_is_a_conflict() {
+    let store = tikv().await;
+    let scope = fresh("no-primary-commit");
+    let scenario = fail::FailScenario::setup();
+    strand_a_lock_with_no_primary(&store, &scope).await;
+
+    let mut outcomes = Vec::new();
+    for _ in 0..10 {
+        let mut txn = store.begin().await.unwrap();
+        txn.put(scope.head(), vec![b'y'; 20 * 1024]).await.unwrap();
+        txn.put(scope.log(1), b"b".to_vec()).await.unwrap();
+        let outcome = txn.commit().await;
+        let landed = outcome.is_ok();
+        outcomes.push(outcome);
+        if landed {
+            break;
+        }
+    }
+    let (landed, earlier) = outcomes.split_last().unwrap();
+    assert_eq!(landed, &Ok(()), "every try: {outcomes:?}");
+    assert!(
+        earlier.iter().all(|e| e == &Err(StoreError::Conflict)),
+        "every try: {outcomes:?}"
+    );
+    let mut snapshot = store.snapshot().await.unwrap();
+    assert_eq!(snapshot.get(&scope.log(1)).await, Ok(Some(b"b".to_vec())));
+    scenario.teardown();
+}
+
+/// Two writers of the same rows at once, each naming the same first row as its primary and each
+/// row in a prewrite batch of its own, as two passes of one project's regeneration are: however
+/// their batches cross, each commit lands or is told another writer got there first, at most one
+/// lands, and a read made meanwhile reads. On a development machine the batches crossed in about
+/// half of such pairs; before, the writer holding the primary failed with `TxnNotFound`, and so
+/// did a read that met the other's lock, in 16 commits and 6 reads of 30 pairs. On GitHub's
+/// slower runner the other writer failed too, with "Failed to resolve lock": the test below.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs a running TiKV"]
+async fn two_writers_of_the_same_rows_at_once_end_in_one_win_or_conflicts() {
+    const PAIRS: usize = 20;
+    const ROWS: u64 = 6;
+    let store = tikv().await;
+    for _ in 0..PAIRS {
+        let scope = fresh("crossed");
+        let start = Arc::new(Barrier::new(3));
+        let mut writers = Vec::new();
+        for writer in *b"ab" {
+            let (store, scope, start) = (store.clone(), scope.clone(), start.clone());
+            writers.push(tokio::spawn(async move {
+                let mut txn = store.begin().await.unwrap();
+                txn.put(scope.head(), vec![writer; 20 * 1024])
+                    .await
+                    .unwrap();
+                for n in 1..=ROWS {
+                    txn.put(scope.log(n), vec![writer; 20 * 1024])
+                        .await
+                        .unwrap();
+                }
+                start.wait().await;
+                (writer, txn.commit().await)
+            }));
+        }
+        let reader = {
+            let (store, scope, start) = (store.clone(), scope.clone(), start.clone());
+            tokio::spawn(async move {
+                start.wait().await;
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                let mut snapshot = store.snapshot().await.unwrap();
+                snapshot.get(&scope.log(ROWS)).await
+            })
+        };
+        let mut won = Vec::new();
+        for writer in writers {
+            match writer.await.unwrap() {
+                (writer, Ok(())) => won.push(writer),
+                (_, Err(StoreError::Conflict)) => {}
+                (writer, Err(other)) => panic!("writer {}: {other}", char::from(writer)),
+            }
+        }
+        assert!(won.len() <= 1, "both writers landed");
+        let read = reader.await.unwrap();
+        assert!(read.is_ok(), "the read failed: {read:?}");
+        let rows = store
+            .snapshot()
+            .await
+            .unwrap()
+            .scan(&list::log(&scope))
+            .await
+            .unwrap();
+        let wanted: Vec<_> = won
+            .iter()
+            .flat_map(|writer| (1..=ROWS).map(|n| (scope.log(n), vec![*writer; 20 * 1024])))
+            .collect();
+        assert_eq!(rows, wanted, "the rows are the winner's, or nobody's");
+    }
+}
+
+/// A writer still alive when `tikv-client`'s own 1.5 s wait for its lock runs out: a commit that
+/// meets the lock is told another writer got there first and lands when it is run again, and a
+/// read in a transaction waits the lock out. The other of two crossed writers meets this: the
+/// first holds the primary both name, alive, while its other batch waits, and on GitHub's slower
+/// runner that commit failed with "Failed to resolve lock", as a read there would have.
+///
+/// Made on purpose, not waited for: the holder writes 1 MiB, so its lock lives 6 s, and stops
+/// for 4 s once its locks are written; the commit and the read start the moment they are.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs a running TiKV"]
+async fn a_live_lock_past_the_wait_is_a_conflict_to_a_commit_and_waited_out_by_a_read() {
+    let store = tikv().await;
+    let scope = fresh("live-lock");
+    let scenario = fail::FailScenario::setup();
+    let (locked, written) = tokio::sync::oneshot::channel::<()>();
+    let locked = std::sync::Mutex::new(Some(locked));
+    fail::cfg_callback("after-prewrite", move || {
+        if let Some(locked) = locked.lock().unwrap().take() {
+            let _ = locked.send(());
+            std::thread::sleep(Duration::from_secs(4));
+        }
+    })
+    .unwrap();
+    let mut holder = store.begin().await.unwrap();
+    holder
+        .put(scope.head(), vec![b'h'; 1024 * 1024])
+        .await
+        .unwrap();
+    let runtime = tokio::runtime::Handle::current();
+    let holder = tokio::task::spawn_blocking(move || runtime.block_on(holder.commit()));
+    written.await.unwrap();
+
+    let reader = {
+        let (store, key) = (store.clone(), scope.head());
+        tokio::spawn(async move {
+            let mut txn = store.begin().await.unwrap();
+            let read = txn.get(&key).await;
+            txn.rollback().await.unwrap();
+            read
+        })
+    };
+    let mut outcomes = Vec::new();
+    for _ in 0..10 {
+        let mut txn = store.begin().await.unwrap();
+        txn.put(scope.head(), b"w".to_vec()).await.unwrap();
+        let outcome = txn.commit().await;
+        let landed = outcome.is_ok();
+        outcomes.push(outcome);
+        if landed {
+            break;
+        }
+    }
+    fail::remove("after-prewrite");
+    assert_eq!(holder.await.unwrap(), Ok(()), "the holder's own commit");
+    let (landed, earlier) = outcomes.split_last().unwrap();
+    assert_eq!(landed, &Ok(()), "every try: {outcomes:?}");
+    assert!(
+        !earlier.is_empty() && earlier.iter().all(|e| e == &Err(StoreError::Conflict)),
+        "every try: {outcomes:?}"
+    );
+    assert_eq!(reader.await.unwrap(), Ok(None), "the read");
+    let mut snapshot = store.snapshot().await.unwrap();
+    assert_eq!(snapshot.get(&scope.head()).await, Ok(Some(b"w".to_vec())));
+    scenario.teardown();
 }
 
 #[tokio::test]
