@@ -1066,7 +1066,11 @@ async fn the_server_tells_everyone_what_it_built_and_only_the_server_can() {
     };
     let wanted = body.to_string();
 
-    // The checkpoint that covers the move lands by itself, in the log, in order.
+    // The checkpoint that covers the move lands by itself, in the log, in order. One that lands
+    // after the move may name an earlier point: bodies the keeper built before another pass
+    // regenerated part of the log (the seed's own catch-up, here) go out through the point they
+    // were built at (src/shapes.rs). A page compares the door only with a checkpoint whose point
+    // reaches the move, so that is the one that must come.
     let scope = Scope::Project(project.clone());
     for _ in 0..200 {
         tokio::time::sleep(Duration::from_millis(25)).await;
@@ -1075,16 +1079,17 @@ async fn the_server_tells_everyone_what_it_built_and_only_the_server_can() {
             .await
             .unwrap();
         let found = log.iter().find(|entry| {
-            entry.cmd == "document.checkpoint" && entry.args["bodies"].get("D-102").is_some()
+            entry.cmd == "document.checkpoint"
+                && entry.args["through"].as_u64() >= Some(seq)
+                && entry.args["bodies"].get("D-102").is_some()
         });
         if let Some(entry) = found {
             assert_eq!(entry.args["bodies"]["D-102"], wanted.as_str());
             assert_eq!(entry.author.as_str(), "system");
-            assert!(entry.args["through"].as_u64().unwrap() >= seq);
             return;
         }
     }
-    panic!("no checkpoint came");
+    panic!("no checkpoint covering the move came");
 }
 
 #[tokio::test(flavor = "multi_thread")]
