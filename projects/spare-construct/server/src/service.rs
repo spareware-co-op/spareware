@@ -799,6 +799,10 @@ impl<K: Kv, F: FileStore> Service<K, F> {
     ///
     /// A [`Refusal`] when this person may not do it, the store fails, or there is no such
     /// element; [`Refusal::Bad`] when its stored values cannot be read, saying why.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "each kind's read-only rows one after another: walls, curtain walls, rooms, areas, columns, stairs, railings"
+    )]
     pub async fn parameters(
         &self,
         person: &Id,
@@ -1771,7 +1775,27 @@ impl<K: Kv, F: FileStore> Service<K, F> {
         let datums = cloud::views::datums_of(&mut snapshot, project, model, &world)
             .await?
             .map_err(Refusal::Bad)?;
-        let looks = ViewLooks::new(&world, view);
+        // Each drawn element's own look in the view (train 12's overrides and filters), as a plan
+        // draws it.
+        let drawn_records: Vec<Element> = shaped
+            .iter()
+            .filter(|one| {
+                let id = one.record.id.to_string();
+                listing.cut.contains(&id) || listing.seen.contains(&id)
+            })
+            .map(|one| one.record.clone())
+            .collect();
+        let own = cloud::view_templates::element_styles(
+            &mut snapshot,
+            project,
+            model,
+            &world,
+            view,
+            &drawn_records,
+        )
+        .await?
+        .map_err(Refusal::Bad)?;
+        let looks = ViewLooks::new(&world, view, &own);
         let crop = world.views().get(view).and_then(|v| v.crop());
         let drawn = drawer
             .section(&SectionAsk {

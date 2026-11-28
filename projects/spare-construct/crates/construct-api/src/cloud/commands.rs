@@ -212,8 +212,10 @@ impl<K: Kv, D: Decider> Commands<K> for ProjectCommands<K, D> {
             Some(Err(refused)) => return Ok(Err(refused)),
             None => edit,
         };
+        // Every tool's command is one arm of the list's dispatch, so its future is as large as the
+        // largest tool's: it is kept on the heap, and whatever awaits a command stays small.
         let outcome = if let Some(outcome) =
-            Tools::apply(&mut staged, project, context, edit, self.claim_ms).await?
+            Box::pin(Tools::apply(&mut staged, project, context, edit, self.claim_ms)).await?
         {
             outcome
         } else if edit.cmd.starts_with("element.") {
