@@ -673,10 +673,7 @@ async fn send(
     body: Result<Json<Report>, JsonRejection>,
 ) -> Result<Json<Listed>, ApiError> {
     let Json(report) = body.map_err(|e| unread(&e))?;
-    // A report replays its steps through every tool's commands: a large future, kept on the heap.
-    Ok(Json(
-        Box::pin(app.service.reports.send(&person, report)).await?,
-    ))
+    Ok(Json(app.service.reports.send(&person, report).await?))
 }
 
 async fn mine(State(app): State<Shared>, Me(person): Me) -> Result<Json<Vec<Listed>>, ApiError> {
