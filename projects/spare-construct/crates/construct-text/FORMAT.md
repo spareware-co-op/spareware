@@ -51,13 +51,13 @@ A text note is an element record of the text notes category, with no shape. It b
 | `@text.align` | Every note | `choice:left`, `choice:centre` or `choice:right` |
 | `@text.list` | Every note | `choice:none`, `choice:bullet` or `choice:number`: what each line is |
 | `@text.rotation` | Every note | A stored angle (construct-params), anticlockwise about the anchor, within one turn either way |
-| `@text.leader.<n>` | A note with leaders | One leader, numbered `n` (a plain decimal with no leading zero, from 1): `<arrow>;<x>,<y>;<x>,<y>...` where `arrow` is `none`, `open`, `filled`, `dot` or `slash` (the head on the last point) and each `x` and `y` is stored length text, in the view's coordinates. Two to 32 points; at most 32 leaders |
+| `@text.leader.<n>` | A note with leaders | One leader, numbered `n` (a plain decimal with no leading zero, from 1): `<arrow>;<x>,<y>;<x>,<y>...` and, when it follows an element, `;@<element>,<dx>,<dy>` last, where `arrow` is `none`, `open`, `filled`, `dot` or `slash` (the head on the last point) and each `x`, `y`, `dx` and `dy` is stored length text, in the view's coordinates. Two to 32 points; at most 32 leaders |
 
 ```json
 {"id":"N-1","document":"DOC-1","kind":"text-note","name":"Text note","level":0,"placement":{"x":0,"y":0,"z":0},"recipe":{"owner":"construct","schema":1,"op":"text-note","op_version":1,"args":{}},"props":{"@category":"5200","@text.align":"choice:centre","@text.leader.1":"filled;length:q0:64000,length:q0:128000;length:q0:1,length:q0:-32000","@text.lines":"Line one\nLine two","@text.list":"choice:bullet","@text.rotation":"angle:405000000","@text.style":"ST-1","@text.view":"V-1","@text.width":"length:q0:512000","@text.x":"length:q0:1904000","@text.y":"length:q0:-1600000"},"references":[]}
 ```
 
-A leader is not tied to an element. It is where it is drawn, in the view's coordinates; deleting an element changes no leader.
+A leader may follow an element: its stored text then ends with a part `@<element ID>,<dx>,<dy>` (the offsets, stored length text, of the leader's last point from the element's placement when it was written). Its last point is then where the element's placement is now plus that offset; the other points are as stored, and the stored last point is only where it was when written, kept if the element is gone. Deleting an element changes no leader.
 
 A record that is not exactly as written is refused, never repaired: a reader names the record and why. The same data is always the same bytes.
 
@@ -85,8 +85,8 @@ These bind what commands write; reading a document never applies them, so a docu
 
 The commands are construct-api's [`cloud::text`](../construct-api/src/cloud/text.rs), listed with their arguments in the [cloud format](../construct-model/FORMAT.md): `text.style.create`, `text.style.set`, `text.style.delete`, `text.note.create`, `text.note.text`, `text.note.move`, `text.note.style`, `text.note.layout`, `text.note.delete`, `text.leader.add`, `text.leader.move` and `text.leader.remove`. Each is one undo step, runs behind `model.edit`, takes the claim on every piece it writes and refuses in this crate's own words. The element commands refuse a note or a style, naming these. An undo that would leave a note on a view or a style that is gone, or a style name taken twice, is turned back.
 
-The server reads them at `GET /api/projects/<project>/models/<model>/views/<view>/text` (`{view, styles: [{id, name, font, size, bold, italic, underline, colour, spacing, notes}], notes: [{id, style, x, y, lines, width, align, list, rotation, leaders: [{number, arrow, points}], laid}], laid_out}`), behind `model.read`. `laid` is the layout (`{lines, line_height, width, height, min_x, min_y, max_x, max_y}`) when the server has font metrics, and `null` otherwise, with `laid_out` false: nothing is guessed.
+The server reads them at `GET /api/projects/<project>/models/<model>/views/<view>/text` (`{view, styles: [{id, name, font, size, bold, italic, underline, colour, spacing, notes}], notes: [{id, style, x, y, lines, width, align, list, rotation, leaders: [{number, arrow, points, element, follows}], laid}], laid_out, fonts}`; `fonts` lists the fonts the server measures in, and the page loads them from `/fonts/<Family>-<Regular|Bold|Italic|BoldItalic>.ttf`. A leader's `points` are as they are now: the last one where the element it follows is). The same listing is read for a sheet at `.../sheets/<sheet>/text` (a note's `view` may name a sheet: its numbers are then on the paper), behind `model.read`. `laid` is the layout (`{lines, line_height, width, height, min_x, min_y, max_x, max_y}`) when the server has font metrics, and `null` otherwise, with `laid_out` false: nothing is guessed.
 
 ## Later versions
 
-Text on a sheet, a leader bound to an element, rich runs inside a line (a bold word), styles that inherit from one another, and numbering that continues across notes will each be more reserved keys or records, read strictly as these are; version 1 records read with none.
+Rich runs inside a line (a bold word), styles that inherit from one another, and numbering that continues across notes will each be more reserved keys or records, read strictly as these are; version 1 records read with none.

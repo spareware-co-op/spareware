@@ -116,6 +116,7 @@ pub fn routes(app: Shared) -> Router {
         .route("/connect.js", get(connect_script))
         .route("/core/{*file}", get(core_module))
         .route("/tools/{*file}", get(tool_module))
+        .route("/fonts/{file}", get(font_file))
         .route("/view3d.js", get(view_script))
         .route("/connect.css", get(connect_style))
         .route("/shapes/construct_shapes.js", get(shapes_script))
@@ -237,6 +238,10 @@ fn view_routes() -> Router<Shared> {
         )
         .route(
             "/api/projects/{project}/models/{model}/views/{view}/text",
+            get(text),
+        )
+        .route(
+            "/api/projects/{project}/models/{model}/sheets/{view}/text",
             get(text),
         )
         .route(
@@ -377,6 +382,21 @@ async fn core_module(Path(file): Path<String>) -> Response {
 
 async fn tool_module(Path(file): Path<String>) -> Response {
     module(&TOOLS, &file)
+}
+
+/// A font file the server measures text in, for the page to draw it in (src/fonts.rs).
+async fn font_file(Path(file): Path<String>) -> Response {
+    match crate::fonts::file(&file) {
+        Some(bytes) => (
+            [
+                (header::CONTENT_TYPE, "font/ttf"),
+                (header::CACHE_CONTROL, "public, max-age=86400"),
+            ],
+            bytes,
+        )
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 /// What the 3D view draws, as a module connect.js loads when the view opens.

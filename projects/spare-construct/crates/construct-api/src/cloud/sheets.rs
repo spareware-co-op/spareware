@@ -743,6 +743,12 @@ async fn delete_sheet<T: Txn>(run: &mut Run<'_, T>, world: &World, args: Args) -
         Ok(found) => found,
         Err(refusal) => return Ok(Err(refusal)),
     };
+    // Nor from under the text notes it holds.
+    if let Some(refusal) =
+        crate::cloud::text::notes_refusal(run.txn, run.project, run.document, sheet.id()).await?
+    {
+        return Ok(Err(refusal.replacen("The view", "The sheet", 1)));
+    }
     let mut writes = Vec::new();
     for viewport in world.sheets.viewports_of(sheet.id()) {
         if let Some((viewport_hash, _)) = world.record(viewport.id()) {

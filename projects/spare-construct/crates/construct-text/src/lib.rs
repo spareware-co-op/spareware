@@ -26,16 +26,20 @@
 //! (lengths, angles, stored values), kit-core (IDs) and unicode-linebreak (Apache-2.0, where a
 //! line may break).
 //!
-//! Interim: the shared text engine `engine-text` has no code yet (font loading, shaping and
-//! paragraph layout are its stated purpose), so the line breaking here is the Unicode algorithm's
-//! and the font numbers come from a [`FontMetrics`] the caller supplies, never from a table here.
-//! The piece that gives `engine-text` its code replaces [`FontMetrics`]' callers' sources with one
-//! implementation over it; [`lay_out`] and every test written against it stay.
+//! - [`Fonts`]: [`FontMetrics`] over real font files, through the shared text engine
+//!   (`engine-text`: exact advances with kerning, and line heights, in whole thousandths).
 //!
-//! Not built here, with their places kept: drawing text in a view or on a page, editing it in
-//! the page, text on a sheet, dimensions, tags (job 8.3), keynotes (A9-F3-P2), spelling (A9-F3-P3).
+//! Interim: the engine measures simple Latin text only (no shaping yet), and the line breaking
+//! here is the Unicode algorithm's. The font numbers come from a [`FontMetrics`] the caller
+//! supplies, never from a table here; shaping, when the engine has it, changes one implementation
+//! and [`lay_out`] and every test written against it stay.
+//!
+//! Built on this in the page (app/tools/annotate/text.js): drawing, placing and editing notes and
+//! leaders. Not built here, with their places kept: shaping beyond simple Latin (the engine's), rich
+//! runs inside a line, dimensions, tags (job 8.3), keynotes (A9-F3-P2), spelling (A9-F3-P3).
 
 mod error;
+mod fonts;
 mod layout;
 mod metrics;
 mod note;
@@ -44,12 +48,13 @@ mod style;
 mod texts;
 
 pub use error::TextError;
+pub use fonts::Fonts;
 pub use layout::{Laid, LaidLine, lay_out};
 pub use metrics::{Face, FixedWidth, FontMetrics};
 pub use note::{
-    ALIGN_KEY, Align, Arrow, CATEGORY_KEY, LEADER_PREFIX, LIST_KEY, Leader, ListKind, MAX_CHARS,
-    MAX_LEADER_POINTS, MAX_LEADERS, NOTE_KIND, NOTE_NAME, ROTATION_KEY, STYLE_KEY, TEXT_KEY, TURN,
-    TextNote, VIEW_KEY, WIDTH_KEY, X_KEY, Y_KEY, note_recipe,
+    ALIGN_KEY, Align, Arrow, Attachment, CATEGORY_KEY, LEADER_PREFIX, LIST_KEY, Leader, ListKind,
+    MAX_CHARS, MAX_LEADER_POINTS, MAX_LEADERS, NOTE_KIND, NOTE_NAME, ROTATION_KEY, STYLE_KEY,
+    TEXT_KEY, TURN, TextNote, VIEW_KEY, WIDTH_KEY, X_KEY, Y_KEY, note_recipe,
 };
 pub use style::{
     BOLD_KEY, COLOUR_KEY, DEFAULT_SPACING, FONT_KEY, ITALIC_KEY, MAX_NAME_LEN, MAX_SIZE, SIZE_KEY,

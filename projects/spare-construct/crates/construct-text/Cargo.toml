@@ -13,6 +13,8 @@ construct-categories = { path = "../construct-categories" }
 # Positions, sizes and wrap widths are construct-params' Length and rotations its Angle, stored as
 # its values are.
 construct-params = { path = "../construct-params" }
+# Real fonts are read and measured by the shared text engine (src/fonts.rs).
+engine-text = { path = "../../../engines/crates/engine-text" }
 kit-core = { path = "../../../kit/crates/kit-core" }
 # Where a line of text may break: the Unicode line breaking algorithm (UAX #14), so that no break
 # rule is written here. Apache-2.0, version pinned.
@@ -21,6 +23,10 @@ unicode-linebreak = "=0.1.5"
 [dev-dependencies]
 # Tests read and write records as JSON text. MIT OR Apache-2.0.
 serde_json = "1.0.154"
+# The bundled font files are checked against the checksums written beside them (tests/fonts.rs).
+# MIT OR Apache-2.0.
+sha2 = { version = "0.11.0", default-features = false }
+hex = "0.4.3"
 
 [lints.rust]
 unsafe_code = "forbid"

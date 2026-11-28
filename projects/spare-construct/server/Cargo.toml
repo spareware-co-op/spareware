@@ -29,6 +29,10 @@ construct-interop = { path = "../crates/construct-interop" }
 construct-materials = { path = "../crates/construct-materials" }
 construct-params = { path = "../crates/construct-params" }
 construct-styles = { path = "../crates/construct-styles" }
+# The fonts text is measured in (src/fonts.rs): construct-text's metrics over the text engine, which
+# bundles Roboto. This repository's own, Apache-2.0.
+construct-text = { path = "../crates/construct-text" }
+engine-text = { path = "../../engines/crates/engine-text" }
 construct-views = { path = "../crates/construct-views" }
 engine-geometry = { path = "../../engines/crates/engine-geometry" }
 construct-model = { path = "../crates/construct-model" }

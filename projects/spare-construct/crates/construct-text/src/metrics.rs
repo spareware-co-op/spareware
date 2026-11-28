@@ -3,9 +3,8 @@
 //! them), so that no number here is a guess. Widths are in thousandths of the font's size (an em),
 //! whole numbers, so the layout stays exact integer arithmetic.
 //!
-//! The shared text engine (`engine-text`) has no code yet (its own header says so). When it has
-//! font loading and shaping, one implementation of [`FontMetrics`] over it replaces whatever a
-//! caller supplies today, and nothing else here changes.
+//! Real fonts are measured by [`crate::Fonts`], over the shared text engine (`engine-text`); a
+//! test may supply [`FixedWidth`] instead, and nothing else here changes.
 
 use crate::error::TextError;
 
@@ -33,6 +32,12 @@ pub trait FontMetrics {
     /// # Errors
     /// [`TextError::Metrics`] when the font is not known to the caller.
     fn line_height(&self, face: &Face<'_>) -> Result<u64, TextError>;
+
+    /// The names of the fonts the caller can measure, for a page to offer; none when the caller
+    /// does not list them.
+    fn names(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// Metrics for tests: every character is `advance` thousandths of the size wide, and a line is

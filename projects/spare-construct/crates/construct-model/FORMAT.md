@@ -414,7 +414,7 @@ The element, parameter, type, hosting, family, level, wall, grid and reference p
 | `view.graphics.clear` | `view` or `template`, `category`, `edge` (default both) | The rule, or both of the category's rules; nothing at all, and no step, when there is none |
 | `sheet.create` | `sheet`, `number`, `name`; `paper` (a size and orientation, or a width and height; default A1 landscape) | A sheet record ([construct-sheets' format](../construct-sheets/FORMAT.md)), and the parameter table when it lacks the standard sheet parameters. The number is unique among the sheets, case aside |
 | `sheet.set` | `sheet`, and any of `number`, `name`, `paper` | The sheet, its parameter values kept; nothing at all if it already is so. Paper that would leave a viewport's centre off it is refused |
-| `sheet.delete` | `sheet` | The sheet and every viewport on it, in one step |
+| `sheet.delete` | `sheet` | The sheet and every viewport on it, in one step; refused while the sheet holds text notes |
 | `viewport.create` | `viewport`, `sheet`, `view`; `x`, `y` (the centre on the paper, default the paper's centre), `title` | A viewport record. A view is on one sheet only; a centre off the paper is refused |
 | `viewport.set` | `viewport`, and any of `x`, `y`, `title` | The viewport; an axis it is aligned on is refused |
 | `viewport.align` | `viewport`, and `across` and/or `up`: `{"to", "anchor"}` (`min`, `centre`, `max`) or `null` | The viewport's alignments, kept as data. To itself, to another sheet's viewport or in a loop is refused |
@@ -422,14 +422,14 @@ The element, parameter, type, hosting, family, level, wall, grid and reference p
 | `text.style.create` | `style`, `name`, `font`, `size` (on paper); `bold`, `italic`, `underline`, `colour` (`[r, g, b]`), `spacing` (percent, 50 to 300) | A text style record ([construct-text's format](../construct-text/FORMAT.md)). The name is unique among the styles, case aside; a size not above zero is refused |
 | `text.style.set` | `style`, and any of the arguments of `text.style.create` but the ID | The style; every note that reads it reads the change; nothing at all if it already is so |
 | `text.style.delete` | `style` | Its pointer goes; refused while notes read it, naming how many |
-| `text.note.create` | `note`, `view`, `style`, `text` (lines joined by line feeds), `x`, `y`; `width`, `align` (`left`, `centre`, `right`), `list` (`none`, `bullet`, `number`), `rotation` (degrees) | A text note record. A view or style that is not there, empty text and a width not above zero are refused |
+| `text.note.create` | `note`, `view` (a view, or a sheet: the note is then on the paper), `style`, `text` (lines joined by line feeds), `x`, `y`; `width`, `align` (`left`, `centre`, `right`), `list` (`none`, `bullet`, `number`), `rotation` (degrees) | A text note record. A view or style that is not there, empty text and a width not above zero are refused |
 | `text.note.text` | `note`, `text` | The note |
 | `text.note.move` | `note`, and `x` and/or `y` | The note |
 | `text.note.style` | `note`, `style` | The note |
 | `text.note.layout` | `note`, and any of `width` (`null` stops wrapping), `align`, `list`, `rotation` | The note |
 | `text.note.delete` | `note` | Its pointer goes, leaders and all |
-| `text.leader.add` | `note`, `points` (two or more `[x, y]` pairs); `arrow` (`none`, `open`, `filled`, `dot`, `slash`; default `filled`) | The note, with a leader of the next number. Fewer than two points is refused |
-| `text.leader.move` | `note`, `leader` (its number), and `points` and/or `arrow` | The note |
+| `text.leader.add` | `note`, `points` (two or more `[x, y]` pairs); `arrow` (`none`, `open`, `filled`, `dot`, `slash`; default `filled`); `element` (an element with a place in the model: the leader follows it, its last point staying where it is from the element's placement) | The note, with a leader of the next number. Fewer than two points is refused |
+| `text.leader.move` | `note`, `leader` (its number), and `points`, `arrow` and/or `element` (an element to follow, or `null` to stop following) | The note |
 | `text.leader.remove` | `note`, `leader` | The note |
 | `dimension.create` | `dimension`, `view` (a plan), `layout` (`{"kind":"horizontal","y"}`, `{"kind":"vertical","x"}`, `{"kind":"aligned","through":{"x","y"},"direction":{"x","y"}}`, or `angular`, `radial`, `diameter` or `arc_length` with a `place` `{"x","y"}` or their own fields), `references` (`{"element","feature"}`: two or more for a line, two straight lines for an angle, one curve for the others), optional `ordinate` (yes), `style` | A dimension record ([construct-dimensions' format](../construct-dimensions/FORMAT.md)): no value is stored, it is worked out from the references each time. Refused: a view that is not a plan, the wrong number or shape of references for the kind, a reference that cannot be found or read now (with the reason), two neighbouring references the same, a style that is not there |
 | `dimension.reference.add` | `dimension`, `reference`, `at` (default last) | The dimension with one more reference (a string only), refused as `dimension.create` refuses one; refused while segments are held equal |

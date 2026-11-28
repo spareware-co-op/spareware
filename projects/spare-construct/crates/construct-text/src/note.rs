@@ -163,12 +163,43 @@ impl Arrow {
     }
 }
 
+/// The element a leader follows, and where its last point is from that element's placement.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Attachment {
+    element: Id,
+    dx: Length,
+    dy: Length,
+}
+
+impl Attachment {
+    /// A leader's last point `dx` and `dy` from the placement of `element`.
+    #[must_use]
+    pub fn new(element: Id, dx: Length, dy: Length) -> Self {
+        Self { element, dx, dy }
+    }
+
+    /// The element it follows.
+    #[must_use]
+    pub fn element(&self) -> &Id {
+        &self.element
+    }
+
+    /// The last point's offset from the element's placement, across and up the view.
+    #[must_use]
+    pub fn offset(&self) -> (Length, Length) {
+        (self.dx, self.dy)
+    }
+}
+
 /// A leader: a line through two or more points in the view's own coordinates, ending at an
-/// arrowhead on the last point. It is not tied to an element: it is where it is drawn.
+/// arrowhead on the last point. It may follow an element: then its last point is where the
+/// element's placement is now, plus the offset it was made with, and the points it holds are where
+/// that point was when it was last written (kept as they are if the element is gone).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Leader {
     points: Vec<(Length, Length)>,
     arrow: Arrow,
+    attached: Option<Attachment>,
 }
 
 impl Leader {
@@ -183,10 +214,21 @@ impl Leader {
                 points.len()
             )));
         }
-        Ok(Self { points, arrow })
+        Ok(Self {
+            points,
+            arrow,
+            attached: None,
+        })
     }
 
-    /// The points, from the note to the arrowhead.
+    /// This leader following `attachment`'s element (or following none).
+    #[must_use]
+    pub fn with_attachment(mut self, attachment: Option<Attachment>) -> Self {
+        self.attached = attachment;
+        self
+    }
+
+    /// The points, from the note to the arrowhead, as last written.
     #[must_use]
     pub fn points(&self) -> &[(Length, Length)] {
         &self.points
@@ -198,6 +240,31 @@ impl Leader {
         self.arrow
     }
 
+    /// The element it follows, if any.
+    #[must_use]
+    pub fn attachment(&self) -> Option<&Attachment> {
+        self.attached.as_ref()
+    }
+
+    /// The points as they are now: the last one at the followed element's placement (as
+    /// `placement` says, `None` for an element that is gone) plus the offset. Where the element is
+    /// not there, or the sum does not fit, the points are as written.
+    #[must_use]
+    pub fn resolved(
+        &self,
+        placement: impl Fn(&Id) -> Option<(Length, Length)>,
+    ) -> Vec<(Length, Length)> {
+        let mut points = self.points.clone();
+        let moved = self.attached.as_ref().and_then(|attached| {
+            let (x, y) = placement(&attached.element)?;
+            Some((x.checked_add(attached.dx)?, y.checked_add(attached.dy)?))
+        });
+        if let (Some(end), Some(last)) = (moved, points.last_mut()) {
+            *last = end;
+        }
+        points
+    }
+
     fn stored(&self) -> String {
         let mut text = self.arrow.key().to_owned();
         for (x, y) in &self.points {
@@ -206,22 +273,47 @@ impl Leader {
             text.push(',');
             text.push_str(&Value::Length(*y).stored());
         }
+        if let Some(attached) = &self.attached {
+            text.push_str(";@");
+            text.push_str(attached.element.as_ref());
+            text.push(',');
+            text.push_str(&Value::Length(attached.dx).stored());
+            text.push(',');
+            text.push_str(&Value::Length(attached.dy).stored());
+        }
         text
     }
 
     fn from_stored(text: &str) -> Option<Self> {
+        let length = |text: &str| match Value::from_stored(text)? {
+            Value::Length(length) => Some(length),
+            _ => None,
+        };
         let mut parts = text.split(';');
         let arrow = Arrow::from_key(parts.next()?)?;
         let mut points = Vec::new();
+        let mut attached = None;
         for part in parts {
+            if attached.is_some() {
+                return None;
+            }
+            if let Some(follow) = part.strip_prefix('@') {
+                let mut fields = follow.split(',');
+                let element = Id::parse(fields.next()?).ok()?;
+                let dx = length(fields.next()?)?;
+                let dy = length(fields.next()?)?;
+                if fields.next().is_some() {
+                    return None;
+                }
+                attached = Some(Attachment::new(element, dx, dy));
+                continue;
+            }
             let (x, y) = part.split_once(',')?;
-            let point = |text: &str| match Value::from_stored(text)? {
-                Value::Length(length) => Some(length),
-                _ => None,
-            };
-            points.push((point(x)?, point(y)?));
+            points.push((length(x)?, length(y)?));
         }
-        Self::new(points, arrow).ok()
+        Self::new(points, arrow)
+            .ok()
+            .map(|leader| leader.with_attachment(attached))
     }
 }
 

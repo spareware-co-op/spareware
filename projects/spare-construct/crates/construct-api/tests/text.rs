@@ -640,7 +640,7 @@ async fn leaders_are_added_moved_and_removed_and_refused_by_name() {
         (
             "text.leader.move",
             json!({ "note": "N-1", "leader": 2 }),
-            "points, an arrow or both",
+            "points, an arrow, an element or all",
         ),
         (
             "text.leader.remove",
@@ -1217,4 +1217,177 @@ async fn replaying_the_log_from_empty_gives_the_same_bytes() {
         .await
         .unwrap();
     assert_eq!(after, entries);
+}
+
+#[tokio::test]
+async fn a_leader_that_follows_a_wall_goes_with_it_when_the_wall_moves() {
+    let stack = with_note().await;
+    stack.edit("element.create", wall("W-1")).await.unwrap();
+    // The leader ends at 500 mm, 300 mm, on a wall placed at the origin: it follows the wall.
+    stack
+        .edit(
+            "text.leader.add",
+            json!({ "note": "N-1", "points": [["0", "0"], ["500", "300"]], "element": "W-1" }),
+        )
+        .await
+        .unwrap();
+    let end = |listed: &construct_api::cloud::text::TextListing| {
+        let leader = &listed.notes[0].leaders[0];
+        (
+            leader.points[1].clone(),
+            leader.element.clone(),
+            leader.follows,
+        )
+    };
+    let mm_text = |mm: i64| format!("length:q0:{}", mm * 6400);
+    let listed = listing_of_view(&world(&stack).await, &i("V-1"), None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        end(&listed),
+        ([mm_text(500), mm_text(300)], Some("W-1".to_owned()), true)
+    );
+    // The wall moves 1000 mm along x and 200 mm along y: the end goes with it, the rest stays.
+    stack
+        .edit(
+            "element.move",
+            json!({ "element": "W-1", "placement": { "x": 1000, "y": 200, "z": 0 } }),
+        )
+        .await
+        .unwrap();
+    let listed = listing_of_view(&world(&stack).await, &i("V-1"), None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        end(&listed),
+        ([mm_text(1500), mm_text(500)], Some("W-1".to_owned()), true)
+    );
+    assert_eq!(
+        listed.notes[0].leaders[0].points[0],
+        [mm_text(0), mm_text(0)]
+    );
+    // The leader's own record did not change: the following is worked out when it is read.
+    let held = the_note(&stack, "N-1").await;
+    assert_eq!(held.leaders()[&1].points()[1], (mm(500), mm(300)));
+    let attached = held.leaders()[&1].attachment().unwrap();
+    assert_eq!(attached.offset(), (mm(500), mm(300)));
+
+    // A person drags the end (the page sends the points as drawn): the offset is worked again
+    // from where the wall is now, and the leader keeps following.
+    stack
+        .edit(
+            "text.leader.move",
+            json!({ "note": "N-1", "leader": 1, "points": [["0", "0"], ["1600", "500"]] }),
+        )
+        .await
+        .unwrap();
+    let attached = the_note(&stack, "N-1").await.leaders()[&1]
+        .attachment()
+        .cloned()
+        .unwrap();
+    assert_eq!(attached.offset(), (mm(600), mm(300)));
+    // `null` stops it following: the end stays where it was drawn.
+    stack
+        .edit(
+            "text.leader.move",
+            json!({ "note": "N-1", "leader": 1, "element": null }),
+        )
+        .await
+        .unwrap();
+    assert!(
+        the_note(&stack, "N-1").await.leaders()[&1]
+            .attachment()
+            .is_none()
+    );
+    // It follows again, and the wall is deleted: the leader stays where it was.
+    stack
+        .edit(
+            "text.leader.move",
+            json!({ "note": "N-1", "leader": 1, "element": "W-1" }),
+        )
+        .await
+        .unwrap();
+    stack
+        .edit("element.delete", json!({ "element": "W-1" }))
+        .await
+        .unwrap();
+    let listed = listing_of_view(&world(&stack).await, &i("V-1"), None)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        end(&listed),
+        ([mm_text(1600), mm_text(500)], Some("W-1".to_owned()), false)
+    );
+
+    // Refused by name: an element that is not there, a text record, a bad ID.
+    for (element, words) in [
+        (
+            "W-9",
+            "W-9 is not an element with a place in the model to follow",
+        ),
+        (
+            "N-1",
+            "N-1 is not an element with a place in the model to follow",
+        ),
+        (
+            "ST-1",
+            "ST-1 is not an element with a place in the model to follow",
+        ),
+    ] {
+        let why = stack
+            .edit(
+                "text.leader.add",
+                json!({ "note": "N-1", "points": [["0", "0"], ["1", "1"]], "element": element }),
+            )
+            .await
+            .unwrap_err();
+        assert!(why.contains(words), "{element}: {why}");
+    }
+}
+
+#[tokio::test]
+async fn a_note_may_sit_on_a_sheet_and_a_sheet_that_holds_notes_is_not_deleted() {
+    let stack = with_note().await;
+    stack
+        .edit(
+            "sheet.create",
+            json!({ "sheet": "SH-1", "number": "A101", "name": "Plan" }),
+        )
+        .await
+        .unwrap();
+    stack
+        .edit(
+            "text.note.create",
+            note("N-3", "SH-1", "ST-1", "On the paper"),
+        )
+        .await
+        .unwrap();
+    let listed = listing_of_view(&world(&stack).await, &i("SH-1"), Some(&METRICS))
+        .unwrap()
+        .unwrap();
+    assert_eq!(listed.view, "SH-1");
+    assert_eq!(listed.notes.len(), 1);
+    assert_eq!(listed.notes[0].id, "N-3");
+    assert!(listed.notes[0].laid.is_some());
+    // A host that is neither a view nor a sheet is refused.
+    assert!(
+        stack
+            .edit("text.note.create", note("N-4", "SH-9", "ST-1", "nowhere"))
+            .await
+            .is_err()
+    );
+    // The sheet is kept while it holds a note, and goes once the note has.
+    let why = stack
+        .edit("sheet.delete", json!({ "sheet": "SH-1" }))
+        .await
+        .unwrap_err();
+    assert!(why.contains("The sheet SH-1 holds 1 text note"), "{why}");
+    stack
+        .edit("text.note.delete", json!({ "note": "N-3" }))
+        .await
+        .unwrap();
+    stack
+        .edit("sheet.delete", json!({ "sheet": "SH-1" }))
+        .await
+        .unwrap();
 }

@@ -20,8 +20,8 @@
 //! | `text.note.style` | `note`, `style` | The note |
 //! | `text.note.layout` | `note`, and any of `width` (`null` stops wrapping), `align`, `list`, `rotation` | The note |
 //! | `text.note.delete` | `note` | Its pointer goes, leaders and all |
-//! | `text.leader.add` | `note`, `points` (two or more `[x, y]` pairs); optional `arrow` (default `filled`) | The note, with a leader of the next number |
-//! | `text.leader.move` | `note`, `leader` (its number), and `points` and/or `arrow` | The note |
+//! | `text.leader.add` | `note`, `points` (two or more `[x, y]` pairs); optional `arrow` (default `filled`), `element` (an element the leader follows) | The note, with a leader of the next number |
+//! | `text.leader.move` | `note`, `leader` (its number), and `points`, `arrow` and/or `element` (an element to follow, or `null` to stop following) | The note |
 //! | `text.leader.remove` | `note`, `leader` | The note |
 //!
 //! The values: `size`, `width`, `x`, `y` and a leader's points are typed text read with
@@ -36,21 +36,31 @@
 //! positive or in range; empty text; a note in a view that is not there or reading a style that is
 //! not; a leader with fewer than two points; deleting a style notes still use (naming how many);
 //! deleting a view that still holds notes (`view.delete` asks, naming how many). A note keeps its
-//! view for life. A leader is not tied to an element: it is where it is drawn, so deleting an
-//! element leaves every leader as it was.
+//! view for life. A leader is where it is drawn unless it follows an element: then its last point
+//! is that element's placement plus the offset the leader was made with, worked out whenever the
+//! note is listed, so a wall that moves takes the end of its leader with it ([`Attachment`]). The
+//! points the leader holds are where its last point was when it was written: deleting the element
+//! leaves the leader there. Dragging the end of a following leader (`text.leader.move` with
+//! `points`) works the offset again from where the element is now.
 //!
 //! The generic commands do not go behind these ([`generic_rules`]): `element.create` of a note or
 //! a style and `element.set`, `element.move` or `element.delete` of one are refused, naming the
 //! command to use. Nothing about a note's layout is stored: [`listing_of_view`] lays each note out
 //! from the record, its style and font metrics the caller supplies, or leaves the layout out when
 //! the caller has no fonts.
+//!
+//! A note's `view` may name a sheet instead of a view: the note is then on the paper, its `x`,
+//! `y`, size and width all on the paper, and the sheet's own listing (`listing_of_view` with the
+//! sheet's ID) lays it out the same way. A sheet that holds notes is not deleted (`sheet.delete`
+//! asks, naming how many).
 
 use crate::cloud::sheets::{Answer, Run, Write, length, need};
 use construct_model::element::Element;
 use construct_params::{Angle, Definition, Holder, Kind, Length, Units, Value};
 use construct_regen::parameters as records;
 use construct_text::{
-    Align, Arrow, Leader, ListKind, NOTE_KIND, STYLE_KIND, TextNote, TextStyle, Texts, lay_out,
+    Align, Arrow, Attachment, Leader, ListKind, NOTE_KIND, STYLE_KIND, TextNote, TextStyle, Texts,
+    lay_out,
 };
 pub use construct_text::{Face, FontMetrics, TextError};
 use kit_core::Id;
@@ -115,6 +125,29 @@ struct Args {
     rotation: Option<String>,
     points: Option<Vec<PointArgs>>,
     arrow: Option<String>,
+    /// The element a leader follows; `null` stops following, so `null` is kept apart from none.
+    #[serde(default, deserialize_with = "present_element")]
+    element: Option<ElementChange>,
+}
+
+/// What an element argument asks for.
+enum ElementChange {
+    /// `null`: the leader stops following.
+    Away,
+    /// An element to follow.
+    To(Id),
+}
+
+/// An element argument that is there, `null` included.
+fn present_element<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<ElementChange>, D::Error> {
+    match Option::<String>::deserialize(deserializer)? {
+        None => Ok(Some(ElementChange::Away)),
+        Some(text) => Id::parse(&text)
+            .map(|id| Some(ElementChange::To(id)))
+            .map_err(serde::de::Error::custom),
+    }
 }
 
 /// An argument that is there, `null` included.
@@ -138,6 +171,7 @@ enum WidthChange {
 pub struct World {
     texts: Texts,
     views: construct_views::Views,
+    sheets: construct_sheets::Sheets,
     all: BTreeMap<Id, (Id, Element)>,
 }
 
@@ -154,12 +188,31 @@ impl World {
         &self.views
     }
 
+    /// The document's sheets.
+    #[must_use]
+    pub fn sheets(&self) -> &construct_sheets::Sheets {
+        &self.sheets
+    }
+
+    /// Whether `id` is a view or a sheet of the document: a note belongs to one of them.
     fn view_exists(&self, id: &Id) -> bool {
-        self.views.get(id).is_some()
+        self.views.get(id).is_some() || self.sheets.sheet(id).is_some()
     }
 
     fn record(&self, id: &Id) -> Option<&(Id, Element)> {
         self.all.get(id)
+    }
+
+    /// Where an element is placed in the model, if it is there and has a place to follow.
+    fn placement_of(&self, id: &Id) -> Option<(Length, Length)> {
+        let (_, record) = self.all.get(id)?;
+        if !records::has_shape(record) {
+            return None;
+        }
+        Some((
+            Length::checked_from_mm(record.placement.x)?,
+            Length::checked_from_mm(record.placement.y)?,
+        ))
     }
 }
 
@@ -183,7 +236,16 @@ pub async fn read_world<R: Reader>(
         Ok(views) => views,
         Err(e) => return Ok(Err(e.to_string())),
     };
-    Ok(Ok(World { texts, views, all }))
+    let sheets = match construct_sheets::Sheets::from_records(found.iter().copied()) {
+        Ok(sheets) => sheets,
+        Err(e) => return Ok(Err(e.to_string())),
+    };
+    Ok(Ok(World {
+        texts,
+        views,
+        sheets,
+        all,
+    }))
 }
 
 fn stored(length: Length) -> String {
@@ -222,8 +284,13 @@ pub struct LeaderView {
     pub number: u32,
     /// The arrowhead at the last point.
     pub arrow: String,
-    /// The points, each `[x, y]` in stored length text.
+    /// The points, each `[x, y]` in stored length text; the last is where the followed element is
+    /// now, when the leader follows one that is there.
     pub points: Vec<[String; 2]>,
+    /// The element it follows, if any.
+    pub element: Option<String>,
+    /// Whether the element it follows is there (a leader whose element is gone stays where it was).
+    pub follows: bool,
 }
 
 /// One laid-out line, every length in stored length text.
@@ -304,6 +371,8 @@ pub struct TextListing {
     pub notes: Vec<NoteView>,
     /// Whether the notes carry a layout.
     pub laid_out: bool,
+    /// The names of the fonts the server can measure and a page can load, for a style to name.
+    pub fonts: Vec<String>,
 }
 
 fn style_view(style: &TextStyle, texts: &Texts) -> StyleView {
@@ -389,10 +458,14 @@ pub fn listing_of_view(
                     number: *number,
                     arrow: leader.arrow().key().to_owned(),
                     points: leader
-                        .points()
+                        .resolved(|id| world.placement_of(id))
                         .iter()
                         .map(|(x, y)| [stored(*x), stored(*y)])
                         .collect(),
+                    element: leader.attachment().map(|a| a.element().to_string()),
+                    follows: leader
+                        .attachment()
+                        .is_some_and(|a| world.placement_of(a.element()).is_some()),
                 })
                 .collect(),
             laid,
@@ -408,6 +481,7 @@ pub fn listing_of_view(
             .collect(),
         notes,
         laid_out: metrics.is_some(),
+        fonts: metrics.map(FontMetrics::names).unwrap_or_default(),
     }))
 }
 
@@ -766,6 +840,27 @@ async fn delete_note<T: Txn>(run: &mut Run<'_, T>, world: &World, args: Args) ->
         .await
 }
 
+/// A leader's following of `element`: where its last point is from the element's placement now.
+fn attachment(
+    world: &World,
+    element: &Id,
+    line: &[(Length, Length)],
+) -> Result<Attachment, String> {
+    let words = || {
+        format!(
+            "{element} is not an element with a place in the model to follow: a leader follows a              wall, a door, a floor or the like."
+        )
+    };
+    let (x, y) = world.placement_of(element).ok_or_else(words)?;
+    let (lx, ly) = *line.last().ok_or_else(words)?;
+    let out = || "A leader's end is too far from the element it follows.".to_owned();
+    Ok(Attachment::new(
+        element.clone(),
+        lx.checked_sub(x).ok_or_else(out)?,
+        ly.checked_sub(y).ok_or_else(out)?,
+    ))
+}
+
 /// `text.leader.add`, `.move` and `.remove`.
 async fn change_leader<T: Txn>(run: &mut Run<'_, T>, world: &World, args: Args) -> Answer {
     let (hash, old) = match note_of(world, args.note.clone()) {
@@ -790,7 +885,12 @@ async fn change_leader<T: Txn>(run: &mut Run<'_, T>, world: &World, args: Args) 
                     Some(text) => arrow(text)?,
                     None => Arrow::Filled,
                 };
-                let leader = Leader::new(points(pairs)?, head).map_err(e)?;
+                let line = points(pairs)?;
+                let follow = match &args.element {
+                    Some(ElementChange::To(element)) => Some(attachment(world, element, &line)?),
+                    _ => None,
+                };
+                let leader = Leader::new(line, head).map_err(e)?.with_attachment(follow);
                 note.with_leader(leader).map(|(note, _)| note).map_err(e)
             }
             "text.leader.move" => {
@@ -802,8 +902,10 @@ async fn change_leader<T: Txn>(run: &mut Run<'_, T>, world: &World, args: Args) 
                     }
                     .to_string());
                 };
-                if args.points.is_none() && args.arrow.is_none() {
-                    return Err("This command needs points, an arrow or both.".to_owned());
+                if args.points.is_none() && args.arrow.is_none() && args.element.is_none() {
+                    return Err(
+                        "This command needs points, an arrow, an element or all.".to_owned()
+                    );
                 }
                 let head = match &args.arrow {
                     Some(text) => arrow(text)?,
@@ -813,7 +915,19 @@ async fn change_leader<T: Txn>(run: &mut Run<'_, T>, world: &World, args: Args) 
                     Some(pairs) => points(pairs)?,
                     None => current.points().to_vec(),
                 };
-                let leader = Leader::new(line, head).map_err(e)?;
+                // Following: a new element, none (`null`), or the one it follows now, whose offset
+                // is worked again from the last point it is given.
+                let follow = match &args.element {
+                    Some(ElementChange::To(element)) => Some(attachment(world, element, &line)?),
+                    Some(ElementChange::Away) => None,
+                    None => match current.attachment() {
+                        Some(now) if args.points.is_some() => {
+                            Some(attachment(world, now.element(), &line)?)
+                        }
+                        other => other.cloned(),
+                    },
+                };
+                let leader = Leader::new(line, head).map_err(e)?.with_attachment(follow);
                 note.with_leader_replaced(number, leader).map_err(e)
             }
             _ => {
@@ -926,9 +1040,12 @@ pub async fn undo_rules<T: Txn>(
     written: &[Element],
     deleted: &[Id],
 ) -> Result<Result<(), String>, StoreError> {
-    let touched = written
-        .iter()
-        .any(|record| matches!(record.kind.as_str(), NOTE_KIND | STYLE_KIND | "view"));
+    let touched = written.iter().any(|record| {
+        matches!(
+            record.kind.as_str(),
+            NOTE_KIND | STYLE_KIND | "view" | "sheet"
+        )
+    });
     // A piece taken away may be a view, a style or a note: its kind is not known any more.
     if !touched && deleted.is_empty() {
         return Ok(Ok(()));
