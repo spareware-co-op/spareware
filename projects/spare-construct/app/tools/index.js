@@ -25,6 +25,7 @@ import './project/families.js';
 import './architecture/opening.js';
 import './architecture/stair.js';
 import './architecture/railing.js';
+import './architecture/column.js';
 import './modify/move.js';
 import './modify/copy.js';
 import './modify/rotate.js';

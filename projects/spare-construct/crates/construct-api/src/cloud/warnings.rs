@@ -10,6 +10,9 @@
 //! order as a view a page, a script or an AI reads: each warning's identity, kind, severity,
 //! elements and sentence.
 //!
+//! A column let go of the grid lines it stood on (they were deleted) is a notice, read from the
+//! note its record keeps ([`construct_columns::released_from`]).
+//!
 //! A dimension's warnings (a reference that is gone or has no place) are measured the way the
 //! dimension listing measures them and handed over as they are ([`Model::dimensions`]); a
 //! railing's (a top rail too low, an opening a sphere passes, a handrail out of its heights) are
@@ -28,7 +31,7 @@ use construct_regen::parameters::At;
 use construct_regen::pass_plan::Plan;
 use construct_regen::rooms::{found_among, level_of, of_kind, wall_plan_among};
 use construct_rooms::Outcome;
-use construct_warnings::{Insert, Model, Room, RoomState, Wall, warnings_by};
+use construct_warnings::{Insert, Model, ReleasedColumn, Room, RoomState, Wall, warnings_by};
 use kit_core::Id;
 use kit_store::{Reader, StoreError};
 use serde::Serialize;
@@ -113,26 +116,8 @@ pub async fn read_warnings<R: Reader>(
             state,
         });
     }
-    for area in of_kind(reader, project, document, construct_rooms::AREA_KIND, at).await? {
-        let state =
-            match construct_regen::rooms::area_found_at(reader, project, document, &area, at)
-                .await?
-            {
-                Ok(Outcome::Enclosed { .. }) => RoomState::Enclosed,
-                Ok(Outcome::NotEnclosed) => RoomState::NotEnclosed,
-                Ok(Outcome::Redundant { first }) => RoomState::Redundant(first),
-                Err(refusal) => RoomState::Refused(refusal.message),
-            };
-        let who = match construct_rooms::area_number_of(&area) {
-            Some(number) if !number.is_empty() => format!("area {number} {}", area.name),
-            _ => format!("area {}", area.name),
-        };
-        model.areas.push(Room {
-            id: area.id,
-            who,
-            state,
-        });
-    }
+    model.areas = areas_of(reader, project, document, at).await?;
+    model.released_columns = released_columns_of(reader, project, document, at).await?;
     model.dimensions =
         crate::cloud::dimensions::measured_warnings(reader, project, document).await?;
     model.railings = crate::cloud::railings::measured_warnings(reader, project, document).await?;
@@ -148,4 +133,63 @@ pub async fn read_warnings<R: Reader>(
             })
             .collect(),
     })
+}
+
+/// The areas of a document, each with what became of it (piece A92), for the one model.
+async fn areas_of<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    document: &Id,
+    at: At,
+) -> Result<Vec<Room>, StoreError> {
+    let mut areas = Vec::new();
+    for area in of_kind(reader, project, document, construct_rooms::AREA_KIND, at).await? {
+        let state =
+            match construct_regen::rooms::area_found_at(reader, project, document, &area, at)
+                .await?
+            {
+                Ok(Outcome::Enclosed { .. }) => RoomState::Enclosed,
+                Ok(Outcome::NotEnclosed) => RoomState::NotEnclosed,
+                Ok(Outcome::Redundant { first }) => RoomState::Redundant(first),
+                Err(refusal) => RoomState::Refused(refusal.message),
+            };
+        let who = match construct_rooms::area_number_of(&area) {
+            Some(number) if !number.is_empty() => format!("area {number} {}", area.name),
+            _ => format!("area {}", area.name),
+        };
+        areas.push(Room {
+            id: area.id,
+            who,
+            state,
+        });
+    }
+    Ok(areas)
+}
+
+/// The columns of a document whose grid lines were deleted (piece A87), for the one model.
+async fn released_columns_of<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    document: &Id,
+    at: At,
+) -> Result<Vec<ReleasedColumn>, StoreError> {
+    let mut released = Vec::new();
+    for column in of_kind(
+        reader,
+        project,
+        document,
+        construct_columns::COLUMN_KIND,
+        at,
+    )
+    .await?
+    {
+        if let Some(grids) = construct_columns::released_from(&column) {
+            released.push(ReleasedColumn {
+                id: column.id.clone(),
+                who: format!("column {}", column.name),
+                grids: grids.to_owned(),
+            });
+        }
+    }
+    Ok(released)
 }

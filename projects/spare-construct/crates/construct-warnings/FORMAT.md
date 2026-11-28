@@ -23,6 +23,7 @@ A published format under [EXTENDING.md](../../../../EXTENDING.md), section 3: th
 | `railing.low` | The railing | The railing's top rail is lower than the least barrier height of its category (construct-railings' FORMAT.md), measured from the pitch line on a flight; one warning for the first piece that breaks it |
 | `railing.opening` | The railing | An opening a sphere of its openings rule passes, or one wider than the rule's most; one warning for the first place |
 | `railing.handrail` | The railing | A handrail on a stair's flight whose top is outside the rule set's handrail heights above the pitch line |
+| `column.grid_released` | The column | A column stood on grid lines that were deleted: it keeps its place as a point, and the note stays until the column is moved |
 | `insert.crosses_joined_wall` | The door, window or opening; its host wall; the joined wall | A wall on the host's level, not parallel to it, whose outline meets the host's and stands across a positive length of the stretch of the host the insert's opening takes |
 
 ## The list

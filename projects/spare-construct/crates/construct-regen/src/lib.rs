@@ -30,6 +30,12 @@
 //!
 //! - [`flat`]: the display shape of a room separation line, an area boundary line and an area
 //!   (jobs 6.3 and 14.6), which have no solid; both builders hand their recipes to it first.
+//!
+//! - [`column_plan`]: a column (`column`) as both builders read it: its filled recipe's ring, height
+//!   and material in grid steps (job 14.7). The kernel builds one solid, the stand-in one box.
+//! - [`columns`]: how a column's recipe reads its section from its type and its position from the
+//!   grid lines it stands on (construct-columns), filled with the levels' height before it is built.
+//!
 //! - [`room_plan`]: a room (`room`) as both builders read it: its filled recipe's loops and
 //!   height in grid steps (job 5.4). The kernel builds its volume as one solid, the stand-in one
 //!   box.
@@ -102,6 +108,9 @@
 
 #[cfg(feature = "server")]
 pub mod catalog;
+pub mod column_plan;
+#[cfg(feature = "server")]
+pub mod columns;
 pub mod curtain_plan;
 #[cfg(feature = "server")]
 pub mod curtains;

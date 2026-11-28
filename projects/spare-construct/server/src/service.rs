@@ -891,6 +891,19 @@ impl<K: Kv, F: FileStore> Service<K, F> {
                 view.parameters.extend(area.rows());
             }
         }
+        // A column's height, section area, volume and mass, worked out from its type and levels.
+        view.parameters.extend(
+            construct_regen::columns::view_rows(
+                &mut snapshot,
+                project,
+                model,
+                &record,
+                ty.as_ref(),
+                &context.units,
+                records::At::Now,
+            )
+            .await?,
+        );
         // A stair's rise, risers, riser height, treads, going, total run, pitch and width, read
         // only, from its layout as its levels stand.
         view.parameters.extend(
@@ -1106,6 +1119,29 @@ impl<K: Kv, F: FileStore> Service<K, F> {
             .map_err(Refusal::Bad)
     }
 
+    /// A model's column types and columns, for the page's column tool and the read-only view: each
+    /// type with its section and material, each column with where it stands, its base and top, its
+    /// turn, whether it built and what it reads back ([`cloud::columns::read_columns`]); where it
+    /// has no type, the page sends `column.defaults`.
+    ///
+    /// # Errors
+    ///
+    /// A [`Refusal`] when this person may not read the model or the store fails;
+    /// [`Refusal::Bad`] when a type or the parameter table cannot be read, saying why.
+    pub async fn columns(
+        &self,
+        person: &Id,
+        project: &Id,
+        model: &Id,
+    ) -> Result<cloud::columns::ColumnsView, Refusal> {
+        self.require(person, "model.read", Target::Model(project, model))
+            .await?;
+        let mut snapshot = self.kv.snapshot().await?;
+        cloud::columns::read_columns(&mut snapshot, project, model)
+            .await?
+            .map_err(Refusal::Bad)
+    }
+
     /// A model's roof types with their layers and the materials those are drawn in, for the
     /// page's roof tool ([`cloud::roofs::read_roof_types`]); where it has none, the page sends
     /// `roof.defaults`.
@@ -1263,26 +1299,31 @@ impl<K: Kv, F: FileStore> Service<K, F> {
                 Err(failed) => FilledView::of(head, Err(failed), None, None, None),
             });
         }
-        Ok(
+        // A column's ring is worked out from its section and the grid lines it stands on, as the
+        // regenerator works it out, so the page builds what the server builds.
+        let filled =
             match construct_regen::joins::recipe_at(&mut snapshot, project, model, &record, at)
                 .await?
             {
                 Ok(recipe) => {
-                    let cut_by = if construct_regen::floor_plan::is_floor(&record.recipe) {
-                        Some(
-                            cloud::openings::floor_view(&mut snapshot, project, model, &record)
-                                .await?,
-                        )
-                    } else {
-                        None
-                    };
-                    let mut view = FilledView::of(head, Ok(recipe), cut_by, None, None);
-                    add_curtain(&mut snapshot, project, model, &record, &mut view).await?;
-                    view
+                    construct_regen::columns::finished(&mut snapshot, project, model, recipe, at)
+                        .await?
                 }
-                Err(failed) => FilledView::of(head, Err(failed), None, None, None),
-            },
-        )
+                Err(failed) => Err(failed),
+            };
+        Ok(match filled {
+            Ok(recipe) => {
+                let cut_by = if construct_regen::floor_plan::is_floor(&record.recipe) {
+                    Some(cloud::openings::floor_view(&mut snapshot, project, model, &record).await?)
+                } else {
+                    None
+                };
+                let mut view = FilledView::of(head, Ok(recipe), cut_by, None, None);
+                add_curtain(&mut snapshot, project, model, &record, &mut view).await?;
+                view
+            }
+            Err(failed) => FilledView::of(head, Err(failed), None, None, None),
+        })
     }
 
     /// A model's views: each with its kind, name, level (a plan's), scale and detail level, by name.
