@@ -52,8 +52,11 @@
 //! For the page, without the log: [`read_columns`], a document's column types and columns with
 //! what each stands on and reads back (the server's read-only view).
 
+use crate::cloud::elements::ElementTool;
 use crate::cloud::floors::{Answer, Run, length, need, units, why};
+use crate::cloud::params::ParamTool;
 use crate::cloud::stairs::{LengthView, PlanCutView, plan_cuts};
+use crate::cloud::tool::Tool;
 use crate::cloud::{levels, params};
 use construct_categories::{COLUMNS, CategoryId};
 use construct_columns::{
@@ -104,6 +107,35 @@ pub const MOST_AT_ONCE: usize = 2_000;
 #[must_use]
 pub fn is_command(cmd: &str) -> bool {
     COMMANDS.contains(&cmd)
+}
+
+/// The column tool ([`Tool`]): column types and columns at a point or where grid lines cross, by
+/// level and height.
+pub struct ColumnTool;
+
+impl Tool for ColumnTool {
+    const NAME: &'static str = "column";
+    const COMMANDS: &'static [&'static str] = &COMMANDS;
+    const GUARDS: &'static [&'static str] = &[ElementTool::NAME, ParamTool::NAME];
+    const RULES: &'static [construct_warnings::Rule] = &[construct_warnings::COLUMN_GRID_RELEASED];
+
+    async fn apply<T: Txn>(
+        txn: &mut T,
+        project: &Id,
+        context: &kit_sync::Context<'_>,
+        edit: &Edit,
+        claim_ms: u64,
+    ) -> Result<Outcome, StoreError> {
+        apply(txn, project, context, edit, claim_ms).await
+    }
+
+    async fn guard<T: Txn>(
+        txn: &mut T,
+        project: &Id,
+        edit: &Edit,
+    ) -> Result<Result<(), String>, StoreError> {
+        generic_rules(txn, project, edit).await
+    }
 }
 
 /// A column type's section as a person sends it.

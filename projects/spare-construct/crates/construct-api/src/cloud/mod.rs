@@ -111,6 +111,7 @@ tool::tools! {
     floors::FloorShapeTool,
     walls::WallTool,
     roofs::RoofTool,
+    columns::ColumnTool,
     stairs::StairTool,
     railings::RailingTool,
     curtains::CurtainTool,
