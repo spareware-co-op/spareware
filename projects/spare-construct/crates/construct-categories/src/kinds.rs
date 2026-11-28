@@ -6,9 +6,10 @@
 //! kinds; the table below lists them by name, and the job that adds a kind adds its line here.
 
 use crate::{
-    CategoryError, CategoryId, DETAIL_COMPONENTS, DETAIL_LINES, DOORS, FILLED_REGIONS, FLOORS,
-    GENERIC_MODELS, GRIDS, LEVELS, MASKING_REGIONS, OPENINGS, REFERENCE_PLANES, ROOFS, ROOMS,
-    SHEETS, SPOT_DIMENSIONS, VIEWPORTS, VIEWS, WALLS,
+    CURTAIN_WALLS, CategoryError, CategoryId, DETAIL_COMPONENTS, DETAIL_LINES, DIMENSIONS, DOORS,
+    FILLED_REGIONS, FLOORS, GENERIC_MODELS, GRIDS, LEVELS, MASKING_REGIONS, OPENINGS,
+    REFERENCE_PLANES, ROOFS, ROOMS, SCHEDULES, SHEETS, SPOT_DIMENSIONS, STAIRS, VIEWPORTS, VIEWS,
+    WALLS,
 };
 
 /// Every element kind that exists, with its category, sorted by kind name.
@@ -24,6 +25,8 @@ const KINDS: &[(&str, CategoryId)] = &[
     ("detail.region", FILLED_REGIONS),
     ("detail.repeat", DETAIL_COMPONENTS),
     ("detail.slope", SPOT_DIMENSIONS),
+    ("dimension", DIMENSIONS),
+    ("dimension.style", DIMENSIONS),
     ("door.single", DOORS),
     // A placed family (job 6.4): its own category is its family's, which its record carries; by
     // its kind alone it is a generic model.
@@ -39,9 +42,13 @@ const KINDS: &[(&str, CategoryId)] = &[
     ("shaft", OPENINGS),
     ("roof", ROOFS),
     ("room", ROOMS),
+    ("schedule", SCHEDULES),
     ("sheet", SHEETS),
+    ("stair", STAIRS),
     ("view", VIEWS),
+    ("view_template", VIEWS),
     ("viewport", VIEWPORTS),
+    ("wall.curtain", CURTAIN_WALLS),
     ("wall.layered", WALLS),
     ("wall.straight", WALLS),
     ("workshop.assembly", GENERIC_MODELS),
