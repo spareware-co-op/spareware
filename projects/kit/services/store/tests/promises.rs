@@ -269,7 +269,8 @@ async fn a_commit_that_meets_a_lock_naming_its_own_primary_is_a_conflict() {
 /// their batches cross, each commit lands or is told another writer got there first, at most one
 /// lands, and a read made meanwhile reads. On a development machine the batches crossed in about
 /// half of such pairs; before, the writer holding the primary failed with `TxnNotFound`, and so
-/// did a read that met the other's lock, in 16 commits and 6 reads of 30 pairs.
+/// did a read that met the other's lock, in 16 commits and 6 reads of 30 pairs. On GitHub's
+/// slower runner the other writer failed too, with "Failed to resolve lock": the test below.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "needs a running TiKV"]
 async fn two_writers_of_the_same_rows_at_once_end_in_one_win_or_conflicts() {
@@ -329,6 +330,72 @@ async fn two_writers_of_the_same_rows_at_once_end_in_one_win_or_conflicts() {
             .collect();
         assert_eq!(rows, wanted, "the rows are the winner's, or nobody's");
     }
+}
+
+/// A writer still alive when `tikv-client`'s own 1.5 s wait for its lock runs out: a commit that
+/// meets the lock is told another writer got there first and lands when it is run again, and a
+/// read in a transaction waits the lock out. The other of two crossed writers meets this: the
+/// first holds the primary both name, alive, while its other batch waits, and on GitHub's slower
+/// runner that commit failed with "Failed to resolve lock", as a read there would have.
+///
+/// Made on purpose, not waited for: the holder writes 1 MiB, so its lock lives 6 s, and stops
+/// for 4 s once its locks are written; the commit and the read start the moment they are.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs a running TiKV"]
+async fn a_live_lock_past_the_wait_is_a_conflict_to_a_commit_and_waited_out_by_a_read() {
+    let store = tikv().await;
+    let scope = fresh("live-lock");
+    let scenario = fail::FailScenario::setup();
+    let (locked, written) = tokio::sync::oneshot::channel::<()>();
+    let locked = std::sync::Mutex::new(Some(locked));
+    fail::cfg_callback("after-prewrite", move || {
+        if let Some(locked) = locked.lock().unwrap().take() {
+            let _ = locked.send(());
+            std::thread::sleep(Duration::from_secs(4));
+        }
+    })
+    .unwrap();
+    let mut holder = store.begin().await.unwrap();
+    holder
+        .put(scope.head(), vec![b'h'; 1024 * 1024])
+        .await
+        .unwrap();
+    let runtime = tokio::runtime::Handle::current();
+    let holder = tokio::task::spawn_blocking(move || runtime.block_on(holder.commit()));
+    written.await.unwrap();
+
+    let reader = {
+        let (store, key) = (store.clone(), scope.head());
+        tokio::spawn(async move {
+            let mut txn = store.begin().await.unwrap();
+            let read = txn.get(&key).await;
+            txn.rollback().await.unwrap();
+            read
+        })
+    };
+    let mut outcomes = Vec::new();
+    for _ in 0..10 {
+        let mut txn = store.begin().await.unwrap();
+        txn.put(scope.head(), b"w".to_vec()).await.unwrap();
+        let outcome = txn.commit().await;
+        let landed = outcome.is_ok();
+        outcomes.push(outcome);
+        if landed {
+            break;
+        }
+    }
+    fail::remove("after-prewrite");
+    assert_eq!(holder.await.unwrap(), Ok(()), "the holder's own commit");
+    let (landed, earlier) = outcomes.split_last().unwrap();
+    assert_eq!(landed, &Ok(()), "every try: {outcomes:?}");
+    assert!(
+        !earlier.is_empty() && earlier.iter().all(|e| e == &Err(StoreError::Conflict)),
+        "every try: {outcomes:?}"
+    );
+    assert_eq!(reader.await.unwrap(), Ok(None), "the read");
+    let mut snapshot = store.snapshot().await.unwrap();
+    assert_eq!(snapshot.get(&scope.head()).await, Ok(Some(b"w".to_vec())));
+    scenario.teardown();
 }
 
 #[tokio::test]
