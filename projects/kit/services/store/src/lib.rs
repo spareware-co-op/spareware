@@ -18,6 +18,18 @@
 //!   past a process or a machine that died, so a read in that time failed and the server passed
 //!   the failure on to a person: a page answered "Something went wrong.", and a live channel
 //!   closed (issue #762). A snapshot now waits until TiKV is past it: see [`READ_WAIT`].
+//! - Two writers of the same rows at once can cross. `tikv-client` prewrites a transaction in
+//!   16 KiB batches side by side, so one writer can lock a row of the other's while the other
+//!   locks the primary (the first key written) that both name, as two passes of one project's
+//!   regeneration do: a server's own and a page read's catching up. One then meets a lock whose
+//!   primary holds no lock of its writer, and `tikv-client` gives up on such a lock with
+//!   `TxnNotFound` after 1.5 s, before the lock's time to live has run out. That went on to a
+//!   person as "Something went wrong." when the computer was busy enough for the batches to
+//!   cross. The other writer meets the first one's lock on the primary, alive, and gives up on
+//!   it when its own 1.5 s wait for a live lock runs out (`ResolveLockError`, "Failed to resolve
+//!   lock"), which a slower computer reached first. A read that meets either now reads again
+//!   ([`LOCK_WAIT`]), and a commit that meets either is rolled back and reported as a conflict,
+//!   which every caller runs again.
 
 use futures::TryStreamExt;
 use kit_store::{FileStore, Key, Kv, Pair, Prefix, Reader, StoreError, Txn};
@@ -25,6 +37,7 @@ use object_store::path::Path;
 use object_store::prefix::PrefixStore;
 use object_store::{ObjectStore, ObjectStoreExt};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use tikv_client::{
     Backoff, CheckLevel, Error, RetryOptions, Snapshot, Timestamp, TimestampExt, Transaction,
     TransactionClient, TransactionOptions,
@@ -57,6 +70,19 @@ const READ_WAIT: RetryOptions = RetryOptions {
     lock_backoff: Backoff::no_jitter_backoff(2, 500, 67),
 };
 
+/// How long a read goes on trying, from when it began, while `tikv-client` gives it up at another
+/// writer's lock (see [`stopped_at_a_lock`]): 30 s, as [`READ_WAIT`].
+///
+/// `tikv-client` waits for such a lock for 1.51 s and no more (its `OPTIMISTIC_BACKOFF`, ten
+/// waits from 2 ms to 0.5 s): for a lock whose primary holds none, whatever a transaction's
+/// options say; for a live lock, in a transaction, whose options keep that wait for its prewrite
+/// (a snapshot has [`READ_WAIT`] and gives up only after its 30 s). Yet a lock lives for 3 s, or
+/// up to 20 s for a large transaction (`DEFAULT_LOCK_TTL` and `MAX_TTL`), unless its writer
+/// finishes first, and the first try after that gets past it. So each try takes at least 1.51 s,
+/// and 30 s outlasts the longest lock with room to spare. Reading again is always safe: a read
+/// changes nothing.
+const LOCK_WAIT: Duration = Duration::from_secs(30);
+
 /// A connection to TiKV. Cheap to clone.
 #[derive(Clone)]
 pub struct Tikv {
@@ -67,6 +93,20 @@ fn is_conflict(error: &Error) -> bool {
     match error {
         Error::KeyError(key_error) => key_error.conflict.is_some(),
         Error::MultipleKeyErrors(errors) => errors.iter().any(is_conflict),
+        _ => false,
+    }
+}
+
+/// `tikv-client` gave up at another writer's lock, still there when its own wait ran out: one
+/// naming a primary that holds no lock of its writer and no record of it (TiKV's `TxnNotFound`),
+/// or one whose writer is alive (`ResolveLockError`, "Failed to resolve lock"). Two writers whose
+/// prewrite batches cross meet one each (see the lessons above), and so does anyone who reads
+/// what either holds; a writer killed between its batches leaves the first kind.
+fn stopped_at_a_lock(error: &Error) -> bool {
+    match error {
+        Error::TxnNotFound(_) | Error::ResolveLockError(_) => true,
+        Error::KeyError(key_error) => key_error.txn_not_found.is_some(),
+        Error::MultipleKeyErrors(errors) => errors.iter().any(stopped_at_a_lock),
         _ => false,
     }
 }
@@ -106,19 +146,23 @@ pub struct TikvTxn(Transaction);
 macro_rules! reader {
     ($name:ident) => {
         impl $name {
-            /// Every pair in a range, a page at a time.
+            /// Every pair in a range, a page at a time. A page given up at another writer's lock
+            /// is read again, for [`LOCK_WAIT`] in all for the whole range.
             async fn range(
                 &mut self,
                 mut from: Vec<u8>,
                 to: Vec<u8>,
             ) -> Result<Vec<Pair>, StoreError> {
                 let mut pairs = Vec::new();
+                let began = Instant::now();
                 loop {
-                    let rows = self
-                        .0
-                        .scan(from.clone()..to.clone(), PAGE)
-                        .await
-                        .map_err(classify)?;
+                    let rows = match self.0.scan(from.clone()..to.clone(), PAGE).await {
+                        Ok(rows) => rows,
+                        Err(error) if stopped_at_a_lock(&error) && began.elapsed() < LOCK_WAIT => {
+                            continue;
+                        }
+                        Err(error) => return Err(classify(error)),
+                    };
                     let rows: Vec<_> = rows.collect();
                     let last_page = rows.len() < PAGE as usize;
                     for pair in rows {
@@ -138,13 +182,17 @@ macro_rules! reader {
 
         impl Reader for $name {
             /// One key, read as a batch of one: `tikv-client`'s `get` keeps its own 1.5 s for a
-            /// region with no leader whatever the options say, and `batch_get` follows them.
+            /// region with no leader whatever the options say, and `batch_get` follows them. A
+            /// read given up at another writer's lock is read again, for [`LOCK_WAIT`] in all.
             async fn get(&mut self, key: &Key) -> Result<Option<Vec<u8>>, StoreError> {
-                let mut found = self
-                    .0
-                    .batch_get([key.as_bytes().to_vec()])
-                    .await
-                    .map_err(classify)?;
+                let began = Instant::now();
+                let mut found = loop {
+                    match self.0.batch_get([key.as_bytes().to_vec()]).await {
+                        Ok(found) => break found,
+                        Err(error) if stopped_at_a_lock(&error) && began.elapsed() < LOCK_WAIT => {}
+                        Err(error) => return Err(classify(error)),
+                    }
+                };
                 Ok(found.next().map(|pair| pair.1))
             }
 
@@ -193,15 +241,26 @@ impl Txn for TikvTxn {
     ///
     /// If the rollback fails as well, the locks are left to run out as a dead writer's are, and
     /// the commit's own error is still the one to act on, so the rollback's is not returned.
+    ///
+    /// A commit whose prewrite was given up at another writer's lock (see [`stopped_at_a_lock`])
+    /// is a conflict: this commit's primary was never committed, so nothing of it landed, and run
+    /// again it lands once that writer has finished or its lock has run out. Two passes of one
+    /// project's regeneration met this when their batches crossed (see the lessons above): one
+    /// failed with `TxnNotFound`, or the other with `ResolveLockError`, as if the store were down,
+    /// and the page read that ran it failed.
     async fn commit(mut self) -> Result<(), StoreError> {
         let error = match self.0.commit().await {
             Ok(_) => return Ok(()),
-            Err(error) => classify(error),
+            Err(error) => error,
         };
-        if !matches!(error, StoreError::Undetermined(_)) {
-            let _ = self.0.rollback().await;
+        if matches!(error, Error::UndeterminedError(_)) {
+            return Err(classify(error));
         }
-        Err(error)
+        let _ = self.0.rollback().await;
+        if stopped_at_a_lock(&error) {
+            return Err(StoreError::Conflict);
+        }
+        Err(classify(error))
     }
 
     async fn rollback(mut self) -> Result<(), StoreError> {
