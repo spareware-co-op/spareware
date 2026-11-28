@@ -198,6 +198,10 @@ pub struct Model {
     /// only, so it cannot measure). The rules asked list their kinds; a warning of a kind that is
     /// not among them is not listed.
     pub dimensions: Vec<Warning>,
+    /// What the railings found, already worked out: construct-railings lays each railing out and
+    /// gives its warnings, which are handed over as they are, as the dimensions' are. [`RULES`]
+    /// lists their kinds.
+    pub railings: Vec<Warning>,
     /// Every door and window hosted in a wall, with the stretch its opening takes.
     pub inserts: Vec<Insert>,
 }
@@ -242,6 +246,24 @@ pub const DIMENSION_REFERENCE_PARALLEL: Rule = Rule {
     severity: Severity::Warning,
     find: measured_dimensions,
 };
+/// A railing whose handrail is out of its rule set's heights, as construct-railings worked it out.
+pub const RAILING_HANDRAIL: Rule = Rule {
+    kind: "railing.handrail",
+    severity: Severity::Warning,
+    find: measured_railings,
+};
+/// A railing whose top rail is lower than its rule set allows, as worked out.
+pub const RAILING_LOW: Rule = Rule {
+    kind: "railing.low",
+    severity: Severity::Warning,
+    find: measured_railings,
+};
+/// A railing with an opening its rule set's sphere passes, as worked out.
+pub const RAILING_OPENING: Rule = Rule {
+    kind: "railing.opening",
+    severity: Severity::Warning,
+    find: measured_railings,
+};
 /// A room whose walls do not close round its point.
 pub const ROOM_NOT_ENCLOSED: Rule = Rule {
     kind: "room.not_enclosed",
@@ -275,10 +297,13 @@ pub const INSERT_CROSSES_JOINED_WALL: Rule = Rule {
 
 /// Every kind this crate finds, in this order. A tool registers the ones of its records (see
 /// the crate's header); a new kind here is one more constant, its function and its entry.
-pub const RULES: [Rule; 8] = [
+pub const RULES: [Rule; 11] = [
     DIMENSION_OUT_OF_RANGE,
     DIMENSION_REFERENCE_MISSING,
     DIMENSION_REFERENCE_PARALLEL,
+    RAILING_HANDRAIL,
+    RAILING_LOW,
+    RAILING_OPENING,
     ROOM_NOT_ENCLOSED,
     AREA_NOT_ENCLOSED,
     ROOM_REDUNDANT,
@@ -292,6 +317,18 @@ pub const RULES: [Rule; 8] = [
 fn measured_dimensions(rule: &Rule, model: &Model) -> Vec<Warning> {
     model
         .dimensions
+        .iter()
+        .filter(|found| found.kind == rule.kind)
+        .map(|found| rule.warn(found.elements.clone(), found.words.clone()))
+        .collect()
+}
+
+/// A railing that breaks a limit of its rule set (a top rail too low, an opening a sphere passes,
+/// a handrail out of its heights), as construct-railings worked it out, one warning for each.
+/// Its elements: the railing.
+fn measured_railings(rule: &Rule, model: &Model) -> Vec<Warning> {
+    model
+        .railings
         .iter()
         .filter(|found| found.kind == rule.kind)
         .map(|found| rule.warn(found.elements.clone(), found.words.clone()))
