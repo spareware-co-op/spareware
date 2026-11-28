@@ -11,11 +11,16 @@
 //!
 //! Note A05's checkpoints start here: each pass returns the bodies it built, and the server appends
 //! them to the log in a checkpoint entry, which every browser compares with what it built itself.
+//! A pass also says where it began and whether another pass regenerated part of the log under it
+//! (a read that caught up for itself, another server): a body is what the log builds only at the
+//! point its own pass reached, and [`Regenerator::catch_up_alone`] keeps a pass to one unbroken
+//! stretch of the log, so a checkpoint can name each body with a point it holds at.
 //!
 //! Types, a document's parameter table and its levels have no shape: they are listed by kind and
 //! never built. A recipe that names a parameter is filled first ([`crate::parameters::filled`]),
-//! and one that reads its top tie next ([`crate::levels::filled`]); an element's place is its
-//! base level's ([`crate::levels::placed`]). Each element is listed under `reads` with every
+//! and one that reads its top tie next ([`crate::levels::filled`]), a stair laid out from it
+//! ([`crate::stairs::filled`]); an element's place is its base level's
+//! ([`crate::levels::placed`]). Each element is listed under `reads` with every
 //! record it reads (the parameter table, its type, its levels), so a change to any of them, or
 //! its deletion, builds it again in the same pass. A shape is then the same however the log was
 //! reached.
@@ -29,12 +34,22 @@
 //! record is not rewritten. Each such rebuild is one step deep, from the record each built row
 //! names, as the elements of a changed type are.
 //!
+//! A layered wall is built with its joints with the walls it meets ([`crate::joins`]): its recipe
+//! is filled with them as regeneration has reached, and its `reads` row lists every wall that
+//! filling read (the walls it meets, and the walls they meet). When a wall is built, the walls its
+//! row listed before and lists now are built again too, one step deep: so drawing, moving,
+//! retyping or deleting a wall builds every wall it meets or met again, and the joints are the
+//! same however the log was reached.
+//!
 //! A placed family (`family.instance`, job 6.4) is hosted the same way and rides the same rows:
 //! it is seated in its wall ([`crate::hosting::seat`]: its place and its turn, read from the wall
 //! each time, never stored), both in its own build and in the wall's, so the solids it is built
-//! with and the opening its wall cuts are in one place. A wall moved, or its type changed, builds
+//! with and the opening its wall cuts are in one place. In a wall at an angle every hosted
+//! element is seated so (piece A83: its seat in place of a turn, the same in both builds). A wall moved, or its type changed, builds
 //! it again with the wall; a change to its own record (its type, or the recipe version it names)
-//! builds its wall again; nothing else is.
+//! builds its wall again; nothing else is. One of a family the document holds (job 7.6) reads
+//! the family's record too: its `reads` row names it, so a family's record written again builds
+//! every copy that names it, and their walls with them.
 //!
 //! A floor is cut by its openings, which are hosted on it as a door is on a wall, and by every
 //! shaft of its document that passes wholly through its thickness (construct-openings' `reach`,
@@ -54,9 +69,11 @@
 //! not enclosed, or redundant, keeps its record and its built row says so.
 
 use crate::hosting::{self, Hosting};
+use crate::joins;
 use crate::levels;
 use crate::parameters::{self, At};
 use crate::rooms;
+use crate::wall_plan;
 use construct_model::element::{Element, Placement};
 use construct_model::geometry::{Built, Edition, Geometry, GeometryError, Hosted, Recipe};
 use construct_model::keys::{Place, list};
@@ -106,8 +123,15 @@ pub fn cells_between(x0: i64, y0: i64, x1: i64, y1: i64) -> Vec<(i64, i64)> {
 /// What one pass did: the body each element built to, by document, and how far it got.
 #[derive(Debug, Default, PartialEq)]
 pub struct Pass {
+    /// Where regeneration stood when the pass first looked: the log number it found regenerated
+    /// through. `None` until it has looked.
+    pub from: Option<u64>,
     /// The log number it regenerated through.
     pub through: u64,
+    /// Whether another pass moved regeneration on between two of this one's steps (a read that
+    /// caught up for itself, another server, a rebuild's clear): it found the log regenerated
+    /// somewhere other than where its last step left it.
+    pub overtaken: bool,
     /// The body content ID each element built to, by document and then by element.
     pub bodies: BTreeMap<Id, BTreeMap<Id, Id>>,
 }
@@ -138,7 +162,28 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
     pub async fn catch_up(&self, project: &Id) -> Result<Pass, StoreError> {
         let mut pass = Pass::default();
         loop {
-            let done = self.step(project, &mut pass).await?;
+            let done = self.step(project, &mut pass, false).await?;
+            if done {
+                return Ok(pass);
+            }
+        }
+    }
+
+    /// Brings a project's shapes on towards the end of its log, as [`Regenerator::catch_up`]
+    /// does, but stops where another pass has moved regeneration on under it
+    /// ([`Pass::overtaken`]; then the caller asks again). So every body it hands back was built
+    /// by this pass over one unbroken stretch of the log, from [`Pass::from`] to
+    /// [`Pass::through`], and is what the log builds at `through`: what a checkpoint may name
+    /// with that point (the server's `shapes`). A pass that ran on across another's work holds
+    /// bodies built before that work, which may have built the same elements again.
+    ///
+    /// # Errors
+    ///
+    /// As [`Regenerator::catch_up`].
+    pub async fn catch_up_alone(&self, project: &Id) -> Result<Pass, StoreError> {
+        let mut pass = Pass::default();
+        loop {
+            let done = self.step(project, &mut pass, true).await?;
             if done {
                 return Ok(pass);
             }
@@ -369,10 +414,15 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
     /// older than one another writer (a server, or a rebuild's clear) committed in between, and
     /// this would write it back without a conflict: entries applied twice, or a cursor over rows
     /// that had just been cleared.
-    async fn step(&self, project: &Id, pass: &mut Pass) -> Result<bool, StoreError> {
+    ///
+    /// `alone`: stop, doing nothing, where another pass has moved regeneration on since this
+    /// pass's last step ([`Regenerator::catch_up_alone`]).
+    async fn step(&self, project: &Id, pass: &mut Pass, alone: bool) -> Result<bool, StoreError> {
         let mut txn = self.kv.begin().await?;
         let mut built = Vec::new();
-        let moved = self.step_in(&mut txn, project, pass, &mut built).await;
+        let moved = self
+            .step_in(&mut txn, project, pass, &mut built, alone)
+            .await;
         let (to, head) = match moved {
             Ok(Some(moved)) => moved,
             Ok(None) => {
@@ -403,13 +453,15 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
     }
 
     /// Reads where regeneration stands and regenerates the next batch in `txn`, moving the cursor
-    /// on: how far it moved it, and the head it read. Nothing when the log is all regenerated.
+    /// on: how far it moved it, and the head it read. Nothing when the log is all regenerated, or
+    /// when `alone` and another pass has moved the cursor since this pass's last step.
     async fn step_in(
         &self,
         txn: &mut K::Txn,
         project: &Id,
         pass: &mut Pass,
         built: &mut Vec<(Id, Id, Option<Id>)>,
+        alone: bool,
     ) -> Result<Option<(u64, u64)>, StoreError> {
         let scope = Scope::Project(project.clone());
         let cursor = Place::Regenerated {
@@ -417,6 +469,15 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
         }
         .key();
         let through: u64 = read_row(txn, &cursor).await?.unwrap_or(0);
+        // The cursor is where this pass's last step left it (its commit, or the cursor it read
+        // before a conflict) unless another pass committed in between.
+        if pass.from.is_some() && through != pass.through {
+            pass.overtaken = true;
+            if alone {
+                return Ok(None);
+            }
+        }
+        pass.from.get_or_insert(through);
         pass.through = through;
         let head: u64 = read_row(txn, &scope.head()).await?.unwrap_or(0);
         if through >= head {
@@ -462,10 +523,11 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
             Some(Fed::Shape {
                 hosts,
                 hosted,
+                joined,
                 spaces,
             }) => {
-                self.dependents(txn, project, document, hosts.iter().chain(&hosted), built)
-                    .await?;
+                let fed = hosts.iter().chain(&hosted).chain(&joined);
+                self.dependents(txn, project, document, fed, built).await?;
                 return self
                     .rooms_around(txn, project, document, &change.piece, &spaces, built)
                     .await;
@@ -484,9 +546,15 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
                 continue;
             };
             built.push((document.clone(), element, body));
-            if let Some(Fed::Shape { hosts, hosted, .. }) = fed {
-                self.dependents(txn, project, document, hosts.iter().chain(&hosted), built)
-                    .await?;
+            if let Some(Fed::Shape {
+                hosts,
+                hosted,
+                joined,
+                ..
+            }) = fed
+            {
+                let fed = hosts.iter().chain(&hosted).chain(&joined);
+                self.dependents(txn, project, document, fed, built).await?;
             }
         }
         Ok(())
@@ -601,7 +669,9 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
         };
         // What is hosted on it is listed by what is hosted, so it stays through its own rebuild.
         let kept: Option<Reads> = read_row(txn, &reads.key()).await?;
-        let hosted = kept.map(|kept| kept.hosted).unwrap_or_default();
+        let (hosted, joined_before) = kept
+            .map(|kept| (kept.hosted, kept.joins))
+            .unwrap_or_default();
         txn.delete(reads.key()).await?;
         let place = Place::Built {
             project: project.clone(),
@@ -670,6 +740,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
                     hosts,
                     hosted: ids(&hosted)?,
                     spaces,
+                    joined: ids(&joined_before.into_iter().collect::<Vec<_>>())?,
                 }),
             ));
         };
@@ -707,6 +778,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
             records,
             host: new_host.as_ref().map(ToString::to_string),
             hosted: hosted.clone(),
+            joins: inputs.joins.clone(),
         };
         if !row.is_empty() {
             txn.put(reads.key(), to_row(&row)?).await?;
@@ -768,12 +840,14 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
         {
             spaces.push(level.clone());
         }
+        let joined: Vec<String> = joined_before.union(&inputs.joins).cloned().collect();
         Ok((
             body,
             Some(Fed::Shape {
                 hosts,
                 hosted: ids(&hosted)?,
                 spaces,
+                joined: ids(&joined)?,
             }),
         ))
     }
@@ -871,6 +945,9 @@ enum Fed {
         /// For a wall or a room ([`rooms::is_spatial`]), the levels it was and is on: the rooms
         /// on them are built again.
         spaces: Vec<Id>,
+        /// The walls its joints read, before and now, in key order: a wall it meets, or met, is
+        /// built again with it.
+        joined: Vec<Id>,
     },
 }
 
@@ -936,16 +1013,18 @@ struct HostedInput {
     at: Placement,
 }
 
-/// What an element is built from: its recipe, the elements hosted on it, where it sits, and the
-/// level and base height its built row records.
+/// What an element is built from: its recipe, the elements hosted on it, where it sits, the
+/// level and base height its built row records, and the walls its joints read.
 struct Inputs {
     recipe: Result<Recipe, GeometryError>,
     placement: Result<Placement, GeometryError>,
     hosted: Result<Vec<HostedInput>, GeometryError>,
     placed: Placed,
+    joins: BTreeSet<String>,
 }
 
-/// What `element` is built from, as regeneration has reached: its filled recipe ([`input_of`]),
+/// What `element` is built from, as regeneration has reached: its filled recipe ([`input_of`])
+/// with its joints with the walls it meets ([`joins::fill`]),
 /// where it sits (its own placement, or for an element hosted on a face, read from its host),
 /// each element `hosted` lists as hosted on it, and its level. A failure of any is the element's
 /// build failure.
@@ -957,7 +1036,17 @@ async fn inputs<R: Reader>(
     element: &Element,
     hosted: &[String],
 ) -> Result<Inputs, StoreError> {
-    let (mut recipe, placed) = input_of(reader, project, document, element).await?;
+    let (recipe, placed) = input_of(reader, project, document, element).await?;
+    let (mut recipe, joins) = match recipe {
+        Ok(recipe) if wall_plan::is_layered(&recipe) => {
+            let elevation = stored_length(placed.elevation.as_ref());
+            let at = At::Regenerated;
+            let (recipe, read) =
+                joins::fill(reader, project, document, element, &recipe, elevation, at).await?;
+            (Ok(recipe), read)
+        }
+        other => (other, BTreeSet::new()),
+    };
     let (placement, hosted) = match &recipe {
         Ok(own) => (
             placement_of(reader, project, document, edition, element, own).await?,
@@ -965,7 +1054,8 @@ async fn inputs<R: Reader>(
         ),
         Err(_) => (Ok((element.placement, None)), Ok(Vec::new())),
     };
-    // A placed family is built as it is seated in its wall: turned as it stands there.
+    // A hosted element is built as it is seated in its wall: a placed family turned as it stands
+    // there, and anything in a wall at an angle with its seat.
     let placement = match placement {
         Ok((at, seated)) => {
             if let Some(seated) = seated {
@@ -980,6 +1070,7 @@ async fn inputs<R: Reader>(
         placement,
         hosted,
         placed,
+        joins,
     })
 }
 
@@ -1022,7 +1113,7 @@ async fn placement_of<R: Reader>(
     let what = hosting::noun(own);
     let hosting = match hosting::read(element) {
         Ok(Some(hosting @ (Hosting::OnFace { .. } | Hosting::InPlan { .. }))) => hosting,
-        Ok(_) => return Ok(Ok((element.placement, None))),
+        Ok(_) => return Ok(standing(element, own)),
         Err(why) => {
             return Ok(Err(GeometryError {
                 code: "BadHost".to_owned(),
@@ -1062,6 +1153,22 @@ async fn placement_of<R: Reader>(
     )
 }
 
+/// Where an element that is hosted on nothing sits: its own placement, and for a placed family
+/// its recipe as a builder is handed it, turned as its record says it stands
+/// ([`crate::families::Heading`]).
+fn standing(element: &Element, own: &Recipe) -> Result<(Placement, Option<Recipe>), GeometryError> {
+    if !crate::families::is_instance(own) {
+        return Ok((element.placement, None));
+    }
+    let turn = crate::families::Heading::read(element)
+        .and_then(crate::families::Heading::quarter_turn)
+        .map_err(|why| GeometryError {
+            code: "BadTurn".to_owned(),
+            message: format!("family {}: {why}", element.id),
+        })?;
+    Ok((element.placement, Some(crate::families::turned(own, turn))))
+}
+
 /// The elements `listed` as hosted on `host`, of the filled recipe `own`, each with its filled
 /// recipe and where it sits in the host's frame, in key order. One that no longer names `host`
 /// is passed over; one that cannot be placed is the host's build failure, naming it.
@@ -1092,7 +1199,13 @@ async fn hosted_in<R: Reader>(
                 }));
             }
         };
-        match hosting::seat(edition, host, own, &record, &recipe, &hosting) {
+        // An embedded curtain wall is handed to its host as the opening it cuts.
+        let seated = match hosting::cut_of(edition, host, own, &record, &recipe, &hosting) {
+            Ok(Some(cut)) => Ok(cut),
+            Ok(None) => hosting::seat(edition, host, own, &record, &recipe, &hosting),
+            Err(e) => Err(e),
+        };
+        match seated {
             Ok((at, recipe)) => found.push(HostedInput {
                 key: key.clone(),
                 recipe,
@@ -1226,6 +1339,10 @@ fn reads_of(element: &Element) -> BTreeSet<String> {
             read.insert(type_id.to_string());
         }
     }
+    // A placed family of a family in the document is built from the family's record.
+    if let Some(family) = crate::families::in_document(&element.recipe) {
+        read.insert(family.to_string());
+    }
     read
 }
 
@@ -1251,7 +1368,10 @@ async fn input_of<R: Reader>(
     let recipe = recipe_of(reader, project, document, element).await?;
     Ok(match placed {
         Ok(placed) => {
-            let recipe = recipe.and_then(|recipe| levels::filled(&recipe, &placed));
+            let recipe = recipe
+                .and_then(|recipe| levels::filled(&recipe, &placed))
+                // A stair is laid out from the rise its levels give it.
+                .and_then(|recipe| crate::stairs::filled(&recipe));
             // A room's loop is found from the walls of its level once its height is read.
             let recipe = match recipe {
                 Ok(recipe) => {

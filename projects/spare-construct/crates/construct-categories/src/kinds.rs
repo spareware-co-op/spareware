@@ -6,8 +6,9 @@
 //! kinds; the table below lists them by name, and the job that adds a kind adds its line here.
 
 use crate::{
-    CategoryError, CategoryId, DOORS, FLOORS, GENERIC_MODELS, GRIDS, LEVELS, OPENINGS,
-    REFERENCE_PLANES, ROOFS, ROOMS, SHEETS, TEXT_NOTES, VIEWPORTS, VIEWS, WALLS,
+    CURTAIN_WALLS, CategoryError, CategoryId, DIMENSIONS, DOORS, FLOORS, GENERIC_MODELS, GRIDS,
+    LEVELS, OPENINGS, REFERENCE_PLANES, ROOFS, ROOMS, SCHEDULES, SHEETS, STAIRS, TEXT_NOTES,
+    VIEWPORTS, VIEWS, WALLS,
 };
 
 /// Every element kind that exists, with its category, sorted by kind name.
@@ -16,6 +17,8 @@ use crate::{
 /// any building, so no category of building parts is theirs: they are generic models.
 const KINDS: &[(&str, CategoryId)] = &[
     ("block", GENERIC_MODELS),
+    ("dimension", DIMENSIONS),
+    ("dimension.style", DIMENSIONS),
     ("door.single", DOORS),
     // A placed family (job 6.4): its own category is its family's, which its record carries; by
     // its kind alone it is a generic model.
@@ -31,12 +34,16 @@ const KINDS: &[(&str, CategoryId)] = &[
     ("shaft", OPENINGS),
     ("roof", ROOFS),
     ("room", ROOMS),
+    ("schedule", SCHEDULES),
     ("sheet", SHEETS),
+    ("stair", STAIRS),
     ("text-note", TEXT_NOTES),
     // A style is the notes' own record, so it shares their category.
     ("text-style", TEXT_NOTES),
     ("view", VIEWS),
+    ("view_template", VIEWS),
     ("viewport", VIEWPORTS),
+    ("wall.curtain", CURTAIN_WALLS),
     ("wall.layered", WALLS),
     ("wall.straight", WALLS),
     ("workshop.assembly", GENERIC_MODELS),
