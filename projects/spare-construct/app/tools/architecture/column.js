@@ -169,15 +169,19 @@ CHG.columntooltop = (select) => {
 };
 CHG.columntoolbaseOffset = (input) => {
   C.columnTool.baseOffset = input.value;
+  input.blur();
 };
 CHG.columntooltopOffset = (input) => {
   C.columnTool.topOffset = input.value;
+  input.blur();
 };
 CHG.columntoolheight = (input) => {
   C.columnTool.height = input.value;
+  input.blur();
 };
 CHG.columntoolturn = (input) => {
   C.columnTool.turn = input.value;
+  input.blur();
 };
 CHG.columntoolwithgrid = (input) => {
   C.columnTool.withGrid = input.checked;

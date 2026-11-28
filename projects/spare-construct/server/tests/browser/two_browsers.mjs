@@ -4352,6 +4352,8 @@ await anna.locator(colField('type')).selectOption('column-concrete-400x400');
 await anna.locator(colField('top')).selectOption('free');
 await anna.locator(colField('height')).fill('3000 mm');
 await anna.locator(colField('height')).press('Enter');
+// The value is the default, so no change is sent and the page does not let go of the field: click away, as a person does.
+await anna.locator(colField('height')).blur();
 await anna.locator(colField('mode')).selectOption('pick');
 await anna.waitForSelector('#pv-side [data-column-picked]');
 const colPick = async ([from, to], along) => {
@@ -4515,6 +4517,7 @@ await ben.waitForSelector(colGridGroup(colV2));
 await until(colView, (cols) => cols.every((c) => c.at.on === 'grids' && c.released === null), 'the undo puts the columns back on their grid lines');
 await until(colWarnings, (found) => found.length === 0, 'and the notices go');
 for (const page of [anna, ben]) {
+  await page.waitForFunction((ids) => ids.every((id) => window.spare.elements.get(id)?.shape), colIds);
   check(JSON.stringify(await colCentres(page)) === JSON.stringify([...crossingsWanted].sort()), 'the columns stand where they stood, in both browsers, on their grid lines again');
 }
 pass("Anna's undo of the grid line's deletion gives it back, and the columns' place on it");

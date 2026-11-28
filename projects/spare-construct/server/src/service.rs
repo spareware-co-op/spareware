@@ -1153,44 +1153,49 @@ impl<K: Kv, F: FileStore> Service<K, F> {
                 },
             });
         }
-        Ok(
+        // A column's ring is worked out from its section and the grid lines it stands on, as the
+        // regenerator works it out, so the page builds what the server builds.
+        let filled =
             match construct_regen::joins::recipe_at(&mut snapshot, project, model, &record, at)
                 .await?
             {
                 Ok(recipe) => {
-                    let cut_by = if construct_regen::floor_plan::is_floor(&record.recipe) {
-                        Some(
-                            cloud::openings::floor_view(&mut snapshot, project, model, &record)
-                                .await?,
-                        )
-                    } else {
-                        None
-                    };
-                    let mut view = FilledView {
-                        head,
-                        recipe: Some(recipe),
-                        failed: None,
-                        cut_by,
-                        room: None,
-                        curtain: None,
-                        placement: None,
-                        cut: None,
-                    };
-                    add_curtain(&mut snapshot, project, model, &record, &mut view).await?;
-                    view
+                    construct_regen::columns::finished(&mut snapshot, project, model, recipe, at)
+                        .await?
                 }
-                Err(failed) => FilledView {
+                Err(failed) => Err(failed),
+            };
+        Ok(match filled {
+            Ok(recipe) => {
+                let cut_by = if construct_regen::floor_plan::is_floor(&record.recipe) {
+                    Some(cloud::openings::floor_view(&mut snapshot, project, model, &record).await?)
+                } else {
+                    None
+                };
+                let mut view = FilledView {
                     head,
-                    recipe: None,
-                    failed: Some(json!({ "code": failed.code, "message": failed.message })),
-                    cut_by: None,
+                    recipe: Some(recipe),
+                    failed: None,
+                    cut_by,
                     room: None,
                     curtain: None,
                     placement: None,
                     cut: None,
-                },
+                };
+                add_curtain(&mut snapshot, project, model, &record, &mut view).await?;
+                view
+            }
+            Err(failed) => FilledView {
+                head,
+                recipe: None,
+                failed: Some(json!({ "code": failed.code, "message": failed.message })),
+                cut_by: None,
+                room: None,
+                curtain: None,
+                placement: None,
+                cut: None,
             },
-        )
+        })
     }
 
     /// A model's views: each with its kind, name, level (a plan's), scale and detail level, by name.
