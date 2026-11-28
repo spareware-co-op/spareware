@@ -204,6 +204,19 @@ async fn a_second_generator_runs_the_whole_server_and_changes_only_the_shapes() 
     assert_ne!((plain_bodies, bodies), (0, 0));
 }
 
+/// Every file under `folder`, in its folders too, so that a module split into a folder of its own
+/// is read like any other file.
+fn files_under(folder: &std::path::Path, files: &mut Vec<String>) {
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files_under(&path, files);
+        } else {
+            files.push(path.display().to_string());
+        }
+    }
+}
+
 /// Nothing above the interface names the stand-in, so swapping it is the one line in
 /// `construct_regen::geometry`.
 #[test]
@@ -213,15 +226,40 @@ fn only_the_regen_crate_knows_the_stand_in() {
         format!("{root}/app/connect.js"),
         format!("{root}/app/view3d.js"),
     ];
+    // The page's core and its tools, every module in their folders (note A96).
+    let mut folders = vec![format!("{root}/app/core"), format!("{root}/app/tools")];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path.display().to_string());
+            } else {
+                files.push(path.display().to_string());
+            }
+        }
+    }
+    assert!(
+        files.len() > 2,
+        "the page's modules are not where this test looks"
+    );
     for folder in [
         "server/src",
         "crates/construct-api/src/cloud",
         "crates/construct-model/src",
     ] {
-        for entry in std::fs::read_dir(format!("{root}/{folder}")).unwrap() {
-            files.push(entry.unwrap().path().display().to_string());
-        }
+        files_under(
+            std::path::Path::new(&format!("{root}/{folder}")),
+            &mut files,
+        );
     }
+    // The folders are read whole: a module's own folder (construct-api's `cloud/dimensions/`)
+    // is among them.
+    assert!(
+        files
+            .iter()
+            .any(|file| file.ends_with("cloud/dimensions/equalize.rs")),
+        "the files in a module's folder are read too"
+    );
     for file in files {
         let text = std::fs::read_to_string(&file).unwrap();
         for word in ["stand_in", "Boxes", "BoxGeometry", "shape.w", "BoxBody"] {

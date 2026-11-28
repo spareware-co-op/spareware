@@ -13,6 +13,7 @@ use axum::{Json, Router};
 use axum_extra::extract::CookieJar;
 use axum_extra::extract::cookie::{Cookie, SameSite};
 use construct_model::rows::LinkKind;
+use include_dir::{Dir, include_dir};
 use kit_accounts::SignInError;
 use kit_core::Id;
 use kit_store_tikv::{Files, Tikv};
@@ -113,6 +114,8 @@ pub fn routes(app: Shared) -> Router {
     Router::new()
         .route("/", get(page))
         .route("/connect.js", get(connect_script))
+        .route("/core/{*file}", get(core_module))
+        .route("/tools/{*file}", get(tool_module))
         .route("/view3d.js", get(view_script))
         .route("/connect.css", get(connect_style))
         .route("/shapes/construct_shapes.js", get(shapes_script))
@@ -192,6 +195,10 @@ pub fn routes(app: Shared) -> Router {
             get(shape),
         )
         .route(
+            "/api/projects/{project}/models/{model}/export/ifc",
+            get(crate::ifc_export::export_ifc),
+        )
+        .route(
             "/api/projects/{project}/teams/{team}/publish",
             post(publish),
         )
@@ -231,6 +238,26 @@ fn view_routes() -> Router<Shared> {
         .route(
             "/api/projects/{project}/models/{model}/views/{view}/dimensions",
             get(dimensions),
+        )
+        .route(
+            "/api/projects/{project}/models/{model}/views/{view}/overrides",
+            get(overrides),
+        )
+        .route(
+            "/api/projects/{project}/models/{model}/views/{view}/filters",
+            get(filters),
+        )
+        .route(
+            "/api/projects/{project}/models/{model}/view-templates",
+            get(view_templates),
+        )
+        .route(
+            "/api/projects/{project}/models/{model}/view-templates/{template}/graphics",
+            get(template_graphics),
+        )
+        .route(
+            "/api/projects/{project}/models/{model}/view-templates/{template}/filters",
+            get(filters),
         )
         .route("/api/projects/{project}/models/{model}/sheets", get(sheets))
         .route(
@@ -320,8 +347,32 @@ const FOREVER: (header::HeaderName, &str) = (
     "private, max-age=31536000, immutable",
 );
 
+/// The page's entry module: it loads the core and the tools (note A96-tool-architecture.md).
 async fn connect_script() -> impl IntoResponse {
     ([JAVASCRIPT], include_str!("../../app/connect.js"))
+}
+
+/// The page's core and its tools, each a module the entry imports by its path: embedded as two
+/// trees, so adding a tool's file adds no route here (build.rs rebuilds the server when one is added).
+static CORE: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../app/core");
+static TOOLS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../app/tools");
+
+/// A module of one of the trees, by its path in it; only `.js` files are served.
+fn module(tree: &'static Dir<'static>, file: &str) -> Response {
+    match tree.get_file(file) {
+        Some(found) if found.path().extension().is_some_and(|e| e == "js") => {
+            ([JAVASCRIPT], found.contents()).into_response()
+        }
+        _ => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn core_module(Path(file): Path<String>) -> Response {
+    module(&CORE, &file)
+}
+
+async fn tool_module(Path(file): Path<String>) -> Response {
+    module(&TOOLS, &file)
 }
 
 /// What the 3D view draws, as a module connect.js loads when the view opens.
@@ -704,6 +755,56 @@ async fn dimensions(
     Ok(Json(
         app.service
             .dimensions(&person, &id(&project)?, &id(&model)?, &id(&view)?)
+            .await?,
+    ))
+}
+
+async fn overrides(
+    State(app): State<Shared>,
+    Me(person): Me,
+    Path((project, model, view)): Path<(String, String, String)>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(
+        app.service
+            .overrides(&person, &id(&project)?, &id(&model)?, &id(&view)?)
+            .await?,
+    ))
+}
+
+/// The filters of a view or of a view template: the path says which (`views/<id>/filters` or
+/// `view-templates/<id>/filters`) and the answer says what it found.
+async fn filters(
+    State(app): State<Shared>,
+    Me(person): Me,
+    Path((project, model, owner)): Path<(String, String, String)>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(
+        app.service
+            .filters(&person, &id(&project)?, &id(&model)?, &id(&owner)?)
+            .await?,
+    ))
+}
+
+async fn view_templates(
+    State(app): State<Shared>,
+    Me(person): Me,
+    Path((project, model)): Path<(String, String)>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(
+        app.service
+            .view_templates(&person, &id(&project)?, &id(&model)?)
+            .await?,
+    ))
+}
+
+async fn template_graphics(
+    State(app): State<Shared>,
+    Me(person): Me,
+    Path((project, model, template)): Path<(String, String, String)>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(
+        app.service
+            .template_graphics(&person, &id(&project)?, &id(&model)?, &id(&template)?)
             .await?,
     ))
 }
