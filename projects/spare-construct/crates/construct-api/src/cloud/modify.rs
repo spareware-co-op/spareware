@@ -44,6 +44,7 @@
 use crate::cloud::elements::write_record;
 use crate::cloud::grids;
 use crate::cloud::hosting::{self, Which};
+use crate::cloud::tool::Tool;
 use construct_model::element::Element;
 use construct_model::keys::Place as ModelPlace;
 use construct_model::rows::Model;
@@ -78,6 +79,25 @@ pub const COMMANDS: [&str; 5] = [MOVE, COPY, ROTATE, MIRROR, ARRAY];
 #[must_use]
 pub fn is_command(cmd: &str) -> bool {
     COMMANDS.contains(&cmd)
+}
+
+/// The modify tool ([`Tool`]): moving, copying, turning, mirroring and arraying a selection, hosted
+/// elements with their hosts.
+pub struct ModifyTool;
+
+impl Tool for ModifyTool {
+    const NAME: &'static str = "modify";
+    const COMMANDS: &'static [&'static str] = &COMMANDS;
+
+    async fn apply<T: Txn>(
+        txn: &mut T,
+        project: &Id,
+        context: &kit_sync::Context<'_>,
+        edit: &Edit,
+        claim_ms: u64,
+    ) -> Result<Outcome, StoreError> {
+        apply(txn, project, context, edit, claim_ms).await
+    }
 }
 
 /// The arguments of every command here; each uses some of them.

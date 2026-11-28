@@ -108,4 +108,5 @@ tool::tools! {
     stairs::StairTool,
     curtains::CurtainTool,
     areas::AreaTool,
+    modify::ModifyTool,
 }
