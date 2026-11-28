@@ -572,6 +572,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
                 joined,
                 spaces,
                 reach,
+                areas,
             }) => {
                 let fed = hosts.iter().chain(&hosted).chain(&joined);
                 let touched = self
@@ -589,6 +590,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
                         &change.piece,
                         &spaces,
                         &reach,
+                        areas,
                         built,
                         walls,
                     )
@@ -628,13 +630,17 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
         }
         let levels: Vec<Id> = levels.into_iter().collect();
         let every = RoomReach::Walls(Touched::All);
-        self.rooms_around(txn, project, document, &read, &levels, &every, built, walls)
-            .await
+        self.rooms_around(
+            txn, project, document, &read, &levels, &every, false, built, walls,
+        )
+        .await
     }
 
     /// Builds again, one step deep, in key order, every room other than `changed` that stands on
-    /// one of `spaces` (the levels a changed wall or room was and is on) and that the change can
-    /// reach ([`RoomReach::takes`]): what it would come to is then what it is ([`rooms`]).
+    /// one of `spaces` (the levels a changed wall, room or room separation line was and is on) and
+    /// that the change can reach ([`RoomReach::takes`]): what it would come to is then what it is
+    /// ([`rooms`]). For a changed area or area boundary line (`areas`), the areas the same way
+    /// ([`Regenerator::areas_around`]).
     #[allow(
         clippy::too_many_arguments,
         reason = "the change, the rooms it reaches, and the pass's walls and bodies"
@@ -647,9 +653,15 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
         changed: &Id,
         spaces: &[Id],
         reach: &RoomReach,
+        areas: bool,
         built: &mut Vec<(Id, Id, Option<Id>)>,
         walls: &mut Documents,
     ) -> Result<(), StoreError> {
+        if areas {
+            return self
+                .areas_around(txn, project, document, changed, spaces, built, walls)
+                .await;
+        }
         if spaces.is_empty() {
             return Ok(());
         }
@@ -660,6 +672,58 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
                 if room.id != *changed && reach.takes(&room.id, changed, plan.loops.get(&room.id)) {
                     again.insert(room.id.clone());
                 }
+            }
+        }
+        self.dependents(txn, project, document, again.iter(), built, walls)
+            .await
+            .map(|_| ())
+    }
+
+    /// Builds again, one step deep, every area other than `changed` that stands on one of `spaces`
+    /// (the levels a changed area or area boundary line was and is on) or whose `reads` row lists
+    /// `changed` (a line its loop runs along), in key order of the kind index (piece A92).
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the change, the areas it reaches, and the pass's walls and bodies"
+    )]
+    async fn areas_around(
+        &self,
+        txn: &mut K::Txn,
+        project: &Id,
+        document: &Id,
+        changed: &Id,
+        spaces: &[Id],
+        built: &mut Vec<(Id, Id, Option<Id>)>,
+        walls: &mut Documents,
+    ) -> Result<(), StoreError> {
+        let Ok(kind) = Id::parse(construct_rooms::AREA_KIND) else {
+            return Ok(());
+        };
+        let mut again = Vec::new();
+        for (key, _) in txn.scan(&list::kind(project, document, &kind)).await? {
+            let Some(Place::Kind { element, .. }) = Place::parse(&key) else {
+                continue;
+            };
+            if element == *changed {
+                continue;
+            }
+            let place = Place::Built {
+                project: project.clone(),
+                document: document.clone(),
+                element: element.clone(),
+            };
+            let row: Option<BuiltElement> = read_row(txn, &place.key()).await?;
+            let on = row
+                .and_then(|row| row.level)
+                .is_some_and(|level| spaces.contains(&level));
+            let reads = Place::Reads {
+                project: project.clone(),
+                document: document.clone(),
+                element: element.clone(),
+            };
+            let listed: Option<Reads> = read_row(txn, &reads.key()).await?;
+            if on || listed.is_some_and(|r| r.reads(changed.as_str())) {
+                again.push(element);
             }
         }
         self.dependents(txn, project, document, again.iter(), built, walls)
@@ -780,6 +844,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
         let mut spaces: Vec<Id> = Vec::new();
         // Nothing stood here before: no outline, no point.
         let mut was = Was::Nothing;
+        let mut areas = false;
         if let Some(hash) = old.as_ref().map(|old| &old.input).or(before) {
             let record = kit_store::Place::Record {
                 project: project.clone(),
@@ -795,6 +860,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
             old_host = hosting::host_of(&before);
             was_shaft = is_shaft_record(&before);
             was = Was::of(&before, held);
+            areas = rooms::is_area_spatial(&before.kind);
             if rooms::is_spatial(&before.kind)
                 && let Some(level) = old.as_ref().and_then(|old| old.level.clone())
             {
@@ -831,6 +897,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
                     hosts,
                     hosted: ids(&hosted)?,
                     spaces,
+                    areas,
                     joined: ids(&joined_before.into_iter().collect::<Vec<_>>())?,
                     reach: was.gone(),
                 }),
@@ -942,6 +1009,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
                 hosts,
                 hosted: ids(&hosted)?,
                 spaces,
+                areas: areas || rooms::is_area_spatial(&element.kind),
                 joined: ids(&joined)?,
                 reach: was.reach(&element, now.as_ref(), point),
             }),
@@ -1038,9 +1106,12 @@ enum Fed {
         hosts: Vec<Id>,
         /// The elements hosted on it, in key order.
         hosted: Vec<Id>,
-        /// For a wall or a room ([`rooms::is_spatial`]), the levels it was and is on: the rooms
-        /// on them are built again.
+        /// For a wall, a room or a room separation line ([`rooms::is_spatial`]), the levels it was
+        /// and is on: the rooms on them are built again; for an area or an area boundary line
+        /// (`areas`), the areas on them.
         spaces: Vec<Id>,
+        /// Whether it is an area or an area boundary line ([`rooms::is_area_spatial`]).
+        areas: bool,
         /// The walls its joints read, before and now, in key order: a wall it meets, or met, is
         /// built again with it.
         joined: Vec<Id>,

@@ -174,6 +174,7 @@ function apply(entry, sent, got) {
     }
   }
   late.roomsAgain(entry.target, into, entry);
+  late.areasAgain(entry.target, into, entry);
   // A type, a parameter or a level changed, or may have: what the selected element reads may have
   // too, and so may what a recipe that reads records is filled with.
   const reads = READ_BY_RECIPES.test(entry.cmd) || UNDOING.has(entry.cmd);

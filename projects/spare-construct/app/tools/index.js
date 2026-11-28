@@ -12,6 +12,7 @@ import './architecture/wall.js';
 import './architecture/floor.js';
 import './architecture/roof.js';
 import './architecture/room.js';
+import './architecture/area.js';
 import './workshop/elements.js';
 import './architecture/grid.js';
 import './architecture/dimension.js';

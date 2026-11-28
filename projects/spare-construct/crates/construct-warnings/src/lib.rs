@@ -191,6 +191,8 @@ pub struct Model {
     pub walls: Vec<Wall>,
     /// Every room, with what became of it.
     pub rooms: Vec<Room>,
+    /// Every area, with what became of it (an area is found from its scheme's boundary lines).
+    pub areas: Vec<Room>,
     /// What the dimensions found, already measured: construct-dimensions' `measure` works each
     /// dimension out and its warnings are given here as they are (this crate depends on kit-core
     /// only, so it cannot measure). The rules asked list their kinds; a warning of a kind that is
@@ -246,6 +248,12 @@ pub const ROOM_NOT_ENCLOSED: Rule = Rule {
     severity: Severity::Warning,
     find: not_enclosed,
 };
+/// An area whose area boundary lines do not close round its point.
+pub const AREA_NOT_ENCLOSED: Rule = Rule {
+    kind: "area.not_enclosed",
+    severity: Severity::Warning,
+    find: area_not_enclosed,
+};
 /// A room placed in a space another room already holds.
 pub const ROOM_REDUNDANT: Rule = Rule {
     kind: "room.redundant",
@@ -267,11 +275,12 @@ pub const INSERT_CROSSES_JOINED_WALL: Rule = Rule {
 
 /// Every kind this crate finds, in this order. A tool registers the ones of its records (see
 /// the crate's header); a new kind here is one more constant, its function and its entry.
-pub const RULES: [Rule; 7] = [
+pub const RULES: [Rule; 8] = [
     DIMENSION_OUT_OF_RANGE,
     DIMENSION_REFERENCE_MISSING,
     DIMENSION_REFERENCE_PARALLEL,
     ROOM_NOT_ENCLOSED,
+    AREA_NOT_ENCLOSED,
     ROOM_REDUNDANT,
     WALL_OVERLAP,
     INSERT_CROSSES_JOINED_WALL,
@@ -301,6 +310,24 @@ fn not_enclosed(rule: &Rule, model: &Model) -> Vec<Warning> {
                 format!(
                     "{} is not enclosed: the walls round its point do not close",
                     capital(&room.who)
+                ),
+            )
+        })
+        .collect()
+}
+
+/// An area whose boundary lines do not close round its point. Its elements: the area.
+fn area_not_enclosed(rule: &Rule, model: &Model) -> Vec<Warning> {
+    model
+        .areas
+        .iter()
+        .filter(|area| area.state == RoomState::NotEnclosed)
+        .map(|area| {
+            rule.warn(
+                vec![area.id.clone()],
+                format!(
+                    "{} is not enclosed: the area boundary lines round its point do not close",
+                    capital(&area.who)
                 ),
             )
         })

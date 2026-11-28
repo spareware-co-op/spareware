@@ -13,7 +13,9 @@
 //! there for every category.
 
 use crate::error::ScheduleError;
-use construct_categories::{CategoryId, CategoryKind, CategoryTable, FLOORS, ROOFS, ROOMS, WALLS};
+use construct_categories::{
+    AREAS, CategoryId, CategoryKind, CategoryTable, FLOORS, ROOFS, ROOMS, WALLS,
+};
 use construct_params::{Definition, Holder, Kind, ProjectParams};
 use kit_core::Id;
 
@@ -152,11 +154,22 @@ pub const ROOM_AREA: Quantity = quantity(ROOMS, "room.area", "Area", Kind::Area)
 pub const ROOM_PERIMETER: Quantity = quantity(ROOMS, "room.perimeter", "Perimeter", Kind::Length);
 /// A room's volume.
 pub const ROOM_VOLUME: Quantity = quantity(ROOMS, "room.volume", "Volume", Kind::Volume);
+// An area's (job 14.6): its number and scheme are read from its record, the rest as a room's.
+/// An area's number, from its record.
+pub const AREA_NUMBER: Quantity = quantity(AREAS, "area.number", "Number", Kind::Text);
+/// An area's scheme, from its record.
+pub const AREA_SCHEME: Quantity = quantity(AREAS, "area.scheme", "Scheme", Kind::Text);
+/// What became of an area.
+pub const AREA_STATE: Quantity = quantity(AREAS, "area.state", "State", Kind::Text);
+/// An area's area.
+pub const AREA_AREA: Quantity = quantity(AREAS, "area.area", "Area", Kind::Area);
+/// An area's perimeter.
+pub const AREA_PERIMETER: Quantity = quantity(AREAS, "area.perimeter", "Perimeter", Kind::Length);
 
 /// Every quantity above, in this order. A tool registers the ones of its elements as its
 /// schedule fields (construct-api's tools, note A96), and a schedule is read against the ones it
 /// is handed ([`Basis::definition_among`]); this table is what the plain forms read.
-pub const QUANTITIES: [Quantity; 18] = [
+pub const QUANTITIES: [Quantity; 23] = [
     WALL_LENGTH,
     WALL_AREA,
     WALL_VOLUME,
@@ -175,6 +188,11 @@ pub const QUANTITIES: [Quantity; 18] = [
     ROOM_AREA,
     ROOM_PERIMETER,
     ROOM_VOLUME,
+    AREA_NUMBER,
+    AREA_SCHEME,
+    AREA_STATE,
+    AREA_AREA,
+    AREA_PERIMETER,
 ];
 
 /// What a document gives a schedule to read its fields against: its categories and its

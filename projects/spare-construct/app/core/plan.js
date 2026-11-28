@@ -37,6 +37,7 @@ function hint() {
   // The tool in use says what to do next (register.hints): the first that answers.
   const told = firstAnswer('hints', (entry) => entry.hint());
   if (told !== undefined) return told;
+  if (late.FLAT_TOOLS.includes(S.tool)) return late.flatHint();
   return 'Click an element to see its data. Drag it to move it: starting to work on it claims it for you.';
 }
 
@@ -170,6 +171,15 @@ function drawPlanNow() {
     const { el: e } = piece;
     const { x, y } = placementOf(e);
     const data = `class="element" data-id="${esc(e.id)}" data-x="${x}" data-y="${y}"`;
+    if (late.hiddenInThisView(e)) continue;
+    if (late.isArea(e)) {
+      shapes += late.areaInPlan(piece, data, scale);
+      continue;
+    }
+    if (late.isRoomLine(e) || late.isAreaLine(e)) {
+      shapes += late.lineInPlan(piece, data);
+      continue;
+    }
     // An element of a tool's own kind is drawn by its tool (register.elements); one marked
     // `unbuilt` (a room) even before it has a shape.
     const unbuilt = entries('elements').find((entry) => entry.unbuilt && entry.inPlan && entry.owns(e));
@@ -207,6 +217,7 @@ function drawPlanNow() {
   }
   // Over the elements: dimensions, then what a tool in use sketches.
   for (const layer of entries('layers')) if (layer.over) shapes += layer.over(scale);
+  shapes += late.lineSketch();
   const underDrawing = C.drawn?.svg && C.drawn.view === C.openView ? ' drawn' : '';
   canvas.innerHTML = `${entries('layers').map((layer) => (layer.note ? layer.note() : '')).join('')}<svg class="dw pan${underDrawing}${S.tool !== 'select' ? ' press' : ''}" viewBox="${viewBox(S.view)}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${esc(view?.name || '')}"><rect class="paper" x="-20000" y="-20000" width="80000" height="80000"/>${shapes}</svg>`;
   for (const entry of C.arriving.splice(0)) {
