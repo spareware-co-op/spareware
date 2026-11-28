@@ -80,5 +80,8 @@ pub fn clip(picture: &Picture, outline: &[ViewPoint]) -> Result<Picture, Drawing
         scale: picture.scale,
         hatches,
         strokes,
+        // What a view lays over its model (its detail items) is the caller's and is not cut: the
+        // caller lays it on after the crop, whole.
+        over: picture.over.clone(),
     })
 }

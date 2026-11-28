@@ -72,7 +72,7 @@ use construct_model::geometry::Recipe;
 use construct_params::{Angle, Definition, Holder, Kind, Length, Units, Value};
 use construct_regen::parameters::{self as records, TYPE_KIND};
 use construct_roofs::{is_roof, layers_of, roof_of, shape};
-use construct_slabs::{Ring, boundary_of, is_floor};
+use construct_slabs::{Ring, SlopeArrow, is_floor, shape_of};
 use construct_styles::{LineStyles, PatternId};
 use kit_core::Id;
 use kit_ops::{Change, Claim, Edit};
@@ -499,6 +499,8 @@ pub struct DetailListing {
     pub styles: Vec<StyleView>,
     /// The components of the library.
     pub library: Vec<RecipeView>,
+    /// The fill patterns a filled region may name, in order of name.
+    pub patterns: Vec<String>,
     /// Its detail lines, by ID.
     pub lines: Vec<LineView>,
     /// Its filled and masking regions, by ID.
@@ -742,6 +744,12 @@ pub async fn listing<R: Reader>(
                 name: r.name().to_owned(),
             })
             .collect(),
+        patterns: world
+            .fills
+            .patterns()
+            .iter()
+            .map(|p| p.name.clone())
+            .collect(),
         lines,
         regions,
         components,
@@ -755,10 +763,11 @@ pub async fn listing<R: Reader>(
 
 /// What the records say of one floor or roof, in plan and grid steps.
 enum Face {
-    /// A floor: its outer loop and its holes, flat.
+    /// A floor: its outer loop and its holes, and its slope arrow when it has one (flat when not).
     Floor {
         outer: Vec<[i64; 2]>,
         holes: Vec<Vec<[i64; 2]>>,
+        slope: Option<Fall>,
     },
     /// A roof: the flat pieces of its top face.
     Roof { pieces: Vec<Vec<[i64; 3]>> },
@@ -786,14 +795,47 @@ fn shift_of(record: &Element) -> Result<[i64; 2], String> {
     Ok([steps(record.placement.x)?, steps(record.placement.y)?])
 }
 
+/// A sloped floor's top face: the height `z` at `tail` and how it rises along `head - tail`, in plan
+/// and grid steps (construct-slabs' [`SlopeArrow::gradient`]).
+struct Fall {
+    tail: [i64; 2],
+    along: [i64; 2],
+    z: i64,
+    num: i128,
+    den: i128,
+}
+
+fn fall_of(arrow: &SlopeArrow, shift: [i64; 2]) -> Option<Fall> {
+    let (tail, head) = (arrow.tail(), arrow.head());
+    let (num, den) = arrow.gradient();
+    Some(Fall {
+        tail: corner_steps(tail.x, tail.y, shift)?,
+        along: [
+            head.x.checked_sub(tail.x)?,
+            head.y.checked_sub(tail.y)?,
+        ],
+        z: arrow.at_tail().steps(),
+        num,
+        den,
+    })
+}
+
 fn floor_face(record: &Element) -> Face {
     let shift = match shift_of(record) {
         Ok(shift) => shift,
         Err(why) => return Face::Unreadable(why),
     };
-    let boundary = match boundary_of(&record.recipe) {
-        Ok(boundary) => boundary,
+    let shape = match shape_of(&record.recipe) {
+        Ok(shape) => shape,
         Err(e) => return Face::Unreadable(e.to_string()),
+    };
+    let boundary = shape.boundary().clone();
+    let slope = match shape.slope() {
+        None => None,
+        Some(arrow) => match fall_of(arrow, shift) {
+            Some(fall) => Some(fall),
+            None => return Face::Unreadable("its slope is too far from the origin".to_owned()),
+        },
     };
     let ring = |ring: Ring| -> Option<Vec<[i64; 2]>> {
         boundary
@@ -809,7 +851,11 @@ fn floor_face(record: &Element) -> Face {
         .map(|i| ring(Ring::Hole(i)))
         .collect();
     match holes {
-        Some(holes) => Face::Floor { outer, holes },
+        Some(holes) => Face::Floor {
+            outer,
+            holes,
+            slope,
+        },
         None => Face::Unreadable("its boundary is too far from the origin".to_owned()),
     }
 }
@@ -928,15 +974,35 @@ impl Faces for Table {
             ))),
             Some(Face::Missing(why)) => Err(SlopeRefusal::Missing(why.clone())),
             Some(Face::Unreadable(why)) => Err(SlopeRefusal::Missing(format!("{face}: {why}"))),
-            Some(Face::Floor { outer, holes }) => {
+            Some(Face::Floor {
+                outer,
+                holes,
+                slope,
+            }) => {
                 let inside = construct_detailing::polygon_covers(outer, point)
                     && !holes
                         .iter()
                         .any(|hole| construct_detailing::polygon_covers_inside(hole, point));
                 if inside {
-                    Ok(Plane {
-                        through: [point[0], point[1], 0],
-                        normal: [0, 0, 1],
+                    // The top face: level, or rising along the slope arrow by `num / den` of the
+                    // arrow's own length (the plane through the tail, its normal pointing up).
+                    Ok(match slope {
+                        None => Plane {
+                            through: [point[0], point[1], 0],
+                            normal: [0, 0, 1],
+                        },
+                        Some(fall) => Plane {
+                            through: [fall.tail[0], fall.tail[1], fall.z],
+                            normal: [
+                                fall.num
+                                    .saturating_mul(i128::from(fall.along[0]))
+                                    .saturating_neg(),
+                                fall.num
+                                    .saturating_mul(i128::from(fall.along[1]))
+                                    .saturating_neg(),
+                                fall.den,
+                            ],
+                        },
                     })
                 } else {
                     Err(SlopeRefusal::OffFace(format!(
