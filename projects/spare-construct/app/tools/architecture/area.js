@@ -1,6 +1,7 @@
 // Tool: room separation lines, area schemes, area plans and areas.
 
 import { provide } from '../../core/late.js';
+import { register } from '../../core/registry.js';
 import { C, api, levelOf, modelUrl, say } from '../../core/state.js';
 import { drawBrowser } from '../../core/browser.js';
 import { nearestMm, refill, storedMm } from '../../core/shapes.js';
@@ -444,6 +445,11 @@ ACT.stacknewareaplan = () => {
     if (again) again.value = '';
   });
 };
+
+// The side panel's part for these, after the room's (register.palettes), and how they are picked:
+// picked, never dragged (register.elements, pickOnly), as a room and a stair are.
+register.palettes({ id: 'area', order: 55, palette: (piece) => flatPalette(piece) || undefined });
+register.elements({ id: 'area', order: 15, owns: isFlatThing, pickOnly: true });
 
 // What files loaded before this one use from it, bound once it has loaded.
 provide({
