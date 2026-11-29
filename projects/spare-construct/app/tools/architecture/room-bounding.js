@@ -54,11 +54,20 @@ function boundingRows(piece) {
   return `${html}</table>`;
 }
 
-CHG.roombounding = (input) => manage('element.bounding', { element: input.dataset.a, bounds: input.checked }, 'room-bounding');
-ACT.roomboundingclear = (button) => manage('element.bounding', { element: button.dataset.a, bounds: null }, 'room-bounding');
+// Each lets go of its control once sent, as the parameters' fields do, so the palette is drawn
+// again with the server's answer (it is not redrawn under a control that has the focus).
+CHG.roombounding = (input) => {
+  manage('element.bounding', { element: input.dataset.a, bounds: input.checked }, 'room-bounding');
+  input.blur();
+};
+ACT.roomboundingclear = (button) => {
+  manage('element.bounding', { element: button.dataset.a, bounds: null }, 'room-bounding');
+  button.blur();
+};
 CHG.roomboundingtype = (select) => {
   const bounds = select.value === 'yes' ? true : select.value === 'no' ? false : null;
   manage('type.bounding', { type: select.dataset.a, bounds }, 'room-bounding-type');
+  select.blur();
 };
 
 // What this tool plugs into the core with (core/registry.js; note A96-tool-architecture.md): its
