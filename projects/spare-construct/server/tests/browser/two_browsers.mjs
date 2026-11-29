@@ -7033,13 +7033,13 @@ console.log("\n   Doors at a wall's top, end and height");
 // nothing, and both builders take the same doors. Each body the pages build is the server's.
 await anna.keyboard.press('Escape');
 await ben.keyboard.press('Escape');
-await cwHome(anna);
-await cwHome(ben);
-// Both on the floor plan of Level 1, as the move section left them.
+// Both on the floor plan of Level 1 (the section before left them on Level 2's), in Architecture.
 for (const page of [anna, ben]) {
   await page.click('#browser [data-act="view"][data-a="l1"]');
   await page.waitForSelector('#pv-canvas g.element[data-id="D-101"]');
 }
+await cwHome(anna);
+await cwHome(ben);
 const oeKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
 // Clear ground on Anna's plan: the first place on a 250 mm grid, inside the plan's view, where
 // nothing that stands on the level (a wall, a door, a window, a column, a stair, a railing) comes
