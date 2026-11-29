@@ -20,6 +20,13 @@
 // into empty stores and starts the server before this test starts; SECTIONS_PLAN=1 only says
 // which state is wanted, and checks its stamp, so a refusal comes before anything is built.
 //
+// A person's page is not in the server's state: it holds which view it has open. After each section
+// the state also keeps, for each signed-in page, the view that page shows (the model view open in
+// its plan pane, else the floor plan or 3D view), and a started run opens the same view again on
+// the fresh page before its first section, as the full run has it at that point. Without that, a
+// section's reads of the open view (the plan, the dimensions) never happen in a started run, and
+// a fault that needs them passes alone and fails in the whole run.
+//
 // A saved state carries a stamp: the text of the test up to the end of its section, and the code
 // it was made from (SECTION_CODE, which the runner sets: the commit the branch last took from main,
 // and the engine). A state whose stamp is not the current one is refused, in words.
@@ -151,6 +158,7 @@ export async function runSections(testUrl) {
     return;
   }
   let kept = {};
+  let pageViews = {};
   if (first > 0) {
     const before = sections[first - 1];
     const folder = path.join(saveTo, stateName(before.index));
@@ -167,6 +175,9 @@ export async function runSections(testUrl) {
       say('but the test up to and including that section has changed since it was saved');
     }
     kept = JSON.parse(fs.readFileSync(path.join(folder, 'vars.json'), 'utf8'));
+    const pagesFile = path.join(folder, 'pages.json');
+    if (!fs.existsSync(pagesFile)) say("but it was saved before the pages' open views were kept with it");
+    pageViews = JSON.parse(fs.readFileSync(pagesFile, 'utf8'));
     // The runner restores the state into the empty stores and starts the server (it asks here
     // first, with SECTIONS_PLAN, so a refusal comes before anything is built or started).
     if (process.env.SECTIONS_PLAN) {
@@ -185,6 +196,8 @@ export async function runSections(testUrl) {
   const runText = sections.slice(first, last + 1).map((s) => source.slice(s.start, s.end)).join('\n');
   const mentioned = (name) => new RegExp(`(?<![\\w$.])${name.replace(/\$/g, '\\$')}(?![\\w$])`).test(runText);
 
+  // The signed-in pages the sections to run can use, which the cut-down sections keep.
+  const keptPages = [];
   // A section before the start, cut down to what later sections stand on.
   const cutDown = (section) => {
     let out = '';
@@ -200,6 +213,7 @@ export async function runSections(testUrl) {
         for (const d of node.declarations) {
           const own = source.slice(d.start, d.end);
           if (isFunction(d.init) || (isSignIn(d.init) && bindings(d.id).every(mentioned))) kept += `${node.kind} ${own};`;
+          if (isSignIn(d.init) && bindings(d.id).every(mentioned)) keptPages.push(...bindings(d.id));
           else for (const name of bindings(d.id)) parts.push(`${name} = __sections.kept[${JSON.stringify(name)}]`);
         }
         if (parts.length) kept += `let ${parts.join(', ')};`;
@@ -221,13 +235,26 @@ export async function runSections(testUrl) {
     return [...new Set(names)];
   };
 
+  // The pages signed in so far, for a state: every top-level name bound to a sign-in.
+  const signedIn = (upTo) => {
+    const names = [];
+    for (const s of sections.slice(0, upTo + 1)) {
+      for (const node of s.nodes) {
+        if (node.type !== 'VariableDeclaration') continue;
+        for (const d of node.declarations) if (isSignIn(d.init)) names.push(...bindings(d.id));
+      }
+    }
+    return [...new Set(names)];
+  };
+
   let text = source.slice(0, sections[0].start);
   for (const s of sections) {
+    if (s.index === first && first > 0) text += `await __sections.reopen({ ${keptPages.join(', ')} });`;
     if (s.index < first) text += cutDown(s);
     else if (s.index <= last) text += source.slice(s.start, s.end);
     else text += keepLines(source.slice(s.start, s.end));
     if (s.index >= first && s.index <= last) {
-      text += `await __sections.end(${s.index}, ${JSON.stringify(s.label)}, () => ({ ${declared(s.index).join(', ')} }));`;
+      text += `await __sections.end(${s.index}, ${JSON.stringify(s.label)}, () => ({ ${declared(s.index).join(', ')} }), () => ({ ${signedIn(s.index).join(', ')} }));`;
     }
   }
   text += source.slice(closing.start);
@@ -236,7 +263,25 @@ export async function runSections(testUrl) {
   globalThis.__sectionsChild = true;
   globalThis.__sections = {
     kept,
-    async end(index, label, values) {
+    // Opens on each kept page the view it showed when the state was saved (see the top of this file).
+    async reopen(pages) {
+      for (const [name, page] of Object.entries(pages)) {
+        const shows = pageViews[name];
+        if (!shows) continue;
+        if (shows.openView) {
+          const leaf = `#browser [data-act="stackview"][data-a="${shows.openView}"]`;
+          await page.waitForSelector(leaf);
+          await page.click(leaf);
+          await page.waitForFunction((id) => window.spare.openView === id && window.spare.drawn?.view === id, shows.openView);
+        } else if (shows.screen === 'plan' && ['l1', 'l2'].includes(shows.view)) {
+          await page.click(`#browser [data-act="view"][data-a="${shows.view}"]`);
+        } else if (shows.screen === '3d') {
+          await page.click('#browser [data-act="go"][data-a="3d"]');
+        }
+      }
+      note(`      -- each page shows the view it showed when the state was saved: ${JSON.stringify(pageViews)}`);
+    },
+    async end(index, label, values, pages) {
       const took = ((Date.now() - clock) / 1000).toFixed(1);
       console.log(`      -- section "${label}" took ${took} s`);
       if (saving) {
@@ -250,6 +295,12 @@ export async function runSections(testUrl) {
           if (keep) vars[k] = keep.value;
         }
         fs.writeFileSync(path.join(folder, 'vars.json'), JSON.stringify(vars));
+        const shown = {};
+        for (const [who, page] of Object.entries(pages())) {
+          if (page.isClosed()) continue;
+          shown[who] = await page.evaluate(() => ({ openView: window.spare.openView, screen: S.screen, view: S.view }));
+        }
+        fs.writeFileSync(path.join(folder, 'pages.json'), JSON.stringify(shown));
         execSync(`${process.env.STACK_SAVE} ${name}`, { stdio: 'inherit' });
         const meta = { index, label, code, testHash: sha(source.slice(0, sections[index].end)), savedAt: new Date().toISOString() };
         fs.writeFileSync(path.join(folder, 'meta.json'), JSON.stringify(meta, null, 1));
