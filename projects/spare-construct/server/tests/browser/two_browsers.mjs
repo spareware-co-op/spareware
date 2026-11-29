@@ -6877,11 +6877,13 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   check(mismatched.length === 0, `every body ${name}'s page built, the columns' included, matches the server's`);
 }
 console.log('\n   Curved walls, with a door along the arc');
-// Anna draws a curved wall in clear ground west of the building with the wall tool's Shape set to
-// an arc through three points: from (-2000, 1500) to (-2000, 5500) mm through (-2800, 3500) mm, so
-// round a centre at (100, 3500) mm, 2900 mm away. Ben's page has it, drawn by its facets round the
-// arc; Anna puts a door in it with the door tool at its middle, and Ben sees the door standing in
-// the wall, square to the arc there. Both browsers build the wall and the door as the server does.
+// Anna draws a curved wall in the clear strip west of the building, inside the plan as it is
+// zoomed to fit, with the wall tool's Shape set to an arc through three points: from (-1500, 1500)
+// to (-1500, 5500) mm through (-1900, 3500) mm, so round a centre at (3300, 3500) mm, 5200 mm
+// away (a 4000 mm chord bowed 400 mm: (2000^2 + 400^2) / 800), clockwise. Ben's page has it, drawn
+// by its facets round the arc; Anna puts a door in it with the door tool at its middle, and Ben
+// sees the door standing in the wall, square to the arc there. Both browsers build the wall and the
+// door as the server does.
 await roofHome(anna);
 await roofHome(ben);
 const arcKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
@@ -6892,7 +6894,7 @@ await anna.waitForSelector('#pv-side select[data-key="wall-shape"]');
 await anna.locator('#pv-side select[data-key="wall-shape"]').selectOption('three');
 await anna.waitForSelector('#hint:has-text("Curved wall")');
 await anna.locator('#pv-side select[data-key="wall-type"]').selectOption({ label: 'Concrete 200' });
-for (const [x, y] of [[-2000, 1500], [-2000, 5500], [-2800, 3500]]) {
+for (const [x, y] of [[-1500, 1500], [-1500, 5500], [-1900, 3500]]) {
   const at = await onPlan(anna, x, y);
   await anna.mouse.click(at.x, at.y);
 }
@@ -6910,7 +6912,7 @@ const arcCircle = await ben.evaluate((id) => {
   return { cx: mm(args.centre[0]), cy: mm(args.centre[1]), r: mm(args.radius), turn: args.turn };
 }, arcWall);
 check(
-  Math.abs(arcCircle.cx - 100) < 1 && Math.abs(arcCircle.cy - 3500) < 1 && Math.abs(arcCircle.r - 2900) < 1 && arcCircle.turn === 'right',
+  Math.abs(arcCircle.cx - 3300) < 1 && Math.abs(arcCircle.cy - 3500) < 1 && Math.abs(arcCircle.r - 5200) < 1 && arcCircle.turn === 'right',
   `Anna's curved wall is round (${arcCircle.cx}, ${arcCircle.cy}) mm, ${arcCircle.r} mm away, clockwise, and is in Ben's browser`,
 );
 // What a page draws of `id`: its outline's corners, each its distance from the arc's centre.
@@ -6931,13 +6933,14 @@ const arcRadii = (page, id) =>
 await ben.waitForFunction((id) => document.querySelector(`g.element[data-id="${id}"] polygon.body`), arcWall);
 const arcDrawn = await arcRadii(ben, arcWall);
 check(
-  arcDrawn.length > 20 && arcDrawn.every((r) => r > 2898 - 101 && r < 2902 + 101),
+  // The type is 225 mm thick about the arc: its faces 112.5 mm either side.
+  arcDrawn.length > 20 && arcDrawn.every((r) => r > 5200 - 114 && r < 5200 + 114),
   `Ben's plan draws the wall round its arc, ${arcDrawn.length} corners each between its faces' radii`,
 );
 
 // The door tool: the click is the middle of the door, at the arc's middle.
 await anna.click('#ribbon [data-act="dtool"][data-a="architecture:door"]');
-const arcDoorClick = await onPlan(anna, -2800, 3500);
+const arcDoorClick = await onPlan(anna, -1900, 3500);
 await anna.mouse.click(arcDoorClick.x, arcDoorClick.y);
 const arcDoorOn = (wall) =>
   [...window.spare.elements.values()].find((p) => p.el.recipe.op === 'door.single' && p.el.references?.[0]?.element === wall)?.el.id;
@@ -6945,16 +6948,16 @@ await ben.waitForFunction(arcDoorOn, arcWall);
 const arcDoor = await ben.evaluate(arcDoorOn, arcWall);
 await anna.keyboard.press('Escape');
 const arcAlong = await ben.evaluate((id) => window.spare.elements.get(id).el.props['@host.along'], arcDoor);
-// The arc's middle is 2900 x atan(2000 / 2100) = 2207 mm along it; the door's near jamb half its
+// The arc's middle is 5200 x atan(2000 / 4800) = 2053 mm along it; the door's near jamb half its
 // 900 mm before that.
 const arcAlongMm = Number(String(arcAlong).split(':').pop()) / 6400;
-check(Math.abs(arcAlongMm - (2207 - 450)) < 20, `Anna's door is in Ben's browser, ${arcAlongMm} mm along the arc`);
+check(Math.abs(arcAlongMm - (2053 - 450)) < 20, `Anna's door is in Ben's browser, ${arcAlongMm} mm along the arc`);
 for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   await page.waitForFunction((id) => document.querySelector(`g.element[data-id="${id}"] polygon.body`), arcDoor);
   // The door is straight: square to the arc at its middle, its corners within the wall's faces
-  // and the 35 mm its jambs stand off the arc (900^2 / 8 / 2900).
+  // and the 20 mm its jambs stand off the arc (900^2 / 8 / 5200).
   const radii = await arcRadii(page, arcDoor);
-  check(radii.every((r) => r > 2900 - 100 - 40 && r < 2900 + 100 + 40), `the door stands in the curved wall, every corner of it, in ${name}'s plan`);
+  check(radii.every((r) => r > 5200 - 113 - 25 && r < 5200 + 113 + 25), `the door stands in the curved wall, every corner of it, in ${name}'s plan`);
 }
 for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   for (const id of [arcWall, arcDoor]) {
