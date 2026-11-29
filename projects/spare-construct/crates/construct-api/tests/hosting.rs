@@ -105,7 +105,8 @@ impl Stack {
         let commands = ProjectCommands::new(store.clone(), access, 30_000, geometry.edition());
         let clock = Arc::new(Fixed(AtomicU64::new(1_000_000)));
         let orderers = Orderers::new(store.clone(), Arc::new(commands), clock.clone(), 50);
-        let regen = Regenerator::new(store.clone(), files.clone(), geometry);
+        let regen = Regenerator::new(store.clone(), files.clone(), geometry)
+            .with_bounds(construct_api::cloud::Tools::bounds());
         let mut txn = store.begin().await.unwrap();
         let project = Project {
             id: i("p"),
@@ -458,7 +459,8 @@ async fn replaying_the_log_from_empty_gives_the_same_bytes() {
         before.keys().any(|k| k.contains("/reads/")),
         "the hosts are listed"
     );
-    let fresh = Regenerator::new(stack.store.clone(), stack.files.clone(), Arc::new(Cutter));
+    let fresh = Regenerator::new(stack.store.clone(), stack.files.clone(), Arc::new(Cutter))
+        .with_bounds(construct_api::cloud::Tools::bounds());
     fresh.rebuild(&i("p")).await.unwrap();
     assert_eq!(stack.derived().await, before);
     assert_eq!(fresh.verify(&i("p")).await.unwrap(), 3);

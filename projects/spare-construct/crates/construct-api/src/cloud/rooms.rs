@@ -35,8 +35,9 @@
 //! one or the other. A room's base level and offset are changed by `level.tie`, as any element's.
 //!
 //! Refused, in words: an element of that ID; no level or one not in the model; a point in a wall,
-//! a curved wall on the level, a corner off the length grid or an area that is no whole number of
-//! square grid steps (construct-rooms' words); an upper limit at or below the base, none given or
+//! a curved wall on the level or an area that is no whole number of square grid steps
+//! (construct-rooms' words; a corner where two faces cross off the length grid is rounded once
+//! since job 6.3b, never refused); an upper limit at or below the base, none given or
 //! both; a blank name; a number that is blank or already used by another room (the room is named);
 //! an element that is not a room; text that is no length.
 //!
@@ -297,7 +298,14 @@ impl<T: Txn> Run<'_, T> {
     /// The document's walls and rooms as they are now, read the first time they are asked for.
     async fn plan(&mut self) -> Result<&mut Plan, StoreError> {
         if self.plan.is_none() {
-            let read = Plan::read(self.txn, self.project, self.document, At::Now).await?;
+            let read = Plan::read(
+                self.txn,
+                self.project,
+                self.document,
+                At::Now,
+                crate::cloud::Tools::bounds(),
+            )
+            .await?;
             self.plan = Some(read);
         }
         self.plan
@@ -758,7 +766,8 @@ impl<T: Txn> Run<'_, T> {
 
 /// The floors of the document as the volume reads them: each one's loops (its outer loop, its
 /// holes and what cuts it) and its top face and thickness as heights above the project's zero.
-/// A floor that does not build, stands on no level or has no thickness is not there.
+/// A floor that does not build, stands on no level, has no thickness or does not bound rooms (its
+/// Room Bounding, job 6.3b) is not there.
 async fn slabs_of<R: Reader>(
     reader: &mut R,
     project: &Id,
@@ -766,7 +775,14 @@ async fn slabs_of<R: Reader>(
     at: At,
 ) -> Result<Vec<Slab>, StoreError> {
     let mut slabs = Vec::new();
+    let bounds = crate::cloud::Tools::bounds();
     for floor in of_kind(reader, project, document, construct_slabs::FLOOR_KIND, at).await? {
+        let bounding =
+            construct_regen::rooms::bounding_at(reader, project, document, &floor, at, &bounds)
+                .await?;
+        if !bounding.is_some_and(|setting| setting.bounds) {
+            continue;
+        }
         let Ok(recipe) =
             construct_regen::levels::recipe_at(reader, project, document, &floor, at).await?
         else {
@@ -830,8 +846,10 @@ pub async fn view_of<R: Reader>(
     units: &Units,
     at: At,
 ) -> Result<Result<(Worked, RoomView), GeometryError>, StoreError> {
+    let bounds = crate::cloud::Tools::bounds();
     let mut worked =
-        match construct_regen::rooms::worked_at(reader, project, document, room, at).await? {
+        match construct_regen::rooms::worked_at(reader, project, document, room, at, bounds).await?
+        {
             Ok(worked) => worked,
             Err(e) => return Ok(Err(e)),
         };
@@ -870,7 +888,9 @@ async fn net_of<R: Reader>(
     else {
         return Ok(None);
     };
-    let Ok(found) = construct_regen::rooms::found_at(reader, project, document, room, at).await?
+    let bounds = crate::cloud::Tools::bounds();
+    let Ok(found) =
+        construct_regen::rooms::found_at(reader, project, document, room, at, bounds).await?
     else {
         return Ok(None);
     };

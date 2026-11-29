@@ -358,7 +358,8 @@ async fn the_server_runs_on_the_kernel_and_a_hosted_door_keeps_its_face() {
     let s = support::build(&store, &files, kernel.clone());
     seed(&store, &s).await.unwrap();
     let (anna, project, model) = (i("anna"), i("example-1"), i("arch-model"));
-    let regen = Regenerator::new(store.clone(), files.clone(), kernel.clone());
+    let regen = Regenerator::new(store.clone(), files.clone(), kernel.clone())
+        .with_bounds(construct_api::cloud::Tools::bounds());
     assert_eq!(regen.verify(&project).await.unwrap(), 26);
 
     let old = json!({
@@ -696,7 +697,8 @@ async fn two_doors_placed_through_commands_cut_their_wall_and_move_with_it() {
     );
 
     let before = derived(&store, &project).await;
-    let fresh = Regenerator::new(store.clone(), files.clone(), kernel.clone());
+    let fresh = Regenerator::new(store.clone(), files.clone(), kernel.clone())
+        .with_bounds(construct_api::cloud::Tools::bounds());
     fresh.rebuild(&project).await.unwrap();
     assert_eq!(derived(&store, &project).await, before);
     assert_eq!(fresh.verify(&project).await.unwrap(), 28);
@@ -732,7 +734,8 @@ async fn a_document_of_one_edition_is_reported_on_another() {
             }
             assert!(shown.display.is_none());
         }
-        let regen = Regenerator::new(store.clone(), files.clone(), opened_with);
+        let regen = Regenerator::new(store.clone(), files.clone(), opened_with)
+            .with_bounds(construct_api::cloud::Tools::bounds());
         assert_eq!(regen.verify(&project).await.unwrap(), 26);
     }
 }
@@ -937,7 +940,8 @@ async fn layered_walls_drawn_through_commands_are_built_one_solid_per_layer() {
     assert_eq!(again.built.result, thicker.built.result);
 
     let before = derived(&store, &project).await;
-    let fresh = Regenerator::new(store.clone(), files.clone(), kernel.clone());
+    let fresh = Regenerator::new(store.clone(), files.clone(), kernel.clone())
+        .with_bounds(construct_api::cloud::Tools::bounds());
     fresh.rebuild(&project).await.unwrap();
     assert_eq!(derived(&store, &project).await, before);
     // The seed's shapes (the site setout's five grids among them) and what this test drew.
@@ -1058,7 +1062,8 @@ async fn a_floor_drawn_through_commands_is_built_one_solid_per_layer() {
     assert_eq!(bounds, ([60_000, 0, -250], [64_000, 3000, 0]));
 
     let before = derived(&store, &project).await;
-    let fresh = Regenerator::new(store.clone(), files.clone(), kernel.clone());
+    let fresh = Regenerator::new(store.clone(), files.clone(), kernel.clone())
+        .with_bounds(construct_api::cloud::Tools::bounds());
     fresh.rebuild(&project).await.unwrap();
     assert_eq!(derived(&store, &project).await, before);
 }
@@ -1135,7 +1140,8 @@ async fn walls_drawn_to_meet_through_commands_are_joined_on_the_kernel() {
     assert_eq!(moved.built.input, first.built.input, "no wall was written");
 
     let before = derived(&store, &project).await;
-    let fresh = Regenerator::new(store.clone(), files.clone(), kernel.clone());
+    let fresh = Regenerator::new(store.clone(), files.clone(), kernel.clone())
+        .with_bounds(construct_api::cloud::Tools::bounds());
     fresh.rebuild(&project).await.unwrap();
     assert_eq!(derived(&store, &project).await, before);
     assert_eq!(fresh.verify(&project).await.unwrap(), 29);
@@ -1447,7 +1453,8 @@ async fn a_roof_drawn_through_commands_is_built_one_solid_per_layer() {
     );
 
     let before = derived(&store, &project).await;
-    let fresh = Regenerator::new(store.clone(), files.clone(), kernel.clone());
+    let fresh = Regenerator::new(store.clone(), files.clone(), kernel.clone())
+        .with_bounds(construct_api::cloud::Tools::bounds());
     fresh.rebuild(&project).await.unwrap();
     assert_eq!(derived(&store, &project).await, before);
 }
@@ -1512,7 +1519,8 @@ async fn a_stair_made_through_commands_is_built_one_solid_per_piece() {
     assert_eq!((bounds.0[1], bounds.1[1]), (-1100, 1100), "{bounds:?}");
 
     let before = derived(&store, &project).await;
-    let fresh = Regenerator::new(store.clone(), files.clone(), kernel.clone());
+    let fresh = Regenerator::new(store.clone(), files.clone(), kernel.clone())
+        .with_bounds(construct_api::cloud::Tools::bounds());
     fresh.rebuild(&project).await.unwrap();
     assert_eq!(derived(&store, &project).await, before);
 }
@@ -1629,7 +1637,8 @@ async fn a_window_placed_through_commands_cuts_its_wall_and_stands_in_it() {
     );
 
     let before = derived(&store, &project).await;
-    let fresh = Regenerator::new(store.clone(), files.clone(), kernel.clone());
+    let fresh = Regenerator::new(store.clone(), files.clone(), kernel.clone())
+        .with_bounds(construct_api::cloud::Tools::bounds());
     fresh.rebuild(&project).await.unwrap();
     assert_eq!(derived(&store, &project).await, before);
 }
@@ -2123,7 +2132,8 @@ async fn a_documents_own_family_is_built_and_reloaded_on_the_kernel() {
     assert_eq!(again.built.result, wide.built.result);
 
     let before = derived(&store, &project).await;
-    let fresh = Regenerator::new(store.clone(), files.clone(), kernel.clone());
+    let fresh = Regenerator::new(store.clone(), files.clone(), kernel.clone())
+        .with_bounds(construct_api::cloud::Tools::bounds());
     fresh.rebuild(&project).await.unwrap();
     assert_eq!(derived(&store, &project).await, before);
 }

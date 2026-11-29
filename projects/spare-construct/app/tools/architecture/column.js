@@ -10,6 +10,7 @@ import { canEdit, manage, newId, plural, problem } from '../../core/problems.js'
 import { heldClaim, hint, queueDraw, snap, toModel } from '../../core/plan.js';
 import { levelName, modelLevels } from '../project/levels.js';
 import { READ_ONLY, readOnlyTable } from './floor.js';
+import { boundingRows } from './room-bounding.js';
 
 // --- The column tool, and a column in the plan and the properties palette ---
 // A column is made by its type (chosen in the properties palette from the server's list: section and
@@ -466,6 +467,7 @@ function columnProperties(piece) {
     html += `<div class="note small" data-column-released>It stood on ${esc(info.released)}, which was deleted. It keeps its place as a point.</div>`;
   }
   html += problem('column-edit');
+  html += boundingRows(piece);
   if (view?.parameters.some((p) => p.from !== READ_ONLY)) html += parametersTable(view);
   if (view) {
     html += readOnlyTable(view);

@@ -138,6 +138,11 @@ pub struct FloorTool;
 
 impl Tool for FloorTool {
     const NAME: &'static str = "floor";
+    // Floors bound a room's volume unless a person says otherwise (job 6.3b).
+    const ROOM_BOUNDING: &'static [construct_rooms::Bounding] = &[construct_rooms::Bounding {
+        category: construct_categories::FLOORS,
+        default: true,
+    }];
     const COMMANDS: &'static [&'static str] = &COMMANDS;
     const GUARDS: &'static [&'static str] = &[ElementTool::NAME, ParamTool::NAME];
     const FIELDS: &'static [construct_schedules::Quantity] = &[
