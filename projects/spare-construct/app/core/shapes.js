@@ -487,8 +487,53 @@ async function loadPieces(model = C.model?.id, into = C.elements) {
   }
 }
 
+// A record is asked for by its hash after the entry that names it, and built here once it comes:
+// the entries after that one can be applied first, a deletion of the same piece among them. So the
+// page notes the log number of the last change it applied to each piece, a deletion included, in
+// each map of pieces (the open model's, each linked model's, each model's grids and planes), and a
+// load that a later change has overtaken is dropped: a piece deleted meanwhile stays deleted, and
+// an older record never replaces a newer one. (A curtain wall Anna deleted came back on a slow
+// runner when the record of Ben's redo, asked for before her delete, came after it.)
+const changedAt = new WeakMap();
+
+/** Notes that this page applied a change of piece `id` in `into` at log number `seq`. */
+function noteChange(into, id, seq) {
+  if (!changedAt.has(into)) changedAt.set(into, new Map());
+  const known = changedAt.get(into);
+  known.set(id, Math.max(known.get(id) ?? 0, seq));
+}
+
+/** Whether this page has applied a change of piece `id` in `into` after log number `seq`. */
+const overtaken = (into, id, seq) => (changedAt.get(into)?.get(id) ?? 0) > seq;
+
+// The loads on their way, by piece, in each map of pieces. A move is applied to the record the page
+// holds; while a load of a newer record is on its way, the held one is not that record, so a move
+// then loads the moved record whole instead (`loadingNow`).
+const loadsIn = new WeakMap();
+
+/** Whether a load of piece `id` into `into` is on its way. */
+const loadingNow = (into, id) => (loadsIn.get(into)?.get(id) ?? 0) > 0;
+
+function countLoad(into, id, by) {
+  if (!loadsIn.has(into)) loadsIn.set(into, new Map());
+  const loads = loadsIn.get(into);
+  const now = (loads.get(id) ?? 0) + by;
+  if (now > 0) loads.set(id, now);
+  else loads.delete(id);
+}
+
 async function loadPiece(model, id, hash, seq, into, mine = false) {
+  countLoad(into, id, 1);
+  try {
+    await loadRecord(model, id, hash, seq, into, mine);
+  } finally {
+    countLoad(into, id, -1);
+  }
+}
+
+async function loadRecord(model, id, hash, seq, into, mine) {
   const record = await api(`${modelUrl(model)}/record/${hash}`);
+  if (overtaken(into, id, seq)) return;
   // A type or the parameter table has no place in the plan: the properties palette reads them.
   if (!hasShape(record)) return;
   if (late.isWorkshop(record)) {
@@ -502,6 +547,7 @@ async function loadPiece(model, id, hash, seq, into, mine = false) {
   if (host) Object.assign(host, { stale: true, touched: Math.max(host.touched ?? 0, seq) });
   const fill = await fillOf(model, record);
   const answer = await shapeFor(model, record, into, fill);
+  if (overtaken(into, id, seq)) return;
   seatNote(id, fill);
   // A hosted element is built as its wall seats it once the wall is here (`seatFamilies`): a
   // placed family turned to stand in it, anything in a wall at an angle with its seat.
@@ -563,6 +609,6 @@ async function followTheLevel() {
 export {
   LAYERED, STEPS_PER_MM, alongOn, applying, around, buildHostAgain, buildOn, builderFor,
   compareCheckpoint, cutsIn, fillAgain, followTheLevel, fromStored, hostIdOf, hostOf, lineOf,
-  loadClaims, loadGeometry, loadLinks, loadPiece, loadPieces, nearestMm, outlineOf, partsOf,
-  placementOf, refill, seatAtAngle, shapeFor, steps, storedMm,
+  loadClaims, loadGeometry, loadLinks, loadPiece, loadPieces, loadingNow, nearestMm, noteChange,
+  outlineOf, overtaken, partsOf, placementOf, refill, seatAtAngle, shapeFor, steps, storedMm,
 };
