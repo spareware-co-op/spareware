@@ -7113,6 +7113,7 @@ await ben.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
 await ben.waitForTimeout(1500);
 for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   const mismatched = await page.evaluate(() => window.spare.mismatches);
+  if (mismatched.length) console.log(`      bodies that differ on ${name}'s page: ${JSON.stringify(mismatched).slice(0, 4000)}`);
   check(mismatched.length === 0, `every body ${name}'s page built, the room's and the walls' included, matches the server's`);
 }
 }
