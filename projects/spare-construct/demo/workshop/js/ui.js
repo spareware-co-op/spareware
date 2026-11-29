@@ -5,7 +5,6 @@
 
 import { WAITS, KINDS, MATERIALS, kindOf, sample, newFeature } from './model.js';
 import { buildPart, pose } from './build.js';
-import { createView } from './view3d.js';
 import { sheet } from './drawing.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -733,15 +732,25 @@ window.WorkshopFrame = {
 /* ---------- start ---------- */
 S.project = load();
 SpareIcons.install(ICONS);
-try { view = createView($('#v3d'), { onPick: (key) => {
-  if (!key) { S.sel = null; render(); return; }
-  if (S.mode === 'assembly') S.sel = { kind: 'instance', id: key };
-  else S.sel = { kind: 'feature', id: key };
+/* The 3D view loads three.js from a package host. It is loaded on its own and never gates the page: the history,
+   parameters, drawings and the geometry kernel's builder below do not wait for it, so a slow or unreachable host
+   leaves a Workshop that works and says why the 3D view is missing. */
+$('#v3d').innerHTML = '<p class="pad faint">The 3D view is loading.</p>';
+import('./view3d.js').then(({ createView }) => {
+  $('#v3d').innerHTML = '';
+  view = createView($('#v3d'), { onPick: (key) => {
+    if (!key) { S.sel = null; render(); return; }
+    if (S.mode === 'assembly') S.sel = { kind: 'instance', id: key };
+    else S.sel = { kind: 'feature', id: key };
+    render();
+  } });
+  shown = '';
   render();
-} }); } catch (e) {
-  $('#v3d').innerHTML = '<p class="pad faint">This browser cannot draw 3D (WebGL is off). The history, parameters and drawings still work.</p>';
+}).catch((e) => {
+  console.warn('Workshop: the 3D view did not load.', e);
+  $('#v3d').innerHTML = '<p class="pad faint">The 3D view did not load (WebGL is off, or its library could not be fetched). The history, parameters and drawings still work.</p>';
   view = null;
-}
+});
 render();
 // in the app: the open model's parts, once it has them, and every change to them after that
 if (LINK) { LINK.subscribe(linkChanged); linkChanged({}); }

@@ -26,9 +26,15 @@
 //! - `room`: one solid, its loop with its holes extruded from its base up to its upper limit, in
 //!   the child module `room` (job 5.4); its lengths are construct-params' steps
 //!   ([`crate::room_plan`]).
+//! - `column`: one solid, its ring extruded from its base up to its height, in the child module
+//!   `column` (job 14.7); its lengths are construct-params' steps ([`crate::column_plan`]).
 //! - `stair`: one solid per piece, each the solid construct-stairs worked out for it (a run's side
 //!   profile lofted across its width, a landing's outline extruded up), in the child module
 //!   `stair` (job 6.7); its points are construct-params' steps ([`crate::stair_plan`]).
+//! - `railing`: one solid per piece, each the sweep construct-railings worked out for it (a post's
+//!   or a baluster's profile extruded up, a rail's section lofted along its piece of line), in the
+//!   child module `railing` (job 14.2); its points are construct-params' steps
+//!   ([`crate::railing_plan`]).
 //! - `door.single`: a box in the wall's thickness, extruded the same way: a simple solid placed in
 //!   its opening, the old door kept for the documents that hold it. [`Extrusion::door`] is the one
 //!   place its shape is decided. In a wall at an angle it comes seated (construct-regen's
@@ -112,11 +118,13 @@
 //!   geom-solidcore, and the interim register's row for it), until lengths and meshes are on the
 //!   kernel's grid and the engine is the kernel's exact one.
 
+mod column;
 mod curtain;
 mod family;
 mod floor;
 mod layered;
 pub mod opening;
+mod railing;
 mod roof;
 mod room;
 mod seated;
@@ -778,7 +786,7 @@ fn edition_of(report: &EngineEdition, units: Units) -> Edition {
 ///
 /// As [`Geometry::build`] for a recipe it cannot build.
 pub fn names(recipe: &Recipe) -> Result<Vec<FaceName>, GeometryError> {
-    if construct_openings::is_void(recipe) {
+    if construct_openings::is_void(recipe) || crate::flat::is_flat(recipe) {
         return Ok(Vec::new());
     }
     if families::is_instance(recipe) {
@@ -798,9 +806,17 @@ pub fn names(recipe: &Recipe) -> Result<Vec<FaceName>, GeometryError> {
         let plan = crate::room_plan::RoomPlan::of(recipe)?;
         return room::names(op_id(recipe)?, &plan);
     }
+    if crate::column_plan::is_column(recipe) {
+        let plan = crate::column_plan::ColumnPlan::of(recipe)?;
+        return column::names(op_id(recipe)?, &plan);
+    }
     if crate::stair_plan::is_stair(recipe) {
         let plan = crate::stair_plan::StairPlan::of(recipe)?;
         return stair::names(op_id(recipe)?, &plan);
+    }
+    if crate::railing_plan::is_railing(recipe) {
+        let plan = crate::railing_plan::RailingPlan::of(recipe)?;
+        return railing::names(op_id(recipe)?, &plan);
     }
     if wall_plan::is_layered(recipe) {
         return layered::names(recipe, &Layered::of(recipe)?);
@@ -970,6 +986,34 @@ pub fn openings(
         .collect()
 }
 
+/// The walls whose joints with `host`, a filled layered wall with the elements `hosted` in it,
+/// this builder makes without for now: by ID, in the order its `joins` lists them. A wall at an
+/// angle with openings that is joined to others is built unjoined (the layered wall builder's
+/// header; interim, until piece A91 part 5 makes those joints), and the warnings name each joint
+/// from this. None for a wall along an axis, one with nothing hosted, one joined to none, or a
+/// host that is not a layered wall, on every edition alike.
+#[must_use]
+pub fn joints_built_unjoined(host: &Recipe, hosted: &[HostedAt<'_>]) -> Vec<String> {
+    if !wall_plan::is_layered(host) {
+        return Vec::new();
+    }
+    match Layered::of(host) {
+        Ok(wall) if layered::built_unjoined(&wall, hosted) => host
+            .args
+            .get(wall_plan::JOINS)
+            .and_then(|joins| joins.get("with"))
+            .and_then(Value::as_array)
+            .map(|with| {
+                with.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
 /// The builder over an engine: every shape is made by `E` through the kernel's engine seam.
 pub struct Kernel<E> {
     engine: Mutex<E>,
@@ -1072,9 +1116,10 @@ impl<E: Engine> Kernel<E> {
         self.band
     }
 
-    /// A floor, a roof, a stair, a placed family or a box seated in a wall at an angle, each built by
-    /// its own builder; `None` for any other recipe, which [`Kernel::build_hosting`] builds as a wall
-    /// or a box.
+    /// A floor, a roof, a stair, a railing, a placed family, a room, a column or a box seated in a
+    /// wall at an angle,
+    /// each built by its own builder; `None` for any other recipe, which [`Kernel::build_hosting`]
+    /// builds as a wall or a box.
     fn build_other_kind(
         &self,
         host: &Recipe,
@@ -1089,8 +1134,17 @@ impl<E: Engine> Kernel<E> {
         if crate::stair_plan::is_stair(host) {
             return Some(self.build_stair(host, hosted.len()));
         }
+        if crate::railing_plan::is_railing(host) {
+            return Some(self.build_railing(host, hosted.len()));
+        }
         if families::is_instance(host) {
             return Some(self.build_family(host, hosted));
+        }
+        if crate::room_plan::is_room(host) {
+            return Some(self.build_room(host, hosted.len()));
+        }
+        if crate::column_plan::is_column(host) {
+            return Some(self.build_column(host, hosted.len()));
         }
         if crate::curtain_plan::is_curtain(host) {
             return Some(self.build_curtain(host, hosted));
@@ -1152,9 +1206,6 @@ impl<E: Engine> Kernel<E> {
     ) -> Result<Built, GeometryError> {
         if let Some(built) = self.build_other_kind(host, hosted) {
             return built;
-        }
-        if crate::room_plan::is_room(host) {
-            return self.build_room(host, hosted.len());
         }
         if wall_plan::is_layered(host) {
             let wall = Layered::of(host)?;
@@ -1351,19 +1402,44 @@ impl<E: Engine> Kernel<E> {
     /// of no thickness has none), one for each panel with a slab and each mullion of a curtain wall
     /// ([`curtain::solids`]), each with its material and the plane of each named face, and
     /// for any other recipe the one [`Kernel::solid`] makes, with no material. A wall's openings
-    /// are not cut in them.
+    /// are not cut in them ([`Kernel::layers_hosting`] cuts them).
     ///
     /// # Errors
     ///
     /// As [`Kernel::solid`], and the plan's refusals for a layered wall.
     pub fn layers(&self, recipe: &Recipe) -> Result<Vec<LayerSolid<E::Solid>>, GeometryError> {
+        self.layers_hosting(recipe, &[])
+    }
+
+    /// [`Kernel::layers`], with the openings of the doors and placed families `hosted` in a layered
+    /// wall cut through each layer they reach, as [`Geometry::build_hosting`] cuts them. Anything
+    /// but a layered wall along an axis has the solids [`Kernel::layers`] gives: a wall at an angle
+    /// is whole here until a layer's solid takes its united cells (job 8.1's known gap).
+    ///
+    /// # Errors
+    ///
+    /// As [`Kernel::layers`], and the openings' refusals, each naming the hosted element and why.
+    pub fn layers_hosting(
+        &self,
+        recipe: &Recipe,
+        hosted: &[HostedAt<'_>],
+    ) -> Result<Vec<LayerSolid<E::Solid>>, GeometryError> {
         if wall_plan::is_layered(recipe) {
+            let hosted = on_grid(self.units, hosted)?;
             let wall = Layered::of(recipe)?;
             let mut engine = self
                 .engine
                 .lock()
                 .map_err(|_| fault("EngineUnavailable", "an earlier build stopped part way"))?;
-            return layered::solids(&mut *engine, recipe, &wall, self.units);
+            return layered::solids_hosting(
+                &mut *engine,
+                recipe,
+                &wall,
+                &hosted,
+                self.units,
+                self.band,
+                &*self.families,
+            );
         }
         if crate::curtain_plan::is_curtain(recipe) {
             let plan = crate::curtain_plan::CurtainPlan::of(recipe)?;
@@ -1457,6 +1533,9 @@ impl<E: Engine + Send + 'static> Geometry for Kernel<E> {
         }
         if let Some(void) = crate::voids::build(recipe) {
             return void;
+        }
+        if let Some(flat) = crate::flat::build(recipe) {
+            return flat;
         }
         self.build_hosting(recipe, &[])
     }

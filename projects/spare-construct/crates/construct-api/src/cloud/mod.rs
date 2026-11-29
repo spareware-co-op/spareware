@@ -19,6 +19,8 @@
 //!   same log.
 //! - [`walls`]: wall types and their layers, and drawing layered walls of them, through the same
 //!   log.
+//! - [`columns`]: column types and columns (at a point or where grid lines cross, by level and
+//!   height), placed, retyped, moved, turned and deleted, through the same log.
 //! - [`floors`]: floor types and their layers, and floors drawn from a boundary, through the same
 //!   log.
 //! - [`roofs`]: roof types and their layers, and roofs on a rectangle (flat, mono-pitch and gable),
@@ -27,8 +29,12 @@
 //!   line or embedded in a wall, their grid lines, segments and panels, through the same log.
 //! - [`rooms`]: placing and changing rooms (a point, a name, a number, an upper limit), through the
 //!   same log.
+//! - [`areas`]: area schemes, area boundary lines and areas, and the area plan views that show them,
+//!   through the same log.
 //! - [`stairs`]: making and changing stairs laid out by rules (width, direction, runs and
 //!   landings), through the same log.
+//! - [`railings`]: making and changing railings along a sketched path or on a stair (type, path,
+//!   side), through the same log.
 //! - [`views`]: making and changing views (plans, sections, elevations), through the same log.
 //! - [`warnings`]: the problems a model holds (a room not enclosed, two walls overlapping, a
 //!   dimension's reference that is gone), read-only
@@ -36,15 +42,20 @@
 //! - [`schedules`]: making and changing schedules (a category, fields, filters, sorting), and the
 //!   read of their rows, through the same log.
 //! - [`sheets`]: sheets, the viewports on them and their alignments, through the same log.
+//! - [`modify`]: moving, copying, turning, mirroring and arraying a selection, hosted elements
+//!   with their hosts, through the same log.
 //! - [`dimensions`]: linear dimensions bound to references, and the listing of a view's dimensions
 //!   with their values worked out, through the same log.
 //! - [`undo`]: undo and redo, as new entries in the same log that reverse a person's own steps.
 //! - [`transaction`]: every command fully applies or fully rolls back.
 //! - [`spaces`]: models, packages, bridges and links.
 //! - [`directory`]: hubs, projects and teams, in the directory's log.
-//! - [`commands`]: a project's commands, each behind Cedar.
+//! - [`commands`]: a project's commands, each behind Cedar; a tool's are run through [`Tools`].
+//! - [`tool`]: the contract every tool of the commands meets, and the one ordered list of them.
 
 pub mod access;
+pub mod areas;
+pub mod columns;
 pub mod commands;
 pub mod curtains;
 pub mod dimensions;
@@ -57,14 +68,17 @@ pub mod hosting;
 pub mod ifc;
 pub mod levels;
 pub mod loading;
+pub mod modify;
 pub mod openings;
 pub mod params;
+pub mod railings;
 pub mod roofs;
 pub mod rooms;
 pub mod schedules;
 pub mod sheets;
 pub mod spaces;
 pub mod stairs;
+pub mod tool;
 pub mod transaction;
 pub mod undo;
 pub mod view_templates;
@@ -74,3 +88,33 @@ pub mod warnings;
 
 pub use access::{Access, POLICY, SCHEMA, Target};
 pub use commands::ProjectCommands;
+pub use tool::Tool;
+
+// The one list of the tools, in order ([`tool`]; note A96). A new tool adds its `pub mod` line
+// above and its line at the end here, and nothing else outside its own module.
+tool::tools! {
+    elements::ElementTool,
+    params::ParamTool,
+    undo::UndoTool,
+    grids::GridTool,
+    levels::LevelTool,
+    views::ViewTool,
+    schedules::ScheduleTool,
+    dimensions::DimensionTool,
+    sheets::SheetTool,
+    families::FamilyTool,
+    loading::LoadingTool,
+    openings::OpeningTool,
+    hosting::HostingTool,
+    rooms::RoomTool,
+    floors::FloorTool,
+    floors::FloorShapeTool,
+    walls::WallTool,
+    roofs::RoofTool,
+    columns::ColumnTool,
+    stairs::StairTool,
+    railings::RailingTool,
+    curtains::CurtainTool,
+    areas::AreaTool,
+    modify::ModifyTool,
+}

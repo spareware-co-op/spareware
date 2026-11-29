@@ -83,7 +83,10 @@ impl FromRequestParts<Shared> for Me {
         let jar = CookieJar::from_headers(&parts.headers);
         let cookie = jar.get(COOKIE).ok_or(ApiError(Refusal::SignIn))?;
         let person = app.service.accounts.session(cookie.value()).await?;
-        person.map(Me).ok_or(ApiError(Refusal::SignIn))
+        let me = person.map(Me).ok_or(ApiError(Refusal::SignIn))?;
+        // The request's lines carry the account, so a person's report finds only their own.
+        tracing::Span::current().record("person", me.0.as_str());
+        Ok(me)
     }
 }
 
@@ -103,14 +106,23 @@ fn type_routes() -> Router<Shared> {
             get(roof_types),
         )
         .route(
+            "/api/projects/{project}/models/{model}/columns",
+            get(columns),
+        )
+        .route(
             "/api/projects/{project}/models/{model}/curtain-types",
             get(curtain_types),
         )
 }
 
-/// Every page and API route, each a handler over the app.
-#[allow(clippy::too_many_lines, reason = "one entry per route")]
+/// Every page and API route, each a handler over the app, each request with its ID
+/// ([`crate::recent`]).
 pub fn routes(app: Shared) -> Router {
+    crate::recent::with_request_ids(all_routes(app))
+}
+
+#[allow(clippy::too_many_lines, reason = "one entry per route")]
+fn all_routes(app: Shared) -> Router {
     Router::new()
         .route("/", get(page))
         .route("/connect.js", get(connect_script))
@@ -173,7 +185,12 @@ pub fn routes(app: Shared) -> Router {
             get(families),
         )
         .route("/api/projects/{project}/models/{model}/rooms", get(rooms))
+        .route("/api/projects/{project}/models/{model}/areas", get(areas))
         .route("/api/projects/{project}/models/{model}/stairs", get(stairs))
+        .route(
+            "/api/projects/{project}/models/{model}/railings",
+            get(railings),
+        )
         .route(
             "/api/projects/{project}/models/{model}/warnings",
             get(warnings),
@@ -215,11 +232,12 @@ pub fn routes(app: Shared) -> Router {
             get(package_file),
         )
         .route("/ws/{project}", get(ws::upgrade))
+        .merge(crate::report::routes())
         .with_state(app)
 }
 
-/// A model's views: the list, what one shows, its plan as the server draws it, its graphics rules
-/// and its dimensions; and its sheets.
+/// A model's views: the list, what one shows, its plan, section or elevation as the server
+/// draws it, its graphics rules and its dimensions; and its sheets.
 fn view_routes() -> Router<Shared> {
     Router::new()
         .route("/api/projects/{project}/models/{model}/views", get(views))
@@ -230,6 +248,10 @@ fn view_routes() -> Router<Shared> {
         .route(
             "/api/projects/{project}/models/{model}/views/{view}/plan",
             get(plan),
+        )
+        .route(
+            "/api/projects/{project}/models/{model}/views/{view}/section",
+            get(section),
         )
         .route(
             "/api/projects/{project}/models/{model}/views/{view}/graphics",
@@ -845,6 +867,18 @@ async fn plan(
     ))
 }
 
+async fn section(
+    State(app): State<Shared>,
+    Me(person): Me,
+    Path((project, model, view)): Path<(String, String, String)>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(
+        app.service
+            .section(&person, &id(&project)?, &id(&model)?, &id(&view)?)
+            .await?,
+    ))
+}
+
 async fn floor_types(
     State(app): State<Shared>,
     Me(person): Me,
@@ -853,6 +887,18 @@ async fn floor_types(
     Ok(Json(
         app.service
             .floor_types(&person, &id(&project)?, &id(&model)?)
+            .await?,
+    ))
+}
+
+async fn columns(
+    State(app): State<Shared>,
+    Me(person): Me,
+    Path((project, model)): Path<(String, String)>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(
+        app.service
+            .columns(&person, &id(&project)?, &id(&model)?)
             .await?,
     ))
 }
@@ -881,6 +927,18 @@ async fn stairs(
     ))
 }
 
+async fn railings(
+    State(app): State<Shared>,
+    Me(person): Me,
+    Path((project, model)): Path<(String, String)>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(
+        app.service
+            .railings(&person, &id(&project)?, &id(&model)?)
+            .await?,
+    ))
+}
+
 async fn curtain_types(
     State(app): State<Shared>,
     Me(person): Me,
@@ -901,6 +959,18 @@ async fn rooms(
     Ok(Json(
         app.service
             .rooms(&person, &id(&project)?, &id(&model)?)
+            .await?,
+    ))
+}
+
+async fn areas(
+    State(app): State<Shared>,
+    Me(person): Me,
+    Path((project, model)): Path<(String, String)>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(
+        app.service
+            .areas(&person, &id(&project)?, &id(&model)?)
             .await?,
     ))
 }

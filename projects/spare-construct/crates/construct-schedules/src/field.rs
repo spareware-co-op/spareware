@@ -1,11 +1,14 @@
 //! A field: one column a schedule can show, filter on or sort by, and what a category has of them.
 //!
-//! A field is one of four things, each with one stored spelling ([`Field::key`]):
+//! A field is one of five things, each with one stored spelling ([`Field::key`]):
 //! - `name`: the element's own name, text;
 //! - `type`: the name of the element's type, text, empty when it has none;
 //! - `parameter:<id>`: a parameter by its definition's permanent ID, of any kind;
 //! - `quantity:<name>`: a read-only quantity the product works out of an element and never
-//!   stores, by the name it shows it under (`Area`, `Volume`...). [`QUANTITIES`] lists them.
+//!   stores, by the name it shows it under (`Area`, `Volume`...). [`QUANTITIES`] lists them;
+//! - `calculated:<name>`: a formula over the schedule's other fields, kept in the schedule
+//!   ([`crate::Calculated`]) and worked out for each row; only a schedule knows what it is, so
+//!   [`Basis::definition`] has none for it and [`crate::Schedule::definition`] has.
 //!
 //! What a category has ([`Basis::definition`]) is decided by the document: a parameter is there
 //! when its binding gives it to the category (construct-params' `parameters_of`), a quantity when
@@ -13,7 +16,9 @@
 //! there for every category.
 
 use crate::error::ScheduleError;
-use construct_categories::{CategoryId, CategoryKind, CategoryTable, FLOORS, ROOFS, ROOMS, WALLS};
+use construct_categories::{
+    AREAS, CategoryId, CategoryKind, CategoryTable, FLOORS, ROOFS, ROOMS, SHEETS, VIEWS, WALLS,
+};
 use construct_params::{Definition, Holder, Kind, ProjectParams};
 use kit_core::Id;
 
@@ -33,6 +38,8 @@ pub enum Field {
     Parameter(Id),
     /// A read-only quantity, by its name.
     Quantity(String),
+    /// A calculated field of the schedule, by its name.
+    Calculated(String),
 }
 
 impl Field {
@@ -44,6 +51,7 @@ impl Field {
             Self::Type => "type".to_owned(),
             Self::Parameter(id) => format!("parameter:{id}"),
             Self::Quantity(name) => format!("quantity:{name}"),
+            Self::Calculated(name) => format!("calculated:{name}"),
         }
     }
 
@@ -61,12 +69,16 @@ impl Field {
                     Self::Parameter(Id::parse(id).map_err(|_| bad())?)
                 } else if let Some(name) = key.strip_prefix("quantity:") {
                     Self::Quantity(name.to_owned())
+                } else if let Some(name) = key.strip_prefix("calculated:") {
+                    Self::Calculated(name.to_owned())
                 } else {
                     return Err(bad());
                 }
             }
         };
-        if field.key() == key && !matches!(&field, Self::Quantity(name) if name.is_empty()) {
+        if field.key() == key
+            && !matches!(&field, Self::Quantity(name) | Self::Calculated(name) if name.is_empty())
+        {
             Ok(field)
         } else {
             Err(bad())
@@ -112,25 +124,115 @@ const fn quantity(
 /// Not here: a roof's pitch (its kind is a slope or an angle by how the roof is set, which a
 /// field's kind cannot follow) and a floor's, roof's or wall's per-layer volumes and masses
 /// (their number follows the type's layers).
-pub const QUANTITIES: [Quantity; 18] = [
-    quantity(WALLS, "wall.length", "Length", Kind::Length),
-    quantity(WALLS, "wall.area", "Area", Kind::Area),
-    quantity(WALLS, "wall.volume", "Volume", Kind::Volume),
-    quantity(FLOORS, "floor.area", "Area", Kind::Area),
-    quantity(FLOORS, "floor.perimeter", "Perimeter", Kind::Length),
-    quantity(FLOORS, "floor.thickness", "Thickness", Kind::Length),
-    quantity(FLOORS, "floor.volume", "Volume", Kind::Volume),
-    quantity(FLOORS, "floor.mass", "Mass (kg)", Kind::Number),
-    quantity(ROOFS, "roof.area", "Area", Kind::Area),
-    quantity(ROOFS, "roof.slope-area", "Slope area", Kind::Area),
-    quantity(ROOFS, "roof.thickness", "Thickness", Kind::Length),
-    quantity(ROOFS, "roof.volume", "Volume", Kind::Volume),
-    quantity(ROOFS, "roof.mass", "Mass (kg)", Kind::Number),
-    quantity(ROOFS, "roof.ridge-height", "Ridge height", Kind::Length),
-    quantity(ROOMS, "room.state", "State", Kind::Text),
-    quantity(ROOMS, "room.area", "Area", Kind::Area),
-    quantity(ROOMS, "room.perimeter", "Perimeter", Kind::Length),
-    quantity(ROOMS, "room.volume", "Volume", Kind::Volume),
+///
+/// The sheet list and the view list are schedules of the sheets and views categories: a sheet has
+/// its number, paper and how many views and schedules stand on it, and a view its kind, its scale
+/// as the `n` of 1:n, its detail level and the number of the sheet it stands on (empty when it is
+/// on none). The sheet's and the view's own parameters are the category's parameters as for any
+/// element. There are no revisions in the model yet, so there is no revision list: it waits for
+/// the job that makes them.
+/// A wall's reference line's length.
+pub const WALL_LENGTH: Quantity = quantity(WALLS, "wall.length", "Length", Kind::Length);
+/// A wall's one-face area, openings taken out.
+pub const WALL_AREA: Quantity = quantity(WALLS, "wall.area", "Area", Kind::Area);
+/// A wall's volume, openings taken out and joints made.
+pub const WALL_VOLUME: Quantity = quantity(WALLS, "wall.volume", "Volume", Kind::Volume);
+/// A floor's area.
+pub const FLOOR_AREA: Quantity = quantity(FLOORS, "floor.area", "Area", Kind::Area);
+/// A floor's perimeter.
+pub const FLOOR_PERIMETER: Quantity =
+    quantity(FLOORS, "floor.perimeter", "Perimeter", Kind::Length);
+/// A floor's thickness.
+pub const FLOOR_THICKNESS: Quantity =
+    quantity(FLOORS, "floor.thickness", "Thickness", Kind::Length);
+/// A floor's volume.
+pub const FLOOR_VOLUME: Quantity = quantity(FLOORS, "floor.volume", "Volume", Kind::Volume);
+/// A floor's mass in kilograms.
+pub const FLOOR_MASS: Quantity = quantity(FLOORS, "floor.mass", "Mass (kg)", Kind::Number);
+/// A roof's area.
+pub const ROOF_AREA: Quantity = quantity(ROOFS, "roof.area", "Area", Kind::Area);
+/// A roof's area along its slopes.
+pub const ROOF_SLOPE_AREA: Quantity = quantity(ROOFS, "roof.slope-area", "Slope area", Kind::Area);
+/// A roof's thickness.
+pub const ROOF_THICKNESS: Quantity = quantity(ROOFS, "roof.thickness", "Thickness", Kind::Length);
+/// A roof's volume.
+pub const ROOF_VOLUME: Quantity = quantity(ROOFS, "roof.volume", "Volume", Kind::Volume);
+/// A roof's mass in kilograms.
+pub const ROOF_MASS: Quantity = quantity(ROOFS, "roof.mass", "Mass (kg)", Kind::Number);
+/// A roof's ridge height.
+pub const ROOF_RIDGE_HEIGHT: Quantity =
+    quantity(ROOFS, "roof.ridge-height", "Ridge height", Kind::Length);
+/// What became of a room.
+pub const ROOM_STATE: Quantity = quantity(ROOMS, "room.state", "State", Kind::Text);
+/// A room's area.
+pub const ROOM_AREA: Quantity = quantity(ROOMS, "room.area", "Area", Kind::Area);
+/// A room's perimeter.
+pub const ROOM_PERIMETER: Quantity = quantity(ROOMS, "room.perimeter", "Perimeter", Kind::Length);
+/// A room's volume.
+pub const ROOM_VOLUME: Quantity = quantity(ROOMS, "room.volume", "Volume", Kind::Volume);
+/// An area's number, from its record.
+pub const AREA_NUMBER: Quantity = quantity(AREAS, "area.number", "Number", Kind::Text);
+/// An area's scheme, from its record.
+pub const AREA_SCHEME: Quantity = quantity(AREAS, "area.scheme", "Scheme", Kind::Text);
+/// What became of an area.
+pub const AREA_STATE: Quantity = quantity(AREAS, "area.state", "State", Kind::Text);
+/// An area's area.
+pub const AREA_AREA: Quantity = quantity(AREAS, "area.area", "Area", Kind::Area);
+/// An area's perimeter.
+pub const AREA_PERIMETER: Quantity = quantity(AREAS, "area.perimeter", "Perimeter", Kind::Length);
+/// A sheet's number.
+pub const SHEET_NUMBER: Quantity = quantity(SHEETS, "sheet.number", "Number", Kind::Text);
+/// A sheet's paper.
+pub const SHEET_PAPER: Quantity = quantity(SHEETS, "sheet.paper", "Paper", Kind::Text);
+/// How many views stand on a sheet.
+pub const SHEET_VIEWS: Quantity = quantity(SHEETS, "sheet.views", "Views placed", Kind::Whole);
+/// How many schedules stand on a sheet.
+pub const SHEET_SCHEDULES: Quantity =
+    quantity(SHEETS, "sheet.schedules", "Schedules placed", Kind::Whole);
+/// A view's kind.
+pub const VIEW_KIND: Quantity = quantity(VIEWS, "view.kind", "Kind", Kind::Text);
+/// A view's scale, as the `n` of 1:n.
+pub const VIEW_SCALE: Quantity = quantity(VIEWS, "view.scale", "Scale", Kind::Whole);
+/// A view's detail level.
+pub const VIEW_DETAIL: Quantity = quantity(VIEWS, "view.detail", "Detail level", Kind::Text);
+/// The number of the sheet a view stands on.
+pub const VIEW_SHEET: Quantity = quantity(VIEWS, "view.sheet", "On sheet", Kind::Text);
+
+/// Every quantity above, in this order. A tool registers the ones of its elements as its schedule
+/// fields (construct-api's tools, note A96), and a schedule is read against the ones its
+/// [`Basis`] is handed (construct-api hands every tool's); this table is the built-in tools' own.
+pub const QUANTITIES: [Quantity; 31] = [
+    WALL_LENGTH,
+    WALL_AREA,
+    WALL_VOLUME,
+    FLOOR_AREA,
+    FLOOR_PERIMETER,
+    FLOOR_THICKNESS,
+    FLOOR_VOLUME,
+    FLOOR_MASS,
+    ROOF_AREA,
+    ROOF_SLOPE_AREA,
+    ROOF_THICKNESS,
+    ROOF_VOLUME,
+    ROOF_MASS,
+    ROOF_RIDGE_HEIGHT,
+    ROOM_STATE,
+    ROOM_AREA,
+    ROOM_PERIMETER,
+    ROOM_VOLUME,
+    AREA_NUMBER,
+    AREA_SCHEME,
+    AREA_STATE,
+    AREA_AREA,
+    AREA_PERIMETER,
+    SHEET_NUMBER,
+    SHEET_PAPER,
+    SHEET_VIEWS,
+    SHEET_SCHEDULES,
+    VIEW_KIND,
+    VIEW_SCALE,
+    VIEW_DETAIL,
+    VIEW_SHEET,
 ];
 
 /// What a document gives a schedule to read its fields against: its categories and its
@@ -141,6 +243,9 @@ pub struct Basis<'a> {
     pub categories: &'a CategoryTable,
     /// The document's parameter table.
     pub params: &'a ProjectParams,
+    /// The quantities its categories have: construct-api hands every tool's schedule fields
+    /// ([`QUANTITIES`] are the built-in tools' own).
+    pub quantities: &'a [Quantity],
 }
 
 fn builtin(id: &str, name: &str) -> Option<Definition> {
@@ -157,7 +262,8 @@ impl Basis<'_> {
         Some(found.parent.unwrap_or(found.id))
     }
 
-    /// Whether a schedule may list this category: it exists and holds model elements or datums.
+    /// Whether a schedule may list this category: it exists and holds model elements or datums,
+    /// or it is the sheets or the views (the sheet list and the view list).
     ///
     /// # Errors
     /// [`ScheduleError::UnknownCategory`] or [`ScheduleError::NotListable`].
@@ -167,6 +273,7 @@ impl Basis<'_> {
             .get(category)
             .ok_or(ScheduleError::UnknownCategory(category))?;
         match found.kind {
+            _ if found.id == SHEETS || found.id == VIEWS => Ok(()),
             CategoryKind::Model | CategoryKind::Datum => Ok(()),
             _ => Err(ScheduleError::NotListable {
                 category: found.name,
@@ -206,9 +313,12 @@ impl Basis<'_> {
                 .into_iter()
                 .find(|applicable| applicable.definition.id() == id)
                 .map(|applicable| applicable.definition.clone()),
+            // A schedule's own calculated field: the schedule holds it, not the document.
+            Field::Calculated(_) => None,
             Field::Quantity(name) => {
                 let top = self.top(category)?;
-                let found = QUANTITIES
+                let found = self
+                    .quantities
                     .iter()
                     .find(|q| q.category == top && q.name == name)?;
                 let id = Id::parse(found.id).ok()?;
@@ -248,7 +358,7 @@ impl Basis<'_> {
             ));
         }
         if let Some(top) = self.top(category) {
-            for q in QUANTITIES.iter().filter(|q| q.category == top) {
+            for q in self.quantities.iter().filter(|q| q.category == top) {
                 let field = Field::Quantity(q.name.to_owned());
                 if let Some(def) = self.definition(category, &field) {
                     fields.push((field, def));

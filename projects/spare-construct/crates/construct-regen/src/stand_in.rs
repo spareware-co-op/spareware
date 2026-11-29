@@ -28,6 +28,17 @@
 //! room. Interim, as every stand-in shape: its holes and its true outline in 3D are the kernel's
 //! to build (the interim register's row).
 //!
+//! A railing (`railing`) is one box too: the box around every piece ([`crate::railing_plan`]),
+//! rounded outward to whole millimetres, named `box.<role>` for its pieces. Its displays draw each
+//! post, baluster and piece of rail as a part in the railing's material, the prism it is, every
+//! point the nearest millimetre. Interim, as every stand-in shape: its pieces as solids are the
+//! kernel's to build (the interim register's row).
+//!
+//! A column (`column`) is one box too: the box around its ring from its base up to its height
+//! ([`crate::column_plan`]), outlined by its ring, one part of its material, its deviation 0 only when
+//! the box is the column. Interim, as every stand-in shape: a turned or round column's true shape in 3D
+//! is the kernel's to build (the interim register's row).
+//!
 //! A stair (`stair`) is one box too: the box around every piece ([`crate::stair_plan`]), rounded
 //! outward to whole millimetres, named `box.<role>` for its pieces' faces. Its displays draw each
 //! piece as a part in the stair's material: a landing as its prism, a run as its side profile cut
@@ -69,9 +80,11 @@
 //! ([`Geometry::build_hosting`]) is built alone, as it was before hosting, and says so; the
 //! kernel's builder ([`crate::kernel`]) cuts them. The interim register has the row.
 
+use crate::column_plan::{self, ColumnPlan};
 use crate::curtain_plan::{self, CurtainPlan, DOOR_HEIGHT, DOOR_WIDTH};
 use crate::families::{self, Instance};
 use crate::floor_plan::{self, FloorPlan};
+use crate::railing_plan::{self, RailingPlan};
 use crate::roof_plan::{self, PlanSolid, RoofPlan};
 use crate::room_plan::{self, RoomPlan};
 use crate::seating;
@@ -299,7 +312,7 @@ fn floor(recipe: &Recipe) -> Result<Built, GeometryError> {
         floor_plan::ceil_mm(y1),
         floor_plan::ceil_mm(plan.top_range().1),
     ];
-    let shaped = !plan.tops.is_empty() || !plan.edges.is_empty();
+    let shaped = !plan.tops.is_empty() || !plan.edges.is_empty() || !plan.faces.is_empty();
     let mut rounded = false;
     let mut outline = Vec::with_capacity(plan.outer().len());
     for corner in plan.outer() {
@@ -825,6 +838,97 @@ fn stair(recipe: &Recipe) -> Result<Built, GeometryError> {
     })
 }
 
+/// A railing as one box ([`crate::railing_plan`]): the box around every piece, rounded outward to
+/// whole millimetres, named `box.<role>` for every piece. Its displays draw each piece as a part
+/// in the railing's material, function its part: the prism it is, its profile and the same swept,
+/// every point the nearest millimetre, so a page shows the posts, rails and balusters on either
+/// edition; its body is the one box. Its displays stray by 1 mm where a point was rounded.
+fn railing(recipe: &Recipe) -> Result<Built, GeometryError> {
+    let plan = RailingPlan::of(recipe)?;
+    let (lo, hi) = plan.extent();
+    let min = lo.map(floor_plan::floor_mm);
+    let max = hi.map(floor_plan::ceil_mm);
+    let mut rounded = false;
+    let mut near = |p: [i64; 3]| {
+        p.map(|c| {
+            let (mm, exact) = floor_plan::nearest_mm(c);
+            rounded |= !exact;
+            mm
+        })
+    };
+    let mut mesh = Mesh {
+        positions: Vec::new(),
+        indices: Vec::new(),
+    };
+    let mut parts = Vec::new();
+    let mut first_outline = Vec::new();
+    for piece in &plan.pieces {
+        let outline: Vec<[i64; 2]> = piece
+            .plan()
+            .iter()
+            .map(|&[x, y]| {
+                let [x, y, _] = near([x, y, 0]);
+                [x, y]
+            })
+            .collect();
+        if first_outline.is_empty() {
+            first_outline.clone_from(&outline);
+        }
+        let start = part_count(mesh.indices.len().checked_div(3).unwrap_or(0))?;
+        let low: Vec<[i64; 3]> = piece.profile.iter().map(|p| near(*p)).collect();
+        let high: Vec<[i64; 3]> = piece
+            .profile
+            .iter()
+            .map(|p| {
+                near([
+                    p[0].saturating_add(piece.by[0]),
+                    p[1].saturating_add(piece.by[1]),
+                    p[2].saturating_add(piece.by[2]),
+                ])
+            })
+            .collect();
+        let triangles = prism(&mut mesh, &low, &high)?;
+        parts.push(Part {
+            material: plan.material.clone(),
+            function: piece.part.clone(),
+            triangles: [start, part_count(triangles)?],
+            outline,
+        });
+    }
+    let body = FloorBody {
+        kind: "railing",
+        min,
+        max,
+    };
+    let deviation = i64::from(rounded);
+    let displays = (0..2)
+        .map(|lod| Display {
+            lod,
+            deviation,
+            mesh: mesh.clone(),
+            outline: first_outline.clone(),
+            parts: parts.clone(),
+        })
+        .collect();
+    Ok(Built {
+        body: serde_json::to_vec(&body).unwrap_or_default(),
+        bounds: Bounds { min, max },
+        names: railing_names(&plan),
+        displays,
+    })
+}
+
+/// A railing's face names: `box.<role>` for each of its pieces, in order.
+fn railing_names(plan: &RailingPlan) -> Vec<FaceName> {
+    plan.roles()
+        .into_iter()
+        .map(|role| FaceName {
+            name: format!("box.{role}"),
+            role,
+        })
+        .collect()
+}
+
 /// A stair's face names: `box.<role>` for each of its pieces' roles, in order.
 fn stair_names(plan: &StairPlan) -> Vec<FaceName> {
     plan.roles()
@@ -1176,6 +1280,87 @@ fn room_names(plan: &RoomPlan) -> Vec<FaceName> {
         .collect()
 }
 
+/// A column as one box ([`crate::column_plan`]): the box around its ring, its sides rounded
+/// outward to whole millimetres, from its base at 0 up to its height (rounded up). Named
+/// `box.bottom`, `box.top` and `box.side.<k>` for each edge of the ring. Its outline is its ring,
+/// each corner the nearest millimetre; its deviation is 0 only when the box is the column (a
+/// rectangle along the axes), else at most the box's diagonal, and by one millimetre more where a
+/// corner or the height was rounded. It has one part, of its material.
+fn column(recipe: &Recipe) -> Result<Built, GeometryError> {
+    let plan = ColumnPlan::of(recipe)?;
+    let ([x0, y0], [x1, y1]) = plan.extent();
+    let min = [floor_plan::floor_mm(x0), floor_plan::floor_mm(y0), 0];
+    let max = [
+        floor_plan::ceil_mm(x1),
+        floor_plan::ceil_mm(y1),
+        floor_plan::ceil_mm(plan.height),
+    ];
+    let mut rounded = !floor_plan::nearest_mm(plan.height).1;
+    let mut outline = Vec::with_capacity(plan.ring.len());
+    for &[x, y] in &plan.ring {
+        let ((x, a), (y, b)) = (floor_plan::nearest_mm(x), floor_plan::nearest_mm(y));
+        rounded |= !(a && b);
+        outline.push([x, y]);
+    }
+    let deviation = if plan.is_box() {
+        i64::from(rounded)
+    } else {
+        let [w, d] = [
+            i128::from(max[0].saturating_sub(min[0])),
+            i128::from(max[1].saturating_sub(min[1])),
+        ];
+        let square = w.saturating_mul(w).saturating_add(d.saturating_mul(d));
+        let mut root = square.isqrt();
+        if root.saturating_mul(root) < square {
+            root = root.saturating_add(1);
+        }
+        i64::try_from(root)
+            .unwrap_or(i64::MAX)
+            .saturating_add(i64::from(rounded))
+    };
+    let body = FloorBody {
+        kind: "column",
+        min,
+        max,
+    };
+    let mesh = Mesh {
+        positions: box_corners(min, max).concat(),
+        indices: TRIANGLES.to_vec(),
+    };
+    let part = Part {
+        material: plan.material.clone(),
+        function: "structure".to_owned(),
+        triangles: [0, part_count(TRIANGLES.len() / 3)?],
+        outline: outline.clone(),
+    };
+    let displays = (0..2)
+        .map(|lod| Display {
+            lod,
+            deviation,
+            mesh: mesh.clone(),
+            outline: outline.clone(),
+            parts: vec![part.clone()],
+        })
+        .collect();
+    Ok(Built {
+        body: serde_json::to_vec(&body).unwrap_or_default(),
+        bounds: Bounds { min, max },
+        names: column_names(&plan),
+        displays,
+    })
+}
+
+/// A column's face names: `box.<role>` for each of [`ColumnPlan::roles`].
+fn column_names(plan: &ColumnPlan) -> Vec<FaceName> {
+    plan.roles()
+        .into_iter()
+        .map(|role| FaceName {
+            name: format!("box.{role}"),
+            role,
+        })
+        .collect()
+}
+
 /// The persistent names of a box's faces, one per role: the same six for every box.
 fn box_names() -> Vec<FaceName> {
     ROLES
@@ -1194,7 +1379,7 @@ fn box_names() -> Vec<FaceName> {
 ///
 /// As [`Geometry::build`]: a recipe it cannot build has no faces.
 pub fn names(recipe: &Recipe) -> Result<Vec<FaceName>, GeometryError> {
-    if construct_openings::is_void(recipe) {
+    if construct_openings::is_void(recipe) || crate::flat::is_flat(recipe) {
         return Ok(Vec::new());
     }
     if families::is_instance(recipe) {
@@ -1210,8 +1395,14 @@ pub fn names(recipe: &Recipe) -> Result<Vec<FaceName>, GeometryError> {
     if room_plan::is_room(recipe) {
         return Ok(room_names(&RoomPlan::of(recipe)?));
     }
+    if column_plan::is_column(recipe) {
+        return Ok(column_names(&ColumnPlan::of(recipe)?));
+    }
     if stair_plan::is_stair(recipe) {
         return Ok(stair_names(&StairPlan::of(recipe)?));
+    }
+    if railing_plan::is_railing(recipe) {
+        return Ok(railing_names(&RailingPlan::of(recipe)?));
     }
     if wall_plan::is_layered(recipe) {
         Layered::of(recipe)?;
@@ -1573,6 +1764,9 @@ impl Geometry for Boxes {
         if let Some(void) = crate::voids::build(recipe) {
             return void;
         }
+        if let Some(flat) = crate::flat::build(recipe) {
+            return flat;
+        }
         if floor_plan::is_floor(recipe) {
             return floor(recipe);
         }
@@ -1585,8 +1779,14 @@ impl Geometry for Boxes {
         if room_plan::is_room(recipe) {
             return room(recipe);
         }
+        if column_plan::is_column(recipe) {
+            return column(recipe);
+        }
         if stair_plan::is_stair(recipe) {
             return stair(recipe);
+        }
+        if railing_plan::is_railing(recipe) {
+            return railing(recipe);
         }
         if wall_plan::is_layered(recipe) {
             return layered(recipe);
