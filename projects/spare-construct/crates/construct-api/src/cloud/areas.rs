@@ -266,9 +266,7 @@ async fn scheme_named<T: Txn>(
         .records()
         .await?
         .into_iter()
-        .find(|other| {
-            is_scheme(other) && other.id != *scheme && other.name == name
-        })
+        .find(|other| is_scheme(other) && other.id != *scheme && other.name == name)
         .map(|_| {
             format!("There is already an area scheme named {name}: give this one another name.")
         }))

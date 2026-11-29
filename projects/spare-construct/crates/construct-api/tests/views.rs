@@ -2175,7 +2175,7 @@ async fn the_line_commands_refuse_in_words_and_change_nothing() {
     let no_line = "A floor plan has no line: only a section or an elevation is moved or flipped.";
     let unknown = ViewError::UnknownView(i("V-9")).to_string();
     let no_depth = ViewError::NoDepth.to_string();
-    let taken = ViewError::DuplicateName("section a".to_owned()).to_string();
+    let taken = ViewError::DuplicateName("Section A".to_owned()).to_string();
     let cases: Vec<(&str, Value, &str)> = vec![
         (
             "view.line.move",
@@ -2237,7 +2237,7 @@ async fn the_line_commands_refuse_in_words_and_change_nothing() {
         ),
         (
             "view.elevation.create",
-            south_elevation(&json!({ "name": "section a" })),
+            south_elevation(&json!({ "name": "Section A" })),
             &taken,
         ),
         (
