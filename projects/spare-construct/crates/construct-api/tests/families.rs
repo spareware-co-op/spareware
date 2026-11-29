@@ -716,9 +716,9 @@ fn office_window() -> String {
     })
 }
 
-/// A width as stored text: `mm` millimetres of 6400 grid steps each.
-fn stored_mm(mm: i64) -> String {
-    format!("length:q0:{}", mm * 6400)
+/// A width as stored text: `mm` millimetres of 6400 grid steps each, and `steps` more.
+fn stored_mm(mm: i64, steps: i64) -> String {
+    format!("length:q0:{}", mm * 6400 + steps)
 }
 
 /// The value of column `column` of type row `ty` set to `stored`.
@@ -957,7 +957,10 @@ async fn a_reload_that_would_break_a_copy_is_refused_by_name() {
         let table = recipe.type_table.as_mut().unwrap();
         table.rows.retain(|r| r.key.as_str() != "w1200x1200");
     });
-    let wide = window_text(|recipe| set_row(recipe, "w1200x1200", "width", &stored_mm(4000)));
+    // 2400 mm less two grid steps wide, its middle 1200 mm along: its start jamb a step inside the
+    // wall's start, a sliver no face may make.
+    let sliver = stored_mm(2400, -2);
+    let wide = window_text(|recipe| set_row(recipe, "w1200x1200", "width", &sliver));
     let mut said = Vec::new();
     for args in [
         json!({ "family": WINDOW, "recipe": no_type }),
@@ -972,10 +975,13 @@ async fn a_reload_that_would_break_a_copy_is_refused_by_name() {
         "Fixed window no longer has type w1200x1200, which F-1 is: keep that type in the new \
          version, or change F-1 to another type first."
     );
-    assert_eq!(
-        said[1],
-        "F-1 would no longer cut its wall cleanly at the new version: family F-1: it crosses the \
-         wall's end"
+    assert!(
+        said[1].starts_with(
+            "F-1 would no longer cut its wall cleanly at the new version: family F-1: its \
+             jamb.start lies within the engine's tolerance"
+        ) && said[1].ends_with("of the wall's end0 without being on it"),
+        "{}",
+        said[1]
     );
     assert_eq!(
         said[2],

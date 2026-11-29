@@ -917,6 +917,27 @@ enum Break {
     End,
 }
 
+/// Each opening's part inside a wall at an angle, as its cells are cut: where it starts and ends
+/// along the wall (the wall's own end where it reaches or passes one), and its foot and head.
+fn cell_spans(cuts: &[Cut]) -> Vec<(Break, Break, Span)> {
+    cuts.iter()
+        .map(|c| {
+            let (s, reach) = (c.span(), c.reach());
+            let from = if reach.start() {
+                Break::Start
+            } else {
+                Break::At(s.start)
+            };
+            let to = if reach.end() {
+                Break::End
+            } else {
+                Break::At(s.end)
+            };
+            (from, to, s)
+        })
+        .collect()
+}
+
 /// The cells of `layer` of the wall at an angle `wall`, whose line is `line` (in the engine's
 /// steps), with the openings `cuts` taken out (the module header): each a cell's corners at its
 /// foot, anticlockwise from above, and the vector up to its head, in groups that each unite into
@@ -931,24 +952,7 @@ fn layer_cells(
     cuts: &[Cut],
     units: Units,
 ) -> Result<Vec<Vec<Cell>>, GeometryError> {
-    // Each opening's part inside the wall: from and to along it, and its foot and head.
-    let spans: Vec<(Break, Break, Span)> = cuts
-        .iter()
-        .map(|c| {
-            let (s, reach) = (c.span(), c.reach());
-            let from = if reach.start {
-                Break::Start
-            } else {
-                Break::At(s.start)
-            };
-            let to = if reach.end {
-                Break::End
-            } else {
-                Break::At(s.end)
-            };
-            (from, to, s)
-        })
-        .collect();
+    let spans = cell_spans(cuts);
     let mut along: Vec<Break> = spans
         .iter()
         .flat_map(|&(from, to, _)| [from, to])
@@ -1171,6 +1175,26 @@ struct Fit<'a> {
     past: i64,
 }
 
+impl<'a> Fit<'a> {
+    /// What the pieces of `wall`, its openings asked in `frame`, are cut in; none without a frame.
+    fn of(
+        frame: Option<&'a WallFrame>,
+        wall: &Layered,
+        band: i64,
+        units: Units,
+    ) -> Result<Option<Fit<'a>>, GeometryError> {
+        let Some(frame) = frame else {
+            return Ok(None);
+        };
+        Ok(Some(Fit {
+            frame,
+            band,
+            joined: wall.joined.is_some(),
+            past: units.steps(opening::PAST_MM)?,
+        }))
+    }
+}
+
 /// One piece of a layer on the engine: its extrusion's mesh, and its mesh less every opening
 /// whose cutter reaches it, when one does (empty when they take all of it). A cutter that runs the
 /// piece's whole height, or its whole length, may part it: each piece it leaves is kept and cut
@@ -1213,11 +1237,11 @@ fn piece<E: Engine>(
             let on = |a: i64, p: i64| {
                 i128::from(a).abs_diff(i128::from(p)) <= u128::from(fit.band.unsigned_abs())
             };
-            if cutter.cut.reach().start && on(pick(lo, along), p0) {
+            if cutter.cut.reach().start() && on(pick(lo, along), p0) {
                 lo = with(lo, along, p0.checked_sub(past).ok_or_else(super::too_big)?);
                 own = true;
             }
-            if cutter.cut.reach().end && on(pick(hi, along), p1) {
+            if cutter.cut.reach().end() && on(pick(hi, along), p1) {
                 hi = with(hi, along, p1.checked_add(past).ok_or_else(super::too_big)?);
                 own = true;
             }
@@ -1492,10 +1516,10 @@ fn reveal(
             let (fz0, fz1) = (fz0.max(0), fz1.min(height));
             let reach = cut.reach();
             let mut parts = Vec::with_capacity(4);
-            if !reach.start {
+            if !reach.start() {
                 parts.push(frame_box((f0, n0), span, (fz0, fz1)));
             }
-            if !reach.end {
+            if !reach.end() {
                 parts.push(frame_box((n1, f1), span, (fz0, fz1)));
             }
             // Its head and sill parts stop at the wall's ends, where the opening runs past them.
@@ -1504,8 +1528,8 @@ fn reveal(
                 Long::Root(_) => n1,
             };
             let (m0, m1) = (
-                if reach.start { n0.max(0) } else { n0 },
-                if reach.end { n1.min(wall_end) } else { n1 },
+                if reach.start() { n0.max(0) } else { n0 },
+                if reach.end() { n1.min(wall_end) } else { n1 },
             );
             if head && nz1 < fz1 && m0 < m1 {
                 parts.push(frame_box((m0, m1), span, (nz1, fz1)));
@@ -1702,15 +1726,7 @@ pub(super) fn build<E: Engine>(
         _ => Vec::new(),
     };
     let mut levels = Levels::new();
-    let fit = match &frame {
-        Some(frame) => Some(Fit {
-            frame,
-            band,
-            joined: wall.joined.is_some(),
-            past: units.steps(opening::PAST_MM)?,
-        }),
-        None => None,
-    };
+    let fit = Fit::of(frame.as_ref(), wall, band, units)?;
     add_layers(
         engine,
         wall,
@@ -1723,8 +1739,7 @@ pub(super) fn build<E: Engine>(
     if let (Some(frame), Some(reveal)) = (&frame, &reveal) {
         add_turns(engine, frame, reveal, wall, &mut asked, &mut levels, units)?;
     }
-    // A wall its openings take whole has no body left; its bounds stay its drawn box, so it is
-    // still found and picked where it was drawn.
+    // A wall its openings take whole has no body left; its bounds stay its drawn box.
     let (lo, hi) = levels
         .extent
         .or(levels.coarse_extent)

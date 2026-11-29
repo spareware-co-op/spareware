@@ -2749,10 +2749,10 @@ pub fn an_opening_at_a_layered_walls_edge_cuts_every_layer<E: Engine + Send + 's
             "{case}: each layer loses exactly the opening's part inside the wall"
         );
         if closed {
-            for at in 0..cut.displays[0].parts.len() {
+            for (at, volume) in volumes.iter().enumerate() {
                 let mesh = part_mesh(&cut.displays[0], at);
                 if mesh.indices.is_empty() {
-                    assert_eq!(volumes[at], 0, "{case}: layer {at} is left");
+                    assert_eq!(*volume, 0, "{case}: layer {at} is left");
                 } else {
                     closed_mesh_six_volume(&mesh);
                 }

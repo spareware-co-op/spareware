@@ -2,10 +2,25 @@
 
 import { late } from '../../core/late.js';
 import { register } from '../../core/registry.js';
-import { say } from '../../core/state.js';
+import { C, say } from '../../core/state.js';
 import { edit } from '../../core/channel.js';
 import { recipe } from '../../core/plan.js';
+import { canEdit } from '../../core/problems.js';
 import { onWall } from './wall.js';
+
+// The tool's choice, kept as typed: how high above its wall's base a door stands (its `up`).
+C.doorTool = { up: '0 mm' };
+
+/** The door tool's options: the height above the wall's base its doors stand at. */
+function doorToolHtml() {
+  let html = '<span class="lbl">New door</span><table class="props">';
+  html += prow("Height above the wall's base", `<input class="inp" data-chg="stackdoortoolup" data-key="door-tool-up" value="${esc(C.doorTool.up)}" aria-label="Height above the wall's base">`);
+  return `${html}</table><p class="pad small muted">Click on a wall. The side you click is the side it goes on.</p>`;
+}
+
+CHG.stackdoortoolup = (input) => {
+  C.doorTool.up = input.value;
+};
 
 function placeDoor(at) {
   const wall = late.wallAt(at);
@@ -31,11 +46,12 @@ function placeDoor(at) {
     host: wall.el.id,
     face: face.name,
     along: `${offset} mm`,
-    up: '0 mm',
+    up: C.doorTool.up.trim() || '0 mm',
     recipe: recipe('door.single', args),
   });
 }
 
 // What this tool plugs into the core with (core/registry.js; note A96-tool-architecture.md).
 register.tools({ id: 'door', discipline: 'architecture', order: 80, place: (at) => placeDoor(at) });
+register.palettes({ id: 'door', order: 65, palette: () => (S.tool === 'door' && canEdit() ? doorToolHtml() : undefined) });
 register.hints({ id: 'door', order: 80, hint: () => (S.tool === 'door' ? '<b>Door:</b> click on a wall to place a door.' : undefined) });

@@ -823,7 +823,7 @@ async fn doors_windows_and_openings_are_placed_on_walls_at_any_angle() {
             );
         }
         let refused = stack
-            .edit("hosted.place", place("D-2", "W-1", "exterior", "5000 mm"))
+            .edit("hosted.place", place("D-2", "W-1", "exterior", "5100 mm"))
             .await
             .unwrap_err();
         assert_eq!(

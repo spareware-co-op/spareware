@@ -671,6 +671,36 @@ fn millimetres(mesh: &DisplayMesh, units: Units) -> Result<Mesh, GeometryError> 
     Ok(Mesh { positions, indices })
 }
 
+/// The mesh of `solid` less every one of `cuts` (each made from its profile and vector in
+/// `tools`), every piece left meshed one after another ([`subtract_all`], [`mesh_all`]); `None`
+/// when there is no cut.
+///
+/// # Errors
+///
+/// The engine's, with the cut's opening named in front.
+fn cut_whole<E: Engine>(
+    engine: &mut E,
+    solid: E::Solid,
+    cuts: &[Cut],
+    tools: &[(Profile, [i64; 3])],
+) -> Result<Option<DisplayMesh>, GeometryError> {
+    if cuts.is_empty() {
+        return Ok(None);
+    }
+    let mut made = Vec::with_capacity(cuts.len());
+    for (cut, (tool, by)) in cuts.iter().zip(tools) {
+        let named = |e: EngineError| cut.engine_error(from_engine(e));
+        made.push(engine.extrude(tool, *by).map_err(named)?);
+    }
+    let tools: Vec<(&Cut, &E::Solid, bool)> = cuts
+        .iter()
+        .zip(&made)
+        .map(|(cut, tool)| (cut, tool, cut.reach().parts()))
+        .collect();
+    let left = subtract_all(engine, solid, &tools)?;
+    Ok(Some(mesh_all(engine, &left)?))
+}
+
 /// `target` less each of `tools` in turn, the order they come in, as every piece that is left.
 /// While one piece is left and the tool cannot part it, it is one subtraction
 /// ([`Engine::subtract`]), as it always was; once a tool may part what it cuts (`true` beside it:
@@ -1254,22 +1284,7 @@ impl<E: Engine> Kernel<E> {
                 .map_err(|_| fault("EngineUnavailable", "an earlier build stopped part way"))?;
             let solid = engine.extrude(&profile, by).map_err(from_engine)?;
             let coarse = engine.mesh(&solid).map_err(from_engine)?;
-            let mut made = Vec::with_capacity(cuts.len());
-            for (cut, (tool, by)) in cuts.iter().zip(&tools) {
-                let named = |e: EngineError| cut.engine_error(from_engine(e));
-                made.push(engine.extrude(tool, *by).map_err(named)?);
-            }
-            let tools: Vec<(&Cut, &E::Solid, bool)> = cuts
-                .iter()
-                .zip(&made)
-                .map(|(cut, tool)| (cut, tool, cut.reach().parts()))
-                .collect();
-            let fine = if cuts.is_empty() {
-                None
-            } else {
-                let left = subtract_all(&mut *engine, solid, &tools)?;
-                Some(mesh_all(&mut *engine, &left)?)
-            };
+            let fine = cut_whole(&mut *engine, solid, &cuts, &tools)?;
             (coarse, fine)
         };
         let coarse = millimetres(&coarse, units)?;

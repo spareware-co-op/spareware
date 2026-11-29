@@ -6893,6 +6893,11 @@ await anna.keyboard.press('Escape');
 await ben.keyboard.press('Escape');
 await cwHome(anna);
 await cwHome(ben);
+// Both on the floor plan of Level 1, as the move section left them.
+for (const page of [anna, ben]) {
+  await page.click('#browser [data-act="view"][data-a="l1"]');
+  await page.waitForSelector('#pv-canvas g.element[data-id="D-101"]');
+}
 const oeKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
 // Clear ground on Anna's plan: the first place on a 500 mm grid, inside the plan's view, where
 // no element's box comes within 800 mm of a rectangle 3000 by 1500 mm.
@@ -6910,8 +6915,10 @@ const oeGround = await anna.evaluate(() => {
   const [ax, ay] = toModel(r.left + 60, r.top + 60);
   const [bx, by] = toModel(r.right - 60, r.bottom - 60);
   const [x0, x1, y0, y1] = [Math.min(ax, bx), Math.max(ax, bx), Math.min(ay, by), Math.max(ay, by)];
+  // What this plan draws: an element of another level is not in its way.
+  const drawn = new Set([...document.querySelectorAll('#pv-canvas g.element[data-id]')].map((g) => g.getAttribute('data-id')));
   const boxes = [...window.spare.elements.values()]
-    .filter((p) => p.shape?.bounds)
+    .filter((p) => p.shape?.bounds && drawn.has(p.el.id))
     .map((p) => {
       const { min, max } = p.shape.bounds;
       const { x, y } = p.el.placement;

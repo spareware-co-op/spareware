@@ -612,7 +612,10 @@ async fn a_curtain_wall_is_embedded_in_a_wall() {
             .edit("curtain.embed", embed(id, length, height))
             .await
             .unwrap_err();
-        assert!(refused.contains(id) && refused.contains("overlap"), "{refused}");
+        assert!(
+            refused.contains(id) && refused.contains("overlap"),
+            "{refused}"
+        );
     }
     let on_curtain = json!({ "element": "CW-4", "type": GRID, "host": "CW-1", "along": "0",
                              "length": "1 m", "height": "1 m" });
