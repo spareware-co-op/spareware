@@ -9,13 +9,13 @@ use std::fmt;
 pub enum LevelError {
     /// A level needs a name with something in it besides spaces.
     EmptyName,
-    /// The document already has a level of this name (case does not matter).
+    /// The document already has a level of this name (names are compared exactly).
     DuplicateName(String),
     /// A level already has this ID.
     DuplicateLevel(Id),
     /// No level has this ID.
     UnknownLevel(Id),
-    /// Another level at this elevation is already a storey.
+    /// Another level at this elevation is already a building storey.
     StoreyAtElevation {
         /// The level that would be a storey.
         name: String,
@@ -54,7 +54,7 @@ impl fmt::Display for LevelError {
                 elevation,
             } => write!(
                 f,
-                "{name} can't be a storey at {elevation}: {other} is already the storey at that elevation."
+                "{name} can't be a building storey at {elevation}: {other} is already the building storey at that elevation. Several levels may share an elevation, but only one of them is a building storey."
             ),
             Self::Tied { name, count } => {
                 let elements = if *count == 1 {

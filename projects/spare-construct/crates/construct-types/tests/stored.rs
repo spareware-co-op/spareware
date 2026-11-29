@@ -101,7 +101,7 @@ fn round_trip() {
     assert_eq!(Instance::from_props(&props, &params, &types).unwrap(), door);
 }
 
-/// Two type records with names that differ only by case, in one category, are refused.
+/// Two type records with one name, in one category, are refused.
 #[test]
 fn duplicate_names_refused_on_reading() {
     let params = parameters();
@@ -109,7 +109,7 @@ fn duplicate_names_refused_on_reading() {
     let mut rows = types.to_records(&id("DOC-1"));
     let mut copy = rows.first().cloned().unwrap();
     copy.id = id("T-copy");
-    copy.name = "SINGLE 820".to_owned();
+    copy.name = "Single 820".to_owned();
     rows.push(copy);
     assert!(matches!(
         Types::from_records(&rows, &params, &CategoryTable::new()),

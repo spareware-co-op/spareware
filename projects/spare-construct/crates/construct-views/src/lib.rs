@@ -18,7 +18,7 @@
 //! - [`ViewRange`], [`Heights`]: a plan's top, cut plane, bottom and view depth, each a level and an
 //!   offset (construct-levels' [`Tie`]); [`ViewRange::resolve`] gives the heights, in order.
 //! - [`CutLine`], [`Point`], [`Side`]: a section's or elevation's line, direction and depth.
-//! - [`Views`]: a document's views by ID, names unique without regard to case.
+//! - [`Views`]: a document's views by ID, names unique (compared exactly).
 //! - [`list`], [`Listing`], [`Shown`], [`How`], [`ViewElement`], [`Model`]: which elements a view
 //!   shows and, for a plan, which the cut plane crosses and which are seen below it.
 //! - [`Graphics`], [`Rule`], [`RuleStyle`], [`Fill`]: a view's graphics rules (CON-A8-F3-P2), the

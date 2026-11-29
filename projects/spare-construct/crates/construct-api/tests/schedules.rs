@@ -334,11 +334,11 @@ async fn every_refusal_is_in_words_and_changes_nothing() {
         async move { stack.edit(cmd, args).await.unwrap_err() }
     };
 
-    // A name already taken, case aside, on create and on rename.
-    let why = refused("schedule.create", make("S-2", "DOOR SCHEDULE", DOORS.0)).await;
+    // A name already taken, compared exactly, on create and on rename.
+    let why = refused("schedule.create", make("S-2", "Door schedule", DOORS.0)).await;
     assert_eq!(
         why,
-        "There is already a schedule named \"DOOR SCHEDULE\" in this model."
+        "There is already a schedule named \"Door schedule\" in this model."
     );
     stack
         .edit("schedule.create", make("S-2", "Floors", FLOORS.0))
@@ -346,7 +346,7 @@ async fn every_refusal_is_in_words_and_changes_nothing() {
         .unwrap();
     let why = refused(
         "schedule.rename",
-        json!({ "schedule": "S-2", "name": "door schedule" }),
+        json!({ "schedule": "S-2", "name": "Door schedule" }),
     )
     .await;
     assert!(why.contains("already a schedule named"), "{why}");

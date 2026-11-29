@@ -13,7 +13,7 @@ A type is an element record like any other (the records in the database are the 
 | `id` | The type's permanent ID |
 | `document` | The document it belongs to |
 | `kind` | `type` |
-| `name` | The name people see: trimmed, not empty, unique within its category without regard to case |
+| `name` | The name people see: trimmed, not empty, unique within its category (compared exactly) |
 | `level`, `placement`, `references` | `0`, `{"x":0,"y":0,"z":0}`, `[]`: a type has no place and no shape |
 | `recipe` | `{"owner":"construct","schema":1,"op":"type","op_version":1,"args":{}}`: builds nothing; its `op_version` is this format's version |
 | `props` | The entries below |

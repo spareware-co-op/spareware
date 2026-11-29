@@ -12,7 +12,7 @@ pub enum SheetError {
     EmptyNumber,
     /// A sheet number that is too long or holds a control character.
     BadNumber(String),
-    /// Another sheet already has this number (case does not matter).
+    /// Another sheet already has this number (numbers are compared exactly).
     DuplicateNumber(String),
     /// A sheet already has this ID.
     DuplicateSheet(Id),

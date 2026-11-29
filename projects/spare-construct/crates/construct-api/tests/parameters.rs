@@ -579,12 +579,12 @@ async fn commands_are_refused_with_the_data_crates_own_reasons() {
         stack
             .edit(
                 "type.duplicate",
-                json!({ "type": "T-820", "new": "T-2", "name": "single 820 " }),
+                json!({ "type": "T-820", "new": "T-2", "name": "Single 820 " }),
             )
             .await,
         Err(TypeError::DuplicateName {
             category: DOORS,
-            name: "single 820".to_owned()
+            name: "Single 820".to_owned()
         }
         .to_string())
     );

@@ -13,7 +13,7 @@
 //!   name ([`QUANTITIES`]); [`Basis`] says what a category has.
 //! - [`Filter`], [`Comparison`]: eight comparisons, each refused where it makes no sense for the
 //!   field; every number is compared by its exact value.
-//! - [`Schedules`]: a document's schedules by ID, names unique without regard to case.
+//! - [`Schedules`]: a document's schedules by ID, names unique (compared exactly).
 //! - [`rows`], [`columns`], [`Subject`], [`Row`], [`Cell`]: the live query.
 //! - [`ScheduleError`]: every refusal, as a value.
 //!

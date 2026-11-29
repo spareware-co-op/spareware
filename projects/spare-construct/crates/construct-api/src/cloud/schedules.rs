@@ -14,7 +14,7 @@
 //! | Command | Arguments | What it writes |
 //! | --- | --- | --- |
 //! | `schedule.create` | `schedule` (the new ID), `name`, `category` (its number); optional `fields`, `filters`, `sorting`, `staging` | A schedule record |
-//! | `schedule.rename` | `schedule`, `name` | The schedule. A name is unique among the document's schedules, case aside |
+//! | `schedule.rename` | `schedule`, `name` | The schedule. A name is unique among the document's schedules (compared exactly) |
 //! | `schedule.fields` | `schedule`, `fields` | The schedule's fields, in the order given (the whole list) |
 //! | `schedule.filters` | `schedule`, `filters` | The schedule's filters (the whole list; `[]` clears) |
 //! | `schedule.sorting` | `schedule`, `sorting` | The schedule's sorting (the whole list; `[]` clears) |

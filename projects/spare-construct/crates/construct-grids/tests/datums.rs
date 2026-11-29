@@ -53,23 +53,31 @@ fn set() -> Datums {
 }
 
 #[test]
-fn a_grids_name_is_unique_without_regard_to_case() {
+fn a_grids_name_is_unique_compared_exactly() {
     let mut set = set();
-    let clash = grid("G-new", "a", (0, 0), (1, 1));
+    let clash = grid("G-new", "A", (0, 0), (1, 1));
     assert_eq!(
         set.add_grid(clash),
-        Err(GridError::DuplicateGridName("a".to_owned()))
+        Err(GridError::DuplicateGridName("A".to_owned()))
     );
     assert_eq!(set.grids().len(), 5, "nothing changed");
     assert!(set.add_grid(grid("G-new", "C", (0, 0), (1, 1))).is_ok());
+    // A name that differs only by case is another name, as Ea and EA are.
+    assert!(set.add_grid(grid("G-low", "a", (0, 0), (1, 1))).is_ok());
+    assert!(set.add_grid(grid("G-ea", "Ea", (0, 0), (1, 1))).is_ok());
+    assert!(set.add_grid(grid("G-EA", "EA", (0, 0), (1, 1))).is_ok());
+    assert_eq!(
+        set.add_grid(grid("G-EA2", "EA", (0, 0), (1, 1))),
+        Err(GridError::DuplicateGridName("EA".to_owned()))
+    );
 }
 
 #[test]
 fn a_renamed_grid_keeps_its_own_name_free_and_takes_no_other() {
     let mut set = set();
     assert_eq!(
-        set.rename_grid(&id("G-A"), "b"),
-        Err(GridError::DuplicateGridName("b".to_owned()))
+        set.rename_grid(&id("G-A"), "B"),
+        Err(GridError::DuplicateGridName("B".to_owned()))
     );
     // Its own name in another case is its own.
     set.rename_grid(&id("G-A"), "a").unwrap();
@@ -107,16 +115,16 @@ fn a_reference_plane_may_have_no_name_but_a_name_is_unique_when_given() {
     set.add_plane(horizontal("P-3", Some("Datum"), -300))
         .unwrap();
     assert_eq!(
-        set.add_plane(vertical("P-4", Some("DATUM"))),
-        Err(GridError::DuplicatePlaneName("DATUM".to_owned()))
+        set.add_plane(vertical("P-4", Some("Datum"))),
+        Err(GridError::DuplicatePlaneName("Datum".to_owned()))
     );
     // A grid of the same name is no clash: the two are separate.
     set.add_grid(grid("G-1", "Datum", (0, 0), (1000, 0)))
         .unwrap();
     set.rename_plane(&id("P-1"), Some("Centre")).unwrap();
     assert_eq!(
-        set.rename_plane(&id("P-2"), Some("centre")),
-        Err(GridError::DuplicatePlaneName("centre".to_owned()))
+        set.rename_plane(&id("P-2"), Some("Centre")),
+        Err(GridError::DuplicatePlaneName("Centre".to_owned()))
     );
     set.rename_plane(&id("P-1"), None).unwrap();
     assert!(set.plane(&id("P-1")).unwrap().name().is_none());
@@ -128,7 +136,7 @@ fn a_named_plane_is_found_by_name() {
     set.add_plane(horizontal("P-3", Some("Datum"), -300))
         .unwrap();
     set.add_plane(vertical("P-1", None)).unwrap();
-    let found = set.plane_named("datum").unwrap();
+    let found = set.plane_named("Datum").unwrap();
     assert_eq!(found.id(), &id("P-3"));
     assert_eq!(
         found.shape(),
@@ -137,6 +145,10 @@ fn a_named_plane_is_found_by_name() {
         }
     );
     assert!(set.plane_named("Nothing").is_none());
+    assert!(
+        set.plane_named("datum").is_none(),
+        "names are compared exactly"
+    );
     assert!(
         set.plane_named("").is_none(),
         "an unnamed plane is not found by no name"
@@ -156,8 +168,8 @@ fn the_next_grid_name_follows_the_rule_and_skips_what_is_taken() {
     assert_eq!(set.suggest_grid_name(Some("1")), "4", "2 and 3 are taken");
     assert_eq!(
         set.suggest_grid_name(Some("a")),
-        "c",
-        "B is taken without regard to case; the case of a is kept"
+        "b",
+        "B is another name than b; the case of a is kept"
     );
     assert_eq!(set.suggest_grid_name(None), "4");
     assert_eq!(Datums::new().suggest_grid_name(None), "1");
@@ -281,7 +293,7 @@ fn a_plane_of_no_length_is_refused() {
 fn a_document_that_somehow_holds_two_of_a_name_still_reads() {
     let document = id("DOC-1");
     let one = grid("G-1", "A", (0, 0), (1, 1)).to_record(&document);
-    let two = grid("G-2", "a", (0, 0), (2, 2)).to_record(&document);
+    let two = grid("G-2", "A", (0, 0), (2, 2)).to_record(&document);
     let read = Datums::from_records([&one, &two]).unwrap();
     assert_eq!(read.grids().len(), 2);
     assert_eq!(

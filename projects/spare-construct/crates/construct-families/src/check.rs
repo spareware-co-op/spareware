@@ -1179,12 +1179,12 @@ impl<'r> Checker<'r, '_> {
         }
     }
 
-    /// Records an empty name, or one another type already has (case and end spaces aside).
+    /// Records an empty name, or one another type already has (end spaces aside).
     fn type_name(&mut self, names: &mut BTreeSet<String>, name: &str, at: String) {
         let name = name.trim();
         if name.is_empty() {
             self.push(at, ProblemKind::EmptyName);
-        } else if !names.insert(name.to_lowercase()) {
+        } else if !names.insert(name.to_owned()) {
             self.push(
                 at,
                 ProblemKind::DuplicateName {

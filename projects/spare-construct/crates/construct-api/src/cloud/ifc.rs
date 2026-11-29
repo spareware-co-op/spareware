@@ -24,7 +24,30 @@ use construct_regen::parameters::{self as records, At};
 use construct_regen::wall_plan::{self, Layered};
 use kit_core::Id;
 use kit_store::{Reader, StoreError};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+
+/// The building storey each stored level's elements are contained in: a building storey holds its
+/// own; a reference datum at a building storey's height holds its elements in that storey; a datum
+/// alone at its height has none (the building holds them). Levels may share an elevation.
+fn storey_homes(levels: &construct_levels::Levels) -> BTreeMap<String, String> {
+    let stored: Vec<_> = levels
+        .ordered()
+        .into_iter()
+        .filter(|level| !levels.is_implied(level.id()))
+        .collect();
+    let mut home = BTreeMap::new();
+    for level in &stored {
+        let container = stored.iter().find(|other| {
+            other.is_storey()
+                && (other.id() == level.id()
+                    || (!level.is_storey() && other.elevation() == level.elevation()))
+        });
+        if let Some(container) = container {
+            home.insert(level.id().to_string(), container.id().to_string());
+        }
+    }
+    home
+}
 
 /// The model `document` of `project` as an [`Export`], its header stamped `stamp` (ISO 8601 text)
 /// and its name `name`. The inner error is why the model cannot be written, in words.
@@ -53,7 +76,7 @@ pub async fn read_export<R: Reader>(
             elevation: level.elevation(),
         })
         .collect();
-    let known: BTreeSet<String> = storeys.iter().map(|s| s.id.clone()).collect();
+    let home = storey_homes(&levels);
     let documents = records::read_document(reader, project, document).await?;
     let context = match records::read_context(reader, project, document).await? {
         Ok(context) => context,
@@ -90,7 +113,7 @@ pub async fn read_export<R: Reader>(
             .level
             .as_ref()
             .map(Id::to_string)
-            .filter(|level| known.contains(level));
+            .and_then(|level| home.get(&level).cloned());
         let height = placed.elevation.unwrap_or(Length::from_mm(0));
         let (id, name) = (id.to_string(), record.name.clone());
         if is_wall {

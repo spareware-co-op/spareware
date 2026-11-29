@@ -315,13 +315,13 @@ async fn levels_are_made_renamed_moved_flagged_and_deleted_through_the_log() {
     let refusals = [
         (
             "level.create",
-            level("L-2", "ground", "6 m"),
-            "There is already a level named \"ground\" in this model.",
+            level("L-2", "Ground", "6 m"),
+            "There is already a level named \"Ground\" in this model.",
         ),
         (
             "level.create",
-            json!({ "level": "L-2", "name": "Mezzanine", "elevation": "3200" }),
-            "Mezzanine can't be a storey at 3200 mm: First is already the storey at that elevation.",
+            json!({ "level": "L-2", "name": "Mezzanine", "elevation": "3200", "storey": true }),
+            "Mezzanine can't be a building storey at 3200 mm: First is already the building storey at that elevation.",
         ),
         (
             "level.create",
@@ -349,7 +349,28 @@ async fn levels_are_made_renamed_moved_flagged_and_deleted_through_the_log() {
         assert!(refused.starts_with(why), "{cmd} {args}: {refused}");
     }
 
-    // Two levels at one elevation: allowed when only one of them is a storey.
+    // Two levels at one elevation: allowed when only one of them is a storey. Without a storey
+    // answer the later level is not a building storey, and a name differing only by case is
+    // another name.
+    stack
+        .edit(
+            "level.create",
+            json!({ "level": "L-m", "name": "Mezzanine", "elevation": "3200" }),
+        )
+        .await
+        .unwrap();
+    assert!(!stack.levels().await.get(&i("L-m")).unwrap().is_storey());
+    stack
+        .edit("level.create", level("L-c", "GROUND", "-3 m"))
+        .await
+        .unwrap();
+    assert!(stack.levels().await.get(&i("L-c")).unwrap().is_storey());
+    for id in ["L-m", "L-c"] {
+        stack
+            .edit("level.delete", json!({ "level": id }))
+            .await
+            .unwrap();
+    }
     stack
         .edit(
             "level.create",
@@ -361,7 +382,10 @@ async fn levels_are_made_renamed_moved_flagged_and_deleted_through_the_log() {
         .edit("level.storey", json!({ "level": "L-t", "storey": true }))
         .await
         .unwrap_err();
-    assert!(refused.contains("First is already the storey"), "{refused}");
+    assert!(
+        refused.contains("First is already the building storey"),
+        "{refused}"
+    );
     stack
         .edit(
             "level.rename",
@@ -813,7 +837,7 @@ async fn replaying_the_log_from_empty_gives_the_same_bytes() {
             json!({ "level": "L-1", "elevation": "3.4 m" }),
         ),
         ("level.rename", json!({ "level": "2", "name": "Upper" })),
-        ("level.create", level("L-x", "ground", "0")),
+        ("level.create", level("L-x", "Ground", "0")),
         (
             "level.tie",
             json!({ "element": "W-2", "level": "L-1", "offset": "10" }),

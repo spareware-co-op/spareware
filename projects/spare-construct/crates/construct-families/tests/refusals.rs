@@ -399,7 +399,7 @@ fn two_parameters_with_one_id_or_two_types_with_one_name_are_refused() {
     assert_has(&problems(&text), "/parameters/1/definition/id", |kind| {
         matches!(kind, ProblemKind::DuplicateId { .. })
     });
-    let text = edit(DOOR, |v| v["types"][2]["name"] = json!(" 720 X 2040 "));
+    let text = edit(DOOR, |v| v["types"][2]["name"] = json!(" 720 x 2040 "));
     assert_has(&problems(&text), "/types/2/name", |kind| {
         matches!(kind, ProblemKind::DuplicateName { .. })
     });
@@ -594,7 +594,7 @@ fn a_type_table_row_shares_keys_and_names_with_the_built_in_types() {
         "/type_table/rows/0/key",
         duplicate("d820"),
     );
-    let text = table_with(|v| v["type_table"]["rows"][2]["name"] = json!(" 820 X 2040 "));
+    let text = table_with(|v| v["type_table"]["rows"][2]["name"] = json!(" 820 x 2040 "));
     assert_has(&problems(&text), "/type_table/rows/2/name", |kind| {
         matches!(kind, ProblemKind::DuplicateName { .. })
     });

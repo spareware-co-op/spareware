@@ -289,7 +289,7 @@ async fn grids_and_planes_are_made_through_the_log_as_construct_grids_writes_the
 
     // A named plane is found by name.
     let datums = stack.datums(&["G-A", "G-B", "P-1", "P-2"]).await;
-    assert_eq!(datums.plane_named("mid").unwrap().id(), &i("P-1"));
+    assert_eq!(datums.plane_named("Mid").unwrap().id(), &i("P-1"));
 }
 
 #[tokio::test]
@@ -336,7 +336,7 @@ async fn refusals_are_the_commands_result_in_the_data_crates_words() {
     // Names.
     refused(
         "grid.create",
-        line("G-2", &json!("a"), 100),
+        line("G-2", &json!("A"), 100),
         "Another grid is already named",
     )
     .await;
@@ -354,7 +354,7 @@ async fn refusals_are_the_commands_result_in_the_data_crates_words() {
     .await;
     refused(
         "plane.create",
-        vertical("P-2", &json!("MID")),
+        vertical("P-2", &json!("Mid")),
         "Another reference plane is already named",
     )
     .await;
@@ -566,7 +566,7 @@ async fn a_plane_is_renamed_moved_and_deleted() {
         elevation: mm(2700),
     };
     assert_eq!(datums.plane(&i("P-2")).unwrap().shape(), &up);
-    assert_eq!(datums.plane_named("DATUM").unwrap().id(), &i("P-2"));
+    assert_eq!(datums.plane_named("Datum").unwrap().id(), &i("P-2"));
 
     stack
         .edit("plane.delete", json!({ "plane": "P-2" }))
@@ -837,7 +837,7 @@ async fn an_undo_that_would_give_two_grids_one_name_is_turned_back_whole() {
         .unwrap();
     // Ben takes the name while it is free.
     stack
-        .edit_as("ben", "grid.create", line("G-2", &json!("a"), 500))
+        .edit_as("ben", "grid.create", line("G-2", &json!("A"), 500))
         .await
         .unwrap();
     let before = stack.rows("piece").await;
@@ -857,7 +857,7 @@ async fn replaying_the_log_from_empty_gives_the_same_records() {
         ("grid.create", line("G-A", &json!("A"), 0)),
         ("grid.create", arc("G-B", "B")),
         ("grid.create", line("G-C", &Value::Null, 12_000)),
-        ("grid.create", line("G-D", &json!("a"), 100)), // refused: a name in use
+        ("grid.create", line("G-D", &json!("A"), 100)), // refused: a name in use
         ("plane.create", vertical("P-1", &json!("Mid"))),
         ("plane.create", horizontal("P-2", &Value::Null, "-300")),
         (

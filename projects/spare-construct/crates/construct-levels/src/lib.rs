@@ -11,7 +11,7 @@
 //! - [`Level`]: a level's permanent ID, name, elevation (a construct-params [`Length`], negative
 //!   allowed) and storey flag; written as an element record of kind [`LEVEL_KIND`] in the
 //!   levels category and read back strictly.
-//! - [`Levels`]: a document's levels by ID: names unique without regard to case, ordered by
+//! - [`Levels`]: a document's levels by ID: names unique (compared exactly), ordered by
 //!   elevation, then name, then ID; two levels at one elevation allowed, at most one of them a
 //!   storey; add, rename, move, flag and remove (refused while anything is tied to it).
 //! - [`Tie`], [`base_of`], [`top_of`], [`write_base`], [`write_top`]: how an element names the

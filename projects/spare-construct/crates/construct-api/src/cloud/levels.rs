@@ -9,7 +9,7 @@
 //!
 //! | Command | Arguments | What it writes |
 //! | --- | --- | --- |
-//! | `level.create` | `level`, `name`, `elevation` (typed text), `storey` (yes or no, default yes) | A level record |
+//! | `level.create` | `level`, `name`, `elevation` (typed text), `storey` (yes or no; default yes for the first level at that elevation, no for a later one) | A level record |
 //! | `level.rename` | `level`, `name` | The level |
 //! | `level.elevation` | `level`, `elevation` (typed text) | The level. Nothing tied to it is written: the regenerator builds what is tied to it again |
 //! | `level.storey` | `level`, `storey` | The level |
@@ -243,18 +243,26 @@ async fn create<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
         let name = need(args.name, "a name")?;
         let elevation = need(args.elevation, "an elevation")?;
         let elevation = parse_length(&elevation, &units()).map_err(|e| why(&e))?;
-        Level::new(id, &name, elevation, args.storey.unwrap_or(true)).map_err(|e| why(&e))
+        Ok::<_, String>((id, name, elevation))
     })();
-    let level = match made {
-        Ok(level) => level,
+    let (id, name, elevation) = match made {
+        Ok(made) => made,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    if run.current(level.id()).await?.is_some() {
+    if run.current(&id).await?.is_some() {
         return Ok(Err("That element already exists.".to_owned()));
     }
     let mut levels = match run.levels().await? {
         Ok((levels, _)) => levels,
         Err(refusal) => return Ok(Err(refusal)),
+    };
+    // Levels may share an elevation; the first there is a building storey, a later one is not.
+    let storey = args
+        .storey
+        .unwrap_or_else(|| levels.default_storey(elevation));
+    let level = match Level::new(id, &name, elevation, storey) {
+        Ok(level) => level,
+        Err(e) => return Ok(Err(why(&e))),
     };
     let record = level.to_record(run.document);
     if let Err(e) = levels.add(level) {

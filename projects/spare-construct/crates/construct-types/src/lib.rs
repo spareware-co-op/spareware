@@ -9,7 +9,7 @@
 //! - [`ElementType`]: a type's permanent ID, name, category, the parameters its elements have,
 //!   and its type values; written as an element record of kind [`TYPE_KIND`] and read back.
 //! - [`Types`]: a project's types by ID: add, rename, duplicate and delete, with names unique
-//!   within a category without regard to case.
+//!   within a category (compared exactly).
 //! - [`Instance`]: the type an element names and its own values, written into and read from its
 //!   record's `props`; moving it to another type of its category.
 //! - [`resolve`]: the one function that reads an instance's parameter: its own value, then its

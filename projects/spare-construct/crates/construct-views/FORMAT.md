@@ -11,7 +11,7 @@ A view is an element record like any other (the records in the database are the 
 | `id` | The view's permanent ID |
 | `document` | The document it belongs to |
 | `kind` | `view` |
-| `name` | The name people see: trimmed, not empty, unique in the document without regard to case |
+| `name` | The name people see: trimmed, not empty, unique in the document (compared exactly) |
 | `level`, `placement`, `references` | `0`, `{"x":0,"y":0,"z":0}`, `[]` |
 | `recipe` | `{"owner":"construct","schema":1,"op":"view","op_version":1,"args":{}}`: builds nothing; its `op_version` is this format's version |
 | `props` | The entries below, and nothing else |
@@ -47,7 +47,7 @@ A record that is not exactly as written is refused, never repaired: a reader nam
 
 ## The rules a command checks
 
-A view's name is unique in its document, case aside; a view may change the case of its own name. A view range must run top, cut plane, bottom, view depth from high to low (equal heights are allowed), as the levels give them. A section's or elevation's ends are two different points and its depth is above zero. A view's staging and phase settings must name phases and options the document has. These bind what commands write; reading a document never applies them, so a document always reads. Whether a view stands in a document is asked with `View::check`.
+A view's name is unique in its document, compared exactly (`Plan` and `PLAN` are two names). A view range must run top, cut plane, bottom, view depth from high to low (equal heights are allowed), as the levels give them. A section's or elevation's ends are two different points and its depth is above zero. A view's staging and phase settings must name phases and options the document has. These bind what commands write; reading a document never applies them, so a document always reads. Whether a view stands in a document is asked with `View::check`.
 
 ## Through the edit log
 
@@ -55,7 +55,7 @@ The view commands are construct-api's [`cloud::views`](../construct-api/src/clou
 
 - A new view is 1:100 and medium detail unless given, and a new plan's range is its own level's, at 2300 mm (top), 1200 mm (cut plane), 0 (bottom) and -500 mm (view depth). A plan's `range` names any of its four heights as `{"level", "offset"}` with either part optional; one not named keeps what it has. Moving a plan to another `level` leaves its range where it is.
 - A view's kind does not change, and an argument that is not its kind's (a `level` for a section, a range for a legend, a line for a plan) is refused, naming the kind. The line is `from` and `to` as `{"x", "y"}` typed lengths, `look` as `left` or `right`, `depth` as a typed length above zero.
-- A name is unique among all the views of a document, whatever their kind, case aside. `view.set` or `view.rename` with what the view already has writes nothing and is no step.
+- A name is unique among all the views of a document, whatever their kind, compared exactly. `view.set` or `view.rename` with what the view already has writes nothing and is no step.
 - The element commands refuse a view, naming these. A level a plan is of, or one its range is tied to, is not deleted: construct-levels counts the ties under `RANGE_KEYS` ([`tied_to`](../construct-levels/src/levels.rs)). An undo that would leave a view on a level the model no longer has is turned back.
 - Interim: a document stores no phases or design options yet. Until a job stores them through the log, a view's `staging` and `phasing` may name the two phases every project starts with (`phase-existing`, `phase-new`) and no design option exists to name, and every element is read as created in `phase-new` when a view is asked what it shows. A new view is created in `phase-new`.
 
@@ -98,7 +98,7 @@ A view template is a saved set of view settings that many views follow (CON-A8-F
 | Field | On a view template record |
 | --- | --- |
 | `kind` | `view_template` |
-| `name` | Trimmed, not empty, unique in the document among templates without regard to case |
+| `name` | Trimmed, not empty, unique in the document among templates (compared exactly) |
 | `level`, `placement`, `references` | `0`, `{"x":0,"y":0,"z":0}`, `[]` |
 | `recipe` | `{"owner":"construct","schema":1,"op":"view_template","op_version":1,"args":{}}` |
 
@@ -125,7 +125,7 @@ A filter (CON-A8-F3-P3 in the list of features, built here with templates) is a 
 
 **The order decides.** A view's filters are a list. For one element, the first matching filter wins each part of the look it names, and a lower matching filter gives the parts the higher ones leave: so a filter higher up beats one lower down, and an element override beats every filter. The answer is worked out whenever a view is drawn, from the element's parameters as they are then (through the same reading a shape and the properties panel use), never stored against an element, so a changed parameter changes the drawing at once.
 
-One JSON text under `@view.filters`, written only when there is a filter: `{"format":1,"filters":[{"id":1,"name":"One hour","category":100,"parameter":"P-fire","op":"equals","value":"text:1h","style":{"colour":[255,0,0]}}]}`, in priority order, each `id` a whole number above zero and unique in the list (a new filter takes the next number above the highest), names unique in the list without regard to case, no spare space. The commands check that the parameter is one the category has, that the operator fits the parameter's kind and that the style's pen and pattern exist.
+One JSON text under `@view.filters`, written only when there is a filter: `{"format":1,"filters":[{"id":1,"name":"One hour","category":100,"parameter":"P-fire","op":"equals","value":"text:1h","style":{"colour":[255,0,0]}}]}`, in priority order, each `id` a whole number above zero and unique in the list (a new filter takes the next number above the highest), names unique in the list (compared exactly), no spare space. The commands check that the parameter is one the category has, that the operator fits the parameter's kind and that the style's pen and pattern exist.
 
 ## Through the log, templates, overrides and filters
 

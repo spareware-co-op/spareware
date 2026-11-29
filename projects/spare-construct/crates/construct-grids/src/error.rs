@@ -11,9 +11,9 @@ pub enum GridError {
     EmptyName,
     /// A name is longer than [`crate::MAX_NAME_CHARS`] characters or holds a control character.
     BadName,
-    /// Another grid already has this name (case does not matter).
+    /// Another grid already has this name (names are compared exactly).
     DuplicateGridName(String),
-    /// Another reference plane already has this name (case does not matter).
+    /// Another reference plane already has this name (names are compared exactly).
     DuplicatePlaneName(String),
     /// A grid or a reference plane already has this ID.
     DuplicateId(Id),

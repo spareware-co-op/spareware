@@ -295,13 +295,16 @@ fn the_views_scale_picks_the_pen_width() {
 }
 
 #[test]
-fn a_document_of_views_keeps_names_unique_without_regard_to_case() {
+fn a_document_of_views_keeps_names_unique_compared_exactly() {
     let mut views = Views::new();
     views.add(view("v1", "Level 1", plan("l1"))).unwrap();
     assert_eq!(
-        views.add(view("v2", "LEVEL 1", ViewKind::ThreeD)),
-        Err(ViewError::DuplicateName("LEVEL 1".to_owned()))
+        views.add(view("v2", "Level 1", ViewKind::ThreeD)),
+        Err(ViewError::DuplicateName("Level 1".to_owned()))
     );
+    // A name that differs only by case is another name.
+    views.add(view("v8", "LEVEL 1", ViewKind::ThreeD)).unwrap();
+    views.remove(&id("v8")).unwrap();
     assert_eq!(
         views.add(view("v1", "Another", ViewKind::ThreeD)),
         Err(ViewError::DuplicateView(id("v1")))
@@ -310,8 +313,8 @@ fn a_document_of_views_keeps_names_unique_without_regard_to_case() {
     // A view may change the case of its own name, and not take another's.
     views.replace(view("v1", "LEVEL 1", plan("l1"))).unwrap();
     assert_eq!(
-        views.replace(view("v2", "level 1", ViewKind::ThreeD)),
-        Err(ViewError::DuplicateName("level 1".to_owned()))
+        views.replace(view("v2", "LEVEL 1", ViewKind::ThreeD)),
+        Err(ViewError::DuplicateName("LEVEL 1".to_owned()))
     );
     assert_eq!(
         views.replace(view("v9", "Nine", ViewKind::ThreeD)),

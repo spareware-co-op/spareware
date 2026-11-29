@@ -383,12 +383,12 @@ The element, parameter, type, hosting, family, level, wall, grid and reference p
 | `stair.category` | `element`, `category` | The category of the rule set the stair is laid out by, refused as `stair.create` refuses one |
 | `stair.top` | `element`, `top` (a level's ID), `top_offset` (default `0`) | The level and offset the stair's top is tied to, refused when the top is not above the base or the stair no longer lays out |
 | `stair.delete` | `element` | The stair goes; its claim with it |
-| `view.create` | `view`, `kind`, `name`; a plan: `level`, `range`; a section or elevation: `from`, `to`, `look`, `depth`; `scale`, `detail`, `staging`, `phasing` (all optional) | A view record ([construct-views' format](../construct-views/FORMAT.md)): scale 1:100, medium detail and a plan's range on its own level at 2300, 1200, 0 and -500 mm unless given. A name is unique among the views, case aside; a plan's level and range levels must be in the model |
+| `view.create` | `view`, `kind`, `name`; a plan: `level`, `range`; a section or elevation: `from`, `to`, `look`, `depth`; `scale`, `detail`, `staging`, `phasing` (all optional) | A view record ([construct-views' format](../construct-views/FORMAT.md)): scale 1:100, medium detail and a plan's range on its own level at 2300, 1200, 0 and -500 mm unless given. A name is unique among the views (compared exactly); a plan's level and range levels must be in the model |
 | `view.rename` | `view`, `name` | The view |
 | `view.set` | `view`, and any of `scale`, `detail`, `level` and `range` (a plan), `from`, `to`, `look` and `depth` (a section or elevation), `staging`, `phasing` (or `null`) | The view; nothing at all if it already is so. A kind never changes, and an argument the kind has no use for is refused |
 | `view.duplicate` | `view`, `new`, `name` (default `<name> copy`, then `copy 2`...) | A copy under the new ID |
 | `view.delete` | `view` | Its pointer goes; refused while the view is placed on a sheet or holds dimensions |
-| `schedule.create` | `schedule`, `name`, `category` (its number); `fields`, `filters`, `sorting`, `staging` (all optional) | A schedule record ([construct-schedules' format](../construct-schedules/FORMAT.md)): a query over the elements of the category, with no rows stored. A name is unique among the schedules, case aside; every field must be one the category has, every filter's value of its field's kind |
+| `schedule.create` | `schedule`, `name`, `category` (its number); `fields`, `filters`, `sorting`, `staging` (all optional) | A schedule record ([construct-schedules' format](../construct-schedules/FORMAT.md)): a query over the elements of the category, with no rows stored. A name is unique among the schedules (compared exactly); every field must be one the category has, every filter's value of its field's kind |
 | `schedule.rename` | `schedule`, `name` | The schedule |
 | `schedule.fields` | `schedule`, `fields` (a list of field keys: `name`, `type`, `parameter:<id>`, `quantity:<name>`) | The schedule's columns, as a whole list |
 | `schedule.filters` | `schedule`, `filters` (a list of `{field, is, to}`, `to` typed text) | The schedule's filters, as a whole list; `[]` clears |
@@ -412,7 +412,7 @@ The element, parameter, type, hosting, family, level, wall, grid and reference p
 | `view.template.tie`, `view.template.apply` | `view`, `template` | The view follows the template (and holds the values it shows); or copies the included settings once and stays free |
 | `view.template.untie` | `view` | The view stops following its template and keeps what it showed |
 | `view.graphics.clear` | `view` or `template`, `category`, `edge` (default both) | The rule, or both of the category's rules; nothing at all, and no step, when there is none |
-| `sheet.create` | `sheet`, `number`, `name`; `paper` (a size and orientation, or a width and height; default A1 landscape) | A sheet record ([construct-sheets' format](../construct-sheets/FORMAT.md)), and the parameter table when it lacks the standard sheet parameters. The number is unique among the sheets, case aside |
+| `sheet.create` | `sheet`, `number`, `name`; `paper` (a size and orientation, or a width and height; default A1 landscape) | A sheet record ([construct-sheets' format](../construct-sheets/FORMAT.md)), and the parameter table when it lacks the standard sheet parameters. The number is unique among the sheets (compared exactly) |
 | `sheet.set` | `sheet`, and any of `number`, `name`, `paper` | The sheet, its parameter values kept; nothing at all if it already is so. Paper that would leave a viewport's centre off it is refused |
 | `sheet.delete` | `sheet` | The sheet and every viewport on it, in one step |
 | `viewport.create` | `viewport`, `sheet`, `view`; `x`, `y` (the centre on the paper, default the paper's centre), `title` | A viewport record. A view is on one sheet only; a centre off the paper is refused |
@@ -428,7 +428,7 @@ The element, parameter, type, hosting, family, level, wall, grid and reference p
 | `dimension.style` | `dimension`, `style` (an ID; null: the first built-in style) | The dimension's style |
 | `dimension.override` | `dimension`, and any of `text`, `prefix`, `suffix` (left out: none) | The dimension's overrides of its shown text, all three as given; its value is still worked out |
 | `dimension.delete` | `dimension` | Its pointer goes |
-| `dimension.style.create` | `style`, `name`, optional `from` (default the first built-in style), and any of `marker`, `text_place`, `length` (`{"unit","places"}` or null), `angle_places` (or null), `gap`, `extension`, `height` (paper lengths), `centre_mark` | A dimension style record. Refused: a built-in style's ID, an ID taken, a name another style has, case aside, a look out of range |
+| `dimension.style.create` | `style`, `name`, optional `from` (default the first built-in style), and any of `marker`, `text_place`, `length` (`{"unit","places"}` or null), `angle_places` (or null), `gap`, `extension`, `height` (paper lengths), `centre_mark` | A dimension style record. Refused: a built-in style's ID, an ID taken, a name another style has (compared exactly), a look out of range |
 | `dimension.style.change` | `style`, and any of `name` and the fields above | The style; a built-in style is not changed |
 | `dimension.style.delete` | `style` | Its pointer goes; refused while a dimension is in it, and for a built-in style |
 | `edit.undo` | none (`{}`) | Every piece the person's last step changed, put back as it was before it (below) |

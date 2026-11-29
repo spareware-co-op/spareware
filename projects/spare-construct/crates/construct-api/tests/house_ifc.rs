@@ -218,6 +218,53 @@ async fn the_house_is_written_with_its_storeys_walls_and_slab() {
     );
 }
 
+/// Levels may share an elevation. A reference datum at a storey's height puts what is tied to it
+/// in that storey; a datum alone at its height puts it in the building; the export still has one
+/// storey for each building storey.
+#[tokio::test]
+async fn an_element_on_a_datum_is_in_the_building_storey_at_its_height() {
+    let stack = Stack::built().await;
+    // No storey answer: Ground is the storey at 0, so the second level there is a datum.
+    stack
+        .edit(
+            "level.create",
+            json!({ "level": "L-d", "name": "Datum", "elevation": "0" }),
+        )
+        .await
+        .unwrap();
+    stack
+        .edit(
+            "level.create",
+            json!({ "level": "L-p", "name": "Pit", "elevation": "-1 m", "storey": false }),
+        )
+        .await
+        .unwrap();
+    let (first, second) = {
+        let (export, _) = stack.export().await;
+        (export.walls[0].id.clone(), export.walls[1].id.clone())
+    };
+    for (wall, level) in [(&first, "L-d"), (&second, "L-p")] {
+        stack
+            .edit("level.tie", json!({ "element": wall, "level": level }))
+            .await
+            .unwrap();
+    }
+    let (export, text) = stack.export().await;
+    assert_eq!(export.storeys.len(), 2, "a datum is not a building storey");
+    assert_eq!(instances(&text, "IFCBUILDINGSTOREY").len(), 2);
+    let storey_of = |id: &str| {
+        export
+            .walls
+            .iter()
+            .find(|wall| wall.id == id)
+            .unwrap()
+            .storey
+            .clone()
+    };
+    assert_eq!(storey_of(&first), Some("L-g".to_owned()));
+    assert_eq!(storey_of(&second), None);
+}
+
 #[tokio::test]
 async fn global_ids_are_distinct_and_the_same_on_every_export() {
     let stack = Stack::built().await;

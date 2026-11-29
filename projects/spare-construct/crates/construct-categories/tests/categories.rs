@@ -173,26 +173,24 @@ fn a_project_adds_a_subcategory() {
     assert_eq!(again.all().len(), BUILT_IN.len() + 2);
 }
 
-/// Adding the same name twice under one parent is refused, whatever its case; the same name under
+/// Adding the same name twice under one parent is refused (names are compared exactly, so one that
+/// differs by case is another name, and spaces at the ends do not count); the same name under
 /// another parent is fine, and so is a built-in's name under a parent that has none like it.
 #[test]
 fn a_duplicate_name_is_refused() {
     let (one, _) = CategoryTable::new()
         .add_subcategory(WALLS, "Fire rating line")
         .unwrap();
-    for name in [
-        "Fire rating line",
-        "FIRE RATING LINE",
-        "  fire rating line ",
-    ] {
+    for name in ["Fire rating line", "  Fire rating line "] {
         assert!(matches!(
             one.add_subcategory(WALLS, name),
             Err(CategoryError::DuplicateName { .. })
         ));
     }
+    assert!(one.add_subcategory(WALLS, "FIRE RATING LINE").is_ok());
     assert!(one.add_subcategory(DOORS, "Fire rating line").is_ok());
     assert!(matches!(
-        CategoryTable::new().add_subcategory(DOORS, "panel"),
+        CategoryTable::new().add_subcategory(DOORS, "Panel"),
         Err(CategoryError::DuplicateName { .. })
     ));
 }
@@ -338,12 +336,12 @@ fn bad_bytes_are_refused() {
         read(concat!(
             r#"{"format":1,"subcategories":["#,
             r#"{"id":1000000,"parent":100,"name":"a"},"#,
-            r#"{"id":1000001,"parent":100,"name":"A"}]}"#
+            r#"{"id":1000001,"parent":100,"name":"a"}]}"#
         ))
         .is_err()
     );
     assert!(
-        read(r#"{"format":1,"subcategories":[{"id":1000000,"parent":300,"name":"frame"}]}"#)
+        read(r#"{"format":1,"subcategories":[{"id":1000000,"parent":300,"name":"Frame"}]}"#)
             .is_err()
     );
     // A missing parent, and a parent that is a subcategory.

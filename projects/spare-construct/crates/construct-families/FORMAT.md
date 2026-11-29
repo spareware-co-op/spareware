@@ -126,7 +126,7 @@ The member was added to format 1 by piece A59 as an additive change: it is optio
 
 A recipe that breaks one is refused, never repaired:
 
-- Names are not only spaces; built-in type names are unique without regard to case or end spaces.
+- Names are not only spaces; built-in type names are unique, compared exactly apart from end spaces.
 - No two things in one list (or one sketch) share a key; no two parameters share a permanent id.
 - Every definition and every stored value is one construct-params takes, in its one spelling; a material value is a material the project has.
 - Every formula reads only parameters that exist and are lengths, angles, numbers or whole numbers; its units agree with what it gives (a length everywhere outside the parameters); no parameters are worked out from each other in a loop; worked out at the defaults it does not fail.

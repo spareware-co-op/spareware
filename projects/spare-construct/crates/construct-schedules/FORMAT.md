@@ -11,7 +11,7 @@ A schedule is an element record like any other (the records in the database are 
 | `id` | The schedule's permanent ID |
 | `document` | The document it belongs to |
 | `kind` | `schedule` |
-| `name` | The name people see: trimmed, not empty, unique in the document without regard to case |
+| `name` | The name people see: trimmed, not empty, unique in the document (compared exactly) |
 | `level`, `placement`, `references` | `0`, `{"x":0,"y":0,"z":0}`, `[]` |
 | `recipe` | `{"owner":"construct","schema":1,"op":"schedule","op_version":1,"args":{}}`: builds nothing; its `op_version` is this format's version |
 | `props` | The entries below, and nothing else |
