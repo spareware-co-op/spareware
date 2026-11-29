@@ -24,12 +24,15 @@ cloud = [
     "dep:construct-openings",
     "dep:construct-roofs",
     "dep:construct-rooms",
+    "dep:construct-columns",
     "dep:construct-warnings",
     "dep:construct-stairs",
+    "dep:construct-railings",
     "dep:construct-phases",
     "dep:construct-doorgen",
     "dep:construct-schedules",
     "dep:construct-styles",
+    "dep:construct-modify",
     "dep:construct-dimensions",
     "dep:construct-curtain",
 ]
@@ -66,10 +69,14 @@ construct-openings = { path = "../construct-openings", optional = true }
 construct-roofs = { path = "../construct-roofs", optional = true }
 # The room commands: construct-rooms checks every room.
 construct-rooms = { path = "../construct-rooms", optional = true }
+# The column type and column commands: construct-columns checks every section, height and position.
+construct-columns = { path = "../construct-columns", optional = true }
 # The warnings view: construct-warnings works the list out from walls and rooms read as rooms read them.
 construct-warnings = { path = "../construct-warnings", optional = true }
 # The stair commands: construct-stairs checks every stair and lays it out by its rule set.
 construct-stairs = { path = "../construct-stairs", optional = true }
+# The railing commands: construct-railings checks every railing and its type.
+construct-railings = { path = "../construct-railings", optional = true }
 # The curtain wall commands: construct-curtain checks every grid, panel and mullion.
 construct-curtain = { path = "../construct-curtain", optional = true }
 # The view commands: a view's staging and phase settings are the phases crate's values.
@@ -80,6 +87,9 @@ construct-doorgen = { path = "../construct-doorgen", optional = true }
 construct-schedules = { path = "../construct-schedules", optional = true }
 # The view graphics commands: the pens, line patterns and object styles a rule is checked against.
 construct-styles = { path = "../construct-styles", optional = true }
+# The modify commands: construct-modify works out every record a move, copy, turn, mirror or array
+# writes, exactly.
+construct-modify = { path = "../construct-modify", optional = true }
 construct-elements = { path = "../construct-elements" }
 construct-families = { path = "../construct-families" }
 construct-views = { path = "../construct-views" }

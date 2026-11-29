@@ -5,15 +5,18 @@
 //! the same list. Map: projects/spare-construct/ARCHITECTURE.md; the decisions are in
 //! notes/CON-A2-F7-P1-warnings.md and the read-only form in FORMAT.md beside this crate.
 //!
-//! - [`warnings`]: the one function. It takes a [`Model`], the elements of a document as they
+//! - [`warnings`]: the function. It takes a [`Model`], the elements of a document as they
 //!   stand (its walls as [`Wall`]s, its rooms as [`Room`]s, the doors and windows hosted in its
 //!   walls as [`Insert`]s), and gives the warnings now, in a
 //!   stated order. Nothing is stored: the list is worked out each time it is asked, so after any
 //!   edit it is the new list and a warning can never be out of date. A warning's identity
 //!   ([`Warning::identity`]) is its kind plus its elements, so the same problem has the same
 //!   identity across edits that do not touch it.
-//! - [`RULES`]: the kinds, one entry each ([`Rule`]): its name, its [`Severity`] and the function
-//!   that finds its warnings. A new kind is one more entry in the table and one function.
+//! - [`RULES`]: the kinds this crate finds, one entry each ([`Rule`]): its name, its
+//!   [`Severity`] and the function that finds its warnings, each also a constant of its own
+//!   ([`ROOM_NOT_ENCLOSED`] and the rest). The program asks the rules its tools register
+//!   ([`warnings_by`]; construct-api's tools, note A96): a tool registers these by name, or a rule
+//!   of its own over the same [`Model`], so a new tool's warnings touch no shared list.
 //! - [`wall`]: [`Wall`], an outline with a direction on a level, [`overlap_along_length`], the
 //!   exact test of two of them, and [`crosses_stretch`], the exact test of a joined wall against
 //!   the stretch of its host an insert's opening takes.
@@ -109,6 +112,29 @@ pub struct Room {
     pub state: RoomState,
 }
 
+/// A column that was let go of the grid lines it stood on when they were deleted, and keeps its
+/// place as a point.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReleasedColumn {
+    /// Its element ID.
+    pub id: Id,
+    /// How people name it in a sentence: `column C1`.
+    pub who: String,
+    /// What it stood on that was deleted, as a person reads it: `grid A`.
+    pub grids: String,
+}
+
+/// A joint of a wall at an angle with openings that its builder makes without for now: the wall
+/// is built unjoined there, as if the wall it is joined with were not there (interim, until piece
+/// A91 part 5 makes such joints; construct-regen's `inserts::Unjoined`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnjoinedJoint {
+    /// The wall at an angle with openings.
+    pub wall: Id,
+    /// The wall it is joined with at that joint.
+    pub with: Id,
+}
+
 /// Why a stretch cannot be taken as an insert's opening.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InsertError {
@@ -188,13 +214,23 @@ pub struct Model {
     pub walls: Vec<Wall>,
     /// Every room, with what became of it.
     pub rooms: Vec<Room>,
+    /// Every area, with what became of it (an area is found from its scheme's boundary lines).
+    pub areas: Vec<Room>,
     /// What the dimensions found, already measured: construct-dimensions' `measure` works each
     /// dimension out and its warnings are given here as they are (this crate depends on kit-core
-    /// only, so it cannot measure). [`RULES`] lists their kinds; a warning of a kind that is not
-    /// in [`RULES`] is not listed.
+    /// only, so it cannot measure). The rules asked list their kinds; a warning of a kind that is
+    /// not among them is not listed.
     pub dimensions: Vec<Warning>,
+    /// What the railings found, already worked out: construct-railings lays each railing out and
+    /// gives its warnings, which are handed over as they are, as the dimensions' are. [`RULES`]
+    /// lists their kinds.
+    pub railings: Vec<Warning>,
     /// Every door and window hosted in a wall, with the stretch its opening takes.
     pub inserts: Vec<Insert>,
+    /// Every column let go of its grid lines (construct-columns' `released_from`).
+    pub released_columns: Vec<ReleasedColumn>,
+    /// Every joint of a wall at an angle with openings that is built unjoined for now.
+    pub unjoined: Vec<UnjoinedJoint>,
 }
 
 /// One kind of warning.
@@ -203,7 +239,7 @@ pub struct Rule {
     pub kind: &'static str,
     /// How serious its warnings are.
     pub severity: Severity,
-    /// Finds this kind's warnings in a model, in any order ([`warnings`] sorts them).
+    /// Finds this kind's warnings in a model, in any order ([`warnings_by`] sorts them).
     pub find: fn(&Rule, &Model) -> Vec<Warning>,
 }
 
@@ -218,43 +254,103 @@ impl Rule {
     }
 }
 
-/// Every kind there is. Add a kind here, with its function; nothing else changes.
-pub const RULES: [Rule; 7] = [
-    Rule {
-        kind: "dimension.out_of_range",
-        severity: Severity::Warning,
-        find: measured_dimensions,
-    },
-    Rule {
-        kind: "dimension.reference_missing",
-        severity: Severity::Warning,
-        find: measured_dimensions,
-    },
-    Rule {
-        kind: "dimension.reference_parallel",
-        severity: Severity::Warning,
-        find: measured_dimensions,
-    },
-    Rule {
-        kind: "room.not_enclosed",
-        severity: Severity::Warning,
-        find: not_enclosed,
-    },
-    Rule {
-        kind: "room.redundant",
-        severity: Severity::Warning,
-        find: redundant,
-    },
-    Rule {
-        kind: "wall.overlap",
-        severity: Severity::Warning,
-        find: overlapping,
-    },
-    Rule {
-        kind: "insert.crosses_joined_wall",
-        severity: Severity::Warning,
-        find: crossing_joined,
-    },
+/// A column whose grid lines were deleted: it keeps its place as a point.
+pub const COLUMN_GRID_RELEASED: Rule = Rule {
+    kind: "column.grid_released",
+    severity: Severity::Notice,
+    find: released_columns,
+};
+/// A dimension's value or point that does not fit the kernel's grid, as construct-dimensions
+/// measured it.
+pub const DIMENSION_OUT_OF_RANGE: Rule = Rule {
+    kind: "dimension.out_of_range",
+    severity: Severity::Warning,
+    find: measured_dimensions,
+};
+/// A dimension's reference that is not there or has no place in the view, as measured.
+pub const DIMENSION_REFERENCE_MISSING: Rule = Rule {
+    kind: "dimension.reference_missing",
+    severity: Severity::Warning,
+    find: measured_dimensions,
+};
+/// A dimension's line reference that runs along its offset line, as measured.
+pub const DIMENSION_REFERENCE_PARALLEL: Rule = Rule {
+    kind: "dimension.reference_parallel",
+    severity: Severity::Warning,
+    find: measured_dimensions,
+};
+/// A railing whose handrail is out of its rule set's heights, as construct-railings worked it out.
+pub const RAILING_HANDRAIL: Rule = Rule {
+    kind: "railing.handrail",
+    severity: Severity::Warning,
+    find: measured_railings,
+};
+/// A railing whose top rail is lower than its rule set allows, as worked out.
+pub const RAILING_LOW: Rule = Rule {
+    kind: "railing.low",
+    severity: Severity::Warning,
+    find: measured_railings,
+};
+/// A railing with an opening its rule set's sphere passes, as worked out.
+pub const RAILING_OPENING: Rule = Rule {
+    kind: "railing.opening",
+    severity: Severity::Warning,
+    find: measured_railings,
+};
+/// A room whose walls do not close round its point.
+pub const ROOM_NOT_ENCLOSED: Rule = Rule {
+    kind: "room.not_enclosed",
+    severity: Severity::Warning,
+    find: not_enclosed,
+};
+/// An area whose area boundary lines do not close round its point.
+pub const AREA_NOT_ENCLOSED: Rule = Rule {
+    kind: "area.not_enclosed",
+    severity: Severity::Warning,
+    find: area_not_enclosed,
+};
+/// A room placed in a space another room already holds.
+pub const ROOM_REDUNDANT: Rule = Rule {
+    kind: "room.redundant",
+    severity: Severity::Warning,
+    find: redundant,
+};
+/// Two walls on one level that overlap along their length.
+pub const WALL_OVERLAP: Rule = Rule {
+    kind: "wall.overlap",
+    severity: Severity::Warning,
+    find: overlapping,
+};
+/// A wall at an angle with openings, joined to another: it is built unjoined at that joint for
+/// now ([`UnjoinedJoint`]).
+pub const WALL_UNJOINED_AT_ANGLE: Rule = Rule {
+    kind: "wall.unjoined_at_angle",
+    severity: Severity::Warning,
+    find: unjoined_at_angle,
+};
+/// A door or window whose opening crosses a wall joined to its host.
+pub const INSERT_CROSSES_JOINED_WALL: Rule = Rule {
+    kind: "insert.crosses_joined_wall",
+    severity: Severity::Warning,
+    find: crossing_joined,
+};
+
+/// Every kind this crate finds, in this order. A tool registers the ones of its records (see
+/// the crate's header); a new kind here is one more constant, its function and its entry.
+pub const RULES: [Rule; 13] = [
+    COLUMN_GRID_RELEASED,
+    DIMENSION_OUT_OF_RANGE,
+    DIMENSION_REFERENCE_MISSING,
+    DIMENSION_REFERENCE_PARALLEL,
+    RAILING_HANDRAIL,
+    RAILING_LOW,
+    RAILING_OPENING,
+    ROOM_NOT_ENCLOSED,
+    AREA_NOT_ENCLOSED,
+    ROOM_REDUNDANT,
+    WALL_OVERLAP,
+    WALL_UNJOINED_AT_ANGLE,
+    INSERT_CROSSES_JOINED_WALL,
 ];
 
 /// A reference of a dimension that cannot be used (it is gone, it has no place in the view, it
@@ -266,6 +362,37 @@ fn measured_dimensions(rule: &Rule, model: &Model) -> Vec<Warning> {
         .iter()
         .filter(|found| found.kind == rule.kind)
         .map(|found| rule.warn(found.elements.clone(), found.words.clone()))
+        .collect()
+}
+
+/// A railing that breaks a limit of its rule set (a top rail too low, an opening a sphere passes,
+/// a handrail out of its heights), as construct-railings worked it out, one warning for each.
+/// Its elements: the railing.
+fn measured_railings(rule: &Rule, model: &Model) -> Vec<Warning> {
+    model
+        .railings
+        .iter()
+        .filter(|found| found.kind == rule.kind)
+        .map(|found| rule.warn(found.elements.clone(), found.words.clone()))
+        .collect()
+}
+
+/// A column whose grid lines were deleted: it keeps its place as a point. Its elements: the
+/// column.
+fn released_columns(rule: &Rule, model: &Model) -> Vec<Warning> {
+    model
+        .released_columns
+        .iter()
+        .map(|column| {
+            rule.warn(
+                vec![column.id.clone()],
+                format!(
+                    "{} stood on {}, which is deleted: it keeps its place as a point",
+                    capital(&column.who),
+                    column.grids
+                ),
+            )
+        })
         .collect()
 }
 
@@ -281,6 +408,24 @@ fn not_enclosed(rule: &Rule, model: &Model) -> Vec<Warning> {
                 format!(
                     "{} is not enclosed: the walls round its point do not close",
                     capital(&room.who)
+                ),
+            )
+        })
+        .collect()
+}
+
+/// An area whose boundary lines do not close round its point. Its elements: the area.
+fn area_not_enclosed(rule: &Rule, model: &Model) -> Vec<Warning> {
+    model
+        .areas
+        .iter()
+        .filter(|area| area.state == RoomState::NotEnclosed)
+        .map(|area| {
+            rule.warn(
+                vec![area.id.clone()],
+                format!(
+                    "{} is not enclosed: the area boundary lines round its point do not close",
+                    capital(&area.who)
                 ),
             )
         })
@@ -337,6 +482,26 @@ fn overlapping(rule: &Rule, model: &Model) -> Vec<Warning> {
     found
 }
 
+/// A joint of a wall at an angle with openings that is built unjoined for now. Its elements, in
+/// this order: the wall built unjoined, then the wall it is joined with there.
+fn unjoined_at_angle(rule: &Rule, model: &Model) -> Vec<Warning> {
+    model
+        .unjoined
+        .iter()
+        .map(|joint| {
+            rule.warn(
+                vec![joint.wall.clone(), joint.with.clone()],
+                format!(
+                    "Wall {}, at its joint with wall {}, is joined at an angle with openings: \
+                     built unjoined for now",
+                    joint.wall.as_str(),
+                    joint.with.as_str()
+                ),
+            )
+        })
+        .collect()
+}
+
 /// A door or window whose opening takes a stretch of its host wall that a wall joined to the host
 /// stands across ([`crosses_stretch`]): the opening would have to cut the joined wall. Its
 /// elements, in this order: the insert, its host wall, the joined wall. An insert whose host is
@@ -372,12 +537,19 @@ fn capital(text: &str) -> String {
     })
 }
 
-/// The warnings a model holds now: every kind's ([`RULES`]), sorted by kind name then by
-/// elements, each identity once.
+/// The warnings a model holds now: every kind's of this crate ([`RULES`]), sorted by kind name
+/// then by elements, each identity once.
 #[must_use]
 pub fn warnings(model: &Model) -> Vec<Warning> {
-    let mut all: Vec<Warning> = RULES
-        .iter()
+    warnings_by(&RULES, model)
+}
+
+/// The warnings these rules find in a model, sorted by kind name then by elements, each identity
+/// once: the same list in whatever order the rules come.
+#[must_use]
+pub fn warnings_by<'a>(rules: impl IntoIterator<Item = &'a Rule>, model: &Model) -> Vec<Warning> {
+    let mut all: Vec<Warning> = rules
+        .into_iter()
         .flat_map(|rule| (rule.find)(rule, model))
         .collect();
     all.sort_by(|a, b| (a.kind, &a.elements).cmp(&(b.kind, &b.elements)));

@@ -43,7 +43,9 @@
 //! viewport and `element.set`, `element.move` or `element.delete` of one are refused, naming the
 //! command to use.
 
+use crate::cloud::elements::ElementTool;
 use crate::cloud::elements::write_record;
+use crate::cloud::tool::Tool;
 use crate::cloud::views::{Shaped, World as ViewWorld, listing_of};
 use construct_categories::{SHEETS, VIEWPORTS};
 use construct_levels::parse_length;
@@ -86,6 +88,51 @@ pub const DEFAULT_PAPER: Paper = Paper::Standard {
 #[must_use]
 pub fn is_command(cmd: &str) -> bool {
     COMMANDS.contains(&cmd)
+}
+
+/// The sheet tool ([`Tool`]): sheets, the viewports on them and their alignments.
+pub struct SheetTool;
+
+impl Tool for SheetTool {
+    const NAME: &'static str = "sheet";
+    const COMMANDS: &'static [&'static str] = &COMMANDS;
+    const GUARDS: &'static [&'static str] = &[ElementTool::NAME];
+    const UNDO_ORDER: u16 = 60;
+    const FIELDS: &'static [construct_schedules::Quantity] = &[
+        construct_schedules::SHEET_NUMBER,
+        construct_schedules::SHEET_PAPER,
+        construct_schedules::SHEET_VIEWS,
+        construct_schedules::SHEET_SCHEDULES,
+    ];
+
+    async fn apply<T: Txn>(
+        txn: &mut T,
+        project: &Id,
+        context: &kit_sync::Context<'_>,
+        edit: &Edit,
+        claim_ms: u64,
+    ) -> Result<Outcome, StoreError> {
+        apply(txn, project, context, edit, claim_ms).await
+    }
+
+    async fn guard<T: Txn>(
+        txn: &mut T,
+        project: &Id,
+        edit: &Edit,
+    ) -> Result<Result<(), String>, StoreError> {
+        generic_rules(txn, project, edit).await
+    }
+
+    async fn undo_rules<T: Txn>(
+        txn: &mut T,
+        project: &Id,
+        document: &Id,
+        written: &[Element],
+        deleted: &[Id],
+        _whole: bool,
+    ) -> Result<Result<(), String>, StoreError> {
+        undo_rules(txn, project, document, written, deleted).await
+    }
 }
 
 /// The arguments of every command here; each uses some of them.
@@ -338,6 +385,9 @@ pub struct SheetListing {
     pub sheet: SheetSummary,
     /// Its viewports, by ID.
     pub viewports: Vec<ViewportView>,
+    /// The schedules placed on it, each drawn from its live table; the listing of a sheet from
+    /// the sheets alone has none, the server adds them ([`crate::cloud::schedules::placed_on`]).
+    pub schedules: Vec<crate::cloud::schedules::PlacedSchedule>,
 }
 
 /// The extent of a view as far as it is known: the box around its crop region when it has a crop
@@ -457,6 +507,7 @@ pub fn listing_of_sheet(
     Ok(Some(SheetListing {
         sheet: summary(sheet, &world.sheets),
         viewports: shown,
+        schedules: Vec::new(),
     }))
 }
 
@@ -747,6 +798,15 @@ async fn delete_sheet<T: Txn>(run: &mut Run<'_, T>, world: &World, args: Args) -
     for viewport in world.sheets.viewports_of(sheet.id()) {
         if let Some((viewport_hash, _)) = world.record(viewport.id()) {
             writes.push(Write::Remove(viewport.id().clone(), viewport_hash.clone()));
+        }
+    }
+    // The schedules placed on the sheet go with it.
+    let found: Vec<&Element> = world.all.values().map(|(_, record)| record).collect();
+    if let Ok(placed) = construct_schedules::Placements::from_records(found) {
+        for placement in placed.of_sheet(sheet.id()) {
+            if let Some((placed_hash, _)) = world.record(placement.id()) {
+                writes.push(Write::Remove(placement.id().clone(), placed_hash.clone()));
+            }
         }
     }
     writes.push(Write::Remove(sheet.id().clone(), hash.clone()));
