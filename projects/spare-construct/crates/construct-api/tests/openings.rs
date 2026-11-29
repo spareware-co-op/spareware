@@ -369,7 +369,9 @@ async fn an_opening_in_a_wall_is_refused_in_words() {
     let wall = json!({ "element": "O-2", "host": "W-1", "side": "exterior", "along": "4 m",
                        "width": "1200 mm", "height": "1200 mm" });
     let outside = |who: &str| {
-        format!("opening {who}: it lies outside its wall: an opening is cut inside the wall that hosts it")
+        format!(
+            "opening {who}: it lies outside its wall: an opening is cut inside the wall that hosts it"
+        )
     };
     let (o1_outside, o2_outside) = (outside("O-1"), outside("O-2"));
     let mut cases: Vec<(&str, Value, &str)> = vec![

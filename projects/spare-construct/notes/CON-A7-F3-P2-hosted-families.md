@@ -19,7 +19,7 @@ A family recipe declares what it is hosted on and the opening it cuts (the door 
 
 ## Refused, each naming the family and why
 
-- In its wall: wider than the wall or off its end (`OpeningPastEnd`), touching its end (`OpeningAtEnd`), as tall as the wall (`OpeningTooTall`), below its base (`OpeningBelowBase`), overlapping or touching another opening (`OpeningsOverlap`), a face within the engine's tolerance of a wall face (`OpeningNearFace`), turned across the wall (`OpeningAcrossWall`), its origin outside the wall's thickness (`OpeningNotInWall`).
+- In its wall: wider than the wall or off its end (`OpeningPastEnd`), touching its end (`OpeningAtEnd`), as tall as the wall (`OpeningTooTall`), below its base (`OpeningBelowBase`), overlapping or touching another opening (`OpeningsOverlap`), a face within the engine's tolerance of a wall face (`OpeningNearFace`), turned across the wall (`OpeningAcrossWall`), its origin outside the wall's thickness (`OpeningNotInWall`). (Changed by piece A106: an opening at or past its wall's top, base or an end now cuts the wall clean through there, and only one that opens nothing of its wall is refused; [note CON-A4-F3-P1-openings-at-edges](CON-A4-F3-P1-openings-at-edges.md).)
 - Its host: the old box wall, or a layered wall at an angle (`NotAHost`); a placed family hosts nothing (`NotAHost`).
 - Its recipe: not held by the source (`FamilyMissing`), no such type (`FamilyType`), an evaluation refused (`FamilyRefused`), an opening that cannot be cut (`OpeningRefused`: no host declared, a host with no opening, an outline that is not a loop, a sketch that does not solve, an opening off the wall's plane), an outline that is not an upright rectangle (`OpeningNotRectangle`).
 

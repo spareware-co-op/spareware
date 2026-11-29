@@ -529,22 +529,34 @@ fn cut_span(
         (
             "jamb.start",
             !reach.start,
-            [("end0", near(start, 0, band)), ("end1", length.near(start, band))],
+            [
+                ("end0", near(start, 0, band)),
+                ("end1", length.near(start, band)),
+            ],
         ),
         (
             "jamb.end",
             !reach.end,
-            [("end1", length.near(end, band)), ("end0", near(end, 0, band))],
+            [
+                ("end1", length.near(end, band)),
+                ("end0", near(end, 0, band)),
+            ],
         ),
         (
             "head",
             !reach.top,
-            [("top", near(head, height, band)), ("base", near(head, 0, band))],
+            [
+                ("top", near(head, height, band)),
+                ("base", near(head, 0, band)),
+            ],
         ),
         (
             "sill",
             !reach.base,
-            [("base", near(foot, 0, band)), ("top", near(foot, height, band))],
+            [
+                ("base", near(foot, 0, band)),
+                ("top", near(foot, height, band)),
+            ],
         ),
     ] {
         if let Some((wall_face, _)) = toward.iter().find(|(_, is_near)| makes && *is_near) {

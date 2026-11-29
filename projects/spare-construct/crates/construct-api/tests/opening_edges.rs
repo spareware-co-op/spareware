@@ -273,7 +273,10 @@ async fn a_door_over_a_walls_end_cuts_it_to_its_end() {
         .await
         .unwrap();
     let rows = stack.rows("W-s").await;
-    assert_eq!(stored(&rows, "wall.area").map(str::to_owned), area(22_635_000));
+    assert_eq!(
+        stored(&rows, "wall.area").map(str::to_owned),
+        area(22_635_000)
+    );
     // The wall stands alone, so each layer is its face by its thickness: 22,635,000 x 250 =
     // 5,658,750,000 mm3.
     assert_eq!(

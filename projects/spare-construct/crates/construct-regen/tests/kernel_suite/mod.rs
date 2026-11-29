@@ -870,7 +870,10 @@ pub fn an_opening_at_the_edge_is_refused_with_its_door_and_reason<E: Engine + Se
 ///
 /// `closed` asks the level-0 mesh to be closed pieces too: an engine's subtraction that gives a
 /// real solid; a test engine that keeps a cut as signed pieces is judged by the volume alone.
-#[allow(clippy::too_many_lines, reason = "one table of cases, each worked by hand")]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one table of cases, each worked by hand"
+)]
 pub fn an_opening_at_its_walls_edge_cuts_it_clean_through<E: Engine + Send + 'static>(
     make: impl Fn() -> E,
     closed: bool,
@@ -943,7 +946,10 @@ pub fn an_opening_at_its_walls_edge_cuts_it_clean_through<E: Engine + Send + 'st
             closed_mesh_six_volume(&cut.displays[0].mesh);
         }
         if closed && *six == 0 {
-            assert!(cut.displays[0].mesh.indices.is_empty(), "{case}: nothing left");
+            assert!(
+                cut.displays[0].mesh.indices.is_empty(),
+                "{case}: nothing left"
+            );
         }
         assert_eq!(
             cut.displays[1].mesh, plain.displays[1].mesh,
@@ -2667,13 +2673,23 @@ fn three_of(length: i128, height: i128, cut: &[(i128, i128)]) -> Vec<i128> {
 /// A family whose point is past its wall's end is refused, naming it: the point it is placed by
 /// stands on its wall. `closed` asks each layer's mesh to be closed pieces too (an engine's real
 /// subtraction).
-#[allow(clippy::too_many_lines, reason = "one table of cases, each worked by hand")]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one table of cases, each worked by hand"
+)]
 pub fn an_opening_at_a_layered_walls_edge_cuts_every_layer<E: Engine + Send + 'static>(
     make: impl Fn() -> E,
     closed: bool,
 ) {
     use construct_families::Turn;
-    type Case<'a> = (&'a str, Recipe, &'a Recipe, [i64; 3], Vec<i128>, &'a [&'a str]);
+    type Case<'a> = (
+        &'a str,
+        Recipe,
+        &'a Recipe,
+        [i64; 3],
+        Vec<i128>,
+        &'a [&'a str],
+    );
     let k = kernel(make());
     let door = placed(DOOR_FAMILY, "d900x2100", Turn::Half);
     let mut low = placed(WINDOW_FAMILY, "w1200x1200", Turn::Half);
