@@ -7026,10 +7026,12 @@ while (await anna.evaluate((id) => window.spare.elements.has(id), oeAtEnd)) {
 }
 await mdUntil(() => oeArea(oeStrip), (shown) => shown === '0.42 m²', 'without the second door the strip is 0.42 m² again');
 pass(`Anna's undos (${oeUndone.join(', ')}) take the door over the end away, in Ben's page too`);
+// A redo is the server's: it redoes her last undo (the step it lists is that undo, `edit.undo`).
 for (const cmd of [...oeUndone].reverse()) {
-  await mdUntil(() => oeStep(anna, 'redo'), (c) => c === cmd, `Anna's next redo is the door's ${cmd}`);
+  await mdUntil(() => oeStep(anna, 'redo'), (c) => c === 'edit.undo', `Anna has an undo to redo, the door's ${cmd}`);
   await anna.click('#qat [data-act="stackredo"]:not([aria-disabled="true"])');
-  if (cmd === 'family.place') await ben.waitForFunction((id) => window.spare.elements.has(id), oeAtEnd);
+  if (cmd === 'family.place') await anna.waitForFunction((id) => window.spare.elements.has(id), oeAtEnd);
+  else await anna.waitForFunction((id) => window.spare.elements.get(id)?.el.props['@host.along'] === `length:q0:${2800 * 6400}`, oeAtEnd);
 }
 await ben.waitForFunction((id) => window.spare.elements.get(id)?.el.props['@host.along'] === `length:q0:${2800 * 6400}`, oeAtEnd);
 await mdUntil(() => oeArea(oeStrip), (shown) => shown === '0.29 m²', 'the redos put it back, 0.29 m²');
