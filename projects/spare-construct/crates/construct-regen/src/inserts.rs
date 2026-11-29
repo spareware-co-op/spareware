@@ -141,6 +141,45 @@ async fn on_wall<R: Reader>(
     let Ok(host_recipe) = joins::recipe_at(reader, project, document, wall, at).await? else {
         return Ok(Vec::new());
     };
+    let seated = hosted_on(
+        reader,
+        project,
+        document,
+        edition,
+        records,
+        wall,
+        &host_recipe,
+    )
+    .await?;
+    if seated.is_empty() {
+        return Ok(Vec::new());
+    }
+    let list: Vec<HostedAt<'_>> = seated
+        .iter()
+        .map(|(key, recipe, place, _)| HostedAt {
+            key,
+            recipe,
+            at: *place,
+        })
+        .collect();
+    let Ok(opened) = kernel::openings(edition, &host_recipe, &list, &*families::baked()) else {
+        return Ok(Vec::new());
+    };
+    Ok(to_inserts(wall, &seated, opened))
+}
+
+/// What is hosted on `wall`, its recipe `host_recipe` as built: each element's ID, its recipe
+/// filled, where the wall's builder seats it in the wall's frame, and its record.
+async fn hosted_on<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    document: &Id,
+    edition: &Edition,
+    records: &BTreeMap<Id, (Id, Element)>,
+    wall: &Element,
+    host_recipe: &Recipe,
+) -> Result<Vec<(String, Recipe, Placement, Element)>, StoreError> {
+    let at = At::Now;
     // What is hosted on this wall: each element's recipe filled, and where the wall's builder
     // seats it in the wall's frame.
     let mut seated: Vec<(String, Recipe, Placement, Element)> = Vec::new();
@@ -157,14 +196,46 @@ async fn on_wall<R: Reader>(
             continue;
         };
         if let Ok((place, recipe)) =
-            hosting::seat(edition, wall, &host_recipe, element, &recipe, &hosting)
+            hosting::seat(edition, wall, host_recipe, element, &recipe, &hosting)
         {
             seated.push((id.to_string(), recipe, place, element.clone()));
         }
     }
-    if seated.is_empty() {
-        return Ok(Vec::new());
+    Ok(seated)
+}
+
+/// The curved wall `wall`'s layers cut round the openings hosted in it, as they stand now, as its
+/// builder cuts them ([`kernel::arc_cells`]); `None` for a wall that is not curved, does not
+/// build, or whose openings the builder would refuse.
+///
+/// # Errors
+/// A [`StoreError`] when the store fails.
+pub async fn arc_cells_of<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    document: &Id,
+    wall: &Element,
+) -> Result<Option<kernel::ArcCells>, StoreError> {
+    let Some(edition) = edition_of(reader, project, document).await? else {
+        return Ok(None);
+    };
+    let records = parameters::read_document(reader, project, document).await?;
+    let Ok(host_recipe) = joins::recipe_at(reader, project, document, wall, At::Now).await? else {
+        return Ok(None);
+    };
+    if !crate::arc::is_arc(&host_recipe) {
+        return Ok(None);
     }
+    let seated = hosted_on(
+        reader,
+        project,
+        document,
+        &edition,
+        &records,
+        wall,
+        &host_recipe,
+    )
+    .await?;
     let list: Vec<HostedAt<'_>> = seated
         .iter()
         .map(|(key, recipe, place, _)| HostedAt {
@@ -173,9 +244,15 @@ async fn on_wall<R: Reader>(
             at: *place,
         })
         .collect();
-    let Ok(opened) = kernel::openings(edition, &host_recipe, &list, &*families::baked()) else {
-        return Ok(Vec::new());
-    };
+    Ok(kernel::arc_cells(&edition, &host_recipe, &list, &*families::baked()).ok())
+}
+
+/// The inserts the builder's openings `opened` make of what is `seated` on `wall`.
+fn to_inserts(
+    wall: &Element,
+    seated: &[(String, Recipe, Placement, Element)],
+    opened: Vec<Opened>,
+) -> Vec<Insert> {
     let level = level_of(wall);
     let mut out = Vec::with_capacity(opened.len());
     for Opened {
@@ -214,5 +291,5 @@ async fn on_wall<R: Reader>(
         });
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
-    Ok(out)
+    out
 }

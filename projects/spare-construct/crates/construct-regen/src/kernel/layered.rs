@@ -730,6 +730,54 @@ fn seated_cuts(
     Ok((frame, cuts))
 }
 
+/// A cut's jambs on a wall's two finish faces: `[[start on the exterior, start on the interior],
+/// [end on the exterior, end on the interior]]`.
+pub(super) type Jambs = [[[i64; 2]; 2]; 2];
+
+/// For a curved wall's builder ([`super::arc_wall`]): the cuts `hosted` make in `wall`, the
+/// straight wall at an angle a hosted element's frame is, asked by the same rules as
+/// [`seated_cuts`]; and each cut's jambs as plan points on the wall's two finish faces, in the
+/// engine's steps: `[[start on the exterior, start on the interior], [end on the exterior, end on
+/// the interior]]`, each rounded once.
+///
+/// # Errors
+///
+/// As [`seated_cuts`].
+pub(super) fn cuts_in_frame(
+    wall: &Layered,
+    hosted: &[Hosted<'_>],
+    units: Units,
+    band: i64,
+    families: &dyn FamilySource,
+) -> Result<Vec<(Cut, Jambs)>, GeometryError> {
+    let (frame, cuts) = seated_cuts(wall, hosted, units, band, families)?;
+    let line = frame.line.as_ref().ok_or_else(|| {
+        fault(
+            "NotAtAnAngle",
+            "a hosted element's frame runs along an axis",
+        )
+    })?;
+    let (exterior, interior) = wall.outer();
+    let left = |offset: i64| -> Result<i64, GeometryError> {
+        units
+            .from_q0(offset)?
+            .checked_neg()
+            .ok_or_else(super::too_big)
+    };
+    let (ext, int) = (left(exterior)?, left(interior)?);
+    let at = |a: i64, s: i64| line.plan([a, s]).ok_or_else(super::too_big);
+    cuts.into_iter()
+        .map(|cut| {
+            let span = cut.span();
+            let jambs = [
+                [at(span.start, ext)?, at(span.start, int)?],
+                [at(span.end, ext)?, at(span.end, int)?],
+            ];
+            Ok((cut, jambs))
+        })
+        .collect()
+}
+
 /// Whether the doors `hosted` fit in `wall` by the openings' rules, asked without the engine.
 ///
 /// # Errors

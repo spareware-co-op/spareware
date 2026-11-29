@@ -1177,7 +1177,7 @@ fn room_names(plan: &RoomPlan) -> Vec<FaceName> {
 }
 
 /// The persistent names of a box's faces, one per role: the same six for every box.
-fn box_names() -> Vec<FaceName> {
+pub(crate) fn box_names() -> Vec<FaceName> {
     ROLES
         .iter()
         .map(|role| FaceName {
@@ -1215,6 +1215,8 @@ pub fn names(recipe: &Recipe) -> Result<Vec<FaceName>, GeometryError> {
     }
     if wall_plan::is_layered(recipe) {
         Layered::of(recipe)?;
+    } else if crate::arc::is_arc(recipe) {
+        crate::arc::ArcWall::of(recipe)?;
     } else if curtain_plan::is_curtain(recipe) {
         CurtainPlan::of(recipe)?;
     } else {
@@ -1590,6 +1592,9 @@ impl Geometry for Boxes {
         }
         if wall_plan::is_layered(recipe) {
             return layered(recipe);
+        }
+        if crate::arc::is_arc(recipe) {
+            return crate::arc::stand_in::build(recipe);
         }
         if curtain_plan::is_curtain(recipe) {
             return curtain(recipe);

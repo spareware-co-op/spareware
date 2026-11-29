@@ -245,6 +245,13 @@ fn elements_at_any_angle_cut_their_wall_and_stand_in_it() {
     kernel_suite::elements_at_any_angle_cut_their_wall_and_stand_in_it(engine);
 }
 
+/// A curved wall built of its facets on solidcore, a door cutting it square to its arc (piece
+/// A102).
+#[test]
+fn a_curved_wall_is_its_facets_and_a_door_cuts_it_square_to_its_arc() {
+    kernel_suite::a_curved_wall_is_its_facets_and_a_door_cuts_it_square_to_its_arc(engine);
+}
+
 #[test]
 fn the_starter_content_builds_and_hangs_without_cutting() {
     kernel_suite::the_starter_content_builds_and_hangs_without_cutting(engine);

@@ -73,7 +73,6 @@ use crate::joins;
 use crate::levels;
 use crate::parameters::{self, At};
 use crate::rooms;
-use crate::wall_plan;
 use construct_model::element::{Element, Placement};
 use construct_model::geometry::{Built, Edition, Geometry, GeometryError, Hosted, Recipe};
 use construct_model::keys::{Place, list};
@@ -1038,7 +1037,7 @@ async fn inputs<R: Reader>(
 ) -> Result<Inputs, StoreError> {
     let (recipe, placed) = input_of(reader, project, document, element).await?;
     let (mut recipe, joins) = match recipe {
-        Ok(recipe) if wall_plan::is_layered(&recipe) => {
+        Ok(recipe) if crate::arc::is_wall(&recipe) => {
             let elevation = stored_length(placed.elevation.as_ref());
             let at = At::Regenerated;
             let (recipe, read) =

@@ -42,6 +42,9 @@
 //!   its pieces (construct-stairs), its layout as a command or a view reads it, and its read-only
 //!   quantities.
 //!
+//! - [`arc`]: a curved wall (`wall.arc`, piece A102): a layered wall on an arc, its layers
+//!   concentric arcs held exactly and built as facets (interim), its doors and windows seated on
+//!   the tangent at their middles; both builders, hosting, rooms and quantities read it there.
 //! - [`wall_plan`]: a layered wall (`wall.layered`) in plan: where each layer face lies on the
 //!   kernel's grid, rounded once per face, read from its filled recipe (job 4.1). Both builders
 //!   build it: the kernel one solid per layer, the stand-in one box of its whole thickness.
@@ -85,6 +88,7 @@
 //! instead: the server picks between the two by a setting. [`face_names`] names a recipe's faces
 //! as the builder of an edition names them, without building it.
 
+pub mod arc;
 #[cfg(feature = "server")]
 pub mod catalog;
 pub mod curtain_plan;

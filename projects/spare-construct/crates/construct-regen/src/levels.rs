@@ -235,6 +235,7 @@ pub fn filled(recipe: &Recipe, placed: &Placed) -> Result<Recipe, GeometryError>
         // A layered wall, a shaft, a room and a stair hold their lengths as stored lengths,
         // exactly; the stand-in's old box takes whole millimetres.
         *arg = if wall_plan::is_layered(recipe)
+            || crate::arc::is_arc(recipe)
             || construct_openings::is_shaft(recipe)
             || crate::room_plan::is_room(recipe)
             || crate::stair_plan::is_stair(recipe)

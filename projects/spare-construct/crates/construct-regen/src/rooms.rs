@@ -39,7 +39,7 @@ use crate::joins::{self, OnLevel};
 use crate::levels;
 use crate::parameters::ParameterView;
 use crate::parameters::{self, At};
-use crate::wall_plan::{self, Layered};
+use crate::wall_plan::Layered;
 use construct_levels::base_of;
 use construct_model::element::{Element, Placement};
 use construct_model::geometry::{GeometryError, Recipe};
@@ -197,7 +197,7 @@ async fn layered_recipe<R: Reader>(
     wall: &Element,
     at: At,
 ) -> Result<Option<(Recipe, Option<Length>)>, StoreError> {
-    if !wall_plan::is_layered(&wall.recipe) {
+    if !crate::arc::is_wall(&wall.recipe) {
         return Ok(None);
     }
     let Ok(recipe) = parameters::recipe_at(reader, project, document, wall, at).await? else {
@@ -234,6 +234,11 @@ fn strip(layered: &Layered) -> Option<Vec<[i64; 2]>> {
 /// when any does, else its strip; `None` for a recipe the builders refuse. Whatever way the wall
 /// runs: the outline is the join rule's polygon, read as it is.
 fn joined_outline(recipe: &Recipe, placement: &Placement) -> Option<Vec<[i64; 2]>> {
+    if crate::arc::is_arc(recipe) {
+        // A curved wall by its pieces' outline: its facets (interim) and its joints.
+        let wall = crate::arc::ArcWall::of(recipe).ok()?;
+        return moved(&wall.pieces().ok()?.outline, placement);
+    }
     let layered = Layered::of(recipe).ok()?;
     let corners = match &layered.joined {
         Some(joints) => joints.outline.clone(),
@@ -331,6 +336,10 @@ pub async fn wall_plan_of<R: Reader>(
     let Some((recipe, _)) = layered_recipe(reader, project, document, wall, at).await? else {
         return Ok(None);
     };
+    // A curved wall runs along no one direction: what reads walls so passes it over.
+    if crate::arc::is_arc(&recipe) {
+        return Ok(None);
+    }
     let Ok(layered) = Layered::of(&recipe) else {
         return Ok(None);
     };
@@ -653,6 +662,7 @@ pub async fn worked_at<R: Reader>(
 )]
 mod tests {
     use super::*;
+    use crate::wall_plan;
     use serde_json::json;
     use std::collections::BTreeMap;
 

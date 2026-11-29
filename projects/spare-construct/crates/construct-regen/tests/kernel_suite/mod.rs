@@ -3866,3 +3866,90 @@ pub fn a_wall_wraps_at_its_free_ends_and_its_inserts<E: Engine + Send + 'static>
         .count();
     assert_eq!(clad, 3, "the strip and the two end turns only");
 }
+
+/// A quarter circle of 5 m about the origin, from (5000, 0) anticlockwise to (0, 5000) mm, 3000 mm
+/// high, a 10 mm finish, 230 mm of structure and a 10 mm finish about its centreline (piece A102):
+/// its filled recipe.
+pub fn arc_wall() -> Recipe {
+    let q = |mm: i64| q0(mm * 6_400);
+    let layer = |function: &str, e: i64, i: i64| json!({ "function": function, "material": "m", "exterior": q(e), "interior": q(i) });
+    recipe(
+        "wall.arc",
+        json!({
+            "centre": [q(0), q(0)],
+            "radius": q(5_000),
+            "start": [q(5_000), q(0)],
+            "end": [q(0), q(5_000)],
+            "turn": "left",
+            "height": q(3_000),
+            "layers": [layer("finish", 125, 115), layer("structure", 115, -115), layer("finish", -115, -125)],
+        }),
+    )
+}
+
+/// The curved wall is its facets, each a closed solid of its own: 40 a layer (its outermost face of
+/// 5125 mm needs n^2 >= 5125 (pi/2)^2 / 8, so 40, each chord within 1 mm of its arc), 120 in all,
+/// holding the facets' 20 sin(pi/80) (5125^2 - 4875^2) x 3000 = 5,888,972,300 mm3 to the
+/// millimetre the display rounds its corners to. A door 900 mm wide 3477 mm along, its middle at
+/// 45 degrees, is seated on the tangent there and cuts it: the opening between its two jambs
+/// square to the arc, through the wall's 250 mm (a little more toward the jambs) and 2100 mm up,
+/// about 900 x 250.3 x 2100 = 473,100,000 mm3; the cells under its head are gone and those over it
+/// stay, every cell a closed solid; the coarse display keeps the facets whole. The door itself,
+/// seated, builds and stands in the wall's band.
+pub fn a_curved_wall_is_its_facets_and_a_door_cuts_it_square_to_its_arc<
+    E: Engine + Send + 'static,
+>(
+    make: impl Fn() -> E,
+) {
+    let k = kernel(make());
+    let edition = k.edition();
+    let wall = arc_wall();
+    let plain = built(&k, &wall);
+    let fine = &plain.displays[0];
+    assert_eq!(fine.parts.len(), 120);
+    let mut total = 0_i128;
+    for at in 0..fine.parts.len() {
+        let six = closed_mesh_six_volume(&part_mesh(fine, at));
+        assert!(six > 0, "facet {at} holds a volume");
+        total += six;
+    }
+    let facets = 5_888_972_300.0_f64;
+    assert!(
+        ((total as f64) / 6.0 - facets).abs() < facets * 2e-4,
+        "{}",
+        total / 6
+    );
+    let door = recipe(
+        "door.single",
+        json!({ "width": 900, "thickness": 100, "height": 2100, "axis": "x" }),
+    );
+    let (place, seated) = seat_on(&edition, &wall, ("D-1", &door), ("exterior", 3_477, 0));
+    assert_eq!((place.x, place.y, place.z), (3_942, 3_306, 0));
+    let guests = [hosted("D-1", &seated, at(&k, [place.x, place.y, place.z]))];
+    let cut = k.build_hosting(&wall, &guests).unwrap();
+    let (fine, coarse) = (&cut.displays[0], &cut.displays[1]);
+    assert_eq!(coarse.parts.len(), 120);
+    assert!(fine.parts.len() > 120);
+    let mut left = 0_i128;
+    for at in 0..fine.parts.len() {
+        let six = closed_mesh_six_volume(&part_mesh(fine, at));
+        assert!(six > 0, "cell {at} holds a volume");
+        left += six;
+    }
+    let taken = (total - left) as f64 / 6.0;
+    assert!(
+        (taken - 473_100_000.0).abs() < 2_000_000.0,
+        "the door takes {taken} mm3"
+    );
+    // The door's opening's faces are named, as on a straight wall.
+    assert!(cut.names.len() > plain.names.len());
+    // The seated door builds, inside the wall's band: its box lies between 4800 and 5200 mm of the
+    // centre, round 45 degrees.
+    let alone = built(&k, &seated);
+    let (lo, hi) = (alone.bounds.min, alone.bounds.max);
+    for (x, y) in [(lo[0], lo[1]), (hi[0], hi[1])] {
+        let (x, y) = ((place.x + x) as f64, (place.y + y) as f64);
+        let r = x.hypot(y);
+        assert!(r > 4_400.0 && r < 5_500.0, "{x} {y}");
+    }
+}
