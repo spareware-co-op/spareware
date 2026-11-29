@@ -7,7 +7,7 @@ A published format under [EXTENDING.md](../../../../EXTENDING.md), section 3: th
 | Field | Value |
 | --- | --- |
 | `identity` | The kind and the elements, joined with `\|`: `wall.overlap\|W-1\|W-2`. The same problem has the same identity for as long as it lasts, however the rest of the model changes |
-| `kind` | A stable name: `room.not_enclosed`, `room.redundant`, `wall.overlap`, `insert.crosses_joined_wall`, `dimension.reference_missing`, `dimension.reference_parallel` or `dimension.out_of_range` |
+| `kind` | A stable name: `room.not_enclosed`, `room.redundant`, `wall.overlap`, `wall.unjoined_at_angle`, `insert.crosses_joined_wall`, `dimension.reference_missing`, `dimension.reference_parallel` or `dimension.out_of_range` |
 | `severity` | `notice`, `warning` or `error`; every kind is `warning` |
 | `elements` | The permanent IDs of the elements involved, in the order the kind states |
 | `words` | A plain sentence for people |
@@ -24,6 +24,7 @@ A published format under [EXTENDING.md](../../../../EXTENDING.md), section 3: th
 | `railing.opening` | The railing | An opening a sphere of its openings rule passes, or one wider than the rule's most; one warning for the first place |
 | `railing.handrail` | The railing | A handrail on a stair's flight whose top is outside the rule set's handrail heights above the pitch line |
 | `column.grid_released` | The column | A column stood on grid lines that were deleted: it keeps its place as a point, and the note stays until the column is moved |
+| `wall.unjoined_at_angle` | The wall built unjoined, then the wall it is joined with | A wall at an angle with doors, windows or openings in it is joined to another wall: for now its builder makes it as if that joint were not there, on every edition, page and server alike (interim, until piece A91 part 5 makes such joints) |
 | `insert.crosses_joined_wall` | The door, window or opening; its host wall; the joined wall | A wall on the host's level, not parallel to it, whose outline meets the host's and stands across a positive length of the stretch of the host the insert's opening takes |
 
 ## The list

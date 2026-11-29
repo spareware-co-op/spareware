@@ -3792,6 +3792,77 @@ pub fn elements_at_any_angle_cut_their_wall_and_stand_in_it<E: Engine + Send + '
     }
 }
 
+/// A wall at 30 degrees joined at an L to a wall square to it, with a door in it, is built
+/// unjoined at that joint for now (interim, until piece A91 part 5 makes those joints): it builds
+/// exactly as the same wall with no joints and the same door, its layers cut in cells; the joint
+/// is named for the warnings (`joints_built_unjoined`: the wall it is joined with). With nothing
+/// hosted it is built joined, and a wall along an axis with a door is built joined.
+pub fn a_joined_wall_at_an_angle_with_a_door_is_built_unjoined_and_named<
+    E: Engine + Send + 'static,
+>(
+    make: impl Fn() -> E,
+) {
+    use construct_model::geometry::Hosted as HostedAt;
+    use construct_regen::kernel::joints_built_unjoined;
+    let k = kernel(make());
+    let edition = k.edition();
+    let door = recipe(
+        "door.single",
+        json!({ "width": 900, "thickness": 100, "height": 2100, "axis": "x" }),
+    );
+    let a = layered_wall([0, 0], [4330, 2500], 2700, &THREE);
+    let b = layered_wall([4330, 2500], [1830, 6830], 2700, &THREE);
+    let joined = construct_regen::joins::among(&[("A", &a), ("B", &b)]);
+    let a_joined = &joined[0];
+    assert!(
+        construct_regen::wall_plan::Layered::of(a_joined)
+            .unwrap()
+            .joined
+            .is_some(),
+        "the two walls are joined at the L"
+    );
+    let hosted = |wall: &Recipe| {
+        let (at, recipe) = seat_on(&edition, wall, ("D-1", &door), ("exterior", 2000, 0));
+        (at, recipe)
+    };
+    let (at, seated) = hosted(a_joined);
+    let list = [HostedAt {
+        key: "D-1",
+        recipe: &seated,
+        at,
+    }];
+    assert_eq!(joints_built_unjoined(a_joined, &list), ["B"]);
+    assert!(joints_built_unjoined(a_joined, &[]).is_empty());
+    let built = Geometry::build_hosting(&k, a_joined, &list)
+        .unwrap_or_else(|e| panic!("the joined wall with a door builds: {e}"));
+    let (at_alone, seated_alone) = hosted(&a);
+    let alone = [HostedAt {
+        key: "D-1",
+        recipe: &seated_alone,
+        at: at_alone,
+    }];
+    let unjoined = Geometry::build_hosting(&k, &a, &alone).unwrap();
+    assert_eq!(built.body, unjoined.body, "built as with no joints");
+    assert_eq!(built.displays, unjoined.displays);
+    let body: Value = serde_json::from_slice(&built.body).unwrap();
+    for layer in body["layers"].as_array().unwrap() {
+        assert!(!layer["cells"].as_array().unwrap().is_empty());
+    }
+    let bare = Geometry::build(&k, a_joined).unwrap();
+    assert_ne!(
+        bare.displays[0].outline, built.displays[0].outline,
+        "with nothing hosted it is built joined"
+    );
+    let along = &joined_l()[0];
+    let (at, seated) = seat_on(&edition, along, ("D-1", &door), ("exterior", 1000, 0));
+    let list = [HostedAt {
+        key: "D-1",
+        recipe: &seated,
+        at,
+    }];
+    assert!(joints_built_unjoined(along, &list).is_empty());
+}
+
 /// Every point of the family `key`'s mesh (whole millimetres from its placement `at`), in the
 /// frame of the wall along `end` from the origin, within a millimetre of its opening from `a0` to
 /// `a1` along and `foot` to `head` up, and of the wall's 230 mm thickness.

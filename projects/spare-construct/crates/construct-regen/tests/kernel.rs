@@ -1434,3 +1434,8 @@ impl Engine for Seated {
 fn elements_at_any_angle_cut_their_wall_and_stand_in_it() {
     kernel_suite::elements_at_any_angle_cut_their_wall_and_stand_in_it(|| Seated);
 }
+
+#[test]
+fn a_joined_wall_at_an_angle_with_a_door_is_built_unjoined_and_named() {
+    kernel_suite::a_joined_wall_at_an_angle_with_a_door_is_built_unjoined_and_named(|| Seated);
+}

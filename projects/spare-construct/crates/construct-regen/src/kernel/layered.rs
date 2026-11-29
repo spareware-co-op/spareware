@@ -33,7 +33,11 @@
 //!   rounded face, which no grid point holds). The body lists each layer's cells and each
 //!   opening's place in the frame. An element in such a wall that is not seated (an older door
 //!   hosted by its position), or seated for another wall, is refused (`NotSeated`,
-//!   `SeatMismatch`).
+//!   `SeatMismatch`). Such a wall joined to others is built unjoined for now: its layers are cut
+//!   in cells from their own strips, as if its joints were not there, and the warnings name each
+//!   joint (construct-warnings' `wall.unjoined_at_angle`, read through
+//!   [`super::joints_built_unjoined`]). Interim, until piece A91 part 5 makes those joints with
+//!   the cells; the interim register has the row.
 //! - A placed family's opening (job 6.4, [`crate::families`]): the outline its recipe declares,
 //!   solved at its type's values, placed where the family stands (its origin and its turn, as the
 //!   regenerator seats it: construct-regen's `hosting::seat`) and cut through every layer on the
@@ -1178,22 +1182,11 @@ impl Levels {
     }
 }
 
-/// The cells of `layer` of the wall at an angle `wall` with openings (this module's header), or
-/// the refusal that a wall joined to others is not cut in cells yet.
-fn cells_of(
-    wall: &Layered,
-    layer: &Strip,
-    line: &Seat,
-    cuts: &[Cut],
-    units: Units,
-) -> Result<Vec<Cell>, GeometryError> {
-    if wall.joined.is_some() {
-        return Err(fault(
-            "JoinedAtAnAngle",
-            "a wall at an angle with openings is not joined to other walls yet (interim: its              layers are cut in cells from its own strip)",
-        ));
-    }
-    layer_cells(wall, layer, line, cuts, units)
+/// Whether `wall`, with the elements `hosted` in it, is a wall at an angle with openings that is
+/// joined to others: for now it is built unjoined, its layers cut in cells from their own strips
+/// (this module's header; interim, until piece A91 part 5 makes such joints).
+pub(super) fn built_unjoined<H>(wall: &Layered, hosted: &[H]) -> bool {
+    wall.joined.is_some() && !hosted.is_empty() && wall.plan.axis().is_none()
 }
 
 /// What the body records of one piece of `layer`: its outline, its height and its cells.
@@ -1482,7 +1475,7 @@ fn add_layers<E: Engine>(
                 .map(|&[x, y]| point([units.from_q0(x)?, units.from_q0(y)?], 0))
                 .collect::<Result<Vec<P3>, _>>()?;
             let cells = match line {
-                Some(line) => cells_of(wall, layer, line, cut_list, units)?,
+                Some(line) => layer_cells(wall, layer, line, cut_list, units)?,
                 None => Vec::new(),
             };
             asked.layers.push(asked_layer(layer, &outer, by, &cells));
@@ -1513,6 +1506,18 @@ pub(super) fn build<E: Engine>(
     families: &dyn FamilySource,
 ) -> Result<Built, GeometryError> {
     let op = op_id(recipe)?;
+    // A joined wall at an angle with openings is built unjoined for now: its layers are cut in
+    // cells from their own strips (this module's header).
+    let unjoined;
+    let wall = if built_unjoined(wall, hosted) {
+        unjoined = Layered {
+            joined: None,
+            ..wall.clone()
+        };
+        &unjoined
+    } else {
+        wall
+    };
     let (frame, cut_list) = match cuts(wall, hosted, units, band, families)? {
         None => (None, Vec::new()),
         Some((frame, cuts)) => (Some(frame), cuts),

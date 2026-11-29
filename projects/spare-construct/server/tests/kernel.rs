@@ -267,6 +267,11 @@ fn elements_at_any_angle_cut_their_wall_and_stand_in_it() {
 }
 
 #[test]
+fn a_joined_wall_at_an_angle_with_a_door_is_built_unjoined_and_named() {
+    kernel_suite::a_joined_wall_at_an_angle_with_a_door_is_built_unjoined_and_named(engine);
+}
+
+#[test]
 fn the_starter_content_builds_and_hangs_without_cutting() {
     kernel_suite::the_starter_content_builds_and_hangs_without_cutting(engine);
 }
