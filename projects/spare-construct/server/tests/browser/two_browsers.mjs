@@ -7179,13 +7179,12 @@ await ben.waitForFunction((id) => window.spare.elements.get(id)?.el.props['@host
 await mdUntil(() => oeArea(oeStrip), (shown) => shown === '0.29 m²', 'the redos put it back, 0.29 m²');
 pass('and her redos put it back where she set it');
 await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
-await ben.waitForFunction((ids) => ids.every((id) => !window.spare.claims.has(id)), [oeThrough, oeAtEnd]);
 
-// A wall 3000 mm high, and Ben's raised door on it.
+// A wall 3000 mm high, and Ben's raised door on it: placing a door writes the door alone, so Ben
+// may place it on the wall Anna has just drawn; he touches nothing else of hers.
 const oeTall = await oeDraw(oeY + 1500, '3000 mm', await anna.evaluate(() => [...window.spare.elements.keys()]));
 await mdUntil(() => oeArea(oeTall), (shown) => shown === '9.00 m²', 'the tall wall is 3000 by 3000 mm, 9.00 m²');
 await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
-await ben.waitForFunction((id) => !window.spare.claims.has(id), oeTall);
 await cwHome(ben);
 await oeDoorTool(ben, '1000 mm');
 const oeRaised = await oePlace(ben, anna, oeTall, oeY + 1500, 1500);
