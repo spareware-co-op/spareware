@@ -287,6 +287,16 @@ fn a_family_that_does_not_fit_is_refused_with_a_reason() {
 }
 
 #[test]
+fn an_opening_at_its_walls_edge_cuts_it_clean_through() {
+    kernel_suite::an_opening_at_its_walls_edge_cuts_it_clean_through(engine, true);
+}
+
+#[test]
+fn an_opening_at_a_layered_walls_edge_cuts_every_layer() {
+    kernel_suite::an_opening_at_a_layered_walls_edge_cuts_every_layer(engine, true);
+}
+
+#[test]
 fn the_engine_keeps_a_sliver_within_its_tolerance() {
     kernel_suite::the_engine_keeps_a_sliver_within_its_tolerance(engine());
 }
@@ -677,11 +687,14 @@ async fn two_doors_placed_through_commands_cut_their_wall_and_move_with_it() {
             &project,
             &model,
             "hosted.place",
-            place("D-3", "exterior", "5500"),
+            place("D-3", "exterior", "6000"),
         )
         .await
         .unwrap_err();
-    assert_eq!(refused.to_string(), "door D-3: it crosses the wall's end");
+    assert_eq!(
+        refused.to_string(),
+        "door D-3: it lies outside its wall: an opening is cut inside the wall that hosts it"
+    );
 
     let before = derived(&store, &project).await;
     let fresh = Regenerator::new(store.clone(), files.clone(), kernel.clone())
@@ -1515,8 +1528,8 @@ async fn a_stair_made_through_commands_is_built_one_solid_per_piece() {
 /// Through the server's commands on the kernel (job 7.1): a window of the library placed on a
 /// partition cuts its opening from every layer and stands in it, built from its record (a closed
 /// mesh per solid, the glass apart); a window set to a higher sill and changed to a wider type
-/// cuts a different opening and is built again, each undone and redone; one past the wall's end is
-/// refused in the builder's words with the family named; and the log replayed from empty gives the
+/// cuts a different opening and is built again, each undone and redone; one whose point is past the
+/// wall's end is refused in the builder's words with the family named; and the log replayed from empty gives the
 /// same bytes.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_window_placed_through_commands_cuts_its_wall_and_stands_in_it() {
@@ -1604,10 +1617,13 @@ async fn a_window_placed_through_commands_cuts_its_wall_and_stands_in_it() {
     let (again, _) = stored_wall(&s, &project, &model, "W-950").await;
     assert_eq!(again.built.result, wide.built.result);
 
-    let refused = edit("family.move", json!({ "element": "F-1", "along": "3.5 m" }))
+    let refused = edit("family.move", json!({ "element": "F-1", "along": "4.1 m" }))
         .await
         .unwrap_err();
-    assert_eq!(refused.to_string(), "family F-1: it crosses the wall's end");
+    assert_eq!(
+        refused.to_string(),
+        "family F-1: its point is past the wall's end, off the wall that hosts it"
+    );
     edit("family.flip", json!({ "element": "F-1" }))
         .await
         .unwrap();
