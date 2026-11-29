@@ -2604,14 +2604,14 @@ pass('and her undo puts it back, in both browsers');
 // The undo wrote the window, so it is Anna's for 30 s: she works on it, and Ben leaves it.
 await ben.waitForFunction((id) => window.spare.claims.get(id)?.person === 'anna', famId);
 
-// A position past the wall's end is refused in words, under the field, and nothing changes.
+// A point past the wall's end is refused in words, under the field, and nothing changes.
 await famPick(anna, famId);
 const famAlong = '#pv-side input[data-key="family-along"]';
 await anna.locator(famAlong).fill('4900 mm');
 await anna.locator(famAlong).press('Enter');
 await anna.waitForSelector(`#pv-side [data-problem="family:${famId}"]`);
 const famWords = await anna.locator(`#pv-side [data-problem="family:${famId}"]`).textContent();
-check(famWords === `family ${famId}: it crosses the wall's end`, `the refusal reads: ${famWords}`);
+check(famWords === `family ${famId}: its point is past the wall's end, off the wall that hosts it`, `the refusal reads: ${famWords}`);
 check(
   (await anna.evaluate((id) => window.spare.elements.get(id).el.props['@host.along'], famId)) ===
     famRecord.props['@host.along'],
@@ -3025,7 +3025,7 @@ console.log('\n   Openings and shafts');
 // above the building, with an opening in it; Ben, after clicking off whatever he had, makes a shaft
 // through it from the shaft tool, and Anna's browser draws the floor with the shaft's hole and
 // reads its area, which has dropped by exactly the shaft's. She deletes the shaft and undoes the
-// delete; a position past the wall's end is refused in words under the field; Ben resizes the
+// delete; a position beside the wall's end is refused in words under the field; Ben resizes the
 // opening once she has let go of it; a fresh load agrees. Nobody changes what the other touched in
 // the last 30 s without the other letting go first, and an undo claims the element it writes too.
 const opKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
@@ -3202,14 +3202,14 @@ pass("and her undo puts the shaft back, the floor cut again, in both browsers");
 await ben.waitForFunction((id) => window.spare.claims.get(id)?.person === 'anna', opShaft);
 await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
 
-// A position past the wall's end is refused in words, under the field, and nothing changes.
+// A position beside the wall's end is refused in words, under the field, and nothing changes.
 await opPick(anna, opId, 'input[data-key="opening-along"]');
 const opAlong = '#pv-side input[data-key="opening-along"]';
-await anna.locator(opAlong).fill('3900 mm');
+await anna.locator(opAlong).fill('4000 mm');
 await anna.locator(opAlong).press('Enter');
 await anna.waitForSelector(`#pv-side [data-problem="opening:${opId}"]`);
 const opWords = await anna.locator(`#pv-side [data-problem="opening:${opId}"]`).textContent();
-check(opWords === `opening ${opId}: it crosses the wall's end`, `the refusal reads: ${opWords}`);
+check(opWords === `opening ${opId}: it lies outside its wall: an opening is cut inside the wall that hosts it`, `the refusal reads: ${opWords}`);
 check(
   (await anna.evaluate((id) => window.spare.elements.get(id).el.props['@host.along'], opId)) === opRecord.props['@host.along'],
   'and the opening is where it was',
