@@ -115,6 +115,11 @@ pub struct ColumnTool;
 
 impl Tool for ColumnTool {
     const NAME: &'static str = "column";
+    // Columns bound no room unless a person says so (job 6.3b): a free column stands in a room.
+    const ROOM_BOUNDING: &'static [construct_rooms::Bounding] = &[construct_rooms::Bounding {
+        category: construct_categories::COLUMNS,
+        default: false,
+    }];
     const COMMANDS: &'static [&'static str] = &COMMANDS;
     const GUARDS: &'static [&'static str] = &[ElementTool::NAME, ParamTool::NAME];
     const RULES: &'static [construct_warnings::Rule] = &[construct_warnings::COLUMN_GRID_RELEASED];

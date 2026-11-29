@@ -1,14 +1,18 @@
 //! What the builds of a pass read their neighbours from, read once and kept in step: each
-//! document's walls (layered ones by where their lines run, [`WallIndex`]; the old box walls) and
-//! rooms, what was worked out of them with the rows it read ([`crate::read_memo`]), each wall's
-//! outline as a room reads it and each room's loop. A wall's joints ([`crate::joins`]) and a
+//! document's walls (layered ones by where their lines run, [`WallIndex`]; the old box walls),
+//! the other elements that can bound rooms (curtain walls, columns: job 6.3b), the types' room
+//! bounding, and rooms, what was worked out of them with the rows it read
+//! ([`crate::read_memo`]), each bounding element's outline as a room reads it (none for one that
+//! does not bound) and each room's loop. A wall's joints ([`crate::joins`]) and a
 //! room's loop ([`crate::rooms`]) are found among them, so a build reads what is near it and not
 //! every record of the document.
 //!
 //! What it promises:
-//! - A [`Plan`] holds exactly the walls and rooms a full read of the document gives at the state
-//!   it was read at ([`Plan::read`]: as regeneration has reached them, by the kind index, or as
-//!   they are now, by their pointers), each by ID and by the level its base stands on.
+//! - A [`Plan`] holds exactly the walls, curtain walls, columns, types' room bounding and rooms a
+//!   full read of the document gives at the state it was read at ([`Plan::read`]: as regeneration
+//!   has reached them, by the kind index, or as they are now, by their pointers), each by ID and
+//!   by the level its base stands on, and the tools' room bounding defaults it was read with
+//!   ([`Plan::bounds`], construct-rooms' `Bounds`).
 //! - Its [`Outlines`] hold each wall's outline as a room reads it, as it was last worked out: an
 //!   old box wall's from its record, when it is listed; a layered wall's when it is built, and
 //!   when a room reads its level whole. A layered wall listed again has none until one of those,
@@ -37,10 +41,13 @@ use crate::parameters::{At, read_document};
 use crate::read_memo::Written;
 use crate::rooms::{Recipes, WALL_KIND, box_outline, level_of};
 use crate::wall_index::{Grid, WallIndex};
+use construct_columns::COLUMN_KIND;
+use construct_curtain::CURTAIN_KIND;
 use construct_model::element::Element;
 use construct_model::keys::{Place, list};
 use construct_params::Length;
-use construct_rooms::{Bound, Outline, ROOM_KIND, ROOM_LINE_KIND};
+use construct_rooms::{Bound, Bounds, Outline, ROOM_KIND, ROOM_LINE_KIND};
+use construct_types::{ROOM_BOUNDING_KEY, TYPE_KIND, read_yes_no};
 use kit_core::Id;
 use kit_store::{Key, Reader, StoreError, from_row, read_row};
 use std::collections::{BTreeMap, BTreeSet};
@@ -136,8 +143,12 @@ fn as_lengths((low, high): Box2) -> [[Length; 2]; 2] {
 pub struct Shape {
     /// The level its base stands on.
     pub level: Option<Id>,
-    /// Its corners in the model's plan, in grid steps; `None` for a wall a room passes over.
+    /// Its corners in the model's plan, in grid steps; `None` for a wall a room passes over (one
+    /// that does not build, or does not bound rooms).
     pub outline: Option<Vec<[i64; 2]>>,
+    /// Whether the outline is a segment of no thickness (a curtain wall's line, its two ends)
+    /// rather than a polygon.
+    pub line: bool,
     /// Whether the room search refuses it ([`construct_rooms::check`]): every room of its level
     /// then fails on it.
     pub bad: bool,
@@ -148,6 +159,21 @@ impl Shape {
     #[must_use]
     pub fn bounds(&self) -> Option<Box2> {
         self.outline.as_deref().and_then(box_of)
+    }
+
+    /// Its outline as a bound of the room search, of element `id`: `None` for an element a room
+    /// passes over.
+    #[must_use]
+    pub fn bound(&self, id: &Id) -> Option<Bound> {
+        let corners = self.outline.as_ref()?;
+        let outline = match (self.line, corners.as_slice()) {
+            (true, [from, to]) => Outline::Line([*from, *to]),
+            _ => Outline::Polygon(corners.clone()),
+        };
+        Some(Bound {
+            wall: id.clone(),
+            outline,
+        })
     }
 }
 
@@ -166,19 +192,29 @@ pub struct Outlines {
 impl Outlines {
     /// Holds wall `id`'s outline, worked out now, in place of what it held.
     pub fn set(&mut self, id: &Id, level: Option<Id>, outline: Option<Vec<[i64; 2]>>) {
+        self.set_shape(id, level, outline, false);
+    }
+
+    /// Holds element `id`'s outline, worked out now, in place of what it held: a polygon, or a
+    /// segment of no thickness when `line` (its two ends).
+    pub fn set_shape(
+        &mut self,
+        id: &Id,
+        level: Option<Id>,
+        outline: Option<Vec<[i64; 2]>>,
+        line: bool,
+    ) {
         self.forget(id);
-        let bad = outline.as_ref().is_some_and(|corners| {
-            let bound = Bound {
-                wall: id.clone(),
-                outline: Outline::Polygon(corners.clone()),
-            };
-            construct_rooms::check(&bound).is_err()
-        });
         let shape = Shape {
             level,
             outline,
-            bad,
+            line,
+            bad: false,
         };
+        let bad = shape
+            .bound(id)
+            .is_some_and(|bound| construct_rooms::check(&bound).is_err());
+        let shape = Shape { bad, ..shape };
         if let Some(bounds) = shape.bounds() {
             self.grid
                 .insert(id.clone(), shape.level.clone(), Some(as_lengths(bounds)));
@@ -262,6 +298,14 @@ pub struct Plan {
     pub walls: WallIndex,
     /// Its old box walls (`wall.straight`), which a room reads by their box.
     pub boxes: Listing,
+    /// Its curtain walls, which a room reads by their line when they bound rooms.
+    pub curtains: Listing,
+    /// Its columns, which a room reads by their section when they bound rooms.
+    pub columns: Listing,
+    /// Each type's room bounding, when a person set it on the type ([`ROOM_BOUNDING_KEY`]).
+    pub types: BTreeMap<Id, Option<bool>>,
+    /// The tools' room bounding defaults it was read with.
+    pub bounds: Bounds,
     /// Its rooms.
     pub rooms: Listing,
     /// Its room separation lines, which bound rooms as walls do.
@@ -279,8 +323,18 @@ pub struct Plan {
 }
 
 impl Plan {
+    /// No walls or rooms yet, to be read with the tools' room bounding defaults `bounds`.
+    #[must_use]
+    pub fn new(bounds: Bounds) -> Self {
+        Self {
+            bounds,
+            ..Self::default()
+        }
+    }
+
     /// A document's walls and rooms as `at` that state: as regeneration has reached them, by the
-    /// kind index (each listed record read once), or as they are now, by their pointers.
+    /// kind index (each listed record read once), or as they are now, by their pointers; what
+    /// bounds a room read with the tools' defaults `bounds`.
     ///
     /// # Errors
     /// A [`StoreError`] when the store fails or holds a record it can't read.
@@ -289,15 +343,29 @@ impl Plan {
         project: &Id,
         document: &Id,
         at: At,
+        bounds: Bounds,
     ) -> Result<Self, StoreError> {
-        let mut plan = Self::default();
+        let mut plan = Self::new(bounds);
         if at == At::Now {
-            for (_, (_, record)) in read_document(reader, project, document).await? {
-                plan.listed(&record, None);
+            // Types first: an old box wall's outline is held as it is listed, by its Room Bounding.
+            let records = read_document(reader, project, document).await?;
+            let (types, rest): (Vec<_>, Vec<_>) = records
+                .into_values()
+                .map(|(_, record)| record)
+                .partition(|record| record.kind == TYPE_KIND);
+            for record in types.iter().chain(&rest) {
+                plan.listed(record, None);
             }
             return Ok(plan);
         }
-        for kind in [WALL_KIND, ROOM_KIND, ROOM_LINE_KIND] {
+        for kind in [
+            TYPE_KIND,
+            WALL_KIND,
+            ROOM_KIND,
+            ROOM_LINE_KIND,
+            CURTAIN_KIND,
+            COLUMN_KIND,
+        ] {
             let Ok(kind) = Id::parse(kind) else {
                 continue;
             };
@@ -329,8 +397,9 @@ impl Plan {
         self.outlines.forget(&record.id);
         if record.kind == WALL_KIND && record.recipe.op == STRAIGHT {
             self.boxes.put(record.clone());
-            self.outlines
-                .set(&record.id, level_of(record), box_outline(record));
+            let outline = box_outline(record)
+                .filter(|_| crate::rooms::bounds_rooms(&self.bounds, &self.types, record));
+            self.outlines.set(&record.id, level_of(record), outline);
         } else {
             self.boxes.remove(&record.id);
         }
@@ -345,6 +414,25 @@ impl Plan {
         } else {
             self.lines.remove(&record.id);
         }
+        if record.kind == CURTAIN_KIND {
+            self.curtains.put(record.clone());
+        } else {
+            self.curtains.remove(&record.id);
+        }
+        if record.kind == COLUMN_KIND {
+            self.columns.put(record.clone());
+        } else {
+            self.columns.remove(&record.id);
+        }
+        if record.kind == TYPE_KIND {
+            let set = record
+                .props
+                .get(ROOM_BOUNDING_KEY)
+                .and_then(|text| read_yes_no(text));
+            self.types.insert(record.id.clone(), set);
+        } else {
+            self.types.remove(&record.id);
+        }
     }
 
     /// Element `id` is listed no longer: a pass deleted its kind row `key`. What was worked out
@@ -355,19 +443,25 @@ impl Plan {
         self.boxes.remove(id);
         self.rooms.remove(id);
         self.lines.remove(id);
+        self.curtains.remove(id);
+        self.columns.remove(id);
+        self.types.remove(id);
         self.outlines.forget(id);
         self.loops.remove(id);
     }
 
-    /// Whether every wall of `level` has its outline held and the room search takes each: a room
-    /// on it is then found among them without reading a wall ([`crate::rooms`]).
+    /// Whether every wall, curtain wall and column of `level` has its outline held (none for one
+    /// that does not bound) and the room search takes each: a room on it is then found among them
+    /// without reading a wall ([`crate::rooms`]).
     #[must_use]
     pub fn knows(&self, level: &Id) -> bool {
         let on = Some(level);
         let walls = self
             .walls
             .count_on(on)
-            .saturating_add(self.boxes.count_on(on));
+            .saturating_add(self.boxes.count_on(on))
+            .saturating_add(self.curtains.count_on(on))
+            .saturating_add(self.columns.count_on(on));
         self.outlines.count_on(on) == walls && !self.outlines.any_bad(on)
     }
 }
@@ -377,9 +471,33 @@ impl Plan {
 #[derive(Clone, Debug, Default)]
 pub struct Documents {
     documents: BTreeMap<Id, Plan>,
+    /// The tools' room bounding defaults every plan is read with.
+    bounds: Bounds,
 }
 
 impl Documents {
+    /// No plans yet, each to be read with the tools' room bounding defaults `bounds`.
+    #[must_use]
+    pub fn new(bounds: Bounds) -> Self {
+        Self {
+            documents: BTreeMap::new(),
+            bounds,
+        }
+    }
+
+    /// The same plans, read from now on with `bounds` (the regenerator's, which kept plans were
+    /// read with too).
+    #[must_use]
+    pub fn bounded(self, bounds: Bounds) -> Self {
+        Self { bounds, ..self }
+    }
+
+    /// The tools' room bounding defaults its plans are read with.
+    #[must_use]
+    pub fn bounds(&self) -> Bounds {
+        self.bounds
+    }
+
     /// The plan of `document` as regeneration has reached it, read through `reader` (the pass's
     /// own transaction) the first time it is asked for.
     ///
@@ -392,7 +510,7 @@ impl Documents {
         document: &Id,
     ) -> Result<&mut Plan, StoreError> {
         if !self.documents.contains_key(document) {
-            let read = Plan::read(reader, project, document, At::Regenerated).await?;
+            let read = Plan::read(reader, project, document, At::Regenerated, self.bounds).await?;
             self.documents.insert(document.clone(), read);
         }
         self.documents

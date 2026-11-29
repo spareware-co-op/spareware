@@ -150,7 +150,8 @@ async fn serve(app: Shared, kv: Tikv) -> Result<(), String> {
 
 /// Checks the directory's log and every project's, and rebuilds every shape to compare it.
 async fn verify(kv: &Tikv, files: Files, geometry: Arc<dyn Geometry>) -> Result<(), String> {
-    let regen = Regenerator::new(kv.clone(), files, geometry);
+    let regen = Regenerator::new(kv.clone(), files, geometry)
+        .with_bounds(construct_api::cloud::Tools::bounds());
     let mut snapshot = kv.snapshot().await.map_err(plain)?;
     let check = verify_log(&mut snapshot, &Scope::Directory).await?;
     println!("directory: {} edits, ok", check.entries);
@@ -205,7 +206,8 @@ async fn run(cli: Cli) -> Result<(), String> {
         Command::Verify => verify(&kv, files, geometry).await,
         Command::Regenerate { project } => {
             let project = Id::parse(&project).map_err(plain)?;
-            let regen = Regenerator::new(kv.clone(), files, geometry);
+            let regen = Regenerator::new(kv.clone(), files, geometry)
+                .with_bounds(construct_api::cloud::Tools::bounds());
             let pass = regen.rebuild(&project).await.map_err(plain)?;
             println!("{project}: regenerated through {}", pass.through);
             Ok(())

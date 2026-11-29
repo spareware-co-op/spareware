@@ -140,6 +140,11 @@ pub struct RoofTool;
 
 impl Tool for RoofTool {
     const NAME: &'static str = "roof";
+    // Roofs bound rooms unless a person says otherwise (job 6.3b; read once a sloped limit is).
+    const ROOM_BOUNDING: &'static [construct_rooms::Bounding] = &[construct_rooms::Bounding {
+        category: construct_categories::ROOFS,
+        default: true,
+    }];
     const COMMANDS: &'static [&'static str] = &COMMANDS;
     const GUARDS: &'static [&'static str] = &[ElementTool::NAME, ParamTool::NAME];
     const FIELDS: &'static [construct_schedules::Quantity] = &[

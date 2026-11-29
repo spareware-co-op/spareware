@@ -482,6 +482,7 @@ impl Context {
                 name: ty.name().to_owned(),
             }),
             parameters,
+            bounding: None,
         })
     }
 }
@@ -498,6 +499,11 @@ pub struct ElementView {
     pub element_type: Option<TypeView>,
     /// Every parameter its category has, by name.
     pub parameters: Vec<ParameterView>,
+    /// Its Room Bounding, for an element of a category that can bound rooms (job 6.3b): set by
+    /// the server, which holds the tools' defaults ([`crate::rooms::bounding_view`]); left out for
+    /// any other element.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bounding: Option<crate::rooms::BoundingView>,
 }
 
 /// A category, as a page shows it.
@@ -545,17 +551,22 @@ pub struct ParameterView {
 }
 
 /// An instance's `props` as construct-types reads them: without [`CATEGORY_KEY`], its level ties
-/// (construct-levels) and its hosting's offsets ([`crate::hosting`], an embedded curtain wall's),
-/// which are the element record's own and not the type format's.
+/// (construct-levels), its hosting's offsets ([`crate::hosting`], an embedded curtain wall's) and
+/// its own Room Bounding (construct-rooms' `BOUNDING_KEY`, job 6.3b), which are the element
+/// record's own and not the type format's.
 #[must_use]
 pub fn instance_props(props: &BTreeMap<String, String>) -> BTreeMap<String, String> {
-    let hosting = [crate::hosting::ALONG_KEY, crate::hosting::UP_KEY];
+    let own = [
+        crate::hosting::ALONG_KEY,
+        crate::hosting::UP_KEY,
+        construct_rooms::BOUNDING_KEY,
+    ];
     props
         .iter()
         .filter(|(key, _)| {
             key.as_str() != CATEGORY_KEY
                 && !construct_levels::is_tie_key(key)
-                && !hosting.contains(&key.as_str())
+                && !own.contains(&key.as_str())
         })
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect()
