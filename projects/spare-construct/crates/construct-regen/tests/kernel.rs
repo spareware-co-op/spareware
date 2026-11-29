@@ -227,6 +227,17 @@ fn a_shaped_floor_the_engine_cannot_build_is_refused() {
     assert!(k.build(&edged).is_err());
 }
 
+/// A shape-edited floor (job 14.15) on an engine that takes only level boxes is the engine's
+/// refusal too, followed or variable: the server's engine builds it (its tests/kernel.rs runs the
+/// suite's `a_shape_edited_floor_is_its_triangles`).
+#[test]
+fn a_shape_edited_floor_the_engine_cannot_build_is_refused() {
+    use construct_model::geometry::Geometry;
+    let k = construct_regen::kernel::Kernel::new(Cuboids).unwrap();
+    assert!(k.build(&kernel_suite::edited_floor(false)).is_err());
+    assert!(k.build(&kernel_suite::edited_floor(true)).is_err());
+}
+
 #[test]
 fn an_opening_in_a_wall_is_refused_by_name() {
     kernel_suite::an_opening_in_a_wall_is_refused_by_name(|| Cuboids);
@@ -245,6 +256,11 @@ fn a_shaped_floor_that_is_cut_is_refused_by_name() {
 #[test]
 fn a_room_is_its_loop_extruded() {
     kernel_suite::a_room_is_its_loop_extruded(|| Cuboids, false);
+}
+
+#[test]
+fn a_column_is_its_ring_extruded() {
+    kernel_suite::a_column_is_its_ring_extruded(|| Cuboids);
 }
 
 /// A test engine that answers as [`Cuboids`] does, and records every subtraction it is asked for
@@ -297,6 +313,46 @@ impl Engine for Recording {
 
     fn section(&mut self, s: &Cuboid, plane: &GridPlane) -> Result<Cut, EngineError> {
         Cuboids.section(s, plane)
+    }
+}
+
+/// A drawing's solids for a layered wall with a door hosted in it (job 8.1) have the door's opening
+/// cut from each layer: the engine is asked for one subtraction a layer, all by the door's one
+/// cutter, where the wall alone is asked for none; the layers keep their materials and their six
+/// named faces and add the opening's three; a wall with nothing hosted in it is as [`Kernel::layers`] gives it.
+#[test]
+fn a_layered_walls_drawing_solids_have_a_doors_opening_cut_from_each_layer() {
+    use construct_model::element::Placement;
+    use construct_model::geometry::Hosted;
+    use construct_regen::kernel::Kernel;
+    let engine = Recording::default();
+    let tools = engine.tools.clone();
+    let k = Kernel::new(engine).unwrap();
+    let wall = kernel_suite::partition("x");
+    let door = kernel_suite::door_of(900, 2100, "x");
+    let whole = k.layers(&wall).unwrap();
+    assert!(tools.lock().unwrap().is_empty());
+    let none = k.layers_hosting(&wall, &[]).unwrap();
+    assert!(tools.lock().unwrap().is_empty());
+    assert_eq!(none.len(), whole.len());
+    let hosted = [Hosted {
+        key: "D-1",
+        recipe: &door,
+        at: Placement {
+            x: 1000,
+            y: -150,
+            z: 0,
+        },
+    }];
+    let cut = k.layers_hosting(&wall, &hosted).unwrap();
+    let asked = tools.lock().unwrap().clone();
+    assert_eq!(asked.len(), 3, "one subtraction a layer");
+    assert!(asked.windows(2).all(|pair| pair[0] == pair[1]), "{asked:?}");
+    assert_eq!(cut.len(), 3);
+    for (with, without) in cut.iter().zip(&whole) {
+        assert_eq!(with.material, without.material);
+        // The wall's six, and the opening's two jambs and its head.
+        assert_eq!(with.solid.faces.len(), 6 + 3);
     }
 }
 
@@ -902,6 +958,13 @@ fn a_stair_is_its_pieces() {
     kernel_suite::a_stair_is_its_pieces(|| Lofts);
 }
 
+/// A railing's post is extruded up and its rails lofted along their pieces on the test engine
+/// that keeps each loft.
+#[test]
+fn a_railing_is_its_pieces() {
+    kernel_suite::a_railing_is_its_pieces(|| Lofts);
+}
+
 #[test]
 fn a_solved_roof_unites_its_pieces_on_the_engine() {
     use construct_model::geometry::Geometry;
@@ -1370,4 +1433,9 @@ impl Engine for Seated {
 #[test]
 fn elements_at_any_angle_cut_their_wall_and_stand_in_it() {
     kernel_suite::elements_at_any_angle_cut_their_wall_and_stand_in_it(|| Seated);
+}
+
+#[test]
+fn a_joined_wall_at_an_angle_with_a_door_is_built_unjoined_and_named() {
+    kernel_suite::a_joined_wall_at_an_angle_with_a_door_is_built_unjoined_and_named(|| Seated);
 }

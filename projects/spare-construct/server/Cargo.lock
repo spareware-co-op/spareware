@@ -658,6 +658,7 @@ version = "0.0.0"
 dependencies = [
  "construct-categories",
  "construct-clash",
+ "construct-columns",
  "construct-curtain",
  "construct-dimensions",
  "construct-doorgen",
@@ -669,9 +670,11 @@ dependencies = [
  "construct-levels",
  "construct-materials",
  "construct-model",
+ "construct-modify",
  "construct-openings",
  "construct-params",
  "construct-phases",
+ "construct-railings",
  "construct-regen",
  "construct-roofs",
  "construct-rooms",
@@ -712,6 +715,23 @@ dependencies = [
  "construct-model",
  "engine-geometry",
  "kit-store",
+]
+
+[[package]]
+name = "construct-columns"
+version = "0.0.0"
+dependencies = [
+ "construct-categories",
+ "construct-grids",
+ "construct-levels",
+ "construct-materials",
+ "construct-model",
+ "construct-params",
+ "construct-types",
+ "kit-core",
+ "libm",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -869,6 +889,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "construct-modify"
+version = "0.0.0"
+dependencies = [
+ "construct-families",
+ "construct-grids",
+ "construct-model",
+ "construct-openings",
+ "construct-params",
+ "construct-regen",
+ "construct-roofs",
+ "construct-rooms",
+ "construct-slabs",
+ "construct-solver",
+ "construct-walls",
+ "kit-core",
+ "num-bigint",
+ "num-integer",
+ "num-traits",
+ "serde_json",
+]
+
+[[package]]
 name = "construct-openings"
 version = "0.0.0"
 dependencies = [
@@ -909,10 +951,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "construct-railings"
+version = "0.0.0"
+dependencies = [
+ "construct-categories",
+ "construct-levels",
+ "construct-materials",
+ "construct-model",
+ "construct-params",
+ "construct-stairs",
+ "construct-types",
+ "construct-warnings",
+ "kit-core",
+ "num-bigint",
+ "num-integer",
+ "num-traits",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "construct-regen"
 version = "0.0.0"
 dependencies = [
  "construct-categories",
+ "construct-columns",
  "construct-curtain",
  "construct-dimensions",
  "construct-families",
@@ -923,6 +986,7 @@ dependencies = [
  "construct-model",
  "construct-openings",
  "construct-params",
+ "construct-railings",
  "construct-roofs",
  "construct-rooms",
  "construct-schedules",
@@ -938,6 +1002,17 @@ dependencies = [
  "kit-ops",
  "kit-store",
  "kit-sync",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "construct-report"
+version = "0.0.0"
+dependencies = [
+ "base64 0.22.1",
+ "kit-core",
+ "regex",
  "serde",
  "serde_json",
 ]
@@ -983,6 +1058,7 @@ name = "construct-schedules"
 version = "0.0.0"
 dependencies = [
  "construct-categories",
+ "construct-formulas",
  "construct-model",
  "construct-params",
  "construct-phases",
@@ -4493,6 +4569,7 @@ dependencies = [
  "construct-model",
  "construct-params",
  "construct-regen",
+ "construct-report",
  "construct-styles",
  "construct-views",
  "engine-geometry",
@@ -4518,6 +4595,7 @@ dependencies = [
  "time",
  "tokio",
  "tokio-tungstenite",
+ "tower-http",
  "tracing",
  "tracing-subscriber",
  "url",
@@ -4974,7 +5052,9 @@ dependencies = [
  "tower 0.5.3",
  "tower-layer",
  "tower-service",
+ "tracing",
  "url",
+ "uuid",
 ]
 
 [[package]]
@@ -5179,6 +5259,11 @@ name = "uuid"
 version = "1.29.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3c14b15dffa2f4bd712103e857140aa04a4f2ff6e955c77d7eb8e53ee02a3b64"
+dependencies = [
+ "getrandom 0.4.3",
+ "js-sys",
+ "wasm-bindgen",
+]
 
 [[package]]
 name = "valuable"

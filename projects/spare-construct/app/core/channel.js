@@ -55,6 +55,7 @@ function connect() {
 function receive(message, got) {
   switch (message.t) {
     case 'welcome':
+      C.liveRequest = message.request; // the connection's request ID, which its lines on the server carry
       for (const edit of C.pending) C.socket.send(JSON.stringify(edit));
       break;
     case 'caught_up':
@@ -90,6 +91,8 @@ async function turnBack(counter, reason) {
   C.pending = C.pending.filter((e) => e.counter !== counter);
   say(reason);
   refused(counter, reason);
+  // The first time this page's own edit is turned back, every failures entry is told (register.failures).
+  if (edit) for (const hook of entries('failures')) hook.failure({ code: `refused.${edit.cmd}`, words: reason, element: edit.args?.element, edit });
   if (edit && (late.WS.elements.has(edit.args.element) || late.isWorkshop(edit.args))) {
     await late.workshopTurnBack(edit, reason);
     return;
@@ -174,6 +177,7 @@ function apply(entry, sent, got) {
     }
   }
   late.roomsAgain(entry.target, into, entry);
+  late.areasAgain(entry.target, into, entry);
   // A type, a parameter or a level changed, or may have: what the selected element reads may have
   // too, and so may what a recipe that reads records is filled with.
   const reads = READ_BY_RECIPES.test(entry.cmd) || UNDOING.has(entry.cmd);
@@ -203,7 +207,7 @@ function apply(entry, sent, got) {
 }
 
 /** The commands that can change where walls meet: a wall made, moved, retyped, changed or deleted. */
-const MEETS_WALLS = /^(element\.(create|move|set|type|delete)|wall\.(draw|join|join\.end|wrap))$/;
+const MEETS_WALLS = /^(element\.(create|move|set|type|delete)|wall\.(draw|join|join\.end|wrap)|modify\.(move|copy|rotate|mirror|array))$/;
 
 /** The commands that change a type, a parameter or a level: what a recipe that reads records reads. */
 const READ_BY_RECIPES = /^(type|parameter|level|wall\.type|floor\.type|roof\.type|curtain\.type|opening|shaft)\.|^(floor|roof|curtain)\.defaults$/;

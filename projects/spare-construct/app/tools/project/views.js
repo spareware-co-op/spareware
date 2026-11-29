@@ -94,6 +94,12 @@ async function loadPlan() {
   if (!view || !model) return;
   C.planSeq += 1;
   const seq = C.planSeq;
+  if (C.views?.find((v) => v.id === view)?.kind === 'area_plan') {
+    // An area plan is drawn here, from the elements: the server draws floor plans only.
+    C.drawn = { view, svg: '', skipped: [], through: 0 };
+    queueDraw();
+    return;
+  }
   let drawn;
   try {
     const answer = await api(`${modelUrl(model)}/views/${encodeURIComponent(view)}/plan`);
@@ -181,7 +187,7 @@ function modelViews(leaf) {
   const off = canEdit() ? '' : ' disabled';
   for (const view of C.views) {
     const open = view.id === C.openView;
-    html += `<div data-view="${esc(view.id)}">${leaf('stackview', view.id, view.name, open && S.screen === 'plan', view.kind === 'floor_plan' ? 'plan' : 'cube', `title="${esc(`${view.kind}, 1:${view.scale}`)}"`)}`;
+    html += `<div data-view="${esc(view.id)}">${leaf('stackview', view.id, view.name, open && S.screen === 'plan', view.kind === 'floor_plan' || view.kind === 'area_plan' ? 'plan' : 'cube', `title="${esc(`${view.kind}, 1:${view.scale}`)}"`)}`;
     if (open) {
       const id = esc(view.id);
       html += `<div class="stack-line pad"><input class="inp" data-chg="stackviewrename" data-view="${id}" data-key="view-name:${id}" value="${esc(view.name)}" aria-label="Name of ${esc(view.name)}"${off}>`;
@@ -202,7 +208,7 @@ function modelViews(leaf) {
   html += `<div class="stack-line pad"><input class="inp" data-draft data-enter="stacknewview" data-key="new-view-name" placeholder="New plan name" aria-label="Name for a new plan view"${off}>`;
   html += `<select class="inp" data-chg="stacknewviewlevel" data-key="new-view-level" aria-label="Level of the new plan view"${off}>${options}</select>`;
   html += `<button class="btn pri sm" data-act="stacknewview" data-key="new-view-make"${off}>Make plan</button></div>`;
-  return html + problem('new-view');
+  return html + problem('new-view') + late.areaPlansHtml();
 }
 
 CHG.stacknewviewlevel = (select) => {

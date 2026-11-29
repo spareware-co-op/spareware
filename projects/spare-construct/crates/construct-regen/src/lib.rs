@@ -28,6 +28,14 @@
 //! - [`roofs`]: how a roof's recipe reads its layers from its roof type and has its shape worked
 //!   out (construct-roofs), filled with the parameters by [`parameters::recipe_at`].
 //!
+//! - [`flat`]: the display shape of a room separation line, an area boundary line and an area
+//!   (jobs 6.3 and 14.6), which have no solid; both builders hand their recipes to it first.
+//!
+//! - [`column_plan`]: a column (`column`) as both builders read it: its filled recipe's ring, height
+//!   and material in grid steps (job 14.7). The kernel builds one solid, the stand-in one box.
+//! - [`columns`]: how a column's recipe reads its section from its type and its position from the
+//!   grid lines it stands on (construct-columns), filled with the levels' height before it is built.
+//!
 //! - [`room_plan`]: a room (`room`) as both builders read it: its filled recipe's loops and
 //!   height in grid steps (job 5.4). The kernel builds its volume as one solid, the stand-in one
 //!   box.
@@ -42,6 +50,13 @@
 //!   its pieces (construct-stairs), its layout as a command or a view reads it, and its read-only
 //!   quantities.
 //!
+//! - [`railing_plan`]: a railing (`railing`) as both builders read it: its filled recipe's
+//!   material and each piece, a flat profile swept along a vector in grid steps (job 14.2). The
+//!   kernel builds one solid per piece, the stand-in one box with its pieces drawn.
+//! - [`railings`]: how a railing's recipe is laid out along its path or the stair it follows and
+//!   filled with its pieces (construct-railings), what it reads, its layout, read-only quantities
+//!   and warnings as a command or a view reads them.
+//!
 //! - [`wall_plan`]: a layered wall (`wall.layered`) in plan: where each layer face lies on the
 //!   kernel's grid, rounded once per face, read from its filled recipe (job 4.1). Both builders
 //!   build it: the kernel one solid per layer, the stand-in one box of its whole thickness.
@@ -50,6 +65,12 @@
 //! - [`joins`]: how a layered wall's recipe is filled with its joints with the walls it meets
 //!   (job 5.1): the walls are found from the stored walls of its level, the rule is
 //!   construct-walls', and the regenerator and the server's `/filled` both fill through it.
+//! - [`wall_index`]: a document's layered walls by where their lines run, which the joins search
+//!   and a room's walls are read from, and what the regenerator keeps of them between passes.
+//! - [`read_memo`]: a value worked out from an element and the rows it read, kept with those rows
+//!   and worked out again only when one of them changed.
+//! - [`pass_plan`]: each document's walls and rooms as a pass of the regenerator reads them, read
+//!   once and kept in step with what the pass writes, and kept between passes.
 //!
 //! - [`curtain_plan`]: a curtain wall (`wall.curtain`, job 14.1) in plan: every panel and mullion
 //!   a quadrilateral on the kernel's grid rising between two heights, and every door panel where
@@ -87,11 +108,15 @@
 
 #[cfg(feature = "server")]
 pub mod catalog;
+pub mod column_plan;
+#[cfg(feature = "server")]
+pub mod columns;
 pub mod curtain_plan;
 #[cfg(feature = "server")]
 pub mod curtains;
 pub mod datum;
 pub mod families;
+pub mod flat;
 pub mod floor_plan;
 #[cfg(feature = "server")]
 pub mod hosting;
@@ -104,6 +129,13 @@ pub mod kernel;
 pub mod levels;
 #[cfg(feature = "server")]
 pub mod parameters;
+#[cfg(feature = "server")]
+pub mod pass_plan;
+pub mod railing_plan;
+#[cfg(feature = "server")]
+pub mod railings;
+#[cfg(feature = "server")]
+pub mod read_memo;
 #[cfg(feature = "server")]
 pub mod regenerator;
 pub mod roof_plan;
@@ -120,6 +152,8 @@ pub mod stair_plan;
 pub mod stairs;
 pub mod stand_in;
 pub mod voids;
+#[cfg(feature = "server")]
+pub mod wall_index;
 #[cfg(feature = "server")]
 pub mod wall_measure;
 pub mod wall_plan;
