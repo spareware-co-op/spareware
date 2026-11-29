@@ -84,7 +84,8 @@ pub(crate) fn laid(plan: Area, slope: Slope) -> Result<Area, RoofError> {
         let (rise, run) = (BigUint::from(rise), BigUint::from(run));
         let n: BigUint = &h * &h * (&rise * &rise + &run * &run);
         let root = n.sqrt();
-        let exact = (&root * &root == n && (&root % &run) == BigUint::from(0_u32)).then(|| &root / &run);
+        let exact =
+            (&root * &root == n && (&root % &run) == BigUint::from(0_u32)).then(|| &root / &run);
         (exact, (root + &run) / (run << 1_u32))
     };
     let big = |n: &BigUint| i128::try_from(n).map_err(|_| RoofError::OutOfRange);
@@ -144,11 +145,20 @@ mod tests {
         let three_four = Slope::new(3, 4).unwrap();
         let halves = |n| Area::from_half_square_steps(n);
         // 400 square steps by 5/4 is 500, exactly, as before.
-        assert_eq!(laid(Area::from_square_steps(400), three_four).unwrap(), Area::from_square_steps(500));
+        assert_eq!(
+            laid(Area::from_square_steps(400), three_four).unwrap(),
+            Area::from_square_steps(500)
+        );
         // 2 square steps by 5/4 is 2.5: kept, where a whole plan used to round it up to 3.
-        assert_eq!(laid(Area::from_square_steps(2), three_four).unwrap(), halves(5));
+        assert_eq!(
+            laid(Area::from_square_steps(2), three_four).unwrap(),
+            halves(5)
+        );
         // 1.5 by 5/4 is 1.875: no half step, so the nearest whole step, 2.
-        assert_eq!(laid(halves(3), three_four).unwrap(), Area::from_square_steps(2));
+        assert_eq!(
+            laid(halves(3), three_four).unwrap(),
+            Area::from_square_steps(2)
+        );
         // 0.5 by sqrt(2) is 0.707...: the nearest whole step, 1.
         let one = Slope::new(1, 1).unwrap();
         assert_eq!(laid(halves(1), one).unwrap(), Area::from_square_steps(1));

@@ -228,14 +228,9 @@ fn an_area_with_half_a_square_step_is_shown_like_any_other() {
         &Value::Area(Area::from_mm2(12_500_000)),
     );
     // Its volume at 200 mm is exact: a whole number of cubic steps here, since the depth is even.
-    let slab = area
-        .multiply(&Value::Length(Length::from_mm(200)))
-        .unwrap();
+    let slab = area.multiply(&Value::Length(Length::from_mm(200))).unwrap();
     assert_eq!(slab.stored(), "volume:q0:655360000000000640000");
-    assert_eq!(
-        def(Kind::Volume).format(&slab, &units).unwrap(),
-        "2.50 m³"
-    );
+    assert_eq!(def(Kind::Volume).format(&slab, &units).unwrap(), "2.50 m³");
 }
 
 #[test]

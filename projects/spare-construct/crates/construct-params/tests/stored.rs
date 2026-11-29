@@ -34,10 +34,19 @@ fn every_kind() -> Vec<(Value, &'static str)> {
             "area:q0:235929600000000",
         ),
         (Value::Area(Area::from_square_steps(1)), "area:q0:1"),
-        (Value::Area(Area::from_half_square_steps(25)), "area:q0:12.5"),
+        (
+            Value::Area(Area::from_half_square_steps(25)),
+            "area:q0:12.5",
+        ),
         (Value::Area(Area::from_half_square_steps(1)), "area:q0:0.5"),
-        (Value::Area(Area::from_half_square_steps(-1)), "area:q0:-0.5"),
-        (Value::Area(Area::from_half_square_steps(-3)), "area:q0:-1.5"),
+        (
+            Value::Area(Area::from_half_square_steps(-1)),
+            "area:q0:-0.5",
+        ),
+        (
+            Value::Area(Area::from_half_square_steps(-3)),
+            "area:q0:-1.5",
+        ),
         (
             Value::Area(Area::from_half_square_steps(i128::MIN)),
             "area:q0:-85070591730234615865843651857942052864",
@@ -48,7 +57,10 @@ fn every_kind() -> Vec<(Value, &'static str)> {
         ),
         (Value::Volume(Volume::from_mm3(1)), "volume:q0:262144000000"),
         (Value::Volume(Volume::from_cubic_steps(-7)), "volume:q0:-7"),
-        (Value::Volume(Volume::from_half_cubic_steps(-15)), "volume:q0:-7.5"),
+        (
+            Value::Volume(Volume::from_half_cubic_steps(-15)),
+            "volume:q0:-7.5",
+        ),
         (
             Value::Angle(Angle::from_units(405_000_000)),
             "angle:405000000",

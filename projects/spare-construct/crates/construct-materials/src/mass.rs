@@ -42,9 +42,7 @@ pub fn mass_grams(volume: Volume, physical: &Physical) -> Result<u64, MaterialEr
         .ok_or(MaterialError::MassTooLarge)?;
     let whole = metres
         .checked_mul(density)
-        .and_then(|grams| {
-            grams.checked_add(part.checked_div(HALF_CUBIC_STEPS_PER_M3).unwrap_or(0))
-        })
+        .and_then(|grams| grams.checked_add(part.checked_div(HALF_CUBIC_STEPS_PER_M3).unwrap_or(0)))
         .ok_or(MaterialError::MassTooLarge)?;
     let rest = part.checked_rem(HALF_CUBIC_STEPS_PER_M3).unwrap_or(0);
     let twice = rest.saturating_mul(2);

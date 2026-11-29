@@ -599,7 +599,11 @@ mod tests {
             Ok(Value::Area(Area::ZERO))
         );
         assert_eq!(
-            value_of("0.00015625 mm * 0.00015625 mm * 3 / 4", Kind::Area, &mut none),
+            value_of(
+                "0.00015625 mm * 0.00015625 mm * 3 / 4",
+                Kind::Area,
+                &mut none
+            ),
             Ok(Value::Area(Area::from_square_steps(1)))
         );
         assert_eq!(
