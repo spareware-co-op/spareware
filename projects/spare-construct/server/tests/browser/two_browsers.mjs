@@ -7003,6 +7003,8 @@ await ben.waitForTimeout(1500);
 for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   const mismatched = await page.evaluate(() => window.spare.mismatches);
   check(mismatched.length === 0, `every body ${name}'s page built, the ceiling's included, matches the server's`);
+}
+
 console.log('\n   Detail drawing, in a view');
 // Anna and Ben have Level 1's plan open. Anna takes the Filled Region tool, chooses a pattern and
 // clicks four corners and presses Enter: both pages have the region, the server lists it with its
