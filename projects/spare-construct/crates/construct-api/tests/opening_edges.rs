@@ -187,8 +187,10 @@ impl Stack {
     }
 
     /// A wall's one-face area as it reads now, in stored text.
-    async fn area_of(&self, wall: &str) -> Option<String> {
-        stored(&self.rows(wall).await, "wall.area").map(str::to_owned)
+    async fn area_of(&self, wall: &str) -> String {
+        stored(&self.rows(wall).await, "wall.area")
+            .unwrap()
+            .to_owned()
     }
 
     async fn table(&self, id: &str) -> ScheduleTable {
@@ -242,8 +244,8 @@ fn stored<'a>(rows: &'a [ParameterView], id: &str) -> Option<&'a str> {
         .and_then(|row| row.value.as_deref())
 }
 
-fn area(mm2: i64) -> Option<String> {
-    Some(Value::Area(Area::from_mm2(mm2)).stored())
+fn area(mm2: i64) -> String {
+    Value::Area(Area::from_mm2(mm2)).stored()
 }
 
 fn volume(mm3: i64) -> String {
@@ -273,10 +275,7 @@ async fn a_door_over_a_walls_end_cuts_it_to_its_end() {
         .await
         .unwrap();
     let rows = stack.rows("W-s").await;
-    assert_eq!(
-        stored(&rows, "wall.area").map(str::to_owned),
-        area(22_635_000)
-    );
+    assert_eq!(stored(&rows, "wall.area"), Some(area(22_635_000).as_str()));
     // The wall stands alone, so each layer is its face by its thickness: 22,635,000 x 250 =
     // 5,658,750,000 mm3.
     assert_eq!(
@@ -308,7 +307,7 @@ async fn a_door_through_a_low_wall_strip_leaves_nothing_over_it() {
         .unwrap();
     // 600,000 - 900 x 150 = 465,000 mm2; by 250 mm, 116,250,000 mm3.
     let rows = stack.rows("W-x").await;
-    assert_eq!(stored(&rows, "wall.area").map(str::to_owned), area(465_000));
+    assert_eq!(stored(&rows, "wall.area"), Some(area(465_000).as_str()));
     assert_eq!(
         stored(&rows, "wall.volume"),
         Some(volume(116_250_000).as_str())
@@ -387,14 +386,14 @@ async fn a_wall_its_opening_takes_whole_schedules_with_no_area() {
         stored(&rows, "wall.length"),
         Some(Value::Length(Length::from_mm(600)).stored().as_str())
     );
-    assert_eq!(stored(&rows, "wall.area").map(str::to_owned), area(0));
+    assert_eq!(stored(&rows, "wall.area"), Some(area(0).as_str()));
     assert_eq!(stored(&rows, "wall.volume"), Some(volume(0).as_str()));
     let mut args = json!({ "schedule": "S-w", "name": "Walls", "category": WALLS.0 });
     args["fields"] = json!(["name", "quantity:Area"]);
     stack.edit("schedule.create", args).await.unwrap();
     let table = stack.table("S-w").await;
     assert_eq!(table.rows.len(), 1);
-    assert_eq!(table.rows[0].cells[1].value, area(0));
+    assert_eq!(table.rows[0].cells[1].value, Some(area(0)));
 }
 
 /// What the original program refuses stays refused, in words: a door whose point is past its
