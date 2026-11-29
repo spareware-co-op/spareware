@@ -6883,7 +6883,7 @@ console.log("\n   Doors at a wall's top, end and height");
 // another over the strip's end; the wall is cut to its end. Each she sets exactly along the wall
 // in its properties, and the wall's area, as the server reads it, is what the doors leave: 3000 by
 // 200 = 0.60 m², less 900 x 200 = 0.42 m², less the 650 mm of the second inside the strip, 0.29
-// m². Her two undos take the second door away and her two redos put it back. She draws a wall
+// m². Her undos take the second door away and her redos put it back. She draws a wall
 // 3000 mm high below it; Ben places a door on it at a height of 1000 mm above its base, typed in
 // the family tool, so its head passes the wall's top: 9.00 m² less 900 x 2000 = 7.20 m². He lowers
 // it to 500 mm in its properties (7.11 m²), and his undo raises it again. On the kernel's run the
@@ -7012,21 +7012,28 @@ if (oeKernel) {
 pass("Anna's door over the strip's end is taken: the wall is cut to its end, 0.29 m² left");
 await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
 
-// Two undos take the second door away; two redos put it back.
-await anna.waitForFunction(() => window.spare.pending.length === 0 && window.spare.steps.undo?.cmd === 'family.move');
-await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
-await anna.waitForFunction(() => window.spare.pending.length === 0 && window.spare.steps.undo?.cmd === 'family.place');
-await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
-await ben.waitForFunction((id) => !window.spare.elements.has(id), oeAtEnd);
+// Her undos take the second door away: its move along the wall (when her click had not put it
+// exactly there already, so there was one) and its placing; as many redos put it back.
+const oeStep = (page, way) => page.evaluate((w) => (window.spare.pending.length === 0 ? window.spare.steps[w]?.cmd ?? null : 'pending'), way);
+const oeUndone = [];
+while (await anna.evaluate((id) => window.spare.elements.has(id), oeAtEnd)) {
+  const cmd = await mdUntil(() => oeStep(anna, 'undo'), (c) => c === 'family.move' || c === 'family.place', "Anna's last step is the second door's");
+  check(oeUndone.length < 2 && !oeUndone.includes(cmd), `one undo for each of the door's steps: ${[...oeUndone, cmd].join(', ')}`);
+  await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
+  oeUndone.push(cmd);
+  if (cmd === 'family.place') await ben.waitForFunction((id) => !window.spare.elements.has(id), oeAtEnd);
+  else await mdUntil(() => oeStep(anna, 'undo'), (c) => c === 'family.place', 'the move is undone');
+}
 await mdUntil(() => oeArea(oeStrip), (shown) => shown === '0.42 m²', 'without the second door the strip is 0.42 m² again');
-pass("Anna's two undos take the door over the end away, in Ben's page too");
-await anna.waitForFunction(() => window.spare.pending.length === 0 && window.spare.steps.redo?.cmd === 'family.place');
-await anna.click('#qat [data-act="stackredo"]:not([aria-disabled="true"])');
-await anna.waitForFunction(() => window.spare.pending.length === 0 && window.spare.steps.redo?.cmd === 'family.move');
-await anna.click('#qat [data-act="stackredo"]:not([aria-disabled="true"])');
+pass(`Anna's undos (${oeUndone.join(', ')}) take the door over the end away, in Ben's page too`);
+for (const cmd of [...oeUndone].reverse()) {
+  await mdUntil(() => oeStep(anna, 'redo'), (c) => c === cmd, `Anna's next redo is the door's ${cmd}`);
+  await anna.click('#qat [data-act="stackredo"]:not([aria-disabled="true"])');
+  if (cmd === 'family.place') await ben.waitForFunction((id) => window.spare.elements.has(id), oeAtEnd);
+}
 await ben.waitForFunction((id) => window.spare.elements.get(id)?.el.props['@host.along'] === `length:q0:${2800 * 6400}`, oeAtEnd);
 await mdUntil(() => oeArea(oeStrip), (shown) => shown === '0.29 m²', 'the redos put it back, 0.29 m²');
-pass('and her two redos put it back where she set it');
+pass('and her redos put it back where she set it');
 await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
 await ben.waitForFunction((ids) => ids.every((id) => !window.spare.claims.has(id)), [oeThrough, oeAtEnd]);
 
