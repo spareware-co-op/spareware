@@ -7,7 +7,7 @@ import {
 } from './state.js';
 import { packaged } from './open.js';
 import {
-  LAYERED, alongOn, around, followTheLevel, hostOf, outlineOf, partsOf, placementOf, storedMm,
+  ARC, LAYERED, alongOn, around, followTheLevel, hostOf, outlineOf, partsOf, placementOf, storedMm,
 } from './shapes.js';
 import { edit } from './channel.js';
 import { parametersTable, paramsFor, typeCell } from './parameters.js';
@@ -86,7 +86,7 @@ function propertiesPalette() {
     }
     html += prow('Claimed by', claim ? esc(claim.name) : 'Nobody');
     html += '</table>';
-    if (e.recipe.op === LAYERED) html += late.wallJoinsHtml(piece);
+    if (e.recipe.op === LAYERED || e.recipe.op === ARC) html += late.wallJoinsHtml(piece);
     // Rows of the element's own kind (register.properties): every answer.
     for (const entry of entries('properties')) {
       const rows = entry.properties(piece);

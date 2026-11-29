@@ -4,7 +4,7 @@ import { late, provide } from '../../core/late.js';
 import { register } from '../../core/registry.js';
 import { C, api, modelUrl, say } from '../../core/state.js';
 import {
-  LAYERED, buildOn, builderFor, hostIdOf, hostOf, lineOf, nearestMm, seatAtAngle, steps, storedMm,
+  ARC, LAYERED, arcOf, buildOn, builderFor, hostIdOf, hostOf, lineOf, nearestMm, seatAtAngle, steps, storedMm,
 } from '../../core/shapes.js';
 import { refreshSide } from '../../core/parameters.js';
 import { canEdit, manage, newId, problem } from '../../core/problems.js';
@@ -343,6 +343,8 @@ function seatWanted(piece) {
   if (!hosted) return null;
   const { host } = hosted;
   if (host.el.recipe.op === LAYERED && !lineOf(host)) return null;
+  // A curved wall seats what is in it once it is filled, as a layered wall does.
+  if (host.el.recipe.op === ARC && !arcOf(host)) return null;
   return { seat: seatOfPiece(piece) };
 }
 
