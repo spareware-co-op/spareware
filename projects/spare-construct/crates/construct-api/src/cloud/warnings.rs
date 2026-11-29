@@ -144,14 +144,11 @@ pub async fn read_warnings<R: Reader>(
         let Some(point) = interior_point(&boundary) else {
             continue;
         };
-        let enclosed = match loop_among(
-            reader, project, document, &level, point, at, &mut read,
-        )
-        .await?
-        {
-            Ok(found) => found.is_some(),
-            Err(_) => continue,
-        };
+        let enclosed =
+            match loop_among(reader, project, document, &level, point, at, &mut read).await? {
+                Ok(found) => found.is_some(),
+                Err(_) => continue,
+            };
         model.ceilings.push(Ceiling {
             id: ceiling.id.clone(),
             who: format!("ceiling {}", ceiling.name),

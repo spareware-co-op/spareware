@@ -502,16 +502,9 @@ pub async fn apply<T: Txn>(
     }
     // Nor anything a tool's undo rules say may not stand (an element without its host, a placed
     // family without its family's version, a tie to a level that is gone, a view, a schedule, a
-    // sheet or a dimension without what it stands on), in the order of the rules.
+    // sheet, a dimension, a detail item or a text note without what it stands on), in the order of
+    // the rules.
     if let Err(why) = Tools::undo_rules(txn, project, document, &written, &deleted, whole).await? {
-        return Ok(Err(format!("{CANNOT}{why}")));
-    }
-    // Nor a detail item in a view that is not there, or one that does not read.
-    if let Err(why) = detailing::undo_rules(txn, project, document, &written, &deleted).await? {
-        return Ok(Err(format!("{CANNOT}{why}")));
-    }
-    // Nor a note without its view or its style, or a style name taken twice.
-    if let Err(why) = text::undo_rules(txn, project, document, &written, &deleted).await? {
         return Ok(Err(format!("{CANNOT}{why}")));
     }
     Ok(Ok(Applied {

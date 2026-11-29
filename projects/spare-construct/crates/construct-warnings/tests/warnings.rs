@@ -13,8 +13,7 @@
 
 use construct_warnings::{
     Ceiling, Insert, InsertError, Model, RULES, Room, RoomState, Severity, UnjoinedJoint, Wall,
-    WallError,
-    Warning, overlap_along_length, warnings,
+    WallError, Warning, overlap_along_length, warnings,
 };
 use kit_core::Id;
 
