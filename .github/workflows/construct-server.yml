@@ -15,6 +15,7 @@ on:
       - "projects/spare-construct/library/**"
       - "projects/spare-construct/demo/index.html"
       - "projects/spare-construct/demo/workshop/**"
+      - "projects/spare-construct/demo/transport/**"
       - "projects/spare-construct/clippy.toml"
       - "projects/engines/geometry/geom-solidcore/**"
       - "projects/engines/crates/engine-geometry/**"
@@ -27,6 +28,7 @@ on:
       - "projects/kit/services/**"
       - "Cargo.lock"
       - "design/ribbon/**"
+      - "design/vendor/**"
       - ".github/workflows/construct-server.yml"
 
 permissions:
@@ -374,7 +376,7 @@ jobs:
             projects/spare-construct/demo/index.html projects/spare-construct/demo/workshop \
             projects/kit/crates projects/kit/services \
             projects/engines/crates projects/engines/geometry/crates \
-            projects/engines/geometry/geom-solidcore design/ribbon \
+            projects/engines/geometry/geom-solidcore design/ribbon design/vendor \
             | sudo tar -x -C /opt/spare-stack/src
           sudo tee /etc/spare-stack/owner.env <<'EOF'
           STACK_PUBLIC_URL=http://localhost:8088

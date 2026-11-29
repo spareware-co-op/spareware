@@ -28,6 +28,7 @@ on:
       - 'projects/spare-construct/ARCHITECTURE.md'
       - 'projects/spare-construct/FEATURES.md'
       - 'projects/spare-construct/features.json'
+      - 'design/vendor/**'
   workflow_dispatch:
 
 permissions:
@@ -56,6 +57,8 @@ jobs:
           # the shared ribbon the desktop-style demos load as ../../../design/ribbon/ (from a demo page that resolves to /design/ribbon/)
           mkdir -p _site/design
           cp -r design/ribbon _site/design/ribbon
+          # the libraries the demos load as ../../../design/vendor/ (the same way): no page loads code from an outside website
+          cp -r design/vendor _site/design/vendor
           for dir in projects/*/; do
             slug=$(basename "$dir")
             case "$slug" in _template) continue ;; esac
