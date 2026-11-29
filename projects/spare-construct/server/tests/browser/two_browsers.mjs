@@ -3519,6 +3519,7 @@ const angAlongAfter = await angAlong(anna, angDoor);
 const angMoved = (Number(angAlongAfter.split(':').pop()) - Number(angAlongBefore.split(':').pop())) / 6400;
 check(Math.abs(angMoved - 800) <= 100, `Ben moves the door ${angMoved} mm along the wall, and Anna's page holds it`);
 await ben.waitForFunction(([id, along]) => window.spare.elements.get(id).el.props['@host.along'] === along, [angDoor, angAlongAfter]);
+await angBodiesMatch('after the move'); // each page has built the door where it now is, as the server did
 for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   await page.waitForFunction(angDoorDrawn, angDoor);
   check(await angInside(page, angDoor, true), `the moved door still stands in its wall, in ${name}'s plan`);
