@@ -3945,13 +3945,19 @@ pub fn a_curved_wall_is_its_facets_and_a_door_cuts_it_square_to_its_arc<
     );
     // The door's opening's faces are named, as on a straight wall.
     assert!(cut.names.len() > plain.names.len());
-    // The seated door builds, inside the wall's band: its box lies between 4800 and 5200 mm of the
-    // centre, round 45 degrees.
+    // The seated door builds, its middle in the wall's band: the middle of its bounds (a box
+    // round a door turned 45 degrees) lies between the faces, 4900 and 5100 mm from the centre,
+    // round 45 degrees.
     let alone = built(&k, &seated);
     let (lo, hi) = (alone.bounds.min, alone.bounds.max);
-    for (x, y) in [(lo[0], lo[1]), (hi[0], hi[1])] {
-        let (x, y) = ((place.x + x) as f64, (place.y + y) as f64);
-        let r = x.hypot(y);
-        assert!(r > 4_400.0 && r < 5_500.0, "{x} {y}");
-    }
+    let middle = (
+        place.x as f64 + (lo[0] + hi[0]) as f64 / 2.0,
+        place.y as f64 + (lo[1] + hi[1]) as f64 / 2.0,
+    );
+    let r = middle.0.hypot(middle.1);
+    assert!(r > 4_875.0 && r < 5_125.0, "{middle:?}");
+    assert!(
+        (middle.1.atan2(middle.0).to_degrees() - 45.0).abs() < 1.0,
+        "{middle:?}"
+    );
 }
