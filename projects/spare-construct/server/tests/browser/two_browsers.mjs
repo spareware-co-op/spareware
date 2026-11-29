@@ -7069,7 +7069,14 @@ check(
   "the room's loop runs along RA-W, which stands on Level 1",
 );
 const raArea = raClosed.room.area;
-check(raArea === '10.64 m²', `the room is the 3800 by 2800 mm inside of the four walls: ${raArea}${raArea === '10.64 m²' ? '' : ` ${JSON.stringify(raClosed.recipe?.args?.loops)}`}`);
+// The concrete type is lined 12.5 mm either side by the layered walls section: its walls are as
+// thick as the server says it is now.
+const raThick = Number.parseFloat((await raAsAnna('wall-types')).types.find((t) => t.id === 'wall-concrete-200').thickness);
+const raWant = `${(((4000 - raThick) * (3000 - raThick)) / 1e6).toFixed(2)} m²`;
+check(
+  raArea === raWant,
+  `the room is the inside of the four walls, ${raThick} mm thick on the 4000 by 3000 mm lines: ${raArea}${raArea === raWant ? '' : `, not ${raWant}: ${JSON.stringify(raClosed.recipe?.args?.loops)}`}`,
+);
 for (const page of [anna, ben]) await raTagIs(page, 'room-area', raArea);
 pass(`a room on Level 2 closed by a wall from Level 1, tagged in both browsers: ${raArea}`);
 await anna.waitForFunction(() => window.spare.pending.length === 0);
