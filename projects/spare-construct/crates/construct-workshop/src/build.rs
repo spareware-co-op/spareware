@@ -34,6 +34,8 @@ use engine_geometry::value::transform::{Axis, GridTransform, TypedTransform};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
+use crate::mesh::{Mesh, mesh_of};
+
 /// Grid steps per millimetre: the kernel's step for parts and boards, `Q1`, is 6.25 nm.
 pub const STEPS_PER_MM: f64 = 160_000.0;
 /// The kernel's reach, in steps: `geom_num::grid::COORD_MAX`, 2^40 − 1 (about 6.87 km for parts).
@@ -154,6 +156,8 @@ pub struct BodyOut {
     pub faces: usize,
     /// The kernel's box of it (`query.bounding_box`), in millimetres.
     pub bbox: [[f64; 3]; 2],
+    /// Its triangles, where it is, for the page to draw (see [`crate::mesh`]).
+    pub mesh: Mesh,
 }
 
 /// Why a feature was not built.
@@ -668,6 +672,7 @@ impl Builder<'_> {
             volume_from: "kernel",
             faces: 0,
             bbox: [[0.0; 3]; 2],
+            mesh: Mesh::default(),
         };
         let lv = match p {
             Profile::Circle { center, radius, z } => {
@@ -1027,6 +1032,13 @@ pub(crate) fn build_with_bodies(part: &Value) -> (Answer, Vec<(Body, Exactness)>
         .into_iter()
         .map(|l| (l.out, (l.body, l.exactness)))
         .unzip();
+    let bodies: Vec<BodyOut> = bodies
+        .into_iter()
+        .map(|mut x| {
+            x.mesh = mesh_of(&x);
+            x
+        })
+        .collect();
     let volume = bodies.iter().map(|x| x.volume).sum();
     let bbox = bodies.iter().map(|x| x.bbox).reduce(|a, x| {
         [
