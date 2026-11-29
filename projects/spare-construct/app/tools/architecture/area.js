@@ -454,6 +454,9 @@ ACT.stacknewareaplan = () => {
 // picked, never dragged (register.elements, pickOnly), as a room and a stair are.
 register.palettes({ id: 'area', order: 55, palette: (piece) => flatPalette(piece) || undefined });
 register.elements({ id: 'area', order: 15, owns: isFlatThing, pickOnly: true });
+// An area is drawn under everything, as a room is, so its boundary lines over it are picked
+// (register.drawOrders; A92 wrote it into the one-file page's drawOrder).
+register.drawOrders({ id: 'area', order: 25, drawOrder: (el) => (isArea(el) ? -1 : undefined) });
 
 // What files loaded before this one use from it, bound once it has loaded.
 provide({
