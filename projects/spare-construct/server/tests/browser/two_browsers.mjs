@@ -6957,8 +6957,9 @@ for (const page of [anna, ben]) {
   await rbTagIs(page, 'RB-2', 'room-state', 'Redundant');
 }
 pass('both browsers tag the one room with its new area and the other as redundant');
-await ben.waitForSelector(`${rbTick}:not(:checked)`);
-check(/Set on this element/.test(await ben.locator('#pv-side').textContent()), "Ben's palette says the partition's Room Bounding is set on it");
+// His tick is unticked at once; the words are the server's, once it has read the wall again.
+await ben.waitForFunction(() => /Set on this element/.test(document.querySelector('#pv-side')?.textContent ?? ''));
+check(!(await ben.locator(rbTick).isChecked()), "Ben's palette says the partition's Room Bounding is set on it, unticked");
 await shot(ben, 'ben-room-bounding-wall');
 
 // His undo makes the partition bound again, and the rooms two.
