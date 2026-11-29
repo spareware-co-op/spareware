@@ -6905,6 +6905,7 @@ check(
   `a second building storey at one height is refused in the server's words: ${storeyWords}`,
 );
 check((await datumRow()).storey === false, 'and the server still holds the level as no storey');
+await closeDialog();
 await undoRedo('A level at an existing height', datumRow, (found) => found === undefined, (found) => found?.storey === false);
 
 const gridNames = () => anna.evaluate(() => [...(window.spare.datums.get(window.spare.model.id)?.values() ?? [])]
