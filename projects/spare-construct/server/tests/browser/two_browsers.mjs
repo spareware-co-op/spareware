@@ -5216,8 +5216,10 @@ await shot(ben, 'ben-ceiling');
 
 // Anna picks it and changes its grid angle and its height in the palette.
 await anna.keyboard.press('Escape');
-const ceilingTag = await boxOf(anna.locator(`#pv-canvas g.ceiling-tag[data-ceiling-tag="${ceilingId}"] text`).first(), 'the ceiling’s tag');
-await anna.mouse.click(ceilingTag.x + ceilingTag.width / 2, ceilingTag.y + ceilingTag.height / 2);
+// Its edge is what picks it (its fill takes no click, so the room under it stays pickable): a click
+// just inside the outline's top edge, 2 px under it on the screen.
+const ceilingEdge = await onPlan(anna, 3400, 225);
+await anna.mouse.click(ceilingEdge.x, ceilingEdge.y + 2);
 await anna.waitForSelector('#pv-side [data-ceiling-element]');
 await anna.waitForFunction(
   (want) => document.querySelector('#pv-side [data-read-only="ceiling.tiles"]')?.textContent === want,
@@ -5239,8 +5241,7 @@ await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
 await ben.waitForFunction((id) => !window.spare.claims.has(id), ceilingId);
 
 // Delete and undo, in both browsers.
-const ceilingPick = await boxOf(anna.locator(`#pv-canvas g.ceiling-tag[data-ceiling-tag="${ceilingId}"] text`).first(), 'the ceiling’s tag');
-await anna.mouse.click(ceilingPick.x + ceilingPick.width / 2, ceilingPick.y + ceilingPick.height / 2);
+await anna.mouse.click(ceilingEdge.x, ceilingEdge.y + 2);
 await anna.waitForSelector('#pv-side [data-ceiling-element]');
 await anna.waitForFunction(() => !document.activeElement?.closest('input,textarea,select'));
 await anna.keyboard.press('Delete');
