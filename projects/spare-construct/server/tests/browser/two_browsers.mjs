@@ -5149,8 +5149,8 @@ console.log('\n   Text notes: the server lays the lines out, both browsers draw 
 // browsers draw those lines, in that font, in the size and place the view's scale gives. She edits
 // the words in place, makes the style bold (a different file, wider advances) and larger, and
 // changes the view's scale: the lines never change and the drawing follows. She adds a leader that
-// ends on a wall Ben then drags: the end goes with the wall in both browsers. She drags the note
-// and deletes it, and the wall.
+// ends on a door Ben then drags: the end goes with the wall in both browsers. She drags the note
+// and deletes it.
 const txView = 'VP-1';
 const txUntil = (page, path, source) =>
   page.waitForFunction(
@@ -5188,6 +5188,16 @@ const txSame = async (words) => {
   }
   pass(words);
 };
+// The browser's own width of line `index` is `expected` plan millimetres (the server's measure), within 3; read until it is,
+// since a width is only there once the page has laid the text out in the font.
+const txWidthIs = (page, index, expected) =>
+  page.waitForFunction(
+    ([i, e]) => {
+      const t = document.querySelectorAll('#pv-canvas g.note.own text.note-text')[i];
+      return Boolean(t) && Math.abs(t.getComputedTextLength() - e) < 3;
+    },
+    [index, expected],
+  );
 // A page has drawn the leader's last point where (x, y) is.
 const txLeaderAt = (page, [x, y]) =>
   page.waitForFunction(([px, py]) => {
@@ -5203,6 +5213,9 @@ for (const page of [anna, ben]) {
 }
 await anna.evaluate((v) => window.spare.edit('view.set', { view: v, scale: 100 }), txView);
 await txUntil(ben, 'views', `(l) => l.find((v) => v.id === "${txView}").scale === 100`);
+for (const page of [anna, ben]) {
+  await page.waitForFunction((v) => window.spare.views?.find((view) => view.id === v)?.scale === 100, txView);
+}
 await anna.keyboard.press('Escape');
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Annotate' }).click();
 await anna.locator('#ribbon [data-act="dtool"][data-a="architecture:text"]').first().click();
@@ -5245,16 +5258,16 @@ await txSame('both browsers draw the lines the server laid out: hello wide, worl
 await anna.waitForFunction(() => document.fonts.check("400 16px 'Roboto'"));
 await ben.waitForFunction(() => document.fonts.check("400 16px 'Roboto'"));
 for (const [who, page] of [['Anna', anna], ['Ben', ben]]) {
+  await page.waitForFunction(() => [...document.querySelectorAll('#pv-canvas g.note.own text.note-text')].every((t) => t.getComputedTextLength() > 0));
   const drawn = await txDrawn(page);
   check(
     drawn.length === 2 && drawn.every((t) => t.size === '250px' && t.family.includes('Roboto') && t.weight === '400'),
     `${who}'s page draws 2.5 mm text at 1:100 as 250 mm in Roboto`,
   );
   check(Math.abs(drawn[1].y - drawn[0].y - 293) < 0.2, `${who}'s second line is one line height, 293 mm at 1:100, below the first`);
-  check(
-    Math.abs(drawn[0].width - 1118.75) < 3 && Math.abs(drawn[1].width - 617) < 3,
-    `${who}'s browser sets the words in the font it was given at the width the server measured: ${drawn[0].width.toFixed(1)} and ${drawn[1].width.toFixed(1)} against 1118.75 and 617`,
-  );
+  await txWidthIs(page, 0, 1118.75);
+  await txWidthIs(page, 1, 617);
+  pass(`${who}'s browser sets the words in the font it was given at the width the server measured (1118.75 and 617 mm, within 3 mm)`);
 }
 
 // She types in the note in place (a double click on it, with the select tool) and Ben sees the words.
@@ -5274,8 +5287,10 @@ await txUntil(anna, `views/${txView}/text`, '(l) => l.styles[0].bold === true &&
 await txSame('the style made bold: the server measures in Roboto Bold, 72,800 steps for "hello wide", and both browsers draw the same lines');
 for (const page of [anna, ben]) {
   await page.waitForFunction(() => document.querySelector('#pv-canvas g.note.own text.note-text')?.style.fontWeight === '700');
-  const drawn = await txDrawn(page);
-  check(Math.abs(drawn[0].width - 1137.5) < 3, `the bold line is ${drawn[0].width.toFixed(1)} mm wide in the browser, the 1137.5 mm the server measured`);
+  // The bold file is a font of its own: measured once the browser has it.
+  await page.waitForFunction(() => document.fonts.check("700 16px 'Roboto'") && [...document.querySelectorAll('#pv-canvas g.note.own text.note-text')].every((t) => t.getComputedTextLength() > 0));
+  await txWidthIs(page, 0, 1137.5);
+  pass('the bold line is 1137.5 mm wide in the browser, within 3 mm: the width the server measured');
 }
 
 // The size on paper is the style's; the view's scale turns it into the plan's millimetres.
@@ -5287,66 +5302,69 @@ for (const page of [anna, ben]) await page.waitForFunction(() => document.queryS
 const txLinesAt100 = await txServerLines();
 await anna.evaluate((v) => window.spare.edit('view.set', { view: v, scale: 50 }), txView);
 await txUntil(ben, 'views', `(l) => l.find((v) => v.id === "${txView}").scale === 50`);
+for (const page of [anna, ben]) {
+  await page.waitForFunction((v) => window.spare.views?.find((view) => view.id === v)?.scale === 50, txView);
+}
 for (const page of [anna, ben]) await page.waitForFunction(() => document.querySelector('#pv-canvas g.note.own text.note-text')?.style.fontSize === '250px');
 check((await txServerLines()) === txLinesAt100, 'the view at 1:50: the same lines (they are on paper), drawn half the size on the plan');
 
-// A leader on a wall: it follows the wall when the wall moves.
-const txWallsBefore = await wallsOf(anna);
-await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
-const txWallFrom = await onPlan(anna, 3000, 10800);
-const txWallTo = await onPlan(anna, 5500, 10800);
-await anna.mouse.click(txWallFrom.x, txWallFrom.y);
-await anna.mouse.click(txWallTo.x, txWallTo.y);
+// A leader on an element: it follows the element when the element moves. The door D-101 is placed
+// by its own placement, which a drag changes (a wall's ends are its recipe's, not its placement).
+const txEl = 'D-101';
+const txElPlacement = (page) =>
+  page.evaluate((id) => {
+    const { x, y } = window.spare.elements.get(id).el.placement;
+    return [x, y];
+  }, txEl);
 await anna.keyboard.press('Escape');
-let txWall = null;
-for (let tries = 0; tries < 100 && !txWall; tries += 1) {
-  txWall = (await wallsOf(anna)).find((id) => !txWallsBefore.includes(id)) ?? null;
-  if (!txWall) await anna.waitForTimeout(100);
-}
-check(txWall !== null, 'Anna draws a wall south of the note');
-await ben.waitForSelector(`g.element[data-id="${txWall}"] .body`);
-await anna.keyboard.press('Escape');
-// She lets go of the wall (a claim lasts 30 s after a person's last edit) before Ben takes it.
 await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
 const txBox = await boxOf(anna.locator(`${txGroup} rect.note-hit`), 'the note');
 await anna.mouse.click(txBox.x + txBox.width / 2, txBox.y + txBox.height / 2);
 await anna.waitForSelector('#pv-side [data-act="stacktextleaderadd"]');
 await anna.click('#pv-side [data-act="stacktextleaderadd"]');
-const txWallBox = await box(anna, txWall);
-await anna.mouse.click(txWallBox.x + txWallBox.width / 2, txWallBox.y + txWallBox.height / 2);
-await txUntil(anna, `views/${txView}/text`, `(l) => l.notes[0].leaders.length === 1 && l.notes[0].leaders[0].element === "${txWall}"`);
+const txElBox = await box(anna, txEl);
+await anna.mouse.click(txElBox.x + txElBox.width / 2, txElBox.y + txElBox.height / 2);
+await txUntil(anna, `views/${txView}/text`, `(l) => l.notes[0].leaders.length === 1 && l.notes[0].leaders[0].element === "${txEl}"`);
 const txLeader = async () => (await txListing()).notes[0].leaders[0];
 const txEnd = async () => (await txLeader()).points.at(-1).map(txMm);
-const txPlacement = (page) =>
-  page.evaluate((id) => {
-    const { x, y } = window.spare.elements.get(id).el.placement;
-    return [x, y];
-  }, txWall);
-check((await txLeader()).follows === true, 'the leader ends on the wall and follows it');
+check((await txLeader()).follows === true, 'the leader ends on the door and follows it');
 const txEndBefore = await txEnd();
-const txPlaceBefore = await txPlacement(ben);
+const txPlaceBefore = await txElPlacement(anna);
 for (const page of [anna, ben]) await txLeaderAt(page, txEndBefore);
 pass('both browsers draw the leader to the point the server lists');
 
-// Ben drags the wall; the end of Anna's leader goes with it.
+// Ben drags the door; the end of Anna's leader goes with it.
 await ben.keyboard.press('Escape');
-await drag(ben, txWall, 0, 60);
+await drag(ben, txEl, 0, 60);
 await ben.mouse.up();
 await ben.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
-const txEndYBefore = (await txLeader()).points.at(-1)[1];
-await txUntil(anna, `views/${txView}/text`, `(l) => l.notes[0].leaders[0].points.at(-1)[1] !== "${txEndYBefore}"`);
-const txPlaceAfter = await txPlacement(ben);
-const txEndAfter = await txEnd();
+await anna.waitForFunction(
+  ([id, x, y]) => {
+    const { x: px, y: py } = window.spare.elements.get(id).el.placement;
+    return px !== x || py !== y;
+  },
+  [txEl, ...txPlaceBefore],
+);
+// The drag sends its moves as it goes: read once the door and the end have stopped.
+let txPlaceAfter = await txElPlacement(anna);
+let txEndAfter = await txEnd();
+for (let tries = 0, still = 0; tries < 100 && still < 4; tries += 1) {
+  await anna.waitForTimeout(250);
+  const place = await txElPlacement(anna);
+  const end = await txEnd();
+  still = place[1] === txPlaceAfter[1] && end[1] === txEndAfter[1] ? still + 1 : 0;
+  txPlaceAfter = place;
+  txEndAfter = end;
+}
 const txMoved = [txPlaceAfter[0] - txPlaceBefore[0], txPlaceAfter[1] - txPlaceBefore[1]];
-check(txMoved[1] > 100, `Ben drags the wall ${txMoved[1]} mm`);
+check(txMoved[1] > 100, `Ben drags the door ${txMoved[1]} mm`);
 check(
   Math.abs(txEndAfter[0] - txEndBefore[0] - txMoved[0]) < 0.01 && Math.abs(txEndAfter[1] - txEndBefore[1] - txMoved[1]) < 0.01,
-  "the leader's end moved exactly as far as the wall did, in the server's listing",
+  "the leader's end moved exactly as far as the door did, in the server's listing",
 );
 for (const [who, page] of [['Anna', anna], ['Ben', ben]]) {
   await txLeaderAt(page, txEndAfter);
-  pass(`${who}'s browser draws the leader's end where the wall took it`);
+  pass(`${who}'s browser draws the leader's end where the door took it`);
 }
 
 // She drags the note by its box; the anchor moves by whole millimetres and Ben's page draws it there.
@@ -5367,19 +5385,13 @@ for (const page of [anna, ben]) {
 }
 pass('both browsers draw the note at the anchor the server holds');
 
-// The leader goes, then the note with the Delete key, then the wall.
+// The leader goes, then the note with the Delete key.
 await anna.click('#pv-side [data-act="stacktextleaderremove"]');
 await txUntil(anna, `views/${txView}/text`, '(l) => l.notes[0].leaders.length === 0');
 await anna.keyboard.press('Delete');
 await txUntil(anna, `views/${txView}/text`, '(l) => l.notes.length === 0 && l.styles.length === 1');
 for (const page of [anna, ben]) await page.waitForSelector(txGroup, { state: 'detached' });
 pass('Anna deletes the note with the Delete key: it goes from both browsers and its style stays');
-await anna.keyboard.press('Escape');
-const txWallAt = await box(anna, txWall);
-await anna.mouse.click(txWallAt.x + txWallAt.width / 2, txWallAt.y + txWallAt.height / 2);
-await anna.keyboard.press('Delete');
-for (const page of [anna, ben]) await page.waitForSelector(`g.element[data-id="${txWall}"]`, { state: 'detached' });
-pass('and the wall goes');
 for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   const mismatched = await page.evaluate(() => window.spare.mismatches);
   check(mismatched.length === 0, `every body ${name}'s page built, after the text notes, matches the server's`);

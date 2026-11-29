@@ -20,7 +20,30 @@ impl<'a> Fonts<'a> {
     /// These families, in the order the caller offers them.
     #[must_use]
     pub fn new(families: Vec<Family<'a>>) -> Self {
-        Self { families }
+        let mut fonts = Self::default();
+        for family in families {
+            fonts.register(family);
+        }
+        fonts
+    }
+
+    /// Registers a family under its name (ASCII case aside), replacing one of that name. This is
+    /// the one registry the layout reads fonts from by name: Roboto registers into it, and a font
+    /// a person uploads later registers the same way, with no change to the layout or a style (a
+    /// style's `font` is the family name, so the font is a parameter of the text type).
+    pub fn register(&mut self, family: Family<'a>) {
+        match self
+            .families
+            .iter()
+            .position(|have| have.name().eq_ignore_ascii_case(family.name()))
+        {
+            Some(at) => {
+                if let Some(slot) = self.families.get_mut(at) {
+                    *slot = family;
+                }
+            }
+            None => self.families.push(family),
+        }
     }
 
     fn face(&self, face: &Face<'_>) -> Result<&engine_text::Font<'a>, TextError> {

@@ -330,6 +330,8 @@ function createNote(text, at, width) {
     if (width) args.width = typed(width);
     manage('text.note.create', args, 'text-new', () => {
       T.style = styleId;
+      // The note is put down: the tool lets go, and the note is the selection.
+      S.tool = 'select';
       select(note);
     });
   };

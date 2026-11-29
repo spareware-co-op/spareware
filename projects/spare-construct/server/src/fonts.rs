@@ -16,8 +16,11 @@ use std::sync::Arc;
 /// # Errors
 /// The words for a bundled file that cannot be read (never, while the engine's own test passes).
 pub fn bundled() -> Result<Arc<Fonts<'static>>, String> {
-    let roboto = engine_text::roboto::family().map_err(|e| e.to_string())?;
-    Ok(Arc::new(Fonts::new(vec![roboto])))
+    let mut fonts = Fonts::default();
+    // Roboto registers itself here; any other family (an uploaded font, job 7.4b) is one more
+    // `register` of the same kind.
+    fonts.register(engine_text::roboto::family().map_err(|e| e.to_string())?);
+    Ok(Arc::new(fonts))
 }
 
 /// A font file by the name the page asks for it by.
