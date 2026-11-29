@@ -5141,6 +5141,1741 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   check(mismatched.length === 0, `every body ${name}'s page built, after the view templates, matches the server's`);
 }
 
+console.log('\n   Room separation lines and area plans');
+// Anna places a room beside Studio A, in the seed building's west half: one open space, so one of
+// the two is redundant. She draws a room separation line between them with the Room separation
+// tool (two clicks); Ben's browser draws the line and both rooms are enclosed, each tagged with
+// its own area, the two adding up to the open space's. She lets go of the line; Ben deletes it and
+// the space is one room again, then undoes that, and a fresh load agrees. Then Anna makes an area
+// scheme and an area plan of Level 1 from the browser; Ben sees the plan in his list. In it she
+// draws three boundary lines of a gross area, 10 m by 6 m, Ben the fourth; Anna places an
+// area inside them and both tag it with the server's area (60 m²). Ben deletes his line: the area
+// stays, not enclosed; his undo closes it again. A floor plan draws no area and an area plan no
+// rooms. Every body either page built agrees with the server's.
+{
+for (const page of [anna, ben]) await page.click('#browser [data-act="view"][data-a="l1"]');
+await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
+await ben.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
+await anna.click('#ribbon [data-act="dtool"][data-a="architecture:room"]');
+await anna.waitForSelector(roomNameField);
+await anna.locator(roomNameField).fill('Kitchen');
+await anna.locator(roomNameField).press('Enter');
+const kitchenClick = await onPlan(anna, 1000, 4000);
+await anna.mouse.click(kitchenClick.x, kitchenClick.y);
+const kitchenOf = () => [...window.spare.elements.values()].find((p) => p.el.kind === 'room' && p.el.name === 'Kitchen')?.el.id;
+await ben.waitForFunction(kitchenOf);
+const kitchenId = await ben.evaluate(kitchenOf);
+await anna.keyboard.press('Escape');
+const roomView = (id) => asAnna(`filled/${id}`);
+const loopStates = await until(
+  () => Promise.all([roomView(kitchenId), roomView(roomId)]),
+  (views) => views.every((view) => view.room),
+  'the server tells both rooms',
+);
+const holder = loopStates.find((view) => view.room.state === 'enclosed');
+check(
+  holder && loopStates.some((view) => view.room.state === 'redundant'),
+  'before the line the two rooms are one open space: one holds the loop, the other is redundant',
+);
+const openSpace = Number.parseFloat(holder.room.area);
+
+// Anna draws the line from the middle of the south wall to the middle of the north wall.
+await anna.click('#ribbon [data-act="dtool"][data-a="architecture:room-line"]');
+await anna.waitForSelector('#pv-side [data-line-sketch="empty"]');
+const lineFrom = await onPlan(anna, 2000, 100);
+await anna.mouse.click(lineFrom.x, lineFrom.y);
+await anna.waitForSelector('#pv-side [data-line-sketch="open"]');
+const lineTo = await onPlan(anna, 2000, 7900);
+await anna.mouse.click(lineTo.x, lineTo.y);
+const sepLineOf = () => [...window.spare.elements.values()].find((p) => p.el.kind === 'room_line')?.el.id;
+await ben.waitForFunction(sepLineOf);
+const sepLineId = await ben.evaluate(sepLineOf);
+const sepLine = (id) => `#pv-canvas g.element[data-id="${id}"] line.room-line`;
+await ben.waitForSelector(sepLine(sepLineId), { state: 'attached' });
+await anna.keyboard.press('Escape');
+const bothEnclosed = await until(
+  () => Promise.all([roomView(kitchenId), roomView(roomId)]),
+  (views) => views.every((view) => view.room?.state === 'enclosed'),
+  'the server finds both rooms enclosed once the line is drawn',
+);
+const [kitchenArea, studioArea] = bothEnclosed.map((view) => view.room.area);
+check(kitchenArea !== studioArea, `Anna draws a separation line and the server finds two rooms: ${kitchenArea} and ${studioArea}`);
+check(
+  Math.abs(Number.parseFloat(kitchenArea) + Number.parseFloat(studioArea) - openSpace) < 0.011,
+  `the two rooms add up to the open space they were, ${holder.room.area}`,
+);
+const roomTagOf = (id, part) => `#pv-canvas g.room-tag[data-room-tag="${id}"] text.${part}`;
+const tagIs = (page, selector, text) =>
+  page.waitForFunction(([found, want]) => document.querySelector(found)?.textContent === want, [selector, text]);
+for (const page of [anna, ben]) {
+  await tagIs(page, roomTagOf(kitchenId, 'room-area'), kitchenArea);
+  await tagIs(page, roomTagOf(roomId, 'room-area'), studioArea);
+}
+pass('both browsers tag the two rooms, each with its own area, and draw the separation line between them');
+await shot(ben, 'ben-separation-line');
+
+// Anna picks the line and lets go of it by clicking off, so Ben may change it.
+const lineMid = await onPlan(anna, 2000, 4000);
+await anna.mouse.click(lineMid.x, lineMid.y);
+await anna.waitForSelector('#pv-side [data-flat-element]');
+await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+await ben.waitForFunction((id) => !window.spare.claims.has(id), sepLineId);
+
+// Ben picks it and deletes it: one loop again.
+const benMid = await onPlan(ben, 2000, 4000);
+await ben.mouse.click(benMid.x, benMid.y);
+await ben.waitForSelector('#pv-side [data-flat-element]');
+await ben.locator('#pv-side [data-key="flat-delete"]').click();
+for (const page of [anna, ben]) await page.waitForSelector(sepLine(sepLineId), { state: 'detached' });
+const oneLoop = await until(
+  () => Promise.all([roomView(kitchenId), roomView(roomId)]),
+  (views) => views.some((view) => view.room?.state === 'redundant'),
+  'the server finds one of the rooms redundant again once the line is deleted',
+);
+check(
+  oneLoop.find((view) => view.room.state === 'enclosed').room.area === holder.room.area,
+  `Ben deletes the line: the open space is one room again, ${holder.room.area}`,
+);
+
+// His undo puts the line back, and the two rooms with it.
+await ben.waitForFunction(() => window.spare.pending.length === 0 && window.spare.steps.undo?.cmd === 'roomline.delete');
+await ben.locator('#qat [data-act="stackundo"]:not([aria-disabled="true"])').click();
+for (const page of [anna, ben]) await page.waitForSelector(sepLine(sepLineId), { state: 'attached' });
+for (const page of [anna, ben]) {
+  await tagIs(page, roomTagOf(kitchenId, 'room-area'), kitchenArea);
+  await tagIs(page, roomTagOf(roomId, 'room-area'), studioArea);
+}
+pass("Ben's undo puts the line back, and both browsers show the two rooms again");
+await ben.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+
+const linesFresh = await signIn('anna');
+await linesFresh.waitForSelector(sepLine(sepLineId), { state: 'attached' });
+await tagIs(linesFresh, roomTagOf(kitchenId, 'room-area'), kitchenArea);
+await tagIs(linesFresh, roomTagOf(roomId, 'room-area'), studioArea);
+pass('a fresh load draws the line and tags the same two rooms');
+await linesFresh.context().close();
+
+// Anna makes an area scheme and an area plan of Level 1, from the browser's Area plans part.
+await anna.waitForSelector('#browser [data-key="new-scheme-name"]');
+await anna.locator('#browser [data-key="new-scheme-name"]').fill('Gross');
+await anna.locator('#browser [data-key="new-scheme-measure"]').selectOption('gross');
+await anna.click('#browser [data-act="stacknewscheme"]');
+await anna.waitForSelector('#browser [data-key="new-areaplan-name"]');
+await anna.locator('#browser [data-key="new-areaplan-name"]').fill('Level 1 gross');
+await anna.click('#browser [data-act="stacknewareaplan"]');
+const areaPlanLeaf = viewLeaf('Level 1 gross');
+await anna.waitForSelector(areaPlanLeaf);
+await ben.waitForSelector(areaPlanLeaf);
+const schemes = await asAnna('areas');
+check(
+  schemes.schemes.length === 1 && schemes.schemes[0].name === 'Gross' && schemes.schemes[0].measure === 'gross' && schemes.schemes[0].next_number === '1',
+  'the server lists the gross scheme, with 1 the next area number',
+);
+const plans = await asAnna('views');
+check(
+  plans.some((view) => view.kind === 'area_plan' && view.name === 'Level 1 gross' && view.scheme === schemes.schemes[0].id),
+  "Anna's area plan is in the server's list of views, of the gross scheme",
+);
+pass("Anna makes an area scheme and an area plan, and Ben's list shows the plan");
+await anna.click(areaPlanLeaf);
+await ben.click(areaPlanLeaf);
+await anna.waitForSelector('#pv-canvas g.element[data-id="W-101"]');
+await ben.waitForSelector('#pv-canvas g.element[data-id="W-101"]');
+for (const page of [anna, ben]) {
+  check((await page.locator('#pv-canvas g.room-tag').count()) === 0, 'an area plan draws no rooms');
+  check((await page.locator('#pv-canvas line.room-line').count()) === 0, 'an area plan draws no room separation lines');
+}
+
+// Anna draws three boundary lines of a 10 m by 6 m rectangle inside the building's footprint.
+const boundaryLines = () => [...window.spare.elements.values()].filter((p) => p.el.kind === 'area_line').length;
+const drawBoundary = async (page, from, to, count) => {
+  const a = await onPlan(page, ...from);
+  await page.mouse.click(a.x, a.y);
+  const b = await onPlan(page, ...to);
+  await page.mouse.click(b.x, b.y);
+  await anna.waitForFunction((n) => [...window.spare.elements.values()].filter((p) => p.el.kind === 'area_line').length === n, count);
+  await ben.waitForFunction((n) => [...window.spare.elements.values()].filter((p) => p.el.kind === 'area_line').length === n, count);
+};
+await anna.click('#ribbon [data-act="dtool"][data-a="architecture:area-line"]');
+await anna.waitForSelector('#pv-side [data-line-sketch="empty"]');
+await drawBoundary(anna, [1000, 1000], [11000, 1000], 1);
+await drawBoundary(anna, [11000, 1000], [11000, 7000], 2);
+await drawBoundary(anna, [11000, 7000], [1000, 7000], 3);
+await anna.keyboard.press('Escape');
+// Ben draws the fourth, closing the loop, and the line is his own.
+await ben.click('#ribbon [data-act="dtool"][data-a="architecture:area-line"]');
+await ben.waitForSelector('#pv-side [data-line-sketch="empty"]');
+await drawBoundary(ben, [1000, 7000], [1000, 1000], 4);
+await ben.keyboard.press('Escape');
+const areaLineIds = await ben.evaluate(() => [...window.spare.elements.values()].filter((p) => p.el.kind === 'area_line').map((p) => p.el.id));
+for (const page of [anna, ben]) {
+  check((await page.locator('#pv-canvas line.area-line').count()) === 4, 'the area plan draws the four boundary lines');
+}
+pass('Anna draws three area boundary lines and Ben the fourth, and both plans draw all four');
+
+// Anna places an area inside the loop.
+await anna.click('#ribbon [data-act="dtool"][data-a="architecture:area"]');
+const areaNameField = '#pv-side input[data-key="area-tool-name"]';
+const areaNumberField = '#pv-side input[data-key="area-tool-number"]';
+await anna.waitForSelector(`${areaNumberField}[value="1"]`);
+await anna.locator(areaNameField).fill('Level 1 gross');
+await anna.locator(areaNameField).press('Enter');
+const areaClick = await onPlan(anna, 3000, 2000);
+await anna.mouse.click(areaClick.x, areaClick.y);
+const areaOf = () => [...window.spare.elements.values()].find((p) => p.el.kind === 'area')?.el.id;
+await ben.waitForFunction(areaOf);
+const areaId = await ben.evaluate(areaOf);
+await anna.keyboard.press('Escape');
+const areaTag = (id, part) => `#pv-canvas g.area-tag[data-area-tag="${id}"] text.${part}`;
+const grossView = await until(
+  () => asAnna(`filled/${areaId}`),
+  (view) => view.area?.state === 'enclosed' && view.area.area,
+  'the server finds the area enclosed by its four boundary lines',
+);
+check(Number.parseFloat(grossView.area.area) === 60, `the server gives the gross area, 10 m by 6 m: ${grossView.area.area}`);
+for (const page of [anna, ben]) {
+  await tagIs(page, areaTag(areaId, 'area-area'), grossView.area.area);
+  await tagIs(page, areaTag(areaId, 'area-name'), 'Level 1 gross');
+  await tagIs(page, areaTag(areaId, 'area-number'), '1');
+}
+pass("Anna places an area inside the lines, and both browsers tag it with its name, number and the server's area");
+await shot(ben, 'ben-area-plan');
+
+// Ben deletes the line he drew: the area stays, not enclosed; his undo closes it again.
+const benLine = await ben.evaluate(() => {
+  const mine = [...window.spare.elements.values()].filter((p) => p.el.kind === 'area_line');
+  return mine.find((p) => p.el.recipe.args.to[0] === p.el.recipe.args.from[0] && p.el.recipe.args.from[0] === 'length:q0:6400000')?.el.id;
+});
+check(Boolean(benLine) && areaLineIds.includes(benLine), "Ben's line is the west one, at x = 1 m");
+await ben.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+const benPick = await onPlan(ben, 1000, 4000);
+await ben.mouse.click(benPick.x, benPick.y);
+await ben.waitForSelector('#pv-side [data-flat-element]');
+await ben.locator('#pv-side [data-key="flat-delete"]').click();
+for (const page of [anna, ben]) await tagIs(page, areaTag(areaId, 'area-state'), 'Not enclosed');
+const openArea = await until(
+  () => asAnna(`filled/${areaId}`),
+  (view) => view.area?.state === 'not enclosed',
+  'the server says the area is not enclosed',
+);
+check(!openArea.area.area, `Ben deletes his line: the server says "${openArea.area.words}", and gives no area`);
+await ben.waitForFunction(() => window.spare.pending.length === 0 && window.spare.steps.undo?.cmd === 'arealine.delete');
+await ben.locator('#qat [data-act="stackundo"]:not([aria-disabled="true"])').click();
+for (const page of [anna, ben]) await tagIs(page, areaTag(areaId, 'area-area'), grossView.area.area);
+pass("Ben's undo puts the line back, and both browsers show the area enclosed again, as it was");
+
+// A floor plan draws the rooms and the separation line and no area; the area plan again draws the area.
+for (const page of [anna, ben]) await page.click('#browser [data-act="view"][data-a="l1"]');
+for (const page of [anna, ben]) {
+  await page.waitForSelector(sepLine(sepLineId), { state: 'attached' });
+  check((await page.locator('#pv-canvas g.area-tag').count()) === 0, 'a floor plan draws no area');
+  check((await page.locator('#pv-canvas line.area-line').count()) === 0, 'a floor plan draws no area boundary line');
+}
+await ben.waitForTimeout(1500);
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  const mismatched = await page.evaluate(() => window.spare.mismatches);
+  check(mismatched.length === 0, `every body ${name}'s page built, the lines and the area included, matches the server's`);
+}
+}
+console.log('\n   Schedules: grouping, totals, formulas, edits in a cell, and a schedule on a sheet');
+// Ben makes a door schedule. Anna sets every door's sill height, so she holds the doors and Ben
+// touches only the schedule. Ben groups the doors by sill height with a header and a footer, totals
+// the sills (sum and greatest) and the grand total, adds a calculated field (twice the sill, a
+// formula with a unit) and is refused a formula with a wrong unit in the server's words, then turns
+// off "itemize every instance" and equal rows fold into one with a count. Anna double-clicks a sill
+// in the table and types a new value: it goes back to the door, and Ben's table, his totals and his
+// model show it. Ben, straight after, is told Anna is working on that door; a calculated value is
+// refused in words when Anna tries to type into it; Anna's undo puts the sill back in both. Ben
+// places the schedule on a sheet and its drawing follows the doors.
+const dlDoors = await anna.evaluate(() =>
+  [...window.spare.elements.values()].filter((p) => p.el.kind === 'door').map((p) => ({ id: p.el.id, name: p.el.name })).sort((a, b) => (a.id < b.id ? -1 : 1)),
+);
+check(dlDoors.length >= 3, `the model has ${dlDoors.length} doors`);
+const dlPattern = [900, 100, 900, 1200, 900];
+const dlSill = new Map(dlDoors.map((d, n) => [d.id, dlPattern[n % dlPattern.length]]));
+await anna.evaluate(
+  ({ ids, values }) => {
+    ids.forEach((id, n) => window.spare.edit('element.param', { element: id, parameter: 'P-sill', value: `${values[n % values.length]} mm` }));
+  },
+  { ids: dlDoors.map((d) => d.id), values: dlPattern },
+);
+await anna.waitForFunction(() => window.spare.pending.length === 0);
+for (const [id, sill] of dlSill) {
+  await ben.waitForFunction(([door, mm]) => window.spare.elements.get(door)?.el.props['P-sill'] === `length:q0:${mm * 6400}`, [id, sill]);
+}
+pass("Anna sets every door's sill height; Ben's page has them");
+
+await ben.locator('#browser [data-key="new-schedule-name"]').fill('Door list');
+await ben.locator('#browser [data-key="new-schedule-category"]').selectOption({ label: 'Doors' });
+await ben.locator('#browser [data-act="stacknewschedule"]').click();
+await anna.waitForSelector(scheduleLeaf('Door list'));
+await ben.waitForSelector(table);
+const dlId = (await asAnna('schedules')).find((s) => s.name === 'Door list').id;
+await addField('Sill height');
+await headings(ben, 'Name|Sill height');
+// The model also holds doors placed from families, with no sill of their own: the table lists the
+// doors that have one.
+await ben.locator('#stack-sched [data-key="sched-filter-field"]').selectOption({ label: 'Sill height' });
+await ben.locator('#stack-sched [data-key="sched-filter-is"]').selectOption({ value: 'greater' });
+await ben.locator('#stack-sched [data-key="sched-filter-value"]').fill('0 mm');
+await ben.locator('#stack-sched [data-key="sched-filter-value"]').press('Enter');
+await ben.waitForSelector('#stack-sched [data-filter-row]');
+
+// What the open table is, item by item: a header, a row (with its count), a footer.
+const dlShape = (page) =>
+  page
+    .locator(`${table} tbody tr`)
+    .evaluateAll((trs) =>
+      trs.map((tr) =>
+        tr.classList.contains('sched-head')
+          ? `H ${tr.textContent}`
+          : tr.classList.contains('sched-foot')
+            ? `F ${[...tr.children].map((td) => td.textContent).join('|')}`
+            : `R ${tr.dataset.row} x${tr.querySelector('.sched-count')?.textContent ?? 1}`,
+      ),
+    )
+    .catch(() => null);
+const dlShapeIs = async (page, want, label) => {
+  for (let tries = 0; tries < 100; tries += 1) {
+    const found = await dlShape(page);
+    if (found && JSON.stringify(found) === JSON.stringify(want)) {
+      pass(label);
+      return;
+    }
+    await page.waitForTimeout(100);
+  }
+  throw new Error(`FAILED: ${label}: the table was ${JSON.stringify(await dlShape(page))}, wanted ${JSON.stringify(want)}`);
+};
+// The groups of doors by sill, each with its doors in ID order, as the table should show them.
+const dlGroups = () => {
+  const by = new Map();
+  for (const d of dlDoors) by.set(dlSill.get(d.id), [...(by.get(dlSill.get(d.id)) ?? []), d.id]);
+  return [...by.entries()].sort((a, b) => a[0] - b[0]);
+};
+const dlSum = (ids) => ids.reduce((total, id) => total + dlSill.get(id), 0);
+
+// Group by sill height, up, with a header and a footer.
+await sortBy('Sill height', 'ascending');
+await ben.waitForSelector('#stack-sched [data-key="sched-sort-header:0"]');
+await ben.locator('#stack-sched [data-key="sched-sort-header:0"]').check();
+await ben.waitForSelector('#stack-sched [data-key="sched-sort-footer:0"]');
+await ben.locator('#stack-sched [data-key="sched-sort-footer:0"]').check();
+const dlGrouped = () =>
+  dlGroups().flatMap(([sill, ids]) => [`H Sill height: ${sill} mm`, ...ids.map((id) => `R ${id} x1`), `F Sill height: ${sill} mm (${ids.length})|`]);
+await dlShapeIs(ben, dlGrouped(), 'Ben groups the doors by sill height: a header, the doors and a footer for each group');
+await anna.click(scheduleLeaf('Door list'));
+await anna.waitForSelector(table);
+await dlShapeIs(anna, dlGrouped(), "Anna's table is grouped the same way");
+const dlHeld = (await asAnna(`schedules/${dlId}`)).schedule.sorting;
+check(dlHeld.length === 1 && dlHeld[0].header && dlHeld[0].footer, 'the server holds the grouping as a header and a footer on the sort key');
+
+// Totals: the sum and the greatest of the sills for each group, and a grand total, worked by hand.
+const dlTotal = async (kind) => {
+  await ben.locator('#stack-sched [data-key="sched-total-field"]').selectOption({ label: 'Sill height' });
+  await ben.locator('#stack-sched [data-key="sched-total-kind"]').selectOption({ value: kind });
+  await ben.locator('#stack-sched [data-act="stackschedtotaladd"]').click();
+};
+await dlTotal('sum');
+await ben.waitForSelector('#stack-sched [data-total-row$=":sum"]');
+await dlTotal('max');
+await ben.waitForSelector('#stack-sched [data-total-row$=":max"]');
+await ben.locator('#stack-sched [data-key="sched-grand"]').check();
+const dlTotalled = () => [
+  ...dlGroups().flatMap(([sill, ids]) => [
+    `H Sill height: ${sill} mm`,
+    ...ids.map((id) => `R ${id} x1`),
+    `F Sill height: ${sill} mm (${ids.length})|sum: ${sill * ids.length} mm  max: ${sill} mm`,
+  ]),
+  `F Grand total (${dlDoors.length})|sum: ${dlSum(dlDoors.map((d) => d.id))} mm  max: ${Math.max(...dlSill.values())} mm`,
+];
+await dlShapeIs(ben, dlTotalled(), `each footer and the grand total hold the sum and greatest sill (${dlSum(dlDoors.map((d) => d.id))} mm in all)`);
+await dlShapeIs(anna, dlTotalled(), "Anna's table has the same totals");
+const dlGrand = (await asAnna(`schedules/${dlId}`)).grand;
+check(
+  dlGrand.elements === dlDoors.length && dlGrand.totals.find((t) => t.total === 'sum').value === `length:q0:${dlSum(dlDoors.map((d) => d.id)) * 6400}`,
+  "the server's grand total is the exact sum, in grid steps",
+);
+await shot(ben, 'ben-door-totals');
+
+// A sum of text is refused in the server's words, in the Totals part.
+await ben.locator('#stack-sched [data-key="sched-total-field"]').selectOption({ label: 'Name' });
+await ben.locator('#stack-sched [data-key="sched-total-kind"]').selectOption({ value: 'sum' });
+await ben.locator('#stack-sched [data-act="stackschedtotaladd"]').click();
+const dlTotalsWhere = `#stack-sched [data-problem="sched-totals:${dlId}"]`;
+await ben.waitForSelector(dlTotalsWhere);
+check(/Name holds text/.test(await ben.locator(dlTotalsWhere).textContent()), 'a sum of names is refused in words');
+
+// A calculated field: twice the sill. A wrong unit is refused in words.
+await ben.locator('#stack-sched [data-key="sched-calc-name"]').fill('Bad');
+await ben.locator('#stack-sched [data-key="sched-calc-formula"]').fill('Sill_height + 2');
+await ben.locator('#stack-sched [data-act="stackschedcalcadd"]').click();
+const dlCalcWhere = `#stack-sched [data-problem="sched-calculated:${dlId}"]`;
+await ben.waitForSelector(dlCalcWhere);
+const dlCalcWords = await ben.locator(dlCalcWhere).textContent();
+check(/Bad/.test(dlCalcWords) && /unit/.test(dlCalcWords), `a formula with a wrong unit is refused in words: "${dlCalcWords}"`);
+await ben.locator('#stack-sched [data-key="sched-calc-name"]').fill('Bad');
+await ben.locator('#stack-sched [data-key="sched-calc-formula"]').fill('Sill_height * Depth');
+await ben.locator('#stack-sched [data-act="stackschedcalcadd"]').click();
+await ben.waitForFunction((where) => /no field called Depth/.test(document.querySelector(where)?.textContent ?? ''), dlCalcWhere);
+pass('and a field that is not there is named');
+check((await asAnna(`schedules/${dlId}`)).schedule.calculated.length === 0, 'the refused formulas changed nothing');
+await ben.locator('#stack-sched [data-key="sched-calc-name"]').fill('Double sill');
+await ben.locator('#stack-sched [data-key="sched-calc-formula"]').fill('Sill_height * 2');
+await ben.locator('#stack-sched [data-act="stackschedcalcadd"]').click();
+await ben.waitForSelector('#stack-sched [data-calc-row="Double sill"]');
+await ben.locator('#stack-sched [data-key="sched-add-field"]').selectOption({ label: 'Double sill' });
+await ben.locator('#stack-sched [data-act="stackschedfieldadd"]').click();
+await headings(ben, 'Name|Sill height|Double sill');
+const dlCells = (page, id) => page.locator(`${table} tr[data-row="${id}"] td`).allTextContents();
+const dlFirst = dlDoors[0].id;
+await ben.waitForFunction(
+  ([id, want]) => [...document.querySelectorAll(`#stack-sched tr[data-row="${id}"] td`)].map((td) => td.textContent).join('|') === want,
+  [dlFirst, `${dlDoors[0].name}|${dlSill.get(dlFirst)} mm|${dlSill.get(dlFirst) * 2} mm`],
+);
+pass('the calculated field is the sill times two, with its unit, for every door');
+check((await asAnna(`schedules/${dlId}`)).schedule.calculated[0].formula === 'Sill_height * 2', "the server holds the formula in the formula language's one spelling");
+
+// Itemize every instance off: no names, so doors with the same sill fold into one row with a count.
+await ben.locator('#stack-sched [data-field-row="name"] [data-act="stackschedfieldoff"]').click();
+await headings(ben, 'Sill height|Double sill');
+await ben.locator('#stack-sched [data-key="sched-itemize"]').uncheck();
+await ben.waitForSelector(`${table} th[data-field="count"]`);
+// With the name gone, the first column is the sill: its totals share the footer's first cell with
+// the label, and the folded table has a count column after the two.
+const dlFootTotals = (sill, n) => `sum: ${sill * n} mm  max: ${sill} mm`;
+const dlGrandTotals = () => `sum: ${dlSum(dlDoors.map((d) => d.id))} mm  max: ${Math.max(...dlSill.values())} mm`;
+const dlFolded = () => [
+  ...dlGroups().flatMap(([sill, ids]) => [
+    `H Sill height: ${sill} mm`,
+    `R ${ids[0]} x${ids.length}`,
+    `F Sill height: ${sill} mm (${ids.length})  ${dlFootTotals(sill, ids.length)}||`,
+  ]),
+  `F Grand total (${dlDoors.length})  ${dlGrandTotals()}||`,
+];
+await dlShapeIs(ben, dlFolded(), 'with every instance off, doors with the same sill are one row with a count, and the totals still count every door');
+await dlShapeIs(anna, dlFolded(), "Anna's table folds the same way");
+await ben.locator('#stack-sched [data-key="sched-itemize"]').check();
+await ben.waitForFunction(() => !document.querySelector('#stack-sched th[data-field="count"]'));
+const dlItemized = () => [
+  ...dlGroups().flatMap(([sill, ids]) => [
+    `H Sill height: ${sill} mm`,
+    ...ids.map((id) => `R ${id} x1`),
+    `F Sill height: ${sill} mm (${ids.length})  ${dlFootTotals(sill, ids.length)}|`,
+  ]),
+  `F Grand total (${dlDoors.length})  ${dlGrandTotals()}|`,
+];
+await dlShapeIs(ben, dlItemized(), 'itemizing again gives a row for every door');
+
+// Anna types a new sill into the table: double-click, type, Enter. It goes back to the door.
+const dlTarget = dlDoors.find((d) => dlSill.get(d.id) === 100).id;
+const dlCell = (page, id, field) => page.locator(`${table} td[data-cell="${field}"][data-element="${id}"]`);
+await dlCell(anna, dlTarget, 'parameter:P-sill').dblclick();
+await anna.waitForSelector('#stack-sched [data-key="sched-cell"]');
+await anna.locator('#stack-sched [data-key="sched-cell"]').fill('250 mm');
+await anna.locator('#stack-sched [data-key="sched-cell"]').press('Enter');
+await ben.waitForFunction((id) => window.spare.elements.get(id)?.el.props['P-sill'] === 'length:q0:1600000', dlTarget);
+check(
+  (await asAnna(`parameters/${dlTarget}`)).parameters.find((p) => p.id === 'P-sill').shown === '250 mm',
+  "the sill went back to the door: the server's own record of it reads 250 mm",
+);
+pass("Ben's model has the door's new sill");
+dlSill.set(dlTarget, 250);
+await dlShapeIs(ben, dlGroupedWith(), "Ben's table shows the new sill, the doors regrouped and the totals worked again");
+await dlShapeIs(anna, dlGroupedWith(), "Anna's table shows the same");
+function dlGroupedWith() {
+  return dlItemized();
+}
+await ben.waitForFunction(
+  ([id, want]) => [...document.querySelectorAll(`#stack-sched tr[data-row="${id}"] td`)].map((td) => td.textContent).join('|') === want,
+  [dlTarget, '250 mm|500 mm'],
+);
+pass('and the calculated field follows: 500 mm');
+
+// Ben, straight after, is turned away: Anna is working on that door.
+await dlCell(ben, dlTarget, 'parameter:P-sill').dblclick();
+await ben.waitForSelector('#stack-sched [data-key="sched-cell"]');
+await ben.locator('#stack-sched [data-key="sched-cell"]').fill('300 mm');
+await ben.locator('#stack-sched [data-key="sched-cell"]').press('Enter');
+const dlCellWhere = `#stack-sched [data-problem="sched-cell:${dlId}"]`;
+await ben.waitForSelector(dlCellWhere);
+check(/Anna is working on this/.test(await ben.locator(dlCellWhere).textContent()), "Ben typing into the door Anna just changed is told Anna is working on it, where he typed");
+check((await asAnna(`parameters/${dlTarget}`)).parameters.find((p) => p.id === 'P-sill').shown === '250 mm', 'and nothing changed');
+await ben.locator('#stack-sched [data-key="sched-cell"]').press('Escape');
+await ben.waitForFunction(() => !document.querySelector('#stack-sched [data-key="sched-cell"]'));
+
+// A calculated value is read-only: Anna's double-click is refused in words and offers no input.
+await dlCell(anna, dlTarget, 'calculated:Double sill').dblclick();
+const dlAnnaWhere = `#stack-sched [data-problem="sched-cell:${dlId}"]`;
+await anna.waitForSelector(dlAnnaWhere);
+const dlWords = await anna.locator(dlAnnaWhere).textContent();
+check(/Double sill cannot be edited here/.test(dlWords) && /worked out from other fields/.test(dlWords), `a calculated value is refused in words: "${dlWords}"`);
+check((await anna.locator('#stack-sched [data-key="sched-cell"]').count()) === 0, 'and no input is offered');
+
+// Anna's undo puts the sill back, in both browsers; the dialog's scrim covers the quick buttons.
+await anna.waitForFunction(() => window.spare.pending.length === 0 && window.spare.steps.undo?.cmd === 'schedule.cell');
+await closeScheduleOf(anna);
+await anna.locator('#qat [data-act="stackundo"]:not([aria-disabled="true"])').click();
+await ben.waitForFunction((id) => window.spare.elements.get(id)?.el.props['P-sill'] === 'length:q0:640000', dlTarget);
+dlSill.set(dlTarget, 100);
+await dlShapeIs(ben, dlGroupedWith(), "Anna's one undo puts the door's sill back: Ben's table is as it was");
+check((await asAnna(`parameters/${dlTarget}`)).parameters.find((p) => p.id === 'P-sill').shown === '100 mm', 'and the door reads 100 mm');
+await anna.click(scheduleLeaf('Door list'));
+await anna.waitForSelector(table);
+
+// The schedule on a sheet: Ben makes a sheet and places the schedule; the drawing is the live table.
+await ben.evaluate(() => window.spare.edit('sheet.create', { sheet: 'SH-DL', number: 'A-901', name: 'Door sheet' }));
+await ben.waitForFunction(() => window.spare.pending.length === 0);
+await ben.waitForSelector('#stack-sched [data-key="sched-sheet"]');
+await ben.locator('#stack-sched [data-key="sched-sheet"]').selectOption({ label: 'A-901 Door sheet' });
+await ben.locator('#stack-sched [data-act="stackschedplace"]').click();
+const dlDrawing = (page) => page.locator('#stack-sched svg[data-sheet-preview] text').allTextContents().catch(() => []);
+const dlDrawn = async (page, want, label) => {
+  for (let tries = 0; tries < 100; tries += 1) {
+    const found = await dlDrawing(page);
+    if (want.every((text) => found.includes(text))) {
+      pass(label);
+      return;
+    }
+    await page.waitForTimeout(100);
+  }
+  throw new Error(`FAILED: ${label}: the drawing had ${JSON.stringify(await dlDrawing(page))}, wanted ${JSON.stringify(want)}`);
+};
+await dlDrawn(ben, ['Door list', 'Sill height', 'Double sill', '100 mm', '200 mm'], 'Ben places the schedule on the sheet: its drawing is the table, with the sills');
+check(
+  (await dlDrawing(ben)).some((text) => text.startsWith(`Grand total (${dlDoors.length})  sum: ${dlSum(dlDoors.map((d) => d.id))} mm`)),
+  "and the grand total, worked out from every door's sill",
+);
+await dlDrawn(anna, ['Door list', '100 mm', '200 mm'], "Anna's dialog shows the schedule on the sheet too");
+check(
+  (await asAnna(`sheets/SH-DL`)).schedules.length === 1 && (await asAnna('schedules')).find((s) => s.id === dlId).placements.length === 1,
+  "the server's sheet lists the placed schedule, drawn from its live table",
+);
+await shot(ben, 'ben-schedule-on-sheet');
+// A door changes: the drawing on the sheet follows, with no one asking for it.
+await dlCell(anna, dlTarget, 'parameter:P-sill').dblclick();
+await anna.locator('#stack-sched [data-key="sched-cell"]').fill('400 mm');
+await anna.locator('#stack-sched [data-key="sched-cell"]').press('Enter');
+await dlDrawn(ben, ['400 mm', '800 mm'], "Anna changes a sill and the drawing on Ben's sheet shows 400 mm and 800 mm");
+await dlDrawn(anna, ['400 mm', '800 mm'], 'and on her own');
+// Ben takes it off the sheet.
+await ben.locator('#stack-sched [data-act="stackschedunplace"]').click();
+await ben.waitForFunction(() => !document.querySelector('#stack-sched svg[data-sheet-preview]'));
+await anna.waitForFunction(() => !document.querySelector('#stack-sched svg[data-sheet-preview]'));
+check((await asAnna('sheets/SH-DL')).schedules.length === 0, 'Ben takes the schedule off the sheet: it is gone for both');
+
+// A fresh load agrees: the same schedule, the same grouped table.
+dlSill.set(dlTarget, 400);
+const dlFresh = await signIn('anna');
+await dlFresh.waitForSelector(scheduleLeaf('Door list'));
+await dlFresh.click(scheduleLeaf('Door list'));
+await dlFresh.waitForSelector(table);
+await dlShapeIs(dlFresh, dlGroupedWith(), 'a fresh load gives the same grouped table, with the totals');
+await dlFresh.context().close();
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  const mismatched = await page.evaluate(() => window.spare.mismatches);
+  check(mismatched.length === 0, `every body ${name}'s page built, after the door schedule, matches the server's`);
+}
+// The schedule dialog is closed in both browsers, so the section after this one starts on the plan
+// (this section was its branch's last; its dialog's scrim would cover the next one's first click).
+for (const page of [anna, ben]) {
+  await page.locator('#dlg .dlg-f [data-act="dgclose"]').click();
+  await page.waitForSelector('#dlg', { state: 'hidden' });
+}
+
+console.log('\n   Floors, shape-edited');
+// Anna draws a plain floor, 3 m by 1.8 m, of the screed over concrete type, picks it, types a height
+// of -20 mm and clicks the middle of the floor: a waste. Both plans draw the point with its height
+// and the creases the server's triangles make (four falls, so eight lines), and both browsers hold
+// the body as it was built, 220 mm deep under the waste (every layer follows the top). The server's
+// rows give its lowest and highest points. She makes the screed the type's variable layer: the
+// bottom is flat again, 200 mm down, and the screed's volume is 5.4 m2 x 50 mm less the 0.036 m3 the
+// waste takes, 0.234 m3 (shown to two places, 0.23 m3). A point off the floor is turned back in the
+// server's words. Her undo and redo of the variable layer are seen in both browsers; she takes the
+// variable layer off again, resets the shape and undoes that, each seen in both, and deletes the
+// floor, so the plan ends as it began. Ben only reads, so no claim of his is in her way.
+await floorHome(anna);
+await floorHome(ben);
+await anna.click('#ribbon [data-act="dtool"][data-a="architecture:floor"]');
+await anna.locator(floorTypeField).selectOption({ label: 'Concrete 150, 50 screed' });
+await anna.waitForSelector('#pv-side [data-floor-layers="floor-concrete-150-screed-50"]');
+const fsCorners = [[7000, -2300], [10000, -2300], [10000, -500], [7000, -500]];
+const fsKnown = await ben.evaluate(() => [...window.spare.elements.keys()]);
+await floorClicks(anna, [...fsCorners, fsCorners[0]]);
+await anna.waitForSelector('#pv-side [data-floor-sketch="closed"]');
+await anna.keyboard.press('Enter');
+await anna.waitForSelector('#pv-side [data-floor-sketch="empty"]');
+const fsOf = (known) => [...window.spare.elements.values()].find((p) => p.el.kind === 'floor' && !known.includes(p.el.id))?.el.id;
+await ben.waitForFunction(fsOf, fsKnown);
+const fsId = await ben.evaluate(fsOf, fsKnown);
+check(Boolean(fsId), 'Anna draws a plain floor, 3 m by 1.8 m, and Ben has it');
+await anna.keyboard.press('Escape');
+await slPick(anna, fsId, 7600, -1900);
+await anna.waitForSelector('#pv-side [data-floor-top-part]');
+check((await anna.locator('#pv-side [data-floor-top-now]').textContent()) === 'Plain', "Anna's palette says the floor's top is plain");
+await anna.locator('#pv-side input[data-key="floor-top-height"]').fill('-20 mm');
+await anna.locator('#pv-side input[data-key="floor-top-height"]').press('Enter');
+await anna.click('#pv-side [data-key="floor-top-point"]');
+await anna.waitForSelector('#pv-side [data-floor-pick="point"]');
+const fsWaste = await onPlan(anna, 8500, -1400);
+await anna.mouse.click(fsWaste.x, fsWaste.y);
+const fsPoint = (id) => `[data-floor-top="${id}"] [data-floor-top-point="p0"]`;
+const fsBody = ([id, low]) => window.spare.elements.get(id)?.shape?.bounds?.min?.[2] === low && window.spare.elements.get(id).shape.bounds.max[2] === 0;
+const fsCreases = (id) => document.querySelectorAll(`[data-floor-top="${id}"] line.floor-top-crease`).length === 8;
+for (const [who, page] of [['Anna', anna], ['Ben', ben]]) {
+  await page.waitForSelector(fsPoint(fsId), { state: 'attached' });
+  await page.waitForFunction(fsBody, [fsId, -220]);
+  await page.waitForFunction(fsCreases, fsId);
+  const label = await page.locator(`${fsPoint(fsId)} text`).textContent();
+  check(label === '-20 mm', `${who}'s plan draws the waste with its height, ${label}, and its four falls, and holds the body 220 mm deep under it`);
+}
+pass("Anna's waste lowers the floor's top, and Ben sees the new top");
+const fsRows = await until(
+  () => slAsBen(`parameters/${fsId}`),
+  (view) => slRead(view, 'floor.lowest') === '-220 mm',
+  'the server works out the edited top',
+);
+check(
+  slRead(fsRows, 'floor.highest') === '0 mm' && slRead(fsRows, 'floor.layer-1.volume') === '0.27 m³',
+  `the server gives the floor's highest point, ${slRead(fsRows, 'floor.highest')}, and the screed following the top keeps its volume, ${slRead(fsRows, 'floor.layer-1.volume')}`,
+);
+await anna.waitForFunction(() => document.querySelector('#pv-side [data-read-only="floor.lowest"]')?.textContent === '-220 mm');
+check(
+  (await anna.locator('#pv-side [data-floor-top-now]').textContent()) === '1 point, 0 split lines',
+  "Anna's palette lists the point, read from the record",
+);
+await shot(ben, 'ben-floor-waste');
+
+// The screed made the type's variable layer: the bottom is flat, the screed thinner at the waste.
+await anna.locator('#pv-side select[data-key="floor-top-variable"]').selectOption('0');
+for (const page of [anna, ben]) await page.waitForFunction(fsBody, [fsId, -200]);
+const fsVariable = await until(
+  () => slAsBen(`parameters/${fsId}`),
+  (view) => slRead(view, 'floor.lowest') === '-200 mm',
+  'the server reads the variable screed',
+);
+check(
+  slRead(fsVariable, 'floor.layer-1.volume') === '0.23 m³' && slRead(fsVariable, 'floor.layer-2.volume') === '0.81 m³',
+  `with the screed variable the bottom stays flat and the screed fills to it, ${slRead(fsVariable, 'floor.layer-1.volume')}, over the concrete's ${slRead(fsVariable, 'floor.layer-2.volume')}`,
+);
+
+// A point off the floor: turned back in the server's words, nothing changed.
+await anna.click('#pv-side [data-key="floor-top-point"]');
+await anna.waitForSelector('#pv-side [data-floor-pick="point"]');
+const fsOff = await onPlan(anna, 12000, -1400);
+await anna.mouse.click(fsOff.x, fsOff.y);
+await anna.waitForSelector('#pv-side [data-problem="floor-top"]');
+const fsRefusal = await anna.locator('#pv-side [data-problem="floor-top"]').textContent();
+check(
+  fsRefusal === `${fsId}'s shape: point p1 is not on the floor: it is outside it or in a hole`,
+  `a point off the floor is turned back in the server's words: ${fsRefusal}`,
+);
+
+// Her undo and redo of the variable layer.
+await anna.waitForFunction(() => window.spare.steps.undo?.cmd === 'floor.type.layers');
+await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
+for (const page of [anna, ben]) await page.waitForFunction(fsBody, [fsId, -220]);
+await anna.click('#qat [data-act="stackredo"]:not([aria-disabled="true"])');
+for (const page of [anna, ben]) await page.waitForFunction(fsBody, [fsId, -200]);
+pass("Anna's undo puts every layer back to following the top, and her redo makes the screed variable again, in both browsers");
+await anna.locator('#pv-side select[data-key="floor-top-variable"]').selectOption('');
+for (const page of [anna, ben]) await page.waitForFunction(fsBody, [fsId, -220]);
+
+// Reset shape, and its undo.
+await anna.click('#pv-side [data-key="floor-top-reset"]');
+for (const page of [anna, ben]) {
+  await page.waitForFunction((id) => !document.querySelector(`[data-floor-top="${id}"]`) && !window.spare.elements.get(id)?.el.recipe.args.top, fsId);
+}
+pass("Anna's reset takes the shape off, in both browsers");
+await anna.waitForFunction(() => window.spare.steps.undo?.cmd === 'floor.shape.reset');
+await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
+for (const page of [anna, ben]) await page.waitForSelector(fsPoint(fsId), { state: 'attached' });
+pass('and her undo puts the waste back, in both browsers');
+await ben.waitForTimeout(1500);
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  const mismatched = await page.evaluate(() => window.spare.mismatches);
+  if (mismatched.length) console.log(JSON.stringify(mismatched).slice(0, 3000));
+  check(mismatched.length === 0, `every body ${name}'s page built, the shape-edited floor included, matches the server's`);
+}
+
+// The floor deleted: the plan ends as it began.
+await anna.waitForFunction(() => !document.activeElement?.closest('input,textarea,select'));
+await anna.keyboard.press('Delete');
+await ben.waitForFunction((id) => !document.querySelector(`g.element[data-id="${id}"]`), fsId);
+pass('Anna deletes her floor, and it is gone from both plans');
+console.log('\n   Report a problem, with a replay');
+// Anna types a weight where Ben's length parameter goes, as Ben did earlier; the page offers a report
+// beside the server's refusal, on the spot. She sees every part before it is sent, leaves her
+// browser's name out, and sends it; the server keeps it under its own number and replays its edits
+// into an empty project, which turns the same edit back in the same words. Ben cannot read it.
+// Escape leaves any tool, then lets go of any selection.
+await anna.keyboard.press('Escape');
+await anna.keyboard.press('Escape');
+await anna.click('#browser [data-act="view"][data-a="l1"]');
+await anna.waitForSelector('g.element[data-id="D-103"]');
+const reportDoor = await box(anna, 'D-103');
+await anna.mouse.click(reportDoor.x + reportDoor.width / 2, reportDoor.y + reportDoor.height / 2);
+const reportSill = '#pv-side input[data-chg="stackparam"][data-a="P-sill"]';
+await anna.waitForSelector(reportSill);
+await anna.locator(reportSill).fill('3 kg');
+await anna.locator(reportSill).press('Enter');
+await anna.waitForSelector('#toast [data-act="stackreport"]');
+check(
+  (await anna.locator('#toast-m').textContent()).includes('Sill height'),
+  "the server's refusal is shown with Send a report beside it",
+);
+await anna.click('#toast [data-act="stackreport"]');
+await anna.waitForSelector('#dlg input[data-report-part="edits"]');
+const reportDraft = await anna.evaluate(() => window.spare.reportDraft);
+check(
+  reportDraft.failure.code === 'refused.element.param' &&
+    reportDraft.elements.some((part) => part.id === 'D-103') &&
+    reportDraft.edits.at(-1).cmd === 'element.param' &&
+    reportDraft.edits.every((step) => step.by === 'sender' || /^other-\d+$/.test(step.by)),
+  'every part is shown first: what went wrong, the door, and the edits that touched it by stand-ins, the turned-back one last',
+);
+await anna.locator('#dlg input[data-report-part="browser"]').uncheck();
+await anna.click('#dlg [data-act="stackreportsend"]');
+await anna.waitForSelector('#dlg [data-report-number]');
+const reportNumber = Number(await anna.locator('#dlg [data-report-number]').getAttribute('data-report-number'));
+const reportKept = await anna.evaluate((n) => fetch(`/api/reports/${n}`).then((r) => r.json()), reportNumber);
+check(
+  reportKept.state === 'reproduced' &&
+    reportKept.replay.reproduced &&
+    reportKept.replay.code === 'refused.element.param' &&
+    reportKept.replay.words === reportKept.report.failure.words,
+  "the server's replay of its edits, in an empty project, turns the same edit back in the same words",
+);
+check(
+  reportKept.report.browser === undefined && reportKept.report.failure.code === 'refused.element.param',
+  'the part Anna left out was not sent',
+);
+check(
+  (await anna.locator('#dlg [data-report-state]').textContent()) === 'Reproduced',
+  'and Anna sees it reproduced',
+);
+const reportForBen = await ben.evaluate((n) => fetch(`/api/reports/${n}`).then((r) => r.status), reportNumber);
+check(reportForBen === 404, "Ben cannot read Anna's report");
+await shot(anna, 'anna-report');
+await anna.click('#dlg [data-act="dgclose"]');
+await anna.keyboard.press('Escape');
+console.log('\n   Move, copy, rotate, mirror and array');
+// Anna draws a wall in clear ground at the right of the plan and puts a door in it. She turns the wall
+// by 30 degrees about its start, typing the angle, and the door turns with it: Ben's page holds the
+// turned wall and the door still hosted on it, and every body, the door's included, is the server's.
+// She arrays it round a centre, three in all, and the copies each carry a door; one undo takes the
+// whole array away and one redo puts it back. She copies the turned wall, with its door, by picking
+// a base point and a target, and tries to turn the copy's door alone: refused in words. She mirrors
+// the copy about the first wall (picking its line), then about an axis she draws without keeping the
+// original; moves it by a typed distance and angle; and arrays it in a row. Ben sees every one, with
+// the bodies the server's. Nobody changes what the other touched in the last 30 s without the other
+// letting go first.
+// Waits for what a page shows, for as long as the slowest runner needs: 30 s.
+async function mdUntil(read, ok, label) {
+  for (let tries = 0; tries < 300; tries += 1) {
+    const found = await read();
+    if (ok(found)) return found;
+    await ben.waitForTimeout(100);
+  }
+  const walls = await ben.evaluate(() => {
+    const steps = (text) => Number(String(text).split(':').pop()) / 6400;
+    return [...window.spare.elements.values()]
+      .filter((p) => p.el.recipe.op === 'wall.layered' && p.fill?.recipe?.args?.start && p.el.placement.x + steps(p.fill.recipe.args.start[0]) > 11000)
+      .map((p) => `${p.el.id}: ${[...p.fill.recipe.args.start, ...p.fill.recipe.args.end].map((v) => steps(v) + p.el.placement.x * 0).join(', ')}`);
+  });
+  console.log(`      walls at the right of the plan: ${walls.join(' | ')}`);
+  const said = await anna.evaluate(() => ({ tool: S.tool, toast: document.getElementById('toast-m')?.textContent, problem: document.querySelector('#pv-side [data-problem]')?.textContent, pend: S.pend, side: document.querySelector('#pv-side')?.textContent.slice(0, 300) }));
+  console.log(`      Anna's page: ${JSON.stringify(said)}`);
+  throw new Error(`FAILED: ${label}`);
+}
+await cwHome(anna);
+await cwHome(ben);
+// The crop section left a model view open, which shows less of the ground: go back to the floor plan.
+for (const page of [anna, ben]) await page.click('#browser [data-act="view"][data-a="l1"]');
+await anna.waitForSelector('#pv-canvas g.element[data-id="D-101"]');
+await ben.waitForSelector('#pv-canvas g.element[data-id="D-101"]');
+const mdCanvas = await boxOf(anna.locator('#pv-canvas svg'), 'the plan');
+const mdEdge = await onPlan(anna, 14000, 2000);
+check(mdEdge.x < mdCanvas.x + mdCanvas.width - 20 && mdEdge.x > mdCanvas.x, "the ground the section draws on is on Anna's plan");
+const mdKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
+await anna.keyboard.press('Escape');
+await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
+const mdFrom = await onPlan(anna, 12600, 2000);
+const mdTo = await onPlan(anna, 14400, 2000);
+await anna.mouse.click(mdFrom.x, mdFrom.y);
+await anna.mouse.click(mdTo.x, mdTo.y);
+await anna.keyboard.press('Escape');
+
+// A wall's line in the model, in millimetres, from the recipe the server filled for it.
+const mdLine = (page, id) =>
+  page.evaluate((i) => {
+    const piece = window.spare.elements.get(i);
+    const args = piece?.fill?.recipe?.args;
+    if (!args?.start) return null;
+    const steps = (text) => Number(String(text).split(':').pop()) / 6400;
+    const [sx, sy] = args.start.map(steps);
+    const [ex, ey] = args.end.map(steps);
+    const { x, y } = piece.el.placement;
+    return [sx + x, sy + y, ex + x, ey + y];
+  }, id);
+const mdSame = (got, want) => got !== null && want.every((value, i) => Math.abs(value - got[i]) < 0.5);
+const mdShow = (list) => (list === null ? 'not filled' : list.map((n) => n.toFixed(1)).join(', '));
+// Both browsers hold a wall at the line asked for, once the server has filled it.
+const mdLineIs = async (id, want, what) => {
+  for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+    await mdUntil(() => mdLine(page, id), (got) => mdSame(got, want), `${name}'s page holds ${what} at ${want.map((n) => n.toFixed(1)).join(', ')}`);
+  }
+};
+// The id of the wall (not one known) that runs along `want` in this page, once there is one.
+const mdWallAt = (page, known, want) =>
+  mdUntil(
+    () =>
+      page.evaluate(
+        ([known, want]) => {
+          const steps = (text) => Number(String(text).split(':').pop()) / 6400;
+          for (const piece of window.spare.elements.values()) {
+            const args = piece.fill?.recipe?.args;
+            if (piece.el.recipe.op !== 'wall.layered' || known.includes(piece.el.id) || !args?.start) continue;
+            const { x, y } = piece.el.placement;
+            const [sx, sy] = args.start.map(steps);
+            const [ex, ey] = args.end.map(steps);
+            const got = [sx + x, sy + y, ex + x, ey + y];
+            if (want.every((value, i) => Math.abs(value - got[i]) < 0.5)) return piece.el.id;
+          }
+          return null;
+        },
+        [known, want],
+      ),
+    (id) => id !== null,
+    `a wall along ${want.map((n) => n.toFixed(1)).join(', ')}`,
+  );
+// The wall Anna drew, found by where it runs, in Ben's page.
+const [mdWall] = [await mdWallAt(ben, [], [12600, 2000, 14400, 2000])];
+const mdDoorOn = (page, wall) =>
+  mdUntil(
+    () => page.evaluate((w) => [...window.spare.elements.values()].find((p) => p.el.recipe.op === 'door.single' && p.el.references?.[0]?.element === w)?.el.id ?? null, wall),
+    (id) => id !== null,
+    `a door on ${wall}`,
+  );
+// The body each page built for each is the server's.
+const mdBodiesMatch = async (ids, label) => {
+  for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+    for (const id of ids) {
+      await mdUntil(
+        async () => [(await asAnna(`shape/${id}`)).built?.result?.shape?.body, await page.evaluate((i) => window.spare.elements.get(i)?.shape?.body, id)],
+        ([server, here]) => Boolean(server) && server === here,
+        `${name}'s page builds ${id} as the server does ${label}`,
+      );
+    }
+  }
+  pass(`${ids.length} bodies are the server's in both browsers ${label}`);
+};
+// Picks an element by a point along a wall (or the middle of anything else), and waits for it to be chosen.
+const mdPick = async (page, id, along = 0.85) => {
+  await page.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+  let at;
+  if (along === null) {
+    const found = await box(page, id);
+    at = { x: found.x + found.width / 2, y: found.y + found.height / 2 };
+  } else {
+    const line = await mdLine(page, id);
+    at = await onPlan(page, line[0] + (line[2] - line[0]) * along, line[1] + (line[3] - line[1]) * along);
+  }
+  await page.mouse.click(at.x, at.y);
+  await page.waitForFunction((i) => S.sel === i, id);
+};
+// Starts a Modify tool from the ribbon, wherever its button is shown.
+const mdTool = async (page, tool) => {
+  const button = () => page.locator(`#ribbon [data-act="dtool"][data-a="architecture:${tool}"]`).filter({ visible: true }).first();
+  if (!(await button().count())) await page.locator('#ribbon [role="tab"]', { hasText: /^Modify$/ }).first().click();
+  await button().click();
+  await page.waitForSelector(`#pv-side [data-modify-tool="${tool}"]`);
+};
+const mdClick = async (page, x, y) => {
+  const at = await onPlan(page, x, y);
+  await page.mouse.click(at.x, at.y);
+};
+const mdField = (key) => `#pv-side [data-key="modify-${key}"]`;
+const mdTyped = async (page, key, text) => {
+  await page.locator(mdField(key)).fill(text);
+  await page.locator(mdField(key)).press('Enter');
+};
+const mdGone = (id) => !window.spare.elements.has(id);
+const mdThere = (id) => window.spare.elements.has(id);
+
+// The door: the door tool, a click a quarter of the way along the wall.
+await mdLineIs(mdWall, [12600, 2000, 14400, 2000], 'the wall');
+await anna.click('#ribbon [data-act="dtool"][data-a="architecture:door"]');
+await anna.waitForFunction(() => S.tool === 'door');
+await mdClick(anna, 13400, 2000);
+let mdDoor;
+try {
+  mdDoor = await mdDoorOn(ben, mdWall);
+} catch (error) {
+  const said = await anna.evaluate(() => ({ tool: S.tool, toast: document.getElementById('toast-m')?.textContent, hint: document.getElementById('hint')?.textContent }));
+  console.log(`      no door on the wall: ${JSON.stringify(said)}`);
+  await shot(anna, 'anna-modify-no-door');
+  throw error;
+}
+await anna.keyboard.press('Escape');
+const mdDrawn = (id) => Boolean(document.querySelector(`g.element[data-id="${id}"] polygon.body`));
+await anna.waitForFunction(mdDrawn, mdDoor);
+await ben.waitForFunction(mdDrawn, mdDoor);
+const mdAlong = (page, id) => page.evaluate((i) => window.spare.elements.get(i).el.props['@host.along'], id);
+const mdAlongBefore = await mdAlong(ben, mdDoor);
+await mdLineIs(mdWall, [12600, 2000, 14400, 2000], 'the wall');
+await mdBodiesMatch([mdWall, mdDoor], 'where they were placed');
+
+// Rotate: the centre is the wall's start, the angle is typed, 30 degrees counter-clockwise on the plan.
+await mdPick(anna, mdWall);
+await mdTool(anna, 'rotate');
+await mdClick(anna, 12600, 2000);
+await mdTyped(anna, 'rotation', '30');
+const mdTurned = [12600, 2000, 12600 + 1800 * Math.cos(Math.PI / 6), 2000 - 1800 * Math.sin(Math.PI / 6)];
+await mdLineIs(mdWall, mdTurned, 'the turned wall');
+check((await mdAlong(ben, mdDoor)) === mdAlongBefore, "the door is still hosted on the turned wall at the same place along it, in Ben's browser");
+check(await anna.evaluate(() => S.tool === 'select'), 'the tool ends once it has turned the wall');
+await mdBodiesMatch([mdWall, mdDoor], 'after the 30 degree turn');
+await shot(anna, 'anna-modify-turned');
+pass("Anna turns a wall with a door by 30 degrees; the door goes with it, and its body is the server's in both browsers");
+
+// Array round a centre: three in all, 120 degrees apart; each copy has a door; one undo, one redo.
+await mdPick(anna, mdWall);
+await mdTool(anna, 'array');
+await anna.locator(mdField('mode')).selectOption('radial');
+await anna.waitForSelector(mdField('step'));
+await anna.locator(mdField('count')).fill('3');
+await anna.locator(mdField('step')).fill('120');
+const mdKnownTurn = [...mdKnown, mdWall, mdDoor];
+const mdAbout = [13500, 2000];
+const mdSpin = (degrees, [x, y]) => {
+  const t = (-degrees * Math.PI) / 180;
+  const [dx, dy] = [x - mdAbout[0], y - mdAbout[1]];
+  return [mdAbout[0] + dx * Math.cos(t) - dy * Math.sin(t), mdAbout[1] + dx * Math.sin(t) + dy * Math.cos(t)];
+};
+const mdRing = [120, 240].map((degrees) => [...mdSpin(degrees, [mdTurned[0], mdTurned[1]]), ...mdSpin(degrees, [mdTurned[2], mdTurned[3]])]);
+await mdClick(anna, mdAbout[0], mdAbout[1]);
+const mdRingWalls = [];
+for (const want of mdRing) mdRingWalls.push(await mdWallAt(ben, mdKnownTurn, want));
+const mdRingDoors = [];
+for (const wall of mdRingWalls) mdRingDoors.push(await mdDoorOn(ben, wall));
+check(new Set([mdWall, ...mdRingWalls]).size === 3 && mdRingDoors.every((id) => id !== mdDoor), 'a radial array of three makes two walls, each with its own door, in Ben\'s browser');
+for (const wall of mdRingWalls) await mdLineIs(wall, mdRing[mdRingWalls.indexOf(wall)], 'a wall of the ring');
+await mdLineIs(mdWall, mdTurned, 'the first wall, which the array leaves where it was');
+await mdBodiesMatch([...mdRingWalls, ...mdRingDoors], 'in the ring, doors included');
+await shot(ben, 'ben-modify-ring');
+await anna.click('#qat [data-act="stackundo"]');
+for (const page of [anna, ben]) {
+  for (const id of [...mdRingWalls, ...mdRingDoors]) await page.waitForFunction(mdGone, id);
+}
+pass('one undo takes the whole ring away, walls and doors, in both browsers');
+await anna.click('#qat [data-act="stackredo"]');
+for (const page of [anna, ben]) {
+  for (const id of [...mdRingWalls, ...mdRingDoors]) await page.waitForFunction(mdThere, id);
+}
+await mdBodiesMatch([...mdRingWalls, ...mdRingDoors], 'after the redo');
+await anna.click('#qat [data-act="stackundo"]');
+for (const page of [anna, ben]) {
+  for (const id of [...mdRingWalls, ...mdRingDoors]) await page.waitForFunction(mdGone, id);
+}
+pass('one redo puts the whole ring back, and a second undo takes it away again, in both browsers');
+
+// Copy: a base point and a target, 3 m down the plan; the copy brings its own door.
+await mdPick(anna, mdWall);
+await mdTool(anna, 'copy');
+await mdClick(anna, 12000, 2600);
+await mdClick(anna, 12000, 5600);
+const mdCopyLine = [mdTurned[0], mdTurned[1] + 3000, mdTurned[2], mdTurned[3] + 3000];
+const mdCopy = await mdWallAt(ben, mdKnownTurn, mdCopyLine);
+const mdCopyDoor = await mdDoorOn(ben, mdCopy);
+check(mdCopy !== mdWall && mdCopyDoor !== mdDoor, 'Anna copies the wall with its door: Ben has both walls and both doors');
+await mdLineIs(mdWall, mdTurned, 'the first wall, which the copy leaves where it was');
+await mdLineIs(mdCopy, mdCopyLine, 'the copy');
+check((await mdAlong(ben, mdCopyDoor)) === mdAlongBefore, "the copy's door is hosted on the copy at the same place along it");
+await mdBodiesMatch([mdWall, mdDoor, mdCopy, mdCopyDoor], 'after the copy');
+await shot(ben, 'ben-modify-copy');
+
+// A hosted element turned alone is refused in words, and nothing changes.
+await mdPick(anna, mdCopyDoor, null);
+await mdTool(anna, 'rotate');
+await mdClick(anna, 12000, 5600);
+await mdTyped(anna, 'rotation', '20');
+try {
+  await anna.waitForSelector('#pv-side [data-problem="modify"]');
+} catch (error) {
+  const said = await anna.evaluate(() => ({ tool: S.tool, sel: S.sel, pend: S.pend, toast: document.getElementById('toast-m')?.textContent, side: document.querySelector('#pv-side')?.textContent.slice(0, 400) }));
+  console.log(`      Anna's page after turning the door: ${JSON.stringify(said)}`);
+  throw error;
+}
+const mdRefusal = await anna.locator('#pv-side [data-problem="modify"]').textContent();
+check(mdRefusal.length > 10 && /host|wall/i.test(mdRefusal), `a door turned alone is refused in words: "${mdRefusal}"`);
+check(await anna.evaluate(() => S.tool === 'rotate'), 'the tool stays, with the reason, after a refusal');
+await anna.keyboard.press('Escape');
+await mdLineIs(mdCopy, mdCopyLine, 'the copy, unchanged by the refusal');
+
+// Mirror, picking a line: the copy about the first wall, keeping the original.
+const mdReflect = ([x, y]) => {
+  const [dx, dy] = [mdTurned[2] - mdTurned[0], mdTurned[3] - mdTurned[1]];
+  const t = ((x - mdTurned[0]) * dx + (y - mdTurned[1]) * dy) / (dx * dx + dy * dy);
+  return [2 * (mdTurned[0] + t * dx) - x, 2 * (mdTurned[1] + t * dy) - y];
+};
+const mdMirroredLine = [...mdReflect([mdCopyLine[0], mdCopyLine[1]]), ...mdReflect([mdCopyLine[2], mdCopyLine[3]])];
+await mdPick(anna, mdCopy, 0.9);
+await mdTool(anna, 'mirror');
+await anna.waitForSelector(mdField('axis'));
+await mdClick(anna, mdTurned[0] + (mdTurned[2] - mdTurned[0]) * 0.85, mdTurned[1] + (mdTurned[3] - mdTurned[1]) * 0.85);
+const mdKnownCopy = [...mdKnownTurn, mdCopy, mdCopyDoor];
+const mdMirror = await mdWallAt(ben, mdKnownCopy, mdMirroredLine);
+const mdMirrorDoor = await mdDoorOn(ben, mdMirror);
+await mdLineIs(mdCopy, mdCopyLine, 'the wall mirrored, which stays where it was');
+await mdBodiesMatch([mdMirror, mdMirrorDoor], 'after the mirror, the door too');
+pass('Anna mirrors a wall with its door about a wall she picks, keeping the original; Ben has the mirrored wall and door, bodies matching');
+
+// Mirror again, drawing the axis and not keeping the original: the mirrored wall takes the original's place.
+await mdPick(anna, mdMirror, 0.9);
+await mdTool(anna, 'mirror');
+await anna.locator(mdField('axis')).selectOption('draw');
+await anna.locator(mdField('keep')).uncheck();
+const mdCount = await ben.evaluate(() => window.spare.elements.size);
+await mdClick(anna, 12100, 3000);
+await mdClick(anna, 12100, 4000);
+const mdFlip = ([x, y]) => [24200 - x, y];
+const mdFlippedLine = [...mdFlip([mdMirroredLine[0], mdMirroredLine[1]]), ...mdFlip([mdMirroredLine[2], mdMirroredLine[3]])];
+await mdLineIs(mdMirror, mdFlippedLine, 'the wall mirrored in place');
+check((await ben.evaluate(() => window.spare.elements.size)) === mdCount, 'a mirror that does not keep the original makes nothing new');
+await mdBodiesMatch([mdMirror, mdMirrorDoor], 'after the mirror in place');
+
+// Move, by a typed distance and angle: 500 mm straight up the plan.
+await mdPick(anna, mdMirror, 0.92);
+await mdTool(anna, 'move');
+await anna.locator(mdField('distance')).fill('500 mm');
+await anna.locator(mdField('angle')).fill('90');
+await anna.click('#pv-side [data-act="stackmodifyapply"]');
+const mdMovedLine = [mdFlippedLine[0], mdFlippedLine[1] - 500, mdFlippedLine[2], mdFlippedLine[3] - 500];
+await mdLineIs(mdMirror, mdMovedLine, 'the wall moved by a typed distance and angle');
+await mdBodiesMatch([mdMirror, mdMirrorDoor], 'after the move');
+
+// Array in a row, 600 mm apart, picked with two clicks: two more walls, each with its door.
+await mdPick(anna, mdMirror, 0.92);
+await mdTool(anna, 'array');
+await anna.locator(mdField('mode')).selectOption('linear');
+await anna.locator(mdField('count')).fill('3');
+await mdClick(anna, 12000, 8800);
+await mdClick(anna, 12000, 8200);
+const mdRowLines = [1, 2].map((k) => [mdMovedLine[0], mdMovedLine[1] - 600 * k, mdMovedLine[2], mdMovedLine[3] - 600 * k]);
+const mdKnownAll = [...mdKnownCopy, mdMirror, mdMirrorDoor];
+const mdRowWalls = [];
+for (const want of mdRowLines) mdRowWalls.push(await mdWallAt(ben, mdKnownAll, want));
+const mdRowDoors = [];
+for (const wall of mdRowWalls) mdRowDoors.push(await mdDoorOn(ben, wall));
+check(new Set(mdRowWalls).size === 2, 'an array of three in a row makes two copies, each with its door, in Ben\'s browser');
+await mdBodiesMatch([...mdRowWalls, ...mdRowDoors], 'in the row');
+await anna.waitForTimeout(500);
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  const mismatched = await page.evaluate(() => window.spare.mismatches);
+  if (mismatched.length > 0) console.log(`      bodies that differ: ${JSON.stringify(mismatched).slice(0, 2000)}`);
+  check(mismatched.length === 0, `every body ${name}'s page built, the moved, copied, turned, mirrored and arrayed walls' and doors' included, matches the server's`);
+}
+await shot(ben, 'ben-modify-done');
+console.log('\n   Sections and elevations, in the plan and opened');
+// Anna draws a wall in clear ground and puts a door in it, then draws a section across the wall
+// through the door with the section tool; Ben sees its mark in his plan, with its name and the side
+// it looks to. She turns it round and back from its properties. A second press on a mark opens the
+// view: on a server with the geometry kernel both pages draw what the server draws of it, the wall's
+// layers cut and filled by material with the opening in them where the door is (the cut stops above
+// the door's head), the same bytes in both; on the default build the server says in words that it
+// cannot draw. A section along neither axis is made and marked, and the server says in words it is
+// not drawn yet. Anna presses the elevation tool once and the four elevations of the building are
+// made; one more is made by direction. Ben opens an elevation and both pages draw the same outline.
+const svKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
+const svHome = async (page) => {
+  await page.keyboard.press('Escape');
+  await page.click('#b-disc');
+  await page.click('#disc-menu [data-a="architecture"]');
+  await page.waitForSelector('g.element[data-id="D-101"] .body');
+  await page.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
+};
+await svHome(anna);
+await svHome(ben);
+await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
+const svFrom = await onPlan(anna, 7500, 9200);
+const svTo = await onPlan(anna, 12500, 9200);
+await anna.mouse.click(svFrom.x, svFrom.y);
+await anna.mouse.click(svTo.x, svTo.y);
+const svWallOf = (known) =>
+  [...window.spare.elements.values()].find((p) => p.el.recipe.op === 'wall.layered' && !known.includes(p.el.id))?.el.id;
+await ben.waitForFunction(svWallOf, svKnown);
+const svWall = await ben.evaluate(svWallOf, svKnown);
+await anna.keyboard.press('Escape');
+await anna.click('#ribbon [data-act="dtool"][data-a="architecture:door"]');
+const svWallBox = await box(anna, svWall);
+await anna.mouse.click(svWallBox.x + svWallBox.width / 2, svWallBox.y + svWallBox.height / 2);
+const svDoorOf = (known) =>
+  [...window.spare.elements.values()].find((p) => p.el.kind === 'door' && !known.includes(p.el.id))?.el.id;
+await ben.waitForFunction(svDoorOf, svKnown);
+const svDoor = await ben.evaluate(svDoorOf, svKnown);
+await anna.keyboard.press('Escape');
+// Where the door stands along the wall, as the page draws it: the section goes through its middle.
+const svDoorAt = await ben.evaluate((id) => {
+  const piece = window.spare.elements.get(id);
+  const { x } = window.spare.elements.get(id).el.placement;
+  const { min, max } = piece.shape.bounds;
+  return Math.round((x + (min[0] + max[0]) / 2) / 50) * 50;
+}, svDoor);
+check(svDoorAt > 7500 && svDoorAt < 12500, `Anna's door stands in her wall, its middle at ${svDoorAt} mm along the plan`);
+
+// The section tool, from the View tab: two picks across the wall, through the door.
+await anna.locator('#ribbon [role="tab"]', { hasText: 'View' }).click();
+await anna.click('#ribbon [data-act="dtool"][data-a="architecture:section"]');
+await anna.waitForSelector('#pv-side select[data-key="section-new-look"]');
+const svA = await onPlan(anna, svDoorAt, 10200);
+const svB = await onPlan(anna, svDoorAt, 8400);
+await anna.mouse.click(svA.x, svA.y);
+await anna.mouse.click(svB.x, svB.y);
+await anna.keyboard.press('Escape');
+const svMark = 'g.secmark[data-kind="section"]';
+for (const page of [anna, ben]) await page.waitForSelector(svMark);
+const svId = await ben.locator(svMark).first().getAttribute('data-section');
+const svListed = async (id) =>
+  (await asAnna('views')).find((v) => v.id === id);
+const svRecord = await svListed(svId);
+check(
+  svRecord?.kind === 'section' && svRecord.line.look === 'left' && Number.parseFloat(svRecord.line.from.x) === svDoorAt && Number.parseFloat(svRecord.line.to.y) === 8400,
+  "Anna's section is a view of the model with her line, looking to the left of it, and is in the server's list",
+);
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  const mark = page.locator(`g.secmark[data-section="${svId}"]`);
+  check(
+    (await mark.getAttribute('data-name')) === svRecord.name && (await mark.getAttribute('data-look')) === 'left',
+    `${name}'s plan draws the section's mark, named ${svRecord.name}, with its head and its tail`,
+  );
+  check((await mark.locator('[data-section-head]').count()) === 1 && (await mark.locator('[data-section-tail]').count()) === 1, `${name}'s mark has one head and one tail`);
+}
+await shot(anna, 'anna-section-mark');
+
+// Anna presses the head once: its properties show; she turns the section round and back.
+const svHead = (page, id) => boxOf(page.locator(`g.secmark[data-section="${id}"] [data-section-head]`), "the section's head");
+const svAt = await svHead(anna, svId);
+await anna.mouse.click(svAt.x + svAt.width / 2, svAt.y + svAt.height / 2);
+await anna.waitForSelector(`#pv-side [data-section-palette="${svId}"]`);
+await anna.click(`#pv-side [data-act="stacksecflip"]`);
+for (const page of [anna, ben]) await page.waitForSelector(`g.secmark[data-section="${svId}"][data-look="right"]`);
+pass("Anna turns the section round in its properties: both plans draw its arrow to the other side");
+await anna.click(`#pv-side [data-act="stacksecflip"]`);
+for (const page of [anna, ben]) await page.waitForSelector(`g.secmark[data-section="${svId}"][data-look="left"]`);
+check((await svListed(svId)).line.look === 'left', 'and back, as the server lists it');
+await anna.locator('#pv-side input[data-sec="depth"]').fill('6 m');
+await anna.locator('#pv-side input[data-sec="depth"]').press('Enter');
+await until(async () => (await svListed(svId)).line.depth, (depth) => depth === '6000 mm', 'the server holds the depth Anna typed');
+pass('Anna sets the far clip in its properties; the server holds 6 m');
+
+// Opening: a second press on the head. Each page opens it for itself.
+const svOpen = async (page, id) => {
+  const at = await svHead(page, id);
+  await page.mouse.dblclick(at.x + at.width / 2, at.y + at.height / 2);
+  await page.waitForFunction((view) => S.view === `sec-${view}`, id);
+};
+await svOpen(anna, svId);
+await svOpen(ben, svId);
+const svDrawn = '#pv-canvas g.drawn[data-section-view]';
+const svNote = '[data-section-note]';
+if (withKernel) {
+  for (const page of [anna, ben]) await page.waitForSelector(`${svDrawn} path[data-material]`);
+  // The cut wall's own edge at the door's head: the opening's top, a line named for the door's
+  // head at 2100 mm (the view's y runs up the sheet and is written negated).
+  const headLines = (page) =>
+    page.evaluate(
+      ([sel, role]) =>
+        [...document.querySelectorAll(`${sel} line`)]
+          .filter((line) => line.getAttribute('data-role') === role)
+          .map((line) => Number(line.getAttribute('y1'))),
+      [svDrawn, `tool(${svDoor}).head`],
+    );
+  for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+    const heads = await headLines(page);
+    check(
+      heads.length > 0 && heads.every((y) => y === -2100),
+      `${name}'s section fills the cut wall by material and has the opening in it: the wall's cut has an edge at the door's head, 2100 mm up (${JSON.stringify(heads)})`,
+    );
+  }
+  const svBytes = await Promise.all([anna, ben].map((page) => page.locator(svDrawn).innerHTML()));
+  check(svBytes[0] === svBytes[1] && svBytes[0].length > 200, 'both pages draw the same section, the one the server drew');
+  await shot(anna, 'anna-section-open');
+  await shot(ben, 'ben-section-open');
+} else {
+  for (const page of [anna, ben]) await page.waitForSelector(svNote);
+  for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+    await page.waitForFunction((sel) => document.querySelector(sel)?.textContent.includes('without the geometry kernel'), svNote);
+    pass(`${name}'s section view says in the server's words that it is not drawn on this build`);
+  }
+  pass("(the stand-in draws no sections: the kernel's run checks the cut wall and the opening in it)");
+}
+const svBack = async (page) => {
+  await page.click('button.leaf[data-act="view"][data-a="l1"]');
+  await page.waitForSelector('g.element[data-id="D-101"] .body');
+};
+await svBack(anna);
+await svBack(ben);
+
+// A section along neither axis is made and marked; opening it, the server says it is not drawn yet.
+await anna.locator('#ribbon [role="tab"]', { hasText: 'View' }).click();
+await anna.click('#ribbon [data-act="dtool"][data-a="architecture:section"]');
+await anna.waitForSelector('#pv-side select[data-key="section-new-look"]');
+const svC = await onPlan(anna, svDoorAt - 1500, 10000);
+const svD = await onPlan(anna, svDoorAt + 1500, 9600);
+await anna.mouse.click(svC.x, svC.y);
+await anna.mouse.click(svD.x, svD.y);
+await anna.keyboard.press('Escape');
+const svSlanted = `${svMark}[data-section]:not([data-section="${svId}"])`;
+for (const page of [anna, ben]) await page.waitForSelector(svSlanted);
+const svSlantId = await ben.locator(svSlanted).first().getAttribute('data-section');
+check(
+  (await anna.locator(`g.secmark[data-section="${svSlantId}"]`).getAttribute('data-y0')) !== (await anna.locator(`g.secmark[data-section="${svSlantId}"]`).getAttribute('data-y1')) &&
+    (await anna.locator(`g.secmark[data-section="${svSlantId}"]`).getAttribute('data-x0')) !== (await anna.locator(`g.secmark[data-section="${svSlantId}"]`).getAttribute('data-x1')),
+  "Anna's second section runs along neither axis, and is marked in both plans",
+);
+if (withKernel) {
+  await svOpen(anna, svSlantId);
+  await anna.waitForSelector(svNote);
+  await anna.waitForFunction((sel) => document.querySelector(sel)?.textContent.includes('along a grid axis'), svNote);
+  pass('opening it, the server says in words that only a line along a grid axis is drawn yet');
+  await svBack(anna);
+}
+const svSlantAt = await svHead(anna, svSlantId);
+await anna.mouse.click(svSlantAt.x + svSlantAt.width / 2, svSlantAt.y + svSlantAt.height / 2);
+await anna.waitForSelector(`#pv-side [data-section-palette="${svSlantId}"]`);
+await anna.click('#pv-side [data-act="stacksecdelete"]');
+for (const page of [anna, ben]) await page.waitForSelector(`g.secmark[data-section="${svSlantId}"]`, { state: 'detached' });
+pass('Anna deletes it from its properties and it is gone from both plans');
+
+// The elevation tool: one press makes the building's four elevations.
+await anna.locator('#ribbon [role="tab"]', { hasText: 'View' }).click();
+await anna.click('#ribbon [data-act="dtool"][data-a="architecture:elevation"]');
+await anna.waitForSelector('#pv-side select[data-key="elevation-new-faces"]');
+const svPress = await onPlan(anna, -2000, 3000);
+await anna.mouse.click(svPress.x, svPress.y);
+const svElevations = 'g.secmark[data-kind="elevation"]';
+for (const page of [anna, ben]) await page.waitForFunction((sel) => document.querySelectorAll(sel).length === 4, svElevations);
+const svViews = await asAnna('views');
+const svNames = svViews.filter((v) => v.kind === 'elevation').map((v) => v.name).sort();
+check(
+  svNames.join() === 'East elevation,North elevation,South elevation,West elevation' && svViews.filter((v) => v.kind === 'elevation').every((v) => v.line.look === 'left'),
+  "one press of Anna's makes the four elevations, each looking at its face, and Ben's plan marks all four",
+);
+// By direction: the same press with one face chosen.
+await anna.locator('#pv-side select[data-key="elevation-new-faces"]').selectOption('east');
+await anna.mouse.click(svPress.x, svPress.y);
+for (const page of [anna, ben]) await page.waitForFunction((sel) => document.querySelectorAll(sel).length === 5, svElevations);
+check(
+  (await asAnna('views')).some((v) => v.name === 'East elevation 2'),
+  'and one by direction makes one more, named so that no name is taken twice',
+);
+await anna.keyboard.press('Escape');
+
+// Ben opens the north elevation; Anna opens it too.
+const svNorth = svViews.find((v) => v.name === 'North elevation').id;
+// An elevation's head can lie off the plan's edge, round the whole building: the project browser's
+// list of model views opens it as well.
+const svFromList = async (page, id) => {
+  await page.evaluate(() => {
+    const group = document.querySelector('#browser details[data-k="Views"]');
+    if (group) group.open = true;
+  });
+  await page.locator(`#browser button.leaf[data-act="stackview"][data-a="${id}"]`).click();
+  await page.waitForFunction((view) => S.view === `sec-${view}`, id);
+};
+await svFromList(ben, svNorth);
+await svFromList(anna, svNorth);
+if (withKernel) {
+  for (const page of [anna, ben]) await page.waitForSelector(`${svDrawn} line[data-element]`, { state: 'attached' });
+  const outlines = await Promise.all([anna, ben].map((page) => page.locator(svDrawn).innerHTML()));
+  check(outlines[0] === outlines[1] && outlines[0].includes('data-role'), 'Ben and Anna draw the same north elevation, outlines of what the server sees');
+  await shot(ben, 'ben-elevation-open');
+} else {
+  for (const page of [anna, ben]) await page.waitForSelector(svNote);
+  pass('(the stand-in draws no elevations either)');
+}
+await svBack(anna);
+await svBack(ben);
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  check((await page.locator('#pv-canvas g.element').count()) > 0, `${name} is back in the plan, with the model's elements drawn again`);
+}
+console.log('\n   Railings, on a stair and along a path');
+// Ben makes a level 3.1 m above Level 1 and Anna makes a main private stair up to it. She picks the
+// railing tool and picks the stair: a railing is made on it, and Ben sees its top rail, its posts and
+// every baluster the server laid out, and its shape built for 3D. Ben moves the level up and the
+// railing is laid out again with the stair, with more balusters, in both browsers. Anna sketches a
+// railing of two segments by clicking its points and pressing Enter: a post at each end and the
+// corner, balusters by the type's spacing. She changes the path from her palette, and the balusters
+// are laid out again in both browsers; a point that leaves a segment no length is refused in the
+// server's words; a top rail lower than the code's least is the server's warning, with its clause,
+// in her palette and in the model's list, and her undo takes it away. A fresh load draws the same,
+// and she deletes the railings and the stair, and Ben the level.
+await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
+await ben.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
+await stairLevelDialog();
+await makeLevel('Rail top', `${stairBase + 3100} mm`);
+await levelSection('Rail top').waitFor();
+await stairLevelClose();
+const rlTop = (await stairLevels()).find((l) => l.name === 'Rail top');
+check(rlTop.shown === `${stairBase + 3100} mm`, 'Ben makes a level 3100 mm above Level 1');
+
+// Anna's stair, as in the stairs section: two clicks, its top the new level.
+await anna.click('#ribbon [data-act="dtool"][data-a="architecture:stair"]');
+const rlStairField = (key) => `#pv-side [data-key="stair-${key}"]`;
+await anna.waitForSelector(`${rlStairField('top')} option[value="${rlTop.id}"]`, { state: 'attached' });
+await anna.locator(rlStairField('top')).selectOption(rlTop.id);
+await anna.locator(rlStairField('category')).selectOption('main-private');
+await anna.waitForFunction((id) => document.querySelector('#pv-side [data-key="stair-top"]')?.value === id, rlTop.id);
+const rlKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
+for (const [x, y] of [[13300, 6000], [13300, 5000]]) {
+  const at = await onPlan(anna, x, y);
+  await anna.mouse.click(at.x, at.y);
+}
+const rlStairOf = (known) => [...window.spare.elements.values()].find((p) => p.el.kind === 'stair' && !known.includes(p.el.id))?.el.id;
+await ben.waitForFunction(rlStairOf, rlKnown);
+const rlStair = await ben.evaluate(rlStairOf, rlKnown);
+await anna.keyboard.press('Escape');
+// The middle of a stair's first run, as the server filled it (grid steps, 6400 to the millimetre).
+const rlStairMiddle = (id) => {
+  const quad = window.spare.elements.get(id)?.fill?.recipe?.args?.pieces?.[0]?.plan;
+  return quad && [0, 1].map((axis) => quad.reduce((sum, corner) => sum + corner[axis], 0) / quad.length / 6400);
+};
+await anna.waitForFunction(rlStairMiddle, rlStair);
+
+// The railing tool: the stair is picked, and a railing is made on it.
+await anna.click('#ribbon [data-act="dtool"][data-a="architecture:railing"]');
+await anna.waitForSelector('#pv-side [data-railing-rules]');
+const rlRules = await asAnna('railings');
+check(
+  (await anna.locator('#pv-side select[data-key="railing-category"] option').count()) === rlRules.categories.length + 1 &&
+    (await anna.locator('#pv-side [data-railing-rules]').textContent()).includes('F4/AS1'),
+  "the railing tool offers the rule set's categories as the server lists them, and names the code",
+);
+const rlMiddle = await anna.evaluate(rlStairMiddle, rlStair);
+const rlKnownNow = await anna.evaluate(() => [...window.spare.elements.keys()]);
+const rlStairAt = await onPlan(anna, rlMiddle[0], rlMiddle[1]);
+await anna.mouse.click(rlStairAt.x, rlStairAt.y);
+const rlRailingOf = (known) => [...window.spare.elements.values()].find((p) => p.el.kind === 'railing' && !known.includes(p.el.id))?.el.id;
+await ben.waitForFunction(rlRailingOf, rlKnownNow);
+const rlOnStair = await ben.evaluate(rlRailingOf, rlKnownNow);
+await anna.keyboard.press('Escape');
+const rlViews = async () => (await asAnna('railings')).railings;
+const rlView = async (id) => (await rlViews()).find((r) => r.id === id);
+const rlParts = ([id, part, count]) => document.querySelectorAll(`g.element[data-id="${id}"] [data-railing-piece^="${part}."]`).length === count;
+const rlLaid = await until(() => rlView(rlOnStair), (r) => r?.laid?.balusters > 0, 'the server lays the railing on the stair out');
+check(
+  rlLaid.stair === rlStair && rlLaid.refusal === null && rlLaid.side === 'both' && rlLaid.laid.posts >= 4,
+  'the server holds a railing on the stair, on both sides, laid out from the stair: balusters and posts counted',
+);
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  await page.waitForFunction(rlParts, [rlOnStair, 'baluster', rlLaid.laid.balusters]);
+  await page.waitForFunction(rlParts, [rlOnStair, 'post', rlLaid.laid.posts]);
+  check(
+    (await page.locator(`g.element[data-id="${rlOnStair}"] [data-railing-piece^="rail."]`).count()) > 0,
+    `${name}'s plan draws the railing's top rail, its ${rlLaid.laid.posts} posts and its ${rlLaid.laid.balusters} balusters, as the server laid them out`,
+  );
+}
+const rlTall = await ben.evaluate((id) => {
+  const shape = window.spare.elements.get(id)?.shape;
+  return shape ? shape.bounds.max[2] - shape.bounds.min[2] : 0;
+}, rlOnStair);
+check(rlTall > 3000, `Ben's page builds the railing's shape for 3D, as tall as the flight it follows (${rlTall} mm)`);
+await shot(ben, 'ben-railing-on-stair');
+
+// Ben moves the stair's top level up: the stair is laid out again and the railing with it.
+const rlMoveTop = async (typed) => {
+  const want = `${Math.round(Number.parseFloat(typed) * 1000)} mm`;
+  const topAt = async () => (await stairLevels()).find((l) => l.id === rlTop.id);
+  const key = `${manager} [data-key="level-elevation:${rlTop.id}"]`;
+  await stairLevelDialog();
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const now = (await topAt()).shown;
+    await ben.waitForFunction(([selector, shown]) => document.querySelector(selector)?.value === shown, [key, now]);
+    await ben.locator(key).fill(typed);
+    await ben.locator(key).press('Enter');
+    for (let tries = 0; tries < 30; tries += 1) {
+      if ((await topAt()).shown === want) {
+        await stairLevelClose();
+        return;
+      }
+      await ben.waitForTimeout(100);
+    }
+  }
+  throw new Error(`FAILED: the railing's stair's top level moves to ${typed}`);
+};
+await rlMoveTop(`${(stairBase + 3500) / 1000} m`);
+const rlLonger = await until(() => rlView(rlOnStair), (r) => r?.laid?.balusters > rlLaid.laid.balusters, "the server lays the railing out again with its stair's new height");
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  await page.waitForFunction(rlParts, [rlOnStair, 'baluster', rlLonger.laid.balusters]);
+  pass(`${name}'s plan draws the railing laid out again with its stair: ${rlLonger.laid.balusters} balusters`);
+}
+
+// Anna sketches a railing: three points and Enter.
+await anna.click('#ribbon [data-act="dtool"][data-a="architecture:railing"]');
+await anna.waitForSelector('#pv-side [data-railing-sketch="empty"]');
+const rlSketchKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
+const rlPoints = [[10000, 6000], [11500, 6000], [11500, 7200]];
+for (const [x, y] of rlPoints) {
+  const at = await onPlan(anna, x, y);
+  await anna.mouse.click(at.x, at.y);
+}
+await anna.waitForSelector('#pv-side [data-railing-sketch="ready"]');
+await anna.keyboard.press('Enter');
+await ben.waitForFunction(rlRailingOf, rlSketchKnown);
+const rlSketched = await ben.evaluate(rlRailingOf, rlSketchKnown);
+await anna.keyboard.press('Escape');
+const rlFirst = await until(() => rlView(rlSketched), (r) => r?.laid?.balusters > 0, 'the server lays the sketched railing out');
+check(rlFirst.stair === null && rlFirst.laid.posts === 3, 'the server lays out the path of two segments: a post at each end and the corner');
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  await page.waitForFunction(rlParts, [rlSketched, 'baluster', rlFirst.laid.balusters]);
+  await page.waitForFunction(rlParts, [rlSketched, 'post', 3]);
+  pass(`${name}'s plan draws its 3 posts and ${rlFirst.laid.balusters} balusters`);
+}
+const rlPoint = async (id) =>
+  ben.evaluate((element) => window.spare.elements.get(element).el.recipe.args.path.points.map(([x, y]) => [x, y].map((v) => Number(v.split(':').pop()) / 6400)), id);
+check(JSON.stringify(await rlPoint(rlSketched)) === JSON.stringify(rlPoints), "the railing in Ben's browser follows the points Anna clicked");
+
+// She picks it by its rail and edits the path from the palette: the last point goes up to 8200.
+const rlRailMiddle = (id) => {
+  const piece = window.spare.elements.get(id)?.fill?.recipe?.args?.pieces?.find((p) => p.part === 'top-rail');
+  if (!piece) return null;
+  const mid = (axis) => piece.extrude.reduce((sum, c) => sum + c[axis], 0) / piece.extrude.length / 6400 + piece.by[axis] / 2 / 6400;
+  return [mid(0), mid(1)];
+};
+const rlPick = async (page, id) => {
+  await page.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+  const middle = await page.evaluate(rlRailMiddle, id);
+  const at = await onPlan(page, middle[0], middle[1]);
+  await page.mouse.click(at.x, at.y);
+  await page.waitForSelector('#pv-side [data-railing-element]');
+};
+await rlPick(anna, rlSketched);
+await anna.waitForSelector('#pv-side [data-key="railing-point-2-y"]');
+const rlLast = anna.locator('#pv-side [data-key="railing-point-2-y"]');
+await rlLast.fill('8200 mm');
+await rlLast.press('Enter');
+const rlEdited = await until(() => rlView(rlSketched), (r) => r?.laid?.balusters > rlFirst.laid.balusters, 'the longer path takes more balusters');
+check(rlEdited.laid.posts === 3, 'the path edited, the server lays it out again: more balusters on the longer segment, still 3 posts');
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  await page.waitForFunction(rlParts, [rlSketched, 'baluster', rlEdited.laid.balusters]);
+  pass(`${name}'s plan draws the balusters laid out again for the new path`);
+}
+check(JSON.stringify((await rlPoint(rlSketched)).at(-1)) === JSON.stringify([11500, 8200]), "the new point is in Ben's browser");
+
+// A point that leaves a segment no length is refused in the server's words, beside the path.
+await rlLast.fill('6000 mm');
+await rlLast.press('Enter');
+await anna.waitForSelector('#pv-side [data-problem="railing-edit"]');
+check(
+  (await anna.locator('#pv-side [data-problem="railing-edit"]').textContent()).length > 10 && JSON.stringify((await rlPoint(rlSketched)).at(-1)) === JSON.stringify([11500, 8200]),
+  "a point that leaves a segment no length is turned back in the server's words, and the path keeps its point",
+);
+
+// A top rail lower than the code's least is a warning with its clause, never a refusal.
+const rlHeight = anna.locator('#pv-side [data-key="railing-own-height"]');
+await rlHeight.fill('800 mm');
+await rlHeight.press('Enter');
+await anna.waitForSelector('#pv-side [data-railing-warning="railing.low"]');
+check(
+  /F4\/AS1/.test(await anna.locator('#pv-side [data-railing-warning="railing.low"]').textContent()) &&
+    (await asAnna('warnings')).warnings.some((w) => w.identity === `railing.low|${rlSketched}`),
+  "a top rail of 800 mm is the server's warning in Anna's palette, with the clause, and in the model's list",
+);
+await anna.click('#qat [data-act="stackundo"]');
+await until(async () => (await asAnna('warnings')).warnings.some((w) => w.identity === `railing.low|${rlSketched}`), (still) => !still, 'her undo takes the warning away');
+await anna.waitForFunction(() => !document.querySelector('#pv-side [data-railing-warning="railing.low"]'));
+pass('her undo puts the top rail back and the warning goes, from her palette and the list');
+await shot(anna, 'anna-railings');
+
+// A fresh load draws the same railings, and every body built matches the server's.
+await ben.reload();
+await ben.waitForSelector('html[data-stack="ready"]');
+await roofHome(ben);
+await ben.waitForFunction(rlParts, [rlOnStair, 'baluster', rlLonger.laid.balusters]);
+await ben.waitForFunction(rlParts, [rlSketched, 'baluster', rlEdited.laid.balusters]);
+pass("a fresh load of Ben's page draws both railings as the open pages do");
+await ben.waitForTimeout(1500);
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  const mismatched = await page.evaluate(() => window.spare.mismatches);
+  check(mismatched.length === 0, `every body ${name}'s page built, the railings' included, matches the server's`);
+}
+
+// Anna deletes both railings and the stair; Ben removes the level.
+await rlPick(anna, rlSketched);
+await anna.keyboard.press('Delete');
+await ben.waitForFunction((id) => !document.querySelector(`g.element[data-id="${id}"]`), rlSketched);
+await rlPick(anna, rlOnStair);
+await anna.keyboard.press('Delete');
+await ben.waitForFunction((id) => !document.querySelector(`g.element[data-id="${id}"]`), rlOnStair);
+check((await rlViews()).length === 0, 'Anna deletes both railings and they are gone from both plans and the server');
+await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+const rlStairAgain = await anna.evaluate(rlStairMiddle, rlStair);
+const rlStairPick = await onPlan(anna, rlStairAgain[0], rlStairAgain[1]);
+await anna.mouse.click(rlStairPick.x, rlStairPick.y);
+await anna.waitForSelector('#pv-side [data-stair-element]');
+await anna.keyboard.press('Delete');
+await ben.waitForFunction((id) => !document.querySelector(`g.element[data-id="${id}"]`), rlStair);
+await stairLevelDialog();
+await ben.locator(`${manager} [data-key="level-delete:${rlTop.id}"]`).click();
+await until(
+  async () => (await stairLevels()).some((l) => l.id === rlTop.id),
+  (still) => !still,
+  "the railings' stair's top level is deleted",
+);
+await stairLevelClose();
+pass("Anna deletes the stair and Ben the level, and the plan is as it was before the railings");
+console.log('\n   Columns, at grid intersections');
+// Anna draws two vertical and two horizontal grid lines in clear ground with the grid tool, picks the
+// column tool, has the server make its default column types, chooses the 400 by 400 type with an
+// unconnected height of 3 m and the way "pick grid lines", and clicks the four lines: the tool shows a
+// dot at each crossing and says how many. One button places a column at each crossing, and Ben sees
+// the four, each drawn cut (filled) because it stands across the plan's cut plane, each on its two
+// grid lines on the server, each the section of its type. Ben makes a schedule of columns from the
+// project browser and its table has the four rows. Anna places a column turned 30 degrees at a point,
+// and a short one that ends below the cut plane, drawn as a thin outline. Anna deletes a grid line two
+// of the columns stand on: both stay where they were as points, the warnings list says so, Ben's
+// properties palette says so, and Anna's undo puts the grid line and their place on it back. Nobody
+// changes what the other touched in the last 30 s without the other letting go first.
+// This section's own helpers: a started run (one section on a saved state) has none of an earlier section's.
+const colToArchitecture = async (page) => {
+  await page.click('#b-disc');
+  await page.click('#disc-menu [data-a="architecture"]');
+  await page.waitForSelector('#pv-canvas g.element[data-id="D-101"]');
+  await page.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
+};
+const colOnPlan = (page, x, y) =>
+  page.evaluate(([mx, my]) => {
+    const svg = document.querySelector('#pv-canvas svg');
+    const at = svg.createSVGPoint();
+    at.x = mx;
+    at.y = my;
+    const screen = at.matrixTransform(svg.getScreenCTM());
+    return { x: screen.x, y: screen.y };
+  }, [x, y]);
+const colClick = async (page, x, y) => {
+  const at = await colOnPlan(page, x, y);
+  await page.mouse.click(at.x, at.y);
+};
+const colOwnGrids = '#pv-canvas g.datum.own[data-kind="grid"]';
+const colGridGroup = (id) => `#pv-canvas g.datum[data-datum="${id}"]`;
+const colScheduleLeaf = (name) => `#browser [data-act="stackschedule"]:has(span:text-is("${name}"))`;
+const colTable = '#stack-sched table[data-schedule-table]';
+await colToArchitecture(anna);
+await colToArchitecture(ben);
+const colGridsBefore = await anna.locator(colOwnGrids).count();
+const colDrawGrid = async (from, to) => {
+  await anna.click('#ribbon [data-act="dtool"][data-a="architecture:grid"]');
+  await colClick(anna, ...from);
+  await colClick(anna, ...to);
+  await anna.keyboard.press('Escape');
+};
+const colLines = [
+  [[12700, 2500], [12700, 7500]],
+  [[13700, 2500], [13700, 7500]],
+  [[12400, 3500], [14000, 3500]],
+  [[12400, 6000], [14000, 6000]],
+];
+for (const [at, [from, to]] of colLines.entries()) {
+  await colDrawGrid(from, to);
+  for (const page of [anna, ben]) await page.waitForFunction(([count, here]) => document.querySelectorAll(here).length === count, [colGridsBefore + at + 1, colOwnGrids]);
+}
+const colGridId = (page, [from]) => page.locator(`${colOwnGrids}[data-x0="${from[0]}"][data-y0="${from[1]}"]`).getAttribute('data-datum');
+const colGrids = [];
+for (const line of colLines) colGrids.push(await colGridId(anna, line));
+pass("Anna draws two vertical and two horizontal grid lines with the grid tool, and Ben's browser draws them");
+
+await anna.click('#ribbon [data-act="dtool"][data-a="architecture:column"]');
+const colField = (key) => `#pv-side [data-key="column-${key}"]`;
+await anna.waitForSelector(colField('defaults'));
+check((await asAnna('columns')).types.length === 0, 'the model has no column types yet, and the tool offers to add the default ones');
+await anna.click(colField('defaults'));
+await anna.waitForSelector(`${colField('type')} option[value="column-concrete-400x400"]`, { state: 'attached' });
+check(
+  (await asAnna('columns')).types.length === 3 && (await anna.locator(`${colField('type')} option`).count()) === 3,
+  'the column tool has the server make its default column types through the log, and offers them',
+);
+await anna.locator(colField('type')).selectOption('column-concrete-400x400');
+await anna.locator(colField('top')).selectOption('free');
+await anna.locator(colField('height')).fill('3000 mm');
+await anna.locator(colField('height')).press('Enter');
+// The value is the default, so no change is sent and the page does not let go of the field: click away, as a person does.
+await anna.locator(colField('height')).blur();
+await anna.locator(colField('mode')).selectOption('pick');
+await anna.waitForSelector('#pv-side [data-column-picked]');
+const colPick = async ([from, to], along) => {
+  // A point on the line clear of its crossings.
+  const at = from[0] === to[0] ? [from[0], along] : [along, from[1]];
+  await colClick(anna, ...at);
+};
+const colPicks = [[colLines[0], 7000, [1, 0]], [colLines[2], 13200, [2, 1]], [colLines[1], 7000, [3, 2]], [colLines[3], 13200, [4, 4]]];
+for (const [line, along, want] of colPicks) {
+  await colPick(line, along);
+  await anna.waitForFunction(
+    ([count, crossings]) => new RegExp(`^${count} grid lines? picked, ${crossings} crossings?`).test(document.querySelector('#pv-side [data-column-picked]')?.textContent ?? ''),
+    want,
+  );
+}
+// The plan draws on the next frame, after the palette's words.
+await anna.waitForFunction(() => document.querySelectorAll('#pv-canvas circle.column-cross').length === 4);
+check(
+  (await anna.locator('#pv-canvas circle.column-cross').count()) === 4,
+  'four grid lines picked: the tool draws a dot at each of their four crossings, as the server lists them',
+);
+const colKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
+await anna.click(colField('place'));
+const colsOf = (known) => [...window.spare.elements.values()].filter((p) => p.el.kind === 'column' && !known.includes(p.el.id)).map((p) => p.el.id).sort();
+await ben.waitForFunction((known) => [...window.spare.elements.values()].filter((p) => p.el.kind === 'column' && !known.includes(p.el.id)).length === 4, colKnown);
+const colIds = await ben.evaluate(colsOf, colKnown);
+await anna.keyboard.press('Escape');
+const colView = async () => (await asAnna('columns')).columns.filter((c) => colIds.includes(c.id));
+await until(colView, (cols) => cols.length === 4 && cols.every((c) => c.state === 'built'), 'the server builds the four columns');
+const colRows = await colView();
+const crossingsWanted = ['12700,3500', '12700,6000', '13700,3500', '13700,6000'];
+const colCentre = (page, id) =>
+  page.evaluate((one) => {
+    const { min, max } = window.spare.elements.get(one).shape.bounds;
+    return `${(min[0] + max[0]) / 2},${(min[1] + max[1]) / 2}`;
+  }, id);
+const colCentres = async (page) => (await Promise.all(colIds.map((id) => colCentre(page, id)))).sort();
+check(
+  colRows.every((c) => c.at.on === 'grids' && c.type === 'column-concrete-400x400' && c.height === '3000 mm' && c.top === null && c.base.level === '1') &&
+    JSON.stringify([...new Set(colRows.flatMap((c) => [c.at.first, c.at.second]))].sort()) === JSON.stringify([...colGrids].sort()),
+  'the server holds the four columns by their grid lines, of the 400 by 400 type, 3000 mm high, on the plan\'s level',
+);
+for (const page of [anna, ben]) {
+  await page.waitForFunction((ids) => ids.every((id) => window.spare.elements.get(id)?.shape), colIds);
+  check(JSON.stringify(await colCentres(page)) === JSON.stringify([...crossingsWanted].sort()), 'a column stands at each of the four crossings');
+  const sizes = await page.evaluate((ids) => ids.map((id) => {
+    const { min, max } = window.spare.elements.get(id).shape.bounds;
+    return [max[0] - min[0], max[1] - min[1], max[2] - min[2]].join('x');
+  }), colIds);
+  check(sizes.every((s) => s.startsWith('400x400x3000')), 'each is 400 by 400 and 3000 mm high');
+  for (const id of colIds) await page.waitForSelector(`g.element[data-id="${id}"] .body.column.column-cut`);
+}
+pass('both browsers draw each column cut, filled, as it stands across the plan\'s cut plane');
+await shot(ben, 'ben-columns');
+
+// Ben makes a schedule of columns from the browser's Schedules group.
+const colCloseSchedule = async (page) => {
+  await page.locator('#dlg .dlg-f [data-act="dgclose"]').click();
+  await page.waitForSelector('#dlg', { state: 'hidden' });
+};
+const colSchedIds = async (page, ids, label) => {
+  const read = () => page.locator(`${colTable} tr[data-row]`).evaluateAll((rows) => rows.map((r) => r.dataset.row).sort()).catch(() => []);
+  for (let tries = 0; tries < 100; tries += 1) {
+    if (JSON.stringify(await read()) === JSON.stringify([...ids].sort())) return;
+    await page.waitForTimeout(100);
+  }
+  throw new Error(`FAILED: ${label}: the rows were ${JSON.stringify(await read())}, wanted ${JSON.stringify(ids)}`);
+};
+await colToArchitecture(ben);
+await ben.click('#browser [data-act="view"][data-a="l1"]');
+await ben.locator('#browser [data-key="new-schedule-name"]').fill('Column list');
+await ben.locator('#browser [data-key="new-schedule-category"]').selectOption({ label: 'Columns' });
+await ben.locator('#browser [data-act="stacknewschedule"]').click();
+await anna.waitForSelector(colScheduleLeaf('Column list'));
+await ben.waitForSelector(colTable);
+await colSchedIds(ben, colIds, "Ben's table of columns has a row for each of the four columns");
+pass("Ben's schedule of columns lists the four columns Anna placed, and Anna's list shows the schedule");
+await colCloseSchedule(ben);
+const colSchedule = (await asAnna('schedules')).find((s) => s.name === 'Column list');
+await ben.locator(`#browser [data-act="stackscheddelete"][data-a="${colSchedule.id}"]`).click();
+await anna.waitForFunction((name) => ![...document.querySelectorAll('#browser [data-act="stackschedule"] span')].some((s) => s.textContent === name), 'Column list');
+
+// A column turned 30 degrees at a point, and one that ends below the cut plane.
+await anna.click('#ribbon [data-act="dtool"][data-a="architecture:column"]');
+await anna.locator(colField('mode')).selectOption('point');
+await anna.locator(colField('turn')).fill('30');
+await anna.locator(colField('turn')).press('Enter');
+const colKnownAgain = await anna.evaluate(() => [...window.spare.elements.keys()]);
+await colClick(anna, 13200, 4750);
+await ben.waitForFunction((known) => [...window.spare.elements.values()].some((p) => p.el.kind === 'column' && !known.includes(p.el.id)), colKnownAgain);
+const colTurned = (await ben.evaluate(colsOf, colKnownAgain))[0];
+const colTurnedRow = async () => (await asAnna('columns')).columns.find((c) => c.id === colTurned);
+await until(colTurnedRow, (c) => c?.state === 'built', 'the server builds the turned column');
+check((await colTurnedRow()).turn === '30' && (await colTurnedRow()).at.on === 'point', 'a column Anna clicks at a point is turned 30 degrees, on the server');
+for (const page of [anna, ben]) {
+  await page.waitForFunction((id) => window.spare.elements.get(id)?.shape, colTurned);
+  const across = await page.evaluate((id) => {
+    const { min, max } = window.spare.elements.get(id).shape.bounds;
+    return [max[0] - min[0], max[1] - min[1]];
+  }, colTurned);
+  check(across.every((a) => a >= 546 && a <= 548), `a 400 mm square turned 30 degrees is about 546 mm across: ${across}`);
+}
+await anna.locator(colField('turn')).fill('0');
+await anna.locator(colField('turn')).press('Enter');
+await anna.locator(colField('height')).fill('500 mm');
+await anna.locator(colField('height')).press('Enter');
+const colKnownLow = await anna.evaluate(() => [...window.spare.elements.keys()]);
+await colClick(anna, 13200, 7200);
+await ben.waitForFunction((known) => [...window.spare.elements.values()].some((p) => p.el.kind === 'column' && !known.includes(p.el.id)), colKnownLow);
+const colLow = (await ben.evaluate(colsOf, colKnownLow))[0];
+for (const page of [anna, ben]) await page.waitForSelector(`g.element[data-id="${colLow}"] .body.column.column-below`);
+pass("a column 500 mm high, which ends below the plan's cut plane, is drawn as a thin outline in both browsers");
+await anna.keyboard.press('Escape');
+
+// Anna deletes the grid line two of the columns stand on.
+const colWarnings = async () => (await asAnna('warnings')).warnings.filter((w) => w.kind === 'column.grid_released');
+check((await colWarnings()).length === 0, 'no column has lost a grid line yet');
+const colV2 = colGrids[1];
+const colV2Bubble = await boxOf(anna.locator(`${colGridGroup(colV2)} circle.bub`), 'the bubble of the second vertical grid line');
+await anna.mouse.click(colV2Bubble.x + colV2Bubble.width / 2, colV2Bubble.y + colV2Bubble.height / 2);
+await anna.waitForSelector(`${colGridGroup(colV2)}[data-picked="yes"]`);
+await anna.waitForFunction(() => !document.activeElement?.closest('input,textarea,select'));
+await anna.keyboard.press('Delete');
+await anna.waitForFunction((at) => !document.querySelector(at), colGridGroup(colV2));
+await ben.waitForFunction((at) => !document.querySelector(at), colGridGroup(colV2));
+const onV2 = colRows.filter((c) => c.at.first === colV2 || c.at.second === colV2).map((c) => c.id).sort();
+check(onV2.length === 2, 'two of the four columns stand on that grid line');
+await until(colWarnings, (found) => found.length === 2, 'the warnings list says two columns lost their grid line');
+check(
+  JSON.stringify((await colWarnings()).flatMap((w) => w.elements).sort()) === JSON.stringify(onV2) && (await colWarnings()).every((w) => w.severity === 'notice' && /which is deleted: it keeps its place as a point$/.test(w.words)),
+  'the warnings list a notice for each, in words, and the other two columns are not in it',
+);
+const colAfter = await colView();
+check(
+  colAfter.every((c) => c.state === 'built') &&
+    onV2.every((id) => colAfter.find((c) => c.id === id).at.on === 'point') &&
+    colAfter.filter((c) => !onV2.includes(c.id)).every((c) => c.at.on === 'grids'),
+  'every column still builds: the two keep their place as points and the others stay on their grid lines',
+);
+for (const page of [anna, ben]) {
+  await page.waitForFunction((ids) => ids.every((id) => window.spare.elements.get(id)?.shape), colIds);
+  check(JSON.stringify(await colCentres(page)) === JSON.stringify([...crossingsWanted].sort()), 'all four stand where they stood, in both browsers');
+}
+await ben.keyboard.press('Escape');
+const colLostBox = await box(ben, onV2[0]);
+await ben.mouse.click(colLostBox.x + colLostBox.width / 2, colLostBox.y + colLostBox.height / 2);
+await ben.waitForSelector('#pv-side [data-column-released]');
+check(
+  /which was deleted\. It keeps its place as a point\.$/.test(await ben.locator('#pv-side [data-column-released]').textContent()),
+  "Ben's properties palette tells him the column keeps its place as a point since its grid line was deleted",
+);
+check(
+  (await ben.locator('#pv-side [data-column-element]').textContent()).includes('Concrete 400 x 400') &&
+    (await ben.locator('#pv-side').textContent()).includes('0.48 m'),
+  "the palette shows the column's type and its quantities (volume)",
+);
+await ben.keyboard.press('Escape');
+
+// Anna's undo gives the grid line back, and the columns their place on it.
+await anna.waitForFunction(() => window.spare.pending.length === 0 && window.spare.steps.undo?.cmd === 'grid.delete');
+await anna.click('#qat [data-act="stackundo"]');
+await ben.waitForSelector(colGridGroup(colV2));
+await until(colView, (cols) => cols.every((c) => c.at.on === 'grids' && c.released === null), 'the undo puts the columns back on their grid lines');
+await until(colWarnings, (found) => found.length === 0, 'and the notices go');
+for (const page of [anna, ben]) {
+  await page.waitForFunction((ids) => ids.every((id) => window.spare.elements.get(id)?.shape), colIds);
+  check(JSON.stringify(await colCentres(page)) === JSON.stringify([...crossingsWanted].sort()), 'the columns stand where they stood, in both browsers, on their grid lines again');
+}
+pass("Anna's undo of the grid line's deletion gives it back, and the columns' place on it");
+await ben.waitForTimeout(1500);
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  const mismatched = await page.evaluate(() => window.spare.mismatches);
+  check(mismatched.length === 0, `every body ${name}'s page built, the columns' included, matches the server's`);
+}
 console.log('\n   Curved walls, with a door along the arc');
 // Anna draws a curved wall in clear ground west of the building with the wall tool's Shape set to
 // an arc through three points: from (-2000, 1500) to (-2000, 5500) mm through (-2800, 3500) mm, so

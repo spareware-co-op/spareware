@@ -237,6 +237,7 @@ dependencies = [
  "construct-model",
  "construct-openings",
  "construct-params",
+ "construct-rooms",
  "construct-walls",
  "engine-geometry",
  "hex",
@@ -244,6 +245,21 @@ dependencies = [
  "kit-ops",
  "num-bigint",
  "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "construct-rooms"
+version = "0.0.0"
+dependencies = [
+ "construct-categories",
+ "construct-levels",
+ "construct-model",
+ "construct-params",
+ "construct-types",
+ "dashu-int",
+ "dashu-ratio",
+ "kit-core",
  "serde_json",
 ]
 

@@ -65,6 +65,8 @@ function refused(counter, reason) {
   C.problems.set(ask.where, reason);
   late.dimsRefused(ask.where);
   showProblems();
+  // A schedule's box ticked ahead of the server's answer goes back to what the server holds.
+  if (ask.where.startsWith('sched-')) late.loadScheduleTable();
 }
 
 /** An edit of the page's own was applied. */

@@ -252,3 +252,5 @@ register.drawOrders({ id: 'room', order: 20, drawOrder: (el) => (el.kind === 'ro
 
 // What files loaded before this one use from it, bound once it has loaded.
 provide({ get isRoom() { return isRoom; }, get roomsAgain() { return roomsAgain; } });
+
+export { isRoom };

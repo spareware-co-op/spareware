@@ -21,9 +21,10 @@ function worked(p) {
   return `${esc(p.shown ?? '')}<div class="f" data-formula="${esc(p.id)}">= ${esc(p.formula)}</div>${reason}`;
 }
 function hasShape(record) {
-  // A schedule, a sheet, a viewport, a dimension and a dimension style are records with no shape
-  // too: the plan draws none of them as an element (a dimension is drawn by its own block).
-  return !['type', 'parameters', 'level', 'view', 'family.recipe', 'schedule', 'sheet', 'viewport', 'dimension', 'dimension.style'].includes(record.kind);
+  // A schedule, its placement on a sheet, a sheet, a viewport, a dimension, a dimension style and an
+  // area scheme are records with no shape too: the plan draws none of them as an element (a dimension
+  // is drawn by its own block).
+  return !['type', 'parameters', 'level', 'view', 'family.recipe', 'schedule', 'schedule-placement', 'sheet', 'viewport', 'dimension', 'dimension.style', 'area_scheme'].includes(record.kind);
 }
 C.params = null; // { key, view } of the selected element
 C.paramsEpoch = 0; // goes up when a type or a parameter changes
@@ -31,7 +32,7 @@ C.edit = edit; // the browser test defines parameters through the page's own edi
 
 function paramsFor(piece) {
   if (!C.model) return null;
-  const key = `${piece.el.id}/${piece.hash}/${C.paramsEpoch}/${late.isRoom(piece.el) ? (piece.fill?.head ?? 0) : ''}`;
+  const key = `${piece.el.id}/${piece.hash}/${C.paramsEpoch}/${late.isRoom(piece.el) || late.isArea(piece.el) ? (piece.fill?.head ?? 0) : ''}`;
   if (C.params?.key !== key && C.paramsLoading !== key) {
     C.paramsLoading = key;
     api(`${modelUrl(C.model.id)}/parameters/${piece.el.id}`)

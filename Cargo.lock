@@ -522,6 +522,7 @@ dependencies = [
  "construct-api",
  "construct-categories",
  "construct-clash",
+ "construct-columns",
  "construct-curtain",
  "construct-dimensions",
  "construct-doorgen",
@@ -533,9 +534,11 @@ dependencies = [
  "construct-levels",
  "construct-materials",
  "construct-model",
+ "construct-modify",
  "construct-openings",
  "construct-params",
  "construct-phases",
+ "construct-railings",
  "construct-regen",
  "construct-roofs",
  "construct-rooms",
@@ -584,6 +587,23 @@ name = "construct-cli"
 version = "0.0.0"
 dependencies = [
  "construct-api",
+ "serde_json",
+]
+
+[[package]]
+name = "construct-columns"
+version = "0.0.0"
+dependencies = [
+ "construct-categories",
+ "construct-grids",
+ "construct-levels",
+ "construct-materials",
+ "construct-model",
+ "construct-params",
+ "construct-types",
+ "kit-core",
+ "libm",
+ "serde",
  "serde_json",
 ]
 
@@ -756,6 +776,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "construct-modify"
+version = "0.0.0"
+dependencies = [
+ "construct-families",
+ "construct-grids",
+ "construct-levels",
+ "construct-model",
+ "construct-openings",
+ "construct-params",
+ "construct-regen",
+ "construct-roofs",
+ "construct-rooms",
+ "construct-slabs",
+ "construct-solver",
+ "construct-walls",
+ "kit-core",
+ "num-bigint",
+ "num-integer",
+ "num-traits",
+ "proptest",
+ "serde_json",
+]
+
+[[package]]
 name = "construct-openings"
 version = "0.0.0"
 dependencies = [
@@ -800,11 +844,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "construct-railings"
+version = "0.0.0"
+dependencies = [
+ "bolero",
+ "construct-categories",
+ "construct-levels",
+ "construct-materials",
+ "construct-model",
+ "construct-params",
+ "construct-stairs",
+ "construct-types",
+ "construct-warnings",
+ "kit-core",
+ "num-bigint",
+ "num-integer",
+ "num-traits",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "construct-regen"
 version = "0.0.0"
 dependencies = [
  "bolero",
  "construct-categories",
+ "construct-columns",
  "construct-curtain",
  "construct-dimensions",
  "construct-families",
@@ -815,6 +881,7 @@ dependencies = [
  "construct-model",
  "construct-openings",
  "construct-params",
+ "construct-railings",
  "construct-regen",
  "construct-roofs",
  "construct-rooms",
@@ -835,6 +902,17 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "construct-report"
+version = "0.0.0"
+dependencies = [
+ "base64",
+ "kit-core",
+ "regex",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -879,6 +957,7 @@ name = "construct-schedules"
 version = "0.0.0"
 dependencies = [
  "construct-categories",
+ "construct-formulas",
  "construct-model",
  "construct-params",
  "construct-phases",

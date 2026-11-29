@@ -24,6 +24,9 @@
 //!
 //! Stairs (job 6.7): a run's side profile lofted across its width and a landing's outline
 //! extruded up, each a closed solid of exactly its volume, named by its pieces' faces.
+//!
+//! Railings (job 14.2): a post's profile extruded up and a rail's upright section swept along its
+//! piece, level or sloped, each a closed solid of exactly its volume, named by its pieces.
 
 #![allow(
     dead_code,
@@ -1230,6 +1233,74 @@ pub fn a_sloped_floor_is_its_layers<E: Engine + Send + 'static>(make: impl Fn() 
     assert_eq!(b.bounds.max[2], 100);
     assert_eq!(b.bounds.min[2], -220);
     assert_eq!(signed_six_volume(&b.displays[0].mesh), 6 * 44_000_000 * 200);
+}
+
+/// The 4 m by 3 m rectangle's top shape-edited (job 14.15): a waste at its middle 20 mm down, so
+/// four triangles round it, each sharing an edge with the one before, as construct-slabs' `Top`
+/// gives them; of a 50 mm and a 150 mm layer, the first marked variable when `variable`.
+pub fn edited_floor(variable: bool) -> Recipe {
+    let mut recipe = floor_of(&[&RECTANGLE], &[("finish", 50), ("structure", 150)]);
+    recipe.op_version = 3;
+    let at = |x: i64, y: i64, z: i64| [x * 6400, y * 6400, z * 6400];
+    let waste = at(2000, 1500, -20);
+    let faces = json!([
+        [at(0, 0, 0), at(4000, 0, 0), waste],
+        [at(4000, 0, 0), at(4000, 3000, 0), waste],
+        [at(4000, 3000, 0), at(0, 3000, 0), waste],
+        [at(0, 3000, 0), at(0, 0, 0), waste],
+    ]);
+    recipe.args.insert("faces".to_owned(), faces);
+    if variable {
+        recipe.args.get_mut("layers").unwrap()[0]["variable"] = json!(true);
+    }
+    recipe
+}
+
+/// A shape-edited floor (job 14.15): each layer that follows the top is its triangles lofted down
+/// by the layer's depth and united, so with every layer following, the floor is 220 mm deep under
+/// the waste and holds its plan area times its thickness exactly, 12 m2 by 200 mm; with the screed
+/// variable, the bottom is flat 200 mm down, and the floor holds 12 m2 by 200 mm less the pyramid
+/// the waste takes, a third of 12 m2 by 20 mm. Either way its bounds are the stand-in's box, its
+/// faces keep a flat floor's names, and the body lists each layer's lofts.
+pub fn a_shape_edited_floor_is_its_triangles<E: Engine + Send + 'static>(make: impl Fn() -> E) {
+    let k = kernel(make());
+    let area = 12_000_000_i128;
+    let follows = edited_floor(false);
+    let b = built(&k, &follows);
+    assert_eq!(
+        (b.bounds.min, b.bounds.max),
+        ([0, 0, -220], [4000, 3000, 0])
+    );
+    assert_eq!(
+        b.bounds,
+        construct_regen::geometry().build(&follows).unwrap().bounds
+    );
+    assert_eq!(signed_six_volume(&b.displays[0].mesh), 6 * area * 200);
+    let flat = floor_of(&[&RECTANGLE], &[("finish", 50), ("structure", 150)]);
+    assert_eq!(by_role(&b), by_role(&built(&k, &flat)));
+    let body: Value = serde_json::from_slice(&b.body).unwrap();
+    assert_eq!(body["layers"][0]["faces"].as_array().unwrap().len(), 4);
+    assert_eq!(body["layers"][1]["faces"].as_array().unwrap().len(), 4);
+
+    let fills = edited_floor(true);
+    let b = built(&k, &fills);
+    assert_eq!(
+        (b.bounds.min, b.bounds.max),
+        ([0, 0, -200], [4000, 3000, 0])
+    );
+    assert_eq!(
+        b.bounds,
+        construct_regen::geometry().build(&fills).unwrap().bounds
+    );
+    assert_eq!(
+        signed_six_volume(&b.displays[0].mesh),
+        6 * (area * 200 - 80_000_000)
+    );
+    // The concrete below the variable screed is the flat floor's own extrusion.
+    let body: Value = serde_json::from_slice(&b.body).unwrap();
+    assert_eq!(body["layers"][0]["faces"].as_array().unwrap().len(), 4);
+    assert!(body["layers"][1].get("faces").is_none());
+    assert_eq!(body["layers"][1]["extrude"][0], json!([0, 0, -200 * 6400]));
 }
 
 /// A rectangle floor 200 mm thick with a thickened edge all round, 400 mm wide at its underside
@@ -3128,6 +3199,104 @@ pub fn stair_of() -> Recipe {
     )
 }
 
+/// A filled railing recipe (construct-railings' `filled` form): a post 50 mm square and 1000 mm
+/// high at the origin, a piece of top rail 50 mm square along x for 1000 mm with its top at
+/// 1000 mm (its section upright in the plane x = 0), and a piece of handrail 40 mm square 100 mm
+/// along y, swept 1000 mm along x and 500 mm up.
+pub fn railing_of() -> Recipe {
+    let mm = |p: [i64; 3]| p.map(|c| c * 6400);
+    let ring = |points: [[i64; 3]; 4]| points.map(mm);
+    recipe(
+        "railing",
+        json!({
+            "material": "steel-stainless-aisi-301",
+            "pieces": [
+                {
+                    "id": "post.1.1",
+                    "part": "post",
+                    "extrude": ring([[-25, -25, 0], [25, -25, 0], [25, 25, 0], [-25, 25, 0]]),
+                    "by": mm([0, 0, 1000]),
+                },
+                {
+                    "id": "rail.1.1",
+                    "part": "top-rail",
+                    "extrude": ring([[0, -25, 1000], [0, 25, 1000], [0, 25, 950], [0, -25, 950]]),
+                    "by": mm([1000, 0, 0]),
+                },
+                {
+                    "id": "handrail.1.1",
+                    "part": "handrail",
+                    "extrude": ring([[0, 80, 900], [0, 120, 900], [0, 120, 860], [0, 80, 860]]),
+                    "by": mm([1000, 0, 500]),
+                },
+            ],
+        }),
+    )
+}
+
+/// A railing is one solid per piece: its post 50 by 50 by 1000 mm, its level rail 50 by 50 mm by
+/// 1000 mm, and its sloped handrail a prism of its 40 by 40 mm upright section times the 1000 mm
+/// it runs across that section's plane, each a closed mesh of exactly its volume and a part with
+/// its function in the railing's material; its bounds the stand-in's box; its faces named by its
+/// pieces; the body lists what each piece asked of the engine.
+pub fn a_railing_is_its_pieces<E: Engine + Send + 'static>(make: impl Fn() -> E) {
+    let k = kernel(make());
+    let railing = railing_of();
+    let b = built(&k, &railing);
+    assert_eq!(b.bounds.min, [-25, -25, 0]);
+    assert_eq!(b.bounds.max, [1000, 120, 1400]);
+    assert_eq!(
+        b.bounds,
+        construct_regen::geometry().build(&railing).unwrap().bounds
+    );
+    let parts = &b.displays[0].parts;
+    assert_eq!(
+        parts
+            .iter()
+            .map(|p| p.function.as_str())
+            .collect::<Vec<_>>(),
+        vec!["post", "top-rail", "handrail"]
+    );
+    assert!(
+        parts
+            .iter()
+            .all(|p| p.material == "steel-stainless-aisi-301")
+    );
+    for (at, volume) in [
+        (0, 50 * 50 * 1000),
+        (1, 50 * 50 * 1000),
+        (2, 40 * 40 * 1000),
+    ] {
+        assert_eq!(
+            closed_mesh_six_volume(&part_mesh(&b.displays[0], at)),
+            6 * volume,
+            "piece {at}"
+        );
+    }
+    let names = by_role(&b);
+    let roles: BTreeSet<&str> = names.keys().map(String::as_str).collect();
+    assert_eq!(
+        roles,
+        BTreeSet::from(["post.1.1", "rail.1.1", "handrail.1.1"])
+    );
+    let mut sorted = b.names.clone();
+    sorted.sort_by(|a, b| a.name.cmp(&b.name));
+    assert_eq!(construct_regen::kernel::names(&railing).unwrap(), sorted);
+    let body: Value = serde_json::from_slice(&b.body).unwrap();
+    let asked = body["pieces"].as_array().unwrap();
+    assert_eq!(asked.len(), 3);
+    assert_eq!(asked[2]["extrude"], railing.args["pieces"][2]["extrude"]);
+    assert_eq!(asked[2]["by"], json!([1000 * 6400, 0, 500 * 6400]));
+    // A post is extruded up; a rail is lofted along its piece.
+    assert_eq!(
+        asked
+            .iter()
+            .map(|a| a["lofted"].clone())
+            .collect::<Vec<_>>(),
+        vec![json!(false), json!(true), json!(true)]
+    );
+}
+
 /// A stair is one solid per piece: its run's profile lofted across its 1000 mm width, a closed
 /// mesh of exactly 132,000 mm2 by 1000 mm, and its landing's outline extruded up, exactly 900 by
 /// 1000 by 150 mm, each a part in the stair's material; its bounds the stand-in's box; its faces
@@ -3623,6 +3792,77 @@ pub fn elements_at_any_angle_cut_their_wall_and_stand_in_it<E: Engine + Send + '
     }
 }
 
+/// A wall at 30 degrees joined at an L to a wall square to it, with a door in it, is built
+/// unjoined at that joint for now (interim, until piece A91 part 5 makes those joints): it builds
+/// exactly as the same wall with no joints and the same door, its layers cut in cells; the joint
+/// is named for the warnings (`joints_built_unjoined`: the wall it is joined with). With nothing
+/// hosted it is built joined, and a wall along an axis with a door is built joined.
+pub fn a_joined_wall_at_an_angle_with_a_door_is_built_unjoined_and_named<
+    E: Engine + Send + 'static,
+>(
+    make: impl Fn() -> E,
+) {
+    use construct_model::geometry::Hosted as HostedAt;
+    use construct_regen::kernel::joints_built_unjoined;
+    let k = kernel(make());
+    let edition = k.edition();
+    let door = recipe(
+        "door.single",
+        json!({ "width": 900, "thickness": 100, "height": 2100, "axis": "x" }),
+    );
+    let a = layered_wall([0, 0], [4330, 2500], 2700, &THREE);
+    let b = layered_wall([4330, 2500], [1830, 6830], 2700, &THREE);
+    let joined = construct_regen::joins::among(&[("A", &a), ("B", &b)]);
+    let a_joined = &joined[0];
+    assert!(
+        construct_regen::wall_plan::Layered::of(a_joined)
+            .unwrap()
+            .joined
+            .is_some(),
+        "the two walls are joined at the L"
+    );
+    let hosted = |wall: &Recipe| {
+        let (at, recipe) = seat_on(&edition, wall, ("D-1", &door), ("exterior", 2000, 0));
+        (at, recipe)
+    };
+    let (at, seated) = hosted(a_joined);
+    let list = [HostedAt {
+        key: "D-1",
+        recipe: &seated,
+        at,
+    }];
+    assert_eq!(joints_built_unjoined(a_joined, &list), ["B"]);
+    assert_eq!(joints_built_unjoined(a_joined, &[]), Vec::<String>::new());
+    let built = Geometry::build_hosting(&k, a_joined, &list)
+        .unwrap_or_else(|e| panic!("the joined wall with a door builds: {e}"));
+    let (at_alone, seated_alone) = hosted(&a);
+    let alone = [HostedAt {
+        key: "D-1",
+        recipe: &seated_alone,
+        at: at_alone,
+    }];
+    let unjoined = Geometry::build_hosting(&k, &a, &alone).unwrap();
+    assert_eq!(built.body, unjoined.body, "built as with no joints");
+    assert_eq!(built.displays, unjoined.displays);
+    let body: Value = serde_json::from_slice(&built.body).unwrap();
+    for layer in body["layers"].as_array().unwrap() {
+        assert_ne!(layer["cells"], json!([]), "each layer is cut in cells");
+    }
+    let bare = Geometry::build(&k, a_joined).unwrap();
+    assert_ne!(
+        bare.displays[0].outline, built.displays[0].outline,
+        "with nothing hosted it is built joined"
+    );
+    let on_x = &joined_l()[0];
+    let (at, seated) = seat_on(&edition, on_x, ("D-1", &door), ("exterior", 1000, 0));
+    let list = [HostedAt {
+        key: "D-1",
+        recipe: &seated,
+        at,
+    }];
+    assert_eq!(joints_built_unjoined(on_x, &list), Vec::<String>::new());
+}
+
 /// Every point of the family `key`'s mesh (whole millimetres from its placement `at`), in the
 /// frame of the wall along `end` from the origin, within a millimetre of its opening from `a0` to
 /// `a1` along and `foot` to `head` up, and of the wall's 230 mm thickness.
@@ -3865,6 +4105,93 @@ pub fn a_wall_wraps_at_its_free_ends_and_its_inserts<E: Engine + Send + 'static>
         .filter(|p| p.material == "brick-clay")
         .count();
     assert_eq!(clad, 3, "the strip and the two end turns only");
+}
+
+/// A column's filled recipe (construct-columns' `finish`), as the regenerator writes it: the ring
+/// of a 400 by 400 mm section about (1000, 2000) mm, 3000 mm tall, of concrete.
+pub fn column_of() -> Recipe {
+    let corner = |x: i64, y: i64| json!([x * 6400, y * 6400]);
+    recipe(
+        "column",
+        json!({
+            "ring": [corner(800, 1800), corner(1200, 1800), corner(1200, 2200), corner(800, 2200)],
+            "height": q0(3000 * 6400),
+            "material": "concrete-regular",
+            "grids": ["g1", "ga"],
+        }),
+    )
+}
+
+/// A column is its ring extruded from its base up to its height: one closed solid of its section
+/// by its height (160,000 mm2 by 3000 mm is 480,000,000 mm3), its bounds the stand-in's box, its
+/// outline its ring, one part of its material, its faces named `bottom`, `top` and a side per edge
+/// of the ring; with nothing hosted on it.
+pub fn a_column_is_its_ring_extruded<E: Engine + Send + 'static>(make: impl Fn() -> E) {
+    let k = kernel(make());
+    let column = column_of();
+    let b = built(&k, &column);
+    assert_eq!(b.bounds.min, [800, 1800, 0]);
+    assert_eq!(b.bounds.max, [1200, 2200, 3000]);
+    assert_eq!(
+        b.bounds,
+        construct_regen::geometry().build(&column).unwrap().bounds
+    );
+    assert_eq!(
+        b.displays[0].outline,
+        [[800, 1800], [1200, 1800], [1200, 2200], [800, 2200]]
+    );
+    assert_eq!(signed_six_volume(&b.displays[0].mesh), 6 * 160_000 * 3000);
+    assert_eq!(b.displays[0].parts.len(), 1);
+    assert_eq!(b.displays[0].parts[0].material, "concrete-regular");
+    assert_eq!(b.displays[0].parts[0].function, "structure");
+    let names = by_role(&b);
+    assert_eq!(names.len(), 6, "{names:?}");
+    for role in ["bottom", "top", "side.0", "side.3"] {
+        assert!(names.contains_key(role), "{role}");
+    }
+    let body: Value = serde_json::from_slice(&b.body).unwrap();
+    assert_eq!(body["by"], json!([0, 0, 3000 * 6400]));
+    let stand_in = construct_regen::geometry().build(&column).unwrap();
+    assert_eq!(stand_in.displays[0].parts.len(), 1);
+    assert_eq!(stand_in.displays[0].outline, b.displays[0].outline);
+}
+
+/// A round column's ring is a polygon of 48 corners (the interim, until the kernel's sweep takes
+/// arcs): the engine builds it as one closed solid whose volume is exactly the polygon's area by
+/// its height, within 0.3 per cent of the circle's, and every face named. Only an engine that
+/// extrudes any polygon runs this case.
+pub fn a_round_column_is_a_polygon_solid<E: Engine + Send + 'static>(make: impl Fn() -> E) {
+    let k = kernel(make());
+    // 48 corners on a circle of 450 mm across, each the nearest grid step (this file is a test
+    // and may use floats; construct-columns writes the same ring for the same section).
+    let r = 225.0 * 6400.0_f64;
+    let ring: Vec<[i64; 2]> = (0..48)
+        .map(|k| {
+            let at = f64::from(k) * core::f64::consts::TAU / 48.0;
+            [(r * at.cos()).round() as i64, (r * at.sin()).round() as i64]
+        })
+        .collect();
+    let corners: Vec<Value> = ring.iter().map(|[x, y]| json!([x, y])).collect();
+    let column = recipe(
+        "column",
+        json!({
+            "ring": corners,
+            "height": q0(3000 * 6400),
+            "material": "concrete-regular",
+            "grids": [],
+        }),
+    );
+    let b = built(&k, &column);
+    // The mesh is in whole millimetres, each corner the nearest: the volume the mesh holds is the
+    // polygon's within a corner's rounding, and the circle's within 0.3 per cent.
+    let six = signed_six_volume(&b.displays[0].mesh);
+    let circle: i128 = 6 * 159_043 * 3000;
+    let off = (six - circle).abs();
+    assert!(
+        off * 1000 < circle * 5,
+        "{six} against the circle's {circle}"
+    );
+    assert_eq!(by_role(&b).len(), 2 + 48);
 }
 
 /// A quarter circle of 5 m about the origin, from (5000, 0) anticlockwise to (0, 5000) mm, 3000 mm

@@ -12,8 +12,8 @@
 )]
 
 use construct_warnings::{
-    Insert, InsertError, Model, RULES, Room, RoomState, Severity, Wall, WallError, Warning,
-    overlap_along_length, warnings,
+    Insert, InsertError, Model, RULES, Room, RoomState, Severity, UnjoinedJoint, Wall, WallError,
+    Warning, overlap_along_length, warnings,
 };
 use kit_core::Id;
 
@@ -105,6 +105,25 @@ fn a_room_that_is_not_enclosed_is_a_warning_naming_it() {
         "Room R-7 is not enclosed: the walls round its point do not close"
     );
     assert_eq!(w.identity(), "room.not_enclosed|R-7");
+}
+
+#[test]
+fn an_area_that_is_not_enclosed_is_a_warning_naming_it() {
+    let m = Model {
+        areas: vec![
+            room("A-1", RoomState::NotEnclosed),
+            room("A-2", RoomState::Enclosed),
+        ],
+        ..Model::default()
+    };
+    let list = warnings(&m);
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].kind, "area.not_enclosed");
+    assert_eq!(list[0].elements, [i("A-1")]);
+    assert_eq!(
+        list[0].words,
+        "Room A-1 is not enclosed: the area boundary lines round its point do not close"
+    );
 }
 
 #[test]
@@ -265,17 +284,45 @@ fn every_kind_is_one_entry_with_its_own_name() {
     assert_eq!(
         names,
         [
+            "column.grid_released",
             "dimension.out_of_range",
             "dimension.reference_missing",
             "dimension.reference_parallel",
+            "railing.handrail",
+            "railing.low",
+            "railing.opening",
             "room.not_enclosed",
+            "area.not_enclosed",
             "room.redundant",
             "wall.overlap",
+            "wall.unjoined_at_angle",
             "insert.crosses_joined_wall"
         ]
     );
     assert_eq!(Severity::Warning.word(), "warning");
     assert!(Severity::Notice < Severity::Warning && Severity::Warning < Severity::Error);
+}
+
+/// A joint of a wall at an angle with openings that is built unjoined for now is a warning naming
+/// the wall, then the wall it is joined with, in the words a person reads.
+#[test]
+fn a_joint_built_unjoined_is_a_warning_naming_the_wall_and_the_joint() {
+    let m = Model {
+        unjoined: vec![UnjoinedJoint {
+            wall: i("W-2"),
+            with: i("W-1"),
+        }],
+        ..Model::default()
+    };
+    let list = warnings(&m);
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].identity(), "wall.unjoined_at_angle|W-2|W-1");
+    assert_eq!(list[0].severity, Severity::Warning);
+    assert_eq!(
+        list[0].words,
+        "Wall W-2, at its joint with wall W-1, is joined at an angle with openings: built \
+         unjoined for now"
+    );
 }
 
 #[test]
@@ -529,4 +576,40 @@ fn an_insert_that_is_not_an_interval_on_the_grid_is_refused() {
         InsertError::TooBig
     );
     assert!(new(1, -5, 5).is_ok());
+}
+
+#[test]
+fn what_the_railings_found_is_listed_by_kind_and_a_kind_that_is_not_a_rule_is_not() {
+    let found = |kind: &'static str, railing: &str| Warning {
+        kind,
+        severity: Severity::Error,
+        elements: vec![i(railing)],
+        words: format!("{railing} breaks a limit"),
+    };
+    let model = Model {
+        railings: vec![
+            found("railing.opening", "RL-2"),
+            found("railing.low", "RL-2"),
+            found("railing.low", "RL-1"),
+            found("railing.handrail", "RL-1"),
+            found("railing.no_such_kind", "RL-1"),
+        ],
+        ..Model::default()
+    };
+    let identities: Vec<String> = warnings(&model).iter().map(Warning::identity).collect();
+    assert_eq!(
+        identities,
+        [
+            "railing.handrail|RL-1",
+            "railing.low|RL-1",
+            "railing.low|RL-2",
+            "railing.opening|RL-2"
+        ]
+    );
+    // The table's severity is the one listed, whatever the measurement carried.
+    assert!(
+        warnings(&model)
+            .iter()
+            .all(|w| w.severity == Severity::Warning)
+    );
 }

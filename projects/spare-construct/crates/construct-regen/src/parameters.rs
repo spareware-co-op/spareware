@@ -94,6 +94,8 @@ pub fn has_shape(element: &Element) -> bool {
         && element.kind != construct_schedules::SCHEDULE_KIND
         && element.kind != construct_sheets::SHEET_KIND
         && element.kind != construct_sheets::VIEWPORT_KIND
+        && element.kind != construct_rooms::SCHEME_KIND
+        && element.kind != construct_schedules::PLACEMENT_KIND
         && element.kind != construct_dimensions::DIMENSION_KIND
         && element.kind != construct_dimensions::STYLE_KIND
 }
@@ -874,6 +876,7 @@ pub async fn recipe_at<R: Reader>(
     .and_then(|recipe| crate::walls::filled(&recipe, &context, element, ty.as_ref()))
     .and_then(|recipe| crate::slabs::filled(&recipe, ty.as_ref()))
     .and_then(|recipe| crate::roofs::filled(&recipe, ty.as_ref()))
+    .and_then(|recipe| crate::columns::filled(&recipe, ty.as_ref()))
     .and_then(|recipe| crate::curtains::filled(&recipe, ty.as_ref())))
 }
 
@@ -912,5 +915,6 @@ pub fn reads_records(recipe: &Recipe) -> bool {
         || crate::walls::reads_type(recipe)
         || crate::slabs::reads_type(recipe)
         || crate::roofs::reads_type(recipe)
+        || crate::columns::reads_type(recipe)
         || crate::curtains::reads_type(recipe)
 }

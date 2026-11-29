@@ -37,6 +37,7 @@ function hint() {
   // The tool in use says what to do next (register.hints): the first that answers.
   const told = firstAnswer('hints', (entry) => entry.hint());
   if (told !== undefined) return told;
+  if (late.FLAT_TOOLS.includes(S.tool)) return late.flatHint();
   return 'Click an element to see its data. Drag it to move it: starting to work on it claims it for you.';
 }
 
@@ -158,18 +159,29 @@ function drawPlanNow() {
   let shapes = '';
   // Under the elements (register.layers): the server's picture of the open view, then grids and planes.
   for (const layer of entries('layers')) if (layer.under) shapes += layer.under(scale);
+  // A layer that shows something in place of the plan (register.layers, `replaces`) leaves the elements out.
+  const replaced = entries('layers').some((layer) => layer.replaces?.());
   const ghost = (piece) => {
-    if (piece.shape && levelIdOf(piece.el) === levelOf()) shapes += outlineOf(piece, 'ln fn dsh stack-ghost');
+    if (!replaced && piece.shape && levelIdOf(piece.el) === levelOf()) shapes += outlineOf(piece, 'ln fn dsh stack-ghost');
   };
   for (const pieces of C.linked.values()) for (const piece of pieces.values()) ghost(piece);
   for (const pieces of C.fixed.values()) for (const piece of pieces) ghost(packaged(piece));
 
   // Floors first, then walls, so a door in a wall stays on top and can be picked.
-  const inOrder = [...C.elements.values()].sort((a, b) => drawOrder(a.el) - drawOrder(b.el));
+  const inOrder = replaced ? [] : [...C.elements.values()].sort((a, b) => drawOrder(a.el) - drawOrder(b.el));
   for (const piece of inOrder) {
     const { el: e } = piece;
     const { x, y } = placementOf(e);
     const data = `class="element" data-id="${esc(e.id)}" data-x="${x}" data-y="${y}"`;
+    if (late.hiddenInThisView(e)) continue;
+    if (late.isArea(e)) {
+      shapes += late.areaInPlan(piece, data, scale);
+      continue;
+    }
+    if (late.isRoomLine(e) || late.isAreaLine(e)) {
+      shapes += late.lineInPlan(piece, data);
+      continue;
+    }
     // An element of a tool's own kind is drawn by its tool (register.elements); one marked
     // `unbuilt` (a room) even before it has a shape.
     const unbuilt = entries('elements').find((entry) => entry.unbuilt && entry.inPlan && entry.owns(e));
@@ -207,6 +219,7 @@ function drawPlanNow() {
   }
   // Over the elements: dimensions, then what a tool in use sketches.
   for (const layer of entries('layers')) if (layer.over) shapes += layer.over(scale);
+  shapes += late.lineSketch();
   const underDrawing = C.drawn?.svg && C.drawn.view === C.openView ? ' drawn' : '';
   canvas.innerHTML = `${entries('layers').map((layer) => (layer.note ? layer.note() : '')).join('')}<svg class="dw pan${underDrawing}${S.tool !== 'select' ? ' press' : ''}" viewBox="${viewBox(S.view)}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${esc(view?.name || '')}"><rect class="paper" x="-20000" y="-20000" width="80000" height="80000"/>${shapes}</svg>`;
   for (const entry of C.arriving.splice(0)) {
