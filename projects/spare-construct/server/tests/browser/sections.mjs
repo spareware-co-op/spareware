@@ -212,8 +212,8 @@ export async function runSections(testUrl) {
         const parts = [];
         for (const d of node.declarations) {
           const own = source.slice(d.start, d.end);
-          if (isFunction(d.init) || (isSignIn(d.init) && bindings(d.id).every(mentioned))) kept += `${node.kind} ${own};`;
           if (isSignIn(d.init) && bindings(d.id).every(mentioned)) keptPages.push(...bindings(d.id));
+          if (isFunction(d.init) || (isSignIn(d.init) && bindings(d.id).every(mentioned))) kept += `${node.kind} ${own};`;
           else for (const name of bindings(d.id)) parts.push(`${name} = __sections.kept[${JSON.stringify(name)}]`);
         }
         if (parts.length) kept += `let ${parts.join(', ')};`;
