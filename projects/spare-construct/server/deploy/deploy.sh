@@ -29,7 +29,7 @@ git -C "$root" archive HEAD Cargo.toml rust-toolchain.toml projects/spare-constr
   projects/spare-construct/demo/index.html projects/spare-construct/demo/workshop \
   projects/kit/crates projects/kit/services \
   projects/engines/crates projects/engines/geometry/crates \
-  projects/engines/geometry/geom-solidcore design/ribbon \
+  projects/engines/geometry/geom-solidcore design/ribbon design/vendor \
   | "${ssh[@]}" 'sudo tar -x -C /opt/spare-stack/src'
 "${ssh[@]}" 'sudo tee /etc/spare-stack/owner.env >/dev/null && sudo chmod 600 /etc/spare-stack/owner.env' \
   <"$settings"
