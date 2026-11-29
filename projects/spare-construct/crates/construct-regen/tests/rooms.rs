@@ -1155,7 +1155,7 @@ fn in_plan(built: Result<([i64; 3], [i64; 3]), String>) -> Result<([i64; 2], [i6
 /// enclosed. Raised again, enclosed again.
 #[tokio::test]
 async fn a_wall_based_one_level_down_reaching_up_through_the_rooms_height_bounds_it() {
-    let stack = Stack::new().await;
+    let mut stack = Stack::new().await;
     for wall in [
         wall_on("L-1", 0, "W-S", [0, 0], [4000, 0], 2700),
         wall_on("L-1", 0, "W-E", [4000, 0], [4000, 3000], 2700),
@@ -1172,6 +1172,11 @@ async fn a_wall_based_one_level_down_reaching_up_through_the_rooms_height_bounds
     );
     assert_eq!(area(&stack.room(&upstairs).await), Ok(mm2(3800 * 2800)));
     assert!(stack.reads("R-1").await.contains(&"W-W".to_owned()));
+
+    // A regenerator that holds nothing of the document (a server just started) finds the room
+    // again all the same: how high the wall stood is read from its built row.
+    stack.regen = Regenerator::new(stack.store.clone(), MemoryFiles::default(), Arc::new(Boxes))
+        .with_bounds(bounds());
 
     // Cut to 3000 mm it ends at L-1: below the room's height, it bounds nothing there.
     stack
