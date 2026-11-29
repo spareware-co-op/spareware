@@ -457,7 +457,8 @@ impl<K: Kv, F: FileStore> Service<K, F> {
             geometry.clone(),
             clock.clone(),
         );
-        let regen = Regenerator::new(kv.clone(), files.clone(), geometry);
+        let regen = Regenerator::new(kv.clone(), files.clone(), geometry)
+            .with_bounds(cloud::Tools::bounds());
         Self {
             kv,
             access,
@@ -911,6 +912,16 @@ impl<K: Kv, F: FileStore> Service<K, F> {
                 view.parameters.extend(area.rows());
             }
         }
+        // Its Room Bounding, for an element that can bound rooms: by every tool's defaults.
+        view.bounding = construct_regen::rooms::bounding_view(
+            &mut snapshot,
+            project,
+            model,
+            &record,
+            records::At::Now,
+            &cloud::Tools::bounds(),
+        )
+        .await?;
         // A column's height, section area, volume and mass, worked out from its type and levels.
         view.parameters.extend(
             construct_regen::columns::view_rows(

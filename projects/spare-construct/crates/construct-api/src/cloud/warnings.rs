@@ -76,7 +76,7 @@ pub async fn read_warnings<R: Reader>(
     let at = At::Now;
     let mut model = Model::default();
     // The document read once: every wall's plan and every room's loop are worked out from it.
-    let mut read = Plan::read(reader, project, document, at).await?;
+    let mut read = Plan::read(reader, project, document, at, Tools::bounds()).await?;
     let mut walls: Vec<Element> = read.walls.all().chain(read.boxes.all()).cloned().collect();
     walls.sort_by(|a, b| a.id.cmp(&b.id));
     for wall in walls {

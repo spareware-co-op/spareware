@@ -78,7 +78,8 @@ impl Stack {
         let commands = ProjectCommands::new(store.clone(), access, CLAIM_MS, Boxes.edition());
         let clock = Arc::new(Fixed(AtomicU64::new(1_000_000)));
         let orderers = Orderers::new(store.clone(), Arc::new(commands), clock.clone(), 50);
-        let regen = Regenerator::new(store.clone(), files, Arc::new(Boxes));
+        let regen = Regenerator::new(store.clone(), files, Arc::new(Boxes))
+            .with_bounds(construct_api::cloud::Tools::bounds());
         let mut txn = store.begin().await.unwrap();
         let project = Project {
             id: i("p"),

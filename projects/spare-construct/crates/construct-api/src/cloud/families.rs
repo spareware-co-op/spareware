@@ -109,6 +109,21 @@ pub struct FamilyTool;
 
 impl Tool for FamilyTool {
     const NAME: &'static str = "family";
+    // Placed families bound no room unless a person says so (job 6.3b).
+    const ROOM_BOUNDING: &'static [construct_rooms::Bounding] = &[
+        construct_rooms::Bounding {
+            category: construct_categories::DOORS,
+            default: false,
+        },
+        construct_rooms::Bounding {
+            category: construct_categories::WINDOWS,
+            default: false,
+        },
+        construct_rooms::Bounding {
+            category: construct_categories::GENERIC_MODELS,
+            default: false,
+        },
+    ];
     const COMMANDS: &'static [&'static str] = &COMMANDS;
     const GUARDS: &'static [&'static str] = &[ElementTool::NAME, HostingTool::NAME];
 

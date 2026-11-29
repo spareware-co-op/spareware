@@ -1160,7 +1160,8 @@ async fn every_stored_shape_matches_its_recipe_after_the_seed() {
         stack.store.clone(),
         stack.files.clone(),
         construct_regen::geometry(),
-    );
+    )
+    .with_bounds(construct_api::cloud::Tools::bounds());
     assert_eq!(regen.verify(&i("example-1")).await.unwrap(), 26);
 }
 
@@ -1268,7 +1269,8 @@ async fn a_layered_wall_drawn_by_command_is_built_from_its_type() {
         stack.store.clone(),
         stack.files.clone(),
         construct_regen::geometry(),
-    );
+    )
+    .with_bounds(construct_api::cloud::Tools::bounds());
     // The seed's shapes (the site setout's five grids among them) and what this test drew.
     assert_eq!(regen.verify(&project).await.unwrap(), 28);
 }

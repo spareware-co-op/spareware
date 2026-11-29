@@ -25,12 +25,17 @@
 //!   its scheme's area boundary lines, and measures [`Flat`] ([`assess_flat`]).
 //! - [`volume`]: [`net_volume`], a room's volume with the floors in its space taken out
 //!   ([`Slab`]), exactly.
+//! - [`bounding`]: room bounding, yes or no, on every element that can enclose space (job 6.3b):
+//!   [`Bounding`] (what a tool declares of a category), [`Bounds`] (every tool's declarations,
+//!   handed to whatever reads rooms), [`Setting`] and [`Source`] (whether an element bounds, from
+//!   its own choice, its type's or its category's), [`own_of`] and [`with_own`] ([`BOUNDING_KEY`]).
 //! - [`error`]: [`RoomError`], every refusal as a value, with the code a build failure is filed
 //!   under.
 //!
 //! Promises: every result is exact on the kernel's grid (corners are grid points, areas whole
 //! square steps, volumes whole cubic steps); nothing is rounded but each perimeter edge, to the
-//! nearest step, as a floor's; no float is stored or computed; the same walls and point give the
+//! nearest step, as a floor's, and a corner where two faces cross between grid points, once, to
+//! the nearest step, with the area of its loop (job 6.3b); no float is stored or computed; the same walls and point give the
 //! same answer and bytes; nothing panics. Depends on construct-model, construct-levels,
 //! construct-params, construct-categories, construct-types, kit-core and dashu (exact rationals).
 //! Nothing here builds a shape: construct-regen's `rooms` module reads the walls and fills the
@@ -50,6 +55,7 @@
 //! polygon, at any angle.
 
 pub mod area;
+pub mod bounding;
 pub mod error;
 mod exact;
 pub mod line;
@@ -64,6 +70,7 @@ pub use area::{
     at_of as area_at_of, filled_area, is_area, is_area_recipe, is_scheme, lines_arg, measure_of,
     number_of as area_number_of, reads_lines, scheme_record,
 };
+pub use bounding::{BOUNDING_KEY, Bounding, Bounds, Setting, Source, own_of, with_own};
 pub use error::RoomError;
 pub use line::{
     AREA_LINE_KIND, AREA_LINE_OP, FROM_ARG, LINE_OP_VERSION, LineKind, ROOM_LINE_KIND,

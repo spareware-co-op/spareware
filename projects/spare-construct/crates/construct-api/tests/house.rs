@@ -99,7 +99,8 @@ impl Stack {
         let commands = ProjectCommands::new(store.clone(), access, 30_000, geometry.edition());
         let clock = Arc::new(Fixed(AtomicU64::new(1_000_000)));
         let orderers = Orderers::new(store.clone(), Arc::new(commands), clock.clone(), 50);
-        let regen = Regenerator::new(store.clone(), MemoryFiles::default(), geometry);
+        let regen = Regenerator::new(store.clone(), MemoryFiles::default(), geometry)
+            .with_bounds(construct_api::cloud::Tools::bounds());
         let mut txn = store.begin().await.unwrap();
         let project = Project {
             id: i("p"),
@@ -386,7 +387,8 @@ async fn the_house_has_its_numbers(stack: &Stack) {
     // 19 135 mm; up to First, 3000 high: volume 21 950 625 x 3000 = 65 851 875 000 mm3.
     let room = stack.document().await.remove(&i("Rm-1")).unwrap();
     let mut snapshot = stack.store.snapshot().await.unwrap();
-    let outcome = found_at(&mut snapshot, &i("p"), &i(DOCUMENT), &room, At::Now)
+    let bounds = construct_api::cloud::Tools::bounds();
+    let outcome = found_at(&mut snapshot, &i("p"), &i(DOCUMENT), &room, At::Now, bounds)
         .await
         .unwrap()
         .unwrap();

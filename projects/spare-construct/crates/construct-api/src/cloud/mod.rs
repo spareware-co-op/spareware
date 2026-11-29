@@ -51,6 +51,8 @@
 //!   person's own line styles, and the listing of a view's items, through the same log.
 //! - [`modify`]: moving, copying, turning, mirroring and arraying a selection, hosted elements
 //!   with their hosts, through the same log.
+//! - [`bounding`]: an element's and a type's Room Bounding, yes or no (job 6.3b), through the
+//!   same log.
 //! - [`undo`]: undo and redo, as new entries in the same log that reverse a person's own steps.
 //! - [`transaction`]: every command fully applies or fully rolls back.
 //! - [`spaces`]: models, packages, bridges and links.
@@ -60,6 +62,7 @@
 
 pub mod access;
 pub mod areas;
+pub mod bounding;
 pub mod ceilings;
 pub mod columns;
 pub mod commands;
@@ -128,4 +131,5 @@ tool::tools! {
     curtains::CurtainTool,
     areas::AreaTool,
     modify::ModifyTool,
+    bounding::BoundingTool,
 }
