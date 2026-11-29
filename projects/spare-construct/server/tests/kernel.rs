@@ -261,6 +261,16 @@ fn a_family_that_does_not_fit_is_refused_with_a_reason() {
 }
 
 #[test]
+fn an_opening_at_its_walls_edge_cuts_it_clean_through() {
+    kernel_suite::an_opening_at_its_walls_edge_cuts_it_clean_through(engine, true);
+}
+
+#[test]
+fn an_opening_at_a_layered_walls_edge_cuts_every_layer() {
+    kernel_suite::an_opening_at_a_layered_walls_edge_cuts_every_layer(engine, true);
+}
+
+#[test]
 fn the_engine_keeps_a_sliver_within_its_tolerance() {
     kernel_suite::the_engine_keeps_a_sliver_within_its_tolerance(engine());
 }
