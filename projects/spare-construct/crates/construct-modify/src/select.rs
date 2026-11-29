@@ -75,6 +75,7 @@ fn record<'a>(document: &'a BTreeMap<Id, Element>, id: &Id) -> Result<&'a Elemen
 fn pieces(
     document: &BTreeMap<Id, Element>,
     selection: &[Id],
+    sense: &dyn Sense,
 ) -> Result<BTreeMap<Id, Role>, ModifyError> {
     if selection.is_empty() {
         return Err(ModifyError::Nothing);
@@ -83,6 +84,11 @@ fn pieces(
     let mut roles = BTreeMap::new();
     for id in &named {
         let found = record(document, id)?;
+        // A record of a kind its own crate moves (Sense::owns) is moved as itself.
+        if sense.owns(found) {
+            roles.insert((*id).clone(), Role::Own);
+            continue;
+        }
         let role = match kinds::what(found)? {
             What::OnFace(hosting) | What::InPlan(hosting) => {
                 if named.contains(hosting.host()) {
@@ -180,7 +186,7 @@ pub fn plan(
     request: &Request,
     sense: &dyn Sense,
 ) -> Result<Plan, ModifyError> {
-    let roles = pieces(document, selection)?;
+    let roles = pieces(document, selection, sense)?;
     match request {
         Request::Move(motion) => moved(document, &roles, motion, sense),
         Request::Copy(copies) => copied(document, &roles, copies, sense),

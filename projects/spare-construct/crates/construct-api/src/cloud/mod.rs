@@ -44,10 +44,12 @@
 //! - [`schedules`]: making and changing schedules (a category, fields, filters, sorting), and the
 //!   read of their rows, through the same log.
 //! - [`sheets`]: sheets, the viewports on them and their alignments, through the same log.
-//! - [`modify`]: moving, copying, turning, mirroring and arraying a selection, hosted elements
-//!   with their hosts, through the same log.
 //! - [`dimensions`]: linear dimensions bound to references, and the listing of a view's dimensions
 //!   with their values worked out, through the same log.
+//! - [`detailing`]: detail lines, filled regions, detail components and spot slopes in a view, and a
+//!   person's own line styles, and the listing of a view's items, through the same log.
+//! - [`modify`]: moving, copying, turning, mirroring and arraying a selection, hosted elements
+//!   with their hosts, through the same log.
 //! - [`undo`]: undo and redo, as new entries in the same log that reverse a person's own steps.
 //! - [`transaction`]: every command fully applies or fully rolls back.
 //! - [`spaces`]: models, packages, bridges and links.
@@ -61,6 +63,7 @@ pub mod ceilings;
 pub mod columns;
 pub mod commands;
 pub mod curtains;
+pub mod detailing;
 pub mod dimensions;
 pub mod directory;
 pub mod elements;
@@ -105,6 +108,7 @@ tool::tools! {
     schedules::ScheduleTool,
     dimensions::DimensionTool,
     sheets::SheetTool,
+    detailing::DetailTool,
     families::FamilyTool,
     loading::LoadingTool,
     openings::OpeningTool,

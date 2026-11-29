@@ -6,9 +6,10 @@
 //! kinds; the table below lists them by name, and the job that adds a kind adds its line here.
 
 use crate::{
-    AREAS, CEILINGS, COLUMNS, CURTAIN_WALLS, CategoryError, CategoryId, DIMENSIONS, DOORS, FLOORS,
-    GENERIC_MODELS, GRIDS, LEVELS, OPENINGS, RAILINGS, REFERENCE_PLANES, ROOFS, ROOMS, SCHEDULES,
-    SHEETS, STAIRS, VIEWPORTS, VIEWS, WALLS,
+    AREAS, CEILINGS, COLUMNS, CURTAIN_WALLS, CategoryError, CategoryId, DETAIL_COMPONENTS,
+    DETAIL_LINES, DIMENSIONS, DOORS, FILLED_REGIONS, FLOORS, GENERIC_MODELS, GRIDS, LEVELS,
+    MASKING_REGIONS, OPENINGS, RAILINGS, REFERENCE_PLANES, ROOFS, ROOMS, SCHEDULES, SHEETS,
+    SPOT_DIMENSIONS, STAIRS, VIEWPORTS, VIEWS, WALLS,
 };
 
 /// Every element kind that exists, with its category, sorted by kind name.
@@ -23,6 +24,13 @@ const KINDS: &[(&str, CategoryId)] = &[
     ("block", GENERIC_MODELS),
     ("ceiling", CEILINGS),
     ("column", COLUMNS),
+    ("detail.component", DETAIL_COMPONENTS),
+    ("detail.line", DETAIL_LINES),
+    ("detail.linestyle", DETAIL_LINES),
+    ("detail.masking", MASKING_REGIONS),
+    ("detail.region", FILLED_REGIONS),
+    ("detail.repeat", DETAIL_COMPONENTS),
+    ("detail.slope", SPOT_DIMENSIONS),
     ("dimension", DIMENSIONS),
     ("dimension.style", DIMENSIONS),
     ("door.single", DOORS),

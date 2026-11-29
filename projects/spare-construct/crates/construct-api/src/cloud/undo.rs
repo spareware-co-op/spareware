@@ -506,6 +506,10 @@ pub async fn apply<T: Txn>(
     if let Err(why) = Tools::undo_rules(txn, project, document, &written, &deleted, whole).await? {
         return Ok(Err(format!("{CANNOT}{why}")));
     }
+    // Nor a detail item in a view that is not there, or one that does not read.
+    if let Err(why) = detailing::undo_rules(txn, project, document, &written, &deleted).await? {
+        return Ok(Err(format!("{CANNOT}{why}")));
+    }
     Ok(Ok(Applied {
         changes,
         claims: taken,

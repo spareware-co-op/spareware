@@ -196,6 +196,15 @@ impl SlopeArrow {
         self.rise
     }
 
+    /// The height change along the arrow as a ratio `(num, den)`, `den` above zero: the top face is
+    /// `at_tail + num * ((p - tail) . (head - tail)) / den` high at `p`, in grid steps, exactly
+    /// (what [`SlopeArrow::height_at`] gives when that is a whole number of steps). A spot slope
+    /// reads its plane from it.
+    #[must_use]
+    pub fn gradient(&self) -> (i128, i128) {
+        (self.num, self.den)
+    }
+
     /// The top face's height at `p` in grid steps, when it is a whole number of them.
     #[must_use]
     pub fn height_at(&self, p: Point) -> Option<i64> {

@@ -36,3 +36,8 @@ import './views/sectionview.js';
 import './views/section.js';
 import './views/elevation.js';
 import './help/report.js';
+import './annotate/detail.js';
+import './annotate/line.js';
+import './annotate/region.js';
+import './annotate/detail-component.js';
+import './annotate/slope.js';

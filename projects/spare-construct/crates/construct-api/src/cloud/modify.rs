@@ -37,6 +37,9 @@
 //! rules ([`hosting::fit`]). A hosted element whose record is written takes the placement that
 //! fit gives it, as `hosted.move` writes one.
 //!
+//! A view's detail items (lines, regions, components, spot slopes) are moved by the same commands,
+//! each by construct-detailing's [`construct_detailing::moved`]; a component is not mirrored.
+//!
 //! Geometry only through the kernel's interface as it stands: nothing here builds a shape; the
 //! fit is the builder's rules asked without the engine. Nothing reads a clock or a random number:
 //! the claim's time is the orderer's. Not here yet (the second half): the page's tools.
@@ -277,6 +280,15 @@ impl Sense for Answers<'_> {
             .ok_or_else(|| format!("its family {} is not in the library", instance.family))?;
         hands_of(&recipe, &instance)
     }
+
+    // A view's detail items are moved by their own crate, which depends on construct-modify.
+    fn owns(&self, record: &Element) -> bool {
+        construct_detailing::is_item(record)
+    }
+
+    fn elsewhere(&self, record: &Element, motion: &Motion) -> Result<Element, String> {
+        construct_detailing::moved(record, motion)
+    }
 }
 
 /// The edition a document records.
@@ -487,6 +499,10 @@ async fn buildable<T: Txn>(
     record: &Element,
 ) -> Result<Result<(), String>, StoreError> {
     if construct_grids::is_datum_kind(&record.kind) || construct_openings::is_void(&record.recipe) {
+        return Ok(Ok(()));
+    }
+    // A detail item has no shape to build: moved by its own writer, it was read back whole there.
+    if construct_detailing::is_item(record) {
         return Ok(Ok(()));
     }
     if construct_rooms::is_room(record) {

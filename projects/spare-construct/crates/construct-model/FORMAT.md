@@ -503,6 +503,11 @@ The element, parameter, type, hosting, family, level, wall, grid and reference p
 | `dimension.style.create` | `style`, `name`, optional `from` (default the first built-in style), and any of `marker`, `text_place`, `length` (`{"unit","places"}` or null), `angle_places` (or null), `gap`, `extension`, `height` (paper lengths), `centre_mark` | A dimension style record. Refused: a built-in style's ID, an ID taken, a name another style has, case aside, a look out of range |
 | `dimension.style.change` | `style`, and any of `name` and the fields above | The style; a built-in style is not changed |
 | `dimension.style.delete` | `style` | Its pointer goes; refused while a dimension is in it, and for a built-in style |
+| `modify.move` | `elements` (element IDs), `by` (`[x, y]`, typed lengths) | Each element moved by `by` in plan ("Modify", below); what it hosts follows it |
+| `modify.copy` | `elements`, `by`, `copy` (a fresh key) | A copy of each, `by` away, with what each hosts, the copies' IDs made from the key |
+| `modify.rotate` | `elements`, `about` (`[x, y]`), `angle` (typed, any angle, such as `90°` or `37.5°`) or `from` and `to` (two directions, `[x, y]`), `copy` (optional) | Each turned about `about`; with `copy`, a turned copy of each instead |
+| `modify.mirror` | `elements`, `line` (two points `[x, y]`), `copy` (optional) | Each mirrored about the line; with `copy`, a mirrored copy of each instead |
+| `modify.array` | `elements`, `copy`, `count` (how many in all, the originals counted), and `spacing` or `span` (`[x, y]`: between neighbours, or to the last), or `about` with `angle` or `sweep` (a sweep of a full turn spreads them evenly round) | `count - 1` copies of each, in a row or round `about`, each a plain element worked out from the originals |
 | `edit.undo` | none (`{}`) | Every piece the person's last step changed, put back as it was before it (below) |
 | `edit.redo` | none (`{}`) | Every piece the person's last undo changed, put back: the undo of that undo |
 
