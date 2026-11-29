@@ -30,7 +30,10 @@
 //! its two faces that is (the decision note). A wall's opening (a door, a window) does not break
 //! the loop: the wall's outline is read whole. The answer is given anticlockwise for the outer
 //! loop and clockwise for each hole, each corner a grid point with the wall whose face runs from
-//! it; a corner off the grid is refused, never rounded ([`RoomError::OffGrid`]).
+//! it. Where two faces cross between grid points (two walls at angles that are not a whole number
+//! of steps apart, a line at any angle), the corner is rounded once, to the nearest grid step (a
+//! half up), and [`Found::rounded`] says so: the area is then rounded once too (job 6.3b; until
+//! then a corner between two walls was refused).
 //!
 //! A separation line (job 6.3) is a [`Bound`] of a different kind: a segment with no thickness
 //! ([`Outline::Line`]). It is two-sided: both of its directions are kept as pieces, so the open
@@ -97,10 +100,9 @@ pub struct Found {
     pub holes: Vec<Vec<Corner>>,
     /// Every wall that bounds the room, by ID, ascending.
     pub walls: BTreeSet<Id>,
-    /// Whether a corner where a line meets a wall's face (or another line) was off the grid and
-    /// was rounded, once, to the nearest grid step: the area's twice-area may then be odd, and the
-    /// measures round it once ([`crate::measure_flat`]). Never set for a corner between walls
-    /// only, which is refused.
+    /// Whether a corner where two faces cross (two walls', a wall's and a line's, or two lines')
+    /// was off the grid and was rounded, once, to the nearest grid step: the area's twice-area may
+    /// then be odd, and the measures round it once ([`crate::measure_flat`]).
     pub rounded: bool,
 }
 
@@ -454,28 +456,18 @@ fn turned(rings: &[Ring], pieces: &[Piece], cycle: &[usize]) -> Result<Vec<(Pt, 
     Ok(corners)
 }
 
-/// The loop's corners on the grid, or the refusal naming the walls at the first one off it. A
-/// corner off the grid where one of the two faces is a line in `lines` is rounded once to the
-/// nearest grid step instead (the second answer is whether any was), for a line may run at any
-/// angle; one between walls only is refused.
-fn on_grid(corners: &[(Pt, Id)], lines: &BTreeSet<Id>) -> Result<(Vec<Corner>, bool), RoomError> {
-    let n = corners.len();
-    let mut out = Vec::with_capacity(n);
+/// The loop's corners on the grid: a corner off it, where two faces cross between grid points,
+/// rounded once to the nearest grid step (the second answer is whether any was), whichever faces
+/// cross there. Walls at any angle meet where their faces meet, and so do lines.
+fn on_grid(corners: &[(Pt, Id)]) -> Result<(Vec<Corner>, bool), RoomError> {
+    let mut out = Vec::with_capacity(corners.len());
     let mut rounded = false;
-    for (k, (at, wall)) in corners.iter().enumerate() {
-        let before = corners
-            .get(k.checked_sub(1).unwrap_or(n.saturating_sub(1)))
-            .map(|c| c.1.clone());
+    for (at, wall) in corners {
         let at = if let Some(at) = at.on_grid() {
             at
-        } else if lines.contains(wall) || before.as_ref().is_some_and(|b| lines.contains(b)) {
+        } else {
             rounded = true;
             at.nearest_grid().ok_or(RoomError::TooBig)?
-        } else {
-            let mut walls: Vec<Id> = before.into_iter().chain([wall.clone()]).collect();
-            walls.sort();
-            walls.dedup();
-            return Err(RoomError::OffGrid { walls });
         };
         out.push(Corner {
             at,
@@ -492,9 +484,9 @@ fn on_grid(corners: &[(Pt, Id)], lines: &BTreeSet<Id>) -> Result<(Vec<Corner>, b
 /// [`RoomError::CurvedWall`] for a curved wall among them; [`RoomError::NoOutline`] for an
 /// outline of fewer than three corners or no area; [`RoomError::TooBig`] beyond the grid;
 /// [`RoomError::PointInWall`] for a point inside or on a wall's outline, [`RoomError::PointOnLine`]
-/// for one on a line; [`RoomError::OffGrid`]
-/// for a corner of the room off the grid; [`RoomError::Inconsistent`] only if the search's own
-/// loops do not close, which they always do.
+/// for one on a line; [`RoomError::Inconsistent`] only if the search's own loops do not close,
+/// which they always do. A corner of the room off the grid is no refusal: it is rounded once
+/// ([`Found::rounded`]).
 pub fn find(bounds: &[Bound], at: [i64; 2]) -> Result<Option<Found>, RoomError> {
     if at.iter().any(|v| v.unsigned_abs() > LIMIT.unsigned_abs()) {
         return Err(RoomError::TooBig);
@@ -543,11 +535,6 @@ pub fn find(bounds: &[Bound], at: [i64; 2]) -> Result<Option<Found>, RoomError> 
     };
     let outer_cycle = cycles.get(room).ok_or(RoomError::Inconsistent)?;
     take(outer_cycle);
-    let lines: BTreeSet<Id> = rings
-        .iter()
-        .filter(|ring| ring.line)
-        .map(|ring| ring.wall.clone())
-        .collect();
     let mut rounded = false;
     let mut holes = Vec::new();
     for (k, ring) in &anticlockwise {
@@ -557,13 +544,13 @@ pub fn find(bounds: &[Bound], at: [i64; 2]) -> Result<Option<Found>, RoomError> 
         if innermost(&a.mid(b), &clockwise) == Some(room) {
             let cycle = cycles.get(*k).ok_or(RoomError::Inconsistent)?;
             take(cycle);
-            let (hole, was) = on_grid(&turned(&rings, &pieces, cycle)?, &lines)?;
+            let (hole, was) = on_grid(&turned(&rings, &pieces, cycle)?)?;
             rounded |= was;
             holes.push(hole);
         }
     }
     holes.sort_by(|a, b| a.first().map(|c| c.at).cmp(&b.first().map(|c| c.at)));
-    let (outer, was) = on_grid(&turned(&rings, &pieces, outer_cycle)?, &lines)?;
+    let (outer, was) = on_grid(&turned(&rings, &pieces, outer_cycle)?)?;
     rounded |= was;
     Ok(Some(Found {
         outer,

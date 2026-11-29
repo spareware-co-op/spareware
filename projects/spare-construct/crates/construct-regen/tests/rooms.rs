@@ -33,7 +33,7 @@ use construct_regen::stand_in::Boxes;
 use construct_regen::wall_plan::Layered;
 use construct_regen::walls::{self, type_arg};
 use construct_regen::{hosting, joins, rooms};
-use construct_rooms::{Bound, Limit, Outcome as Room, Outline, room_record};
+use construct_rooms::{Bound, Bounding, Bounds, Limit, Outcome as Room, Outline, room_record};
 use construct_walls::{
     FLIPPED, LOCATION_LINE, LocationLine, default_wall_types, location_line_value,
 };
@@ -56,6 +56,18 @@ const VENEER: &str = "wall-brick-veneer-90";
 /// The defaults' 115 mm partition: 12.5 mm linings either side of a 90 mm timber stud.
 const STUD: &str = "wall-partition-stud-90";
 const MM: i64 = 6400;
+
+/// The room bounding a server's tools declare for walls (construct-api's, job 6.3b): this crate
+/// knows no tool, so its tests declare the one they build with.
+const WALLS_BOUND: &[Bounding] = &[Bounding {
+    category: WALLS,
+    default: true,
+}];
+const DECLARED: &[(&str, &[Bounding])] = &[("wall", WALLS_BOUND)];
+
+fn bounds() -> Bounds {
+    Bounds::new(DECLARED)
+}
 
 fn i(text: &str) -> Id {
     Id::parse(text).unwrap()
@@ -165,7 +177,8 @@ impl Stack {
     async fn new() -> Self {
         let store = Memory::new();
         let orderers = Orderers::new(store.clone(), Arc::new(Puts), Arc::new(Fixed), 50);
-        let regen = Regenerator::new(store.clone(), MemoryFiles::default(), Arc::new(Boxes));
+        let regen = Regenerator::new(store.clone(), MemoryFiles::default(), Arc::new(Boxes))
+            .with_bounds(bounds());
         let stack = Self {
             store,
             orderers,
@@ -282,18 +295,32 @@ impl Stack {
     /// The walls of level L-0 as a room reads them now.
     async fn bounds_on(&self) -> Vec<Bound> {
         let mut snapshot = self.store.snapshot().await.unwrap();
-        rooms::bounds_on(&mut snapshot, &i(PROJECT), &i(DOCUMENT), &i("L-0"), At::Now)
-            .await
-            .unwrap()
+        rooms::bounds_on(
+            &mut snapshot,
+            &i(PROJECT),
+            &i(DOCUMENT),
+            &i("L-0"),
+            At::Now,
+            bounds(),
+        )
+        .await
+        .unwrap()
     }
 
     /// What becomes of a room as the document stands now.
     async fn room(&self, record: &Element) -> Room {
         let mut snapshot = self.store.snapshot().await.unwrap();
-        rooms::found_at(&mut snapshot, &i(PROJECT), &i(DOCUMENT), record, At::Now)
-            .await
-            .unwrap()
-            .unwrap()
+        rooms::found_at(
+            &mut snapshot,
+            &i(PROJECT),
+            &i(DOCUMENT),
+            record,
+            At::Now,
+            bounds(),
+        )
+        .await
+        .unwrap()
+        .unwrap()
     }
 }
 

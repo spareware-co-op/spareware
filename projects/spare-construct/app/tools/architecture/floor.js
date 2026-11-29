@@ -13,6 +13,7 @@ import {
 import { heldClaim, hint, queueDraw, snap, toModel } from '../../core/plan.js';
 import { levelName, modelLevels } from '../project/levels.js';
 import { colourOf, materialName } from './wall.js';
+import { boundingRows } from './room-bounding.js';
 
 // --- The floor tool, and a floor in the plan and the properties palette ---
 // A floor is drawn from a boundary sketched by clicks in the plan: its edge, a closed loop of
@@ -344,6 +345,7 @@ function floorProperties(piece) {
   html += floorShapeHtml(piece);
   // Its top face's shape edits: the floor-shape module's part (job 14.15).
   html += late.floorTopHtml?.(piece) ?? '';
+  html += boundingRows(piece);
   if (view?.parameters.some((p) => p.from !== READ_ONLY)) html += parametersTable(view);
   if (view) {
     html += readOnlyTable(view);

@@ -12,6 +12,7 @@ import { heldClaim, hint, snap } from '../../core/plan.js';
 import { levelName, modelLevels } from '../project/levels.js';
 import { materialName, onWall, wallTop } from './wall.js';
 import { readOnlyTable } from './floor.js';
+import { boundingRows } from './room-bounding.js';
 
 // --- Curtain walls: the Curtain Wall tool, a curtain wall in the plan and its properties ---
 // A curtain wall is drawn between two clicked points, as a wall is, from the plan's level to the
@@ -384,6 +385,7 @@ function curtainProperties(piece) {
   if (!shape) html += prow('Shape', esc(failed?.message || 'Not built yet'));
   html += `${prow('Claimed by', claim ? esc(claim.name) : 'Nobody')}</table>`;
   html += problem('curtain-edit');
+  html += boundingRows(piece);
   if (view) html += readOnlyTable(view);
   if (editable) html += curtainGrid(piece, view, types);
   if (view) html += '<div class="pad"><button class="btn sm" data-act="stacktypes">Types…</button> <button class="btn sm" data-act="stackparams">Project parameters…</button></div>';

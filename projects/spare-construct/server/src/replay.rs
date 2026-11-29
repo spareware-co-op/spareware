@@ -333,7 +333,9 @@ async fn built<R: Reader>(
     };
     let at = At::Now;
     let recipe = if construct_regen::rooms::is_room(&record) {
-        match construct_regen::rooms::worked_at(reader, project, model, &record, at).await? {
+        let bounds = construct_api::cloud::Tools::bounds();
+        match construct_regen::rooms::worked_at(reader, project, model, &record, at, bounds).await?
+        {
             Ok(worked) => worked.0,
             Err(failed) => Err(failed),
         }

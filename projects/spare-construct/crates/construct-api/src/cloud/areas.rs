@@ -400,8 +400,9 @@ async fn line_pick<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
     let Some(level) = construct_regen::rooms::level_of(&wall_record) else {
         return Ok(Err(format!("{} stands on no level.", wall_record.name)));
     };
+    // A face is picked from any wall, whether it bounds rooms or not: walls bound no area.
     let bounds =
-        construct_regen::rooms::bounds_on(run.txn, run.project, run.document, &level, At::Now)
+        construct_regen::rooms::walls_on(run.txn, run.project, run.document, &level, At::Now)
             .await?;
     let outline = bounds.into_iter().find_map(|bound| match bound.outline {
         construct_rooms::Outline::Polygon(corners) if bound.wall == wall => Some(corners),
