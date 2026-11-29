@@ -492,8 +492,9 @@ async function loadPieces(model = C.model?.id, into = C.elements) {
 // page notes the log number of the last change it applied to each piece, a deletion included, in
 // each map of pieces (the open model's, each linked model's, each model's grids and planes), and a
 // load that a later change has overtaken is dropped: a piece deleted meanwhile stays deleted, and
-// an older record never replaces a newer one. (A curtain wall Anna deleted came back on a slow
-// runner when the record of Ben's redo, asked for before her delete, came after it.)
+// an older record never replaces a newer one (a move applied meanwhile is not undone by it).
+// (A curtain wall Anna deleted came back on a slow runner when the record of Ben's redo, asked
+// for before her delete, came after it.)
 const changedAt = new WeakMap();
 
 /** Notes that this page applied a change of piece `id` in `into` at log number `seq`. */
@@ -506,32 +507,7 @@ function noteChange(into, id, seq) {
 /** Whether this page has applied a change of piece `id` in `into` after log number `seq`. */
 const overtaken = (into, id, seq) => (changedAt.get(into)?.get(id) ?? 0) > seq;
 
-// The loads on their way, by piece, in each map of pieces. A move is applied to the record the page
-// holds; while a load of a newer record is on its way, the held one is not that record, so a move
-// then loads the moved record whole instead (`loadingNow`).
-const loadsIn = new WeakMap();
-
-/** Whether a load of piece `id` into `into` is on its way. */
-const loadingNow = (into, id) => (loadsIn.get(into)?.get(id) ?? 0) > 0;
-
-function countLoad(into, id, by) {
-  if (!loadsIn.has(into)) loadsIn.set(into, new Map());
-  const loads = loadsIn.get(into);
-  const now = (loads.get(id) ?? 0) + by;
-  if (now > 0) loads.set(id, now);
-  else loads.delete(id);
-}
-
 async function loadPiece(model, id, hash, seq, into, mine = false) {
-  countLoad(into, id, 1);
-  try {
-    await loadRecord(model, id, hash, seq, into, mine);
-  } finally {
-    countLoad(into, id, -1);
-  }
-}
-
-async function loadRecord(model, id, hash, seq, into, mine) {
   const record = await api(`${modelUrl(model)}/record/${hash}`);
   if (overtaken(into, id, seq)) return;
   // A type or the parameter table has no place in the plan: the properties palette reads them.
@@ -609,6 +585,6 @@ async function followTheLevel() {
 export {
   LAYERED, STEPS_PER_MM, alongOn, applying, around, buildHostAgain, buildOn, builderFor,
   compareCheckpoint, cutsIn, fillAgain, followTheLevel, fromStored, hostIdOf, hostOf, lineOf,
-  loadClaims, loadGeometry, loadLinks, loadPiece, loadPieces, loadingNow, nearestMm, noteChange,
-  outlineOf, overtaken, partsOf, placementOf, refill, seatAtAngle, shapeFor, steps, storedMm,
+  loadClaims, loadGeometry, loadLinks, loadPiece, loadPieces, nearestMm, noteChange, outlineOf,
+  overtaken, partsOf, placementOf, refill, seatAtAngle, shapeFor, steps, storedMm,
 };

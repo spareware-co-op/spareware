@@ -5,8 +5,7 @@ import { entries } from './registry.js';
 import { C, api, modelUrl, named, say, spent } from './state.js';
 import { setStatus } from './frame.js';
 import {
-  applying, buildHostAgain, compareCheckpoint, cutsIn, fillAgain, hostIdOf, loadPiece, loadingNow,
-  noteChange,
+  applying, buildHostAgain, compareCheckpoint, cutsIn, fillAgain, hostIdOf, loadPiece, noteChange,
 } from './shapes.js';
 import { UNDOING, loadSteps } from './undo.js';
 import { refreshSide } from './parameters.js';
@@ -157,7 +156,7 @@ function apply(entry, sent, got) {
     if (!change.after) {
       into.delete(change.piece);
       if (cuts) again().then(queueDraw).finally(applying(entry.target, entry.seq));
-    } else if (piece && entry.cmd === 'element.move' && !loadingNow(into, change.piece)) {
+    } else if (piece && entry.cmd === 'element.move') {
       piece.hash = change.after;
       piece.seq = entry.seq;
       if (!(mine && stillMine)) piece.el = { ...piece.el, placement: entry.args.placement };
