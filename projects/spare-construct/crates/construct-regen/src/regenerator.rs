@@ -991,7 +991,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
                     areas,
                     joined: ids(&joined_before.into_iter().collect::<Vec<_>>())?,
                     reach: was.gone(),
-                    across: was.across_gone(),
+                    across: was.across_gone(old.as_ref()),
                 }),
             ));
         };
@@ -1022,12 +1022,6 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
         }
         let edition = edition_of(txn, project, document).await?;
         let mut inputs = inputs(txn, project, document, &edition, &element, &hosted, walls).await?;
-        // What bounds rooms is held as it is built, so that the rooms of every level whose
-        // height it stands at are found again (job 6.3c): the plan is read for it if no build of
-        // this pass has read it yet.
-        if rooms::reads_outline(&element.kind) {
-            walls.plan(txn, project, document).await?;
-        }
         let elevation = stored_length(inputs.placed.elevation.as_ref());
         let (now, point) = held_now(walls, document, &element, &inputs.recipe, elevation);
         let mut records = reads_of(&element);
@@ -1124,7 +1118,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
                 areas: areas || rooms::is_area_spatial(&element.kind),
                 joined: ids(&joined)?,
                 reach: was.reach(&element, now.as_ref(), point),
-                across: was.across(&element, now.as_ref()),
+                across: was.across(&element, now.as_ref(), old.as_ref(), &row),
             }),
         ))
     }
@@ -1253,48 +1247,57 @@ struct Spaces<'a> {
 /// rooms of every level whose height it stood or stands at, whatever level it is based on.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Across {
-    /// An outline the pass did not hold, so how high it stood is not known: every level's rooms.
-    every: bool,
-    /// How high each outline held stood or stands.
+    /// How high each outline stood or stands.
     spans: Vec<Span>,
 }
 
 impl Across {
-    /// What `shape`, an outline as the pass held it, reaches: nothing for one that bounds no room;
-    /// the levels whose height it stands at; every level when it is not held. An outline whose
-    /// height is not read (the old box wall's) bounds the rooms of its own level only, which the
-    /// change's own levels already are.
-    fn of(shape: Option<&Shape>) -> Self {
-        match shape {
-            None => Self {
-                every: true,
-                spans: Vec::new(),
-            },
-            Some(shape) if shape.outline.is_none() => Self::default(),
-            Some(shape) => Self {
-                every: false,
-                spans: shape.span.into_iter().collect(),
-            },
+    /// What an outline reaches: `shape`, as the pass held it, or when the pass did not hold it, its
+    /// element's built row `built` ([`built_span`]). Nothing for one that bounds no room or did
+    /// not build; else the levels whose height it stands at. An outline whose height is not read
+    /// (the old box wall's) bounds the rooms of its own level only, which the change's own levels
+    /// already are.
+    fn of(shape: Option<&Shape>, built: Option<&BuiltElement>) -> Self {
+        let span = match shape {
+            Some(shape) if shape.outline.is_none() => None,
+            Some(shape) => shape.span,
+            None => built.and_then(built_span),
+        };
+        Self {
+            spans: span.into_iter().collect(),
         }
     }
 
     /// Both.
     fn and(mut self, other: Across) -> Self {
-        self.every |= other.every;
         self.spans.extend(other.spans);
         self
     }
 
     /// Whether it reaches no level beyond the change's own.
     fn is_nothing(&self) -> bool {
-        !self.every && self.spans.is_empty()
+        self.spans.is_empty()
     }
 
     /// Whether it reaches the rooms of a level found at `plane` (none: a level whose height is not
-    /// known, which only an outline not held reaches).
+    /// known).
     fn reaches(&self, plane: Option<Length>) -> bool {
-        self.every || plane.is_some_and(|plane| self.spans.iter().any(|span| span.stands_at(plane)))
+        plane.is_some_and(|plane| self.spans.iter().any(|span| span.stands_at(plane)))
     }
+}
+
+/// How high an element stood by its built row: its body's box (whole millimetres in its own frame,
+/// its base at the row's elevation), a millimetre wider each way, so that it takes in at least
+/// every height its outline stood at. `None` for one that did not build (it bounded no room) or
+/// stands on no level.
+fn built_span(row: &BuiltElement) -> Option<Span> {
+    let BuiltResult::Shape { bounds, .. } = &row.result else {
+        return None;
+    };
+    let base = stored_length(row.elevation.as_ref())?;
+    let low = Length::checked_from_mm(bounds.min[2].checked_sub(1)?)?;
+    let high = Length::checked_from_mm(bounds.max[2].checked_add(1)?)?;
+    Span::up(base.checked_add(low)?, high.checked_sub(low)?)
 }
 
 /// What stood in an element's place before it was built again, as far as rooms read it.
@@ -1320,23 +1323,31 @@ impl Was {
         }
     }
 
-    /// How high its outline stood, for a wall that is gone ([`Across`]).
-    fn across_gone(&self) -> Across {
+    /// How high its outline stood, for a wall that is gone ([`Across`]): `old`, its built row
+    /// before, for an outline the pass did not hold.
+    fn across_gone(&self, old: Option<&BuiltElement>) -> Across {
         match self {
-            Was::Wall(held) => Across::of(held.as_ref()),
+            Was::Wall(held) => Across::of(held.as_ref(), old),
             Was::Nothing | Was::Room(_) => Across::default(),
         }
     }
 
     /// How high its outline stood and `element`'s, built now, stands ([`Across`]): `now`, its
-    /// outline as the pass holds it now when it bounds rooms (none: not held).
-    fn across(&self, element: &Element, now: Option<&Shape>) -> Across {
+    /// outline as the pass holds it now when it bounds rooms (none: not held), and its built rows
+    /// before (`old`) and now (`row`), for an outline the pass does not hold.
+    fn across(
+        &self,
+        element: &Element,
+        now: Option<&Shape>,
+        old: Option<&BuiltElement>,
+        row: &BuiltElement,
+    ) -> Across {
         let now = if rooms::reads_outline(&element.kind) {
-            Across::of(now)
+            Across::of(now, Some(row))
         } else {
             Across::default()
         };
-        self.across_gone().and(now)
+        self.across_gone(old).and(now)
     }
 
     /// Which rooms its going reaches: where its outline was, or where its point was.

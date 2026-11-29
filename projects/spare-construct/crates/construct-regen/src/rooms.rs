@@ -31,8 +31,9 @@
 //!   other rooms of its levels, since which of two rooms in one loop comes first may change.
 //!
 //! - A room is found among the walls near it ([`found_near`]): every level whose walls' outlines
-//!   the plan does not all hold is read whole first, as a level was before, and each wall's
-//!   outline held for the next ([`crate::pass_plan::Plan::held`]); then the walls read are those
+//!   the plan does not all hold is read whole first (its own, and another when something based on
+//!   it stands at the room's height), as a level was before, and each wall's outline held for the
+//!   next ([`crate::pass_plan::Plan::held`]); then the walls read are those
 //!   standing at the room's height whose outline's box meets a square round its point, the square
 //!   doubled until the loop found lies strictly inside it or the walls are all that stand at that
 //!   height, which gives what every one of them gives (`found_near` says why). Where one of them
@@ -603,9 +604,9 @@ pub async fn bounds_on<R: Reader>(
 }
 
 /// [`bounds_on`] with the document's walls as `at` that state already read, in `plan`: every level
-/// whose walls' outlines the plan does not all hold is read whole first ([`hold_levels`]), then
-/// what stands at the level's height is taken from the outlines held, in the order of their IDs,
-/// then the separation lines.
+/// whose walls' outlines the plan does not all hold, and from which something may stand at the
+/// level's height, is read whole first ([`hold_levels`]), then what stands at that height is taken
+/// from the outlines held, in the order of their IDs, then the separation lines.
 ///
 /// # Errors
 /// A [`StoreError`] when the store fails.
@@ -617,14 +618,16 @@ pub async fn bounds_among<R: Reader>(
     at: At,
     plan: &mut Plan,
 ) -> Result<Vec<Bound>, StoreError> {
-    hold_levels(reader, project, document, at, plan).await?;
+    hold_levels(reader, project, document, at, plan, level).await?;
     Ok(read_at(plan, level))
 }
 
-/// Every level a wall, a curtain wall or a column is based on whose outlines `plan` does not all
-/// hold ([`Plan::held`]), read whole ([`outlines_among`]): each level's walls joined among
-/// themselves, and every outline held with how high it stands, so that a room on any level finds
-/// what stands at its height among them.
+/// What a room on `room_level` reads, held in `plan`: every level a wall, a curtain wall or a
+/// column is based on whose outlines `plan` does not all hold ([`Plan::held`]) is read whole
+/// ([`outlines_among`]: its walls joined among themselves, every outline held with how high it
+/// stands), the room's own level always and another only when something based on it stands at
+/// the room's height ([`stands_at_from`]). A level passed over holds nothing the room reads, so
+/// the outlines held are all it reads.
 ///
 /// # Errors
 /// A [`StoreError`] when the store fails.
@@ -634,16 +637,78 @@ pub async fn hold_levels<R: Reader>(
     document: &Id,
     at: At,
     plan: &mut Plan,
+    room_level: &Id,
 ) -> Result<(), StoreError> {
+    let plane = plan.plane_of(room_level);
     let unheld: Vec<Id> = plan
         .bounding_levels()
         .into_iter()
         .filter(|level| !plan.held(level))
         .collect();
     for level in &unheld {
-        outlines_among(reader, project, document, level, at, plan, true).await?;
+        let read = match plane {
+            Some(plane) if level != room_level => {
+                stands_at_from(reader, project, document, level, plane, at, plan).await?
+            }
+            _ => true,
+        };
+        if read {
+            outlines_among(reader, project, document, level, at, plan, true).await?;
+        }
     }
     Ok(())
+}
+
+/// Whether a wall, a curtain wall or a column based on `level` that bounds rooms stands at
+/// `plane` ([`span_of`]), read as [`outlines_among`] reads it but not joined: what tells whether a
+/// room at that height needs the level read whole. An old box wall bounds the rooms of its own
+/// level only, so it never does.
+async fn stands_at_from<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    document: &Id,
+    level: &Id,
+    plane: Length,
+    at: At,
+    plan: &mut Plan,
+) -> Result<bool, StoreError> {
+    let Plan {
+        walls,
+        curtains,
+        columns,
+        types,
+        bounds: defaults,
+        recipes,
+        written,
+        ..
+    } = plan;
+    let (defaults, types) = (&*defaults, &*types);
+    let written = (at == At::Regenerated).then_some(&*written);
+    let stands = |read: Option<(Recipe, Option<Length>)>| {
+        read.and_then(|(recipe, elevation)| span_of(&recipe, elevation))
+            .is_some_and(|span| span.stands_at(plane))
+    };
+    for wall in walls.on_level(Some(level)) {
+        if !bounds_rooms(defaults, types, wall) {
+            continue;
+        }
+        let read =
+            layered_recipe_kept(reader, project, document, wall, at, recipes, written).await?;
+        if stands(read) {
+            return Ok(true);
+        }
+    }
+    for element in curtains
+        .on_level(Some(level))
+        .chain(columns.on_level(Some(level)))
+    {
+        if bounds_rooms(defaults, types, element)
+            && stands(standing(reader, project, document, element, at).await?)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Every outline `plan` holds that a room on `level` reads at its height, in the order of their
@@ -860,8 +925,8 @@ fn strictly_inside(found: &Found, (low, high): Box2) -> bool {
 /// as [`assess`] gives it among every wall that stands at the level's height (whatever level it
 /// is based on), reading only the walls near it.
 ///
-/// It needs the outline of every wall, curtain wall and column of every level held
-/// ([`hold_levels`]), and none the room reads that the search refuses. The walls are those that
+/// It needs the outline of every wall, curtain wall and column that may stand at the room's
+/// height held ([`hold_levels`]), and none the room reads that the search refuses. The walls are those that
 /// stand at the room's height whose outline's box meets a square round the point, 10 m from it
 /// each way and doubled until the answer is the whole height's: a loop found strictly inside the
 /// square is the one every wall gives, since every wall left out lies wholly outside the square,
@@ -1088,7 +1153,7 @@ pub async fn outcome_among<R: Reader>(
     };
     // Every level's walls held as this state stands: the room is found among those near it that
     // stand at its height, unless the search refuses one of them, which reading them all names.
-    hold_levels(reader, project, document, at, plan).await?;
+    hold_levels(reader, project, document, at, plan, level).await?;
     let near = !plan.outlines.any_bad_at(level, plan.plane_of(level));
     let bounds = if near {
         Vec::new()
