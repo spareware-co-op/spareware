@@ -36,12 +36,6 @@ pub enum RoomError {
     /// A sloped upper limit (a roof, a sloped ceiling): refused until the kernel can bound a
     /// room's volume by a sloped plane.
     SlopedLimit,
-    /// A corner of the room's loop, where two wall faces cross, is not on the length grid. Its
-    /// area would not be a whole number of square steps, and it is never rounded.
-    OffGrid {
-        /// The walls whose faces meet there, ascending.
-        walls: Vec<Id>,
-    },
     /// A wall's outline has fewer than three corners, or no area.
     NoOutline {
         /// The wall.
@@ -70,7 +64,6 @@ impl RoomError {
             Self::NoPlane => "NoPlane",
             Self::CurvedWall { .. } => "CurvedWall",
             Self::SlopedLimit => "SlopedLimit",
-            Self::OffGrid { .. } => "OffGrid",
             Self::NoOutline { .. } => "NoOutline",
             Self::NoHeight => "NoHeight",
             Self::TooBig => "TooBig",
@@ -79,14 +72,6 @@ impl RoomError {
             Self::Inconsistent => "Inconsistent",
         }
     }
-}
-
-fn names(walls: &[Id]) -> String {
-    walls
-        .iter()
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join(" and ")
 }
 
 impl fmt::Display for RoomError {
@@ -108,11 +93,6 @@ impl fmt::Display for RoomError {
             ),
             Self::SlopedLimit => f.write_str(
                 "A sloped upper limit is not taken yet: give the room a level above or a height.",
-            ),
-            Self::OffGrid { walls } => write!(
-                f,
-                "Where the faces of {} meet, the room's corner is off the length grid, so its area would not be exact.",
-                names(walls)
             ),
             Self::NoOutline { wall } => {
                 write!(f, "Wall {wall} has no outline in plan with an area.")

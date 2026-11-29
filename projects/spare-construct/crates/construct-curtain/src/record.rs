@@ -203,6 +203,25 @@ fn point_arg(recipe: &Recipe, name: &str) -> Result<[Length; 2], CurtainError> {
     Ok([read(x)?, read(y)?])
 }
 
+/// A free curtain wall's line in the model's plan, from its start to its end, as its record holds
+/// it (what bounds a room when it bounds rooms: job 6.3b). An embedded curtain wall has none of its
+/// own: its line is its host's.
+///
+/// # Errors
+/// [`CurtainError::NotACurtainWall`] for a recipe that is not a curtain wall's;
+/// [`CurtainError::Malformed`] for an embedded one, or a start or an end not as written.
+pub fn line_of(recipe: &Recipe) -> Result<[[Length; 2]; 2], CurtainError> {
+    if !is_curtain(recipe) {
+        return Err(CurtainError::NotACurtainWall(recipe.op.clone()));
+    }
+    if is_embedded(recipe) {
+        return Err(CurtainError::Malformed(
+            "an embedded curtain wall's line is its host's".to_owned(),
+        ));
+    }
+    Ok([point_arg(recipe, START_ARG)?, point_arg(recipe, END_ARG)?])
+}
+
 /// The length of a line from `start` to `end`, to the nearest grid step: exact along an axis.
 ///
 /// # Errors

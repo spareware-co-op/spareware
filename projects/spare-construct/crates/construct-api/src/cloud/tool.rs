@@ -2,7 +2,8 @@
 //!
 //! A tool of a project's commands is one module of [`crate::cloud`] that implements [`Tool`]: its
 //! name, the commands it runs, the generic commands its guard is asked before, its undo rule, its
-//! warning rules and its schedule fields.
+//! warning rules, its schedule fields and the room bounding default of each category of element it
+//! makes (job 6.3b).
 //! Each tool is named once, in the ordered `tools!` list in `cloud/mod.rs`, which expands to
 //! [`Tools`](crate::cloud::Tools): whether a command is a tool's, whether it is a step of undo,
 //! running it behind the guards of the tools that guard it, every tool's undo rule, and every
@@ -40,6 +41,7 @@
 //! reads a clock.
 
 use construct_model::element::Element;
+use construct_rooms::Bounding;
 use construct_schedules::Quantity;
 use construct_warnings::Rule;
 use kit_core::Id;
@@ -74,6 +76,11 @@ pub trait Tool {
     /// The read-only quantities its elements have, which a schedule of their category can show,
     /// filter on and sort by. A quantity is one tool's.
     const FIELDS: &'static [Quantity] = &[];
+    /// The categories of the elements it makes that can bound a room, each with whether its
+    /// elements bound rooms unless they or their type say otherwise (construct-rooms' `bounding`,
+    /// job 6.3b). A category is one tool's. Rooms are found among what bounds by these defaults,
+    /// handed to every reader of rooms as [`Tools::bounds`](crate::cloud::Tools::bounds).
+    const ROOM_BOUNDING: &'static [Bounding] = &[];
 
     /// Turns one of its commands into the command it stands for, which then runs as itself, behind
     /// its own tool's guards (a schedule's cell is the element's own command): `None` when the
@@ -191,6 +198,20 @@ macro_rules! tools {
                     <$module::$tool as $crate::cloud::tool::Tool>::FIELDS,
                 ),
             )+];
+
+            /// Every tool's room bounding defaults, by its name, in the list's order.
+            pub const ROOM_BOUNDING: &'static [(&'static str, &'static [::construct_rooms::Bounding])] = &[$(
+                (
+                    <$module::$tool as $crate::cloud::tool::Tool>::NAME,
+                    <$module::$tool as $crate::cloud::tool::Tool>::ROOM_BOUNDING,
+                ),
+            )+];
+
+            /// Every tool's room bounding defaults, as every reader of rooms is handed them.
+            #[must_use]
+            pub const fn bounds() -> ::construct_rooms::Bounds {
+                ::construct_rooms::Bounds::new(Self::ROOM_BOUNDING)
+            }
 
             /// Every tool's warning rules, one after another in the list's order.
             pub fn rules() -> impl Iterator<Item = &'static ::construct_warnings::Rule> {
@@ -523,6 +544,41 @@ mod tests {
         }
         for rule in &construct_warnings::RULES {
             assert!(seen.contains(rule.kind), "no tool registers {}", rule.kind);
+        }
+    }
+
+    /// No category's room bounding is two tools' (job 6.3b), and the defaults are the owner's:
+    /// walls, curtain walls, floors and roofs bound rooms, columns and placed families do not.
+    #[test]
+    fn each_categorys_room_bounding_is_one_tools_and_as_the_owner_set() {
+        use construct_categories as c;
+        let bounds = Tools::bounds();
+        assert_eq!(
+            bounds.twice(),
+            None,
+            "a category's room bounding is two tools'"
+        );
+        for (category, default) in [
+            (c::WALLS, true),
+            (c::CURTAIN_WALLS, true),
+            (c::FLOORS, true),
+            (c::ROOFS, true),
+            (c::COLUMNS, false),
+            (c::DOORS, false),
+            (c::WINDOWS, false),
+            (c::GENERIC_MODELS, false),
+        ] {
+            assert_eq!(bounds.default_of(category), Some(default), "{category:?}");
+        }
+        for category in [c::ROOMS, c::LEVELS, c::GRIDS, c::STAIRS, c::RAILINGS] {
+            assert_eq!(bounds.default_of(category), None, "{category:?}");
+        }
+        let declared: Vec<&str> = bounds.declared().map(|(tool, _)| tool).collect();
+        for tool in &declared {
+            assert!(
+                Tools::LISTED.iter().any(|listed| listed.name == *tool),
+                "{tool}"
+            );
         }
     }
 

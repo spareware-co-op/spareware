@@ -2,10 +2,10 @@
 //! not enclosed, or redundant beside an earlier room in the same loop.
 //!
 //! - Area: the shoelace sum over the loop's grid corners, in square steps, the holes taken away.
-//!   Every corner is a grid point (a corner where a line met a face is rounded to the grid,
-//!   [`Found::rounded`]), so twice the area is whole, and construct-params' `Area` counts half
-//!   square steps: every room's and area's area is the exact area of its loop, never refused and
-//!   never rounded again (piece A103).
+//!   Every corner is a grid point (a corner where a line met a face, or where two faces crossed
+//!   between grid points, is rounded once to the grid, [`Found::rounded`]), so twice the area is
+//!   whole, and construct-params' `Area` counts half square steps: every room's and area's area
+//!   is the exact area of its loop, never refused and never rounded again (piece A103).
 //! - Perimeter: the outer loop's and every hole's edges, each to the nearest grid step (the one
 //!   rounding here, as a floor's perimeter is rounded; exact for every edge along an axis and for
 //!   every edge whose length is whole steps). A person reads it in their units, rounded only then.
