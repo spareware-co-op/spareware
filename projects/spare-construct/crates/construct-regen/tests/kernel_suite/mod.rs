@@ -3832,7 +3832,7 @@ pub fn a_joined_wall_at_an_angle_with_a_door_is_built_unjoined_and_named<
         at,
     }];
     assert_eq!(joints_built_unjoined(a_joined, &list), ["B"]);
-    assert!(joints_built_unjoined(a_joined, &[]).is_empty());
+    assert_eq!(joints_built_unjoined(a_joined, &[]), Vec::<String>::new());
     let built = Geometry::build_hosting(&k, a_joined, &list)
         .unwrap_or_else(|e| panic!("the joined wall with a door builds: {e}"));
     let (at_alone, seated_alone) = hosted(&a);
@@ -3846,21 +3846,21 @@ pub fn a_joined_wall_at_an_angle_with_a_door_is_built_unjoined_and_named<
     assert_eq!(built.displays, unjoined.displays);
     let body: Value = serde_json::from_slice(&built.body).unwrap();
     for layer in body["layers"].as_array().unwrap() {
-        assert!(!layer["cells"].as_array().unwrap().is_empty());
+        assert_ne!(layer["cells"], json!([]), "each layer is cut in cells");
     }
     let bare = Geometry::build(&k, a_joined).unwrap();
     assert_ne!(
         bare.displays[0].outline, built.displays[0].outline,
         "with nothing hosted it is built joined"
     );
-    let along = &joined_l()[0];
-    let (at, seated) = seat_on(&edition, along, ("D-1", &door), ("exterior", 1000, 0));
+    let on_x = &joined_l()[0];
+    let (at, seated) = seat_on(&edition, on_x, ("D-1", &door), ("exterior", 1000, 0));
     let list = [HostedAt {
         key: "D-1",
         recipe: &seated,
         at,
     }];
-    assert!(joints_built_unjoined(along, &list).is_empty());
+    assert_eq!(joints_built_unjoined(on_x, &list), Vec::<String>::new());
 }
 
 /// Every point of the family `key`'s mesh (whole millimetres from its placement `at`), in the
