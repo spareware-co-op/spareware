@@ -149,6 +149,7 @@ fn all_routes(app: Shared) -> Router {
             "/workshop/pkg/construct_workshop_bg.wasm",
             get(workshop_kernel_wasm),
         )
+        .route("/design/vendor/{*file}", get(vendor_file))
         .route("/design/ribbon/ribbon.js", get(ribbon_script))
         .route("/design/ribbon/ribbon.css", get(ribbon_style))
         .route("/health", get(health))
@@ -540,6 +541,27 @@ async fn ribbon_script() -> impl IntoResponse {
 
 async fn ribbon_style() -> impl IntoResponse {
     ([CSS], include_str!("../../../../design/ribbon/ribbon.css"))
+}
+
+/// The libraries the pages use, copied into the repository so no page loads code from an outside
+/// website (`design/vendor/<package>-<version>/`, each with its licence, source and sha256 sums;
+/// `tests/hosting.rs` checks the sums and that no page names an outside host for code or styles).
+/// A version is part of the folder's name, so a file never changes and the browser may keep it.
+static VENDOR: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../../design/vendor");
+
+/// A file of a vendored package, by its path under `design/vendor`. Only the kinds a page loads are
+/// served (not the licence, readme or sums).
+async fn vendor_file(Path(file): Path<String>) -> Response {
+    let Some(found) = VENDOR.get_file(&file) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let kind = match found.path().extension().and_then(|e| e.to_str()) {
+        Some("js") => "text/javascript",
+        Some("css") => "text/css",
+        Some("png") => "image/png",
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    ([(header::CONTENT_TYPE, kind), FOREVER], found.contents()).into_response()
 }
 
 async fn health(State(app): State<Shared>) -> Result<&'static str, ApiError> {

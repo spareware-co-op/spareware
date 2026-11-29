@@ -33,9 +33,11 @@
 
 pub mod assembly;
 pub mod build;
+pub mod mesh;
 
 pub use assembly::{Pose, pose_assembly, pose_json};
 pub use build::{Answer, build_json, build_part};
+pub use mesh::{Mesh, mesh_of};
 
 use wasm_bindgen::prelude::wasm_bindgen;
 

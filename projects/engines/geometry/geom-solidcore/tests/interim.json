@@ -721,6 +721,21 @@
         "a corner whose exact turn lies within 2^-24 of a step of a half may round the other way from construct-modify's exact turn"
       ],
       "replaced_by": "construct-modify's exact rational turn (piece A80, exact::Turn, a bound of 2^-94 of a step), once it is on main and below the builders"
+    },
+    {
+      "program": "spare-construct",
+      "place": "construct-workshop's mesh::mesh_of, the triangles Workshop's 3D view draws for a built body",
+      "operation": "display mesh of a prism or a cylinder",
+      "answered_by": "triangles made by Spare Construct's own code from the body's profile, height and map, which the kernel has already built and measured: a convex outline as a fan with flat sides, a circle as 64 straight sides with the circle's normals",
+      "pinned_by": {
+        "file": "projects/spare-construct/crates/construct-workshop/tests/mesh.rs",
+        "test": "every_body_of_the_sample_bracket_has_closed_outward_triangles"
+      },
+      "known_faults": [
+        "a cylinder's triangles hold its volume 0.16 per cent under the true circle's (64 sides)",
+        "only prisms with a convex outline and cylinders have triangles; a body the builder does not make has none"
+      ],
+      "replaced_by": "the kernel's display mesh (edge-first certified tessellation, piece G288) through the engine seam's Engine::mesh, taken in mesh_of alone; the page and its tests do not change"
     }
 
   ]

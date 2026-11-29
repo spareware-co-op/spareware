@@ -1,25 +1,27 @@
-/* Spare Construct · Workshop: the 3D view, drawn with three.js 0.170.0 (MIT), the same version the Spare Construct app
-   loads. It draws what a builder answered (build.js, or the kernel's builder) and never works anything out itself:
-   a prism is its outline lifted by its height, a cylinder its circle, each placed by the body's map. */
+/* Spare Construct · Workshop: the 3D view, drawn with three.js 0.170.0 (MIT, served from design/vendor), the same version
+   the Spare Construct app loads. It only draws: each body's triangles, normals and edges come from the geometry kernel's
+   builder (construct-workshop's mesh, in millimetres, where the body is), and three.js puts them on the screen with the
+   camera, the lights and the picking. A body with no triangles (the prototype's builder makes none) is not drawn. */
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { then } from './build.js';
 
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || '#999999';
 
-function geometryOf(b) {
-  if (b.kind === 'prism') {
-    const shape = new THREE.Shape(b.outline.map((p) => new THREE.Vector2(p[0], p[1])));
-    const g = new THREE.ExtrudeGeometry(shape, { depth: b.height, bevelEnabled: false });
-    g.translate(0, 0, b.z);
-    return g;
-  }
-  const g = new THREE.CylinderGeometry(b.radius, b.radius, b.height, 64, 1, false);
-  g.rotateX(Math.PI / 2);
-  g.translate(b.center[0], b.center[1], b.z + b.height / 2);
+/* The triangles of a body, as three.js takes them. */
+function geometryOf(mesh) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(mesh.positions, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(mesh.normals, 3));
+  g.setIndex(new THREE.Uint32BufferAttribute(mesh.triangles, 1));
   return g;
 }
+const edgesOf = (mesh) => {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(mesh.edges, 3));
+  return g;
+};
+/* An instance's pose: the kernel's map, 3 rows of 4. */
 const matrixOf = (m) => new THREE.Matrix4().set(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11], 0, 0, 0, 1);
 
 export function createView(host, { onPick } = {}) {
@@ -57,24 +59,26 @@ export function createView(host, { onPick } = {}) {
   function draw() { renderer.render(scene, camera); }
   new ResizeObserver(size).observe(host);
 
-  /* items: [{ body, at (an extra map, for an assembly), tone, key }] */
+  /* items: [{ body, at (the instance's map, for an assembly), tone, key }]. Gives how many bodies had no triangles. */
   function show(items, { fit = false } = {}) {
     for (const o of [...group.children]) { group.remove(o); o.geometry && o.geometry.dispose(); }
     picks = [];
+    let missing = 0;
     const tones = { body: css('--sink'), sel: css('--app'), a: css('--sink'), b: css('--app-tint'), c: css('--panel-alt'), ghost: css('--hairline') };
     const edge = new THREE.LineBasicMaterial({ color: css('--ink') });
     for (const it of items) {
-      const g = geometryOf(it.body);
-      const m = matrixOf(it.at ? then(it.body.m, it.at) : it.body.m);
+      const mesh3 = it.body.mesh;
+      if (!mesh3 || !mesh3.triangles || !mesh3.triangles.length) { missing += 1; continue; }
+      const m = it.at ? matrixOf(it.at) : new THREE.Matrix4();
       const mat = new THREE.MeshStandardMaterial({ color: tones[it.tone] || tones.body, roughness: 0.75, metalness: 0.05,
         transparent: it.tone === 'ghost', opacity: it.tone === 'ghost' ? 0.35 : 1, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
-      const mesh = new THREE.Mesh(g, mat);
+      const mesh = new THREE.Mesh(geometryOf(mesh3), mat);
       mesh.matrixAutoUpdate = false;
       mesh.matrix.copy(m);
       mesh.userData = { key: it.key };
       group.add(mesh);
       picks.push(mesh);
-      const lines = new THREE.LineSegments(new THREE.EdgesGeometry(g, 25), edge);
+      const lines = new THREE.LineSegments(edgesOf(mesh3), edge);
       lines.matrixAutoUpdate = false;
       lines.matrix.copy(m);
       group.add(lines);
@@ -83,6 +87,7 @@ export function createView(host, { onPick } = {}) {
     if (fit || !last) look('iso');
     last = items;
     draw();
+    return missing;
   }
 
   function bounds() {

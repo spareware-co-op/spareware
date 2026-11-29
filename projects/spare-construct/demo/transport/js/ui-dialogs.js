@@ -295,7 +295,7 @@ const Dialogs = (() => {
   /* ---------------- about the data ----------------
      An accurate data-flow statement (about-data (a)), each source with its licence and query date (f), the project's
      assumptions (settings changed from the defaults, (e)) and the rows registered by feature files. */
-  const DATA_FLOW = 'Spare Construct runs in your browser; there is no Spare Construct server. To fetch data it sends the map area to OpenStreetMap (roads), NZTA, Auckland Transport, Auckland Council and Stats NZ open-data services (counts, crashes, speed limits, census, zoning); map tile requests to Esri, OpenStreetMap or LINZ; place searches to Photon/Nominatim; up to 100 points along a road you profile to Open-Meteo (ground levels, only when you ask for a gradient profile); and, only if you add your own keys, single points to TomTom and journey start and end points to Google. Fonts load from Google Fonts and the map library from unpkg. Your project, land use and results are never uploaded.';
+  const DATA_FLOW = 'Spare Construct runs in your browser; there is no Spare Construct server. To fetch data it sends the map area to OpenStreetMap (roads), NZTA, Auckland Transport, Auckland Council and Stats NZ open-data services (counts, crashes, speed limits, census, zoning); map tile requests to Esri, OpenStreetMap or LINZ; place searches to Photon/Nominatim; up to 100 points along a road you profile to Open-Meteo (ground levels, only when you ask for a gradient profile); and, only if you add your own keys, single points to TomTom and journey start and end points to Google. The page's own code, the map library and its images load from the same place as this page, so nothing about your project goes to anyone for them. The map tiles and the OpenStreetMap and open-data services above are the demo's data, and they stay outside. Your project, land use and results are never uploaded.';
   const KEYS_NOTE = 'The core data is free and needs no account; live speeds (TomTom) and Google travel times need your own keys and accounts.';
   /* Every external host Spare Construct itself can contact, checked against the URLs in the code (not yet against a
      browser network log). Add a row whenever a feature fetches from a new host. */
@@ -309,7 +309,6 @@ const Dialogs = (() => {
     ['api.open-meteo.com', 'Ground levels for a gradient profile (free tier: non-commercial use only)', 'up to 100 points along the road you profile, only when you ask'],
     ['api.tomtom.com (your key)', 'Live speeds', 'single points'],
     ['routes.googleapis.com (your key)', 'Peak travel times', 'journey start and end points'],
-    ['fonts.googleapis.com, fonts.gstatic.com, unpkg.com', 'Fonts and the Leaflet map library', 'nothing about your project'],
   ];
   function aboutHtml() {
     const row = (what, src, note) => `<tr><td><b>${what}</b></td><td>${src}</td><td class="note" style="white-space:normal">${note}</td></tr>`;
