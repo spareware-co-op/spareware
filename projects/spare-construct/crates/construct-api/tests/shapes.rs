@@ -116,7 +116,8 @@ impl Stack {
         let access = Arc::new(Access::new(store.clone(), Yes));
         let commands = ProjectCommands::new(store.clone(), access, 30_000, geometry.edition());
         let orderers = Orderers::new(store.clone(), Arc::new(commands), Arc::new(SystemClock), 50);
-        let regen = Regenerator::new(store.clone(), files.clone(), geometry);
+        let regen = Regenerator::new(store.clone(), files.clone(), geometry)
+            .with_bounds(construct_api::cloud::Tools::bounds());
 
         // The rows the directory would have written.
         let mut txn = store.begin().await.unwrap();
@@ -537,7 +538,8 @@ async fn shapes_are_kept_per_level_of_detail() {
 async fn a_server_without_a_documents_edition_doesnt_build_it() {
     let stack = Stack::new(Arc::new(Boxes)).await;
     stack.create("w", 0, wall(1000)).await;
-    let other = Regenerator::new(stack.store.clone(), stack.files.clone(), Arc::new(Wedges));
+    let other = Regenerator::new(stack.store.clone(), stack.files.clone(), Arc::new(Wedges))
+        .with_bounds(construct_api::cloud::Tools::bounds());
     other.catch_up(&i("p")).await.unwrap();
     let BuiltResult::Failed { code, .. } = stack.built("w").await.unwrap().result else {
         panic!("building it here would give other bytes under the same recipe");
@@ -553,7 +555,8 @@ async fn two_servers_regenerating_together_agree() {
         for n in 0..300 {
             stack.create(&format!("w{n}"), n * 100, wall(1000)).await;
         }
-        let other = Regenerator::new(stack.store.clone(), stack.files.clone(), geometry);
+        let other = Regenerator::new(stack.store.clone(), stack.files.clone(), geometry)
+            .with_bounds(construct_api::cloud::Tools::bounds());
         let project = i("p");
         let (a, b) = tokio::join!(stack.regen.catch_up(&project), other.catch_up(&project));
         a.unwrap();

@@ -36,6 +36,16 @@
 //!   gives (`found_near` says why). Else the level is read whole, as before, and each wall's
 //!   outline is held for the next. Either way the walls come from a plan read once
 //!   ([`crate::pass_plan`]), each layered wall's recipe filled once while what it read stands.
+//! - Only what bounds rooms is read (job 6.3b, construct-rooms' `bounding`): a wall, a curtain
+//!   wall or a column bounds when its own Room Bounding says so, else its type's, else the default
+//!   its category's tool declares, handed in as construct-rooms' `Bounds` with the plan
+//!   ([`bounds_rooms`]). A wall that does not bound still joins the walls it meets (their faces
+//!   are where their joints put them) and is then passed over; a free curtain wall that bounds is
+//!   read by its line, two-sided, as a separation line ([`curtain_line`]; an embedded one stands in
+//!   its host, which bounds); a column that bounds by its section's ring as the builders lay it
+//!   out ([`column_ring`]): a hole in a room, or a face of one where it stands in a wall's line.
+//!   A change to any of them, or to its Room Bounding, builds again the rooms it can reach
+//!   ([`is_spatial`], [`reads_outline`]).
 //! - Room separation lines (job 6.3, kind `room_line`) on the room's level are read as walls are:
 //!   each is a [`Bound`] of construct-rooms' `Outline::Line`, by its two ends, so a room is bounded
 //!   by a line as it is by a wall, a line that bounds nothing changes nothing, and a line that is
@@ -53,6 +63,7 @@
 //! here; a curved wall, when there is one, is to be read as construct-rooms' `Outline::Curved`,
 //! which refuses the room by name.
 
+use crate::column_plan::ColumnPlan;
 use crate::joins::{self, OnLevel};
 use crate::levels;
 use crate::parameters::ParameterView;
@@ -60,15 +71,17 @@ use crate::parameters::{self, At};
 use crate::pass_plan::{Box2, Loop, Plan, box_of};
 use crate::read_memo::{Memo, Recording, Written};
 use crate::wall_plan::Layered;
+use construct_columns::COLUMN_KIND;
+use construct_curtain::CURTAIN_KIND;
 use construct_levels::base_of;
 use construct_model::element::{Element, Placement};
 use construct_model::geometry::{GeometryError, Recipe};
 use construct_model::keys::list;
 use construct_params::{Definition, Holder, Kind, Length, Units, Value};
 use construct_rooms::{
-    AREA_KIND, AREA_LINE_KIND, Bound, Flat, Found, HEIGHT_ARG, LIMIT, LOOPS_ARG, Measures,
-    Neighbour, Outcome, Outline, ROOM_KIND, ROOM_LINE_KIND, RoomError, area_at_of, assess,
-    assess_flat, at_of, ends_of, find, reads_lines, reads_walls, scheme_of,
+    AREA_KIND, AREA_LINE_KIND, Bound, Bounds, Flat, Found, HEIGHT_ARG, LIMIT, LOOPS_ARG, Measures,
+    Neighbour, Outcome, Outline, ROOM_KIND, ROOM_LINE_KIND, RoomError, Setting, area_at_of, assess,
+    assess_flat, at_of, ends_of, find, own_of, reads_lines, reads_walls, scheme_of,
 };
 use kit_core::Id;
 use kit_store::{Reader, StoreError, from_row, read_row};
@@ -76,7 +89,7 @@ use serde::Serialize;
 
 pub use construct_rooms::{is_area, is_room};
 use serde_json::Value as Json;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The element kind of a wall (construct-api's walls), whose outline bounds rooms.
 pub const WALL_KIND: &str = "wall";
@@ -92,12 +105,191 @@ fn refused(error: &RoomError) -> GeometryError {
     failure(error.code(), error.to_string())
 }
 
-/// Whether a change to an element of this kind builds the rooms or areas round it again: a wall's
-/// or a room separation line's (they bound rooms), a room's (which of two rooms in one loop comes
-/// first), an area boundary line's or an area's (the same for areas: [`is_area_spatial`]).
+/// Whether a change to an element of this kind builds the rooms or areas round it again: a wall's,
+/// a curtain wall's or a column's ([`reads_outline`]) or a room separation line's (they bound
+/// rooms), a room's (which of two rooms in one loop comes first), an area boundary line's or an
+/// area's (the same for areas: [`is_area_spatial`]).
 #[must_use]
 pub fn is_spatial(kind: &str) -> bool {
-    kind == WALL_KIND || kind == ROOM_KIND || kind == ROOM_LINE_KIND || is_area_spatial(kind)
+    reads_outline(kind) || kind == ROOM_KIND || kind == ROOM_LINE_KIND || is_area_spatial(kind)
+}
+
+/// Whether a room reads an outline of an element of this kind when it bounds rooms (job 6.3b): a
+/// wall's, a curtain wall's (its line) or a column's (its section). The kinds this module knows how
+/// to read in plan; which of their elements bound is each one's Room Bounding ([`bounds_rooms`]).
+#[must_use]
+pub fn reads_outline(kind: &str) -> bool {
+    kind == WALL_KIND || kind == CURTAIN_KIND || kind == COLUMN_KIND
+}
+
+/// Whether `element` bounds rooms (construct-rooms' `Bounds::setting`): its own Room Bounding,
+/// else its type's as `types` holds it (a type's, when a person set it there), else the default
+/// the tool of its category declares in `bounds`; never for a category no tool declares. Its
+/// category is the one its record names, else its kind's. A value of its own that is not `yes`
+/// or `no`, which no command writes, reads as none.
+#[must_use]
+pub fn bounding_of(
+    bounds: &Bounds,
+    types: &BTreeMap<Id, Option<bool>>,
+    element: &Element,
+) -> Option<Setting> {
+    let category = parameters::stored_category(element)
+        .or_else(|| parameters::category_of(&element.recipe).ok());
+    let own = own_of(element).ok().flatten();
+    let of_type = parameters::type_of(element).and_then(|ty| types.get(&ty).copied().flatten());
+    bounds.setting(category, own, of_type)
+}
+
+/// [`bounding_of`], yes or no.
+#[must_use]
+pub fn bounds_rooms(
+    bounds: &Bounds,
+    types: &BTreeMap<Id, Option<bool>>,
+    element: &Element,
+) -> bool {
+    bounding_of(bounds, types, element).is_some_and(|setting| setting.bounds)
+}
+
+/// [`bounding_of`] of one element as the document stands `at` that state, its type's Room
+/// Bounding read from its type record: what a page shows and what a floor in a room's volume is
+/// asked. `None` for an element of a category no tool declares in `bounds`.
+///
+/// # Errors
+/// A [`StoreError`] when the store fails.
+pub async fn bounding_at<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    document: &Id,
+    element: &Element,
+    at: At,
+    bounds: &Bounds,
+) -> Result<Option<Setting>, StoreError> {
+    let mut types = BTreeMap::new();
+    if let Some(ty) = parameters::type_of(element) {
+        let record = parameters::read_at(
+            reader,
+            project,
+            document,
+            construct_types::TYPE_KIND,
+            &ty,
+            at,
+        )
+        .await?;
+        let set = record.as_ref().and_then(|record| {
+            record
+                .props
+                .get(construct_types::ROOM_BOUNDING_KEY)
+                .and_then(|text| construct_types::read_yes_no(text))
+        });
+        types.insert(ty, set);
+    }
+    Ok(bounding_of(bounds, &types, element))
+}
+
+/// What a page shows of an element's Room Bounding (job 6.3b): whether it bounds rooms and where
+/// that comes from, what its type says and what its category's tool declares.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct BoundingView {
+    /// Whether it bounds rooms.
+    pub bounds: bool,
+    /// Where that comes from: `element`, `type` or `category` (construct-rooms' `Source`).
+    pub from: &'static str,
+    /// Its type's Room Bounding, when a person set it on the type.
+    pub type_bounds: Option<bool>,
+    /// Its type's ID, when it has a type record whose Room Bounding can be set.
+    pub type_id: Option<String>,
+    /// What its category's tool declares.
+    pub default: bool,
+}
+
+/// [`BoundingView`] of `element` as the document stands `at` that state, its type read from its
+/// type record and its category's default from `bounds`; `None` for an element of a category no
+/// tool declares.
+///
+/// # Errors
+/// A [`StoreError`] when the store fails.
+pub async fn bounding_view<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    document: &Id,
+    element: &Element,
+    at: At,
+    bounds: &Bounds,
+) -> Result<Option<BoundingView>, StoreError> {
+    if element.kind == construct_types::TYPE_KIND {
+        return Ok(None);
+    }
+    let Some(setting) = bounding_at(reader, project, document, element, at, bounds).await? else {
+        return Ok(None);
+    };
+    let category = parameters::stored_category(element)
+        .or_else(|| parameters::category_of(&element.recipe).ok());
+    let default = category
+        .and_then(|category| bounds.default_of(category))
+        .unwrap_or(false);
+    let mut type_bounds = None;
+    let mut type_id = None;
+    if let Some(ty) = parameters::type_of(element)
+        && let Some(record) = parameters::read_at(
+            reader,
+            project,
+            document,
+            construct_types::TYPE_KIND,
+            &ty,
+            at,
+        )
+        .await?
+    {
+        type_bounds = record
+            .props
+            .get(construct_types::ROOM_BOUNDING_KEY)
+            .and_then(|text| construct_types::read_yes_no(text));
+        type_id = Some(ty.to_string());
+    }
+    Ok(Some(BoundingView {
+        bounds: setting.bounds,
+        from: setting.from.word(),
+        type_bounds,
+        type_id,
+        default,
+    }))
+}
+
+/// A free curtain wall's line as a room reads it, its two ends in grid steps (construct-curtain's
+/// `line_of`); `None` for an embedded one, which stands in its host's outline, or a record that
+/// does not read.
+#[must_use]
+pub fn curtain_line(curtain: &Element) -> Option<Vec<[i64; 2]>> {
+    let [start, end] = construct_curtain::line_of(&curtain.recipe).ok()?;
+    Some(vec![start.map(Length::steps), end.map(Length::steps)])
+}
+
+/// A column's section as a room reads it: the ring of its filled recipe as the builders lay it
+/// out ([`ColumnPlan`]), in the model's plan, read `at` that state; `None` for a column that does
+/// not build.
+///
+/// # Errors
+/// A [`StoreError`] when the store fails.
+pub async fn column_ring<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    document: &Id,
+    column: &Element,
+    at: At,
+) -> Result<Option<Vec<[i64; 2]>>, StoreError> {
+    let Ok(recipe) = levels::recipe_at(reader, project, document, column, at).await? else {
+        return Ok(None);
+    };
+    let Ok(recipe) = crate::columns::finished(reader, project, document, recipe, at).await? else {
+        return Ok(None);
+    };
+    Ok(ring_of(&recipe))
+}
+
+/// The ring of a column's finished recipe, as a room reads it; `None` for one that does not read.
+#[must_use]
+pub fn ring_of(recipe: &Recipe) -> Option<Vec<[i64; 2]>> {
+    ColumnPlan::of(recipe).ok().map(|plan| plan.ring)
 }
 
 /// Whether a change to an element of this kind builds the areas of its level again.
@@ -327,14 +519,17 @@ pub async fn bounds_on<R: Reader>(
     document: &Id,
     level: &Id,
     at: At,
+    bounds: Bounds,
 ) -> Result<Vec<Bound>, StoreError> {
-    let mut plan = Plan::read(reader, project, document, at).await?;
+    let mut plan = Plan::read(reader, project, document, at, bounds).await?;
     bounds_among(reader, project, document, level, at, &mut plan).await
 }
 
 /// [`bounds_on`] with the document's walls as `at` that state already read, in `plan`: the walls
 /// of the level are taken from it in the order of their IDs, as a full read lists them, and each
-/// layered wall's recipe is filled once while what it read stands.
+/// layered wall's recipe is filled once while what it read stands. The level's walls are joined
+/// whether they bound rooms or not, and only those that bound are kept, with the curtain walls and
+/// columns that bound, all in the order of their IDs, then the separation lines.
 ///
 /// # Errors
 /// A [`StoreError`] when the store fails.
@@ -346,6 +541,40 @@ pub async fn bounds_among<R: Reader>(
     at: At,
     plan: &mut Plan,
 ) -> Result<Vec<Bound>, StoreError> {
+    outlines_among(reader, project, document, level, at, plan, true).await
+}
+
+/// Every wall of `level` by its outline in plan as its joints shape it, as the document stands
+/// `at` that state, whether it bounds rooms or not, in the order of their IDs: what a line picked
+/// from a wall's face (an area boundary) reads. No curtain wall, column or line.
+///
+/// # Errors
+/// A [`StoreError`] when the store fails.
+pub async fn walls_on<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    document: &Id,
+    level: &Id,
+    at: At,
+) -> Result<Vec<Bound>, StoreError> {
+    let mut plan = Plan::read(reader, project, document, at, Bounds::NONE).await?;
+    let all = outlines_among(reader, project, document, level, at, &mut plan, false).await?;
+    Ok(all
+        .into_iter()
+        .filter(|bound| matches!(bound.outline, Outline::Polygon(_)))
+        .collect())
+}
+
+/// [`bounds_among`], the walls kept whether they bound rooms or not unless `only_bounding`.
+async fn outlines_among<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    document: &Id,
+    level: &Id,
+    at: At,
+    plan: &mut Plan,
+    only_bounding: bool,
+) -> Result<Vec<Bound>, StoreError> {
     /// A wall of the level as it is read: the old box's outline, or a layered wall's filled
     /// recipe and the height of its base, for the join rule.
     enum Read {
@@ -355,11 +584,16 @@ pub async fn bounds_among<R: Reader>(
     let Plan {
         walls: layered,
         boxes,
+        curtains,
+        columns,
+        types,
+        bounds: defaults,
         recipes,
         outlines,
         written,
         ..
     } = plan;
+    let (defaults, types) = (&*defaults, &*types);
     // A regeneration pass logs what it writes to the kind index; another reader's plan is its own.
     let written = (at == At::Regenerated).then_some(&*written);
     let mut on: Vec<&Element> = layered
@@ -403,6 +637,8 @@ pub async fn bounds_among<R: Reader>(
                 .next()
                 .and_then(|recipe| joined_outline(&recipe, &wall.placement)),
         };
+        // A wall that does not bound rooms has joined its neighbours and is passed over.
+        let corners = corners.filter(|_| !only_bounding || bounds_rooms(defaults, types, wall));
         // Worked out whole from the level as it stands: what the plan holds of the wall now.
         outlines.set(&wall.id, Some(level.clone()), corners.clone());
         if let Some(corners) = corners {
@@ -412,6 +648,30 @@ pub async fn bounds_among<R: Reader>(
             });
         }
     }
+    let mut others: Vec<&Element> = curtains
+        .on_level(Some(level))
+        .chain(columns.on_level(Some(level)))
+        .collect();
+    others.sort_by(|a, b| a.id.cmp(&b.id));
+    for element in others {
+        let line = element.kind == CURTAIN_KIND;
+        let corners = if !bounds_rooms(defaults, types, element) {
+            None
+        } else if line {
+            curtain_line(element)
+        } else {
+            column_ring(reader, project, document, element, at).await?
+        };
+        outlines.set_shape(&element.id, Some(level.clone()), corners, line);
+        if let Some(bound) = outlines
+            .get(&element.id)
+            .and_then(|shape| shape.bound(&element.id))
+        {
+            bounds.push(bound);
+        }
+    }
+    // In the order of their IDs, as the search among the walls near a room reads them.
+    bounds.sort_by(|a, b| a.wall.cmp(&b.wall));
     bounds.extend(lines_on(plan, level));
     Ok(bounds)
 }
@@ -498,13 +758,7 @@ fn found_near(
     let on = Some(level);
     let all: Vec<Id> = plan.outlines.outlined_on(on).cloned().collect();
     let lines = lines_on(plan, level);
-    let bound_of = |id: &Id| {
-        let corners = plan.outlines.get(id)?.outline.clone()?;
-        Some(Bound {
-            wall: id.clone(),
-            outline: Outline::Polygon(corners),
-        })
-    };
+    let bound_of = |id: &Id| plan.outlines.get(id)?.bound(id);
     let mut half = Some(NEAR.steps());
     loop {
         let area = half.and_then(|h| {
@@ -625,6 +879,10 @@ pub async fn wall_plan_among<R: Reader>(
 ///
 /// # Errors
 /// A [`StoreError`] when the store fails.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a room, the state it is read at, and the tools' room bounding defaults"
+)]
 pub async fn outcome<R: Reader>(
     reader: &mut R,
     project: &Id,
@@ -633,6 +891,7 @@ pub async fn outcome<R: Reader>(
     recipe: &Recipe,
     level: Option<&Id>,
     at: At,
+    bounds: Bounds,
 ) -> Result<Result<Outcome, GeometryError>, StoreError> {
     if level.is_none() {
         return outcome_among(
@@ -643,11 +902,11 @@ pub async fn outcome<R: Reader>(
             recipe,
             level,
             at,
-            &mut Plan::default(),
+            &mut Plan::new(bounds),
         )
         .await;
     }
-    let mut plan = Plan::read(reader, project, document, at).await?;
+    let mut plan = Plan::read(reader, project, document, at, bounds).await?;
     outcome_among(
         reader, project, document, room, recipe, level, at, &mut plan,
     )
@@ -738,6 +997,7 @@ pub async fn found_at<R: Reader>(
     document: &Id,
     room: &Element,
     at: At,
+    bounds: Bounds,
 ) -> Result<Result<Outcome, GeometryError>, StoreError> {
     let placed = match levels::placed(reader, project, document, room, at).await? {
         Ok(placed) => placed,
@@ -755,6 +1015,7 @@ pub async fn found_at<R: Reader>(
         &recipe,
         placed.level.as_ref(),
         at,
+        bounds,
     )
     .await
 }
@@ -797,6 +1058,7 @@ pub async fn filled<R: Reader>(
     room: &Element,
     recipe: Recipe,
     level: Option<&Id>,
+    bounds: Bounds,
 ) -> Result<Result<Recipe, GeometryError>, StoreError> {
     if reads_lines(&recipe) {
         let (filled, _) = area_filled_at(
@@ -819,6 +1081,7 @@ pub async fn filled<R: Reader>(
         recipe,
         level,
         At::Regenerated,
+        bounds,
     )
     .await?;
     Ok(filled)
@@ -853,6 +1116,10 @@ pub type Worked = (Result<Recipe, GeometryError>, Option<Measures>);
 ///
 /// # Errors
 /// As [`filled`].
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a room, the state it is read at, and the tools' room bounding defaults"
+)]
 pub async fn filled_at<R: Reader>(
     reader: &mut R,
     project: &Id,
@@ -861,15 +1128,16 @@ pub async fn filled_at<R: Reader>(
     recipe: Recipe,
     level: Option<&Id>,
     at: At,
+    bounds: Bounds,
 ) -> Result<Worked, StoreError> {
     if !reads_walls(&recipe) || level.is_none() {
-        let mut plan = Plan::default();
+        let mut plan = Plan::new(bounds);
         return filled_at_among(
             reader, project, document, room, recipe, level, at, &mut plan,
         )
         .await;
     }
-    let mut plan = Plan::read(reader, project, document, at).await?;
+    let mut plan = Plan::read(reader, project, document, at, bounds).await?;
     filled_at_among(
         reader, project, document, room, recipe, level, at, &mut plan,
     )
@@ -1039,6 +1307,7 @@ pub async fn worked_at<R: Reader>(
     document: &Id,
     room: &Element,
     at: At,
+    bounds: Bounds,
 ) -> Result<Result<Worked, GeometryError>, StoreError> {
     let placed = match levels::placed(reader, project, document, room, at).await? {
         Ok(placed) => placed,
@@ -1056,6 +1325,7 @@ pub async fn worked_at<R: Reader>(
         recipe,
         placed.level.as_ref(),
         at,
+        bounds,
     )
     .await?))
 }

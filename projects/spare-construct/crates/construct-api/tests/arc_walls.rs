@@ -176,6 +176,24 @@ impl Stack {
         .unwrap()
     }
 
+    /// What becomes of the room `id` as the document stands, every tool's Room Bounding read.
+    async fn outcome(&self, id: &str) -> Outcome {
+        let record = self.record(id).await;
+        let mut snapshot = self.store.snapshot().await.unwrap();
+        let bounds = construct_api::cloud::Tools::bounds();
+        found_at(
+            &mut snapshot,
+            &i("p"),
+            &i(DOCUMENT),
+            &record,
+            At::Now,
+            bounds,
+        )
+        .await
+        .unwrap()
+        .unwrap()
+    }
+
     /// A wall's recipe as built: its layers and joints filled.
     async fn filled(&self, wall: &str) -> Recipe {
         let mut snapshot = self.store.snapshot().await.unwrap();
@@ -422,12 +440,7 @@ async fn a_room_is_found_inside_a_curved_wall_and_the_walls_it_meets() {
     let room = json!({ "element": "R-1", "name": "Bay", "level": "L-g",
                        "at": ["1000", "1000"], "top": "L-1" });
     stack.edit("room.place", room).await.unwrap();
-    let record = stack.record("R-1").await;
-    let mut snapshot = stack.store.snapshot().await.unwrap();
-    let outcome = found_at(&mut snapshot, &i("p"), &i(DOCUMENT), &record, At::Now)
-        .await
-        .unwrap()
-        .unwrap();
+    let outcome = stack.outcome("R-1").await;
     let Outcome::Enclosed { measures, .. } = outcome else {
         panic!("the room is not enclosed: {}", outcome.word());
     };
@@ -438,4 +451,29 @@ async fn a_room_is_found_inside_a_curved_wall_and_the_walls_it_meets() {
     let f = |x: f64| f64::midpoint(x * (r * r - x * x).sqrt(), r * r * (x / r).asin());
     let exact = f(hi) - f(lo) - 100.0 * (hi - lo);
     assert!(mm2 < exact && exact - mm2 < exact * 3e-4, "{mm2} {exact}");
+
+    // A curved wall bounds rooms by the walls category's default, as the wall tool declares it
+    // for every wall it draws: set not to, the room is no longer enclosed; read its default again,
+    // and it is.
+    stack.later();
+    stack
+        .edit(
+            "element.bounding",
+            json!({ "element": "W-a", "bounds": false }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(stack.outcome("R-1").await, Outcome::NotEnclosed);
+    stack.later();
+    stack
+        .edit(
+            "element.bounding",
+            json!({ "element": "W-a", "bounds": null }),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        stack.outcome("R-1").await,
+        Outcome::Enclosed { .. }
+    ));
 }

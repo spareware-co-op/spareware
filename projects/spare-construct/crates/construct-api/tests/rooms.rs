@@ -3,8 +3,9 @@
 //! already used refused in words), moved and given another upper limit; deleted; what the search
 //! refuses, refused in its own words; "not enclosed" and "redundant" kept as outcomes, never
 //! refusals; a wall changed rebuilding the room round it, by regeneration alone; the generic
-//! commands refused where a room's own exist; undo and redo of every room command; and the log
-//! replayed from empty to the same bytes.
+//! commands refused where a room's own exist; undo and redo of every room command; the log
+//! replayed from empty to the same bytes; and Room Bounding (job 6.3b): a wall, a column, a curtain
+//! wall and a floor turned to bound rooms or not, by themselves or by their type.
 
 // The crate denies these outside tests (Cargo.toml); clippy.toml's allow-*-in-tests settings don't
 // reach helpers outside `#[test]` functions, and a broken helper must stop the test loudly.
@@ -85,7 +86,8 @@ impl Stack {
         let commands = ProjectCommands::new(store.clone(), access, CLAIM_MS, geometry.edition());
         let clock = Arc::new(Fixed(AtomicU64::new(1_000_000)));
         let orderers = Orderers::new(store.clone(), Arc::new(commands), clock.clone(), 50);
-        let regen = Regenerator::new(store.clone(), MemoryFiles::default(), geometry);
+        let regen = Regenerator::new(store.clone(), MemoryFiles::default(), geometry)
+            .with_bounds(construct_api::cloud::Tools::bounds());
         let mut txn = store.begin().await.unwrap();
         let project = Project {
             id: i("p"),
@@ -280,10 +282,18 @@ fn place(id: &str, x: i64, y: i64) -> Value {
 async fn outcome(stack: &Stack, id: &str) -> Outcome {
     let record = stack.record(id).await.unwrap();
     let mut snapshot = stack.store.snapshot().await.unwrap();
-    found_at(&mut snapshot, &i("p"), &i(DOCUMENT), &record, At::Now)
-        .await
-        .unwrap()
-        .unwrap()
+    let bounds = construct_api::cloud::Tools::bounds();
+    found_at(
+        &mut snapshot,
+        &i("p"),
+        &i(DOCUMENT),
+        &record,
+        At::Now,
+        bounds,
+    )
+    .await
+    .unwrap()
+    .unwrap()
 }
 
 fn area_of(outcome: &Outcome) -> Result<Area, &'static str> {
@@ -1111,4 +1121,349 @@ async fn an_area_plan_finds_an_areas_gross_area_from_its_boundary_lines() {
         .unwrap();
     undone_and_redone(&stack, "areascheme.delete", json!({ "element": "S-r" })).await;
     assert!(stack.record("S-r").await.is_none());
+}
+
+/// The element IDs room `id`'s `reads` row lists, as regeneration wrote it once it caught up.
+async fn reads_of(stack: &Stack, id: &str) -> Vec<String> {
+    stack.regen.catch_up(&i("p")).await.unwrap();
+    let place = Place::Reads {
+        project: i("p"),
+        document: i(DOCUMENT),
+        element: i(id),
+    };
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    let row: Option<construct_model::rows::Reads> =
+        read_row(&mut snapshot, &place.key()).await.unwrap();
+    row.map(|row| row.records.into_iter().collect())
+        .unwrap_or_default()
+}
+
+/// What room `id` is built from as regeneration has reached the log: its outcome's word and its
+/// loops' corner counts, so a test sees that regeneration found what a command's check finds.
+async fn built_loops(stack: &Stack, id: &str) -> Result<Vec<usize>, String> {
+    stack.regen.catch_up(&i("p")).await.unwrap();
+    let record = stack.record(id).await.unwrap();
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    let worked = construct_regen::rooms::worked_at(
+        &mut snapshot,
+        &i("p"),
+        &i(DOCUMENT),
+        &record,
+        At::Regenerated,
+        construct_api::cloud::Tools::bounds(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let filled = worked.0.map_err(|failed| failed.code)?;
+    let loops = filled.args["loops"].as_array().unwrap();
+    Ok(loops
+        .iter()
+        .map(|ring| ring.as_array().unwrap().len())
+        .collect())
+}
+
+/// Job 6.3b: a wall turned not to bound rooms is passed over, so the two rooms either side of it
+/// are one loop and the later is redundant; it still bounds when its type says yes and itself
+/// nothing, and its own choice beats its type's; each change is one step to undo and redo, and
+/// regeneration finds the rooms again as a command's check does.
+#[tokio::test]
+async fn a_wall_that_does_not_bound_rooms_merges_the_rooms_either_side() {
+    let stack = Stack::new().await;
+    a_box(&stack).await;
+    wall(&stack, "W-p", ["2 m", "0"], ["2 m", "3 m"]).await;
+    stack
+        .edit("room.place", place("R-1", 500, 1500))
+        .await
+        .unwrap();
+    stack
+        .edit("room.place", place("R-2", 3000, 1500))
+        .await
+        .unwrap();
+    let west = area_of(&outcome(&stack, "R-1").await).unwrap();
+    let east = area_of(&outcome(&stack, "R-2").await).unwrap();
+    assert!(reads_of(&stack, "R-1").await.contains(&"W-p".to_owned()));
+
+    undone_and_redone(
+        &stack,
+        "element.bounding",
+        json!({ "element": "W-p", "bounds": false }),
+    )
+    .await;
+    assert_eq!(
+        stack
+            .record("W-p")
+            .await
+            .unwrap()
+            .props
+            .get("@room_bounding")
+            .map(String::as_str),
+        Some("no")
+    );
+    assert_eq!(
+        outcome(&stack, "R-2").await,
+        Outcome::Redundant { first: i("R-1") }
+    );
+    let whole = area_of(&outcome(&stack, "R-1").await).unwrap();
+    assert!(
+        whole.square_steps() >= west.square_steps() + east.square_steps(),
+        "{whole:?} holds {west:?} and {east:?}"
+    );
+    assert_eq!(
+        built_loops(&stack, "R-2").await,
+        Err("Redundant".to_owned())
+    );
+    assert!(!reads_of(&stack, "R-1").await.contains(&"W-p".to_owned()));
+    // Its shape is unchanged: only rooms pass it over.
+    assert!(stack.bounds("W-p").await.is_ok());
+
+    // Taken back, it reads its type's again, which is its category's: it bounds.
+    undone_and_redone(
+        &stack,
+        "element.bounding",
+        json!({ "element": "W-p", "bounds": null }),
+    )
+    .await;
+    assert_eq!(area_of(&outcome(&stack, "R-2").await), Ok(east));
+    assert!(built_loops(&stack, "R-2").await.is_ok());
+
+    // Its type says no: every wall of the partition type is passed over, so no loop closes; the
+    // partition's own yes beats its type's no, but the box is still open.
+    undone_and_redone(
+        &stack,
+        "type.bounding",
+        json!({ "type": PARTITION, "bounds": false }),
+    )
+    .await;
+    assert_eq!(outcome(&stack, "R-1").await, Outcome::NotEnclosed);
+    assert_eq!(
+        built_loops(&stack, "R-1").await,
+        Err("NotEnclosed".to_owned())
+    );
+    stack
+        .edit(
+            "element.bounding",
+            json!({ "element": "W-p", "bounds": true }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(outcome(&stack, "R-1").await, Outcome::NotEnclosed);
+    stack
+        .edit(
+            "type.bounding",
+            json!({ "type": PARTITION, "bounds": null }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(area_of(&outcome(&stack, "R-1").await), Ok(west));
+    assert_eq!(built_loops(&stack, "R-1").await, Ok(vec![4]));
+
+    // Refused, in words, and nothing changes.
+    for (cmd, args, words) in [
+        (
+            "element.bounding",
+            json!({ "element": "W-p", "bounds": true }),
+            "W-p's own Room Bounding is already Yes.",
+        ),
+        (
+            "element.bounding",
+            json!({ "element": "R-1", "bounds": true }),
+            "R-1 is a room, which does not bound rooms.",
+        ),
+        (
+            "element.bounding",
+            json!({ "element": "W-p" }),
+            "This command needs `bounds`: true, false, or null to take it back.",
+        ),
+        (
+            "element.bounding",
+            json!({ "element": "W-p", "bounds": "no" }),
+            "This command needs `bounds`: true, false, or null to take it back.",
+        ),
+        (
+            "element.bounding",
+            json!({ "element": "nobody", "bounds": true }),
+            "There is no element nobody.",
+        ),
+        (
+            "element.bounding",
+            json!({ "element": PARTITION, "bounds": true }),
+            "wall-partition-stud-90 is a type: its Room Bounding is set with type.bounding.",
+        ),
+        (
+            "type.bounding",
+            json!({ "type": "W-p", "bounds": true }),
+            "W-p is not a type.",
+        ),
+        (
+            "type.bounding",
+            json!({ "type": PARTITION, "bounds": null }),
+            "Type Partition, 90 timber stud, 12.5 plasterboard both sides has no Room Bounding of its own to take back: it reads its category's default.",
+        ),
+    ] {
+        assert_eq!(stack.edit(cmd, args).await.unwrap_err(), words, "{cmd}");
+    }
+}
+
+/// Job 6.3b: a column bounds no room until it is turned to; then it is a hole in the room round
+/// it, its section taken out of the room's area, and regeneration finds it again when it moves.
+#[tokio::test]
+async fn a_column_that_bounds_rooms_is_a_hole_in_the_room() {
+    let stack = Stack::new().await;
+    a_box(&stack).await;
+    stack.edit("column.defaults", json!({})).await.unwrap();
+    stack
+        .edit("room.place", place("R-1", 500, 500))
+        .await
+        .unwrap();
+    let open = area_of(&outcome(&stack, "R-1").await).unwrap();
+    let column = json!({ "element": "K-1", "type": "column-concrete-400x400", "level": "L-g",
+        "at": ["2000", "1500"], "top": { "level": "L-1" } });
+    stack.edit("column.place", column).await.unwrap();
+    assert_eq!(area_of(&outcome(&stack, "R-1").await), Ok(open));
+    assert_eq!(built_loops(&stack, "R-1").await, Ok(vec![4]));
+
+    undone_and_redone(
+        &stack,
+        "element.bounding",
+        json!({ "element": "K-1", "bounds": true }),
+    )
+    .await;
+    let section = i128::from(400 * 6400) * i128::from(400 * 6400);
+    let Outcome::Enclosed { found, measures } = outcome(&stack, "R-1").await else {
+        panic!("the room is enclosed");
+    };
+    assert_eq!(measures.area.square_steps(), open.square_steps() - section);
+    assert_eq!(found.holes.len(), 1);
+    assert!(found.walls.contains(&i("K-1")));
+    assert_eq!(built_loops(&stack, "R-1").await, Ok(vec![4, 4]));
+    assert!(reads_of(&stack, "R-1").await.contains(&"K-1".to_owned()));
+
+    // Moved, regeneration finds the hole where it stands; turned off again, the room is whole.
+    stack
+        .edit(
+            "column.move",
+            json!({ "elements": ["K-1"], "dx": "500", "dy": "0" }),
+        )
+        .await
+        .unwrap();
+    let Outcome::Enclosed { found, .. } = outcome(&stack, "R-1").await else {
+        panic!("the room is enclosed");
+    };
+    assert_eq!(found.holes[0][0].at, [2300 * 6400, 1300 * 6400]);
+    assert_eq!(built_loops(&stack, "R-1").await, Ok(vec![4, 4]));
+    stack
+        .edit(
+            "element.bounding",
+            json!({ "element": "K-1", "bounds": false }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(area_of(&outcome(&stack, "R-1").await), Ok(open));
+    assert_eq!(built_loops(&stack, "R-1").await, Ok(vec![4]));
+
+    // Its type says yes: every column of it bounds unless it says no itself.
+    stack
+        .edit(
+            "element.bounding",
+            json!({ "element": "K-1", "bounds": null }),
+        )
+        .await
+        .unwrap();
+    undone_and_redone(
+        &stack,
+        "type.bounding",
+        json!({ "type": "column-concrete-400x400", "bounds": true }),
+    )
+    .await;
+    assert_eq!(
+        area_of(&outcome(&stack, "R-1").await).map(Area::square_steps),
+        Ok(open.square_steps() - section)
+    );
+    assert_eq!(built_loops(&stack, "R-1").await, Ok(vec![4, 4]));
+}
+
+/// Job 6.3b: a curtain wall bounds rooms by its line, unless it is turned not to.
+#[tokio::test]
+async fn a_curtain_wall_bounds_a_room_by_its_line() {
+    let stack = Stack::new().await;
+    two_levels(&stack).await;
+    stack
+        .edit("wall.type.create", partition_type())
+        .await
+        .unwrap();
+    wall(&stack, "W-s", ["0", "0"], ["4 m", "0"]).await;
+    wall(&stack, "W-e", ["4 m", "0"], ["4 m", "3 m"]).await;
+    wall(&stack, "W-n", ["4 m", "3 m"], ["0", "3 m"]).await;
+    stack.edit("curtain.defaults", json!({})).await.unwrap();
+    let curtain = json!({ "element": "C-w", "type": "curtain-1500x1000", "level": "L-g",
+        "start": ["0", "3 m"], "end": ["0", "0"], "top": "L-1" });
+    stack.edit("curtain.draw", curtain).await.unwrap();
+    stack
+        .edit("room.place", place("R-1", 2000, 1500))
+        .await
+        .unwrap();
+    // From the curtain wall's line at x = 0 to the east wall's face, 3942.5 mm, by the 2885 mm
+    // between the south and north walls' faces.
+    let area = Area::from_square_steps(i128::from(39_425 * 640) * i128::from(2885 * 6400));
+    assert_eq!(area_of(&outcome(&stack, "R-1").await), Ok(area));
+    assert_eq!(built_loops(&stack, "R-1").await, Ok(vec![4]));
+    assert!(reads_of(&stack, "R-1").await.contains(&"C-w".to_owned()));
+
+    undone_and_redone(
+        &stack,
+        "element.bounding",
+        json!({ "element": "C-w", "bounds": false }),
+    )
+    .await;
+    assert_eq!(outcome(&stack, "R-1").await, Outcome::NotEnclosed);
+    assert_eq!(
+        built_loops(&stack, "R-1").await,
+        Err("NotEnclosed".to_owned())
+    );
+}
+
+/// Job 6.3b: a floor that does not bound rooms takes nothing from a room's volume.
+#[tokio::test]
+async fn a_floor_that_does_not_bound_rooms_takes_nothing_from_a_rooms_volume() {
+    let stack = Stack::new().await;
+    a_box(&stack).await;
+    stack
+        .edit("room.place", place("R-1", 2000, 1500))
+        .await
+        .unwrap();
+    let area_steps = i128::from(3885 * 6400) * i128::from(2885 * 6400);
+    let height = i128::from(3000 * 6400);
+    let own = json!({ "type": "ft-200", "name": "Slab 200", "layers": [
+        { "function": "structure", "thickness": "200 mm", "material": "concrete-regular" }] });
+    stack.edit("floor.type.create", own).await.unwrap();
+    let floor = json!({ "element": "F-1", "type": "ft-200", "level": "L-1",
+        "boundary": { "outer": [
+            { "id": "r0", "at": ["0", "0"] }, { "id": "r1", "at": ["4000", "0"] },
+            { "id": "r2", "at": ["4000", "3000"] }, { "id": "r3", "at": ["0", "3000"] }] } });
+    stack.edit("floor.create", floor).await.unwrap();
+    let thick = i128::from(200 * 6400);
+    assert_eq!(room_volume(&stack).await, area_steps * (height - thick));
+    undone_and_redone(
+        &stack,
+        "element.bounding",
+        json!({ "element": "F-1", "bounds": false }),
+    )
+    .await;
+    assert_eq!(room_volume(&stack).await, area_steps * height);
+    stack
+        .edit(
+            "element.bounding",
+            json!({ "element": "F-1", "bounds": null }),
+        )
+        .await
+        .unwrap();
+    stack
+        .edit(
+            "type.bounding",
+            json!({ "type": "ft-200", "bounds": false }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(room_volume(&stack).await, area_steps * height);
 }

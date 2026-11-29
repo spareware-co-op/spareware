@@ -76,7 +76,7 @@ pub use measure::{
 pub use record::{
     CURTAIN_KIND, END_ARG, Filled, GRID_ARG, HEIGHT_ARG, LENGTH_ARG, OP, SPEC_ARG, START_ARG,
     curtain_recipe, edits_of, embedded_length, embedded_recipe, filled, height_of, is_curtain,
-    is_embedded, line_length, reads_type, type_arg, with_edits, with_line,
+    is_embedded, line_length, line_of, reads_type, type_arg, with_edits, with_line,
 };
 pub use spec::{
     Crossing, CurtainSpec, DoorPanel, Infill, MOST_SIZE, Mullions, Panel, PanelKind, Profile,

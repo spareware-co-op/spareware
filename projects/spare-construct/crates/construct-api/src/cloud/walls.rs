@@ -141,6 +141,12 @@ pub struct WallTool;
 
 impl Tool for WallTool {
     const NAME: &'static str = "wall";
+    // Walls bound rooms unless a person says otherwise (job 6.3b): every wall this tool draws,
+    // straight (`wall.layered`) or curved (`wall.arc`, piece A102), is of the walls category.
+    const ROOM_BOUNDING: &'static [construct_rooms::Bounding] = &[construct_rooms::Bounding {
+        category: construct_categories::WALLS,
+        default: true,
+    }];
     const COMMANDS: &'static [&'static str] = &COMMANDS;
     const GUARDS: &'static [&'static str] = &[ElementTool::NAME, ParamTool::NAME];
     const RULES: &'static [construct_warnings::Rule] = &[

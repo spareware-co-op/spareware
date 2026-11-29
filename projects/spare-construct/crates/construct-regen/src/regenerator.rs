@@ -65,7 +65,11 @@
 //!
 //! A room is found from the walls of its level ([`crate::rooms`]): its recipe is filled with its
 //! loop as regeneration has reached those walls, and its `reads` row lists the walls the loop runs
-//! along. A wall that changes, is made or is deleted builds again the rooms on the levels it was
+//! along. Curtain walls and columns are walls here when they bound rooms, and what bounds rooms is
+//! read with the tools' room bounding defaults the regenerator is handed
+//! ([`Regenerator::with_bounds`], job 6.3b); an element of a kind a room reads that does not bound
+//! is held with no outline, so a change of its Room Bounding reaches the rooms round it as a wall
+//! that comes or goes does. A wall that changes, is made or is deleted builds again the rooms on the levels it was
 //! and is on that it can reach: every room whose loop the pass does not hold or that has none, and
 //! every room whose loop's box meets where the outlines of the walls built again for it were or
 //! are (a loop changes only where an outline enters, leaves or crosses its box); every room of the
@@ -97,6 +101,7 @@ use construct_model::keys::{Place, list};
 use construct_model::rows::{BuiltElement, BuiltResult, DisplayRef, Model, Reads, Stored};
 use construct_openings::{Reach, SHAFT_KIND, Shaft, is_shaft_record, reach};
 use construct_params::{Length, Value as ParamValue};
+use construct_rooms::Bounds;
 use kit_core::Id;
 use kit_ops::sha256_hex;
 use kit_store::key::list as kit_list;
@@ -160,17 +165,29 @@ pub struct Regenerator<K: Kv, F: FileStore> {
     geometry: Arc<dyn Geometry>,
     /// The walls each project's last pass left, for the next ([`Kept`]).
     kept: Mutex<Kept>,
+    /// The tools' room bounding defaults rooms are found with ([`Regenerator::with_bounds`]).
+    bounds: Bounds,
 }
 
 impl<K: Kv, F: FileStore> Regenerator<K, F> {
-    /// A regenerator over a store and its file storage, building with `geometry`.
+    /// A regenerator over a store and its file storage, building with `geometry`. It finds rooms
+    /// bounded by room separation lines alone until it is handed the tools' room bounding
+    /// defaults ([`Regenerator::with_bounds`]), as a server's is.
     pub fn new(kv: K, files: F, geometry: Arc<dyn Geometry>) -> Self {
         Self {
             kv,
             files,
             geometry,
             kept: Mutex::new(Kept::default()),
+            bounds: Bounds::NONE,
         }
+    }
+
+    /// The same regenerator, finding rooms among the elements that bound them by `bounds`: the
+    /// tools' declarations (construct-api's `Tools::bounds`), handed in by whatever runs it.
+    #[must_use]
+    pub fn with_bounds(self, bounds: Bounds) -> Self {
+        Self { bounds, ..self }
     }
 
     /// The walls kept for `project` at log number `through`, or none.
@@ -179,6 +196,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take(project, through)
+            .bounded(self.bounds)
     }
 
     /// Keeps `documents` as `project`'s walls at log number `through`, for the next pass.
@@ -277,7 +295,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
             .await
             .map_err(fault)?;
         let mut checked = 0_usize;
-        let mut walls = Documents::default();
+        let mut walls = Documents::new(self.bounds);
         for (key, row) in &pairs {
             let Some(kit_store::Place::Piece {
                 document, piece, ..
@@ -458,7 +476,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
     async fn step(&self, project: &Id, pass: &mut Pass, alone: bool) -> Result<bool, StoreError> {
         let mut txn = self.kv.begin().await?;
         let mut built = Vec::new();
-        let mut walls = Documents::default();
+        let mut walls = Documents::new(self.bounds);
         let moved = self
             .step_in(&mut txn, project, pass, &mut built, alone, &mut walls)
             .await;
@@ -1191,9 +1209,10 @@ enum Was {
 }
 
 impl Was {
-    /// What `before`, an element's old record, was; `held`, the outline the pass held of it.
+    /// What `before`, an element's old record, was; `held`, the outline the pass held of it (a
+    /// curtain wall and a column are walls here: [`rooms::reads_outline`]).
     fn of(before: &Element, held: Option<Shape>) -> Self {
-        if before.kind == rooms::WALL_KIND {
+        if rooms::reads_outline(&before.kind) {
             Was::Wall(held)
         } else if before.kind == construct_rooms::ROOM_KIND {
             Was::Room(construct_rooms::at_of(&before.recipe).ok())
@@ -1216,7 +1235,7 @@ impl Was {
     /// the pass holds it now when it is a wall (none: not held), and `point`, its point now when
     /// it is a room.
     fn reach(&self, element: &Element, now: Option<&Shape>, point: Option<[i64; 2]>) -> RoomReach {
-        let wall = element.kind == rooms::WALL_KIND;
+        let wall = rooms::reads_outline(&element.kind);
         let room = element.kind == construct_rooms::ROOM_KIND;
         match self {
             // A wall become a room, or a room become a wall: every room of its levels.
@@ -1330,7 +1349,9 @@ impl RoomReach {
 
 /// What the pass holds now of `element`, just built from `recipe`: a layered wall's outline as a
 /// room reads it (set in the plan; a wall hosted on a face, seated where its host puts it, is left
-/// unheld), an old box wall's as listed, and a room's loop (set in the plan) and point.
+/// unheld), an old box wall's as listed, a free curtain wall's line and a column's ring (set in
+/// the plan), each none when it does not bound rooms, and a room's loop (set in the plan) and
+/// point.
 fn held_now(
     walls: &mut Documents,
     document: &Id,
@@ -1340,6 +1361,8 @@ fn held_now(
     let Some(plan) = walls.read_plan(document) else {
         return (None, None);
     };
+    let bounding = rooms::bounds_rooms(&plan.bounds, &plan.types, element);
+    let level = rooms::level_of(element);
     if element.kind == rooms::WALL_KIND {
         let seated = matches!(
             hosting::read(element),
@@ -1349,10 +1372,24 @@ fn held_now(
             let outline = recipe
                 .as_ref()
                 .ok()
+                .filter(|_| bounding)
                 .and_then(|recipe| rooms::joined_outline(recipe, &element.placement));
-            plan.outlines
-                .set(&element.id, rooms::level_of(element), outline);
+            plan.outlines.set(&element.id, level, outline);
         }
+        return (plan.outlines.get(&element.id).cloned(), None);
+    }
+    if element.kind == construct_curtain::CURTAIN_KIND {
+        let line = rooms::curtain_line(element).filter(|_| bounding);
+        plan.outlines.set_shape(&element.id, level, line, true);
+        return (plan.outlines.get(&element.id).cloned(), None);
+    }
+    if element.kind == construct_columns::COLUMN_KIND {
+        let ring = recipe
+            .as_ref()
+            .ok()
+            .filter(|_| bounding)
+            .and_then(rooms::ring_of);
+        plan.outlines.set_shape(&element.id, level, ring, false);
         return (plan.outlines.get(&element.id).cloned(), None);
     }
     if element.kind == construct_rooms::ROOM_KIND {
@@ -1867,6 +1904,7 @@ async fn input_of<R: Reader>(
                         element,
                         recipe,
                         placed.level.as_ref(),
+                        walls.bounds(),
                     )
                     .await?
                 }

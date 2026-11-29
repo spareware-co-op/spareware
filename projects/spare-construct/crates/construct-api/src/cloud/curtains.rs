@@ -132,6 +132,11 @@ pub struct CurtainTool;
 
 impl Tool for CurtainTool {
     const NAME: &'static str = "curtain-wall";
+    // Curtain walls bound rooms, by their line, unless a person says otherwise (job 6.3b).
+    const ROOM_BOUNDING: &'static [construct_rooms::Bounding] = &[construct_rooms::Bounding {
+        category: construct_categories::CURTAIN_WALLS,
+        default: true,
+    }];
     const COMMANDS: &'static [&'static str] = &COMMANDS;
     const GUARDS: &'static [&'static str] =
         &[ElementTool::NAME, ParamTool::NAME, HostingTool::NAME];

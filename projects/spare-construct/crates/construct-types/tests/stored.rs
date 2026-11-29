@@ -249,3 +249,66 @@ fn instance_props_refusals() {
     let door = read(&[("@type", "T-900"), ("colour", "red")]).unwrap();
     assert!(door.values().is_empty());
 }
+
+/// A type's room bounding (job 6.3b): written only when set, as `yes` or `no`, read back to the
+/// same type, kept by a copy, and anything else refused on reading.
+#[test]
+fn room_bounding_is_written_only_when_set_and_read_strictly() {
+    let params = parameters();
+    let categories = CategoryTable::new();
+    let types = types(&params);
+    let plain = types.get(&id("T-820")).unwrap().clone();
+    assert_eq!(plain.room_bounding(), None);
+    assert!(
+        !plain
+            .to_record(&id("DOC-1"))
+            .props
+            .contains_key(construct_types::ROOM_BOUNDING_KEY)
+    );
+
+    let off = plain.clone().with_room_bounding(Some(false));
+    let row = off.to_record(&id("DOC-1"));
+    assert_eq!(
+        row.props.get("@room_bounding").map(String::as_str),
+        Some("no")
+    );
+    let read = ElementType::from_record(&row, &params, &categories).unwrap();
+    assert_eq!(read, off);
+    assert_eq!(read.room_bounding(), Some(false));
+    assert_eq!(
+        serde_json::to_vec(&read.to_record(&id("DOC-1"))).unwrap(),
+        serde_json::to_vec(&row).unwrap()
+    );
+    let on = read.with_room_bounding(Some(true));
+    assert_eq!(
+        on.to_record(&id("DOC-1"))
+            .props
+            .get("@room_bounding")
+            .map(String::as_str),
+        Some("yes")
+    );
+    assert_eq!(on.with_room_bounding(None), plain);
+
+    let mut copies = types.clone();
+    let mut changed = copies.get(&id("T-820")).unwrap().clone();
+    changed = changed.with_room_bounding(Some(true));
+    let rows = vec![changed.to_record(&id("DOC-1"))];
+    copies = Types::from_records(&rows, &params, &categories).unwrap();
+    copies
+        .duplicate(&id("T-820"), id("T-copy"), "Copy of 820")
+        .unwrap();
+    assert_eq!(
+        copies.get(&id("T-copy")).unwrap().room_bounding(),
+        Some(true)
+    );
+
+    for bad in ["Yes", "true", "1", ""] {
+        assert!(
+            matches!(
+                read_changed(|row| set_prop(row, "@room_bounding", bad)),
+                Err(TypeError::Malformed(_))
+            ),
+            "{bad:?}"
+        );
+    }
+}

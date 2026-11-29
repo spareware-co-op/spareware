@@ -3,8 +3,9 @@
 //! T-meetings (two rooms, with a partition run into the walls or stopped at their faces), a wall
 //! ending inside the room (a nib), an island wall and a column (holes), two rooms in one loop,
 //! an L's corner that points into the room (where joined walls' faces meet, along the axes and
-//! turned), and the refusals: a point in a wall, a curved wall, a corner off the grid, an area
-//! that is not whole square steps. Every number is pinned exactly.
+//! turned), two walls whose faces cross off the grid (the corner rounded once), and the refusals:
+//! a point in a wall, a curved wall, an area that is not whole square steps. Every number is
+//! pinned exactly.
 //!
 //! A doorway does not break a loop because a wall's outline is read whole, openings and all: the
 //! search is given no opening. construct-regen's tests put a door in a wall of the loop and find
@@ -371,19 +372,42 @@ fn what_cannot_be_held_exactly_is_refused_by_name() {
         measure(&found, Length::from_steps(7)).unwrap_err(),
         RoomError::AreaNotExact
     );
+}
 
-    // Two slanted faces crossing at (50.5, 50.5) steps: off the grid.
+/// Two walls whose faces cross between grid points (job 6.3b): the corner is rounded once, to the
+/// nearest step, a half up, and so is the area, instead of the room being refused.
+#[test]
+fn walls_whose_faces_cross_off_the_grid_give_a_corner_rounded_once() {
+    // The faces `y = x` and `x + y = 101` cross at (50.5, 50.5) steps.
     let a = Bound {
         wall: i("w-a"),
         outline: Outline::Polygon(vec![[-10, -10], [200, 200], [190, 210], [-20, 0]]),
     };
     let walls = vec![axes()[0].clone(), a, slant("w-b", 101)];
-    assert_eq!(
-        find(&walls, [50, 10]).unwrap_err(),
-        RoomError::OffGrid {
-            walls: ids(&["w-a", "w-b"])
-        }
-    );
+    let found = find(&walls, [50, 10]).unwrap().unwrap();
+    let raw: Vec<([i64; 2], &str)> = found
+        .outer
+        .iter()
+        .map(|c| (c.at, c.wall.as_str()))
+        .collect();
+    assert_eq!(raw, [([0, 0], "w-x"), ([101, 0], "w-b"), ([51, 51], "w-a")]);
+    assert!(found.rounded);
+    // Twice the area of (0,0) (101,0) (51,51) is 101 * 51 = 5151 square steps, odd: rounded once,
+    // a half up, to 2576.
+    let m = measure(&found, Length::from_steps(7)).unwrap();
+    assert_eq!(m.area, Area::from_square_steps(2576));
+    assert_eq!(m.volume.cubic_steps(), 2576 * 7);
+    // The same walls in another order give the same corner.
+    let mut again = walls.clone();
+    again.reverse();
+    assert_eq!(find(&again, [50, 10]).unwrap().unwrap().outer, found.outer);
+    // Where the faces cross on the grid nothing is rounded: `y = x` and `x + y = 100` meet at
+    // (50, 50).
+    let a = walls[1].clone();
+    let on = vec![axes()[0].clone(), a, slant("w-b", 100)];
+    let exact = find(&on, [50, 10]).unwrap().unwrap();
+    assert!(!exact.rounded);
+    assert_eq!(exact.outer[2].at, [50, 50]);
 }
 
 #[test]
