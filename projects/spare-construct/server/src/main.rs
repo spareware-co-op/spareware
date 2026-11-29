@@ -301,5 +301,7 @@ async fn main() -> Result<(), String> {
         )
         .with(spare_server::recent::layer())
         .init();
-    run(Cli::parse()).await
+    // Boxed: the command's future holds a regenerator and the service, more than the stack
+    // should carry (clippy's large_futures).
+    Box::pin(run(Cli::parse())).await
 }
