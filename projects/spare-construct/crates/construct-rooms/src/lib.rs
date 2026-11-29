@@ -37,8 +37,9 @@
 //! recipe, and its builders make the room's volume through the kernel's interface.
 //!
 //! Room separation lines and rooms bounded by floors (job 6.3) and area plans (job 14.6) are here;
-//! ceilings are not built yet (job 6.8), so a room is bounded by its levels and floors, and a
-//! ceiling will be one more surface in [`volume`].
+//! a room is bounded above by the ceiling over it (job A101): that is read where the room is built,
+//! in construct-regen's `rooms` (`ceiling_height`), not here; the loop and the measures of this
+//! crate take the height they are given.
 //!
 //! Interim: curved walls ([`RoomError::CurvedWall`]) and sloped upper limits
 //! ([`RoomError::SlopedLimit`]) are refused by name until the kernel's exact arcs and sloped

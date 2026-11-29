@@ -17,7 +17,8 @@
 
 use crate::error::ScheduleError;
 use construct_categories::{
-    AREAS, CategoryId, CategoryKind, CategoryTable, FLOORS, ROOFS, ROOMS, SHEETS, VIEWS, WALLS,
+    AREAS, CEILINGS, CategoryId, CategoryKind, CategoryTable, FLOORS, ROOFS, ROOMS, SHEETS, VIEWS,
+    WALLS,
 };
 use construct_params::{Definition, Holder, Kind, ProjectParams};
 use kit_core::Id;
@@ -121,6 +122,9 @@ const fn quantity(
 /// A wall's are its reference line's length, its one-face area and its volume, openings taken out
 /// and joints made (construct-regen's `wall_measure`).
 ///
+/// A ceiling's are its area, perimeter, thickness, volume and mass as a floor's are, and the tiles
+/// of its grid and those cut (construct-slabs' `ceiling_read_only`, job A101).
+///
 /// Not here: a roof's pitch (its kind is a slope or an angle by how the roof is set, which a
 /// field's kind cannot follow) and a floor's, roof's or wall's per-layer volumes and masses
 /// (their number follows the type's layers).
@@ -149,6 +153,23 @@ pub const FLOOR_THICKNESS: Quantity =
 pub const FLOOR_VOLUME: Quantity = quantity(FLOORS, "floor.volume", "Volume", Kind::Volume);
 /// A floor's mass in kilograms.
 pub const FLOOR_MASS: Quantity = quantity(FLOORS, "floor.mass", "Mass (kg)", Kind::Number);
+/// A ceiling's area.
+pub const CEILING_AREA: Quantity = quantity(CEILINGS, "ceiling.area", "Area", Kind::Area);
+/// A ceiling's perimeter.
+pub const CEILING_PERIMETER: Quantity =
+    quantity(CEILINGS, "ceiling.perimeter", "Perimeter", Kind::Length);
+/// A ceiling's thickness.
+pub const CEILING_THICKNESS: Quantity =
+    quantity(CEILINGS, "ceiling.thickness", "Thickness", Kind::Length);
+/// A ceiling's volume.
+pub const CEILING_VOLUME: Quantity = quantity(CEILINGS, "ceiling.volume", "Volume", Kind::Volume);
+/// A ceiling's mass in kilograms.
+pub const CEILING_MASS: Quantity = quantity(CEILINGS, "ceiling.mass", "Mass (kg)", Kind::Number);
+/// The tiles of a ceiling's grid.
+pub const CEILING_TILES: Quantity = quantity(CEILINGS, "ceiling.tiles", "Tiles", Kind::Number);
+/// The tiles of a ceiling's grid that are cut.
+pub const CEILING_TILES_CUT: Quantity =
+    quantity(CEILINGS, "ceiling.tiles-cut", "Tiles cut", Kind::Number);
 /// A roof's area.
 pub const ROOF_AREA: Quantity = quantity(ROOFS, "roof.area", "Area", Kind::Area);
 /// A roof's area along its slopes.
@@ -201,7 +222,7 @@ pub const VIEW_SHEET: Quantity = quantity(VIEWS, "view.sheet", "On sheet", Kind:
 /// Every quantity above, in this order. A tool registers the ones of its elements as its schedule
 /// fields (construct-api's tools, note A96), and a schedule is read against the ones its
 /// [`Basis`] is handed (construct-api hands every tool's); this table is the built-in tools' own.
-pub const QUANTITIES: [Quantity; 31] = [
+pub const QUANTITIES: [Quantity; 38] = [
     WALL_LENGTH,
     WALL_AREA,
     WALL_VOLUME,
@@ -210,6 +231,13 @@ pub const QUANTITIES: [Quantity; 31] = [
     FLOOR_THICKNESS,
     FLOOR_VOLUME,
     FLOOR_MASS,
+    CEILING_AREA,
+    CEILING_PERIMETER,
+    CEILING_THICKNESS,
+    CEILING_VOLUME,
+    CEILING_MASS,
+    CEILING_TILES,
+    CEILING_TILES_CUT,
     ROOF_AREA,
     ROOF_SLOPE_AREA,
     ROOF_THICKNESS,

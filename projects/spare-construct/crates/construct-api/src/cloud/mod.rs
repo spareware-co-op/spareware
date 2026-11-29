@@ -23,6 +23,8 @@
 //!   height), placed, retyped, moved, turned and deleted, through the same log.
 //! - [`floors`]: floor types and their layers, and floors drawn from a boundary, through the same
 //!   log.
+//! - [`ceilings`]: ceiling types and their layers, and ceilings placed by clicking inside a room's
+//!   walls or drawn from a sketched outline, with a tile grid, through the same log.
 //! - [`roofs`]: roof types and their layers, and roofs on a rectangle (flat, mono-pitch and gable),
 //!   through the same log.
 //! - [`curtains`]: curtain wall types (their grid and parts) and curtain walls, drawn on their own
@@ -55,6 +57,7 @@
 
 pub mod access;
 pub mod areas;
+pub mod ceilings;
 pub mod columns;
 pub mod commands;
 pub mod curtains;
@@ -107,6 +110,7 @@ tool::tools! {
     openings::OpeningTool,
     hosting::HostingTool,
     rooms::RoomTool,
+    ceilings::CeilingTool,
     floors::FloorTool,
     floors::FloorShapeTool,
     walls::WallTool,

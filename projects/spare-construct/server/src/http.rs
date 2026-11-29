@@ -102,6 +102,10 @@ fn type_routes() -> Router<Shared> {
             get(floor_types),
         )
         .route(
+            "/api/projects/{project}/models/{model}/ceiling-types",
+            get(ceiling_types),
+        )
+        .route(
             "/api/projects/{project}/models/{model}/roof-types",
             get(roof_types),
         )
@@ -899,6 +903,18 @@ async fn columns(
     Ok(Json(
         app.service
             .columns(&person, &id(&project)?, &id(&model)?)
+            .await?,
+    ))
+}
+
+async fn ceiling_types(
+    State(app): State<Shared>,
+    Me(person): Me,
+    Path((project, model)): Path<(String, String)>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(
+        app.service
+            .ceiling_types(&person, &id(&project)?, &id(&model)?)
             .await?,
     ))
 }
