@@ -6904,7 +6904,6 @@ const arcWallOf = (known) =>
 await ben.waitForFunction(arcWallOf, arcKnown);
 const arcWall = await ben.evaluate(arcWallOf, arcKnown);
 await anna.keyboard.press('Escape');
-await anna.locator('#pv-side select[data-key="wall-shape"]').selectOption('line');
 await ben.waitForFunction((id) => window.spare.elements.get(id)?.fill?.recipe?.args?.layers, arcWall);
 const arcCircle = await ben.evaluate((id) => {
   const args = window.spare.elements.get(id).el.recipe.args;
