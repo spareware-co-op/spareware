@@ -7082,12 +7082,24 @@ check(
   `Ben's plan draws the wall round its arc, ${arcDrawn.length} corners each between its faces' radii`,
 );
 
-// The door tool: the click is the middle of the door, at the arc's middle.
+// The door tool: the click is the middle of the door, at the arc's middle. The tool finds the wall
+// under the click among what Anna's own page holds, so her page has the wall, filled and built,
+// before she clicks: both pages are loading Level 1 again after the switch from Level 2, and hers,
+// busy drawing, can have the wall later than Ben's does.
+await anna.waitForFunction((id) => {
+  const piece = window.spare.elements.get(id);
+  return Boolean(piece?.shape?.names?.length && piece.fill?.recipe?.args?.layers);
+}, arcWall);
 await anna.click('#ribbon [data-act="dtool"][data-a="architecture:door"]');
+await anna.waitForSelector('#hint:has-text("Door:")');
 const arcDoorClick = await onPlan(anna, -1900, 3500);
 await anna.mouse.click(arcDoorClick.x, arcDoorClick.y);
 const arcDoorOn = (wall) =>
   [...window.spare.elements.values()].find((p) => p.el.recipe.op === 'door.single' && p.el.references?.[0]?.element === wall)?.el.id;
+// Her own page has the door first; if it never comes, what her page said is why.
+await anna.waitForFunction(arcDoorOn, arcWall).catch(async () => {
+  throw new Error(`FAILED: Anna's door is not in her page; it said: ${await anna.locator('#toast-m').textContent()}`);
+});
 await ben.waitForFunction(arcDoorOn, arcWall);
 const arcDoor = await ben.evaluate(arcDoorOn, arcWall);
 await anna.keyboard.press('Escape');
