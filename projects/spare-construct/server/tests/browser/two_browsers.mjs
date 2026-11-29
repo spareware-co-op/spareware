@@ -7026,7 +7026,9 @@ console.log('\n   Curved walls, with a door along the arc');
 // away (a 4000 mm chord bowed 400 mm: (2000^2 + 400^2) / 800), clockwise. Ben's page has it, drawn
 // by its facets round the arc; Anna puts a door in it with the door tool at its middle, and Ben
 // sees the door standing in the wall, square to the arc there. Both browsers build the wall and the
-// door as the server does.
+// door as the server does. Both pages open Level 1's plan first: the section before this one
+// leaves them on Level 2's.
+for (const page of [anna, ben]) await page.click('#browser [data-act="view"][data-a="l1"]');
 await roofHome(anna);
 await roofHome(ben);
 const arcKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
