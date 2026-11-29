@@ -247,6 +247,7 @@ const WORDS = {
   'level.rename': 'renamed a level',
   'level.elevation': 'moved a level',
   'level.storey': 'changed a level',
+  'level.computation_height': 'changed the room height of a level',
   'level.delete': 'deleted a level',
   'level.tie': 'tied to a level',
   'level.top': 'tied the top of',

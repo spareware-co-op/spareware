@@ -209,6 +209,11 @@ impl<K: Ord + Clone> Grid<K> {
         self.levels.get(&level.cloned()).into_iter().flatten()
     }
 
+    /// The levels keys are listed on, in order (`None`: on no level).
+    pub fn levels(&self) -> impl Iterator<Item = Option<&Id>> {
+        self.levels.keys().map(Option::as_ref)
+    }
+
     /// The keys of `level` other than `me` whose lines meet `line`, in order.
     #[must_use]
     pub fn meeting(&self, level: Option<&Id>, line: Line, me: &K) -> BTreeSet<K> {
@@ -388,6 +393,11 @@ impl WallIndex {
     #[must_use]
     pub fn count_on(&self, level: Option<&Id>) -> usize {
         self.grid.count_on(level)
+    }
+
+    /// The levels walls stand on, in order (`None`: on no level).
+    pub fn levels(&self) -> impl Iterator<Item = Option<&Id>> {
+        self.grid.levels()
     }
 
     /// The walls within two meetings of `element` on its base level: the walls its line meets,

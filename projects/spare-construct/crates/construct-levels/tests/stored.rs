@@ -6,7 +6,9 @@
     reason = "test code; the rules are for the crate's own code"
 )]
 
-use construct_levels::{CATEGORY_KEY, LEVEL_KIND, Level, LevelError, Levels};
+use construct_levels::{
+    CATEGORY_KEY, COMPUTATION_HEIGHT_KEY, LEVEL_KIND, Level, LevelError, Levels,
+};
 use construct_model::element::{Element, Placement, Reference, Want};
 use construct_params::Length;
 use kit_core::Id;
@@ -95,6 +97,41 @@ fn anything_a_level_is_not_written_as_is_refused() {
             r.props.remove(key);
         })));
     }
+}
+
+/// A room computation height a person set (job 6.3c) is written under its own key, only when set,
+/// in the one spelling of a stored length, and read back; any other spelling, and a height below
+/// the level, is refused.
+#[test]
+fn a_computation_height_is_written_only_when_set_and_read_back() {
+    let set = first()
+        .with_computation_height(Some(Length::from_mm(0)))
+        .unwrap();
+    let row = set.to_record(&id("DOC-1"));
+    assert_eq!(
+        row.props.get(COMPUTATION_HEIGHT_KEY).map(String::as_str),
+        Some("length:q0:0")
+    );
+    assert_eq!(Level::from_record(&row).unwrap(), set);
+    assert_eq!(set.computation_height(), Some(Length::from_mm(0)));
+    assert_eq!(first().computation_height(), None);
+    assert!(
+        !first()
+            .to_record(&id("DOC-1"))
+            .props
+            .contains_key(COMPUTATION_HEIGHT_KEY)
+    );
+    for value in ["length:1200", "length:q0:-6400", "yesno:yes", "1200"] {
+        let refused = read_changed(|r| {
+            r.props
+                .insert(COMPUTATION_HEIGHT_KEY.to_owned(), value.to_owned());
+        });
+        assert!(malformed(&refused), "{value}");
+    }
+    assert!(matches!(
+        first().with_computation_height(Some(Length::from_mm(-1))),
+        Err(LevelError::ComputationBelowLevel { .. })
+    ));
 }
 
 /// A document with a level record that cannot be read is damaged, and says which.

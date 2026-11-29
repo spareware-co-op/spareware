@@ -28,7 +28,7 @@ A room is an element record like any other, of the rooms category:
 
 ## Its loop
 
-Before it is built, `walls` is found ([construct-regen's `rooms`](../construct-regen/src/rooms.rs)) from every element whose base is on the room's level and that bounds rooms ("Room bounding", below), as regeneration has reached them, each read by its outline in plan exactly as the builders lay it out: a layered wall by the four corners of its outer faces, the old box wall by its box. A wall that does not build is not there; a door or a window in a wall does not cut its outline, so an opening never breaks a loop. The search ([`find`](src/plane.rs)) is exact: the walls' outlines together are solid, the room is the open region round its point, and its boundary runs along each wall's finish face toward the room. Walls that touch at one corner only close the loop there. A wall that ends inside the room is walked round; an island wall or a column inside it is a hole.
+Before it is built, `walls` is found ([construct-regen's `rooms`](../construct-regen/src/rooms.rs)) from every element that bounds rooms ("Room bounding", below) and stands at the room's computation height, whatever level its base is on ("Rooms across levels", below), as regeneration has reached them, each read by its outline in plan exactly as the builders lay it out: a layered wall by the four corners of its outer faces, the old box wall by its box. A wall that does not build is not there; a door or a window in a wall does not cut its outline, so an opening never breaks a loop. The search ([`find`](src/plane.rs)) is exact: the walls' outlines together are solid, the room is the open region round its point, and its boundary runs along each wall's finish face toward the room. Walls that touch at one corner only close the loop there. A wall that ends inside the room is walked round; an island wall or a column inside it is a hole.
 
 Filled, the recipe the builders take holds only:
 
@@ -53,6 +53,20 @@ Every element that can enclose space has a Room Bounding, yes or no (job 6.3b). 
 
 The defaults the tools declare: walls, curtain walls, floors and roofs bound; columns and placed families do not. An element of a category no tool declares bounds nothing and has no Room Bounding (a room separation line always bounds). What bounds is read by its kind (construct-regen's `rooms`): a wall by its outline, as below; a curtain wall by its line, two-sided, as a separation line is (where its panels stand; mullions are not floor area); a column by its section, a hole in a room or a face of one where it stands in a wall's line; a floor in a room's volume ("Room volume"). Roofs and placed families have the setting and are read by nothing yet: a sloped upper limit is refused (the interim register), and a placed family stands in its wall. A change to an element's or a type's Room Bounding builds again the rooms it can reach, as a change to the element would.
 
+## Rooms across levels
+
+A room is found at one height above its level, its level's **computation height** (job 6.3c): the elements that bound rooms and stand at that height bound it, whatever level they are based on; those that stop below it or start above it do not. So a wall rising from the level below through the room's height (a stair core, the tall wall of a double-height space) bounds it, and an upstand that stops below the height, or a bulkhead that hangs above it, does not.
+
+| Rule | |
+| --- | --- |
+| The height | The room's level's elevation plus its computation height: `@computation_height` on the level record ([construct-levels](../construct-levels/FORMAT.md)) when a person set it, else **1200 mm** (`COMPUTATION_HEIGHT`): above the upstands, kerbs, benches, sills and barriers a room is open over (a barrier is commonly 1000 to 1100 mm high), below the door heads and bulkheads it passes under. A person sets another on the level, 0 included (the level itself). Every room of a level is found at that one height, never one of its own, so two rooms of a level always read the same elements |
+| Standing at it | An element stands at the height when its base is at or below it and its top above it: base included, top not. At a computation height of 0, a wall based on the level bounds its rooms and one from the level below that ends at the level does not |
+| How high an element stands | From its base (its level's elevation plus its offset) up its height as its filled recipe says: a layered wall's, a column's, a curtain wall's (construct-regen's `rooms::span_of`). The old box wall (`wall.straight`), whose height is not read, bounds the rooms of its own level only, as before |
+| Joins | A wall's outline is the one its joints with the walls of its own level give it; a wall of another level is not joined to it. The outlines are taken together as solid, so a wall that runs into one from another level closes the loop as one that touches it does |
+| What is found again | A change to a wall, a curtain wall or a column builds again the rooms of every level whose height it stood or stands at, as well as those of its own levels; a change to a level (its elevation, its computation height) builds again its own rooms, which read it |
+
+Room separation lines stay their own level's: a line bounds the rooms of the level it is drawn on.
+
 ## What becomes of a room
 
 Its built row says, and the record is never changed or dropped:
@@ -64,7 +78,7 @@ Its built row says, and the record is never changed or dropped:
 | Redundant | The build failure `Redundant`, naming the room whose ID comes first in the same loop; when that room goes, this one takes the loop |
 | Refused | `PointInWall`, `CurvedWall`, `SlopedLimit`, `AreaNotExact`, `NoHeight`, `NoLevel`, `BadRoom`, each in words |
 
-Its `reads` row lists its levels and the walls its loop runs along. A wall that changes, is made or is deleted builds again every room on the levels it was and is on, and every room whose row lists it; a room that changes builds again the other rooms of its levels.
+Its `reads` row lists its levels and the walls its loop runs along, whatever level they are on. A wall that changes, is made or is deleted builds again every room on the levels it was and is on, and on every level whose computation height it stood or stands at ("Rooms across levels"), and every room whose row lists it; a room that changes builds again the other rooms of its levels.
 
 ## Room separation lines
 

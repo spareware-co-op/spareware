@@ -42,6 +42,7 @@ const STEP_WORDS = {
   'level.rename': 'renaming a level',
   'level.elevation': 'moving a level',
   'level.storey': 'a change to a level',
+  'level.computation_height': 'the room height of a level',
   'level.delete': 'deleting a level',
   'level.tie': 'a tie to a level',
   'level.top': 'a tie of a top',
