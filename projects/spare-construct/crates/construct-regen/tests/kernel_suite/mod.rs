@@ -3061,8 +3061,9 @@ pub fn an_opening_cuts_every_layer_of_a_layered_wall<E: Engine + Send + 'static>
 }
 
 /// A plain opening is refused in a wall as a door is, before the engine is asked, naming the
-/// opening, and `fits` says the same word for word: wholly outside the wall, across its end, its
-/// head above the wall's top, overlapping a door, across its wall's axis, in a wall at an angle.
+/// opening, and `fits` says the same word for word: wholly outside the wall, beside its end, over
+/// its top or under its base, overlapping a door, across its wall's axis, in a wall at an angle.
+/// (One across an end or through the top is cut there, piece A106.)
 pub fn an_opening_in_a_wall_is_refused_by_name<E: Engine + Send + 'static>(make: impl Fn() -> E) {
     type Case<'a> = (&'a str, &'a Recipe, Vec<Hosted<'a>>, &'a str, &'a str);
     let k = kernel(make());
@@ -3082,18 +3083,18 @@ pub fn an_opening_in_a_wall_is_refused_by_name<E: Engine + Send + 'static>(make:
             "opening O-1: it lies outside its wall: an opening is cut inside the wall that hosts it",
         ),
         (
-            "across its end",
+            "over its top",
             &wall,
-            one(&opening, mm(3500, 900)),
-            "OpeningPastEnd",
-            "opening O-1: it crosses the wall's end",
+            one(&opening, mm(1000, 2700)),
+            "OpeningOutsideHost",
+            "opening O-1: it lies outside its wall: an opening is cut inside the wall that hosts it",
         ),
         (
-            "its head above the top",
+            "under its base, touching it",
             &wall,
-            one(&opening, mm(1000, 2000)),
-            "OpeningTooTall",
-            "opening O-1: its head is at or above the wall's top, which leaves no wall over it",
+            one(&opening, mm(1000, -1000)),
+            "OpeningOutsideHost",
+            "opening O-1: it lies outside its wall: an opening is cut inside the wall that hosts it",
         ),
         (
             "over a door",

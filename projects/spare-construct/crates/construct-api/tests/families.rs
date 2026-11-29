@@ -369,18 +369,18 @@ async fn a_family_is_retyped_with_undo_and_redo() {
     assert_eq!(stack.record("F-1").await.unwrap().0, before);
     stack.edit("edit.redo", json!({})).await.unwrap();
     assert_eq!(stack.record("F-1").await.unwrap().1, window);
-    // at 3500 mm along a 4 m wall, 1800 wide crosses the wall's end
+    // at 4100 mm along a 4 m wall its point is past the wall's end
     stack
         .edit(
             "family.move",
-            json!({ "element": "F-1", "along": "3500 mm" }),
+            json!({ "element": "F-1", "along": "4100 mm" }),
         )
         .await
         .unwrap_err();
 }
 
 /// A family moves along its wall, to another wall, and is flipped to the other side at the same
-/// place; past the wall's end is refused in words; each can be undone and redone.
+/// place; its point past the wall's end is refused in words; each can be undone and redone.
 #[tokio::test]
 async fn a_family_is_moved_flipped_and_refused_past_the_walls_end() {
     let stack = window_on_wall().await;
@@ -394,11 +394,14 @@ async fn a_family_is_moved_flipped_and_refused_past_the_walls_end() {
     let refused = stack
         .edit(
             "family.move",
-            json!({ "element": "F-1", "along": "3900 mm" }),
+            json!({ "element": "F-1", "along": "4100 mm" }),
         )
         .await
         .unwrap_err();
-    assert_eq!(refused, "family F-1: it crosses the wall's end");
+    assert_eq!(
+        refused,
+        "family F-1: its point is past the wall's end, off the wall that hosts it"
+    );
     assert_eq!(stack.record("F-1").await.unwrap().1, moved);
     stack
         .edit("family.flip", json!({ "element": "F-1" }))
@@ -600,8 +603,8 @@ async fn the_generic_commands_refuse_a_family_and_name_its_own() {
 }
 
 /// Every refusal of placing one, in words: a wall that is not there or not a wall, a side that is
-/// not one, a family or a type the library lacks, an offset that is not a length, a family past
-/// the wall's end, one on top of another; nothing is written by a refusal.
+/// not one, a family or a type the library lacks, an offset that is not a length, a family whose
+/// point is past the wall's end, one on top of another; nothing is written by a refusal.
 #[tokio::test]
 async fn placing_a_family_is_refused_in_words() {
     let stack = window_on_wall().await;
@@ -612,7 +615,7 @@ async fn placing_a_family_is_refused_in_words() {
         place("F-2", "library.nothing", "x", "W-1", "exterior", "1 m"),
         place("F-2", WINDOW, "w1x1", "W-1", "exterior", "1 m"),
         place("F-2", WINDOW, "w1200x1200", "W-1", "exterior", "far"),
-        place("F-2", WINDOW, "w1200x1200", "W-1", "exterior", "3900 mm"),
+        place("F-2", WINDOW, "w1200x1200", "W-1", "exterior", "4100 mm"),
         place("F-2", WINDOW, "w1200x1200", "W-1", "exterior", "1300 mm"),
         place("F-1", WINDOW, "w1200x1200", "W-1", "exterior", "3 m"),
         json!({ "element": "F-2" }),
@@ -639,7 +642,10 @@ async fn placing_a_family_is_refused_in_words() {
         refusals[3]
     );
     assert_ne!(refusals[4], "");
-    assert_eq!(refusals[5], "family F-2: it crosses the wall's end");
+    assert_eq!(
+        refusals[5],
+        "family F-2: its point is past the wall's end, off the wall that hosts it"
+    );
     assert_eq!(
         refusals[6],
         "family F-1 and family F-2: their openings overlap"

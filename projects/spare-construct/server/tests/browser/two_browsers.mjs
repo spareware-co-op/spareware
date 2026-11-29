@@ -6876,5 +6876,181 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   const mismatched = await page.evaluate(() => window.spare.mismatches);
   check(mismatched.length === 0, `every body ${name}'s page built, the columns' included, matches the server's`);
 }
+
+console.log("\n   Doors at a wall's top, end and height");
+// Anna draws a wall strip 200 mm high in clear ground and puts a 900 by 2100 door through it with
+// the family tool: nothing of the strip is left over the door, and the server takes it. She puts
+// another over the strip's end; the wall is cut to its end. Each she sets exactly along the wall
+// in its properties, and the wall's area, as the server reads it, is what the doors leave: 3000 by
+// 200 = 0.60 m², less 900 x 200 = 0.42 m², less the 650 mm of the second inside the strip, 0.29
+// m². Her two undos take the second door away and her two redos put it back. She draws a wall
+// 3000 mm high below it; Ben places a door on it at a height of 1000 mm above its base, typed in
+// the family tool, so its head passes the wall's top: 9.00 m² less 900 x 2000 = 7.20 m². He lowers
+// it to 500 mm in its properties (7.11 m²), and his undo raises it again. On the kernel's run the
+// server cuts each wall and names only the faces each door makes inside it; the stand-in cuts
+// nothing, and both builders take the same doors. Each body the pages build is the server's.
+await anna.keyboard.press('Escape');
+await ben.keyboard.press('Escape');
+await cwHome(anna);
+await cwHome(ben);
+const oeKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
+// Clear ground on Anna's plan: the first place on a 500 mm grid, inside the plan's view, where
+// no element's box comes within 800 mm of a rectangle 3000 by 1500 mm.
+const oeGround = await anna.evaluate(() => {
+  const svg = document.querySelector('#pv-canvas svg');
+  const r = svg.getBoundingClientRect();
+  const back = svg.getScreenCTM().inverse();
+  const toModel = (x, y) => {
+    const p = svg.createSVGPoint();
+    p.x = x;
+    p.y = y;
+    const m = p.matrixTransform(back);
+    return [m.x, m.y];
+  };
+  const [ax, ay] = toModel(r.left + 60, r.top + 60);
+  const [bx, by] = toModel(r.right - 60, r.bottom - 60);
+  const [x0, x1, y0, y1] = [Math.min(ax, bx), Math.max(ax, bx), Math.min(ay, by), Math.max(ay, by)];
+  const boxes = [...window.spare.elements.values()]
+    .filter((p) => p.shape?.bounds)
+    .map((p) => {
+      const { min, max } = p.shape.bounds;
+      const { x, y } = p.el.placement;
+      return [x + min[0], y + min[1], x + max[0], y + max[1]];
+    });
+  const clear = (sx, sy) =>
+    boxes.every(([bx0, by0, bx1, by1]) => bx1 < sx - 800 || bx0 > sx + 3800 || by1 < sy - 800 || by0 > sy + 2300);
+  for (let sy = Math.ceil(y0 / 500) * 500; sy + 1500 <= y1; sy += 500) {
+    for (let sx = Math.ceil(x0 / 500) * 500; sx + 3000 <= x1; sx += 500) {
+      if (clear(sx, sy)) return [sx, sy];
+    }
+  }
+  return null;
+});
+check(oeGround !== null, `there is clear ground on Anna's plan for two walls, at ${JSON.stringify(oeGround)}`);
+const [oeX, oeY] = oeGround;
+const oeArea = async (wall) => (await asAnna(`parameters/${wall}`)).parameters.find((p) => p.id === 'wall.area')?.shown;
+const oeNewWall = (page, known) => page.evaluate((k) => [...window.spare.elements.values()].find((p) => p.el.recipe.op === 'wall.layered' && !k.includes(p.el.id))?.el.id ?? null, known);
+const oeDraw = async (y, height, known) => {
+  await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+  await anna.waitForSelector(wallTopField);
+  await anna.locator(wallTopField).selectOption({ value: '' });
+  await anna.waitForSelector('#pv-side input[data-key="wall-height"]');
+  await anna.locator('#pv-side input[data-key="wall-height"]').fill(height);
+  await anna.locator('#pv-side input[data-key="wall-height"]').press('Enter');
+  const from = await onPlan(anna, oeX, y);
+  const to = await onPlan(anna, oeX + 3000, y);
+  await anna.mouse.click(from.x, from.y);
+  await anna.mouse.click(to.x, to.y);
+  await anna.keyboard.press('Escape');
+  const wall = await mdUntil(() => oeNewWall(ben, known), (id) => id !== null, `the wall Anna drew ${height} high is in Ben's page`);
+  await mdLineIs(wall, [oeX, y, oeX + 3000, y], `the ${height} wall`);
+  return wall;
+};
+const oeFamilyOn = (page, wall, known) =>
+  page.evaluate(([w, k]) => [...window.spare.elements.values()].find((p) => p.el.recipe.op === 'family.instance' && p.el.references?.[0]?.element === w && !k.includes(p.el.id))?.el.id ?? null, [wall, known]);
+// The family tool with the library's single swing door, 900 by 2100, at `up` above the wall's base.
+const oeDoorTool = async (page, up) => {
+  await page.click('#ribbon [data-act="dtool"][data-a="architecture:family"]');
+  await page.waitForSelector('#pv-side select[data-key="family-choice"] option', { state: 'attached' });
+  await page.locator('#pv-side select[data-key="family-choice"]').selectOption({ label: 'Single swing door' });
+  await page.waitForSelector('#pv-side select[data-key="family-type"] option', { state: 'attached' });
+  await page.locator('#pv-side select[data-key="family-type"]').selectOption({ label: '900 x 2100' });
+  await page.locator('#pv-side input[data-key="family-tool-up"]').fill(up);
+  await page.locator('#pv-side input[data-key="family-tool-up"]').press('Enter');
+};
+// A door placed with the family tool by a click `along` the wall at `y`, then set exactly along it
+// in its properties; it is let go of after.
+const oePlace = async (page, other, wall, y, along) => {
+  const known = await page.evaluate(() => [...window.spare.elements.keys()]);
+  await mdClick(page, oeX + along, y + 30);
+  const door = await mdUntil(() => oeFamilyOn(other, wall, known), (id) => id !== null, `the door placed on ${wall} is in both pages`);
+  await page.keyboard.press('Escape');
+  await page.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+  const at = await box(page, door);
+  await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+  await page.waitForSelector(`#pv-side [data-family-properties="${door}"] input[data-key="family-along"]`);
+  await page.locator('#pv-side input[data-key="family-along"]').fill(`${along} mm`);
+  await page.locator('#pv-side input[data-key="family-along"]').press('Enter');
+  const alongIs = (id) => window.spare.elements.get(id)?.el.props['@host.along'];
+  await mdUntil(() => other.evaluate(alongIs, door), (stored) => stored === `length:q0:${along * 6400}`, `the door is ${along} mm along its wall in both pages`);
+  return door;
+};
+// On the kernel's run, the faces door `door` makes in `wall`, as the server names them.
+const oeFaces = async (wall, door) =>
+  ((await asAnna(`shape/${wall}`)).built?.result?.shape?.names ?? []).filter((n) => n.role.startsWith(`tool(${door}).`)).map((n) => n.role.slice(`tool(${door}).`.length)).sort();
+const oeKernel = process.env.STACK_GEOMETRY === 'kernel';
+
+// The strip, 200 mm high, and a door through it.
+const oeStrip = await oeDraw(oeY, '200 mm', oeKnown);
+await mdUntil(() => oeArea(oeStrip), (shown) => shown === '0.60 m²', 'the strip is 3000 by 200 mm, 0.60 m²');
+await oeDoorTool(anna, '0 mm');
+const oeThrough = await oePlace(anna, ben, oeStrip, oeY, 1500);
+await mdUntil(() => oeArea(oeStrip), (shown) => shown === '0.42 m²', 'the door through the strip takes 900 by 200 mm of it, to 0.42 m²');
+if (oeKernel) {
+  await mdUntil(() => oeFaces(oeStrip, oeThrough), (faces) => JSON.stringify(faces) === '["jamb.end","jamb.start"]', 'the server cuts the strip through, the door making only its jambs');
+}
+pass("Anna's door through the 200 mm wall strip is taken: nothing of the strip is over it, and its area is 0.42 m²");
+await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+await ben.waitForFunction((id) => !window.spare.claims.has(id), oeThrough);
+
+// A second door over the strip's end: 650 mm of it inside.
+await oeDoorTool(anna, '0 mm');
+const oeAtEnd = await oePlace(anna, ben, oeStrip, oeY, 2800);
+await mdUntil(() => oeArea(oeStrip), (shown) => shown === '0.29 m²', 'the door over the end takes 650 by 200 mm more, to 0.29 m²');
+if (oeKernel) {
+  await mdUntil(() => oeFaces(oeStrip, oeAtEnd), (faces) => JSON.stringify(faces) === '["jamb.start"]', 'the door over the end makes no jamb past it, and no head');
+}
+pass("Anna's door over the strip's end is taken: the wall is cut to its end, 0.29 m² left");
+await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+
+// Two undos take the second door away; two redos put it back.
+await anna.waitForFunction(() => window.spare.pending.length === 0 && window.spare.steps.undo?.cmd === 'family.move');
+await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
+await anna.waitForFunction(() => window.spare.pending.length === 0 && window.spare.steps.undo?.cmd === 'family.place');
+await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
+await ben.waitForFunction((id) => !window.spare.elements.has(id), oeAtEnd);
+await mdUntil(() => oeArea(oeStrip), (shown) => shown === '0.42 m²', 'without the second door the strip is 0.42 m² again');
+pass("Anna's two undos take the door over the end away, in Ben's page too");
+await anna.waitForFunction(() => window.spare.pending.length === 0 && window.spare.steps.redo?.cmd === 'family.place');
+await anna.click('#qat [data-act="stackredo"]:not([aria-disabled="true"])');
+await anna.waitForFunction(() => window.spare.pending.length === 0 && window.spare.steps.redo?.cmd === 'family.move');
+await anna.click('#qat [data-act="stackredo"]:not([aria-disabled="true"])');
+await ben.waitForFunction((id) => window.spare.elements.get(id)?.el.props['@host.along'] === `length:q0:${2800 * 6400}`, oeAtEnd);
+await mdUntil(() => oeArea(oeStrip), (shown) => shown === '0.29 m²', 'the redos put it back, 0.29 m²');
+pass('and her two redos put it back where she set it');
+await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+await ben.waitForFunction((ids) => ids.every((id) => !window.spare.claims.has(id)), [oeThrough, oeAtEnd]);
+
+// A wall 3000 mm high, and Ben's raised door on it.
+const oeTall = await oeDraw(oeY + 1500, '3000 mm', await anna.evaluate(() => [...window.spare.elements.keys()]));
+await mdUntil(() => oeArea(oeTall), (shown) => shown === '9.00 m²', 'the tall wall is 3000 by 3000 mm, 9.00 m²');
+await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+await ben.waitForFunction((id) => !window.spare.claims.has(id), oeTall);
+await cwHome(ben);
+await oeDoorTool(ben, '1000 mm');
+const oeRaised = await oePlace(ben, anna, oeTall, oeY + 1500, 1500);
+check(
+  (await anna.evaluate((id) => window.spare.elements.get(id).el.props['@host.up'], oeRaised)) === `length:q0:${1000 * 6400}`,
+  "Ben's door stands 1000 mm above its wall's base, as he typed it in the family tool",
+);
+await mdUntil(() => oeArea(oeTall), (shown) => shown === '7.20 m²', "the raised door's head passes the top: 900 by 2000 mm of it inside, 7.20 m² left");
+if (oeKernel) {
+  await mdUntil(() => oeFaces(oeTall, oeRaised), (faces) => JSON.stringify(faces) === '["jamb.end","jamb.start","sill"]', 'the raised door makes its jambs and its sill, no head');
+}
+pass("Ben's raised door is taken at its height, its head through the wall's top");
+await ben.waitForSelector(`#pv-side [data-family-properties="${oeRaised}"] input[data-key="family-up"]`);
+await ben.locator('#pv-side input[data-key="family-up"]').fill('500 mm');
+await ben.locator('#pv-side input[data-key="family-up"]').press('Enter');
+await mdUntil(() => oeArea(oeTall), (shown) => shown === '7.11 m²', 'lowered to 500 mm the door is all inside, 7.11 m² left');
+await anna.waitForFunction((id) => window.spare.elements.get(id)?.el.props['@host.up'] === `length:q0:${500 * 6400}`, oeRaised);
+pass("Ben lowers the door to 500 mm in its properties; Anna's page has it there");
+await ben.waitForFunction(() => window.spare.pending.length === 0 && window.spare.steps.undo?.cmd === 'family.move');
+await ben.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
+await anna.waitForFunction((id) => window.spare.elements.get(id)?.el.props['@host.up'] === `length:q0:${1000 * 6400}`, oeRaised);
+await mdUntil(() => oeArea(oeTall), (shown) => shown === '7.20 m²', "Ben's undo raises it to 1000 mm again");
+pass("Ben's undo raises the door to 1000 mm again, in Anna's page too");
+await ben.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+await mdBodiesMatch([oeStrip, oeTall, oeThrough, oeAtEnd, oeRaised], 'with doors at their walls\' edges');
+await shot(anna, 'anna-opening-edges');
 await browser.close();
 console.log('\nThe browser checks passed.');

@@ -28,7 +28,7 @@ import { onWall } from './wall.js';
 const FAMILY_OP = 'family.instance';
 const isFamily = (record) => record?.recipe?.op === FAMILY_OP && record?.recipe?.owner === 'construct';
 C.library = null; // { model, list } of the open model
-C.familyTool = { family: null, type: null, values: {} }; // the tool's choices: a family's permanent ID, a type's key
+C.familyTool = { family: null, type: null, values: {}, up: '0 mm' }; // the tool's choices: a family's permanent ID, a type's key, its height above the wall's base
 
 DTOOLS.architecture.push(['family', 'Family', 'family', 'Choose a family and a type in the properties palette, then click on a wall to place it.']);
 TOOLNAME.family = 'family';
@@ -102,14 +102,20 @@ function familyToolHtml() {
     const typed = C.familyTool.values[value.key] ?? value.shown;
     html += prow(esc(value.name), valueInput(value, typed, `family-tool-value:${value.key}`, 'stackfamilytoolvalue'));
   }
+  html += prow("Height above the wall's base", `<input class="inp" data-chg="stackfamilytoolup" data-key="family-tool-up" value="${esc(C.familyTool.up ?? '0 mm')}" aria-label="Height above the wall's base">`);
   html += '</table>';
   html += '<p class="pad small muted">Click on a wall. The side you click is the side it goes on, and the click is the middle of its opening.</p>';
   return html + problem('family-place');
 }
 
 CHG.stackfamilychoice = (select) => {
-  C.familyTool = { family: select.value, type: null, values: {} };
+  C.familyTool = { family: select.value, type: null, values: {}, up: C.familyTool.up };
   refreshSide();
+};
+// The height above its wall's base a family is placed at, kept as typed: a door's or a window's
+// foot line (its `up`, default 0).
+CHG.stackfamilytoolup = (input) => {
+  C.familyTool.up = input.value;
 };
 CHG.stackfamilytype = (select) => {
   C.familyTool.type = select.value;
@@ -188,6 +194,10 @@ function familyProperties(piece) {
   if (along !== undefined) {
     html += prow('Along its wall', mine ? `<input class="inp" data-chg="stackfamilyalong" data-key="family-along" value="${storedMm(along)} mm" aria-label="Along its wall">` : `${storedMm(along)} mm`);
   }
+  const up = el.props?.['@host.up'];
+  if (along !== undefined && up !== undefined) {
+    html += prow("Height above its wall's base", mine ? `<input class="inp" data-chg="stackfamilyup" data-key="family-up" value="${storedMm(up)} mm" aria-label="Height above its wall's base">` : `${storedMm(up)} mm`);
+  }
   if (face) html += prow('Side', `${esc(face.signature ?? '')}${mine ? ' <button class="btn sm" data-act="stackfamilyflip">Flip</button>' : ''}`);
   html += '</table>';
   return html + problem(`family:${el.id}`);
@@ -219,6 +229,10 @@ CHG.stackfamilyoffset = (input) => {
 };
 CHG.stackfamilyalong = (input) => {
   if (S.sel && canEdit()) manage('family.move', { element: S.sel, along: input.value }, `family:${S.sel}`);
+  input.blur();
+};
+CHG.stackfamilyup = (input) => {
+  if (S.sel && canEdit()) manage('family.move', { element: S.sel, up: input.value }, `family:${S.sel}`);
   input.blur();
 };
 ACT.stackfamilyflip = () => {
@@ -263,6 +277,8 @@ function placeFamily(at) {
     side: spot.exterior ? 'exterior' : 'interior',
     along: `${spot.offset} mm`,
   };
+  const up = (C.familyTool.up ?? '').trim();
+  if (up !== '') args.up = up;
   if (Object.keys(values).length) args.values = values;
   manage('family.place', args, 'family-place');
 }
