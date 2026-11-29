@@ -7040,7 +7040,22 @@ for (const page of [anna, ben]) {
 }
 await cwHome(anna);
 await cwHome(ben);
-const oeKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
+// A change of level makes a page drop its pieces and load the level's again, one by one, each once
+// it is built (slower on the kernel's run): what it holds and draws is read only once that has
+// settled, the same set of pieces for three reads half a second apart.
+const oeSettled = async (page, name) => {
+  let last = '';
+  let same = 0;
+  for (let tries = 0; tries < 120 && same < 3; tries += 1) {
+    const now = await page.evaluate(() => JSON.stringify([...window.spare.elements.keys()].sort()));
+    same = now === last ? same + 1 : 0;
+    last = now;
+    await page.waitForTimeout(500);
+  }
+  check(same >= 3, `${name}'s page has loaded Level 1's pieces`);
+  return JSON.parse(last);
+};
+const oeKnown = [...new Set([...(await oeSettled(anna, 'Anna')), ...(await oeSettled(ben, 'Ben'))])];
 // Clear ground on Anna's plan: the first place on a 250 mm grid, inside the plan's view, where
 // nothing that stands on the level (a wall, a door, a window, a column, a stair, a railing) comes
 // within 500 mm of a rectangle 3000 by 1500 mm. A floor, a room or an area under it is no bar.
@@ -7061,13 +7076,17 @@ const oeSeek = await anna.evaluate(() => {
   // What this plan draws: an element of another level is not in its way.
   const drawn = new Set([...document.querySelectorAll('#pv-canvas g.element[data-id]')].map((g) => g.getAttribute('data-id')));
   const standing = /^(wall\.|door\.|family\.|column|stair|railing|opening\.wall|block)/;
-  const boxes = [...window.spare.elements.values()]
-    .filter((p) => p.shape?.bounds && drawn.has(p.el.id) && standing.test(p.el.recipe?.op ?? ''))
-    .map((p) => {
-      const { min, max } = p.shape.bounds;
-      const { x, y } = p.el.placement;
-      return [x + min[0], y + min[1], x + max[0], y + max[1], p.el.id];
-    });
+  // Each one's box as the plan draws it (on the kernel's run a shape may still be on its way).
+  const boxes = [];
+  for (const g of document.querySelectorAll('#pv-canvas g.element[data-id]')) {
+    const piece = window.spare.elements.get(g.getAttribute('data-id'));
+    if (!standing.test(piece?.el?.recipe?.op ?? '')) continue;
+    const s = g.getBoundingClientRect();
+    if (s.width === 0 && s.height === 0) continue;
+    const [px, py] = toModel(s.left, s.top);
+    const [qx, qy] = toModel(s.right, s.bottom);
+    boxes.push([Math.min(px, qx), Math.min(py, qy), Math.max(px, qx), Math.max(py, qy)]);
+  }
   const clear = (sx, sy) =>
     boxes.every(([bx0, by0, bx1, by1]) => bx1 < sx - 500 || bx0 > sx + 3500 || by1 < sy - 500 || by0 > sy + 2000);
   for (let sy = Math.ceil(y0 / 250) * 250; sy + 1500 <= y1; sy += 250) {
@@ -7080,10 +7099,34 @@ const oeSeek = await anna.evaluate(() => {
 check(oeSeek.at !== null, `there is clear ground on Anna's plan for two walls: ${JSON.stringify(oeSeek)}`);
 const [oeX, oeY] = oeSeek.at;
 const oeArea = async (wall) => (await asAnna(`parameters/${wall}`)).parameters.find((p) => p.id === 'wall.area')?.shown;
-const oeNewWall = (page, known) => page.evaluate((k) => [...window.spare.elements.values()].find((p) => p.el.recipe.op === 'wall.layered' && !k.includes(p.el.id))?.el.id ?? null, known);
+// The walls a page holds that are not among `known`, each with its line as the server filled it.
+const oeNewWalls = (page, known) =>
+  page.evaluate((k) => {
+    const steps = (text) => Number(String(text).split(':').pop()) / 6400;
+    return [...window.spare.elements.values()]
+      .filter((p) => p.el.recipe.op === 'wall.layered' && !k.includes(p.el.id))
+      .map((p) => {
+        const args = p.fill?.recipe?.args;
+        const { x, y } = p.el.placement;
+        const line = args?.start ? [...args.start.map(steps), ...args.end.map(steps)] : null;
+        return { id: p.el.id, line: line && [line[0] + x, line[1] + y, line[2] + x, line[3] + y] };
+      });
+  }, known);
+// The wall a page holds along `want`, once the server has filled it there: found by its line, so
+// a wall another section left in a page (of another level) is never taken for it.
+const oeWallAlong = async (page, name, known, want) => {
+  for (let tries = 0; tries < 300; tries += 1) {
+    const found = (await oeNewWalls(page, known)).find((w) => w.line && mdSame(w.line, want));
+    if (found) return found.id;
+    await page.waitForTimeout(100);
+  }
+  throw new Error(`FAILED: ${name}'s page holds a wall along ${want.join(', ')}; its new walls: ${JSON.stringify(await oeNewWalls(page, known))}`);
+};
 const oeDraw = async (y, height, known) => {
   await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
   await anna.waitForSelector(wallTopField);
+  // No first point is held from before: the wall runs from Anna's first click.
+  await anna.waitForFunction(() => S.tool === 'wall' && !S.pend);
   await anna.locator(wallTopField).selectOption({ value: '' });
   await anna.waitForSelector('#pv-side input[data-key="wall-height"]');
   await anna.locator('#pv-side input[data-key="wall-height"]').fill(height);
@@ -7093,8 +7136,9 @@ const oeDraw = async (y, height, known) => {
   await anna.mouse.click(from.x, from.y);
   await anna.mouse.click(to.x, to.y);
   await anna.keyboard.press('Escape');
-  const wall = await mdUntil(() => oeNewWall(ben, known), (id) => id !== null, `the wall Anna drew ${height} high is in Ben's page`);
-  await mdLineIs(wall, [oeX, y, oeX + 3000, y], `the ${height} wall`);
+  const want = [oeX, y, oeX + 3000, y];
+  const wall = await oeWallAlong(anna, 'Anna', known, want);
+  check((await oeWallAlong(ben, 'Ben', known, want)) === wall, `the wall Anna drew ${height} high is in Ben's page`);
   return wall;
 };
 const oeFamilyOn = (page, wall, known) =>
