@@ -490,8 +490,10 @@ async fn buildable<T: Txn>(
         return Ok(Ok(()));
     }
     if construct_rooms::is_room(record) {
+        let bounds = crate::cloud::Tools::bounds();
         let found =
-            construct_regen::rooms::found_at(txn, project, document, record, At::Now).await?;
+            construct_regen::rooms::found_at(txn, project, document, record, At::Now, bounds)
+                .await?;
         return Ok(found.map(|_| ()).map_err(|failed| failed.message));
     }
     let filled =

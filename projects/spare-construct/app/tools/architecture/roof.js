@@ -12,6 +12,7 @@ import { heldClaim, queueDraw } from '../../core/plan.js';
 import { levelName, modelLevels } from '../project/levels.js';
 import { colourOf, materialName } from './wall.js';
 import { FLOOR, READ_ONLY, readOnlyTable, ringPath, sketchChanged, sketchHtml } from './floor.js';
+import { boundingRows } from './room-bounding.js';
 
 // --- The roof tool, and a roof in the plan and the properties palette ---
 // A roof is made over a footprint sketched by clicks in the plan, as a floor's edge is: one loop
@@ -312,6 +313,7 @@ function roofProperties(piece) {
   if (!shape) html += prow('Shape', esc(failed?.message || 'Not built yet'));
   html += `${prow('Claimed by', claim ? esc(claim.name) : 'Nobody')}</table>`;
   html += problem('roof-edit');
+  html += boundingRows(piece);
   if (view?.parameters.some((p) => p.from !== READ_ONLY)) html += parametersTable(view);
   if (view) {
     html += readOnlyTable(view);

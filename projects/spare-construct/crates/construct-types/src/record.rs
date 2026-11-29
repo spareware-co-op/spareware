@@ -23,6 +23,30 @@ pub const TYPE_KEY: &str = "@type";
 /// On a type record of version 2: the start of the key of its one system block, followed by the
 /// block's owner tag (`@system.wall`); the value is the owner's data.
 pub const SYSTEM_KEY_PREFIX: &str = "@system.";
+/// On a type record, when a person set it: whether its elements bound rooms, [`YES`] or [`NO`]
+/// (job 6.3b). A type without it reads its category's default (construct-rooms' `Bounds`). The
+/// same key on an element's record is that element's own choice, which construct-rooms reads.
+pub const ROOM_BOUNDING_KEY: &str = "@room_bounding";
+/// [`ROOM_BOUNDING_KEY`]'s spelling of yes.
+pub const YES: &str = "yes";
+/// [`ROOM_BOUNDING_KEY`]'s spelling of no.
+pub const NO: &str = "no";
+
+/// A yes or no in [`ROOM_BOUNDING_KEY`]'s one spelling.
+#[must_use]
+pub fn write_yes_no(value: bool) -> &'static str {
+    if value { YES } else { NO }
+}
+
+/// Reads a yes or no in [`ROOM_BOUNDING_KEY`]'s one spelling; anything else is `None`.
+#[must_use]
+pub fn read_yes_no(text: &str) -> Option<bool> {
+    match text {
+        YES => Some(true),
+        NO => Some(false),
+        _ => None,
+    }
+}
 
 /// What every reserved key starts with.
 const RESERVED: char = '@';
