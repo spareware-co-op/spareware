@@ -230,8 +230,13 @@ async fn two_levels(stack: &Stack) {
 
 /// The default partition wall type, as `wall.type.create` takes it.
 fn partition_type() -> Value {
+    default_type(PARTITION)
+}
+
+/// The default wall type `id`, as `wall.type.create` takes it.
+fn default_type(id: &str) -> Value {
     let walls = default_walls().unwrap();
-    let wall = walls.iter().find(|wall| wall.id == PARTITION).unwrap();
+    let wall = walls.iter().find(|wall| wall.id == id).unwrap();
     let layers: Vec<Value> = wall
         .assembly
         .layers()
@@ -248,7 +253,7 @@ fn partition_type() -> Value {
         },
         "layers": layers,
     });
-    json!({ "type": PARTITION, "name": wall.name, "assembly": assembly })
+    json!({ "type": id, "name": wall.name, "assembly": assembly })
 }
 
 /// A wall of the partition type along its centre line, on Ground, its top on First.
@@ -1466,4 +1471,94 @@ async fn a_floor_that_does_not_bound_rooms_takes_nothing_from_a_rooms_volume() {
         .await
         .unwrap();
     assert_eq!(room_volume(&stack).await, area_steps * height);
+}
+
+/// Job 6.3c through the commands: a room on First (3 m), closed by three walls of First and a
+/// fourth drawn on Ground that rises 4500 mm, through First's room height (3000 + 1200 mm), is
+/// enclosed, its loop along that wall, 3800 by 2800 mm inside the 200 mm walls; First's room
+/// height set to 1600 mm puts it above that wall's top and the room is open, built so by the
+/// regenerator; the default again closes it.
+#[tokio::test]
+async fn a_room_is_closed_by_a_wall_from_the_level_below() {
+    const CONCRETE: &str = "wall-concrete-200";
+    let stack = Stack::new().await;
+    two_levels(&stack).await;
+    stack
+        .edit("wall.type.create", default_type(CONCRETE))
+        .await
+        .unwrap();
+    let draw = |id: &str, level: &str, start: [&str; 2], end: [&str; 2], height: &str| {
+        json!({ "element": id, "type": CONCRETE, "start": start, "end": end, "level": level,
+                "height": height })
+    };
+    for args in [
+        draw(
+            "W-s",
+            "L-1",
+            ["20000", "20000"],
+            ["24000", "20000"],
+            "2700 mm",
+        ),
+        draw(
+            "W-e",
+            "L-1",
+            ["24000", "20000"],
+            ["24000", "23000"],
+            "2700 mm",
+        ),
+        draw(
+            "W-n",
+            "L-1",
+            ["24000", "23000"],
+            ["20000", "23000"],
+            "2700 mm",
+        ),
+        draw(
+            "W-w",
+            "L-g",
+            ["20000", "23000"],
+            ["20000", "20000"],
+            "4500 mm",
+        ),
+    ] {
+        stack.edit("wall.draw", args).await.unwrap();
+    }
+    let room = json!({ "element": "R-1", "name": "Stair hall", "level": "L-1",
+                       "at": ["22000", "21500"], "height": "2700 mm" });
+    stack.edit("room.place", room).await.unwrap();
+    let Outcome::Enclosed { measures, found } = outcome(&stack, "R-1").await else {
+        panic!("not enclosed")
+    };
+    assert_eq!(measures.area, Area::from_mm2(3800 * 2800));
+    assert!(
+        found
+            .outer
+            .iter()
+            .any(|corner| corner.wall.as_str() == "W-w")
+    );
+    assert!(stack.bounds("R-1").await.is_ok());
+
+    stack
+        .edit(
+            "level.computation_height",
+            json!({ "level": "L-1", "computation_height": "1600 mm" }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(area_of(&outcome(&stack, "R-1").await), Err("not enclosed"));
+    let failed = stack.bounds("R-1").await.unwrap_err();
+    assert!(failed.starts_with("NotEnclosed"), "{failed}");
+
+    stack
+        .edit(
+            "level.computation_height",
+            json!({ "level": "L-1", "computation_height": null }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        area_of(&outcome(&stack, "R-1").await),
+        Ok(Area::from_mm2(3800 * 2800))
+    );
+    assert!(stack.bounds("R-1").await.is_ok());
 }

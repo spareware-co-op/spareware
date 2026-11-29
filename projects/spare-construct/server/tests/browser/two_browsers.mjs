@@ -7069,7 +7069,7 @@ check(
   "the room's loop runs along RA-W, which stands on Level 1",
 );
 const raArea = raClosed.room.area;
-check(raArea === '10.64 m²', `the room is the 3800 by 2800 mm inside of the four walls: ${raArea}`);
+check(raArea === '10.64 m²', `the room is the 3800 by 2800 mm inside of the four walls: ${raArea}${raArea === '10.64 m²' ? '' : ` ${JSON.stringify(raClosed.recipe?.args?.loops)}`}`);
 for (const page of [anna, ben]) await raTagIs(page, 'room-area', raArea);
 pass(`a room on Level 2 closed by a wall from Level 1, tagged in both browsers: ${raArea}`);
 await anna.waitForFunction(() => window.spare.pending.length === 0);
