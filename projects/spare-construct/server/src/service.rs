@@ -4,7 +4,9 @@
 //! in-memory in `tests/service.rs`.
 
 use crate::directory::DirectoryCommands;
-use crate::plan::{Drawer, HostedOn, PlanCrop, Skipped, ToDraw, ViewLooks};
+use crate::plan::{
+    Drawer, Held, HostedOn, Opened, PlanCrop, SectionAsk, Skipped, ToDraw, ViewLooks,
+};
 use crate::shapes::{self, fresh_client};
 use construct_api::cloud::spaces::folders;
 use construct_api::cloud::{self, ProjectCommands, Target};
@@ -113,6 +115,9 @@ pub struct FilledView {
     /// For a room, what became of it and what it measures, in the document's units.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub room: Option<construct_regen::rooms::RoomView>,
+    /// For an area, what became of it and what it measures, in the document's units.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub area: Option<construct_regen::rooms::AreaView>,
     /// For a curtain wall, its grid as it is laid out now (every line and panel, for the page to edit
     /// by), in the document's units.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -136,8 +141,41 @@ pub struct FilledCut {
     pub recipe: construct_model::geometry::Recipe,
 }
 
+impl FilledView {
+    /// What a recipe filled, or why it did not, with what else is told of the element.
+    fn of(
+        head: u64,
+        built: Result<construct_model::geometry::Recipe, construct_model::geometry::GeometryError>,
+        cut_by: Option<cloud::openings::FloorCuts>,
+        room: Option<construct_regen::rooms::RoomView>,
+        area: Option<construct_regen::rooms::AreaView>,
+    ) -> Self {
+        let (recipe, failed) = match built {
+            Ok(recipe) => (Some(recipe), None),
+            Err(failed) => (
+                None,
+                Some(json!({ "code": failed.code, "message": failed.message })),
+            ),
+        };
+        Self {
+            head,
+            recipe,
+            failed,
+            cut_by,
+            room,
+            area,
+            curtain: None,
+            placement: None,
+            cut: None,
+        }
+    }
+}
+
 const NO_DRAWER: &str =
     "This server was built without the geometry kernel, so it cannot draw plans.";
+
+const NO_SECTION_DRAWER: &str = "This server was built without the geometry kernel, so it cannot \
+                                 draw sections or elevations.";
 
 /// A floor plan as the server draws it from the stored model.
 #[derive(Serialize, Debug)]
@@ -191,6 +229,7 @@ async fn to_draw<R: Reader>(
     model: &Id,
     one: &cloud::views::Shaped,
     shaped: &[cloud::views::Shaped],
+    with_openings: bool,
 ) -> Result<Result<ToDraw, String>, StoreError> {
     let record = &one.record;
     let Some(category) =
@@ -243,13 +282,61 @@ async fn to_draw<R: Reader>(
             Err(why) => return Ok(Err(why)),
         }
     };
+    // Only a section cuts a wall's openings in its layers; a plan does not read them.
+    let opened = if with_openings {
+        match opened_in(reader, project, model, record, &recipe, shaped).await? {
+            Ok(opened) => opened,
+            Err(why) => return Ok(Err(why)),
+        }
+    } else {
+        None
+    };
     Ok(Ok(ToDraw {
         id: record.id.clone(),
         category,
         placement,
         recipe,
         hosted_on,
+        opened,
     }))
+}
+
+/// What is hosted in `record`, a layered wall of the filled recipe `recipe`, as the regenerator
+/// builds the wall with it, in the order of their IDs: each hosted element's record, filled recipe
+/// and hosting. `None` for any other element, or a wall nothing is hosted in.
+async fn opened_in<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    model: &Id,
+    record: &Element,
+    recipe: &construct_model::geometry::Recipe,
+    shaped: &[cloud::views::Shaped],
+) -> Result<Result<Option<Opened>, String>, StoreError> {
+    if !construct_regen::wall_plan::is_layered(recipe) {
+        return Ok(Ok(None));
+    }
+    let mut held = Vec::new();
+    for one in shaped {
+        let hosting = match hosting::read(&one.record) {
+            Ok(Some(hosting)) if *hosting.host() == record.id => hosting,
+            _ => continue,
+        };
+        let filled =
+            match levels::recipe_at(reader, project, model, &one.record, records::At::Now).await? {
+                Ok(filled) => filled,
+                Err(failed) => return Ok(Err(format!("{}: {}", one.record.id, failed.message))),
+            };
+        held.push(Held {
+            record: one.record.clone(),
+            recipe: filled,
+            hosting,
+        });
+    }
+    held.sort_by(|a, b| a.record.id.as_str().cmp(b.record.id.as_str()));
+    Ok(Ok((!held.is_empty()).then(|| Opened {
+        host: record.clone(),
+        held,
+    })))
 }
 
 /// A curtain wall's part of its filled view: its grid as it is laid out, and, embedded in a wall,
@@ -345,6 +432,8 @@ pub struct Service<K: Kv, F: FileStore> {
     regenerating: Mutex<HashSet<Id>>,
     /// What draws a view's plan; none on a server built without the geometry kernel.
     drawer: Option<Arc<dyn Drawer>>,
+    /// Reports of problems and feedback, kept apart from every project (piece A100).
+    pub reports: crate::report::Reports<K>,
 }
 
 impl<K: Kv, F: FileStore> Service<K, F> {
@@ -358,6 +447,12 @@ impl<K: Kv, F: FileStore> Service<K, F> {
         files: F,
         geometry: Arc<dyn Geometry>,
     ) -> Self {
+        let reports = crate::report::Reports::new(
+            kv.clone(),
+            access.clone(),
+            geometry.clone(),
+            clock.clone(),
+        );
         let regen = Regenerator::new(kv.clone(), files.clone(), geometry);
         Self {
             kv,
@@ -369,6 +464,7 @@ impl<K: Kv, F: FileStore> Service<K, F> {
             regen: Arc::new(regen),
             regenerating: Mutex::new(HashSet::new()),
             drawer: None,
+            reports,
         }
     }
 
@@ -696,12 +792,17 @@ impl<K: Kv, F: FileStore> Service<K, F> {
     /// check against and the regenerator builds from (`construct_regen::parameters`). A floor's
     /// area, volume and mass are those after the openings and shafts that cut it
     /// ([`cloud::openings::floor_cuts`]); a stair's quantities are its layout's as its levels
-    /// stand ([`construct_regen::stairs::read_only_at`]).
+    /// stand ([`construct_regen::stairs::read_only_at`]), and a railing's as its path or its stair
+    /// lays it out ([`construct_regen::railings::read_only_at`]).
     ///
     /// # Errors
     ///
     /// A [`Refusal`] when this person may not do it, the store fails, or there is no such
     /// element; [`Refusal::Bad`] when its stored values cannot be read, saying why.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "each kind's read-only rows one after another: walls, curtain walls, rooms, areas, columns, stairs, railings"
+    )]
     pub async fn parameters(
         &self,
         person: &Id,
@@ -767,7 +868,21 @@ impl<K: Kv, F: FileStore> Service<K, F> {
                 ));
         }
         if construct_regen::rooms::is_room(&record) {
-            let worked = construct_regen::rooms::worked_at(
+            let viewed = cloud::rooms::view_of(
+                &mut snapshot,
+                project,
+                model,
+                &record,
+                &context.units,
+                records::At::Now,
+            )
+            .await?;
+            if let Ok((_, room)) = viewed {
+                view.parameters.extend(room.rows());
+            }
+        }
+        if construct_regen::rooms::is_area(&record) {
+            let worked = construct_regen::rooms::area_worked_at(
                 &mut snapshot,
                 project,
                 model,
@@ -776,10 +891,23 @@ impl<K: Kv, F: FileStore> Service<K, F> {
             )
             .await?;
             if let Ok(worked) = worked {
-                let room = construct_regen::rooms::RoomView::of(&worked, &context.units);
-                view.parameters.extend(room.rows());
+                let area = construct_regen::rooms::AreaView::of(&worked, &context.units);
+                view.parameters.extend(area.rows());
             }
         }
+        // A column's height, section area, volume and mass, worked out from its type and levels.
+        view.parameters.extend(
+            construct_regen::columns::view_rows(
+                &mut snapshot,
+                project,
+                model,
+                &record,
+                ty.as_ref(),
+                &context.units,
+                records::At::Now,
+            )
+            .await?,
+        );
         // A stair's rise, risers, riser height, treads, going, total run, pitch and width, read
         // only, from its layout as its levels stand.
         view.parameters.extend(
@@ -793,7 +921,39 @@ impl<K: Kv, F: FileStore> Service<K, F> {
             )
             .await?,
         );
+        // A railing's rail and handrail lengths, balusters, posts and height, read only, as its
+        // path or its stair lays it out.
+        view.parameters.extend(
+            construct_regen::railings::read_only_at(
+                &mut snapshot,
+                project,
+                model,
+                &record,
+                &context.units,
+                records::At::Now,
+            )
+            .await?,
+        );
         Ok(view)
+    }
+
+    /// A model's railings as the page's railing tool needs them: the rule set's categories and
+    /// openings rules, and each railing with its quantities and warnings as the model stands, or
+    /// why it has none ([`cloud::railings::read_railings`]).
+    ///
+    /// # Errors
+    ///
+    /// A [`Refusal`] when this person may not read the model or the store fails.
+    pub async fn railings(
+        &self,
+        person: &Id,
+        project: &Id,
+        model: &Id,
+    ) -> Result<cloud::railings::RailingsView, Refusal> {
+        self.require(person, "model.read", Target::Model(project, model))
+            .await?;
+        let mut snapshot = self.kv.snapshot().await?;
+        Ok(cloud::railings::read_railings(&mut snapshot, project, model).await?)
     }
 
     /// A model's stairs as the page's stair tool needs them: the rule set's categories, and each
@@ -963,6 +1123,29 @@ impl<K: Kv, F: FileStore> Service<K, F> {
             .map_err(Refusal::Bad)
     }
 
+    /// A model's column types and columns, for the page's column tool and the read-only view: each
+    /// type with its section and material, each column with where it stands, its base and top, its
+    /// turn, whether it built and what it reads back ([`cloud::columns::read_columns`]); where it
+    /// has no type, the page sends `column.defaults`.
+    ///
+    /// # Errors
+    ///
+    /// A [`Refusal`] when this person may not read the model or the store fails;
+    /// [`Refusal::Bad`] when a type or the parameter table cannot be read, saying why.
+    pub async fn columns(
+        &self,
+        person: &Id,
+        project: &Id,
+        model: &Id,
+    ) -> Result<cloud::columns::ColumnsView, Refusal> {
+        self.require(person, "model.read", Target::Model(project, model))
+            .await?;
+        let mut snapshot = self.kv.snapshot().await?;
+        cloud::columns::read_columns(&mut snapshot, project, model)
+            .await?
+            .map_err(Refusal::Bad)
+    }
+
     /// A model's roof types with their layers and the materials those are drawn in, for the
     /// page's roof tool ([`cloud::roofs::read_roof_types`]); where it has none, the page sends
     /// `roof.defaults`.
@@ -1025,6 +1208,24 @@ impl<K: Kv, F: FileStore> Service<K, F> {
         Ok(cloud::rooms::read_rooms(&mut snapshot, project, model).await?)
     }
 
+    /// A model's area schemes as the page's area tools need them: each with the next free area
+    /// number.
+    ///
+    /// # Errors
+    ///
+    /// A [`Refusal`] when this person may not read the model or the store fails.
+    pub async fn areas(
+        &self,
+        person: &Id,
+        project: &Id,
+        model: &Id,
+    ) -> Result<cloud::areas::AreasView, Refusal> {
+        self.require(person, "model.read", Target::Model(project, model))
+            .await?;
+        let mut snapshot = self.kv.snapshot().await?;
+        Ok(cloud::areas::read_areas(&mut snapshot, project, model).await?)
+    }
+
     /// The problems a model holds now (a room not enclosed, two walls overlapping), worked out
     /// from the document as it stands, never stored: by kind, then by the elements involved.
     ///
@@ -1076,85 +1277,57 @@ impl<K: Kv, F: FileStore> Service<K, F> {
         };
         let at = records::At::Now;
         if construct_regen::rooms::is_room(&record) {
+            let viewed = cloud::rooms::view_of(
+                &mut snapshot,
+                project,
+                model,
+                &record,
+                &Units::default(),
+                at,
+            )
+            .await?;
+            return Ok(match viewed {
+                Ok((worked, room)) => FilledView::of(head, worked.0, None, Some(room), None),
+                Err(failed) => FilledView::of(head, Err(failed), None, None, None),
+            });
+        }
+        if construct_regen::rooms::is_area(&record) {
             let worked =
-                construct_regen::rooms::worked_at(&mut snapshot, project, model, &record, at)
+                construct_regen::rooms::area_worked_at(&mut snapshot, project, model, &record, at)
                     .await?;
             return Ok(match worked {
                 Ok(worked) => {
-                    let room = construct_regen::rooms::RoomView::of(&worked, &Units::default());
-                    match worked.0 {
-                        Ok(recipe) => FilledView {
-                            head,
-                            recipe: Some(recipe),
-                            failed: None,
-                            cut_by: None,
-                            room: Some(room),
-                            curtain: None,
-                            placement: None,
-                            cut: None,
-                        },
-                        Err(failed) => FilledView {
-                            head,
-                            recipe: None,
-                            failed: Some(json!({ "code": failed.code, "message": failed.message })),
-                            cut_by: None,
-                            room: Some(room),
-                            curtain: None,
-                            placement: None,
-                            cut: None,
-                        },
-                    }
+                    let area = construct_regen::rooms::AreaView::of(&worked, &Units::default());
+                    FilledView::of(head, worked.0, None, None, Some(area))
                 }
-                Err(failed) => FilledView {
-                    head,
-                    recipe: None,
-                    failed: Some(json!({ "code": failed.code, "message": failed.message })),
-                    cut_by: None,
-                    room: None,
-                    curtain: None,
-                    placement: None,
-                    cut: None,
-                },
+                Err(failed) => FilledView::of(head, Err(failed), None, None, None),
             });
         }
-        Ok(
+        // A column's ring is worked out from its section and the grid lines it stands on, as the
+        // regenerator works it out, so the page builds what the server builds.
+        let filled =
             match construct_regen::joins::recipe_at(&mut snapshot, project, model, &record, at)
                 .await?
             {
                 Ok(recipe) => {
-                    let cut_by = if construct_regen::floor_plan::is_floor(&record.recipe) {
-                        Some(
-                            cloud::openings::floor_view(&mut snapshot, project, model, &record)
-                                .await?,
-                        )
-                    } else {
-                        None
-                    };
-                    let mut view = FilledView {
-                        head,
-                        recipe: Some(recipe),
-                        failed: None,
-                        cut_by,
-                        room: None,
-                        curtain: None,
-                        placement: None,
-                        cut: None,
-                    };
-                    add_curtain(&mut snapshot, project, model, &record, &mut view).await?;
-                    view
+                    construct_regen::columns::finished(&mut snapshot, project, model, recipe, at)
+                        .await?
                 }
-                Err(failed) => FilledView {
-                    head,
-                    recipe: None,
-                    failed: Some(json!({ "code": failed.code, "message": failed.message })),
-                    cut_by: None,
-                    room: None,
-                    curtain: None,
-                    placement: None,
-                    cut: None,
-                },
-            },
-        )
+                Err(failed) => Err(failed),
+            };
+        Ok(match filled {
+            Ok(recipe) => {
+                let cut_by = if construct_regen::floor_plan::is_floor(&record.recipe) {
+                    Some(cloud::openings::floor_view(&mut snapshot, project, model, &record).await?)
+                } else {
+                    None
+                };
+                let mut view = FilledView::of(head, Ok(recipe), cut_by, None, None);
+                add_curtain(&mut snapshot, project, model, &record, &mut view).await?;
+                view
+            }
+            Err(failed) => FilledView::of(head, Err(failed), None, None, None),
+        })
     }
 
     /// A model's views: each with its kind, name, level (a plan's), scale and detail level, by name.
@@ -1225,9 +1398,14 @@ impl<K: Kv, F: FileStore> Service<K, F> {
             .await?
             .map_err(Refusal::Bad)?;
         let shaped = shaped_of(&mut snapshot, project, model).await?;
-        cloud::sheets::listing_of_sheet(&world, &views, sheet, &shaped)
+        let mut listing = cloud::sheets::listing_of_sheet(&world, &views, sheet, &shaped)
             .map_err(Refusal::Bad)?
-            .ok_or(Refusal::NotFound)
+            .ok_or(Refusal::NotFound)?;
+        // The schedules placed on the sheet, drawn from their tables as the model is now.
+        listing.schedules = cloud::schedules::placed_on(&mut snapshot, project, model, sheet)
+            .await?
+            .map_err(Refusal::Bad)?;
+        Ok(listing)
     }
 
     /// What one view shows: the elements it cuts and the ones it sees, from construct-views' own
@@ -1501,7 +1679,7 @@ impl<K: Kv, F: FileStore> Service<K, F> {
             if !listing.cut.contains(&one.record.id.to_string()) {
                 continue;
             }
-            match to_draw(&mut snapshot, project, model, one, &shaped).await? {
+            match to_draw(&mut snapshot, project, model, one, &shaped, false).await? {
                 Ok(element) => elements.push(element),
                 Err(why) => left_out.push(Skipped {
                     element: one.record.id.to_string(),
@@ -1534,6 +1712,101 @@ impl<K: Kv, F: FileStore> Service<K, F> {
                 Some(&looks),
                 crop.map(|crop| PlanCrop { view, crop }),
             )
+            .map_err(Refusal::Bad)?;
+        left_out.extend(drawn.skipped);
+        let cursor = Place::Regenerated {
+            project: project.clone(),
+        };
+        let through: u64 = read_row(&mut snapshot, &cursor.key()).await?.unwrap_or(0);
+        Ok(PlanDrawing {
+            view: listing.view,
+            through,
+            svg: drawn.svg,
+            skipped: left_out,
+        })
+    }
+
+    /// A section or an elevation drawn from the stored model as of the log's head
+    /// ([`crate::section`]): what its plane cuts, the outlines of what it sees beyond to its depth,
+    /// kept to its width and its crop, and the levels and grids that cross it with their names.
+    /// The page asks for it as it asks for a plan, with the same answer's shape.
+    ///
+    /// # Errors
+    ///
+    /// A [`Refusal`] when this person may not read the model, the store fails or there is no such
+    /// view; [`Refusal::Bad`] when this server has no drawer, when the view is not a section or an
+    /// elevation, or when the drawing cannot be made (a line not along a grid axis among them),
+    /// saying why.
+    pub async fn section(
+        &self,
+        person: &Id,
+        project: &Id,
+        model: &Id,
+        view: &Id,
+    ) -> Result<PlanDrawing, Refusal> {
+        self.require(person, "model.read", Target::Model(project, model))
+            .await?;
+        let mut snapshot = self.regen.caught_up(project).await?;
+        let world = cloud::views::read_world(&mut snapshot, project, model)
+            .await?
+            .map_err(Refusal::Bad)?;
+        let cut = cloud::views::section_cut(&world, view)
+            .map_err(Refusal::Bad)?
+            .ok_or(Refusal::NotFound)?;
+        let Some(drawer) = &self.drawer else {
+            return Err(Refusal::Bad(NO_SECTION_DRAWER.to_owned()));
+        };
+        let shaped = shaped_of(&mut snapshot, project, model).await?;
+        let listing = cloud::views::listing_of(&world, view, &shaped)
+            .map_err(Refusal::Bad)?
+            .ok_or(Refusal::NotFound)?;
+        let mut elements = Vec::new();
+        let mut left_out = Vec::new();
+        for one in &shaped {
+            let id = one.record.id.to_string();
+            if !listing.cut.contains(&id) && !listing.seen.contains(&id) {
+                continue;
+            }
+            match to_draw(&mut snapshot, project, model, one, &shaped, true).await? {
+                Ok(element) => elements.push(element),
+                Err(why) => left_out.push(Skipped { element: id, why }),
+            }
+        }
+        let datums = cloud::views::datums_of(&mut snapshot, project, model, &world)
+            .await?
+            .map_err(Refusal::Bad)?;
+        // Each drawn element's own look in the view (train 12's overrides and filters), as a plan
+        // draws it.
+        let drawn_records: Vec<Element> = shaped
+            .iter()
+            .filter(|one| {
+                let id = one.record.id.to_string();
+                listing.cut.contains(&id) || listing.seen.contains(&id)
+            })
+            .map(|one| one.record.clone())
+            .collect();
+        let own = cloud::view_templates::element_styles(
+            &mut snapshot,
+            project,
+            model,
+            &world,
+            view,
+            &drawn_records,
+        )
+        .await?
+        .map_err(Refusal::Bad)?;
+        let looks = ViewLooks::new(&world, view, &own);
+        let crop = world.views().get(view).and_then(|v| v.crop());
+        let drawn = drawer
+            .section(&SectionAsk {
+                line: &cut.line,
+                cuts: cut.cuts,
+                scale: cut.scale,
+                elements: &elements,
+                datums: &datums,
+                looks: Some(&looks),
+                crop: crop.map(|crop| PlanCrop { view, crop }),
+            })
             .map_err(Refusal::Bad)?;
         left_out.extend(drawn.skipped);
         let cursor = Place::Regenerated {

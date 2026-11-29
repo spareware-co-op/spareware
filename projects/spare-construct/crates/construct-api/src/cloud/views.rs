@@ -32,11 +32,24 @@
 //! | `view.template.set` | `template`, any of `scale`, `detail`, `included` | The template's settings and which are included |
 //! | `view.template.update` | `template`, `source` (a view) | The template's settings taken from the view's |
 //! | `view.template.tie`, `view.template.untie`, `view.template.apply` | `view` and, for the first and last, `template` | The view follows the template; stops following it; or copies it once |
+//! | `view.line.move` | `view`, `by` (`{"x", "y"}`, typed lengths) | A section's or elevation's line, both ends moved by `by`; nothing at all when `by` is nothing |
+//! | `view.line.flip` | `view` | A section's or elevation's line looking to its other side |
+//! | `view.elevation.create` | `view`, `name`, `face` (`north`, `south`, `east` or `west`), `from` (`{"x", "y"}`), `width`, `depth`; optional `scale`, `detail`, `staging`, `phasing` | An elevation of that face of the building: its line `width` long from `from`, square to the face's direction, looking at the face |
 //!
 //! The commands about graphics, categories and filters name a `view` or a `template`, never both:
 //! a view template holds the same five settings a view does. See [`crate::cloud::view_templates`]
 //! for templates, overrides and filters: a view tied to a template cannot change a setting the
 //! template includes (it is refused in words); an override is always the view's own.
+//!
+//! A section is made by its line with `view.create` (`from`, `to`, `look`, `depth`), its depth
+//! is set with `view.set`, and it is moved with `view.line.move` or turned to look the other way
+//! with `view.line.flip`; both read the line as it is when they run, so two people's moves add up
+//! in the log's order. An elevation by direction (`view.elevation.create`) names the face it
+//! shows, as an architect names elevations: the north elevation shows the building's north face,
+//! seen from the north, looking south. Its line runs from `from`, its left end as one faces the
+//! building, `width` across, and it looks to its left (at the building) as far as `depth`; its line
+//! is along a grid axis, so it is drawn. A section's or an elevation's line not along a grid axis
+//! is stored, and refused only when it is drawn.
 //!
 //! A crop (CON-A8-F1-P3) is a plan's, section's or elevation's window onto the model: a `region`
 //! is `{"rectangle": {"min": {"x", "y"}, "max": {"x", "y"}}}` or `{"outline": [{"x", "y"}, ...]}`
@@ -50,7 +63,7 @@
 //! crop and a plan's range with each view; a viewport's size on its sheet is the crop's when it is
 //! on.
 //!
-//! The values: `kind` is one of `floor_plan`, `ceiling_plan`, `section`, `elevation`, `three_d`,
+//! The values: `kind` is one of `floor_plan`, `ceiling_plan`, `area_plan` (which also takes `scheme`, an area scheme's ID), `section`, `elevation`, `three_d`,
 //! `drafting`, `legend`. `scale` is the `n` of 1:n, a whole number from 1 to 1,000,000 (default
 //! [`DEFAULT_SCALE`]); `detail` is `coarse`, `medium` or `fine` (default medium). `level` is a
 //! level's ID. A plan's `range` holds any of `top`, `cut`, `bottom`, `depth`, each
@@ -89,7 +102,9 @@
 //! exists to name. The job that stores phases through the log replaces [`phases`] and
 //! [`options`] with the document's own, and no caller changes.
 
+use crate::cloud::elements::ElementTool;
 use crate::cloud::elements::write_record;
+use crate::cloud::tool::Tool;
 use construct_categories::{CategoryId, CategoryKind, CategoryTable, VIEWS};
 use construct_levels::{Level, Levels, parse_length};
 use construct_model::element::Element;
@@ -102,9 +117,9 @@ use construct_styles::{Colour, Edge, LineStyles, ObjectStyles, PatternId};
 /// A part of a style an override or a filter gives an element: the server draws with it.
 pub use construct_views::ElementStyle;
 use construct_views::{
-    Crop, CutLine, DetailLevel, Fill, Model, PlanSetup, Point, Region, RuleStyle, Scale, Setting,
-    Side, TEMPLATE_KIND, Tie, VIEW_KIND, View, ViewElement, ViewError, ViewKind, ViewRange,
-    ViewTemplates, Views, adjust, edge_from_key, list, resolve, resolve_in,
+    AreaPlan, Crop, CutLine, DetailLevel, Fill, Model, PlanSetup, Point, Region, RuleStyle, Scale,
+    Setting, Side, TEMPLATE_KIND, Tie, VIEW_KIND, View, ViewElement, ViewError, ViewKind,
+    ViewRange, ViewTemplates, Views, adjust, edge_from_key, list, resolve, resolve_in,
 };
 use kit_core::Id;
 use kit_ops::{Change, Claim, Edit};
@@ -113,7 +128,7 @@ use kit_sync::{Applied, Context as Ordered, Outcome, claims};
 use serde::{Deserialize, Serialize};
 
 /// Every command here.
-pub const COMMANDS: [&str; 25] = [
+pub const COMMANDS: [&str; 28] = [
     "view.create",
     "view.rename",
     "view.set",
@@ -139,6 +154,9 @@ pub const COMMANDS: [&str; 25] = [
     "view.template.tie",
     "view.template.untie",
     "view.template.apply",
+    "view.line.move",
+    "view.line.flip",
+    "view.elevation.create",
 ];
 
 /// The scale of a view made without one: 1:100.
@@ -160,6 +178,51 @@ pub const BY_VIEW_COMMANDS: &str = "Views are made and changed by the view comma
 #[must_use]
 pub fn is_command(cmd: &str) -> bool {
     COMMANDS.contains(&cmd)
+}
+
+/// The view tool ([`Tool`]): plans, sections and elevations.
+pub struct ViewTool;
+
+impl Tool for ViewTool {
+    const NAME: &'static str = "view";
+    const COMMANDS: &'static [&'static str] = &COMMANDS;
+    const GUARDS: &'static [&'static str] = &[ElementTool::NAME];
+    const UNDO_ORDER: u16 = 40;
+    const FIELDS: &'static [construct_schedules::Quantity] = &[
+        construct_schedules::VIEW_KIND,
+        construct_schedules::VIEW_SCALE,
+        construct_schedules::VIEW_DETAIL,
+        construct_schedules::VIEW_SHEET,
+    ];
+
+    async fn apply<T: Txn>(
+        txn: &mut T,
+        project: &Id,
+        context: &kit_sync::Context<'_>,
+        edit: &Edit,
+        claim_ms: u64,
+    ) -> Result<Outcome, StoreError> {
+        apply(txn, project, context, edit, claim_ms).await
+    }
+
+    async fn guard<T: Txn>(
+        txn: &mut T,
+        project: &Id,
+        edit: &Edit,
+    ) -> Result<Result<(), String>, StoreError> {
+        generic_rules(txn, project, edit).await
+    }
+
+    async fn undo_rules<T: Txn>(
+        txn: &mut T,
+        project: &Id,
+        document: &Id,
+        written: &[Element],
+        _deleted: &[Id],
+        whole: bool,
+    ) -> Result<Result<(), String>, StoreError> {
+        undo_rules(txn, project, document, written, whole).await
+    }
 }
 
 /// The arguments of every command here; each uses some of them.
@@ -199,6 +262,9 @@ pub(super) struct Args {
     kind: Option<String>,
     pub(super) name: Option<String>,
     level: Option<String>,
+    /// An area plan's area scheme: its ID.
+    #[serde(default, with = "kit_ops::id::option")]
+    scheme: Option<Id>,
     pub(super) scale: Option<u32>,
     pub(super) detail: Option<String>,
     range: Option<RangeArgs>,
@@ -223,6 +289,12 @@ pub(super) struct Args {
     annotation: Option<serde_json::Value>,
     /// Whether a crop is on.
     on: Option<bool>,
+    /// How far a line is moved (`view.line.move`).
+    by: Option<PointArgs>,
+    /// The face of the building an elevation shows (`view.elevation.create`).
+    face: Option<String>,
+    /// How long an elevation's line is (`view.elevation.create`).
+    width: Option<String>,
 }
 
 /// A crop region as a person names it.
@@ -495,6 +567,9 @@ pub struct ViewSummary {
     pub kind: String,
     /// The level a plan is of, if it is one.
     pub level: Option<String>,
+    /// The area scheme an area plan shows, if it is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scheme: Option<String>,
     /// That level's name.
     pub level_name: Option<String>,
     /// The `n` of 1:n.
@@ -503,6 +578,8 @@ pub struct ViewSummary {
     pub detail: String,
     /// A plan's view range, or `None` for any other view.
     pub range: Option<RangeSummary>,
+    /// A section's or an elevation's line, or `None` for any other view.
+    pub line: Option<LineSummary>,
     /// The view's crop, or `None` when it has none.
     pub crop: Option<CropSummary>,
     /// The view template the view follows, if it is tied to one.
@@ -566,6 +643,20 @@ pub struct RegionSummary {
     pub corners: Vec<CornerSummary>,
 }
 
+/// A section's or an elevation's line as a page lists it, to draw its mark in a plan: the two ends
+/// in the plan's own x and y, the side it looks to and how far it sees.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct LineSummary {
+    /// The first end.
+    pub from: CornerSummary,
+    /// The second end.
+    pub to: CornerSummary,
+    /// `left` or `right`: the side of the line, walking from its first end, the view looks to.
+    pub look: String,
+    /// How far it sees, square to the line.
+    pub depth: String,
+}
+
 /// A view's crop as a page lists it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct CropSummary {
@@ -621,6 +712,18 @@ pub fn summary(view: &View, levels: &Levels) -> ViewSummary {
                     depth: heights.depth.to_string(),
                 }),
         }),
+        line: view.kind().cut_line().map(|line| LineSummary {
+            from: CornerSummary {
+                x: line.from().x.to_string(),
+                y: line.from().y.to_string(),
+            },
+            to: CornerSummary {
+                x: line.to().x.to_string(),
+                y: line.to().y.to_string(),
+            },
+            look: line.look().key().to_owned(),
+            depth: line.far().to_string(),
+        }),
         crop: view.crop().map(|crop| CropSummary {
             region: region_summary(crop.region()),
             annotation: crop.annotation().map(region_summary),
@@ -635,6 +738,7 @@ pub fn summary(view: &View, levels: &Levels) -> ViewSummary {
             .and_then(|id| levels.resolve(id))
             .map(|found: Level| found.name().to_owned()),
         level: level.map(|id| id.to_string()),
+        scheme: view.kind().area_scheme().map(ToString::to_string),
         scale: view.scale().denominator(),
         detail: view.detail().key().to_owned(),
         template: view.template().map(ToString::to_string),
@@ -925,6 +1029,19 @@ pub async fn apply<T: Txn>(
     {
         return Ok(Err(refusal));
     }
+    if edit.cmd != "view.line.move" && args.by.is_some() {
+        return Ok(Err(format!(
+            "{} has no by: a line is moved with view.line.move.",
+            edit.cmd
+        )));
+    }
+    if edit.cmd != "view.elevation.create" && (args.face.is_some() || args.width.is_some()) {
+        return Ok(Err(format!(
+            "{} has no face or width: an elevation by direction is made with \
+             view.elevation.create.",
+            edit.cmd
+        )));
+    }
     let mut run = Run {
         txn,
         project,
@@ -934,6 +1051,9 @@ pub async fn apply<T: Txn>(
         claim_ms,
     };
     match edit.cmd.as_str() {
+        "view.line.move" => move_line(&mut run, args).await,
+        "view.line.flip" => flip_line(&mut run, args).await,
+        "view.elevation.create" => create_elevation(&mut run, args).await,
         "view.crop.set" => set_crop(&mut run, args).await,
         "view.crop.clear" => clear_crop(&mut run, args).await,
         "view.crop.show" => show_crop(&mut run, args).await,
@@ -1048,7 +1168,7 @@ fn line_of(args: &Args, base: Option<&CutLine>) -> Result<CutLine, String> {
 
 /// Refuses an argument the kind has no use for, naming the kind.
 fn fit(args: &Args, key: &str) -> Result<(), String> {
-    let plan = matches!(key, "floor_plan" | "ceiling_plan");
+    let plan = matches!(key, "floor_plan" | "ceiling_plan" | "area_plan");
     let cut = matches!(key, "section" | "elevation");
     let words = key.replace('_', " ");
     if !plan && (args.level.is_some() || args.range.is_some()) {
@@ -1058,6 +1178,9 @@ fn fit(args: &Args, key: &str) -> Result<(), String> {
             "view range"
         };
         return Err(format!("A {words} has no {what}."));
+    }
+    if key != "area_plan" && args.scheme.is_some() {
+        return Err(format!("A {words} has no area scheme."));
     }
     let line_given =
         args.from.is_some() || args.to.is_some() || args.look.is_some() || args.depth.is_some();
@@ -1073,6 +1196,14 @@ fn kind_of(args: &Args, key: &str, base: Option<&ViewKind>) -> Result<ViewKind, 
     Ok(match key {
         "floor_plan" => ViewKind::FloorPlan(plan_of(args, base.and_then(ViewKind::plan))?),
         "ceiling_plan" => ViewKind::CeilingPlan(plan_of(args, base.and_then(ViewKind::plan))?),
+        "area_plan" => ViewKind::AreaPlan(AreaPlan {
+            plan: plan_of(args, base.and_then(ViewKind::plan))?,
+            scheme: args
+                .scheme
+                .clone()
+                .or_else(|| base.and_then(ViewKind::area_scheme).cloned())
+                .ok_or_else(|| "An area plan needs an area scheme (scheme).".to_owned())?,
+        }),
         "section" => ViewKind::Section(line_of(args, base.and_then(ViewKind::cut_line))?),
         "elevation" => ViewKind::Elevation(line_of(args, base.and_then(ViewKind::cut_line))?),
         "three_d" => ViewKind::ThreeD,
@@ -1114,6 +1245,14 @@ async fn create<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
     };
     if run.current(view.id()).await?.is_some() {
         return Ok(Err("That element already exists.".to_owned()));
+    }
+    if let Some(scheme) = view.kind().area_scheme() {
+        let known = run.current(scheme).await?;
+        if !known.is_some_and(|(_, record)| construct_rooms::is_scheme(&record)) {
+            return Ok(Err(format!(
+                "{scheme} is not an area scheme of this model: make one first."
+            )));
+        }
     }
     let mut views = world.views.clone();
     if let Err(e) = views.add(view.clone()) {
@@ -1368,6 +1507,330 @@ async fn delete<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
         claims: vec![released],
         ..Applied::default()
     }))
+}
+
+/// The line of `view`, a section or an elevation, or why it has none.
+fn line_or_refusal(view: &View) -> Result<CutLine, String> {
+    view.kind().cut_line().copied().ok_or_else(|| {
+        format!(
+            "A {} has no line: only a section or an elevation is moved or flipped.",
+            view.kind().key().replace('_', " ")
+        )
+    })
+}
+
+/// `view` with its line put back as `line`, keeping its kind.
+fn with_line(view: View, line: CutLine) -> View {
+    let kind = match view.kind() {
+        ViewKind::Elevation(_) => ViewKind::Elevation(line),
+        _ => ViewKind::Section(line),
+    };
+    view.with_kind(kind)
+}
+
+/// The view after a `view.line.move`, or why it cannot be.
+fn moved_by(args: &Args, view: View) -> Result<View, String> {
+    let line = line_or_refusal(&view)?;
+    let by = need(args.by.as_ref(), "how far to move it (by)")?;
+    let (dx, dy) = (length(&by.x)?, length(&by.y)?);
+    let shift = |p: Point| -> Result<Point, String> {
+        let add = |a: Length, b: Length| {
+            a.steps()
+                .checked_add(b.steps())
+                .map(Length::from_steps)
+                .ok_or_else(|| "That move takes the line past the grid's reach.".to_owned())
+        };
+        Ok(Point {
+            x: add(p.x, dx)?,
+            y: add(p.y, dy)?,
+        })
+    };
+    let moved = CutLine::new(
+        shift(line.from())?,
+        shift(line.to())?,
+        line.look(),
+        line.far(),
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(with_line(view, moved))
+}
+
+async fn move_line<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
+    if let Err(refusal) = alone(&args, "view.line.move", &["by"]) {
+        return Ok(Err(refusal));
+    }
+    let (world, hash, view) = match subject(run, args.view.clone()).await? {
+        Ok(found) => found,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    match moved_by(&args, view.clone()) {
+        Ok(changed) => put_changed(run, &world, (hash, view), changed).await,
+        Err(refusal) => Ok(Err(refusal)),
+    }
+}
+
+/// The view after a `view.line.flip`: its line looking to its other side.
+fn flipped(view: View) -> Result<View, String> {
+    let line = line_or_refusal(&view)?;
+    let look = match line.look() {
+        Side::Left => Side::Right,
+        Side::Right => Side::Left,
+    };
+    let turned =
+        CutLine::new(line.from(), line.to(), look, line.far()).map_err(|e| e.to_string())?;
+    Ok(with_line(view, turned))
+}
+
+async fn flip_line<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
+    if let Err(refusal) = alone(&args, "view.line.flip", &[]) {
+        return Ok(Err(refusal));
+    }
+    let (world, hash, view) = match subject(run, args.view.clone()).await? {
+        Ok(found) => found,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    match flipped(view.clone()) {
+        Ok(changed) => put_changed(run, &world, (hash, view), changed).await,
+        Err(refusal) => Ok(Err(refusal)),
+    }
+}
+
+/// Refuses every argument of `args` but `allowed`, naming the command: a command that moves or
+/// flips a line takes nothing else.
+fn alone(args: &Args, cmd: &str, allowed: &[&str]) -> Result<(), String> {
+    let given = [
+        ("new", args.copy.is_some()),
+        ("kind", args.kind.is_some()),
+        ("name", args.name.is_some()),
+        ("level", args.level.is_some()),
+        ("scale", args.scale.is_some()),
+        ("detail", args.detail.is_some()),
+        ("range", args.range.is_some()),
+        ("from", args.from.is_some()),
+        ("to", args.to.is_some()),
+        ("look", args.look.is_some()),
+        ("depth", args.depth.is_some()),
+        ("staging", args.staging.is_some()),
+        ("phasing", args.phasing.is_some()),
+        ("by", args.by.is_some()),
+        ("face", args.face.is_some()),
+        ("width", args.width.is_some()),
+    ];
+    for (key, there) in given {
+        if there && !allowed.contains(&key) {
+            return Err(format!("{cmd} takes no {key}."));
+        }
+    }
+    Ok(())
+}
+
+/// The line of an elevation of the face `face` of the building, from `from` (its left end as one
+/// faces the building) `width` along it: its second end, and that it looks to its left.
+fn elevation_line(face: &str, from: Point, width: Length) -> Result<(Point, Side), String> {
+    let w = width.steps();
+    let back = w
+        .checked_neg()
+        .ok_or_else(|| "That elevation's line reaches past the grid.".to_owned())?;
+    // Walking from the first end to the second, the building is on the left.
+    let (dx, dy) = match face {
+        // Looking north at the south face: the line runs east.
+        "south" => (w, 0),
+        // Looking south at the north face: the line runs west.
+        "north" => (back, 0),
+        // Looking east at the west face: the line runs south.
+        "west" => (0, back),
+        // Looking west at the east face: the line runs north.
+        "east" => (0, w),
+        other => {
+            return Err(format!(
+                "{other:?} is not a face of the building: north, south, east or west."
+            ));
+        }
+    };
+    let add = |a: Length, d: i64| {
+        a.steps()
+            .checked_add(d)
+            .map(Length::from_steps)
+            .ok_or_else(|| "That elevation's line reaches past the grid.".to_owned())
+    };
+    Ok((
+        Point {
+            x: add(from.x, dx)?,
+            y: add(from.y, dy)?,
+        },
+        Side::Left,
+    ))
+}
+
+/// The elevation a `view.elevation.create` asks for, before it is checked against the document.
+fn make_elevation(args: &Args, world: &World) -> Result<View, String> {
+    alone(
+        args,
+        "view.elevation.create",
+        &[
+            "name", "from", "depth", "scale", "detail", "staging", "phasing", "face", "width",
+        ],
+    )?;
+    let id = need(args.view.clone(), "a view")?;
+    let name = need(args.name.as_deref(), "a name")?;
+    let face = need(args.face.as_deref(), "the face it shows (face)")?;
+    let from = point_over(None, args.from.as_ref(), "its left end (from)")?;
+    let width = length(need(args.width.as_deref(), "a width")?)?;
+    if width <= Length::from_steps(0) {
+        return Err("An elevation's width must be above zero.".to_owned());
+    }
+    let far = length(need(args.depth.as_deref(), "a depth")?)?;
+    let (to, look) = elevation_line(face, from, width)?;
+    let line = CutLine::new(from, to, look, far).map_err(|e| e.to_string())?;
+    let phasing = match &args.phasing {
+        Some(value) => phasing_of(value)?,
+        None => None,
+    };
+    let scale = scale_of(args.scale.unwrap_or(DEFAULT_SCALE))?;
+    let detail = match &args.detail {
+        Some(key) => detail_of(key)?,
+        None => DEFAULT_DETAIL,
+    };
+    let staging = staging_of(args, world)?;
+    View::new(id, name, scale, detail, ViewKind::Elevation(line), staging)
+        .map(|view| view.with_phasing(phasing))
+        .map_err(|e| e.to_string())
+}
+
+async fn create_elevation<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
+    let world = match run.world().await? {
+        Ok(world) => world,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let view = match make_elevation(&args, &world) {
+        Ok(view) => view,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    if run.current(view.id()).await?.is_some() {
+        return Ok(Err("That element already exists.".to_owned()));
+    }
+    let mut views = world.views.clone();
+    if let Err(e) = views.add(view.clone()) {
+        return Ok(Err(e.to_string()));
+    }
+    if let Err(refusal) = world.check(&view) {
+        return Ok(Err(refusal));
+    }
+    run.put_claimed(&record_of(&view, run.document), None).await
+}
+
+/// How a section or an elevation is drawn: its line, whether it cuts, and its scale.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SectionCut {
+    /// The line, the side it looks to and how far it sees.
+    pub line: CutLine,
+    /// `true` for a section (what its plane crosses is cut), `false` for an elevation.
+    pub cuts: bool,
+    /// The scale it is printed at.
+    pub scale: Scale,
+}
+
+/// The line of the section or elevation `id`: `None` when the document has no such view.
+///
+/// # Errors
+/// In words, when the view is not a section or an elevation.
+pub fn section_cut(world: &World, id: &Id) -> Result<Option<SectionCut>, String> {
+    let Some(view) = world.views.get(id) else {
+        return Ok(None);
+    };
+    let (line, cuts) = match view.kind() {
+        ViewKind::Section(line) => (*line, true),
+        ViewKind::Elevation(line) => (*line, false),
+        other => {
+            return Err(format!(
+                "{} is a {} view; only a section or an elevation is drawn here.",
+                view.name(),
+                other.key().replace('_', " ")
+            ));
+        }
+    };
+    Ok(Some(SectionCut {
+        line,
+        cuts,
+        scale: view.scale(),
+    }))
+}
+
+/// Where a level or a grid is, as a section or an elevation draws it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DatumPlace {
+    /// A level, at its height above the project's zero.
+    Level(Length),
+    /// A straight grid, from one end to the other in plan.
+    Grid {
+        /// Its first end.
+        from: Point,
+        /// Its second end.
+        to: Point,
+    },
+    /// An arc grid.
+    ArcGrid,
+}
+
+/// A level or a grid of a document, for a section or an elevation to draw.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DatumLine {
+    /// Its permanent ID.
+    pub id: Id,
+    /// Its category: levels or grids.
+    pub category: CategoryId,
+    /// The name people see.
+    pub name: String,
+    /// Where it is.
+    pub at: DatumPlace,
+}
+
+/// Every level of `world` (lowest first) and every grid of the document (by ID), as a section or
+/// an elevation draws them. The inner error is a grid record that is not as written, in words.
+///
+/// # Errors
+/// A [`StoreError`] when the store fails.
+pub async fn datums_of<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    document: &Id,
+    world: &World,
+) -> Result<Result<Vec<DatumLine>, String>, StoreError> {
+    let mut found: Vec<DatumLine> = world
+        .levels
+        .ordered()
+        .into_iter()
+        .map(|level| DatumLine {
+            id: level.id().clone(),
+            category: construct_categories::LEVELS,
+            name: level.name().to_owned(),
+            at: DatumPlace::Level(level.elevation()),
+        })
+        .collect();
+    let all = records::read_document(reader, project, document).await?;
+    let datums = match construct_grids::Datums::from_records(all.values().map(|(_, r)| r)) {
+        Ok(datums) => datums,
+        Err(e) => return Ok(Err(e.to_string())),
+    };
+    for grid in datums.grids() {
+        let at = match grid.shape() {
+            construct_grids::Shape::Line { from, to } => DatumPlace::Grid {
+                from: Point {
+                    x: from.x,
+                    y: from.y,
+                },
+                to: Point { x: to.x, y: to.y },
+            },
+            construct_grids::Shape::Arc { .. } => DatumPlace::ArcGrid,
+        };
+        found.push(DatumLine {
+            id: grid.id().clone(),
+            category: construct_categories::GRIDS,
+            name: grid.name().to_owned(),
+            at,
+        });
+    }
+    Ok(Ok(found))
 }
 
 /// A whole number as a colour part, 0 to 255.
@@ -2048,6 +2511,11 @@ struct GenericArgs {
     recipe: Option<Recipe>,
 }
 
+/// Whether a view's record is a section's or an elevation's, by its stored kind.
+fn has_line(record: &Element) -> bool {
+    View::from_record(record).is_ok_and(|view| view.kind().cut_line().is_some())
+}
+
 /// Whether a recipe is a view's.
 fn a_view_recipe(recipe: &Recipe) -> bool {
     records::category_of(recipe).is_ok_and(|category| category == VIEWS)
@@ -2090,6 +2558,10 @@ pub async fn generic_rules<T: Txn>(
                 )),
                 Some((_, record)) if record.kind == VIEW_KIND => Err(match edit.cmd.as_str() {
                     "element.delete" => use_instead("A view is deleted", "view.delete"),
+                    "element.move" if has_line(&record) => use_instead(
+                        "A section's or an elevation's line is moved",
+                        "view.line.move",
+                    ),
                     _ => use_instead(
                         "A view is changed",
                         "view.set, view.rename or view.duplicate",

@@ -41,8 +41,9 @@ const KINDS = {
   // How the plan stacks the elements: the first answer for an element, else walls over the rest.
   drawOrders: { req: { id: 's', drawOrder: 'f' }, opt: { order: 'n' } },
   // The plan's layers: `before` runs before anything is drawn; `under(scale)` is drawn under the
-  // elements, `over(scale)` over them, and `note()` above the drawing.
-  layers: { req: { id: 's' }, opt: { order: 'n', before: 'f', under: 'f', over: 'f', note: 'f' } },
+  // elements, `over(scale)` over them, and `note()` above the drawing. `replaces()` true: the pane shows
+  // something in place of the plan (a section opened in it), so the live elements are not drawn.
+  layers: { req: { id: 's' }, opt: { order: 'n', before: 'f', under: 'f', over: 'f', note: 'f', replaces: 'f' } },
   // The open model: `forget()` when it closes, `open(model)` (awaited, in order) when it opens.
   models: { req: { id: 's' }, opt: { order: 'n', open: 'f', forget: 'f' } },
   // An entry of the log for the open model, after the elements have taken it.
@@ -53,6 +54,10 @@ const KINDS = {
   // panel sends (by the `where` they are sent with): a control the person changed keeps their value
   // until the server answers and the tool has read its data again (core/problems.js, held values).
   holds: { req: { id: 's', where: 'a', reread: 'f' }, opt: { order: 'n' } },
+  // A failure the person was just shown: an edit of this page's the server turned back, a request
+  // it answered with "Something went wrong", a body built here that differs from the server's.
+  // Every entry is told, in order: `failure({ code, words, element, request, edit })` (piece A100).
+  failures: { req: { id: 's', failure: 'f' }, opt: { order: 'n' } },
 };
 
 const TYPE_OK = {

@@ -11,7 +11,7 @@
     reason = "test code; the rules are for the crate's own code"
 )]
 
-use construct_categories::{CategoryId, CategoryTable, DOORS, FLOORS, ROOMS, SHEETS, WALLS};
+use construct_categories::{CategoryId, CategoryTable, DOORS, FLOORS, ROOMS, VIEWPORTS, WALLS};
 use construct_params::{Area, Choice, Definition, Holder, Kind, Length, ProjectParams, Value};
 use construct_phases::{DesignOptions, ElementStaging, PhaseList};
 use construct_schedules::{
@@ -130,6 +130,7 @@ fn rows_of_a_small_model_hold_exact_numbers_and_only_the_category() {
     let basis = Basis {
         categories: &categories,
         params: &table,
+        quantities: &construct_schedules::QUANTITIES,
     };
     let list = schedule("Doors", DOORS).with_fields(vec![
         Field::Name,
@@ -178,6 +179,7 @@ fn a_row_appears_changes_and_leaves_as_the_elements_change() {
     let basis = Basis {
         categories: &categories,
         params: &table,
+        quantities: &construct_schedules::QUANTITIES,
     };
     let list = schedule("Doors", DOORS)
         .with_fields(vec![Field::Parameter(i("leaves"))])
@@ -216,6 +218,7 @@ fn passing(comparison: Comparison, value: Value, field: Field) -> Vec<String> {
     let basis = Basis {
         categories: &categories,
         params: &table,
+        quantities: &construct_schedules::QUANTITIES,
     };
     let list = schedule("Doors", DOORS).with_filters(vec![Filter {
         field,
@@ -303,6 +306,7 @@ fn quantities_compare_by_exact_value() {
     let basis = Basis {
         categories: &categories,
         params: &table,
+        quantities: &construct_schedules::QUANTITIES,
     };
     let model = vec![
         floor("f1", "A", 1_000_000, 150),
@@ -331,13 +335,14 @@ fn sorting_by_number_and_by_text_either_way_and_by_several_keys() {
     let basis = Basis {
         categories: &categories,
         params: &table,
+        quantities: &construct_schedules::QUANTITIES,
     };
     let sorted = |sorting: Vec<Sort>| {
         let list = schedule("Doors", DOORS).with_sorting(sorting);
         list.check(&basis).unwrap();
         ids(&rows(&list, &basis, &doors()))
     };
-    let by = |field: Field, descending: bool| Sort { field, descending };
+    let by = |field: Field, descending: bool| Sort::by(field, descending);
     // Numbers by value: 1, 1, 2 with ties in ID order; descending 2 first.
     assert_eq!(
         sorted(vec![by(Field::Parameter(i("leaves")), false)]),
@@ -391,6 +396,7 @@ fn a_subcategory_is_listed_by_its_parent_category() {
     let basis = Basis {
         categories: &categories,
         params: &table,
+        quantities: &construct_schedules::QUANTITIES,
     };
     let mut wall = floor("w1", "Wall", 1, 1);
     wall.category = sub;
@@ -416,6 +422,7 @@ fn every_refusal_is_named_with_its_reason() {
     let basis = Basis {
         categories: &categories,
         params: &table,
+        quantities: &construct_schedules::QUANTITIES,
     };
     // A field the category does not have: a door has no area quantity, a wall no door parameter.
     let list = schedule("Doors", DOORS).with_fields(vec![Field::Quantity("Area".to_owned())]);
@@ -436,6 +443,8 @@ fn every_refusal_is_named_with_its_reason() {
     let list = schedule("Doors", DOORS).with_sorting(vec![Sort {
         field: Field::Quantity("Volume".to_owned()),
         descending: false,
+        header: false,
+        footer: false,
     }]);
     assert!(matches!(
         list.check(&basis).unwrap_err(),
@@ -497,7 +506,7 @@ fn every_refusal_is_named_with_its_reason() {
         list.check(&basis).unwrap_err(),
         ScheduleError::UnknownCategory(CategoryId(123_456))
     );
-    let list = schedule("Sheets", SHEETS);
+    let list = schedule("Viewports", VIEWPORTS);
     assert!(matches!(
         list.check(&basis).unwrap_err(),
         ScheduleError::NotListable { .. }
@@ -512,10 +521,14 @@ fn every_refusal_is_named_with_its_reason() {
         Sort {
             field: Field::Name,
             descending: false,
+            header: false,
+            footer: false,
         },
         Sort {
             field: Field::Name,
             descending: true,
+            header: false,
+            footer: false,
         },
     ]);
     assert!(matches!(
@@ -607,6 +620,8 @@ fn a_schedule_round_trips_through_its_record_and_reads_strictly() {
         .with_sorting(vec![Sort {
             field: Field::Name,
             descending: true,
+            header: false,
+            footer: false,
         }]);
     let document = i("doc");
     let record = list.to_record(&document);
@@ -660,10 +675,12 @@ fn a_field_that_has_gone_leaves_the_schedule_readable_and_its_rows_empty() {
     let there = Basis {
         categories: &categories,
         params: &table,
+        quantities: &construct_schedules::QUANTITIES,
     };
     let gone = Basis {
         categories: &categories,
         params: &without,
+        quantities: &construct_schedules::QUANTITIES,
     };
     assert!(rows(&list, &there, &doors())[0].cells[1].value.is_some());
     // The parameter is no longer the category's: the check says so, the rows go on, empty there.
@@ -683,6 +700,7 @@ fn a_wall_schedule_lists_length_area_and_volume_and_filters_and_sorts_on_them() 
     let basis = Basis {
         categories: &categories,
         params: &table,
+        quantities: &construct_schedules::QUANTITIES,
     };
     let fields = [
         Field::Quantity("Length".to_owned()),
@@ -739,6 +757,8 @@ fn a_wall_schedule_lists_length_area_and_volume_and_filters_and_sorts_on_them() 
     let long_first = list.clone().with_sorting(vec![Sort {
         field: Field::Quantity("Length".to_owned()),
         descending: true,
+        header: false,
+        footer: false,
     }]);
     assert_eq!(
         ids(&rows(&long_first, &basis, &walls)),
@@ -747,6 +767,8 @@ fn a_wall_schedule_lists_length_area_and_volume_and_filters_and_sorts_on_them() 
     let short_first = list.with_sorting(vec![Sort {
         field: Field::Quantity("Area".to_owned()),
         descending: false,
+        header: false,
+        footer: false,
     }]);
     let found = rows(&short_first, &basis, &walls);
     assert_eq!(ids(&found), ["w-short", "w-long"]);

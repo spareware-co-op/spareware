@@ -22,6 +22,7 @@
 mod support;
 
 use construct_api::cloud::spaces::folders;
+use construct_api::cloud::views::DatumPlace;
 use construct_model::rows::{BuiltResult, LinkKind};
 use construct_params::Length;
 use construct_styles::Scale;
@@ -31,7 +32,7 @@ use kit_store::{FileStore, Kv, Scope};
 use kit_sync::{read_log, verify_log};
 use serde_json::{Value, json};
 use spare_server::backup;
-use spare_server::plan::{Drawer, Drawn, ToDraw};
+use spare_server::plan::{Drawer, Drawn, SectionAsk, ToDraw};
 use spare_server::seed::seed;
 use spare_server::service::{Refusal, Service, View};
 use std::collections::BTreeMap;
@@ -92,7 +93,7 @@ fn level_1_summary() -> Value {
                        "depth": { "level": "1", "offset": "-500 mm" },
                        "heights": { "top": "2300 mm", "cut": "1200 mm", "bottom": "0 mm",
                                     "depth": "-500 mm" } },
-            "crop": null, "template": null })
+            "line": null, "crop": null, "template": null })
 }
 
 fn refused<T: std::fmt::Debug>(answer: Result<T, Refusal>) -> bool {
@@ -1758,7 +1759,7 @@ async fn the_page_lists_views_and_what_a_plan_shows() {
                          "depth": { "level": "1", "offset": "-500 mm" },
                          "heights": { "top": "2300 mm", "cut": "1200 mm", "bottom": "0 mm",
                                       "depth": "-500 mm" } },
-              "crop": null, "template": null },
+              "line": null, "crop": null, "template": null },
             { "id": "VP-2", "name": "Level 2 plan", "kind": "floor_plan", "level": "2",
               "level_name": "Level 2", "scale": 100, "detail": "medium",
               "range": { "top": { "level": "2", "offset": "2300 mm" },
@@ -1767,7 +1768,7 @@ async fn the_page_lists_views_and_what_a_plan_shows() {
                          "depth": { "level": "2", "offset": "-500 mm" },
                          "heights": { "top": "5300 mm", "cut": "4200 mm", "bottom": "3000 mm",
                                       "depth": "2500 mm" } },
-              "crop": null, "template": null },
+              "line": null, "crop": null, "template": null },
         ])
     );
     // A crop and a new range are read back with the view, as text a person reads.
@@ -2195,6 +2196,24 @@ struct Recording {
     asked: std::sync::Mutex<Vec<(Length, u32, Vec<ToDraw>)>>,
     /// Each request's crop: the view it is of and the crop's on, shown and corners, as text.
     crops: std::sync::Mutex<Vec<Option<AskedCrop>>>,
+    /// Each section or elevation asked for.
+    sections: std::sync::Mutex<Vec<AskedSection>>,
+}
+
+/// A section or an elevation as the drawer was given it: its line's ends (whole millimetres) and
+/// side, its depth, whether it cuts, its scale, the elements' IDs in order, each datum's name and
+/// its height (a level's) or none (a grid's), and whether a crop came with it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct AskedSection {
+    from: (i64, i64),
+    to: (i64, i64),
+    look: construct_views::Side,
+    far: Length,
+    cuts: bool,
+    scale: u32,
+    elements: Vec<String>,
+    datums: Vec<(String, Option<Length>)>,
+    cropped: bool,
 }
 
 impl Drawer for Recording {
@@ -2228,6 +2247,144 @@ impl Drawer for Recording {
             skipped: Vec::new(),
         })
     }
+
+    fn section(&self, ask: &SectionAsk<'_>) -> Result<Drawn, String> {
+        let at = |p: construct_views::Point| (p.x.steps() / 6400, p.y.steps() / 6400);
+        self.sections.lock().unwrap().push(AskedSection {
+            from: at(ask.line.from()),
+            to: at(ask.line.to()),
+            look: ask.line.look(),
+            far: ask.line.far(),
+            cuts: ask.cuts,
+            scale: ask.scale.denominator(),
+            elements: ask.elements.iter().map(|e| e.id.to_string()).collect(),
+            datums: ask
+                .datums
+                .iter()
+                .map(|d| {
+                    let height = match d.at {
+                        DatumPlace::Level(h) => Some(h),
+                        _ => None,
+                    };
+                    (d.name.clone(), height)
+                })
+                .collect(),
+            cropped: ask.crop.is_some(),
+        });
+        Ok(Drawn {
+            svg: "<svg section/>".to_owned(),
+            skipped: Vec::new(),
+        })
+    }
+}
+
+/// The page asks the server for a section as for a plan: the server hands the drawer the view's
+/// line, whether it cuts, its scale, every element the line crosses or sees within its depth, the
+/// model's levels, and its crop, and sends back what the drawer drew. An elevation made by the face
+/// it shows cuts nothing; a plan is not drawn here; a view that is not there, and a person who may
+/// not read the model, are answered as for any read.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_section_is_the_drawers_picture_of_what_its_line_cuts_and_sees() {
+    let (store, files) = (Memory::new(), MemoryFiles::default());
+    let recording = Arc::new(Recording::default());
+    let drawer: Arc<dyn Drawer> = recording.clone();
+    let service = build(&store, &files).with_drawer(Some(drawer));
+    seed(&store, &service).await.unwrap();
+    let s = &service;
+    let (anna, dan, project, model) = (i("anna"), i("dan"), i("example-1"), i("arch-model"));
+    // Across the house at x = 3 m, looking east 4 m: it cuts the walls along x and sees the inside
+    // wall at x = 6.1 m, not the end wall at x = 11.9 m.
+    let args = json!({ "view": "VS-1", "kind": "section", "name": "Section A", "look": "right",
+        "depth": "4 m", "from": { "x": "3 m", "y": "-2 m" }, "to": { "x": "3 m", "y": "10 m" } });
+    s.edit(&anna, &project, &model, "view.create", args)
+        .await
+        .unwrap();
+    let drawn = s
+        .section(&anna, &project, &model, &i("VS-1"))
+        .await
+        .unwrap();
+    assert_eq!(drawn.svg, "<svg section/>");
+    assert_eq!(drawn.view.name, "Section A");
+    assert!(drawn.through > 0);
+    let asked = recording.sections.lock().unwrap().last().cloned().unwrap();
+    assert_eq!((asked.from, asked.to), ((3000, -2000), (3000, 10_000)));
+    assert_eq!(asked.look, construct_views::Side::Right);
+    assert_eq!(asked.far, Length::from_mm(4000));
+    assert!(asked.cuts);
+    assert_eq!(asked.scale, 100);
+    for wall in ["W-101", "W-102", "W-105", "W-201", "W-202", "W-205"] {
+        assert!(
+            asked.elements.contains(&wall.to_owned()),
+            "{wall}: {asked:?}"
+        );
+    }
+    for wall in ["W-103", "W-104", "W-203", "W-204"] {
+        assert!(
+            !asked.elements.contains(&wall.to_owned()),
+            "{wall}: {asked:?}"
+        );
+    }
+    assert_eq!(
+        asked.datums,
+        [
+            ("Level 1".to_owned(), Some(Length::from_mm(0))),
+            ("Level 2".to_owned(), Some(Length::from_mm(3000))),
+        ]
+    );
+    assert!(!asked.cropped);
+
+    // The south elevation, made by its face, does not cut; its crop reaches the drawer.
+    let args = json!({ "view": "VE-S", "name": "South elevation", "face": "south",
+        "from": { "x": "-2 m", "y": "-3 m" }, "width": "16 m", "depth": "20 m" });
+    s.edit(&anna, &project, &model, "view.elevation.create", args)
+        .await
+        .unwrap();
+    let crop = json!({ "view": "VE-S", "region": { "rectangle": {
+        "min": { "x": "0", "y": "-1 m" }, "max": { "x": "16 m", "y": "8 m" } } } });
+    s.edit(&anna, &project, &model, "view.crop.set", crop)
+        .await
+        .unwrap();
+    s.section(&anna, &project, &model, &i("VE-S"))
+        .await
+        .unwrap();
+    let asked = recording.sections.lock().unwrap().last().cloned().unwrap();
+    assert!(!asked.cuts);
+    assert_eq!((asked.from, asked.to), ((-2000, -3000), (14_000, -3000)));
+    assert_eq!(asked.look, construct_views::Side::Left);
+    assert!(asked.cropped);
+    assert!(asked.elements.contains(&"W-101".to_owned()));
+
+    let Err(Refusal::Bad(why)) = s.section(&anna, &project, &model, &i("VP-1")).await else {
+        panic!("a plan is not drawn as a section");
+    };
+    assert_eq!(
+        why,
+        "Level 1 plan is a floor plan view; only a section or an elevation is drawn here."
+    );
+    let none = s.section(&anna, &project, &model, &i("VS-9")).await;
+    assert!(matches!(none, Err(Refusal::NotFound)));
+    assert!(refused(s.section(&dan, &project, &model, &i("VS-1")).await));
+}
+
+/// Without the kernel a server cannot draw a section either, and says so.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_without_a_drawer_says_it_cannot_draw_sections() {
+    let stack = seeded().await;
+    let s = &stack.service;
+    let (anna, project, model) = (i("anna"), i("example-1"), i("arch-model"));
+    let args = json!({ "view": "VS-1", "kind": "section", "name": "Section A", "look": "right",
+        "depth": "4 m", "from": { "x": "3 m", "y": "-2 m" }, "to": { "x": "3 m", "y": "10 m" } });
+    s.edit(&anna, &project, &model, "view.create", args)
+        .await
+        .unwrap();
+    let Err(Refusal::Bad(why)) = s.section(&anna, &project, &model, &i("VS-1")).await else {
+        panic!("a section needs a drawer");
+    };
+    assert_eq!(
+        why,
+        "This server was built without the geometry kernel, so it cannot draw sections or \
+         elevations."
+    );
 }
 
 /// The page asks the server for a plan: the server cuts it at the view's own height, hands the
@@ -2684,7 +2841,9 @@ async fn the_page_lists_schedules_and_their_live_rows() {
         serde_json::to_value(&listed).unwrap(),
         json!([{ "id": "SC-1", "name": "Doors", "category": 300, "category_name": "Doors",
                  "fields": ["name", "type"], "filters": [],
-                 "sorting": [{ "field": "name", "order": "descending" }], "problem": null }])
+                 "sorting": [{ "field": "name", "order": "descending", "header": false, "footer": false }],
+                 "itemize": true, "grand_totals": false, "totals": [], "calculated": [],
+                 "placements": [], "problem": null }])
     );
 
     let table = s
@@ -2698,7 +2857,8 @@ async fn the_page_lists_schedules_and_their_live_rows() {
     assert_eq!((name.name.as_str(), name.kind), ("Name", "text"));
     assert!(name.comparisons.contains(&"contains"));
     assert!(offered("type").is_some());
-    // The categories a schedule may list include the doors, and leave out the views.
+    // The categories a schedule may list include the doors, and the sheets and views (the sheet
+    // list and the view list), but not the viewports or the schedules themselves.
     let listable = s
         .schedule_categories(&anna, &project, &model)
         .await
@@ -2708,7 +2868,14 @@ async fn the_page_lists_schedules_and_their_live_rows() {
             .iter()
             .any(|c| (c.id, c.name.as_str()) == (300, "Doors"))
     );
-    assert!(listable.iter().all(|c| c.name != "Views"));
+    for name in ["Sheets", "Views"] {
+        assert!(listable.iter().any(|c| c.name == name), "{name}");
+    }
+    assert!(
+        listable
+            .iter()
+            .all(|c| c.name != "Viewports" && c.name != "Schedules")
+    );
     assert!(refused(s.schedule_categories(&dan, &project, &model).await));
     let names: Vec<String> = table
         .rows
@@ -2774,6 +2941,48 @@ async fn the_page_lists_schedules_and_their_live_rows() {
         .await
         .unwrap();
     assert_eq!(item.name, "Arch package v12");
+}
+
+/// A railing made by command on a stair of the seeded building (level 1 to level 2, 3000 mm, a
+/// main private stairway of 16 risers in one straight run of 15 treads): on its right side, 50 mm in,
+/// along the pitch from the first nosing to the last, 4200 mm in plan by 2812.5 mm up. The
+/// railings view lists it with its quantities and the rule set's categories; its parameters view
+/// reads them back read-only; a person off the team can neither make one nor read the view.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_railing_made_by_command_follows_its_stair_and_is_read_back() {
+    let stack = seeded().await;
+    let s = &stack.service;
+    let (anna, dan, project, model) = (i("anna"), i("dan"), i("example-1"), i("arch-model"));
+    let none = s.railings(&anna, &project, &model).await.unwrap();
+    assert_eq!(none.railings.len(), 0);
+    assert!(none.categories.iter().any(|c| c.id == "household-stair"));
+    assert!(refused(s.railings(&dan, &project, &model).await));
+    let stair = json!({ "element": "S-900", "name": "Stair", "level": "1", "top": "2",
+                        "start": ["20 m", "0"], "category": "main-private" });
+    s.edit(&anna, &project, &model, "stair.create", stair)
+        .await
+        .unwrap();
+    let create = json!({ "element": "RL-900", "name": "Stair rail", "stair": "S-900",
+                         "side": "right" });
+    assert!(refused(
+        s.edit(&dan, &project, &model, "railing.stair", create.clone())
+            .await
+    ));
+    s.edit(&anna, &project, &model, "railing.stair", create)
+        .await
+        .unwrap();
+    let view = s.railings(&anna, &project, &model).await.unwrap();
+    let railing = &view.railings[0];
+    assert_eq!(railing.stair.as_deref(), Some("S-900"));
+    let laid = railing.laid.as_ref().unwrap();
+    assert_eq!(laid.posts, 2);
+    let read = quantities(s, &project, &model, "RL-900").await;
+    assert_eq!(read["railing.posts"].1.as_deref(), Some("2"));
+    assert_eq!(read["railing.height"].1.as_deref(), Some("1000 mm"));
+    assert_eq!(
+        read["railing.rail-length"].0.as_deref(),
+        Some(laid.rail_length.value.as_str())
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -3295,4 +3504,161 @@ async fn a_models_own_families_are_loaded_and_listed_for_the_page() {
     .unwrap();
     let listed = s.families(&anna, &project, &model).await.unwrap();
     assert!(listed.iter().all(|f| !f.in_document));
+}
+
+/// A schedule placed on a sheet is drawn by the server from its live table: the sheet's listing
+/// carries the text and lines, a door deleted through the log leaves the drawing, and the sheet
+/// list is a schedule of the sheets, read behind the same access.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_schedule_placed_on_a_sheet_is_drawn_from_its_live_table() {
+    let stack = seeded().await;
+    let s = &stack.service;
+    let (anna, dan, project, model) = (i("anna"), i("dan"), i("example-1"), i("arch-model"));
+    let edit = |cmd: &'static str, args: Value| {
+        let (anna, project, model) = (anna.clone(), project.clone(), model.clone());
+        async move { s.edit(&anna, &project, &model, cmd, args).await }
+    };
+    edit(
+        "sheet.create",
+        json!({ "sheet": "SH-1", "number": "A101", "name": "Doors" }),
+    )
+    .await
+    .unwrap();
+    edit(
+        "schedule.create",
+        json!({ "schedule": "SC-1", "name": "Door list", "category": 300,
+                "fields": ["name"], "grand": true,
+                "totals": [{ "field": "name", "do": ["count"] }] }),
+    )
+    .await
+    .unwrap();
+    edit(
+        "schedule.place",
+        json!({ "placement": "PL-1", "schedule": "SC-1", "sheet": "SH-1",
+                "x": "20 mm", "y": "400 mm" }),
+    )
+    .await
+    .unwrap();
+    let listing = s.sheet(&anna, &project, &model, &i("SH-1")).await.unwrap();
+    assert_eq!(listing.schedules.len(), 1);
+    let drawn = &listing.schedules[0];
+    assert_eq!(
+        (drawn.placement.as_str(), drawn.name.as_str()),
+        ("PL-1", "Door list")
+    );
+    assert_eq!(drawn.x, "length:q0:128000");
+    let texts = |drawn: &construct_api::cloud::schedules::PlacedSchedule| {
+        drawn
+            .texts
+            .iter()
+            .map(|t| t.text.clone())
+            .collect::<Vec<_>>()
+    };
+    // The seeded building's seven doors, and the grand total counting them.
+    assert!(texts(drawn).iter().any(|t| t == "Door list"));
+    assert!(
+        texts(drawn)
+            .iter()
+            .any(|t| t.starts_with("Grand total (7)"))
+    );
+    // The same read after a door is deleted draws one door fewer: nothing was stored.
+    edit("element.delete", json!({ "element": "D-101" }))
+        .await
+        .unwrap();
+    let after = s.sheet(&anna, &project, &model, &i("SH-1")).await.unwrap();
+    assert!(
+        texts(&after.schedules[0])
+            .iter()
+            .any(|t| t.starts_with("Grand total (6)"))
+    );
+    assert!(after.schedules[0].problem.is_none());
+    // The schedule's own listing says where it stands, and the sheet list counts it.
+    let summary = s.schedules(&anna, &project, &model).await.unwrap();
+    assert_eq!(summary[0].placements.len(), 1);
+    assert_eq!(summary[0].placements[0].sheet, "SH-1");
+    // Read behind the model's read access.
+    assert!(refused(s.sheet(&dan, &project, &model, &i("SH-1")).await));
+}
+
+/// Through the server's commands on the stand-in: the default column types made, six columns placed
+/// at once on the crossings of a 2 by 3 grid (`column.place.grids`) on level 1 with an unconnected
+/// height, built as boxes about the crossings; the read-only view lists the types and the columns
+/// with what each reads back in units; a person off the team can't place or read.
+#[tokio::test(flavor = "multi_thread")]
+async fn columns_placed_on_a_grid_are_listed_with_their_quantities() {
+    let stack = seeded().await;
+    let s = &stack.service;
+    let (anna, dan, project, model) = (i("anna"), i("dan"), i("example-1"), i("arch-model"));
+    let none = s.columns(&anna, &project, &model).await.unwrap();
+    assert!(none.types.is_empty() && none.columns.is_empty());
+    assert!(refused(s.columns(&dan, &project, &model).await));
+    s.edit(&anna, &project, &model, "column.defaults", json!({}))
+        .await
+        .unwrap();
+    for (id, x) in [("GX-1", "70 m"), ("GX-2", "76 m"), ("GX-3", "82 m")] {
+        let args = json!({ "grid": id, "name": id, "x0": x, "y0": "-1 m", "x1": x, "y1": "9 m" });
+        s.edit(&anna, &project, &model, "grid.create", args)
+            .await
+            .unwrap();
+    }
+    for (id, y) in [("GY-A", "0"), ("GY-B", "5 m")] {
+        let args = json!({ "grid": id, "name": id, "x0": "69 m", "y0": y, "x1": "83 m", "y1": y });
+        s.edit(&anna, &project, &model, "grid.create", args)
+            .await
+            .unwrap();
+    }
+    let mut columns = Vec::new();
+    for (n, v) in ["GX-1", "GX-2", "GX-3"].into_iter().enumerate() {
+        for h in ["GY-A", "GY-B"] {
+            columns.push(json!({ "element": format!("CX-{n}-{h}"), "first": v, "second": h }));
+        }
+    }
+    let place = json!({ "type": "column-concrete-400x400", "level": "1", "height": "3 m",
+                        "columns": columns });
+    assert!(refused(
+        s.edit(&dan, &project, &model, "column.place.grids", place.clone())
+            .await
+    ));
+    s.edit(&anna, &project, &model, "column.place.grids", place)
+        .await
+        .unwrap();
+    assert_eq!(
+        wall_bounds(s, &project, &model, "CX-1-GY-B").await,
+        ([75_800, 4800, 0], [76_200, 5200, 3000])
+    );
+    let view = serde_json::to_value(s.columns(&anna, &project, &model).await.unwrap()).unwrap();
+    assert_eq!(view["types"].as_array().unwrap().len(), 3);
+    let listed = view["columns"].as_array().unwrap();
+    assert_eq!(listed.len(), 6);
+    let one = listed.iter().find(|c| c["id"] == "CX-1-GY-B").unwrap();
+    assert_eq!(one["state"], "built");
+    assert_eq!(one["height"], "3000 mm");
+    assert_eq!(
+        one["at"],
+        json!({ "on": "grids", "first": "GX-2", "second": "GY-B", "cross": 0 })
+    );
+    let volume = one["quantities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|q| q["id"] == "column.volume")
+        .unwrap();
+    assert_eq!(volume["shown"], "0.48 m³");
+    // The properties view of a column carries the same read-only rows.
+    let params = serde_json::to_value(
+        s.parameters(&anna, &project, &model, &i("CX-1-GY-B"))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(params["category"], json!({ "id": 1100, "name": "Columns" }));
+    assert!(
+        params["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["id"] == "column.height"
+                && p["shown"] == "3000 mm"
+                && p["from"] == "read-only")
+    );
 }

@@ -57,6 +57,11 @@ html:not([data-stack="signin"]) #stack-signin { display: none; }
 .dw .floor-slab-edge { fill: var(--ink-3); fill-opacity: .35; stroke: var(--ink-3); stroke-width: 1px; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; pointer-events: none; }
 .dw .floor-edge-hit { stroke: var(--app-strong); stroke-opacity: .3; stroke-width: 9px; vector-effect: non-scaling-stroke; pointer-events: stroke; cursor: pointer; }
 .dw .floor-edge-hit:hover { stroke-opacity: .6; }
+/* A floor's shape edits (job 14.15): the creases of its top, its split lines, its points. None takes a click. */
+.dw .floor-top-crease { stroke: var(--ink-3); stroke-width: 1px; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; pointer-events: none; }
+.dw .floor-top-split { stroke: var(--app-strong); stroke-width: 2px; vector-effect: non-scaling-stroke; pointer-events: none; }
+.dw .floor-top circle { fill: var(--app-strong); pointer-events: none; }
+.dw .floor-top text { pointer-events: none; }
 /* A stair: its runs and landings as one body to pick it by, each tread's line (dashed where the stair is above the view's cut plane), the cut line, and the walking line with its arrow. */
 .dw .stair { fill: var(--sink); fill-opacity: .35; stroke: var(--ink-2); stroke-width: 1px; vector-effect: non-scaling-stroke; }
 .dw .stair.sel { stroke: var(--app-strong); stroke-width: 1.5px; }
@@ -66,6 +71,22 @@ html:not([data-stack="signin"]) #stack-signin { display: none; }
 .dw .stair-cut { stroke: var(--ink); stroke-width: 2px; vector-effect: non-scaling-stroke; pointer-events: none; }
 .dw .stair-walk { fill: none; stroke: var(--ink); stroke-width: 1.5px; vector-effect: non-scaling-stroke; pointer-events: none; }
 .dw .stair-walk-start, .dw .stair-arrow { fill: var(--ink); stroke: none; pointer-events: none; }
+/* A railing: one wide clear body to pick it by along its top rail, the top rail and the handrail as lines (the handrail dashed), each post and baluster as the profile it is swept from. */
+.dw .railing { fill: none; stroke: transparent; stroke-width: 10px; vector-effect: non-scaling-stroke; }
+.dw .railing-rail { stroke: var(--ink); stroke-width: 1.5px; vector-effect: non-scaling-stroke; pointer-events: none; }
+.dw .railing-hand { stroke: var(--ink-2); stroke-width: 1px; stroke-dasharray: 6 4; }
+.dw .railing-rail.sel, .dw .railing-post.sel, .dw .railing-baluster.sel { stroke: var(--app-strong); }
+.dw .railing-post { fill: var(--ink); stroke: var(--ink); stroke-width: 1px; vector-effect: non-scaling-stroke; pointer-events: none; }
+.dw .railing-baluster { fill: var(--ink-2); stroke: none; pointer-events: none; }
+/* A column: the outline of its section, filled where the view's cut plane crosses it, a thin outline where it ends below the plane, dashed where it starts above; and the tool's sketch of picked grid lines, their crossings and the box. */
+.dw .column { fill: var(--sink); fill-opacity: .2; stroke: var(--ink); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.dw .column-cut { fill: var(--ink); fill-opacity: .7; stroke-width: 1.5px; }
+.dw .column-below { fill: none; stroke: var(--ink-2); }
+.dw .column-above { fill: none; stroke: var(--ink-2); stroke-dasharray: 6 4; }
+.dw .column.sel { stroke: var(--app-strong); stroke-width: 2px; }
+.dw .column-cross { fill: var(--app-strong); stroke: none; pointer-events: none; }
+.dw .column-picked { fill: none; stroke: var(--app-strong); stroke-width: 2px; vector-effect: non-scaling-stroke; pointer-events: none; }
+.dw .column-box { fill: var(--app-strong); fill-opacity: .08; stroke: var(--app-strong); stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; pointer-events: none; }
 .dw .floor-refused { fill: var(--danger-tint); fill-rule: evenodd; stroke: var(--danger); stroke-width: 1.5px; stroke-dasharray: 6 3; vector-effect: non-scaling-stroke; pointer-events: none; }
 
 /* Grids and reference planes: a linked model's are seen, never picked; the open model's are picked by a band along the line. */
@@ -142,3 +163,23 @@ html:not([data-stack="signin"]) #stack-signin { display: none; }
 .sched-table thead th { position: sticky; top: 0; background: var(--page); font-weight: 600; }
 .sched-table tr.click { cursor: pointer; }
 .sched-table tr.sel td { background: var(--hover, rgba(127, 127, 127, 0.18)); }
+.dw .area-fill { fill: var(--app-tint); fill-opacity: .55; fill-rule: evenodd; stroke: none; }
+.dw .area-fill.sel { stroke: var(--app-strong); stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
+.dw .area-point { fill: var(--danger-tint); stroke: var(--danger); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.dw .area-point.sel { stroke: var(--app-strong); stroke-width: 1.5px; }
+.dw .area-tag text { pointer-events: none; fill: var(--ink-2); }
+.dw .area-tag .area-name { font-weight: 650; fill: var(--ink); }
+.dw .area-tag .area-state { fill: var(--danger); }
+.dw .room-line, .dw .area-line { stroke: var(--app-strong); stroke-width: 1.5px; vector-effect: non-scaling-stroke; stroke-dasharray: 8 4; fill: none; }
+.dw .area-line { stroke-dasharray: none; stroke-width: 2px; }
+.dw .room-line.sel, .dw .area-line.sel { stroke: var(--danger); stroke-width: 2.5px; }
+.dw .room-line.sketch, .dw .area-line.sketch { opacity: .6; pointer-events: none; }
+.dw .line-hit { stroke: transparent; stroke-width: 12px; vector-effect: non-scaling-stroke; fill: none; }
+.sched-table tr.sched-head td { font-weight: 600; background: var(--hover, rgba(127, 127, 127, 0.12)); }
+.sched-table tr.sched-foot td { font-weight: 600; font-style: italic; }
+.sched-table tr.sched-grand td { border-top: 2px solid var(--hairline); }
+.sched-table td.cell-edit { cursor: text; }
+.sched-table td.editing { padding: 0 4px; }
+.sched-table td.editing input { width: 100%; min-width: 80px; }
+.sched-table td.sched-count { text-align: right; }
+.stack-sched svg.sched-sheet { width: 100%; max-height: 260px; margin: 4px 0 8px; border: 1px solid var(--hairline); color: var(--ink, currentColor); }
