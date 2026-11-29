@@ -17,9 +17,6 @@
 //!   view list) or a calculated field of the schedule; [`Basis`] says what a category has.
 //! - [`Filter`], [`Comparison`]: eight comparisons, each refused where it makes no sense for the
 //!   field; every number is compared by its exact value.
-<<<<<<< HEAD
-//! - [`Schedules`]: a document's schedules by ID, names unique (compared exactly).
-=======
 //! - [`table()`], [`Table`], [`Item`]: the rows grouped under headers and footers, folded into one
 //!   row with a count when instances are not itemized, and totalled ([`TotalKind`]: sum, count,
 //!   min, max) exactly, with the grand total.
@@ -29,8 +26,7 @@
 //!   the cell is read-only, in words.
 //! - [`SchedulePlacement`], [`Placements`], [`draw()`], [`Drawn`]: a schedule placed on a sheet as
 //!   its own element, and its live table laid out as text and lines at exact places.
-//! - [`Schedules`]: a document's schedules by ID, names unique without regard to case.
->>>>>>> origin/main
+//! - [`Schedules`]: a document's schedules by ID, names unique (compared exactly).
 //! - [`rows`], [`columns`], [`Subject`], [`Row`], [`Cell`]: the live query.
 //! - [`ScheduleError`]: every refusal, as a value.
 //!

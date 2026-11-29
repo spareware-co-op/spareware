@@ -256,19 +256,18 @@ async fn scheme_add<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
     run.put_claimed(&record).await
 }
 
-/// The refusal when another scheme already has `name` (case aside).
+/// The refusal when another scheme already has `name` (compared exactly).
 async fn scheme_named<T: Txn>(
     run: &mut Run<'_, T>,
     name: &str,
     scheme: &Id,
 ) -> Result<Option<String>, StoreError> {
-    let wanted = name.to_lowercase();
     Ok(run
         .records()
         .await?
         .into_iter()
         .find(|other| {
-            is_scheme(other) && other.id != *scheme && other.name.to_lowercase() == wanted
+            is_scheme(other) && other.id != *scheme && other.name == name
         })
         .map(|_| {
             format!("There is already an area scheme named {name}: give this one another name.")

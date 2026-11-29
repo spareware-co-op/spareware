@@ -1024,8 +1024,8 @@ async fn an_area_plan_finds_an_areas_gross_area_from_its_boundary_lines() {
         ),
         (
             "areascheme.add",
-            json!({ "element": "S-9", "name": "gross" }),
-            "There is already an area scheme named gross: give this one another name.",
+            json!({ "element": "S-9", "name": "Gross" }),
+            "There is already an area scheme named Gross: give this one another name.",
         ),
         (
             "areascheme.add",
