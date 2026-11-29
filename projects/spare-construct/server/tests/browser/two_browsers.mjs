@@ -6899,9 +6899,10 @@ for (const page of [anna, ben]) {
   await page.waitForSelector('#pv-canvas g.element[data-id="D-101"]');
 }
 const oeKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
-// Clear ground on Anna's plan: the first place on a 500 mm grid, inside the plan's view, where
-// no element's box comes within 800 mm of a rectangle 3000 by 1500 mm.
-const oeGround = await anna.evaluate(() => {
+// Clear ground on Anna's plan: the first place on a 250 mm grid, inside the plan's view, where
+// nothing that stands on the level (a wall, a door, a window, a column, a stair, a railing) comes
+// within 500 mm of a rectangle 3000 by 1500 mm. A floor, a room or an area under it is no bar.
+const oeSeek = await anna.evaluate(() => {
   const svg = document.querySelector('#pv-canvas svg');
   const r = svg.getBoundingClientRect();
   const back = svg.getScreenCTM().inverse();
@@ -6917,24 +6918,25 @@ const oeGround = await anna.evaluate(() => {
   const [x0, x1, y0, y1] = [Math.min(ax, bx), Math.max(ax, bx), Math.min(ay, by), Math.max(ay, by)];
   // What this plan draws: an element of another level is not in its way.
   const drawn = new Set([...document.querySelectorAll('#pv-canvas g.element[data-id]')].map((g) => g.getAttribute('data-id')));
+  const standing = /^(wall\.|door\.|family\.|column|stair|railing|opening\.wall|block)/;
   const boxes = [...window.spare.elements.values()]
-    .filter((p) => p.shape?.bounds && drawn.has(p.el.id))
+    .filter((p) => p.shape?.bounds && drawn.has(p.el.id) && standing.test(p.el.recipe?.op ?? ''))
     .map((p) => {
       const { min, max } = p.shape.bounds;
       const { x, y } = p.el.placement;
-      return [x + min[0], y + min[1], x + max[0], y + max[1]];
+      return [x + min[0], y + min[1], x + max[0], y + max[1], p.el.id];
     });
   const clear = (sx, sy) =>
-    boxes.every(([bx0, by0, bx1, by1]) => bx1 < sx - 800 || bx0 > sx + 3800 || by1 < sy - 800 || by0 > sy + 2300);
-  for (let sy = Math.ceil(y0 / 500) * 500; sy + 1500 <= y1; sy += 500) {
-    for (let sx = Math.ceil(x0 / 500) * 500; sx + 3000 <= x1; sx += 500) {
-      if (clear(sx, sy)) return [sx, sy];
+    boxes.every(([bx0, by0, bx1, by1]) => bx1 < sx - 500 || bx0 > sx + 3500 || by1 < sy - 500 || by0 > sy + 2000);
+  for (let sy = Math.ceil(y0 / 250) * 250; sy + 1500 <= y1; sy += 250) {
+    for (let sx = Math.ceil(x0 / 250) * 250; sx + 3000 <= x1; sx += 250) {
+      if (clear(sx, sy)) return { at: [sx, sy] };
     }
   }
-  return null;
+  return { at: null, view: [x0, x1, y0, y1].map(Math.round), standing: boxes.length, drawn: drawn.size };
 });
-check(oeGround !== null, `there is clear ground on Anna's plan for two walls, at ${JSON.stringify(oeGround)}`);
-const [oeX, oeY] = oeGround;
+check(oeSeek.at !== null, `there is clear ground on Anna's plan for two walls: ${JSON.stringify(oeSeek)}`);
+const [oeX, oeY] = oeSeek.at;
 const oeArea = async (wall) => (await asAnna(`parameters/${wall}`)).parameters.find((p) => p.id === 'wall.area')?.shown;
 const oeNewWall = (page, known) => page.evaluate((k) => [...window.spare.elements.values()].find((p) => p.el.recipe.op === 'wall.layered' && !k.includes(p.el.id))?.el.id ?? null, known);
 const oeDraw = async (y, height, known) => {
