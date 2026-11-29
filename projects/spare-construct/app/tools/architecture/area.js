@@ -97,9 +97,13 @@ C.areas = null; // { key, schemes }: the model's area schemes and the next free 
 /** The ribbon: the separation and area tools beside the Room tool, in the Room and area panel. */
 function roomAreaRibbon(config) {
   const panel = config.tabs?.find((tab) => tab.id === 'arch')?.panels.find((p) => p.label === 'Room and area');
-  if (!panel || panel.items.some((item) => item.a === 'architecture:room-line')) return;
+  const ours = (item) => [item, ...(item.stack || [])].some((one) => one.a === 'architecture:room-line');
+  if (!panel || panel.items.some(ours)) return;
   const room = panel.items.findIndex((item) => item.a === 'architecture:room');
-  panel.items.splice(room + 1, 0, ...['room-line', 'area', 'area-line', 'area-pick'].map((tool) => DT_('architecture', tool)));
+  // Two stacks of small buttons, which lose their words before a panel folds: with every tool of the
+  // Build panel, four large buttons here folded the whole panel, Room with it, at the page's width.
+  const stack = (tools) => ({ stack: tools.map((tool) => DT_('architecture', tool)) });
+  panel.items.splice(room + 1, 0, stack(['room-line', 'area']), stack(['area-line', 'area-pick']));
 }
 
 /** The model's area schemes, read now if they have not come yet: `[{id, name, measure, next_number}]`, or null until they do. */
