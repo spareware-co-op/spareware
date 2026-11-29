@@ -280,10 +280,17 @@ async fn outcome(stack: &Stack, id: &str) -> Outcome {
     let record = stack.record(id).await.unwrap();
     let mut snapshot = stack.store.snapshot().await.unwrap();
     let bounds = construct_api::cloud::Tools::bounds();
-    found_at(&mut snapshot, &i("p"), &i(DOCUMENT), &record, At::Now, bounds)
-        .await
-        .unwrap()
-        .unwrap()
+    found_at(
+        &mut snapshot,
+        &i("p"),
+        &i(DOCUMENT),
+        &record,
+        At::Now,
+        bounds,
+    )
+    .await
+    .unwrap()
+    .unwrap()
 }
 
 // ---- ceilings (job A101) ----
