@@ -9,7 +9,7 @@ use crate::{
     AREAS, CEILINGS, COLUMNS, CURTAIN_WALLS, CategoryError, CategoryId, DETAIL_COMPONENTS,
     DETAIL_LINES, DIMENSIONS, DOORS, FILLED_REGIONS, FLOORS, GENERIC_MODELS, GRIDS, LEVELS,
     MASKING_REGIONS, OPENINGS, RAILINGS, REFERENCE_PLANES, ROOFS, ROOMS, SCHEDULES, SHEETS,
-    SPOT_DIMENSIONS, STAIRS, VIEWPORTS, VIEWS, WALLS,
+    SPOT_DIMENSIONS, STAIRS, TEXT_NOTES, VIEWPORTS, VIEWS, WALLS,
 };
 
 /// Every element kind that exists, with its category, sorted by kind name.
@@ -54,6 +54,9 @@ const KINDS: &[(&str, CategoryId)] = &[
     ("schedule", SCHEDULES),
     ("sheet", SHEETS),
     ("stair", STAIRS),
+    ("text-note", TEXT_NOTES),
+    // A style is the notes' own record, so it shares their category.
+    ("text-style", TEXT_NOTES),
     ("view", VIEWS),
     ("view_template", VIEWS),
     ("viewport", VIEWPORTS),

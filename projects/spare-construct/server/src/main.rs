@@ -121,7 +121,10 @@ fn build(
         settings.tail_ms,
     );
     let service = Service::new(kv, access, accounts, orderers, clock, files, geometry)
-        .with_drawer(spare_server::geometry::drawer());
+        .with_drawer(spare_server::geometry::drawer())
+        .with_font_metrics(Some(
+            spare_server::fonts::bundled().map_err(StoreError::Damaged)?,
+        ));
     Ok(Arc::new(App { service, settings }))
 }
 

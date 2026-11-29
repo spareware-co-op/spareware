@@ -1,0 +1,5 @@
+# Tests may use what the crate denies elsewhere, as in the other crates (see Spare Construct's clippy.toml).
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true

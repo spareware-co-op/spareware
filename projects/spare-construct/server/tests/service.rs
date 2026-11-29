@@ -3792,3 +3792,189 @@ async fn columns_placed_on_a_grid_are_listed_with_their_quantities() {
                 && p["from"] == "read-only")
     );
 }
+
+/// Test metrics: every character is 600 thousandths of the size wide, a line 1,200 high.
+struct Fixed;
+
+impl construct_api::cloud::text::FontMetrics for Fixed {
+    fn advance(
+        &self,
+        _: &construct_api::cloud::text::Face<'_>,
+        text: &str,
+    ) -> Result<u64, construct_api::cloud::text::TextError> {
+        Ok(text.chars().count() as u64 * 600)
+    }
+
+    fn line_height(
+        &self,
+        _: &construct_api::cloud::text::Face<'_>,
+    ) -> Result<u64, construct_api::cloud::text::TextError> {
+        Ok(1200)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_page_lists_a_views_text_notes_and_lays_them_out_only_with_fonts() {
+    let stack = seeded().await;
+    let s = &stack.service;
+    let (anna, dan, project, model) = (i("anna"), i("dan"), i("example-1"), i("arch-model"));
+    let edit = |cmd: &'static str, args: Value| {
+        let (anna, project, model) = (anna.clone(), project.clone(), model.clone());
+        async move { s.edit(&anna, &project, &model, cmd, args).await }
+    };
+    let empty = s.text(&anna, &project, &model, &i("VP-1")).await.unwrap();
+    assert!(empty.styles.is_empty() && empty.notes.is_empty() && !empty.laid_out);
+
+    edit(
+        "text.style.create",
+        json!({ "style": "TS-1", "name": "General", "font": "Test Sans", "size": "5" }),
+    )
+    .await
+    .unwrap();
+    edit(
+        "text.note.create",
+        json!({ "note": "TN-1", "view": "VP-1", "style": "TS-1", "text": "hello wide world",
+                "x": "100", "y": "200", "width": "30" }),
+    )
+    .await
+    .unwrap();
+    edit(
+        "text.leader.add",
+        json!({ "note": "TN-1", "points": [["0", "0"], ["50", "50"]] }),
+    )
+    .await
+    .unwrap();
+    edit(
+        "text.note.create",
+        json!({ "note": "TN-2", "view": "VP-2", "style": "TS-1", "text": "other view",
+                "x": "0", "y": "0" }),
+    )
+    .await
+    .unwrap();
+
+    // No font files on this server: the notes are listed, with no layout and no guessed one.
+    let listed = s.text(&anna, &project, &model, &i("VP-1")).await.unwrap();
+    assert!(!listed.laid_out);
+    assert_eq!(listed.notes.len(), 1);
+    let note = serde_json::to_value(&listed.notes[0]).unwrap();
+    assert_eq!(note["id"], "TN-1");
+    assert_eq!(note["lines"], json!(["hello wide world"]));
+    assert_eq!(
+        note["leaders"][0]["points"][1],
+        json!(["length:q0:320000", "length:q0:320000"])
+    );
+    assert!(note["laid"].is_null());
+    assert_eq!(listed.styles.len(), 1);
+    assert_eq!(listed.styles[0].notes, 2);
+
+    // With fonts the same record is laid out: ten characters of 3 mm fit 30 mm.
+    let measured =
+        build(&stack.store, &stack.files).with_font_metrics(Some(std::sync::Arc::new(Fixed)));
+    let laid = measured
+        .text(&anna, &project, &model, &i("VP-1"))
+        .await
+        .unwrap();
+    assert!(laid.laid_out);
+    let box_of = laid.notes[0].laid.as_ref().unwrap();
+    assert_eq!(box_of.width, "length:q0:192000");
+    assert_eq!(box_of.height, "length:q0:76800");
+    assert_eq!(
+        box_of
+            .lines
+            .iter()
+            .map(|l| l.text.as_str())
+            .collect::<Vec<_>>(),
+        ["hello wide", "world"]
+    );
+
+    // A view that holds notes is not deleted, and the notes are read back as written.
+    assert!(refused(
+        s.edit(
+            &anna,
+            &project,
+            &model,
+            "view.delete",
+            json!({ "view": "VP-1" })
+        )
+        .await
+    ));
+    assert!(refused(s.text(&dan, &project, &model, &i("VP-1")).await));
+    assert!(matches!(
+        s.text(&anna, &project, &model, &i("VP-9")).await,
+        Err(Refusal::NotFound)
+    ));
+    assert!(matches!(
+        s.text(&anna, &project, &model, &i("TS-1")).await,
+        Err(Refusal::NotFound)
+    ));
+}
+
+/// The server's own fonts: the text is laid out in the bundled Roboto, with the advances worked
+/// out by hand from the font file (construct-text's tests/fonts.rs shows them), and the page can
+/// load the same files.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_server_lays_notes_out_in_the_bundled_font_and_serves_its_files() {
+    let stack = seeded().await;
+    let (anna, project, model) = (i("anna"), i("example-1"), i("arch-model"));
+    let s = build(&stack.store, &stack.files)
+        .with_font_metrics(Some(spare_server::fonts::bundled().unwrap()));
+    let edit = |cmd: &'static str, args: Value| {
+        let (anna, project, model) = (anna.clone(), project.clone(), model.clone());
+        let s = &s;
+        async move { s.edit(&anna, &project, &model, cmd, args).await }
+    };
+    edit(
+        "text.style.create",
+        json!({ "style": "TS-1", "name": "General", "font": "Roboto", "size": "5" }),
+    )
+    .await
+    .unwrap();
+    edit(
+        "text.note.create",
+        json!({ "note": "TN-1", "view": "VP-1", "style": "TS-1", "text": "hello wide world",
+                "x": "100", "y": "200", "width": "30" }),
+    )
+    .await
+    .unwrap();
+    let listed = s.text(&anna, &project, &model, &i("VP-1")).await.unwrap();
+    assert_eq!(listed.fonts, ["Roboto"]);
+    let laid = listed.notes[0].laid.as_ref().unwrap();
+    // 5 mm is 32,000 steps; "hello wide" is 4475 thousandths of it, "world" 2468, a line 1172.
+    assert_eq!(
+        laid.lines
+            .iter()
+            .map(|l| (l.text.as_str(), l.width.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("hello wide", "length:q0:143200"),
+            ("world", "length:q0:78976")
+        ]
+    );
+    assert_eq!(laid.line_height, "length:q0:37504");
+    assert_eq!(laid.height, "length:q0:75008");
+    // A style in a font the server does not have is the listing's refusal, in words.
+    edit(
+        "text.style.set",
+        json!({ "style": "TS-1", "font": "Papyrus" }),
+    )
+    .await
+    .unwrap();
+    let Err(Refusal::Bad(why)) = s.text(&anna, &project, &model, &i("VP-1")).await else {
+        panic!("a font the server lacks must be refused");
+    };
+    assert_eq!(
+        why,
+        "The font Papyrus isn't one this server has: it has Roboto."
+    );
+    // The page loads the files it was measured in: four of them, each a real font.
+    for name in [
+        "Roboto-Regular.ttf",
+        "Roboto-Bold.ttf",
+        "Roboto-Italic.ttf",
+        "Roboto-BoldItalic.ttf",
+    ] {
+        let bytes = spare_server::fonts::file(name).unwrap();
+        assert_eq!(&bytes[..4], [0, 1, 0, 0], "{name} is a TrueType file");
+    }
+    assert!(spare_server::fonts::file("Papyrus-Regular.ttf").is_none());
+}

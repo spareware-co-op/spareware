@@ -18,6 +18,7 @@ import './architecture/area.js';
 import './workshop/elements.js';
 import './architecture/grid.js';
 import './architecture/dimension.js';
+import './annotate/text.js';
 import './architecture/curtain.js';
 import './architecture/door.js';
 import './architecture/family.js';

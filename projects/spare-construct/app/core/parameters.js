@@ -21,11 +21,11 @@ function worked(p) {
   return `${esc(p.shown ?? '')}<div class="f" data-formula="${esc(p.id)}">= ${esc(p.formula)}</div>${reason}`;
 }
 function hasShape(record) {
-  // A schedule, its placement on a sheet, a sheet, a viewport, a dimension, a dimension style and an
-  // area scheme are records with no shape too: the plan draws none of them as an element (a dimension
-  // is drawn by its own block), nor a detail item (every kind of it begins `detail.`: the server
-  // draws it over its view).
-  return !['type', 'parameters', 'level', 'view', 'family.recipe', 'schedule', 'schedule-placement', 'sheet', 'viewport', 'dimension', 'dimension.style', 'area_scheme'].includes(record.kind) && !record.kind.startsWith('detail.');
+  // A schedule, its placement on a sheet, a sheet, a viewport, a dimension, a dimension style, an
+  // area scheme, a text note and a text style are records with no shape too: the plan draws none of
+  // them as an element (a dimension and a note are drawn by their own blocks), nor a detail item
+  // (every kind of it begins `detail.`: the server draws it over its view).
+  return !['type', 'parameters', 'level', 'view', 'family.recipe', 'schedule', 'schedule-placement', 'sheet', 'viewport', 'dimension', 'dimension.style', 'area_scheme', 'text-note', 'text-style'].includes(record.kind) && !record.kind.startsWith('detail.');
 }
 C.params = null; // { key, view } of the selected element
 C.paramsEpoch = 0; // goes up when a type or a parameter changes

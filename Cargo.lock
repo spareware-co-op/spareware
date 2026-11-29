@@ -549,6 +549,7 @@ dependencies = [
  "construct-slabs",
  "construct-stairs",
  "construct-styles",
+ "construct-text",
  "construct-transport",
  "construct-types",
  "construct-versions",
@@ -912,6 +913,7 @@ dependencies = [
  "construct-sheets",
  "construct-slabs",
  "construct-stairs",
+ "construct-text",
  "construct-types",
  "construct-views",
  "construct-walls",
@@ -1075,6 +1077,21 @@ dependencies = [
  "construct-categories",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "construct-text"
+version = "0.0.0"
+dependencies = [
+ "construct-categories",
+ "construct-model",
+ "construct-params",
+ "engine-text",
+ "hex",
+ "kit-core",
+ "serde_json",
+ "sha2",
+ "unicode-linebreak",
 ]
 
 [[package]]
@@ -1502,6 +1519,7 @@ name = "engine-text"
 version = "0.0.0"
 dependencies = [
  "kit-core",
+ "ttf-parser",
 ]
 
 [[package]]
@@ -4141,6 +4159,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
+name = "ttf-parser"
+version = "0.25.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
+
+[[package]]
 name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4169,6 +4193,12 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "unicode-linebreak"
+version = "0.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3b09c83c3c29d37506a3e260c08c03743a6bb66a9cd432c6934ab501a190571f"
 
 [[package]]
 name = "unicode-normalization"

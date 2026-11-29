@@ -102,6 +102,7 @@ construct-elements = { path = "../construct-elements" }
 construct-families = { path = "../construct-families" }
 construct-views = { path = "../construct-views" }
 construct-sheets = { path = "../construct-sheets" }
+construct-text = { path = "../construct-text" }
 # Dimensions bound to references: the dimension commands read and write them (cloud/dimensions.rs),
 # so the browser's build leaves it, and its exact arithmetic, out.
 construct-dimensions = { path = "../construct-dimensions", optional = true }

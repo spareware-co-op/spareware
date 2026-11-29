@@ -510,6 +510,10 @@ pub async fn apply<T: Txn>(
     if let Err(why) = detailing::undo_rules(txn, project, document, &written, &deleted).await? {
         return Ok(Err(format!("{CANNOT}{why}")));
     }
+    // Nor a note without its view or its style, or a style name taken twice.
+    if let Err(why) = text::undo_rules(txn, project, document, &written, &deleted).await? {
+        return Ok(Err(format!("{CANNOT}{why}")));
+    }
     Ok(Ok(Applied {
         changes,
         claims: taken,
