@@ -5576,7 +5576,7 @@ await dtHeld(ben, `(l) => l.regions[0].outline[0].x !== "${dtWas}"`);
 const dtMoved = await dtCorner();
 check(Number(dtMoved.split(':').pop()) - Number(dtWas.split(':').pop()) === 1000 * 6400, 'the Move tool moves the region by exactly 1000 mm, and Ben holds it');
 check((await dtList(dtView1)).regions[0].area_text === '2.00 m²', 'a move leaves its area as it was');
-await anna.click('#ribbon [data-act="undo"]');
+await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
 await dtHeld(ben, `(l) => l.regions[0].outline[0].x === "${dtWas}"`);
 check((await dtCorner()) === dtWas, "Anna's undo takes the whole move back in one step");
 
@@ -5600,7 +5600,7 @@ const dtSlope = (await dtList(dtView1)).slopes[0];
 check(dtSlope.face === 'F-dt' && dtSlope.reading.rise_over_run === '1/20', `the server reads the floor's slope at the point: ${dtSlope.reading.text}`);
 for (const page of [anna, ben]) {
   await page.waitForSelector(`${dtGroup('slope')} text[data-slope-words="value"]`);
-  check((await page.locator(`${dtGroup('slope')} text`).textContent()) === dtSlope.reading.text, "the words beside the mark are the server's, the same in both browsers");
+  check((await page.locator(`${dtGroup('slope')} text[data-slope-words="value"]`).textContent()) === dtSlope.reading.text, "the words beside the mark are the server's, the same in both browsers");
 }
 // A flat floor refuses the mark, in the server's words, under the tool's options.
 await anna.evaluate(() => {
@@ -5622,7 +5622,7 @@ await dtPick(anna, 10250, 9500, dtLine.id);
 await anna.keyboard.press('Delete');
 await dtHeld(ben, '(l) => l.lines.length === 0');
 check((await dtList(dtView1)).lines.length === 0 && (await ben.locator(dtGroup('line')).count()) === 0, 'Delete removes the line: the server and both pages have none');
-await anna.click('#ribbon [data-act="undo"]');
+await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
 await dtHeld(ben, '(l) => l.lines.length === 1');
 check((await dtList(dtView1)).lines[0].id === dtLine.id, "Anna's undo puts the same line back");
 for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {

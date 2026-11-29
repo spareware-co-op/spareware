@@ -78,9 +78,14 @@ C.detailOf = (id) => {
   return found ? { id, name: `${found.kind.label} ${id}`, kind: `detail ${found.kind.type}` } : undefined;
 };
 
-/** An entry of the log arrived: what an item reads may have changed, so the view's are asked for again. */
+/**
+ * An entry of the log arrived. The view's items are asked for again when it can have changed them: a
+ * detail command, a modify command, an undo or a redo, a view command, or anything at all while a spot
+ * slope is held (it reads a floor or a roof, which any edit may change). Nothing else asks the server.
+ */
 function detailChanged(entry) {
   if (!detailKey() || /^element[.](claim|release)$/.test(entry.cmd)) return;
+  if (!/^(detail|modify|view)[.]|^edit[.](undo|redo)$/.test(entry.cmd) && !DL.listing?.slopes.length) return;
   clearTimeout(DL.timer);
   DL.timer = setTimeout(loadDetail, 120);
 }
