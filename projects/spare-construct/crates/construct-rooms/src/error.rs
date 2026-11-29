@@ -32,9 +32,6 @@ pub enum RoomError {
         /// The walls whose faces meet there, ascending.
         walls: Vec<Id>,
     },
-    /// The room's area is not a whole number of square grid steps (an odd twice-area), so it
-    /// cannot be held exactly.
-    AreaNotExact,
     /// A wall's outline has fewer than three corners, or no area.
     NoOutline {
         /// The wall.
@@ -61,7 +58,6 @@ impl RoomError {
             Self::CurvedWall { .. } => "CurvedWall",
             Self::SlopedLimit => "SlopedLimit",
             Self::OffGrid { .. } => "OffGrid",
-            Self::AreaNotExact => "AreaNotExact",
             Self::NoOutline { .. } => "NoOutline",
             Self::NoHeight => "NoHeight",
             Self::TooBig => "TooBig",
@@ -98,9 +94,6 @@ impl fmt::Display for RoomError {
                 f,
                 "Where the faces of {} meet, the room's corner is off the length grid, so its area would not be exact.",
                 names(walls)
-            ),
-            Self::AreaNotExact => f.write_str(
-                "The room's area is not a whole number of square grid steps, so it cannot be held exactly.",
             ),
             Self::NoOutline { wall } => {
                 write!(f, "Wall {wall} has no outline in plan with an area.")

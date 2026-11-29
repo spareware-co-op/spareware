@@ -203,6 +203,41 @@ fn areas_and_volumes_read_and_display_in_m2_and_m3() {
     );
 }
 
+/// Piece A103: a floor's area that ends in half a square step is shown as the page shows every
+/// area, rounded to the format's places, and what is shown reads back; the stored value keeps the
+/// half.
+#[test]
+fn an_area_with_half_a_square_step_is_shown_like_any_other() {
+    // 12.5 m² and half a square step more.
+    let half_more = Area::from_mm2(12_500_000)
+        .checked_add(Area::from_half_square_steps(1))
+        .unwrap();
+    let area = Value::Area(half_more);
+    assert_eq!(area.stored(), "area:q0:512000000000000.5");
+    let units = Units::metric();
+    assert_eq!(def(Kind::Area).format(&area, &units).unwrap(), "12.50 m²");
+    let mm2 = with(Kind::Area, Unit::SquareMillimetre, 4);
+    assert_eq!(
+        def(Kind::Area).format(&area, &mm2).unwrap(),
+        "12500000.0000 mm²"
+    );
+    reads(
+        Kind::Area,
+        &mm2,
+        "12500000.0000 mm²",
+        &Value::Area(Area::from_mm2(12_500_000)),
+    );
+    // Its volume at 200 mm is exact: a whole number of cubic steps here, since the depth is even.
+    let slab = area
+        .multiply(&Value::Length(Length::from_mm(200)))
+        .unwrap();
+    assert_eq!(slab.stored(), "volume:q0:655360000000000640000");
+    assert_eq!(
+        def(Kind::Volume).format(&slab, &units).unwrap(),
+        "2.50 m³"
+    );
+}
+
 #[test]
 fn angles_read_and_display_in_degrees() {
     let units = Units::metric();

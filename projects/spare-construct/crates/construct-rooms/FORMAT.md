@@ -50,7 +50,7 @@ Its built row says, and the record is never changed or dropped:
 | Enclosed | Its shape: on the kernel's edition one solid, its loops extruded from its base up to its height, faces named `bottom`, `top` and `side.<k>` (each edge of each loop in loop order, from 0) under `construct/room`; on the stand-in's, the box around its outer loop, faces `box.<role>` |
 | Not enclosed | The build failure `NotEnclosed`: the walls round its point do not close |
 | Redundant | The build failure `Redundant`, naming the room whose ID comes first in the same loop; when that room goes, this one takes the loop |
-| Refused | `PointInWall`, `CurvedWall`, `SlopedLimit`, `OffGrid` (a corner where two faces cross off the length grid), `AreaNotExact`, `NoHeight`, `NoLevel`, `BadRoom`, each in words |
+| Refused | `PointInWall`, `CurvedWall`, `SlopedLimit`, `OffGrid` (a corner where two faces cross off the length grid), `NoHeight`, `NoLevel`, `BadRoom`, each in words |
 
 Its `reads` row lists its levels and the walls its loop runs along. A wall that changes, is made or is deleted builds again every room on the levels it was and is on, and every room whose row lists it; a room that changes builds again the other rooms of its levels.
 

@@ -56,8 +56,8 @@ fn mm_length(mm: i64) -> Length {
 fn any_value() -> impl Strategy<Value = Value> {
     prop_oneof![
         any::<i64>().prop_map(|steps| Value::Length(Length::from_steps(steps))),
-        any::<i128>().prop_map(|v| Value::Area(Area::from_square_steps(v))),
-        any::<i128>().prop_map(|v| Value::Volume(Volume::from_cubic_steps(v))),
+        any::<i128>().prop_map(|v| Value::Area(Area::from_half_square_steps(v))),
+        any::<i128>().prop_map(|v| Value::Volume(Volume::from_half_cubic_steps(v))),
         any::<i64>().prop_map(|v| Value::Angle(Angle::from_units(v))),
         (-FAR..FAR, 1..FAR).prop_map(|(rise, run)| Value::Slope(Slope::new(rise, run).unwrap())),
         (any::<i64>(), 0u32..20)
@@ -211,5 +211,74 @@ proptest! {
         prop_assert_eq!(&area, &Value::Area(Area::from_mm2(a * b)));
         prop_assert_eq!(area.multiply(&len(c)), Ok(Value::Volume(Volume::from_mm3(a * b * c))));
         prop_assert_eq!(len(c).multiply(&area), Ok(Value::Volume(Volume::from_mm3(a * b * c))));
+    }
+
+    /// Piece A103: any count of half square steps a model can make is an area exactly, in one
+    /// stored spelling, and its sums, differences and products with a length are exact.
+    #[test]
+    fn half_square_steps_are_exact_through_every_step(
+        a in -(1i128 << 82)..(1i128 << 82),
+        b in -(1i128 << 82)..(1i128 << 82),
+        depth in -(1i64 << 40)..(1i64 << 40),
+    ) {
+        let area = |halves| Value::Area(Area::from_half_square_steps(halves));
+        let stored = area(a).stored();
+        prop_assert_eq!(Value::from_stored(&stored), Some(area(a)));
+        prop_assert_eq!(stored.ends_with(".5"), a % 2 != 0);
+        prop_assert_eq!(area(a).add(&area(b)), Ok(area(a + b)));
+        prop_assert_eq!(area(a).subtract(&area(b)), Ok(area(a - b)));
+        let thick = Value::Length(Length::from_steps(depth));
+        prop_assert_eq!(
+            area(a).multiply(&thick),
+            Ok(Value::Volume(Volume::from_half_cubic_steps(a * i128::from(depth))))
+        );
+        let volume = Value::Volume(Volume::from_half_cubic_steps(a * i128::from(depth)));
+        prop_assert_eq!(Value::from_stored(&volume.stored()), Some(volume));
+    }
+
+    /// A half square step shown at any places reads back as a value: the shown text is rounded
+    /// (a display rule) to whole square steps' places, never refused.
+    #[test]
+    fn half_areas_show_and_read_back(halves in -(1i128 << 82)..(1i128 << 82)) {
+        let area = Value::Area(Area::from_half_square_steps(halves));
+        let mm2 = units(Kind::Area, Unit::SquareMillimetre, 4);
+        let shown = def(Kind::Area).format(&area, &mm2).unwrap();
+        prop_assert!(def(Kind::Area).parse(&shown, &mm2).is_ok(), "{}", shown);
+    }
+
+    /// Whole square steps typed exactly read as before, and half a square step more as an area
+    /// with the half; a quarter is refused between its two neighbouring halves.
+    #[test]
+    fn typed_areas_read_to_the_half_square_step(steps in -FAR..FAR) {
+        // One square step is 0.0000000244140625 mm²; half of it 0.00000001220703125 mm².
+        let mm2 = units(Kind::Area, Unit::SquareMillimetre, 4);
+        let floor = def(Kind::Area);
+        let typed = |halves: i128, quarter: bool| {
+            // Written to 18 places of a square millimetre: half a square step is 10^18 / 81,920,000
+            // = 12,207,031,250 of them, and a quarter of a step half that.
+            let atto = halves * 12_207_031_250 + if quarter { 6_103_515_625 } else { 0 };
+            let sign = if atto < 0 { "-" } else { "" };
+            let atto = atto.abs();
+            format!(
+                "{sign}{}.{:018} mm2",
+                atto / 1_000_000_000_000_000_000,
+                atto % 1_000_000_000_000_000_000
+            )
+        };
+        let halves = i128::from(steps) * 2 + 1;
+        prop_assert_eq!(
+            floor.parse(&typed(halves, false), &mm2),
+            Ok(Value::Area(Area::from_half_square_steps(halves)))
+        );
+        let whole = i128::from(steps) * 2;
+        prop_assert_eq!(
+            floor.parse(&typed(whole, false), &mm2),
+            Ok(Value::Area(Area::from_square_steps(steps)))
+        );
+        prop_assert!(
+            matches!(floor.parse(&typed(halves, true), &mm2), Err(ParamError::OffGrid { .. })),
+            "{}",
+            typed(halves, true)
+        );
     }
 }

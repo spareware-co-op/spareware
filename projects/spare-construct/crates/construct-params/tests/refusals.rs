@@ -213,14 +213,23 @@ fn a_typed_length_off_the_grid_is_refused_naming_the_nearest_values() {
             above: "-0.0009375 mm".to_owned(),
         })
     );
-    // Areas and volumes in their own steps.
+    // Areas and volumes in their own steps: half square and half cubic steps.
     assert_eq!(
         def("Floor area", Kind::Area).parse("0.00000001 mm2", &units),
         Err(ParamError::OffGrid {
             parameter: "Floor area".to_owned(),
             text: "0.00000001 mm2".to_owned(),
             below: "0 mm²".to_owned(),
-            above: "0.0000000244140625 mm²".to_owned(),
+            above: "0.00000001220703125 mm²".to_owned(),
+        })
+    );
+    assert_eq!(
+        def("Floor area", Kind::Area).parse("0.00000003 mm2", &units),
+        Err(ParamError::OffGrid {
+            parameter: "Floor area".to_owned(),
+            text: "0.00000003 mm2".to_owned(),
+            below: "0.0000000244140625 mm²".to_owned(),
+            above: "0.00000003662109375 mm²".to_owned(),
         })
     );
     assert!(matches!(
@@ -415,9 +424,19 @@ fn arithmetic_that_overflows_is_refused() {
             kind: Kind::Length,
         })
     );
-    // Two lengths always make an area (128 bits), but a vast area times a length may not fit.
+    // Two lengths make an area (128 bits of half square steps) but for the one product of two
+    // lengths of i64::MIN steps, 2^126 square steps; a vast area times a length may not fit.
     assert!(big.multiply(&big).is_ok());
-    let vast = Value::Area(Area::from_square_steps(i128::MAX));
+    let least = Value::Length(Length::from_steps(i64::MIN));
+    assert_eq!(
+        least.multiply(&least),
+        Err(ParamError::Overflow {
+            op: Op::Multiply,
+            kind: Kind::Area,
+        })
+    );
+    assert!(least.multiply(&big).is_ok());
+    let vast = Value::Area(Area::from_half_square_steps(i128::MAX));
     assert_eq!(
         vast.multiply(&big),
         Err(ParamError::Overflow {

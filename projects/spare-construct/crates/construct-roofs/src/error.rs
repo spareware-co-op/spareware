@@ -94,8 +94,9 @@ pub enum RoofError {
     },
     /// A corner or a length is beyond the kernel's grid, or a sum of them does not fit.
     OutOfRange,
-    /// An area or a volume falls between two square or cubic steps of the length unit, so it has
-    /// no exact value; corners on the hundredth of a millimetre never meet it.
+    /// A piece of a solved roof's top face, rounded onto the grid, folds over (its area turns
+    /// below zero), so the roof has no exact shape there. (Areas and volumes themselves are never
+    /// refused: they count half square and half cubic steps, piece A103.)
     NotExact,
     /// The type is not of the roofs category.
     NotARoofType {
@@ -121,7 +122,6 @@ impl From<SlabError> for RoofError {
     fn from(error: SlabError) -> Self {
         match error {
             SlabError::OutOfRange => Self::OutOfRange,
-            SlabError::AreaNotExact => Self::NotExact,
             SlabError::Material(error) => Self::Material(error),
             SlabError::Type(error) => Self::Type(error),
             other => Self::Slab(other),
@@ -220,7 +220,7 @@ impl fmt::Display for RoofError {
             Self::OutOfRange => write!(f, "a corner or length is beyond the kernel's grid"),
             Self::NotExact => write!(
                 f,
-                "the roof's area or volume falls between two steps of the length unit"
+                "a piece of the roof's top face folds over where it is rounded onto the length grid"
             ),
             Self::NotARoofType { category } => {
                 write!(f, "a type of category {} is not a roof type", category.0)

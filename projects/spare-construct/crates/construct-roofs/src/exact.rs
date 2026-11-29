@@ -7,7 +7,7 @@
 //! offset by a whole number of steps stays exactly parallel to the face it is offset from.
 
 use crate::error::RoofError;
-use construct_params::Slope;
+use construct_params::{Area, Slope};
 use num_bigint::BigUint;
 
 /// The farthest a coordinate may be from the origin, in grid steps: the kernel's grid, `2^40 - 1`
@@ -64,6 +64,36 @@ pub(crate) fn along(x: u128, slope: Slope) -> Result<u128, RoofError> {
     u128::try_from(&nearest).map_err(|_| RoofError::OutOfRange)
 }
 
+/// A plan area (at or above zero) as laid on the slope, `plan * sqrt(rise^2 + run^2) / run`:
+/// exactly when that is a whole number of half square steps, which construct-params' [`Area`]
+/// holds, and otherwise the nearest whole square step, a half up, as [`along`] gives it.
+///
+/// Exact: with `h` the plan's half square steps and `N = h^2 (rise^2 + run^2)`, the laid area is
+/// `sqrt(N) / run` half steps, a whole number exactly when `N` is a square whose root `run`
+/// divides; otherwise the nearest whole square step is `floor((isqrt(N) + run) / (2 run))`, by
+/// the same floor rule as [`along`]. For a whole plan area (`h` even) that is [`along`]'s answer.
+pub(crate) fn laid(plan: Area, slope: Slope) -> Result<Area, RoofError> {
+    let halves = u128::try_from(plan.half_square_steps()).map_err(|_| RoofError::OutOfRange)?;
+    let (rise, run) = (slope.rise().unsigned_abs(), slope.run().unsigned_abs());
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "arbitrary-precision whole numbers, which never overflow; run is above zero"
+    )]
+    let (exact, nearest) = {
+        let h = BigUint::from(halves);
+        let (rise, run) = (BigUint::from(rise), BigUint::from(run));
+        let n: BigUint = &h * &h * (&rise * &rise + &run * &run);
+        let root = n.sqrt();
+        let exact = (&root * &root == n && (&root % &run) == BigUint::from(0_u32)).then(|| &root / &run);
+        (exact, (root + &run) / (run << 1_u32))
+    };
+    let big = |n: &BigUint| i128::try_from(n).map_err(|_| RoofError::OutOfRange);
+    match exact {
+        Some(halves) => Ok(Area::from_half_square_steps(big(&halves)?)),
+        None => Area::checked_from_square_steps(big(&nearest)?).ok_or(RoofError::OutOfRange),
+    }
+}
+
 #[cfg(test)]
 #[allow(
     clippy::unwrap_used,
@@ -105,5 +135,37 @@ mod tests {
         let quarter = Slope::new(1, 4).unwrap();
         // 960,000 x sqrt(17) / 4 = 989,545.35...
         assert_eq!(along(960_000, quarter).unwrap(), 989_545);
+    }
+
+    /// Piece A103: a plan area laid on a slope is exact when it is a whole number of half square
+    /// steps, and otherwise the nearest whole square step, as `along` gives it for a whole plan.
+    #[test]
+    fn an_area_laid_on_a_slope_keeps_a_half_step_and_rounds_the_rest() {
+        let three_four = Slope::new(3, 4).unwrap();
+        let halves = |n| Area::from_half_square_steps(n);
+        // 400 square steps by 5/4 is 500, exactly, as before.
+        assert_eq!(laid(Area::from_square_steps(400), three_four).unwrap(), Area::from_square_steps(500));
+        // 2 square steps by 5/4 is 2.5: kept, where a whole plan used to round it up to 3.
+        assert_eq!(laid(Area::from_square_steps(2), three_four).unwrap(), halves(5));
+        // 1.5 by 5/4 is 1.875: no half step, so the nearest whole step, 2.
+        assert_eq!(laid(halves(3), three_four).unwrap(), Area::from_square_steps(2));
+        // 0.5 by sqrt(2) is 0.707...: the nearest whole step, 1.
+        let one = Slope::new(1, 1).unwrap();
+        assert_eq!(laid(halves(1), one).unwrap(), Area::from_square_steps(1));
+        // A whole plan away from a tie lands where `along` puts it.
+        for plan in [0_u128, 1, 3, 7, 1_000_000, 960_000] {
+            for slope in [one, Slope::new(1, 4).unwrap(), Slope::new(2, 7).unwrap()] {
+                let whole = Area::from_square_steps(i64::try_from(plan).unwrap());
+                let expected = along(plan, slope).unwrap();
+                assert_eq!(
+                    laid(whole, slope).unwrap(),
+                    Area::from_square_steps(i64::try_from(expected).unwrap()),
+                    "{plan} at {slope:?}"
+                );
+            }
+        }
+        // Flat (rise 0) keeps the plan, halves and all.
+        let flat = Slope::new(0, 1).unwrap();
+        assert_eq!(laid(halves(25), flat).unwrap(), halves(25));
     }
 }

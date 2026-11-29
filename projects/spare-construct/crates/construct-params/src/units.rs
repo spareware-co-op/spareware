@@ -1,7 +1,7 @@
 //! How measured values are shown and read: a unit and a number of decimal places for each
 //! measured kind, as a project setting. Metric first. A display unit never changes what is stored:
-//! every stored value is in its kind's whole unit (a length in the geometry kernel's grid steps,
-//! 1/6,400 mm), so nothing stored moves when a unit is added.
+//! every stored value is a whole number of its kind's unit (a length in the geometry kernel's grid
+//! steps, 1/6,400 mm; an area in half square steps), so nothing stored moves when a unit is added.
 //!
 //! [`Unit`] is Spare Construct's one table of units: every unit any part of the program reads,
 //! with its exact factor in stored units. The formula language (`construct-formulas`) reads its

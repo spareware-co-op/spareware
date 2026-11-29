@@ -51,8 +51,6 @@ pub const VOLUME: &str = "wall.volume";
 pub enum MeasureError {
     /// A sum or a product does not fit.
     OutOfRange,
-    /// A piece of a layer has an odd number of half square steps, which `Area` cannot hold.
-    AreaNotExact,
     /// An opening reaches into a joint: its box is not wholly inside one piece of the layer.
     OpeningInJoint {
         /// What the opening is called.
@@ -70,7 +68,6 @@ impl fmt::Display for MeasureError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::OutOfRange => f.write_str("a quantity is beyond the kernel's grid"),
-            Self::AreaNotExact => f.write_str("an area is not a whole number of square grid steps"),
             Self::OpeningInJoint { who, layer } => write!(
                 f,
                 "{who} reaches into a joint of layer {layer}: its cut is not a plain box"
@@ -150,14 +147,12 @@ fn twice_area(corners: &[[i64; 2]]) -> Option<i128> {
     Some(sum)
 }
 
+/// A piece's area, exactly: twice it in square steps is its half square steps (piece A103), so a
+/// piece whose corners leave half a square step is held, not refused.
 fn area_of(corners: &[[i64; 2]]) -> Result<Area, MeasureError> {
-    let twice = twice_area(corners).ok_or(MeasureError::OutOfRange)?.abs();
-    if twice.checked_rem(2) != Some(0) {
-        return Err(MeasureError::AreaNotExact);
-    }
-    twice
-        .checked_div(2)
-        .map(Area::from_square_steps)
+    twice_area(corners)
+        .and_then(i128::checked_abs)
+        .map(Area::from_half_square_steps)
         .ok_or(MeasureError::OutOfRange)
 }
 
@@ -244,13 +239,13 @@ pub fn quantities(
     let axis = wall.plan.axis().map(crate::wall_plan::Axis::index);
     let start = wall.plan.start();
     let mut layers = Vec::with_capacity(wall.layers.len());
-    let mut volume = Volume::from_cubic_steps(0);
+    let mut volume = Volume::ZERO;
     for (at, layer) in wall.layers.iter().enumerate() {
         let number = at.saturating_add(1);
         let thickness = Length::from_steps(
             i64::try_from(layer.thickness()).map_err(|_| MeasureError::OutOfRange)?,
         );
-        let mut share = Volume::from_cubic_steps(0);
+        let mut share = Volume::ZERO;
         if layer.thickness() != 0 {
             let pieces: Vec<Vec<[i64; 2]>> = if let Some(joined) = &wall.joined {
                 joined.layers.get(at).cloned().unwrap_or_default()

@@ -21,7 +21,7 @@
 //! - What becomes of the room is construct-rooms' `assess`, with the other rooms of its level:
 //!   enclosed, it is filled for the builders (construct-rooms' `filled`); not enclosed, its build
 //!   fails as `NotEnclosed`; in the same loop as a room whose ID comes first, as `Redundant`,
-//!   naming it; any refusal under its own code (`PointInWall`, `OffGrid`, `AreaNotExact`, ...).
+//!   naming it; any refusal under its own code (`PointInWall`, `OffGrid`, `NoHeight`, ...).
 //!   The record is never changed or dropped; its built row says what became of it.
 //! - The walls a room's loop runs along are [`walls_read`] of its filled recipe: the regenerator
 //!   lists them in its `reads` row. A wall that changes, is made or is deleted builds again every
