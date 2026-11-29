@@ -5675,6 +5675,12 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   const mismatched = await page.evaluate(() => window.spare.mismatches);
   check(mismatched.length === 0, `every body ${name}'s page built, after the door schedule, matches the server's`);
 }
+// The schedule dialog is closed in both browsers, so the section after this one starts on the plan
+// (this section was its branch's last; its dialog's scrim would cover the next one's first click).
+for (const page of [anna, ben]) {
+  await page.locator('#dlg .dlg-f [data-act="dgclose"]').click();
+  await page.waitForSelector('#dlg', { state: 'hidden' });
+}
 
 console.log('\n   Floors, shape-edited');
 // Anna draws a plain floor, 3 m by 1.8 m, of the screed over concrete type, picks it, types a height
