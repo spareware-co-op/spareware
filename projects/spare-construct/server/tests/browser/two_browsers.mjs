@@ -5139,6 +5139,8 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   const mismatched = await page.evaluate(() => window.spare.mismatches);
   if (mismatched.length) console.log(`      bodies that differ on ${name}'s page: ${JSON.stringify(mismatched).slice(0, 4000)}`);
   check(mismatched.length === 0, `every body ${name}'s page built, after the view templates, matches the server's`);
+}
+
 console.log('\n   Ceilings, placed by a click in a room');
 // Anna places a ceiling by a click inside the seed building's west half, in the Ceiling tool with a
 // 600 by 1200 grid; Ben sees it drawn with its grid lines and the server's tile count, and the room
