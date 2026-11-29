@@ -389,6 +389,7 @@ async fn outline<T: Txn>(
                 level,
                 point,
                 At::Now,
+                crate::cloud::Tools::bounds(),
             )
             .await?;
             match found {

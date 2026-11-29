@@ -974,8 +974,9 @@ pub async fn loop_at<R: Reader>(
     level: &Id,
     point: [i64; 2],
     at: At,
+    settings: Bounds,
 ) -> Result<Result<Option<construct_rooms::Found>, String>, StoreError> {
-    let bounds = bounds_on(reader, project, document, level, at).await?;
+    let bounds = bounds_on(reader, project, document, level, at, settings).await?;
     Ok(construct_rooms::find(&bounds, point).map_err(|e| e.to_string()))
 }
 

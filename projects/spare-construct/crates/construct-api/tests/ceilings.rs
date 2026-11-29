@@ -83,7 +83,8 @@ impl Stack {
         let commands = ProjectCommands::new(store.clone(), access, CLAIM_MS, geometry.edition());
         let clock = Arc::new(Fixed(AtomicU64::new(1_000_000)));
         let orderers = Orderers::new(store.clone(), Arc::new(commands), clock.clone(), 50);
-        let regen = Regenerator::new(store.clone(), MemoryFiles::default(), geometry);
+        let regen = Regenerator::new(store.clone(), MemoryFiles::default(), geometry)
+            .with_bounds(construct_api::cloud::Tools::bounds());
         let mut txn = store.begin().await.unwrap();
         let project = Project {
             id: i("p"),
@@ -278,7 +279,8 @@ fn place(id: &str, x: i64, y: i64) -> Value {
 async fn outcome(stack: &Stack, id: &str) -> Outcome {
     let record = stack.record(id).await.unwrap();
     let mut snapshot = stack.store.snapshot().await.unwrap();
-    found_at(&mut snapshot, &i("p"), &i(DOCUMENT), &record, At::Now)
+    let bounds = construct_api::cloud::Tools::bounds();
+    found_at(&mut snapshot, &i("p"), &i(DOCUMENT), &record, At::Now, bounds)
         .await
         .unwrap()
         .unwrap()

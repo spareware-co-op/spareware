@@ -206,7 +206,7 @@ async fn run(cli: Cli) -> Result<(), String> {
             let app = build(settings, kv.clone(), files, geometry).map_err(plain)?;
             seed::seed(&kv, &app.service).await.map_err(plain)
         }
-        Command::Verify => verify(&kv, files, geometry).await,
+        Command::Verify => Box::pin(verify(&kv, files, geometry)).await,
         Command::Regenerate { project } => {
             let project = Id::parse(&project).map_err(plain)?;
             let regen = Regenerator::new(kv.clone(), files, geometry)
