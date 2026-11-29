@@ -56,6 +56,21 @@ async function startThree() {
   };
   const meshes = elementMeshes(THREE, paints, partPaint);
   scene.add(meshes.group);
+  // Drawn when something changed (the model, or the view turned), at most once a frame, and only
+  // while the view is on screen: never in a loop. A loop drew every frame for as long as the page
+  // was open, the 3D view shown or not, and a frame opened in this page (Workshop) shares its
+  // main thread: with the drawing done in software, as a browser without a graphics processor does
+  // it, the loop held that thread for seconds at a time.
+  let asked = false;
+  const draw = () => {
+    if (asked) return;
+    asked = true;
+    requestAnimationFrame(() => {
+      asked = false;
+      if (renderer.domElement.isConnected && renderer.domElement.offsetParent !== null) renderer.render(scene, camera);
+    });
+  };
+  controls.addEventListener('change', draw);
   C.three = {
     update() {
       late.seatFamilies();
@@ -65,13 +80,10 @@ async function startThree() {
         el: { ...piece.el, placement: placementOf(piece.el) },
       }));
       meshes.update(placed);
+      draw();
     },
   };
   C.three.update();
-  renderer.setAnimationLoop(() => {
-    controls.update();
-    renderer.render(scene, camera);
-  });
 }
 
 export { threeD };
