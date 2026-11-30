@@ -1191,7 +1191,11 @@ async fn a_wall_at_an_angle_drawn_to_meet_another_is_built_joined_with_its_openi
     .await;
     for (id, start, end) in [
         ("W-920", ["70 m", "-20 m"], ["74330 mm", "-17500 mm"]),
-        ("W-921", ["74330 mm", "-17500 mm"], ["72830 mm", "-14902 mm"]),
+        (
+            "W-921",
+            ["74330 mm", "-17500 mm"],
+            ["72830 mm", "-14902 mm"],
+        ),
     ] {
         edit(
             "wall.draw",
@@ -1213,11 +1217,21 @@ async fn a_wall_at_an_angle_drawn_to_meet_another_is_built_joined_with_its_openi
     )
     .await;
     let (shown, _, _) = layered(&s, &project, &model, "W-920").await;
-    let filled = s.filled(&anna, &project, &model, &i("W-920")).await.unwrap();
+    let filled = s
+        .filled(&anna, &project, &model, &i("W-920"))
+        .await
+        .unwrap();
     let joins = filled.recipe.unwrap().args["joins"].clone();
     assert_eq!(joins["with"], json!(["W-921"]), "joined at the corner");
     let mm = |v: &serde_json::Value| {
-        let steps: i64 = v.as_str().unwrap().rsplit(':').next().unwrap().parse().unwrap();
+        let steps: i64 = v
+            .as_str()
+            .unwrap()
+            .rsplit(':')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
         construct_regen::wall_plan::nearest_mm(steps).0
     };
     let outline: Vec<[i64; 2]> = joins["outline"]
@@ -1227,14 +1241,21 @@ async fn a_wall_at_an_angle_drawn_to_meet_another_is_built_joined_with_its_openi
         .map(|p| [mm(&p[0]), mm(&p[1])])
         .collect();
     let display = shown.display.as_ref().unwrap();
-    assert_eq!(display.outline, outline, "its outline is the joined outline");
+    assert_eq!(
+        display.outline, outline,
+        "its outline is the joined outline"
+    );
     let pieces: usize = joins["layers"]
         .as_array()
         .unwrap()
         .iter()
         .map(|l| l.as_array().unwrap().len())
         .sum();
-    assert_eq!(display.parts.len(), pieces, "one part for each joined piece");
+    assert_eq!(
+        display.parts.len(),
+        pieces,
+        "one part for each joined piece"
+    );
     for at in 0..pieces {
         let six = kernel_suite::pieces_six_volume(&kernel_suite::part_mesh(display, at));
         assert!(six > 0, "piece {at} holds a volume");

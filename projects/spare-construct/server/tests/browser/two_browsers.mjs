@@ -8708,13 +8708,14 @@ console.log('\n   Walls joined at an angle with doors and windows');
 // other touched in the last 30 s without the other letting go first.
 await anna.keyboard.press('Escape');
 await ben.keyboard.press('Escape');
-// Both on the floor plan of Level 1, in Architecture (the section before left them there).
-for (const page of [anna, ben]) {
-  await page.click('#browser [data-act="view"][data-a="l1"]');
-  await page.waitForSelector('#pv-canvas g.element[data-id="D-101"]');
-}
+// Both in Architecture, on the floor plan of Level 2: Level 1's plan, zoomed to fit, has no clear
+// ground left for two walls by now, and Level 2's rooms have room in them.
 await cwHome(anna);
 await cwHome(ben);
+for (const page of [anna, ben]) {
+  await page.click('#browser [data-act="view"][data-a="l2"]');
+  await page.waitForSelector('#pv-canvas g.element[data-id="W-201"]');
+}
 // What each page holds once a change of view has settled: the same set of pieces for three reads
 // half a second apart.
 const ajSettled = async (page, name) => {
@@ -8726,7 +8727,7 @@ const ajSettled = async (page, name) => {
     last = now;
     await page.waitForTimeout(500);
   }
-  check(same >= 3, `${name}'s page has settled on Level 1's pieces before the walls at an angle`);
+  check(same >= 3, `${name}'s page has settled on Level 2's pieces before the walls at an angle`);
   return JSON.parse(last);
 };
 const ajKnown = [...new Set([...(await ajSettled(anna, 'Anna')), ...(await ajSettled(ben, 'Ben'))])];
@@ -8891,6 +8892,8 @@ await shot(ben, 'ben-angled-joined');
 
 // A fresh load agrees: the same joined wall, its door and its window, as the server builds them.
 const ajFresh = await signIn('anna');
+await ajFresh.click('#browser [data-act="view"][data-a="l2"]');
+await ajFresh.waitForSelector('#pv-canvas g.element[data-id="W-201"]');
 await ajFresh.waitForFunction(ajParts, ajWindow);
 await ajFresh.waitForFunction(ajDrawn, ajDoor);
 for (const id of [ajA, ajDoor, ajWindow]) {
