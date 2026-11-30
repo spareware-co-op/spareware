@@ -407,8 +407,8 @@ impl Modeller {
             return Err(Error::CheckFailed {
                 operation,
                 report: format!(
-                    "solidcore's own check: pointers {} assert_valid {:?}",
-                    report.pointers_status, report.assert_valid
+                    "solidcore's own check: pointers {:?} assert_valid {:?}",
+                    report.pointers, report.assert_valid
                 ),
             });
         }

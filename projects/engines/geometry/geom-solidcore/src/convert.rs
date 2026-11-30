@@ -238,6 +238,7 @@ fn surface(s: &Scale, k: &r::Surface, bx: [[f64; 3]; 2]) -> Result<SurfaceKind, 
         }
         r::Surface::PlacedRevolution { .. } => Err(no("a surface of revolution")),
         r::Surface::Blend { .. } => Err(no("a blend")),
+        r::Surface::Sweep { .. } => Err(no("a screw-swept wall")),
     }
 }
 
