@@ -323,8 +323,11 @@ pass('the shapes draw in 3D');
 // The first picture faces the model: before any drag, the middle of what is drawn is near the
 // middle of the view (the camera turns to the orbit's target only when told to, and a first picture
 // once looked at the model's corner, the model off to one side). The canvas as Anna's screen shows
-// it is read back in her page: the extent of everything that is not the view's background.
+// it is read back in her page: the extent of everything that is not the view's background, apart
+// from the canvas's edge (a pixel or two of its neighbours) and the toast, which shows for a few
+// seconds over its foot.
 const drawnExtent = async () => {
+  await anna.waitForFunction(() => document.getElementById('toast')?.hidden !== false, null, { timeout: 15000 });
   const png = (await anna.locator('#iso-canvas canvas').screenshot()).toString('base64');
   return anna.evaluate(async (data) => {
     const image = new Image();
@@ -336,10 +339,12 @@ const drawnExtent = async () => {
     const context = flat.getContext('2d');
     context.drawImage(image, 0, 0);
     const { data: pixels } = context.getImageData(0, 0, flat.width, flat.height);
-    const apart = (i) => Math.abs(pixels[i] - pixels[0]) + Math.abs(pixels[i + 1] - pixels[1]) + Math.abs(pixels[i + 2] - pixels[2]) > 24;
-    const found = { left: flat.width, right: -1, top: flat.height, bottom: -1 };
-    for (let y = 0; y < flat.height; y += 1) {
-      for (let x = 0; x < flat.width; x += 1) {
+    const edge = 4;
+    const ref = (edge * flat.width + edge) * 4; // the view's background, inside its edge
+    const apart = (i) => Math.abs(pixels[i] - pixels[ref]) + Math.abs(pixels[i + 1] - pixels[ref + 1]) + Math.abs(pixels[i + 2] - pixels[ref + 2]) > 24;
+    const found = { left: flat.width, right: -1, top: flat.height, bottom: -1, background: [pixels[ref], pixels[ref + 1], pixels[ref + 2]].join(',') };
+    for (let y = edge; y < flat.height - edge; y += 1) {
+      for (let x = edge; x < flat.width - edge; x += 1) {
         if (!apart((y * flat.width + x) * 4)) continue;
         found.left = Math.min(found.left, x);
         found.right = Math.max(found.right, x);
@@ -361,7 +366,7 @@ const pictureMiddle = {
 };
 check(
   firstPicture.right >= 0 && Math.abs(pictureMiddle.x - 0.5) < 0.15 && Math.abs(pictureMiddle.y - 0.5) < 0.15,
-  `the first 3D picture faces the model: what is drawn has its middle at ${(pictureMiddle.x * 100).toFixed(0)}% across and ${(pictureMiddle.y * 100).toFixed(0)}% down the view, within 15% of the middle (it spans x ${firstPicture.left} to ${firstPicture.right} of ${firstPicture.width}, y ${firstPicture.top} to ${firstPicture.bottom} of ${firstPicture.height})`,
+  `the first 3D picture faces the model: what is drawn has its middle at ${(pictureMiddle.x * 100).toFixed(0)}% across and ${(pictureMiddle.y * 100).toFixed(0)}% down the view, within 15% of the middle (it spans x ${firstPicture.left} to ${firstPicture.right} of ${firstPicture.width}, y ${firstPicture.top} to ${firstPicture.bottom} of ${firstPicture.height}, against ${firstPicture.background})`,
 );
 
 console.log('\n   Shapes built here and on the server');
