@@ -23,20 +23,26 @@
 //! (the top face's height at each corner of each loop, in the loops' order, in grid steps), and
 //! one with slab edges [`EDGES_ARG`] (each piece as `{"id":<edge ID>,"kind":<kind>,"top":[[x,y,z]
 //! x4],"foot":[[x,y,z] x4]}`, its plan at the floor's underside and at its foot, in grid steps).
-//! Nothing else of a floor reaches the builder.
+//! A sloped floor's also holds [`DEPTHS_ARG`] (piece A113: each layer face's depth plumb under
+//! every point of the top, measured square to the slope, the top face's 0 first and the bottom
+//! face's last, in grid steps, [`crate::square`]). Nothing else of a floor reaches the builder.
 //!
 //! A shape-edited floor ([`crate::top`], job 14.15) is op version [`EDITED_VERSION`], its args
 //! holding [`TOP_ARG`] (the stored points and split lines) beside the boundary and layers and
 //! never a slope or slab edges; filled, it also holds [`FACES_ARG`] (each triangle of its top face
 //! as `[[x,y,z] x3]`, anticlockwise seen from above, each sharing an edge with one before it, `z`
-//! from the top face's tied height, in grid steps), and its type's variable layer, if it has one,
-//! carries `"variable":true` in [`LAYERS_ARG`]. A floor whose edits are reset is version
-//! [`OP_VERSION`] again, byte for byte as before.
+//! from the top face's tied height, in grid steps) and [`FACE_DEPTHS_ARG`] (piece A113: for each
+//! triangle, in the same order, for each of its corners, the depth plumb under that corner of each
+//! layer face that follows the top, measured square to it, 0 first, in grid steps), and its type's
+//! variable layer, if it has one, carries `"variable":true` in [`LAYERS_ARG`]. A floor whose edits
+//! are reset is version [`OP_VERSION`] again, byte for byte as before.
 
 use crate::boundary::Boundary;
+use crate::ceiling::CEILING_OP;
 use crate::error::SlabError;
 use crate::layers::Layers;
 use crate::shape::{Shape, SlabEdge, SlopeArrow};
+use crate::square::Depths;
 use crate::top::Edits;
 use construct_categories::FLOORS;
 use construct_levels::{Tie, write_base};
@@ -73,6 +79,12 @@ pub const EDITED_VERSION: u32 = 3;
 pub const TOP_ARG: &str = "top";
 /// The filled recipe's argument that holds a shape-edited floor's top face triangles.
 pub const FACES_ARG: &str = "faces";
+/// The filled recipe's argument that holds a sloped floor's layer faces' depths under its top,
+/// measured square to it (piece A113, [`crate::square`]).
+pub const DEPTHS_ARG: &str = "depths";
+/// The filled recipe's argument that holds a shape-edited floor's following layer faces' depths
+/// under each corner of each triangle of its top, measured square to it (piece A113).
+pub const FACE_DEPTHS_ARG: &str = "face_depths";
 
 /// The argument a floor's recipe reads its type's layers with: `{"type":"layers"}`.
 #[must_use]
@@ -133,8 +145,11 @@ pub fn shaped_recipe(shape: &Shape) -> Recipe {
 /// their one spelling; any refusal of [`Boundary::from_value`] and [`Shape::new`].
 pub fn shape_of(recipe: &Recipe) -> Result<Shape, SlabError> {
     let version = recipe.op_version;
+    // A ceiling is the same flat slab (job A101): its recipe is a floor's of version 1 under its own
+    // operation, so a builder reads both alike.
+    let slab = recipe.op == FLOOR_OP || (recipe.op == CEILING_OP && version == OP_VERSION);
     if recipe.owner != "construct"
-        || recipe.op != FLOOR_OP
+        || !slab
         || !(version == OP_VERSION || version == SHAPED_VERSION || version == EDITED_VERSION)
     {
         return Err(SlabError::NotAFloor(format!(
@@ -210,11 +225,12 @@ fn lifted(points: &[construct_solver::Point; 4], z: i64) -> Value {
 }
 
 /// The recipe the builder takes: the boundary's loops and the layers' thicknesses, and a shaped
-/// floor's tops and slab edges, as the module header says.
+/// floor's tops, depths and slab edges, as the module header says.
 ///
 /// # Errors
-/// Any refusal of [`shape_of`]; [`SlabError::OutOfRange`] for a slab edge's foot beyond the
-/// grid; [`SlabError::Malformed`] only if the JSON writer fails, which it does not for this data.
+/// Any refusal of [`shape_of`] and of [`Shape::depths`]; [`SlabError::OutOfRange`] for a slab
+/// edge's foot beyond the grid; [`SlabError::Malformed`] only if the JSON writer fails, which it
+/// does not for this data.
 pub fn filled(recipe: &Recipe, layers: &Layers) -> Result<Recipe, SlabError> {
     let shape = shape_of(recipe)?;
     if let Some(edits) = shape.edits() {
@@ -261,6 +277,27 @@ pub fn filled(recipe: &Recipe, layers: &Layers) -> Result<Recipe, SlabError> {
     }
     if !shape.tops().is_empty() {
         out.args.insert(TOPS_ARG.to_owned(), json!(shape.tops()));
+    }
+    match shape.depths(layers)? {
+        Depths::Plain => {}
+        Depths::Sloped(depths) => {
+            let steps: Vec<i64> = depths.iter().map(|d| d.steps()).collect();
+            out.args.insert(DEPTHS_ARG.to_owned(), json!(steps));
+        }
+        Depths::Edited(under) => {
+            let steps: Vec<Value> = under
+                .iter()
+                .map(|corners| {
+                    json!(
+                        corners
+                            .each_ref()
+                            .map(|d| d.iter().map(|d| d.steps()).collect::<Vec<i64>>())
+                    )
+                })
+                .collect();
+            out.args
+                .insert(FACE_DEPTHS_ARG.to_owned(), Value::Array(steps));
+        }
     }
     if !shape.pieces().is_empty() {
         let under = layers.total().steps().saturating_neg();

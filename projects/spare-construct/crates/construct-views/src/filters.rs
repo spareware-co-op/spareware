@@ -98,8 +98,8 @@ fn text_of(value: &Value) -> Option<&str> {
 fn above(have: &Value, bound: &Value) -> bool {
     match (have, bound) {
         (Value::Length(a), Value::Length(b)) => a.steps() > b.steps(),
-        (Value::Area(a), Value::Area(b)) => a.square_steps() > b.square_steps(),
-        (Value::Volume(a), Value::Volume(b)) => a.cubic_steps() > b.cubic_steps(),
+        (Value::Area(a), Value::Area(b)) => a.half_square_steps() > b.half_square_steps(),
+        (Value::Volume(a), Value::Volume(b)) => a.half_cubic_steps() > b.half_cubic_steps(),
         (Value::Angle(a), Value::Angle(b)) => a.units() > b.units(),
         (Value::Number(a), Value::Number(b)) => a > b,
         (Value::Whole(a), Value::Whole(b)) => a > b,
@@ -112,7 +112,7 @@ fn above(have: &Value, bound: &Value) -> bool {
 pub struct Filter {
     /// Its number in its list, above zero and never reused while it is in the list.
     pub id: u32,
-    /// Its name, unique in its list without regard to case.
+    /// Its name, unique in its list (compared exactly).
     pub name: String,
     /// The category (or the one a subcategory belongs to) it applies to.
     pub category: CategoryId,
@@ -227,11 +227,10 @@ impl Filters {
     }
 
     fn name_free(&self, name: &str, except: Option<u32>) -> Result<(), ViewError> {
-        let wanted = name.to_lowercase();
         if self
             .list
             .iter()
-            .any(|filter| Some(filter.id) != except && filter.name.to_lowercase() == wanted)
+            .any(|filter| Some(filter.id) != except && filter.name == name)
         {
             return Err(ViewError::DuplicateFilterName(name.to_owned()));
         }

@@ -327,6 +327,9 @@ pub fn seat_json(wall: &str, recipe: &str, key: &str, role: &str, along: &str, u
     let (Some(along), Some(up)) = (length(along), length(up)) else {
         return failed("BadOffset", "an offset must be a stored length".to_owned());
     };
+    if crate::arc::is_arc(&wall) {
+        return crate::arc::seat::seat_json(&wall, &recipe, key, role, along, up);
+    }
     let wall = match Layered::of(&wall) {
         Ok(wall) if wall.plan.axis().is_none() => wall,
         Ok(_) => {

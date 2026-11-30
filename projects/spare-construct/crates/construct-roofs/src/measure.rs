@@ -4,7 +4,8 @@
 //! read-only parameters a page shows and a schedule lists.
 //!
 //! Every figure is the shape's ([`crate::shape`]): the areas and volumes exactly those of the
-//! solids built, the slope area the nearest square step to the plan area times `sqrt(1 + s^2)`.
+//! solids built, the slope area the plan area times `sqrt(1 + s^2)`, exact when that is a whole
+//! number of half square steps and otherwise the nearest square step.
 //! Mass is construct-materials' one function ([`Materials::mass_grams`]) on each layer's volume,
 //! the roof's known only when every layer's material is in the library. Mass is a number of
 //! kilograms, three places, so exact to the gram: construct-params has no mass kind yet.

@@ -2,10 +2,10 @@
 //! area, perimeter, thickness, volume and mass, and the same as read-only parameters.
 //!
 //! - **Area**: the shoelace sum over the corners in grid steps, exact in 128 bits: the outer
-//!   loop's area less each hole's. Twice the area is always a whole number of square steps; an
-//!   area that is an odd number of half square steps has no exact value in construct-params'
-//!   [`Area`] and is refused ([`SlabError::AreaNotExact`]), never rounded. Corners on whole
-//!   millimetres (or any even number of steps) never meet it.
+//!   loop's area less each hole's. Twice the area is always a whole number of square steps, and
+//!   construct-params' [`Area`] counts half square steps, so every floor's area is exact, never
+//!   rounded and never refused (piece A103: corners off whole millimetres often leave half a
+//!   square step).
 //! - **Perimeter**: every edge's length, the holes' edges included, each the nearest whole grid
 //!   step to its true length (an integer square root, exact in whole numbers): exact for an edge
 //!   along an axis or of a whole number of steps (a 3-4-5 triangle), and otherwise within half a
@@ -26,12 +26,14 @@
 //!   top face area ([`TOP_AREA`], to the nearest square step: [`crate::shape`] says when it is
 //!   exact), and its highest and lowest points ([`HIGHEST`], [`LOWEST`], from its tied height);
 //!   each slab edge's length and volume (`floor.edge-<edge ID>.length` and `.volume`). The area,
-//!   thickness and volume above are the slab's: a sloped floor's layers are plumb, so its volume
-//!   is its plan area times its thickness exactly, and slab edges are counted apart. A flat floor
-//!   with no slab edges has none of these rows, so its parameters are as before.
-//! - **A shape-edited floor's** (job 14.15): its highest and lowest points, and its layers'
-//!   volumes with the variable layer's grown or shrunk by the top face's rise
-//!   ([`shape_layer_quantities`]).
+//!   thickness and volume above are the slab's (its thickness the type's, measured square to its
+//!   top), and slab edges are counted apart. A flat floor with no slab edges has none of these
+//!   rows, so its parameters are as before.
+//! - **A sloped or shape-edited floor's layers** ([`shape_layer_quantities`], piece A113): each
+//!   layer measured square to the top over it ([`crate::square`]), so a sloped floor's layer holds
+//!   its plan area times the difference of its two faces' depths, exactly, and a shape-edited
+//!   floor's the sum of its triangles' pieces, its variable layer grown or shrunk by the top's
+//!   rise, each rounded once to the nearest cubic step.
 
 use crate::boundary::{Boundary, twice_signed_area};
 use crate::error::SlabError;
@@ -65,7 +67,7 @@ fn loops(boundary: &Boundary) -> Vec<Vec<Point>> {
 /// The floor's area: the outer loop's less every hole's, exact.
 ///
 /// # Errors
-/// [`SlabError::AreaNotExact`] when it is not a whole number of square grid steps.
+/// [`SlabError::OutOfRange`] when the sum does not fit.
 pub fn area(boundary: &Boundary) -> Result<Area, SlabError> {
     let mut twice = 0_i128;
     for (at, corners) in loops(boundary).iter().enumerate() {
@@ -76,13 +78,8 @@ pub fn area(boundary: &Boundary) -> Result<Area, SlabError> {
             twice.checked_sub(each).ok_or(SlabError::OutOfRange)?
         };
     }
-    if twice.checked_rem(2) != Some(0) {
-        return Err(SlabError::AreaNotExact);
-    }
-    twice
-        .checked_div(2)
-        .map(Area::from_square_steps)
-        .ok_or(SlabError::OutOfRange)
+    // Twice the area in square steps is the area in half square steps, exactly.
+    Ok(Area::from_half_square_steps(twice))
 }
 
 /// The nearest whole number to the square root of `n` (never a tie, since `n` is whole).
@@ -128,7 +125,8 @@ pub fn perimeter(boundary: &Boundary) -> Result<Length, SlabError> {
 /// One layer's share of a floor.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LayerQuantity {
-    /// Its volume: the floor's area times its thickness.
+    /// Its volume: the floor's area times its thickness, measured square to a sloped or
+    /// shape-edited top ([`Shape::layer_volumes`]).
     pub volume: Volume,
     /// Its mass in whole grams, when its material is in the library.
     pub mass_grams: Option<u64>,
@@ -154,7 +152,7 @@ pub struct Quantities {
 /// What a floor of these layers with this boundary reads back, its mass from `library`.
 ///
 /// # Errors
-/// [`SlabError::AreaNotExact`]; [`SlabError::OutOfRange`] when a sum does not fit;
+/// [`SlabError::OutOfRange`] when a sum does not fit;
 /// [`SlabError::Material`] for a material the library holds without a usable density.
 pub fn quantities(
     boundary: &Boundary,
@@ -164,54 +162,44 @@ pub fn quantities(
     quantities_with(boundary, layers, library, None)
 }
 
-/// [`quantities`] of a floor of this shape: a shape-edited floor's variable layer (job 14.15,
-/// [`crate::top`]) holds its plan area times its thickness plus the integral of the top face's
-/// height over the floor (a sixth of [`crate::Top::sixfold_rise`], rounded once to the nearest
-/// cubic step, a half up), and every other layer its plan area times its thickness, exactly, as
-/// on a plain floor (they follow the top face, plumb, or stay flat below the variable one).
+/// [`quantities`] of a floor of this shape: a sloped or shape-edited floor's layers measured
+/// square to its top ([`Shape::layer_volumes`], piece A113: a sloped floor's each its plan area
+/// times the difference of its faces' depths, exactly; a shape-edited floor's the sum of its
+/// triangles' pieces, its variable layer grown or shrunk by the top's rise, each a sixth of a
+/// whole number of cubic steps, held exactly when it is a whole number of half cubic steps and
+/// otherwise rounded once to the nearest cubic step, a half up), and every layer of a flat floor
+/// its plan area times its thickness, exactly.
 ///
 /// # Errors
-/// Those of [`quantities`].
+/// Those of [`quantities`] and of [`Shape::layer_volumes`].
 pub fn shape_layer_quantities(
     shape: &Shape,
     layers: &Layers,
     library: &Materials,
 ) -> Result<Quantities, SlabError> {
-    let extra = match (shape.top(), layers.variable()) {
-        (Some(top), Some(v)) => {
-            let six = top.sixfold_rise()?;
-            // The nearest whole number to six / 6, a half up: floor((six + 3) / 6).
-            let rise = six
-                .checked_add(3)
-                .and_then(|n| n.checked_div_euclid(6))
-                .ok_or(SlabError::OutOfRange)?;
-            Some((v, Volume::from_cubic_steps(rise)))
-        }
-        _ => None,
-    };
-    quantities_with(shape.boundary(), layers, library, extra)
+    let shares = shape.layer_volumes(layers)?;
+    quantities_with(shape.boundary(), layers, library, shares.as_deref())
 }
 
-/// [`quantities`], with `extra` added to one layer's volume.
+/// [`quantities`], with each layer's volume `shares` in place of its plan area times its
+/// thickness when given (one per layer, top first).
 fn quantities_with(
     boundary: &Boundary,
     layers: &Layers,
     library: &Materials,
-    extra: Option<(usize, Volume)>,
+    shares: Option<&[Volume]>,
 ) -> Result<Quantities, SlabError> {
     let area = area(boundary)?;
-    let mut volume = Volume::from_cubic_steps(0);
+    let mut volume = Volume::ZERO;
     let mut mass = Some(0_u64);
     let mut each = Vec::with_capacity(layers.layers().len());
     for (at, layer) in layers.layers().iter().enumerate() {
-        let mut share = area
-            .checked_mul(layer.thickness)
-            .ok_or(SlabError::OutOfRange)?;
-        if let Some((v, more)) = extra
-            && v == at
-        {
-            share = share.checked_add(more).ok_or(SlabError::OutOfRange)?;
-        }
+        let share = match shares {
+            Some(shares) => *shares.get(at).ok_or(SlabError::OutOfRange)?,
+            None => area
+                .checked_mul(layer.thickness)
+                .ok_or(SlabError::OutOfRange)?,
+        };
         volume = volume.checked_add(share).ok_or(SlabError::OutOfRange)?;
         let grams = match library.get(&layer.material) {
             Some(_) => Some(library.mass_grams(&layer.material, share)?),
@@ -322,7 +310,7 @@ pub struct ShapeQuantities {
 /// What a floor of this shape with these layers reads back beyond [`quantities`].
 ///
 /// # Errors
-/// [`SlabError::AreaNotExact`]; [`SlabError::OutOfRange`].
+/// [`SlabError::OutOfRange`].
 pub fn shape_quantities(shape: &Shape, layers: &Layers) -> Result<ShapeQuantities, SlabError> {
     let (lowest, highest) = shape.lowest_and_highest(layers)?;
     Ok(ShapeQuantities {

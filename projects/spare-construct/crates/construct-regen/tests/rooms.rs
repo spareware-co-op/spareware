@@ -28,7 +28,7 @@ use construct_model::keys::Place;
 use construct_model::rows::{BuiltElement, BuiltResult, Model, Reads};
 use construct_params::{Area, Choice, Definition, Holder, Kind, Length, ProjectParams, Value};
 use construct_regen::parameters::{self, At, Context, TYPE_KEY};
-use construct_regen::regenerator::Regenerator;
+use construct_regen::regenerator::{Pass, Regenerator};
 use construct_regen::stand_in::Boxes;
 use construct_regen::wall_plan::Layered;
 use construct_regen::walls::{self, type_arg};
@@ -813,8 +813,8 @@ async fn rooms_meet_two_partitions_that_cross() {
         assert_eq!(corners, [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], "{id}");
         let area = i128::from(x1 - x0) * i128::from(y1 - y0);
         assert_eq!(
-            measures.area.square_steps(),
-            area,
+            measures.area.whole_square_steps(),
+            Some(area),
             "{id}: the rectangle's area, exactly"
         );
     }
@@ -1095,4 +1095,250 @@ async fn an_area_is_found_from_the_boundary_lines_of_its_scheme_alone() {
         stack.bounds("A-1").await,
         Ok(([0, 0, 0], [10_000, 8000, 0]))
     );
+}
+
+/// A 200 mm concrete wall on `level`, its base `offset` millimetres from it, its centre line from
+/// `start` to `end` and its height in millimetres.
+fn wall_on(
+    level: &str,
+    offset: i32,
+    id: &str,
+    start: [i64; 2],
+    end: [i64; 2],
+    height: i64,
+) -> Element {
+    let mut wall = typed_wall(CONCRETE, id, start, end, height);
+    let tie = Tie {
+        level: i(level),
+        offset: Length::from_mm(offset),
+    };
+    write_base(&mut wall.props, Some(&tie));
+    wall
+}
+
+/// Room `id` on `level` at `at` (millimetres), 2700 mm high.
+fn room_on(level: &str, id: &str, at: [i64; 2]) -> Element {
+    let at = at.map(|v| Length::checked_from_mm(v).unwrap());
+    let limit = Limit::Height(Length::from_mm(2700));
+    room_record(
+        &i(id),
+        &i(DOCUMENT),
+        "Kitchen",
+        "201",
+        at,
+        &on(level),
+        &limit,
+    )
+    .unwrap()
+}
+
+impl Stack {
+    /// Sets how far above level `id` (at `elevation` millimetres) its rooms are found.
+    async fn found_at_height(&self, id: &str, elevation: i32, height: Option<i32>) {
+        let level = Level::new(i(id), id, Length::from_mm(elevation), true)
+            .unwrap()
+            .with_computation_height(height.map(Length::from_mm))
+            .unwrap();
+        self.put(&level.to_record(&i(DOCUMENT))).await;
+    }
+}
+
+/// The plan extent of a room as built, in millimetres, or its failure's code and words.
+fn in_plan(built: Result<([i64; 3], [i64; 3]), String>) -> Result<([i64; 2], [i64; 2]), String> {
+    built.map(|(low, high)| ([low[0], low[1]], [high[0], high[1]]))
+}
+
+/// Job 6.3c: a room on L-1 (3000 mm, found 1200 mm up) is enclosed by three walls of its own level
+/// and a west wall based one level down that rises 6000 mm, through the room's height: its loop
+/// runs along that wall and its `reads` row lists it. Cut to 3000 mm, the wall ends at L-1 and
+/// never reaches the room's height, and the regenerator finds the room again on its own: not
+/// enclosed. Raised again, enclosed again.
+#[tokio::test]
+async fn a_wall_based_one_level_down_reaching_up_through_the_rooms_height_bounds_it() {
+    let mut stack = Stack::new().await;
+    for wall in [
+        wall_on("L-1", 0, "W-S", [0, 0], [4000, 0], 2700),
+        wall_on("L-1", 0, "W-E", [4000, 0], [4000, 3000], 2700),
+        wall_on("L-1", 0, "W-N", [4000, 3000], [0, 3000], 2700),
+        wall_on("L-0", 0, "W-W", [0, 3000], [0, 0], 6000),
+    ] {
+        stack.put(&wall).await;
+    }
+    let upstairs = room_on("L-1", "R-1", [2000, 1000]);
+    stack.put(&upstairs).await;
+    assert_eq!(
+        in_plan(stack.bounds("R-1").await),
+        Ok(([100, 100], [3900, 2900]))
+    );
+    assert_eq!(area(&stack.room(&upstairs).await), Ok(mm2(3800 * 2800)));
+    assert!(stack.reads("R-1").await.contains(&"W-W".to_owned()));
+
+    // A regenerator that holds nothing of the document (a server just started) finds the room
+    // again all the same: how high the wall stood is read from its built row.
+    stack.regen = Regenerator::new(stack.store.clone(), MemoryFiles::default(), Arc::new(Boxes))
+        .with_bounds(bounds());
+
+    // Cut to 3000 mm it ends at L-1: below the room's height, it bounds nothing there.
+    stack
+        .put(&wall_on("L-0", 0, "W-W", [0, 3000], [0, 0], 3000))
+        .await;
+    let failed = stack.bounds("R-1").await.unwrap_err();
+    assert!(
+        failed.starts_with("NotEnclosed: room 201 Kitchen"),
+        "{failed}"
+    );
+    assert_eq!(area(&stack.room(&upstairs).await), Err("not enclosed"));
+
+    // Raised to 4500 mm it reaches 1500 mm above L-1, past the room's 1200: enclosed again.
+    stack
+        .put(&wall_on("L-0", 0, "W-W", [0, 3000], [0, 0], 4500))
+        .await;
+    assert_eq!(
+        in_plan(stack.bounds("R-1").await),
+        Ok(([100, 100], [3900, 2900]))
+    );
+}
+
+/// Job 6.3c: a 600 mm upstand across a room of L-0 stops below the room's height (1200 mm): the
+/// room is one, the upstand's length of floor and all. Found 300 mm up instead (L-0's own
+/// computation height), the upstand stands there and splits the room; the room is found again
+/// because it reads its level.
+#[tokio::test]
+async fn a_600_mm_upstand_does_not_bound_a_room() {
+    let stack = Stack::new().await;
+    for wall in box_walls(0) {
+        stack.put(&wall).await;
+    }
+    stack
+        .put(&wall_on("L-0", 0, "W-U", [3000, 0], [3000, 3000], 600))
+        .await;
+    let up = Limit::Level(on("L-1"));
+    let kitchen = room("R-1", "101", [2000, 1000], &up);
+    stack.put(&kitchen).await;
+    assert_eq!(
+        stack.bounds("R-1").await,
+        Ok(([100, 100, 0], [3900, 2900, 3000]))
+    );
+    assert_eq!(area(&stack.room(&kitchen).await), Ok(mm2(3800 * 2800)));
+    assert!(!stack.reads("R-1").await.contains(&"W-U".to_owned()));
+
+    stack.found_at_height("L-0", 0, Some(300)).await;
+    assert_eq!(
+        stack.bounds("R-1").await,
+        Ok(([100, 100, 0], [2900, 2900, 3000]))
+    );
+    assert_eq!(area(&stack.room(&kitchen).await), Ok(mm2(2800 * 2800)));
+
+    // Back to the default: one room again.
+    stack.found_at_height("L-0", 0, None).await;
+    assert_eq!(
+        stack.bounds("R-1").await,
+        Ok(([100, 100, 0], [3900, 2900, 3000]))
+    );
+}
+
+/// Job 6.3c: a bulkhead hanging from L-1 (3000 mm) 600 mm down across a room of L-0, from 2400 to
+/// 3000 mm, starts above the room's height (1200 mm) and bounds nothing; nor does one on L-0 with
+/// its base 2400 mm up. Found 2500 mm up instead, the bulkhead from above stands there and splits
+/// the room.
+#[tokio::test]
+async fn a_bulkhead_hanging_from_above_does_not_bound_a_room() {
+    let stack = Stack::new().await;
+    for wall in box_walls(0) {
+        stack.put(&wall).await;
+    }
+    stack
+        .put(&wall_on("L-1", -600, "W-B", [3000, 0], [3000, 3000], 600))
+        .await;
+    stack
+        .put(&wall_on("L-0", 2400, "W-C", [1000, 0], [1000, 3000], 300))
+        .await;
+    let up = Limit::Level(on("L-1"));
+    let kitchen = room("R-1", "101", [2000, 1000], &up);
+    stack.put(&kitchen).await;
+    assert_eq!(
+        stack.bounds("R-1").await,
+        Ok(([100, 100, 0], [3900, 2900, 3000]))
+    );
+    assert_eq!(area(&stack.room(&kitchen).await), Ok(mm2(3800 * 2800)));
+
+    stack.found_at_height("L-0", 0, Some(2500)).await;
+    assert_eq!(
+        stack.bounds("R-1").await,
+        Ok(([1100, 100, 0], [2900, 2900, 3000]))
+    );
+    assert_eq!(area(&stack.room(&kitchen).await), Ok(mm2(1800 * 2800)));
+    assert!(stack.reads("R-1").await.contains(&"W-B".to_owned()));
+}
+
+/// The body a pass built room `id` to, if it built it again.
+fn built_again(pass: &Pass, id: &str) -> Option<Id> {
+    pass.bodies
+        .get(&i(DOCUMENT))
+        .and_then(|bodies| bodies.get(&i(id)))
+        .cloned()
+}
+
+/// Job 6.3c (piece A108): how high a wall stood, read from its built row, is widened by a
+/// millimetre each way, so a room may be found again that the wall never reached; what it is
+/// found to be does not change. A wall on L-0 4200 mm high stops at the height L-1's rooms are
+/// found at (3000 + 1200 mm), so it does not stand there. Moved by a regenerator that holds its
+/// outline (its span 0 to 4200 mm), the room on L-1 is not built again; moved by one that holds
+/// nothing (a server just started), its built row's span reaches 4201 mm, past L-1's height, and
+/// the room is built again for that alone: to the same body, its built and `reads` rows as they
+/// were. The control: a wall 4199 mm high, whose built row's span reaches only 4200 mm and so
+/// does not stand at L-1's height even widened, moved by a regenerator that holds nothing, leaves
+/// the room alone.
+#[tokio::test]
+async fn a_room_found_again_only_for_a_built_rows_widened_span_is_unchanged() {
+    let mut stack = Stack::new().await;
+    for wall in [
+        wall_on("L-1", 0, "W-S", [0, 0], [4000, 0], 2700),
+        wall_on("L-1", 0, "W-E", [4000, 0], [4000, 3000], 2700),
+        wall_on("L-1", 0, "W-N", [4000, 3000], [0, 3000], 2700),
+        wall_on("L-1", 0, "W-W", [0, 3000], [0, 0], 2700),
+        wall_on("L-0", 0, "W-X", [1000, 500], [1000, 2500], 4200),
+        wall_on("L-0", 0, "W-Y", [3000, 500], [3000, 2500], 4199),
+    ] {
+        stack.put(&wall).await;
+    }
+    stack.put(&room_on("L-1", "R-1", [2000, 1000])).await;
+    let before = stack.built("R-1").await;
+    let reads = stack.reads("R-1").await;
+    let BuiltResult::Shape { body, .. } = &before.result else {
+        panic!("R-1 builds: {:?}", before.result);
+    };
+    assert!(!reads.contains(&"W-X".to_owned()));
+
+    // Moved by the regenerator that holds its outline: the wall is built again, the room is not.
+    stack
+        .put(&wall_on("L-0", 0, "W-X", [1200, 500], [1200, 2500], 4200))
+        .await;
+    let held = stack.regen.catch_up(&i(PROJECT)).await.unwrap();
+    assert!(built_again(&held, "W-X").is_some());
+    assert_eq!(built_again(&held, "R-1"), None);
+
+    // Moved by a regenerator that holds nothing: the room is built again, to what it was.
+    stack.regen = Regenerator::new(stack.store.clone(), MemoryFiles::default(), Arc::new(Boxes))
+        .with_bounds(bounds());
+    stack
+        .put(&wall_on("L-0", 0, "W-X", [1400, 500], [1400, 2500], 4200))
+        .await;
+    let fresh = stack.regen.catch_up(&i(PROJECT)).await.unwrap();
+    assert!(built_again(&fresh, "W-X").is_some());
+    assert_eq!(built_again(&fresh, "R-1").as_ref(), Some(body));
+    assert_eq!(stack.built("R-1").await, before);
+    assert_eq!(stack.reads("R-1").await, reads);
+
+    // The control: a wall that does not reach L-1's height even widened, moved by a regenerator
+    // that holds nothing, is built again and leaves the room alone.
+    stack.regen = Regenerator::new(stack.store.clone(), MemoryFiles::default(), Arc::new(Boxes))
+        .with_bounds(bounds());
+    stack
+        .put(&wall_on("L-0", 0, "W-Y", [3200, 500], [3200, 2500], 4199))
+        .await;
+    let control = stack.regen.catch_up(&i(PROJECT)).await.unwrap();
+    assert!(built_again(&control, "W-Y").is_some());
+    assert_eq!(built_again(&control, "R-1"), None);
+    assert_eq!(stack.built("R-1").await, before);
 }

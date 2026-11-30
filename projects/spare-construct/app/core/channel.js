@@ -5,7 +5,7 @@ import { entries } from './registry.js';
 import { C, api, modelUrl, named, say, spent } from './state.js';
 import { setStatus } from './frame.js';
 import {
-  applying, buildHostAgain, compareCheckpoint, cutsIn, fillAgain, hostIdOf, loadPiece,
+  applying, buildHostAgain, compareCheckpoint, cutsIn, fillAgain, hostIdOf, loadPiece, noteChange,
 } from './shapes.js';
 import { UNDOING, loadSteps } from './undo.js';
 import { refreshSide } from './parameters.js';
@@ -89,6 +89,7 @@ function receive(message, got) {
 async function turnBack(counter, reason) {
   const edit = C.pending.find((e) => e.counter === counter);
   C.pending = C.pending.filter((e) => e.counter !== counter);
+  claiming.delete(counter);
   say(reason);
   refused(counter, reason);
   // The first time this page's own edit is turned back, every failures entry is told (register.failures).
@@ -119,7 +120,10 @@ function apply(entry, sent, got) {
     if (mine) turnBack(entry.counter, entry.failed);
     return;
   }
-  if (mine) done(entry.counter);
+  if (mine) {
+    claiming.delete(entry.counter);
+    done(entry.counter);
+  }
   if (!mine && fresh) C.arriving.push({ ...entry, arrived_ms: Date.now(), sent_ms: sent, got_ms: got });
   const into = entry.target === C.model?.id ? C.elements : C.linked.get(entry.target);
   if (!into) return;
@@ -141,6 +145,7 @@ function apply(entry, sent, got) {
     if (late.datumChange(entry, change)) continue; // a grid or a plane this page holds
     const piece = into.get(change.piece);
     if (piece && piece.seq >= entry.seq) continue;
+    noteChange(entry.target, change.piece, entry.seq); // a load of an older record of it, still on its way, is dropped
     const stillMine = C.pending.some((edit) => edit.args.element === change.piece);
     // A host is built with what is hosted in it: while what it hosts changes here, it is not
     // compared with the server's, and once that is in hand it is built again.
@@ -185,7 +190,7 @@ function apply(entry, sent, got) {
   // their own records stay as they are: the log names only the wall that changed, so every wall
   // that reads records is asked of the server again (its `filled` holds the joints; this page
   // never works a join out), and the ones the change did not touch come back the same.
-  if (reads || (MEETS_WALLS.test(entry.cmd) && !movedNoWall)) fillAgain(entry.target, into);
+  if (reads || (MEETS_WALLS.test(entry.cmd) && !movedNoWall)) fillAgain(entry.target, into, entry.seq);
   if (reads && entry.target === C.model?.id) {
     C.paramsEpoch += 1;
     refreshSide();
@@ -210,7 +215,7 @@ function apply(entry, sent, got) {
 const MEETS_WALLS = /^(element\.(create|move|set|type|delete)|wall\.(draw|join|join\.end|wrap)|modify\.(move|copy|rotate|mirror|array))$/;
 
 /** The commands that change a type, a parameter or a level: what a recipe that reads records reads. */
-const READ_BY_RECIPES = /^(type|parameter|level|wall\.type|floor\.type|roof\.type|curtain\.type|opening|shaft)\.|^(floor|roof|curtain)\.defaults$/;
+const READ_BY_RECIPES = /^(type|parameter|level|wall\.type|floor\.type|ceiling\.type|roof\.type|curtain\.type|opening|shaft)\.|^(floor|ceiling|roof|curtain)\.defaults$/;
 
 const WORDS = {
   'element.create': 'added',
@@ -247,6 +252,7 @@ const WORDS = {
   'level.rename': 'renamed a level',
   'level.elevation': 'moved a level',
   'level.storey': 'changed a level',
+  'level.computation_height': 'changed the room height of a level',
   'level.delete': 'deleted a level',
   'level.tie': 'tied to a level',
   'level.top': 'tied the top of',
@@ -286,12 +292,23 @@ function edit(cmd, args) {
     author_ms: Date.now(),
   };
   C.pending.push(message);
+  if (cmd === 'element.claim') claiming.set(message.counter, args.element);
   send(message);
   return message.counter;
 }
 
+// The claims this page has asked for whose entry has not come back yet, each held by the counter
+// of its own request (a claim of one element can be asked for again and again: a pick, a let go
+// and a pick of it at once). Letting go of one sends its release all the same: the server takes a
+// person's edits in the order they were sent, so the release comes after the claim, and a pick
+// let go of at once leaves no claim behind (Anna picked a curtain wall and clicked off before
+// her claim came back: her page sent no release, and Ben's page showed the wall claimed by her
+// until the claim ran out). A request's own answer, its entry or its turning back, takes only
+// its own mark off, so the answer to an earlier claim of the element never hides a later one.
+const claiming = new Map();
+
 function letGo(id) {
-  if (id && !C.readOnly && C.claims.get(id)?.person === C.me.person.id) {
+  if (id && !C.readOnly && (C.claims.get(id)?.person === C.me.person.id || [...claiming.values()].includes(id))) {
     edit('element.release', { element: id });
   }
 }

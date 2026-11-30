@@ -25,14 +25,17 @@
 //! a point where they cross); more than [`MOST`] points or split lines; a floor that both slopes
 //! (A72's arrow) and is shape-edited, or has slab edges and is shape-edited (one or the other: an
 //! arrow is one plane, edits are many); and, with the floor's type ([`Edits::fit_layers`]), a
-//! point lowered so far that the variable layer would be no thickness there.
+//! point lowered so far that the variable layer would be no thickness there (under the layers
+//! above it plumb; where measured square they would leave it none, they stay plumb there,
+//! [`crate::square`]).
 //!
 //! The layers ([`crate::Layers`]): every layer keeps its thickness and follows the top face, so the
 //! structure stays one thickness by default, unless the type has a variable layer, which takes up
-//! the difference over the layers below it, flat where they are on a plain floor. Their volumes
-//! ([`Top::sixfold_rise`]) are exact: a following layer's is its plan area times its thickness
-//! (plumb, as a sloped floor's); the variable layer's that plus the integral of the top face's
-//! height over the floor, one sixth of a whole number of cubic steps, rounded once.
+//! the difference over the layers below it, flat where they are on a plain floor. A following
+//! layer's thickness is measured square to the triangles over it (piece A113: [`crate::square`]
+//! says where each face between layers lies and works out every layer's volume, each a sixth of a
+//! whole number of cubic steps, held exactly when it is a whole number of half cubic steps, which
+//! a volume holds (piece A103), and otherwise rounded once to the nearest cubic step).
 //!
 //! Depends on [`crate::boundary`] (the loops), [`crate::triangles`] (the division into triangles,
 //! interim: its header says why and what replaces it), construct-params' lengths and

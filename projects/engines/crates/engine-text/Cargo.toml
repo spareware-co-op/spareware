@@ -6,3 +6,27 @@ publish.workspace = true
 
 [dependencies]
 kit-core = { path = "../../../kit/crates/kit-core" }
+# Reads a font file: its character map, advances, kerning and line metrics. MIT OR Apache-2.0, a
+# safe parser with no dependencies; version pinned; only its OpenType layout tables (kerning) are
+# switched on.
+ttf-parser = { version = "=0.25.1", default-features = false, features = ["std", "opentype-layout"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+# The same posture as Spare Construct's crates (construct-text's Cargo.toml): nothing here crashes.
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+arithmetic_side_effects = "deny"
+cast_possible_truncation = "deny"
+cast_possible_wrap = "deny"
+cast_sign_loss = "deny"
+float_cmp = "deny"

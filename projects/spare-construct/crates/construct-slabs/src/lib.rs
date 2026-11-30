@@ -23,10 +23,18 @@
 //!   [`Edits`], [`Top`] (the triangles they make, exactly), [`Face`], [`EditError`]; a floor type's
 //!   variable layer is [`Layers::with_variable`]. The triangles are made by `triangles`, a private
 //!   module, interim (its header says why and what replaces it).
+//! - [`square`]: a sloped or shape-edited floor's layers measured square to its top (piece
+//!   A113): [`Depths`], [`Shape::depths`] and [`Shape::layer_volumes`]; the decisions are in the
+//!   note CON-A4-F4-layers-square-to-face.
 //! - [`floor`]: the element record and its recipe ([`floor_record`], [`floor_recipe`],
 //!   [`shaped_recipe`], [`shape_of`], [`boundary_of`], [`with_boundary`], [`with_slope`],
 //!   [`with_edges`], [`with_top`], [`filled`]).
-//! - [`defaults`]: [`default_floors`], [`default_floor_types`].
+//! - [`defaults`]: [`default_floors`], [`default_floor_types`], [`default_ceilings`],
+//!   [`default_ceiling_types`].
+//! - Ceilings (job A101, CON-A4-F4-P2): [`ceiling`] (the record, its recipe and its grid),
+//!   [`ceiling_type`] (a type's layers), [`ceiling_measure`] (what a ceiling reads back) and
+//!   [`tiles`] (a grid pattern, its exact count, and where a point stands against a boundary). A
+//!   ceiling is a flat layered slab and is built as a floor is.
 //! - [`error`]: [`SlabError`], every refusal as a value.
 //!
 //! Promises: every [`Layers`] and [`Boundary`] passes every check; every length is exact in
@@ -47,6 +55,9 @@
 //! structural decks.
 
 pub mod boundary;
+pub mod ceiling;
+pub mod ceiling_measure;
+pub mod ceiling_type;
 pub mod defaults;
 pub mod error;
 pub mod floor;
@@ -54,19 +65,32 @@ pub mod floor_type;
 pub mod layers;
 pub mod measure;
 pub mod shape;
+pub mod square;
 pub mod stored;
+pub mod tiles;
 pub mod top;
 mod triangles;
 
 pub use boundary::{BOUNDARY_VERSION, Boundary, Corner, Edge, Ring, Segment};
+pub use ceiling::{
+    CEILING_KIND, CEILING_OP, GRID_ARG, ceiling_boundary, ceiling_recipe, ceiling_record, grid_of,
+    is_ceiling, with_ceiling_boundary, with_grid,
+};
+pub use ceiling_measure::ceiling_read_only;
+pub use ceiling_type::{
+    OWNER as CEILING_OWNER, ceiling_layers_of, new_ceiling_type, slab_layers_of,
+    with_ceiling_layers,
+};
 pub use construct_solver::{ConstraintId, Point};
-pub use defaults::{DefaultFloor, default_floor_types, default_floors};
+pub use defaults::{
+    DefaultFloor, default_ceiling_types, default_ceilings, default_floor_types, default_floors,
+};
 pub use error::SlabError;
 pub use floor::{
-    BOUNDARY_ARG, EDGES_ARG, EDITED_VERSION, FACES_ARG, FLOOR_KIND, FLOOR_OP, LAYERS_ARG,
-    LOOPS_ARG, OP_VERSION, SHAPED_VERSION, SLOPE_ARG, TOP_ARG, TOPS_ARG, boundary_of, filled,
-    floor_recipe, floor_record, is_floor, layers_arg, reads_layers, shape_of, shaped_recipe,
-    with_boundary, with_edges, with_slope, with_top,
+    BOUNDARY_ARG, DEPTHS_ARG, EDGES_ARG, EDITED_VERSION, FACE_DEPTHS_ARG, FACES_ARG, FLOOR_KIND,
+    FLOOR_OP, LAYERS_ARG, LOOPS_ARG, OP_VERSION, SHAPED_VERSION, SLOPE_ARG, TOP_ARG, TOPS_ARG,
+    boundary_of, filled, floor_recipe, floor_record, is_floor, layers_arg, reads_layers, shape_of,
+    shaped_recipe, with_boundary, with_edges, with_slope, with_top,
 };
 pub use floor_type::{layers_of, new_floor_type, with_layers};
 pub use layers::{FloorLayer, Function, Layers, MOST_TOTAL};
@@ -76,5 +100,7 @@ pub use measure::{
     read_only, shape_layer_quantities, shape_quantities, shape_read_only,
 };
 pub use shape::{EdgePiece, EdgeProfile, Rise, Shape, SlabEdge, SlopeArrow, TopArea};
+pub use square::Depths;
 pub use stored::{FORMAT_VERSION, OWNER, VARIABLE_VERSION};
+pub use tiles::{Grid, MOST_TILES, Tiles, contains, interior_point};
 pub use top::{EditError, Edits, Face, SplitLine, Top, TopPoint};

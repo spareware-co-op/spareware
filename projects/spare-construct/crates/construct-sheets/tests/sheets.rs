@@ -118,20 +118,23 @@ fn a_sheet_needs_a_name_and_a_sound_number() {
 }
 
 #[test]
-fn a_number_is_unique_in_the_document_whatever_its_case() {
+fn a_number_is_unique_in_the_document_compared_exactly() {
     let mut sheets = one_sheet();
-    let error = sheets.add_sheet(sheet("s2", "a101")).unwrap_err();
-    assert_eq!(error, SheetError::DuplicateNumber("a101".to_owned()));
+    let error = sheets.add_sheet(sheet("s2", "A101")).unwrap_err();
+    assert_eq!(error, SheetError::DuplicateNumber("A101".to_owned()));
     assert_eq!(
         error.to_string(),
-        "There is already a sheet numbered \"a101\" in this model."
+        "There is already a sheet numbered \"A101\" in this model."
     );
+    // A number that differs only by case is another number.
+    sheets.add_sheet(sheet("s3", "a101")).unwrap();
+    sheets.remove_sheet(&id("s3")).unwrap();
     assert_eq!(
         sheets.add_sheet(sheet("s1", "B1")).unwrap_err(),
         SheetError::DuplicateSheet(id("s1"))
     );
     sheets.add_sheet(sheet("s2", "A102")).unwrap();
-    // A sheet may change the case of its own number, never take another's.
+    // A sheet may change the case of its own number, never take another's exactly.
     let own = sheets
         .sheet(&id("s1"))
         .unwrap()
@@ -143,11 +146,11 @@ fn a_number_is_unique_in_the_document_whatever_its_case() {
         .sheet(&id("s2"))
         .unwrap()
         .clone()
-        .with_number("A101")
+        .with_number("a101")
         .unwrap();
     assert_eq!(
         sheets.replace_sheet(taken).unwrap_err(),
-        SheetError::DuplicateNumber("A101".to_owned())
+        SheetError::DuplicateNumber("a101".to_owned())
     );
     let order: Vec<&str> = sheets.ordered().iter().map(|s| s.number()).collect();
     assert_eq!(order, ["a101", "A102"]);

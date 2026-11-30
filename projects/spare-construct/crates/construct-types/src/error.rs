@@ -10,7 +10,7 @@ use std::fmt;
 pub enum TypeError {
     /// A type needs a name with something in it besides spaces.
     EmptyName,
-    /// The category already has a type of this name (case does not matter).
+    /// The category already has a type of this name (names are compared exactly).
     DuplicateName {
         /// The category.
         category: CategoryId,

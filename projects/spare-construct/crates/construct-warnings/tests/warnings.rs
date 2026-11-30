@@ -12,8 +12,8 @@
 )]
 
 use construct_warnings::{
-    Insert, InsertError, Model, RULES, Room, RoomState, Severity, UnjoinedJoint, Wall, WallError,
-    Warning, overlap_along_length, warnings,
+    Ceiling, Insert, InsertError, Model, RULES, Room, RoomState, Severity, UnjoinedJoint, Wall,
+    WallError, Warning, overlap_along_length, warnings,
 };
 use kit_core::Id;
 
@@ -296,7 +296,8 @@ fn every_kind_is_one_entry_with_its_own_name() {
             "room.redundant",
             "wall.overlap",
             "wall.unjoined_at_angle",
-            "insert.crosses_joined_wall"
+            "insert.crosses_joined_wall",
+            "ceiling.not_enclosed"
         ]
     );
     assert_eq!(Severity::Warning.word(), "warning");
@@ -611,5 +612,33 @@ fn what_the_railings_found_is_listed_by_kind_and_a_kind_that_is_not_a_rule_is_no
         warnings(&model)
             .iter()
             .all(|w| w.severity == Severity::Warning)
+    );
+}
+
+#[test]
+fn a_ceiling_the_walls_do_not_enclose_is_one_warning_naming_it() {
+    let ceilings = vec![
+        Ceiling {
+            id: i("C-2"),
+            who: "ceiling Hall".to_owned(),
+            enclosed: false,
+        },
+        Ceiling {
+            id: i("C-1"),
+            who: "ceiling Office".to_owned(),
+            enclosed: true,
+        },
+    ];
+    let list = warnings(&Model {
+        ceilings,
+        ..Model::default()
+    });
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].kind, "ceiling.not_enclosed");
+    assert_eq!(list[0].severity, Severity::Warning);
+    assert_eq!(list[0].identity(), "ceiling.not_enclosed|C-2");
+    assert_eq!(
+        list[0].words,
+        "Ceiling Hall is not enclosed: the walls of its level do not close round it"
     );
 }

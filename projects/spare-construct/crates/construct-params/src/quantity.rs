@@ -5,6 +5,12 @@
 //! (geometry architecture chapter 6.1; `GridStep::Q0` in `engine-geometry`): a length hands to the
 //! kernel unchanged, every size to two decimals of a millimetre is exact, and an area and a volume
 //! are the square and the cube of it, so products of lengths stay exact.
+//!
+//! An area counts half square steps and a volume half cubic steps (piece A103, note
+//! CON-A2-F3-P1-half-square-steps): twice the area of any polygon on the grid is a whole number of
+//! square steps (the shoelace sum), so an area whose corners leave half a square step, which
+//! corners off whole millimetres often do, is held exactly, and so is that area times a whole
+//! length. Nothing finer comes from grid points, so nothing is ever rounded to fit.
 
 use num_rational::Ratio;
 use std::fmt;
@@ -68,13 +74,11 @@ impl Length {
         self.0.checked_sub(other.0).map(Self)
     }
 
-    /// The area of a rectangle this long and `other` wide. A product of two lengths always fits
-    /// an area, so this is never `None`.
+    /// The area of a rectangle this long and `other` wide, exactly. Every product of two lengths
+    /// fits but the one of two lengths of `i64::MIN` steps, 2^126 square steps: `None` there.
     #[must_use]
     pub fn checked_mul(self, other: Self) -> Option<Area> {
-        i128::from(self.0)
-            .checked_mul(i128::from(other.0))
-            .map(Area)
+        Area::checked_from_square_steps(i128::from(self.0).checked_mul(i128::from(other.0))?)
     }
 }
 
@@ -89,8 +93,11 @@ impl fmt::Display for Length {
     }
 }
 
-/// An area in whole square grid steps: the square of the stored length unit, so a length times a
-/// length is exact. One square millimetre is 40,960,000 of them.
+/// An area in square grid steps, the square of the stored length unit, held as a whole number of
+/// half square steps: twice the area of a polygon whose corners are grid points is always whole
+/// (the shoelace sum), so every such area is exact, and a length times a length is too. One square
+/// millimetre is 40,960,000 square steps. It holds up to 2^126 square steps either way (about
+/// 2 x 10^24 m²); the kernel's grid, 2^40 steps across, never comes near.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Area(i128);
 
@@ -98,23 +105,56 @@ impl Area {
     /// Square grid steps in one square millimetre: 6,400 squared.
     pub const SQUARE_STEPS_PER_MM2: i128 = 40_960_000;
 
-    /// An area of `square_steps` square grid steps.
+    /// No area.
+    pub const ZERO: Self = Self(0);
+
+    /// An area of `square_steps` whole square grid steps, exactly. Any `i64` fits; usable in a
+    /// `const`.
     #[must_use]
-    pub const fn from_square_steps(square_steps: i128) -> Self {
-        Self(square_steps)
+    pub const fn from_square_steps(square_steps: i64) -> Self {
+        // A widening cast (`From` is not usable in a const fn); |n| <= 2^63, so twice it is at
+        // most 2^64 and never saturates.
+        Self((square_steps as i128).saturating_mul(2))
     }
 
-    /// The area in square grid steps.
+    /// An area of `square_steps` whole square grid steps, exactly, if it fits.
     #[must_use]
-    pub const fn square_steps(self) -> i128 {
+    pub const fn checked_from_square_steps(square_steps: i128) -> Option<Self> {
+        match square_steps.checked_mul(2) {
+            Some(halves) => Some(Self(halves)),
+            None => None,
+        }
+    }
+
+    /// An area of `halves` half square steps: twice the area in square steps, as a shoelace sum
+    /// over grid corners gives it. Every `i128` is an area, so this never refuses.
+    #[must_use]
+    pub const fn from_half_square_steps(halves: i128) -> Self {
+        Self(halves)
+    }
+
+    /// The area in half square steps (twice the area in square steps), exactly: the number to
+    /// work with.
+    #[must_use]
+    pub const fn half_square_steps(self) -> i128 {
         self.0
+    }
+
+    /// The area in square steps if it is a whole number of them; `None` when it ends in half a
+    /// square step.
+    #[must_use]
+    pub const fn whole_square_steps(self) -> Option<i128> {
+        match self.0.checked_rem(2) {
+            Some(0) => self.0.checked_div(2),
+            _ => None,
+        }
     }
 
     /// An area of `mm2` whole square millimetres, exactly. Any `i64` fits.
     #[must_use]
     pub fn from_mm2(mm2: i64) -> Self {
-        // |mm2| < 2^63 and the factor is under 2^26, so the product is under 2^89.
-        Self(i128::from(mm2).saturating_mul(Self::SQUARE_STEPS_PER_MM2))
+        // |mm2| < 2^63 and the factor is under 2^27, so the product is under 2^90.
+        Self(i128::from(mm2).saturating_mul(HALF_SQUARE_STEPS_PER_MM2))
     }
 
     /// The sum, if it fits.
@@ -129,15 +169,18 @@ impl Area {
         self.0.checked_sub(other.0).map(Self)
     }
 
-    /// The volume of a prism of this area and `depth` deep, if it fits.
+    /// The volume of a prism of this area and `depth` deep, exactly, if it fits: half square
+    /// steps times whole steps are half cubic steps.
     #[must_use]
     pub fn checked_mul(self, depth: Length) -> Option<Volume> {
         self.0.checked_mul(i128::from(depth.steps())).map(Volume)
     }
 }
 
-/// A volume in whole cubic grid steps: the cube of the stored length unit. One cubic millimetre
-/// is 262,144,000,000 of them, and a cubic metre about 2.6 x 10^20, so it is held in 128 bits.
+/// A volume in cubic grid steps, the cube of the stored length unit, held as a whole number of
+/// half cubic steps, so an [`Area`] times a [`Length`] is exact. One cubic millimetre is
+/// 262,144,000,000 cubic steps, and a cubic metre about 2.6 x 10^20, so it is held in 128 bits:
+/// up to 2^126 cubic steps either way (about 3 x 10^17 m³).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Volume(i128);
 
@@ -145,23 +188,54 @@ impl Volume {
     /// Cubic grid steps in one cubic millimetre: 6,400 cubed.
     pub const CUBIC_STEPS_PER_MM3: i128 = 262_144_000_000;
 
-    /// A volume of `cubic_steps` cubic grid steps.
+    /// No volume.
+    pub const ZERO: Self = Self(0);
+
+    /// A volume of `cubic_steps` whole cubic grid steps, exactly. Any `i64` fits; usable in a
+    /// `const`.
     #[must_use]
-    pub const fn from_cubic_steps(cubic_steps: i128) -> Self {
-        Self(cubic_steps)
+    pub const fn from_cubic_steps(cubic_steps: i64) -> Self {
+        // As [`Area::from_square_steps`]: twice an `i64` never saturates an `i128`.
+        Self((cubic_steps as i128).saturating_mul(2))
     }
 
-    /// The volume in cubic grid steps.
+    /// A volume of `cubic_steps` whole cubic grid steps, exactly, if it fits.
     #[must_use]
-    pub const fn cubic_steps(self) -> i128 {
+    pub const fn checked_from_cubic_steps(cubic_steps: i128) -> Option<Self> {
+        match cubic_steps.checked_mul(2) {
+            Some(halves) => Some(Self(halves)),
+            None => None,
+        }
+    }
+
+    /// A volume of `halves` half cubic steps: twice the volume in cubic steps. Every `i128` is a
+    /// volume, so this never refuses.
+    #[must_use]
+    pub const fn from_half_cubic_steps(halves: i128) -> Self {
+        Self(halves)
+    }
+
+    /// The volume in half cubic steps (twice the volume in cubic steps), exactly.
+    #[must_use]
+    pub const fn half_cubic_steps(self) -> i128 {
         self.0
+    }
+
+    /// The volume in cubic steps if it is a whole number of them; `None` when it ends in half a
+    /// cubic step.
+    #[must_use]
+    pub const fn whole_cubic_steps(self) -> Option<i128> {
+        match self.0.checked_rem(2) {
+            Some(0) => self.0.checked_div(2),
+            _ => None,
+        }
     }
 
     /// A volume of `mm3` whole cubic millimetres, exactly. Any `i64` fits.
     #[must_use]
     pub fn from_mm3(mm3: i64) -> Self {
-        // |mm3| < 2^63 and the factor is under 2^38, so the product is under 2^101.
-        Self(i128::from(mm3).saturating_mul(Self::CUBIC_STEPS_PER_MM3))
+        // |mm3| < 2^63 and the factor is under 2^39, so the product is under 2^102.
+        Self(i128::from(mm3).saturating_mul(HALF_CUBIC_STEPS_PER_MM3))
     }
 
     /// The sum, if it fits.
@@ -177,11 +251,17 @@ impl Volume {
     }
 }
 
+/// Half square steps in one square millimetre: what an [`Area`] counts.
+const HALF_SQUARE_STEPS_PER_MM2: i128 = 81_920_000;
+
+/// Half cubic steps in one cubic millimetre: what a [`Volume`] counts.
+const HALF_CUBIC_STEPS_PER_MM3: i128 = 524_288_000_000;
+
 /// Shows the area in square millimetres, exactly, as [`Length`] shows a length: `5760000 mm²`,
-/// `0.0000000244140625 mm²` for one square step.
+/// `0.0000000244140625 mm²` for one square step, `0.00000001220703125 mm²` for half of one.
 impl fmt::Display for Area {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mm2 = exact_decimal(self.0, Self::SQUARE_STEPS_PER_MM2).ok_or(fmt::Error)?;
+        let mm2 = exact_decimal(self.0, HALF_SQUARE_STEPS_PER_MM2).ok_or(fmt::Error)?;
         write!(f, "{mm2} mm²")
     }
 }
@@ -189,7 +269,7 @@ impl fmt::Display for Area {
 /// Shows the volume in cubic millimetres, exactly, as [`Length`] shows a length: `1 mm³`.
 impl fmt::Display for Volume {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mm3 = exact_decimal(self.0, Self::CUBIC_STEPS_PER_MM3).ok_or(fmt::Error)?;
+        let mm3 = exact_decimal(self.0, HALF_CUBIC_STEPS_PER_MM3).ok_or(fmt::Error)?;
         write!(f, "{mm3} mm³")
     }
 }

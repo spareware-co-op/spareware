@@ -108,7 +108,8 @@ pub enum SlabError {
         /// The later edge.
         second: Id,
     },
-    /// A slab edge's volume is not a whole number of cubic grid steps, so it has no exact value.
+    /// A slab edge's volume is not a whole number of half cubic grid steps, so it has no exact
+    /// value.
     EdgeVolumeNotExact {
         /// The edge.
         edge: Id,
@@ -201,9 +202,6 @@ pub enum SlabError {
     },
     /// A corner or length is beyond the kernel's coordinate range, or a sum of them does not fit.
     OutOfRange,
-    /// The area is not a whole number of square grid steps (its corners are an odd number of
-    /// steps apart in a way that leaves half a square step), so it has no exact value.
-    AreaNotExact,
     /// The type is not of the floors category.
     NotAFloorType {
         /// Its category.
@@ -216,6 +214,20 @@ pub enum SlabError {
     },
     /// A record or recipe that is not a floor's; the text says why.
     NotAFloor(String),
+    /// The type is not of the ceilings category.
+    NotACeilingType {
+        /// Its category.
+        category: CategoryId,
+    },
+    /// A ceiling type of the ceilings category with no ceiling block.
+    NoCeilingLayers {
+        /// The type's ID.
+        ty: Id,
+    },
+    /// A record or recipe that is not a ceiling's; the text says why.
+    NotACeiling(String),
+    /// A ceiling's grid pattern that cannot be held or counted; the text says why.
+    BadGrid(String),
     /// A material ID that is not a kit ID, or the library's refusal.
     Material(MaterialError),
     /// Refused by construct-types.
@@ -253,6 +265,10 @@ impl From<MaterialError> for SlabError {
 }
 
 impl fmt::Display for SlabError {
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one sentence for each refusal, in the order they are declared"
+    )]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NoLayers => write!(f, "a floor type needs at least one layer"),
@@ -328,10 +344,6 @@ impl fmt::Display for SlabError {
                 "holes {first} and {second} overlap: one is inside the other"
             ),
             Self::OutOfRange => write!(f, "a corner or length is beyond the kernel's grid"),
-            Self::AreaNotExact => write!(
-                f,
-                "the floor's area falls between two square steps of the length unit"
-            ),
             Self::NotAFloorType { category } => {
                 write!(f, "a type of category {} is not a floor type", category.0)
             }
@@ -341,6 +353,16 @@ impl fmt::Display for SlabError {
                 crate::stored::OWNER
             ),
             Self::NotAFloor(why) => write!(f, "not a floor: {why}"),
+            Self::NotACeilingType { category } => {
+                write!(f, "a type of category {} is not a ceiling type", category.0)
+            }
+            Self::NoCeilingLayers { ty } => write!(
+                f,
+                "ceiling type {ty} has no layers: a ceiling type carries a {:?} system block",
+                crate::ceiling_type::OWNER
+            ),
+            Self::NotACeiling(why) => write!(f, "not a ceiling: {why}"),
+            Self::BadGrid(why) => write!(f, "the ceiling's grid: {why}"),
             Self::Material(error) => error.fmt(f),
             Self::Type(error) => error.fmt(f),
             Self::Malformed(why) => write!(f, "not a stored floor: {why}"),
@@ -408,7 +430,7 @@ impl SlabError {
             }
             Self::EdgeVolumeNotExact { edge } => write!(
                 f,
-                "slab edge {edge}'s volume falls between two cubic steps of the length unit"
+                "slab edge {edge}'s volume falls between two half cubic steps of the length unit"
             ),
             _ => Ok(()),
         }

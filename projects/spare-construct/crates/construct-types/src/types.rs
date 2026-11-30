@@ -10,9 +10,9 @@ use construct_model::element::Element;
 use kit_core::Id;
 use std::collections::BTreeMap;
 
-/// Whether two type names are the same name, case aside.
+/// Whether two type names are the same name: compared exactly.
 fn same_name(a: &str, b: &str) -> bool {
-    a.to_lowercase() == b.to_lowercase()
+    a == b
 }
 
 /// A project's types, by permanent ID. This is the caller's view of the type records, which are
@@ -31,7 +31,7 @@ impl Types {
     ///
     /// # Errors
     /// [`TypeError::DuplicateType`] if its ID is taken; [`TypeError::DuplicateName`] if its
-    /// category has a type of that name, case aside. Nothing changes.
+    /// category has a type of that name (compared exactly). Nothing changes.
     pub fn add(&mut self, ty: ElementType) -> Result<(), TypeError> {
         if self.0.contains_key(ty.id()) {
             return Err(TypeError::DuplicateType(ty.id().clone()));
@@ -76,7 +76,7 @@ impl Types {
         self.iter().filter(|ty| ty.category() == category).collect()
     }
 
-    /// The type of a category with this name, case and surrounding spaces aside.
+    /// The type of a category with this name, surrounding spaces aside.
     #[must_use]
     pub fn named(&self, category: CategoryId, name: &str) -> Option<&ElementType> {
         let name = name.trim();

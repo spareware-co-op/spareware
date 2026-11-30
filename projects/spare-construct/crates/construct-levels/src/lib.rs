@@ -9,11 +9,13 @@
 //! FORMAT.md beside this crate.
 //!
 //! - [`Level`]: a level's permanent ID, name, elevation (a construct-params [`Length`], negative
-//!   allowed) and storey flag; written as an element record of kind [`LEVEL_KIND`] in the
-//!   levels category and read back strictly.
-//! - [`Levels`]: a document's levels by ID: names unique without regard to case, ordered by
+//!   allowed), storey flag and, when a person set one, its room computation height (how far above
+//!   it its rooms are found, job 6.3c; construct-rooms holds the default and the rule); written as
+//!   an element record of kind [`LEVEL_KIND`] in the levels category and read back strictly.
+//! - [`Levels`]: a document's levels by ID: names unique (compared exactly), ordered by
 //!   elevation, then name, then ID; two levels at one elevation allowed, at most one of them a
-//!   storey; add, rename, move, flag and remove (refused while anything is tied to it).
+//!   storey; add, rename, move, flag, set its room computation height and remove (refused while
+//!   anything is tied to it).
 //! - [`Tie`], [`base_of`], [`top_of`], [`write_base`], [`write_top`]: how an element names the
 //!   level it stands on and, for a wall, the level its top is tied to, each with an offset, in
 //!   its record's `props`.
@@ -54,7 +56,8 @@ pub use construct_params::Length;
 pub use error::LevelError;
 pub use implied::{STOREY_STEP, implied, implied_id, implied_number};
 pub use level::{
-    CATEGORY_KEY, ELEVATION_KEY, LEVEL_KIND, Level, STOREY_KEY, level_recipe, parse_length, show,
+    CATEGORY_KEY, COMPUTATION_HEIGHT_KEY, ELEVATION_KEY, LEVEL_KIND, Level, STOREY_KEY,
+    level_recipe, parse_length, show,
 };
 pub use levels::{Levels, tied_to};
 pub use tie::{

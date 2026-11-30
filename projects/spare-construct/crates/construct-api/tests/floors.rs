@@ -670,6 +670,39 @@ async fn a_floor_is_drawn_from_a_closed_boundary_with_holes() {
         .unwrap();
 }
 
+/// Piece A103: corners off whole millimetres that leave half a square step, as a real model's
+/// often do, make a floor like any other: taken, built, and its area exact to the half step,
+/// stored in its one spelling.
+#[tokio::test]
+async fn a_floor_whose_corners_leave_half_a_square_step_is_drawn_and_built() {
+    let stack = Stack::new().await;
+    two_levels(&stack).await;
+    stack.edit("floor.defaults", json!({})).await.unwrap();
+    // One grid step is 0.00015625 mm: legs of 1000 mm and one step are 6,400,001 steps, an odd
+    // number, so the triangle is 20,480,006,400,000.5 square steps.
+    let leg = "1000.00015625";
+    let boundary = json!({ "outer": [
+        { "id": "t0", "at": ["0", "0"] },
+        { "id": "t1", "at": [leg, "0"] },
+        { "id": "t2", "at": ["0", leg] },
+    ] });
+    stack
+        .edit("floor.create", create("F-h", CONCRETE, &boundary))
+        .await
+        .unwrap();
+    let floor = stack.record("F-h").await.unwrap();
+    let area = construct_slabs::area(&boundary_of(&floor.recipe).unwrap()).unwrap();
+    assert_eq!(
+        area,
+        construct_params::Area::from_half_square_steps(6_400_001 * 6_400_001)
+    );
+    assert_eq!(
+        construct_params::Value::Area(area).stored(),
+        "area:q0:20480006400000.5"
+    );
+    assert!(stack.bounds("F-h").await.is_ok(), "it builds");
+}
+
 /// A floor's boundary is changed by its own command: built again to the new one, its edges' IDs
 /// its sides' names; a boundary construct-slabs refuses and an element that is not a floor are
 /// refused in words, and another person's claim turns it back.
@@ -927,9 +960,10 @@ fn downturn(edge: &str) -> Value {
 }
 
 /// A floor's slope is set, changed and cleared by its own commands, one step each; the floor is
-/// built from it (its lowest point 40 mm down, 240 mm with the type's thickness); a slope the
-/// builders cannot take, both ways of rising at once and none, are refused in words and change
-/// nothing.
+/// built from it (its lowest point 40 mm down, and the type's 200 mm below that measured square
+/// to the 1 in 100 slope, piece A113: 200.01 mm, so 240.01 mm, its box rounded outward to
+/// 241 mm); a slope the builders cannot take, both ways of rising at once and none, are refused
+/// in words and change nothing.
 #[tokio::test]
 async fn a_floors_slope_is_set_changed_and_cleared_by_its_own_commands() {
     let stack = Stack::new().await;
@@ -942,7 +976,7 @@ async fn a_floors_slope_is_set_changed_and_cleared_by_its_own_commands() {
     assert!(sloped.recipe.args.contains_key("slope"));
     assert_eq!(
         stack.bounds("F-1").await,
-        Ok(([0, 0, -240], [4000, 3000, 0]))
+        Ok(([0, 0, -241], [4000, 3000, 0]))
     );
 
     // Changed: a gradient of 1 in 100 down along a 4 m arrow along x is 40 mm again.
@@ -951,7 +985,7 @@ async fn a_floors_slope_is_set_changed_and_cleared_by_its_own_commands() {
     stack.edit("floor.slope", gradient).await.unwrap();
     assert_eq!(
         stack.bounds("F-1").await,
-        Ok(([0, 0, -240], [4000, 3000, 0]))
+        Ok(([0, 0, -241], [4000, 3000, 0]))
     );
     // Cleared: the floor is its plain self again, byte for byte.
     undone_and_redone(&stack, "floor.slope.clear", json!({ "element": "F-1" })).await;

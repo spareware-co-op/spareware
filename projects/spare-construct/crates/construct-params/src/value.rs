@@ -5,7 +5,9 @@
 //! value has exactly one spelling, so the same values always give the same bytes, and reading
 //! checks that writing again gives the same text. A length, area or volume written by version 1,
 //! in whole millimetres with no `q0:` (`length:2400`), is still read, exactly, as those
-//! millimetres; writing it again gives version 2's spelling.
+//! millimetres; writing it again gives version 2's spelling. An area or a volume that ends in half
+//! a square or cubic step ends in `.5` (`area:q0:12.5`); a whole one is written as it always was,
+//! so every value stored before keeps its bytes.
 
 use crate::definition::Kind;
 use crate::error::{Op, ParamError};
@@ -20,9 +22,9 @@ use std::str::FromStr;
 pub enum Value {
     /// A length, in whole grid steps of the geometry kernel (1/6,400 mm).
     Length(Length),
-    /// An area, in whole square grid steps.
+    /// An area, in square grid steps: a whole number of them or a half more.
     Area(Area),
-    /// A volume, in whole cubic grid steps.
+    /// A volume, in cubic grid steps: a whole number of them or a half more.
     Volume(Volume),
     /// An angle, in whole angle units.
     Angle(Angle),
@@ -98,8 +100,8 @@ impl Value {
     pub fn stored(&self) -> String {
         let payload = match self {
             Self::Length(v) => format!("{GRID}{}", v.steps()),
-            Self::Area(v) => format!("{GRID}{}", v.square_steps()),
-            Self::Volume(v) => format!("{GRID}{}", v.cubic_steps()),
+            Self::Area(v) => format!("{GRID}{}", halves_text(v.half_square_steps())),
+            Self::Volume(v) => format!("{GRID}{}", halves_text(v.half_cubic_steps())),
             Self::Angle(v) => v.units().to_string(),
             Self::Slope(v) => format!("{}/{}", v.rise(), v.run()),
             Self::Number(v) => v.to_string(),
@@ -115,7 +117,8 @@ impl Value {
     /// gives exactly `text` back. The one exception is a length, area or volume in version 1's
     /// spelling, whole millimetres with no `q0:` (`length:2400`, `area:5760000`, `volume:1`),
     /// itself in its one spelling: it reads as exactly those millimetres, and writing it gives
-    /// version 2's text. A version 1 value too large for grid steps is `None`.
+    /// version 2's text. A version 1 value too large for grid steps is `None`, and so is an area
+    /// or a volume past 2^126 square or cubic steps, which no model makes (FORMAT.md).
     #[must_use]
     pub fn from_stored(text: &str) -> Option<Self> {
         let (tag, payload) = text.split_once(':')?;
@@ -125,8 +128,8 @@ impl Value {
         }
         let value = match kind {
             Kind::Length => Self::Length(Length::from_steps(on_grid(payload)?.parse().ok()?)),
-            Kind::Area => Self::Area(Area::from_square_steps(on_grid(payload)?.parse().ok()?)),
-            Kind::Volume => Self::Volume(Volume::from_cubic_steps(on_grid(payload)?.parse().ok()?)),
+            Kind::Area => Self::Area(Area::from_half_square_steps(halves(on_grid(payload)?)?)),
+            Kind::Volume => Self::Volume(Volume::from_half_cubic_steps(halves(on_grid(payload)?)?)),
             Kind::Angle => Self::Angle(Angle::from_units(payload.parse().ok()?)),
             Kind::Slope => {
                 let (rise, run) = payload.split_once('/')?;
@@ -227,9 +230,50 @@ impl Value {
 /// counts in (`Q0`, 1/6,400 mm). Version 1 payloads, in whole millimetres, never start with it.
 const GRID: &str = "q0:";
 
-/// The whole number after [`GRID`].
+/// The number after [`GRID`].
 fn on_grid(payload: &str) -> Option<&str> {
     payload.strip_prefix(GRID)
+}
+
+/// A count of half square (or cubic) steps written as the whole steps it makes: `12` for 24,
+/// `12.5` for 25, `-0.5` for -1. A whole number has no point, so a value stored before an area
+/// could hold a half keeps its bytes.
+fn halves_text(halves: i128) -> String {
+    let whole = halves.checked_div(2).unwrap_or(0).unsigned_abs();
+    let sign = if halves < 0 { "-" } else { "" };
+    if halves.checked_rem(2) == Some(0) {
+        format!("{sign}{whole}")
+    } else {
+        format!("{sign}{whole}.5")
+    }
+}
+
+/// The half steps of [`halves_text`]'s text, if it is a whole number, or one and `.5`, that fits.
+/// The caller checks the one spelling by writing the value again.
+fn halves(text: &str) -> Option<i128> {
+    let (whole, half) = match text.split_once('.') {
+        Some((whole, "5")) => (whole, 1),
+        Some(_) => return None,
+        None => (text, 0),
+    };
+    let (sign, digits) = match whole.strip_prefix('-') {
+        Some(digits) => (-1, digits),
+        None => (1, whole),
+    };
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let count = digits
+        .parse::<u128>()
+        .ok()?
+        .checked_mul(2)?
+        .checked_add(half)?;
+    // Up to 2^127 half steps below zero, and one fewer above.
+    if sign < 0 {
+        0_i128.checked_sub_unsigned(count)
+    } else {
+        i128::try_from(count).ok()
+    }
 }
 
 /// A version 1 length, area or volume: whole millimetres, square millimetres or cubic

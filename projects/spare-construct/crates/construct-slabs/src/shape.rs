@@ -21,16 +21,17 @@
 //! - a gradient needs an arrow of a whole number of steps long ([`SlabError::SlopeArrowNotWhole`])
 //!   (along x or y, or of a whole length such as 3, 4, 5), since along any other the length is a
 //!   square root;
-//! - layer thicknesses are plumb (measured straight down, as the type gives them), so every side
-//!   face is upright, each layer's volume is the plan area times its thickness, exactly, and the
-//!   floor's top and bottom faces are parallel;
+//! - layer thicknesses are measured square to the slope (piece A113, [`crate::square`]): every
+//!   face between layers is a plane parallel to the top, let down plumb by the thickness above it
+//!   times `sqrt(1 + gradient^2)` and rounded once to the grid, so every side face is upright and
+//!   each layer's volume is the plan area times the difference of its faces' depths, exactly;
 //! - the sloped top face's true area is the plan area times `sqrt(1 + gradient^2)`: exact only
-//!   where that root is whole in ratio (an arrow of 4 rising 3, for one), so it is held as the
-//!   nearest whole square step, with [`TopArea::exact`] saying which (worked in num-bigint's
-//!   integers, never a float);
+//!   where that root is whole in ratio (an arrow of 4 rising 3, for one), so it is held exactly
+//!   when it is a whole number of half square steps and otherwise as the nearest whole square
+//!   step, with [`TopArea::exact`] saying which (worked in num-bigint's integers, never a float);
 //! - the highest and lowest points are corners of the outer loop (a plane's highest point over a
 //!   polygon is a corner, and every hole lies inside the outer loop): the highest the top face's,
-//!   the lowest the bottom face's, the type's thickness below the lowest top corner.
+//!   the lowest the bottom face's, its depth ([`crate::square`]) below the lowest top corner.
 //!
 //! **Slab edges** ([`SlabEdge`]): a profile run below the floor's bottom face along one of its
 //! boundary's edges (outer loop or hole), flush with the floor's side face there:
@@ -38,7 +39,9 @@
 //! width at the slab's underside to its foot) or [`EdgeProfile::Downturn`] (an upright downstand of
 //! one width). Each is a piece of its own: its plan at the underside, its width in from the edge,
 //! and the same at its foot, with an exact volume (the prismatoid rule over its two flat ends,
-//! twelve times which is a whole number) and length (the edge's). Where two edged sides with the
+//! twelve times which is a whole number; held when it is a whole number of half cubic steps, and
+//! refused, [`SlabError::EdgeVolumeNotExact`], when it falls between two) and length (the
+//! edge's). Where two edged sides with the
 //! same profile meet, both pieces are mitred on the corner's bisector so they join; where an edged
 //! side meets a plain one, the piece ends square; different profiles meeting are refused
 //! ([`SlabError::EdgesMeet`]), and so is a square end at a corner sharper than a right angle
@@ -63,6 +66,7 @@ use crate::boundary::{Boundary, Ring, twice_signed_area};
 use crate::error::SlabError;
 use crate::layers::Layers;
 use crate::measure::area;
+use crate::square::Depths;
 use crate::stored::{read_length, write_length};
 use crate::top::{EditError, Edits, Top};
 use construct_params::{Area, Length, Slope, Value as Param, Volume};
@@ -196,6 +200,15 @@ impl SlopeArrow {
         self.rise
     }
 
+    /// The height change along the arrow as a ratio `(num, den)`, `den` above zero: the top face is
+    /// `at_tail + num * ((p - tail) . (head - tail)) / den` high at `p`, in grid steps, exactly
+    /// (what [`SlopeArrow::height_at`] gives when that is a whole number of steps). A spot slope
+    /// reads its plane from it.
+    #[must_use]
+    pub fn gradient(&self) -> (i128, i128) {
+        (self.num, self.den)
+    }
+
     /// The top face's height at `p` in grid steps, when it is a whole number of them.
     #[must_use]
     pub fn height_at(&self, p: Point) -> Option<i64> {
@@ -209,8 +222,9 @@ impl SlopeArrow {
     }
 
     /// `1 + gradient^2` as a ratio `(p, q)` of whole numbers, `q` above zero: the sloped top
-    /// face's area over its plan area, squared.
-    fn stretch(&self) -> Option<(i128, i128)> {
+    /// face's area over its plan area, squared, and a layer face's depth under it over its depth
+    /// on a flat floor, squared ([`crate::square`]).
+    pub(crate) fn stretch(&self) -> Option<(i128, i128)> {
         match self.rise {
             Rise::Heights { at_head } => {
                 let dd = dot(less(self.tail, self.head), less(self.tail, self.head))?;
@@ -479,10 +493,11 @@ pub struct Shape {
     edited: Option<(Edits, Top)>,
 }
 
-/// The sloped top face's area: the nearest whole square step, and whether that is exact.
+/// The sloped top face's area: exact when it is a whole number of half square steps, else the
+/// nearest whole square step, and whether it is exact.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TopArea {
-    /// The area, to the nearest square step.
+    /// The area, exactly or to the nearest square step.
     pub area: Area,
     /// Whether it is the area exactly.
     pub exact: bool,
@@ -761,36 +776,54 @@ impl Shape {
 
     /// The floor's lowest and highest points for a type of `layers`, from its tied height: the
     /// highest is the top face's highest corner; the lowest the bottom face's lowest, or the
-    /// deepest slab edge's foot. A shape-edited floor of a type with a variable layer keeps its
-    /// bottom face flat, at its plain place.
+    /// deepest slab edge's foot. The bottom face lies where [`Shape::depths`] puts it (measured
+    /// square to a sloped or shape-edited top, piece A113); a shape-edited floor of a type with a
+    /// variable layer keeps its bottom face flat, at its plain place.
     ///
     /// # Errors
-    /// [`SlabError::OutOfRange`] when a height does not fit a length.
+    /// Those of [`Shape::depths`]; [`SlabError::OutOfRange`] when a height does not fit a length.
     pub fn lowest_and_highest(&self, layers: &Layers) -> Result<(Length, Length), SlabError> {
-        let (mut low, high) = self.top_range();
-        if self.top().is_some() && layers.variable().is_some() {
-            low = 0;
-        }
+        let (low, high) = self.top_range();
+        let total = layers.total().steps();
+        let bottom = match (self.depths(layers)?, self.top()) {
+            (Depths::Sloped(depths), _) => {
+                let depth = depths.last().map_or(total, |d| d.steps());
+                low.checked_sub(depth)
+            }
+            (Depths::Edited(_), _) if layers.variable().is_some() => total.checked_neg(),
+            (Depths::Edited(under), Some(top)) => {
+                let mut lowest = None::<i64>;
+                for (face, corners) in top.faces().iter().zip(&under) {
+                    for (corner, depths) in face.corners.iter().zip(corners) {
+                        let depth = depths.last().map_or(total, |d| d.steps());
+                        let z = corner[2].checked_sub(depth).ok_or(SlabError::OutOfRange)?;
+                        lowest = Some(lowest.map_or(z, |l| l.min(z)));
+                    }
+                }
+                lowest
+            }
+            _ => low.checked_sub(total),
+        };
         let deepest = self
             .pieces
             .iter()
             .map(|p| p.profile.depth().steps())
             .max()
             .unwrap_or(0);
-        let lowest = low
-            .checked_sub(layers.total().steps())
+        let lowest = bottom
             .and_then(|z| z.checked_sub(deepest))
             .ok_or(SlabError::OutOfRange)?;
         Ok((Length::from_steps(lowest), Length::from_steps(high)))
     }
 
     /// The top face's area: the plan area on a flat floor, exactly; on a sloped one, the plan
-    /// area times `sqrt(1 + gradient^2)` to the nearest square step. A shape-edited floor's is its
-    /// plan area, marked not exact (its triangles' true areas are not summed yet, and no page
-    /// lists it).
+    /// area times `sqrt(1 + gradient^2)`, exactly when that is a whole number of half square
+    /// steps (construct-params' [`Area`] holds it) and otherwise to the nearest square step. A
+    /// shape-edited floor's is its plan area, marked not exact (its triangles' true areas are not
+    /// summed yet, and no page lists it).
     ///
     /// # Errors
-    /// [`SlabError::AreaNotExact`] for a plan area that is not whole; [`SlabError::OutOfRange`].
+    /// [`SlabError::OutOfRange`].
     pub fn top_area(&self) -> Result<TopArea, SlabError> {
         let plan = area(&self.boundary)?;
         if self.top().is_some() {
@@ -810,10 +843,23 @@ impl Shape {
                 .map(BigUint::from)
                 .map_err(|_| SlabError::OutOfRange)
         };
-        let (root, exact) = stretched_root(&big(plan.square_steps())?, &big(over)?, &big(under)?);
+        let halves = big(plan.half_square_steps())?;
+        let (root, exact) = stretched_root(&halves, &big(over)?, &big(under)?);
+        if exact {
+            return Ok(TopArea {
+                area: Area::from_half_square_steps(
+                    i128::try_from(root).map_err(|_| SlabError::OutOfRange)?,
+                ),
+                exact,
+            });
+        }
+        // The nearest whole square step: half the half steps is the half steps over a stretch
+        // four times as wide below.
+        let quarter = big(under.checked_mul(4).ok_or(SlabError::OutOfRange)?)?;
+        let (root, _) = stretched_root(&halves, &big(over)?, &quarter);
         let nearest = i128::try_from(root).map_err(|_| SlabError::OutOfRange)?;
         Ok(TopArea {
-            area: Area::from_square_steps(nearest),
+            area: Area::checked_from_square_steps(nearest).ok_or(SlabError::OutOfRange)?,
             exact,
         })
     }
@@ -826,7 +872,7 @@ impl Shape {
     reason = "arbitrary-precision integers cannot overflow; the one division's divisor is above \
               zero, as the caller's stretch promises"
 )]
-fn stretched_root(plan: &BigUint, over: &BigUint, under: &BigUint) -> (BigUint, bool) {
+pub(crate) fn stretched_root(plan: &BigUint, over: &BigUint, under: &BigUint) -> (BigUint, bool) {
     // The value squared is `squared / under`; `root` is the whole root of its floor, and the
     // nearest whole root is `root + 1` when (root + 1/2)^2 <= squared / under, that is when
     // (2 root + 1)^2 under <= 4 squared.
@@ -1086,7 +1132,8 @@ fn check_inside(
 /// The volume between a plan `top` at one height and `foot` at `depth` below it, corner joined
 /// to corner by flat faces (a prismatoid): `depth (A_top + A_foot + 4 A_mid) / 6`, twelve times
 /// which is `depth` times the three twice-areas (the middle section's, doubled, is the polygon of
-/// the corners' sums); `None` when it is not a whole number of cubic steps.
+/// the corners' sums); `None` when it is not a whole number of half cubic steps (twelve times it
+/// over six).
 fn prismatoid(top: [Point; 4], foot: [Point; 4], depth: Length) -> Option<Volume> {
     let sums: Vec<Point> = top
         .iter()
@@ -1100,5 +1147,5 @@ fn prismatoid(top: [Point; 4], foot: [Point; 4], depth: Length) -> Option<Volume
         .checked_add(twice_signed_area(&foot))?
         .checked_add(twice_signed_area(&sums))?;
     let twelve = twice.checked_mul(i128::from(depth.steps()))?;
-    exactly(twelve, 12).map(Volume::from_cubic_steps)
+    exactly(twelve, 6).map(Volume::from_half_cubic_steps)
 }

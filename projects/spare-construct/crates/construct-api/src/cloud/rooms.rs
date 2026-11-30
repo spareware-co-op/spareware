@@ -34,12 +34,12 @@
 //! level `top` (its ID), `top_offset` above it, or `height` (typed text) above the room's base:
 //! one or the other. A room's base level and offset are changed by `level.tie`, as any element's.
 //!
-//! Refused, in words: an element of that ID; no level or one not in the model; a point in a wall,
-//! a curved wall on the level or an area that is no whole number of square grid steps
-//! (construct-rooms' words; a corner where two faces cross off the length grid is rounded once
-//! since job 6.3b, never refused); an upper limit at or below the base, none given or
-//! both; a blank name; a number that is blank or already used by another room (the room is named);
-//! an element that is not a room; text that is no length.
+//! Refused, in words: an element of that ID; no level or one not in the model; a point in a wall
+//! or a curved wall on the level (construct-rooms' words; a corner where two faces cross off the
+//! length grid is rounded once since job 6.3b, and every area is held exactly, half square steps
+//! and all, since piece A103: neither is refused); an upper limit at or below the base, none
+//! given or both; a blank name; a number that is blank or already used by another room (the room
+//! is named); an element that is not a room; text that is no length.
 //!
 //! The generic commands do not go behind these ([`generic_rules`]): `element.create` of a room,
 //! `element.set` or `element.move` of one and `element.delete` of one are refused, naming the
@@ -796,7 +796,8 @@ async fn slabs_of<R: Reader>(
         else {
             continue;
         };
-        let (Some(elevation), Some(thickness)) = (placed.elevation, plan.total()) else {
+        // A sloped floor's underside lies at its depth measured square to the slope (piece A113).
+        let (Some(elevation), Some(thickness)) = (placed.elevation, plan.plumb_total()) else {
             continue;
         };
         let mut loops: Vec<Vec<[i64; 2]>> = plan

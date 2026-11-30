@@ -502,7 +502,8 @@ pub async fn apply<T: Txn>(
     }
     // Nor anything a tool's undo rules say may not stand (an element without its host, a placed
     // family without its family's version, a tie to a level that is gone, a view, a schedule, a
-    // sheet or a dimension without what it stands on), in the order of the rules.
+    // sheet, a dimension, a detail item or a text note without what it stands on), in the order of
+    // the rules.
     if let Err(why) = Tools::undo_rules(txn, project, document, &written, &deleted, whole).await? {
         return Ok(Err(format!("{CANNOT}{why}")));
     }

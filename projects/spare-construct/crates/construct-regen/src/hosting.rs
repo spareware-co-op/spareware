@@ -98,7 +98,7 @@ pub const FACE_KIND: &str = "face";
 /// The old box wall's operation, which hosts.
 pub const HOST_OP: &str = "wall.straight";
 /// Every operation that hosts: the old box wall and the layered wall.
-pub const HOST_OPS: [&str; 2] = [HOST_OP, wall_plan::OP];
+pub const HOST_OPS: [&str; 3] = [HOST_OP, wall_plan::OP, crate::arc::OP];
 /// The faces of a host an element may sit on, by role.
 pub const SIDES: [&str; 2] = ["exterior", "interior"];
 /// The operation of an older record that is hosted by position.
@@ -396,6 +396,10 @@ pub fn seat(
     let role = side(edition, host_recipe, face).map_err(|why| refuse("NotASide", why))?;
     if construct_curtain::is_embedded(hosted_recipe) {
         return curtain_on_layered(host, host_recipe, hosted_recipe, along, up, &refuse);
+    }
+    if crate::arc::is_arc(host_recipe) {
+        let wall = crate::arc::ArcWall::of(host_recipe).map_err(|e| refuse(&e.code, e.message))?;
+        return crate::arc::seat::seat_on_arc(&wall, key, hosted_recipe, &role.role, along, up);
     }
     if families::is_instance(hosted_recipe) {
         if !wall_plan::is_layered(host_recipe) {

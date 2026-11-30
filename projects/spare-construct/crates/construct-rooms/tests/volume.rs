@@ -32,7 +32,10 @@ fn rectangle(x0: i64, y0: i64, x1: i64, y1: i64) -> Vec<[i64; 2]> {
 }
 
 fn volume(slabs: &[Slab]) -> i128 {
-    net_volume(&room(), 0, 27, slabs).unwrap().cubic_steps()
+    net_volume(&room(), 0, 27, slabs)
+        .unwrap()
+        .whole_cubic_steps()
+        .unwrap()
 }
 
 #[test]

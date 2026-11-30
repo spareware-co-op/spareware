@@ -136,4 +136,17 @@ fn areas_and_volumes_show_exactly_in_square_and_cubic_millimetres() {
         Volume::from_cubic_steps(131_072_000_000).to_string(),
         "0.5 mm³"
     );
+    // Half a square or cubic step, exactly (piece A103).
+    assert_eq!(
+        Area::from_half_square_steps(1).to_string(),
+        "0.00000001220703125 mm²"
+    );
+    assert_eq!(
+        Area::from_half_square_steps(-81_920_001).to_string(),
+        "-1.00000001220703125 mm²"
+    );
+    assert_eq!(
+        Volume::from_half_cubic_steps(1).to_string(),
+        "0.0000000000019073486328125 mm³"
+    );
 }

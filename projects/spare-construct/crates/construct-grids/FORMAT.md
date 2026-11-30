@@ -11,7 +11,7 @@ A grid line and a reference plane are element records like any other (the record
 | `id` | The grid's permanent ID |
 | `document` | The document it belongs to |
 | `kind` | `grid` |
-| `name` | The name people see: trimmed, not empty, at most 64 characters, no control character; unique among the document's grids without regard to case |
+| `name` | The name people see: trimmed, not empty, at most 64 characters, no control character; unique among the document's grids, compared exactly (`Ea` and `EA` are two grids) |
 | `level`, `placement`, `references` | `0`, `{"x":0,"y":0,"z":0}`, `[]`: a grid is vertical and has no elevation or level of its own (which levels it shows on, and how far it is drawn in each view, are not stored yet) |
 | `recipe` | `owner` `construct`, `schema` 1, `op_version` 1, and `op` and `args` below |
 | `props` | `@category`: `3700`. Any other key (a parameter's value, a type) is not this format's and is kept as it is |
@@ -37,7 +37,7 @@ Every coordinate, and an arc's centre plus or minus its radius, is at most 1,099
 | --- | --- |
 | `id`, `document` | As for a grid |
 | `kind` | `refplane` |
-| `name` | The name people see, as for a grid, or `""` for a plane with none. Unique among the document's reference planes without regard to case, when it has one |
+| `name` | The name people see, as for a grid, or `""` for a plane with none. Unique among the document's reference planes, compared exactly, when it has one |
 | `level`, `placement`, `references` | As for a grid |
 | `recipe` | `owner` `construct`, `schema` 1, `op_version` 1, and `op` and `args` below |
 | `props` | `@category`: `3800`, and any other key as for a grid |
@@ -59,7 +59,7 @@ Every coordinate, and an arc's centre plus or minus its radius, is at most 1,099
 
 Reading refuses what writing would not give, so one datum has one byte string: a kind other than the two; a level, placement or reference; a missing or wrong `@category`; a recipe of another owner, schema or version, or an operation of the other kind; arguments other than exactly the keys above; a value that is not stored text of the right kind in its one spelling (the old whole-millimetre `length:6000` reads as a length elsewhere but is not what is written here); a name that is not trimmed; a shape the rules refuse (a line of two equal points, an arc of no radius or no sweep, a coordinate past the limit, an angle outside 0 up to 360 degrees).
 
-Names are not checked when a document is read: the rules bind what commands write, and a document that somehow holds two grids of one name still reads. Two grids may not share a name and two named planes may not, without regard to case; a grid and a plane may. An ID is a grid's or a plane's, never both, and never another element's.
+Names are not checked when a document is read: the rules bind what commands write, and a document that somehow holds two grids of one name still reads. Two grids may not share a name and two named planes may not, compared exactly; a grid and a plane may. An ID is a grid's or a plane's, never both, and never another element's.
 
 ## What is derived from a datum
 

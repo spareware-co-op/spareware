@@ -39,9 +39,11 @@
 //! (construct-drawing's note) and the cut (the interim register) are both stand-ins for the
 //! kernel's own, behind the same types.
 
+use construct_api::cloud::detailing::Prepared;
 use construct_api::cloud::views::ElementStyle;
 use construct_api::cloud::views::{World, look_for as resolve_for, look_in};
 use construct_categories::{CategoryId, CategoryTable};
+use construct_detailing::{Settings, render};
 use construct_drawing::crop::clip;
 use construct_drawing::drawing::{Drawing, LineKind, Shape, ViewPoint};
 use construct_drawing::hatch::FillPatterns;
@@ -161,7 +163,8 @@ pub struct Drawn {
 pub trait Drawer: Send + Sync {
     /// The plan cut at the height `cut` above the project's zero, of `elements`, printed at
     /// `scale`, each category looking as `looks` says (`None`: as the project's object styles
-    /// say), cropped as `crop` says (`None`: not cropped).
+    /// say), over it the view's own detail items (`None`: none), cropped as `crop` says (`None`:
+    /// not cropped).
     ///
     /// # Errors
     ///
@@ -173,6 +176,7 @@ pub trait Drawer: Send + Sync {
         scale: Scale,
         elements: &[ToDraw],
         looks: Option<&dyn Looks>,
+        detail: Option<&Prepared>,
         crop: Option<PlanCrop<'_>>,
     ) -> Result<Drawn, String>;
 
@@ -354,6 +358,7 @@ impl<E: Engine + Send + 'static> Drawer for Kernel<E> {
         scale: Scale,
         elements: &[ToDraw],
         looks: Option<&dyn Looks>,
+        detail: Option<&Prepared>,
         crop: Option<PlanCrop<'_>>,
     ) -> Result<Drawn, String> {
         let defaults = Defaults::new();
@@ -383,6 +388,28 @@ impl<E: Engine + Send + 'static> Drawer for Kernel<E> {
                 pic.strokes
                     .extend(crop_strokes(&defaults, scale, view, &outline)?);
             }
+        }
+        if let Some(detail) = detail {
+            let shown = |category: CategoryId| {
+                looks.is_none_or(|l| {
+                    l.look(category, LineKind::Projected)
+                        .is_ok_and(|look| look.shown)
+                })
+            };
+            let settings = Settings {
+                scale,
+                lines: &defaults.lines,
+                fills: &defaults.fills,
+                own: detail.own_styles(),
+                library: detail.library(),
+                shown: &shown,
+            };
+            let drawn = render(&detail.items(), &settings, detail.faces());
+            pic.over = drawn.over;
+            skipped.extend(drawn.skipped.into_iter().map(|s| Skipped {
+                element: s.item.to_string(),
+                why: s.why,
+            }));
         }
         let bytes = Svg.write(&pic).map_err(|e| e.to_string())?;
         let svg = String::from_utf8(bytes).map_err(|e| e.to_string())?;

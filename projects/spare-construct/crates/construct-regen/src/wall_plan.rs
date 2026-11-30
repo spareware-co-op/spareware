@@ -141,7 +141,7 @@ fn reached(m: u128, dd: u128, target: (u128, u128)) -> bool {
 
 /// The nearest whole number to `o * c / sqrt(dd)`, a half away from zero, where `c * c <= dd`
 /// (so the answer is at most `|o|` in size) and `|o|`, `|c|` are within [`LIMIT`].
-fn nearest(o: i64, c: i64, dd: u128) -> i64 {
+pub(crate) fn nearest(o: i64, c: i64, dd: u128) -> i64 {
     let q = u128::from(o.unsigned_abs()).wrapping_mul(u128::from(c.unsigned_abs()));
     let two_q = q.wrapping_mul(2);
     let target = wide(two_q, two_q);
@@ -164,14 +164,14 @@ fn nearest(o: i64, c: i64, dd: u128) -> i64 {
     }
 }
 
-fn within(value: i64) -> Result<i64, GeometryError> {
+pub(crate) fn within(value: i64) -> Result<i64, GeometryError> {
     if value.unsigned_abs() > LIMIT.unsigned_abs() {
         return Err(too_big());
     }
     Ok(value)
 }
 
-fn add2(a: [i64; 2], b: [i64; 2]) -> Result<[i64; 2], GeometryError> {
+pub(crate) fn add2(a: [i64; 2], b: [i64; 2]) -> Result<[i64; 2], GeometryError> {
     let [ax, ay] = a;
     let [bx, by] = b;
     Ok([
@@ -180,7 +180,7 @@ fn add2(a: [i64; 2], b: [i64; 2]) -> Result<[i64; 2], GeometryError> {
     ])
 }
 
-fn less2(a: [i64; 2], b: [i64; 2]) -> Result<[i64; 2], GeometryError> {
+pub(crate) fn less2(a: [i64; 2], b: [i64; 2]) -> Result<[i64; 2], GeometryError> {
     let [ax, ay] = a;
     let [bx, by] = b;
     Ok([
@@ -190,7 +190,7 @@ fn less2(a: [i64; 2], b: [i64; 2]) -> Result<[i64; 2], GeometryError> {
 }
 
 /// `a x b`, the cross product of two plan vectors, each within twice [`LIMIT`].
-fn cross(a: [i64; 2], b: [i64; 2]) -> i128 {
+pub(crate) fn cross(a: [i64; 2], b: [i64; 2]) -> i128 {
     let [ax, ay] = a;
     let [bx, by] = b;
     // Each product is under 2^82 in size, so the difference is an i128.
@@ -487,7 +487,7 @@ fn wrap_of(value: Option<&Json>, count: usize) -> Result<Option<Wrap>, GeometryE
 }
 
 /// Whether every corner of `corners` turns left: a strictly convex polygon, counter-clockwise.
-fn convex(corners: &[[i64; 2]]) -> bool {
+pub(crate) fn convex(corners: &[[i64; 2]]) -> bool {
     let n = corners.len();
     n >= 3
         && (0..n).all(|at| {
@@ -566,7 +566,7 @@ fn joints(value: Option<&Json>, layers: &[Strip]) -> Result<Option<Joints>, Geom
 }
 
 /// A stored length's steps.
-fn stored_length(value: Option<&Json>, what: &str) -> Result<i64, GeometryError> {
+pub(crate) fn stored_length(value: Option<&Json>, what: &str) -> Result<i64, GeometryError> {
     let text = value.and_then(Json::as_str).ok_or_else(|| {
         fault(
             "MissingArgument",
@@ -583,7 +583,7 @@ fn stored_length(value: Option<&Json>, what: &str) -> Result<i64, GeometryError>
 }
 
 /// A point, `[x, y]` as two stored lengths.
-fn point(value: Option<&Json>, what: &str) -> Result<[i64; 2], GeometryError> {
+pub(crate) fn point(value: Option<&Json>, what: &str) -> Result<[i64; 2], GeometryError> {
     match value.and_then(Json::as_array).map(Vec::as_slice) {
         Some([x, y]) => Ok([stored_length(Some(x), what)?, stored_length(Some(y), what)?]),
         _ => Err(fault(
@@ -644,6 +644,69 @@ impl Layered {
             point(args.get("start"), "start")?,
             point(args.get("end"), "end")?,
         )?;
+        let Body {
+            height,
+            layers,
+            joined,
+            wrap,
+        } = Body::of(recipe)?;
+        Ok(Layered {
+            plan,
+            height,
+            layers,
+            joined,
+            wrap,
+        })
+    }
+
+    /// The offsets of its two finish faces: the exterior face of its first layer and the interior
+    /// face of its last.
+    #[must_use]
+    pub fn outer(&self) -> (i64, i64) {
+        outer_of(&self.layers)
+    }
+
+    /// How thick it is, in steps.
+    #[must_use]
+    pub fn thickness(&self) -> u64 {
+        let (a, b) = self.outer();
+        a.abs_diff(b)
+    }
+}
+
+/// The offsets of the two finish faces of `layers`: the exterior face of the first and the
+/// interior face of the last.
+#[must_use]
+pub fn outer_of(layers: &[Strip]) -> (i64, i64) {
+    (
+        layers.first().map_or(0, |l| l.exterior),
+        layers.last().map_or(0, |l| l.interior),
+    )
+}
+
+/// What a filled wall recipe holds besides its line: its height, its layers, its joined pieces
+/// and its wrapping, read and checked as [`Layered::of`] reads them. The curved wall
+/// ([`crate::arc`]) reads its own the same way, so the two cannot differ on a layer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Body {
+    /// How tall it is, from its base, in steps; above zero.
+    pub height: i64,
+    /// Its layers, from the exterior face to the interior face.
+    pub layers: Vec<Strip>,
+    /// Its layers' joined pieces, when filled.
+    pub joined: Option<Joints>,
+    /// Its wrapping, when it wraps anything.
+    pub wrap: Option<Wrap>,
+}
+
+impl Body {
+    /// The height, layers, joined pieces and wrapping of a filled wall recipe.
+    ///
+    /// # Errors
+    ///
+    /// As [`Layered::of`], for everything but the line.
+    pub fn of(recipe: &Recipe) -> Result<Body, GeometryError> {
+        let args = &recipe.args;
         let height = height(args.get("height"))?;
         let listed = match args.get("layers") {
             Some(Json::Array(listed)) => listed,
@@ -702,30 +765,12 @@ impl Layered {
         }
         let joined = joints(args.get(JOINS), &layers)?;
         let wrap = wrap_of(args.get(WRAP), layers.len())?;
-        Ok(Layered {
-            plan,
+        Ok(Body {
             height,
             layers,
             joined,
             wrap,
         })
-    }
-
-    /// The offsets of its two finish faces: the exterior face of its first layer and the interior
-    /// face of its last.
-    #[must_use]
-    pub fn outer(&self) -> (i64, i64) {
-        (
-            self.layers.first().map_or(0, |l| l.exterior),
-            self.layers.last().map_or(0, |l| l.interior),
-        )
-    }
-
-    /// How thick it is, in steps.
-    #[must_use]
-    pub fn thickness(&self) -> u64 {
-        let (a, b) = self.outer();
-        a.abs_diff(b)
     }
 }
 
