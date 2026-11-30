@@ -231,7 +231,7 @@ def run_gh(args: list[str]) -> str:
     """Run `gh` and return its output; a failed call is a GateError."""
     REQUESTS[0] += 1
     try:
-        done = subprocess.run(["gh", *args], capture_output=True, text=True, encoding="utf-8", timeout=GH_TIMEOUT, check=False)
+        done = subprocess.run(["gh", *args], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=GH_TIMEOUT, check=False)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise GateError(f"gh could not run: {one_line(error)}") from error
     if done.returncode != 0:
@@ -564,6 +564,8 @@ def main(argv: list[str], gh: Gh = run_gh, sleep: Callable[[float], None] = time
     deadline = clock() + READ_BUDGET
 
     def read(fn: Callable[[], T]) -> T:
+        if clock() > deadline:
+            raise GateError("the time for reading GitHub is spent")
         return retrying(fn, sleep, print, deadline, clock)
 
     try:
@@ -573,14 +575,14 @@ def main(argv: list[str], gh: Gh = run_gh, sleep: Callable[[float], None] = time
         if not pulls:
             print(f"No open pull request into {one_line(args.base)} has this commit as its head: nothing to judge.")
             return 0
-        if args.pr and not args.late:
+        if not args.late:  # every judging, not only a pull request's own event (main, 1 Dec review)
             read(lambda: post_status(args.repo, args.sha, "pending", "Waiting for the other checks", url, gh))
         verdict = read(
             lambda: evaluate(args.repo, args.sha, own, required, conclusion=args.conclusion, full_look=bool(args.pr), grace=args.grace, grace_over=args.late, now=clock(), gh=gh)
         )
         read(lambda: post_status(args.repo, args.sha, verdict.state, describe(verdict), url, gh))
-    except GateError as error:
-        print(annotation("error", str(error)))
+    except Exception as error:  # any error, not only a failed read (main, 1 Dec review)
+        print(annotation("error", one_line(str(error) or type(error).__name__)))
         # Never leave an older success standing: say the checks could not be read (a few tries, outside the budget).
         try:
             retrying(lambda: post_status(args.repo, args.sha, "failure", f"Could not read the checks, re-run this: {one_line(error)}", url, gh), sleep, print, clock() + 90, clock)

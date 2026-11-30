@@ -571,7 +571,7 @@ class Main(unittest.TestCase):
         gh = self.passing(pulls=[pr_row(7), pr_row(8)])
         code, text = self.go(gh, "--conclusion", "success", "--run-event", "pull_request")
         self.assertEqual(code, 0, text)
-        self.assertEqual([p["state"] for p in gh.posts], ["success"])  # two pull requests, one status
+        self.assertEqual([p["state"] for p in gh.posts], ["pending", "success"])  # two pull requests, one status
         self.assertIn("#7, #8", text)
 
     def test_a_closed_pull_request_is_not_judged(self) -> None:
@@ -667,6 +667,43 @@ class Main(unittest.TestCase):
         self.assertLess(gate.READ_BUDGET + 3 * gate.GH_TIMEOUT + 90 + gate.GH_TIMEOUT, 15 * 60)  # the job's cap
         self.assertEqual(gh.posts[-1]["state"], "failure")
         self.assertEqual(waited[:3], [5, 10, 20])
+
+    def test_any_error_sets_failure_not_only_a_failed_read(self) -> None:
+        # An error that is not a GateError (here text GitHub sent that is not valid) must not leave an older success.
+        base = self.passing(pull=pr_row())
+
+        def gh(args: list[str]) -> str:
+            if any("/check-runs" in a or "/actions/runs?" in a for a in args):
+                raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+            return base(args)
+
+        code, text = self.go(gh, "--pr", "7")
+        self.assertEqual(code, 1, text)
+        self.assertEqual(base.posts[-1]["state"], "failure")
+        self.assertIn("re-run this", base.posts[-1]["description"])
+
+    def test_a_finished_workflow_sets_pending_before_it_reads(self) -> None:
+        # The judging after any workflow finishes sets pending first, so an older success never stands while it reads.
+        gh = self.passing(pulls=[pr_row()])
+        self.go(gh, "--conclusion", "success", "--run-event", "pull_request")
+        self.assertEqual(gh.posts[0]["state"], "pending")
+
+    def test_the_budget_is_checked_before_every_read_not_only_after_a_failure(self) -> None:
+        # Slow answers that succeed must not carry the job past its budget.
+        now = [T0_EPOCH]
+        base = self.passing(pull=pr_row())
+
+        def gh(args: list[str]) -> str:
+            now[0] += gate.READ_BUDGET / 2 + 1  # every answer is slow but arrives
+            return base(args)
+
+        import contextlib
+        import io
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = gate.main([*self.ARGS, "--required", str(self.required), "--pr", "7"], gh=gh, sleep=lambda s: None, clock=lambda: now[0])
+        self.assertEqual(code, 1)
+        self.assertEqual(base.posts[-1]["state"], "failure")
 
     def test_when_the_failure_cannot_be_set_either_the_job_fails_loudly(self) -> None:
         gh = self.passing(pull=pr_row(), fail_first=1000)
