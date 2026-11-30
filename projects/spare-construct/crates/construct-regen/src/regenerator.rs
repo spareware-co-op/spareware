@@ -1288,7 +1288,9 @@ impl Across {
 /// How high an element stood by its built row: its body's box (whole millimetres in its own frame,
 /// its base at the row's elevation), a millimetre wider each way, so that it takes in at least
 /// every height its outline stood at. `None` for one that did not build (it bounded no room) or
-/// stands on no level.
+/// stands on no level. The widening only chooses which levels' rooms are found again
+/// (`rooms_around` adds each level a span reaches and drops none), so it can find again more
+/// rooms than needed, never fewer, and no result changes: a room is found by the search alone.
 fn built_span(row: &BuiltElement) -> Option<Span> {
     let BuiltResult::Shape { bounds, .. } = &row.result else {
         return None;
