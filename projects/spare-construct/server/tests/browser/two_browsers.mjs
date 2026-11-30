@@ -8398,5 +8398,139 @@ check(!lgAfter.held && !lgAfter.drawn, `when the held record comes, Anna's page 
 await anna.unroute(`**/record/${lgHash}`, lgHold);
 await anna.waitForSelector('#saved[data-state="live"]');
 }
+
+console.log('\n   A wall dragged while the server answers slowly');
+// A drag is an entry for each move, and each entry has every element that reads records filled
+// again by the server. On a busy computer each filling comes late; a page that asked for every
+// element again on every move queued all of them, and the room's last filling, the one the page
+// keeps, came after the 30 s wait (issue #1404, Ben's page after his drag in the rooms section).
+// Here Ben's page is answered as by a server that fills one element at a time, 500 ms each, while
+// he drags Level 2's partition east: the west room grows, and his page tags it with the server's
+// new area within the usual wait. Anna's page is answered as usual.
+{
+const slModel = '/api/projects/example-1/models/arch-model';
+const slAsAnna = (path) => anna.evaluate((url) => fetch(url).then((r) => r.json()), `${slModel}/${path}`);
+const slTag = (id, part) => `#pv-canvas g.room-tag[data-room-tag="${id}"] text.${part}`;
+const slTagIs = (page, id, part, text) =>
+  page.waitForFunction(([selector, want]) => document.querySelector(selector)?.textContent === want, [slTag(id, part), text]);
+for (const page of [anna, ben]) {
+  await page.keyboard.press('Escape');
+  await page.click('#browser [data-act="view"][data-a="l2"]');
+  await page.waitForSelector('#pv-canvas g.element[data-id="W-205"]');
+}
+const slBefore = (await slAsAnna('filled/RB-1')).room.area;
+for (const page of [anna, ben]) await slTagIs(page, 'RB-1', 'room-area', slBefore);
+// One filling at a time for Ben's page: each ask waits its turn, 500 ms after the one before.
+let slTurn = Promise.resolve();
+let slAsked = 0;
+const slOneAtATime = (route) => {
+  slAsked += 1;
+  slTurn = slTurn
+    .then(() => new Promise((done) => setTimeout(done, 500)))
+    .then(() => route.continue())
+    .catch(() => {});
+};
+await ben.route('**/filled/**', slOneAtATime);
+await ben.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+await drag(ben, 'W-205', 25, 0);
+await ben.mouse.up();
+await ben.waitForFunction(() => window.spare.pending.length === 0);
+let slAfter = null;
+for (let tries = 0; tries < 80 && !slAfter; tries += 1) {
+  const view = await slAsAnna('filled/RB-1');
+  if (view.room?.area && view.room.area !== slBefore) slAfter = view.room.area;
+  else await anna.waitForTimeout(100);
+}
+check(
+  slAfter !== null && Number.parseFloat(slAfter) > Number.parseFloat(slBefore),
+  `Ben drags the partition east: the server gives the west room ${slAfter}, more than ${slBefore}`,
+);
+const slShown = await slTagIs(ben, 'RB-1', 'room-area', slAfter).then(
+  () => true,
+  () => false,
+);
+check(
+  slShown,
+  `with his page's fillings answered one at a time, 500 ms each, Ben's page tags the west room with the server's ${slAfter} (it asked for ${slAsked} fillings)`,
+);
+await ben.unroute('**/filled/**', slOneAtATime);
+await slTagIs(anna, 'RB-1', 'room-area', slAfter);
+pass("and Anna's page tags it so too");
+await ben.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+await ben.waitForFunction(() => !window.spare.claims.has('W-205'));
+}
+
+console.log('\n   A shape that cannot be had lets the next ask run');
+// A piece is asked for again by each entry, one ask out at a time; an entry applied while the ask
+// is out has it ask once more when it comes back. If the ask fails (here the server's stored shape
+// for the wall comes back with an error), the newer ask must still run: it was dropped, and the wall
+// stayed stale, not compared, until some later entry asked again. The page is a viewer's, which
+// cannot build and asks the server for stored shapes; it is held at its first ask for the wall's
+// shape while Anna drags the partition, and let go with an error once every entry has reached it.
+{
+const rfViewer = await signIn('anna', '**/shapes/**');
+check(await rfViewer.evaluate(() => window.spare.viewing), 'a page that cannot build shapes loads, and asks the server for the shapes it draws');
+for (const page of [anna, rfViewer]) {
+  await page.keyboard.press('Escape');
+  await page.click('#browser [data-act="view"][data-a="l2"]');
+  await page.waitForSelector('#pv-canvas g.element[data-id="W-205"]');
+}
+let rfAsks = 0;
+let rfLetGo = () => {};
+const rfHeld = new Promise((done) => {
+  rfLetGo = done;
+});
+await rfViewer.route(/\/shape\/W-205\?/, async (route) => {
+  rfAsks += 1;
+  if (rfAsks > 1) {
+    await route.continue();
+    return;
+  }
+  await rfHeld;
+  await route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"the shape cannot be had"}' });
+});
+const rfPending = () => anna.waitForFunction(() => window.spare.pending.length === 0);
+const rfServerHead = () => anna.evaluate(() => fetch('/api/projects/example-1').then((r) => r.json()).then((project) => project.head));
+const rfPiece = () =>
+  rfViewer.evaluate(() => {
+    const piece = window.spare.elements.get('W-205');
+    return { filling: piece.filling, stale: piece.stale, asked: piece.asked };
+  });
+// Anna drags the partition east. The page's first ask for the wall's shape comes to the route, and
+// is held there.
+await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+await drag(anna, 'W-205', 25, 0);
+await anna.mouse.up();
+await rfPending();
+for (let tries = 0; tries < 900 && rfAsks === 0; tries += 1) await anna.waitForTimeout(100);
+const rfAtHold = await rfPiece();
+// Then she drags it back: the entries come while the first ask is held, and move the ask on.
+await drag(anna, 'W-205', -25, 0);
+await anna.mouse.up();
+await rfPending();
+const rfHead = await rfServerHead();
+await rfViewer.waitForFunction((head) => window.spare.head >= head, rfHead);
+const rfWhile = await rfPiece();
+check(
+  rfAsks === 1 && rfAtHold.filling && rfWhile.filling && rfWhile.stale && rfWhile.asked > rfAtHold.asked,
+  `the page's first ask for the wall's shape is held, and entries since have moved its ask on (asks sent: ${rfAsks}; filling: ${rfWhile.filling}; asked: ${rfAtHold.asked}, then ${rfWhile.asked})`,
+);
+rfLetGo();
+let rfAfter = null;
+for (let tries = 0; tries < 600 && !(rfAfter && !rfAfter.filling); tries += 1) {
+  rfAfter = await rfViewer.evaluate(() => {
+    const piece = window.spare.elements.get('W-205');
+    return { filling: piece.filling, stale: piece.stale };
+  });
+  if (rfAfter.filling) await rfViewer.waitForTimeout(100);
+}
+check(
+  rfAsks > 1 && !rfAfter.stale,
+  `the first ask fails with an error, and the newer ask runs: the wall's shape is asked for again and the wall is no longer stale (asks sent: ${rfAsks}; stale: ${rfAfter.stale})`,
+);
+await rfViewer.context().close();
+await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+await anna.waitForFunction(() => !window.spare.claims.has('W-205'));
+}
 await browser.close();
 console.log('\nThe browser checks passed.');
