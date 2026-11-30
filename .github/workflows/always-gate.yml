@@ -42,8 +42,8 @@ name: All checks gate
 # every pull request); the run prints its count.
 
 on:
-  pull_request_target:
-    branches: [main]
+  pull_request:
+    branches: [proof/gate4-base]
     types: [opened, reopened, synchronize, edited, ready_for_review, labeled, unlabeled]
   merge_group:
 
@@ -60,7 +60,7 @@ concurrency:
 jobs:
   gate:
     name: All checks pass
-    if: github.event_name == 'pull_request_target'
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 355
     steps:
