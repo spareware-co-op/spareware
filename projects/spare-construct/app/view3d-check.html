@@ -13,7 +13,8 @@
   example `python -m http.server` there) and open projects/spare-construct/app/view3d-check.html.
   The page ends with PASS or FAIL (`window.passed`, `window.failures`, and the page's title): it fails on
   any pixel that differs, with the library's per-frame sort off in both views (why, in compare.js); each
-  case also prints `sorted_pixels_differing`, both drawn with the sort on as the page draws, not judged.
+  case is also drawn with the sort on, as the page draws: a pixel may then differ from the reference's only where
+  the reference's own picture depends on the order (`sorted.ties`), and the page fails on any other (`sorted.outside`).
 -->
 <html lang="en">
 <head>
@@ -40,7 +41,7 @@ import * as THREE from 'three';
 import init, { build } from './pkg/construct_shapes.js';
 import { elementMeshes } from './view3d.js';
 import { measure } from './core/view3d/measure.js';
-import { referenceView as before } from './core/view3d/compare.js';
+import { referenceView as before, storeOrder, outsideTies } from './core/view3d/compare.js';
 
 await init();
 
@@ -119,14 +120,15 @@ function layeredShape(body, length, layers, height) {
   });
   return { body, bounds: { min: [0, 0, 0], max: [length, across, height] }, displays: [{ mesh: { positions, indices }, parts }] };
 }
-function layeredBlock(n) {
+function layeredBlock(n, backwards = false) {
   // n by n walls of five layers (two gypsum, a frame, a cavity, a cladding) in three materials: four
   // shapes (walls of equal length share one), each drawn in two or three paints.
   const all = [];
   for (let i = 0; i < n; i += 1) {
     for (let j = 0; j < n; j += 1) {
       const length = 4000 + (i % 4) * 500;
-      const layers = [['gypsum', 13], ['frame', 90], ['gypsum', 13], ['cladding', 20], ['gypsum', 6]];
+      // The paints are made in the order gypsum, frame, cladding: `backwards` first uses them against the order of their ids.
+      const layers = backwards ? [['cladding', 20], ['frame', 90], ['gypsum', 13], ['gypsum', 6], ['frame', 40]] : [['gypsum', 13], ['frame', 90], ['gypsum', 13], ['cladding', 20], ['gypsum', 6]];
       all.push({ el: { id: `L-${i}.${j}`, kind: 'wall', level: 1, placement: { x: i * 5000, y: j * 1800, z: 0 } }, shape: layeredShape(`layered-${i % 4}`, length, layers, 2700) });
     }
   }
@@ -150,7 +152,8 @@ function stage(make, label, target) {
   renderer.setSize(W, H);
   renderer.domElement.title = label;
   document.getElementById('views').append(renderer.domElement);
-  const paint = (c) => new THREE.MeshLambertMaterial({ color: new THREE.Color(c), side: THREE.DoubleSide });
+  // As the page makes them (single sided): each view sets what it draws with, so a view that forgot a side shows.
+  const paint = (c) => new THREE.MeshLambertMaterial({ color: new THREE.Color(c) });
   const paints = { wall: paint('#6b6b66'), door: paint('#2f6fb3'), other: paint('#c9c6bd') };
   // A material's paint for a part of a shape (a layer of a wall); a material with none takes its element's.
   const layerPaints = { gypsum: paint('#e8e4d8'), frame: paint('#a8855a'), cladding: paint('#4f6b5c') };
@@ -219,6 +222,9 @@ const cases = [
   // the store draws them part by part, the view now draws three items a wall, and the picture must be the same.
   ['A block of 12 by 12 walls of five layers in three materials (144 walls)', layeredBlock(12), { camera: [-8000, 22000, 34000], look: [32000, 0, 10000] }],
   ['The same walls put in 20 at a time and their shapes replaced twice', layeredBlock(12), { camera: [-8000, 22000, 34000], look: [32000, 0, 10000] }, { chunk: 20, churn: 2 }],
+  // Walls whose layers first use the paints against the order of their ids: the store holds a batch for each in the order used,
+  // the library draws them by id, and the reference by id: the picture must be the same.
+  ['Walls whose layers first use the paints against the order of their ids', layeredBlock(12, true), { camera: [-8000, 22000, 34000], look: [32000, 0, 10000] }, { chunk: 20, churn: 2 }],
   // The scene store grows its batches and packs their gaps: the same block put in 50 at a time, and every
   // shape replaced three times (a body renamed, so each is stored again and the old one deleted), must
   // still draw as the block does.
@@ -227,30 +233,39 @@ const cases = [
 const lines = [];
 const results = [];
 for (const [label, pieces, target, how = {}] of cases) {
-  const old = stage(before, `${label}: before`, target);
+  // The reference draws its items in the order the store holds the same parts (compare.js), set before each of its frames.
+  const order = { at: () => 0 };
+  const old = stage((three, paints, partPaint) => before(three, paints, partPaint, (id, n) => order.at(id, n)), `${label}: before`, target);
   const now = stage(elementMeshes, `${label}: after`, target);
   for (let n = how.chunk ?? pieces.length; n < pieces.length; n += how.chunk) now.view.update(pieces.slice(0, n));
   for (let round = 0; round < (how.churn ?? 0); round += 1) {
     now.view.update(pieces.map((piece) => ({ ...piece, shape: { ...piece.shape, body: `${piece.shape.body}~${round}` } })));
   }
-  const a = old.frame(pieces);
   const b = now.frame(pieces);
+  order.at = storeOrder(now.view.store);
+  const a = old.frame(pieces);
   const d = diff(a.pixels, b.pixels);
+  const tied = (moving) => {
+    // With the sort on, as the page draws: a pixel may differ only where the reference's own picture depends on the order.
+    const j = outsideTies(moving.off, moving.referenceOn, moving.viewOn, W);
+    return { ties: j.ties, differing: j.differing, outside: j.outside, where: j.where };
+  };
   const r = { label, elements: pieces.length, multi_draw: now.multi,
     before: { draws: a.draws, calls: a.calls, triangles: a.triangles, update_ms: a.update_ms, held: a.held },
     after: { draws: b.draws, calls: b.calls, triangles: b.triangles, update_ms: b.update_ms, held: b.held },
     pixels_differing: d.differ, largest_difference: d.most, differing_at: d.where, pixels: W * H,
-    // Informational, not judged: both drawn with the library's per-frame sort on, as the page runs it.
-    sorted_pixels_differing: diff(old.frame(pieces, true).pixels, now.frame(pieces, true).pixels).differ };
+    sorted: tied({ off: a.pixels, referenceOn: old.frame(pieces, true).pixels, viewOn: now.frame(pieces, true).pixels }) };
   // One wall moved 50 mm: the view before the store builds everything again, the store writes one matrix.
   const first = pieces.findIndex((piece) => piece.el.kind === 'wall');
   const moved = pieces.map((piece, i) => (i === first ? { ...piece, el: { ...piece.el, placement: { ...piece.el.placement, x: piece.el.placement.x + 50 } } } : piece));
-  const a2 = old.frame(moved);
   const b2 = now.frame(moved);
-  const d2 = diff(a2.pixels, b2.pixels);
   const wrote = now.view.store.inspect().last;
+  order.at = storeOrder(now.view.store);
+  const a2 = old.frame(moved);
+  const d2 = diff(a2.pixels, b2.pixels);
   r.moved = { before_update_ms: a2.update_ms, after_update_ms: b2.update_ms, matrices_written: wrote.matrices, elements_written: wrote.elements,
-    slots_added: wrote.instancesAdded, shapes_added: wrote.shapesAdded, pixels_differing: d2.differ, largest_difference: d2.most };
+    slots_added: wrote.instancesAdded, shapes_added: wrote.shapesAdded, pixels_differing: d2.differ, largest_difference: d2.most,
+    sorted: tied({ off: a2.pixels, referenceOn: old.frame(moved, true).pixels, viewOn: now.frame(moved, true).pixels }) };
   results.push(r);
   lines.push(JSON.stringify(r));
 }
@@ -281,6 +296,9 @@ const failures = [];
 for (const r of results) {
   if (r.pixels_differing !== undefined && (r.pixels_differing > 0 || r.moved.pixels_differing > 0)) {
     failures.push(`${r.label}: ${r.pixels_differing} pixels differ, ${r.moved.pixels_differing} after one wall moved`);
+  }
+  for (const [what, sorted] of r.sorted ? [['', r.sorted], [' after one wall moved', r.moved.sorted]] : []) {
+    if (sorted.outside > 0) failures.push(`${r.label}: with the sort on, ${sorted.outside} pixels${what} differ outside the reference's order-dependent ones (${sorted.ties} ties)`);
   }
   if (r.store_pixels_differing !== undefined && r.store_pixels_differing >= r.before_pixels_differing) {
     failures.push(`${r.label}: the store differs in ${r.store_pixels_differing} pixels, the view before the store in ${r.before_pixels_differing}`);

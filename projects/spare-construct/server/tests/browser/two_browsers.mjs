@@ -613,9 +613,11 @@ async function storeChecks(THREE, elementMeshes) {
 // --- the 3D store's checks, end ---
 
 // The 3D view's pictures (app/core/view3d/compare.js, piece A117): the elements drawn by the view and by a
-// reference view that holds an item for every part with corners of its own, from the same camera, must be
-// the same pixels, in a canvas of its own in Anna's page (so in the test's browser, which draws in
-// software). Self-contained, like storeChecks, so that it runs inside the page (`pictureChecks.toString()`).
+// reference view that holds an item for every part with corners of its own, from the same camera, in a
+// canvas of its own in Anna's page (so in the test's browser, which draws in software). With the library's
+// per-frame sort off every pixel must be equal; with it on, as the page draws, a pixel may differ only
+// where the reference's own picture depends on the draw order. Self-contained, like storeChecks, so that
+// it runs inside the page (`pictureChecks.toString()`).
 async function pictureChecks(THREE, elementMeshes, compare) {
   const results = [];
   const check = (ok, label) => results.push({ ok: Boolean(ok), label });
@@ -655,13 +657,17 @@ async function pictureChecks(THREE, elementMeshes, compare) {
     }
     return out;
   };
-  const walls = (n) => {
+  // Walls of layers in three materials; the paints are made in the order gypsum, frame, cladding, so the
+  // default layers first use them in the order of their ids and `backwards` first uses them against it.
+  const walls = (n, backwards = false) => {
     const out = [];
-    const layers = [['gypsum', 13], ['frame', 90], ['gypsum', 13], ['cladding', 20], ['gypsum', 6]];
+    const layers = backwards
+      ? [['cladding', 20], ['frame', 90], ['gypsum', 13], ['gypsum', 6], ['frame', 40]]
+      : [['gypsum', 13], ['frame', 90], ['gypsum', 13], ['cladding', 20], ['gypsum', 6]];
     for (let i = 0; i < n; i += 1) for (let j = 0; j < n; j += 1) out.push(piece(`l${i}.${j}`, 'wall', i * 5000, j * 1800, layered(`layered-${i % 4}`, 4000 + (i % 4) * 500, layers, 2700)));
     return out;
   };
-  const renamed = (pieces, round) => pieces.map((p) => ({ ...p, shape: { ...p.shape, body: `${p.shape.body}~${round}` } }));
+  const renamed = (pieces, round, every = 1) => pieces.map((p, i) => (i % every === 0 ? { ...p, shape: { ...p.shape, body: `${p.shape.body}~${round}` } } : p));
   const moved = (pieces) => pieces.map((p, i) => (i === 0 ? { ...p, el: { ...p.el, placement: { ...p.el.placement, x: p.el.placement.x + 50 } } } : p));
   const rooming = { camera: [-20000, 60000, 90000], look: [35000, 0, 25000] };
   const walling = { camera: [-8000, 22000, 34000], look: [32000, 0, 10000] };
@@ -669,6 +675,8 @@ async function pictureChecks(THREE, elementMeshes, compare) {
     const r = compare(THREE, elementMeshes, steps, target);
     check(r.drawn > 1000, `${label}: something is drawn (${r.drawn} pixels)`);
     check(r.differing === 0, `${label}: every pixel equal (${r.differing} differ, largest ${r.largest} of 255${r.differing ? `, first at ${JSON.stringify(r.where.slice(0, 3))}` : ''})`);
+    const s = r.sorted;
+    check(s.outside === 0, `${label}: with the sort on, no difference outside the reference's own order-dependent pixels (${s.differing} differ, ${s.ties} are ties, ${s.outside} outside${s.outside ? `, first at ${JSON.stringify(s.where.slice(0, 3))}` : ''})`);
   };
   const a = rooms(5);
   same('walls and doors that overlap them', [a], rooming);
@@ -678,6 +686,11 @@ async function pictureChecks(THREE, elementMeshes, compare) {
   same('walls of five layers in three materials, the layers of a paint joined', [b], walling);
   same('the same, put in 12 at a time and its shapes replaced twice', [b.slice(0, 12), b.slice(0, 24), b, renamed(b, 0), renamed(b, 1)], walling);
   same('the same, one wall moved after the first picture', [b, moved(b)], walling);
+  same('the same, every third shape replaced (the slots freed are given out again)', [b, renamed(b, 0, 3), renamed(renamed(b, 0, 3), 1, 2)], walling);
+  same('the same, every third wall put in after the others', [b.filter((_, i) => i % 3 !== 0), b], walling);
+  const c = walls(8, true);
+  same('walls whose layers first use the paints against the order of their ids', [c], walling);
+  same('the same, put in 12 at a time and its shapes replaced twice', [c.slice(0, 12), c.slice(0, 24), c, renamed(c, 0), renamed(c, 1)], walling);
   return results;
 }
 
@@ -790,11 +803,11 @@ const storeResults = await anna.evaluate(
 check(storeResults.length > 20, `the 3D store's own checks ran in the page (${storeResults.length} of them)`);
 for (const { ok, label } of storeResults) check(ok, `the 3D store: ${label}`);
 // The pictures (pictureChecks, above): the view's pixels against a reference view that holds an item for
-// every part, drawn from the same camera in a canvas of its own: none may differ.
+// every part, drawn from the same camera in a canvas of its own: none may differ (with the sort on, none outside ties).
 const pictureResults = await anna.evaluate(
   `(async () => { const THREE = await import('three'); const { elementMeshes } = await import('/view3d.js'); const { compare } = await import('/core/view3d/compare.js'); return (${pictureChecks.toString()})(THREE, elementMeshes, compare); })()`,
 );
-check(pictureResults.length === 12, `the 3D view's picture checks ran in the page (${pictureResults.length} of them)`);
+check(pictureResults.length === 30, `the 3D view's picture checks ran in the page (${pictureResults.length} of them)`);
 for (const { ok, label } of pictureResults) check(ok, `the 3D picture: ${label}`);
 
 console.log('\n   Shapes built here and on the server');

@@ -39,6 +39,11 @@
 // feeder. Nothing here is rebuilt while the 3D view is hidden: the viewport only asks a feeder to feed
 // while it is shown.
 //
+// The batches are drawn by the library in the order of their paints' ids, not the order they were made in
+// (it sorts opaque objects by material id); items in a batch by their distance from the camera, or, with its
+// per-frame sort off, in the order of their instance numbers (a freed number is given out again, smallest
+// first). Nothing here depends on either order: a face drawn first wins a tie, and which one is arbitrary.
+//
 // While the library's per-frame sort and per-item test are on (its default, which piece A120
 // switches off), it rebuilds the list of what to draw every frame, so slots may change at any time.
 
