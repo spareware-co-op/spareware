@@ -28,7 +28,7 @@ use construct_model::keys::Place;
 use construct_model::rows::{BuiltElement, BuiltResult, Model, Reads};
 use construct_params::{Area, Choice, Definition, Holder, Kind, Length, ProjectParams, Value};
 use construct_regen::parameters::{self, At, Context, TYPE_KEY};
-use construct_regen::regenerator::Regenerator;
+use construct_regen::regenerator::{Pass, Regenerator};
 use construct_regen::stand_in::Boxes;
 use construct_regen::wall_plan::Layered;
 use construct_regen::walls::{self, type_arg};
@@ -1269,4 +1269,61 @@ async fn a_bulkhead_hanging_from_above_does_not_bound_a_room() {
     );
     assert_eq!(area(&stack.room(&kitchen).await), Ok(mm2(1800 * 2800)));
     assert!(stack.reads("R-1").await.contains(&"W-B".to_owned()));
+}
+
+/// The body a pass built room `id` to, if it built it again.
+fn built_again(pass: &Pass, id: &str) -> Option<Id> {
+    pass.bodies
+        .get(&i(DOCUMENT))
+        .and_then(|bodies| bodies.get(&i(id)))
+        .cloned()
+}
+
+/// Job 6.3c (piece A108): how high a wall stood, read from its built row, is widened by a
+/// millimetre each way, so a room may be found again that the wall never reached; what it is
+/// found to be does not change. A wall on L-0 4200 mm high stops at the height L-1's rooms are
+/// found at (3000 + 1200 mm), so it does not stand there. Moved by a regenerator that holds its
+/// outline (its span 0 to 4200 mm), the room on L-1 is not built again; moved by one that holds
+/// nothing (a server just started), its built row's span reaches 4201 mm, past L-1's height, and
+/// the room is built again for that alone: to the same body, its built and `reads` rows as they
+/// were.
+#[tokio::test]
+async fn a_room_found_again_only_for_a_built_rows_widened_span_is_unchanged() {
+    let mut stack = Stack::new().await;
+    for wall in [
+        wall_on("L-1", 0, "W-S", [0, 0], [4000, 0], 2700),
+        wall_on("L-1", 0, "W-E", [4000, 0], [4000, 3000], 2700),
+        wall_on("L-1", 0, "W-N", [4000, 3000], [0, 3000], 2700),
+        wall_on("L-1", 0, "W-W", [0, 3000], [0, 0], 2700),
+        wall_on("L-0", 0, "W-X", [1000, 500], [1000, 2500], 4200),
+    ] {
+        stack.put(&wall).await;
+    }
+    stack.put(&room_on("L-1", "R-1", [2000, 1000])).await;
+    let before = stack.built("R-1").await;
+    let reads = stack.reads("R-1").await;
+    let BuiltResult::Shape { body, .. } = &before.result else {
+        panic!("R-1 builds: {:?}", before.result);
+    };
+    assert!(!reads.contains(&"W-X".to_owned()));
+
+    // Moved by the regenerator that holds its outline: the wall is built again, the room is not.
+    stack
+        .put(&wall_on("L-0", 0, "W-X", [1200, 500], [1200, 2500], 4200))
+        .await;
+    let held = stack.regen.catch_up(&i(PROJECT)).await.unwrap();
+    assert!(built_again(&held, "W-X").is_some());
+    assert_eq!(built_again(&held, "R-1"), None);
+
+    // Moved by a regenerator that holds nothing: the room is built again, to what it was.
+    stack.regen = Regenerator::new(stack.store.clone(), MemoryFiles::default(), Arc::new(Boxes))
+        .with_bounds(bounds());
+    stack
+        .put(&wall_on("L-0", 0, "W-X", [1400, 500], [1400, 2500], 4200))
+        .await;
+    let fresh = stack.regen.catch_up(&i(PROJECT)).await.unwrap();
+    assert!(built_again(&fresh, "W-X").is_some());
+    assert_eq!(built_again(&fresh, "R-1").as_ref(), Some(body));
+    assert_eq!(stack.built("R-1").await, before);
+    assert_eq!(stack.reads("R-1").await, reads);
 }
