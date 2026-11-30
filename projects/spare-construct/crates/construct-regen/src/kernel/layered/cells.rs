@@ -184,10 +184,11 @@ impl Cutting<'_> {
         }
         // A corner twice in a row is one; the side ending at it is the first's.
         out.dedup_by(|later, first| later.0 == first.0);
-        if out.len() > 1 && out.first().map(|c| c.0) == out.last().map(|c| c.0) {
-            if let (Some((_, on)), Some(first)) = (out.pop(), out.first_mut()) {
-                first.1 = on;
-            }
+        if out.len() > 1
+            && out.first().map(|c| c.0) == out.last().map(|c| c.0)
+            && let (Some((_, on)), Some(first)) = (out.pop(), out.first_mut())
+        {
+            first.1 = on;
         }
         Ok(out)
     }
