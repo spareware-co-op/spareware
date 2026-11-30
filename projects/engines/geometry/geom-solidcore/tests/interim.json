@@ -337,6 +337,20 @@
     },
     {
       "program": "spare-construct",
+      "place": "construct-slabs' Grid::tiles, a ceiling grid turned to an angle other than 0 or 90 degrees",
+      "operation": "the whole and cut tiles of a ceiling's grid pattern (its read-only ceiling.tiles and ceiling.tiles-cut, the Ceilings schedule's)",
+      "answered_by": "refused by name before anything is counted (SlabError::BadGrid: a turned grid's tiles are not counted exactly yet), by Spare Construct's own code with no engine: a turned grid's lines run at a sine and a cosine, off the length grid's rationals; the pattern is kept in the record, drawn by the page and handed on as it is",
+      "pinned_by": {
+        "file": "projects/spare-construct/crates/construct-slabs/tests/ceilings.rs",
+        "test": "a_turned_grid_is_kept_and_refused_a_count_by_name"
+      },
+      "known_faults": [
+        "a ceiling whose grid is turned to any angle but 0 or 90 degrees reads back its tile counts with no value"
+      ],
+      "replaced_by": "plan job 14.18 (turned ceiling grids): the turned grid's lines put on the grid by construct-dimensions' trig, each point the nearest step with its bound proved, as a curved wall's are, and its tiles counted exactly as a grid at 0 or 90 degrees is, with the same tests"
+    },
+    {
+      "program": "spare-construct",
       "place": "construct-openings' Outline, a curved edge of a floor opening's or a shaft's outline",
       "operation": "opening.floor or shaft with a curved outline",
       "answered_by": "refused before any engine is asked (CurvedOutline, naming the opening or shaft): the engine seam's extrusion takes polygons only",

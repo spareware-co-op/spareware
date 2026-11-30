@@ -32,16 +32,16 @@
 //! `grid`: `width` and `depth` are a tile's size along the pattern's x and y axes (typed
 //! lengths), `origin` a point a grid line goes through (the lower left corner of the outline's
 //! bounding box when left out), `angle` whole degrees from 0 up to 180 (default `0`). A turned
-//! grid (any angle but 0 and 90) is kept and drawn, and its tiles are not counted until the
-//! kernel's exact rotation lands (construct-slabs' `tiles`, the interim register).
+//! grid (any angle but 0 and 90) is kept and drawn, and its tiles are not counted until plan job
+//! 14.18 counts them (construct-slabs' `tiles`, a row of the interim register).
 //!
 //! `ceiling.create`: `level` is the level the ceiling's exposed face stands over (its ID),
 //! `offset` above it. The record: kind `ceiling`, its type and category, its tie, and the recipe
 //! `construct/ceiling` as construct-slabs' `ceiling_recipe` writes it. Refused: an element of that
 //! ID, a type the document lacks, a type of another category or one without layers, no level or
-//! one not in the model, an outline construct-slabs refuses (the loop and the edge named), an area
-//! that is no whole number of square grid steps, and anything the builders would refuse, in their
-//! words.
+//! one not in the model, an outline construct-slabs refuses (the loop and the edge named), and
+//! anything the builders would refuse, in their words. Every outline's area is held exactly, half
+//! square steps and all (piece A103).
 //!
 //! The generic commands do not go behind these ([`generic_rules`]): `element.create` of a
 //! ceiling, `element.set` of a ceiling's recipe, `type.create` of a ceilings type and

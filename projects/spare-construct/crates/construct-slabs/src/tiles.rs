@@ -14,10 +14,11 @@
 //!
 //! Interim: only an angle that is a multiple of 90 degrees (0 or 90) is counted. A turned grid's
 //! lines are not on the length grid's rationals (their direction is a sine and a cosine), so its
-//! count needs the kernel's exact rotation; [`Grid::tiles`] refuses it by name
+//! count needs its lines put on the grid with a proved bound; [`Grid::tiles`] refuses it by name
 //! ([`SlabError::BadGrid`]) until then, and the pattern is kept, drawn by the page and handed on
-//! as it is. This is a row of the interim register: the kernel's exact rotation of a plane
-//! pattern replaces it, with the same tests.
+//! as it is. This is a row of the interim register (geom-solidcore's tests/interim.json, "a
+//! ceiling grid turned"): plan job 14.18 replaces it, the turned lines put on the grid by
+//! construct-dimensions' trig as a curved wall's points are, with the same tests.
 
 use crate::boundary::Boundary;
 use crate::error::SlabError;
