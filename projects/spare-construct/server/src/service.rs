@@ -419,6 +419,10 @@ pub struct View {
     pub y1: i64,
 }
 
+/// A model's warnings as last worked out, with the log head they were worked out at; one read of
+/// the model at a time holds it.
+type Warned = Arc<tokio::sync::Mutex<Option<(u64, cloud::warnings::WarningsView)>>>;
+
 /// Everything a person can do, each step behind Cedar.
 pub struct Service<K: Kv, F: FileStore> {
     pub(crate) kv: K,
@@ -432,9 +436,7 @@ pub struct Service<K: Kv, F: FileStore> {
     pub(crate) regen: Arc<Regenerator<K, F>>,
     regenerating: Mutex<HashSet<Id>>,
     /// Each model's warnings as last worked out, with the log head they were worked out at.
-    warned: Mutex<
-        HashMap<(Id, Id), Arc<tokio::sync::Mutex<Option<(u64, cloud::warnings::WarningsView)>>>>,
-    >,
+    warned: Mutex<HashMap<(Id, Id), Warned>>,
     /// What draws a view's plan; none on a server built without the geometry kernel.
     drawer: Option<Arc<dyn Drawer>>,
     /// Reports of problems and feedback, kept apart from every project (piece A100).
