@@ -9,8 +9,10 @@ runner has none) and compares the two structures, not the text:
   - a check command taken out of a step's script (a line with test, clippy, lint, deny, audit, check or
     verify), or kept with any word or argument of it removed or changed (`cargo test --workspace` to
     `cargo test --lib`, `cargo deny check licenses bans` to `cargo deny check bans`, `-D warnings` taken
-    off); a line is the same command where its first two words are the same; lines continued with a
-    backslash are read as one;
+    off), or kept with an argument ADDED that makes it run less (`--exclude`, `--skip`, `--ignore`,
+    `--ignored`, `-k`, `--deselect`, `--filter`, `--lib`, `--bin`, `--test`, `--doc`, `--no-run`);
+    a line is the same command where its first two words are the same; lines continued with a
+    backslash are read as one; identical lines are compared as counts (two the same cut to one);
   - a matrix value removed, or a matrix `exclude` grown;
   - a trigger removed, an entry removed from its `branches`, `paths` or `types`, a path filter put on a
     trigger that had none, or an entry added to `paths-ignore`, `branches-ignore` or `tags-ignore`.
@@ -31,6 +33,11 @@ import yaml
 from core import Change, Finding, norm, rule
 
 CHECK_WORD = re.compile(r"\b(test|tests|clippy|lint|deny|audit|check|verify|nextest|fmt)\b", re.IGNORECASE)
+# Added arguments that make a check run less: leave something out, skip it, filter it, or run only
+# one kind of target. `--include-ignored`, `--all-targets`, `--no-fail-fast` and the like widen or are
+# neutral and are not here. A bare filter word after `--` (`cargo test -- name`) is not caught.
+NARROWING = {"-k", "-m", "--lib", "--bin", "--test", "--doc", "--no-run", "--ignored", "--deselect", "--filter", "--filterset"}
+NARROWING_PREFIXES = ("--exclude", "--skip", "--ignore")
 
 
 def _load(text: str) -> dict:
@@ -81,26 +88,45 @@ def _logical_lines(run: str) -> list[str]:
     return [norm(x) for x in run.replace("\\\r\n", " ").replace("\\\n", " ").splitlines()]
 
 
+def _narrows(word: str) -> bool:
+    """Is this added word an argument that makes a check run less (exclude, skip, ignore, a filter, a target)?"""
+    flag = word.split("=", 1)[0]
+    return flag in NARROWING or flag.startswith(NARROWING_PREFIXES)
+
+
 def _lost_checks(old_run: str, new_run: str) -> list[str]:
     old_lines = _logical_lines(old_run)
     new_lines = _logical_lines(new_run)
+    old_count, new_count = Counter(old_lines), Counter(new_lines)
     out = []
-    for line in old_lines:
-        if not line or line.startswith("#") or line in new_lines:
+    for line in dict.fromkeys(old_lines):
+        if not line or line.startswith("#") or not CHECK_WORD.search(line):
             continue
-        if CHECK_WORD.search(line):
-            words = line.split()
-            near = [n for n in new_lines if n.split()[: len(words[:2])] == words[:2]]
-            if not near:
+        have = new_count[line]
+        if have >= old_count[line]:
+            continue  # every copy of the line is still there (a line is compared as a count, not as present or not)
+        words = line.split()
+        near = [n for n in new_count if n != line and n.split()[: len(words[:2])] == words[:2]]
+        if not near:
+            if have == 0:
                 out.append(f"`{line[:120]}` is gone")
-                continue
-            # The same command still there: any word of the old line the new one lacks is a check made
-            # narrower (`cargo test --workspace` to `cargo test --lib`, `deny check licenses bans` to
-            # `deny check bans`, `-D warnings` taken off). The new line that keeps most of the words is the one compared.
-            best = max(near, key=lambda n: sum((Counter(words) & Counter(n.split())).values()))
-            lost = list((Counter(words) - Counter(best.split())).elements())
-            if lost:
-                out.append(f"`{line[:120]}` lost {', '.join(f'`{w}`' for w in lost)} (now `{best[:120]}`)")
+            else:
+                out.append(f"`{line[:120]}` was there {old_count[line]} times and is there {have} now")
+            continue
+        # The same command still there. Any word of the old line the new one lacks is a check made
+        # narrower (`cargo test --workspace` to `cargo test --lib`, `deny check licenses bans` to
+        # `deny check bans`, `-D warnings` taken off); so is an added argument that makes it run less
+        # (`--exclude`, `--skip`, `--ignore`, a filter). The new line that keeps most of the words is the one compared.
+        best = max(near, key=lambda n: sum((Counter(words) & Counter(n.split())).values()))
+        lost = list((Counter(words) - Counter(best.split())).elements())
+        gained = [w for w in (Counter(best.split()) - Counter(words)).elements() if _narrows(w)]
+        said = []
+        if lost:
+            said.append(f"lost {', '.join(f'`{w}`' for w in lost)}")
+        if gained:
+            said.append(f"gained {', '.join(f'`{w}`' for w in gained)}, which makes it run less")
+        if said:
+            out.append(f"`{line[:120]}` {' and '.join(said)} (now `{best[:120]}`)")
     return out
 
 
