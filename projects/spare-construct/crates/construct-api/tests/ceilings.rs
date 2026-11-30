@@ -963,6 +963,67 @@ async fn undone_and_redone(stack: &Stack, cmd: &str, args: Value) {
     assert_eq!(stack.rows("piece").await, after, "{cmd} redone");
 }
 
+/// A ceiling bounds the room under it unless its Room Bounding says otherwise: the ceiling tool
+/// declares ceilings bound by default, the ceiling's own no lets the room rise to its own limit
+/// again, taken back it caps the room, its type's no does the same for every ceiling of the
+/// type, and the ceiling's own yes beats its type's no. Each is undone and redone.
+#[tokio::test]
+async fn a_ceiling_bounds_the_room_under_it_unless_its_room_bounding_says_no() {
+    assert_eq!(
+        construct_api::cloud::Tools::bounds().default_of(construct_categories::CEILINGS),
+        Some(true)
+    );
+    let stack = with_defaults(true).await;
+    stack
+        .edit("room.place", place("R-1", 2000, 1500))
+        .await
+        .unwrap();
+    stack
+        .edit("ceiling.create", clicked("C-1", "2700 mm", 2000, 1500))
+        .await
+        .unwrap();
+    let area = 3885 * 2885_i64;
+    let capped = Volume::from_mm3(area * 2700);
+    let whole = Volume::from_mm3(area * 3000);
+    assert_eq!(volume_of(&stack, "R-1").await, capped);
+
+    undone_and_redone(
+        &stack,
+        "element.bounding",
+        json!({ "element": "C-1", "bounds": false }),
+    )
+    .await;
+    assert_eq!(volume_of(&stack, "R-1").await, whole);
+    assert_eq!(stack.bounds("R-1").await.unwrap().1[2], 3000);
+    // Its shape is unchanged: only rooms pass it over.
+    assert!(stack.bounds("C-1").await.is_ok());
+
+    undone_and_redone(
+        &stack,
+        "element.bounding",
+        json!({ "element": "C-1", "bounds": null }),
+    )
+    .await;
+    assert_eq!(volume_of(&stack, "R-1").await, capped);
+    assert_eq!(stack.bounds("R-1").await.unwrap().1[2], 2700);
+
+    undone_and_redone(
+        &stack,
+        "type.bounding",
+        json!({ "type": PLASTER, "bounds": false }),
+    )
+    .await;
+    assert_eq!(volume_of(&stack, "R-1").await, whole);
+    stack
+        .edit(
+            "element.bounding",
+            json!({ "element": "C-1", "bounds": true }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(volume_of(&stack, "R-1").await, capped);
+}
+
 #[tokio::test]
 async fn every_ceiling_command_is_undone_and_redone() {
     let stack = Stack::new().await;

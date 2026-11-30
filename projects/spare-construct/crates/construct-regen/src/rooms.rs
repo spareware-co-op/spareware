@@ -76,11 +76,13 @@
 //!   [`area_filled_at`]): walls bound no area. A changed area or area boundary line builds again
 //!   the areas of its level ([`is_area_spatial`]).
 //! - A room is bounded above by the ceiling over it ([`ceiling_height`], job A101): the lowest
-//!   ceiling of the room's level whose outline holds the room's point (not on an edge, not in
-//!   an opening), whose exposed face is above the room's base, caps the room's height where it
-//!   is lower than the room's own upper limit, so its volume is its area times the height to the
-//!   ceiling. A ceiling made, changed or deleted builds the rooms of its level again
-//!   ([`is_spatial`]). A ceiling above the room's own limit changes nothing.
+//!   ceiling of the room's level that bounds rooms (its Room Bounding, else its type's, else the
+//!   default the ceiling tool declares, which is yes), whose outline holds the room's point (not
+//!   on an edge, not in an opening), whose exposed face is above the room's base, caps the room's
+//!   height where it is lower than the room's own upper limit, so its volume is its area times
+//!   the height to the ceiling. A ceiling made, changed or deleted, or its Room Bounding changed,
+//!   builds the rooms of its level again ([`is_spatial`]). A ceiling above the room's own limit
+//!   changes nothing.
 //!
 //! Depends on construct-rooms (the search and the record), construct-levels (ties),
 //! construct-model, construct-params and kit-store, and on [`crate::parameters`] and
@@ -1078,12 +1080,17 @@ pub async fn wall_plan_among<R: Reader>(
 }
 
 /// The height from a room's base to the lowest ceiling over its point, if any: the ceilings of
-/// `level` whose outline holds `point` and whose exposed face is above the room's base, as the
-/// document stands `at` that state. A ceiling that does not read (its tie, its type) is passed
-/// over, as a wall that does not build is.
+/// `level` that bound rooms ([`bounding_at`], with the tools' defaults `bounds`), whose outline
+/// holds `point` and whose exposed face is above the room's base, as the document stands `at`
+/// that state. A ceiling that does not read (its tie, its type) is passed over, as a wall that
+/// does not build is.
 ///
 /// # Errors
 /// A [`StoreError`] when the store fails.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a room's point and level, the state it is read at, and the tools' room bounding defaults"
+)]
 pub async fn ceiling_height<R: Reader>(
     reader: &mut R,
     project: &Id,
@@ -1092,6 +1099,7 @@ pub async fn ceiling_height<R: Reader>(
     point: [i64; 2],
     level: &Id,
     at: At,
+    bounds: &Bounds,
 ) -> Result<Option<Length>, StoreError> {
     let Ok(own) = levels::placed(reader, project, document, room, at).await? else {
         return Ok(None);
@@ -1108,6 +1116,10 @@ pub async fn ceiling_height<R: Reader>(
             continue;
         };
         if !contains(&boundary, point) {
+            continue;
+        }
+        let bounding = bounding_at(reader, project, document, &ceiling, at, bounds).await?;
+        if !bounding.is_some_and(|setting| setting.bounds) {
             continue;
         }
         let Ok(placed) = levels::placed(reader, project, document, &ceiling, at).await? else {
@@ -1127,6 +1139,10 @@ pub async fn ceiling_height<R: Reader>(
 /// `recipe` with its height lowered to the ceiling over the room's point ([`ceiling_height`]),
 /// when that is lower than the height it holds; as it is otherwise, and when its height is not
 /// yet a stored length or its point is not read.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a room, its recipe and level, the state it is read at, and the tools' room bounding defaults"
+)]
 async fn under_ceiling<R: Reader>(
     reader: &mut R,
     project: &Id,
@@ -1135,6 +1151,7 @@ async fn under_ceiling<R: Reader>(
     recipe: Recipe,
     level: &Id,
     at: At,
+    bounds: &Bounds,
 ) -> Result<Recipe, StoreError> {
     let own = match recipe.args.get(HEIGHT_ARG) {
         Some(Json::String(text)) => match Value::from_stored(text) {
@@ -1146,7 +1163,7 @@ async fn under_ceiling<R: Reader>(
     let Ok(point) = at_of(&recipe) else {
         return Ok(recipe);
     };
-    let Some(lower) = ceiling_height(reader, project, document, room, point, level, at)
+    let Some(lower) = ceiling_height(reader, project, document, room, point, level, at, bounds)
         .await?
         .filter(|ceiling| ceiling.steps() < own.steps())
     else {
@@ -1267,7 +1284,17 @@ pub async fn outcome_among<R: Reader>(
         Ok(point) => point,
         Err(e) => return Ok(Err(refused(&e))),
     };
-    let capped = under_ceiling(reader, project, document, room, recipe.clone(), level, at).await?;
+    let capped = under_ceiling(
+        reader,
+        project,
+        document,
+        room,
+        recipe.clone(),
+        level,
+        at,
+        &plan.bounds,
+    )
+    .await?;
     let recipe = &capped;
     let height = match recipe.args.get(HEIGHT_ARG) {
         Some(Json::String(text)) => match Value::from_stored(text) {
@@ -1496,7 +1523,19 @@ pub async fn filled_at_among<R: Reader>(
         return Ok((Ok(recipe), None));
     }
     let recipe = match level {
-        Some(level) => under_ceiling(reader, project, document, room, recipe, level, at).await?,
+        Some(level) => {
+            under_ceiling(
+                reader,
+                project,
+                document,
+                room,
+                recipe,
+                level,
+                at,
+                &plan.bounds,
+            )
+            .await?
+        }
         None => recipe,
     };
     let outcome = outcome_among(reader, project, document, room, &recipe, level, at, plan).await?;

@@ -106,11 +106,17 @@ pub fn is_command(cmd: &str) -> bool {
 
 /// The ceiling tool ([`Tool`]): ceiling types and ceilings placed in a room's walls or sketched,
 /// with a tile grid. It is guarded before a generic command, as the floor tool is, and registers
-/// its warning rule and its schedule fields.
+/// its warning rule, its schedule fields and its category's Room Bounding.
 pub struct CeilingTool;
 
 impl Tool for CeilingTool {
     const NAME: &'static str = "ceiling";
+    // Ceilings bound a room's volume above unless a person says otherwise (job A101, with 6.3b's
+    // Room Bounding): construct-regen's room cap reads only the ceilings that bound.
+    const ROOM_BOUNDING: &'static [construct_rooms::Bounding] = &[construct_rooms::Bounding {
+        category: CEILINGS,
+        default: true,
+    }];
     const COMMANDS: &'static [&'static str] = &COMMANDS;
     const GUARDS: &'static [&'static str] = &[ElementTool::NAME, ParamTool::NAME];
     const RULES: &'static [construct_warnings::Rule] = &[construct_warnings::CEILING_NOT_ENCLOSED];
