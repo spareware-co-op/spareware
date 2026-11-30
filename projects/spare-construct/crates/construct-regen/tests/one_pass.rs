@@ -171,7 +171,9 @@ impl Txn for HeldTxn {
             self.tried.fetch_add(1, Ordering::SeqCst);
             let refused = self
                 .refusals
-                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1));
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                    left.checked_sub(1)
+                });
             if refused.is_ok() {
                 self.txn.rollback().await?;
                 return Err(StoreError::Conflict);

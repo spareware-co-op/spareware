@@ -527,12 +527,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
     ///
     /// `alone`: stop, doing nothing, where another pass has moved regeneration on since this
     /// pass's last step ([`Regenerator::catch_up_alone`]).
-    async fn step(
-        &self,
-        project: &Id,
-        pass: &mut Pass,
-        alone: bool,
-    ) -> Result<Step, StoreError> {
+    async fn step(&self, project: &Id, pass: &mut Pass, alone: bool) -> Result<Step, StoreError> {
         let mut txn = self.kv.begin().await?;
         let mut built = Vec::new();
         let mut walls = Documents::new(self.bounds);
