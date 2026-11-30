@@ -7260,19 +7260,20 @@ console.log('\n   A pick let go of before its claim comes back');
 // Picking an element claims it, and letting go of it sends a release. A person who clicks off
 // before her page has heard back about the claim must let go of it all the same, or the element
 // stays claimed by her and nobody else can change it until the claim runs out (issue #1413: the
-// curtain wall section, on a busy computer). Here everything the server sends Anna's page comes
-// 2 s late while she picks a wall of Level 2 and clicks off at once; once her page has heard back
-// about both, neither page holds the wall claimed.
+// curtain wall section, on a busy computer). Here everything the server sends Anna's page is held
+// while she picks a wall of Level 2 and clicks off; once it has come and her page has heard back
+// about all she sent, neither page holds the wall claimed.
 {
-let plLag = 0;
-let plLast = 0;
+let plHolding = false;
+const plHeld = [];
+let plToPage = null;
 await anna.routeWebSocket(/\/ws\//, (ws) => {
   const server = ws.connectToServer();
-  // In the order they came, each no sooner than plLag after it came.
+  plToPage = (message) => ws.send(message);
+  // While held, kept in the order they came; then each as it comes.
   server.onMessage((message) => {
-    const at = Math.max(Date.now() + plLag, plLast);
-    plLast = at;
-    setTimeout(() => ws.send(message), at - Date.now());
+    if (plHolding) plHeld.push(message);
+    else ws.send(message);
   });
   ws.onMessage((message) => server.send(message));
 });
@@ -7289,19 +7290,30 @@ for (const page of [anna, ben]) {
 await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
 await anna.waitForFunction(() => window.spare.pending.length === 0);
 const plWall = await box(anna, 'W-201');
-plLag = 2000;
+plHolding = true;
 await anna.mouse.click(plWall.x + plWall.width / 2, plWall.y + plWall.height / 2);
 await anna.waitForSelector('#pv-side input[data-key="room-bounding"]');
 await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+const plBefore = await anna.evaluate(() => ({
+  claimed: window.spare.claims.has('W-201'),
+  asked: window.spare.pending.filter((edit) => edit.args?.element === 'W-201').map((edit) => edit.cmd),
+}));
 check(
-  await anna.evaluate(() => !window.spare.claims.has('W-201') && window.spare.pending.some((edit) => edit.cmd === 'element.claim')),
-  'Anna picks the wall and clicks off before her page has heard back about her claim',
+  !plBefore.claimed && plBefore.asked.includes('element.claim'),
+  `Anna picks the wall and clicks off before her page has heard back about her claim (her page holds it claimed: ${plBefore.claimed}; asked for: ${plBefore.asked.join(', ')})`,
 );
-plLag = 0;
-await anna.waitForFunction(() => window.spare.pending.length === 0 && !window.spare.claims.has('W-201'));
-const plHead = await anna.evaluate(() => window.spare.head);
-await ben.waitForFunction((head) => window.spare.head >= head && !window.spare.claims.has('W-201'), plHead);
-pass('once both pages have heard back, neither holds the wall claimed: her page let go of the claim it had asked for');
+// What was held comes, in its order, and then each message as it comes.
+plHolding = false;
+for (const message of plHeld.splice(0)) plToPage(message);
+await anna.waitForFunction(() => window.spare.pending.length === 0);
+// Every entry up to the server's head applied in both pages, her release's too if she sent one.
+const plHead = await anna.evaluate(() => fetch('/api/projects/example-1').then((r) => r.json()).then((project) => project.head));
+for (const page of [anna, ben]) await page.waitForFunction((head) => window.spare.head >= head, plHead);
+const plHolders = await Promise.all([anna, ben].map((page) => page.evaluate(() => window.spare.claims.get('W-201')?.name ?? 'nobody')));
+check(
+  plHolders.every((who) => who === 'nobody'),
+  `once both pages have heard back, neither holds the wall claimed: her page let go of the claim it had asked for (held by: ${plHolders.join(', ')})`,
+);
 }
 await browser.close();
 console.log('\nThe browser checks passed.');
