@@ -4055,6 +4055,71 @@ pub fn elements_at_any_angle_cut_their_wall_and_stand_in_it<E: Engine + Send + '
     }
 }
 
+/// A joined wall builds joined with nothing hosted at an angle and with a door along an axis:
+/// the wall at 30 degrees joined at an L to a wall square to it, bare, and the L's wall along x
+/// with a door in it. Each one's display outline is its joined outline, which is not its strip.
+pub fn joined_walls_bare_or_along_an_axis_with_a_door_are_built_joined<
+    E: Engine + Send + 'static,
+>(
+    make: impl Fn() -> E,
+) {
+    use construct_model::geometry::Hosted as HostedAt;
+    use construct_regen::wall_plan::{Layered, nearest_mm};
+    let k = kernel(make());
+    let edition = k.edition();
+    let joined_outline = |wall: &Recipe| -> Vec<[i64; 2]> {
+        let plan = Layered::of(wall).unwrap();
+        let outline: Vec<[i64; 2]> = plan
+            .joined
+            .expect("the wall is joined")
+            .outline
+            .iter()
+            .map(|p| p.map(|c| nearest_mm(c).0))
+            .collect();
+        let strip = Geometry::build(
+            &k,
+            &Recipe::construct(&wall.op, {
+                let mut args = wall.args.clone();
+                args.remove("joins");
+                args
+            }),
+        )
+        .unwrap();
+        assert_ne!(
+            strip.displays[0].outline, outline,
+            "{}: the joined outline is not the strip",
+            wall.op
+        );
+        outline
+    };
+    let a = layered_wall([0, 0], [4330, 2500], 2700, &THREE);
+    let b = layered_wall([4330, 2500], [1830, 6830], 2700, &THREE);
+    let at_angle = &construct_regen::joins::among(&[("A", &a), ("B", &b)])[0];
+    let bare = Geometry::build(&k, at_angle).unwrap();
+    assert_eq!(
+        bare.displays[0].outline,
+        joined_outline(at_angle),
+        "the wall at an angle with nothing hosted is built joined"
+    );
+    let door = recipe(
+        "door.single",
+        json!({ "width": 900, "thickness": 100, "height": 2100, "axis": "x" }),
+    );
+    let on_x = &joined_l()[0];
+    let (at, seated) = seat_on(&edition, on_x, ("D-1", &door), ("exterior", 1000, 0));
+    let list = [HostedAt {
+        key: "D-1",
+        recipe: &seated,
+        at,
+    }];
+    let built = Geometry::build_hosting(&k, on_x, &list).unwrap();
+    assert_eq!(
+        built.displays[0].outline,
+        joined_outline(on_x),
+        "the wall along x with a door is built joined"
+    );
+}
+
 /// Twice the signed area of a plan ring of grid points, in square steps: positive when it runs
 /// anticlockwise ([`twice_area`] on the ring's corners).
 fn twice_area_of_steps(ring: &[[i64; 2]]) -> i128 {

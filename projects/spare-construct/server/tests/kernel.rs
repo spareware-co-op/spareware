@@ -282,6 +282,12 @@ fn joined_walls_at_any_angle_cut_their_pieces_in_cells() {
     kernel_suite::joined_walls_at_any_angle_cut_their_pieces_in_cells(engine);
 }
 
+/// A joined wall bare at an angle, and one along an axis with a door, are built joined.
+#[test]
+fn joined_walls_bare_or_along_an_axis_with_a_door_are_built_joined() {
+    kernel_suite::joined_walls_bare_or_along_an_axis_with_a_door_are_built_joined(engine);
+}
+
 #[test]
 fn the_starter_content_builds_and_hangs_without_cutting() {
     kernel_suite::the_starter_content_builds_and_hangs_without_cutting(engine);

@@ -51,6 +51,10 @@ use std::collections::BTreeSet;
 /// its head.
 pub(super) type Cell = (Vec<P3>, [i64; 3]);
 
+/// A corner of a piece as it is cut, and the side of the uncut piece that the side ending at it
+/// lies on, from its start to its end (none for a side along a cut).
+type Corner = ([i64; 2], Option<([i64; 2], [i64; 2])>);
+
 /// A wall at an angle as its layers' pieces are cut in cells, in the engine's steps.
 pub(super) struct Cutting<'a> {
     /// Its line as a seat: `line.plan([along, left])` is the plan point `along` its line from its
@@ -145,7 +149,11 @@ impl Cutting<'_> {
 
     /// The part of the convex `ring` (counter-clockwise) on one side of the cut `at` steps along:
     /// past it when `past`, else short of it, its corners on the cut kept (the module header).
-    fn keep(&self, ring: &[[i64; 2]], at: i64, past: bool) -> Result<Vec<[i64; 2]>, GeometryError> {
+    /// Each corner carries the side of the uncut piece that the side ending at it lies on (none
+    /// for a side along an earlier cut), and a side is crossed where that uncut side crosses the
+    /// cut: a side two cuts cross is crossed by each from the piece's own side, never from the
+    /// other cut's rounded crossing, so a stretch shares its corners exactly with the next.
+    fn keep(&self, ring: &[Corner], at: i64, past: bool) -> Result<Vec<Corner>, GeometryError> {
         let side = if past {
             Ordering::Greater
         } else {
@@ -153,27 +161,33 @@ impl Cutting<'_> {
         };
         let places = ring
             .iter()
-            .map(|&p| self.against(p, at))
+            .map(|&(p, _)| self.against(p, at))
             .collect::<Result<Vec<_>, _>>()?;
         let kept = |o: Ordering| o == Ordering::Equal || o == side;
-        let mut out = Vec::with_capacity(ring.len().saturating_add(2));
-        for (i, (&end, &to)) in ring.iter().zip(&places).enumerate() {
+        let mut out: Vec<Corner> = Vec::with_capacity(ring.len().saturating_add(2));
+        for (i, (&(end, on), &to)) in ring.iter().zip(&places).enumerate() {
             let back = i.checked_sub(1).unwrap_or(ring.len().saturating_sub(1));
-            let (Some(&start), Some(&from)) = (ring.get(back), places.get(back)) else {
+            let (Some(&(start, _)), Some(&from)) = (ring.get(back), places.get(back)) else {
                 continue;
             };
             let crosses =
                 from != Ordering::Equal && to != Ordering::Equal && kept(from) != kept(to);
             if crosses {
-                out.push(self.crossing(start, end, at)?);
+                let (p, q) = on.unwrap_or((start, end));
+                let point = self.crossing(p, q, at)?;
+                // Coming into the kept part, the side ending at the crossing runs along the cut.
+                out.push((point, if kept(to) { None } else { on }));
             }
             if kept(to) {
-                out.push(end);
+                out.push((end, on));
             }
         }
-        out.dedup();
-        if out.len() > 1 && out.first() == out.last() {
-            out.pop();
+        // A corner twice in a row is one; the side ending at it is the first's.
+        out.dedup_by(|later, first| later.0 == first.0);
+        if out.len() > 1 && out.first().map(|c| c.0) == out.last().map(|c| c.0) {
+            if let (Some((_, on)), Some(first)) = (out.pop(), out.first_mut()) {
+                first.1 = on;
+            }
         }
         Ok(out)
     }
@@ -185,14 +199,19 @@ impl Cutting<'_> {
         from: Break,
         to: Break,
     ) -> Result<Vec<[i64; 2]>, GeometryError> {
-        let mut part = ring.to_vec();
+        let mut part: Vec<Corner> = Vec::with_capacity(ring.len());
+        for (i, &end) in ring.iter().enumerate() {
+            let back = i.checked_sub(1).unwrap_or(ring.len().saturating_sub(1));
+            let start = *ring.get(back).ok_or_else(too_big)?;
+            part.push((end, Some((start, end))));
+        }
         if let Break::At(at) = from {
             part = self.keep(&part, at, true)?;
         }
         if let Break::At(at) = to {
             part = self.keep(&part, at, false)?;
         }
-        Ok(part)
+        Ok(part.into_iter().map(|(p, _)| p).collect())
     }
 
     /// Where the cut `at` steps along lies on the piece `ring`: `Start` at or short of its
@@ -387,4 +406,95 @@ pub(super) fn united<E: Engine>(
         });
     }
     made.ok_or_else(|| fault("EmptyShape", "a layer with no cell outside its openings"))
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "test code; the rules are for the crate's own code"
+)]
+mod tests {
+    use super::*;
+
+    /// A layer 128,000 steps thick (64,000 each side of the line) of a wall at an angle, its end
+    /// side slanted as a joint leaves it (its right and left ends `d_right` and `d_left` steps
+    /// past `length`), cut by two jambs that both cross that joint side. Each crossing of the
+    /// joint side is the true crossing of the piece's own side rounded once, the same in both
+    /// stretches it bounds, and the stretches beside each other share exactly the two corners on
+    /// their cut: the one on the right face and the one on the joint side. Over all the cases,
+    /// working the second crossing from the first's rounded point instead lands elsewhere at
+    /// least once, so the cases reach what they guard.
+    #[test]
+    fn two_cuts_across_one_joint_side_share_their_corners_exactly() {
+        let half = 64_000_i64;
+        let length = 3_000_000_i64;
+        let spread = 400_000_i64;
+        // A mitre's slant, a butt's (the far face only), and the other way (the near face only).
+        let ends = [(spread, -spread), (2 * spread, 0), (0, -2 * spread)];
+        let ways = [
+            [1000, 577],
+            [577, 1000],
+            [1000, -331],
+            [-700, 913],
+            [3, 4],
+            [-17, -5],
+        ];
+        let mut from_rounded_differs = 0;
+        for way in ways {
+            let line = Seat::new(way, [123, -45], [0, 0]).unwrap();
+            let right = |t: i64| line.plan([t, -half]).unwrap();
+            let left = |t: i64| line.plan([t, half]).unwrap();
+            let cutting = Cutting {
+                line: &line,
+                faces: vec![(half, right(0)), (-half, left(0))],
+                band: 2,
+                height: 100,
+            };
+            for (d_right, d_left) in ends {
+                let ring = [
+                    right(0),
+                    right(length + d_right),
+                    left(length + d_left),
+                    left(0),
+                ];
+                let (m0, m1) = (ring[1], ring[2]);
+                let lo = length + d_right.min(d_left);
+                let hi = length + d_right.max(d_left);
+                for shift in 0..7 {
+                    let a = lo + (hi - lo) / 3 + shift * 977;
+                    let b = lo + 2 * (hi - lo) / 3 + shift * 1013;
+                    let case = format!("way {way:?}, end ({d_right}, {d_left}), cuts {a} and {b}");
+                    let s1 = cutting.stretch(&ring, Break::Start, Break::At(a)).unwrap();
+                    let s2 = cutting.stretch(&ring, Break::At(a), Break::At(b)).unwrap();
+                    let s3 = cutting.stretch(&ring, Break::At(b), Break::End).unwrap();
+                    let joint = |at: i64| at_along(m0, m1, line.base(), line.way(), at).unwrap();
+                    let (ma, mb) = (joint(a), joint(b));
+                    let (fa, fb) = (right(a), right(b));
+                    let shared = |p: &[[i64; 2]], q: &[[i64; 2]]| -> BTreeSet<[i64; 2]> {
+                        p.iter().filter(|c| q.contains(c)).copied().collect()
+                    };
+                    assert_eq!(
+                        shared(&s1, &s2),
+                        BTreeSet::from([fa, ma]),
+                        "{case}: first cut"
+                    );
+                    assert_eq!(
+                        shared(&s2, &s3),
+                        BTreeSet::from([fb, mb]),
+                        "{case}: second cut"
+                    );
+                    assert_eq!(s2.len(), 4, "{case}: the middle stretch {s2:?}");
+                    if at_along(ma, m1, line.base(), line.way(), b) != Some(mb) {
+                        from_rounded_differs += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            from_rounded_differs > 0,
+            "some case's second crossing, worked from the first's rounded point, lands elsewhere"
+        );
+    }
 }
