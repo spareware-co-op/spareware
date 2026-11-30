@@ -1,0 +1,27 @@
+name: Proof slow
+# Proof only, never merged.
+on:
+  pull_request:
+    branches: [proof/gate5-base]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+  actions: write
+jobs:
+  slow:
+    name: Proof slow check
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - run: sleep 3900
+  notify:
+    name: Proof, tell the gate
+    needs: slow
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: gh workflow run always-gate.yml --repo "${{ github.repository }}" --ref proof/gate5-base -f sha="$SHA" -f conclusion=success -f run_event=pull_request
