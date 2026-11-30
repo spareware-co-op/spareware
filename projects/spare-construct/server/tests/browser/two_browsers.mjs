@@ -7233,12 +7233,21 @@ console.log('\n   Text notes: the server lays the lines out, both browsers draw 
 // ends on a door Ben then drags: the end goes with the wall in both browsers. She drags the note
 // and deletes it.
 const txView = 'VP-1';
+// An answer that is not the listing fails the wait at once with its status, the request's ID (the
+// server's lines for it carry that ID) and the start of what came back: the page's text tool does
+// not ask again after one either.
 const txUntil = (page, path, source) =>
   page.waitForFunction(
     async ([url, test]) => {
-      const data = await fetch(url).then((r) => r.json());
-      // eslint-disable-next-line no-eval
-      return eval(test)(data);
+      const answer = await fetch(url);
+      const text = await answer.text();
+      try {
+        if (!answer.ok) throw new Error('not a 2xx answer');
+        // eslint-disable-next-line no-eval
+        return eval(test)(JSON.parse(text));
+      } catch (e) {
+        throw new Error(`${url} answered HTTP ${answer.status} (request ${answer.headers.get('x-request-id')}): ${text.slice(0, 300)} (${e.message})`);
+      }
     },
     [`${model}/${path}`, source],
     { polling: 250 },
