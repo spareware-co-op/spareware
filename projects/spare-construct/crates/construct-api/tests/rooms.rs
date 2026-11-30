@@ -230,8 +230,13 @@ async fn two_levels(stack: &Stack) {
 
 /// The default partition wall type, as `wall.type.create` takes it.
 fn partition_type() -> Value {
+    default_type(PARTITION)
+}
+
+/// The default wall type `id`, as `wall.type.create` takes it.
+fn default_type(id: &str) -> Value {
     let walls = default_walls().unwrap();
-    let wall = walls.iter().find(|wall| wall.id == PARTITION).unwrap();
+    let wall = walls.iter().find(|wall| wall.id == id).unwrap();
     let layers: Vec<Value> = wall
         .assembly
         .layers()
@@ -248,7 +253,7 @@ fn partition_type() -> Value {
         },
         "layers": layers,
     });
-    json!({ "type": PARTITION, "name": wall.name, "assembly": assembly })
+    json!({ "type": id, "name": wall.name, "assembly": assembly })
 }
 
 /// A wall of the partition type along its centre line, on Ground, its top on First.
@@ -710,7 +715,8 @@ async fn a_separation_line_splits_two_rooms_and_follows_its_commands() {
     undone_and_redone(&stack, "roomline.draw", draw).await;
     // The walls' faces are 57.5 mm either side of their centre lines: 2000 - 57.5 = 1942.5 mm, by
     // the 2885 mm between the south and north walls' faces.
-    let half = Area::from_square_steps(i128::from(19_425 * 640) * i128::from(2885 * 6400));
+    let half = Area::checked_from_square_steps(i128::from(19_425 * 640) * i128::from(2885 * 6400))
+        .unwrap();
     assert_eq!(area_of(&outcome(&stack, "R-1").await), Ok(half));
     assert_eq!(area_of(&outcome(&stack, "R-2").await), Ok(half));
     assert_eq!(
@@ -727,8 +733,10 @@ async fn a_separation_line_splits_two_rooms_and_follows_its_commands() {
     // Moved 1 m west: the left room narrows to 942.5 mm and the right widens to 2942.5 mm.
     let moved = json!({ "element": "RL-1", "from": ["1000", "0"], "to": ["1000", "3 m"] });
     undone_and_redone(&stack, "roomline.move", moved).await;
-    let narrow = Area::from_square_steps(i128::from(9_425 * 640) * i128::from(2885 * 6400));
-    let wide = Area::from_square_steps(i128::from(29_425 * 640) * i128::from(2885 * 6400));
+    let narrow =
+        Area::checked_from_square_steps(i128::from(9_425 * 640) * i128::from(2885 * 6400)).unwrap();
+    let wide = Area::checked_from_square_steps(i128::from(29_425 * 640) * i128::from(2885 * 6400))
+        .unwrap();
     assert_eq!(area_of(&outcome(&stack, "R-1").await), Ok(narrow));
     assert_eq!(area_of(&outcome(&stack, "R-2").await), Ok(wide));
 
@@ -811,7 +819,7 @@ async fn room_volume(stack: &Stack) -> i128 {
     .unwrap()
     .unwrap();
     assert!(view.volume.is_some());
-    worked.1.unwrap().volume.cubic_steps()
+    worked.1.unwrap().volume.whole_cubic_steps().unwrap()
 }
 
 /// A room's volume is its area times its height less what the floors in its space take: the floor
@@ -1206,7 +1214,7 @@ async fn a_wall_that_does_not_bound_rooms_merges_the_rooms_either_side() {
     );
     let whole = area_of(&outcome(&stack, "R-1").await).unwrap();
     assert!(
-        whole.square_steps() >= west.square_steps() + east.square_steps(),
+        whole >= west.checked_add(east).unwrap(),
         "{whole:?} holds {west:?} and {east:?}"
     );
     assert_eq!(
@@ -1329,11 +1337,12 @@ async fn a_column_that_bounds_rooms_is_a_hole_in_the_room() {
         json!({ "element": "K-1", "bounds": true }),
     )
     .await;
-    let section = i128::from(400 * 6400) * i128::from(400 * 6400);
+    let section =
+        Area::checked_from_square_steps(i128::from(400 * 6400) * i128::from(400 * 6400)).unwrap();
     let Outcome::Enclosed { found, measures } = outcome(&stack, "R-1").await else {
         panic!("the room is enclosed");
     };
-    assert_eq!(measures.area.square_steps(), open.square_steps() - section);
+    assert_eq!(Some(measures.area), open.checked_sub(section));
     assert_eq!(found.holes.len(), 1);
     assert!(found.walls.contains(&i("K-1")));
     assert_eq!(built_loops(&stack, "R-1").await, Ok(vec![4, 4]));
@@ -1377,8 +1386,8 @@ async fn a_column_that_bounds_rooms_is_a_hole_in_the_room() {
     )
     .await;
     assert_eq!(
-        area_of(&outcome(&stack, "R-1").await).map(Area::square_steps),
-        Ok(open.square_steps() - section)
+        area_of(&outcome(&stack, "R-1").await).ok(),
+        open.checked_sub(section)
     );
     assert_eq!(built_loops(&stack, "R-1").await, Ok(vec![4, 4]));
 }
@@ -1471,7 +1480,8 @@ async fn a_curtain_wall_bounds_a_room_by_its_line() {
         .unwrap();
     // From the curtain wall's line at x = 0 to the east wall's face, 3942.5 mm, by the 2885 mm
     // between the south and north walls' faces.
-    let area = Area::from_square_steps(i128::from(39_425 * 640) * i128::from(2885 * 6400));
+    let area = Area::checked_from_square_steps(i128::from(39_425 * 640) * i128::from(2885 * 6400))
+        .unwrap();
     assert_eq!(area_of(&outcome(&stack, "R-1").await), Ok(area));
     assert_eq!(built_loops(&stack, "R-1").await, Ok(vec![4]));
     assert!(reads_of(&stack, "R-1").await.contains(&"C-w".to_owned()));
@@ -1532,4 +1542,94 @@ async fn a_floor_that_does_not_bound_rooms_takes_nothing_from_a_rooms_volume() {
         .await
         .unwrap();
     assert_eq!(room_volume(&stack).await, area_steps * height);
+}
+
+/// Job 6.3c through the commands: a room on First (3 m), closed by three walls of First and a
+/// fourth drawn on Ground that rises 4500 mm, through First's room height (3000 + 1200 mm), is
+/// enclosed, its loop along that wall, 3800 by 2800 mm inside the 200 mm walls; First's room
+/// height set to 1600 mm puts it above that wall's top and the room is open, built so by the
+/// regenerator; the default again closes it.
+#[tokio::test]
+async fn a_room_is_closed_by_a_wall_from_the_level_below() {
+    const CONCRETE: &str = "wall-concrete-200";
+    let stack = Stack::new().await;
+    two_levels(&stack).await;
+    stack
+        .edit("wall.type.create", default_type(CONCRETE))
+        .await
+        .unwrap();
+    let draw = |id: &str, level: &str, start: [&str; 2], end: [&str; 2], height: &str| {
+        json!({ "element": id, "type": CONCRETE, "start": start, "end": end, "level": level,
+                "height": height })
+    };
+    for args in [
+        draw(
+            "W-s",
+            "L-1",
+            ["20000", "20000"],
+            ["24000", "20000"],
+            "2700 mm",
+        ),
+        draw(
+            "W-e",
+            "L-1",
+            ["24000", "20000"],
+            ["24000", "23000"],
+            "2700 mm",
+        ),
+        draw(
+            "W-n",
+            "L-1",
+            ["24000", "23000"],
+            ["20000", "23000"],
+            "2700 mm",
+        ),
+        draw(
+            "W-w",
+            "L-g",
+            ["20000", "23000"],
+            ["20000", "20000"],
+            "4500 mm",
+        ),
+    ] {
+        stack.edit("wall.draw", args).await.unwrap();
+    }
+    let room = json!({ "element": "R-1", "name": "Stair hall", "level": "L-1",
+                       "at": ["22000", "21500"], "height": "2700 mm" });
+    stack.edit("room.place", room).await.unwrap();
+    let Outcome::Enclosed { measures, found } = outcome(&stack, "R-1").await else {
+        panic!("not enclosed")
+    };
+    assert_eq!(measures.area, Area::from_mm2(3800 * 2800));
+    assert!(
+        found
+            .outer
+            .iter()
+            .any(|corner| corner.wall.as_str() == "W-w")
+    );
+    assert!(stack.bounds("R-1").await.is_ok());
+
+    stack
+        .edit(
+            "level.computation_height",
+            json!({ "level": "L-1", "computation_height": "1600 mm" }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(area_of(&outcome(&stack, "R-1").await), Err("not enclosed"));
+    let failed = stack.bounds("R-1").await.unwrap_err();
+    assert!(failed.starts_with("NotEnclosed"), "{failed}");
+
+    stack
+        .edit(
+            "level.computation_height",
+            json!({ "level": "L-1", "computation_height": null }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        area_of(&outcome(&stack, "R-1").await),
+        Ok(Area::from_mm2(3800 * 2800))
+    );
+    assert!(stack.bounds("R-1").await.is_ok());
 }

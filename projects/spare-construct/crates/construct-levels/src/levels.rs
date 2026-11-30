@@ -6,7 +6,7 @@
 use crate::error::LevelError;
 use crate::implied;
 use crate::implied::implied_number;
-use crate::level::{LEVEL_KIND, Level, clean_name};
+use crate::level::{LEVEL_KIND, Level, check_computation, clean_name};
 use crate::tie::{base_of, range_tied_to, top_of};
 use construct_model::element::Element;
 use construct_params::Length;
@@ -220,6 +220,24 @@ impl Levels {
     /// [`LevelError::UnknownLevel`], [`LevelError::StoreyAtElevation`].
     pub fn set_storey(&mut self, id: &Id, storey: bool) -> Result<&Level, LevelError> {
         self.change(id, |level| level.set_storey(storey))
+    }
+
+    /// Sets how far above a level the rooms on it are found (job 6.3c); `None` gives it the room
+    /// search's default again.
+    ///
+    /// # Errors
+    /// [`LevelError::UnknownLevel`], [`LevelError::ComputationBelowLevel`].
+    pub fn set_computation_height(
+        &mut self,
+        id: &Id,
+        height: Option<Length>,
+    ) -> Result<&Level, LevelError> {
+        let name = self
+            .get(id)
+            .map(|level| level.name().to_owned())
+            .ok_or_else(|| LevelError::UnknownLevel(id.clone()))?;
+        check_computation(&name, height)?;
+        self.change(id, |level| level.set_computation_height(height))
     }
 
     /// Takes a level away, given how many elements are tied to it ([`tied_to`]).

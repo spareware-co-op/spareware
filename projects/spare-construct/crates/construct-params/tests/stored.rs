@@ -34,8 +34,33 @@ fn every_kind() -> Vec<(Value, &'static str)> {
             "area:q0:235929600000000",
         ),
         (Value::Area(Area::from_square_steps(1)), "area:q0:1"),
+        (
+            Value::Area(Area::from_half_square_steps(25)),
+            "area:q0:12.5",
+        ),
+        (Value::Area(Area::from_half_square_steps(1)), "area:q0:0.5"),
+        (
+            Value::Area(Area::from_half_square_steps(-1)),
+            "area:q0:-0.5",
+        ),
+        (
+            Value::Area(Area::from_half_square_steps(-3)),
+            "area:q0:-1.5",
+        ),
+        (
+            Value::Area(Area::from_half_square_steps(i128::MIN)),
+            "area:q0:-85070591730234615865843651857942052864",
+        ),
+        (
+            Value::Area(Area::from_half_square_steps(i128::MAX)),
+            "area:q0:85070591730234615865843651857942052863.5",
+        ),
         (Value::Volume(Volume::from_mm3(1)), "volume:q0:262144000000"),
         (Value::Volume(Volume::from_cubic_steps(-7)), "volume:q0:-7"),
+        (
+            Value::Volume(Volume::from_half_cubic_steps(-15)),
+            "volume:q0:-7.5",
+        ),
         (
             Value::Angle(Angle::from_units(405_000_000)),
             "angle:405000000",
@@ -96,6 +121,30 @@ fn other_spellings_are_not_stored_values() {
         "length:q0:q0:1",
         "area:q0:-0",
         "volume:q0:01",
+        // A half is `.5` and nothing else; a whole number has no point.
+        "area:q0:1.0",
+        "area:q0:1.50",
+        "area:q0:1.25",
+        "area:q0:01.5",
+        "area:q0:+1.5",
+        "area:q0:.5",
+        "area:q0:-.5",
+        "area:q0:1.",
+        "area:q0:1.5.5",
+        "area:q0:-0.0",
+        "area:q0:- 1",
+        "volume:q0:2.0",
+        "volume:q0:0.25",
+        // Past 2^126 square steps, which an area cannot hold.
+        "area:q0:85070591730234615865843651857942052864",
+        "area:q0:-85070591730234615865843651857942052864.5",
+        "area:q0:170141183460469231731687303715884105727",
+        // Only areas and volumes hold halves.
+        "length:q0:1.5",
+        "angle:1.5",
+        "whole:1.5",
+        // Version 1 had whole millimetres only.
+        "area:2.5",
         // Version 1 millimetres too large to be grid steps.
         "length:9223372036854775807",
         "metres:1",
@@ -163,6 +212,64 @@ fn version_1_whole_millimetres_still_read_exactly_and_write_as_version_2() {
         height.read("length:2100").unwrap(),
         Value::Length(Length::from_mm(2100))
     );
+}
+
+/// Piece A103: an area and a volume now hold half steps. Every whole one stored before reads as
+/// the same number of steps and writes the same bytes, from zero to the largest the kernel's grid
+/// can make and on to 2^126 steps; version 1's whole millimetres read as they did.
+#[test]
+fn areas_and_volumes_stored_before_halves_read_and_write_as_before() {
+    // The kernel's grid is 2^40 steps across, so no area of a model passes 2^81 square steps.
+    let largest_on_the_grid: i128 = 1 << 81;
+    let far: i128 = (1 << 126) - 1;
+    for steps in [
+        0,
+        1,
+        -1,
+        2,
+        7,
+        -7,
+        40_960_000,
+        235_929_600_000_000,
+        largest_on_the_grid,
+        -largest_on_the_grid,
+        far,
+        -far,
+        -(1 << 126),
+    ] {
+        let area = format!("area:q0:{steps}");
+        let read = Value::from_stored(&area).unwrap();
+        assert_eq!(read.stored(), area);
+        let Value::Area(a) = read else {
+            panic!("{area}")
+        };
+        assert_eq!(a.whole_square_steps(), Some(steps), "{area}");
+        assert_eq!(a.half_square_steps(), steps * 2, "{area}");
+        let volume = format!("volume:q0:{steps}");
+        let read = Value::from_stored(&volume).unwrap();
+        assert_eq!(read.stored(), volume);
+        let Value::Volume(v) = read else {
+            panic!("{volume}")
+        };
+        assert_eq!(v.whole_cubic_steps(), Some(steps), "{volume}");
+    }
+    // The numbers the version 1 test pins, through the new type: exactly as before.
+    assert_eq!(
+        Area::from_mm2(5_760_000).whole_square_steps(),
+        Some(235_929_600_000_000)
+    );
+    assert_eq!(
+        Volume::from_mm3(1).whole_cubic_steps(),
+        Some(262_144_000_000)
+    );
+    assert_eq!(Area::from_square_steps(-7).whole_square_steps(), Some(-7));
+    assert_eq!(
+        Area::from_square_steps(i64::MIN).whole_square_steps(),
+        Some(i128::from(i64::MIN))
+    );
+    // A half is never a whole number of steps.
+    assert_eq!(Area::from_half_square_steps(25).whole_square_steps(), None);
+    assert_eq!(Volume::from_half_cubic_steps(-1).whole_cubic_steps(), None);
 }
 
 #[test]

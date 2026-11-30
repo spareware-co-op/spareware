@@ -23,6 +23,8 @@
 //!   height), placed, retyped, moved, turned and deleted, through the same log.
 //! - [`floors`]: floor types and their layers, and floors drawn from a boundary, through the same
 //!   log.
+//! - [`ceilings`]: ceiling types and their layers, and ceilings placed by clicking inside a room's
+//!   walls or drawn from a sketched outline, with a tile grid, through the same log.
 //! - [`roofs`]: roof types and their layers, and roofs on a rectangle (flat, mono-pitch and gable),
 //!   through the same log.
 //! - [`curtains`]: curtain wall types (their grid and parts) and curtain walls, drawn on their own
@@ -42,10 +44,13 @@
 //! - [`schedules`]: making and changing schedules (a category, fields, filters, sorting), and the
 //!   read of their rows, through the same log.
 //! - [`sheets`]: sheets, the viewports on them and their alignments, through the same log.
-//! - [`modify`]: moving, copying, turning, mirroring and arraying a selection, hosted elements
-//!   with their hosts, through the same log.
+//! - [`text`]: text styles, text notes and their leaders, through the same log.
 //! - [`dimensions`]: linear dimensions bound to references, and the listing of a view's dimensions
 //!   with their values worked out, through the same log.
+//! - [`detailing`]: detail lines, filled regions, detail components and spot slopes in a view, and a
+//!   person's own line styles, and the listing of a view's items, through the same log.
+//! - [`modify`]: moving, copying, turning, mirroring and arraying a selection, hosted elements
+//!   with their hosts, through the same log.
 //! - [`bounding`]: an element's and a type's Room Bounding, yes or no (job 6.3b), through the
 //!   same log.
 //! - [`undo`]: undo and redo, as new entries in the same log that reverse a person's own steps.
@@ -58,9 +63,11 @@
 pub mod access;
 pub mod areas;
 pub mod bounding;
+pub mod ceilings;
 pub mod columns;
 pub mod commands;
 pub mod curtains;
+pub mod detailing;
 pub mod dimensions;
 pub mod directory;
 pub mod elements;
@@ -81,6 +88,7 @@ pub mod schedules;
 pub mod sheets;
 pub mod spaces;
 pub mod stairs;
+pub mod text;
 pub mod tool;
 pub mod transaction;
 pub mod undo;
@@ -105,11 +113,14 @@ tool::tools! {
     schedules::ScheduleTool,
     dimensions::DimensionTool,
     sheets::SheetTool,
+    detailing::DetailTool,
+    text::TextTool,
     families::FamilyTool,
     loading::LoadingTool,
     openings::OpeningTool,
     hosting::HostingTool,
     rooms::RoomTool,
+    ceilings::CeilingTool,
     floors::FloorTool,
     floors::FloorShapeTool,
     walls::WallTool,

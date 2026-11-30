@@ -24,11 +24,17 @@ construct-api = { path = "../crates/construct-api", features = ["cloud"] }
 # is the engine seam it cuts through. This repository's own, Apache-2.0.
 construct-categories = { path = "../crates/construct-categories" }
 construct-drawing = { path = "../crates/construct-drawing" }
+# A view's detail items are laid over its plan (src/plan.rs).
+construct-detailing = { path = "../crates/construct-detailing" }
 # The model as an IFC 4.3 file (`export/ifc`): construct-interop writes it. This repository's own, Apache-2.0.
 construct-interop = { path = "../crates/construct-interop" }
 construct-materials = { path = "../crates/construct-materials" }
 construct-params = { path = "../crates/construct-params" }
 construct-styles = { path = "../crates/construct-styles" }
+# The fonts text is measured in (src/fonts.rs): construct-text's metrics over the text engine, which
+# bundles Roboto. This repository's own, Apache-2.0.
+construct-text = { path = "../crates/construct-text" }
+engine-text = { path = "../../engines/crates/engine-text" }
 construct-views = { path = "../crates/construct-views" }
 engine-geometry = { path = "../../engines/crates/engine-geometry" }
 construct-model = { path = "../crates/construct-model" }
@@ -79,6 +85,11 @@ construct-params = { path = "../crates/construct-params" }
 # Family recipes, for the suite's placed families (their types, turns and the evaluator the suite
 # asks the engine through). This repository's own, Apache-2.0.
 construct-families = { path = "../crates/construct-families" }
+# Angles and points on circles in whole numbers with a proved bound, for the suite's curved wall
+# (the facets' area held exactly). This repository's own, Apache-2.0.
+construct-dimensions = { path = "../crates/construct-dimensions" }
+# Whole numbers of any size, for the suite's curved wall bounds worked out exactly.
+num-bigint = "=0.4.8"              # MIT OR Apache-2.0
 chrono = "=0.4.45"                 # MIT OR Apache-2.0
 openidconnect = { version = "=4.0.1", default-features = false }   # MIT
 reqwest = { version = "=0.13.1", default-features = false, features = ["rustls", "cookies", "json"] }  # MIT OR Apache-2.0

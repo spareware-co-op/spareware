@@ -77,6 +77,38 @@ fn a_level_has_an_id_a_trimmed_name_an_elevation_and_a_storey_flag() {
     );
 }
 
+/// A level's room computation height (job 6.3c) is none until set, set at or above the level,
+/// and cleared back to the room search's default; one below the level is refused and nothing
+/// changes.
+#[test]
+fn a_levels_room_computation_height_is_set_and_cleared() {
+    let mut levels = two();
+    assert_eq!(levels.get(&id("L-1")).unwrap().computation_height(), None);
+    let set = levels
+        .set_computation_height(&id("L-1"), Some(mm(300)))
+        .unwrap();
+    assert_eq!(set.computation_height(), Some(mm(300)));
+    assert_eq!(
+        levels
+            .set_computation_height(&id("L-1"), Some(mm(-1)))
+            .unwrap_err()
+            .to_string(),
+        "First's room computation height can't be -1 mm: rooms are found at or above their level."
+    );
+    assert_eq!(
+        levels.get(&id("L-1")).unwrap().computation_height(),
+        Some(mm(300))
+    );
+    let cleared = levels.set_computation_height(&id("L-1"), None).unwrap();
+    assert_eq!(cleared.computation_height(), None);
+    assert_eq!(
+        levels
+            .set_computation_height(&id("L-9"), Some(mm(0)))
+            .unwrap_err(),
+        LevelError::UnknownLevel(id("L-9"))
+    );
+}
+
 #[test]
 fn names_are_unique_in_the_document_without_regard_to_case() {
     let mut levels = two();

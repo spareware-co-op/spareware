@@ -232,21 +232,18 @@ impl Section {
             .collect()
     }
 
-    /// The section's area as built: the area of its ring unturned, exact in whole square steps
-    /// (the polygon of a round section sits half a square step off a whole number about half the
-    /// time, and a half rounds up). A turn changes the built ring by under a step a corner and is
-    /// not in it.
+    /// The section's area as built: the area of its ring unturned, exact (the polygon of a round
+    /// section sits half a square step off a whole number about half the time, which an area
+    /// holds, piece A103). A turn changes the built ring by under a step a corner and is not in
+    /// it.
     ///
     /// # Errors
     /// [`ColumnError::OutOfRange`] for a sum past 128 bits; the sizes' refusals.
     pub fn area(self) -> Result<Area, ColumnError> {
         let ring = self.ring([0, 0], Angle::from_units(0))?;
+        // Twice the area in square steps is the area in half square steps, exactly.
         let twice = twice_area(&ring).ok_or(ColumnError::OutOfRange)?;
-        let whole = twice
-            .checked_add(1)
-            .and_then(|up| up.checked_div(2))
-            .ok_or(ColumnError::OutOfRange)?;
-        Ok(Area::from_square_steps(whole))
+        Ok(Area::from_half_square_steps(twice))
     }
 }
 

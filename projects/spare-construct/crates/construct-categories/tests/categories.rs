@@ -279,6 +279,14 @@ fn every_kind_asks_its_category() {
         category_of_kind("viewport"),
         Ok(construct_categories::VIEWPORTS)
     );
+    assert_eq!(
+        category_of_kind("text-note"),
+        Ok(construct_categories::TEXT_NOTES)
+    );
+    assert_eq!(
+        category_of_kind("text-style"),
+        Ok(construct_categories::TEXT_NOTES)
+    );
     assert!(category_of_kind("part").is_err());
     assert_eq!(
         category_of_kind("teapot"),
@@ -361,4 +369,22 @@ fn bad_bytes_are_refused() {
     assert!(
         read(r#"{"format":1,"subcategories":[{"id":1000000,"parent":301,"name":"x"}]}"#).is_err()
     );
+}
+
+#[test]
+fn detail_items_are_in_the_annotation_categories_of_their_kind() {
+    use construct_categories::{
+        DETAIL_COMPONENTS, DETAIL_LINES, FILLED_REGIONS, MASKING_REGIONS, SPOT_DIMENSIONS,
+    };
+    for (kind, category) in [
+        ("detail.line", DETAIL_LINES),
+        ("detail.linestyle", DETAIL_LINES),
+        ("detail.region", FILLED_REGIONS),
+        ("detail.masking", MASKING_REGIONS),
+        ("detail.component", DETAIL_COMPONENTS),
+        ("detail.repeat", DETAIL_COMPONENTS),
+        ("detail.slope", SPOT_DIMENSIONS),
+    ] {
+        assert_eq!(category_of_kind(kind), Ok(category), "{kind}");
+    }
 }

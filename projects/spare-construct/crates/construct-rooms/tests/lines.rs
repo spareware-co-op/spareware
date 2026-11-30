@@ -76,11 +76,11 @@ fn found(bounds: &[Bound], at: [i64; 2]) -> Found {
 fn area_mm2(found: &Found) -> i128 {
     let flat = measure_flat(found).unwrap();
     assert_eq!(
-        flat.area.square_steps() % SQ,
+        flat.area.half_square_steps() % (2 * SQ),
         0,
         "a whole square millimetre"
     );
-    flat.area.square_steps() / SQ
+    flat.area.half_square_steps() / (2 * SQ)
 }
 
 #[test]
@@ -121,10 +121,10 @@ fn an_open_plan_is_split_into_two_rooms_by_a_line() {
         let mine: Vec<Neighbour> = others.iter().filter(|o| o.id != i(id)).cloned().collect();
         match assess(&i(id), mm(at), height, &bounds, &mine).unwrap() {
             Outcome::Enclosed { measures, .. } => {
-                assert_eq!(measures.area.square_steps(), area * SQ);
+                assert_eq!(measures.area.whole_square_steps(), Some(area * SQ));
                 assert_eq!(
-                    measures.volume.cubic_steps(),
-                    area * SQ * 2700 * i128::from(MM)
+                    measures.volume.whole_cubic_steps(),
+                    Some(area * SQ * 2700 * i128::from(MM))
                 );
             }
             other => panic!("{id}: {other:?}"),
@@ -242,8 +242,12 @@ fn a_line_at_an_angle_has_its_corners_rounded_once_and_both_rooms_agree() {
     // the corners moved by at most half a step each way.
     let half = 5_320_000_i128 * SQ;
     for room in [&below, &above] {
-        let area = measure_flat(room).unwrap().area.square_steps();
-        assert!((area - half).abs() < 20_000_000, "{area} against {half}");
+        // In half square steps: the area of the loop on its rounded corners, exactly.
+        let area = measure_flat(room).unwrap().area.half_square_steps();
+        assert!(
+            (area - 2 * half).abs() < 40_000_000,
+            "{area} against {half} x 2"
+        );
     }
     // The meeting points are the same two grid points in both rooms.
     let shared: Vec<[i64; 2]> = below
@@ -286,7 +290,7 @@ fn an_l_shaped_gross_area_is_found_from_area_lines_alone() {
     assert_eq!(measure_flat(&area).unwrap().perimeter.steps(), 36_000 * MM);
     match assess_flat(&i("ar-1"), mm([2000, 2000]), &lines, &[]).unwrap() {
         Outcome::Enclosed { measures, .. } => {
-            assert_eq!(measures.area.square_steps(), 56_000_000 * SQ);
+            assert_eq!(measures.area.whole_square_steps(), Some(56_000_000 * SQ));
         }
         other => panic!("{other:?}"),
     }

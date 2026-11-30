@@ -45,8 +45,8 @@ pub fn wall_layer(
 }
 
 /// A floor layer `thickness` thick whose boundary is `outer` with `holes`, and `cuts` cut through
-/// it, every loop's corners in grid steps; `None` when the area is not a whole number of square
-/// steps or is past the range of an area or a volume.
+/// it, every loop's corners in grid steps, exactly (an area counts half square steps); `None`
+/// past the range of an area or a volume.
 #[must_use]
 pub fn floor_layer(
     outer: &[[i64; 2]],
@@ -58,10 +58,7 @@ pub fn floor_layer(
     for ring in holes.iter().chain(cuts) {
         twice = twice.checked_sub(twice_signed_area(ring).checked_abs()?)?;
     }
-    if twice.checked_rem(2)? != 0 {
-        return None;
-    }
-    let face = Area::from_square_steps(twice.checked_div(2)?);
+    let face = Area::from_half_square_steps(twice);
     Some(LayerAfter {
         face,
         volume: face.checked_mul(thickness)?,

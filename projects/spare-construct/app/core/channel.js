@@ -210,7 +210,7 @@ function apply(entry, sent, got) {
 const MEETS_WALLS = /^(element\.(create|move|set|type|delete)|wall\.(draw|join|join\.end|wrap)|modify\.(move|copy|rotate|mirror|array))$/;
 
 /** The commands that change a type, a parameter or a level: what a recipe that reads records reads. */
-const READ_BY_RECIPES = /^(type|parameter|level|wall\.type|floor\.type|roof\.type|curtain\.type|opening|shaft)\.|^(floor|roof|curtain)\.defaults$/;
+const READ_BY_RECIPES = /^(type|parameter|level|wall\.type|floor\.type|ceiling\.type|roof\.type|curtain\.type|opening|shaft)\.|^(floor|ceiling|roof|curtain)\.defaults$/;
 
 const WORDS = {
   'element.create': 'added',
@@ -247,6 +247,7 @@ const WORDS = {
   'level.rename': 'renamed a level',
   'level.elevation': 'moved a level',
   'level.storey': 'changed a level',
+  'level.computation_height': 'changed the room height of a level',
   'level.delete': 'deleted a level',
   'level.tie': 'tied to a level',
   'level.top': 'tied the top of',

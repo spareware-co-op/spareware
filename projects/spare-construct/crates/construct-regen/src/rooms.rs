@@ -1,13 +1,14 @@
-//! How a room's recipe finds its loop from the walls of its level (job 5.4, CON-A4-F7-P1), and
-//! which rooms a changed wall or room builds again. The regenerator fills a room's recipe here
+//! How a room's recipe finds its loop from the walls that stand at its height (job 5.4 and job
+//! 6.3c, CON-A4-F7-P1), and which rooms a changed wall or room builds again. The regenerator fills a room's recipe here
 //! ([`filled`]), after its height is read from its levels; a command or a page view asks
 //! [`outcome`], which reads the same walls the same way, so what is shown and what is built cannot
 //! differ.
 //!
 //! What it promises:
 //! - A room's recipe argument `{"room":"walls"}` (construct-rooms' `walls_arg`) is filled with
-//!   the room's loop, found by construct-rooms from every wall whose base is on the room's level,
-//!   as the document stands at the state asked (for building, as regeneration has reached it, by
+//!   the room's loop, found by construct-rooms from every wall that stands at the room's level's
+//!   computation height, whatever level it is based on (see "Across levels" below), as the
+//!   document stands at the state asked (for building, as regeneration has reached it, by
 //!   the kind index, in log order). A wall is read by its outline in plan ([`bounds_on`]): a
 //!   layered wall's (`wall.layered`) as its joints with the walls it meets shape it, the whole
 //!   wall's outline of the recipe it is built from ([`crate::joins`], construct-walls' join rule),
@@ -21,7 +22,7 @@
 //! - What becomes of the room is construct-rooms' `assess`, with the other rooms of its level:
 //!   enclosed, it is filled for the builders (construct-rooms' `filled`); not enclosed, its build
 //!   fails as `NotEnclosed`; in the same loop as a room whose ID comes first, as `Redundant`,
-//!   naming it; any refusal under its own code (`PointInWall`, `OffGrid`, `AreaNotExact`, ...).
+//!   naming it; any refusal under its own code (`PointInWall`, `NoHeight`, ...).
 //!   The record is never changed or dropped; its built row says what became of it.
 //! - The walls a room's loop runs along are [`walls_read`] of its filled recipe: the regenerator
 //!   lists them in its `reads` row. A wall that changes, is made or is deleted builds again every
@@ -29,13 +30,16 @@
 //!   ([`is_spatial`] says which kinds do this), one step deep; a room that changes builds again the
 //!   other rooms of its levels, since which of two rooms in one loop comes first may change.
 //!
-//! - A room is found among the walls near it when the plan of its level holds every wall's
-//!   outline and none the search refuses ([`crate::pass_plan::Plan::knows`]): the walls whose
-//!   outline's box meets a square round its point, the square doubled until the loop found lies
-//!   strictly inside it or the walls are all the level's, which gives what every wall of the level
-//!   gives (`found_near` says why). Else the level is read whole, as before, and each wall's
-//!   outline is held for the next. Either way the walls come from a plan read once
-//!   ([`crate::pass_plan`]), each layered wall's recipe filled once while what it read stands.
+//! - A room is found among the walls near it ([`found_near`]): every level whose walls' outlines
+//!   the plan does not all hold is read whole first (its own, and another when something based on
+//!   it stands at the room's height), as a level was before, and each wall's outline held for the
+//!   next ([`crate::pass_plan::Plan::held`]); then the walls read are those
+//!   standing at the room's height whose outline's box meets a square round its point, the square
+//!   doubled until the loop found lies strictly inside it or the walls are all that stand at that
+//!   height, which gives what every one of them gives (`found_near` says why). Where one of them
+//!   is an outline the search refuses, all of them are read, and the search refuses it by name.
+//!   Either way the walls come from a plan read once ([`crate::pass_plan`]), each layered wall's
+//!   recipe filled once while what it read stands.
 //! - Only what bounds rooms is read (job 6.3b, construct-rooms' `bounding`): a wall, a curtain
 //!   wall or a column bounds when its own Room Bounding says so, else its type's, else the default
 //!   its category's tool declares, handed in as construct-rooms' `Bounds` with the plan
@@ -46,6 +50,21 @@
 //!   out ([`column_ring`]): a hole in a room, or a face of one where it stands in a wall's line.
 //!   A change to any of them, or to its Room Bounding, builds again the rooms it can reach
 //!   ([`is_spatial`], [`reads_outline`]).
+//! - Across levels (job 6.3c): a room is found at its level's computation height (construct-rooms'
+//!   `plane_of`: the level's elevation plus the height a person set on it, else 1200 mm), and
+//!   reads every wall, curtain wall and column that bounds rooms and stands at that height
+//!   (construct-rooms' `Span::stands_at`, base included, top not), whatever level its base is on:
+//!   a wall rising from the level below through the room's height bounds it, an upstand that stops
+//!   below it and a bulkhead that hangs above it do not. How high each stands is read with its
+//!   outline ([`span_of`]: its base's height and its filled recipe's height). The old box wall
+//!   (`wall.straight`), whose height is not read, bounds the rooms of its own level only, as
+//!   before. A wall's outline is the one its joints with the walls of its own level give it; a
+//!   wall of another level is not joined to it, and the search takes their outlines together as
+//!   solid, so a wall that runs into one from another level closes the loop as one that touches
+//!   it does. A change to a wall, a curtain wall or a column finds again the rooms of every level
+//!   whose height it stood or stands at (construct-regen's `regenerator`), as well as those of
+//!   its own levels; a change to a level (its elevation, its computation height) finds its own
+//!   rooms again, since they read it.
 //! - Room separation lines (job 6.3, kind `room_line`) on the room's level are read as walls are:
 //!   each is a [`Bound`] of construct-rooms' `Outline::Line`, by its two ends, so a room is bounded
 //!   by a line as it is by a wall, a line that bounds nothing changes nothing, and a line that is
@@ -56,6 +75,14 @@
 //!   (`area_line`) of their level and scheme alone ([`area_bounds_on`], [`area_outcome`],
 //!   [`area_filled_at`]): walls bound no area. A changed area or area boundary line builds again
 //!   the areas of its level ([`is_area_spatial`]).
+//! - A room is bounded above by the ceiling over it ([`ceiling_height`], job A101): the lowest
+//!   ceiling of the room's level that bounds rooms (its Room Bounding, else its type's, else the
+//!   default the ceiling tool declares, which is yes), whose outline holds the room's point (not
+//!   on an edge, not in an opening), whose exposed face is above the room's base, caps the room's
+//!   height where it is lower than the room's own upper limit, so its volume is its area times
+//!   the height to the ceiling. A ceiling made, changed or deleted, or its Room Bounding changed,
+//!   builds the rooms of its level again ([`is_spatial`]). A ceiling above the room's own limit
+//!   changes nothing.
 //!
 //! Depends on construct-rooms (the search and the record), construct-levels (ties),
 //! construct-model, construct-params and kit-store, and on [`crate::parameters`] and
@@ -80,9 +107,10 @@ use construct_model::keys::list;
 use construct_params::{Definition, Holder, Kind, Length, Units, Value};
 use construct_rooms::{
     AREA_KIND, AREA_LINE_KIND, Bound, Bounds, Flat, Found, HEIGHT_ARG, LIMIT, LOOPS_ARG, Measures,
-    Neighbour, Outcome, Outline, ROOM_KIND, ROOM_LINE_KIND, RoomError, Setting, area_at_of, assess,
-    assess_flat, at_of, ends_of, find, own_of, reads_lines, reads_walls, scheme_of,
+    Neighbour, Outcome, Outline, ROOM_KIND, ROOM_LINE_KIND, RoomError, Setting, Span, area_at_of,
+    assess, assess_flat, at_of, ends_of, find, own_of, reads_lines, reads_walls, scheme_of,
 };
+use construct_slabs::{CEILING_KIND, ceiling_boundary, contains};
 use kit_core::Id;
 use kit_store::{Reader, StoreError, from_row, read_row};
 use serde::Serialize;
@@ -107,11 +135,16 @@ fn refused(error: &RoomError) -> GeometryError {
 
 /// Whether a change to an element of this kind builds the rooms or areas round it again: a wall's,
 /// a curtain wall's or a column's ([`reads_outline`]) or a room separation line's (they bound
-/// rooms), a room's (which of two rooms in one loop comes first), an area boundary line's or an
-/// area's (the same for areas: [`is_area_spatial`]).
+/// rooms), a ceiling's (its height bounds them above, job A101), a room's (which of two rooms in
+/// one loop comes first), an area boundary line's or an area's (the same for areas:
+/// [`is_area_spatial`]).
 #[must_use]
 pub fn is_spatial(kind: &str) -> bool {
-    reads_outline(kind) || kind == ROOM_KIND || kind == ROOM_LINE_KIND || is_area_spatial(kind)
+    reads_outline(kind)
+        || kind == ROOM_KIND
+        || kind == ROOM_LINE_KIND
+        || kind == CEILING_KIND
+        || is_area_spatial(kind)
 }
 
 /// Whether a room reads an outline of an element of this kind when it bounds rooms (job 6.3b): a
@@ -277,13 +310,75 @@ pub async fn column_ring<R: Reader>(
     column: &Element,
     at: At,
 ) -> Result<Option<Vec<[i64; 2]>>, StoreError> {
-    let Ok(recipe) = levels::recipe_at(reader, project, document, column, at).await? else {
+    Ok(standing(reader, project, document, column, at)
+        .await?
+        .and_then(|(recipe, _)| ring_of(&recipe)))
+}
+
+/// A curtain wall's or a column's recipe as the builders take it (its parameters and its top tie
+/// read; a column's ring worked out from its section and grid lines), and the height of its base,
+/// `at` that state: what a room reads its line or section and its height from. `None` for one
+/// that does not build.
+async fn standing<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    document: &Id,
+    element: &Element,
+    at: At,
+) -> Result<Option<(Recipe, Option<Length>)>, StoreError> {
+    let Ok(placed) = levels::placed(reader, project, document, element, at).await? else {
+        return Ok(None);
+    };
+    let Ok(recipe) = parameters::recipe_at(reader, project, document, element, at).await? else {
+        return Ok(None);
+    };
+    let Ok(recipe) = levels::filled(&recipe, &placed) else {
         return Ok(None);
     };
     let Ok(recipe) = crate::columns::finished(reader, project, document, recipe, at).await? else {
         return Ok(None);
     };
-    Ok(ring_of(&recipe))
+    Ok(Some((recipe, placed.elevation)))
+}
+
+/// A curtain wall's line (from its record) or a column's section (from its finished recipe) as a
+/// room reads it, and how high it stands ([`span_of`]), `at` that state.
+async fn standing_shape<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    document: &Id,
+    element: &Element,
+    at: At,
+) -> Result<(Option<Vec<[i64; 2]>>, Option<Span>), StoreError> {
+    let read = standing(reader, project, document, element, at).await?;
+    let span = read
+        .as_ref()
+        .and_then(|(recipe, elevation)| span_of(recipe, *elevation));
+    let corners = if element.kind == CURTAIN_KIND {
+        curtain_line(element)
+    } else {
+        read.as_ref().and_then(|(recipe, _)| ring_of(recipe))
+    };
+    Ok((corners, span))
+}
+
+/// How high an element a room reads stands (job 6.3c), from its filled recipe (a column's
+/// finished) and the height of its base: a layered wall, a column or a curtain wall from its base
+/// up its own height. `None` for any other recipe, one that does not read, or a base not known: a
+/// room reads such an element by its level ([`crate::pass_plan::Shape::read_at`]).
+#[must_use]
+pub fn span_of(recipe: &Recipe, elevation: Option<Length>) -> Option<Span> {
+    let base = elevation?;
+    let height = if wall_plan::is_layered(recipe) {
+        Length::from_steps(Layered::of(recipe).ok()?.height)
+    } else if crate::column_plan::is_column(recipe) {
+        Length::from_steps(ColumnPlan::of(recipe).ok()?.height)
+    } else if construct_curtain::is_curtain(recipe) {
+        construct_curtain::height_of(recipe).ok()?
+    } else {
+        return None;
+    };
+    Span::up(base, height)
 }
 
 /// The ring of a column's finished recipe, as a room reads it; `None` for one that does not read.
@@ -423,7 +518,7 @@ async fn layered_recipe<R: Reader>(
     wall: &Element,
     at: At,
 ) -> Result<Option<(Recipe, Option<Length>)>, StoreError> {
-    if !wall_plan::is_layered(&wall.recipe) {
+    if !crate::arc::is_wall(&wall.recipe) {
         return Ok(None);
     }
     let Ok(recipe) = parameters::recipe_at(reader, project, document, wall, at).await? else {
@@ -453,7 +548,7 @@ async fn layered_recipe_kept<R: Reader>(
     recipes: &mut Recipes,
     written: Option<&Written>,
 ) -> Result<Option<(Recipe, Option<Length>)>, StoreError> {
-    if !wall_plan::is_layered(&wall.recipe) {
+    if !crate::arc::is_wall(&wall.recipe) {
         return Ok(None);
     }
     if let Some(kept) = recipes.kept(reader, wall, written).await? {
@@ -489,6 +584,11 @@ fn strip(layered: &Layered) -> Option<Vec<[i64; 2]>> {
 /// runs: the outline is the join rule's polygon, read as it is.
 #[must_use]
 pub fn joined_outline(recipe: &Recipe, placement: &Placement) -> Option<Vec<[i64; 2]>> {
+    if crate::arc::is_arc(recipe) {
+        // A curved wall by its pieces' outline: its facets (interim) and its joints.
+        let wall = crate::arc::ArcWall::of(recipe).ok()?;
+        return moved(&wall.pieces().ok()?.outline, placement);
+    }
     let layered = Layered::of(recipe).ok()?;
     let corners = match &layered.joined {
         Some(joints) => joints.outline.clone(),
@@ -497,14 +597,16 @@ pub fn joined_outline(recipe: &Recipe, placement: &Placement) -> Option<Vec<[i64
     moved(&corners, placement)
 }
 
-/// The walls of `level` as the document stands `at` that state, in the order the kind lists them,
-/// each by its outline in plan as the builders lay it out, in the model's grid steps: a layered
-/// wall's outline as its joints with the walls it meets shape it ([`joins::on_level`], the
-/// recipe the regenerator builds it from), so a room's faces are the walls' faces as joined and
-/// meet where the joint puts them; a layered wall no joint changes by its strip; the old box
-/// wall's (`wall.straight`) by its box. A wall that does not build is passed over. It reads the
-/// document's walls first ([`Plan::read`]); a reader that finds many rooms keeps a plan and calls
-/// [`bounds_among`].
+/// What a room on `level` reads as the document stands `at` that state: every wall, curtain wall
+/// and column that bounds rooms and stands at the level's computation height, whatever level it
+/// is based on (the module header, "Across levels"), in the order of their IDs, then the level's
+/// room separation lines; each by its outline in plan as the builders lay it out, in the model's
+/// grid steps: a layered wall's outline as its joints with the walls it meets shape it
+/// ([`joins::on_level`], the recipe the regenerator builds it from), so a room's faces are the
+/// walls' faces as joined and meet where the joint puts them; a layered wall no joint changes by
+/// its strip; the old box wall's (`wall.straight`) by its box. A wall that does not build is
+/// passed over. It reads the document's walls first ([`Plan::read`]); a reader that finds many
+/// rooms keeps a plan and calls [`bounds_among`].
 ///
 /// # Errors
 /// A [`StoreError`] when the store fails.
@@ -520,11 +622,10 @@ pub async fn bounds_on<R: Reader>(
     bounds_among(reader, project, document, level, at, &mut plan).await
 }
 
-/// [`bounds_on`] with the document's walls as `at` that state already read, in `plan`: the walls
-/// of the level are taken from it in the order of their IDs, as a full read lists them, and each
-/// layered wall's recipe is filled once while what it read stands. The level's walls are joined
-/// whether they bound rooms or not, and only those that bound are kept, with the curtain walls and
-/// columns that bound, all in the order of their IDs, then the separation lines.
+/// [`bounds_on`] with the document's walls as `at` that state already read, in `plan`: every level
+/// whose walls' outlines the plan does not all hold, and from which something may stand at the
+/// level's height, is read whole first ([`hold_levels`]), then what stands at that height is taken
+/// from the outlines held, in the order of their IDs, then the separation lines.
 ///
 /// # Errors
 /// A [`StoreError`] when the store fails.
@@ -536,7 +637,110 @@ pub async fn bounds_among<R: Reader>(
     at: At,
     plan: &mut Plan,
 ) -> Result<Vec<Bound>, StoreError> {
-    outlines_among(reader, project, document, level, at, plan, true).await
+    hold_levels(reader, project, document, at, plan, level).await?;
+    Ok(read_at(plan, level))
+}
+
+/// What a room on `room_level` reads, held in `plan`: every level a wall, a curtain wall or a
+/// column is based on whose outlines `plan` does not all hold ([`Plan::held`]) is read whole
+/// ([`outlines_among`]: its walls joined among themselves, every outline held with how high it
+/// stands), the room's own level always and another only when something based on it stands at
+/// the room's height ([`stands_at_from`]). A level passed over holds nothing the room reads, so
+/// the outlines held are all it reads.
+///
+/// # Errors
+/// A [`StoreError`] when the store fails.
+pub async fn hold_levels<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    document: &Id,
+    at: At,
+    plan: &mut Plan,
+    room_level: &Id,
+) -> Result<(), StoreError> {
+    let plane = plan.plane_of(room_level);
+    let unheld: Vec<Id> = plan
+        .bounding_levels()
+        .into_iter()
+        .filter(|level| !plan.held(level))
+        .collect();
+    for level in &unheld {
+        let read = match plane {
+            Some(plane) if level != room_level => {
+                stands_at_from(reader, project, document, level, plane, at, plan).await?
+            }
+            _ => true,
+        };
+        if read {
+            outlines_among(reader, project, document, level, at, plan, true).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether a wall, a curtain wall or a column based on `level` that bounds rooms stands at
+/// `plane` ([`span_of`]), read as [`outlines_among`] reads it but not joined: what tells whether a
+/// room at that height needs the level read whole. An old box wall bounds the rooms of its own
+/// level only, so it never does.
+async fn stands_at_from<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    document: &Id,
+    level: &Id,
+    plane: Length,
+    at: At,
+    plan: &mut Plan,
+) -> Result<bool, StoreError> {
+    let Plan {
+        walls,
+        curtains,
+        columns,
+        types,
+        bounds: defaults,
+        recipes,
+        written,
+        ..
+    } = plan;
+    let (defaults, types) = (&*defaults, &*types);
+    let written = (at == At::Regenerated).then_some(&*written);
+    let stands = |read: Option<(Recipe, Option<Length>)>| {
+        read.and_then(|(recipe, elevation)| span_of(&recipe, elevation))
+            .is_some_and(|span| span.stands_at(plane))
+    };
+    for wall in walls.on_level(Some(level)) {
+        if !bounds_rooms(defaults, types, wall) {
+            continue;
+        }
+        let read =
+            layered_recipe_kept(reader, project, document, wall, at, recipes, written).await?;
+        if stands(read) {
+            return Ok(true);
+        }
+    }
+    for element in curtains
+        .on_level(Some(level))
+        .chain(columns.on_level(Some(level)))
+    {
+        if bounds_rooms(defaults, types, element)
+            && stands(standing(reader, project, document, element, at).await?)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Every outline `plan` holds that a room on `level` reads at its height, in the order of their
+/// IDs, then the level's separation lines: all the search reads, as a room's whole answer gives.
+fn read_at(plan: &Plan, level: &Id) -> Vec<Bound> {
+    let plane = plan.plane_of(level);
+    let mut bounds: Vec<Bound> = plan
+        .outlines
+        .outlined_at(level, plane)
+        .filter_map(|id| plan.outlines.get(id)?.bound(id))
+        .collect();
+    bounds.extend(lines_on(plan, level));
+    bounds
 }
 
 /// Every wall of `level` by its outline in plan as its joints shape it, as the document stands
@@ -560,7 +764,10 @@ pub async fn walls_on<R: Reader>(
         .collect())
 }
 
-/// [`bounds_among`], the walls kept whether they bound rooms or not unless `only_bounding`.
+/// The walls, curtain walls and columns based on `level`, each by its outline (the walls joined
+/// among themselves, whether they bound rooms or not), the walls kept whether they bound rooms or
+/// not unless `only_bounding`, in the order of their IDs, then the level's separation lines; each
+/// outline held in `plan` with how high it stands ([`span_of`]).
 async fn outlines_among<R: Reader>(
     reader: &mut R,
     project: &Id,
@@ -574,7 +781,7 @@ async fn outlines_among<R: Reader>(
     /// recipe and the height of its base, for the join rule.
     enum Read {
         Boxed(Vec<[i64; 2]>),
-        Layered(Recipe, Option<Length>),
+        Layered(Recipe, Option<Length>, Option<Span>),
     }
     let Plan {
         walls: layered,
@@ -603,18 +810,21 @@ async fn outlines_among<R: Reader>(
         } else {
             layered_recipe_kept(reader, project, document, wall, at, recipes, written)
                 .await?
-                .map(|(recipe, elevation)| Read::Layered(recipe, elevation))
+                .map(|(recipe, elevation)| {
+                    let span = span_of(&recipe, elevation);
+                    Read::Layered(recipe, elevation, span)
+                })
         };
         match read {
             Some(read) => walls.push((wall, read)),
             // A wall that does not build bounds no room: what is held of it says so.
-            None => outlines.set(&wall.id, Some(level.clone()), None),
+            None => outlines.set(&wall.id, Some(level.clone()), None, None),
         }
     }
     let level_walls: Vec<OnLevel<'_>> = walls
         .iter()
         .filter_map(|(wall, read)| match read {
-            Read::Layered(recipe, elevation) => Some(OnLevel {
+            Read::Layered(recipe, elevation, _) => Some(OnLevel {
                 id: wall.id.as_str(),
                 placement: &wall.placement,
                 recipe,
@@ -626,16 +836,20 @@ async fn outlines_among<R: Reader>(
     let mut joined = joins::on_level(&level_walls).into_iter();
     let mut bounds = Vec::with_capacity(walls.len());
     for (wall, read) in &walls {
-        let corners = match read {
-            Read::Boxed(corners) => Some(corners.clone()),
-            Read::Layered(..) => joined
-                .next()
-                .and_then(|recipe| joined_outline(&recipe, &wall.placement)),
+        let (corners, span) = match read {
+            // The old box wall's height is not read: it bounds the rooms of its own level.
+            Read::Boxed(corners) => (Some(corners.clone()), None),
+            Read::Layered(_, _, span) => (
+                joined
+                    .next()
+                    .and_then(|recipe| joined_outline(&recipe, &wall.placement)),
+                *span,
+            ),
         };
         // A wall that does not bound rooms has joined its neighbours and is passed over.
         let corners = corners.filter(|_| !only_bounding || bounds_rooms(defaults, types, wall));
         // Worked out whole from the level as it stands: what the plan holds of the wall now.
-        outlines.set(&wall.id, Some(level.clone()), corners.clone());
+        outlines.set(&wall.id, Some(level.clone()), corners.clone(), span);
         if let Some(corners) = corners {
             bounds.push(Bound {
                 wall: wall.id.clone(),
@@ -650,14 +864,12 @@ async fn outlines_among<R: Reader>(
     others.sort_by(|a, b| a.id.cmp(&b.id));
     for element in others {
         let line = element.kind == CURTAIN_KIND;
-        let corners = if !bounds_rooms(defaults, types, element) {
-            None
-        } else if line {
-            curtain_line(element)
+        let (corners, span) = if bounds_rooms(defaults, types, element) {
+            standing_shape(reader, project, document, element, at).await?
         } else {
-            column_ring(reader, project, document, element, at).await?
+            (None, None)
         };
-        outlines.set_shape(&element.id, Some(level.clone()), corners, line);
+        outlines.set_shape(&element.id, Some(level.clone()), corners, line, span);
         if let Some(bound) = outlines
             .get(&element.id)
             .and_then(|shape| shape.bound(&element.id))
@@ -729,19 +941,21 @@ fn strictly_inside(found: &Found, (low, high): Box2) -> bool {
 }
 
 /// What becomes of room `room` at `point` on `level` among the walls whose outlines `plan` holds,
-/// as [`assess`] gives it among every wall of the level, reading only the walls near it.
+/// as [`assess`] gives it among every wall that stands at the level's height (whatever level it
+/// is based on), reading only the walls near it.
 ///
-/// It needs every wall of the level held, and none the search refuses ([`Plan::knows`]). The
-/// walls are those whose outline's box meets a square round the point, 10 m from it each way and
-/// doubled until the answer is the whole level's: a loop found strictly inside the square is the
-/// one every wall gives, since every wall left out lies wholly outside the square, so adding it
-/// changes no edge round the room nor inside it (construct-rooms' search keeps the pieces of each
-/// outline's edges that bound the walls taken together, and joins them into loops; the smallest
-/// loop round the point is the room). A point inside a wall is refused naming the first wall in
-/// order whose outline holds it, and every such wall's box holds the point, so it is among those
-/// read. Anything else (not enclosed, a loop reaching the square's edge, a corner off the grid)
-/// looks again in a square twice the size, until the walls read are all the level's: that answer
-/// is the whole level's by definition.
+/// It needs the outline of every wall, curtain wall and column that may stand at the room's
+/// height held ([`hold_levels`]), and none the room reads that the search refuses. The walls are those that
+/// stand at the room's height whose outline's box meets a square round the point, 10 m from it
+/// each way and doubled until the answer is the whole height's: a loop found strictly inside the
+/// square is the one every wall gives, since every wall left out lies wholly outside the square,
+/// so adding it changes no edge round the room nor inside it (construct-rooms' search keeps the
+/// pieces of each outline's edges that bound the walls taken together, and joins them into loops;
+/// the smallest loop round the point is the room). A point inside a wall is refused naming the
+/// first wall in order whose outline holds it, and every such wall's box holds the point, so it
+/// is among those read. Anything else (not enclosed, a loop reaching the square's edge, a corner
+/// off the grid) looks again in a square twice the size, until the walls read are all that stand
+/// at that height: that answer is the whole one by definition.
 fn found_near(
     plan: &Plan,
     room: &Id,
@@ -750,8 +964,8 @@ fn found_near(
     level: &Id,
     others: &[Neighbour],
 ) -> Result<Outcome, GeometryError> {
-    let on = Some(level);
-    let all: Vec<Id> = plan.outlines.outlined_on(on).cloned().collect();
+    let plane = plan.plane_of(level);
+    let all = plan.outlines.outlined_at(level, plane).count();
     let lines = lines_on(plan, level);
     let bound_of = |id: &Id| plan.outlines.get(id)?.bound(id);
     let mut half = Some(NEAR.steps());
@@ -765,11 +979,17 @@ fn found_near(
         });
         let (ids, whole) = match area {
             Some(area) => {
-                let near = plan.outlines.near(on, area);
-                let whole = near.len() >= all.len();
+                let near = plan.outlines.near_at(level, plane, area);
+                let whole = near.len() >= all;
                 (near.into_iter().collect::<Vec<_>>(), whole)
             }
-            None => (all.clone(), true),
+            None => (
+                plan.outlines
+                    .outlined_at(level, plane)
+                    .cloned()
+                    .collect::<Vec<_>>(),
+                true,
+            ),
         };
         // The level's separation lines bound rooms as walls do; one far from the room changes
         // nothing, as a wall left out does not.
@@ -854,6 +1074,10 @@ pub async fn wall_plan_among<R: Reader>(
     else {
         return Ok(None);
     };
+    // A curved wall runs along no one direction: what reads walls so passes it over.
+    if crate::arc::is_arc(&recipe) {
+        return Ok(None);
+    }
     let Ok(layered) = Layered::of(&recipe) else {
         return Ok(None);
     };
@@ -862,6 +1086,143 @@ pub async fn wall_plan_among<R: Reader>(
         corners,
         direction: layered.plan.direction(),
     }))
+}
+
+/// The height from a room's base to the lowest ceiling over its point, if any: the ceilings of
+/// `level` that bound rooms ([`bounding_at`], with the tools' defaults `bounds`), whose outline
+/// holds `point` and whose exposed face is above the room's base, as the document stands `at`
+/// that state. A ceiling that does not read (its tie, its type) is passed over, as a wall that
+/// does not build is.
+///
+/// # Errors
+/// A [`StoreError`] when the store fails.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a room's point and level, the state it is read at, and the tools' room bounding defaults"
+)]
+pub async fn ceiling_height<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    document: &Id,
+    room: &Element,
+    point: [i64; 2],
+    level: &Id,
+    at: At,
+    bounds: &Bounds,
+) -> Result<Option<Length>, StoreError> {
+    let Ok(own) = levels::placed(reader, project, document, room, at).await? else {
+        return Ok(None);
+    };
+    let Some(base) = own.elevation else {
+        return Ok(None);
+    };
+    let mut lowest: Option<i64> = None;
+    for ceiling in of_kind(reader, project, document, CEILING_KIND, at).await? {
+        if level_of(&ceiling).as_ref() != Some(level) {
+            continue;
+        }
+        let Ok(boundary) = ceiling_boundary(&ceiling.recipe) else {
+            continue;
+        };
+        if !contains(&boundary, point) {
+            continue;
+        }
+        let bounding = bounding_at(reader, project, document, &ceiling, at, bounds).await?;
+        if !bounding.is_some_and(|setting| setting.bounds) {
+            continue;
+        }
+        let Ok(placed) = levels::placed(reader, project, document, &ceiling, at).await? else {
+            continue;
+        };
+        let Some(under) = placed.underside() else {
+            continue;
+        };
+        let Some(height) = under.steps().checked_sub(base.steps()).filter(|h| *h > 0) else {
+            continue;
+        };
+        lowest = Some(lowest.map_or(height, |most| most.min(height)));
+    }
+    Ok(lowest.map(Length::from_steps))
+}
+
+/// `recipe` with its height lowered to the ceiling over the room's point ([`ceiling_height`]),
+/// when that is lower than the height it holds; as it is otherwise, and when its height is not
+/// yet a stored length or its point is not read.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "a room, its recipe and level, the state it is read at, and the tools' room bounding defaults"
+)]
+async fn under_ceiling<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    document: &Id,
+    room: &Element,
+    recipe: Recipe,
+    level: &Id,
+    at: At,
+    bounds: &Bounds,
+) -> Result<Recipe, StoreError> {
+    let own = match recipe.args.get(HEIGHT_ARG) {
+        Some(Json::String(text)) => match Value::from_stored(text) {
+            Some(Value::Length(length)) => length,
+            _ => return Ok(recipe),
+        },
+        _ => return Ok(recipe),
+    };
+    let Ok(point) = at_of(&recipe) else {
+        return Ok(recipe);
+    };
+    let Some(lower) = ceiling_height(reader, project, document, room, point, level, at, bounds)
+        .await?
+        .filter(|ceiling| ceiling.steps() < own.steps())
+    else {
+        return Ok(recipe);
+    };
+    let mut out = recipe;
+    out.args.insert(
+        HEIGHT_ARG.to_owned(),
+        Json::String(Value::Length(lower).stored()),
+    );
+    Ok(out)
+}
+
+/// The loop of walls of `level` round the grid point `point`, as the document stands `at` that
+/// state, found by the very search a room uses ([`construct_rooms::find`]) among the walls'
+/// outlines as joined ([`bounds_on`]): `None` when the walls do not close round it. What a
+/// ceiling placed by clicking in a room is outlined by (job A101). The inner error is the
+/// search's refusal, in words.
+///
+/// # Errors
+/// A [`StoreError`] when the store fails.
+pub async fn loop_at<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    document: &Id,
+    level: &Id,
+    point: [i64; 2],
+    at: At,
+    settings: Bounds,
+) -> Result<Result<Option<construct_rooms::Found>, String>, StoreError> {
+    let bounds = bounds_on(reader, project, document, level, at, settings).await?;
+    Ok(construct_rooms::find(&bounds, point).map_err(|e| e.to_string()))
+}
+
+/// [`loop_at`] with the document's walls already read, in `plan` ([`bounds_among`]): what a reader
+/// that checks many ceilings keeps one plan for.
+///
+/// # Errors
+/// A [`StoreError`] when the store fails.
+pub async fn loop_among<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    document: &Id,
+    level: &Id,
+    point: [i64; 2],
+    at: At,
+    plan: &mut Plan,
+) -> Result<Result<Option<construct_rooms::Found>, String>, StoreError> {
+    let bounds = bounds_among(reader, project, document, level, at, plan).await?;
+    Ok(construct_rooms::find(&bounds, point).map_err(|e| e.to_string()))
 }
 
 /// What becomes of the room `room`, its recipe `recipe` with its height already read from its
@@ -932,6 +1293,18 @@ pub async fn outcome_among<R: Reader>(
         Ok(point) => point,
         Err(e) => return Ok(Err(refused(&e))),
     };
+    let capped = under_ceiling(
+        reader,
+        project,
+        document,
+        room,
+        recipe.clone(),
+        level,
+        at,
+        &plan.bounds,
+    )
+    .await?;
+    let recipe = &capped;
     let height = match recipe.args.get(HEIGHT_ARG) {
         Some(Json::String(text)) => match Value::from_stored(text) {
             Some(Value::Length(length)) => length,
@@ -950,12 +1323,14 @@ pub async fn outcome_among<R: Reader>(
             ))));
         }
     };
-    // Every wall of the level held as this state stands: the room is found among those near it.
-    let near = plan.knows(level);
+    // Every level's walls held as this state stands: the room is found among those near it that
+    // stand at its height, unless the search refuses one of them, which reading them all names.
+    hold_levels(reader, project, document, at, plan, level).await?;
+    let near = !plan.outlines.any_bad_at(level, plan.plane_of(level));
     let bounds = if near {
         Vec::new()
     } else {
-        bounds_among(reader, project, document, level, at, plan).await?
+        read_at(plan, level)
     };
     let mut others = Vec::new();
     for other in plan.rooms.on_level(Some(level)) {
@@ -1156,6 +1531,22 @@ pub async fn filled_at_among<R: Reader>(
     if !reads_walls(&recipe) {
         return Ok((Ok(recipe), None));
     }
+    let recipe = match level {
+        Some(level) => {
+            under_ceiling(
+                reader,
+                project,
+                document,
+                room,
+                recipe,
+                level,
+                at,
+                &plan.bounds,
+            )
+            .await?
+        }
+        None => recipe,
+    };
     let outcome = outcome_among(reader, project, document, room, &recipe, level, at, plan).await?;
     let who = match construct_rooms::number_of(room) {
         Some(number) if !number.is_empty() => format!("room {number} {}", room.name),
@@ -1578,6 +1969,7 @@ pub const AREA_PERIMETER: &str = "area.perimeter";
 )]
 mod tests {
     use super::*;
+    use crate::wall_plan;
     use serde_json::json;
     use std::collections::BTreeMap;
 

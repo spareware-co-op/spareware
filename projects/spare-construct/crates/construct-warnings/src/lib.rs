@@ -7,7 +7,7 @@
 //!
 //! - [`warnings`]: the function. It takes a [`Model`], the elements of a document as they
 //!   stand (its walls as [`Wall`]s, its rooms as [`Room`]s, the doors and windows hosted in its
-//!   walls as [`Insert`]s), and gives the warnings now, in a
+//!   walls as [`Insert`]s, its ceilings as [`Ceiling`]s), and gives the warnings now, in a
 //!   stated order. Nothing is stored: the list is worked out each time it is asked, so after any
 //!   edit it is the new list and a warning can never be out of date. A warning's identity
 //!   ([`Warning::identity`]) is its kind plus its elements, so the same problem has the same
@@ -135,6 +135,17 @@ pub struct UnjoinedJoint {
     pub with: Id,
 }
 
+/// A ceiling, as the warnings see it (job A101).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ceiling {
+    /// Its element ID.
+    pub id: Id,
+    /// How people name it in a sentence: `ceiling Hall`.
+    pub who: String,
+    /// Whether the walls of its level close a loop round a point inside its outline.
+    pub enclosed: bool,
+}
+
 /// Why a stretch cannot be taken as an insert's opening.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InsertError {
@@ -216,6 +227,8 @@ pub struct Model {
     pub rooms: Vec<Room>,
     /// Every area, with what became of it (an area is found from its scheme's boundary lines).
     pub areas: Vec<Room>,
+    /// Every ceiling that builds, with whether walls close round it.
+    pub ceilings: Vec<Ceiling>,
     /// What the dimensions found, already measured: construct-dimensions' `measure` works each
     /// dimension out and its warnings are given here as they are (this crate depends on kit-core
     /// only, so it cannot measure). The rules asked list their kinds; a warning of a kind that is
@@ -334,10 +347,16 @@ pub const INSERT_CROSSES_JOINED_WALL: Rule = Rule {
     severity: Severity::Warning,
     find: crossing_joined,
 };
+/// A ceiling whose outline no walls enclose.
+pub const CEILING_NOT_ENCLOSED: Rule = Rule {
+    kind: "ceiling.not_enclosed",
+    severity: Severity::Warning,
+    find: ceiling_not_enclosed,
+};
 
 /// Every kind this crate finds, in this order. A tool registers the ones of its records (see
 /// the crate's header); a new kind here is one more constant, its function and its entry.
-pub const RULES: [Rule; 13] = [
+pub const RULES: [Rule; 14] = [
     COLUMN_GRID_RELEASED,
     DIMENSION_OUT_OF_RANGE,
     DIMENSION_REFERENCE_MISSING,
@@ -351,6 +370,7 @@ pub const RULES: [Rule; 13] = [
     WALL_OVERLAP,
     WALL_UNJOINED_AT_ANGLE,
     INSERT_CROSSES_JOINED_WALL,
+    CEILING_NOT_ENCLOSED,
 ];
 
 /// A reference of a dimension that cannot be used (it is gone, it has no place in the view, it
@@ -426,6 +446,25 @@ fn area_not_enclosed(rule: &Rule, model: &Model) -> Vec<Warning> {
                 format!(
                     "{} is not enclosed: the area boundary lines round its point do not close",
                     capital(&area.who)
+                ),
+            )
+        })
+        .collect()
+}
+
+/// A ceiling whose outline no walls enclose: the walls of its level do not close a loop round a
+/// point inside it, so nothing under it is a room. Its elements: the ceiling.
+fn ceiling_not_enclosed(rule: &Rule, model: &Model) -> Vec<Warning> {
+    model
+        .ceilings
+        .iter()
+        .filter(|ceiling| !ceiling.enclosed)
+        .map(|ceiling| {
+            rule.warn(
+                vec![ceiling.id.clone()],
+                format!(
+                    "{} is not enclosed: the walls of its level do not close round it",
+                    capital(&ceiling.who)
                 ),
             )
         })

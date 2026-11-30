@@ -9,6 +9,7 @@ use crate::plan::{
 };
 use crate::shapes::{self, fresh_client};
 use construct_api::cloud::spaces::folders;
+use construct_api::cloud::text::FontMetrics;
 use construct_api::cloud::{self, ProjectCommands, Target};
 use construct_model::element::Element;
 use construct_model::geometry::{Display, Edition, Geometry};
@@ -434,6 +435,9 @@ pub struct Service<K: Kv, F: FileStore> {
     drawer: Option<Arc<dyn Drawer>>,
     /// Reports of problems and feedback, kept apart from every project (piece A100).
     pub reports: crate::report::Reports<K>,
+    /// What measures text in a font, so that a view's notes can be laid out; none while the server
+    /// has no font files, and then the notes are listed with no layout.
+    metrics: Option<Arc<dyn FontMetrics + Send + Sync>>,
 }
 
 impl<K: Kv, F: FileStore> Service<K, F> {
@@ -466,6 +470,7 @@ impl<K: Kv, F: FileStore> Service<K, F> {
             regenerating: Mutex::new(HashSet::new()),
             drawer: None,
             reports,
+            metrics: None,
         }
     }
 
@@ -473,6 +478,17 @@ impl<K: Kv, F: FileStore> Service<K, F> {
     #[must_use]
     pub fn with_drawer(mut self, drawer: Option<Arc<dyn Drawer>>) -> Self {
         self.drawer = drawer;
+        self
+    }
+
+    /// This service with `metrics` measuring the fonts text notes are laid out in
+    /// ([`Service::text`]). Without them the notes are listed with no layout, never a guessed one.
+    #[must_use]
+    pub fn with_font_metrics(
+        mut self,
+        metrics: Option<Arc<dyn FontMetrics + Send + Sync>>,
+    ) -> Self {
+        self.metrics = metrics;
         self
     }
 
@@ -1157,6 +1173,28 @@ impl<K: Kv, F: FileStore> Service<K, F> {
             .map_err(Refusal::Bad)
     }
 
+    /// A model's ceiling types with their layers and the materials those are drawn in, for the
+    /// page's ceiling tool ([`cloud::ceilings::read_ceiling_types`]); where it has none, the page
+    /// sends `ceiling.defaults`.
+    ///
+    /// # Errors
+    ///
+    /// A [`Refusal`] when this person may not read the model or the store fails;
+    /// [`Refusal::Bad`] when a type or the parameter table cannot be read, saying why.
+    pub async fn ceiling_types(
+        &self,
+        person: &Id,
+        project: &Id,
+        model: &Id,
+    ) -> Result<cloud::ceilings::CeilingTypesView, Refusal> {
+        self.require(person, "model.read", Target::Model(project, model))
+            .await?;
+        let mut snapshot = self.kv.snapshot().await?;
+        cloud::ceilings::read_ceiling_types(&mut snapshot, project, model)
+            .await?
+            .map_err(Refusal::Bad)
+    }
+
     /// A model's roof types with their layers and the materials those are drawn in, for the
     /// page's roof tool ([`cloud::roofs::read_roof_types`]); where it has none, the page sends
     /// `roof.defaults`.
@@ -1419,6 +1457,36 @@ impl<K: Kv, F: FileStore> Service<K, F> {
         Ok(listing)
     }
 
+    /// One view's text notes with their laid-out boxes, and the model's text styles. The layout is
+    /// worked from each note's record, its style and the server's font metrics every time it is
+    /// asked; with no metrics the notes are listed with no layout.
+    ///
+    /// # Errors
+    ///
+    /// A [`Refusal`] when this person may not read the model, the store fails or there is no such
+    /// view; [`Refusal::Bad`] when a record cannot be read or a note cannot be laid out, saying why.
+    pub async fn text(
+        &self,
+        person: &Id,
+        project: &Id,
+        model: &Id,
+        view: &Id,
+    ) -> Result<cloud::text::TextListing, Refusal> {
+        self.require(person, "model.read", Target::Model(project, model))
+            .await?;
+        let mut snapshot = self.kv.snapshot().await?;
+        let world = cloud::text::read_world(&mut snapshot, project, model)
+            .await?
+            .map_err(Refusal::Bad)?;
+        let metrics = self
+            .metrics
+            .as_deref()
+            .map(|metrics| metrics as &dyn FontMetrics);
+        cloud::text::listing_of_view(&world, view, metrics)
+            .map_err(Refusal::Bad)?
+            .ok_or(Refusal::NotFound)
+    }
+
     /// What one view shows: the elements it cuts and the ones it sees, from construct-views' own
     /// rule over the model's stored shapes, as of the log's head.
     ///
@@ -1533,6 +1601,32 @@ impl<K: Kv, F: FileStore> Service<K, F> {
             .await?;
         let mut snapshot = self.regen.caught_up(project).await?;
         cloud::dimensions::listing(&mut snapshot, project, model, view)
+            .await?
+            .map_err(Refusal::Bad)?
+            .ok_or(Refusal::NotFound)
+    }
+
+    /// The detail items of one view (detail lines, filled and masking regions, detail components,
+    /// spot slopes) and the line styles they may use, each region with its area and each spot slope
+    /// with its slope worked out now from the floor or roof it reads; a face that is missing or flat
+    /// is a warning by name. Read as of the log's head; nothing is stored but each item's own
+    /// inputs.
+    ///
+    /// # Errors
+    ///
+    /// A [`Refusal`] when this person may not read the model, the store fails or there is no such
+    /// view; [`Refusal::Bad`] when a record cannot be read, saying why.
+    pub async fn detail(
+        &self,
+        person: &Id,
+        project: &Id,
+        model: &Id,
+        view: &Id,
+    ) -> Result<cloud::detailing::DetailListing, Refusal> {
+        self.require(person, "model.read", Target::Model(project, model))
+            .await?;
+        let mut snapshot = self.regen.caught_up(project).await?;
+        cloud::detailing::listing(&mut snapshot, project, model, view)
             .await?
             .map_err(Refusal::Bad)?
             .ok_or(Refusal::NotFound)
@@ -1715,12 +1809,16 @@ impl<K: Kv, F: FileStore> Service<K, F> {
         .map_err(Refusal::Bad)?;
         let looks = ViewLooks::new(&world, view, &own);
         let crop = world.views().get(view).and_then(|v| v.crop());
+        let detail = cloud::detailing::prepare(&mut snapshot, project, model, view)
+            .await?
+            .map_err(Refusal::Bad)?;
         let drawn = drawer
             .draw(
                 cut.cut,
                 cut.scale,
                 &elements,
                 Some(&looks),
+                Some(&detail),
                 crop.map(|crop| PlanCrop { view, crop }),
             )
             .map_err(Refusal::Bad)?;

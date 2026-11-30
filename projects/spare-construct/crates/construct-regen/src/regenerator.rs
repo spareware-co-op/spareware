@@ -95,14 +95,13 @@ use crate::levels;
 use crate::parameters::{self, At};
 use crate::pass_plan::{Box2, Documents, Kept, Loop, Shape, boxes_meet};
 use crate::rooms;
-use crate::wall_plan;
 use construct_model::element::{Element, Placement};
 use construct_model::geometry::{Built, Edition, Geometry, GeometryError, Hosted, Recipe};
 use construct_model::keys::{Place, list};
 use construct_model::rows::{BuiltElement, BuiltResult, DisplayRef, Model, Reads, Stored};
 use construct_openings::{Reach, SHAFT_KIND, Shaft, is_shaft_record, reach};
 use construct_params::{Length, Value as ParamValue};
-use construct_rooms::Bounds;
+use construct_rooms::{Bounds, Span};
 use kit_core::Id;
 use kit_ops::sha256_hex;
 use kit_store::key::list as kit_list;
@@ -593,9 +592,10 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
                 spaces,
                 reach,
                 areas,
+                across,
             }) => {
                 let fed = hosts.iter().chain(&hosted).chain(&joined);
-                let touched = self
+                let (touched, more) = self
                     .dependents(txn, project, document, fed, built, walls)
                     .await?;
                 let reach = match reach {
@@ -604,14 +604,18 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
                 };
                 self.railings_on(txn, project, document, &change.piece, built, walls)
                     .await?;
+                let rooms = Spaces {
+                    levels: &spaces,
+                    across: &across.and(more),
+                    reach: &reach,
+                };
                 return self
                     .rooms_around(
                         txn,
                         project,
                         document,
                         &change.piece,
-                        &spaces,
-                        &reach,
+                        &rooms,
                         areas,
                         built,
                         walls,
@@ -623,6 +627,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
         // The rooms of every level a wall or room built again here stands on are found again
         // after them all, so a room is never left round a wall's old outline.
         let mut levels: BTreeSet<Id> = BTreeSet::new();
+        let mut across = Across::default();
         for (key, row) in txn.scan(&list::reads(project, document)).await? {
             let Some(Place::Reads { element, .. }) = Place::parse(&key) else {
                 continue;
@@ -641,28 +646,35 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
                 hosted,
                 joined,
                 spaces,
+                across: theirs,
                 ..
             }) = fed
             {
                 levels.extend(spaces);
                 let fed = hosts.iter().chain(&hosted).chain(&joined);
-                self.dependents(txn, project, document, fed, built, walls)
+                let (_, more) = self
+                    .dependents(txn, project, document, fed, built, walls)
                     .await?;
+                across = across.and(theirs).and(more);
             }
         }
         let levels: Vec<Id> = levels.into_iter().collect();
         let every = RoomReach::Walls(Touched::All);
-        self.rooms_around(
-            txn, project, document, &read, &levels, &every, false, built, walls,
-        )
-        .await
+        let rooms = Spaces {
+            levels: &levels,
+            across: &across,
+            reach: &every,
+        };
+        self.rooms_around(txn, project, document, &read, &rooms, false, built, walls)
+            .await
     }
 
     /// Builds again, one step deep, in key order, every room other than `changed` that stands on
-    /// one of `spaces` (the levels a changed wall, room or room separation line was and is on) and
-    /// that the change can reach ([`RoomReach::takes`]): what it would come to is then what it is
-    /// ([`rooms`]). For a changed area or area boundary line (`areas`), the areas the same way
-    /// ([`Regenerator::areas_around`]).
+    /// one of `spaces`' levels (the levels a changed wall, room or room separation line was and is
+    /// on) or on a level whose rooms are found at a height its outlines stood or stand at
+    /// ([`Across`], job 6.3c), and that the change can reach ([`RoomReach::takes`]): what it would
+    /// come to is then what it is ([`rooms`]). For a changed area or area boundary line (`areas`),
+    /// the areas the same way ([`Regenerator::areas_around`]).
     #[allow(
         clippy::too_many_arguments,
         reason = "the change, the rooms it reaches, and the pass's walls and bodies"
@@ -673,25 +685,34 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
         project: &Id,
         document: &Id,
         changed: &Id,
-        spaces: &[Id],
-        reach: &RoomReach,
+        spaces: &Spaces<'_>,
         areas: bool,
         built: &mut Vec<(Id, Id, Option<Id>)>,
         walls: &mut Documents,
     ) -> Result<(), StoreError> {
         if areas {
             return self
-                .areas_around(txn, project, document, changed, spaces, built, walls)
+                .areas_around(txn, project, document, changed, spaces.levels, built, walls)
                 .await;
         }
-        if spaces.is_empty() {
+        if spaces.levels.is_empty() && spaces.across.is_nothing() {
             return Ok(());
         }
         let plan = walls.plan(txn, project, document).await?;
+        let mut levels: BTreeSet<&Id> = spaces.levels.iter().collect();
+        for level in plan.rooms.levels().flatten() {
+            if spaces.across.reaches(plan.plane_of(level)) {
+                levels.insert(level);
+            }
+        }
         let mut again: BTreeSet<Id> = BTreeSet::new();
-        for level in spaces {
+        for level in levels {
             for room in plan.rooms.on_level(Some(level)) {
-                if room.id != *changed && reach.takes(&room.id, changed, plan.loops.get(&room.id)) {
+                if room.id != *changed
+                    && spaces
+                        .reach
+                        .takes(&room.id, changed, plan.loops.get(&room.id))
+                {
                     again.insert(room.id.clone());
                 }
             }
@@ -825,7 +846,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
 
     /// Builds each of `elements` again ([`Regenerator::again`]), one step deep: what they feed in
     /// turn is not built again for this. Where the outlines of the walls among them were and are
-    /// now ([`Touched`]).
+    /// now ([`Touched`]), and how high they stood and stand ([`Across`]).
     async fn dependents<'a>(
         &self,
         txn: &mut K::Txn,
@@ -834,21 +855,24 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
         elements: impl Iterator<Item = &'a Id>,
         built: &mut Vec<(Id, Id, Option<Id>)>,
         walls: &mut Documents,
-    ) -> Result<Touched, StoreError> {
+    ) -> Result<(Touched, Across), StoreError> {
         let mut touched = Touched::Nothing;
+        let mut across = Across::default();
         for element in elements {
             if let Some((body, fed)) = self.again(txn, project, document, element, walls).await? {
                 built.push((document.clone(), element.clone(), body));
                 if let Some(Fed::Shape {
                     reach: RoomReach::Walls(more),
+                    across: theirs,
                     ..
                 }) = fed
                 {
                     touched = touched.and(more);
+                    across = across.and(theirs);
                 }
             }
         }
-        Ok(touched)
+        Ok((touched, across))
     }
 
     /// Rebuilds one element, returning its body if it has one, and what it feeds: for a record
@@ -966,6 +990,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
                     areas,
                     joined: ids(&joined_before.into_iter().collect::<Vec<_>>())?,
                     reach: was.gone(),
+                    across: was.across_gone(old.as_ref()),
                 }),
             ));
         };
@@ -996,7 +1021,8 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
         }
         let edition = edition_of(txn, project, document).await?;
         let mut inputs = inputs(txn, project, document, &edition, &element, &hosted, walls).await?;
-        let (now, point) = held_now(walls, document, &element, &inputs.recipe);
+        let elevation = stored_length(inputs.placed.elevation.as_ref());
+        let (now, point) = held_now(walls, document, &element, &inputs.recipe, elevation);
         let mut records = reads_of(&element);
         // A column reads the grid lines it stands on, from its own recipe, so that it builds
         // again when one is made or moved even if it failed to build before.
@@ -1091,6 +1117,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
                 areas: areas || rooms::is_area_spatial(&element.kind),
                 joined: ids(&joined)?,
                 reach: was.reach(&element, now.as_ref(), point),
+                across: was.across(&element, now.as_ref(), old.as_ref(), &row),
             }),
         ))
     }
@@ -1196,7 +1223,82 @@ enum Fed {
         joined: Vec<Id>,
         /// Which rooms round it its change can reach.
         reach: RoomReach,
+        /// How high its outline stood and stands, for a wall, a curtain wall or a column: the
+        /// rooms of every level found at a height it stood or stands at are built again too.
+        across: Across,
     },
+}
+
+/// The levels a changed element's rooms are found again on: those it was and is on, and those
+/// whose rooms are found at a height its outlines stood or stand at; and which of their rooms it
+/// can reach.
+struct Spaces<'a> {
+    /// The levels it was and is on.
+    levels: &'a [Id],
+    /// How high its outlines stood and stand.
+    across: &'a Across,
+    /// Which rooms of those levels it can reach.
+    reach: &'a RoomReach,
+}
+
+/// How high the outlines of walls built again stood and stand, as rooms read them (job 6.3c): a
+/// room is found among what stands at its level's height, so a change to an outline reaches the
+/// rooms of every level whose height it stood or stands at, whatever level it is based on.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Across {
+    /// How high each outline stood or stands.
+    spans: Vec<Span>,
+}
+
+impl Across {
+    /// What an outline reaches: `shape`, as the pass held it, or when the pass did not hold it, its
+    /// element's built row `built` ([`built_span`]). Nothing for one that bounds no room or did
+    /// not build; else the levels whose height it stands at. An outline whose height is not read
+    /// (the old box wall's) bounds the rooms of its own level only, which the change's own levels
+    /// already are.
+    fn of(shape: Option<&Shape>, built: Option<&BuiltElement>) -> Self {
+        let span = match shape {
+            Some(shape) if shape.outline.is_none() => None,
+            Some(shape) => shape.span,
+            None => built.and_then(built_span),
+        };
+        Self {
+            spans: span.into_iter().collect(),
+        }
+    }
+
+    /// Both.
+    fn and(mut self, other: Across) -> Self {
+        self.spans.extend(other.spans);
+        self
+    }
+
+    /// Whether it reaches no level beyond the change's own.
+    fn is_nothing(&self) -> bool {
+        self.spans.is_empty()
+    }
+
+    /// Whether it reaches the rooms of a level found at `plane` (none: a level whose height is not
+    /// known).
+    fn reaches(&self, plane: Option<Length>) -> bool {
+        plane.is_some_and(|plane| self.spans.iter().any(|span| span.stands_at(plane)))
+    }
+}
+
+/// How high an element stood by its built row: its body's box (whole millimetres in its own frame,
+/// its base at the row's elevation), a millimetre wider each way, so that it takes in at least
+/// every height its outline stood at. `None` for one that did not build (it bounded no room) or
+/// stands on no level. The widening only chooses which levels' rooms are found again
+/// (`rooms_around` adds each level a span reaches and drops none), so it can find again more
+/// rooms than needed, never fewer, and no result changes: a room is found by the search alone.
+fn built_span(row: &BuiltElement) -> Option<Span> {
+    let BuiltResult::Shape { bounds, .. } = &row.result else {
+        return None;
+    };
+    let base = stored_length(row.elevation.as_ref())?;
+    let low = Length::checked_from_mm(bounds.min[2].checked_sub(1)?)?;
+    let high = Length::checked_from_mm(bounds.max[2].checked_add(1)?)?;
+    Span::up(base.checked_add(low)?, high.checked_sub(low)?)
 }
 
 /// What stood in an element's place before it was built again, as far as rooms read it.
@@ -1220,6 +1322,33 @@ impl Was {
         } else {
             Was::Nothing
         }
+    }
+
+    /// How high its outline stood, for a wall that is gone ([`Across`]): `old`, its built row
+    /// before, for an outline the pass did not hold.
+    fn across_gone(&self, old: Option<&BuiltElement>) -> Across {
+        match self {
+            Was::Wall(held) => Across::of(held.as_ref(), old),
+            Was::Nothing | Was::Room(_) => Across::default(),
+        }
+    }
+
+    /// How high its outline stood and `element`'s, built now, stands ([`Across`]): `now`, its
+    /// outline as the pass holds it now when it bounds rooms (none: not held), and its built rows
+    /// before (`old`) and now (`row`), for an outline the pass does not hold.
+    fn across(
+        &self,
+        element: &Element,
+        now: Option<&Shape>,
+        old: Option<&BuiltElement>,
+        row: &BuiltElement,
+    ) -> Across {
+        let now = if rooms::reads_outline(&element.kind) {
+            Across::of(now, Some(row))
+        } else {
+            Across::default()
+        };
+        self.across_gone(old).and(now)
     }
 
     /// Which rooms its going reaches: where its outline was, or where its point was.
@@ -1348,40 +1477,46 @@ impl RoomReach {
     }
 }
 
-/// What the pass holds now of `element`, just built from `recipe`: a layered wall's outline as a
-/// room reads it (set in the plan; a wall hosted on a face, seated where its host puts it, is left
-/// unheld), an old box wall's as listed, a free curtain wall's line and a column's ring (set in
-/// the plan), each none when it does not bound rooms, and a room's loop (set in the plan) and
-/// point.
+/// What the pass holds now of `element`, just built from `recipe` with its base at `elevation`: a
+/// layered wall's outline as a room reads it (set in the plan; a wall hosted on a face, seated
+/// where its host puts it, is left unheld), an old box wall's as listed, a free curtain wall's
+/// line and a column's ring (set in the plan), each none when it does not bound rooms and each
+/// with how high it stands ([`rooms::span_of`]), and a room's loop (set in the plan) and point.
 fn held_now(
     walls: &mut Documents,
     document: &Id,
     element: &Element,
     recipe: &Result<Recipe, GeometryError>,
+    elevation: Option<Length>,
 ) -> (Option<Shape>, Option<[i64; 2]>) {
     let Some(plan) = walls.read_plan(document) else {
         return (None, None);
     };
     let bounding = rooms::bounds_rooms(&plan.bounds, &plan.types, element);
     let level = rooms::level_of(element);
+    let span = recipe
+        .as_ref()
+        .ok()
+        .and_then(|recipe| rooms::span_of(recipe, elevation));
     if element.kind == rooms::WALL_KIND {
         let seated = matches!(
             hosting::read(element),
             Ok(Some(Hosting::OnFace { .. } | Hosting::InPlan { .. }))
         );
-        if wall_plan::is_layered(&element.recipe) && !seated {
+        if crate::arc::is_wall(&element.recipe) && !seated {
             let outline = recipe
                 .as_ref()
                 .ok()
                 .filter(|_| bounding)
                 .and_then(|recipe| rooms::joined_outline(recipe, &element.placement));
-            plan.outlines.set(&element.id, level, outline);
+            plan.outlines.set(&element.id, level, outline, span);
         }
         return (plan.outlines.get(&element.id).cloned(), None);
     }
     if element.kind == construct_curtain::CURTAIN_KIND {
         let line = rooms::curtain_line(element).filter(|_| bounding);
-        plan.outlines.set_shape(&element.id, level, line, true);
+        plan.outlines
+            .set_shape(&element.id, level, line, true, span);
         return (plan.outlines.get(&element.id).cloned(), None);
     }
     if element.kind == construct_columns::COLUMN_KIND {
@@ -1390,7 +1525,8 @@ fn held_now(
             .ok()
             .filter(|_| bounding)
             .and_then(rooms::ring_of);
-        plan.outlines.set_shape(&element.id, level, ring, false);
+        plan.outlines
+            .set_shape(&element.id, level, ring, false, span);
         return (plan.outlines.get(&element.id).cloned(), None);
     }
     if element.kind == construct_rooms::ROOM_KIND {
@@ -1489,7 +1625,7 @@ async fn inputs<R: Reader>(
 ) -> Result<Inputs, StoreError> {
     let (recipe, placed) = input_of(reader, project, document, element, walls).await?;
     let (mut recipe, joins) = match recipe {
-        Ok(recipe) if wall_plan::is_layered(&recipe) => {
+        Ok(recipe) if crate::arc::is_wall(&recipe) => {
             let elevation = stored_length(placed.elevation.as_ref());
             let at = At::Regenerated;
             let plan = walls.plan(reader, project, document).await?;

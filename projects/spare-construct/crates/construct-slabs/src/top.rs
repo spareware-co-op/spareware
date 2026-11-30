@@ -32,7 +32,8 @@
 //! the difference over the layers below it, flat where they are on a plain floor. Their volumes
 //! ([`Top::sixfold_rise`]) are exact: a following layer's is its plan area times its thickness
 //! (plumb, as a sloped floor's); the variable layer's that plus the integral of the top face's
-//! height over the floor, one sixth of a whole number of cubic steps, rounded once.
+//! height over the floor, one sixth of a whole number of cubic steps, rounded once unless it is a
+//! whole number of half cubic steps, which a volume holds (piece A103).
 //!
 //! Depends on [`crate::boundary`] (the loops), [`crate::triangles`] (the division into triangles,
 //! interim: its header says why and what replaces it), construct-params' lengths and
