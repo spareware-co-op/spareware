@@ -4491,7 +4491,7 @@ pub fn arc_wall() -> Recipe {
 /// The curved wall is its facets, each a closed solid of its own: 40 a layer (its outermost face of
 /// 5125 mm needs n^2 >= 5125 (pi/2)^2 / 8, so 40, each chord within 1 mm of its arc), 120 in all:
 /// the meshes hold exactly its pieces with their corners on whole millimetres, and the pieces
-/// hold the facets' 20 sin(pi/80) (5125^2 - 4875^2) x 3000 = 5,888,972,300 mm3 within what the
+/// hold the facets' 20 sin(pi/80) (5125^2 - 4875^2) x 3000 = 5,888,972,364 mm3 within what the
 /// lattice moves their corners. A door 900 mm wide 3477 mm along, its middle at 45 degrees, is
 /// seated on the tangent there and cuts it: the meshes hold exactly the builder's cells on whole
 /// millimetres, and the cells leave the opening between its two jambs square to the arc, through
@@ -4544,13 +4544,13 @@ pub fn a_curved_wall_is_its_facets_and_a_door_cuts_it_square_to_its_arc<
         "the meshes hold the pieces rounded to whole millimetres"
     );
     // The pieces themselves, unrounded, hold the facets' 20 sin(pi/80) (5125^2 - 4875^2) x 3000
-    // mm3 (5,888,972,300 to the hundred), within what the lattice moves their corners. A piece's
-    // corners p_i are each within s of the true point on each axis (s: one step, the lattice's
-    // rounding, and 1/1000 of a step for the 2^-30 more it allows and the angles' fixed point),
-    // and moving them by d_i changes its area by exactly 1/2 sum d_i x (p_i+1 - p_i-1) + 1/2 sum
-    // d_i x d_i+1, so by at most s/2 (|dx| + |dy| + 4 s) a corner, its neighbours' differences
-    // read from the lattice (each within 2 s of the true one on each axis), and s^2 a side. The
-    // true pieces tile the facets exactly, so the sum of these bounds bounds the whole.
+    // mm3 (5,888,972,364 to the cubic millimetre), within what the lattice moves their corners.
+    // A piece's corners p_i are each within s of the true point on each axis (s: one step, the
+    // lattice's rounding, and 1/1000 of a step for the 2^-30 more it allows and the angles' fixed
+    // point), and moving them by d_i changes its area by exactly 1/2 sum d_i x (p_i+1 - p_i-1) +
+    // 1/2 sum d_i x d_i+1, so by at most s/2 (|dx| + |dy| + 4 s) a corner, its neighbours'
+    // differences read from the lattice (each within 2 s of the true one on each axis), and s^2 a
+    // side. The true pieces tile the facets exactly, so the sum of these bounds bounds the whole.
     let step = 1.0 / 6_400.0_f64;
     let s = 1.001 * step;
     let height = (arc.height as f64) * step;
