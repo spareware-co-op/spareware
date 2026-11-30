@@ -10,8 +10,9 @@ It judges the commit once and sets the commit status `All checks pass` to succes
 Exit 0 when it judged (whatever the verdict: the verdict is the status), 1 when GitHub could not be read.
 
 When it runs (see always-gate.yml): when a pull request into the base branch is opened, pushed to, reopened,
-edited, labelled or made ready (it sets the status pending, then judges), and when ANY workflow finishes (it finds the
-open pull requests into the base branch whose head is the finished run's commit and judges that commit). A pull
+edited, labelled or made ready, and when ANY workflow finishes (it finds the open pull requests into the base
+branch whose head is the finished run's commit). Every judging but the late one sets the status pending first,
+then judges, so an older success never stands while it reads. A pull
 request that is closed is not judged. Two pull requests on one head commit share the one status. Nothing polls:
 a workflow that takes an hour is simply judged again when it finishes, and a run waiting for approval costs
 nothing while it waits.
@@ -87,6 +88,7 @@ import re
 import subprocess
 import sys
 import time
+import traceback
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -583,6 +585,8 @@ def main(argv: list[str], gh: Gh = run_gh, sleep: Callable[[float], None] = time
         read(lambda: post_status(args.repo, args.sha, verdict.state, describe(verdict), url, gh))
     except Exception as error:  # any error, not only a failed read (main, 1 Dec review)
         print(annotation("error", one_line(str(error) or type(error).__name__)))
+        if not isinstance(error, GateError):
+            traceback.print_exc()  # a fault in the gate itself: keep the whole trace in the log
         # Never leave an older success standing: say the checks could not be read (a few tries, outside the budget).
         try:
             retrying(lambda: post_status(args.repo, args.sha, "failure", f"Could not read the checks, re-run this: {one_line(error)}", url, gh), sleep, print, clock() + 90, clock)
