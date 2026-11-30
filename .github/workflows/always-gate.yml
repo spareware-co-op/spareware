@@ -29,8 +29,9 @@ name: Gate - all checks
 # runs on the pull request that adds it. Not checked before that: that the pattern list (glob patterns, documented for
 # `workflows`) matches every workflow name, that a finished run's commit is found for a pull request from a fork.
 #
-# In GitHub's merge queue the status is set to success on the queue's commit when a workflow of the queue finishes (the
-# pull request was judged when it was pushed). A check that is re-run judges again when the re-run finishes.
+# GitHub's merge queue commits get no status and are not judged here (the queue keeps its own named required checks).
+# A check that is re-run judges again when the re-run finishes. When GitHub cannot be read the status is set to failure
+# ("re-run this"), never left at an older success.
 #
 # Outside code: one pinned checkout action (the one the other workflows use), Python's standard library and the runner's
 # own `gh`.
@@ -100,7 +101,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:
-      group: all-checks-${{ github.event.pull_request.head.sha }}
+      # Its own group: in the commit's group a queued `late` would be dropped by a newer `judge`, which does not apply the
+      # final rule.
+      group: all-checks-late-${{ github.event.pull_request.head.sha }}
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -69,8 +69,12 @@ Requests: the workflow's token may make 1000 requests an hour for the whole repo
 the count is printed ("Requests to GitHub").
 
 It changes no repository setting: making the status required is the owner's. A check re-run after its workflow
-finished judges again when that re-run finishes (an event). In GitHub's merge queue the status is set success at
-once on the queue's commit when a workflow of the queue finishes (the pull request was judged when it was pushed).
+finished judges again when that re-run finishes (an event). It sets no status on GitHub's merge queue commits and
+does not judge them: the queue keeps its own named required checks (a pull request's status is not theirs).
+
+When GitHub cannot be read, the status is set to failure ("could not read the checks, re-run this"), never left at an
+older success: all reads of one judging share a budget of READ_BUDGET seconds (retries back off from 5 s), well inside
+the job's 15 minutes, which leaves room to set that failure.
 
 Depends on: Python 3.11 or newer (the standard library only) and `gh` with a token that may read actions, checks
 and pull requests and write commit statuses (the job's own token). Tests: tools/always-gate/tests/test_gate.py.
@@ -101,10 +105,13 @@ REPLACED_BY_NEWER_PASS = {"Test guard"}
 # Events that run a workflow file from the base branch, whatever the pull request holds: only runs started by these
 # are the gate's own and not counted.
 SAFE_EVENTS = {"pull_request_target", "workflow_run"}
-# Failed reads of GitHub in a row before the gate gives up. After a failed read the wait doubles (to at most
-# MAX_BACKOFF seconds), so ten failures cover about half an hour, which rides out a spent rate limit.
-MAX_READ_ERRORS = 10
-MAX_BACKOFF = 300
+# Failed reads of GitHub in a row before the gate gives up. After a failed read the wait doubles (5 s, 10 s, ... to at
+# most MAX_BACKOFF seconds). All the reads of one judging share READ_BUDGET seconds (and one gh call may take 60 s),
+# so the whole run, with its last post, stays inside the job's 15 minutes whatever GitHub does.
+MAX_READ_ERRORS = 6
+MAX_BACKOFF = 120
+READ_BUDGET = 480.0
+GH_TIMEOUT = 60
 GRACE = 600.0  # seconds from the first workflow run on a commit during which a required check may still appear
 REQUIRED_FILE = Path(__file__).resolve().with_name("required.json")
 
@@ -224,7 +231,7 @@ def run_gh(args: list[str]) -> str:
     """Run `gh` and return its output; a failed call is a GateError."""
     REQUESTS[0] += 1
     try:
-        done = subprocess.run(["gh", *args], capture_output=True, text=True, encoding="utf-8", timeout=180, check=False)
+        done = subprocess.run(["gh", *args], capture_output=True, text=True, encoding="utf-8", timeout=GH_TIMEOUT, check=False)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise GateError(f"gh could not run: {one_line(error)}") from error
     if done.returncode != 0:
@@ -304,13 +311,20 @@ def post_status(repo: str, sha: str, state: str, description: str, url: str, gh:
     gh(["api", f"repos/{repo}/statuses/{sha}", "-f", f"state={state}", "-f", f"context={CONTEXT}", "-f", f"description={text}", "-f", f"target_url={url}"])
 
 
-def backoff(errors: int, poll: float = 30) -> float:
+def backoff(errors: int, poll: float = 5) -> float:
     """The wait after the `errors`-th failed read in a row."""
     return min(poll * 2 ** (errors - 1), MAX_BACKOFF)
 
 
-def retrying(read: Callable[[], T], sleep: Callable[[float], None] = time.sleep, log: Callable[[str], None] = print) -> T:
-    """Call `read`, retrying a failed read with a longer wait each time; GateError after MAX_READ_ERRORS in a row."""
+def retrying(
+    read: Callable[[], T],
+    sleep: Callable[[float], None] = time.sleep,
+    log: Callable[[str], None] = print,
+    deadline: float | None = None,
+    clock: Callable[[], float] = time.time,
+) -> T:
+    """Call `read`, retrying a failed read with a longer wait each time; GateError after MAX_READ_ERRORS in a row,
+    or when the next wait would pass `deadline` (a time on `clock`)."""
     errors = 0
     while True:
         try:
@@ -318,9 +332,10 @@ def retrying(read: Callable[[], T], sleep: Callable[[float], None] = time.sleep,
         except GateError as error:
             errors += 1
             log(annotation("warning", str(error)))
-            if errors >= MAX_READ_ERRORS:
-                raise GateError(f"GitHub could not be read {errors} times in a row") from error
-            sleep(backoff(errors))
+            wait = backoff(errors)
+            if errors >= MAX_READ_ERRORS or (deadline is not None and clock() + wait > deadline):
+                raise GateError(f"GitHub could not be read ({errors} tries): {one_line(error)}") from error
+            sleep(wait)
 
 
 # ---------------------------------------------------------------- the verdict
@@ -542,27 +557,35 @@ def main(argv: list[str], gh: Gh = run_gh, sleep: Callable[[float], None] = time
     args = parser.parse_args(argv)
     url = f"https://github.com/{args.repo}/actions/runs/{args.run_id}"
     before = REQUESTS[0]
+    if args.run_event == "merge_group":
+        # The merge queue's commit is not a pull request's head: no status there, the queue keeps its own required checks.
+        print("A merge queue commit: not judged, no status set.")
+        return 0
+    deadline = clock() + READ_BUDGET
+
+    def read(fn: Callable[[], T]) -> T:
+        return retrying(fn, sleep, print, deadline, clock)
+
     try:
         required = load_required(args.required)
-        own = retrying(lambda: read_own(args.repo, args.run_id, gh), sleep)
-        if args.run_event == "merge_group":
-            # The merge queue's commit: the pull request was judged when it was pushed.
-            retrying(lambda: post_status(args.repo, args.sha, "success", "Judged on the pull request before it was queued", url, gh), sleep)
-            print("Merge queue commit: status set to success.")
-            return 0
-        pulls = retrying(lambda: open_pulls(args.repo, args.sha, args.base, args.pr or None, gh), sleep)
+        own = read(lambda: read_own(args.repo, args.run_id, gh))
+        pulls = read(lambda: open_pulls(args.repo, args.sha, args.base, args.pr or None, gh))
         if not pulls:
             print(f"No open pull request into {one_line(args.base)} has this commit as its head: nothing to judge.")
             return 0
         if args.pr and not args.late:
-            retrying(lambda: post_status(args.repo, args.sha, "pending", "Waiting for the other checks", url, gh), sleep)
-        verdict = retrying(
-            lambda: evaluate(args.repo, args.sha, own, required, conclusion=args.conclusion, full_look=bool(args.pr), grace=args.grace, grace_over=args.late, now=clock(), gh=gh),
-            sleep,
+            read(lambda: post_status(args.repo, args.sha, "pending", "Waiting for the other checks", url, gh))
+        verdict = read(
+            lambda: evaluate(args.repo, args.sha, own, required, conclusion=args.conclusion, full_look=bool(args.pr), grace=args.grace, grace_over=args.late, now=clock(), gh=gh)
         )
-        retrying(lambda: post_status(args.repo, args.sha, verdict.state, describe(verdict), url, gh), sleep)
+        read(lambda: post_status(args.repo, args.sha, verdict.state, describe(verdict), url, gh))
     except GateError as error:
         print(annotation("error", str(error)))
+        # Never leave an older success standing: say the checks could not be read (a few tries, outside the budget).
+        try:
+            retrying(lambda: post_status(args.repo, args.sha, "failure", f"Could not read the checks, re-run this: {one_line(error)}", url, gh), sleep, print, clock() + 90, clock)
+        except GateError as again:
+            print(annotation("error", f"and the failure could not be set either: {again}"))
         return 1
     for name in verdict.failed:
         print(annotation("error", name))

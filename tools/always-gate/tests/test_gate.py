@@ -396,7 +396,8 @@ class Decide(unittest.TestCase):
 class FakeGh:
     """A `gh` that answers from a dict of scenarios and records every call (and every status it is asked to set)."""
 
-    def __init__(self, runs=(), checks=(), statuses=(), pulls=None, pull=None, own=(100, 1), fail_first=0) -> None:
+    def __init__(self, runs=(), checks=(), statuses=(), pulls=None, pull=None, own=(100, 1), fail_first=0, fail_reads=False, fail_posts=False) -> None:
+        self.fail_reads, self.fail_posts = fail_reads, fail_posts
         self.runs, self.checks, self.statuses = list(runs), list(checks), list(statuses)
         self.pulls, self.pull, self.own = pulls if pulls is not None else [], pull, own
         self.calls: list[list[str]] = []
@@ -413,9 +414,9 @@ class FakeGh:
 
     def __call__(self, args: list[str]) -> str:
         self.calls.append(args)
-        if len(self.calls) <= self.fail_first:
-            raise GateError("API rate limit exceeded")
         path = next(a for a in args[1:] if not a.startswith("-") and "/" in a)
+        if len(self.calls) <= self.fail_first or (self.fail_reads and "/statuses/" not in path) or (self.fail_posts and "/statuses/" in path):
+            raise GateError("API rate limit exceeded")
         if "/statuses/" in path:
             self.posts.append({kv.split("=", 1)[0]: kv.split("=", 1)[1] for kv in args if "=" in kv and not kv.startswith("repos")})
             return ""
@@ -620,30 +621,68 @@ class Main(unittest.TestCase):
         self.assertEqual(gh.posts[-1]["state"], "failure")
         self.assertEqual([p["state"] for p in gh.posts], ["failure"])  # the late judging does not set pending first
 
-    def test_the_merge_queue_commit_is_set_success_without_looking(self) -> None:
-        gh = FakeGh()
-        code, text = self.go(gh, "--run-event", "merge_group", "--conclusion", "success")
-        self.assertEqual(code, 0, text)
-        self.assertEqual([p["state"] for p in gh.posts], ["success"])
-        self.assertEqual(len(gh.calls), 2)  # its own run, and the status
+    def test_a_merge_queue_commit_is_not_judged_and_gets_no_status(self) -> None:
+        # A failed queue run, or a quick one finishing while others go on, must not make the queue's commit a success.
+        for conclusion in ("success", "failure"):
+            gh = FakeGh(pulls=[pr_row()])
+            code, text = self.go(gh, "--run-event", "merge_group", "--conclusion", conclusion)
+            self.assertEqual(code, 0, text)
+            self.assertEqual(gh.posts, [], conclusion)
+            self.assertEqual(gh.calls, [], conclusion)  # it did not even look
+            self.assertIn("not judged", text)
 
-    def test_a_failed_read_is_retried_and_then_fails_the_job(self) -> None:
+    def test_a_failed_read_is_retried(self) -> None:
         gh = self.passing(pull=pr_row(), fail_first=3)
         code, text = self.go(gh, "--pr", "7")
         self.assertEqual(code, 0, text)
         self.assertEqual(text.count("::warning::"), 3)
+        self.assertEqual(gh.posts[-1]["state"], "success")
+
+    def test_when_github_cannot_be_read_the_status_is_set_to_failure_never_left_at_a_success(self) -> None:
+        for args in (("--pr", "7"), ("--conclusion", "success")):
+            gh = self.passing(pull=pr_row(), pulls=[pr_row()], fail_reads=True)
+            code, text = self.go(gh, *args)
+            self.assertEqual(code, 1, text)
+            self.assertEqual([p["state"] for p in gh.posts], ["failure"], args)
+            self.assertIn("re-run this", gh.posts[0]["description"])
+            self.assertLessEqual(len(gh.posts[0]["description"]), 140)
+
+    def test_the_reads_stay_inside_the_budget_and_leave_room_to_post(self) -> None:
+        # A clock that moves with the waits: all retries together end before READ_BUDGET, the failure is set after.
+        now = [T0_EPOCH]
+        waited: list[float] = []
+
+        def sleep(s: float) -> None:
+            waited.append(s)
+            now[0] += s
+
+        import contextlib
+        import io
+
+        gh = self.passing(pull=pr_row(), fail_reads=True)
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = gate.main([*self.ARGS, "--required", str(self.required), "--pr", "7"], gh=gh, sleep=sleep, clock=lambda: now[0])
+        self.assertEqual(code, 1)
+        self.assertLessEqual(sum(waited), gate.READ_BUDGET)
+        self.assertLess(gate.READ_BUDGET + 3 * gate.GH_TIMEOUT + 90 + gate.GH_TIMEOUT, 15 * 60)  # the job's cap
+        self.assertEqual(gh.posts[-1]["state"], "failure")
+        self.assertEqual(waited[:3], [5, 10, 20])
+
+    def test_when_the_failure_cannot_be_set_either_the_job_fails_loudly(self) -> None:
         gh = self.passing(pull=pr_row(), fail_first=1000)
         code, text = self.go(gh, "--pr", "7")
         self.assertEqual(code, 1)
-        self.assertIn("could not be read", text)
         self.assertEqual(gh.posts, [])
+        self.assertIn("could not be set either", text)
 
     def test_an_unreadable_or_empty_required_list_fails_the_job(self) -> None:
         for content in ("[]", "not json", '[{"workflow": "", "job": "x"}]'):
             self.required.write_text(content, encoding="utf-8")
-            code, text = self.go(self.passing(pull=pr_row()), "--pr", "7")
+            gh = self.passing(pull=pr_row())
+            code, text = self.go(gh, "--pr", "7")
             self.assertEqual(code, 1, content)
             self.assertIn("required list", text)
+            self.assertEqual(gh.posts[-1]["state"], "failure")
 
     def test_a_name_with_a_newline_cannot_start_a_command(self) -> None:
         kernel = run(200, "Kernel", 2, created=T0)
@@ -736,16 +775,34 @@ class Reading(unittest.TestCase):
             return 7
 
         self.assertEqual(gate.retrying(read, waits.append, lambda line: None), 7)
-        self.assertEqual(waits, [30, 60, 120])
+        self.assertEqual(waits, [5, 10, 20])
         calls.clear()
+        waits.clear()
 
         def never() -> int:
             calls.append(1)
             raise GateError("down")
 
         with self.assertRaises(GateError):
-            gate.retrying(never, lambda s: None, lambda line: None)
+            gate.retrying(never, waits.append, lambda line: None)
         self.assertEqual(len(calls), gate.MAX_READ_ERRORS)
+        self.assertLessEqual(sum(waits), 5 * 60)  # nowhere near the job's cap
+
+    def test_retrying_stops_at_the_deadline(self) -> None:
+        now = [0.0]
+        calls: list[int] = []
+
+        def sleep(s: float) -> None:
+            now[0] += s
+
+        def never() -> int:
+            calls.append(1)
+            raise GateError("down")
+
+        with self.assertRaises(GateError):
+            gate.retrying(never, sleep, lambda line: None, deadline=12, clock=lambda: now[0])
+        self.assertEqual(len(calls), 2)  # after the first failure it waits 5 s; the 10 s wait after the second would pass 12 s
+        self.assertEqual(now[0], 5)
 
 
 class Summary(unittest.TestCase):
@@ -897,7 +954,12 @@ class Workflow(unittest.TestCase):
         code = self.code()
         group = "group: all-checks-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}"
         self.assertIn(group, code)
-        self.assertEqual(code.count("cancel-in-progress: false"), 2)  # judge and late share the commit's group
+        self.assertEqual(code.count("cancel-in-progress: false"), 2)  # judge and late
+        # `late` has a group of its own: in the judge's group a queued late would be dropped by a newer judge, which
+        # does not apply the final rule.
+        late = code[code.index("  late:"):]
+        self.assertIn("group: all-checks-late-${{ github.event.pull_request.head.sha }}", late)
+        self.assertNotIn(group, late)
         self.assertIn("group: all-checks-grace-${{ github.event.pull_request.number }}\n      cancel-in-progress: true", code)
         self.assertIn("cancel-in-progress: true", self.code("always-gate-tests.yml"))
 
