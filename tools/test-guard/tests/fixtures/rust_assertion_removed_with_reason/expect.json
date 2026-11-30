@@ -1,0 +1,7 @@
+{
+  "exit": 0,
+  "rules": [
+    "assertion-removed"
+  ],
+  "body": "Test change: the old check named a fixed answer that the new code no longer promises."
+}

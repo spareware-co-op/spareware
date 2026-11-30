@@ -173,26 +173,24 @@ fn a_project_adds_a_subcategory() {
     assert_eq!(again.all().len(), BUILT_IN.len() + 2);
 }
 
-/// Adding the same name twice under one parent is refused, whatever its case; the same name under
+/// Adding the same name twice under one parent is refused (names are compared exactly, so one that
+/// differs by case is another name, and spaces at the ends do not count); the same name under
 /// another parent is fine, and so is a built-in's name under a parent that has none like it.
 #[test]
 fn a_duplicate_name_is_refused() {
     let (one, _) = CategoryTable::new()
         .add_subcategory(WALLS, "Fire rating line")
         .unwrap();
-    for name in [
-        "Fire rating line",
-        "FIRE RATING LINE",
-        "  fire rating line ",
-    ] {
+    for name in ["Fire rating line", "  Fire rating line "] {
         assert!(matches!(
             one.add_subcategory(WALLS, name),
             Err(CategoryError::DuplicateName { .. })
         ));
     }
+    assert!(one.add_subcategory(WALLS, "FIRE RATING LINE").is_ok());
     assert!(one.add_subcategory(DOORS, "Fire rating line").is_ok());
     assert!(matches!(
-        CategoryTable::new().add_subcategory(DOORS, "panel"),
+        CategoryTable::new().add_subcategory(DOORS, "Panel"),
         Err(CategoryError::DuplicateName { .. })
     ));
 }
@@ -279,6 +277,14 @@ fn every_kind_asks_its_category() {
         category_of_kind("viewport"),
         Ok(construct_categories::VIEWPORTS)
     );
+    assert_eq!(
+        category_of_kind("text-note"),
+        Ok(construct_categories::TEXT_NOTES)
+    );
+    assert_eq!(
+        category_of_kind("text-style"),
+        Ok(construct_categories::TEXT_NOTES)
+    );
     assert!(category_of_kind("part").is_err());
     assert_eq!(
         category_of_kind("teapot"),
@@ -346,12 +352,12 @@ fn bad_bytes_are_refused() {
         read(concat!(
             r#"{"format":1,"subcategories":["#,
             r#"{"id":1000000,"parent":100,"name":"a"},"#,
-            r#"{"id":1000001,"parent":100,"name":"A"}]}"#
+            r#"{"id":1000001,"parent":100,"name":"a"}]}"#
         ))
         .is_err()
     );
     assert!(
-        read(r#"{"format":1,"subcategories":[{"id":1000000,"parent":300,"name":"frame"}]}"#)
+        read(r#"{"format":1,"subcategories":[{"id":1000000,"parent":300,"name":"Frame"}]}"#)
             .is_err()
     );
     // A missing parent, and a parent that is a subcategory.
@@ -361,4 +367,22 @@ fn bad_bytes_are_refused() {
     assert!(
         read(r#"{"format":1,"subcategories":[{"id":1000000,"parent":301,"name":"x"}]}"#).is_err()
     );
+}
+
+#[test]
+fn detail_items_are_in_the_annotation_categories_of_their_kind() {
+    use construct_categories::{
+        DETAIL_COMPONENTS, DETAIL_LINES, FILLED_REGIONS, MASKING_REGIONS, SPOT_DIMENSIONS,
+    };
+    for (kind, category) in [
+        ("detail.line", DETAIL_LINES),
+        ("detail.linestyle", DETAIL_LINES),
+        ("detail.region", FILLED_REGIONS),
+        ("detail.masking", MASKING_REGIONS),
+        ("detail.component", DETAIL_COMPONENTS),
+        ("detail.repeat", DETAIL_COMPONENTS),
+        ("detail.slope", SPOT_DIMENSIONS),
+    ] {
+        assert_eq!(category_of_kind(kind), Ok(category), "{kind}");
+    }
 }

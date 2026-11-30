@@ -82,7 +82,7 @@ pub fn category_of(recipe: &Recipe) -> Result<CategoryId, CategoryError> {
 }
 
 /// Whether a record is an element with a shape: type records, parameter tables, levels, views,
-/// sheets and viewports, and a document's families are not.
+/// sheets, viewports, dimensions, text styles and text notes are not, nor a document's families.
 #[must_use]
 pub fn has_shape(element: &Element) -> bool {
     element.kind != TYPE_KIND
@@ -96,8 +96,15 @@ pub fn has_shape(element: &Element) -> bool {
         && element.kind != construct_sheets::VIEWPORT_KIND
         && element.kind != construct_rooms::SCHEME_KIND
         && element.kind != construct_schedules::PLACEMENT_KIND
+        && element.kind != construct_text::STYLE_KIND
+        && element.kind != construct_text::NOTE_KIND
         && element.kind != construct_dimensions::DIMENSION_KIND
         && element.kind != construct_dimensions::STYLE_KIND
+        // A detail item (a line, a region, a component, a spot slope or a line style) belongs to one
+        // view and is no shape. Its kinds all begin `detail.` (construct-detailing's `KIND_PREFIX`): the
+        // crate cannot be named here, because construct-detailing depends on construct-modify, which
+        // depends on this crate. A test in construct-api holds the two to the same list.
+        && !element.kind.starts_with("detail.")
 }
 
 /// A category ID in its one spelling (construct-types' FORMAT.md).

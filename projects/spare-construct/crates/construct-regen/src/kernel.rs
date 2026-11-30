@@ -118,6 +118,7 @@
 //!   geom-solidcore, and the interim register's row for it), until lengths and meshes are on the
 //!   kernel's grid and the engine is the kernel's exact one.
 
+mod arc_wall;
 mod column;
 mod curtain;
 mod family;
@@ -132,6 +133,7 @@ mod stair;
 
 pub use opening::Hosted;
 
+use crate::arc::{self, ArcWall};
 use crate::families::{self, FamilySource};
 use crate::seating;
 use crate::wall_plan::{self, Layered};
@@ -848,6 +850,9 @@ pub fn names(recipe: &Recipe) -> Result<Vec<FaceName>, GeometryError> {
         let plan = crate::railing_plan::RailingPlan::of(recipe)?;
         return railing::names(op_id(recipe)?, &plan);
     }
+    if arc::is_arc(recipe) {
+        return arc_wall::names(recipe, &ArcWall::of(recipe)?);
+    }
     if wall_plan::is_layered(recipe) {
         return layered::names(recipe, &Layered::of(recipe)?);
     }
@@ -927,6 +932,15 @@ pub fn fits_with(
     if crate::floor_plan::is_floor(host) {
         return floor::fits(host, &on_grid(units, hosted)?, units);
     }
+    if arc::is_arc(host) {
+        return arc_wall::fits(
+            &ArcWall::of(host)?,
+            &on_grid(units, hosted)?,
+            units,
+            band,
+            families,
+        );
+    }
     if wall_plan::is_layered(host) {
         return layered::fits(
             &Layered::of(host)?,
@@ -938,6 +952,53 @@ pub fn fits_with(
     }
     let shape = Extrusion::of(host)?;
     opening::plan(host, &shape, &on_grid(units, hosted)?, units, band).map(|_| ())
+}
+
+/// A curved wall's layers cut round its openings ([`arc_cells`]), in the building grid's steps.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArcCells {
+    /// Each layer's cells, from the exterior: none for a layer with no thickness.
+    pub layers: Vec<Vec<crate::arc::cells::Cell>>,
+    /// Each opening's width in its frame, its foot and its head, in the order the wall is walked.
+    pub openings: Vec<[i64; 3]>,
+}
+
+/// Each layer's cells of the curved wall `host` with the openings of `hosted` taken out, in the
+/// building grid's steps, asked without the engine by the rules [`fits`] applies, so what a
+/// curved wall's quantities count is what is built (`crate::arc::cells`).
+///
+/// # Errors
+///
+/// As [`fits`]; `NotACurvedWall` for another recipe.
+pub fn arc_cells(
+    edition: &Edition,
+    host: &Recipe,
+    hosted: &[HostedAt<'_>],
+    families: &dyn FamilySource,
+) -> Result<ArcCells, GeometryError> {
+    if !arc::is_arc(host) {
+        return Err(fault(
+            "NotACurvedWall",
+            "only a curved wall is cut in cells",
+        ));
+    }
+    let units = Units::on(STEP)?;
+    let band = match &edition.report {
+        Some(report) => units.band_over(
+            report
+                .tolerances
+                .iter()
+                .filter_map(|t| t.value.parse::<f64>().ok().map(|v| (t.unit.as_str(), v))),
+        ),
+        None => units.band_over(std::iter::empty()),
+    };
+    arc_wall::cells_of(
+        &ArcWall::of(host)?,
+        &on_grid(units, hosted)?,
+        units,
+        band,
+        families,
+    )
 }
 
 /// Where one opening lies in the wall that hosts it, as the builder's own rules place it
@@ -987,6 +1048,18 @@ pub fn openings(
     };
     if hosted.is_empty() || crate::floor_plan::is_floor(host) {
         return Ok(Vec::new());
+    }
+    if arc::is_arc(host) {
+        // A curved wall's openings lie along no plan axis: what reads them along one (the
+        // warnings, a straight wall's quantities) has none, and its cells are [`arc_cells`]'s.
+        return arc_wall::fits(
+            &ArcWall::of(host)?,
+            &on_grid(units, hosted)?,
+            units,
+            band,
+            families,
+        )
+        .map(|()| Vec::new());
     }
     if wall_plan::is_layered(host) {
         return layered::opened(
@@ -1151,10 +1224,32 @@ impl<E: Engine> Kernel<E> {
         if crate::curtain_plan::is_curtain(host) {
             return Some(self.build_curtain(host, hosted));
         }
+        if arc::is_arc(host) {
+            return Some(self.build_arc(host, hosted));
+        }
         if host.args.contains_key(seating::SEAT_ARG) {
             return Some(self.build_seated(host, hosted));
         }
         None
+    }
+
+    /// A curved wall with what is hosted in it ([`arc_wall::build`]).
+    fn build_arc(&self, host: &Recipe, hosted: &[Hosted<'_>]) -> Result<Built, GeometryError> {
+        let wall = ArcWall::of(host)?;
+        let mut engine = self
+            .engine
+            .lock()
+            .map_err(|_| fault("EngineUnavailable", "an earlier build stopped part way"))?;
+        let (units, band) = (self.units, self.band);
+        arc_wall::build(
+            &mut *engine,
+            host,
+            &wall,
+            hosted,
+            units,
+            band,
+            &*self.families,
+        )
     }
 
     /// A curtain wall ([`curtain::build`]); it hosts nothing.
@@ -1411,6 +1506,15 @@ impl<E: Engine> Kernel<E> {
         recipe: &Recipe,
         hosted: &[HostedAt<'_>],
     ) -> Result<Vec<LayerSolid<E::Solid>>, GeometryError> {
+        if arc::is_arc(recipe) {
+            // A curved wall's facets whole, as a wall at an angle is here.
+            let wall = ArcWall::of(recipe)?;
+            let mut engine = self
+                .engine
+                .lock()
+                .map_err(|_| fault("EngineUnavailable", "an earlier build stopped part way"))?;
+            return arc_wall::solids(&mut *engine, recipe, &wall, self.units);
+        }
         if wall_plan::is_layered(recipe) {
             let hosted = on_grid(self.units, hosted)?;
             let wall = Layered::of(recipe)?;

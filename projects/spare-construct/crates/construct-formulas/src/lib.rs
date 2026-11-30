@@ -33,7 +33,9 @@
 //!   kernel uses), in `construct-params`' stored units, and they never leave: an answer is landed
 //!   on its kind. A length, area or volume rounds to the nearest grid step (square, cubic step),
 //!   a half to the even one, as the sketch solver rounds a solved point, so `1000 mm / 3` is
-//!   333.33328125 mm; an angle rounds the same way to the kernel's angle unit; a number is an
+//!   333.33328125 mm; an area or a volume exactly halfway between two steps is kept, since it
+//!   holds half steps (`W * H / 2` of a triangle on the grid is exact); an angle rounds the same
+//!   way to the kernel's angle unit; a number is an
 //!   exact decimal. Only text a person types is refused off the grid, by `construct-params`. A
 //!   value too large to store, and a division by zero, are refused. `sqrt` and the
 //!   trigonometric functions aren't here, because they aren't exact: they wait for the kernel's

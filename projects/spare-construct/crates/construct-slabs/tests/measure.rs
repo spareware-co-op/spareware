@@ -33,8 +33,8 @@ fn area_and_perimeter_of_the_l_with_its_hole() {
 }
 
 /// A sloping edge's length is the nearest whole grid step to its true length, so a 3-4-5
-/// triangle is exact and a step-sized right triangle's long side is one step; an area that is
-/// not a whole number of square steps is refused, never rounded.
+/// triangle is exact and a step-sized right triangle's long side is one step; an area of half a
+/// square step is held exactly, never rounded and never refused (piece A103).
 #[test]
 fn sloping_edges_and_an_area_off_the_grid() {
     let three_four_five =
@@ -47,13 +47,72 @@ fn sloping_edges_and_an_area_off_the_grid() {
     };
     let tiny = Boundary::from_corners(&[step(0, 0), step(1, 0), step(0, 1)], &[]).unwrap();
     assert_eq!(perimeter(&tiny).unwrap(), Length::from_steps(3));
-    assert_eq!(area(&tiny), Err(SlabError::AreaNotExact));
+    assert_eq!(area(&tiny), Ok(Area::from_half_square_steps(1)));
     let two = Boundary::from_corners(&[step(0, 0), step(2, 0), step(0, 1)], &[]).unwrap();
     assert_eq!(area(&two).unwrap(), Area::from_square_steps(1));
     // sqrt(5) is 2.24 steps: 2; sqrt(8) is 2.83: 3.
     assert_eq!(perimeter(&two).unwrap(), Length::from_steps(2 + 1 + 2));
     let wide = Boundary::from_corners(&[step(0, 0), step(2, 0), step(0, 2)], &[]).unwrap();
     assert_eq!(perimeter(&wide).unwrap(), Length::from_steps(2 + 3 + 2));
+}
+
+/// Piece A103: twice a floor's area is a whole number of square steps, and the area counts half
+/// square steps, so every boundary's area is exact: an odd twice-area, a hole leaving half a step
+/// or taking one away, the largest corners the grid holds, and each layer's volume (half square
+/// steps by whole steps) and their sum.
+#[test]
+fn every_area_on_the_grid_is_exact_to_the_half_square_step() {
+    let step = |x: i64, y: i64| Corner {
+        id: None,
+        at: Point { x, y },
+    };
+    // An odd twice-area: 3 by 5 steps of right triangle is 7.5 square steps.
+    let odd = Boundary::from_corners(&[step(0, 0), step(3, 0), step(0, 5)], &[]).unwrap();
+    assert_eq!(area(&odd).unwrap(), Area::from_half_square_steps(15));
+    assert_eq!(area(&odd).unwrap().whole_square_steps(), None);
+    // A 10 by 10 square less a hole of half a square step: 99.5 square steps.
+    let square = [step(0, 0), step(10, 0), step(10, 10), step(0, 10)];
+    let half_hole = vec![step(2, 2), step(3, 2), step(2, 3)];
+    let holed = Boundary::from_corners(&square, std::slice::from_ref(&half_hole)).unwrap();
+    assert_eq!(area(&holed).unwrap(), Area::from_half_square_steps(199));
+    // An outline of 115.5 square steps less the same hole: 115, whole again.
+    let skewed = [step(0, 0), step(11, 0), step(11, 10), step(0, 11)];
+    let whole = Boundary::from_corners(&skewed, &[half_hole]).unwrap();
+    assert_eq!(area(&whole).unwrap(), Area::from_square_steps(115));
+    // The largest corners on the grid: legs of 2^41 - 3 steps, an odd twice-area near 2^82.
+    let far = construct_solver::COORD_LIMIT;
+    let legs = 2 * far - 1;
+    let largest = Boundary::from_corners(
+        &[step(-far, -far), step(far - 1, -far), step(-far, far - 1)],
+        &[],
+    )
+    .unwrap();
+    let twice = i128::from(legs) * i128::from(legs);
+    assert_eq!(twice % 2, 1);
+    assert_eq!(area(&largest).unwrap(), Area::from_half_square_steps(twice));
+    // Each layer's volume is the area times its thickness, exactly, and the floor's their sum:
+    // 7.5 square steps by layers of 1 and 2 steps are 7.5 and 15 cubic steps, 22.5 in all.
+    let concrete = MaterialId::parse("concrete-regular").unwrap();
+    let thin = Layers::new(vec![
+        construct_slabs::FloorLayer::new(Function::Finish, Length::from_steps(1), concrete.clone()),
+        construct_slabs::FloorLayer::new(Function::Structure, Length::from_steps(2), concrete),
+    ])
+    .unwrap();
+    let q = quantities(&odd, &thin, &Materials::default_metric()).unwrap();
+    assert_eq!(q.area, Area::from_half_square_steps(15));
+    assert_eq!(q.layers[0].volume, Volume::from_half_cubic_steps(15));
+    assert_eq!(q.layers[1].volume, Volume::from_cubic_steps(15));
+    assert_eq!(q.volume, Volume::from_half_cubic_steps(45));
+    // The read-only rows carry the halves in their one stored spelling.
+    let rows = read_only(&q).unwrap();
+    let stored = |id: &str| {
+        rows.iter()
+            .find(|(def, _)| def.id().as_str() == id)
+            .and_then(|(_, v)| v.as_ref())
+            .map(Value::stored)
+    };
+    assert_eq!(stored(AREA).as_deref(), Some("area:q0:7.5"));
+    assert_eq!(stored(VOLUME).as_deref(), Some("volume:q0:22.5"));
 }
 
 /// Volume per layer is the area times its thickness, and the floor's the sum; mass is each

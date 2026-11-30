@@ -1,21 +1,21 @@
 //! A document's levels by ID, with the rules a command checks before it writes one: a name unique
-//! in the document without regard to case, and at most one storey at any elevation. Reading a
+//! in the document (compared exactly), and at most one building storey at any elevation. Reading a
 //! document's records never applies these rules, so an old document always reads: they bind what
 //! is written from now on.
 
 use crate::error::LevelError;
 use crate::implied;
 use crate::implied::implied_number;
-use crate::level::{LEVEL_KIND, Level, clean_name};
+use crate::level::{LEVEL_KIND, Level, check_computation, clean_name};
 use crate::tie::{base_of, range_tied_to, top_of};
 use construct_model::element::Element;
 use construct_params::Length;
 use kit_core::Id;
 use std::collections::BTreeMap;
 
-/// Whether two level names are the same name, case aside.
+/// Whether two level names are the same name: compared exactly, so `Ea` and `EA` differ.
 fn same_name(a: &str, b: &str) -> bool {
-    a.to_lowercase() == b.to_lowercase()
+    a == b
 }
 
 /// A level and whether it is implied: named by an old integer, with no record of its own.
@@ -125,7 +125,7 @@ impl Levels {
         all
     }
 
-    /// Refuses a name another level has, case aside.
+    /// Refuses a name another level has (compared exactly).
     fn name_free(&self, name: &str, except: &Id) -> Result<(), LevelError> {
         if self
             .by_id
@@ -135,6 +135,17 @@ impl Levels {
             return Err(LevelError::DuplicateName(name.to_owned()));
         }
         Ok(())
+    }
+
+    /// Whether a new level at `elevation` is a building storey unless said otherwise: yes for the
+    /// first level there, no for a later one. Any number of levels may share an elevation; only
+    /// one of them is a building storey.
+    #[must_use]
+    pub fn default_storey(&self, elevation: Length) -> bool {
+        !self
+            .by_id
+            .values()
+            .any(|entry| entry.level.is_storey() && entry.level.elevation() == elevation)
     }
 
     /// Refuses a storey at an elevation where another level is already the storey.
@@ -220,6 +231,24 @@ impl Levels {
     /// [`LevelError::UnknownLevel`], [`LevelError::StoreyAtElevation`].
     pub fn set_storey(&mut self, id: &Id, storey: bool) -> Result<&Level, LevelError> {
         self.change(id, |level| level.set_storey(storey))
+    }
+
+    /// Sets how far above a level the rooms on it are found (job 6.3c); `None` gives it the room
+    /// search's default again.
+    ///
+    /// # Errors
+    /// [`LevelError::UnknownLevel`], [`LevelError::ComputationBelowLevel`].
+    pub fn set_computation_height(
+        &mut self,
+        id: &Id,
+        height: Option<Length>,
+    ) -> Result<&Level, LevelError> {
+        let name = self
+            .get(id)
+            .map(|level| level.name().to_owned())
+            .ok_or_else(|| LevelError::UnknownLevel(id.clone()))?;
+        check_computation(&name, height)?;
+        self.change(id, |level| level.set_computation_height(height))
     }
 
     /// Takes a level away, given how many elements are tied to it ([`tied_to`]).

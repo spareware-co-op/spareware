@@ -567,14 +567,17 @@ fn every_refusal_is_named_with_its_reason() {
 }
 
 #[test]
-fn the_name_rule_is_the_documents_and_ignores_case() {
+fn the_name_rule_is_the_documents_and_compares_exactly() {
     let mut all = Schedules::new();
     all.add(schedule("Doors", DOORS)).unwrap();
-    let again = Schedule::new(i("s2"), "DOORS", DOORS, staging()).unwrap();
+    let again = Schedule::new(i("s2"), "Doors", DOORS, staging()).unwrap();
     assert_eq!(
         all.add(again).unwrap_err(),
-        ScheduleError::DuplicateName("DOORS".to_owned())
+        ScheduleError::DuplicateName("Doors".to_owned())
     );
+    let upper = Schedule::new(i("s2"), "DOORS", DOORS, staging()).unwrap();
+    all.add(upper).unwrap();
+    all.remove(&i("s2")).unwrap();
     assert_eq!(
         all.add(schedule("Other", DOORS)).unwrap_err(),
         ScheduleError::DuplicateSchedule(i("s1"))
@@ -584,7 +587,7 @@ fn the_name_rule_is_the_documents_and_ignores_case() {
     // A schedule may change the case of its own name, and may not take another's.
     all.replace(two.clone().renamed("WINDOWS").unwrap())
         .unwrap();
-    assert!(all.replace(two.renamed("doors").unwrap()).is_err());
+    assert!(all.replace(two.renamed("Doors").unwrap()).is_err());
     assert_eq!(all.len(), 2);
     assert_eq!(
         all.remove(&i("s9")).unwrap_err(),

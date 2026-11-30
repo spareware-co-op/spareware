@@ -79,7 +79,10 @@ fn a_one_in_four_gable() {
     assert_eq!(sections[1], across(x1));
     // 5 m across by 989,545 steps upright, 6.6 m long.
     let volume = i128::from(5000 * MM) * 989_545 * i128::from(6600 * MM);
-    assert_eq!(built.solids[0].volume, Volume::from_cubic_steps(volume));
+    assert_eq!(
+        built.solids[0].volume,
+        Volume::checked_from_cubic_steps(volume).unwrap()
+    );
     assert_eq!(volume, 1_337_548_185_600_000_000_000);
 }
 
@@ -111,7 +114,7 @@ fn a_thirty_degree_gable() {
     assert_eq!(sections[0][1], [-300 * MM, 2000 * MM, 7_390_083]);
     assert_eq!(
         built.solids[0].volume,
-        Volume::from_cubic_steps(1_498_354_851_840_000_000_000)
+        Volume::checked_from_cubic_steps(1_498_354_851_840_000_000_000).unwrap()
     );
     // The true heights are within half a step of these: 2 m x tan 30 is 7,390,083.45 steps.
     let true_ridge = 2000.0 * (std::f64::consts::PI / 6.0).tan() * 6400.0;
@@ -145,7 +148,10 @@ fn a_mono_pitch_roof() {
         ]
     );
     let volume = i128::from(4800 * MM) * 989_545 * i128::from(6600 * MM);
-    assert_eq!(built.solids[0].volume, Volume::from_cubic_steps(volume));
+    assert_eq!(
+        built.solids[0].volume,
+        Volume::checked_from_cubic_steps(volume).unwrap()
+    );
     // A roof rising from o1 runs across x instead: its eaves along x = 6 m, rising toward x = 0.
     let turned = Roof::new(common::rectangle(), &edges(&[("o1", 0, Some(slope(1, 2)))])).unwrap();
     let Solid::Loft { sections } = &shape(&turned, &rafters()).unwrap().solids[0].solid else {

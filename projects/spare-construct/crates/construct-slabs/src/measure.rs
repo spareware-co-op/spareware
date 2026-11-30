@@ -2,10 +2,10 @@
 //! area, perimeter, thickness, volume and mass, and the same as read-only parameters.
 //!
 //! - **Area**: the shoelace sum over the corners in grid steps, exact in 128 bits: the outer
-//!   loop's area less each hole's. Twice the area is always a whole number of square steps; an
-//!   area that is an odd number of half square steps has no exact value in construct-params'
-//!   [`Area`] and is refused ([`SlabError::AreaNotExact`]), never rounded. Corners on whole
-//!   millimetres (or any even number of steps) never meet it.
+//!   loop's area less each hole's. Twice the area is always a whole number of square steps, and
+//!   construct-params' [`Area`] counts half square steps, so every floor's area is exact, never
+//!   rounded and never refused (piece A103: corners off whole millimetres often leave half a
+//!   square step).
 //! - **Perimeter**: every edge's length, the holes' edges included, each the nearest whole grid
 //!   step to its true length (an integer square root, exact in whole numbers): exact for an edge
 //!   along an axis or of a whole number of steps (a 3-4-5 triangle), and otherwise within half a
@@ -65,7 +65,7 @@ fn loops(boundary: &Boundary) -> Vec<Vec<Point>> {
 /// The floor's area: the outer loop's less every hole's, exact.
 ///
 /// # Errors
-/// [`SlabError::AreaNotExact`] when it is not a whole number of square grid steps.
+/// [`SlabError::OutOfRange`] when the sum does not fit.
 pub fn area(boundary: &Boundary) -> Result<Area, SlabError> {
     let mut twice = 0_i128;
     for (at, corners) in loops(boundary).iter().enumerate() {
@@ -76,13 +76,8 @@ pub fn area(boundary: &Boundary) -> Result<Area, SlabError> {
             twice.checked_sub(each).ok_or(SlabError::OutOfRange)?
         };
     }
-    if twice.checked_rem(2) != Some(0) {
-        return Err(SlabError::AreaNotExact);
-    }
-    twice
-        .checked_div(2)
-        .map(Area::from_square_steps)
-        .ok_or(SlabError::OutOfRange)
+    // Twice the area in square steps is the area in half square steps, exactly.
+    Ok(Area::from_half_square_steps(twice))
 }
 
 /// The nearest whole number to the square root of `n` (never a tie, since `n` is whole).
@@ -154,7 +149,7 @@ pub struct Quantities {
 /// What a floor of these layers with this boundary reads back, its mass from `library`.
 ///
 /// # Errors
-/// [`SlabError::AreaNotExact`]; [`SlabError::OutOfRange`] when a sum does not fit;
+/// [`SlabError::OutOfRange`] when a sum does not fit;
 /// [`SlabError::Material`] for a material the library holds without a usable density.
 pub fn quantities(
     boundary: &Boundary,
@@ -166,8 +161,9 @@ pub fn quantities(
 
 /// [`quantities`] of a floor of this shape: a shape-edited floor's variable layer (job 14.15,
 /// [`crate::top`]) holds its plan area times its thickness plus the integral of the top face's
-/// height over the floor (a sixth of [`crate::Top::sixfold_rise`], rounded once to the nearest
-/// cubic step, a half up), and every other layer its plan area times its thickness, exactly, as
+/// height over the floor (a sixth of [`crate::Top::sixfold_rise`], exact when it is a whole
+/// number of half cubic steps and otherwise rounded once to the nearest cubic step, a half up),
+/// and every other layer its plan area times its thickness, exactly, as
 /// on a plain floor (they follow the top face, plumb, or stay flat below the variable one).
 ///
 /// # Errors
@@ -180,12 +176,18 @@ pub fn shape_layer_quantities(
     let extra = match (shape.top(), layers.variable()) {
         (Some(top), Some(v)) => {
             let six = top.sixfold_rise()?;
-            // The nearest whole number to six / 6, a half up: floor((six + 3) / 6).
-            let rise = six
-                .checked_add(3)
-                .and_then(|n| n.checked_div_euclid(6))
-                .ok_or(SlabError::OutOfRange)?;
-            Some((v, Volume::from_cubic_steps(rise)))
+            // six / 6 cubic steps is six / 3 half cubic steps: exact when 3 divides it (piece
+            // A103); otherwise the nearest whole number to six / 6, a half up: floor((six + 3) / 6).
+            let rise = if six.checked_rem(3) == Some(0) {
+                Volume::from_half_cubic_steps(six.checked_div(3).ok_or(SlabError::OutOfRange)?)
+            } else {
+                let whole = six
+                    .checked_add(3)
+                    .and_then(|n| n.checked_div_euclid(6))
+                    .ok_or(SlabError::OutOfRange)?;
+                Volume::checked_from_cubic_steps(whole).ok_or(SlabError::OutOfRange)?
+            };
+            Some((v, rise))
         }
         _ => None,
     };
@@ -200,7 +202,7 @@ fn quantities_with(
     extra: Option<(usize, Volume)>,
 ) -> Result<Quantities, SlabError> {
     let area = area(boundary)?;
-    let mut volume = Volume::from_cubic_steps(0);
+    let mut volume = Volume::ZERO;
     let mut mass = Some(0_u64);
     let mut each = Vec::with_capacity(layers.layers().len());
     for (at, layer) in layers.layers().iter().enumerate() {
@@ -322,7 +324,7 @@ pub struct ShapeQuantities {
 /// What a floor of this shape with these layers reads back beyond [`quantities`].
 ///
 /// # Errors
-/// [`SlabError::AreaNotExact`]; [`SlabError::OutOfRange`].
+/// [`SlabError::OutOfRange`].
 pub fn shape_quantities(shape: &Shape, layers: &Layers) -> Result<ShapeQuantities, SlabError> {
     let (lowest, highest) = shape.lowest_and_highest(layers)?;
     Ok(ShapeQuantities {

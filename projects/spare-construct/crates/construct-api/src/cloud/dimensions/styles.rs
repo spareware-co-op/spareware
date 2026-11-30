@@ -14,7 +14,7 @@
 //! (typed lengths as printed on paper: `1.5`, `2 mm`), `centre_mark` (yes or no).
 //!
 //! Refused by name: a built-in style (its ID is taken, and it is not changed or deleted: make one
-//! of your own from it); an ID that is taken; a name another style has, case aside; a look out of
+//! of your own from it); an ID that is taken; a name another style has (compared exactly); a look out of
 //! range, in construct-dimensions' words; deleting a style a dimension is in.
 
 use super::{Answer, Run, World, Write, length, need, put_style, style_held, words};
@@ -198,15 +198,15 @@ async fn delete<T: Txn>(run: &mut Run<'_, T>, world: &World, args: &StyleArgs) -
     }
 }
 
-/// Whether no two styles share a name, case aside (an undo checks it).
+/// Whether no two styles share a name (compared exactly) (an undo checks it).
 pub(super) fn names_unique(world: &World) -> Result<(), String> {
     let all = world.styles.all();
     for (at, style) in all.iter().enumerate() {
-        let name = style.name().to_lowercase();
+        let name = style.name();
         if let Some(other) = all
             .iter()
             .skip(at.saturating_add(1))
-            .find(|other| other.name().to_lowercase() == name)
+            .find(|other| other.name() == name)
         {
             return Err(format!(
                 "the dimension styles {} and {} would share the name {}",

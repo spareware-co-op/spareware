@@ -8,7 +8,7 @@
 //! Two built-in styles are always there and cannot be changed or taken away
 //! ([`DimensionStyle::builtin`]); a project adds its own as element records of the dimensions
 //! category with no shape (FORMAT.md beside this crate), each with a name unique among the
-//! project's styles and the built-in ones, case aside. A dimension names its style by ID; one that
+//! project's styles and the built-in ones, compared exactly. A dimension names its style by ID; one that
 //! names none is drawn in the first built-in style.
 
 use crate::dimension::{CATEGORY_KEY, NO_PLACEMENT};
@@ -526,8 +526,8 @@ impl Styles {
     /// Adds a document's style.
     ///
     /// # Errors
-    /// [`DimensionError::BadStyle`] when its ID is taken or its name is another style's, case
-    /// aside.
+    /// [`DimensionError::BadStyle`] when its ID is taken or its name is another style's
+    /// (compared exactly).
     pub fn add(&mut self, style: DimensionStyle) -> Result<(), DimensionError> {
         if self.get(&style.id).is_some() {
             return Err(DimensionError::BadStyle(format!(
@@ -573,12 +573,9 @@ impl Styles {
         self.builtin.iter().chain(self.own.values()).collect()
     }
 
-    /// The style whose name is `name`, case aside.
+    /// The style whose name is `name`, compared exactly.
     #[must_use]
     pub fn named(&self, name: &str) -> Option<&DimensionStyle> {
-        let wanted = name.to_lowercase();
-        self.all()
-            .into_iter()
-            .find(|style| style.name.to_lowercase() == wanted)
+        self.all().into_iter().find(|style| style.name == name)
     }
 }

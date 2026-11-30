@@ -105,9 +105,9 @@ fn a_thickened_edge_all_round_is_mitred() {
     );
     let lengths: Vec<Length> = pieces.iter().map(|p| p.length).collect();
     assert_eq!(lengths, [4000, 3000, 4000, 3000].map(Length::from_mm));
-    let total: i128 = volumes.iter().map(|v| v.cubic_steps()).sum();
+    let total: i128 = volumes.iter().map(|v| v.half_cubic_steps()).sum();
     assert_eq!(
-        Volume::from_cubic_steps(total),
+        Volume::from_half_cubic_steps(total),
         Volume::from_mm3(1_148_000_000)
     );
 }
@@ -255,8 +255,8 @@ fn what_a_slab_edge_cannot_be_is_refused() {
 }
 
 /// The refusals of a piece that does not fit its floor, by name: wider than its floor, or
-/// reaching the far side; two pieces across a narrow floor overlapping; a volume between cubic
-/// steps.
+/// reaching the far side; two pieces across a narrow floor overlapping; a volume between two half
+/// cubic steps (one of half a step is exact, piece A103).
 #[test]
 fn a_slab_edge_that_does_not_fit_is_refused() {
     let refused = |b: Boundary, e: Vec<SlabEdge>| Shape::new(b, None, e).unwrap_err();
@@ -303,16 +303,38 @@ fn a_slab_edge_that_does_not_fit_is_refused() {
         &[],
     )
     .unwrap();
-    let fine = SlabEdge {
-        edge: id("a"),
+    let fine = |edge: &str| SlabEdge {
+        edge: id(edge),
         profile: EdgeProfile::Thickened {
             width: Length::from_steps(2),
             foot: Length::from_steps(1),
             depth: Length::from_steps(1),
         },
     };
+    // That is 9,601.5 cubic steps, which a volume holds.
+    let held = Shape::new(odd, None, vec![fine("a")]).unwrap();
     assert_eq!(
-        refused(odd, vec![fine]),
+        held.pieces()[0].volume,
+        Volume::from_half_cubic_steps(3 * 6401)
+    );
+    // Mitred at both ends on a square 10 steps across, each piece is a prismatoid of
+    // ((10 - 2) 2 + (10 - 1) 1 + (20 - 3) 3) / 6 = 76 / 6 cubic steps: between two half steps.
+    let corner = |edge: &str, x: i64, y: i64| Corner {
+        id: Some(id(edge)),
+        at: Point { x, y },
+    };
+    let square = Boundary::from_corners(
+        &[
+            corner("a", 0, 0),
+            corner("b", 10, 0),
+            corner("c", 10, 10),
+            corner("d", 0, 10),
+        ],
+        &[],
+    )
+    .unwrap();
+    assert_eq!(
+        refused(square, ["a", "b", "c", "d"].map(fine).to_vec()),
         SlabError::EdgeVolumeNotExact { edge: id("a") }
     );
 }

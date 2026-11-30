@@ -310,11 +310,11 @@ fn a_persons_own_style_is_a_record_with_one_spelling() {
         ));
     }
     assert!(DimensionStyle::new(id("S-2"), " padded", look).is_err());
-    // A document's styles: names are unique among them and the built-in ones, case aside.
+    // A document's styles: names are unique among them and the built-in ones, compared exactly.
     let mut styles = Styles::from_records([&record]).unwrap();
     assert_eq!(styles.all().len(), 3);
     assert_eq!(styles.get(&id("S-1")), Some(&style));
-    let clash = DimensionStyle::new(id("S-2"), "ticks", look).unwrap();
+    let clash = DimensionStyle::new(id("S-2"), "Ticks", look).unwrap();
     assert!(styles.add(clash).is_err());
     let other = DimensionStyle::new(id("S-2"), "Detail", look).unwrap();
     styles.add(other.clone()).unwrap();
@@ -323,5 +323,5 @@ fn a_persons_own_style_is_a_record_with_one_spelling() {
     assert!(styles.replace(renamed).is_err());
     let renamed = style.renamed("Site").unwrap();
     styles.replace(renamed).unwrap();
-    assert_eq!(styles.named("SITE").unwrap().id(), &id("S-1"));
+    assert_eq!(styles.named("Site").unwrap().id(), &id("S-1"));
 }

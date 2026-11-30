@@ -559,6 +559,64 @@ async fn the_read_only_rows_follow_the_levels() {
     assert_eq!(stack.rows(&other, &ty).await.len(), 0);
 }
 
+/// Piece A109: a type of an odd number of grid steps, 400.00015625 by 300.00046875 mm (2,560,001 by
+/// 1,920,003 steps), builds. At (1000, 2000) mm its section runs from 800 to 1200.00015625 mm along
+/// x and from 1849.99984375 to 2150.0003125 mm along y (built from its edges, each face half a step
+/// up), so its box, rounded outward to whole millimetres, is 800 to 1201 by 1849 to 2151; turned 90
+/// degrees it is 1,920,003 steps along x (849.99984375 to 1150.0003125 mm: 849 to 1151) and
+/// 2,560,001 along y (1800 to 2200.00015625 mm: 1800 to 2201). Its read-only rows are exact: the
+/// section 2,560,001 x 1,920,003 = 4,915,209,600,003 square steps, the volume that times 3000 mm
+/// (19,200,000 steps) = 94,372,024,320,057,600,000 cubic steps.
+#[tokio::test]
+async fn a_column_of_an_odd_size_is_built_and_measured_exactly() {
+    let stack = Stack::new().await;
+    let odd = ColumnSpec {
+        section: Section::rectangular(Length::from_steps(2_560_001), Length::from_steps(1_920_003))
+            .unwrap(),
+        material: MaterialId::parse("concrete-regular").unwrap(),
+    };
+    let ty = new_column_type(i("t400"), "Odd", &odd, &CategoryTable::new()).unwrap();
+    stack.put(&ty.to_record(&i(DOCUMENT))).await;
+    let at = Position::Point {
+        x: mm(1000),
+        y: mm(2000),
+    };
+    let record = column("c1", at.clone());
+    stack.put(&record).await;
+    assert_eq!(
+        stack.bounds("c1").await.unwrap(),
+        ([800, 1849, 0], [1201, 2151, 3000])
+    );
+    let rows = stack.rows(&record, &ty).await;
+    let value = |id: &str| {
+        rows.iter()
+            .find(|row| row.id == id)
+            .and_then(|row| row.value.clone())
+    };
+    assert_eq!(
+        value("column.area").as_deref(),
+        Some("area:q0:4915209600003")
+    );
+    assert_eq!(
+        value("column.volume").as_deref(),
+        Some("volume:q0:94372024320057600000")
+    );
+    let turned = construct_columns::with_column(
+        record,
+        &Column {
+            position: at,
+            turn: Angle::from_units(90 * Angle::UNITS_PER_DEGREE),
+            top: Top::Level(tie("L-1", 0)),
+        },
+    )
+    .unwrap();
+    stack.put(&turned).await;
+    assert_eq!(
+        stack.bounds("c1").await.unwrap(),
+        ([849, 1800, 0], [1151, 2201, 3000])
+    );
+}
+
 /// An unconnected height needs no top level: 2700 mm up from the base at L-1 (3000 mm) stands from
 /// 3000 to 5700 mm in the model; its built row's elevation is 3000 mm and its box 0 to 2700 mm.
 #[tokio::test]

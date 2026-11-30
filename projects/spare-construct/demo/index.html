@@ -314,7 +314,9 @@ main{display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden
 .palette .pf{padding:8px 12px;border-top:1px solid var(--hairline);font-size:12px;color:var(--ink-2)}
 .scrim{position:fixed;inset:0;z-index:85;background:var(--ink);opacity:.14}
 .scrim[hidden]{display:none}
-.toast{position:fixed;left:50%;bottom:48px;z-index:95;display:flex;align-items:center;gap:8px;max-width:calc(100vw - 32px);padding:8px 12px;transform:translateX(-50%);background:var(--panel);border:1px solid var(--ink);border-radius:var(--radius)}
+.toast{position:fixed;left:50%;bottom:48px;z-index:95;display:flex;align-items:center;gap:8px;max-width:calc(100vw - 32px);padding:8px 12px;transform:translateX(-50%);background:var(--panel);border:1px solid var(--ink);border-radius:var(--radius);pointer-events:none}
+/* A notice never takes a click meant for the drawing under it: only its own links and buttons do. */
+.toast a,.toast button{pointer-events:auto}
 .toast[hidden]{display:none}
 .toast .icon{color:var(--app-strong)}
 

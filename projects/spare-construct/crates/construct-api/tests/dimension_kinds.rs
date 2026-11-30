@@ -1008,7 +1008,7 @@ async fn styles_and_overrides_change_what_is_shown_and_never_the_value() {
         stack
             .edit(
                 "dimension.style.create",
-                json!({ "style": "S-2", "name": "ARROWS" }),
+                json!({ "style": "S-2", "name": "Arrows" }),
             )
             .await
             .unwrap_err(),

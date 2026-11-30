@@ -296,7 +296,7 @@ async fn a_waste_and_a_variable_screed() {
         stack.bounds("F-1").await,
         Ok(([0, 0, -220], [4000, 3000, 0]))
     );
-    let mm3 = |n: i128| Volume::from_cubic_steps(n * MM3);
+    let mm3 = |n: i128| Volume::checked_from_cubic_steps(n * MM3).unwrap();
     assert_eq!(
         volumes(&stack, "F-1", SCREED).await,
         [mm3(600_000_000), mm3(1_800_000_000)]

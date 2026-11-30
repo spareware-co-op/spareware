@@ -57,7 +57,8 @@ const TIPS = {
 const isTool = () => TOOLS.includes(S.tool);
 
 /** The element the tools work on: the selection. */
-const chosen = () => (S.sel && (C.elements.has(S.sel) || C.datums?.get(C.model?.id)?.has(S.sel)) ? S.sel : null);
+// A view's detail item (tools/annotate) is one too: its tools tell the page which ids they hold (`C.detailOf`).
+const chosen = () => (S.sel && (C.elements.has(S.sel) || C.datums?.get(C.model?.id)?.has(S.sel) || C.detailOf?.(S.sel)) ? S.sel : null);
 
 /** The element id a press landed on, at its own point, or null. */
 function underPress(event) {
@@ -72,7 +73,7 @@ function underPress(event) {
 function choose(event) {
   if (chosen()) return false;
   const id = underPress(event);
-  if (!id || !(C.elements.has(id) || C.datums?.get(C.model?.id)?.has(id))) {
+  if (!id || !(C.elements.has(id) || C.datums?.get(C.model?.id)?.has(id) || C.detailOf?.(id))) {
     say('Click the element to work on first.');
     return true;
   }
@@ -145,7 +146,7 @@ const copyKey = () => newId('K');
 /** The chosen element's name for the panel, or what is missing. */
 function chosenRow() {
   const id = chosen();
-  const el = id ? (C.elements.get(id)?.el ?? C.datums?.get(C.model?.id)?.get(id)?.el) : null;
+  const el = id ? (C.elements.get(id)?.el ?? C.datums?.get(C.model?.id)?.get(id)?.el ?? C.detailOf?.(id)) : null;
   return prow('Element', el ? `${esc(el.name)} <span class="faint">${esc(el.kind)}</span>` : '<span class="faint">None yet: click one in the plan</span>');
 }
 

@@ -118,7 +118,7 @@ impl Prism {
     }
 
     /// The area of its outline, holes not taken away: the face it is swept from, seen along its
-    /// axis. `None` if it is not swept along one axis or the area is not whole square steps.
+    /// axis, exactly (half square steps and all). `None` if it is not swept along one axis.
     #[must_use]
     pub fn outline_area(&self) -> Option<Area> {
         loop_area(&self.outer, self.axis()?)
@@ -137,8 +137,9 @@ impl Prism {
 }
 
 /// The area a loop of corners encloses, seen along `axis`, in square grid steps: the shoelace
-/// sum over the other two coordinates, exactly. `None` for a loop of fewer than three corners,
-/// a sum past i128, or an odd sum (a half square step, which no grid rectangle has).
+/// sum over the other two coordinates, exactly (an odd sum is half a square step more, which
+/// construct-params' `Area` holds). `None` for a loop of fewer than three corners or a sum past
+/// i128.
 fn loop_area(corners: &[[i64; 3]], axis: usize) -> Option<Area> {
     let (a, b) = match axis {
         0 => (1, 2),
@@ -157,11 +158,7 @@ fn loop_area(corners: &[[i64; 3]], axis: usize) -> Option<Area> {
         let cross = pa.checked_mul(qb)?.checked_sub(qa.checked_mul(pb)?)?;
         twice = twice.checked_add(cross)?;
     }
-    let twice = twice.checked_abs()?;
-    if twice.checked_rem(2)? != 0 {
-        return None;
-    }
-    Some(Area::from_square_steps(twice.checked_div(2)?))
+    Some(Area::from_half_square_steps(twice.checked_abs()?))
 }
 
 /// The measuring engine.
@@ -267,13 +264,16 @@ mod tests {
     }
 
     #[test]
-    fn a_half_square_step_or_a_slanted_sweep_is_not_measured() {
+    fn a_half_square_step_is_measured_and_a_slanted_sweep_is_not() {
         let triangle = Prism {
             outer: vec![[0, 0, 0], [1, 0, 0], [0, 0, 1]],
             holes: vec![],
             by: [0, 1, 0],
         };
-        assert_eq!(triangle.outline_area(), None);
+        assert_eq!(
+            triangle.outline_area(),
+            Some(Area::from_half_square_steps(1))
+        );
         let slanted = Prism {
             by: [1, 1, 0],
             ..triangle

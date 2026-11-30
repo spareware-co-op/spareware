@@ -1,5 +1,5 @@
 //! A document's views by ID, with the rule a command checks before it writes one: a name unique in
-//! the document without regard to case. Reading a document's records never applies it, so an old
+//! the document, compared exactly. Reading a document's records never applies it, so an old
 //! document always reads: it binds what is written from now on.
 
 use crate::error::ViewError;
@@ -15,7 +15,7 @@ pub struct Views {
 }
 
 fn same_name(a: &str, b: &str) -> bool {
-    a.to_lowercase() == b.to_lowercase()
+    a == b
 }
 
 impl Views {
@@ -98,7 +98,7 @@ impl Views {
             .collect()
     }
 
-    /// Refuses a name another view has, case aside.
+    /// Refuses a name another view has (compared exactly).
     fn name_free(&self, name: &str, except: &Id) -> Result<(), ViewError> {
         if self
             .by_id

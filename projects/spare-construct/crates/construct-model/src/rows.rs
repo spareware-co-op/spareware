@@ -2,6 +2,7 @@
 //! Project spaces and teams are CON-A25-F1, packages CON-A25-F2, taking in CON-A25-F4, folders
 //! CON-A26-F1. Part of the published format (FORMAT.md).
 
+use crate::element::Placement;
 use crate::geometry::{Bounds, Edition, FaceName};
 use kit_core::Id;
 use serde::{Deserialize, Serialize};
@@ -230,6 +231,14 @@ pub struct BuiltElement {
     /// row written before levels were elements.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub elevation: Option<String>,
+    /// Where its shape's origin sits, in whole millimetres, as regeneration seated it: its own
+    /// placement, or for an element hosted on a face, where its host and its offsets put it. The
+    /// shape is drawn moved by this (z is up from its level; add `elevation` for the height above
+    /// the project's zero), so a view of the model places the stored shape from the row and
+    /// rebuilds nothing. `None` in a row written before this field existed, and where it did not
+    /// build.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placement: Option<Placement>,
     /// The 5 m cells it was indexed under.
     pub cells: Vec<(i64, i64)>,
     /// The shape, or why there isn't one.

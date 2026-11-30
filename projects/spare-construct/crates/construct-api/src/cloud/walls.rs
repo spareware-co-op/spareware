@@ -18,7 +18,7 @@
 //! | `wall.type.rename` | `type`, `name` | The wall type, as `type.rename` |
 //! | `wall.type.duplicate` | `type`, `new`, `name` | A copy of the wall type, layers and all, as `type.duplicate` |
 //! | `wall.type.delete` | `type` | Its pointer goes, as `type.delete`: refused while a wall is of it |
-//! | `wall.draw` | `element`, `name` (default the ID), `type`, `start`, `end`, `level`, `offset`, then `top` and `top_offset` or `height`, and `line`, `flipped` | A new layered wall |
+//! | `wall.draw` | `element`, `name` (default the ID), `type`, `start`, `end`, `level`, `offset`, then `top` and `top_offset` or `height`, and `line`, `flipped`; for a curved wall `centre` and `turn`, or `through` | A new layered wall, straight or curved |
 //! | `wall.join` | `element`, `with` (two layered walls that meet), `kind` (`butt`, `mitre` or `square-off`), `first` (the wall that runs through: for a butt or a square-off at a corner, either; at a cross, either; default `element`) | The wall of the two whose ID is the lower: its recipe's `joining`, the joint's choice kept there (a mitre at a corner, the default, keeps none) |
 //! | `wall.join.end` | `element`, `at` (`start` or `end`), `allow` (yes or no) | The wall: whether joins are allowed at that end, in its recipe's `joining` |
 //! | `wall.wrap` | `element`, `ends` and `inserts`, each optional: a wrapping choice, or `type` to read its type's again | The wall: its own wrapping over its type's, its recipe's `wrapping` |
@@ -43,6 +43,15 @@
 //! with no length, a type the document lacks, a type of another category or one without layers,
 //! a top at or below the base, both a top and a height or neither, and anything the builders
 //! would refuse, in their words.
+//!
+//! A curved wall (piece A102, construct-regen's `arc`) is drawn by the same command with a
+//! `centre` (`[x, y]`, typed text) and `turn` (`left`, anticlockwise, the default, or `right`):
+//! round the centre from `start`, its radius the start's distance from it to the nearest grid
+//! step, to the direction of `end`; or with a `through` point: from `start` through it to `end`,
+//! its centre the nearest grid point to the three points' circle's. The record is the same but
+//! for its recipe, `construct/wall.arc`, which adds `centre`, `radius` and `turn` (`end` is the
+//! point on the circle in the end's direction). Refused besides: both a centre and a third point,
+//! three points in a line, a turn that is neither word, and a face that would reach the centre.
 //!
 //! Joins and wrapping (job 6.1, notes CON-A4-F2-P2-wall-joins and CON-A4-F2-P4-wall-wrapping):
 //! a joint is two walls', so its choice is kept once, by the wall of the lower ID
@@ -83,6 +92,7 @@ use construct_materials::{MaterialId, Materials};
 use construct_model::element::{Element, Placement};
 use construct_model::geometry::Recipe;
 use construct_params::{ProjectParams, Units, Value};
+use construct_regen::arc;
 use construct_regen::joins::meeting_of;
 use construct_regen::levels as placing;
 use construct_regen::parameters::{self as records, At, CATEGORY_KEY, Context, TYPE_KIND};
@@ -131,7 +141,8 @@ pub struct WallTool;
 
 impl Tool for WallTool {
     const NAME: &'static str = "wall";
-    // Walls bound rooms unless a person says otherwise (job 6.3b).
+    // Walls bound rooms unless a person says otherwise (job 6.3b): every wall this tool draws,
+    // straight (`wall.layered`) or curved (`wall.arc`, piece A102), is of the walls category.
     const ROOM_BOUNDING: &'static [construct_rooms::Bounding] = &[construct_rooms::Bounding {
         category: construct_categories::WALLS,
         default: true,
@@ -175,6 +186,13 @@ struct Args {
     assembly: Option<AssemblyArgs>,
     start: Option<[String; 2]>,
     end: Option<[String; 2]>,
+    /// A curved wall's centre (`wall.draw`, piece A102): drawn round it from `start` to the
+    /// direction of `end`, the way `turn` says.
+    centre: Option<[String; 2]>,
+    /// A curved wall's third point: drawn from `start` through it to `end`.
+    through: Option<[String; 2]>,
+    /// Which way a curved wall drawn round its centre turns: `left` (anticlockwise) or `right`.
+    turn: Option<String>,
     /// The base level: its ID, or an old page's integer ([`levels::tie_of_new`]).
     level: Option<serde_json::Value>,
     offset: Option<String>,
@@ -671,7 +689,7 @@ async fn layered_wall<T: Txn>(
     id: &Id,
 ) -> Result<Result<Element, String>, StoreError> {
     Ok(match run.current(id).await? {
-        Some((_, record)) if wall_plan::is_layered(&record.recipe) => Ok(record),
+        Some((_, record)) if arc::is_wall(&record.recipe) => Ok(record),
         Some((_, record)) => Err(format!("{} is not a layered wall.", record.name)),
         None => Err(format!("{id} is not in this model.")),
     })
@@ -849,6 +867,69 @@ fn stored_point([x, y]: [Length; 2]) -> serde_json::Value {
     json!([Value::Length(x).stored(), Value::Length(y).stored()])
 }
 
+/// A plan point in grid steps.
+fn steps_of([x, y]: [Length; 2]) -> [i64; 2] {
+    [x.steps(), y.steps()]
+}
+
+/// A drawn wall's recipe: a layered wall's on its line, or a curved wall's on its arc, its
+/// height as its ties give it and its layers read from its type.
+fn drawn_recipe(
+    (start, end): ([Length; 2], [Length; 2]),
+    arc: Option<&arc::ArcLine>,
+    height: serde_json::Value,
+) -> Recipe {
+    let mut recipe_args = BTreeMap::new();
+    recipe_args.insert("start".to_owned(), stored_point(start));
+    recipe_args.insert("end".to_owned(), stored_point(end));
+    if let Some(arc) = arc {
+        for (key, value) in arc.args() {
+            recipe_args.insert(key.to_owned(), value);
+        }
+    }
+    recipe_args.insert("height".to_owned(), height);
+    recipe_args.insert("layers".to_owned(), type_arg());
+    let op = if arc.is_some() {
+        arc::OP
+    } else {
+        wall_plan::OP
+    };
+    Recipe::construct(op, recipe_args)
+}
+
+/// The arc a `wall.draw` of a curved wall asks for (piece A102): round `centre` from `start` to
+/// the direction of `end`, the way `turn` says, or from `start` through `through` to `end`; `None`
+/// for a straight wall. The inner error is the refusal, in words.
+fn arc_of(
+    args: &Args,
+    name: &str,
+    (start, end): ([Length; 2], [Length; 2]),
+) -> Result<Option<arc::ArcLine>, String> {
+    let made = match (&args.centre, &args.through) {
+        (None, None) => return Ok(None),
+        (Some(_), Some(_)) => {
+            return Err(format!(
+                "{name}: a curved wall is drawn round a centre or through a third point, not both."
+            ));
+        }
+        (Some(centre), None) => {
+            let centre = point(Some(centre.clone()), "a centre")?;
+            let turn = match args.turn.as_deref() {
+                None => arc::Turn::Left,
+                Some(word) => arc::Turn::from_key(word).ok_or_else(|| {
+                    format!("{name}: a curved wall turns left or right, not {word}.")
+                })?,
+            };
+            arc::from_centre(steps_of(centre), steps_of(start), steps_of(end), turn)
+        }
+        (None, Some(through)) => {
+            let through = point(Some(through.clone()), "a third point")?;
+            arc::through(steps_of(start), steps_of(through), steps_of(end))
+        }
+    };
+    made.map(Some).map_err(|e| format!("{name}: {}", e.message))
+}
+
 async fn draw<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> Answer {
     let id = match need(args.element.clone(), "an element") {
         Ok(id) => id,
@@ -885,9 +966,10 @@ async fn draw<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> An
                 "{name}'s start and end are the same point: a wall has a length."
             ));
         }
-        Ok::<_, String>((start, end, own_values(context, &ty, &args)?))
+        let arc = arc_of(&args, &name, (start, end))?;
+        Ok::<_, String>((start, end, arc, own_values(context, &ty, &args)?))
     })();
-    let (start, end, mut props) = match shaped {
+    let (start, end, arc, mut props) = match shaped {
         Ok(shaped) => shaped,
         Err(refusal) => return Ok(Err(refusal)),
     };
@@ -897,11 +979,6 @@ async fn draw<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> An
         Err(refusal) => return Ok(Err(refusal)),
     };
 
-    let mut recipe_args = BTreeMap::new();
-    recipe_args.insert("start".to_owned(), stored_point(start));
-    recipe_args.insert("end".to_owned(), stored_point(end));
-    recipe_args.insert("height".to_owned(), height);
-    recipe_args.insert("layers".to_owned(), type_arg());
     let record = Element {
         id: id.clone(),
         document: run.document.clone(),
@@ -911,7 +988,7 @@ async fn draw<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> An
         level: 0,
         // Its line is in the model's plan, so its frame is the model's.
         placement: Placement { x: 0, y: 0, z: 0 },
-        recipe: Recipe::construct(wall_plan::OP, recipe_args),
+        recipe: drawn_recipe((start, end), arc.as_ref(), height),
         props,
         references: Vec::new(),
     };
@@ -923,6 +1000,9 @@ async fn draw<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> An
     // What the builders would make of it, read the way they read it.
     let built =
         match placing::recipe_at(run.txn, run.project, run.document, &record, At::Now).await? {
+            Ok(filled) if arc::is_arc(&filled) => arc::ArcWall::of(&filled)
+                .and_then(|wall| wall.facetted())
+                .map(|_| ()),
             Ok(filled) => Layered::of(&filled).map(|_| ()),
             Err(failed) => Err(failed),
         };

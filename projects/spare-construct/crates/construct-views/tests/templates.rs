@@ -263,14 +263,14 @@ fn template_names_are_unique_and_a_missing_template_leaves_the_view_alone() {
     let mut templates = templates_of(template());
     let other = ViewTemplate::new(
         id("t2"),
-        "  WORKING PLAN ",
+        "  Working plan ",
         template().settings().clone(),
         BTreeSet::new(),
     )
     .unwrap();
     assert_eq!(
         templates.add(other.clone()).unwrap_err(),
-        ViewError::DuplicateTemplateName("WORKING PLAN".to_owned())
+        ViewError::DuplicateTemplateName("Working plan".to_owned())
     );
     assert_eq!(
         templates.replace(other).unwrap_err(),
@@ -544,9 +544,9 @@ fn the_list_of_filters_refuses_what_it_cannot_hold_and_stores_one_way() {
         .unwrap();
     assert_eq!(
         filters
-            .added(filter(" a ", WALLS, Operator::Equals, "y"))
+            .added(filter(" A ", WALLS, Operator::Equals, "y"))
             .unwrap_err(),
-        ViewError::DuplicateFilterName("a".to_owned())
+        ViewError::DuplicateFilterName("A".to_owned())
     );
     assert_eq!(
         filters

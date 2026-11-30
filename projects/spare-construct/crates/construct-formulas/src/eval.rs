@@ -68,10 +68,12 @@ fn factor(unit: Unit) -> Result<RBig, FormulaError> {
 /// A parameter's value inside a formula.
 pub(crate) fn from_value(name: &str, value: &Value) -> Result<Val, FormulaError> {
     let q = |n: i128, dim| Ok(Val::Q(whole(n), dim));
+    // An area or a volume counts half steps: half of that many square or cubic steps, exactly.
+    let halves = |n: i128, dim| Ok(Val::Q(whole(n) / whole(2), dim));
     match value {
         Value::Length(l) => q(i128::from(l.steps()), Dim::LENGTH),
-        Value::Area(a) => q(a.square_steps(), Dim::AREA),
-        Value::Volume(v) => q(v.cubic_steps(), Dim::VOLUME),
+        Value::Area(a) => halves(a.half_square_steps(), Dim::AREA),
+        Value::Volume(v) => halves(v.half_cubic_steps(), Dim::VOLUME),
         Value::Angle(a) => q(i128::from(a.units()), Dim::ANGLE),
         Value::Whole(n) => q(i128::from(*n), Dim::NUMBER),
         Value::Number(d) => {
@@ -323,6 +325,19 @@ fn round_half_even(value: &RBig) -> IBig {
     }
 }
 
+/// A worked-out area or volume of `value` square or cubic steps as the half steps it lands on:
+/// exactly twice it when that is whole (an area of grid corners, or a copy of a stored one), and
+/// otherwise twice the nearest whole step, a half to the even one, as before half steps were
+/// held, so no answer between two whole steps moves.
+fn half_steps(value: &RBig) -> IBig {
+    let twice = value.clone() * RBig::from(IBig::from(2u8));
+    if twice.denominator().is_one() {
+        twice.numerator().clone()
+    } else {
+        round_half_even(value) * IBig::from(2u8)
+    }
+}
+
 /// An exact decimal, if `value` is one with at most 28 places that fits.
 fn exact_decimal(value: &RBig) -> Option<Decimal> {
     let mut den = value.denominator().clone();
@@ -346,10 +361,12 @@ fn exact_decimal(value: &RBig) -> Option<Decimal> {
     Decimal::try_from_i128_with_scale(mantissa, places).ok()
 }
 
-/// Lands a worked-out value on `kind`: a length, area or volume rounds to the nearest grid step
-/// (square step, cubic step), a half to the even one; an angle rounds the same way to the
-/// kernel's angle unit; a number is an exact decimal; a whole number is whole; a slope is a ratio
-/// of two 64-bit whole numbers. A value too large to store is refused.
+/// Lands a worked-out value on `kind`: a length rounds to the nearest grid step, a half to the
+/// even one; an area or a volume rounds to the nearest square or cubic step, except that one
+/// exactly halfway between two is kept, as an area or a volume holds it (piece A103); an angle
+/// rounds half to even to the kernel's angle unit; a number is an exact decimal; a whole number
+/// is whole; a slope is a ratio of two 64-bit whole numbers. A value too large to store is
+/// refused.
 pub(crate) fn land(kind: Kind, val: Val) -> Result<Value, FormulaError> {
     let value = match val {
         Val::Truth(t) if kind == Kind::YesNo => return Ok(Value::YesNo(t)),
@@ -364,17 +381,18 @@ pub(crate) fn land(kind: Kind, val: Val) -> Result<Value, FormulaError> {
     match kind {
         // A worked-out size rounds to the nearest grid step (square, cubic step), ties to even, as
         // the sketch solver rounds a solved point: at most half a step, 78 nm, from the exact
-        // answer, far inside the 0.01 mm model tolerance. Only typed text is refused off the grid.
+        // answer, far inside the 0.01 mm model tolerance. An area's or a volume's tie is not
+        // rounded: it holds the half. Only typed text is refused off the grid.
         Kind::Length => Ok(Value::Length(Length::from_steps(to_i64(
             &round_half_even(&value),
             kind,
         )?))),
-        Kind::Area => Ok(Value::Area(Area::from_square_steps(to_i128(
-            &round_half_even(&value),
+        Kind::Area => Ok(Value::Area(Area::from_half_square_steps(to_i128(
+            &half_steps(&value),
             kind,
         )?))),
-        Kind::Volume => Ok(Value::Volume(Volume::from_cubic_steps(to_i128(
-            &round_half_even(&value),
+        Kind::Volume => Ok(Value::Volume(Volume::from_half_cubic_steps(to_i128(
+            &half_steps(&value),
             kind,
         )?))),
         Kind::Angle => Ok(Value::Angle(Angle::from_units(to_i64(
@@ -557,6 +575,65 @@ mod tests {
         assert_eq!(
             value_of("1 mm * 1 mm * 1 mm / 7", Kind::Volume, &mut none),
             Ok(Value::Volume(Volume::from_cubic_steps(37_449_142_857)))
+        );
+    }
+
+    /// Piece A103: an area or a volume holds half steps, so an answer exactly halfway between two
+    /// square or cubic steps is kept, and a stored half comes in and goes out unchanged. Every
+    /// other answer lands where it landed before.
+    #[test]
+    fn an_area_or_volume_halfway_between_steps_is_kept() {
+        // One step is 0.00015625 mm: a triangle of one step by one step is half a square step.
+        assert_eq!(
+            value_of("0.00015625 mm * 0.00015625 mm / 2", Kind::Area, &mut none),
+            Ok(Value::Area(Area::from_half_square_steps(1)))
+        );
+        assert_eq!(
+            value_of("0.00046875 mm * 0.00015625 mm / 2", Kind::Area, &mut none),
+            Ok(Value::Area(Area::from_half_square_steps(3))),
+            "1.5 square steps"
+        );
+        // A quarter of a square step is no half: it rounds to the nearest whole step, as before.
+        assert_eq!(
+            value_of("0.00015625 mm * 0.00015625 mm / 4", Kind::Area, &mut none),
+            Ok(Value::Area(Area::ZERO))
+        );
+        assert_eq!(
+            value_of(
+                "0.00015625 mm * 0.00015625 mm * 3 / 4",
+                Kind::Area,
+                &mut none
+            ),
+            Ok(Value::Area(Area::from_square_steps(1)))
+        );
+        assert_eq!(
+            value_of(
+                "0.00015625 mm * 0.00015625 mm * 0.00015625 mm / 2",
+                Kind::Volume,
+                &mut none
+            ),
+            Ok(Value::Volume(Volume::from_half_cubic_steps(1)))
+        );
+        // A stored half comes in exactly: copied, doubled, or times a length.
+        let floor = Value::Area(Area::from_half_square_steps(25));
+        let mut lookup = |name: &str| match name {
+            "Slab" => Ok(floor.clone()),
+            "Depth" => Ok(Value::Length(Length::from_steps(3))),
+            other => Err(FormulaError::new("UnknownName", other.to_owned())),
+        };
+        assert_eq!(value_of("Slab", Kind::Area, &mut lookup), Ok(floor.clone()));
+        assert_eq!(
+            value_of("Slab * 2", Kind::Area, &mut lookup),
+            Ok(Value::Area(Area::from_square_steps(25)))
+        );
+        assert_eq!(
+            value_of("Slab * Depth", Kind::Volume, &mut lookup),
+            Ok(Value::Volume(Volume::from_half_cubic_steps(75)))
+        );
+        // 12.5 square steps over 4 is 3.125: the nearest whole step, 3.
+        assert_eq!(
+            value_of("Slab / 4", Kind::Area, &mut lookup),
+            Ok(Value::Area(Area::from_square_steps(3)))
         );
     }
 

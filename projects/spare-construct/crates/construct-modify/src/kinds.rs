@@ -59,6 +59,21 @@ pub trait Sense {
     /// # Errors
     /// Why its family or its values cannot be read, in words.
     fn hands(&self, family: &Element) -> Result<Vec<Hand>, String>;
+
+    /// Whether `record` is of a kind whoever holds the document moves for this crate, because the
+    /// crate that owns its form depends on this one (a view's detail items): then
+    /// [`Sense::elsewhere`] says what it becomes. None by default.
+    fn owns(&self, _record: &Element) -> bool {
+        false
+    }
+
+    /// What a record [`Sense::owns`] becomes under `motion`, as its own crate writes it.
+    ///
+    /// # Errors
+    /// Why it cannot be moved, in a whole sentence naming it.
+    fn elsewhere(&self, record: &Element, _motion: &Motion) -> Result<Element, String> {
+        Err(format!("{} is not moved here.", record.name))
+    }
 }
 
 /// A hand of a placed family: an instance parameter choosing left or right, and the value it takes
@@ -250,6 +265,14 @@ fn refused(record: &Element) -> impl Fn(&dyn std::fmt::Display) -> ModifyError +
 /// [`ModifyError::NotWholeMm`] and [`ModifyError::ArcTurns`] as the table in the module header
 /// says; [`ModifyError::NotMoved`] for a hosted element or one of a kind not listed.
 pub fn moved(record: &Element, motion: &Motion, sense: &dyn Sense) -> Result<Element, ModifyError> {
+    if sense.owns(record) {
+        return sense
+            .elsewhere(record, motion)
+            .map_err(|why| ModifyError::Refused {
+                element: record.name.clone(),
+                why,
+            });
+    }
     match what(record)? {
         What::Layered => layered(record, motion, sense),
         What::Floor => floor(record, motion),

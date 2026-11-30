@@ -2,10 +2,10 @@
 //! not enclosed, or redundant beside an earlier room in the same loop.
 //!
 //! - Area: the shoelace sum over the loop's grid corners, in square steps, the holes taken away.
-//!   Every corner is a grid point, so twice the area is whole; an odd twice-area is refused
-//!   ([`RoomError::AreaNotExact`]), never halved with a remainder lost, unless a corner where two
-//!   faces crossed between grid points was rounded to the grid ([`Found::rounded`]): the area is
-//!   then rounded once, a half up.
+//!   Every corner is a grid point (a corner where a line met a face, or where two faces crossed
+//!   between grid points, is rounded once to the grid, [`Found::rounded`]), so twice the area is
+//!   whole, and construct-params' `Area` counts half square steps: every room's and area's area
+//!   is the exact area of its loop, never refused and never rounded again (piece A103).
 //! - Perimeter: the outer loop's and every hole's edges, each to the nearest grid step (the one
 //!   rounding here, as a floor's perimeter is rounded; exact for every edge along an axis and for
 //!   every edge whose length is whole steps). A person reads it in their units, rounded only then.
@@ -78,8 +78,8 @@ fn loop_length(corners: &[Corner]) -> Result<i64, RoomError> {
 /// What `found` measures, standing `height` from its base to its upper limit.
 ///
 /// # Errors
-/// [`RoomError::NoHeight`] for a height at or below zero; [`RoomError::AreaNotExact`] for an odd
-/// twice-area; [`RoomError::TooBig`] when a sum or product does not fit.
+/// [`RoomError::NoHeight`] for a height at or below zero; [`RoomError::TooBig`] when a sum or
+/// product does not fit.
 pub fn measure(found: &Found, height: Length) -> Result<Measures, RoomError> {
     if height.steps() <= 0 {
         return Err(RoomError::NoHeight);
@@ -96,8 +96,7 @@ pub fn measure(found: &Found, height: Length) -> Result<Measures, RoomError> {
 /// What `found` measures in plan: its area and its perimeter.
 ///
 /// # Errors
-/// [`RoomError::AreaNotExact`] for an odd twice-area; [`RoomError::TooBig`] when a sum does not
-/// fit.
+/// [`RoomError::TooBig`] when a sum does not fit.
 pub fn measure_flat(found: &Found) -> Result<Flat, RoomError> {
     let mut twice = twice_area_of(&found.outer)?;
     let mut perimeter = loop_length(&found.outer)?;
@@ -110,18 +109,8 @@ pub fn measure_flat(found: &Found) -> Result<Flat, RoomError> {
             .checked_add(loop_length(hole)?)
             .ok_or(RoomError::TooBig)?;
     }
-    let odd = twice.checked_rem(2) != Some(0);
-    if odd && !found.rounded {
-        return Err(RoomError::AreaNotExact);
-    }
-    // A corner rounded to the grid where two faces crossed between grid points is the one place
-    // an area is rounded, once, a half up.
-    let twice = if odd {
-        twice.checked_add(1).ok_or(RoomError::TooBig)?
-    } else {
-        twice
-    };
-    let area = Area::from_square_steps(twice.checked_div(2).ok_or(RoomError::TooBig)?);
+    // Twice the area in square steps is the area in half square steps, exactly.
+    let area = Area::from_half_square_steps(twice);
     Ok(Flat {
         area,
         perimeter: Length::from_steps(perimeter),
