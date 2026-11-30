@@ -23,6 +23,9 @@
 //!   [`Edits`], [`Top`] (the triangles they make, exactly), [`Face`], [`EditError`]; a floor type's
 //!   variable layer is [`Layers::with_variable`]. The triangles are made by `triangles`, a private
 //!   module, interim (its header says why and what replaces it).
+//! - [`square`]: a sloped or shape-edited floor's layers measured square to its top (piece
+//!   A113): [`Depths`], [`Shape::depths`] and [`Shape::layer_volumes`]; the decisions are in the
+//!   note CON-A4-F4-layers-square-to-face.
 //! - [`floor`]: the element record and its recipe ([`floor_record`], [`floor_recipe`],
 //!   [`shaped_recipe`], [`shape_of`], [`boundary_of`], [`with_boundary`], [`with_slope`],
 //!   [`with_edges`], [`with_top`], [`filled`]).
@@ -54,6 +57,7 @@ pub mod floor_type;
 pub mod layers;
 pub mod measure;
 pub mod shape;
+pub mod square;
 pub mod stored;
 pub mod top;
 mod triangles;
@@ -63,10 +67,10 @@ pub use construct_solver::{ConstraintId, Point};
 pub use defaults::{DefaultFloor, default_floor_types, default_floors};
 pub use error::SlabError;
 pub use floor::{
-    BOUNDARY_ARG, EDGES_ARG, EDITED_VERSION, FACES_ARG, FLOOR_KIND, FLOOR_OP, LAYERS_ARG,
-    LOOPS_ARG, OP_VERSION, SHAPED_VERSION, SLOPE_ARG, TOP_ARG, TOPS_ARG, boundary_of, filled,
-    floor_recipe, floor_record, is_floor, layers_arg, reads_layers, shape_of, shaped_recipe,
-    with_boundary, with_edges, with_slope, with_top,
+    BOUNDARY_ARG, DEPTHS_ARG, EDGES_ARG, EDITED_VERSION, FACE_DEPTHS_ARG, FACES_ARG, FLOOR_KIND,
+    FLOOR_OP, LAYERS_ARG, LOOPS_ARG, OP_VERSION, SHAPED_VERSION, SLOPE_ARG, TOP_ARG, TOPS_ARG,
+    boundary_of, filled, floor_recipe, floor_record, is_floor, layers_arg, reads_layers, shape_of,
+    shaped_recipe, with_boundary, with_edges, with_slope, with_top,
 };
 pub use floor_type::{layers_of, new_floor_type, with_layers};
 pub use layers::{FloorLayer, Function, Layers, MOST_TOTAL};
@@ -76,5 +80,6 @@ pub use measure::{
     read_only, shape_layer_quantities, shape_quantities, shape_read_only,
 };
 pub use shape::{EdgePiece, EdgeProfile, Rise, Shape, SlabEdge, SlopeArrow, TopArea};
+pub use square::Depths;
 pub use stored::{FORMAT_VERSION, OWNER, VARIABLE_VERSION};
 pub use top::{EditError, Edits, Face, SplitLine, Top, TopPoint};

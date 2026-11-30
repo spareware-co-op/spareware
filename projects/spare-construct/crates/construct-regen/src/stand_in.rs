@@ -300,7 +300,8 @@ fn straying_by(min: [i64; 3], max: [i64; 3], exact: bool, rounded: bool, upright
 /// displays draw each layer as a part ([`floor_layers`]); its body is the one box.
 fn floor(recipe: &Recipe) -> Result<Built, GeometryError> {
     let plan = FloorPlan::of(recipe)?;
-    let total = plan.total().unwrap_or_default();
+    // A sloped floor's bottom face lies at its depth measured square to the slope (piece A113).
+    let total = plan.plumb_total().unwrap_or_default();
     let ([x0, y0], [x1, y1]) = plan.extent();
     let min = [
         floor_plan::floor_mm(x0),
@@ -2110,11 +2111,17 @@ mod tests {
         sloped
             .args
             .insert("tops".to_owned(), json!([[0, mm(-40), mm(-40), 0]]));
+        // Its 50 mm and 200 mm faces measured square to the 1 in 100 slope (piece A113), each
+        // times sqrt(1.0001) rounded once: 320,016 and 1,280,064 steps (200.01 mm).
+        sloped
+            .args
+            .insert("depths".to_owned(), json!([0, 320_016, 1_280_064]));
         let b = Boxes.build(&sloped).unwrap();
-        assert_eq!(b.bounds.min, [0, 0, -240]);
+        assert_eq!(b.bounds.min, [0, 0, -241]);
         assert_eq!(b.bounds.max, [4000, 3000, 0]);
-        // The diagonal of 4 m by 3 m by 240 mm is 5,005.8 mm.
-        assert_eq!(b.displays[0].deviation, 5006);
+        // The diagonal of 4 m by 3 m by 241 mm is 5,005.8 mm, and the bottom face, 240.01 mm
+        // down, is drawn at the nearest millimetre: 1 mm more.
+        assert_eq!(b.displays[0].deviation, 5007);
         let mut edged = floor_of(true);
         edged.op_version = 2;
         let at = |x: i64, y: i64, z: i64| json!([mm(x), mm(y), mm(z)]);

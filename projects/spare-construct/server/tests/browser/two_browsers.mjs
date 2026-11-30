@@ -3712,7 +3712,9 @@ console.log('\n   Floors, sloped and with slab edges');
 // Anna draws two floors south of the building, of the 200 mm concrete type. She picks the first,
 // types its two heights, draws its slope arrow in the plan with two clicks, and both browsers draw
 // the arrow with its heights and hold the floor's body as the server built it (40 mm lower at one
-// end); the server's read-only rows give its lowest and highest points and its top area. Ben picks
+// end, its 200 mm measured square to the 1 in 75 slope: 200 mm x sqrt(1 + 1/5625), rounded once to
+// 1,280,114 steps, so its low end 240.0178 mm down, shown as -240.02 mm and boxed to -241 mm); the
+// server's read-only rows give its lowest and highest points and its top area. Ben picks
 // the second, chooses a downturn and clicks one of its sides: both browsers draw the slab edge, and
 // the rows give its length and volume. Ben then tries a slope on that floor, and the server's words
 // say why not. Her undo and redo of the slope, and his remove and undo of the edge, are seen in
@@ -3797,14 +3799,14 @@ await anna.waitForSelector('#pv-side [data-floor-pick="head"]');
 const slHead = await onPlan(anna, 10000, -1400);
 await anna.mouse.click(slHead.x, slHead.y);
 const slArrow = (id) => `g.element[data-id="${id}"] [data-floor-slope="${id}"]`;
-const slBodyLow = (id) => window.spare.elements.get(id)?.shape?.bounds?.min?.[2] === -240 && window.spare.elements.get(id).shape.bounds.max[2] === 0;
+const slBodyLow = (id) => window.spare.elements.get(id)?.shape?.bounds?.min?.[2] === -241 && window.spare.elements.get(id).shape.bounds.max[2] === 0;
 for (const [who, page] of [['Anna', anna], ['Ben', ben]]) {
   await page.waitForSelector(slArrow(slIdA));
   await page.waitForFunction(slBodyLow, slIdA);
   const heights = await page.locator(`${slArrow(slIdA)} text`).allTextContents();
   check(heights.join('|') === '0 mm|-40 mm', `${who}'s plan draws the slope arrow with its two heights, ${heights.join(' and ')}`);
 }
-pass("Anna's slope arrow is drawn in both plans, and both browsers hold the body 240 mm deep at its low end");
+pass("Anna's slope arrow is drawn in both plans, and both browsers hold the body 240.02 mm deep at its low end");
 const slAsBen = (path) => ben.evaluate((url) => fetch(url).then((r) => r.json()), `${model}/${path}`);
 const slRead = (view, id) => view.parameters.find((p) => p.id === id)?.shown;
 const slRowsA = await until(
@@ -3813,10 +3815,10 @@ const slRowsA = await until(
   'the server works out the slope',
 );
 check(
-  slRead(slRowsA, 'floor.lowest') === '-240 mm' && slRead(slRowsA, 'floor.highest') === '0 mm' && /^5\.40 m²$/.test(slRead(slRowsA, 'floor.top-area')),
+  slRead(slRowsA, 'floor.lowest') === '-240.02 mm' && slRead(slRowsA, 'floor.highest') === '0 mm' && /^5\.40 m²$/.test(slRead(slRowsA, 'floor.top-area')),
   `the server gives the floor's lowest and highest points and its sloped top area, ${slRead(slRowsA, 'floor.lowest')}, ${slRead(slRowsA, 'floor.highest')} and ${slRead(slRowsA, 'floor.top-area')}`,
 );
-await anna.waitForFunction(() => document.querySelector('#pv-side [data-read-only="floor.lowest"]')?.textContent === '-240 mm');
+await anna.waitForFunction(() => document.querySelector('#pv-side [data-read-only="floor.lowest"]')?.textContent === '-240.02 mm');
 check(
   (await anna.locator('#pv-side [data-floor-slope-now]').textContent()) === '0 mm to -40 mm',
   "Anna's palette says what the slope is, read from the record",
@@ -5686,7 +5688,9 @@ console.log('\n   Floors, shape-edited');
 // Anna draws a plain floor, 3 m by 1.8 m, of the screed over concrete type, picks it, types a height
 // of -20 mm and clicks the middle of the floor: a waste. Both plans draw the point with its height
 // and the creases the server's triangles make (four falls, so eight lines), and both browsers hold
-// the body as it was built, 220 mm deep under the waste (every layer follows the top). The server's
+// the body as it was built, 220.03 mm deep under the waste (every layer follows the top, measured
+// square to its four falls: 200 mm x sqrt(1 + (1/2025 + 1/5625) / 2) under every corner, rounded
+// once to 1,280,215 steps, so boxed to -221 mm). The server's
 // rows give its lowest and highest points. She makes the screed the type's variable layer: the
 // bottom is flat again, 200 mm down, and the screed's volume is 5.4 m2 x 50 mm less the 0.036 m3 the
 // waste takes, 0.234 m3 (shown to two places, 0.23 m3). A point off the floor is turned back in the
@@ -5723,22 +5727,22 @@ const fsBody = ([id, low]) => window.spare.elements.get(id)?.shape?.bounds?.min?
 const fsCreases = (id) => document.querySelectorAll(`[data-floor-top="${id}"] line.floor-top-crease`).length === 8;
 for (const [who, page] of [['Anna', anna], ['Ben', ben]]) {
   await page.waitForSelector(fsPoint(fsId), { state: 'attached' });
-  await page.waitForFunction(fsBody, [fsId, -220]);
+  await page.waitForFunction(fsBody, [fsId, -221]);
   await page.waitForFunction(fsCreases, fsId);
   const label = await page.locator(`${fsPoint(fsId)} text`).textContent();
-  check(label === '-20 mm', `${who}'s plan draws the waste with its height, ${label}, and its four falls, and holds the body 220 mm deep under it`);
+  check(label === '-20 mm', `${who}'s plan draws the waste with its height, ${label}, and its four falls, and holds the body 220.03 mm deep under it`);
 }
 pass("Anna's waste lowers the floor's top, and Ben sees the new top");
 const fsRows = await until(
   () => slAsBen(`parameters/${fsId}`),
-  (view) => slRead(view, 'floor.lowest') === '-220 mm',
+  (view) => slRead(view, 'floor.lowest') === '-220.03 mm',
   'the server works out the edited top',
 );
 check(
   slRead(fsRows, 'floor.highest') === '0 mm' && slRead(fsRows, 'floor.layer-1.volume') === '0.27 m³',
   `the server gives the floor's highest point, ${slRead(fsRows, 'floor.highest')}, and the screed following the top keeps its volume, ${slRead(fsRows, 'floor.layer-1.volume')}`,
 );
-await anna.waitForFunction(() => document.querySelector('#pv-side [data-read-only="floor.lowest"]')?.textContent === '-220 mm');
+await anna.waitForFunction(() => document.querySelector('#pv-side [data-read-only="floor.lowest"]')?.textContent === '-220.03 mm');
 check(
   (await anna.locator('#pv-side [data-floor-top-now]').textContent()) === '1 point, 0 split lines',
   "Anna's palette lists the point, read from the record",
@@ -5773,12 +5777,12 @@ check(
 // Her undo and redo of the variable layer.
 await anna.waitForFunction(() => window.spare.steps.undo?.cmd === 'floor.type.layers');
 await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
-for (const page of [anna, ben]) await page.waitForFunction(fsBody, [fsId, -220]);
+for (const page of [anna, ben]) await page.waitForFunction(fsBody, [fsId, -221]);
 await anna.click('#qat [data-act="stackredo"]:not([aria-disabled="true"])');
 for (const page of [anna, ben]) await page.waitForFunction(fsBody, [fsId, -200]);
 pass("Anna's undo puts every layer back to following the top, and her redo makes the screed variable again, in both browsers");
 await anna.locator('#pv-side select[data-key="floor-top-variable"]').selectOption('');
-for (const page of [anna, ben]) await page.waitForFunction(fsBody, [fsId, -220]);
+for (const page of [anna, ben]) await page.waitForFunction(fsBody, [fsId, -221]);
 
 // Reset shape, and its undo.
 await anna.click('#pv-side [data-key="floor-top-reset"]');

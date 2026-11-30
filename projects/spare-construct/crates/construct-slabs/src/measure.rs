@@ -26,12 +26,14 @@
 //!   top face area ([`TOP_AREA`], to the nearest square step: [`crate::shape`] says when it is
 //!   exact), and its highest and lowest points ([`HIGHEST`], [`LOWEST`], from its tied height);
 //!   each slab edge's length and volume (`floor.edge-<edge ID>.length` and `.volume`). The area,
-//!   thickness and volume above are the slab's: a sloped floor's layers are plumb, so its volume
-//!   is its plan area times its thickness exactly, and slab edges are counted apart. A flat floor
-//!   with no slab edges has none of these rows, so its parameters are as before.
-//! - **A shape-edited floor's** (job 14.15): its highest and lowest points, and its layers'
-//!   volumes with the variable layer's grown or shrunk by the top face's rise
-//!   ([`shape_layer_quantities`]).
+//!   thickness and volume above are the slab's (its thickness the type's, measured square to its
+//!   top), and slab edges are counted apart. A flat floor with no slab edges has none of these
+//!   rows, so its parameters are as before.
+//! - **A sloped or shape-edited floor's layers** ([`shape_layer_quantities`], piece A113): each
+//!   layer measured square to the top over it ([`crate::square`]), so a sloped floor's layer holds
+//!   its plan area times the difference of its two faces' depths, exactly, and a shape-edited
+//!   floor's the sum of its triangles' pieces, its variable layer grown or shrunk by the top's
+//!   rise, each rounded once to the nearest cubic step.
 
 use crate::boundary::{Boundary, twice_signed_area};
 use crate::error::SlabError;
@@ -128,7 +130,8 @@ pub fn perimeter(boundary: &Boundary) -> Result<Length, SlabError> {
 /// One layer's share of a floor.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LayerQuantity {
-    /// Its volume: the floor's area times its thickness.
+    /// Its volume: the floor's area times its thickness, measured square to a sloped or
+    /// shape-edited top ([`Shape::layer_volumes`]).
     pub volume: Volume,
     /// Its mass in whole grams, when its material is in the library.
     pub mass_grams: Option<u64>,
@@ -164,54 +167,43 @@ pub fn quantities(
     quantities_with(boundary, layers, library, None)
 }
 
-/// [`quantities`] of a floor of this shape: a shape-edited floor's variable layer (job 14.15,
-/// [`crate::top`]) holds its plan area times its thickness plus the integral of the top face's
-/// height over the floor (a sixth of [`crate::Top::sixfold_rise`], rounded once to the nearest
-/// cubic step, a half up), and every other layer its plan area times its thickness, exactly, as
-/// on a plain floor (they follow the top face, plumb, or stay flat below the variable one).
+/// [`quantities`] of a floor of this shape: a sloped or shape-edited floor's layers measured
+/// square to its top ([`Shape::layer_volumes`], piece A113: a sloped floor's each its plan area
+/// times the difference of its faces' depths, exactly; a shape-edited floor's the sum of its
+/// triangles' pieces, its variable layer grown or shrunk by the top's rise, each rounded once to
+/// the nearest cubic step, a half up), and every layer of a flat floor its plan area times its
+/// thickness, exactly.
 ///
 /// # Errors
-/// Those of [`quantities`].
+/// Those of [`quantities`] and of [`Shape::layer_volumes`].
 pub fn shape_layer_quantities(
     shape: &Shape,
     layers: &Layers,
     library: &Materials,
 ) -> Result<Quantities, SlabError> {
-    let extra = match (shape.top(), layers.variable()) {
-        (Some(top), Some(v)) => {
-            let six = top.sixfold_rise()?;
-            // The nearest whole number to six / 6, a half up: floor((six + 3) / 6).
-            let rise = six
-                .checked_add(3)
-                .and_then(|n| n.checked_div_euclid(6))
-                .ok_or(SlabError::OutOfRange)?;
-            Some((v, Volume::from_cubic_steps(rise)))
-        }
-        _ => None,
-    };
-    quantities_with(shape.boundary(), layers, library, extra)
+    let shares = shape.layer_volumes(layers)?;
+    quantities_with(shape.boundary(), layers, library, shares.as_deref())
 }
 
-/// [`quantities`], with `extra` added to one layer's volume.
+/// [`quantities`], with each layer's volume `shares` in place of its plan area times its
+/// thickness when given (one per layer, top first).
 fn quantities_with(
     boundary: &Boundary,
     layers: &Layers,
     library: &Materials,
-    extra: Option<(usize, Volume)>,
+    shares: Option<&[Volume]>,
 ) -> Result<Quantities, SlabError> {
     let area = area(boundary)?;
     let mut volume = Volume::from_cubic_steps(0);
     let mut mass = Some(0_u64);
     let mut each = Vec::with_capacity(layers.layers().len());
     for (at, layer) in layers.layers().iter().enumerate() {
-        let mut share = area
-            .checked_mul(layer.thickness)
-            .ok_or(SlabError::OutOfRange)?;
-        if let Some((v, more)) = extra
-            && v == at
-        {
-            share = share.checked_add(more).ok_or(SlabError::OutOfRange)?;
-        }
+        let share = match shares {
+            Some(shares) => *shares.get(at).ok_or(SlabError::OutOfRange)?,
+            None => area
+                .checked_mul(layer.thickness)
+                .ok_or(SlabError::OutOfRange)?,
+        };
         volume = volume.checked_add(share).ok_or(SlabError::OutOfRange)?;
         let grams = match library.get(&layer.material) {
             Some(_) => Some(library.mass_grams(&layer.material, share)?),

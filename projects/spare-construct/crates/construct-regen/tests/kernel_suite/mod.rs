@@ -1286,6 +1286,13 @@ pub fn an_l_shaped_floor_with_a_hole_is_its_layers<E: Engine + Send + 'static>(
     assert!(by_role(&two).contains_key("face.1"));
 }
 
+/// The depths (construct-slabs' `filled` form, piece A113) of one 200 mm layer falling 40 mm over
+/// 4 m, 1 in 100, measured square to the slope: 200 mm x sqrt(1.0001) = 1,280,063.998 steps,
+/// rounded once to 1,280,064 (200.01 mm).
+pub fn fall_200() -> Value {
+    json!([0, 1_280_064])
+}
+
 /// A filled floor recipe of a sloped floor or one with slab edges (construct-slabs' `filled` form,
 /// version 2): `floor_of`'s with `extra` arguments, every length in whole millimetres written
 /// in grid steps by the caller.
@@ -1315,18 +1322,21 @@ pub fn slab_edge(
 }
 
 /// A rectangle floor falling 40 mm towards x (construct-slabs' tops: 0 at x = 0, -40 mm at
-/// x = 4 m), of a 50 mm and a 150 mm layer: each layer is the rectangle lifted onto the sloped
-/// plane and extruded straight up, so the floor holds its plan area times its thickness exactly,
-/// 12 m2 by 200 mm; its corners stand at 0 and -40 mm on top and -200 and -240 mm below; its
-/// bounds are the stand-in's box, 240 mm deep; it keeps a flat floor's names; and the body lists
-/// each layer's sloped profile.
+/// x = 4 m), of a 50 mm and a 150 mm layer measured square to the slope (piece A113: their faces
+/// 50 mm and 200 mm x sqrt(1.0001), rounded once to 320,016 and 1,280,064 steps): each layer is
+/// the rectangle lifted onto the sloped plane at its bottom face's depth and lofted straight up to
+/// its top face's; its corners stand at 0 and -40 mm on top and 200.01 and 240.01 mm below, drawn
+/// at the nearest millimetre, so the drawn floor holds 12 m2 by 200 mm; its bounds are the
+/// stand-in's box, rounded outward to 241 mm deep; it keeps a flat floor's names; and the body
+/// lists each layer's sloped profile.
 pub fn a_sloped_floor_is_its_layers<E: Engine + Send + 'static>(make: impl Fn() -> E) {
     let k = kernel(make());
     let flat = floor_of(&[&RECTANGLE], &[("finish", 50), ("structure", 150)]);
     let tops = json!([[0, -40 * 6400, -40 * 6400, 0]]);
-    let sloped = shaped_floor(flat.clone(), &[("tops", tops)]);
+    let depths = json!([0, 320_016, 1_280_064]);
+    let sloped = shaped_floor(flat.clone(), &[("tops", tops), ("depths", depths)]);
     let b = built(&k, &sloped);
-    assert_eq!(b.bounds.min, [0, 0, -240]);
+    assert_eq!(b.bounds.min, [0, 0, -241]);
     assert_eq!(b.bounds.max, [4000, 3000, 0]);
     assert_eq!(
         b.bounds,
@@ -1336,7 +1346,10 @@ pub fn a_sloped_floor_is_its_layers<E: Engine + Send + 'static>(make: impl Fn() 
     // One layer is one closed solid; two are two shells sharing a face, measured together.
     let one = floor_of(&[&RECTANGLE], &[("structure", 200)]);
     let tops_one = json!([[0, -40 * 6400, -40 * 6400, 0]]);
-    let single = built(&k, &shaped_floor(one, &[("tops", tops_one)]));
+    let single = built(
+        &k,
+        &shaped_floor(one, &[("tops", tops_one), ("depths", fall_200())]),
+    );
     holds(
         &k,
         &single.displays[0].mesh,
@@ -1350,29 +1363,37 @@ pub fn a_sloped_floor_is_its_layers<E: Engine + Send + 'static>(make: impl Fn() 
     );
     assert_eq!(by_role(&b), by_role(&built(&k, &flat)));
     let body: Value = serde_json::from_slice(&b.body).unwrap();
+    // The screed's bottom at the low end: 40 mm down, and its 320,016 steps under that.
     assert_eq!(
         body["layers"][0]["extrude"][1],
-        json!([4000 * 6400, 0, -90 * 6400])
+        json!([4000 * 6400, 0, -40 * 6400 - 320_016])
     );
-    assert_eq!(body["layers"][0]["by"], json!([0, 0, 50 * 6400]));
+    assert_eq!(body["layers"][0]["by"], json!([0, 0, 320_016]));
     assert_eq!(body["layers"][0]["lofted"], json!(true));
 
     // The L-shaped floor with its hole, sloped along its diagonal from 100 mm at the origin
     // falling 160 mm to (8 m, 8 m): z = 100 - (x + y) / 100 mm at each corner, the hole cut
-    // through each layer; 44 m2 by 200 mm, exactly.
+    // through each layer; 1 in 100 along x and along y, so its 200 mm layer is 200 mm x
+    // sqrt(1.0002) -> 1,280,128 steps (200.02 mm) deep, drawn as 44 m2 by 200 mm, its bounds
+    // rounded outward to 221 mm below its lowest corner's 20 mm.
     let z = |x: i64, y: i64| (100 - (x + y) / 100) * 6400;
     let ring = |r: &[(&str, i64, i64)]| r.iter().map(|&(_, x, y)| z(x, y)).collect::<Vec<_>>();
     let tops = json!([ring(&L_OUTER), ring(&L_HOLE)]);
     let l = floor_of(&[&L_OUTER, &L_HOLE], &[("structure", 200)]);
-    let b = built(&k, &shaped_floor(l, &[("tops", tops)]));
+    let depths = json!([0, 1_280_128]);
+    let b = built(&k, &shaped_floor(l, &[("tops", tops), ("depths", depths)]));
     assert_eq!(b.bounds.max[2], 100);
-    assert_eq!(b.bounds.min[2], -220);
+    assert_eq!(b.bounds.min[2], -221);
     assert_eq!(signed_six_volume(&b.displays[0].mesh), 6 * 44_000_000 * 200);
 }
 
 /// The 4 m by 3 m rectangle's top shape-edited (job 14.15): a waste at its middle 20 mm down, so
 /// four triangles round it, each sharing an edge with the one before, as construct-slabs' `Top`
-/// gives them; of a 50 mm and a 150 mm layer, the first marked variable when `variable`.
+/// gives them; of a 50 mm and a 150 mm layer, the first marked variable when `variable`. Its face
+/// depths (piece A113): every corner meets a triangle falling 1 in 75 and one falling 1 in 100,
+/// so `1 + g^2` is 7201/7200 under each, and the faces following the top lie 50 mm and 200 mm x
+/// sqrt(7201/7200) down, rounded once to 320,022 and 1,280,089 steps; with the screed variable
+/// only the top face follows.
 pub fn edited_floor(variable: bool) -> Recipe {
     let mut recipe = floor_of(&[&RECTANGLE], &[("finish", 50), ("structure", 150)]);
     recipe.op_version = 3;
@@ -1385,6 +1406,15 @@ pub fn edited_floor(variable: bool) -> Recipe {
         [at(0, 3000, 0), at(0, 0, 0), waste],
     ]);
     recipe.args.insert("faces".to_owned(), faces);
+    let corner = if variable {
+        json!([0])
+    } else {
+        json!([0, 320_022, 1_280_089])
+    };
+    let under = vec![json!([&corner, &corner, &corner]); 4];
+    recipe
+        .args
+        .insert("face_depths".to_owned(), Value::Array(under));
     if variable {
         recipe.args.get_mut("layers").unwrap()[0]["variable"] = json!(true);
     }
@@ -1392,11 +1422,12 @@ pub fn edited_floor(variable: bool) -> Recipe {
 }
 
 /// A shape-edited floor (job 14.15): each layer that follows the top is its triangles lofted down
-/// by the layer's depth and united, so with every layer following, the floor is 220 mm deep under
-/// the waste and holds its plan area times its thickness exactly, 12 m2 by 200 mm; with the screed
-/// variable, the bottom is flat 200 mm down, and the floor holds 12 m2 by 200 mm less the pyramid
-/// the waste takes, a third of 12 m2 by 20 mm. Either way its bounds are the stand-in's box, its
-/// faces keep a flat floor's names, and the body lists each layer's lofts.
+/// by its faces' depths under each corner (measured square to the top, piece A113) and united, so
+/// with every layer following, the floor is 220.0139 mm deep under the waste (its bounds rounded
+/// outward to 221 mm) and, drawn at the nearest millimetre, holds 12 m2 by 200 mm; with the
+/// screed variable, the bottom is flat 200 mm down, and the floor holds 12 m2 by 200 mm less the
+/// pyramid the waste takes, a third of 12 m2 by 20 mm. Either way its bounds are the stand-in's
+/// box, its faces keep a flat floor's names, and the body lists each layer's lofts.
 pub fn a_shape_edited_floor_is_its_triangles<E: Engine + Send + 'static>(make: impl Fn() -> E) {
     let k = kernel(make());
     let area = 12_000_000_i128;
@@ -1404,7 +1435,7 @@ pub fn a_shape_edited_floor_is_its_triangles<E: Engine + Send + 'static>(make: i
     let b = built(&k, &follows);
     assert_eq!(
         (b.bounds.min, b.bounds.max),
-        ([0, 0, -220], [4000, 3000, 0])
+        ([0, 0, -221], [4000, 3000, 0])
     );
     assert_eq!(
         b.bounds,
@@ -3317,7 +3348,7 @@ pub fn a_shaped_floor_that_is_cut_is_refused_by_name<E: Engine + Send + 'static>
     let k = kernel(make());
     let flat = floor_of(&[&RECTANGLE], &[("structure", 200)]);
     let tops = json!([[0, -40 * 6400, -40 * 6400, 0]]);
-    let sloped = shaped_floor(flat.clone(), &[("tops", tops)]);
+    let sloped = shaped_floor(flat.clone(), &[("tops", tops), ("depths", fall_200())]);
     let square = [[0, 0], [4000, 0], [4000, 300], [0, 300]];
     let down = slab_edge("e0", "downturn", (square, -200), (square, -600));
     let edged = shaped_floor(flat, &[("edges", json!([down]))]);

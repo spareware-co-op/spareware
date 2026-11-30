@@ -1553,7 +1553,9 @@ async fn a_sloped_floor_and_a_floor_with_slab_edges_show_their_quantities() {
     let plain = quantities(s, &project, &model, "F-901").await;
     assert!(!plain.contains_key("floor.lowest") && !plain.contains_key("floor.top-area"));
 
-    // A 3 in 4 fall along x: 4 m along, 3 m down; the top face's true area is 5/4 of the plan's.
+    // A 3 in 4 fall along x: 4 m along, 3 m down; the top face's true area is 5/4 of the plan's,
+    // and so is its 200 mm slab measured square to it (piece A113): 250 mm plumb, so 12 m2 x
+    // 250 mm = 3 m3, and its lowest point 3 m + 250 mm down.
     let slope = json!({ "element": "F-901", "slope": { "tail": ["60000", "0"],
                         "head": ["64000", "0"], "at_tail": "0", "gradient": { "rise": -3, "run": 4 } } });
     s.edit(&anna, &project, &model, "floor.slope", slope)
@@ -1562,11 +1564,11 @@ async fn a_sloped_floor_and_a_floor_with_slab_edges_show_their_quantities() {
     let read = quantities(s, &project, &model, "F-901").await;
     assert_eq!(read["floor.top-area"].1.as_deref(), Some("15.00 m²"));
     assert_eq!(read["floor.highest"].1.as_deref(), Some("0 mm"));
-    assert_eq!(read["floor.lowest"].1.as_deref(), Some("-3200 mm"));
-    assert_eq!(read["floor.volume"].1.as_deref(), Some("2.40 m³"));
+    assert_eq!(read["floor.lowest"].1.as_deref(), Some("-3250 mm"));
+    assert_eq!(read["floor.volume"].1.as_deref(), Some("3.00 m³"));
     assert_eq!(
         wall_bounds(s, &project, &model, "F-901").await,
-        ([60_000, 0, -3200], [64_000, 3000, 0])
+        ([60_000, 0, -3250], [64_000, 3000, 0])
     );
     let filled = s
         .filled(&anna, &project, &model, &i("F-901"))
@@ -1574,6 +1576,7 @@ async fn a_sloped_floor_and_a_floor_with_slab_edges_show_their_quantities() {
         .unwrap();
     let args = filled.recipe.unwrap().args;
     assert!(args.contains_key("tops") && !args.contains_key("edges"));
+    assert_eq!(args["depths"], json!([0, 1_600_000]));
     let refused_both = s
         .edit(
             &anna,

@@ -841,17 +841,16 @@ async fn a_rooms_volume_is_less_what_the_floors_in_its_space_take() {
     let thick = i128::from(200 * 6400);
     assert_eq!(room_volume(&stack).await, area_steps * (height - thick));
 
-    // Sloped: its top rises 500 mm over the 4 m along x, so its underside crosses the room's top
-    // 1600 mm from the west wall's centre line, and before it the floor takes 200 - x/8 of every
-    // column, from the room's west face 57.5 mm in.
+    // Sloped: its top rises 500 mm over the 4 m along x, 1 in 8, so its 200 mm measured square to
+    // the slope (piece A113) is 200 mm x sqrt(65/64) = 1,289,961.2 steps, rounded once to
+    // 1,289,961 (201.556 mm) plumb; its underside crosses the room's top 8 times that, 1612.45 mm,
+    // from the west wall's centre line, and before it the floor takes t - x/8 of every column,
+    // from the room's west face 57.5 mm in.
     let slope = json!({ "element": "F-1", "slope": { "tail": ["0", "0"], "head": ["4000", "0"],
         "at_tail": "0", "at_head": "500 mm" } });
     stack.edit("floor.slope", slope).await.unwrap();
-    let (a, b, t) = (
-        i128::from(368_000),
-        i128::from(10_240_000),
-        i128::from(1_280_000),
-    );
+    let t = i128::from(1_289_961);
+    let (a, b) = (i128::from(368_000), 8 * t);
     let per_depth = t * (b - a) - (b * b - a * a) / 16;
     let depth = i128::from(2885 * 6400);
     assert_eq!(
