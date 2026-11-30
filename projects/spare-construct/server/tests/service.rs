@@ -2896,13 +2896,13 @@ async fn warnings_asked_together_agree_and_follow_an_edit() {
     let s = &stack.service;
     let (anna, project, model) = (i("anna"), i("example-1"), i("arch-model"));
     let alone = warning_identities(s, &project, &model).await;
-    let (a, b, c, d) = tokio::join!(
+    let (one, two, three, four) = tokio::join!(
         s.warnings(&anna, &project, &model),
         s.warnings(&anna, &project, &model),
         s.warnings(&anna, &project, &model),
         s.warnings(&anna, &project, &model),
     );
-    for view in [a, b, c, d] {
+    for view in [one, two, three, four] {
         let ids: Vec<String> = view
             .unwrap()
             .warnings
