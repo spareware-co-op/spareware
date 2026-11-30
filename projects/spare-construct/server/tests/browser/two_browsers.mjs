@@ -320,6 +320,50 @@ await anna.waitForTimeout(500);
 await shot(anna, 'anna-3d');
 pass('the shapes draw in 3D');
 
+// The first picture faces the model: before any drag, the middle of what is drawn is near the
+// middle of the view (the camera turns to the orbit's target only when told to, and a first picture
+// once looked at the model's corner, the model off to one side). The canvas as Anna's screen shows
+// it is read back in her page: the extent of everything that is not the view's background.
+const drawnExtent = async () => {
+  const png = (await anna.locator('#iso-canvas canvas').screenshot()).toString('base64');
+  return anna.evaluate(async (data) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${data}`;
+    await image.decode();
+    const flat = document.createElement('canvas');
+    flat.width = image.width;
+    flat.height = image.height;
+    const context = flat.getContext('2d');
+    context.drawImage(image, 0, 0);
+    const { data: pixels } = context.getImageData(0, 0, flat.width, flat.height);
+    const apart = (i) => Math.abs(pixels[i] - pixels[0]) + Math.abs(pixels[i + 1] - pixels[1]) + Math.abs(pixels[i + 2] - pixels[2]) > 24;
+    const found = { left: flat.width, right: -1, top: flat.height, bottom: -1 };
+    for (let y = 0; y < flat.height; y += 1) {
+      for (let x = 0; x < flat.width; x += 1) {
+        if (!apart((y * flat.width + x) * 4)) continue;
+        found.left = Math.min(found.left, x);
+        found.right = Math.max(found.right, x);
+        found.top = Math.min(found.top, y);
+        found.bottom = Math.max(found.bottom, y);
+      }
+    }
+    return { width: flat.width, height: flat.height, ...found };
+  }, png);
+};
+let firstPicture = await drawnExtent();
+for (let tries = 0; tries < 50 && firstPicture.right < 0; tries += 1) {
+  await anna.waitForTimeout(200);
+  firstPicture = await drawnExtent();
+}
+const pictureMiddle = {
+  x: (firstPicture.left + firstPicture.right) / 2 / firstPicture.width,
+  y: (firstPicture.top + firstPicture.bottom) / 2 / firstPicture.height,
+};
+check(
+  firstPicture.right >= 0 && Math.abs(pictureMiddle.x - 0.5) < 0.15 && Math.abs(pictureMiddle.y - 0.5) < 0.15,
+  `the first 3D picture faces the model: what is drawn has its middle at ${(pictureMiddle.x * 100).toFixed(0)}% across and ${(pictureMiddle.y * 100).toFixed(0)}% down the view, within 15% of the middle (it spans x ${firstPicture.left} to ${firstPicture.right} of ${firstPicture.width}, y ${firstPicture.top} to ${firstPicture.bottom} of ${firstPicture.height})`,
+);
+
 console.log('\n   Shapes built here and on the server');
 await ben.waitForFunction(() => window.spare.checked > 0, null, { timeout: 15000 });
 const compared = await ben.evaluate(() => ({
