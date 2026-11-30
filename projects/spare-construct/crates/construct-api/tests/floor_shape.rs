@@ -273,9 +273,11 @@ async fn volumes(stack: &Stack, floor: &str, ty: &str) -> Vec<Volume> {
 }
 
 /// A waste 20 mm down in the middle of a 4 m by 3 m floor of 50 mm screed over 150 mm concrete:
-/// built 220 mm deep under it (every layer follows the top). With the screed the type's variable
-/// layer, the bottom is flat again, 200 mm down, and the screed is 12 m2 x 50 mm less a third of
-/// 12 m2 x 20 mm: 0.52 m3; the concrete 1.8 m3 either way. A waste 60 mm down would leave the 50 mm
+/// built 220.0139 mm deep under it (every layer follows the top, measured square to its falls,
+/// piece A113: construct-slabs' tests/square.rs works this floor by hand, 0.60004125 m3 of screed
+/// and 1.800125625 m3 of concrete), its box rounded outward to 221 mm. With the screed the type's
+/// variable layer, the bottom is flat again, 200 mm down, and the screed is 12 m2 x 50 mm less a
+/// third of 12 m2 x 20 mm: 0.52 m3; the concrete 1.8 m3. A waste 60 mm down would leave the 50 mm
 /// screed no thickness: refused in words, nothing changed. A point off the floor is refused.
 #[tokio::test]
 async fn a_waste_and_a_variable_screed() {
@@ -294,12 +296,12 @@ async fn a_waste_and_a_variable_screed() {
     assert_eq!(stack.record("F-1").await.recipe.op_version, 3);
     assert_eq!(
         stack.bounds("F-1").await,
-        Ok(([0, 0, -220], [4000, 3000, 0]))
+        Ok(([0, 0, -221], [4000, 3000, 0]))
     );
     let mm3 = |n: i128| Volume::checked_from_cubic_steps(n * MM3).unwrap();
     assert_eq!(
         volumes(&stack, "F-1", SCREED).await,
-        [mm3(600_000_000), mm3(1_800_000_000)]
+        [mm3(600_041_250), mm3(1_800_125_625)]
     );
 
     let variable = json!({ "type": SCREED, "layers": layers(SCREED, Some(0)) });
@@ -350,7 +352,10 @@ async fn a_waste_and_a_variable_screed() {
 
 /// A split line across a 4 m square of 200 mm concrete, from one corner to the other: its ends are
 /// new points at the top's height there (0), so nothing moves until its height is set; set to
-/// -20 mm, the top folds into a valley along it and the body is 220 mm deep. A point removed takes
+/// -20 mm, the top folds into a valley along it, both sides falling 20 mm over 2,828 mm (`g^2` =
+/// 1/20000), so the 200 mm slab, measured square to them (piece A113), is 200 mm x
+/// sqrt(1.00005) -> 1,280,032 steps (200.005 mm) deep under the valley, its box rounded outward
+/// to 221 mm. A point removed takes
 /// its lines with it. A wall standing across the floor, picked as a support, is a split line where
 /// its location line crosses the floor. A slope on a shape-edited floor, and a shape on a sloped
 /// one, are refused in words: one or the other.
@@ -379,7 +384,7 @@ async fn split_lines_supports_and_slopes() {
     stack.undone_and_redone("floor.shape.height", low).await;
     assert_eq!(
         stack.bounds("F-2").await,
-        Ok(([0, 0, -220], [4000, 4000, 0]))
+        Ok(([0, 0, -221], [4000, 4000, 0]))
     );
     let shape = shape_of(&stack.record("F-2").await.recipe).unwrap();
     // On the face through (0, 0, -20), (4, 0, 0) and (4, 4, -20): -20 + (3 - 0.5) x 5 = -7.5 mm.

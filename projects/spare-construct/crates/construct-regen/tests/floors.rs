@@ -2,7 +2,8 @@
 //! floor type and its boundary written as the loops the builders take, built again when its
 //! type's layers change, standing on its level (its top face at the level's elevation plus its
 //! offset) and built again when that level moves, and refused in words when its type or its
-//! boundary cannot be read. The records go in as they are, through a command of this file's own
+//! boundary cannot be read; a stored shape-edited floor over a thin variable layer still fills and
+//! builds (piece A113). The records go in as they are, through a command of this file's own
 //! that only stores them: the commands that make floors and floor types are the server's
 //! (construct-api).
 //!
@@ -409,4 +410,75 @@ fn a_floors_read_only_quantities_are_worked_out_from_its_boundary_and_type() {
     let level = Level::new(i("L-1"), "First floor", mm(3200), true).unwrap();
     let level = level.to_record(&i(DOCUMENT));
     assert_eq!(slabs::read_only_view(&level, None, &units).len(), 0);
+}
+
+/// A stored floor whose layers over a thin variable layer, measured square, would reach past it
+/// at the floor's corners still fills and builds, as it did before piece A113 (construct-slabs'
+/// `a_stored_floor_with_a_thin_variable_layer_reads_as_before` works its depths by hand): 100 mm
+/// of screed over a 1 mm variable layer over 150 mm of concrete, the middle of a 4 m by 3 m floor
+/// raised 300 mm. Under each corner of the floor the screed's bottom keeps its plain 640,000 steps;
+/// under the raised middle it is 649,923 (100 mm x sqrt(33/32)); the builder's plan reads them,
+/// and the stand-in's box runs from the flat bottom 251 mm down to the middle's 300 mm up.
+#[test]
+fn a_stored_floor_with_a_thin_variable_layer_still_builds() {
+    use construct_materials::MaterialId;
+    use construct_model::geometry::Recipe;
+    use construct_regen::floor_plan::FloorPlan;
+    use construct_slabs::{
+        Edits, FloorLayer, Function, Layers, Point, Shape, TopPoint, floor_recipe, shaped_recipe,
+    };
+    let corners: Vec<construct_slabs::Corner> = [(0, 0), (4000, 0), (4000, 3000), (0, 3000)]
+        .iter()
+        .enumerate()
+        .map(|(at, &(x, y))| construct_slabs::Corner {
+            id: Some(i(&format!("e{at}"))),
+            at: Point::mm(x, y),
+        })
+        .collect();
+    let boundary = Boundary::from_corners(&corners, &[]).unwrap();
+    let edits = Edits::new(
+        vec![TopPoint {
+            id: i("w"),
+            at: Point::mm(2000, 1500),
+            height: mm(300),
+        }],
+        vec![],
+    )
+    .unwrap();
+    let shape = Shape::flat(boundary.clone())
+        .with_edits(Some(edits))
+        .unwrap();
+    let layer = |function: Function, thickness: i64, material: &str| {
+        FloorLayer::new(
+            function,
+            mm(thickness),
+            MaterialId::parse(material).unwrap(),
+        )
+    };
+    let thin = Layers::new(vec![
+        layer(Function::Finish, 100, "screed-cement"),
+        layer(Function::Finish, 1, "screed-cement"),
+        layer(Function::Structure, 150, "concrete-regular"),
+    ])
+    .unwrap()
+    .with_variable(Some(1))
+    .unwrap();
+    let recipe: Recipe = slab_filled(&shaped_recipe(&shape), &thin).unwrap();
+    let plan = FloorPlan::of(&recipe).unwrap();
+    for (face, under) in plan.faces.iter().zip(&plan.face_depths) {
+        for (corner, depths) in face.iter().zip(under) {
+            let expected = if corner[2] == 300 * 6400 {
+                vec![0, 649_923]
+            } else {
+                vec![0, 640_000]
+            };
+            assert_eq!(*depths, expected, "under {corner:?}");
+        }
+    }
+    let built = Boxes.build(&recipe).unwrap();
+    assert_eq!(built.bounds.min, [0, 0, -251]);
+    assert_eq!(built.bounds.max, [4000, 3000, 300]);
+    // Unedited, the same floor is the plain box, as ever.
+    let flat = slab_filled(&floor_recipe(&boundary), &thin).unwrap();
+    assert_eq!(Boxes.build(&flat).unwrap().bounds.min, [0, 0, -251]);
 }
