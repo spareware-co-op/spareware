@@ -506,8 +506,8 @@ async fn a_rebuild_waits_for_the_running_pass() {
     go.send(()).unwrap();
     let pass = keeper.await.unwrap();
     assert!(!pass.overtaken, "nothing came inside the keeper's pass");
-    let rebuilt = rebuild.await.unwrap();
-    assert_eq!(rebuilt.through, pass.through);
+    let again = rebuild.await.unwrap();
+    assert_eq!(again.through, pass.through);
     stack.settled().await;
 }
 
