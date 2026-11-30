@@ -846,16 +846,32 @@ mod tests {
             (-whole + tenth, 0),
             (-whole, 0),
             (-whole / 2 - tenth, 0),
+            (-whole / 2, 0),
             (-whole / 2 + tenth, 0),
             (-tenth, 0),
             (tenth, 0),
+            (whole / 2 - tenth, 0),
+            (whole / 2, 0),
             (whole / 2 + tenth, 0),
             (whole - tenth, 0),
             (whole, 2),
             (whole + tenth, 2),
+            (3 * whole / 2 - tenth, 2),
+            (3 * whole / 2, 2),
+            (3 * whole / 2 + tenth, 2),
+            (5 * whole / 2 - tenth, 2),
+            (5 * whole / 2, 2),
+            (5 * whole / 2 + tenth, 2),
             (3 * whole - tenth, 2),
             (3 * whole, 4),
             (3 * whole + tenth, 4),
+            // The same half steps below zero: exactly -1.5 and -2.5 steps.
+            (-3 * whole / 2 - tenth, -2),
+            (-3 * whole / 2, -2),
+            (-3 * whole / 2 + tenth, -2),
+            (-5 * whole / 2 - tenth, -2),
+            (-5 * whole / 2, -2),
+            (-5 * whole / 2 + tenth, -2),
         ];
         for (n, even) in cases {
             assert_eq!(
@@ -864,6 +880,110 @@ mod tests {
                 "{n}"
             );
         }
+    }
+
+    /// The angle of a distance along a circle is rounded down for every sign, as its header says:
+    /// the floor of `steps 2^WORK / radius`, found here by the two bounds that define it (never by
+    /// a division), exactly on a whole number of units and a half step, and a third.
+    #[test]
+    fn an_angle_of_a_distance_is_rounded_down_below_zero_as_above() {
+        let one = BigInt::from(1);
+        let unit = &one << construct_dimensions::trig::WORK;
+        // Exact: no rounding, the same size either side of zero.
+        for (steps, radius, want) in [
+            (0, 5, BigInt::from(0)),
+            (3, 3, unit.clone()),
+            (-3, 3, -unit.clone()),
+            (1, 2, &unit >> 1u32),
+            (-1, 2, -(&unit >> 1u32)),
+            (-6, 4, -((&unit >> 1u32) * BigInt::from(3))),
+        ] {
+            assert_eq!(
+                exact::of_distance(steps, radius),
+                want,
+                "{steps} / {radius}"
+            );
+        }
+        // Inexact: a third of a unit one way is a third of a unit the other way, so the floor is
+        // one more below zero in magnitude: below, and not above.
+        let third = &unit / BigInt::from(3);
+        assert_eq!(exact::of_distance(1, 3), third);
+        assert_eq!(exact::of_distance(-1, 3), -&third - &one);
+        assert_eq!(exact::of_distance(2, 3), &third * BigInt::from(2));
+        assert_eq!(
+            exact::of_distance(-2, 3),
+            -(&third * BigInt::from(2)) - &one
+        );
+        // The bounds, either side of zero and across radii that divide, half divide and do not
+        // divide a step's worth: `r * radius <= steps 2^WORK < (r + 1) * radius`.
+        for radius in [
+            1_i64,
+            2,
+            3,
+            5,
+            7,
+            64,
+            6_400,
+            19_200_000,
+            (1 << 62) + 1,
+            i64::MAX,
+        ] {
+            for steps in (-40_i64..=40).chain([i64::MIN + 1, -(1 << 40), 1 << 40, i64::MAX]) {
+                let r = exact::of_distance(steps, radius);
+                let whole = BigInt::from(steps) << construct_dimensions::trig::WORK;
+                let radius = BigInt::from(radius);
+                assert!(&r * &radius <= whole, "{steps}: {r} too high");
+                assert!(whole < (&r + &one) * &radius, "{steps}: {r} too low");
+            }
+        }
+        // A radius below one is read as one.
+        for radius in [0, -5, i64::MIN] {
+            assert_eq!(exact::of_distance(-2, radius), exact::of_distance(-2, 1));
+        }
+    }
+
+    /// A distance before the start of an arc reaches the angle rounding through `ArcLine`: a
+    /// negative `along` is a valid value there (the point on the circle before the start; an
+    /// opening is refused for it later, by `seat_on_arc`), and the angles of `s` and `-s` along a
+    /// wall add up to the start angle twice less one unit of the working's fixed point when the
+    /// radius does not divide `s`, the floor, and to exactly twice the start when it does.
+    #[test]
+    fn a_curved_wall_rounds_a_distance_before_its_start_down() {
+        let unit = BigInt::from(1);
+        let radius = 3_000 * MM;
+        for (turn, sign) in [(Turn::Left, 1), (Turn::Right, -1)] {
+            let end = match turn {
+                Turn::Left => [0, radius],
+                Turn::Right => [0, -radius],
+            };
+            let arc = ArcLine::new([0, 0], radius, ([radius, 0], end), turn).unwrap();
+            // The radius is 2^11 * 9375 steps: a distance not a multiple of 9375 is inexact.
+            for (s, inexact) in [(1_i64, true), (7, true), (9_375, false), (4 * 9_375, false)] {
+                let ahead = arc.theta_at(s);
+                let behind = arc.theta_at(-s);
+                // Both are the start angle, 0, moved by the distance's angle, either way round.
+                let sum = exact::normal(&(&ahead + &behind));
+                let want = match (inexact, sign) {
+                    (false, _) => BigInt::from(0),
+                    // Left: -(d) + (-d - 1) = -1 (mod a turn), right: +1.
+                    (true, 1) => exact::turn() - &unit,
+                    (true, _) => unit.clone(),
+                };
+                assert_eq!(sum, want, "{turn:?} {s}");
+            }
+        }
+        // And the point it gives is the true one: an eighth of a turn before the start of a
+        // quarter circle is at minus 45 degrees, within the lattice's bound.
+        let arc = ArcLine::new([0, 0], radius, ([radius, 0], [0, radius]), Turn::Left).unwrap();
+        let back = arc.length().unwrap() / 2;
+        let p = arc.at(-back, 0).unwrap();
+        let t = -(back as f64) / radius as f64;
+        let (x, y) = (radius as f64 * t.cos(), radius as f64 * t.sin());
+        assert!(
+            (p[0] as f64 - x).abs() <= 1.0 + 1e-3 && (p[1] as f64 - y).abs() <= 1.0 + 1e-3,
+            "{p:?} against ({x}, {y})"
+        );
+        assert!(p[0] % 2 == 0 && p[1] % 2 == 0, "{p:?}");
     }
 
     /// A curved wall in each of the four quadrants about a centre below and left of zero, and one
