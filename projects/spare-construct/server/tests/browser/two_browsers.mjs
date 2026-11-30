@@ -446,7 +446,19 @@ console.log('\n   Types and parameters, on the page');
 // Ben manages them through the page's own dialogs and palette; Anna reads what the server says, from
 // her own sign-in, to see that it went through the log. Each step is then undone and redone once.
 const model = '/api/projects/example-1/models/arch-model';
-const asAnna = (path) => anna.evaluate((url) => fetch(url).then((r) => r.json()), `${model}/${path}`);
+// An answer that is not a 2xx is printed with its status and the request's ID (the server's lines
+// for it carry that ID), so a read that comes back without the field a check reads says what it
+// was; the answer is handed back as before.
+const asAnna = async (path) => {
+  const got = await anna.evaluate(
+    (url) => fetch(url).then(async (r) => ({ status: r.status, request: r.headers.get('x-request-id'), text: await r.text() })),
+    `${model}/${path}`,
+  );
+  if (got.status < 200 || got.status > 299) {
+    console.log(`      ${path} answered HTTP ${got.status} (request ${got.request}): ${got.text.slice(0, 300)}`);
+  }
+  return JSON.parse(got.text);
+};
 async function until(read, ok, label) {
   for (let tries = 0; tries < 60; tries += 1) {
     const found = await read();
