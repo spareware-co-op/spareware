@@ -133,7 +133,7 @@ impl Shape {
     /// [`SlabError::OutOfRange`] when a depth does not fit a length.
     pub fn depths(&self, layers: &Layers) -> Result<Depths, SlabError> {
         if let Some(top) = self.top() {
-            return self.edited_depths(top, layers).map(Depths::Edited);
+            return Self::edited_depths(top, layers).map(Depths::Edited);
         }
         let Some(slope) = self.slope() else {
             return Ok(Depths::Plain);
@@ -154,11 +154,7 @@ impl Shape {
     }
 
     /// A shape-edited floor's [`Depths::Edited`] for `layers`.
-    fn edited_depths(
-        &self,
-        top: &Top,
-        layers: &Layers,
-    ) -> Result<Vec<[Vec<Length>; 3]>, SlabError> {
+    fn edited_depths(top: &Top, layers: &Layers) -> Result<Vec<[Vec<Length>; 3]>, SlabError> {
         let plain = layers.depths();
         let follow = layers
             .variable()
