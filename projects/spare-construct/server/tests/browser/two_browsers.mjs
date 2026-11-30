@@ -8786,20 +8786,91 @@ check(
   `Anna's page builds SF-A as the server does, its joint at SF-B included${sfSame.same ? '' : ` (here ${sfSame.here}, ${JSON.stringify(sfBounds)}; server ${sfSame.server}, ${JSON.stringify(sfSame.serverBounds)})`}`,
 );
 await anna.unroute('**/filled/SF-A', sfHold);
+
+// A room is filled again by any entry that changes something other than rooms: the rooms tool's
+// own choice, noted through the same notes. Ben places room SF-R between the two walls, open on
+// two sides; Anna's page's first ask for its filling is answered at once and held while Ben draws
+// two room separation lines, SF-L1 and SF-L2, to close it, and her page applies both entries. A
+// separation line is no wall, no type and no level, so only the rooms tool asks for the room
+// again. When the held answer, the open room, comes, her page must fill the room again and tag it
+// with the server's area.
+const sfRoomUrl = '/api/projects/example-1/models/arch-model/filled/SF-R';
+const sfRoomTag = (part) => `#pv-canvas g.room-tag[data-room-tag="SF-R"] text.${part}`;
+let sfRoomAsks = 0;
+let sfRoomHeld = null;
+let sfRoomSawAsk;
+const sfRoomAsked = new Promise((saw) => {
+  sfRoomSawAsk = saw;
+});
+let sfRoomLetGo;
+const sfRoomHolding = new Promise((go) => {
+  sfRoomLetGo = go;
+});
+const sfRoomHold = async (route) => {
+  sfRoomAsks += 1;
+  if (sfRoomAsks > 1) return route.continue();
+  const response = await route.fetch();
+  sfRoomHeld = await response.json();
+  sfRoomSawAsk();
+  await sfRoomHolding;
+  return route.fulfill({ response });
+};
+await anna.route('**/filled/SF-R', sfRoomHold);
+await ben.evaluate(() =>
+  window.spare.edit('room.place', { element: 'SF-R', name: 'Held room', number: 'H1', level: '2', at: ['32000', '27500'], height: '2700 mm' }),
+);
+const sfR = await sfSeqOnBen('SF-R');
+await sfWithin(sfRoomAsked, 30000, "Ben places room SF-R: Anna's page asks for its filling, and the server's answer is held");
+check(
+  sfRoomHeld?.room?.state === 'not enclosed',
+  `Ben places room SF-R (entry ${sfR}) between SF-A and SF-B: the server fills it for Anna's page at entry ${sfRoomHeld?.head}, ${sfRoomHeld?.room?.state}, and that answer is held`,
+);
+await ben.evaluate(() => {
+  window.spare.edit('roomline.draw', { element: 'SF-L1', from: ['34000 mm', '29000 mm'], to: ['30000 mm', '29000 mm'], level: '2' });
+  window.spare.edit('roomline.draw', { element: 'SF-L2', from: ['30000 mm', '29000 mm'], to: ['30000 mm', '26000 mm'], level: '2' });
+});
+const sfD = await sfSeqOnBen('SF-L2');
+await anna.waitForFunction((seq) => window.spare.head >= seq, sfD);
+const sfRoomWhile = await anna.evaluate(() => window.spare.elements.has('SF-R'));
+check(
+  sfRoomHeld.head < sfD && !sfRoomWhile,
+  `Ben draws separation lines SF-L1 and SF-L2 to close the room (entry ${sfD}), and Anna's page applies them while the room's filling, from entry ${sfRoomHeld.head}, is held (her page holds SF-R: ${sfRoomWhile})`,
+);
+sfRoomLetGo();
+await anna.waitForFunction(() => [...window.spare.applying.values()].every((seqs) => seqs.size === 0));
+await anna.waitForFunction(() => {
+  const piece = window.spare.elements.get('SF-R');
+  return piece?.fill && !piece.stale && !piece.filling;
+});
+const sfRoomFilled = await anna.evaluate(() => window.spare.elements.get('SF-R').fill?.head);
+check(
+  sfRoomFilled >= sfD,
+  `when the held answer comes, Anna's page fills the room again: from the server's filling at entry ${sfRoomFilled}, SF-L2's entry ${sfD} or later (asks for its filling: ${sfRoomAsks})`,
+);
+const sfRoomClosed = await until(
+  () => anna.evaluate((url) => fetch(url).then((r) => r.json()), sfRoomUrl),
+  (view) => view.room?.state === 'enclosed',
+  'the server finds room SF-R enclosed by the walls and the separation lines',
+);
+for (const page of [anna, ben]) {
+  await page.waitForFunction(([selector, want]) => document.querySelector(selector)?.textContent === want, [sfRoomTag('room-area'), sfRoomClosed.room.area]);
+}
+pass(`both browsers tag room SF-R enclosed, with the server's ${sfRoomClosed.room.area}`);
+await anna.unroute('**/filled/SF-R', sfRoomHold);
 await ben.waitForTimeout(1500);
 for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   const mismatched = await page.evaluate(() => window.spare.mismatches);
   if (mismatched.length) console.log(`      bodies that differ on ${name}'s page: ${JSON.stringify(mismatched).slice(0, 4000)}`);
-  check(mismatched.length === 0, `every body ${name}'s page built, SF-A's and SF-B's included, matches the server's`);
+  check(mismatched.length === 0, `every body ${name}'s page built, the walls', the lines' and the room's included, matches the server's`);
 }
 await ben.evaluate(() => {
-  window.spare.edit('element.delete', { element: 'SF-B' });
-  window.spare.edit('element.delete', { element: 'SF-A' });
+  window.spare.edit('room.delete', { element: 'SF-R' });
+  for (const line of ['SF-L2', 'SF-L1']) window.spare.edit('roomline.delete', { element: line });
+  for (const wall of ['SF-B', 'SF-A']) window.spare.edit('element.delete', { element: wall });
 });
-for (const page of [anna, ben]) {
-  await page.waitForFunction(() => !window.spare.elements.has('SF-A') && !window.spare.elements.has('SF-B'));
-}
-pass('Ben deletes the two walls, and both pages let them go');
+const sfGone = () => ['SF-A', 'SF-B', 'SF-L1', 'SF-L2', 'SF-R'].every((id) => !window.spare.elements.has(id));
+for (const page of [anna, ben]) await page.waitForFunction(sfGone);
+pass('Ben deletes the room, the lines and the walls, and both pages let them go');
 }
 
 await browser.close();
