@@ -1,0 +1,22 @@
+name: Proof failing
+# Proof only, never merged: one check that fails after a minute, one slow check that would pass after five.
+on:
+  pull_request:
+    branches: [proof/gate3-base]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+
+jobs:
+  fails:
+    name: Proof failing check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - run: sleep 60 && echo "this check fails on purpose" && exit 1
+  slow:
+    name: Proof slow check beside the failing one
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - run: sleep 300
