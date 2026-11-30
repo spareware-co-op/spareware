@@ -25,8 +25,9 @@
 //! a point where they cross); more than [`MOST`] points or split lines; a floor that both slopes
 //! (A72's arrow) and is shape-edited, or has slab edges and is shape-edited (one or the other: an
 //! arrow is one plane, edits are many); and, with the floor's type ([`Edits::fit_layers`]), a
-//! point lowered so far that the variable layer would be no thickness there, or a corner where the
-//! layers above it, measured square to the falls round it, leave it none (`Shape::depths`).
+//! point lowered so far that the variable layer would be no thickness there (under the layers
+//! above it plumb; where measured square they would leave it none, they stay plumb there,
+//! [`crate::square`]).
 //!
 //! The layers ([`crate::Layers`]): every layer keeps its thickness and follows the top face, so the
 //! structure stays one thickness by default, unless the type has a variable layer, which takes up
@@ -159,15 +160,6 @@ pub enum EditError {
         /// The variable layer's index from the top.
         layer: usize,
     },
-    /// A corner of the floor with no point on it, where the layers above the variable one,
-    /// measured square to the falls round it (piece A113, [`crate::square`]), would leave the
-    /// variable layer no thickness.
-    VariableTooThinAt {
-        /// The corner, in grid steps.
-        at: Point,
-        /// The variable layer's index from the top.
-        layer: usize,
-    },
 }
 
 impl fmt::Display for EditError {
@@ -236,14 +228,6 @@ impl fmt::Display for EditError {
                 f,
                 "point {point} is lowered so far that layer {layer}, the variable one, would be no \
                  thickness there: raise it, or give the type a thicker variable layer"
-            ),
-            Self::VariableTooThinAt { at, layer } => write!(
-                f,
-                "at the floor's corner at {}, {} the top falls so steeply that layer {layer}, the \
-                 variable one, would be no thickness under the layers above it: ease the falls \
-                 round it, or give the type a thicker variable layer",
-                Length::from_steps(at.x),
-                Length::from_steps(at.y)
             ),
         }
     }

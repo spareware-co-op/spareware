@@ -1,8 +1,9 @@
 //! Layers measured square to their face (piece A113, job 14.15b): a sloped floor of one layer and
 //! of three, and a shape-edited floor with a ridge and a valley, every depth and volume worked by
 //! hand (a depth `T sqrt(1 + g^2)` rounded once to the nearest grid step, a half up; 6,400 steps
-//! to the millimetre); the floor the reference modelling tool gave 2.40017 m3 for; a variable
-//! layer left no thickness at a corner; and a flat floor, byte for byte as before.
+//! to the millimetre); the floor the reference modelling tool gave 2.40017 m3 for; a stored floor
+//! whose thin variable layer keeps its faces plumb where square ones would leave it none; a
+//! variable layer's volume rounded once as a whole; and a flat floor, byte for byte as before.
 
 #![allow(
     clippy::unwrap_used,
@@ -14,12 +15,12 @@
 mod common;
 
 use common::{id, layer, mm, rectangle, slab};
-use construct_materials::Materials;
+use construct_materials::{MaterialId, Materials};
 use construct_params::{Length, Slope, Volume};
 use construct_slabs::{
-    Boundary, DEPTHS_ARG, Depths, EditError, Edits, FACE_DEPTHS_ARG, Function, Layers, Rise, Shape,
-    SlabError, SplitLine, TopPoint, filled, floor_recipe, quantities, shape_layer_quantities,
-    shaped_recipe,
+    Boundary, Corner, DEPTHS_ARG, Depths, EditError, Edits, FACE_DEPTHS_ARG, FloorLayer, Function,
+    Layers, Rise, Shape, SlabError, SplitLine, TopPoint, area, filled, floor_recipe, quantities,
+    shape_layer_quantities, shaped_recipe,
 };
 use construct_solver::Point;
 use serde_json::json;
@@ -308,13 +309,23 @@ fn a_floor_with_a_ridge_and_a_valley_is_square_to_each_fall() {
     assert_eq!(highest, mm(40));
 }
 
-/// A variable layer is left no thickness at a corner with no point on it when the layers above
-/// it, measured square to the steep falls round the corner, reach past it: 100 mm of screed over
-/// a 1 mm variable layer, the middle of a 4 m by 3 m floor raised 300 mm, so the triangles at
-/// each corner fall 1 in 5 and 3 in 20 and the screed's bottom is 100 mm x sqrt(1.03125) =
-/// 101.55 mm down there. Refused, naming the corner; with the screed thicker below it is built.
+/// A stored floor whose layers over a thin variable layer, measured square, would reach past it
+/// at a corner reads and is filled as before, those faces kept plumb there (main's floor of this
+/// kind was read and built; nothing new refuses it): 100 mm of screed over a 1 mm variable layer
+/// over 150 mm of concrete, the middle of a 4 m by 3 m floor raised 300 mm. Its four triangles of
+/// 3 m2 fall 1 in 5 (along the long sides) and 3 in 20 (the short), every corner meets one of
+/// each, so under every corner `1 + g^2` is 1 + (1/25 + 9/400) / 2 = 33/32 and the screed's
+/// bottom is 100 mm x sqrt(33/32) = 649,923.07 -> 649,923 steps (101.55 mm). The variable layer's
+/// flat bottom is 101 mm (646,400 steps) down, so at each of the floor's corners (height 0) the
+/// square face would leave it -3,523 steps: there the screed's bottom stays plumb at 640,000; at
+/// the raised middle it leaves 1,920,000 + 646,400 - 649,923 = 1,916,477 and is square. So the
+/// screed holds 12 m2 x (640,000 + 640,000 + 649,923) / 3 steps = 1,206,201,875 mm3, the variable
+/// layer 12 m2 x (6,400 + 6,400 + 1,916,477) / 3 steps = 1,205,798,125 mm3, the concrete 12 m2 x
+/// 150 mm; together 4,212,000,000 mm3, exactly what the floor held before this piece (12 m2 x
+/// 251 mm, and the rise's 12 m2 x 300 mm / 3), since the screed and the variable layer fill from
+/// the top to the flat bottom at every corner whatever the face between them.
 #[test]
-fn a_variable_layer_left_no_thickness_at_a_corner_is_refused() {
+fn a_stored_floor_with_a_thin_variable_layer_reads_as_before() {
     let raised = Shape::flat(rect(4000, 3000))
         .with_edits(Some(
             Edits::new(vec![point("w", 2000, 1500, 300)], vec![]).unwrap(),
@@ -328,27 +339,136 @@ fn a_variable_layer_left_no_thickness_at_a_corner_is_refused() {
     .unwrap()
     .with_variable(Some(1))
     .unwrap();
-    let corners = [(0, 0), (4000, 0), (4000, 3000), (0, 3000)].map(|(x, y)| Point::mm(x, y));
-    match raised.depths(&thin) {
-        Err(SlabError::Edit(EditError::VariableTooThinAt { at, layer: 1 })) => {
-            assert!(corners.contains(&at), "a corner of the floor: {at:?}");
+    // As before this piece: the point leaves the variable layer some thickness, plumb.
+    raised.edits().unwrap().fit_layers(&thin).unwrap();
+    let Depths::Edited(under) = raised.depths(&thin).unwrap() else {
+        panic!("a shape-edited floor's depths are under its triangles");
+    };
+    let top = raised.top().unwrap();
+    for (face, corners) in top.faces().iter().zip(&under) {
+        for (corner, depths) in face.corners.iter().zip(corners) {
+            let steps: Vec<i64> = depths.iter().map(|d| d.steps()).collect();
+            let expected = if corner[2] == 300 * MM {
+                [0, 649_923]
+            } else {
+                [0, 640_000]
+            };
+            assert_eq!(steps, expected, "under {corner:?}");
         }
-        other => panic!("not refused at a corner: {other:?}"),
     }
-    let refused = filled(&shaped_recipe(&raised), &thin).unwrap_err();
-    assert!(
-        refused.to_string().starts_with("at the floor's corner at "),
-        "{refused}"
+    let mm3 = |n: i128| Volume::checked_from_cubic_steps(n * MM3).unwrap();
+    assert_eq!(
+        volumes(&raised, &thin),
+        [mm3(1_206_201_875), mm3(1_205_798_125), mm3(1_800_000_000)]
     );
-    let thicker = Layers::new(vec![
-        layer(Function::Finish, 100, "screed-cement"),
-        layer(Function::Finish, 2, "screed-cement"),
+    let q = shape_layer_quantities(&raised, &thin, &Materials::default_metric()).unwrap();
+    assert_eq!(q.volume, mm3(4_212_000_000));
+    assert_eq!(
+        raised.lowest_and_highest(&thin).unwrap(),
+        (mm(-251), mm(300))
+    );
+    // Filled for the builder, the faces as worked out above.
+    let built = filled(&shaped_recipe(&raised), &thin).unwrap();
+    let face_depths = built.args[FACE_DEPTHS_ARG].as_array().unwrap();
+    assert_eq!(face_depths.len(), 4);
+    for corners in face_depths {
+        let corners = corners.as_array().unwrap();
+        assert_eq!(
+            corners
+                .iter()
+                .filter(|c| **c == json!([0, 649_923]))
+                .count(),
+            1
+        );
+        assert_eq!(
+            corners
+                .iter()
+                .filter(|c| **c == json!([0, 640_000]))
+                .count(),
+            2
+        );
+    }
+    // Lowered so far that even plumb layers leave it none, it is refused as before.
+    let lowered = Shape::flat(rect(4000, 3000))
+        .with_edits(Some(
+            Edits::new(vec![point("w", 2000, 1500, -1)], vec![]).unwrap(),
+        ))
+        .unwrap();
+    assert_eq!(
+        filled(&shaped_recipe(&lowered), &thin).unwrap_err(),
+        SlabError::Edit(EditError::VariableTooThin {
+            point: id("w"),
+            layer: 1
+        })
+    );
+}
+
+/// A variable layer's volume is its sixfold sum rounded once, not the plan area times its
+/// thickness (exact) plus the top's rise rounded on its own. A triangular floor with legs of
+/// 3,000 mm and one step (19,200,001 steps) has twice its plan area N = 19,200,001^2 =
+/// 368,640,038,400,001 square steps, odd, so its plan area is a half; a variable top layer 50 mm
+/// and one step (320,001 steps) thick, and a point at (1 m, 1 m) lowered 20 mm (-128,000 steps),
+/// on which all three triangles stand. Six times the variable layer's volume is
+/// 3 N 320,001 - 128,000 N = 306,709,617,868,916,032,003 cubic steps, which 3 does not divide, so
+/// it is no whole number of half cubic steps: rounded once to the nearest cubic step it is
+/// 51,118,269,644,819,338,667 (the true volume less a sixth). Adding the exact N x 320,001 / 2
+/// (a half) to the rise -128,000 N / 6 rounded on its own gives 51,118,269,644,819,338,667.5,
+/// half a cubic step more and a third from the truth: a value that ends in a half only because a
+/// part was rounded, which construct-params keeps for a value that is exactly a half (piece A103).
+#[test]
+fn a_variable_layer_is_rounded_once_as_a_whole() {
+    let leg = 3000 * MM + 1;
+    let corner = |edge: &str, x: i64, y: i64| Corner {
+        id: Some(id(edge)),
+        at: Point { x, y },
+    };
+    let boundary = Boundary::from_corners(
+        &[
+            corner("e0", 0, 0),
+            corner("e1", leg, 0),
+            corner("e2", 0, leg),
+        ],
+        &[],
+    )
+    .unwrap();
+    let shape = Shape::flat(boundary)
+        .with_edits(Some(
+            Edits::new(vec![point("p", 1000, 1000, -20)], vec![]).unwrap(),
+        ))
+        .unwrap();
+    let thickness = Length::from_steps(320_001);
+    let layers = Layers::new(vec![
+        FloorLayer::new(
+            Function::Finish,
+            thickness,
+            MaterialId::parse("screed-cement").unwrap(),
+        ),
         layer(Function::Structure, 150, "concrete-regular"),
     ])
     .unwrap()
-    .with_variable(Some(1))
+    .with_variable(Some(0))
     .unwrap();
-    assert!(raised.depths(&thicker).is_ok());
+    let n = i128::from(leg) * i128::from(leg);
+    assert_eq!(n, 368_640_038_400_001);
+    let plan = area(shape.boundary()).unwrap();
+    assert_eq!(plan.half_square_steps(), n);
+    let top = shape.top().unwrap();
+    assert_eq!(top.faces().len(), 3);
+    let rise = top.sixfold_rise().unwrap();
+    assert_eq!(rise, -128_000 * n);
+    let six = 3 * n * 320_001 + rise;
+    assert_eq!(six, 306_709_617_868_916_032_003);
+    assert_ne!(six % 3, 0);
+    let once = Volume::checked_from_cubic_steps(51_118_269_644_819_338_667).unwrap();
+    assert_eq!(volumes(&shape, &layers)[0], once);
+    // The other way: the exact part plus the rise rounded alone, half a cubic step more.
+    let apart = plan
+        .checked_mul(thickness)
+        .unwrap()
+        .checked_add(Volume::checked_from_cubic_steps((rise + 3).div_euclid(6)).unwrap())
+        .unwrap();
+    assert_eq!(apart.half_cubic_steps(), 102_236_539_289_638_677_335);
+    assert_eq!(apart.half_cubic_steps() - once.half_cubic_steps(), 1);
 }
 
 /// A flat floor is as before: its layers at their plain depths, its quantities a plain floor's,

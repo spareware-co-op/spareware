@@ -13,38 +13,53 @@
 //! difference of its two faces' depths there.
 //!
 //! - **A sloped floor** (one plane, piece A72): `g` is the plane's everywhere, so every face is a
-//!   plane parallel to the top, each layer is its thickness square to the slope to within half a
-//!   grid step, and its volume is its plan area times the difference of its faces' depths, exactly.
+//!   plane parallel to the top, each within half a grid step of its true depth. A layer's thickness
+//!   is the difference of two faces, each rounded once, so it is within one grid step of its
+//!   thickness square to the slope, not half a step: 50 mm under 170 mm on a fall of 1 in 60 is
+//!   320,045 steps where 320,044.44 is exact. Its volume is its plan area times that difference,
+//!   exactly.
 //! - **A shape-edited floor** (piece A99): its top is flat triangles of different falls. Under a
 //!   corner, `g^2` is the mean of the squared falls of the triangles that meet there, each counted
 //!   by its plan area: a ratio of whole numbers, so the depth has one square root and is rounded
-//!   once exactly (integer square roots in num-bigint's integers). Where every triangle at a corner
-//!   falls alike (a run of one slope, a ridge or a valley falling equally both ways) the faces under
-//!   it are the thicknesses square to them exactly; where they differ, a depth lies between theirs,
-//!   and each layer's volume is still, to the first order in the falls, its thickness times its
-//!   top's true area, which a thickness square to each face gives. A layer is its triangles'
+//!   once exactly (integer square roots in num-bigint's integers), within half a grid step of
+//!   `T sqrt(1 + g^2)`. Where every triangle at a corner falls alike (a run of one slope, a ridge or
+//!   a valley falling equally both ways) every face under it is where the true offset of those
+//!   triangles puts it; where they differ, a depth lies between theirs (interim, below), and each
+//!   layer's volume is still, to the first order in the falls, its thickness times its top's true
+//!   area, which a thickness square to each face gives. A layer is its triangles'
 //!   pieces, each between two flat triangles plumb under the top's (every side upright and flat);
 //!   a piece's volume is its plan area times the mean of its three corners' thicknesses, a sixth of
 //!   a whole number of cubic steps, and a layer's volume is their sum: held exactly when it is a
 //!   whole number of half cubic steps, which a volume holds (piece A103), and otherwise rounded
 //!   once to the nearest cubic step, a half up.
 //! - **The variable layer**: the faces down to its top follow the top as above, the faces below it
-//!   stay flat at their plain depths, and it fills between; a corner where it would be no
-//!   thickness is refused, naming the point there, or the corner when no point is there.
+//!   stay flat at their plain depths, and it fills between. Under a corner where the faces over
+//!   it, measured square, would leave it no thickness, those faces keep their plain depths (plumb,
+//!   as before this piece), so a stored floor that was read and built before is read and built
+//!   still; [`crate::Edits::fit_layers`] alone refuses a point lowered so far that even plumb
+//!   layers leave it none, as before.
 //! - **A flat floor** is as before: every face at its plain depth, and nothing of this module
 //!   reaches its filled recipe, so its bytes do not change.
 //!
+//! **Interim** (the interim register's row "construct-slabs' square, a shape-edited floor's layer
+//! faces where the falls at a corner differ"): where the triangles meeting at a corner fall
+//! differently, the depth under it from the mean of their squared falls stands in for the true
+//! offset of the folded top, which moves the underside's creases off the top's in plan and splits a
+//! corner where more than three faces meet into several. The kernel's body offset and thicken
+//! (geom-offset, piece G275, reached through engine-geometry) replaces it, judged by the same
+//! tests (`tests/square.rs`). A sloped floor's faces, and every face under a corner where the
+//! triangles fall alike, are not interim: they are the true offset, rounded once by main's rule.
+//!
 //! Depends on [`crate::shape`] (a slope's stretch and the nearest root), [`crate::top`] (the
 //! triangles), [`crate::layers`], [`crate::measure`] (the plan area) and num-bigint (MIT OR
-//! Apache-2.0). Nothing here is interim: it is exact by main's rule.
+//! Apache-2.0).
 
 use crate::error::SlabError;
 use crate::layers::Layers;
 use crate::measure::area;
 use crate::shape::{Shape, stretched_root};
-use crate::top::{EditError, Face, Top};
+use crate::top::{Face, Top};
 use construct_params::{Length, Volume};
-use construct_solver::Point;
 use num_bigint::BigUint;
 use std::collections::BTreeMap;
 
@@ -115,10 +130,7 @@ impl Shape {
     /// Where the faces of a floor of `layers` lie under its top, as the module header says.
     ///
     /// # Errors
-    /// [`EditError::VariableTooThin`] (naming the point) or [`EditError::VariableTooThinAt`]
-    /// (naming a corner with no point), each as [`SlabError::Edit`], for a shape-edited floor
-    /// whose variable layer would be no thickness under a corner; [`SlabError::OutOfRange`] when a
-    /// depth does not fit a length.
+    /// [`SlabError::OutOfRange`] when a depth does not fit a length.
     pub fn depths(&self, layers: &Layers) -> Result<Depths, SlabError> {
         if let Some(top) = self.top() {
             return self.edited_depths(top, layers).map(Depths::Edited);
@@ -152,41 +164,51 @@ impl Shape {
             .variable()
             .map_or(plain.len(), |v| v.saturating_add(1));
         let following = plain.get(..follow).ok_or(SlabError::OutOfRange)?;
-        let mut meeting: BTreeMap<(i64, i64), Vec<&Face>> = BTreeMap::new();
+        // The variable layer's plain bottom, flat, when the type has one.
+        let bottom = match layers.variable() {
+            Some(v) => Some(
+                *plain
+                    .get(v.saturating_add(1))
+                    .ok_or(SlabError::OutOfRange)?,
+            ),
+            None => None,
+        };
+        // Each corner in plan: its height and the triangles that meet there.
+        let mut meeting: BTreeMap<(i64, i64), (i64, Vec<&Face>)> = BTreeMap::new();
         for face in top.faces() {
             for corner in face.corners {
-                meeting.entry(plan(corner)).or_default().push(face);
+                meeting
+                    .entry(plan(corner))
+                    .or_insert_with(|| (corner[2], Vec::new()))
+                    .1
+                    .push(face);
             }
         }
         let mut under: BTreeMap<(i64, i64), Vec<Length>> = BTreeMap::new();
-        for (corner, faces) in &meeting {
+        for (corner, (height, faces)) in &meeting {
             let (over, below) = corner_stretch(faces);
-            let depths = following
+            let square = following
                 .iter()
                 .map(|depth| stretched(*depth, (&over, &below)))
                 .collect::<Result<Vec<_>, _>>()?;
-            under.insert(*corner, depths);
-        }
-        if let Some(v) = layers.variable() {
-            let bottom = plain
-                .get(v.saturating_add(1))
-                .ok_or(SlabError::OutOfRange)?;
-            for face in top.faces() {
-                for corner in face.corners {
-                    let at = under
-                        .get(&plan(corner))
-                        .and_then(|d| d.last())
-                        .ok_or(SlabError::OutOfRange)?;
-                    // The variable layer runs from its plain bottom up to the face over it there.
-                    let thickness = corner[2]
+            // The variable layer runs from its plain bottom up to the face over it there; where
+            // the faces measured square would leave it none, they keep their plain depths, plumb
+            // as before this piece (which `Edits::fit_layers` leaves it some under).
+            let left = match (bottom, square.last()) {
+                (Some(bottom), Some(over_it)) => Some(
+                    height
                         .checked_add(bottom.steps())
-                        .and_then(|t| t.checked_sub(at.steps()))
-                        .ok_or(SlabError::OutOfRange)?;
-                    if thickness <= 0 {
-                        return Err(self.too_thin(corner, v));
-                    }
-                }
-            }
+                        .and_then(|t| t.checked_sub(over_it.steps()))
+                        .ok_or(SlabError::OutOfRange)?,
+                ),
+                _ => None,
+            };
+            let depths = if left.is_some_and(|t| t <= 0) {
+                following.to_vec()
+            } else {
+                square
+            };
+            under.insert(*corner, depths);
         }
         top.faces()
             .iter()
@@ -198,25 +220,6 @@ impl Shape {
                 Ok(out)
             })
             .collect()
-    }
-
-    /// The refusal of a variable layer `layer` of no thickness under `corner`: naming the point
-    /// there, or the corner.
-    fn too_thin(&self, corner: [i64; 3], layer: usize) -> SlabError {
-        let at = Point {
-            x: corner[0],
-            y: corner[1],
-        };
-        let point = self
-            .edits()
-            .and_then(|edits| edits.points().iter().find(|p| p.at == at));
-        SlabError::Edit(match point {
-            Some(point) => EditError::VariableTooThin {
-                point: point.id.clone(),
-                layer,
-            },
-            None => EditError::VariableTooThinAt { at, layer },
-        })
     }
 
     /// Each layer's volume, top first, as the module header says; `None` for a flat floor, whose
