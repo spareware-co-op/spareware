@@ -497,7 +497,7 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 [[package]]
 name = "solidcore"
 version = "1.0.1"
-source = "git+https://github.com/spareware-co-op/solidcore?rev=68a49fa4d4cb42a17664f43a8fac228277bf1fae#68a49fa4d4cb42a17664f43a8fac228277bf1fae"
+source = "git+https://github.com/spareware-co-op/solidcore?rev=92038679b54c54465146eee0e30151bd54dc7fb1#92038679b54c54465146eee0e30151bd54dc7fb1"
 dependencies = [
  "serde",
  "spade",
@@ -507,7 +507,7 @@ dependencies = [
 [[package]]
 name = "solidcore-convert"
 version = "0.1.0"
-source = "git+https://github.com/spareware-co-op/solidcore?rev=68a49fa4d4cb42a17664f43a8fac228277bf1fae#68a49fa4d4cb42a17664f43a8fac228277bf1fae"
+source = "git+https://github.com/spareware-co-op/solidcore?rev=92038679b54c54465146eee0e30151bd54dc7fb1#92038679b54c54465146eee0e30151bd54dc7fb1"
 dependencies = [
  "solidcore",
  "solidcore-record",
@@ -516,7 +516,7 @@ dependencies = [
 [[package]]
 name = "solidcore-record"
 version = "0.1.0"
-source = "git+https://github.com/spareware-co-op/solidcore?rev=68a49fa4d4cb42a17664f43a8fac228277bf1fae#68a49fa4d4cb42a17664f43a8fac228277bf1fae"
+source = "git+https://github.com/spareware-co-op/solidcore?rev=92038679b54c54465146eee0e30151bd54dc7fb1#92038679b54c54465146eee0e30151bd54dc7fb1"
 dependencies = [
  "serde",
  "serde_json",
@@ -526,7 +526,7 @@ dependencies = [
 [[package]]
 name = "solidcore-tess"
 version = "0.1.0"
-source = "git+https://github.com/spareware-co-op/solidcore?rev=68a49fa4d4cb42a17664f43a8fac228277bf1fae#68a49fa4d4cb42a17664f43a8fac228277bf1fae"
+source = "git+https://github.com/spareware-co-op/solidcore?rev=92038679b54c54465146eee0e30151bd54dc7fb1#92038679b54c54465146eee0e30151bd54dc7fb1"
 dependencies = [
  "rayon",
  "serde",
