@@ -156,20 +156,19 @@ fn a_top_below_its_base_is_refused_by_name() {
     assert_eq!(MOST_HEIGHT, mm(100_000));
 }
 
-/// Sizes: above zero, whole even steps, at most 5 m.
+/// Sizes: above zero, any whole number of steps (odd ones too, piece A109: `tests/odd_sizes.rs`),
+/// at most 5 m.
 #[test]
 fn sizes_are_checked() {
     assert!(Section::rectangular(mm(0), mm(400)).is_err());
     assert!(Section::rectangular(mm(400), mm(-1)).is_err());
     assert!(
-        Section::round(Length::from_steps(2_559_999)).is_err(),
+        Section::round(Length::from_steps(2_559_999)).is_ok(),
         "odd steps"
     );
     assert!(Section::rectangular(mm(5001), mm(400)).is_err());
     assert!(Section::round(MOST_SIDE).is_ok());
     assert!(Section::round(Length::from_steps(2_560_000)).is_ok());
-    let odd = Section::round(Length::from_steps(2_559_999)).unwrap_err();
-    assert!(odd.to_string().contains("even number of grid steps"));
 }
 
 /// An unturned 400 by 200 mm section about (1000, 2000) mm has its corners at x = 800 and 1200,
@@ -524,7 +523,7 @@ fn a_column_type_stores_its_section_once() {
     for bad in [
         text.replace("\"version\":1", "\"version\":2"),
         text.replace("length:q0:2560000", "length:400"),
-        text.replace("length:q0:2560000", "length:q0:2559999"),
+        text.replace("length:q0:2560000", "length:q0:32000001"),
         text.replace("length:q0:2560000", "length:q0:0"),
         format!("{text} "),
         text.replace(",\"material\":\"concrete-regular\"", ""),
@@ -532,6 +531,8 @@ fn a_column_type_stores_its_section_once() {
     ] {
         assert!(ColumnSpec::from_text(&bad).is_err(), "{bad}");
     }
+    // An odd number of steps is a size (piece A109).
+    assert!(ColumnSpec::from_text(&text.replace("length:q0:2560000", "length:q0:2559999")).is_ok());
 }
 
 /// A type is of the columns category and keeps its spec in its system block; a type of another

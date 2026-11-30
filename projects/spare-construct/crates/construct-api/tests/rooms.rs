@@ -1392,6 +1392,72 @@ async fn a_column_that_bounds_rooms_is_a_hole_in_the_room() {
     assert_eq!(built_loops(&stack, "R-1").await, Ok(vec![4, 4]));
 }
 
+/// Piece A109: a column of an odd number of grid steps is an exact hole in the room round it. Its
+/// type is 400.00015625 by 300.00046875 mm (2,560,001 by 1,920,003 steps); at (2000, 1500) mm
+/// (12,800,000 and 9,600,000 steps) it is built from its edges, x from 12,800,000 - 1,280,000 =
+/// 11,520,000 to 12,800,000 + 1,280,001 = 14,080,001 and y from 9,600,000 - 960,001 = 8,639,999 to
+/// 9,600,000 + 960,002 = 10,560,002, so the hole is those four corners and the room's area is less
+/// 2,560,001 x 1,920,003 = 4,915,209,600,003 square steps exactly. Undone, the room is whole.
+#[tokio::test]
+async fn a_column_of_an_odd_size_is_an_exact_hole_in_the_room() {
+    let stack = Stack::new().await;
+    a_box(&stack).await;
+    stack
+        .edit(
+            "column.type.create",
+            json!({ "type": "T-odd", "name": "Odd", "material": "concrete-regular",
+                    "section": { "kind": "rect", "width": "400.00015625 mm",
+                                 "depth": "300.00046875 mm" } }),
+        )
+        .await
+        .unwrap();
+    stack
+        .edit("room.place", place("R-1", 500, 500))
+        .await
+        .unwrap();
+    let open = area_of(&outcome(&stack, "R-1").await).unwrap();
+    let column = json!({ "element": "K-1", "type": "T-odd", "level": "L-g",
+        "at": ["2000", "1500"], "top": { "level": "L-1" } });
+    stack.edit("column.place", column).await.unwrap();
+    undone_and_redone(
+        &stack,
+        "element.bounding",
+        json!({ "element": "K-1", "bounds": true }),
+    )
+    .await;
+    let Outcome::Enclosed { found, measures } = outcome(&stack, "R-1").await else {
+        panic!("the room is enclosed");
+    };
+    // Areas compared as their stored text, which is the exact count of square steps.
+    let steps_of = |area: Area| -> i128 {
+        construct_params::Value::Area(area)
+            .stored()
+            .trim_start_matches("area:q0:")
+            .parse()
+            .unwrap()
+    };
+    assert_eq!(
+        steps_of(measures.area),
+        steps_of(open) - 2_560_001 * 1_920_003
+    );
+    assert_eq!(found.holes.len(), 1);
+    let mut corners: Vec<[i64; 2]> = found.holes[0].iter().map(|corner| corner.at).collect();
+    corners.sort_unstable();
+    assert_eq!(
+        corners,
+        vec![
+            [11_520_000, 8_639_999],
+            [11_520_000, 10_560_002],
+            [14_080_001, 8_639_999],
+            [14_080_001, 10_560_002],
+        ]
+    );
+    assert_eq!(built_loops(&stack, "R-1").await, Ok(vec![4, 4]));
+    // Anna's undo takes the column's bounding back: the room is whole again.
+    stack.edit("edit.undo", json!({})).await.unwrap();
+    assert_eq!(area_of(&outcome(&stack, "R-1").await), Ok(open));
+}
+
 /// Job 6.3b: a curtain wall bounds rooms by its line, unless it is turned not to.
 #[tokio::test]
 async fn a_curtain_wall_bounds_a_room_by_its_line() {
