@@ -155,11 +155,15 @@ function fillAgain(model, into, seq, which = readsOwnRecords) {
   }
 }
 
-/** Whether an entry after the point `fill` was filled at asked again for what `record` is filled with (`fillAgain`). */
-function askedSince(model, record, fill) {
-  if (!fill) return false;
-  for (const [which, seq] of askedAgainAt.get(changesOf(model)) ?? []) {
-    if (seq > (fill.head ?? 0) && which(record)) return true;
+/**
+ * Whether an entry after the point `record` was built from asked again for it (`fillAgain`): the
+ * point the server filled it at, or, with no filling (a recipe that reads no records, which a tool
+ * may still ask for again), entry `seq`, the one its load was asked for after.
+ */
+function askedSince(model, record, fill, seq) {
+  const at = fill ? (fill.head ?? 0) : seq;
+  for (const [which, asked] of askedAgainAt.get(changesOf(model)) ?? []) {
+    if (asked > at && which(record)) return true;
   }
   return false;
 }
@@ -641,7 +645,7 @@ async function loadPiece(model, id, hash, seq, into, mine = false) {
     into.set(id, piece);
     // An entry applied while this load was on its way asked again for what this piece is filled
     // with, and found it not yet held: it asks now, and is not compared until that answer is in.
-    if (askedSince(model, record, fill)) refill(model, into, id, piece);
+    if (askedSince(model, record, fill, seq)) refill(model, into, id, piece);
   }
   // What it is hosted in is built again with it, as the server builds a host with its guests.
   if (cutsIn(model, into)) await buildHostAgain(model, into, hostIdOf(record));
