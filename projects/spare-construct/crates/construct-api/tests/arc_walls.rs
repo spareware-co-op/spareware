@@ -331,7 +331,11 @@ async fn its_quantities_run_along_its_arc_and_its_door_moves_along_it() {
     let face = 50_265_482_i128 * 19_200_000;
     assert_eq!(
         stored(&rows, "wall.area"),
-        Some(Value::Area(Area::from_square_steps(face)).stored().as_str())
+        Some(
+            Value::Area(Area::checked_from_square_steps(face).unwrap())
+                .stored()
+                .as_str()
+        )
     );
     // Volume: 40 facets (5100 (pi/2)^2 / 8 = 1573, so 40^2 = 1600 is enough) of the annulus
     // between 5100 and 4900 mm: 20 sin(pi/80) (5100^2 - 4900^2) x 3000 = 4,711,177,837 mm3.
@@ -349,7 +353,11 @@ async fn its_quantities_run_along_its_arc_and_its_door_moves_along_it() {
     let less = face - i128::from(900 * MM) * i128::from(2_100 * MM);
     assert_eq!(
         stored(&rows, "wall.area"),
-        Some(Value::Area(Area::from_square_steps(less)).stored().as_str())
+        Some(
+            Value::Area(Area::checked_from_square_steps(less).unwrap())
+                .stored()
+                .as_str()
+        )
     );
     // The volume loses the opening between the jambs, 900 mm apart square to the arc, through the
     // wall (200 mm at the middle, 200.8 mm at the jambs: 200.27 mm on average) and 2100 mm up:
@@ -384,7 +392,11 @@ async fn its_quantities_run_along_its_arc_and_its_door_moves_along_it() {
     let rows = stack.rows("W-a").await;
     assert_eq!(
         stored(&rows, "wall.area"),
-        Some(Value::Area(Area::from_square_steps(less)).stored().as_str())
+        Some(
+            Value::Area(Area::checked_from_square_steps(less).unwrap())
+                .stored()
+                .as_str()
+        )
     );
     let again = whole - mm3(stored(&rows, "wall.volume").unwrap());
     assert!((again - cut).abs() < 50_000.0, "{again} {cut}");
@@ -402,10 +414,17 @@ async fn its_quantities_run_along_its_arc_and_its_door_moves_along_it() {
     let rows = stack.rows("W-a").await;
     assert_eq!(
         stored(&rows, "wall.area"),
-        Some(Value::Area(Area::from_square_steps(face)).stored().as_str())
+        Some(
+            Value::Area(Area::checked_from_square_steps(face).unwrap())
+                .stored()
+                .as_str()
+        )
     );
-    let volume = Volume::from_cubic_steps(steps_of(stored(&rows, "wall.volume").unwrap()));
-    assert!(volume.cubic_steps() > 0);
+    let Some(Value::Volume(volume)) = Value::from_stored(stored(&rows, "wall.volume").unwrap())
+    else {
+        panic!("the wall's volume does not read");
+    };
+    assert!(volume > Volume::ZERO);
 }
 
 /// A room bounded by the quarter circle and two straight walls on the axes, (0, 0) to (5000, 0)
@@ -444,7 +463,8 @@ async fn a_room_is_found_inside_a_curved_wall_and_the_walls_it_meets() {
     let Outcome::Enclosed { measures, .. } = outcome else {
         panic!("the room is not enclosed: {}", outcome.word());
     };
-    let mm2 = measures.area.square_steps() as f64 / (MM as f64).powi(2);
+    // An area holds half square steps (piece A103).
+    let mm2 = measures.area.half_square_steps() as f64 / 2.0 / (MM as f64).powi(2);
     let r = 4_900.0_f64;
     let (lo, hi) = (100.0_f64, (r * r - 100.0 * 100.0).sqrt());
     // The integral of sqrt(r^2 - x^2) is (x sqrt(r^2 - x^2) + r^2 asin(x / r)) / 2.

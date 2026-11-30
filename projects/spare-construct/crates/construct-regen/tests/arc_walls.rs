@@ -222,13 +222,17 @@ fn its_quantities_are_along_its_arc_with_the_door_taken_out() {
     // Its face: 50,265,482 x 19,200,000 square steps (7853.98 x 3000 mm), less the door's
     // 900 x 2100 mm.
     let face = 50_265_482_i128 * 19_200_000 - (900 * 6_400) * (2_100 * 6_400);
-    assert_eq!(q.area, construct_params::Area::from_square_steps(face));
+    assert_eq!(
+        Some(q.area),
+        construct_params::Area::checked_from_square_steps(face)
+    );
     // Its volume: forty facets of the annulus between 5125 and 4875 mm, 20 sin(pi/80)
     // (5125^2 - 4875^2) = 1,962,990.8 mm2, times 3000 mm = 5,888,972,300 mm3 (the true annulus is
     // 5,890,486,225 mm3: the facets' chords lose 0.03 %); less the door's opening, between its two
     // jambs 900 mm apart square to the arc, through the 250 mm of the wall (a little more toward
     // its jambs, 251.0 mm there) and 2100 mm high: about 900 x 250.3 x 2100 = 473,100,000 mm3.
-    let mm3 = |v: construct_params::Volume| v.cubic_steps() as f64 / (MM as f64).powi(3);
+    // A volume holds half cubic steps (piece A103).
+    let mm3 = |v: construct_params::Volume| v.half_cubic_steps() as f64 / 2.0 / (MM as f64).powi(3);
     let total = mm3(q.volume);
     let facets = 20.0
         * (std::f64::consts::PI / 80.0).sin()

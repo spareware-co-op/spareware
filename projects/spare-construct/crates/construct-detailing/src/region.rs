@@ -303,7 +303,7 @@ impl Region {
         let area = if odd { add(half, 1)? } else { half };
         Ok(RegionArea {
             twice,
-            area: Area::from_square_steps(area),
+            area: Area::checked_from_square_steps(area).ok_or_else(crate::num::too_big)?,
             exact: !odd,
         })
     }

@@ -97,7 +97,7 @@ use crate::parameters::ParameterView;
 use crate::parameters::{self, At};
 use crate::pass_plan::{Box2, Loop, Plan, box_of};
 use crate::read_memo::{Memo, Recording, Written};
-use crate::wall_plan::Layered;
+use crate::wall_plan::{self, Layered};
 use construct_columns::COLUMN_KIND;
 use construct_curtain::CURTAIN_KIND;
 use construct_levels::base_of;
