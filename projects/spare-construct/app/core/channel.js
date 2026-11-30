@@ -141,7 +141,7 @@ function apply(entry, sent, got) {
     if (late.datumChange(entry, change)) continue; // a grid or a plane this page holds
     const piece = into.get(change.piece);
     if (piece && piece.seq >= entry.seq) continue;
-    noteChange(into, change.piece, entry.seq); // a load of an older record of it, still on its way, is dropped
+    noteChange(entry.target, change.piece, entry.seq); // a load of an older record of it, still on its way, is dropped
     const stillMine = C.pending.some((edit) => edit.args.element === change.piece);
     // A host is built with what is hosted in it: while what it hosts changes here, it is not
     // compared with the server's, and once that is in hand it is built again.

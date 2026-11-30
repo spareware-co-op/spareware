@@ -91,7 +91,7 @@ async function keepDatum(model, id, record, hash, seq, mine = false) {
   const pieces = C.datums.get(model) ?? new Map();
   C.datums.set(model, pieces);
   const known = pieces.get(id);
-  if ((known && known.seq > seq) || overtaken(pieces, id, seq)) return; // a later change, a deletion too, came first
+  if ((known && known.seq > seq) || overtaken(model, id, seq)) return; // a later change, a deletion too, came first
   pieces.set(id, { el: record, ...answer, hash, seq });
   if (mine && record.kind === 'grid') G.after = { model, name: record.name };
   if (G.held?.id === id && G.held.applied) G.held = null;
@@ -108,7 +108,7 @@ function datumChange(entry, change) {
   const known = pieces?.get(change.piece);
   if (!known) return false;
   if (known.seq >= entry.seq) return true;
-  noteChange(pieces, change.piece, entry.seq);
+  noteChange(entry.target, change.piece, entry.seq);
   if (!change.after) {
     pieces.delete(change.piece);
     if (S.sel === change.piece) {
