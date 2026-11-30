@@ -36,7 +36,7 @@ use kit_sync::orderer::ClientMark;
 use kit_sync::{Clock, Orderer, Orderers, Reply, read_log};
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use thiserror::Error;
 
@@ -431,6 +431,10 @@ pub struct Service<K: Kv, F: FileStore> {
     files: F,
     pub(crate) regen: Arc<Regenerator<K, F>>,
     regenerating: Mutex<HashSet<Id>>,
+    /// Each model's warnings as last worked out, with the log head they were worked out at.
+    warned: Mutex<
+        HashMap<(Id, Id), Arc<tokio::sync::Mutex<Option<(u64, cloud::warnings::WarningsView)>>>>,
+    >,
     /// What draws a view's plan; none on a server built without the geometry kernel.
     drawer: Option<Arc<dyn Drawer>>,
     /// Reports of problems and feedback, kept apart from every project (piece A100).
@@ -468,6 +472,7 @@ impl<K: Kv, F: FileStore> Service<K, F> {
             files,
             regen: Arc::new(regen),
             regenerating: Mutex::new(HashSet::new()),
+            warned: Mutex::new(HashMap::new()),
             drawer: None,
             reports,
             metrics: None,
@@ -1294,8 +1299,30 @@ impl<K: Kv, F: FileStore> Service<K, F> {
     ) -> Result<cloud::warnings::WarningsView, Refusal> {
         self.require(person, "model.read", Target::Model(project, model))
             .await?;
+        // Working the list out reads the whole document, and every open page asks again after each
+        // pause in the edits. One read of a model runs at a time, and one that finds the log where
+        // the last read left it gives that read's answer, so pages asking together cost one read
+        // and edits arriving beside them are not held back by a pile of them.
+        let slot = self
+            .warned
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .entry((project.clone(), model.clone()))
+            .or_default()
+            .clone();
+        let mut last = slot.lock().await;
         let mut snapshot = self.kv.snapshot().await?;
-        Ok(cloud::warnings::read_warnings(&mut snapshot, project, model).await?)
+        let head = read_row::<u64, _>(&mut snapshot, &Scope::Project(project.clone()).head())
+            .await?
+            .unwrap_or(0);
+        if let Some((at, view)) = last.as_ref()
+            && *at == head
+        {
+            return Ok(view.clone());
+        }
+        let view = cloud::warnings::read_warnings(&mut snapshot, project, model).await?;
+        *last = Some((head, view.clone()));
+        Ok(view)
     }
 
     /// The recipe an element is built from now, each argument that reads a record filled (its

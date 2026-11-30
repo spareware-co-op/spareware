@@ -178,8 +178,20 @@ for (const journey of journeys.sort((a, b) => took(b) - took(a)).slice(0, 3)) {
   console.log(`        server wrote it ${sent_ms - orderer_ms} ms after ordering, page handler began ${got_ms - sent_ms} ms later`);
   const rel = (at) => at - orderer_ms;
   for (const t of busy.longTasks) console.log(`        long task from +${rel(t.at)} ms for ${t.ms} ms`);
+  for (const f of busy.frames) console.log(`        frame from +${rel(f.at)} ms for ${f.ms} ms (drawing step began ${f.render} ms in, style and layout ${f.layout} ms in)`);
   for (const d of busy.doing) console.log(`        page was in ${d.what} from +${rel(d.at)} ms for ${d.ms} ms`);
   for (const a of busy.asking) console.log(`        page asked ${a.path} from +${rel(a.at)} ms for ${a.ms} ms`);
+}
+// The server works the whole document out for each read of the warnings, so a page keeps one read
+// on its way at a time: reads started at every pause in the edits piled up under load, each slower
+// than the last, and the edits arriving beside them were held back (issue 1405).
+for (const [who, page] of [['Ben', ben], ['Anna', anna]]) {
+  const asks = await page.evaluate(() =>
+    window.spare.asking.filter((a) => a.path.endsWith('/warnings')).map((a) => [a.at, a.ms]),
+  );
+  console.log(`      ${who}'s page read the warnings ${asks.length} times: ${asks.map(([, ms]) => ms).join(' ')} ms`);
+  const overlap = asks.some(([at, ms], k) => k > 0 && at < asks[k - 1][0] + asks[k - 1][1]);
+  check(!overlap, `${who}'s page never had two reads of the warnings on their way at once`);
 }
 check(
   Math.max(...toBen, ...toAnna) < 200,

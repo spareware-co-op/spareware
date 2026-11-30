@@ -18,9 +18,34 @@ import { plural } from '../../core/problems.js';
 C.warnings = null; // the open model's warnings as the server lists them; null until they come
 C.warnSeq = 0; // goes up with each read, so an old answer is not kept
 C.warnTimer = null;
+C.warnReading = false; // a read is on its way: there is never a second, so edits cannot pile reads up on the server
+C.warnAgain = false; // an entry came while it was: one more read follows it
 
-/** Reads the model's warnings and draws the count and the list. */
+/**
+ * Reads the model's warnings and draws the count and the list. The server works the whole document
+ * out for each read, so one runs at a time: under load, reads started on every pause in the edits
+ * piled up behind each other, each slower than the last, and held back the edits arriving beside them.
+ */
 async function loadWarnings() {
+  if (!C.model) return;
+  if (C.warnReading) {
+    C.warnAgain = true;
+    return;
+  }
+  C.warnReading = true;
+  try {
+    await readWarnings();
+  } finally {
+    C.warnReading = false;
+    if (C.warnAgain) {
+      C.warnAgain = false;
+      clearTimeout(C.warnTimer);
+      C.warnTimer = setTimeout(loadWarnings, 100);
+    }
+  }
+}
+
+async function readWarnings() {
   if (!C.model) return;
   const model = C.model.id;
   C.warnSeq += 1;

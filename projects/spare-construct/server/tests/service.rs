@@ -2887,6 +2887,50 @@ async fn the_warnings_view_lists_a_room_not_enclosed_and_walls_that_overlap() {
     assert_eq!(warning_identities(s, &project, &model).await, base);
 }
 
+/// Pages asking for a model's warnings together get the one list the document has, the same as one
+/// asking alone, and an edit made between two asks is in the second answer (the server works the
+/// list out once for the log head it finds, then hands that answer to whoever asks at that head).
+#[tokio::test(flavor = "multi_thread")]
+async fn warnings_asked_together_agree_and_follow_an_edit() {
+    let stack = seeded().await;
+    let s = &stack.service;
+    let (anna, project, model) = (i("anna"), i("example-1"), i("arch-model"));
+    let alone = warning_identities(s, &project, &model).await;
+    let (a, b, c, d) = tokio::join!(
+        s.warnings(&anna, &project, &model),
+        s.warnings(&anna, &project, &model),
+        s.warnings(&anna, &project, &model),
+        s.warnings(&anna, &project, &model),
+    );
+    for view in [a, b, c, d] {
+        let ids: Vec<String> = view
+            .unwrap()
+            .warnings
+            .into_iter()
+            .map(|w| w.identity)
+            .collect();
+        assert_eq!(ids, alone);
+    }
+    // An edit moves the head: the next ask is worked out again, not answered from before.
+    let edit = |cmd: &'static str, args: Value| {
+        let (s, anna, project, model) = (s, &anna, &project, &model);
+        async move { s.edit(anna, project, model, cmd, args).await.unwrap() }
+    };
+    edit(
+        "room.place",
+        json!({ "element": "R-900", "name": "Studio", "number": "101", "level": "1",
+                "at": ["3 m", "4 m"], "top": "2" }),
+    )
+    .await;
+    edit("element.delete", json!({ "element": "W-103" })).await;
+    let after = warning_identities(s, &project, &model).await;
+    assert!(
+        after.contains(&"room.not_enclosed|R-900".to_owned()),
+        "{after:?}"
+    );
+    assert_eq!(warning_identities(s, &project, &model).await, after);
+}
+
 /// The page's schedules: made and changed through the log by whoever may edit the model, read by
 /// whoever may read it. A schedule lists the seeded building's doors by name, and its rows are
 /// worked out from the elements on every read, so a door deleted through the log leaves them.

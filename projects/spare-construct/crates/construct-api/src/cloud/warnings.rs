@@ -43,7 +43,7 @@ use kit_store::{Reader, StoreError};
 use serde::Serialize;
 
 /// One warning, as it is read.
-#[derive(Serialize, Debug, PartialEq, Eq)]
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct WarningView {
     /// Its kind plus its elements (`kind|id|id`): the same problem keeps it across edits.
     pub identity: String,
@@ -58,7 +58,7 @@ pub struct WarningView {
 }
 
 /// What the page asks of a document's warnings: the list now, in order.
-#[derive(Serialize, Debug, PartialEq, Eq)]
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct WarningsView {
     /// The warnings, by kind then elements.
     pub warnings: Vec<WarningView>,
