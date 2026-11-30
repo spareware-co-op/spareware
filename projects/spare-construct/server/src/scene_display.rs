@@ -24,7 +24,8 @@
 //! While a project's index is not ready (a store made before the index, a backup taken before, a
 //! pass by a server that does not keep it) the route answers as it did before the index, from the
 //! built rows: slowly, and right, with the same answers and the same status as the index gives.
-//! No request starts a build. One background task of the server ([`Service::keep_display_indexes`]),
+//! No request starts a build. One background task of the server, supervised and started once
+//! ([`Service::keep_display_indexes`]),
 //! started once the listener is bound, builds the index of each project that lacks one, in small
 //! chunks, a project at a time; a project that fails waits longer each time and is logged when its
 //! state changes, never for each try, and nothing it does reaches a request or stops the server.
@@ -43,7 +44,8 @@ use construct_model::keys::Place;
 use construct_model::rows::Stored;
 use construct_regen::display_index::{self, Change};
 use kit_core::Id;
-use kit_store::{FileStore, Kv, read_row};
+use kit_store::{FileStore, Kv, StoreError, read_row};
+use std::future::Future;
 use std::time::Duration;
 
 /// How often the background task looks again at every project, once all have an index: a project
@@ -83,46 +85,122 @@ impl<K: Kv, F: FileStore> Service<K, F> {
         Ok(self.regen.read_bytes(&stored, hash).await?)
     }
 
-    /// Starts, in the background, building the display index of every project that lacks one: a
-    /// project at a time, in small chunks, looking again every so often. It returns at once, so a
-    /// server with a big store, a busy project or a damaged row answers as soon as it is
-    /// listening. What changes for a project is logged once.
-    pub fn keep_display_indexes(&self) {
+    /// Starts, in the background, this server's one task that builds the display index of every
+    /// project that lacks one: a project at a time, in small chunks, looking again every so often,
+    /// every call to the store under a time limit. It is supervised: if it panics, or ends, it
+    /// starts again after a wait that doubles. It returns at once, so a server with a big store, a
+    /// busy project or a damaged row answers as soon as it is listening, and false when this
+    /// server's task is already running (a second call starts no second one). What changes for a
+    /// project is logged once.
+    pub fn keep_display_indexes(&self) -> bool {
+        if !self.regen.claim_indexer() {
+            return false;
+        }
         let kv = self.kv.clone();
-        tokio::spawn(async move {
-            let started = tokio::time::Instant::now();
-            let mut sweeper = display_index::Sweeper::default();
-            let mut unlisted: Option<String> = None;
-            loop {
-                match sweeper.sweep(&kv, started.elapsed()).await {
-                    Ok(changes) => {
-                        if unlisted.take().is_some() {
-                            tracing::info!("display indexes: the projects can be listed again");
+        tokio::spawn(supervise(
+            move || sweep_forever(kv.clone()),
+            Waits {
+                first: Duration::from_secs(30),
+                longest: Duration::from_secs(3600),
+            },
+            |how| tracing::error!("the display index builder {how}; starting it again"),
+        ));
+        true
+    }
+}
+
+/// One call to the store, no longer than this, in the background builder.
+const CALL_LIMIT: Duration = Duration::from_secs(120);
+
+/// A time limit on each call to the store ([`display_index::Limit`]), by the runtime's timer.
+#[derive(Clone, Copy)]
+pub struct Within(pub Duration);
+
+impl display_index::Limit for Within {
+    fn call<T: Send, Fut>(&self, call: Fut) -> impl Future<Output = Result<T, StoreError>> + Send
+    where
+        Fut: Future<Output = Result<T, StoreError>> + Send,
+    {
+        let limit = self.0;
+        async move {
+            match tokio::time::timeout(limit, call).await {
+                Ok(done) => done,
+                Err(_) => Err(StoreError::Unavailable(
+                    "the store did not answer in time".to_owned(),
+                )),
+            }
+        }
+    }
+}
+
+/// How long [`supervise`] waits before it starts its work again, the first time, and the most that
+/// doubling takes it to.
+#[derive(Clone, Copy)]
+pub struct Waits {
+    /// The first wait.
+    pub first: Duration,
+    /// The longest wait.
+    pub longest: Duration,
+}
+
+/// Runs the task `work` makes, and when it panics, is cancelled or ends, says so (`told`) and
+/// starts it again after a wait that doubles (and starts from the first again once a run has
+/// lasted longer than the longest wait). Never returns: it is a task of its own.
+pub async fn supervise<W, Fut>(mut work: W, waits: Waits, mut told: impl FnMut(&str))
+where
+    W: FnMut() -> Fut,
+    Fut: Future<Output = ()> + Send + 'static,
+{
+    let mut wait = waits.first;
+    loop {
+        let began = tokio::time::Instant::now();
+        let how = match tokio::spawn(work()).await {
+            Ok(()) => "ended",
+            Err(e) if e.is_panic() => "panicked",
+            Err(_) => "was cancelled",
+        };
+        told(how);
+        if began.elapsed() > waits.longest {
+            wait = waits.first;
+        }
+        tokio::time::sleep(wait).await;
+        wait = wait.saturating_mul(2).min(waits.longest);
+    }
+}
+
+/// The background builder's work: sweep every project, then look again after a while, for ever.
+async fn sweep_forever<K: Kv>(kv: K) {
+    let started = tokio::time::Instant::now();
+    let mut sweeper = display_index::Sweeper::with_limit(Within(CALL_LIMIT));
+    let mut unlisted: Option<String> = None;
+    loop {
+        match sweeper.sweep(&kv, started.elapsed()).await {
+            Ok(changes) => {
+                if unlisted.take().is_some() {
+                    tracing::info!("display indexes: the projects can be listed again");
+                }
+                for change in changes {
+                    match change {
+                        Change::Built(project) => {
+                            tracing::info!("{project}: display index built");
                         }
-                        for change in changes {
-                            match change {
-                                Change::Built(project) => {
-                                    tracing::info!("{project}: display index built");
-                                }
-                                Change::Failing(project, why) => {
-                                    tracing::warn!(
-                                        "{project}: display index not built, trying again later: {why}"
-                                    );
-                                }
-                            }
-                        }
-                    }
-                    Err(e) => {
-                        let why = e.to_string();
-                        if unlisted.as_deref() != Some(why.as_str()) {
-                            tracing::warn!("display indexes: the projects cannot be listed: {why}");
-                            unlisted = Some(why);
+                        Change::Failing(project, why) => {
+                            tracing::warn!(
+                                "{project}: display index not built, trying again later: {why}"
+                            );
                         }
                     }
                 }
-                tokio::time::sleep(LOOK_AGAIN).await;
             }
-        });
+            Err(e) => {
+                let why = e.to_string();
+                if unlisted.as_deref() != Some(why.as_str()) {
+                    tracing::warn!("display indexes: the projects cannot be listed: {why}");
+                    unlisted = Some(why);
+                }
+            }
+        }
+        tokio::time::sleep(LOOK_AGAIN).await;
     }
 }
 

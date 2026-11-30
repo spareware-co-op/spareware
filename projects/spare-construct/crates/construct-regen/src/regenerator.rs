@@ -110,6 +110,7 @@ use kit_store::key::list as kit_list;
 use kit_store::{FileStore, Kv, Reader, Scope, StoreError, Txn, from_row, read_row, to_row};
 use kit_sync::read_log;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// Entries taken in one transaction.
@@ -169,6 +170,8 @@ pub struct Regenerator<K: Kv, F: FileStore> {
     kept: Mutex<Kept>,
     /// The tools' room bounding defaults rooms are found with ([`Regenerator::with_bounds`]).
     bounds: Bounds,
+    /// Whether this server's one task that builds display indexes has been started.
+    indexer: AtomicBool,
 }
 
 impl<K: Kv, F: FileStore> Regenerator<K, F> {
@@ -182,7 +185,14 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
             geometry,
             kept: Mutex::new(Kept::default()),
             bounds: Bounds::NONE,
+            indexer: AtomicBool::new(false),
         }
+    }
+
+    /// Takes the right to run this server's one task that builds display indexes
+    /// ([`display_index::Sweeper`]): true the first time, false after.
+    pub fn claim_indexer(&self) -> bool {
+        !self.indexer.swap(true, Ordering::SeqCst)
     }
 
     /// The same regenerator, finding rooms among the elements that bound them by `bounds`: the
@@ -1568,6 +1578,12 @@ async fn clear<T: Txn>(txn: &mut T, project: &Id) -> Result<(), StoreError> {
         }
         .key(),
         Place::ShownVersion {
+            project: project.clone(),
+        }
+        .key(),
+        // Written by every chunk of a build of the display index, and by nothing else: a chunk
+        // that read built rows before this transaction cleared them cannot commit after it.
+        Place::ShownBuild {
             project: project.clone(),
         }
         .key(),

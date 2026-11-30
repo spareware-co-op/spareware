@@ -44,6 +44,13 @@ pub enum Place {
         /// The project.
         project: Id,
     },
+    /// A row every chunk of a build of a project's display index writes and a rebuild of the
+    /// project clears (and nothing else touches), so that the two cannot both commit having read
+    /// the same built rows: the store sees two writes of one key. Derived.
+    ShownBuild {
+        /// The project.
+        project: Id,
+    },
     /// Which elements touch a 5 m cell of a level, so a browser loads only what is in view. Derived.
     Area {
         /// The project.
@@ -223,6 +230,7 @@ impl Place {
             } => in_project(project).table("built", &[document.as_str(), element.as_str()]),
             Self::Regenerated { project } => in_project(project).table("regenerated", &[]),
             Self::ShownVersion { project } => in_project(project).table("shownversion", &[]),
+            Self::ShownBuild { project } => in_project(project).table("shownbuild", &[]),
             Self::Area {
                 project,
                 document,
@@ -365,6 +373,7 @@ impl Place {
             },
             ["regenerated"] => Self::Regenerated { project },
             ["shownversion"] => Self::ShownVersion { project },
+            ["shownbuild"] => Self::ShownBuild { project },
             ["area", document, level, x, y, element] => Self::Area {
                 project,
                 document: id(document)?,
@@ -590,6 +599,9 @@ mod tests {
         assert!(within(list::shown_all(&i("p")).bounds()));
         // The version row is a row of its own, in no list of the index, and a built row is in
         // the list of every built row.
+        let chunks = Place::ShownBuild { project: i("p") };
+        assert_eq!(chunks.key().as_str(), "p:p/shownbuild");
+        assert_eq!(Place::parse(&chunks.key()), Some(chunks));
         let version = Place::ShownVersion { project: i("p") };
         assert_eq!(version.key().as_str(), "p:p/shownversion");
         assert_eq!(Place::parse(&version.key()), Some(version.clone()));

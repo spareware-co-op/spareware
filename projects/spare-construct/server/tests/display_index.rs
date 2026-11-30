@@ -31,7 +31,7 @@ use axum::http::{StatusCode, header};
 use axum::response::IntoResponse;
 use construct_model::keys::{Place, list};
 use construct_model::rows::{BuiltElement, BuiltResult};
-use construct_regen::display_index;
+use construct_regen::display_index::{self, Between, Limit, Phase};
 use construct_regen::regenerator::Regenerator;
 use kit_core::Id;
 use kit_store::memory::Fault;
@@ -40,10 +40,12 @@ use kit_store::{Kv, Prefix, Reader, StoreError, Txn, from_row, scan_rows};
 use serde_json::{Value, json};
 use spare_server::backup;
 use spare_server::geometry::{Builder, geometry};
-use spare_server::scene_display::display_response;
+use spare_server::scene_display::{Waits, Within, display_response, supervise};
 use spare_server::seed::seed;
 use spare_server::service::{Refusal, Service};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 fn i(text: &str) -> Id {
     Id::parse(text).unwrap()
@@ -844,7 +846,7 @@ async fn a_project_that_fails_waits_longer_and_is_reported_once() {
         let (damaged, good) = rows[0].clone();
         old.store.tamper(&damaged, Some(b"junk".to_vec()));
 
-        let mut sweeper = display_index::Sweeper::default();
+        let mut sweeper = display_index::Sweeper::new();
         let mut now = Duration::ZERO;
         let first = sweeper.sweep(&old.store, now).await.unwrap();
         let failing: Vec<&Change> = first
@@ -1014,7 +1016,7 @@ async fn a_restore_from_a_backup_taken_before_the_index_answers_from_the_built_r
         route_follows_scan(&restored, "restored").await;
         assert!(regenerator(&restored).verify(&project).await.is_err());
 
-        let mut sweeper = display_index::Sweeper::default();
+        let mut sweeper = display_index::Sweeper::new();
         let changes = sweeper
             .sweep(&restored.store, std::time::Duration::ZERO)
             .await
@@ -1132,7 +1134,15 @@ async fn builds_racing_leave_one_whole_index() {
         for _ in 0..4 {
             let (store, project) = (old.store.clone(), project.clone());
             racers.push(tokio::spawn(async move {
-                display_index::build_with(&store, &project, 5).await
+                // Builders of one project conflict on its build row, and one that is refused
+                // eight times gives up with an error, to be tried again later, as a sweep does.
+                for _ in 0..50 {
+                    match display_index::build_with(&store, &project, 5).await {
+                        Err(StoreError::Unavailable(_)) => {}
+                        done => return done,
+                    }
+                }
+                panic!("never built");
             }));
         }
         let mut built = 0;
@@ -1171,4 +1181,248 @@ async fn a_rebuild_clears_the_version_row() {
     regen.rebuild(&i("empty-1")).await.unwrap();
     let mut snapshot = store.snapshot().await.unwrap();
     assert!(snapshot.get(&key).await.unwrap().is_none());
+}
+
+/// What a test lands at one point of a build.
+enum Act {
+    /// An edit by Anna to a model.
+    Edit(&'static str, &'static str, Value),
+    /// The project rebuilt from its log, as `spare-server regenerate` does it.
+    Rebuild,
+}
+
+/// Lands each of its acts, once, at its phase of a build.
+struct Script {
+    stack: Arc<Stack>,
+    acts: Mutex<Vec<(Phase, Act)>>,
+}
+
+impl Script {
+    fn new(stack: &Arc<Stack>, acts: Vec<(Phase, Act)>) -> Self {
+        Self {
+            stack: stack.clone(),
+            acts: Mutex::new(acts),
+        }
+    }
+}
+
+impl Between for Script {
+    async fn at(&self, phase: Phase) {
+        {
+            let due: Vec<Act> = {
+                let mut acts = self.acts.lock().unwrap();
+                let (due, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut *acts)
+                    .into_iter()
+                    .partition(|(at, _)| *at == phase);
+                *acts = kept;
+                due.into_iter().map(|(_, act)| act).collect()
+            };
+            for act in due {
+                match act {
+                    Act::Edit(model, cmd, args) => edit_in(&self.stack, model, cmd, args).await,
+                    Act::Rebuild => {
+                        regenerator(&self.stack)
+                            .rebuild(&i("example-1"))
+                            .await
+                            .unwrap();
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// After a build that an edit landed in, the index is whole: ready, equal to a scan, the route
+/// follows the scan, `verify` agrees.
+async fn whole_after(stack: &Stack, step: &str) -> Pairs {
+    assert!(is_ready(&stack.store, "example-1").await, "{step}: ready");
+    route_matches(stack, step).await;
+    assert!(regenerator(stack).verify(&i("example-1")).await.is_ok());
+    agree(stack, step).await.0
+}
+
+/// An edit that lands between the steps of a build (after the first chunk, after the last, after
+/// the stale rows are pruned, and inside the last transaction after it read the cursor) is in the
+/// index when the build ends: an element it makes is indexed, one it removes is not. Inside the
+/// last transaction it makes that transaction run again, because the cursor it read moved: the
+/// build ends with the marker at the new cursor, and not behind it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_edit_landing_between_the_steps_of_a_build_leaves_it_whole() {
+    for builder in builders() {
+        for phase in [
+            Phase::ChunkDone(1),
+            Phase::Chunked,
+            Phase::Pruned,
+            Phase::MarkRead,
+        ] {
+            let old = Arc::new(Box::pin(old_store(builder)).await);
+            let project = i("example-1");
+            let script = Script::new(
+                &old,
+                vec![
+                    (
+                        phase,
+                        Act::Edit("arch-model", "element.create", block("T-9", 1000, 500)),
+                    ),
+                    (
+                        phase,
+                        Act::Edit(
+                            "arch-model",
+                            "element.delete",
+                            json!({ "element": "W-201" }),
+                        ),
+                    ),
+                ],
+            );
+            let stats = display_index::build_between(
+                &old.store,
+                &project,
+                7,
+                &display_index::Unlimited,
+                &script,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            let step = format!("{phase:?}");
+            let pairs = whole_after(&old, &step).await;
+            assert!(!displays_of(&pairs, "T-9").is_empty(), "{step}");
+            assert!(displays_of(&pairs, "W-201").is_empty(), "{step}");
+            if phase == Phase::MarkRead {
+                assert!(stats.retries >= 1, "{step}: {stats:?}");
+            }
+        }
+    }
+}
+
+/// A rebuild of the project that commits while a chunk has read built rows and not yet committed
+/// makes that chunk run again: the rebuild clears the build row every chunk writes, so the store
+/// sees two writers of one key, and the chunk does not write index rows of built rows the rebuild
+/// deleted. The build then ends whole.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rebuild_during_a_build_makes_the_chunk_start_again() {
+    for builder in builders() {
+        let old = Arc::new(Box::pin(old_store(builder)).await);
+        let project = i("example-1");
+        let script = Script::new(&old, vec![(Phase::ChunkRead(1), Act::Rebuild)]);
+        let stats = display_index::build_between(
+            &old.store,
+            &project,
+            7,
+            &display_index::Unlimited,
+            &script,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(stats.retries >= 1, "{stats:?}");
+        whole_after(&old, "rebuilt during a chunk").await;
+    }
+}
+
+/// A call to the store that does not answer in time is given up, and the build ends with an error
+/// and nothing trusted; the limit is by the runtime's timer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_that_never_returns_is_given_up() {
+    /// Never comes back from the last transaction.
+    struct Hangs;
+    impl Between for Hangs {
+        async fn at(&self, phase: Phase) {
+            if phase == Phase::MarkRead {
+                std::future::pending::<()>().await;
+            }
+        }
+    }
+    let old = Box::pin(old_store(Builder::StandIn)).await;
+    let limit = Within(std::time::Duration::from_millis(200));
+    let answer = display_index::build_between(&old.store, &i("example-1"), 7, &limit, &Hangs).await;
+    assert!(
+        matches!(&answer, Err(StoreError::Unavailable(why)) if why.contains("in time")),
+        "{answer:?}"
+    );
+    assert!(!is_ready(&old.store, "example-1").await);
+    // And a call that does come back is not touched.
+    let done = limit.call(async { Ok::<_, StoreError>(5) }).await.unwrap();
+    assert_eq!(done, 5);
+}
+
+/// The builder's task is supervised: when it panics it is started again after a wait that
+/// doubles, and each time is told.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_panic_in_the_builder_starts_it_again_after_a_wait() {
+    let runs = Arc::new(AtomicUsize::new(0));
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let work = {
+        let runs = runs.clone();
+        move || {
+            let runs = runs.clone();
+            async move {
+                assert!(runs.fetch_add(1, Ordering::SeqCst) >= 2, "injected");
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+    let began = std::time::Instant::now();
+    let supervisor = tokio::spawn(supervise(
+        work,
+        Waits {
+            first: std::time::Duration::from_millis(50),
+            longest: std::time::Duration::from_millis(400),
+        },
+        {
+            let told = told.clone();
+            move |how| told.lock().unwrap().push(how.to_owned())
+        },
+    ));
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while runs.load(Ordering::SeqCst) < 3 {
+        assert!(
+            std::time::Instant::now() < until,
+            "it was not started again"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    supervisor.abort();
+    assert_eq!(*told.lock().unwrap(), ["panicked", "panicked"]);
+    // The first wait was 50 ms and the second twice that.
+    assert!(began.elapsed() >= std::time::Duration::from_millis(150));
+}
+
+/// This server's task that builds the indexes is started once: a second call starts no second.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_builder_is_started_once_for_a_server() {
+    let old = Box::pin(old_store(Builder::StandIn)).await;
+    assert!(old.service.keep_display_indexes());
+    assert!(!old.service.keep_display_indexes());
+    assert!(!old.service.keep_display_indexes());
+    wait_ready(&old.store, &PROJECTS).await;
+}
+
+/// Index rows that no built row stands behind are deleted a page at a time, however many: thirty
+/// rows of elements that do not exist, with pages of seven.
+#[tokio::test(flavor = "multi_thread")]
+async fn stale_index_rows_are_pruned_a_page_at_a_time() {
+    for builder in builders() {
+        let old = Box::pin(old_store(builder)).await;
+        let project = i("example-1");
+        let mut txn = old.store.begin().await.unwrap();
+        for n in 0..30 {
+            let stale = Place::Shown {
+                project: project.clone(),
+                document: i("arch-model"),
+                display: i(&format!("{n:064x}")),
+                element: i(&format!("gone-{n}")),
+            };
+            txn.put(stale.key(), kit_store::to_row(&"x").unwrap())
+                .await
+                .unwrap();
+        }
+        txn.commit().await.unwrap();
+        let stats = display_index::build_with(&old.store, &project, 7)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stats.stale, 30, "{stats:?}");
+        whole_after(&old, "pruned").await;
+    }
 }

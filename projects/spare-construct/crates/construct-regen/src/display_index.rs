@@ -15,12 +15,14 @@
 //!   has this [`VERSION`] and the cursor is where the row says. Otherwise [`named`] answers from
 //!   the built rows, as it did before the index: slowly, and right.
 //! - [`build`] makes the index of a project whose rows were made before it, in chunks: each chunk
-//!   is one small transaction that reads some built rows and writes their index rows (a pass that
-//!   rewrites one of them meanwhile makes that chunk, and only it, start again), and a last small
+//!   is one small transaction that reads a page of built rows and writes their index rows and a
+//!   build row that only builds and a rebuild of the project write (a pass that rewrites one of
+//!   the rows, or a rebuild, meanwhile makes that chunk, and only it, start again), and a last small
 //!   transaction reads the cursor and writes the marker. Between the two, index rows no built row
 //!   stands behind are deleted, a chunk at a time. An element a pass rebuilds meanwhile has
-//!   written its own rows already. A build never holds a project for long and never exceeds a
-//!   store's transaction size, however big the project.
+//!   written its own rows already. A build never holds a project for long, never exceeds a
+//!   store's transaction size and holds a page of rows, not the project's, however big it is. Every
+//!   call to the store is under a [`Limit`].
 //! - [`Sweeper`] is what a server runs, one at a time, in the background: it builds the index of
 //!   each project that lacks one, makes a project that fails wait longer each time (doubling, to
 //!   an hour) and says what changed for a project, once, never what stayed the same.
@@ -48,6 +50,7 @@ use kit_core::Id;
 use kit_store::{Key, Kv, Reader, StoreError, Txn, from_row, read_row, scan_rows, to_row};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
 use std::time::Duration;
 
 /// The version of the index's rows. A marker of another version is not trusted.
@@ -93,6 +96,13 @@ fn place(project: &Id, document: &Id, display: &Id, element: &Id) -> Place {
 
 fn marker_key(project: &Id) -> Key {
     Place::ShownVersion {
+        project: project.clone(),
+    }
+    .key()
+}
+
+fn build_key(project: &Id) -> Key {
+    Place::ShownBuild {
         project: project.clone(),
     }
     .key()
@@ -244,8 +254,60 @@ pub struct Stats {
     pub retries: usize,
 }
 
+/// A time limit on one call to the store, so that a call that never returns cannot hold a build
+/// for ever: a call that is over its time is dropped (a transaction dropped without a commit
+/// leaves nothing behind) and is an error like any other store failure. The runtime's timer is
+/// the server's, so a server hands one in ([`Unlimited`] is none).
+pub trait Limit: Send + Sync {
+    /// Runs `call`, or gives up on it and says so.
+    fn call<T: Send, Fut>(&self, call: Fut) -> impl Future<Output = Result<T, StoreError>> + Send
+    where
+        Fut: Future<Output = Result<T, StoreError>> + Send;
+}
+
+/// No time limit.
+#[derive(Clone, Copy, Default)]
+pub struct Unlimited;
+
+impl Limit for Unlimited {
+    fn call<T: Send, Fut>(&self, call: Fut) -> impl Future<Output = Result<T, StoreError>> + Send
+    where
+        Fut: Future<Output = Result<T, StoreError>> + Send,
+    {
+        call
+    }
+}
+
+/// Where a build is, told to a [`Between`] at each point: the places an edit or a rebuild can land
+/// between one step of a build and the next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    /// Inside chunk `n` (counting from 1; again at each try): its rows are read and its index
+    /// rows written in the transaction, which has not committed.
+    ChunkRead(usize),
+    /// Chunk `n` has committed.
+    ChunkDone(usize),
+    /// Every chunk has committed; the stale rows are not yet looked for.
+    Chunked,
+    /// The stale rows are deleted; the marker is not yet written.
+    Pruned,
+    /// Inside the last transaction: the cursor is read, nothing is committed.
+    MarkRead,
+}
+
+/// Something that runs at each [`Phase`] of a build. A server's build runs nothing (`()`); a test
+/// lands an edit or a rebuild at an exact point to see that the build still ends whole.
+pub trait Between: Sync {
+    /// Called at `phase`.
+    fn at(&self, phase: Phase) -> impl Future<Output = ()> + Send;
+}
+
+impl Between for () {
+    async fn at(&self, _phase: Phase) {}
+}
+
 /// Tries `attempt` until it is not refused for a conflict, at most [`TRIES`] times.
-async fn retried<T, Fut: std::future::Future<Output = Result<T, StoreError>>>(
+async fn retried<T, Fut: Future<Output = Result<T, StoreError>>>(
     retries: &mut usize,
     mut attempt: impl FnMut() -> Fut,
 ) -> Result<T, StoreError> {
@@ -260,84 +322,148 @@ async fn retried<T, Fut: std::future::Future<Output = Result<T, StoreError>>>(
     ))
 }
 
-/// The index rows of the current built rows under `keys`, written in `txn`. A row that is gone is
-/// passed over.
-async fn index_rows<T: Txn>(txn: &mut T, project: &Id, keys: &[Key]) -> Result<(), StoreError> {
-    for key in keys {
-        let Some(value) = txn.get(key).await? else {
-            continue;
-        };
+/// A page of a range of keys, read in a transaction.
+struct Page {
+    /// How many rows it held.
+    count: usize,
+    /// Where the next page starts, when this one was full.
+    next: Option<Key>,
+}
+
+/// The key after `key` (itself and a zero byte), where the next page of a range starts.
+fn after(key: &Key) -> Key {
+    Key::from_stored(format!("{}\0", key.as_str()))
+}
+
+/// The bounds of a prefix, as keys.
+fn bounds_of(prefix: &kit_store::Prefix) -> (Key, Key) {
+    let (from, to) = prefix.bounds();
+    (
+        Key::from_stored(String::from_utf8_lossy(&from).into_owned()),
+        Key::from_stored(String::from_utf8_lossy(&to).into_owned()),
+    )
+}
+
+/// The current built rows of one page from `from` to `to`, and their index rows, in one
+/// transaction, which also writes the project's [`Place::ShownBuild`] row. A pass that rewrote one
+/// of the rows since the transaction began deleted or wrote the same index rows, and a rebuild of
+/// the project deleted the build row, so the commit conflicts.
+async fn index_page<K: Kv, B: Between>(
+    kv: &K,
+    project: &Id,
+    (from, to): (&Key, &Key),
+    chunk: usize,
+    n: usize,
+    between: &B,
+) -> Result<Page, StoreError> {
+    let mut txn = kv.begin().await?;
+    let rows = match txn.scan_page(from, to, chunk).await {
+        Ok(rows) => rows,
+        Err(e) => {
+            let _ = txn.rollback().await;
+            return Err(e);
+        }
+    };
+    if rows.is_empty() {
+        let _ = txn.rollback().await;
+        return Ok(Page {
+            count: 0,
+            next: None,
+        });
+    }
+    for (key, value) in &rows {
         let Some(Place::Built {
             document, element, ..
         }) = Place::parse(key)
         else {
+            let _ = txn.rollback().await;
             return Err(StoreError::Damaged(format!("{key} is not a built row")));
         };
-        let row: BuiltElement = from_row(&value)?;
-        write(txn, project, &document, &element, &row).await?;
-    }
-    Ok(())
-}
-
-/// One chunk, in one transaction. A pass that rewrote one of its built rows since this
-/// transaction began deleted or wrote the same index rows, so the commit conflicts.
-async fn index_chunk<K: Kv>(kv: &K, project: &Id, keys: &[Key]) -> Result<(), StoreError> {
-    let mut txn = kv.begin().await?;
-    if let Err(e) = index_rows(&mut txn, project, keys).await {
-        let _ = txn.rollback().await;
-        return Err(e);
-    }
-    txn.commit().await
-}
-
-/// One chunk of index rows, in one transaction: each that no built row stands behind (its element
-/// has no built row, or its row does not name the display) is deleted. Returns how many. A pass
-/// that makes the row true meanwhile wrote the same key, so the commit conflicts.
-async fn prune_chunk<K: Kv>(kv: &K, project: &Id, keys: &[Key]) -> Result<usize, StoreError> {
-    let mut txn = kv.begin().await?;
-    let mut deleted = 0_usize;
-    for key in keys {
-        let Some(Place::Shown {
-            document,
-            display,
-            element,
-            ..
-        }) = Place::parse(key)
-        else {
-            let _ = txn.rollback().await;
-            return Err(StoreError::Damaged(format!("{key} is not an index row")));
-        };
-        let built = Place::Built {
-            project: project.clone(),
-            document,
-            element,
-        };
-        let named = match txn.get(&built.key()).await {
-            Ok(Some(value)) => match from_row::<BuiltElement>(&value) {
-                Ok(row) => shown(&row).contains(&display),
-                Err(e) => {
-                    let _ = txn.rollback().await;
-                    return Err(e);
-                }
-            },
-            Ok(None) => false,
+        let row: BuiltElement = match from_row(value) {
+            Ok(row) => row,
             Err(e) => {
                 let _ = txn.rollback().await;
                 return Err(e);
             }
         };
-        if !named {
-            txn.delete(key.clone()).await?;
-            deleted = deleted.saturating_add(1);
+        write(&mut txn, project, &document, &element, &row).await?;
+    }
+    txn.put(build_key(project), to_row(&1_u8)?).await?;
+    between.at(Phase::ChunkRead(n)).await;
+    txn.commit().await?;
+    let next = (rows.len() >= chunk)
+        .then(|| rows.last().map(|(key, _)| after(key)))
+        .flatten();
+    Ok(Page {
+        count: rows.len(),
+        next,
+    })
+}
+
+/// One page of index rows from `from` to `to`, in one transaction: each that no built row stands
+/// behind (its element has no built row, or its row does not name the display) is deleted. A pass
+/// that makes the row true meanwhile wrote the same key, so the commit conflicts.
+async fn prune_page<K: Kv>(
+    kv: &K,
+    project: &Id,
+    (from, to): (&Key, &Key),
+    chunk: usize,
+) -> Result<(Page, usize), StoreError> {
+    let mut txn = kv.begin().await?;
+    let done = async {
+        let rows = txn.scan_page(from, to, chunk).await?;
+        let mut deleted = 0_usize;
+        for (key, _) in &rows {
+            let Some(Place::Shown {
+                document,
+                display,
+                element,
+                ..
+            }) = Place::parse(key)
+            else {
+                return Err(StoreError::Damaged(format!("{key} is not an index row")));
+            };
+            let built = Place::Built {
+                project: project.clone(),
+                document,
+                element,
+            };
+            let named = match txn.get(&built.key()).await? {
+                Some(value) => shown(&from_row::<BuiltElement>(&value)?).contains(&display),
+                None => false,
+            };
+            if !named {
+                txn.delete(key.clone()).await?;
+                deleted = deleted.saturating_add(1);
+            }
+        }
+        let next = (rows.len() >= chunk)
+            .then(|| rows.last().map(|(key, _)| after(key)))
+            .flatten();
+        Ok((
+            Page {
+                count: rows.len(),
+                next,
+            },
+            deleted,
+        ))
+    }
+    .await;
+    match done {
+        Ok(found) => {
+            txn.commit().await?;
+            Ok(found)
+        }
+        Err(e) => {
+            let _ = txn.rollback().await;
+            Err(e)
         }
     }
-    txn.commit().await?;
-    Ok(deleted)
 }
 
 /// The last transaction: marks the index complete at the cursor. The cursor is written back as it
 /// was read, so a pass that commits first makes this commit conflict and run again.
-async fn mark<K: Kv>(kv: &K, project: &Id) -> Result<(), StoreError> {
+async fn mark<K: Kv, B: Between>(kv: &K, project: &Id, between: &B) -> Result<(), StoreError> {
     let mut txn = kv.begin().await?;
     let cursor = cursor_key(project);
     let held = txn.get(&cursor).await?;
@@ -353,59 +479,95 @@ async fn mark<K: Kv>(kv: &K, project: &Id) -> Result<(), StoreError> {
     if let Some(held) = held {
         txn.put(cursor, held).await?;
     }
+    between.at(Phase::MarkRead).await;
     txn.commit().await
 }
 
-/// Makes the index of `project` from its built rows, in chunks of `chunk` rows, unless it is
-/// [`ready`]. Nothing when it was ready.
+/// Makes the index of `project` from its built rows, in chunks of `chunk` rows read a page at a
+/// time (so memory does not grow with the project), unless it is [`ready`]. Nothing when it was
+/// ready. Every call to the store is under `limit`; `between` is told where the build is.
 ///
 /// # Errors
 ///
 /// A [`StoreError`] when the store fails or a built row cannot be read, or when passes of the
 /// regenerator kept committing through every try at one chunk ([`StoreError::Unavailable`]).
 /// What was indexed stays, and the marker is not written.
+pub async fn build_between<K: Kv, L: Limit, B: Between>(
+    kv: &K,
+    project: &Id,
+    chunk: usize,
+    limit: &L,
+    between: &B,
+) -> Result<Option<Stats>, StoreError> {
+    let is_ready = limit
+        .call(async {
+            let mut snapshot = kv.snapshot().await?;
+            ready(&mut snapshot, project).await
+        })
+        .await?;
+    if is_ready {
+        return Ok(None);
+    }
+    let chunk = chunk.max(1);
+    let mut stats = Stats {
+        rows: 0,
+        chunks: 0,
+        stale: 0,
+        retries: 0,
+    };
+    let (start, end) = bounds_of(&list::built_all(project));
+    let mut from = start;
+    loop {
+        let n = stats.chunks.saturating_add(1);
+        let page = retried(&mut stats.retries, || {
+            limit.call(index_page(kv, project, (&from, &end), chunk, n, between))
+        })
+        .await?;
+        if page.count > 0 {
+            stats.chunks = n;
+            stats.rows = stats.rows.saturating_add(page.count);
+            between.at(Phase::ChunkDone(n)).await;
+        }
+        match page.next {
+            Some(next) => from = next,
+            None => break,
+        }
+    }
+    between.at(Phase::Chunked).await;
+    // What the index holds that no built row stands behind (rows an older server left, a row of
+    // an element it removed) goes, a page at a time, before the index is marked complete.
+    let (start, end) = bounds_of(&list::shown_all(project));
+    let mut from = start;
+    loop {
+        let (page, deleted) = retried(&mut stats.retries, || {
+            limit.call(prune_page(kv, project, (&from, &end), chunk))
+        })
+        .await?;
+        stats.stale = stats.stale.saturating_add(deleted);
+        match page.next {
+            Some(next) => from = next,
+            None => break,
+        }
+    }
+    between.at(Phase::Pruned).await;
+    retried(&mut stats.retries, || {
+        limit.call(mark(kv, project, between))
+    })
+    .await?;
+    Ok(Some(stats))
+}
+
+/// [`build_between`] with no time limit and nothing between the steps.
+///
+/// # Errors
+///
+/// As [`build_between`].
 pub async fn build_with<K: Kv>(
     kv: &K,
     project: &Id,
     chunk: usize,
 ) -> Result<Option<Stats>, StoreError> {
-    let mut snapshot = kv.snapshot().await?;
-    if ready(&mut snapshot, project).await? {
-        return Ok(None);
-    }
-    let keys: Vec<Key> = snapshot
-        .scan(&list::built_all(project))
-        .await?
-        .into_iter()
-        .map(|(key, _)| key)
-        .collect();
-    drop(snapshot);
-    let mut stats = Stats {
-        rows: keys.len(),
-        chunks: 0,
-        stale: 0,
-        retries: 0,
-    };
-    for part in keys.chunks(chunk.max(1)) {
-        retried(&mut stats.retries, || index_chunk(kv, project, part)).await?;
-        stats.chunks = stats.chunks.saturating_add(1);
-    }
-    // What the index holds that no built row stands behind (rows an older server left, a row of
-    // an element it removed) goes, a chunk at a time, before the index is marked complete.
-    let mut snapshot = kv.snapshot().await?;
-    let held: Vec<Key> = snapshot
-        .scan(&list::shown_all(project))
-        .await?
-        .into_iter()
-        .map(|(key, _)| key)
-        .collect();
-    drop(snapshot);
-    for part in held.chunks(chunk.max(1)) {
-        let deleted = retried(&mut stats.retries, || prune_chunk(kv, project, part)).await?;
-        stats.stale = stats.stale.saturating_add(deleted);
-    }
-    retried(&mut stats.retries, || mark(kv, project)).await?;
-    Ok(Some(stats))
+    build_between(kv, project, chunk, &Unlimited, &()).await
 }
 
 /// [`build_with`] in chunks of [`CHUNK`].
@@ -436,13 +598,32 @@ struct Failing {
 
 /// What a server runs in the background, one at a time: each sweep builds the index of every
 /// project that lacks one, except those still waiting after a failure. A project that fails waits
-/// [`FIRST_WAIT`], then twice as long each time, to [`LONGEST_WAIT`].
+/// [`FIRST_WAIT`], then twice as long each time, to [`LONGEST_WAIT`]. Every call to the store is
+/// under the sweeper's [`Limit`].
 #[derive(Default)]
-pub struct Sweeper {
+pub struct Sweeper<L = Unlimited> {
     failing: BTreeMap<Id, Failing>,
+    limit: L,
 }
 
-impl Sweeper {
+impl Sweeper<Unlimited> {
+    /// A sweeper whose calls to the store have no time limit.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl<L: Limit> Sweeper<L> {
+    /// A sweeper whose calls to the store are under `limit`.
+    #[must_use]
+    pub fn with_limit(limit: L) -> Self {
+        Self {
+            failing: BTreeMap::new(),
+            limit,
+        }
+    }
+
     /// One pass over every project at time `now` (any clock that only moves forward, as a
     /// duration since some start).
     ///
@@ -450,9 +631,13 @@ impl Sweeper {
     ///
     /// A [`StoreError`] when the list of projects cannot be read.
     pub async fn sweep<K: Kv>(&mut self, kv: &K, now: Duration) -> Result<Vec<Change>, StoreError> {
-        let mut snapshot = kv.snapshot().await?;
-        let projects: Vec<Project> = scan_rows(&mut snapshot, &list::projects()).await?;
-        drop(snapshot);
+        let projects: Vec<Project> = self
+            .limit
+            .call(async {
+                let mut snapshot = kv.snapshot().await?;
+                scan_rows(&mut snapshot, &list::projects()).await
+            })
+            .await?;
         let mut changes = Vec::new();
         for project in projects {
             let id = project.id;
@@ -460,7 +645,7 @@ impl Sweeper {
                 continue;
             }
             let held = self.failing.remove(&id);
-            match build(kv, &id).await {
+            match build_between(kv, &id, CHUNK, &self.limit, &()).await {
                 Ok(built) => {
                     if built.is_some() || held.is_some() {
                         changes.push(Change::Built(id));

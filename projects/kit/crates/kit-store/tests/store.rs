@@ -93,3 +93,45 @@ async fn a_failed_commit_leaves_nothing() {
         None
     );
 }
+
+#[tokio::test]
+async fn a_range_can_be_read_a_page_at_a_time() {
+    let store = Memory::new();
+    let scope = scope();
+    let mut txn = store.begin().await.unwrap();
+    for n in 1..=10 {
+        txn.put(scope.log(n), vec![u8::try_from(n).unwrap()])
+            .await
+            .unwrap();
+    }
+    txn.commit().await.unwrap();
+
+    // Pages of three, each starting after the last key of the one before (that key and a zero
+    // byte), together are the range in order, each page no bigger than asked.
+    for reader in 0..2 {
+        let mut snapshot = store.snapshot().await.unwrap();
+        let mut txn = store.begin().await.unwrap();
+        let (from, to) = (scope.log(2), scope.log(10));
+        let mut next = from.clone();
+        let mut seen = Vec::new();
+        let mut sizes = Vec::new();
+        loop {
+            let page = if reader == 0 {
+                snapshot.scan_page(&next, &to, 3).await.unwrap()
+            } else {
+                txn.scan_page(&next, &to, 3).await.unwrap()
+            };
+            sizes.push(page.len());
+            let Some((last, _)) = page.last() else { break };
+            next = kit_store::Key::from_stored(format!("{}\0", last.as_str()));
+            seen.extend(page.into_iter().map(|(key, _)| key));
+        }
+        let all = snapshot.scan_between(&from, &to).await.unwrap();
+        assert_eq!(
+            seen,
+            all.into_iter().map(|(key, _)| key).collect::<Vec<_>>()
+        );
+        assert_eq!(seen.len(), 8);
+        assert_eq!(sizes, [3, 3, 2, 0]);
+    }
+}
