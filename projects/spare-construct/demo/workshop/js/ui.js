@@ -498,7 +498,7 @@ const jf = (label, key, v) => `<label class="fld"><span>${label}</span><input da
 const pick2 = (label, key, v, opts) => `<label class="fld"><span>${label}</span><select data-chg="j" data-a="${key}">${opts.map(([k, l]) => `<option value="${esc(k)}"${k === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
 
 /* ---------- the view ---------- */
-let view = null, shown = '';
+let view = null, shown = '', undrawn = 0;
 /* Each instance's bodies where they go: the kernel's map for an instance it posed, the page's own otherwise. size is
    the kernel's box round the whole assembly, when it posed every instance. */
 function assemblyItems() {
@@ -540,18 +540,19 @@ function renderView() {
     info = `${S.drawOf === 'assembly' ? 'Assembly' : 'Part'} drawing, A3, third-angle projection.`;
   } else if (S.mode === 'assembly') {
     const { items, notes, kernel, waiting } = assemblyItems();
-    if (view) view.show(items, { fit: shown !== 'assembly' });
+    if (view) undrawn = view.show(items, { fit: shown !== 'assembly' });
     shown = 'assembly';
     const by = kernel ? ` Posed by the geometry kernel${waiting ? `; ${waiting} part${waiting === 1 ? '' : 's'} wait${waiting === 1 ? 's' : ''} for it, placed by the page` : ''}.` : '';
     info = `${S.project.assembly.instances.length} parts and ${S.project.assembly.joints.length} joints.${by}${notes.length ? ' ' + notes.join(' ') : ''}`;
   } else {
     const out = built(p), f = S.sel && S.sel.kind === 'feature' ? S.sel.id : null;
     const mine = f ? new Set((out.features.find((r) => r.id === f) || { bodies: [] }).bodies) : new Set();
-    if (view) view.show(out.bodies.map((b) => ({ body: b, tone: mine.has(b.id) ? 'sel' : 'body', key: b.by })), { fit: shown !== 'part:' + p.id });
+    if (view) undrawn = view.show(out.bodies.map((b) => ({ body: b, tone: mine.has(b.id) ? 'sel' : 'body', key: b.by })), { fit: shown !== 'part:' + p.id });
     shown = 'part:' + p.id;
     const waiting = out.features.filter((r) => r.state === 'waits').length, failed = out.features.filter((r) => r.state === 'failed').length;
     info = `${out.bodies.length} bod${out.bodies.length === 1 ? 'y' : 'ies'}, ${n2(out.volume)} mm³.${waiting ? ` ${waiting} feature${waiting === 1 ? '' : 's'} wait${waiting === 1 ? 's' : ''} for the kernel.` : ''}${failed ? ` ${failed} fail${failed === 1 ? 's' : ''}.` : ''}`;
   }
+  if (!draw && undrawn) info += ' The 3D view draws the triangles of the geometry kernel, which the prototype builder does not make.';
   $('#vinfo').textContent = info;
   $('#engine').textContent = engine.label;
   $('#engine').title = engine.tip;
@@ -732,9 +733,9 @@ window.WorkshopFrame = {
 /* ---------- start ---------- */
 S.project = load();
 SpareIcons.install(ICONS);
-/* The 3D view loads three.js from a package host. It is loaded on its own and never gates the page: the history,
-   parameters, drawings and the geometry kernel's builder below do not wait for it, so a slow or unreachable host
-   leaves a Workshop that works and says why the 3D view is missing. */
+/* The 3D view loads three.js from this site's own files (design/vendor). It is loaded on its own and never gates the
+   page: the history, parameters, drawings and the geometry kernel's builder below do not wait for it, so a browser
+   without WebGL leaves a Workshop that works and says why the 3D view is missing. */
 $('#v3d').innerHTML = '<p class="pad faint">The 3D view is loading.</p>';
 import('./view3d.js').then(({ createView }) => {
   $('#v3d').innerHTML = '';
@@ -748,7 +749,7 @@ import('./view3d.js').then(({ createView }) => {
   render();
 }).catch((e) => {
   console.warn('Workshop: the 3D view did not load.', e);
-  $('#v3d').innerHTML = '<p class="pad faint">The 3D view did not load (WebGL is off, or its library could not be fetched). The history, parameters and drawings still work.</p>';
+  $('#v3d').innerHTML = '<p class="pad faint">The 3D view did not load (WebGL is off, or its library could not be loaded). The history, parameters and drawings still work.</p>';
   view = null;
 });
 render();

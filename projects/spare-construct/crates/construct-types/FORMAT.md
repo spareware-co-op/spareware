@@ -23,6 +23,7 @@ A type is an element record like any other (the records in the database are the 
 | `@category` | The type's category ID ([construct-categories](../construct-categories/FORMAT.md)) in decimal, no leading zero |
 | `@params` | The permanent IDs of every parameter its elements have, held by the type or by each instance, strictly ascending, joined by `,`; empty for none |
 | a parameter ID | The type's value of a parameter the type holds and `@params` lists, in its stored text. A parameter it lists with no entry reads its default |
+| `@room_bounding` | Present only when a person set it on the type: `yes` or `no`, whether its elements bound rooms (job 6.3b). A type without it reads its category's default, which the tool that makes its elements declares ([construct-rooms](../construct-rooms/FORMAT.md), "Room bounding"); an element's own `@room_bounding` comes before both |
 
 ```json
 {"id":"T-820","document":"DOC-1","kind":"type","name":"Single 820","level":0,"placement":{"x":0,"y":0,"z":0},"recipe":{"owner":"construct","schema":1,"op":"type","op_version":1,"args":{}},"props":{"@category":"300","@params":"P-finish,P-height,P-mark,P-sill,P-width","P-width":"length:q0:5248000"},"references":[]}
@@ -49,7 +50,7 @@ An instance reads a parameter from, in order: its own value, its type's value, t
 
 ## Rules a reader checks
 
-A record that breaks one is refused, never repaired: a type record's fixed fields are as above; `@category` and `@params` are present and spelt as above; every listed parameter and the category are known; no other reserved key but one system block (version 2, below); every other key is a listed parameter the type holds, with a value in its one spelling. An instance names a known type, holds no value its type holds or lacks, and has no other reserved key. The same data always gives the same bytes.
+A record that breaks one is refused, never repaired: a type record's fixed fields are as above; `@category` and `@params` are present and spelt as above; every listed parameter and the category are known; no other reserved key but `@room_bounding` (spelt `yes` or `no`) and one system block (version 2, below); every other key is a listed parameter the type holds, with a value in its one spelling. An instance names a known type, holds no value its type holds or lacks, and has no other reserved key. The same data always gives the same bytes.
 
 ## Version 2: a system block
 

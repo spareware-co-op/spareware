@@ -4,8 +4,9 @@
 use crate::error::TypeError;
 use crate::parameters::Parameters;
 use crate::record::{
-    CATEGORY_KEY, PARAMS_KEY, SYSTEM_KEY_PREFIX, TYPE_KIND, is_reserved, read_category, read_id,
-    read_params, system_type_recipe, type_recipe, write_category, write_params,
+    CATEGORY_KEY, PARAMS_KEY, ROOM_BOUNDING_KEY, SYSTEM_KEY_PREFIX, TYPE_KIND, is_reserved,
+    read_category, read_id, read_params, read_yes_no, system_type_recipe, type_recipe,
+    write_category, write_params, write_yes_no,
 };
 use crate::system::SystemData;
 use construct_categories::{CategoryId, CategoryTable};
@@ -39,6 +40,9 @@ pub struct ElementType {
     values: Values,
     /// A system type's own data, never read here.
     system: Option<SystemData>,
+    /// Whether its elements bound rooms, when a person set it on the type; `None` reads its
+    /// category's default (job 6.3b).
+    room_bounding: Option<bool>,
 }
 
 impl ElementType {
@@ -64,7 +68,25 @@ impl ElementType {
             params: BTreeSet::new(),
             values: Values::new(),
             system: None,
+            room_bounding: None,
         })
+    }
+
+    /// Whether its elements bound rooms, as set on the type; `None` when it was not set, so its
+    /// elements read their category's default (construct-rooms' `Bounds`).
+    #[must_use]
+    pub fn room_bounding(&self) -> Option<bool> {
+        self.room_bounding
+    }
+
+    /// The same type with its elements' room bounding set to `value`, or taken back to its
+    /// category's default (`None`).
+    #[must_use]
+    pub fn with_room_bounding(self, value: Option<bool>) -> Self {
+        Self {
+            room_bounding: value,
+            ..self
+        }
     }
 
     /// Its system block, if it has one.
@@ -171,6 +193,9 @@ impl ElementType {
         let mut props = self.values.to_props();
         props.insert(CATEGORY_KEY.to_owned(), write_category(self.category));
         props.insert(PARAMS_KEY.to_owned(), write_params(&self.params));
+        if let Some(value) = self.room_bounding {
+            props.insert(ROOM_BOUNDING_KEY.to_owned(), write_yes_no(value).to_owned());
+        }
         let recipe = if let Some(system) = &self.system {
             props.insert(
                 format!("{SYSTEM_KEY_PREFIX}{}", system.owner()),
@@ -251,9 +276,20 @@ impl ElementType {
         for id in &listed {
             params.require(id)?;
         }
+        let room_bounding = match record.props.get(ROOM_BOUNDING_KEY) {
+            None => None,
+            Some(text) => match read_yes_no(text) {
+                Some(value) => Some(value),
+                None => return malformed("a type's room bounding is yes or no"),
+            },
+        };
         let mut values = Values::new();
         for (key, text) in &record.props {
-            if key == CATEGORY_KEY || key == PARAMS_KEY || key.starts_with(SYSTEM_KEY_PREFIX) {
+            if key == CATEGORY_KEY
+                || key == PARAMS_KEY
+                || key == ROOM_BOUNDING_KEY
+                || key.starts_with(SYSTEM_KEY_PREFIX)
+            {
                 continue;
             }
             if is_reserved(key) {
@@ -278,6 +314,7 @@ impl ElementType {
             params: listed,
             values,
             system,
+            room_bounding,
         })
     }
 

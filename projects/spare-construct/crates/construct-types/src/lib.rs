@@ -54,8 +54,8 @@ pub use error::TypeError;
 pub use instance::{Instance, users};
 pub use parameters::Parameters;
 pub use record::{
-    CATEGORY_KEY, PARAMS_KEY, SYSTEM_KEY_PREFIX, TYPE_KEY, TYPE_KIND, system_type_recipe,
-    type_recipe,
+    CATEGORY_KEY, NO, PARAMS_KEY, ROOM_BOUNDING_KEY, SYSTEM_KEY_PREFIX, TYPE_KEY, TYPE_KIND, YES,
+    read_yes_no, system_type_recipe, type_recipe, write_yes_no,
 };
 pub use resolve::{Resolved, Source, resolve};
 pub use system::SystemData;

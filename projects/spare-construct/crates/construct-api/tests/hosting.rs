@@ -105,7 +105,8 @@ impl Stack {
         let commands = ProjectCommands::new(store.clone(), access, 30_000, geometry.edition());
         let clock = Arc::new(Fixed(AtomicU64::new(1_000_000)));
         let orderers = Orderers::new(store.clone(), Arc::new(commands), clock.clone(), 50);
-        let regen = Regenerator::new(store.clone(), files.clone(), geometry);
+        let regen = Regenerator::new(store.clone(), files.clone(), geometry)
+            .with_bounds(construct_api::cloud::Tools::bounds());
         let mut txn = store.begin().await.unwrap();
         let project = Project {
             id: i("p"),
@@ -458,7 +459,8 @@ async fn replaying_the_log_from_empty_gives_the_same_bytes() {
         before.keys().any(|k| k.contains("/reads/")),
         "the hosts are listed"
     );
-    let fresh = Regenerator::new(stack.store.clone(), stack.files.clone(), Arc::new(Cutter));
+    let fresh = Regenerator::new(stack.store.clone(), stack.files.clone(), Arc::new(Cutter))
+        .with_bounds(construct_api::cloud::Tools::bounds());
     fresh.rebuild(&i("p")).await.unwrap();
     assert_eq!(stack.derived().await, before);
     assert_eq!(fresh.verify(&i("p")).await.unwrap(), 3);
@@ -509,8 +511,9 @@ async fn what_cannot_be_hosted_is_refused_in_words() {
                  millimetres, as every placement is",
             ),
             (
-                place("D-9", "W-1", "exterior", "3500"),
-                "door D-9: it crosses the wall's end",
+                place("D-9", "W-1", "exterior", "4000"),
+                "door D-9: it lies outside its wall: an opening is cut inside the wall that hosts \
+                 it",
             ),
             (
                 place("D-9", "W-1", "exterior", "1500"),
@@ -528,10 +531,10 @@ async fn what_cannot_be_hosted_is_refused_in_words() {
             );
         }
         assert!(stack.record("D-9").await.is_none());
-        let tall = json!({ "element": "D-1", "along": "1200", "up": "700" });
+        let over = json!({ "element": "D-1", "along": "1200", "up": "2700" });
         assert_eq!(
-            stack.edit("hosted.move", tall).await.unwrap_err(),
-            "door D-1: its head is at or above the wall's top, which leaves no wall over it"
+            stack.edit("hosted.move", over).await.unwrap_err(),
+            "door D-1: it lies outside its wall: an opening is cut inside the wall that hosts it"
         );
         let free = json!({ "element": "B-1", "along": "100" });
         assert_eq!(
@@ -701,8 +704,8 @@ async fn a_layered_wall(stack: &Stack, id: &str) {
 
 /// A layered wall hosts as the box does: a door placed on its exterior sits flush with that side,
 /// to the nearest millimetre (57.5 mm from the line), along it from its start, and the wall is
-/// built with it; one that would cross its end is refused in the kernel builder's words; moved
-/// along it, it is built where it now is.
+/// built with it; one beside its end is refused in the kernel builder's words; moved along it, it
+/// is built where it now is.
 #[tokio::test]
 async fn a_door_is_placed_on_a_layered_wall() {
     let stack = Stack::new(Arc::new(Cutter)).await;
@@ -721,10 +724,13 @@ async fn a_door_is_placed_on_a_layered_wall() {
         [("D-1".to_owned(), [2200, 1943, 0], 900)]
     );
     let refused = stack
-        .edit("hosted.place", place("D-2", "W-1", "interior", "3500 mm"))
+        .edit("hosted.place", place("D-2", "W-1", "interior", "4000 mm"))
         .await
         .unwrap_err();
-    assert_eq!(refused, "door D-2: it crosses the wall's end");
+    assert_eq!(
+        refused,
+        "door D-2: it lies outside its wall: an opening is cut inside the wall that hosts it"
+    );
     stack
         .edit(
             "hosted.move",
@@ -759,9 +765,10 @@ async fn a_wall_at(stack: &Stack, id: &str, end: [i64; 2]) {
 /// frame (their records hold their offsets; their placements the nearest millimetre to their
 /// origins: on the 3:4:5 wall the door's, 300 mm along on the exterior face 57.5 mm right of the
 /// line, is exactly (226, 205.5) mm from the wall's start, placed at (1226, 2206)); the wall is
-/// built with each and each builds; a door that would cross the wall's end is refused in the
-/// builder's words, and on the 3:4:5 wall, exactly 5 m long, one that would touch it, both judged
-/// in the wall's frame; moved along the wall, the door sits where it now is.
+/// built with each and each builds; a door beside the wall's end is refused in the builder's
+/// words, and on the 3:4:5 wall, exactly 5 m long, one that touches its end from inside is
+/// placed (the wall is cut to its end, piece A106), both judged in the wall's frame; moved along
+/// the wall, the door sits where it now is.
 #[tokio::test]
 async fn doors_windows_and_openings_are_placed_on_walls_at_any_angle() {
     const DOOR: &str = "library.doors-windows.single-swing-door";
@@ -818,16 +825,27 @@ async fn doors_windows_and_openings_are_placed_on_walls_at_any_angle() {
             );
         }
         let refused = stack
-            .edit("hosted.place", place("D-2", "W-1", "exterior", "4500 mm"))
+            .edit("hosted.place", place("D-2", "W-1", "exterior", "5100 mm"))
             .await
             .unwrap_err();
-        assert_eq!(refused, "door D-2: it crosses the wall's end", "{end:?}");
+        assert_eq!(
+            refused,
+            "door D-2: it lies outside its wall: an opening is cut inside the wall that hosts it",
+            "{end:?}"
+        );
         if exact {
-            let refused = stack
-                .edit("hosted.place", place("D-2", "W-1", "exterior", "4100 mm"))
+            // 500 mm wide from 4500 mm: it ends on the wall's end, past F-2's opening.
+            let touching = json!({ "element": "D-2", "host": "W-1", "face": "box.exterior",
+                                   "along": "4500 mm", "recipe": door_recipe(500) });
+            stack
+                .edit("hosted.place", touching)
                 .await
-                .unwrap_err();
-            assert_eq!(refused, "door D-2: it touches the wall's end");
+                .unwrap_or_else(|e| panic!("touching the end from inside: {e}"));
+            stack.body("W-1").await;
+            stack
+                .edit("element.delete", json!({ "element": "D-2" }))
+                .await
+                .unwrap();
         }
         let before = door.placement;
         stack

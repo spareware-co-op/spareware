@@ -58,10 +58,13 @@
 //!   less each door's opening, through [`Engine::subtract`], one door after another in the order
 //!   of their keys, so the same model gives the same bytes whatever order the doors come in. An
 //!   opening is the door's width and height through the wall's thickness; where it is placed, and
-//!   every case it refuses (an opening at or past the wall's ends, as tall as the wall or taller,
-//!   below its base, overlapping or touching another, or with a face within the engine's
-//!   tolerance of another face without being on it), is decided in [`opening`] before the engine
-//!   is asked, each refusal a [`GeometryError`] naming the door and why.
+//!   every case it refuses (an opening wholly outside its wall, overlapping or touching another,
+//!   or with a face within the engine's tolerance of another face without being on it), is
+//!   decided in [`opening`] before the engine is asked, each refusal a [`GeometryError`] naming
+//!   the door and why. An opening that reaches or passes the wall's top, base or an end cuts the
+//!   wall clean through there (piece A106); one through the whole height or length may part the
+//!   wall, and each piece it leaves is built ([`Engine::subtract_pieces`]); one that takes the
+//!   whole wall leaves its body empty, the wall still an element, its bounds its drawn box.
 //! - Two levels of detail, each from [`Engine::mesh`] in whole millimetres: level 0 the body
 //!   itself, openings cut, straying from it by nothing; level 1 the extrusion before its openings
 //!   were cut, straying by at most the bound [`opening`] gives (none for a wall without openings).
@@ -668,6 +671,95 @@ fn millimetres(mesh: &DisplayMesh, units: Units) -> Result<Mesh, GeometryError> 
     Ok(Mesh { positions, indices })
 }
 
+/// The mesh of `solid` less every one of `cuts` (each made from its profile and vector in
+/// `tools`), every piece left meshed one after another ([`subtract_all`], [`mesh_all`]); `None`
+/// when there is no cut.
+///
+/// # Errors
+///
+/// The engine's, with the cut's opening named in front.
+fn cut_whole<E: Engine>(
+    engine: &mut E,
+    solid: E::Solid,
+    cuts: &[Cut],
+    tools: &[(Profile, [i64; 3])],
+) -> Result<Option<DisplayMesh>, GeometryError> {
+    if cuts.is_empty() {
+        return Ok(None);
+    }
+    let mut made = Vec::with_capacity(cuts.len());
+    for (cut, (tool, by)) in cuts.iter().zip(tools) {
+        let named = |e: EngineError| cut.engine_error(from_engine(e));
+        made.push(engine.extrude(tool, *by).map_err(named)?);
+    }
+    let tools: Vec<(&Cut, &E::Solid, bool)> = cuts
+        .iter()
+        .zip(&made)
+        .map(|(cut, tool)| (cut, tool, cut.reach().parts()))
+        .collect();
+    let left = subtract_all(engine, solid, &tools)?;
+    Ok(Some(mesh_all(engine, &left)?))
+}
+
+/// `target` less each of `tools` in turn, the order they come in, as every piece that is left.
+/// While one piece is left and the tool cannot part it, it is one subtraction
+/// ([`Engine::subtract`]), as it always was; once a tool may part what it cuts (`true` beside it:
+/// an opening through the whole height or the whole length, [`opening::Reach::parts`]), or more
+/// than one piece is left, each piece is cut into every piece it leaves
+/// ([`Engine::subtract_pieces`]). None when the tools take all of it.
+///
+/// # Errors
+///
+/// The engine's, with the tool's opening named in front.
+fn subtract_all<E: Engine>(
+    engine: &mut E,
+    target: E::Solid,
+    tools: &[(&Cut, &E::Solid, bool)],
+) -> Result<Vec<E::Solid>, GeometryError> {
+    let mut left = vec![target];
+    for &(cut, tool, parts) in tools {
+        let named = |e: EngineError| cut.engine_error(from_engine(e));
+        left = match left.as_slice() {
+            [one] if !parts => vec![engine.subtract(one, tool).map_err(named)?],
+            _ => {
+                let mut pieces = Vec::with_capacity(left.len().saturating_add(1));
+                for piece in &left {
+                    pieces.extend(engine.subtract_pieces(piece, tool).map_err(named)?);
+                }
+                pieces
+            }
+        };
+    }
+    Ok(left)
+}
+
+/// The display mesh of every one of `solids`, one after another, as one mesh: the points of each
+/// after the last one's, its triangles numbered so. Empty for none.
+///
+/// # Errors
+///
+/// The engine's; `TooBig` for a mesh of more points than a triangle's numbers hold.
+fn mesh_all<E: Engine>(engine: &mut E, solids: &[E::Solid]) -> Result<DisplayMesh, GeometryError> {
+    let mut all = DisplayMesh::default();
+    for solid in solids {
+        let mesh = engine.mesh(solid).map_err(from_engine)?;
+        let base = u32::try_from(all.positions.len())
+            .map_err(|_| fault("TooBig", "a mesh with too many points"))?;
+        for triangle in &mesh.triangles {
+            let mut moved = [0_u32; 3];
+            for (slot, &index) in moved.iter_mut().zip(triangle) {
+                *slot = index
+                    .checked_add(base)
+                    .ok_or_else(|| fault("TooBig", "a mesh with too many points"))?;
+            }
+            all.triangles.push(moved);
+        }
+        all.positions.extend_from_slice(&mesh.positions);
+        all.normals.extend_from_slice(&mesh.normals);
+    }
+    Ok(all)
+}
+
 /// The box around a mesh's points.
 fn bounds(mesh: &Mesh) -> Result<Bounds, GeometryError> {
     let mut points = mesh.positions.as_chunks::<3>().0.iter();
@@ -1190,23 +1282,20 @@ impl<E: Engine> Kernel<E> {
                 .engine
                 .lock()
                 .map_err(|_| fault("EngineUnavailable", "an earlier build stopped part way"))?;
-            let mut solid = engine.extrude(&profile, by).map_err(from_engine)?;
+            let solid = engine.extrude(&profile, by).map_err(from_engine)?;
             let coarse = engine.mesh(&solid).map_err(from_engine)?;
-            for (cut, (tool, by)) in cuts.iter().zip(&tools) {
-                let named = |e: EngineError| cut.engine_error(from_engine(e));
-                let tool = engine.extrude(tool, *by).map_err(named)?;
-                solid = engine.subtract(&solid, &tool).map_err(named)?;
-            }
-            let fine = if cuts.is_empty() {
-                None
-            } else {
-                Some(engine.mesh(&solid).map_err(from_engine)?)
-            };
+            let fine = cut_whole(&mut *engine, solid, &cuts, &tools)?;
             (coarse, fine)
         };
         let coarse = millimetres(&coarse, units)?;
         let fine = fine.map_or_else(|| Ok(coarse.clone()), |m| millimetres(&m, units))?;
-        let bounds = bounds(&fine)?;
+        // A wall its openings take whole has no body left; its bounds stay its drawn box, so it
+        // is still found and picked where it was drawn.
+        let bounds = if fine.positions.is_empty() {
+            bounds(&coarse)?
+        } else {
+            bounds(&fine)?
+        };
         let mut names = shape
             .roles()
             .map(|role| name(op, role))
@@ -1696,11 +1785,20 @@ mod tests {
         for edition in [&stand_in, &engine] {
             assert_eq!(fits(edition, &wall, &one(1000, 0)), Ok(()));
             assert_eq!(fits(edition, &wall, &[]), Ok(()));
-            let past = fits(edition, &wall, &one(3500, 0)).unwrap_err();
-            assert_eq!(past.code, "OpeningPastEnd");
-            assert_eq!(past.message, "door D-1: it crosses the wall's end");
-            let tall = fits(edition, &wall, &one(1000, 700)).unwrap_err();
-            assert_eq!(tall.code, "OpeningTooTall");
+            // Past an end, through the top, below the base: the wall is cut clean through there.
+            assert_eq!(fits(edition, &wall, &one(3500, 0)), Ok(()));
+            assert_eq!(fits(edition, &wall, &one(1000, 700)), Ok(()));
+            assert_eq!(fits(edition, &wall, &one(-100, -50)), Ok(()));
+            // Beside the wall's end, or wholly over its top, it opens nothing of it.
+            for (x, z) in [(4000, 0), (-900, 0), (1000, 2700)] {
+                let outside = fits(edition, &wall, &one(x, z)).unwrap_err();
+                assert_eq!(outside.code, "OpeningOutsideHost", "{x} {z}");
+                assert_eq!(
+                    outside.message,
+                    "door D-1: it lies outside its wall: an opening is cut inside the wall that \
+                     hosts it"
+                );
+            }
         }
         // A millimetre from the end is inside the model's 0.01 mm but within this engine's 1 mm.
         assert_eq!(fits(&stand_in, &wall, &one(1, 0)), Ok(()));

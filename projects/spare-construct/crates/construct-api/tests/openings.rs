@@ -79,7 +79,8 @@ impl Stack {
         let commands = ProjectCommands::new(store.clone(), access, CLAIM_MS, geometry.edition());
         let clock = Arc::new(Fixed(AtomicU64::new(1_000_000)));
         let orderers = Orderers::new(store.clone(), Arc::new(commands), clock.clone(), 50);
-        let regen = Regenerator::new(store.clone(), MemoryFiles::default(), geometry);
+        let regen = Regenerator::new(store.clone(), MemoryFiles::default(), geometry)
+            .with_bounds(construct_api::cloud::Tools::bounds());
         let mut txn = store.begin().await.unwrap();
         let project = Project {
             id: i("p"),
@@ -352,9 +353,10 @@ async fn an_opening_in_a_wall_is_made_changed_and_deleted() {
 }
 
 /// What is refused for an opening in a wall is in words that name it and say why, and nothing is
-/// written: past the wall's end, taller than the wall, over a door's or another opening's place,
-/// on something that is not a wall, in a wall at an angle, a length that is not one, a size of
-/// nothing; and a change that would not fit.
+/// written: beside the wall's end, over its top, over a door's or another opening's place, on
+/// something that is not a wall, in a wall at an angle, a length that is not one, a size of
+/// nothing; and a change that would not fit. (One across the wall's end or through its top is
+/// cut there, piece A106.)
 #[tokio::test]
 async fn an_opening_in_a_wall_is_refused_in_words() {
     let stack = a_storey().await;
@@ -365,14 +367,16 @@ async fn an_opening_in_a_wall_is_refused_in_words() {
         )
         .await
         .unwrap();
-    let wall = json!({ "element": "O-2", "host": "W-1", "side": "exterior", "along": "3.5 m",
+    let wall = json!({ "element": "O-2", "host": "W-1", "side": "exterior", "along": "4 m",
                        "width": "1200 mm", "height": "1200 mm" });
+    let outside = |who: &str| {
+        format!(
+            "opening {who}: it lies outside its wall: an opening is cut inside the wall that hosts it"
+        )
+    };
+    let (o1_outside, o2_outside) = (outside("O-1"), outside("O-2"));
     let mut cases: Vec<(&str, Value, &str)> = vec![
-        (
-            "opening.place",
-            wall,
-            "opening O-2: it crosses the wall's end",
-        ),
+        ("opening.place", wall, o2_outside.as_str()),
         (
             "opening.place",
             place("O-2", "1.5 m", "1 m", "1 m", "1 m"),
@@ -380,8 +384,8 @@ async fn an_opening_in_a_wall_is_refused_in_words() {
         ),
         (
             "opening.place",
-            place("O-2", "2.8 m", "1 m", "1 m", "2 m"),
-            "opening O-2: its head is at or above the wall's top, which leaves no wall over it",
+            place("O-2", "2.8 m", "2.7 m", "1 m", "2 m"),
+            o2_outside.as_str(),
         ),
         (
             "opening.place",
@@ -412,11 +416,6 @@ async fn an_opening_in_a_wall_is_refused_in_words() {
         ),
         (
             "opening.size",
-            json!({ "element": "O-1", "width": "4 m" }),
-            "opening O-1: it crosses the wall's end",
-        ),
-        (
-            "opening.size",
             json!({ "element": "O-1" }),
             "A new size needs a width, a height or both.",
         ),
@@ -427,8 +426,8 @@ async fn an_opening_in_a_wall_is_refused_in_words() {
         ),
         (
             "opening.move",
-            json!({ "element": "O-1", "along": "3.5 m" }),
-            "opening O-1: it crosses the wall's end",
+            json!({ "element": "O-1", "along": "4 m" }),
+            o1_outside.as_str(),
         ),
         (
             "opening.move",

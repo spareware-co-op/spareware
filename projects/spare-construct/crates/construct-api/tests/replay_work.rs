@@ -10,7 +10,8 @@
 //! Then every room's shape is held to its loop found among every wall of its level, the old way
 //! ([`rooms::worked_at`], which reads the whole level), after each of a run of edits: walls deleted
 //! and drawn again, a wall type made thicker, a level moved, rooms moved into another's loop and
-//! out of it, a room outside every loop, undo and redo; every derived row to what a rebuild from
+//! out of it, a room outside every loop, walls, a column and a curtain wall turned to bound rooms
+//! or not (job 6.3b), undo and redo; every derived row to what a rebuild from
 //! the log on a fresh regenerator gives; and, after each of those edits and of a run picked at
 //! random, every element to what a build from what it reads now gives (the regenerator's own
 //! `verify`). The builder here is the stand-in with each body carrying the recipe it was built
@@ -197,7 +198,8 @@ impl Stack {
         let commands = ProjectCommands::new(store.clone(), access, 30_000, geometry.edition());
         let clock = Arc::new(Fixed(AtomicU64::new(1_000_000)));
         let orderers = Orderers::new(store.clone(), Arc::new(commands), clock.clone(), 50);
-        let regen = Regenerator::new(store.clone(), MemoryFiles::default(), geometry.clone());
+        let regen = Regenerator::new(store.clone(), MemoryFiles::default(), geometry.clone())
+            .with_bounds(construct_api::cloud::Tools::bounds());
         let mut txn = store.begin().await.unwrap();
         let project = Project {
             id: i("p"),
@@ -301,10 +303,16 @@ impl Stack {
                 .await
                 .unwrap()
                 .unwrap_or_else(|| panic!("{after}: {id} was never built"));
-            let worked =
-                rooms::worked_at(&mut snapshot, &i("p"), &i(DOCUMENT), room, At::Regenerated)
-                    .await
-                    .unwrap();
+            let worked = rooms::worked_at(
+                &mut snapshot,
+                &i("p"),
+                &i(DOCUMENT),
+                room,
+                At::Regenerated,
+                construct_api::cloud::Tools::bounds(),
+            )
+            .await
+            .unwrap();
             let wanted = match worked.and_then(|(recipe, _)| recipe) {
                 Ok(recipe) => match self.geometry.build(&recipe) {
                     Ok(body) => Ok(body.body_id()),
@@ -551,6 +559,51 @@ async fn rooms_found_near_are_the_rooms_every_wall_gives() {
         ("room.place", room("Rm99", "99", (5, 5), "L0")),
         ("room.delete", json!({ "element": "Rm11" })),
         ("edit.undo", json!({})),
+        // Room Bounding (job 6.3b): a wall between two rooms passed over, its type's, back again.
+        (
+            "element.bounding",
+            json!({ "element": "WV2x1", "bounds": false }),
+        ),
+        ("edit.undo", json!({})),
+        ("edit.redo", json!({})),
+        ("type.bounding", json!({ "type": "wt", "bounds": false })),
+        ("type.bounding", json!({ "type": "wt", "bounds": null })),
+        (
+            "element.bounding",
+            json!({ "element": "WV2x1", "bounds": null }),
+        ),
+        // A column in a room: a hole once it bounds, moved, undone, and passed over again.
+        ("column.defaults", json!({})),
+        (
+            "column.place",
+            json!({ "element": "K1", "type": "column-concrete-400x400", "level": "L0",
+                    "at": ["5000", "6500"], "top": { "level": "L1" } }),
+        ),
+        (
+            "element.bounding",
+            json!({ "element": "K1", "bounds": true }),
+        ),
+        (
+            "column.move",
+            json!({ "elements": ["K1"], "dx": "300", "dy": "0" }),
+        ),
+        ("edit.undo", json!({})),
+        (
+            "element.bounding",
+            json!({ "element": "K1", "bounds": false }),
+        ),
+        // A curtain wall across a room bounds it by its line, until it is turned not to.
+        ("curtain.defaults", json!({})),
+        (
+            "curtain.draw",
+            json!({ "element": "CW1", "type": "curtain-1500x1000", "level": "L0",
+                    "start": ["1000", "0"], "end": ["1000", "5000"], "top": "L1" }),
+        ),
+        (
+            "element.bounding",
+            json!({ "element": "CW1", "bounds": false }),
+        ),
+        ("edit.undo", json!({})),
         (
             "wall.draw",
             wall("WH0x1b", "wt", [ACROSS, 0], [2 * ACROSS, 0], "L0", "L1"),
@@ -575,7 +628,8 @@ async fn rooms_found_near_are_the_rooms_every_wall_gives() {
         stack.store.clone(),
         MemoryFiles::default(),
         stack.geometry.clone(),
-    );
+    )
+    .with_bounds(construct_api::cloud::Tools::bounds());
     fresh.rebuild(&i("p")).await.unwrap();
     assert_eq!(stack.derived().await, incremental, "a rebuild from the log");
     assert!(fresh.verify(&i("p")).await.is_ok());

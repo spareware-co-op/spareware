@@ -3,9 +3,9 @@
 //!
 //! - Area: the shoelace sum over the loop's grid corners, in square steps, the holes taken away.
 //!   Every corner is a grid point, so twice the area is whole; an odd twice-area is refused
-//!   ([`RoomError::AreaNotExact`]), never halved with a remainder lost, unless a corner where a
-//!   line met a face was rounded to the grid ([`Found::rounded`]): the area is then rounded once,
-//!   a half up.
+//!   ([`RoomError::AreaNotExact`]), never halved with a remainder lost, unless a corner where two
+//!   faces crossed between grid points was rounded to the grid ([`Found::rounded`]): the area is
+//!   then rounded once, a half up.
 //! - Perimeter: the outer loop's and every hole's edges, each to the nearest grid step (the one
 //!   rounding here, as a floor's perimeter is rounded; exact for every edge along an axis and for
 //!   every edge whose length is whole steps). A person reads it in their units, rounded only then.
@@ -114,8 +114,8 @@ pub fn measure_flat(found: &Found) -> Result<Flat, RoomError> {
     if odd && !found.rounded {
         return Err(RoomError::AreaNotExact);
     }
-    // A corner a line's meeting rounded to the grid is the one place an area is rounded, once, a
-    // half up.
+    // A corner rounded to the grid where two faces crossed between grid points is the one place
+    // an area is rounded, once, a half up.
     let twice = if odd {
         twice.checked_add(1).ok_or(RoomError::TooBig)?
     } else {

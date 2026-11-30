@@ -74,7 +74,7 @@ A constraint is one of the solver's, by the same name, `kind` first:
 | `horizontal`, `vertical` | `line` |
 | `parallel`, `perpendicular`, `equal_length` | `a`, `b` (lines) |
 | `distance` | `a`, `b` (points), `length` (formula) |
-| `point_line_distance` | `point`, `line`, `length` (formula), `side` (`left` or `right`, looking from the line's start to its end) |
+| `point_line_distance` | `point`, `line`, `length` (formula), `side` (`left` or `right`, looking from the line's start to its end); a length that works out below zero puts the point that far on the other side, so an instance value such as a window's sill height may be below its floor line |
 | `fixed` | `point` |
 | `point_on_line` | `point`, `line` |
 | `point_on_curve` | `point`, `curve` (arc or circle) |

@@ -88,7 +88,8 @@ impl Stack {
         let commands = ProjectCommands::new(store.clone(), access, CLAIM_MS, geometry.edition());
         let clock = Arc::new(Fixed(AtomicU64::new(1_000_000)));
         let orderers = Orderers::new(store.clone(), Arc::new(commands), clock.clone(), 50);
-        let regen = Regenerator::new(store.clone(), MemoryFiles::default(), geometry);
+        let regen = Regenerator::new(store.clone(), MemoryFiles::default(), geometry)
+            .with_bounds(construct_api::cloud::Tools::bounds());
         let mut txn = store.begin().await.unwrap();
         let project = Project {
             id: i("p"),
@@ -569,9 +570,10 @@ async fn a_door_of_the_library_is_swapped_into_a_cell() {
 }
 
 /// A curtain wall embedded in a layered wall stands on the wall's line from where its hosting puts
-/// it and is built there; the wall is built with it. One that would reach past the wall's end, or
-/// be as high as the wall, is refused by the kernel builder's rules for openings, naming it; a
-/// curtain wall hosts nothing.
+/// it and is built there; the wall is built with it. One that would overlap another, reaching past
+/// the wall's end or as high as the wall, is refused by the kernel builder's rules for openings,
+/// naming it (one at the wall's end or as high as it, alone, cuts the wall clean through there,
+/// piece A106); a curtain wall hosts nothing.
 #[tokio::test]
 async fn a_curtain_wall_is_embedded_in_a_wall() {
     let stack = Stack::new().await;
@@ -611,7 +613,10 @@ async fn a_curtain_wall_is_embedded_in_a_wall() {
             .edit("curtain.embed", embed(id, length, height))
             .await
             .unwrap_err();
-        assert!(refused.contains(id), "{refused}");
+        assert!(
+            refused.contains(id) && refused.contains("overlap"),
+            "{refused}"
+        );
     }
     let on_curtain = json!({ "element": "CW-4", "type": GRID, "host": "CW-1", "along": "0",
                              "length": "1 m", "height": "1 m" });
