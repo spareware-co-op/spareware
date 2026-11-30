@@ -12,17 +12,34 @@ Exit 1: such changes, and no "Test change:" line with a reason.   Exit 2: the gu
 What it lists (each is a rule file under rules/, which registers itself; a new language or rule is a
 new file there and nothing else changes):
   tests       a test removed or renamed; an assertion removed, changed in shape, or made conditional; a
-              test skipped, ignored, made conditional by a cfg, or expected to panic (Rust, JavaScript,
-              Python)
+              test skipped, ignored, focused (`.only`), made conditional by a cfg, or expected to panic
+              (Rust, JavaScript, Python)
   limit       a tolerance, timeout, threshold or limit made looser, in tests, workflows and limit files
-  allow-list  a lint allowed, a check switched off, an allow or ignore list grown, a deny list or level
+  allow-list  a lint allowed, a check switched off, code left out of coverage or formatting, an allow or
+              ignore list grown, a deny attribute removed, a deny list, level or workspace member list
               loosened (Rust, JavaScript, Python, scripts, TOML, JSON registers)
   workflow    a job, step, check command, trigger path or matrix value removed; continue-on-error or an
-              `if` put on a job or step
+              `if` put on a job or step; a check command, an action's command argument or a flags
+              variable (RUSTFLAGS and the like) that lost a word or gained an argument that makes it run
+              less or pass more easily (a filter, an exclusion, a skip, one package or kind of target, an
+              early stop, a retry; read in all its spellings: `-knot_x`, `--grep=x`, `go test -run`,
+              `--testPathIgnorePatterns`)
   guard       a file of the guard itself added, changed, renamed or deleted (and any change to its workflow)
   (also)      a workflow or test file renamed so that it is no longer read (ci.yml to ci.yml.off,
               test_x.py to test_x.py.off) is reported like a deletion
 The "Test change:" line may be anywhere in the body; it needs at least three words saying why.
+
+Which files are read as tests (by their path; the rules/lang_*.py readers and core.is_test_path):
+  Rust        every .rs file: a test is a function under `#[test]` (and its kin), in a tests folder or inline
+  Python      a .py file in a test folder, or named test_*.py, *_test.py, test.py or tests.py (a rename out
+              of a name the runner opens is judged by whether the file holds a test, so a helper called
+              testing.py is not a test file)
+  JavaScript  a .js, .mjs or .cjs file in a test folder or with "test" or "spec" in its path, and the
+              sections of two_browsers.mjs
+  any other   a file on a test path (a folder named test, tests, __tests__, spec, specs or testing; a name
+  language    test_*, *_test.*, *_tests.*, *.test.*, *.spec.*, test.*, tests.* or two_browsers*): reported when
+              deleted or renamed so the runner no longer finds it, and by the limit and allow-list rules; its
+              assertions and skips are not read (TypeScript and shell tests among them)
 
 What it does not catch is printed at the foot of every report (NOT_CAUGHT below).
 Depends on: core.py, rules/, Python 3.11 or newer, PyYAML (rules/workflow_yaml.py), and for JavaScript
@@ -49,9 +66,11 @@ NOT_CAUGHT = [
     "A changed expected value or message in an assertion that keeps its shape (a wrong answer made the expected one).",
     "A test body made to do less without losing an assertion (an early return, a smaller input, a mock that always agrees).",
     "A limit moved into a variable or another file, written in words, or on a line that does not name a limit.",
-    "An `if` changed from one condition to another; a changed `needs`, environment value or step that still runs but does less.",
+    "An `if` changed from one condition to another; a changed `needs`, an environment value that is not a flags value, or a step that still runs but does less.",
+    "A check narrowed by a bare filter word (`cargo test -- name`, `cargo test name`), by a test list that is shortened in the test file (a parametrised test given fewer cases), or by an action argument or flag that names no check word.",
+    "A flag that skips a version or platform check (`--ignore-rust-version`); it is not read as narrowing a test run.",
     "Rust: an assertion put under `if` inside a test; tests made by a macro of the repository's own.",
-    "Languages with no reader (TypeScript, shell tests, Markdown checklists): only the allow-list, limit and workflow rules apply to them.",
+    "Languages with no reader (TypeScript, shell tests, Markdown checklists): a test file is reported when deleted, or renamed so its runner no longer finds it (by its path: a test folder, or a name such as test_*, *_test.*, *.test.*, *.spec.*), and the allow-list, limit and workflow rules apply; assertions and skips inside it are not read.",
     "A test that never ran (a new test nobody wired in), and a check the repository's settings stop being required (the owner's settings).",
 ]
 

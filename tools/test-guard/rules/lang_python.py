@@ -4,8 +4,10 @@ A test is a function whose name starts with `test` (a method of a class is named
 Its assertions are `assert` statements and calls such as `self.assertEqual(...)`, `pytest.raises(...)`
 and `self.assertRaises(...)`, each as the parser writes it back (so spacing and quotes do not matter).
 Marks that loosen a test: a decorator that skips it or expects it to fail (`skip`, `skipIf`,
-`skipUnless`, `xfail`, `expectedFailure`), and a call of `pytest.skip` or `self.skipTest` in its
-body. An assertion is "guarded" when it sits under `if`, `try` or a conditional expression.
+`skipUnless`, `xfail`, `expectedFailure`), a call of `pytest.skip`, `pytest.importorskip`,
+`pytest.xfail` or `self.skipTest` in its body, `raise unittest.SkipTest(...)`, and `__test__ = False` in
+its class (the runner then collects none of its tests). An assertion is "guarded" when it sits under
+`if`, `try` or a conditional expression.
 Depends on: core.py (registers itself as the reader of `.py`; a file is a test file by its path:
 a test_*.py name or a tests folder).
 """
@@ -21,16 +23,29 @@ ASSERT_CALL = re.compile(r"(?:^|\.)(?:assert\w*|raises|warns|deprecated_call|app
 SKIP_NAME = re.compile(r"skip|xfail|expectedFailure", re.IGNORECASE)
 
 
+def _is_test_false(stmt: ast.stmt) -> bool:
+    """Is this statement `__test__ = False` (a class the runner does not collect)?"""
+    return (
+        isinstance(stmt, ast.Assign)
+        and any(isinstance(t, ast.Name) and t.id == "__test__" for t in stmt.targets)
+        and isinstance(stmt.value, ast.Constant)
+        and stmt.value.value is False
+    )
+
+
 class _Reader(ast.NodeVisitor):
     def __init__(self) -> None:
         self.units: dict[str, Unit] = {}
         self.scope: list[str] = []
         self.current: Unit | None = None
         self.guard = 0
+        self.not_collected: list[bool] = []
 
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
         self.scope.append(node.name)
+        self.not_collected.append(any(_is_test_false(stmt) for stmt in node.body))
         self.generic_visit(node)
+        self.not_collected.pop()
         self.scope.pop()
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
@@ -43,6 +58,8 @@ class _Reader(ast.NodeVisitor):
             text = ast.unparse(dec)
             if SKIP_NAME.search(text):
                 unit.marks.add(f"`@{text}`")
+        if any(self.not_collected):
+            unit.marks.add("`__test__ = False` on its class")
         unit.fingerprint = hashlib.sha256(
             "".join(ast.dump(stmt) for stmt in node.body).encode()
         ).hexdigest()
@@ -77,8 +94,14 @@ class _Reader(ast.NodeVisitor):
         func = ast.unparse(node.func)
         if ASSERT_CALL.search(func):
             self._record(ast.unparse(node))
-        elif self.current is not None and re.search(r"(?:^|\.)(?:skip|skipTest)$", func):
+        elif self.current is not None and re.search(r"(?:^|\.)(?:skip|skipTest|importorskip|xfail)$", func):
             self.current.marks.add(f"a call of `{func}`")
+        self.generic_visit(node)
+
+    def visit_Raise(self, node: ast.Raise) -> None:
+        text = ast.unparse(node.exc) if node.exc is not None else ""
+        if self.current is not None and re.match(r"(?:\w+\.)*SkipTest\b", text):
+            self.current.marks.add(f"`raise {text.split('(')[0]}`")
         self.generic_visit(node)
 
 
