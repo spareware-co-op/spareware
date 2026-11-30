@@ -36,13 +36,19 @@ name: Gate - all checks
 # own `gh`.
 
 on:
-  pull_request_target:
-    branches: [main]
+  pull_request:
+    branches: [proof/gate5-base]
     types: [opened, synchronize, reopened, edited, labeled, ready_for_review]
-  workflow_run:
-    # Every workflow name except this one (which begins with G): see the test that reads the workflow files.
-    workflows: ["[A-F]*", "[H-Z]*", "[a-z]*", "[0-9]*"]
-    types: [completed]
+  workflow_dispatch:
+    inputs:
+      sha:
+        required: true
+      conclusion:
+        required: false
+        default: ""
+      run_event:
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -54,11 +60,11 @@ permissions:
 jobs:
   judge:
     name: Judge the checks
-    if: github.event_name == 'pull_request_target' || github.event.workflow_run.name != 'Gate - all checks'
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:
-      group: all-checks-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
+      group: all-checks-${{ github.event.pull_request.head.sha || inputs.sha }}
       cancel-in-progress: false
     steps:
       # No `ref`: the default for these events is the default branch (main), which is the point.
@@ -71,11 +77,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
-          BASE: main
-          SHA: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
+          BASE: proof/gate5-base
+          SHA: ${{ github.event.pull_request.head.sha || inputs.sha }}
           PR: ${{ github.event.pull_request.number }}
-          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
-          RUN_EVENT: ${{ github.event.workflow_run.event }}
+          CONCLUSION: ${{ inputs.conclusion }}
+          RUN_EVENT: ${{ inputs.run_event }}
         run: |
           set -euo pipefail
           python3 -I tools/always-gate/gate.py --repo "$REPO" --sha "$SHA" --run-id "$RUN_ID" --base "$BASE" \
@@ -83,7 +89,7 @@ jobs:
 
   grace:
     name: Wait out the grace time
-    if: github.event_name == 'pull_request_target'
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:
@@ -96,7 +102,7 @@ jobs:
   late:
     name: Judge the checks again
     needs: grace
-    if: github.event_name == 'pull_request_target'
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:
@@ -112,7 +118,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
-          BASE: main
+          BASE: proof/gate5-base
           SHA: ${{ github.event.pull_request.head.sha }}
           PR: ${{ github.event.pull_request.number }}
         run: |
