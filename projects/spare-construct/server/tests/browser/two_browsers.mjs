@@ -7470,6 +7470,56 @@ check(
   plHolders.every((who) => who === 'nobody'),
   `once both pages have heard back, neither holds the wall claimed: her page let go of the claim it had asked for (held by: ${plHolders.join(', ')})`,
 );
+// The same pick asked for again: she picks the wall, clicks off and picks it again, and the page
+// hears back about the first claim and its release but not yet about the second. Clicking off now
+// must send a release for the second claim: the answer to the first one is not an answer to it.
+plHolding = true;
+await anna.mouse.click(plWall.x + plWall.width / 2, plWall.y + plWall.height / 2);
+await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+await anna.mouse.click(plWall.x + plWall.width / 2, plWall.y + plWall.height / 2);
+await anna.waitForFunction(() => window.spare.pending.filter((edit) => edit.cmd === 'element.claim').length === 2);
+// What the server sends back, in its order, up to its entry and its confirmation of the first release.
+const plSaid = (text) => (typeof text === 'string' ? JSON.parse(text) : {});
+const plReleased = (text) => {
+  const message = plSaid(text);
+  return message.t === 'entry' && message.entry.cmd === 'element.release' && message.entry.args.element === 'W-201';
+};
+const plConfirmed = () => {
+  const at = plHeld.findIndex(plReleased);
+  if (at < 0) return -1;
+  const counter = plSaid(plHeld[at]).entry.counter;
+  return plHeld.findIndex((text) => plSaid(text).t === 'ack' && plSaid(text).counter === counter);
+};
+const plDeadline = Date.now() + 60000;
+while ((plHeld.findIndex(plReleased) < 0 || plConfirmed() < 0) && Date.now() < plDeadline) await anna.waitForTimeout(100);
+check(plHeld.findIndex(plReleased) >= 0 && plConfirmed() >= 0, "the server answers her first claim and its release while her page is still holding what it sends");
+const plUpTo = Math.max(plHeld.findIndex(plReleased), plConfirmed()) + 1;
+for (const message of plHeld.splice(0, plUpTo)) plToPage(message);
+await anna.waitForFunction(() => window.spare.pending.length === 1);
+const plAgain = await anna.evaluate(() => ({
+  claimed: window.spare.claims.has('W-201'),
+  asked: window.spare.pending.map((edit) => `${edit.cmd} ${edit.args?.element ?? ''}`.trim()),
+}));
+check(
+  !plAgain.claimed && plAgain.asked.join(', ') === 'element.claim W-201',
+  `her page has heard back about the first claim and its release, and still waits for the second claim (it holds the wall claimed: ${plAgain.claimed}; waiting: ${plAgain.asked.join(', ') || 'nothing'})`,
+);
+await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+const plLeft = await anna.evaluate(() => window.spare.pending.map((edit) => `${edit.cmd} ${edit.args?.element ?? ''}`.trim()));
+check(
+  plLeft.join(', ') === 'element.claim W-201, element.release W-201',
+  `Anna clicks off with her second claim still waiting, and her page sends the release for it (waiting: ${plLeft.join(', ') || 'nothing'})`,
+);
+plHolding = false;
+for (const message of plHeld.splice(0)) plToPage(message);
+await anna.waitForFunction(() => window.spare.pending.length === 0);
+const plHeadAgain = await anna.evaluate(() => fetch('/api/projects/example-1').then((r) => r.json()).then((project) => project.head));
+for (const page of [anna, ben]) await page.waitForFunction((head) => window.spare.head >= head, plHeadAgain);
+const plHoldersAgain = await Promise.all([anna, ben].map((page) => page.evaluate(() => window.spare.claims.get('W-201')?.name ?? 'nobody')));
+check(
+  plHoldersAgain.every((who) => who === 'nobody'),
+  `once both pages have heard back, neither holds the wall claimed: the second claim was let go of too (held by: ${plHoldersAgain.join(', ')})`,
+);
 }
 await browser.close();
 console.log('\nThe browser checks passed.');
