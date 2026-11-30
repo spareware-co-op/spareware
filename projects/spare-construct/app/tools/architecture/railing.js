@@ -2,7 +2,7 @@
 
 import { register } from '../../core/registry.js';
 import { C, api, levelOf, modelUrl } from '../../core/state.js';
-import { STEPS_PER_MM, around, nearestMm, placementOf, refill, storedMm } from '../../core/shapes.js';
+import { STEPS_PER_MM, around, fillAgain, nearestMm, placementOf, storedMm } from '../../core/shapes.js';
 import { WORDS } from '../../core/channel.js';
 import { STEP_WORDS } from '../../core/undo.js';
 import { parametersTable, paramsFor, refreshSide } from '../../core/parameters.js';
@@ -88,7 +88,7 @@ function railingsView() {
 function railingsChanged(entry) {
   if (/^(railing|stair|level|view)\.|^edit\.(undo|redo)$/.test(entry.cmd)) C.railingsEpoch += 1;
   if (/^stair\./.test(entry.cmd)) {
-    for (const [id, piece] of C.elements) if (isRailing(piece.el)) refill(entry.target, C.elements, id, piece);
+    fillAgain(entry.target, C.elements, entry.seq, isRailing);
   }
 }
 

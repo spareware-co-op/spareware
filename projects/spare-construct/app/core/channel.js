@@ -190,7 +190,7 @@ function apply(entry, sent, got) {
   // their own records stay as they are: the log names only the wall that changed, so every wall
   // that reads records is asked of the server again (its `filled` holds the joints; this page
   // never works a join out), and the ones the change did not touch come back the same.
-  if (reads || (MEETS_WALLS.test(entry.cmd) && !movedNoWall)) fillAgain(entry.target, into);
+  if (reads || (MEETS_WALLS.test(entry.cmd) && !movedNoWall)) fillAgain(entry.target, into, entry.seq);
   if (reads && entry.target === C.model?.id) {
     C.paramsEpoch += 1;
     refreshSide();
