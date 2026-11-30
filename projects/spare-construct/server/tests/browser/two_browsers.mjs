@@ -8695,5 +8695,112 @@ await ben.locator('#qat [data-act="stackredo"]:not([aria-disabled="true"])').cli
 await until(gridNames, (names) => names.includes('EA') && names.includes('Ea'), 'the redo puts grid EA back');
 pass('undo and redo of grid EA leave Ea alone');
 
+console.log('\n   A wall filled before a wall that meets it comes');
+// A layered wall is built from the server's filling of its recipe, which holds its joints with the
+// walls it meets, and every entry that may change where walls meet has each wall a page holds filled
+// again. A page asks for a new wall's record and filling after the entry that makes it, and holds it
+// only once both have come: an entry applied meanwhile found it not yet held, so a wall that came to
+// meet its end left it as it was filled before (the rooms across levels section, on the kernel
+// engine: Anna's page kept RA-S as filled before RA-E met its end, and its body differed from the
+// server's). Here the server answers Anna's page's first ask for the filling of Ben's new wall SF-A
+// at once, and the answer is held while Ben draws SF-B to meet SF-A's end and her page applies that
+// entry. When the held answer comes, her page must fill SF-A again and build it as the server does,
+// with its joint at SF-B.
+{
+const sfShape = '/api/projects/example-1/models/arch-model/shape/SF-A?lod=0';
+const sfWithin = (promise, ms, label) =>
+  new Promise((done, failed) => {
+    const timer = setTimeout(() => failed(new Error(`FAILED: ${label}`)), ms);
+    promise.finally(() => clearTimeout(timer)).then(done, failed);
+  });
+let sfAsks = 0;
+let sfHeldHead = null;
+let sfSawAsk;
+const sfAsked = new Promise((saw) => {
+  sfSawAsk = saw;
+});
+let sfLetGo;
+const sfHeld = new Promise((go) => {
+  sfLetGo = go;
+});
+// The first ask is answered by the server at once, and the answer held; any later ask goes through.
+const sfHold = async (route) => {
+  sfAsks += 1;
+  if (sfAsks > 1) return route.continue();
+  const response = await route.fetch();
+  sfHeldHead = (await response.json()).head;
+  sfSawAsk();
+  await sfHeld;
+  return route.fulfill({ response });
+};
+for (const page of [anna, ben]) {
+  await page.keyboard.press('Escape');
+  await page.click('#browser [data-act="view"][data-a="l2"]');
+  await page.waitForSelector('#pv-canvas g.element[data-id="W-205"]');
+}
+await anna.route('**/filled/SF-A', sfHold);
+const sfDraw = (element, start, end) =>
+  ben.evaluate(
+    ([id, from, to]) => window.spare.edit('wall.draw', { element: id, type: 'wall-concrete-200', level: '2', start: from, end: to, height: '2700 mm' }),
+    [element, start, end],
+  );
+const sfSeqOnBen = (element) =>
+  ben.waitForFunction((id) => window.spare.elements.get(id)?.seq, element).then((handle) => handle.jsonValue());
+await sfDraw('SF-A', ['30000', '26000'], ['34000', '26000']);
+const sfA = await sfSeqOnBen('SF-A');
+await sfWithin(sfAsked, 30000, "Ben draws SF-A: Anna's page asks for its filling, and the server's answer is held");
+pass(`Ben draws SF-A (entry ${sfA}): the server fills it for Anna's page at entry ${sfHeldHead}, and that answer is held`);
+await sfDraw('SF-B', ['34000', '26000'], ['34000', '29000']);
+const sfB = await sfSeqOnBen('SF-B');
+await anna.waitForFunction((seq) => window.spare.head >= seq, sfB);
+const sfWhile = await anna.evaluate(() => window.spare.elements.has('SF-A'));
+check(
+  sfHeldHead < sfB && !sfWhile,
+  `Ben draws SF-B to meet SF-A's end (entry ${sfB}), and Anna's page applies it while SF-A's filling, from entry ${sfHeldHead}, is held (her page holds SF-A: ${sfWhile})`,
+);
+sfLetGo();
+// Every entry applied, and SF-A built from a filling no ask is still out for.
+await anna.waitForFunction(() => [...window.spare.applying.values()].every((seqs) => seqs.size === 0));
+await anna.waitForFunction(() => {
+  const piece = window.spare.elements.get('SF-A');
+  return piece?.shape && !piece.stale && !piece.filling;
+});
+const sfFilled = await anna.evaluate(() => window.spare.elements.get('SF-A').fill?.head);
+check(
+  sfFilled >= sfB,
+  `when the held answer comes, Anna's page fills SF-A again: it is built from the server's filling at entry ${sfFilled}, not before SF-B's entry ${sfB} (asks for its filling: ${sfAsks})`,
+);
+// The server's body of SF-A, once it has built it with its joint at SF-B, is the one her page built.
+const sfBody = () => anna.evaluate(() => window.spare.elements.get('SF-A')?.shape?.body);
+const sfServer = () => anna.evaluate((url) => fetch(url).then((r) => (r.ok ? r.json() : null)), sfShape);
+let sfSame = null;
+for (let tries = 0; tries < 80 && !sfSame?.same; tries += 1) {
+  const [here, stored] = [await sfBody(), await sfServer()];
+  const server = stored?.built?.result?.shape;
+  sfSame = { same: Boolean(here) && here === server?.body, here, server: server?.body, serverBounds: server?.bounds };
+  if (!sfSame.same) await anna.waitForTimeout(100);
+}
+const sfBounds = await anna.evaluate(() => window.spare.elements.get('SF-A')?.shape?.bounds);
+check(
+  sfSame.same,
+  `Anna's page builds SF-A as the server does, its joint at SF-B included${sfSame.same ? '' : ` (here ${sfSame.here}, ${JSON.stringify(sfBounds)}; server ${sfSame.server}, ${JSON.stringify(sfSame.serverBounds)})`}`,
+);
+await anna.unroute('**/filled/SF-A', sfHold);
+await ben.waitForTimeout(1500);
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  const mismatched = await page.evaluate(() => window.spare.mismatches);
+  if (mismatched.length) console.log(`      bodies that differ on ${name}'s page: ${JSON.stringify(mismatched).slice(0, 4000)}`);
+  check(mismatched.length === 0, `every body ${name}'s page built, SF-A's and SF-B's included, matches the server's`);
+}
+await ben.evaluate(() => {
+  window.spare.edit('element.delete', { element: 'SF-B' });
+  window.spare.edit('element.delete', { element: 'SF-A' });
+});
+for (const page of [anna, ben]) {
+  await page.waitForFunction(() => !window.spare.elements.has('SF-A') && !window.spare.elements.has('SF-B'));
+}
+pass('Ben deletes the two walls, and both pages let them go');
+}
+
 await browser.close();
 console.log('\nThe browser checks passed.');
