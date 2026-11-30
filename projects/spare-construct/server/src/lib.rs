@@ -11,6 +11,8 @@ pub mod plan;
 pub mod recent;
 pub mod replay;
 pub mod report;
+pub mod scene_cells;
+pub mod scene_display;
 pub mod section;
 pub mod seed;
 pub mod service;

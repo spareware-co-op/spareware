@@ -234,6 +234,8 @@ fn all_routes(app: Shared) -> Router {
         )
         .route("/ws/{project}", get(ws::upgrade))
         .merge(crate::report::routes())
+        .merge(crate::scene_cells::routes())
+        .merge(crate::scene_display::routes())
         .with_state(app)
 }
 
@@ -365,7 +367,7 @@ async fn page() -> Html<&'static str> {
 const JAVASCRIPT: (header::HeaderName, &str) = (header::CONTENT_TYPE, "text/javascript");
 const CSS: (header::HeaderName, &str) = (header::CONTENT_TYPE, "text/css");
 /// A record is named by its hash, so it never changes and the browser may keep it for ever.
-const FOREVER: (header::HeaderName, &str) = (
+pub(crate) const FOREVER: (header::HeaderName, &str) = (
     header::CACHE_CONTROL,
     "private, max-age=31536000, immutable",
 );

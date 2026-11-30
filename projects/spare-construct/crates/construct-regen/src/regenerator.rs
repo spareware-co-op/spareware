@@ -1029,6 +1029,14 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
             };
         }
         let made = self.make(&edition, &inputs);
+        // Where regeneration seated it, kept in the row so that a view of the model need not
+        // work it out again; an element that did not build has no seat.
+        let seated = inputs
+            .placement
+            .as_ref()
+            .ok()
+            .copied()
+            .filter(|_| made.is_ok());
         let placed = inputs.placed;
         let (result, cells, body) = match made {
             // An element on no level has a shape and no place in any plan.
@@ -1060,6 +1068,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
             edition,
             level: placed.level.clone(),
             elevation: placed.elevation,
+            placement: seated,
             cells,
             result,
         };
