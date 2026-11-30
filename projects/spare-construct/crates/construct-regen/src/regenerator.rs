@@ -169,8 +169,6 @@ pub struct Regenerator<K: Kv, F: FileStore> {
     kept: Mutex<Kept>,
     /// The tools' room bounding defaults rooms are found with ([`Regenerator::with_bounds`]).
     bounds: Bounds,
-    /// The projects whose display index is being built from their built rows.
-    indexing: display_index::Indexing,
 }
 
 impl<K: Kv, F: FileStore> Regenerator<K, F> {
@@ -184,14 +182,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
             geometry,
             kept: Mutex::new(Kept::default()),
             bounds: Bounds::NONE,
-            indexing: display_index::Indexing::default(),
         }
-    }
-
-    /// Which projects' display indexes are being built now ([`display_index::Indexing`]).
-    #[must_use]
-    pub fn indexing(&self) -> &display_index::Indexing {
-        &self.indexing
     }
 
     /// The same regenerator, finding rooms among the elements that bound them by `bounds`: the

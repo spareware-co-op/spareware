@@ -4,54 +4,65 @@
 //! What it promises:
 //! - [`write`] puts one row for each distinct display a built row names, and [`clear`] deletes
 //!   exactly the rows a built row's displays would have written. The regenerator calls them in the
-//!   transaction that writes or replaces the built row and in the one that deletes it, so the
-//!   index and the rows cannot disagree: either both are committed or neither is. Nothing else
-//!   writes the table but [`build`], which makes it from the built rows. A failed build names no
-//!   display and writes none; a rebuild of a project clears the table with the other derived
-//!   tables ([`construct_model::keys::list::derived`]).
-//! - The index is complete only if every built row was written with it, and only a server that
+//!   transaction that writes or replaces the built row and in the one that deletes it, so a row
+//!   the regenerator wrote is never without its index rows: either both are committed or neither
+//!   is. A failed build names no display and writes none; a rebuild of a project clears the
+//!   table with the other derived tables ([`construct_model::keys::list::derived`]).
+//! - The index is complete only for built rows that were written with it, and only a server that
 //!   writes it can say so. So a project's [`Place::ShownVersion`] row holds the version of the
 //!   index's rows and how far regeneration had got ([`Marker`]), and [`advance`] moves it with the
 //!   regeneration cursor in the same transaction. [`ready`] trusts the index only while the row
-//!   has this [`VERSION`] and the cursor is where the row says: a store whose rows were made
-//!   before the index existed (an upgrade in place, a backup taken before), a pass run by a
-//!   server that does not keep the index (the cursor moves, the row does not), and a rollout
-//!   where such a server ran the first step are all found by that, whenever they are found,
-//!   and not only at start. Nothing the index's rows say is believed past that.
-//! - [`build`] makes the index from the built rows in one transaction that also holds the
-//!   regeneration cursor, so a pass that commits meanwhile makes one of the two start again, and
-//!   gives up after a few tries with an error, leaving the index as it was. [`build_missing`] does
-//!   it for each project in turn and reports each, so one project that cannot be built (a store
-//!   that stays busy, a built row that cannot be read) never stops the others. [`Indexing`] keeps
-//!   two builders of one project from running at once.
+//!   has this [`VERSION`] and the cursor is where the row says. Otherwise [`named`] answers from
+//!   the built rows, as it did before the index: slowly, and right.
+//! - [`build`] makes the index of a project whose rows were made before it, in chunks: each chunk
+//!   is one small transaction that reads some built rows and writes their index rows (a pass that
+//!   rewrites one of them meanwhile makes that chunk, and only it, start again), and a last small
+//!   transaction reads the cursor and writes the marker. Between the two, index rows no built row
+//!   stands behind are deleted, a chunk at a time. An element a pass rebuilds meanwhile has
+//!   written its own rows already. A build never holds a project for long and never exceeds a
+//!   store's transaction size, however big the project.
+//! - [`Sweeper`] is what a server runs, one at a time, in the background: it builds the index of
+//!   each project that lacks one, makes a project that fails wait longer each time (doubling, to
+//!   an hour) and says what changed for a project, once, never what stayed the same.
 //! - [`check`] compares the index with the built rows, pair by pair and record by record, for
 //!   `Regenerator::verify`.
 //! - [`names`] answers whether any built row of a document names a display, from the rows of that
 //!   display alone. What it reads is as many small rows as there are elements sharing the display
-//!   (every door of one type, one), not every built row of the document. The store's [`Reader`]
-//!   has no read that stops after the first row (only whole ranges), so a display shared by many
+//!   (every door of one type), not every built row of the document. The store's [`Reader`] has no
+//!   read that stops after the first row (only whole ranges), so a display shared by many
 //!   elements reads them all; each is a key and a record hash, and a browser asks once for each
 //!   display, so what a whole model costs is its elements' displays read once between them.
 //!
 //! A row is `<document>/<display>/<element>`, valued with the record hash the element was built
 //! from, as an area row is, so a reader of the store can see which record it came from.
 //!
+//! Rows an older server left (it rebuilds a project from nothing and knows nothing of this table)
+//! are not found by anything here: after any rollback, a roll forward runs `spare-server
+//! regenerate`, which clears them (FORMAT.md).
+//!
 //! Depends on construct-model's rows and keys and kit-store. Nothing here is interim.
 
 use construct_model::keys::{Place, list};
 use construct_model::rows::{BuiltElement, BuiltResult, Project};
 use kit_core::Id;
-use kit_store::{Kv, Reader, StoreError, Txn, from_row, read_row, scan_rows, to_row};
+use kit_store::{Key, Kv, Reader, StoreError, Txn, from_row, read_row, scan_rows, to_row};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
-/// The version of the index's rows. Rows written under another version are not trusted: the index
-/// is made again from the built rows.
+/// The version of the index's rows. A marker of another version is not trusted.
 pub const VERSION: u32 = 1;
 
-/// The most tries at making the index while passes of the regenerator keep committing.
+/// How many built rows one chunk of a build reads and indexes.
+pub const CHUNK: usize = 500;
+
+/// The most tries at one chunk, or at the last transaction, while passes keep committing.
 const TRIES: usize = 8;
+
+/// How long a project that failed waits before it is tried again, the first time, and the most
+/// that doubling takes it to.
+const FIRST_WAIT: Duration = Duration::from_secs(30);
+const LONGEST_WAIT: Duration = Duration::from_secs(3600);
 
 /// What a project's [`Place::ShownVersion`] row holds: the version of the index's rows, and the
 /// regeneration cursor they were complete at.
@@ -80,14 +91,14 @@ fn place(project: &Id, document: &Id, display: &Id, element: &Id) -> Place {
     }
 }
 
-fn marker_key(project: &Id) -> kit_store::Key {
+fn marker_key(project: &Id) -> Key {
     Place::ShownVersion {
         project: project.clone(),
     }
     .key()
 }
 
-fn cursor_key(project: &Id) -> kit_store::Key {
+fn cursor_key(project: &Id) -> Key {
     Place::Regenerated {
         project: project.clone(),
     }
@@ -183,7 +194,27 @@ pub async fn ready<R: Reader>(reader: &mut R, project: &Id) -> Result<bool, Stor
         }))
 }
 
-/// Whether any built row of `document` names `display`.
+/// Whether any built row of `document` names `display`, from the index of the project when it is
+/// [`ready`], and else from the built rows themselves, as it was answered before the index: every
+/// built row of the document is read, so it is slow, and it is right. It starts no build.
+///
+/// # Errors
+///
+/// A [`StoreError`] when the store fails.
+pub async fn named<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    document: &Id,
+    display: &Id,
+) -> Result<bool, StoreError> {
+    if ready(reader, project).await? {
+        return names(reader, project, document, display).await;
+    }
+    let built: Vec<BuiltElement> = scan_rows(reader, &list::built(project, document)).await?;
+    Ok(built.iter().any(|row| shown(row).contains(display)))
+}
+
+/// Whether any built row of `document` names `display`, from the index alone.
 ///
 /// # Errors
 ///
@@ -200,36 +231,120 @@ pub async fn names<R: Reader>(
         .is_empty())
 }
 
-/// Makes the index of `project` from its built rows in `txn`, replacing every row it held, and
-/// marks it at the cursor. The cursor is written back as it was read, so a pass that commits
-/// before `txn` does makes the store refuse one of the two ([`StoreError::Conflict`]). Returns
-/// how many built rows it listed.
-///
-/// # Errors
-///
-/// A [`StoreError`] when the store fails or a built row cannot be read.
-pub async fn build_in<T: Txn>(txn: &mut T, project: &Id) -> Result<usize, StoreError> {
+/// What a build did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stats {
+    /// How many built rows it found.
+    pub rows: usize,
+    /// How many chunks it indexed.
+    pub chunks: usize,
+    /// How many index rows it deleted because no built row names their display any more.
+    pub stale: usize,
+    /// How many times a chunk, or the last transaction, was refused for a conflict and run again.
+    pub retries: usize,
+}
+
+/// Tries `attempt` until it is not refused for a conflict, at most [`TRIES`] times.
+async fn retried<T, Fut: std::future::Future<Output = Result<T, StoreError>>>(
+    retries: &mut usize,
+    mut attempt: impl FnMut() -> Fut,
+) -> Result<T, StoreError> {
+    for _ in 0..TRIES {
+        match attempt().await {
+            Err(StoreError::Conflict) => *retries = retries.saturating_add(1),
+            done => return done,
+        }
+    }
+    Err(StoreError::Unavailable(
+        "this project is being regenerated too often to index its displays".to_owned(),
+    ))
+}
+
+/// The index rows of the current built rows under `keys`, written in `txn`. A row that is gone is
+/// passed over.
+async fn index_rows<T: Txn>(txn: &mut T, project: &Id, keys: &[Key]) -> Result<(), StoreError> {
+    for key in keys {
+        let Some(value) = txn.get(key).await? else {
+            continue;
+        };
+        let Some(Place::Built {
+            document, element, ..
+        }) = Place::parse(key)
+        else {
+            return Err(StoreError::Damaged(format!("{key} is not a built row")));
+        };
+        let row: BuiltElement = from_row(&value)?;
+        write(txn, project, &document, &element, &row).await?;
+    }
+    Ok(())
+}
+
+/// One chunk, in one transaction. A pass that rewrote one of its built rows since this
+/// transaction began deleted or wrote the same index rows, so the commit conflicts.
+async fn index_chunk<K: Kv>(kv: &K, project: &Id, keys: &[Key]) -> Result<(), StoreError> {
+    let mut txn = kv.begin().await?;
+    if let Err(e) = index_rows(&mut txn, project, keys).await {
+        let _ = txn.rollback().await;
+        return Err(e);
+    }
+    txn.commit().await
+}
+
+/// One chunk of index rows, in one transaction: each that no built row stands behind (its element
+/// has no built row, or its row does not name the display) is deleted. Returns how many. A pass
+/// that makes the row true meanwhile wrote the same key, so the commit conflicts.
+async fn prune_chunk<K: Kv>(kv: &K, project: &Id, keys: &[Key]) -> Result<usize, StoreError> {
+    let mut txn = kv.begin().await?;
+    let mut deleted = 0_usize;
+    for key in keys {
+        let Some(Place::Shown {
+            document,
+            display,
+            element,
+            ..
+        }) = Place::parse(key)
+        else {
+            let _ = txn.rollback().await;
+            return Err(StoreError::Damaged(format!("{key} is not an index row")));
+        };
+        let built = Place::Built {
+            project: project.clone(),
+            document,
+            element,
+        };
+        let named = match txn.get(&built.key()).await {
+            Ok(Some(value)) => match from_row::<BuiltElement>(&value) {
+                Ok(row) => shown(&row).contains(&display),
+                Err(e) => {
+                    let _ = txn.rollback().await;
+                    return Err(e);
+                }
+            },
+            Ok(None) => false,
+            Err(e) => {
+                let _ = txn.rollback().await;
+                return Err(e);
+            }
+        };
+        if !named {
+            txn.delete(key.clone()).await?;
+            deleted = deleted.saturating_add(1);
+        }
+    }
+    txn.commit().await?;
+    Ok(deleted)
+}
+
+/// The last transaction: marks the index complete at the cursor. The cursor is written back as it
+/// was read, so a pass that commits first makes this commit conflict and run again.
+async fn mark<K: Kv>(kv: &K, project: &Id) -> Result<(), StoreError> {
+    let mut txn = kv.begin().await?;
     let cursor = cursor_key(project);
     let held = txn.get(&cursor).await?;
     let through: u64 = match &held {
         Some(bytes) => from_row(bytes)?,
         None => 0,
     };
-    for (key, _) in txn.scan(&list::shown_all(project)).await? {
-        txn.delete(key).await?;
-    }
-    let mut listed = 0_usize;
-    for (key, value) in txn.scan(&list::built_all(project)).await? {
-        let Some(Place::Built {
-            document, element, ..
-        }) = Place::parse(&key)
-        else {
-            return Err(StoreError::Damaged(format!("{key} is not a built row")));
-        };
-        let row: BuiltElement = from_row(&value)?;
-        write(txn, project, &document, &element, &row).await?;
-        listed = listed.saturating_add(1);
-    }
     let marker = Marker {
         version: VERSION,
         through,
@@ -238,110 +353,159 @@ pub async fn build_in<T: Txn>(txn: &mut T, project: &Id) -> Result<usize, StoreE
     if let Some(held) = held {
         txn.put(cursor, held).await?;
     }
-    Ok(listed)
+    txn.commit().await
 }
 
-/// Makes the index of `project` from its built rows unless it is [`ready`]. True when it did.
+/// Makes the index of `project` from its built rows, in chunks of `chunk` rows, unless it is
+/// [`ready`]. Nothing when it was ready.
 ///
 /// # Errors
 ///
 /// A [`StoreError`] when the store fails or a built row cannot be read, or when passes of the
-/// regenerator kept committing through every try ([`StoreError::Unavailable`]). The index is then
-/// as it was.
-pub async fn build<K: Kv>(kv: &K, project: &Id) -> Result<bool, StoreError> {
-    for _ in 0..TRIES {
-        let mut txn = kv.begin().await?;
-        if ready(&mut txn, project).await? {
-            txn.rollback().await?;
-            return Ok(false);
-        }
-        if let Err(e) = build_in(&mut txn, project).await {
-            let _ = txn.rollback().await;
-            return Err(e);
-        }
-        match txn.commit().await {
-            Ok(()) => return Ok(true),
-            Err(StoreError::Conflict) => {}
-            Err(e) => return Err(e),
-        }
+/// regenerator kept committing through every try at one chunk ([`StoreError::Unavailable`]).
+/// What was indexed stays, and the marker is not written.
+pub async fn build_with<K: Kv>(
+    kv: &K,
+    project: &Id,
+    chunk: usize,
+) -> Result<Option<Stats>, StoreError> {
+    let mut snapshot = kv.snapshot().await?;
+    if ready(&mut snapshot, project).await? {
+        return Ok(None);
     }
-    Err(StoreError::Unavailable(
-        "this project is being regenerated too often to index its displays".to_owned(),
-    ))
-}
-
-/// The projects whose index is being built now, so that two requests, or a request and the
-/// server's own sweep, do not each scan every built row of one project. Clones share the set.
-#[derive(Clone, Default)]
-pub struct Indexing(Arc<Mutex<BTreeSet<Id>>>);
-
-/// The right to build one project's index, given back when it is dropped.
-pub struct Busy {
-    set: Arc<Mutex<BTreeSet<Id>>>,
-    project: Id,
-}
-
-impl Indexing {
-    /// The right to build `project`'s index, or nothing when someone holds it.
-    #[must_use]
-    pub fn begin(&self, project: &Id) -> Option<Busy> {
-        let mut set = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        set.insert(project.clone()).then(|| Busy {
-            set: self.0.clone(),
-            project: project.clone(),
-        })
+    let keys: Vec<Key> = snapshot
+        .scan(&list::built_all(project))
+        .await?
+        .into_iter()
+        .map(|(key, _)| key)
+        .collect();
+    drop(snapshot);
+    let mut stats = Stats {
+        rows: keys.len(),
+        chunks: 0,
+        stale: 0,
+        retries: 0,
+    };
+    for part in keys.chunks(chunk.max(1)) {
+        retried(&mut stats.retries, || index_chunk(kv, project, part)).await?;
+        stats.chunks = stats.chunks.saturating_add(1);
     }
-}
-
-impl Drop for Busy {
-    fn drop(&mut self) {
-        self.set
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&self.project);
+    // What the index holds that no built row stands behind (rows an older server left, a row of
+    // an element it removed) goes, a chunk at a time, before the index is marked complete.
+    let mut snapshot = kv.snapshot().await?;
+    let held: Vec<Key> = snapshot
+        .scan(&list::shown_all(project))
+        .await?
+        .into_iter()
+        .map(|(key, _)| key)
+        .collect();
+    drop(snapshot);
+    for part in held.chunks(chunk.max(1)) {
+        let deleted = retried(&mut stats.retries, || prune_chunk(kv, project, part)).await?;
+        stats.stale = stats.stale.saturating_add(deleted);
     }
+    retried(&mut stats.retries, || mark(kv, project)).await?;
+    Ok(Some(stats))
 }
 
-/// What [`build_missing`] did for one project.
-#[derive(Debug)]
-pub enum Made {
-    /// It had no usable index and has one now.
-    Built,
-    /// It had one.
-    AlreadyBuilt,
-    /// Another builder holds it; nothing was done.
-    InFlight,
-    /// It could not be built: the store failed, stayed busy, or a built row cannot be read. Its
-    /// index is as it was.
-    Failed(StoreError),
-}
-
-/// Makes the index of every project that lacks one ([`build`]), one project at a time, and says
-/// what happened to each. A project that fails is reported and the rest go on.
+/// [`build_with`] in chunks of [`CHUNK`].
 ///
 /// # Errors
 ///
-/// A [`StoreError`] when the list of projects cannot be read.
-pub async fn build_missing<K: Kv>(
-    kv: &K,
-    indexing: &Indexing,
-) -> Result<Vec<(Id, Made)>, StoreError> {
-    let mut snapshot = kv.snapshot().await?;
-    let projects: Vec<Project> = scan_rows(&mut snapshot, &list::projects()).await?;
-    let mut made = Vec::new();
-    for project in projects {
-        let Some(_busy) = indexing.begin(&project.id) else {
-            made.push((project.id, Made::InFlight));
-            continue;
-        };
-        let did = match build(kv, &project.id).await {
-            Ok(true) => Made::Built,
-            Ok(false) => Made::AlreadyBuilt,
-            Err(e) => Made::Failed(e),
-        };
-        made.push((project.id, did));
+/// As [`build_with`].
+pub async fn build<K: Kv>(kv: &K, project: &Id) -> Result<Option<Stats>, StoreError> {
+    build_with(kv, project, CHUNK).await
+}
+
+/// What changed for a project in one [`Sweeper::sweep`]. Only changes are reported.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Change {
+    /// The project has an index it did not have (built here, or by another server).
+    Built(Id),
+    /// The project could not be built, and this is why (not reported again while it is the same).
+    Failing(Id, String),
+}
+
+/// What one project that failed is waiting for.
+struct Failing {
+    message: String,
+    wait: Duration,
+    retry_at: Duration,
+    attempts: u32,
+}
+
+/// What a server runs in the background, one at a time: each sweep builds the index of every
+/// project that lacks one, except those still waiting after a failure. A project that fails waits
+/// [`FIRST_WAIT`], then twice as long each time, to [`LONGEST_WAIT`].
+#[derive(Default)]
+pub struct Sweeper {
+    failing: BTreeMap<Id, Failing>,
+}
+
+impl Sweeper {
+    /// One pass over every project at time `now` (any clock that only moves forward, as a
+    /// duration since some start).
+    ///
+    /// # Errors
+    ///
+    /// A [`StoreError`] when the list of projects cannot be read.
+    pub async fn sweep<K: Kv>(&mut self, kv: &K, now: Duration) -> Result<Vec<Change>, StoreError> {
+        let mut snapshot = kv.snapshot().await?;
+        let projects: Vec<Project> = scan_rows(&mut snapshot, &list::projects()).await?;
+        drop(snapshot);
+        let mut changes = Vec::new();
+        for project in projects {
+            let id = project.id;
+            if self.failing.get(&id).is_some_and(|f| now < f.retry_at) {
+                continue;
+            }
+            let held = self.failing.remove(&id);
+            match build(kv, &id).await {
+                Ok(built) => {
+                    if built.is_some() || held.is_some() {
+                        changes.push(Change::Built(id));
+                    }
+                }
+                Err(e) => {
+                    let message = e.to_string();
+                    let (wait, attempts, told) = match &held {
+                        Some(f) => (
+                            f.wait.saturating_mul(2).min(LONGEST_WAIT),
+                            f.attempts.saturating_add(1),
+                            f.message == message,
+                        ),
+                        None => (FIRST_WAIT, 1, false),
+                    };
+                    if !told {
+                        changes.push(Change::Failing(id.clone(), message.clone()));
+                    }
+                    self.failing.insert(
+                        id,
+                        Failing {
+                            message,
+                            wait,
+                            retry_at: now.saturating_add(wait),
+                            attempts,
+                        },
+                    );
+                }
+            }
+        }
+        Ok(changes)
     }
-    Ok(made)
+
+    /// How long `project` waits after its last failure before it is tried again; none when it is
+    /// not failing.
+    #[must_use]
+    pub fn wait_of(&self, project: &Id) -> Option<Duration> {
+        self.failing.get(project).map(|f| f.wait)
+    }
+
+    /// How many times in a row `project` has failed to build; 0 when it is not failing.
+    #[must_use]
+    pub fn attempts_of(&self, project: &Id) -> u32 {
+        self.failing.get(project).map_or(0, |f| f.attempts)
+    }
 }
 
 /// Whether the index of `project` is exactly what its built rows give: marked, one row for each
@@ -356,7 +520,7 @@ pub async fn check<R: Reader>(reader: &mut R, project: &Id) -> Result<(), String
     if !ready(reader, project).await.map_err(fault)? {
         return Err(
             "the display index is not built (spare-server regenerate makes it, and \
-                    the server makes it when it finds it missing)"
+                    the server makes it in the background)"
                 .to_owned(),
         );
     }
