@@ -25,11 +25,11 @@ mod support;
 use construct_model::geometry::{
     Bounds, Built, Display, Edition, FaceName, Geometry, GeometryError, Mesh, Recipe,
 };
-use construct_model::rows::BuiltResult;
+use construct_model::rows::{BuiltElement, BuiltResult};
 use construct_regen::regenerator::Regenerator;
 use kit_core::Id;
 use kit_store::memory::{Memory, MemoryFiles};
-use kit_store::{Kv, Scope};
+use kit_store::{Kv, Prefix, Reader, Scope, from_row};
 use kit_sync::read_log;
 use serde_json::Value;
 use spare_server::seed::seed;
@@ -105,21 +105,42 @@ impl Geometry for Prisms {
 
 /// The store's keys with what can't match taken out: hashes of shapes, the cells they cover, random
 /// client IDs and log
-/// numbers, which move with when a checkpoint happened to land.
-fn layout(store: &Memory) -> BTreeSet<String> {
+/// numbers, which move with when a checkpoint happened to land. The display index keeps its
+/// document and element and loses only the display's hash, so the two stores must index the same
+/// elements, except those in `unbuilt`, which a generator may fail to build and so name no display.
+fn layout(store: &Memory, unbuilt: &BTreeSet<String>) -> BTreeSet<String> {
     let mut tables = BTreeSet::new();
     for key in store.keys() {
         let parts: Vec<&str> = key.split('/').collect();
-        // The display index (`shown`) is keyed by the displays' hashes, and which elements have a
-        // display at all is the generator's to say (this one cannot build a grid line, which has
-        // no side, so its row names none), so the index goes with the displays.
+        if let [project, "shown", document, _display, element] = parts[..] {
+            if !unbuilt.contains(&format!("{project}/{document}/{element}")) {
+                tables.insert(format!("{project}/shown/{document}/{element}"));
+            }
+            continue;
+        }
         let keep = match parts.get(1) {
-            Some(&"body" | &"display" | &"shown" | &"area" | &"client" | &"log") => 2,
+            Some(&"body" | &"display" | &"area" | &"client" | &"log") => 2,
             _ => parts.len(),
         };
         tables.insert(parts[..keep].join("/"));
     }
     tables
+}
+
+/// The elements (as `project/document/element`) whose built row says the build failed.
+async fn unbuilt_in(store: &Memory) -> BTreeSet<String> {
+    let mut snapshot = store.snapshot().await.unwrap();
+    let mut failed = BTreeSet::new();
+    for (key, value) in snapshot.scan(&Prefix::everything()).await.unwrap() {
+        let parts: Vec<&str> = key.as_str().split('/').collect();
+        if let [project, "built", document, element] = parts[..] {
+            let row: BuiltElement = from_row(&value).unwrap();
+            if matches!(row.result, BuiltResult::Failed { .. }) {
+                failed.insert(format!("{project}/{document}/{element}"));
+            }
+        }
+    }
+    failed
 }
 
 async fn edits(store: &Memory, project: &str) -> Vec<Value> {
@@ -202,7 +223,13 @@ async fn a_second_generator_runs_the_whole_server_and_changes_only_the_shapes() 
             "{project}"
         );
     }
-    assert_eq!(layout(&store), layout(&plain));
+    let mut unbuilt = unbuilt_in(&store).await;
+    unbuilt.extend(unbuilt_in(&plain).await);
+    assert!(
+        unbuilt.iter().all(|element| element.contains("/GL-")),
+        "only grid lines fail to build: {unbuilt:?}"
+    );
+    assert_eq!(layout(&store, &unbuilt), layout(&plain, &unbuilt));
     let plain_bodies = plain.keys().iter().filter(|k| k.contains("/body/")).count();
     let bodies = store.keys().iter().filter(|k| k.contains("/body/")).count();
     assert_ne!((plain_bodies, bodies), (0, 0));

@@ -284,7 +284,8 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
 
     /// Builds each element's recipe again and compares it with what is stored, bytes included.
     /// Returns how many shapes it checked: types and the parameter table have none, and are
-    /// passed over. A mismatch here is the failure checkpoints look for.
+    /// passed over. A mismatch here is the failure checkpoints look for. It also compares the
+    /// display index with the built rows ([`display_index::check`]).
     ///
     /// # Errors
     ///
@@ -363,6 +364,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
             }
             checked = checked.saturating_add(1);
         }
+        display_index::check(&mut snapshot, project).await?;
         Ok(checked)
     }
 
@@ -547,6 +549,11 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
         if through >= head {
             self.keep_walls(project, through, std::mem::take(walls));
             return Ok(None);
+        }
+        // From the start of the log every built row is written with its display index rows, so
+        // the index is complete from this step on. From anywhere else it is not known to be.
+        if through == 0 {
+            display_index::mark(txn, project).await?;
         }
         let to = head.min(through.saturating_add(BATCH));
         let entries = read_log(txn, &scope, through, to).await?;
@@ -1559,6 +1566,10 @@ fn held_now(
 async fn clear<T: Txn>(txn: &mut T, project: &Id) -> Result<(), StoreError> {
     let mut keys = vec![
         Place::Regenerated {
+            project: project.clone(),
+        }
+        .key(),
+        Place::ShownVersion {
             project: project.clone(),
         }
         .key(),

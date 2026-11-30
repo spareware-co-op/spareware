@@ -134,6 +134,14 @@ async fn serve(app: Shared, kv: Tikv) -> Result<(), String> {
         .apply_people(&app.settings.people)
         .await
         .map_err(plain)?;
+    // A store made before the display index existed has built rows and no index: make it before
+    // answering, so the display route never has to say "not found" for a display that is there.
+    for project in construct_regen::display_index::build_missing(&kv)
+        .await
+        .map_err(plain)?
+    {
+        println!("{project}: display index built");
+    }
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(COLLECT_EVERY).await;

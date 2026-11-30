@@ -37,6 +37,13 @@ pub enum Place {
         /// The project.
         project: Id,
     },
+    /// The version of the display index (`Shown`) a project's rows were last written complete
+    /// under, a whole number. A project whose regeneration has begun and which has no such row,
+    /// or an older one, has rows that may name displays the index lacks. Derived.
+    ShownVersion {
+        /// The project.
+        project: Id,
+    },
     /// Which elements touch a 5 m cell of a level, so a browser loads only what is in view. Derived.
     Area {
         /// The project.
@@ -215,6 +222,7 @@ impl Place {
                 element,
             } => in_project(project).table("built", &[document.as_str(), element.as_str()]),
             Self::Regenerated { project } => in_project(project).table("regenerated", &[]),
+            Self::ShownVersion { project } => in_project(project).table("shownversion", &[]),
             Self::Area {
                 project,
                 document,
@@ -356,6 +364,7 @@ impl Place {
                 element: id(element)?,
             },
             ["regenerated"] => Self::Regenerated { project },
+            ["shownversion"] => Self::ShownVersion { project },
             ["area", document, level, x, y, element] => Self::Area {
                 project,
                 document: id(document)?,
@@ -427,6 +436,16 @@ pub mod list {
     #[must_use]
     pub fn built(project: &Id, document: &Id) -> Prefix {
         in_project(project).table_prefix("built", &[document.as_str()])
+    }
+    /// What regeneration made of every element of a project, in every document.
+    #[must_use]
+    pub fn built_all(project: &Id) -> Prefix {
+        in_project(project).table_prefix("built", &[])
+    }
+    /// Every display index row of a project, in every document.
+    #[must_use]
+    pub fn shown_all(project: &Id) -> Prefix {
+        in_project(project).table_prefix("shown", &[])
     }
     /// The elements of a document whose built rows name one display.
     #[must_use]
@@ -568,6 +587,21 @@ mod tests {
         assert!(!within(list::shown(&i("p"), &i("m"), &i("d")).bounds()));
         assert!(!within(list::shown(&i("p"), &i("m"), &i("d10")).bounds()));
         assert!(!within(list::shown_in(&i("p"), &i("m2")).bounds()));
+        assert!(within(list::shown_all(&i("p")).bounds()));
+        // The version row is a row of its own, in no list of the index, and a built row is in
+        // the list of every built row.
+        let version = Place::ShownVersion { project: i("p") };
+        assert_eq!(version.key().as_str(), "p:p/shownversion");
+        assert_eq!(Place::parse(&version.key()), Some(version.clone()));
+        let (start, end) = list::shown_all(&i("p")).bounds();
+        assert!(!(version.key().as_bytes() >= &start[..] && version.key().as_bytes() < &end[..]));
+        let built = Place::Built {
+            project: i("p"),
+            document: i("m"),
+            element: i("W-1"),
+        };
+        let (start, end) = list::built_all(&i("p")).bounds();
+        assert!(built.key().as_bytes() >= &start[..] && built.key().as_bytes() < &end[..]);
         // The table is one of the derived ones, so a rebuild clears it.
         let (start, end) = list::derived(&i("p"))
             .into_iter()

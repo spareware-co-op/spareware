@@ -19,7 +19,10 @@
 //! display alone and never the model's built rows: a request costs as many small rows as there are
 //! elements sharing the display, and a browser's requests for a whole model cost one read of each
 //! element's displays between them, where scanning the built rows made each request cost the whole
-//! model. A project built before the index existed has none: `spare-server regenerate` makes it.
+//! model. A project built before the index existed has none: the server makes it from the built
+//! rows when it starts (and `spare-server regenerate` makes it), and until it exists the route
+//! says so with a [`StoreError::Unavailable`], never [`Refusal::NotFound`]; verify checks the
+//! index against the built rows.
 //!
 //! Depends on [`crate::service`] and construct-regen's display index. Not interim.
 
@@ -35,7 +38,10 @@ use construct_model::keys::Place;
 use construct_model::rows::Stored;
 use construct_regen::display_index;
 use kit_core::Id;
-use kit_store::{FileStore, Kv, read_row};
+use kit_store::{FileStore, Kv, StoreError, read_row};
+
+/// What a reader is told while a project has built rows and no display index: not "not found".
+const NOT_BUILT: &str = "this project's display index is not built yet: the server builds it when it starts, or run `spare-server regenerate`";
 
 impl<K: Kv, F: FileStore> Service<K, F> {
     /// The bytes of the display named `hash`.
@@ -43,7 +49,7 @@ impl<K: Kv, F: FileStore> Service<K, F> {
     /// # Errors
     ///
     /// A [`Refusal`] when this person may not read the model, or the store fails or the bytes do
-    /// not match their hash; [`Refusal::NotFound`] when the display index lists no element of this
+    /// not match their hash, or the project's display index is not built yet; [`Refusal::NotFound`] when the display index lists no element of this
     /// model for `hash` (whether the hash is stored for another model or for none), or no display
     /// is stored under it.
     pub async fn scene_display(
@@ -56,6 +62,13 @@ impl<K: Kv, F: FileStore> Service<K, F> {
         self.require(person, "model.read", Target::Model(project, model))
             .await?;
         let mut snapshot = self.kv.snapshot().await?;
+        // An index that is missing or old would answer "not found" for a display that is there:
+        // say it is not built instead.
+        if !display_index::ready(&mut snapshot, project).await? {
+            return Err(Refusal::Failed(StoreError::Unavailable(
+                NOT_BUILT.to_owned(),
+            )));
+        }
         // A reader of one model must not reach another model's displays by naming a hash.
         if !display_index::names(&mut snapshot, project, model, hash).await? {
             return Err(Refusal::NotFound);

@@ -29,11 +29,13 @@ mod support;
 
 use construct_model::keys::{Place, list};
 use construct_model::rows::{BuiltElement, BuiltResult};
+use construct_regen::display_index;
 use construct_regen::regenerator::Regenerator;
 use kit_core::Id;
 use kit_store::memory::{Memory, MemoryFiles};
-use kit_store::{Kv, Reader, from_row};
+use kit_store::{Kv, Prefix, Reader, StoreError, Txn, from_row};
 use serde_json::{Value, json};
+use spare_server::backup;
 use spare_server::geometry::{Builder, geometry};
 use spare_server::seed::seed;
 use spare_server::service::{Refusal, Service};
@@ -203,9 +205,16 @@ fn block_recipe(width: i64) -> Value {
 }
 
 async fn edit(stack: &Stack, cmd: &str, args: Value) {
-    let (anna, project, model) = (i("anna"), i("example-1"), i("arch-model"));
-    let done = stack.service.edit(&anna, &project, &model, cmd, args).await;
-    assert!(done.is_ok(), "{cmd}: {done:?}");
+    edit_in(stack, "arch-model", cmd, args).await;
+}
+
+async fn edit_in(stack: &Stack, model: &str, cmd: &str, args: Value) {
+    let (anna, project) = (i("anna"), i("example-1"));
+    let done = stack
+        .service
+        .edit(&anna, &project, &i(model), cmd, args)
+        .await;
+    assert!(done.is_ok(), "{model} {cmd}: {done:?}");
     stack.service.regenerate(&project).await.unwrap();
 }
 
@@ -458,4 +467,313 @@ async fn index_bytes(stack: &Stack) -> BTreeMap<String, Vec<u8>> {
         }
     }
     rows
+}
+
+/// A store as it was before the index existed: built rows, and no index rows and no version row.
+async fn age(store: &Memory) {
+    let mut snapshot = store.snapshot().await.unwrap();
+    let mut txn = store.begin().await.unwrap();
+    for (key, _) in snapshot.scan(&Prefix::everything()).await.unwrap() {
+        if matches!(
+            key.as_str().split('/').nth(1),
+            Some("shown" | "shownversion")
+        ) {
+            txn.delete(key).await.unwrap();
+        }
+    }
+    txn.commit().await.unwrap();
+}
+
+/// The route's answer while the index is not built: an error that says so, never "not found".
+fn says_not_built<T: std::fmt::Debug>(answer: &Result<T, Refusal>) -> bool {
+    matches!(answer, Err(Refusal::Failed(StoreError::Unavailable(why))) if why.contains("not built"))
+}
+
+fn regenerator(stack: &Stack) -> Regenerator<Memory, MemoryFiles> {
+    Regenerator::new(
+        stack.store.clone(),
+        stack.files.clone(),
+        geometry(stack.builder).unwrap(),
+    )
+    .with_bounds(construct_api::cloud::Tools::bounds())
+}
+
+/// A display the arch model's built rows name.
+async fn a_display(stack: &Stack) -> Id {
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    let (scanned, _) = scanned_and_indexed(&mut snapshot, &i("example-1"), &i("arch-model")).await;
+    i(&scanned.iter().next().unwrap().0)
+}
+
+/// A store with built rows and no index (an old store, as a server upgraded in place finds it)
+/// is never answered from the index: every display, the ones there and the ones not, gets the
+/// error that says the index is not built, also after an edit has written some of its rows;
+/// `verify` fails on it; the server's build at start makes the index exactly what a scan gives,
+/// once; and then the route and `verify` agree.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_old_store_is_built_at_start_and_never_answers_not_found_before() {
+    for builder in builders() {
+        let stack = seeded(builder).await;
+        let (anna, project, model) = (i("anna"), i("example-1"), i("arch-model"));
+        let s = &stack.service;
+        let shown = a_display(&stack).await;
+        let nothing = i(&"0".repeat(64));
+        route_matches(&stack, "new").await;
+        assert!(regenerator(&stack).verify(&project).await.is_ok());
+
+        age(&stack.store).await;
+        for hash in [&shown, &nothing] {
+            let answer = s.scene_display(&anna, &project, &model, hash).await;
+            assert!(says_not_built(&answer), "{answer:?}");
+        }
+        let checked = regenerator(&stack).verify(&project).await;
+        assert!(
+            checked.as_ref().is_err_and(|why| why.contains("not built")),
+            "{checked:?}"
+        );
+
+        // An edit after the upgrade writes the rows of what it rebuilds, and that does not make
+        // the index whole: the answers do not change, and are not random.
+        edit(&stack, "element.create", block("T-1", 1000, 500)).await;
+        for hash in [&shown, &nothing] {
+            let answer = s.scene_display(&anna, &project, &model, hash).await;
+            assert!(says_not_built(&answer), "{answer:?}");
+        }
+        assert!(regenerator(&stack).verify(&project).await.is_err());
+
+        // The start of a server builds it, once.
+        let made = display_index::build_missing(&stack.store).await.unwrap();
+        assert!(made.contains(&project), "{made:?}");
+        let again = display_index::build_missing(&stack.store).await.unwrap();
+        assert_eq!(again.len(), 0, "built once: {again:?}");
+        route_matches(&stack, "built at start").await;
+        let (pairs, _) = agree(&stack, "built at start").await;
+        assert!(!displays_of(&pairs, "T-1").is_empty());
+        assert!(regenerator(&stack).verify(&project).await.is_ok());
+        assert!(
+            s.scene_display(&anna, &project, &model, &shown)
+                .await
+                .is_ok()
+        );
+        // And it goes on being kept.
+        edit(&stack, "element.delete", json!({ "element": "T-1" })).await;
+        route_matches(&stack, "then edited").await;
+        assert!(regenerator(&stack).verify(&project).await.is_ok());
+    }
+}
+
+/// `verify` finds an index that disagrees with the built rows: a row missing, a row no built row
+/// names, and a row naming another record.
+#[tokio::test(flavor = "multi_thread")]
+async fn verify_finds_an_index_that_differs_from_the_built_rows() {
+    let stack = seeded(Builder::StandIn).await;
+    let project = i("example-1");
+    assert!(regenerator(&stack).verify(&project).await.is_ok());
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    let rows = snapshot
+        .scan(&list::shown_in(&project, &i("arch-model")))
+        .await
+        .unwrap();
+    let (first, value) = rows.first().unwrap().clone();
+
+    // A row missing.
+    let mut txn = stack.store.begin().await.unwrap();
+    txn.delete(first.clone()).await.unwrap();
+    txn.commit().await.unwrap();
+    let why = regenerator(&stack).verify(&project).await.unwrap_err();
+    assert!(why.contains("lacks it"), "{why}");
+
+    // A row that no built row names.
+    let other = Place::Shown {
+        project: project.clone(),
+        document: i("arch-model"),
+        display: i(&"1".repeat(64)),
+        element: i("W-101"),
+    };
+    let mut txn = stack.store.begin().await.unwrap();
+    txn.put(first.clone(), value).await.unwrap();
+    txn.put(other.key(), kit_store::to_row(&"x").unwrap())
+        .await
+        .unwrap();
+    txn.commit().await.unwrap();
+    let why = regenerator(&stack).verify(&project).await.unwrap_err();
+    assert!(why.contains("no built row names it"), "{why}");
+
+    // A row naming another record.
+    let mut txn = stack.store.begin().await.unwrap();
+    txn.delete(other.key()).await.unwrap();
+    txn.put(first, kit_store::to_row(&"x").unwrap())
+        .await
+        .unwrap();
+    txn.commit().await.unwrap();
+    let why = regenerator(&stack).verify(&project).await.unwrap_err();
+    assert!(why.contains("another record"), "{why}");
+}
+
+/// An edit that commits while the index is being made from the built rows makes one of the two
+/// start again, and what is left is whole: the index made first by hand in a transaction that is
+/// still open is refused at commit because the edit moved the regeneration cursor, and the build
+/// that follows lists the element the edit made.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_edit_arriving_while_the_index_is_built_does_not_leave_it_half_made() {
+    for builder in builders() {
+        let stack = seeded(builder).await;
+        let project = i("example-1");
+        age(&stack.store).await;
+
+        let mut txn = stack.store.begin().await.unwrap();
+        let listed = display_index::build_in(&mut txn, &project).await.unwrap();
+        assert!(listed > 0);
+        // The edit lands, and is regenerated, before the build commits.
+        edit(&stack, "element.create", block("T-1", 1000, 500)).await;
+        let refused = txn.commit().await;
+        assert!(matches!(refused, Err(StoreError::Conflict)), "{refused:?}");
+        let mut snapshot = stack.store.snapshot().await.unwrap();
+        assert!(
+            !display_index::ready(&mut snapshot, &project).await.unwrap(),
+            "the refused build left no version row"
+        );
+
+        assert!(display_index::build(&stack.store, &project).await.unwrap());
+        route_matches(&stack, "built after the edit").await;
+        let (pairs, _) = agree(&stack, "built after the edit").await;
+        assert!(!displays_of(&pairs, "T-1").is_empty());
+        assert!(regenerator(&stack).verify(&project).await.is_ok());
+        // Already built: nothing to do.
+        assert!(!display_index::build(&stack.store, &project).await.unwrap());
+    }
+}
+
+/// A backup taken before the index existed, restored into an empty store, is an old store: the
+/// route says the index is not built until the start's build has made it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restore_from_a_backup_taken_before_the_index_is_built_at_start() {
+    for builder in builders() {
+        let stack = seeded(builder).await;
+        age(&stack.store).await;
+        let target = MemoryFiles::default();
+        backup::backup(&stack.store, &stack.files, &target, "before")
+            .await
+            .unwrap();
+
+        let (store, files) = (Memory::new(), MemoryFiles::default());
+        backup::restore(&store, &files, &target, "before")
+            .await
+            .unwrap();
+        let restored = Stack {
+            service: support::build(&store, &files, geometry(builder).unwrap()),
+            store,
+            files,
+            builder,
+        };
+        let (anna, project, model) = (i("anna"), i("example-1"), i("arch-model"));
+        let shown = a_display(&restored).await;
+        let answer = restored
+            .service
+            .scene_display(&anna, &project, &model, &shown)
+            .await;
+        assert!(says_not_built(&answer), "{answer:?}");
+        assert!(regenerator(&restored).verify(&project).await.is_err());
+
+        let made = display_index::build_missing(&restored.store).await.unwrap();
+        assert!(made.contains(&project), "{made:?}");
+        route_matches(&restored, "restored").await;
+        assert!(regenerator(&restored).verify(&project).await.is_ok());
+        // The restored project goes on being edited with the index kept.
+        edit(&restored, "element.create", block("T-1", 1000, 500)).await;
+        route_matches(&restored, "restored, then edited").await;
+        assert!(regenerator(&restored).verify(&project).await.is_ok());
+    }
+}
+
+/// The index pairs of each of `models` of the seeded project, each checked against a full scan.
+async fn pairs_of(stack: &Stack, models: &[&str], step: &str) -> Vec<Pairs> {
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    let mut found = Vec::new();
+    for model in models {
+        let (scanned, indexed) =
+            scanned_and_indexed(&mut snapshot, &i("example-1"), &i(model)).await;
+        assert_eq!(indexed, scanned, "{step}: {model}");
+        found.push(scanned);
+    }
+    found
+}
+
+async fn serves(stack: &Stack, model: &str, display: &str) -> bool {
+    stack
+        .service
+        .scene_display(&i("anna"), &i("example-1"), &i(model), &i(display))
+        .await
+        .is_ok()
+}
+
+/// One display in three documents, and element IDs that begin alike (`T-1`, `T-10`), and
+/// document IDs that begin alike (`arch-model`, `arch-model-2`): taking an element out of one
+/// document takes only its own pair, and a document serves a display exactly while one of its own
+/// elements names it.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_display_in_two_documents_and_ids_that_begin_alike() {
+    const MODELS: [&str; 3] = ["arch-model", "interiors-model", "arch-model-2"];
+    for builder in builders() {
+        let stack = seeded(builder).await;
+        let (anna, project) = (i("anna"), i("example-1"));
+        let args = json!({ "team": "arch", "name": "Arch 2", "package": "Arch 2 package" });
+        stack
+            .service
+            .edit(&anna, &project, &i("arch-model-2"), "model.add", args)
+            .await
+            .unwrap();
+        let level_free = json!({ "element": "T-10", "kind": "joinery",
+                                 "placement": { "x": 0, "y": 0, "z": 0 },
+                                 "recipe": block_recipe(500),
+                                 "props": { "category": "joinery" } });
+        let one = block("T-1", 1000, 500);
+        let ten = block("T-10", 3000, 500);
+        edit_in(&stack, "arch-model", "element.create", one.clone()).await;
+        edit_in(&stack, "arch-model", "element.create", ten).await;
+        edit_in(&stack, "interiors-model", "element.create", one).await;
+        edit_in(&stack, "arch-model-2", "element.create", level_free).await;
+
+        let found = pairs_of(&stack, &MODELS, "made").await;
+        let shared = displays_of(&found[0], "T-1");
+        assert!(!shared.is_empty());
+        assert_eq!(displays_of(&found[0], "T-10"), shared);
+        assert_eq!(displays_of(&found[1], "T-1"), shared);
+        assert_eq!(displays_of(&found[2], "T-10"), shared);
+        // The document that begins like the arch model's holds only its own element's pairs.
+        assert_eq!(found[2].len(), shared.len(), "{:?}", found[2]);
+        for display in &shared {
+            for model in MODELS {
+                assert!(serves(&stack, model, display).await, "{model} {display}");
+            }
+        }
+
+        // T-1 leaves the arch model: T-10 still holds the display there, T-1's pair alone goes.
+        let gone = json!({ "element": "T-1" });
+        edit_in(&stack, "arch-model", "element.delete", gone).await;
+        let found = pairs_of(&stack, &MODELS, "T-1 removed").await;
+        assert!(displays_of(&found[0], "T-1").is_empty());
+        assert_eq!(displays_of(&found[0], "T-10"), shared);
+        assert_eq!(displays_of(&found[1], "T-1"), shared);
+        assert_eq!(displays_of(&found[2], "T-10"), shared);
+        for display in &shared {
+            for model in MODELS {
+                assert!(serves(&stack, model, display).await, "{model} {display}");
+            }
+        }
+
+        // T-10 leaves it too: the arch model stops serving the display; the others still do.
+        let gone = json!({ "element": "T-10" });
+        edit_in(&stack, "arch-model", "element.delete", gone).await;
+        let found = pairs_of(&stack, &MODELS, "T-10 removed").await;
+        assert!(displays_of(&found[0], "T-10").is_empty());
+        assert_eq!(displays_of(&found[1], "T-1"), shared);
+        assert_eq!(displays_of(&found[2], "T-10"), shared);
+        for display in &shared {
+            assert!(!serves(&stack, "arch-model", display).await);
+            assert!(serves(&stack, "interiors-model", display).await);
+            assert!(serves(&stack, "arch-model-2", display).await);
+        }
+        assert!(regenerator(&stack).verify(&project).await.is_ok());
+    }
 }
