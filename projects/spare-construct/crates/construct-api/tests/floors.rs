@@ -960,9 +960,10 @@ fn downturn(edge: &str) -> Value {
 }
 
 /// A floor's slope is set, changed and cleared by its own commands, one step each; the floor is
-/// built from it (its lowest point 40 mm down, 240 mm with the type's thickness); a slope the
-/// builders cannot take, both ways of rising at once and none, are refused in words and change
-/// nothing.
+/// built from it (its lowest point 40 mm down, and the type's 200 mm below that measured square
+/// to the 1 in 100 slope, piece A113: 200.01 mm, so 240.01 mm, its box rounded outward to
+/// 241 mm); a slope the builders cannot take, both ways of rising at once and none, are refused
+/// in words and change nothing.
 #[tokio::test]
 async fn a_floors_slope_is_set_changed_and_cleared_by_its_own_commands() {
     let stack = Stack::new().await;
@@ -975,7 +976,7 @@ async fn a_floors_slope_is_set_changed_and_cleared_by_its_own_commands() {
     assert!(sloped.recipe.args.contains_key("slope"));
     assert_eq!(
         stack.bounds("F-1").await,
-        Ok(([0, 0, -240], [4000, 3000, 0]))
+        Ok(([0, 0, -241], [4000, 3000, 0]))
     );
 
     // Changed: a gradient of 1 in 100 down along a 4 m arrow along x is 40 mm again.
@@ -984,7 +985,7 @@ async fn a_floors_slope_is_set_changed_and_cleared_by_its_own_commands() {
     stack.edit("floor.slope", gradient).await.unwrap();
     assert_eq!(
         stack.bounds("F-1").await,
-        Ok(([0, 0, -240], [4000, 3000, 0]))
+        Ok(([0, 0, -241], [4000, 3000, 0]))
     );
     // Cleared: the floor is its plain self again, byte for byte.
     undone_and_redone(&stack, "floor.slope.clear", json!({ "element": "F-1" })).await;
