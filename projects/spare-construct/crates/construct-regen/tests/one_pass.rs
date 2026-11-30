@@ -9,6 +9,9 @@
 //! did: it built the same entries again beside the first, and one of the two lost at the cursor
 //! and began again. Now it waits for its turn, and then finds built what the first built.
 //!
+//! A pass is bounded too: a store that keeps refusing its commits ends it after the regenerator's
+//! tries, and edits that keep coming end it at the head it first found (the last three tests).
+//!
 //! Nothing here waits on a clock: the hold is let go by the test, and each wait is on something
 //! the test itself makes happen.
 
@@ -27,7 +30,7 @@ use construct_model::element::{Element, Placement};
 use construct_model::geometry::{Built, Edition, Geometry, GeometryError, Hosted, Recipe};
 use construct_model::keys::{Place, list};
 use construct_model::rows::{BuiltElement, BuiltResult, Model};
-use construct_regen::regenerator::{Pass, Regenerator};
+use construct_regen::regenerator::{CATCH_UP_TRIES, Pass, Regenerator};
 use construct_regen::stand_in::Boxes;
 use kit_core::Id;
 use kit_ops::{Change, Edit};
@@ -91,14 +94,25 @@ struct Hold {
 }
 
 /// The test store, which once armed keeps the next commit that moves the project's cursor (a
-/// regeneration step's) waiting until the test lets it go.
+/// regeneration step's) waiting until the test lets it go, and can refuse a number of such commits
+/// as a store does when another writer won the cursor.
 #[derive(Clone, Default)]
 struct Held {
     store: Memory,
     armed: Arc<Mutex<Option<Hold>>>,
+    /// How many more commits that move the cursor are refused with a conflict.
+    refusals: Arc<AtomicUsize>,
+    /// How many commits that move the cursor have been tried since `refuse_next`.
+    tried: Arc<AtomicUsize>,
 }
 
 impl Held {
+    /// Refuses the next `count` commits that move the cursor, and starts counting them.
+    fn refuse_next(&self, count: usize) {
+        self.tried.store(0, Ordering::SeqCst);
+        self.refusals.store(count, Ordering::SeqCst);
+    }
+
     /// Arms the hold: the answer says when the next step's commit is held, and the sender lets it
     /// land.
     fn hold_next(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
@@ -112,6 +126,8 @@ impl Held {
 struct HeldTxn {
     txn: <Memory as Kv>::Txn,
     armed: Arc<Mutex<Option<Hold>>>,
+    refusals: Arc<AtomicUsize>,
+    tried: Arc<AtomicUsize>,
     moves_cursor: bool,
 }
 
@@ -151,6 +167,16 @@ impl Txn for HeldTxn {
             hold.held.send(()).unwrap();
             hold.go.await.unwrap();
         }
+        if self.moves_cursor {
+            self.tried.fetch_add(1, Ordering::SeqCst);
+            let refused = self
+                .refusals
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1));
+            if refused.is_ok() {
+                self.txn.rollback().await?;
+                return Err(StoreError::Conflict);
+            }
+        }
         self.txn.commit().await
     }
 
@@ -171,6 +197,8 @@ impl Kv for Held {
         Ok(HeldTxn {
             txn: self.store.begin().await?,
             armed: self.armed.clone(),
+            refusals: self.refusals.clone(),
+            tried: self.tried.clone(),
             moves_cursor: false,
         })
     }
@@ -325,6 +353,15 @@ impl Stack {
             .unwrap_or(0)
     }
 
+    /// How long the project's log is now.
+    async fn head(&self) -> u64 {
+        let mut snapshot = self.store.store.snapshot().await.unwrap();
+        read_row(&mut snapshot, &Scope::Project(i(PROJECT)).head())
+            .await
+            .unwrap()
+            .unwrap_or(0)
+    }
+
     /// Another server's regenerator, on the same store without the hold.
     fn other(&self) -> Regenerator<Memory, MemoryFiles> {
         Regenerator::new(
@@ -354,10 +391,15 @@ impl Stack {
 
     /// What the two passes left is what a rebuild alone makes, and `verify` finds it right.
     async fn settled(&self) {
+        self.settled_of(3).await;
+    }
+
+    /// As `settled`, for a project of `walls` walls.
+    async fn settled_of(&self, walls: usize) {
         let left = self.derived().await;
         self.other().rebuild(&i(PROJECT)).await.unwrap();
         assert_eq!(left, self.derived().await, "the rows a rebuild alone makes");
-        assert_eq!(self.other().verify(&i(PROJECT)).await, Ok(3));
+        assert_eq!(self.other().verify(&i(PROJECT)).await, Ok(walls));
     }
 
     /// Starts the shape keeper's pass, as the server's keeper does after an entry, and waits
@@ -525,4 +567,85 @@ async fn a_pass_of_another_project_does_not_wait() {
     go.send(()).unwrap();
     keeper.await.unwrap();
     stack.settled().await;
+}
+
+/// Another server keeps winning the cursor, so every step of the pass is refused: the pass gives
+/// up after the regenerator's tries, marked as overtaken so a caller asks again, and gives its
+/// turn back (the next pass of the project takes it at once). The store refuses far more commits
+/// than the tries, so a pass with no bound would land its step after them and the count would
+/// show it, rather than the test never ending.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pass_the_store_keeps_refusing_gives_up_and_gives_its_turn_back() {
+    let stack = Stack::new().await;
+    let from = stack.cursor().await;
+    stack.store.refuse_next(4 * CATCH_UP_TRIES);
+    let project = i(PROJECT);
+
+    let pass = stack.regen.catch_up(&project).await.unwrap();
+    assert_eq!(
+        stack.store.tried.load(Ordering::SeqCst),
+        CATCH_UP_TRIES,
+        "the pass kept trying after its tries"
+    );
+    assert!(pass.overtaken, "a pass that gave up says it was overtaken");
+    assert_eq!(stack.cursor().await, from, "nothing landed");
+
+    let mut next = pin!(stack.regen.catch_up_alone(&project));
+    assert!(
+        matches!(once(next.as_mut()), Poll::Ready(Ok(_))),
+        "the pass that gave up kept the project's turn"
+    );
+    assert_eq!(stack.store.tried.load(Ordering::SeqCst), 2 * CATCH_UP_TRIES);
+}
+
+/// A page read whose passes keep being refused gives up after its own tries, as it did before the
+/// passes took turns, with the error it always gave, and the project is free for the next read.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_gives_up_after_its_tries_when_the_store_keeps_refusing() {
+    let stack = Stack::new().await;
+    stack.store.refuse_next(2 * CATCH_UP_TRIES * CATCH_UP_TRIES);
+    let project = i(PROJECT);
+    let read = stack.regen.caught_up(&project).await;
+    assert!(
+        matches!(read, Err(StoreError::Unavailable(_))),
+        "a read the store kept refusing: {:?}",
+        read.map(|_| ())
+    );
+    assert_eq!(
+        stack.store.tried.load(Ordering::SeqCst),
+        CATCH_UP_TRIES * CATCH_UP_TRIES
+    );
+    stack.store.refuse_next(0);
+    assert!(stack.regen.caught_up(&project).await.is_ok());
+}
+
+/// Edits arrive faster than the pass finishes: the log is longer by more than a step each time the
+/// pass looks. The pass ends at the first step that reaches the head it first found, the entries
+/// added since wait for the next pass, and the turn is given back.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pass_ends_at_the_head_it_found_when_edits_keep_coming() {
+    let stack = Stack::new().await;
+    for n in 0..300 {
+        stack.put(&wall(&format!("X-{n}"), 3000 + n)).await;
+    }
+    let first_head = stack.head().await;
+    let (keeper, go) = stack.keeper_held().await;
+    for n in 0..600 {
+        stack.put(&wall(&format!("Y-{n}"), 3000 + n)).await;
+    }
+    let later_head = stack.head().await;
+    go.send(()).unwrap();
+    let pass = keeper.await.unwrap();
+    assert!(
+        pass.through >= first_head && pass.through < later_head,
+        "the pass ran through {} of {later_head} (it began with {first_head})",
+        pass.through
+    );
+    assert_eq!(stack.cursor().await, pass.through);
+    assert!(!pass.overtaken);
+
+    let project = i(PROJECT);
+    let next = stack.regen.catch_up(&project).await.unwrap();
+    assert_eq!(next.through, later_head, "the next pass takes the rest");
+    stack.settled_of(903).await;
 }

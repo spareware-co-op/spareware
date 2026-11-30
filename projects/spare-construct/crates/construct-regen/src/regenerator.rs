@@ -119,9 +119,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 /// Entries taken in one transaction.
 const BATCH: u64 = 256;
-/// The most tries at reaching the end of a log others keep adding to, and at clearing a project's
-/// derived rows while another writer keeps changing them.
-const CATCH_UP_TRIES: usize = 8;
+/// The most tries at reaching the end of a log others keep adding to, at clearing a project's
+/// derived rows while another writer keeps changing them, and, in a row, at a step that the store
+/// keeps refusing because another writer won the cursor: a pass holds its project's turn
+/// ([`crate::turns`]) and gives it back at this many, so a server that keeps winning cannot hold a
+/// project's reads for ever.
+pub const CATCH_UP_TRIES: usize = 8;
 /// The most cells one element may index under. One request must not be able to ask for millions.
 const MOST_CELLS: i64 = 4096;
 /// Bytes kept in the store itself. Above this, a record goes to file storage.
@@ -164,6 +167,16 @@ pub struct Pass {
     pub overtaken: bool,
     /// The body content ID each element built to, by document and then by element.
     pub bodies: BTreeMap<Id, BTreeMap<Id, Id>>,
+}
+
+/// How one step of a pass ended.
+enum Step {
+    /// Regeneration has reached the end of the log, or (`alone`) another pass overtook this one.
+    Done,
+    /// A batch landed, and the log was longer: its head when the step read it.
+    Moved { head: u64 },
+    /// The store refused the commit because another writer won the cursor; nothing landed.
+    Refused,
 }
 
 /// Keeps one store's derived shapes up to date with its logs.
@@ -221,7 +234,9 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
     /// Brings a project's shapes up to the end of its log. Safe to run on any server, any number
     /// of times: the store lets one pass win and the others start again from where it stopped.
     /// On one regenerator it first waits for the project's turn ([`crate::turns`]): a pass of the
-    /// project already running ends first, and this one begins where it ended.
+    /// project already running ends first, and this one begins where it ended. The pass is
+    /// bounded, so it may end short of the log's end (the private `pass`'s rules): the caller
+    /// then asks again, as [`Regenerator::caught_up`] does a bounded number of times.
     ///
     /// # Errors
     ///
@@ -232,13 +247,34 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
     }
 
     /// The steps of one pass, to the end of the log or, `alone`, to where another pass overtook
-    /// it. The caller holds the project's turn.
+    /// it. The caller holds the project's turn, so the pass is bounded, and ends early (the
+    /// caller asks again, as [`Regenerator::caught_up`] does) when
+    /// - [`CATCH_UP_TRIES`] steps in a row were refused by the store because another writer won
+    ///   the cursor: the pass is then marked [`Pass::overtaken`], and what it built before stays
+    ///   built; or
+    /// - it has regenerated through the head of the log as its first step found it: entries added
+    ///   since wait for the next pass, so edits arriving as fast as steps land cannot hold the
+    ///   turn.
     async fn pass(&self, project: &Id, alone: bool) -> Result<Pass, StoreError> {
         let mut pass = Pass::default();
+        let mut limit = None;
+        let mut refused = 0_usize;
         loop {
-            let done = self.step(project, &mut pass, alone).await?;
-            if done {
-                return Ok(pass);
+            match self.step(project, &mut pass, alone).await? {
+                Step::Done => return Ok(pass),
+                Step::Moved { head } => {
+                    refused = 0;
+                    if pass.through >= *limit.get_or_insert(head) {
+                        return Ok(pass);
+                    }
+                }
+                Step::Refused => {
+                    refused = refused.saturating_add(1);
+                    if refused >= CATCH_UP_TRIES {
+                        pass.overtaken = true;
+                        return Ok(pass);
+                    }
+                }
             }
         }
     }
@@ -482,7 +518,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
         Ok((built, cells))
     }
 
-    /// One batch of the log, in one transaction. True when there's nothing more to do.
+    /// One batch of the log, in one transaction: [`Step::Done`] when there's nothing more to do.
     ///
     /// The cursor is read in the transaction that moves it. The store sees a conflict only
     /// between two writers of one key, so a cursor read beforehand, from a snapshot, could be
@@ -492,7 +528,12 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
     ///
     /// `alone`: stop, doing nothing, where another pass has moved regeneration on since this
     /// pass's last step ([`Regenerator::catch_up_alone`]).
-    async fn step(&self, project: &Id, pass: &mut Pass, alone: bool) -> Result<bool, StoreError> {
+    async fn step(
+        &self,
+        project: &Id,
+        pass: &mut Pass,
+        alone: bool,
+    ) -> Result<Step, StoreError> {
         let mut txn = self.kv.begin().await?;
         let mut built = Vec::new();
         let mut walls = Documents::new(self.bounds);
@@ -503,7 +544,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
             Ok(Some(moved)) => moved,
             Ok(None) => {
                 let _ = txn.rollback().await;
-                return Ok(true);
+                return Ok(Step::Done);
             }
             Err(e) => {
                 let _ = txn.rollback().await;
@@ -521,10 +562,14 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
                         None => bodies.remove(&element),
                     };
                 }
-                Ok(to >= head)
+                Ok(if to >= head {
+                    Step::Done
+                } else {
+                    Step::Moved { head }
+                })
             }
             // Another server is on the same work, or the store blinked: look again.
-            Err(StoreError::Conflict) => Ok(false),
+            Err(StoreError::Conflict) => Ok(Step::Refused),
             Err(e) => Err(e),
         }
     }

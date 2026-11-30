@@ -9,15 +9,17 @@
 //! part of the log in between: a read that catches up for itself (a view's plan or dimensions,
 //! which every page asks for after each entry) or another server. It may build one of the waiting
 //! elements again, an element changed twice within the second, so what waits goes out at once,
-//! through the point it was built at.
+//! through the point it was built at. A body that pass built is not compared at all; one named
+//! with a later point would be compared with what a browser built from the later records, and
+//! differ.
 //!
 //! On this server a read and the keeper share one regenerator, which runs one pass of a project at
 //! a time (construct-regen's `turns`, piece A114): a read that comes while a pass of the keeper's
 //! runs waits for it, and a pass of the keeper's waits for a read's, so the two never build the
 //! same entries side by side and a read's comes only between two of the keeper's. Only another
-//! server's pass can come inside one of the keeper's (`Pass::overtaken`). A body that pass built is not compared at all; one named
-//! with a later point would be compared with what a browser built from the later records, and
-//! differ.
+//! server's pass can come inside one of the keeper's (`Pass::overtaken`). A pass is bounded: after
+//! as many refusals in a row by the store as a read tries, it ends marked overtaken and the keeper
+//! asks again, with the project's turn given back between.
 //!
 //! A checkpoint lost in a crash loses nothing but one comparison: the shapes it would have named
 //! are in the store, and rebuilding from the log gives the same bytes.
