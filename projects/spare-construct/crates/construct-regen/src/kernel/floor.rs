@@ -12,11 +12,13 @@
 //!   engine's, so the kernel's checker has passed it, as the seam's contract says.
 //! - A sloped floor (job 5.2): the same, each layer's bottom face the floor's loops lifted onto
 //!   the sloped plane (every corner at its top's height, [`FloorPlan::top_at`], let down by the
-//!   layer's depth: grid points on one plane, as construct-slabs' `Shape` checked) and lofted to
-//!   the same loop moved straight up by its thickness ([`Engine::loft`], every wall upright and
-//!   flat), each hole cut through by its own loft ([`Engine::subtract`]); so the layers are plumb
-//!   and their side faces upright. The engine answers an extrusion of a profile that is not level
-//!   with a curved surface, so a sloped layer is not asked for as one.
+//!   depth of the layer's bottom face, measured square to the slope, piece A113: grid points on
+//!   one plane parallel to the top, as construct-slabs' `Shape` and `square` worked out) and lofted
+//!   to the same loop moved straight up by the difference of its faces' depths ([`Engine::loft`],
+//!   every wall upright and flat), each hole cut through by its own loft ([`Engine::subtract`]); so
+//!   each layer is its thickness square to the slope and its side faces upright. The engine answers
+//!   an extrusion of a profile that is not level with a curved surface, so a sloped layer is not
+//!   asked for as one.
 //! - Slab edges (job 5.2): each piece of [`FloorPlan::edges`], a downturn as its foot extruded
 //!   straight up to the floor's underside ([`Engine::extrude`]) and a thickened edge as its foot
 //!   lofted to its top ([`Engine::loft`]: every wall of it flat), united in order with the lowest
@@ -579,7 +581,7 @@ impl<E: Engine> Kernel<E> {
                         &mut *engine,
                         &plan,
                         units,
-                        (bottom, top),
+                        (at, bottom),
                         stand,
                         &mut entry.faces,
                     )?;

@@ -117,7 +117,8 @@ fn a_waste_lowered_20_mm_makes_four_falls() {
 /// whatever the top does. With the screed variable it fills to the concrete's flat top: 12 m2 x
 /// 50 mm = 0.6 m3 less the pyramid the waste takes out, a third of 12 m2 x 20 mm = 0.08 m3, so
 /// 0.52 m3; the bottom stays flat 200 mm down. With no variable layer every layer follows the
-/// top: the screed is 0.6 m3, and the bottom is 220 mm down at the waste.
+/// top, measured square to it (piece A113, tests/square.rs works it by hand): the screed is
+/// 0.60004125 m3, the floor 2.400166875 m3, and the bottom is 220.01390625 mm down at the waste.
 #[test]
 fn the_waste_floors_volumes_are_worked_by_hand() {
     let shape = waste();
@@ -141,14 +142,17 @@ fn the_waste_floors_volumes_are_worked_by_hand() {
     let plain = shape_layer_quantities(&shape, &slab(), &library).unwrap();
     assert_eq!(
         plain.layers[0].volume,
-        Volume::checked_from_cubic_steps(600_000_000 * MM3).unwrap()
+        Volume::checked_from_cubic_steps(600_041_250 * MM3).unwrap()
     );
     assert_eq!(
         plain.volume,
-        Volume::checked_from_cubic_steps(2_400_000_000 * MM3).unwrap()
+        Volume::checked_from_cubic_steps(2_400_166_875 * MM3).unwrap()
     );
     let (lowest, highest) = shape.lowest_and_highest(&slab()).unwrap();
-    assert_eq!((lowest, highest), (mm(-220), mm(0)));
+    assert_eq!(
+        (lowest, highest),
+        (Length::from_steps(-20 * MM - 1_280_089), mm(0))
+    );
 
     // Six times the rise's integral: twice the 12 m2 times the waste's -20 mm (each face has one
     // corner there), so its sixth is a third of 12 m2 x -20 mm.

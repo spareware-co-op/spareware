@@ -1,7 +1,8 @@
 //! A sloped floor (job 5.2): its top face's height at every corner, exactly on the grid; its plan
-//! area and volume as a flat floor's (its layers are plumb); its sloped top area, exact where
-//! the root is whole and the nearest square step where it is not; its highest and lowest
-//! points; its stored form; and every refusal by name.
+//! area as a flat floor's; its sloped top area, exact where the root is whole and the nearest
+//! square step where it is not; its highest and lowest points (its layers measured square to the
+//! slope, piece A113, whose volumes tests/square.rs works by hand); its stored form; and every
+//! refusal by name.
 
 #![allow(
     clippy::unwrap_used,
@@ -41,9 +42,9 @@ fn along_x(rise: Rise) -> SlopeArrow {
 }
 
 /// A floor falling 40 mm over 4 m towards x: its corners stand at 0 and -40 mm, exactly; its
-/// plan area and volume are a flat floor's (12 m2 by 200 mm); its highest point is 0 and its
-/// lowest 240 mm down; its top area is the nearest square step to 12 m2 times the root of
-/// 1.0001, not exact.
+/// plan area is a flat floor's (12 m2); its highest point is 0 and its lowest 240.01 mm down (its
+/// layers measured square to the slope, piece A113: tests/square.rs works their volumes); its top
+/// area is the nearest square step to 12 m2 times the root of 1.0001, not exact.
 #[test]
 fn a_floor_falling_to_one_side() {
     let fall = along_x(Rise::Heights {
@@ -58,7 +59,9 @@ fn a_floor_falling_to_one_side() {
     assert_eq!(flat.volume, Volume::from_mm3(12_000_000 * 200));
     let q = shape_quantities(&shape, &layers).unwrap();
     assert_eq!(q.highest, Length::from_mm(0));
-    assert_eq!(q.lowest, Length::from_mm(-240));
+    // Measured square to the slope (piece A113): the bottom face is 200 mm x sqrt(1.0001) =
+    // 1,280,063.998 -> 1,280,064 steps (200.01 mm) under the top, so 240.01 mm down at the low end.
+    assert_eq!(q.lowest, Length::from_steps(-40 * 6400 - 1_280_064));
     assert!(!q.top_area.exact);
     let plan = flat.area.whole_square_steps().unwrap();
     let top = q.top_area.area.whole_square_steps().unwrap();
@@ -101,7 +104,8 @@ fn a_slope_of_three_in_four_has_an_exact_top_area() {
         assert!(q.top_area.exact);
         assert_eq!(q.top_area.area, Area::from_mm2(15_000_000));
         assert_eq!(q.highest, Length::from_mm(3000));
-        assert_eq!(q.lowest, Length::from_mm(-200));
+        // Measured square to the slope (piece A113) the 200 mm slab is 5/4 of it plumb: 250 mm.
+        assert_eq!(q.lowest, Length::from_mm(-250));
     }
 }
 
@@ -139,7 +143,13 @@ fn a_diagonal_slope_lands_every_corner_on_the_grid() {
     assert_eq!(shape.tops().len(), 2);
     let q = shape_quantities(&shape, &slab()).unwrap();
     assert_eq!(q.highest, Length::from_mm(100));
-    assert_eq!(q.lowest, Length::from_mm(100 - 120 - 200));
+    // The plane falls 1 in 100 along x and along y, so 1 + g^2 is 1.0002 and the 200 mm bottom
+    // face lies 200 mm x sqrt(1.0002) = 1,280,127.994 -> 1,280,128 steps (200.02 mm) under it,
+    // measured square to the slope (piece A113).
+    assert_eq!(
+        q.lowest,
+        Length::from_steps(Length::from_mm(100 - 120).steps() - 1_280_128)
+    );
 }
 
 /// A slope is refused by name: an arrow of no direction; a gradient along an arrow whose length

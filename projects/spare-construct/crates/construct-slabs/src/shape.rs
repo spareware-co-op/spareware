@@ -21,16 +21,17 @@
 //! - a gradient needs an arrow of a whole number of steps long ([`SlabError::SlopeArrowNotWhole`])
 //!   (along x or y, or of a whole length such as 3, 4, 5), since along any other the length is a
 //!   square root;
-//! - layer thicknesses are plumb (measured straight down, as the type gives them), so every side
-//!   face is upright, each layer's volume is the plan area times its thickness, exactly, and the
-//!   floor's top and bottom faces are parallel;
+//! - layer thicknesses are measured square to the slope (piece A113, [`crate::square`]): every
+//!   face between layers is a plane parallel to the top, let down plumb by the thickness above it
+//!   times `sqrt(1 + gradient^2)` and rounded once to the grid, so every side face is upright and
+//!   each layer's volume is the plan area times the difference of its faces' depths, exactly;
 //! - the sloped top face's true area is the plan area times `sqrt(1 + gradient^2)`: exact only
 //!   where that root is whole in ratio (an arrow of 4 rising 3, for one), so it is held exactly
 //!   when it is a whole number of half square steps and otherwise as the nearest whole square
 //!   step, with [`TopArea::exact`] saying which (worked in num-bigint's integers, never a float);
 //! - the highest and lowest points are corners of the outer loop (a plane's highest point over a
 //!   polygon is a corner, and every hole lies inside the outer loop): the highest the top face's,
-//!   the lowest the bottom face's, the type's thickness below the lowest top corner.
+//!   the lowest the bottom face's, its depth ([`crate::square`]) below the lowest top corner.
 //!
 //! **Slab edges** ([`SlabEdge`]): a profile run below the floor's bottom face along one of its
 //! boundary's edges (outer loop or hole), flush with the floor's side face there:
@@ -65,6 +66,7 @@ use crate::boundary::{Boundary, Ring, twice_signed_area};
 use crate::error::SlabError;
 use crate::layers::Layers;
 use crate::measure::area;
+use crate::square::Depths;
 use crate::stored::{read_length, write_length};
 use crate::top::{EditError, Edits, Top};
 use construct_params::{Area, Length, Slope, Value as Param, Volume};
@@ -220,8 +222,9 @@ impl SlopeArrow {
     }
 
     /// `1 + gradient^2` as a ratio `(p, q)` of whole numbers, `q` above zero: the sloped top
-    /// face's area over its plan area, squared.
-    fn stretch(&self) -> Option<(i128, i128)> {
+    /// face's area over its plan area, squared, and a layer face's depth under it over its depth
+    /// on a flat floor, squared ([`crate::square`]).
+    pub(crate) fn stretch(&self) -> Option<(i128, i128)> {
         match self.rise {
             Rise::Heights { at_head } => {
                 let dd = dot(less(self.tail, self.head), less(self.tail, self.head))?;
@@ -773,24 +776,41 @@ impl Shape {
 
     /// The floor's lowest and highest points for a type of `layers`, from its tied height: the
     /// highest is the top face's highest corner; the lowest the bottom face's lowest, or the
-    /// deepest slab edge's foot. A shape-edited floor of a type with a variable layer keeps its
-    /// bottom face flat, at its plain place.
+    /// deepest slab edge's foot. The bottom face lies where [`Shape::depths`] puts it (measured
+    /// square to a sloped or shape-edited top, piece A113); a shape-edited floor of a type with a
+    /// variable layer keeps its bottom face flat, at its plain place.
     ///
     /// # Errors
-    /// [`SlabError::OutOfRange`] when a height does not fit a length.
+    /// Those of [`Shape::depths`]; [`SlabError::OutOfRange`] when a height does not fit a length.
     pub fn lowest_and_highest(&self, layers: &Layers) -> Result<(Length, Length), SlabError> {
-        let (mut low, high) = self.top_range();
-        if self.top().is_some() && layers.variable().is_some() {
-            low = 0;
-        }
+        let (low, high) = self.top_range();
+        let total = layers.total().steps();
+        let bottom = match (self.depths(layers)?, self.top()) {
+            (Depths::Sloped(depths), _) => {
+                let depth = depths.last().map_or(total, |d| d.steps());
+                low.checked_sub(depth)
+            }
+            (Depths::Edited(_), _) if layers.variable().is_some() => total.checked_neg(),
+            (Depths::Edited(under), Some(top)) => {
+                let mut lowest = None::<i64>;
+                for (face, corners) in top.faces().iter().zip(&under) {
+                    for (corner, depths) in face.corners.iter().zip(corners) {
+                        let depth = depths.last().map_or(total, |d| d.steps());
+                        let z = corner[2].checked_sub(depth).ok_or(SlabError::OutOfRange)?;
+                        lowest = Some(lowest.map_or(z, |l| l.min(z)));
+                    }
+                }
+                lowest
+            }
+            _ => low.checked_sub(total),
+        };
         let deepest = self
             .pieces
             .iter()
             .map(|p| p.profile.depth().steps())
             .max()
             .unwrap_or(0);
-        let lowest = low
-            .checked_sub(layers.total().steps())
+        let lowest = bottom
             .and_then(|z| z.checked_sub(deepest))
             .ok_or(SlabError::OutOfRange)?;
         Ok((Length::from_steps(lowest), Length::from_steps(high)))
@@ -852,7 +872,7 @@ impl Shape {
     reason = "arbitrary-precision integers cannot overflow; the one division's divisor is above \
               zero, as the caller's stretch promises"
 )]
-fn stretched_root(plan: &BigUint, over: &BigUint, under: &BigUint) -> (BigUint, bool) {
+pub(crate) fn stretched_root(plan: &BigUint, over: &BigUint, under: &BigUint) -> (BigUint, bool) {
     // The value squared is `squared / under`; `root` is the whole root of its floor, and the
     // nearest whole root is `root + 1` when (root + 1/2)^2 <= squared / under, that is when
     // (2 root + 1)^2 under <= 4 squared.

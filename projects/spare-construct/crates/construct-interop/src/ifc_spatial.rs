@@ -685,7 +685,10 @@ impl Writer<'_> {
                 sub(base, floor)?,
             )
         } else {
-            (vec![self.face_set(slab, floor, total)?], 0)
+            // A sloped floor's underside lies at its depth measured square to the slope (piece
+            // A113), parallel to its top.
+            let under = plan.plumb_total().ok_or(IfcError::TooBig)?;
+            (vec![self.face_set(slab, floor, under)?], 0)
         };
         let kind = if flat { "SweptSolid" } else { "Tessellation" };
         let body = self.shape(self.body, "Body", kind, &items)?;

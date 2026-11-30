@@ -313,6 +313,387 @@ await ben.waitForFunction(
 );
 pass("deleting the door and then the wall takes them off Ben's screen");
 
+// The 3D view's scene store (app/core/view3d/store.js, piece A116): that it writes only what changed,
+// that what it holds sits where the elements are, and that it grows, packs and takes its origin again
+// without moving anything. One self-contained function, so it runs inside Anna's page against the
+// page's own three.js and view3d.js (`storeChecks.toString()`); it draws nothing (the pixels are
+// compared by app/view3d-check.html). Between the two markers so that a developer can lift it out and
+// run it under Node against the repository's three.js: [{ ok, label }] = await storeChecks(THREE, elementMeshes).
+// --- the 3D store's checks, begin ---
+async function storeChecks(THREE, elementMeshes) {
+  const results = [];
+  const check = (ok, label) => results.push({ ok: Boolean(ok), label });
+  const paint = (colour) => new THREE.MeshLambertMaterial({ color: colour });
+  const paints = { wall: paint(0x888888), door: paint(0x2f6fb3), other: paint(0xc9c6bd) };
+  const partPaints = { glass: paint(0x99ccff), timber: paint(0xaa7744) };
+  const material = { glass: 'glass', timber: 'timber' }; // which paint a part's material has now: tests change it
+  const partPaint = (name) => partPaints[material[name]] ?? null;
+
+  // A box as the page's shapes come (plain lists, from JSON): corners in model mm, two triangles to a face.
+  const corners = (x0, y0, z0, w, d, h) => {
+    const out = [];
+    for (const z of [z0, z0 + h]) for (const y of [y0, y0 + d]) for (const x of [x0, x0 + w]) out.push(x, y, z);
+    return out;
+  };
+  // Every triangle wound outward as the model's shapes are (the volume they enclose is positive).
+  const faces = [0, 3, 1, 0, 2, 3, 4, 7, 6, 4, 5, 7, 0, 5, 4, 0, 1, 5, 2, 7, 3, 2, 6, 7, 0, 6, 2, 0, 4, 6, 1, 7, 5, 1, 3, 7];
+  const solid = (body, x0, y0, z0, w, d, h) => ({
+    body,
+    bounds: { min: [x0, y0, z0], max: [x0 + w, y0 + d, z0 + h] },
+    displays: [{ mesh: { positions: corners(x0, y0, z0, w, d, h), indices: [...faces] }, parts: [] }],
+  });
+  // Boxes side by side drawn as parts, each of its own material (`names`), each 500 mm wide; `lift`
+  // raises the first one's outline, so the same body can be drawn in parts that lie differently.
+  const layered = (body, names, lift = 0) => {
+    const positions = [];
+    const indices = [];
+    names.forEach((_, n) => {
+      positions.push(...corners(n * 500, 0, 0, 500, 100, 2000));
+      indices.push(...Array.from(faces, (i) => i + n * 8));
+    });
+    return {
+      body,
+      bounds: { min: [0, 0, 0], max: [names.length * 500, 100, 2000] },
+      displays: [{
+        mesh: { positions, indices },
+        parts: names.map((material, n) => ({
+          material, outline: [[n * 500, n === 0 ? lift : 0], [n * 500 + 500, 0]], triangles: [n * 12, 12],
+        })),
+      }],
+    };
+  };
+  const twoParts = (body, names) => layered(body, names);
+  const piece = (id, kind, at, shape) => ({ el: { id, kind, placement: { x: at[0], y: at[1], z: at[2] } }, shape });
+
+  // Where element `id` is, as the store holds it: its slots' first corners in three.js's axes,
+  // with the group's offset and the slot's matrix put back.
+  const matrix = new THREE.Matrix4();
+  const held = (view, id, part = 0) => {
+    const slot = view.store.slots(id)[part];
+    slot.mesh.getMatrixAt(slot.instance, matrix);
+    const range = slot.mesh.getGeometryRangeAt(slot.geometry);
+    const at = slot.mesh.geometry.getAttribute('position');
+    const g = view.group.position;
+    return [
+      at.getX(range.vertexStart) + matrix.elements[12] + g.x,
+      at.getY(range.vertexStart) + matrix.elements[13] + g.y,
+      at.getZ(range.vertexStart) + matrix.elements[14] + g.z,
+    ];
+  };
+  // Where the same corner should be: the shape's own corner and the piece's placement, model z up.
+  const wanted = (p, part = null) => {
+    const { mesh, parts } = p.shape.displays[0];
+    const first = part === null || !parts.length ? mesh.indices[0] : mesh.indices[parts[part].triangles[0] * 3];
+    const [x, y, z] = [mesh.positions[first * 3], mesh.positions[first * 3 + 1], mesh.positions[first * 3 + 2]];
+    return [p.el.placement.x + x, p.el.placement.z + z, p.el.placement.y + y];
+  };
+  const near = (a, b) => a.every((v, k) => Math.abs(v - b[k]) < 0.05);
+  // Every slot of every element (parts painted alike are one slot) has its first corner where the first
+  // of its parts' first corner should be.
+  const allWhereTheyAre = (view, pieces) =>
+    pieces.every((p) => {
+      const slots = view.store.slots(p.el.id);
+      const drawnInParts = p.shape.displays[0].parts.length > 0;
+      return slots.length > 0 && slots.every((slot, n) => near(held(view, p.el.id, n), wanted(p, drawnInParts ? slot.parts[0] : null)));
+    });
+  const wrote = (view) => view.store.inspect().last;
+  // What the card holds for one slot: its corners and indices (as the batch holds them), and the signed
+  // volume its triangles enclose in three.js's axes. The model's shapes are wound outward (a positive
+  // volume in the model's axes); the card's axes are the model's reflected and the triangles keep the order
+  // they were given, so a shape wound outward as the model's are has a NEGATIVE volume here, a shape wound
+  // inward a positive one, and a layer left out or counted twice shows in its size.
+  const solidOf = (view, id, n = 0) => {
+    const slot = view.store.slots(id)[n];
+    const range = slot.mesh.getGeometryRangeAt(slot.geometry);
+    const at = slot.mesh.geometry.getAttribute('position');
+    const index = slot.mesh.geometry.getIndex();
+    const [a, b, c] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    let volume = 0;
+    for (let i = range.indexStart; i < range.indexStart + range.indexCount; i += 3) {
+      a.fromBufferAttribute(at, index.getX(i));
+      b.fromBufferAttribute(at, index.getX(i + 1));
+      c.fromBufferAttribute(at, index.getX(i + 2));
+      volume += a.dot(b.clone().cross(c)) / 6;
+    }
+    return { vertices: range.vertexCount, indices: range.indexCount, volume, normals: Boolean(slot.mesh.geometry.getAttribute('normal')) };
+  };
+
+  // --- Writing only what differs ---
+  {
+    const view = elementMeshes(THREE, paints, partPaint);
+    const wallA = solid('wall-a', 0, 0, 0, 4000, 200, 3000);
+    const wallB = solid('wall-b', 0, 0, 0, 2000, 200, 3000);
+    const doorShape = solid('door', 0, 0, 0, 900, 300, 2100);
+    const pieces = [
+      piece('w1', 'wall', [0, 0, 0], wallA),
+      piece('w2', 'wall', [0, 5000, 0], wallB),
+      piece('d1', 'door', [1000, -50, 0], doorShape),
+      piece('d2', 'door', [3000, 4950, 0], doorShape),
+    ];
+    view.update(pieces);
+    let now = wrote(view);
+    check(now.elements === 4 && now.instancesAdded === 4 && now.shapesAdded === 3, `a first update writes the four elements as four slots on three shapes (wrote ${now.elements} elements, ${now.instancesAdded} slots, ${now.shapesAdded} shapes)`);
+    check(view.group.children.length === 2 && view.store.inspect().batches.every((b) => b.mesh.isBatchedMesh), 'one batched mesh for each paint used, two here');
+    check(allWhereTheyAre(view, pieces), 'every element is held where it is placed');
+    check(view.store.inspect().origin.x === 0 && view.store.inspect().origin.y === 0 && view.group.position.length() === 0, 'a model near zero keeps the origin at zero, so the picture is as it was');
+
+    view.update(pieces);
+    now = wrote(view);
+    check(now.elements === 0 && now.matrices === 0 && now.instancesAdded === 0 && now.instancesRemoved === 0 && now.shapesAdded === 0 && now.shapesRemoved === 0, 'the same update again writes nothing');
+
+    const copies = pieces.map((p) => ({ ...p, el: { ...p.el, placement: { ...p.el.placement } } }));
+    view.update(copies);
+    check(wrote(view).matrices === 0 && wrote(view).elements === 0, 'new objects with the same body, paint and placement write nothing');
+
+    const moved = copies.map((p) => (p.el.id === 'w2' ? { ...p, el: { ...p.el, placement: { x: 70, y: 5000, z: 0 } } } : p));
+    view.update(moved);
+    now = wrote(view);
+    check(now.elements === 1 && now.matrices === 1 && now.instancesAdded === 0 && now.shapesAdded === 0, `one wall moved writes one matrix (wrote ${now.matrices})`);
+    check(allWhereTheyAre(view, moved), 'and it is where it moved to');
+
+    const longer = moved.map((p) => (p.el.id === 'w1' ? { ...p, shape: solid('wall-a2', 0, 0, 0, 4500, 200, 3000) } : p));
+    view.update(longer);
+    now = wrote(view);
+    check(now.shapesAdded === 1 && now.shapesRemoved === 1 && now.instancesAdded === 1 && now.instancesRemoved === 1, 'a wall whose body changed gets the new shape, and the old shape goes with its last slot');
+    check(allWhereTheyAre(view, longer), 'and every element is still where it is placed');
+
+    const lessOne = longer.filter((p) => p.el.id !== 'd2');
+    view.update(lessOne);
+    now = wrote(view);
+    check(now.dropped === 1 && now.instancesRemoved === 1 && now.shapesRemoved === 0 && !view.store.has('d2'), 'an element left out is dropped, and the door shape stays for the other door');
+    view.update(lessOne.filter((p) => p.el.id !== 'd1'));
+    check(wrote(view).shapesRemoved === 1 && view.store.inspect().batches.length === 1, 'the last door going takes the shape, and then its batch');
+
+    view.update([...lessOne, { ...piece('x1', 'wall', [0, 0, 0], null) }]);
+    check(!view.store.has('x1'), 'a piece without a shape is not drawn');
+    view.update([]);
+    check(view.store.inspect().elements === 0 && view.group.children.length === 0 && view.store.inspect().origin === null, 'updating with nothing empties the store, and the origin goes');
+  }
+
+  // --- Parts, and a part's paint changing ---
+  {
+    const view = elementMeshes(THREE, paints, partPaint);
+    const layered = piece('l1', 'wall', [0, 0, 0], twoParts('layers', ['glass', 'timber']));
+    view.update([layered]);
+    check(view.store.inspect().batches.length === 2 && view.store.inspect().batches.every((b) => b.instances === 1), 'a shape of two parts in two paints is two slots in two batches');
+    check(allWhereTheyAre(view, [layered]), 'each part is where it is placed');
+    material.glass = 'timber';
+    view.update([layered]);
+    const now = wrote(view);
+    check(view.store.inspect().batches.length === 1 && now.instancesAdded === 1 && now.instancesRemoved === 2, `parts that end up in one paint become one slot: the two old slots go and one comes (added ${now.instancesAdded}, removed ${now.instancesRemoved})`);
+    check(view.store.slots('l1').length === 1 && view.store.slots('l1')[0].parts.join() === '0,1' && allWhereTheyAre(view, [layered]), 'and the one slot has both parts, where they were');
+    material.glass = 'glass';
+    view.update([layered]);
+    check(view.store.slots('l1').length === 2 && allWhereTheyAre(view, [layered]), 'and when the paints differ again there are two slots');
+  }
+
+  // --- One slot for an element and a paint: the card is asked for fewer items ---
+  {
+    const view = elementMeshes(THREE, paints, partPaint);
+    // Five layers in two paints: glass, timber, glass, timber, glass. Two elements of one body.
+    const five = ['glass', 'timber', 'glass', 'timber', 'glass'];
+    const a = piece('c1', 'wall', [0, 0, 0], layered('curtain', five));
+    const b = piece('c2', 'wall', [0, 3000, 0], layered('curtain', five));
+    view.update([a, b]);
+    const slots = view.store.slots('c1');
+    const now = wrote(view);
+    check(slots.length === 2 && slots[0].parts.join() === '0,2,4' && slots[1].parts.join() === '1,3', 'an element of five layers in two paints is two slots, each with the layers of its paint');
+    check(now.instancesAdded === 4 && now.shapesAdded === 2, `two such elements are four slots on two shapes (${now.instancesAdded} slots, ${now.shapesAdded} shapes)`);
+    check(allWhereTheyAre(view, [a, b]), 'and each slot is where its first layer is placed');
+    const glass = solidOf(view, 'c1', 0);
+    const timber = solidOf(view, 'c1', 1);
+    check(glass.vertices === 24 && glass.indices === 108 && timber.vertices === 16 && timber.indices === 72, `the layers of a paint are joined: three boxes are ${glass.vertices} corners and ${glass.indices} indices, two are ${timber.vertices} and ${timber.indices}`);
+    const near1 = (v, w) => Math.abs(v - w) < Math.max(1, Math.abs(w)) * 1e-5;
+    check(near1(glass.volume, -3 * 500 * 100 * 2000) && near1(timber.volume, -2 * 500 * 100 * 2000), "and the joined triangles keep the model's winding (outward in the model, so a negative volume in the card's reflected axes), the layers each there once");
+    check(!glass.normals && !timber.normals, 'no direction is held for any corner');
+    // The same body with a layer lying differently: the paint that layer is in gets a shape of its own, the other is shared.
+    const c = piece('c3', 'wall', [0, 6000, 0], layered('curtain', five, 40));
+    view.update([a, b, c]);
+    check(wrote(view).shapesAdded === 1 && wrote(view).instancesAdded === 2, `the same body with one layer lying differently gets its own shape for that layer's paint and shares the other (${wrote(view).shapesAdded} shape, ${wrote(view).instancesAdded} slots added)`);
+    // A layer whose material has no paint of its own is drawn in its element's paint: a slot of its own beside the glass.
+    const other = ['glass', 'concrete', 'glass'];
+    view.update([piece('c4', 'wall', [0, 9000, 0], layered('mixed', other))]);
+    check(view.store.slots('c4').length === 2 && !view.store.has('c1'), "a layer whose material has no paint of its own is drawn in its element's paint, beside the glass layers");
+  }
+
+  // --- A solid is its corners once and its indices ---
+  {
+    const view = elementMeshes(THREE, paints, partPaint);
+    const wall = piece('s1', 'wall', [0, 0, 0], solid('solid', 0, 0, 0, 4000, 200, 3000));
+    view.update([wall]);
+    const one = solidOf(view, 's1');
+    check(one.vertices === 8 && one.indices === 36, `a box is ${one.vertices} corners and ${one.indices} indices, not a corner for every triangle's corner`);
+    check(Math.abs(one.volume + 4000 * 200 * 3000) < 4000 * 200 * 3000 * 1e-5, "and its triangles keep the model's winding and enclose the whole box (a negative volume in the card's reflected axes)");
+    check(!one.normals, 'with no direction held for its corners');
+    check([...view.group.children].every((m) => m.material.flatShading === true && m.material.side === THREE.DoubleSide), "the paints it draws with are set to work out each face's direction and to draw both sides");
+    const first = view.store.inspect().batches[0];
+    check(first.vertices === 8 && first.indices === 36, 'and the batch counts the corners and indices it holds');
+    // A box wound inward gives the opposite sign, so the check above would catch a winding turned over.
+    const inward = Array.from(faces, (_, i) => faces[i - (i % 3) + [0, 2, 1][i % 3]]);
+    const turned = piece('s2', 'wall', [0, 0, 0], { ...solid('inward', 0, 0, 0, 4000, 200, 3000), displays: [{ mesh: { positions: corners(0, 0, 0, 4000, 200, 3000), indices: inward }, parts: [] }] });
+    view.update([wall, turned]);
+    check(solidOf(view, 's2').volume > 0, 'a box wound inward has a positive volume there, so the sign checked is the winding');
+  }
+
+  // --- Growing, packing and the origin ---
+  {
+    const view = elementMeshes(THREE, paints, partPaint);
+    const pieces = [];
+    for (let i = 0; i < 300; i += 1) pieces.push(piece(`g${i}`, 'wall', [i * 1500, (i % 7) * 900, 0], solid(`g-body-${i % 40}`, 0, 0, 0, 1000 + (i % 40), 200, 3000)));
+    for (let i = 0; i < pieces.length; i += 25) view.update(pieces.slice(0, i + 25));
+    check(view.store.inspect().elements === 300 && view.store.inspect().batches[0].instances === 300, 'three hundred elements put in a few at a time are all held');
+    check(allWhereTheyAre(view, pieces), 'after the batch grew, every element is where it is placed');
+
+    // Every element takes a new body, over and over, so gaps are left and packed.
+    let current = pieces;
+    let packed = 0;
+    for (let round = 0; round < 6; round += 1) {
+      current = current.map((p, i) => ({ ...p, shape: solid(`r${round}-body-${i}`, 0, 0, 0, 1200 + i, 200, 3000) }));
+      view.update(current);
+      packed += wrote(view).packed;
+    }
+    const [batch] = view.store.inspect().batches;
+    check(packed > 0 && batch.vertexTail - batch.vertices <= batch.vertexRoom / 4, `gaps from changed bodies are packed (packed ${packed} times; ${batch.vertexTail - batch.vertices} corners of gaps in room for ${batch.vertexRoom})`);
+    check(allWhereTheyAre(view, current), 'after packing, every element is where it is placed');
+  }
+  {
+    // Past 65,535 corners a batch's indices need 32 bits: the library makes them again as the batch grows,
+    // and what was written before must still draw the same shape.
+    const view = elementMeshes(THREE, paints, partPaint);
+    const many = [];
+    for (let i = 0; i < 9000; i += 1) many.push(piece(`m${i}`, 'wall', [(i % 100) * 1200, Math.floor(i / 100) * 400, 0], solid(`m-body-${i}`, 0, 0, 0, 1000 + (i % 97), 200, 3000)));
+    for (let i = 0; i < many.length; i += 1000) view.update(many.slice(0, i + 1000));
+    const [batch] = view.store.inspect().batches;
+    check(batch.vertices === 72000 && batch.mesh.geometry.getIndex().array instanceof Uint32Array, `a batch of ${batch.vertices} corners holds its indices in 32 bits`);
+    const volume = (id, i) => (1000 + (i % 97)) * 200 * 3000;
+    check([0, 4999, 8999].every((i) => Math.abs(solidOf(view, `m${i}`).volume + volume(`m${i}`, i)) < volume(`m${i}`, i) * 1e-5), 'and the shapes written before and after it grew past 16 bits are the shapes put in');
+    check(allWhereTheyAre(view, many.filter((_, i) => i % 50 === 0)), 'and each of them is where it is placed');
+  }
+  {
+    // A site far from zero: near shapes take the origin off their placement, shapes in the model's own coordinates off their corners.
+    const view = elementMeshes(THREE, paints, partPaint);
+    const base = 1.7e6;
+    const pieces = [
+      piece('n1', 'wall', [base, base + 2000, 0], solid('near', 0, 0, 0, 3000, 200, 3000)),
+      piece('n2', 'wall', [base + 8000, base, 3000], solid('near', 0, 0, 0, 3000, 200, 3000)),
+      piece('f1', 'wall', [0, 0, 0], solid('far-1', base + 100, base + 5000, 0, 4000, 200, 3000)),
+      piece('f2', 'wall', [0, 0, 3000], solid('far-2', base + 6000, base + 5000, 0, 4000, 200, 3000)),
+    ];
+    view.update(pieces);
+    const { origin } = view.store.inspect();
+    check(origin && Math.abs(origin.x - base) < 20000 && Math.abs(origin.y - base) < 20000, `the origin is taken at the model's middle (${origin?.x}, ${origin?.y}, ${origin?.z})`);
+    check(origin && origin.x % 1000 === 0 && origin.y % 1000 === 0 && origin.z % 1000 === 0, 'in whole metres');
+    check(allWhereTheyAre(view, pieces), 'a model 1.7 km from zero has every element where it is placed');
+    const closeIn = [...view.group.children].every((m) => m.geometry.getAttribute('position').array.every((v) => Math.abs(v) < 20000));
+    check(closeIn, 'and no corner is held more than 20 m from the origin, so it keeps its millimetres');
+
+    // The model moves 8 km away: the origin is taken again, and nothing moves.
+    const away = pieces.map((p) => ({ ...p, el: { ...p.el, placement: { ...p.el.placement, x: p.el.placement.x + 8e6 } } }));
+    view.update(away);
+    const again = view.store.inspect();
+    check(again.last.rebuilt === 1 && Math.abs(again.origin.x - (origin.x + 8e6)) < 20000, 'when the model\'s middle drifts over a kilometre from the origin, the origin is taken again');
+    check(allWhereTheyAre(view, away), 'and every element is where it is placed');
+    view.update(away);
+    check(wrote(view).elements === 0 && wrote(view).rebuilt === 0, 'and the next identical update writes nothing');
+  }
+  {
+    // Two feeders: each owns its elements, and an update of one leaves the other's alone.
+    const view = elementMeshes(THREE, paints, partPaint);
+    const one = [piece('a1', 'wall', [0, 0, 0], solid('s', 0, 0, 0, 1000, 200, 3000))];
+    const two = [piece('b1', 'door', [2000, 0, 0], solid('d', 0, 0, 0, 900, 300, 2100))];
+    view.store.sync(one, 'level');
+    view.store.sync(two, 'far');
+    view.store.sync([], 'level');
+    check(!view.store.has('a1') && view.store.has('b1'), 'an update for one owner drops only that owner\'s elements');
+    view.store.clear();
+    check(view.store.inspect().elements === 0, 'clearing takes everything');
+  }
+  return results;
+}
+// --- the 3D store's checks, end ---
+
+// The 3D view's pictures (app/core/view3d/compare.js, piece A117): the elements drawn by the view and by a
+// reference view that holds an item for every part with corners of its own, from the same camera, in a
+// canvas of its own in Anna's page (so in the test's browser, which draws in software). With the library's
+// per-frame sort off every pixel must be equal; with it on, as the page draws, a pixel may differ only
+// where the reference's own picture depends on the draw order. Self-contained, like storeChecks, so that
+// it runs inside the page (`pictureChecks.toString()`).
+async function pictureChecks(THREE, elementMeshes, compare) {
+  const results = [];
+  const check = (ok, label) => results.push({ ok: Boolean(ok), label });
+  // Boxes, wound outward, as plain lists (as the page's shapes come from JSON).
+  const faces = [0, 3, 1, 0, 2, 3, 4, 7, 6, 4, 5, 7, 0, 5, 4, 0, 1, 5, 2, 7, 3, 2, 6, 7, 0, 6, 2, 0, 4, 6, 1, 7, 5, 1, 3, 7];
+  const box = (x, y, z, w, d, h) => {
+    const out = [];
+    for (const zz of [z, z + h]) for (const yy of [y, y + d]) for (const xx of [x, x + w]) out.push(xx, yy, zz);
+    return out;
+  };
+  const solid = (body, w, d, h) => ({ body, bounds: { min: [0, 0, 0], max: [w, d, h] }, displays: [{ mesh: { positions: box(0, 0, 0, w, d, h), indices: [...faces] }, parts: [] }] });
+  // A wall of layers (each [material, thickness]) across its thickness, the layers' faces touching.
+  const layered = (body, length, layers, h) => {
+    const positions = [];
+    const indices = [];
+    const parts = [];
+    let across = 0;
+    layers.forEach(([material, thickness], n) => {
+      positions.push(...box(0, across, 0, length, thickness, h));
+      indices.push(...faces.map((i) => i + n * 8));
+      parts.push({ material, outline: [[0, across], [length, across]], triangles: [n * 12, 12] });
+      across += thickness;
+    });
+    return { body, bounds: { min: [0, 0, 0], max: [length, across, h] }, displays: [{ mesh: { positions, indices }, parts }] };
+  };
+  const piece = (id, kind, x, y, shape) => ({ el: { id, kind, placement: { x, y, z: 0 } }, shape });
+  // Plain walls, and doors that overlap them, in rooms 14 m by 10 m.
+  const rooms = (n) => {
+    const out = [];
+    for (let i = 0; i < n; i += 1) {
+      for (let j = 0; j < n; j += 1) {
+        const [dx, dy, t] = [i * 14000, j * 10000, `${i}.${j}`];
+        out.push(piece(`a${t}`, 'wall', dx, dy, solid('long', 12000, 200, 3000)), piece(`b${t}`, 'wall', dx, dy + 7800, solid('long', 12000, 200, 3000)));
+        out.push(piece(`c${t}`, 'wall', dx, dy + 200, solid('side', 200, 7600, 3000)), piece(`d${t}`, 'wall', dx + 11800, dy + 200, solid('side', 200, 7600, 3000)));
+        out.push(piece(`e${t}`, 'door', dx + 2500, dy - 50, solid('door', 900, 300, 2100)), piece(`f${t}`, 'door', dx + 9000, dy + 7750, solid('door', 900, 300, 2100)));
+      }
+    }
+    return out;
+  };
+  // Walls of layers in three materials; the paints are made in the order gypsum, frame, cladding, so the
+  // default layers first use them in the order of their ids and `backwards` first uses them against it.
+  const walls = (n, backwards = false) => {
+    const out = [];
+    const layers = backwards
+      ? [['cladding', 20], ['frame', 90], ['gypsum', 13], ['gypsum', 6], ['frame', 40]]
+      : [['gypsum', 13], ['frame', 90], ['gypsum', 13], ['cladding', 20], ['gypsum', 6]];
+    for (let i = 0; i < n; i += 1) for (let j = 0; j < n; j += 1) out.push(piece(`l${i}.${j}`, 'wall', i * 5000, j * 1800, layered(`layered-${i % 4}`, 4000 + (i % 4) * 500, layers, 2700)));
+    return out;
+  };
+  const renamed = (pieces, round, every = 1) => pieces.map((p, i) => (i % every === 0 ? { ...p, shape: { ...p.shape, body: `${p.shape.body}~${round}` } } : p));
+  const moved = (pieces) => pieces.map((p, i) => (i === 0 ? { ...p, el: { ...p.el, placement: { ...p.el.placement, x: p.el.placement.x + 50 } } } : p));
+  const rooming = { camera: [-20000, 60000, 90000], look: [35000, 0, 25000] };
+  const walling = { camera: [-8000, 22000, 34000], look: [32000, 0, 10000] };
+  const same = (label, steps, target) => {
+    const r = compare(THREE, elementMeshes, steps, target);
+    check(r.drawn > 1000, `${label}: something is drawn (${r.drawn} pixels)`);
+    check(r.differing === 0, `${label}: every pixel equal (${r.differing} differ, largest ${r.largest} of 255${r.differing ? `, first at ${JSON.stringify(r.where.slice(0, 3))}` : ''})`);
+    const s = r.sorted;
+    check(s.outside === 0, `${label}: with the sort on, no difference outside the reference's own order-dependent pixels (${s.differing} differ, ${s.ties} are ties, ${s.outside} outside${s.outside ? `, first at ${JSON.stringify(s.where.slice(0, 3))}` : ''})`);
+  };
+  const a = rooms(5);
+  same('walls and doors that overlap them', [a], rooming);
+  same('the same, one wall moved after the first picture', [a, moved(a)], rooming);
+  same('the same, put in 20 at a time and its shapes replaced twice', [a.slice(0, 20), a.slice(0, 40), a, renamed(a, 0), renamed(a, 1)], rooming);
+  const b = walls(8);
+  same('walls of five layers in three materials, the layers of a paint joined', [b], walling);
+  same('the same, put in 12 at a time and its shapes replaced twice', [b.slice(0, 12), b.slice(0, 24), b, renamed(b, 0), renamed(b, 1)], walling);
+  same('the same, one wall moved after the first picture', [b, moved(b)], walling);
+  same('the same, every third shape replaced (the slots freed are given out again)', [b, renamed(b, 0, 3), renamed(renamed(b, 0, 3), 1, 2)], walling);
+  same('the same, every third wall put in after the others', [b.filter((_, i) => i % 3 !== 0), b], walling);
+  const c = walls(8, true);
+  same('walls whose layers first use the paints against the order of their ids', [c], walling);
+  same('the same, put in 12 at a time and its shapes replaced twice', [c.slice(0, 12), c.slice(0, 24), c, renamed(c, 0), renamed(c, 1)], walling);
+  return results;
+}
+
 console.log('\n   The 3D view');
 await anna.click('#browser [data-act="go"][data-a="3d"]');
 await anna.waitForSelector('#iso-canvas canvas');
@@ -368,6 +749,66 @@ check(
   firstPicture.right >= 0 && Math.abs(pictureMiddle.x - 0.5) < 0.15 && Math.abs(pictureMiddle.y - 0.5) < 0.15,
   `the first 3D picture faces the model: what is drawn has its middle at ${(pictureMiddle.x * 100).toFixed(0)}% across and ${(pictureMiddle.y * 100).toFixed(0)}% down the view, within 15% of the middle (it spans x ${firstPicture.left} to ${firstPicture.right} of ${firstPicture.width}, y ${firstPicture.top} to ${firstPicture.bottom} of ${firstPicture.height}, against ${firstPicture.background})`,
 );
+
+// The 3D view keeps what is on the card and writes only what changed (piece A116, the scene store in
+// app/core/view3d/store.js). It holds the elements the plan holds, an update with nothing changed
+// writes nothing, and nothing is fed to it while the view is hidden: a change made then is applied
+// by the one frame that shows the view again.
+const held3d = await anna.evaluate(() => window.spare.three.stats());
+check(
+  held3d.elements > 0 && held3d.batches > 0 && held3d.instances >= held3d.elements && held3d.drawn.calls > 0,
+  `the 3D view holds ${held3d.elements} elements as ${held3d.instances} slots in ${held3d.batches} batches, and drew ${held3d.drawn.calls} calls`,
+);
+await anna.evaluate(() => window.spare.three.update());
+await anna.waitForFunction(
+  (feeds) => {
+    const now = window.spare.three.stats();
+    return now.feeds > feeds && now.last.elements === 0 && now.last.matrices === 0 && now.last.instancesAdded === 0;
+  },
+  held3d.feeds,
+);
+pass('an update with nothing changed writes nothing to the 3D view');
+const aFrame = () => anna.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+await anna.click('#browser [data-act="view"][data-a="l1"]');
+await anna.waitForSelector('#pv-canvas');
+const fedBefore = (await anna.evaluate(() => window.spare.three.stats())).feeds;
+await anna.evaluate(() => window.spare.three.update());
+await aFrame();
+check((await anna.evaluate(() => window.spare.three.stats())).feeds === fedBefore, 'while the plan is shown, a change asked of the 3D view is only noted: the store is not fed');
+await anna.click('#browser [data-act="go"][data-a="3d"]');
+await anna.waitForFunction((feeds) => window.spare.three.stats().feeds === feeds + 1, fedBefore);
+pass('and the frame that shows the 3D view again feeds it once');
+// A feeder that fails once does not lose the change: it stays noted, and the next frame (here a turn of
+// the view, which asks for a frame without noting anything new) feeds it.
+const beforeFault = (await anna.evaluate(() => window.spare.three.stats())).feeds;
+await anna.evaluate(() => {
+  const { store } = window.spare.three;
+  const real = store.sync;
+  store.sync = () => {
+    store.sync = real;
+    throw new Error('a feeder failing once');
+  };
+  window.spare.three.update();
+});
+await anna.waitForFunction((feeds) => window.spare.three.stats().feeds === feeds + 1, beforeFault);
+await anna.locator('#iso-canvas canvas').hover();
+await anna.mouse.wheel(0, 40);
+await anna.waitForFunction((feeds) => window.spare.three.stats().feeds === feeds + 2, beforeFault);
+pass('a feeder that fails once leaves the change noted, and the next frame feeds it');
+// The store's own checks (storeChecks, below: what it writes for a move, a new shape, a dropped
+// element, growing, packing and a far origin), run in Anna's page against its own three.js and view3d.js.
+const storeResults = await anna.evaluate(
+  `(async () => { const THREE = await import('three'); const { elementMeshes } = await import('/view3d.js'); return (${storeChecks.toString()})(THREE, elementMeshes); })()`,
+);
+check(storeResults.length > 20, `the 3D store's own checks ran in the page (${storeResults.length} of them)`);
+for (const { ok, label } of storeResults) check(ok, `the 3D store: ${label}`);
+// The pictures (pictureChecks, above): the view's pixels against a reference view that holds an item for
+// every part, drawn from the same camera in a canvas of its own: none may differ (with the sort on, none outside ties).
+const pictureResults = await anna.evaluate(
+  `(async () => { const THREE = await import('three'); const { elementMeshes } = await import('/view3d.js'); const { compare } = await import('/core/view3d/compare.js'); return (${pictureChecks.toString()})(THREE, elementMeshes, compare); })()`,
+);
+check(pictureResults.length === 30, `the 3D view's picture checks ran in the page (${pictureResults.length} of them)`);
+for (const { ok, label } of pictureResults) check(ok, `the 3D picture: ${label}`);
 
 console.log('\n   Shapes built here and on the server');
 await ben.waitForFunction(() => window.spare.checked > 0, null, { timeout: 15000 });
@@ -3774,7 +4215,10 @@ console.log('\n   Floors, sloped and with slab edges');
 // Anna draws two floors south of the building, of the 200 mm concrete type. She picks the first,
 // types its two heights, draws its slope arrow in the plan with two clicks, and both browsers draw
 // the arrow with its heights and hold the floor's body as the server built it (40 mm lower at one
-// end); the server's read-only rows give its lowest and highest points and its top area. Ben picks
+// end, its 200 mm measured square to the 1 in 75 slope: 200 mm x sqrt(1 + 1/5625), rounded once to
+// 1,280,114 steps, so its low end 240.0178 mm down, boxed to -241 mm and shown to the document's
+// whole millimetres as -240 mm); the
+// server's read-only rows give its lowest and highest points and its top area. Ben picks
 // the second, chooses a downturn and clicks one of its sides: both browsers draw the slab edge, and
 // the rows give its length and volume. Ben then tries a slope on that floor, and the server's words
 // say why not. Her undo and redo of the slope, and his remove and undo of the edge, are seen in
@@ -3859,14 +4303,14 @@ await anna.waitForSelector('#pv-side [data-floor-pick="head"]');
 const slHead = await onPlan(anna, 10000, -1400);
 await anna.mouse.click(slHead.x, slHead.y);
 const slArrow = (id) => `g.element[data-id="${id}"] [data-floor-slope="${id}"]`;
-const slBodyLow = (id) => window.spare.elements.get(id)?.shape?.bounds?.min?.[2] === -240 && window.spare.elements.get(id).shape.bounds.max[2] === 0;
+const slBodyLow = (id) => window.spare.elements.get(id)?.shape?.bounds?.min?.[2] === -241 && window.spare.elements.get(id).shape.bounds.max[2] === 0;
 for (const [who, page] of [['Anna', anna], ['Ben', ben]]) {
   await page.waitForSelector(slArrow(slIdA));
   await page.waitForFunction(slBodyLow, slIdA);
   const heights = await page.locator(`${slArrow(slIdA)} text`).allTextContents();
   check(heights.join('|') === '0 mm|-40 mm', `${who}'s plan draws the slope arrow with its two heights, ${heights.join(' and ')}`);
 }
-pass("Anna's slope arrow is drawn in both plans, and both browsers hold the body 240 mm deep at its low end");
+pass("Anna's slope arrow is drawn in both plans, and both browsers hold the body 240.0178 mm deep at its low end, boxed to 241 mm");
 const slAsBen = (path) => ben.evaluate((url) => fetch(url).then((r) => r.json()), `${model}/${path}`);
 const slRead = (view, id) => view.parameters.find((p) => p.id === id)?.shown;
 const slRowsA = await until(
@@ -5748,7 +6192,10 @@ console.log('\n   Floors, shape-edited');
 // Anna draws a plain floor, 3 m by 1.8 m, of the screed over concrete type, picks it, types a height
 // of -20 mm and clicks the middle of the floor: a waste. Both plans draw the point with its height
 // and the creases the server's triangles make (four falls, so eight lines), and both browsers hold
-// the body as it was built, 220 mm deep under the waste (every layer follows the top). The server's
+// the body as it was built, deepest under the waste (every layer follows the top, measured
+// square to its four falls: 200 mm x sqrt(1 + (1/2025 + 1/5625) / 2) under every corner, rounded
+// once to 1,280,215 steps, so 220.0336 mm deep, boxed to -221 mm and shown to the document's whole
+// millimetres as -220 mm). The server's
 // rows give its lowest and highest points. She makes the screed the type's variable layer: the
 // bottom is flat again, 200 mm down, and the screed's volume is 5.4 m2 x 50 mm less the 0.036 m3 the
 // waste takes, 0.234 m3 (shown to two places, 0.23 m3). A point off the floor is turned back in the
@@ -5785,10 +6232,10 @@ const fsBody = ([id, low]) => window.spare.elements.get(id)?.shape?.bounds?.min?
 const fsCreases = (id) => document.querySelectorAll(`[data-floor-top="${id}"] line.floor-top-crease`).length === 8;
 for (const [who, page] of [['Anna', anna], ['Ben', ben]]) {
   await page.waitForSelector(fsPoint(fsId), { state: 'attached' });
-  await page.waitForFunction(fsBody, [fsId, -220]);
+  await page.waitForFunction(fsBody, [fsId, -221]);
   await page.waitForFunction(fsCreases, fsId);
   const label = await page.locator(`${fsPoint(fsId)} text`).textContent();
-  check(label === '-20 mm', `${who}'s plan draws the waste with its height, ${label}, and its four falls, and holds the body 220 mm deep under it`);
+  check(label === '-20 mm', `${who}'s plan draws the waste with its height, ${label}, and its four falls, and holds the body 220.0336 mm deep under it, boxed to 221 mm`);
 }
 pass("Anna's waste lowers the floor's top, and Ben sees the new top");
 const fsRows = await until(
@@ -5835,12 +6282,12 @@ check(
 // Her undo and redo of the variable layer.
 await anna.waitForFunction(() => window.spare.steps.undo?.cmd === 'floor.type.layers');
 await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
-for (const page of [anna, ben]) await page.waitForFunction(fsBody, [fsId, -220]);
+for (const page of [anna, ben]) await page.waitForFunction(fsBody, [fsId, -221]);
 await anna.click('#qat [data-act="stackredo"]:not([aria-disabled="true"])');
 for (const page of [anna, ben]) await page.waitForFunction(fsBody, [fsId, -200]);
 pass("Anna's undo puts every layer back to following the top, and her redo makes the screed variable again, in both browsers");
 await anna.locator('#pv-side select[data-key="floor-top-variable"]').selectOption('');
-for (const page of [anna, ben]) await page.waitForFunction(fsBody, [fsId, -220]);
+for (const page of [anna, ben]) await page.waitForFunction(fsBody, [fsId, -221]);
 
 // Reset shape, and its undo.
 await anna.click('#pv-side [data-key="floor-top-reset"]');
@@ -8694,6 +9141,184 @@ await until(gridNames, (names) => !names.includes('EA') && names.includes('Ea'),
 await ben.locator('#qat [data-act="stackredo"]:not([aria-disabled="true"])').click();
 await until(gridNames, (names) => names.includes('EA') && names.includes('Ea'), 'the redo puts grid EA back');
 pass('undo and redo of grid EA leave Ea alone');
+
+console.log('\n   A wall filled before a wall that meets it comes');
+// A layered wall is built from the server's filling of its recipe, which holds its joints with the
+// walls it meets, and every entry that may change where walls meet has each wall a page holds filled
+// again. A page asks for a new wall's record and filling after the entry that makes it, and holds it
+// only once both have come: an entry applied meanwhile found it not yet held, so a wall that came to
+// meet its end left it as it was filled before (the rooms across levels section, on the kernel
+// engine: Anna's page kept RA-S as filled before RA-E met its end, and its body differed from the
+// server's). Here the server answers Anna's page's first ask for the filling of Ben's new wall SF-A
+// at once, and the answer is held while Ben draws SF-B to meet SF-A's end and her page applies that
+// entry. When the held answer comes, her page must fill SF-A again and build it as the server does,
+// with its joint at SF-B.
+{
+const sfShape = '/api/projects/example-1/models/arch-model/shape/SF-A?lod=0';
+const sfWithin = (promise, ms, label) =>
+  new Promise((done, failed) => {
+    const timer = setTimeout(() => failed(new Error(`FAILED: ${label}`)), ms);
+    promise.finally(() => clearTimeout(timer)).then(done, failed);
+  });
+let sfAsks = 0;
+let sfHeldHead = null;
+let sfSawAsk;
+const sfAsked = new Promise((saw) => {
+  sfSawAsk = saw;
+});
+let sfLetGo;
+const sfHeld = new Promise((go) => {
+  sfLetGo = go;
+});
+// The first ask is answered by the server at once, and the answer held; any later ask goes through.
+const sfHold = async (route) => {
+  sfAsks += 1;
+  if (sfAsks > 1) return route.continue();
+  const response = await route.fetch();
+  sfHeldHead = (await response.json()).head;
+  sfSawAsk();
+  await sfHeld;
+  return route.fulfill({ response });
+};
+for (const page of [anna, ben]) {
+  await page.keyboard.press('Escape');
+  await page.click('#browser [data-act="view"][data-a="l2"]');
+  await page.waitForSelector('#pv-canvas g.element[data-id="W-205"]');
+}
+await anna.route('**/filled/SF-A', sfHold);
+const sfDraw = (element, start, end) =>
+  ben.evaluate(
+    ([id, from, to]) => window.spare.edit('wall.draw', { element: id, type: 'wall-concrete-200', level: '2', start: from, end: to, height: '2700 mm' }),
+    [element, start, end],
+  );
+const sfSeqOnBen = (element) =>
+  ben.waitForFunction((id) => window.spare.elements.get(id)?.seq, element).then((handle) => handle.jsonValue());
+await sfDraw('SF-A', ['30000', '26000'], ['34000', '26000']);
+const sfA = await sfSeqOnBen('SF-A');
+await sfWithin(sfAsked, 30000, "Ben draws SF-A: Anna's page asks for its filling, and the server's answer is held");
+pass(`Ben draws SF-A (entry ${sfA}): the server fills it for Anna's page at entry ${sfHeldHead}, and that answer is held`);
+await sfDraw('SF-B', ['34000', '26000'], ['34000', '29000']);
+const sfB = await sfSeqOnBen('SF-B');
+await anna.waitForFunction((seq) => window.spare.head >= seq, sfB);
+const sfWhile = await anna.evaluate(() => window.spare.elements.has('SF-A'));
+check(
+  sfHeldHead < sfB && !sfWhile,
+  `Ben draws SF-B to meet SF-A's end (entry ${sfB}), and Anna's page applies it while SF-A's filling, from entry ${sfHeldHead}, is held (her page holds SF-A: ${sfWhile})`,
+);
+sfLetGo();
+// Every entry applied, and SF-A built from a filling no ask is still out for.
+await anna.waitForFunction(() => [...window.spare.applying.values()].every((seqs) => seqs.size === 0));
+await anna.waitForFunction(() => {
+  const piece = window.spare.elements.get('SF-A');
+  return piece?.shape && !piece.stale && !piece.filling;
+});
+const sfFilled = await anna.evaluate(() => window.spare.elements.get('SF-A').fill?.head);
+check(
+  sfFilled >= sfB,
+  `when the held answer comes, Anna's page fills SF-A again: it is built from the server's filling at entry ${sfFilled}, SF-B's entry ${sfB} or later (asks for its filling: ${sfAsks})`,
+);
+// The server's body of SF-A, once it has built it with its joint at SF-B, is the one her page built.
+const sfBody = () => anna.evaluate(() => window.spare.elements.get('SF-A')?.shape?.body);
+const sfServer = () => anna.evaluate((url) => fetch(url).then((r) => (r.ok ? r.json() : null)), sfShape);
+let sfSame = null;
+for (let tries = 0; tries < 80 && !sfSame?.same; tries += 1) {
+  const [here, stored] = [await sfBody(), await sfServer()];
+  const server = stored?.built?.result?.shape;
+  sfSame = { same: Boolean(here) && here === server?.body, here, server: server?.body, serverBounds: server?.bounds };
+  if (!sfSame.same) await anna.waitForTimeout(100);
+}
+const sfBounds = await anna.evaluate(() => window.spare.elements.get('SF-A')?.shape?.bounds);
+check(
+  sfSame.same,
+  `Anna's page builds SF-A as the server does, its joint at SF-B included${sfSame.same ? '' : ` (here ${sfSame.here}, ${JSON.stringify(sfBounds)}; server ${sfSame.server}, ${JSON.stringify(sfSame.serverBounds)})`}`,
+);
+await anna.unroute('**/filled/SF-A', sfHold);
+
+// A room is filled again by any entry that changes something other than rooms: the rooms tool's
+// own choice, noted through the same notes. Ben places room SF-R between the two walls, open on
+// two sides; Anna's page's first ask for its filling is answered at once and held while Ben draws
+// two room separation lines, SF-L1 and SF-L2, to close it, and her page applies both entries. A
+// separation line is no wall, no type and no level, so only the rooms tool asks for the room
+// again. When the held answer, the open room, comes, her page must fill the room again and tag it
+// with the server's area.
+const sfRoomUrl = '/api/projects/example-1/models/arch-model/filled/SF-R';
+const sfRoomTag = (part) => `#pv-canvas g.room-tag[data-room-tag="SF-R"] text.${part}`;
+let sfRoomAsks = 0;
+let sfRoomHeld = null;
+let sfRoomSawAsk;
+const sfRoomAsked = new Promise((saw) => {
+  sfRoomSawAsk = saw;
+});
+let sfRoomLetGo;
+const sfRoomHolding = new Promise((go) => {
+  sfRoomLetGo = go;
+});
+const sfRoomHold = async (route) => {
+  sfRoomAsks += 1;
+  if (sfRoomAsks > 1) return route.continue();
+  const response = await route.fetch();
+  sfRoomHeld = await response.json();
+  sfRoomSawAsk();
+  await sfRoomHolding;
+  return route.fulfill({ response });
+};
+await anna.route('**/filled/SF-R', sfRoomHold);
+await ben.evaluate(() =>
+  window.spare.edit('room.place', { element: 'SF-R', name: 'Held room', number: 'H1', level: '2', at: ['32000', '27500'], height: '2700 mm' }),
+);
+const sfR = await sfSeqOnBen('SF-R');
+await sfWithin(sfRoomAsked, 30000, "Ben places room SF-R: Anna's page asks for its filling, and the server's answer is held");
+check(
+  sfRoomHeld?.room?.state === 'not enclosed',
+  `Ben places room SF-R (entry ${sfR}) between SF-A and SF-B: the server fills it for Anna's page at entry ${sfRoomHeld?.head}, ${sfRoomHeld?.room?.state}, and that answer is held`,
+);
+await ben.evaluate(() => {
+  window.spare.edit('roomline.draw', { element: 'SF-L1', from: ['34000 mm', '29000 mm'], to: ['30000 mm', '29000 mm'], level: '2' });
+  window.spare.edit('roomline.draw', { element: 'SF-L2', from: ['30000 mm', '29000 mm'], to: ['30000 mm', '26000 mm'], level: '2' });
+});
+const sfD = await sfSeqOnBen('SF-L2');
+await anna.waitForFunction((seq) => window.spare.head >= seq, sfD);
+const sfRoomWhile = await anna.evaluate(() => window.spare.elements.has('SF-R'));
+check(
+  sfRoomHeld.head < sfD && !sfRoomWhile,
+  `Ben draws separation lines SF-L1 and SF-L2 to close the room (entry ${sfD}), and Anna's page applies them while the room's filling, from entry ${sfRoomHeld.head}, is held (her page holds SF-R: ${sfRoomWhile})`,
+);
+sfRoomLetGo();
+await anna.waitForFunction(() => [...window.spare.applying.values()].every((seqs) => seqs.size === 0));
+await anna.waitForFunction(() => {
+  const piece = window.spare.elements.get('SF-R');
+  return piece?.fill && !piece.stale && !piece.filling;
+});
+const sfRoomFilled = await anna.evaluate(() => window.spare.elements.get('SF-R').fill?.head);
+check(
+  sfRoomFilled >= sfD,
+  `when the held answer comes, Anna's page fills the room again: from the server's filling at entry ${sfRoomFilled}, SF-L2's entry ${sfD} or later (asks for its filling: ${sfRoomAsks})`,
+);
+const sfRoomClosed = await until(
+  () => anna.evaluate((url) => fetch(url).then((r) => r.json()), sfRoomUrl),
+  (view) => view.room?.state === 'enclosed',
+  'the server finds room SF-R enclosed by the walls and the separation lines',
+);
+for (const page of [anna, ben]) {
+  await page.waitForFunction(([selector, want]) => document.querySelector(selector)?.textContent === want, [sfRoomTag('room-area'), sfRoomClosed.room.area]);
+}
+pass(`both browsers tag room SF-R enclosed, with the server's ${sfRoomClosed.room.area}`);
+await anna.unroute('**/filled/SF-R', sfRoomHold);
+await ben.waitForTimeout(1500);
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  const mismatched = await page.evaluate(() => window.spare.mismatches);
+  if (mismatched.length) console.log(`      bodies that differ on ${name}'s page: ${JSON.stringify(mismatched).slice(0, 4000)}`);
+  check(mismatched.length === 0, `every body ${name}'s page built, the walls', the lines' and the room's included, matches the server's`);
+}
+await ben.evaluate(() => {
+  window.spare.edit('room.delete', { element: 'SF-R' });
+  for (const line of ['SF-L2', 'SF-L1']) window.spare.edit('roomline.delete', { element: line });
+  for (const wall of ['SF-B', 'SF-A']) window.spare.edit('element.delete', { element: wall });
+});
+const sfGone = () => ['SF-A', 'SF-B', 'SF-L1', 'SF-L2', 'SF-R'].every((id) => !window.spare.elements.has(id));
+for (const page of [anna, ben]) await page.waitForFunction(sfGone);
+pass('Ben deletes the room, the lines and the walls, and both pages let them go');
+}
 
 await browser.close();
 console.log('\nThe browser checks passed.');
