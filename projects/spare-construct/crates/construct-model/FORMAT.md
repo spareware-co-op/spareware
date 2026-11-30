@@ -427,7 +427,7 @@ The element, parameter, type, hosting, family, level, wall, grid and reference p
 | `arealine.pick` | `element`, `scheme`, `wall`, `near` (`[x, y]`, typed text) | A new area boundary line along the face of the wall nearest the point `near`, on the wall's level, as the wall's outline in plan is built now; the line is its own record and does not follow the wall |
 | `arealine.move` | `element`, `from`, `to` | The line's two ends |
 | `arealine.delete` | `element` | The line goes |
-| `area.place` | `element`, `scheme`, `name` (default `Area`), `number` (default the next free one in the scheme), `level`, `offset`, `at` (`[x, y]`, typed text) | A new area of the scheme: its point on a level. Refused as `room.place` refuses a room (a point on a boundary line, a corner off the length grid, an area that is no whole number of square grid steps, a number the scheme already has), and for a scheme the model lacks. A loop that does not close, or one an earlier area has, is not refused: the area stays, not enclosed or redundant |
+| `area.place` | `element`, `scheme`, `name` (default `Area`), `number` (default the next free one in the scheme), `level`, `offset`, `at` (`[x, y]`, typed text) | A new area of the scheme: its point on a level. Refused as `room.place` refuses a room (a point on a boundary line, a corner off the length grid, a number the scheme already has), and for a scheme the model lacks. A loop that does not close, or one an earlier area has, is not refused: the area stays, not enclosed or redundant |
 | `area.rename` | `element`, `name` | The area's name |
 | `area.number` | `element`, `number` | The area's number, unique in its scheme |
 | `area.move` | `element`, `at` | The area's point, refused as `area.place` refuses one |

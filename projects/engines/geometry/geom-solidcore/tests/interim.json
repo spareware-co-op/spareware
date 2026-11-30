@@ -345,9 +345,9 @@
         "test": "a_turned_grid_is_kept_and_refused_a_count_by_name"
       },
       "known_faults": [
-        "a ceiling whose grid is turned to any angle but 0 or 90 degrees reads back its tile counts with no value"
+        "a ceiling whose grid is turned to any angle but 0 or 90 degrees reads back no tile counts: ceiling.tiles and ceiling.tiles-cut are left out of its read-only parameters"
       ],
-      "replaced_by": "plan job 14.18 (turned ceiling grids): the turned grid's lines put on the grid by construct-dimensions' trig, each point the nearest step with its bound proved, as a curved wall's are, and its tiles counted exactly as a grid at 0 or 90 degrees is, with the same tests"
+      "replaced_by": "plan job 14.18 (turned ceiling grids): the turned grid's lines put on the grid by construct-dimensions' trig with their bound proved, as a curved wall's points are, and its tiles counted exactly as a grid at 0 or 90 degrees is, with the same tests"
     },
     {
       "program": "spare-construct",
