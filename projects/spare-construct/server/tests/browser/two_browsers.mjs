@@ -8768,7 +8768,7 @@ await anna.waitForFunction(() => {
 const sfFilled = await anna.evaluate(() => window.spare.elements.get('SF-A').fill?.head);
 check(
   sfFilled >= sfB,
-  `when the held answer comes, Anna's page fills SF-A again: it is built from the server's filling at entry ${sfFilled}, not before SF-B's entry ${sfB} (asks for its filling: ${sfAsks})`,
+  `when the held answer comes, Anna's page fills SF-A again: it is built from the server's filling at entry ${sfFilled}, SF-B's entry ${sfB} or later (asks for its filling: ${sfAsks})`,
 );
 // The server's body of SF-A, once it has built it with its joint at SF-B, is the one her page built.
 const sfBody = () => anna.evaluate(() => window.spare.elements.get('SF-A')?.shape?.body);
