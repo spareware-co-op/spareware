@@ -19,10 +19,19 @@
 //! display alone and never the model's built rows: a request costs as many small rows as there are
 //! elements sharing the display, and a browser's requests for a whole model cost one read of each
 //! element's displays between them, where scanning the built rows made each request cost the whole
-//! model. A project built before the index existed has none: the server makes it from the built
-//! rows when it starts (and `spare-server regenerate` makes it), and until it exists the route
-//! says so with a [`StoreError::Unavailable`], never [`Refusal::NotFound`]; verify checks the
-//! index against the built rows.
+//! model.
+//!
+//! The index is trusted only while its marker says it was complete where regeneration stands
+//! ([`display_index::ready`]). A project that has built rows and no such marker (a store made
+//! before the index, a backup taken before, a pass run by a server that does not keep it) is
+//! answered with a [`StoreError::Unavailable`] that says the index is not built, for every hash,
+//! never [`Refusal::NotFound`]; its own route only, the others answer as ever. The server builds
+//! such an index in the background, never in the way of starting or of another project: once the
+//! listener is bound ([`Service::keep_display_indexes`], again after a pause for any project that
+//! failed), and for a project the first time a request finds it missing
+//! ([`Service::index_displays`], one build at a time for each). A build that fails is logged and
+//! tried again later; it never stops the server. `spare-server regenerate` makes it too, and
+//! `verify` checks the index against the built rows.
 //!
 //! Depends on [`crate::service`] and construct-regen's display index. Not interim.
 
@@ -37,11 +46,17 @@ use construct_api::cloud::Target;
 use construct_model::keys::Place;
 use construct_model::rows::Stored;
 use construct_regen::display_index;
+use construct_regen::regenerator::Regenerator;
 use kit_core::Id;
 use kit_store::{FileStore, Kv, StoreError, read_row};
+use std::time::Duration;
 
-/// What a reader is told while a project has built rows and no display index: not "not found".
-const NOT_BUILT: &str = "this project's display index is not built yet: the server builds it when it starts, or run `spare-server regenerate`";
+/// What a reader is told while a project has built rows and no usable display index: not "not
+/// found".
+pub const NOT_BUILT: &str = "this project's display index is not built yet: the server is building it, or run `spare-server regenerate`";
+
+/// How long the server waits before it tries again the projects it could not build an index for.
+const TRY_AGAIN: Duration = Duration::from_secs(30);
 
 impl<K: Kv, F: FileStore> Service<K, F> {
     /// The bytes of the display named `hash`.
@@ -49,8 +64,8 @@ impl<K: Kv, F: FileStore> Service<K, F> {
     /// # Errors
     ///
     /// A [`Refusal`] when this person may not read the model, or the store fails or the bytes do
-    /// not match their hash, or the project's display index is not built yet; [`Refusal::NotFound`] when the display index lists no element of this
-    /// model for `hash` (whether the hash is stored for another model or for none), or no display
+    /// not match their hash, or the project's display index is not built yet;
+    /// [`Refusal::NotFound`] when the display index lists no element of this model for `hash` (whether the hash is stored for another model or for none), or no display
     /// is stored under it.
     pub async fn scene_display(
         &self,
@@ -81,6 +96,67 @@ impl<K: Kv, F: FileStore> Service<K, F> {
         let stored = stored.ok_or(Refusal::NotFound)?;
         Ok(self.regen.read_bytes(&stored, hash).await?)
     }
+
+    /// Builds the display index of `project` in the background, unless it is being built now.
+    /// True when it started one. Failures are logged and left to the next request or sweep.
+    pub fn index_displays(&self, project: &Id) -> bool {
+        let Some(busy) = self.regen.indexing().begin(project) else {
+            return false;
+        };
+        let (kv, project) = (self.kv.clone(), project.clone());
+        tokio::spawn(async move {
+            let _busy = busy;
+            match display_index::build(&kv, &project).await {
+                Ok(true) => tracing::info!("{project}: display index built"),
+                Ok(false) => {}
+                Err(e) => tracing::warn!("{project}: display index not built: {e}"),
+            }
+        });
+        true
+    }
+
+    /// Builds the display index of every project that lacks one, one project at a time, logging
+    /// each that fails. True when some project still lacks one (it failed, or is being built by
+    /// someone else), so that the caller tries again later.
+    pub async fn build_display_indexes(&self) -> bool {
+        sweep(&self.kv, &self.regen).await
+    }
+
+    /// Starts, in the background, building the display index of every project that lacks one, and
+    /// again every so often while some still do. Returns at once: a server that starts with a
+    /// big store, a busy project or a damaged row answers as soon as it is listening.
+    pub fn keep_display_indexes(&self) {
+        let (kv, regen) = (self.kv.clone(), self.regen.clone());
+        tokio::spawn(async move {
+            while sweep(&kv, &regen).await {
+                tokio::time::sleep(TRY_AGAIN).await;
+            }
+        });
+    }
+}
+
+/// One pass over every project ([`Service::build_display_indexes`]).
+async fn sweep<K: Kv, F: FileStore>(kv: &K, regen: &Regenerator<K, F>) -> bool {
+    let made = match display_index::build_missing(kv, regen.indexing()).await {
+        Ok(made) => made,
+        Err(e) => {
+            tracing::warn!("display indexes: the projects cannot be listed: {e}");
+            return true;
+        }
+    };
+    let mut left = false;
+    for (project, did) in made {
+        match did {
+            display_index::Made::Built => tracing::info!("{project}: display index built"),
+            display_index::Made::AlreadyBuilt => {}
+            display_index::Made::InFlight => left = true,
+            display_index::Made::Failed(e) => {
+                tracing::warn!("{project}: display index not built: {e}");
+                left = true;
+            }
+        }
+    }
+    left
 }
 
 /// What a browser is sent for a display: its bytes as JSON, to keep for ever.
@@ -94,11 +170,18 @@ async fn display(
     Me(person): Me,
     Path((project, model, hash)): Path<(String, String, String)>,
 ) -> Result<Response, ApiError> {
-    let bytes = app
+    let project = id(&project)?;
+    let asked = app
         .service
-        .scene_display(&person, &id(&project)?, &id(&model)?, &id(&hash)?)
-        .await?;
-    Ok(kept_for_ever(bytes))
+        .scene_display(&person, &project, &id(&model)?, &id(&hash)?)
+        .await;
+    // A project found without a usable index gets one built, once, as this is found.
+    if let Err(Refusal::Failed(StoreError::Unavailable(why))) = &asked
+        && why == NOT_BUILT
+    {
+        app.service.index_displays(&project);
+    }
+    Ok(kept_for_ever(asked?))
 }
 
 /// This route, for the server to merge into its own.

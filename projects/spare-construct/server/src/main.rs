@@ -134,14 +134,6 @@ async fn serve(app: Shared, kv: Tikv) -> Result<(), String> {
         .apply_people(&app.settings.people)
         .await
         .map_err(plain)?;
-    // A store made before the display index existed has built rows and no index: make it before
-    // answering, so the display route never has to say "not found" for a display that is there.
-    for project in construct_regen::display_index::build_missing(&kv)
-        .await
-        .map_err(plain)?
-    {
-        println!("{project}: display index built");
-    }
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(COLLECT_EVERY).await;
@@ -154,6 +146,10 @@ async fn serve(app: Shared, kv: Tikv) -> Result<(), String> {
         .await
         .map_err(plain)?;
     println!("listening on {}", app.settings.bind);
+    // A store made before the display index existed has built rows and no index. Build it now,
+    // in the background and a project at a time: a big store, a busy project or a damaged row
+    // never delays or stops the server, and a project that lacks one answers that on its own route.
+    app.service.keep_display_indexes();
     axum::serve(listener, http::routes(app))
         .await
         .map_err(plain)

@@ -223,13 +223,16 @@ async fn a_second_generator_runs_the_whole_server_and_changes_only_the_shapes() 
             "{project}"
         );
     }
-    let mut unbuilt = unbuilt_in(&store).await;
-    unbuilt.extend(unbuilt_in(&plain).await);
-    assert!(
-        unbuilt.iter().all(|element| element.contains("/GL-")),
-        "only grid lines fail to build: {unbuilt:?}"
-    );
-    assert_eq!(layout(&store, &unbuilt), layout(&plain, &unbuilt));
+    // The second generator cannot build a grid line (it needs a side), so those five elements,
+    // exactly, fail in it and build in the other; any other element that fails in one generator
+    // and builds in the other, or fails in both, fails this test.
+    let grid_lines: BTreeSet<String> = ["GL-1", "GL-2", "GL-A", "GL-B", "GL-C"]
+        .iter()
+        .map(|element| format!("p:example-1/site-setout/{element}"))
+        .collect();
+    assert_eq!(unbuilt_in(&store).await, grid_lines);
+    assert_eq!(unbuilt_in(&plain).await, BTreeSet::new());
+    assert_eq!(layout(&store, &grid_lines), layout(&plain, &grid_lines));
     let plain_bodies = plain.keys().iter().filter(|k| k.contains("/body/")).count();
     let bodies = store.keys().iter().filter(|k| k.contains("/body/")).count();
     assert_ne!((plain_bodies, bodies), (0, 0));

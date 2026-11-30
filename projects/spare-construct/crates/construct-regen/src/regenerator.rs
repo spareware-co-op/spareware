@@ -169,6 +169,8 @@ pub struct Regenerator<K: Kv, F: FileStore> {
     kept: Mutex<Kept>,
     /// The tools' room bounding defaults rooms are found with ([`Regenerator::with_bounds`]).
     bounds: Bounds,
+    /// The projects whose display index is being built from their built rows.
+    indexing: display_index::Indexing,
 }
 
 impl<K: Kv, F: FileStore> Regenerator<K, F> {
@@ -182,7 +184,14 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
             geometry,
             kept: Mutex::new(Kept::default()),
             bounds: Bounds::NONE,
+            indexing: display_index::Indexing::default(),
         }
+    }
+
+    /// Which projects' display indexes are being built now ([`display_index::Indexing`]).
+    #[must_use]
+    pub fn indexing(&self) -> &display_index::Indexing {
+        &self.indexing
     }
 
     /// The same regenerator, finding rooms among the elements that bound them by `bounds`: the
@@ -550,11 +559,6 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
             self.keep_walls(project, through, std::mem::take(walls));
             return Ok(None);
         }
-        // From the start of the log every built row is written with its display index rows, so
-        // the index is complete from this step on. From anywhere else it is not known to be.
-        if through == 0 {
-            display_index::mark(txn, project).await?;
-        }
         let to = head.min(through.saturating_add(BATCH));
         let entries = read_log(txn, &scope, through, to).await?;
         for entry in &entries {
@@ -563,6 +567,9 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
                     .await?;
             }
         }
+        // The display index's marker moves with the cursor, in this transaction, when the index
+        // was complete where the cursor stood: every built row this step wrote has its index rows.
+        display_index::advance(txn, project, through, to).await?;
         txn.put(cursor, to_row(&to)?).await?;
         Ok(Some((to, head)))
     }

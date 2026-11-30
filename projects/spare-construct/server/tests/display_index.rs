@@ -484,6 +484,22 @@ async fn age(store: &Memory) {
     txn.commit().await.unwrap();
 }
 
+/// The projects `build_missing` made an index for, none having failed.
+async fn sweep(store: &Memory) -> Vec<Id> {
+    let made = display_index::build_missing(store, &display_index::Indexing::default())
+        .await
+        .unwrap();
+    let mut built = Vec::new();
+    for (project, did) in made {
+        match did {
+            display_index::Made::Built => built.push(project),
+            display_index::Made::AlreadyBuilt => {}
+            other => panic!("{project}: {other:?}"),
+        }
+    }
+    built
+}
+
 /// The route's answer while the index is not built: an error that says so, never "not found".
 fn says_not_built<T: std::fmt::Debug>(answer: &Result<T, Refusal>) -> bool {
     matches!(answer, Err(Refusal::Failed(StoreError::Unavailable(why))) if why.contains("not built"))
@@ -542,9 +558,9 @@ async fn an_old_store_is_built_at_start_and_never_answers_not_found_before() {
         assert!(regenerator(&stack).verify(&project).await.is_err());
 
         // The start of a server builds it, once.
-        let made = display_index::build_missing(&stack.store).await.unwrap();
+        let made = sweep(&stack.store).await;
         assert!(made.contains(&project), "{made:?}");
-        let again = display_index::build_missing(&stack.store).await.unwrap();
+        let again = sweep(&stack.store).await;
         assert_eq!(again.len(), 0, "built once: {again:?}");
         route_matches(&stack, "built at start").await;
         let (pairs, _) = agree(&stack, "built at start").await;
@@ -675,7 +691,7 @@ async fn a_restore_from_a_backup_taken_before_the_index_is_built_at_start() {
         assert!(says_not_built(&answer), "{answer:?}");
         assert!(regenerator(&restored).verify(&project).await.is_err());
 
-        let made = display_index::build_missing(&restored.store).await.unwrap();
+        let made = sweep(&restored.store).await;
         assert!(made.contains(&project), "{made:?}");
         route_matches(&restored, "restored").await;
         assert!(regenerator(&restored).verify(&project).await.is_ok());
@@ -776,4 +792,305 @@ async fn one_display_in_two_documents_and_ids_that_begin_alike() {
         }
         assert!(regenerator(&stack).verify(&project).await.is_ok());
     }
+}
+
+const PROJECTS: [&str; 4] = [
+    "example-1",
+    "example-1-bridged",
+    "riverside",
+    "riverside-bridged",
+];
+
+/// A copy of the seeded store as an old one: every project regenerated, the index and its
+/// version row taken away, and the whole put through a backup into a store of its own, which
+/// no server of this process is regenerating (so a fault injected into it lands where the test
+/// says). Returns the new store, its files and the builder.
+async fn old_store(builder: Builder) -> Stack {
+    let stack = seeded(builder).await;
+    for project in PROJECTS {
+        stack.service.regenerate(&i(project)).await.unwrap();
+    }
+    age(&stack.store).await;
+    let target = MemoryFiles::default();
+    backup::backup(&stack.store, &stack.files, &target, "old")
+        .await
+        .unwrap();
+    let (store, files) = (Memory::new(), MemoryFiles::default());
+    backup::restore(&store, &files, &target, "old")
+        .await
+        .unwrap();
+    Stack {
+        service: support::build(&store, &files, geometry(builder).unwrap()),
+        store,
+        files,
+        builder,
+    }
+}
+
+async fn is_ready(store: &Memory, project: &str) -> bool {
+    let mut snapshot = store.snapshot().await.unwrap();
+    display_index::ready(&mut snapshot, &i(project))
+        .await
+        .unwrap()
+}
+
+/// One project that cannot be built does not stop the others: a project the store keeps
+/// conflicting on (every try refused) and a project with a built row that cannot be read are each
+/// reported, the two others are built, and each of the failed answers that its index is not
+/// built on its own route only. The server's sweep says some remain, builds the one it can the
+/// next time, and goes on saying so for the one that is damaged.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_project_that_cannot_be_built_does_not_stop_the_others() {
+    for builder in builders() {
+        let old = Box::pin(old_store(builder)).await;
+        // A built row of riverside that is not a row.
+        let mut snapshot = old.store.snapshot().await.unwrap();
+        let rows = snapshot
+            .scan(&list::built_all(&i("riverside")))
+            .await
+            .unwrap();
+        assert_ne!(rows.len(), 0);
+        old.store.tamper(&rows[0].0, Some(b"junk".to_vec()));
+        // Every try at example-1 (the first project) meets a conflict.
+        for _ in 0..8 {
+            old.store.inject(kit_store::memory::Fault::Conflict);
+        }
+
+        let made = display_index::build_missing(&old.store, &display_index::Indexing::default())
+            .await
+            .unwrap();
+        let by: BTreeMap<String, &display_index::Made> = made
+            .iter()
+            .map(|(project, did)| (project.to_string(), did))
+            .collect();
+        assert!(
+            matches!(
+                by["example-1"],
+                display_index::Made::Failed(StoreError::Unavailable(_))
+            ),
+            "{by:?}"
+        );
+        assert!(matches!(
+            by["riverside"],
+            display_index::Made::Failed(StoreError::Damaged(_))
+        ));
+        assert!(matches!(
+            by["example-1-bridged"],
+            display_index::Made::Built
+        ));
+        assert!(matches!(
+            by["riverside-bridged"],
+            display_index::Made::Built
+        ));
+        for (project, ready) in [
+            ("example-1", false),
+            ("riverside", false),
+            ("example-1-bridged", true),
+            ("riverside-bridged", true),
+        ] {
+            assert_eq!(is_ready(&old.store, project).await, ready, "{project}");
+        }
+        // The failed project's own route says so; the built one's route answers.
+        let (anna, cara) = (i("anna"), i("cara"));
+        let answer = old
+            .service
+            .scene_display(
+                &anna,
+                &i("example-1"),
+                &i("arch-model"),
+                &i(&"0".repeat(64)),
+            )
+            .await;
+        assert!(says_not_built(&answer), "{answer:?}");
+        let answer = old
+            .service
+            .scene_display(
+                &cara,
+                &i("riverside"),
+                &i("riverside-model"),
+                &i(&"0".repeat(64)),
+            )
+            .await;
+        assert!(says_not_built(&answer), "{answer:?}");
+        let answer = old
+            .service
+            .scene_display(
+                &i("dan"),
+                &i("example-1-bridged"),
+                &i("structure-model"),
+                &i(&"0".repeat(64)),
+            )
+            .await;
+        assert!(matches!(answer, Err(Refusal::NotFound)), "{answer:?}");
+
+        // The server's sweep: example-1 builds now (the faults are used up), riverside stays
+        // damaged, so it says some remain.
+        assert!(old.service.build_display_indexes().await);
+        assert!(is_ready(&old.store, "example-1").await);
+        assert!(!is_ready(&old.store, "riverside").await);
+        assert!(old.service.build_display_indexes().await);
+    }
+}
+
+/// The server's start returns at once and builds in the background: after `keep_display_indexes`
+/// every project's index is whole, equal to a scan, and the route answers.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_server_builds_the_indexes_in_the_background_after_it_starts() {
+    for builder in builders() {
+        let old = Box::pin(old_store(builder)).await;
+        assert!(!is_ready(&old.store, "example-1").await);
+        old.service.keep_display_indexes();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        loop {
+            let mut all = true;
+            for project in PROJECTS {
+                all &= is_ready(&old.store, project).await;
+            }
+            if all {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < until,
+                "the indexes were not built"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+        route_matches(&old, "built in the background").await;
+        assert!(regenerator(&old).verify(&i("example-1")).await.is_ok());
+    }
+}
+
+/// A project found without a usable index is built when a request finds it (not only at start):
+/// `index_displays` starts one build in the background.
+/// The cases it is for: a store whose regeneration was begun by a server that does not keep the
+/// index (a cursor above 0 and no version row), and a pass by such a server after the version row
+/// was set (the cursor moved on, the row did not, and a built row it changed is not indexed).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_found_without_a_usable_index_is_built_when_it_is_found() {
+    for builder in builders() {
+        let old = Box::pin(old_store(builder)).await;
+        let project = i("example-1");
+        // No version row, cursor above 0.
+        assert!(!is_ready(&old.store, "example-1").await);
+        assert!(old.service.index_displays(&project));
+        wait_ready(&old.store, "example-1").await;
+        route_matches(&old, "built when found").await;
+
+        // A server that does not keep the index runs a pass: it moves the cursor and rewrites a
+        // built row (here: removes one), and writes no index row and no marker.
+        let mut snapshot = old.store.snapshot().await.unwrap();
+        let cursor = Place::Regenerated {
+            project: project.clone(),
+        }
+        .key();
+        let through: u64 = kit_store::read_row(&mut snapshot, &cursor)
+            .await
+            .unwrap()
+            .unwrap();
+        let built = Place::Built {
+            project: project.clone(),
+            document: i("arch-model"),
+            element: i("W-101"),
+        };
+        let mut txn = old.store.begin().await.unwrap();
+        txn.delete(built.key()).await.unwrap();
+        txn.put(cursor, kit_store::to_row(&(through + 1)).unwrap())
+            .await
+            .unwrap();
+        txn.commit().await.unwrap();
+        assert!(
+            !is_ready(&old.store, "example-1").await,
+            "the marker is behind the cursor"
+        );
+        let (anna, model) = (i("anna"), i("arch-model"));
+        let answer = old
+            .service
+            .scene_display(&anna, &project, &model, &i(&"0".repeat(64)))
+            .await;
+        assert!(says_not_built(&answer), "{answer:?}");
+        assert!(regenerator(&old).verify(&project).await.is_err());
+
+        assert!(old.service.index_displays(&project));
+        wait_ready(&old.store, "example-1").await;
+        let mut snapshot = old.store.snapshot().await.unwrap();
+        let (scanned, indexed) = scanned_and_indexed(&mut snapshot, &project, &model).await;
+        assert_eq!(indexed, scanned);
+        assert!(
+            displays_of(&scanned, "W-101").is_empty(),
+            "the removed wall is not indexed"
+        );
+        assert!(!scanned.is_empty());
+    }
+}
+
+async fn wait_ready(store: &Memory, project: &str) {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !is_ready(store, project).await {
+        assert!(std::time::Instant::now() < until, "{project}: not built");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
+/// One builder of a project at a time: a second is refused while the first holds it, and gets it
+/// when the first lets go; another project's is its own.
+#[test]
+fn one_builder_of_a_project_at_a_time() {
+    let indexing = display_index::Indexing::default();
+    let first = indexing.begin(&i("p")).unwrap();
+    assert!(indexing.begin(&i("p")).is_none());
+    assert!(indexing.begin(&i("q")).is_some());
+    drop(first);
+    assert!(indexing.begin(&i("p")).is_some());
+}
+
+/// Builders of one project that run together (servers starting at once) leave one whole index:
+/// each ends without error, at least one built it, and what is stored is what a scan gives.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_builds_racing_leave_one_whole_index() {
+    for builder in builders() {
+        let old = Box::pin(old_store(builder)).await;
+        let project = i("example-1");
+        let mut racers = Vec::new();
+        for _ in 0..4 {
+            let (store, project) = (old.store.clone(), project.clone());
+            racers.push(tokio::spawn(async move {
+                display_index::build(&store, &project).await
+            }));
+        }
+        let mut built = 0;
+        for racer in racers {
+            if racer.await.unwrap().unwrap() {
+                built += 1;
+            }
+        }
+        assert!(built >= 1, "someone built it");
+        assert!(is_ready(&old.store, "example-1").await);
+        route_matches(&old, "after the race").await;
+        assert!(regenerator(&old).verify(&project).await.is_ok());
+    }
+}
+
+/// A rebuild of a project from its log clears the version row with the cursor: a version row left
+/// over, here on a project with no log, is gone after `rebuild`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rebuild_clears_the_version_row() {
+    let (store, files) = (Memory::new(), MemoryFiles::default());
+    let regen = Regenerator::new(store.clone(), files, geometry(Builder::StandIn).unwrap())
+        .with_bounds(construct_api::cloud::Tools::bounds());
+    let key = Place::ShownVersion {
+        project: i("empty-1"),
+    }
+    .key();
+    let mut txn = store.begin().await.unwrap();
+    let left = display_index::Marker {
+        version: display_index::VERSION,
+        through: 7,
+    };
+    txn.put(key.clone(), kit_store::to_row(&left).unwrap())
+        .await
+        .unwrap();
+    txn.commit().await.unwrap();
+    regen.rebuild(&i("empty-1")).await.unwrap();
+    let mut snapshot = store.snapshot().await.unwrap();
+    assert!(snapshot.get(&key).await.unwrap().is_none());
 }
