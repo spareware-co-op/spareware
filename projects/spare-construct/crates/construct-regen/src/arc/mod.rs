@@ -17,8 +17,8 @@
 //!
 //! **What is derived, rounded once.** Every point on a face is the point at its angle on that
 //! face's circle, each coordinate the nearest even number of grid steps to the true one, within a
-//! step and radius / 2^40 steps more ([`exact::lattice_point`], on `trig`'s bound): the two-step
-//! lattice, so that a room's loop against the wall has an area of whole square steps. Distances along the wall are along its reference arc:
+//! step and radius (1/2 + 2^-70) / 2^40 of a step more ([`exact::lattice_point`], on `trig`'s
+//! bound): the two-step lattice, so that a room's loop against the wall has an area of whole square steps. Distances along the wall are along its reference arc:
 //! a point `s` along it is at the start angle turned by `s / radius`. The wall's length is its
 //! radius times its sweep, the nearest step.
 //!
@@ -825,6 +825,82 @@ mod tests {
             ];
             let stray = rho as f64 - mid[0].hypot(mid[1]);
             assert!(stray <= FACET_TOLERANCE as f64 + 1.0, "{stray}");
+        }
+    }
+
+    /// The nearest even step rounds below zero as above: just either side of each odd step and
+    /// of each half step, below zero and above, and a tie (an odd step exactly) a half up.
+    #[test]
+    fn the_nearest_even_step_is_the_same_below_zero_as_above() {
+        const BITS: u32 = 40;
+        let whole = 1_i64 << BITS;
+        let tenth = whole / 10;
+        // (n in 2^-40 of a step, the nearest even step)
+        let cases = [
+            (-3 * whole - tenth, -4),
+            (-3 * whole + tenth, -2),
+            (-3 * whole, -2),
+            (-2 * whole - tenth, -2),
+            (-2 * whole + tenth, -2),
+            (-whole - tenth, -2),
+            (-whole + tenth, 0),
+            (-whole, 0),
+            (-whole / 2 - tenth, 0),
+            (-whole / 2 + tenth, 0),
+            (-tenth, 0),
+            (tenth, 0),
+            (whole / 2 + tenth, 0),
+            (whole - tenth, 0),
+            (whole, 2),
+            (whole + tenth, 2),
+            (3 * whole - tenth, 2),
+            (3 * whole, 4),
+            (3 * whole + tenth, 4),
+        ];
+        for (n, even) in cases {
+            assert_eq!(
+                exact::nearest_even(&BigInt::from(n), BITS),
+                BigInt::from(even),
+                "{n}"
+            );
+        }
+    }
+
+    /// A curved wall in each of the four quadrants about a centre below and left of zero, and one
+    /// about a centre above and right of it: every facet corner on its face is on the two-step
+    /// lattice and within a step and radius (1/2 + 2^-70) / 2^40 of a step more of the true point
+    /// on each axis (`exact::lattice_point`), coordinates below zero as above.
+    #[test]
+    fn curved_walls_in_every_quadrant_put_their_corners_on_the_nearest_even_step() {
+        let quarter = std::f64::consts::FRAC_PI_2;
+        for centre in [[-20_000 * MM, -30_000 * MM], [7_000 * MM, 9_000 * MM]] {
+            let r = 5_000 * MM;
+            let on_axis = |q: usize| -> [i64; 2] {
+                let [x, y] = [[r, 0], [0, r], [-r, 0], [0, -r]][q % 4];
+                [centre[0] + x, centre[1] + y]
+            };
+            for q in 0..4 {
+                let arc =
+                    ArcLine::new(centre, r, (on_axis(q), on_axis(q + 1)), Turn::Left).unwrap();
+                let rho = 5_150 * MM;
+                let angles = arc.facet_angles(rho);
+                let n = angles.len() - 1;
+                // The bound, read in floating point only to check it: a step, rho 2^-41 and its
+                // 2^-110, and a millionth of a step for the check's own cosine.
+                let bound = 1.0 + rho as f64 * (0.5 + 2.0_f64.powi(-70)) / 2.0_f64.powi(40) + 1e-6;
+                for (k, theta) in angles.iter().enumerate() {
+                    let p = arc.point(rho, theta).unwrap();
+                    assert!(p[0] % 2 == 0 && p[1] % 2 == 0, "{p:?}");
+                    let t = q as f64 * quarter + k as f64 * quarter / n as f64;
+                    let true_x = centre[0] as f64 + rho as f64 * t.cos();
+                    let true_y = centre[1] as f64 + rho as f64 * t.sin();
+                    assert!(
+                        (p[0] as f64 - true_x).abs() <= bound
+                            && (p[1] as f64 - true_y).abs() <= bound,
+                        "quadrant {q}, corner {k}: {p:?} against ({true_x}, {true_y})"
+                    );
+                }
+            }
         }
     }
 }

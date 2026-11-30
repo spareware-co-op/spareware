@@ -98,11 +98,17 @@ pub(crate) fn lattice_point(centre: [i64; 2], radius: i64, theta: &BigInt) -> Op
     let even = |c: i64, u: i64| -> Option<i64> {
         // The true coordinate in units of 2^-40 of a step, then the nearest multiple of 2 steps.
         let n = (BigInt::from(c) << UNIT) + BigInt::from(radius) * BigInt::from(u);
-        let two = BigInt::from(1) << (UNIT + 1);
-        let rounded = (n * 2 + &two) / (&two * 2);
-        i64::try_from(&(rounded * 2)).ok()
+        i64::try_from(&nearest_even(&n, UNIT)).ok()
     };
     Some([even(centre[0], unit[0])?, even(centre[1], unit[1])?])
+}
+
+/// The nearest even whole number to `n / 2^bits`, a half up at a tie, the same below zero as
+/// above: twice the floor of `(n / 2^bits + 1) / 2`, the floor by a right shift, which rounds
+/// down below zero too (a division would round towards zero there, and put a coordinate below
+/// minus one step up to three steps off).
+pub(crate) fn nearest_even(n: &BigInt, bits: u32) -> BigInt {
+    ((n + (BigInt::from(1) << bits)) >> (bits + 1)) * 2
 }
 
 /// How far round from `from` the direction of `p` from `centre` is, the way `left` says, in
