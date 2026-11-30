@@ -12,7 +12,7 @@ use std::fmt;
 pub enum ViewError {
     /// A view needs a name with something in it besides spaces.
     EmptyName,
-    /// The document already has a view of this name (case does not matter).
+    /// The document already has a view of this name (names are compared exactly).
     DuplicateName(String),
     /// A view already has this ID.
     DuplicateView(Id),
@@ -119,7 +119,7 @@ pub enum ViewError {
     NoCrop(Id),
     /// A view template needs a name with something in it besides spaces.
     EmptyTemplateName,
-    /// The document already has a view template of this name (case does not matter).
+    /// The document already has a view template of this name (names are compared exactly).
     DuplicateTemplateName(String),
     /// A view template already has this ID.
     DuplicateTemplate(Id),
@@ -148,7 +148,7 @@ pub enum ViewError {
     },
     /// A filter needs a name with something in it besides spaces.
     EmptyFilterName,
-    /// The list already has a filter of this name (case does not matter).
+    /// The list already has a filter of this name (names are compared exactly).
     DuplicateFilterName(String),
     /// No filter has this number in the list.
     UnknownFilter(u32),

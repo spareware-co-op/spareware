@@ -12,7 +12,7 @@
 //!   allowed), storey flag and, when a person set one, its room computation height (how far above
 //!   it its rooms are found, job 6.3c; construct-rooms holds the default and the rule); written as
 //!   an element record of kind [`LEVEL_KIND`] in the levels category and read back strictly.
-//! - [`Levels`]: a document's levels by ID: names unique without regard to case, ordered by
+//! - [`Levels`]: a document's levels by ID: names unique (compared exactly), ordered by
 //!   elevation, then name, then ID; two levels at one elevation allowed, at most one of them a
 //!   storey; add, rename, move, flag, set its room computation height and remove (refused while
 //!   anything is tied to it).

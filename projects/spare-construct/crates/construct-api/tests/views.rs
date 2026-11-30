@@ -344,13 +344,13 @@ async fn a_view_is_refused_with_the_reason_it_has_in_the_crate() {
         let stack = &stack;
         async move { stack.edit("view.create", args).await.unwrap_err() }
     };
-    // Names are unique among the views, case aside, whatever their kind.
-    let taken = ViewError::DuplicateName("ground FLOOR".to_owned()).to_string();
-    assert_eq!(refused(plan("V-2", "ground FLOOR", "L-1")).await, taken);
-    let other_kind = json!({ "view": "V-3", "kind": "three_d", "name": "section a" });
+    // Names are unique among the views, compared exactly, whatever their kind.
+    let taken = ViewError::DuplicateName("Ground floor".to_owned()).to_string();
+    assert_eq!(refused(plan("V-2", "Ground floor", "L-1")).await, taken);
+    let other_kind = json!({ "view": "V-3", "kind": "three_d", "name": "Section A" });
     assert_eq!(
         refused(other_kind).await,
-        ViewError::DuplicateName("section a".to_owned()).to_string()
+        ViewError::DuplicateName("Section A".to_owned()).to_string()
     );
     assert_eq!(
         refused(plan("V-2", "   ", "L-1")).await,
@@ -463,14 +463,14 @@ async fn a_view_is_renamed_and_its_names_stay_unique() {
         .await
         .unwrap();
     assert_eq!(view(&stack, "V-g").await.name(), "Level 0");
-    // The second of a name is refused, its case aside; a view may change its own name's case.
+    // The second of a name is refused, exactly; a view may change its own name's case.
     let refused = stack
-        .edit("view.rename", json!({ "view": "V-1", "name": "LEVEL 0" }))
+        .edit("view.rename", json!({ "view": "V-1", "name": "Level 0" }))
         .await
         .unwrap_err();
     assert_eq!(
         refused,
-        ViewError::DuplicateName("LEVEL 0".to_owned()).to_string()
+        ViewError::DuplicateName("Level 0".to_owned()).to_string()
     );
     assert_eq!(view(&stack, "V-1").await.name(), "First floor");
     stack
@@ -718,10 +718,10 @@ async fn a_view_is_duplicated_under_a_name_that_is_free() {
         assert_eq!(copy.staging(), original.staging());
         assert_eq!(copy.phasing(), original.phasing());
     }
-    let again = json!({ "view": "V-g", "new": "V-5", "name": "tender SET" });
+    let again = json!({ "view": "V-g", "new": "V-5", "name": "Tender set" });
     assert_eq!(
         stack.edit("view.duplicate", again).await.unwrap_err(),
-        ViewError::DuplicateName("tender SET".to_owned()).to_string()
+        ViewError::DuplicateName("Tender set".to_owned()).to_string()
     );
     assert_eq!(
         stack
@@ -2176,7 +2176,7 @@ async fn the_line_commands_refuse_in_words_and_change_nothing() {
     let no_line = "A floor plan has no line: only a section or an elevation is moved or flipped.";
     let unknown = ViewError::UnknownView(i("V-9")).to_string();
     let no_depth = ViewError::NoDepth.to_string();
-    let taken = ViewError::DuplicateName("section a".to_owned()).to_string();
+    let taken = ViewError::DuplicateName("Section A".to_owned()).to_string();
     let cases: Vec<(&str, Value, &str)> = vec![
         (
             "view.line.move",
@@ -2238,7 +2238,7 @@ async fn the_line_commands_refuse_in_words_and_change_nothing() {
         ),
         (
             "view.elevation.create",
-            south_elevation(&json!({ "name": "section a" })),
+            south_elevation(&json!({ "name": "Section A" })),
             &taken,
         ),
         (

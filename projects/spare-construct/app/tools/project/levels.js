@@ -67,7 +67,7 @@ function levelsHtml(m) {
     html += `<section data-level="${id}"><div class="stack-line">`;
     html += `<input class="inp" data-chg="stacklevelrename" data-level="${id}" data-key="level-name:${id}" value="${label}" aria-label="Name of ${label}"${off}>`;
     html += `<input class="inp" data-chg="stacklevelelevation" data-level="${id}" data-key="level-elevation:${id}" value="${esc(level.shown)}" aria-label="Elevation of ${label}"${off}>`;
-    html += `<label class="chk"><input type="checkbox" data-chg="stacklevelstorey" data-level="${id}" data-key="level-storey:${id}"${level.storey ? ' checked' : ''}${off}>Storey</label>`;
+    html += `<label class="chk"><input type="checkbox" data-chg="stacklevelstorey" data-level="${id}" data-key="level-storey:${id}"${level.storey ? ' checked' : ''}${off}>Building storey</label>`;
     const roomHeight = level.computation_set ? esc(level.computation_height) : '';
     html += `<input class="inp" data-chg="stacklevelcomputation" data-level="${id}" data-key="level-computation:${id}" value="${roomHeight}" placeholder="Rooms at ${esc(level.computation_height)}" title="Room height: how far above the level its rooms are found" aria-label="Room height of ${label}"${off}>`;
     html += `<span class="small faint">${plural(level.tied, 'element')}</span>`;

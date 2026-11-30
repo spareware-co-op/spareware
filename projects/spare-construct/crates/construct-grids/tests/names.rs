@@ -64,20 +64,24 @@ fn a_run_of_names_is_every_name_once() {
 }
 
 #[test]
-fn suggesting_skips_what_is_taken_without_regard_to_case() {
+fn suggesting_skips_what_is_taken_compared_exactly() {
     assert_eq!(suggest(None, |_| false), "1");
     assert_eq!(suggest(None, |name| name == "1"), "2");
     assert_eq!(suggest(Some("1"), |name| name == "2" || name == "3"), "4");
-    assert_eq!(suggest(Some("A"), |name| same_name(name, "b")), "C");
+    assert_eq!(suggest(Some("A"), |name| same_name(name, "B")), "C");
+    assert_eq!(suggest(Some("A"), |name| same_name(name, "b")), "B");
     assert_eq!(suggest(Some("Y"), |name| name == "Z"), "AA");
     // A taker that says yes to everything still ends.
     assert_ne!(suggest(Some("A"), |_| true), "");
 }
 
 #[test]
-fn names_compare_without_regard_to_case() {
-    assert!(same_name("A", "a"));
-    assert!(same_name("North Wall", "NORTH WALL"));
+fn names_compare_exactly() {
+    assert!(same_name("A", "A"));
+    assert!(same_name("North Wall", "North Wall"));
+    assert!(!same_name("A", "a"));
+    assert!(!same_name("Ea", "EA"));
+    assert!(!same_name("North Wall", "NORTH WALL"));
     assert!(!same_name("A", "B"));
     assert!(!same_name("A", "A "), "compare cleaned names");
 }
