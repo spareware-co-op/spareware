@@ -14,7 +14,9 @@ import { manageField, renderManage } from '../../core/dialogs.js';
 // its ID (construct-levels' FORMAT.md). The dialog lists them as the server reads them, lowest
 // first, with each elevation as the server formats it; a change is one of the level commands
 // through the same log, and a refusal is the server's reason beside the level. Show picks the level
-// the plan shows and a newly drawn element is tied to.
+// the plan shows and a newly drawn element is tied to. Room height is how far above the level its
+// rooms are found (job 6.3c): what stands at that height bounds them, whatever level it is on; left
+// empty, the server's default.
 
 C.planLevel = null; // { id, name } of a level chosen in the dialog; null is the floor plan's own
 C.levelList = null; // { key, levels }: the open model's levels, for the properties palette
@@ -66,6 +68,8 @@ function levelsHtml(m) {
     html += `<input class="inp" data-chg="stacklevelrename" data-level="${id}" data-key="level-name:${id}" value="${label}" aria-label="Name of ${label}"${off}>`;
     html += `<input class="inp" data-chg="stacklevelelevation" data-level="${id}" data-key="level-elevation:${id}" value="${esc(level.shown)}" aria-label="Elevation of ${label}"${off}>`;
     html += `<label class="chk"><input type="checkbox" data-chg="stacklevelstorey" data-level="${id}" data-key="level-storey:${id}"${level.storey ? ' checked' : ''}${off}>Storey</label>`;
+    const roomHeight = level.computation_set ? esc(level.computation_height) : '';
+    html += `<input class="inp" data-chg="stacklevelcomputation" data-level="${id}" data-key="level-computation:${id}" value="${roomHeight}" placeholder="Rooms at ${esc(level.computation_height)}" title="Room height: how far above the level its rooms are found" aria-label="Room height of ${label}"${off}>`;
     html += `<span class="small faint">${plural(level.tied, 'element')}</span>`;
     html += `<button class="btn sm" data-act="stacklevelshow" data-a="${id}" data-key="level-show:${id}" aria-pressed="${shown}">${shown ? 'Shown' : 'Show'}</button>`;
     html += `<button class="btn sm" data-act="stackleveldelete" data-a="${id}" data-key="level-delete:${id}" aria-label="Delete ${label}"${off}>Delete</button></div>`;
@@ -83,6 +87,10 @@ const levelWhere = (control) => `level:${control.dataset.level ?? control.datase
 CHG.stacklevelrename = (input) => manage('level.rename', { level: input.dataset.level, name: input.value }, levelWhere(input));
 CHG.stacklevelelevation = (input) => manage('level.elevation', { level: input.dataset.level, elevation: input.value }, levelWhere(input));
 CHG.stacklevelstorey = (box) => manage('level.storey', { level: box.dataset.level, storey: box.checked }, levelWhere(box));
+CHG.stacklevelcomputation = (input) => {
+  const typed = input.value.trim();
+  manage('level.computation_height', { level: input.dataset.level, computation_height: typed === '' ? null : typed }, levelWhere(input));
+};
 ACT.stackleveldelete = (button) => manage('level.delete', { level: button.dataset.a }, levelWhere(button));
 ACT.stacknewlevel = () => {
   const args = { level: newId('L'), name: manageField('new-level-name').value, elevation: manageField('new-level-elevation').value };

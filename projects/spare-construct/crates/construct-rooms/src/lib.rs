@@ -29,6 +29,10 @@
 //!   [`Bounding`] (what a tool declares of a category), [`Bounds`] (every tool's declarations,
 //!   handed to whatever reads rooms), [`Setting`] and [`Source`] (whether an element bounds, from
 //!   its own choice, its type's or its category's), [`own_of`] and [`with_own`] ([`BOUNDING_KEY`]).
+//! - [`height`]: rooms across levels (job 6.3c): a room is found at its level's computation
+//!   height ([`COMPUTATION_HEIGHT`] unless a person set the level's own, [`computation_height_of`],
+//!   [`plane_of`]) among the elements that stand there whatever level they are based on
+//!   ([`Span`], [`Span::stands_at`]); an upstand below it and a bulkhead above it bound nothing.
 //! - [`error`]: [`RoomError`], every refusal as a value, with the code a build failure is filed
 //!   under.
 //!
@@ -58,6 +62,7 @@ pub mod area;
 pub mod bounding;
 pub mod error;
 mod exact;
+pub mod height;
 pub mod line;
 pub mod measure;
 pub mod plane;
@@ -72,6 +77,7 @@ pub use area::{
 };
 pub use bounding::{BOUNDING_KEY, Bounding, Bounds, Setting, Source, own_of, with_own};
 pub use error::RoomError;
+pub use height::{COMPUTATION_HEIGHT, Span, computation_height_of, plane_of};
 pub use line::{
     AREA_LINE_KIND, AREA_LINE_OP, FROM_ARG, LINE_OP_VERSION, LineKind, ROOM_LINE_KIND,
     ROOM_LINE_OP, SCHEME_KEY, TO_ARG, area_line_record, ends_of, is_area_line, is_line_recipe,

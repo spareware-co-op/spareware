@@ -383,6 +383,12 @@ pub struct LevelView {
     pub implied: bool,
     /// How many elements are tied to it.
     pub tied: usize,
+    /// How far above it its rooms are found (job 6.3c), shown in the document's units: its own
+    /// room computation height, else the room search's default (construct-rooms'
+    /// `COMPUTATION_HEIGHT`).
+    pub computation_height: String,
+    /// Whether that height is its own, a person's setting, rather than the default.
+    pub computation_set: bool,
 }
 
 /// A document's levels as a page shows them, lowest first.
@@ -404,6 +410,8 @@ pub fn views(
             storey: level.is_storey(),
             implied: levels.is_implied(level.id()),
             tied: tied_to(level.id(), records).map_err(|e| e.to_string())?,
+            computation_height: show(construct_rooms::computation_height_of(level), units),
+            computation_set: level.computation_height().is_some(),
         });
     }
     Ok(out)

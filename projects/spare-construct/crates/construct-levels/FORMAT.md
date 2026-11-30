@@ -21,6 +21,7 @@ A level is an element record like any other (the records in the database are the
 | `@category` | `3600`, the levels category ([construct-categories](../construct-categories/FORMAT.md)) |
 | `@elevation` | Its height above the project's zero in construct-params' stored length text, version 2's spelling only: `length:q0:20480000` is 3200 mm. Negative below zero |
 | `@storey` | `yesno:yes` for a building storey (ISO 16739-1's building storey: a slice of the building), `yesno:no` for a reference datum |
+| `@computation_height` | Optional (job 6.3c): how far above the level the rooms on it are found, in stored length text, at or above `length:q0:0`. Written only when a person sets it; a level without it uses the room search's default, 1200 mm (construct-rooms' FORMAT.md, "Rooms across levels"). A version 1 record without it reads as before |
 
 ```json
 {"id":"L-1","document":"DOC-1","kind":"level","name":"First floor","level":0,"placement":{"x":0,"y":0,"z":0},"recipe":{"owner":"construct","schema":1,"op":"level","op_version":1,"args":{}},"props":{"@category":"3600","@elevation":"length:q0:20480000","@storey":"yesno:yes"},"references":[]}

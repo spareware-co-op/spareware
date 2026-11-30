@@ -13,6 +13,7 @@
 //! | `level.rename` | `level`, `name` | The level |
 //! | `level.elevation` | `level`, `elevation` (typed text) | The level. Nothing tied to it is written: the regenerator builds what is tied to it again |
 //! | `level.storey` | `level`, `storey` | The level |
+//! | `level.computation_height` | `level`, `computation_height` (typed text, or `null` for the room search's default) | The level: how far above it its rooms are found (job 6.3c). The rooms on it are found again by the regenerator |
 //! | `level.delete` | `level` | Its pointer goes; refused while anything is tied to it, naming how many |
 //! | `level.tie` | `element`, `level`, `offset` (typed text, default `0`) | The element: its base tie, and `level` 0 |
 //! | `level.top` | `element`, `level` (or `null`), `offset` (typed text, default `0`) | A wall: its top tie, and its recipe's `height` read from it; `null` unties the top and writes the height it had |
@@ -41,11 +42,12 @@ use kit_sync::{Applied, Context as Ordered, Outcome, claims};
 use serde::Deserialize;
 
 /// Every command here.
-pub const COMMANDS: [&str; 7] = [
+pub const COMMANDS: [&str; 8] = [
     "level.create",
     "level.rename",
     "level.elevation",
     "level.storey",
+    "level.computation_height",
     "level.delete",
     "level.tie",
     "level.top",
@@ -102,6 +104,9 @@ struct Args {
     #[serde(default, with = "kit_ops::id::option")]
     element: Option<Id>,
     offset: Option<String>,
+    /// For `level.computation_height`: typed text, or `null` for the room search's default.
+    #[serde(default, deserialize_with = "present")]
+    computation_height: Option<serde_json::Value>,
 }
 
 /// An argument that is there, `null` included.
@@ -141,6 +146,18 @@ fn level_id(value: Option<&serde_json::Value>) -> Result<Id, String> {
             Id::parse(text).map_err(|_| format!("{text:?} is not a level's ID."))
         }
         _ => Err("This command needs a level.".to_owned()),
+    }
+}
+
+/// A room computation height from its argument: typed text, or `null` for the room search's
+/// default (construct-rooms' `COMPUTATION_HEIGHT`).
+fn computation(value: Option<&serde_json::Value>) -> Result<Option<Length>, String> {
+    match value {
+        Some(serde_json::Value::Null) => Ok(None),
+        Some(serde_json::Value::String(text)) => {
+            parse_length(text, &units()).map(Some).map_err(|e| why(&e))
+        }
+        _ => Err("This command needs a computation height, or null for the default.".to_owned()),
     }
 }
 
@@ -260,7 +277,9 @@ pub async fn apply<T: Txn>(
     };
     match edit.cmd.as_str() {
         "level.create" => create(&mut run, args).await,
-        "level.rename" | "level.elevation" | "level.storey" => change(&mut run, args).await,
+        "level.rename" | "level.elevation" | "level.storey" | "level.computation_height" => {
+            change(&mut run, args).await
+        }
         "level.delete" => delete(&mut run, args).await,
         "level.tie" => tie(&mut run, args).await,
         "level.top" => top(&mut run, args).await,
@@ -294,8 +313,8 @@ async fn create<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
     run.put_claimed(&record, None).await
 }
 
-/// `level.rename`, `level.elevation` and `level.storey`: each changes one level by
-/// construct-levels' rules and writes its record.
+/// `level.rename`, `level.elevation`, `level.storey` and `level.computation_height`: each changes
+/// one level by construct-levels' rules and writes its record.
 async fn change<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
     let id = match level_id(args.level.as_ref()) {
         Ok(id) => id,
@@ -316,6 +335,14 @@ async fn change<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
                     .map_err(|e| why(&e))
                     .cloned()
             }),
+        "level.computation_height" => {
+            computation(args.computation_height.as_ref()).and_then(|height| {
+                levels
+                    .set_computation_height(&id, height)
+                    .map_err(|e| why(&e))
+                    .cloned()
+            })
+        }
         _ => need(args.storey, "yes or no to being a storey")
             .and_then(|storey| levels.set_storey(&id, storey).map_err(|e| why(&e)).cloned()),
     };

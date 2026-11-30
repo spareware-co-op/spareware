@@ -31,6 +31,13 @@ pub enum LevelError {
         /// How many elements are tied to it.
         count: usize,
     },
+    /// A room computation height below its level (job 6.3c): rooms are found at or above it.
+    ComputationBelowLevel {
+        /// The level's name.
+        name: String,
+        /// The height asked.
+        height: Length,
+    },
     /// A height worked out from this level does not fit a length.
     OutOfRange(String),
     /// Typed text that is not a length, in construct-params' words.
@@ -64,6 +71,10 @@ impl fmt::Display for LevelError {
                 };
                 write!(f, "{name} can't be deleted: {count} {elements} tied to it.")
             }
+            Self::ComputationBelowLevel { name, height } => write!(
+                f,
+                "{name}'s room computation height can't be {height}: rooms are found at or above their level."
+            ),
             Self::OutOfRange(name) => {
                 write!(f, "A height from {name} is beyond what a length can hold.")
             }

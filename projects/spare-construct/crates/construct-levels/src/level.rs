@@ -1,5 +1,6 @@
-//! One level: its permanent ID, name, elevation and storey flag, written as an element record of
-//! the levels category and read back. How an elevation is typed and shown.
+//! One level: its permanent ID, name, elevation, storey flag and, when a person set one, its room
+//! computation height (job 6.3c: how far above it the rooms on it are found), written as an
+//! element record of the levels category and read back. How an elevation is typed and shown.
 
 use crate::error::LevelError;
 use construct_categories::LEVELS;
@@ -17,6 +18,10 @@ pub const CATEGORY_KEY: &str = "@category";
 pub const ELEVATION_KEY: &str = "@elevation";
 /// Whether the level is a building storey, in construct-params' stored yes or no text.
 pub const STOREY_KEY: &str = "@storey";
+/// How far above the level the rooms on it are found (job 6.3c), in construct-params' stored
+/// length text: written only when a person set it; a level without it uses the room search's
+/// default (construct-rooms' `COMPUTATION_HEIGHT`).
+pub const COMPUTATION_HEIGHT_KEY: &str = "@computation_height";
 
 /// Where a level record sits: a datum has no shape, so nowhere.
 const NO_PLACEMENT: Placement = Placement { x: 0, y: 0, z: 0 };
@@ -47,6 +52,7 @@ pub struct Level {
     name: String,
     elevation: Length,
     storey: bool,
+    computation_height: Option<Length>,
 }
 
 impl Level {
@@ -60,7 +66,19 @@ impl Level {
             name: clean_name(name)?,
             elevation,
             storey,
+            computation_height: None,
         })
+    }
+
+    /// The same level with its room computation height set (`None`: the room search's default).
+    ///
+    /// # Errors
+    /// [`LevelError::ComputationBelowLevel`] for a height below zero: the rooms on a level are
+    /// found at or above it.
+    pub fn with_computation_height(mut self, height: Option<Length>) -> Result<Self, LevelError> {
+        check_computation(&self.name, height)?;
+        self.computation_height = height;
+        Ok(self)
     }
 
     /// Its permanent ID.
@@ -87,6 +105,13 @@ impl Level {
         self.storey
     }
 
+    /// How far above it the rooms on it are found, when a person set it; `None` reads the room
+    /// search's default (construct-rooms' `COMPUTATION_HEIGHT`).
+    #[must_use]
+    pub fn computation_height(&self) -> Option<Length> {
+        self.computation_height
+    }
+
     pub(crate) fn set_name(&mut self, name: String) {
         self.name = name;
     }
@@ -99,6 +124,10 @@ impl Level {
         self.storey = storey;
     }
 
+    pub(crate) fn set_computation_height(&mut self, height: Option<Length>) {
+        self.computation_height = height;
+    }
+
     /// The level as an element record of `document` (FORMAT.md beside this crate).
     #[must_use]
     pub fn to_record(&self, document: &Id) -> Element {
@@ -109,6 +138,12 @@ impl Level {
             Value::Length(self.elevation).stored(),
         );
         props.insert(STOREY_KEY.to_owned(), Value::YesNo(self.storey).stored());
+        if let Some(height) = self.computation_height {
+            props.insert(
+                COMPUTATION_HEIGHT_KEY.to_owned(),
+                Value::Length(height).stored(),
+            );
+        }
         Element {
             id: self.id.clone(),
             document: document.clone(),
@@ -143,12 +178,32 @@ impl Level {
         let Some(Value::YesNo(storey)) = stored(record, STOREY_KEY) else {
             return Err(malformed("does not say yes or no to being a storey"));
         };
+        let computation_height = match record.props.get(COMPUTATION_HEIGHT_KEY) {
+            None => None,
+            Some(_) => match stored(record, COMPUTATION_HEIGHT_KEY) {
+                Some(Value::Length(height)) => Some(height),
+                _ => return Err(malformed("holds no computation height in its one spelling")),
+            },
+        };
         let level = Self::new(record.id.clone(), &record.name, elevation, storey)
-            .map_err(|_| malformed("has no name"))?;
+            .map_err(|_| malformed("has no name"))?
+            .with_computation_height(computation_height)
+            .map_err(|_| malformed("has a computation height below it"))?;
         if level.to_record(&record.document) != *record {
             return Err(malformed("is not as a level record is written"));
         }
         Ok(level)
+    }
+}
+
+/// Refuses a room computation height below the level `name`.
+pub(crate) fn check_computation(name: &str, height: Option<Length>) -> Result<(), LevelError> {
+    match height {
+        Some(height) if height < Length::from_steps(0) => Err(LevelError::ComputationBelowLevel {
+            name: name.to_owned(),
+            height,
+        }),
+        _ => Ok(()),
     }
 }
 
