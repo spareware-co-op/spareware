@@ -241,6 +241,7 @@ fn all_routes(app: Shared) -> Router {
         .merge(crate::report::routes())
         .merge(crate::scene_cells::routes())
         .merge(crate::scene_display::routes())
+        .merge(crate::scene_occupied::routes())
         .with_state(app)
 }
 
