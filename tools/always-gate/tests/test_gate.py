@@ -305,16 +305,21 @@ class Waiting(unittest.TestCase):
         good = snap(kernel, check(2000, "Tests", kernel))
         code, _, _, _ = wait_over([GateError("x")] * 3 + [good])
         self.assertEqual(code, 0)
-        code, lines, looks, _ = wait_over([GateError("x")])
+        code, lines, looks, seconds = wait_over([GateError("x")])
         self.assertEqual(code, 1)
         self.assertEqual(looks, gate.MAX_READ_ERRORS)
+        self.assertGreater(seconds, 25 * 60, "a spent rate limit must be ridden out, not met with ten quick tries")
+        self.assertLess(seconds, 40 * 60)
+
+    def test_a_long_wait_looks_less_often(self) -> None:
+        self.assertEqual([gate.poll_after(t, 30) for t in (0, 299, 300, 1199, 1200, 20000)], [30, 30, 60, 60, 120, 120])
 
     def test_errors_do_not_add_up_across_good_looks(self) -> None:
         kernel = run(200, "Kernel", 2, "in_progress", None)
         going = snap(kernel, check(2000, "Tests", kernel, "in_progress"))
         seq = ([GateError("x")] * (gate.MAX_READ_ERRORS - 1) + [going]) * 3
         done = run(200, "Kernel", 2)
-        code, _, _, _ = wait_over(seq + [snap(done, check(2000, "Tests", done))])
+        code, _, _, _ = wait_over(seq + [snap(done, check(2000, "Tests", done))], max_wait=10 * 3600)
         self.assertEqual(code, 0)
 
 

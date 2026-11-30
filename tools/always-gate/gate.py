@@ -25,7 +25,7 @@ What it waits for, and what it does not:
   counted: a gate waiting for itself would never end. The other jobs of its workflow (the gate's own tests)
   are counted like any other.
 
-What counts as a failure is what main's landing script counts (main-scripts/land_pr.py; keep the two alike):
+What counts as a failure is what the landing script that merges a green pull request counts (keep the two alike):
 - A check run that ended failure, cancelled, timed_out, action_required or startup_failure; a commit status
   that is error or failure. Skipped, neutral and success pass.
 - Two exceptions, each only when a NEWER run of the same job (same workflow, same job name) replaces it:
@@ -51,21 +51,22 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
 from typing import Callable
 
-# Conclusions that are failures (land_pr.py's BAD set, in the lower case GitHub's REST interface uses).
+# Conclusions that are failures (the landing script's set, in the lower case GitHub's REST interface uses).
 BAD = {"failure", "cancelled", "timed_out", "action_required", "startup_failure", "error"}
 # Commit statuses that are failures. "pending" and "expected" are not finished.
 BAD_STATES = {"error", "failure"}
 # Workflows whose failed job is replaced by a newer pass of the same job (see the header).
 REPLACED_BY_NEWER_PASS = {"Test guard"}
-# Failed reads of GitHub in a row before the gate gives up.
+# Failed reads of GitHub in a row before the gate gives up. After a failed read the wait doubles (to at most
+# MAX_BACKOFF seconds), so ten failures cover about half an hour, which rides out a spent rate limit.
 MAX_READ_ERRORS = 10
+MAX_BACKOFF = 300
 
 
 class GateError(Exception):
@@ -252,6 +253,13 @@ def members(snap: Snapshot, own: Own) -> frozenset:
 
 # ---------------------------------------------------------------- waiting
 
+def poll_after(elapsed: float, poll: float) -> float:
+    """The wait between two looks: `poll` at first, twice that after 5 minutes, four times after 20. The
+    workflow's token may make 1000 requests an hour for the whole repository, shared by every pull request
+    waiting at once, so a long wait looks less often (a check that finishes is seen a little later)."""
+    return poll if elapsed < 300 else poll * 2 if elapsed < 1200 else poll * 4
+
+
 def wait(
     fetch: Callable[[], Snapshot],
     own: Own,
@@ -279,7 +287,7 @@ def wait(
             if errors >= MAX_READ_ERRORS:
                 log(f"::error::GitHub could not be read {errors} times in a row, so the checks cannot be judged.")
                 return 1, verdict
-            sleep(poll)
+            sleep(min(poll * 2 ** (errors - 1), MAX_BACKOFF))
             continue
         here = members(snap, own)
         if not here <= seen:
@@ -304,7 +312,7 @@ def wait(
         if now_told != told:
             log(f"Waiting for {len(verdict.pending)} running ({verdict.passed} passed): {now_told}")
             told = now_told
-        sleep(poll)
+        sleep(poll_after(clock() - start, poll))
 
 
 def summary(verdict: Verdict | None, code: int) -> str:
