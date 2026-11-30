@@ -465,8 +465,8 @@ async fn a_top_below_its_base_is_refused_by_name() {
 
 /// Every other refusal is in words and writes nothing: an element that exists, a type the model
 /// lacks, a type that is not a column type, a level not in the model, a top given twice or not at
-/// all, a point that is not a length, a size past 5 m or odd, grids that do not cross, grids the
-/// model lacks, an empty or repeated list.
+/// all, a point that is not a length, a size past 5 m or at zero, grids that do not cross, grids
+/// the model lacks, an empty or repeated list.
 #[tokio::test]
 async fn refusals_are_in_words_and_change_nothing() {
     let stack = Stack::new().await;
@@ -1077,6 +1077,90 @@ async fn a_column_turned_by_any_angle() {
         .find(|q| q.id == "column.volume")
         .unwrap();
     assert_eq!(volume.shown.as_deref(), Some("0.48 m³"));
+}
+
+/// Piece A109: a size of an odd number of grid steps is taken as typed and held exactly. A type of
+/// 400.00015625 by 300.00046875 mm (2,560,001 by 1,920,003 steps) and a round one of 450.00015625
+/// mm (2,880,001) are made; the view shows each size as typed; a column of the first at (1000,
+/// 2000) mm from Ground to First is built from its edges, x from 800 mm to 1200.00015625 mm and y
+/// from 1849.99984375 to 2150.0003125 mm, so its box (rounded outward to whole millimetres) is 800
+/// to 1201 by 1849 to 2151; its section area is 0.12 m2 and its volume 0.36 m3 as shown; a change of
+/// the type to an odd size and back is undone and redone, every column of it with it.
+#[tokio::test]
+async fn a_size_of_an_odd_number_of_steps_is_held_exactly() {
+    let stack = Stack::new().await;
+    stack
+        .edit(
+            "column.type.create",
+            json!({ "type": "T-odd", "name": "Odd", "material": "concrete-regular",
+                    "section": { "kind": "rect", "width": "400.00015625 mm",
+                                 "depth": "300.00046875 mm" } }),
+        )
+        .await
+        .unwrap();
+    stack
+        .edit(
+            "column.type.create",
+            json!({ "type": "T-odd-round", "name": "Odd round", "material": "concrete-regular",
+                    "section": { "kind": "round", "diameter": "450.00015625 mm" } }),
+        )
+        .await
+        .unwrap();
+    let mut odd = place("C-o", 1000, 2000);
+    odd["type"] = json!("T-odd");
+    stack.edit("column.place", odd).await.unwrap();
+    assert_eq!(
+        stack.bounds("C-o").await.unwrap(),
+        ([800, 1849, 0], [1201, 2151, 3000])
+    );
+    let mut round = place("C-r", 4000, 2000);
+    round["type"] = json!("T-odd-round");
+    stack.edit("column.place", round).await.unwrap();
+    // 225.00015625 mm one way along x and 225 mm the other: the box is 3775 to 4226 mm.
+    let (lo, hi) = stack.bounds("C-r").await.unwrap();
+    assert_eq!([lo[0], hi[0]], [3775, 4226]);
+    stack.regen.catch_up(&i("p")).await.unwrap();
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    let view = read_columns(&mut snapshot, &i("p"), &i(DOCUMENT))
+        .await
+        .unwrap()
+        .unwrap();
+    let ty = view.types.iter().find(|t| t.id == "T-odd").unwrap();
+    assert_eq!(ty.width.as_deref(), Some("400.00015625 mm"));
+    assert_eq!(ty.depth.as_deref(), Some("300.00046875 mm"));
+    let ty = view.types.iter().find(|t| t.id == "T-odd-round").unwrap();
+    assert_eq!(ty.diameter.as_deref(), Some("450.00015625 mm"));
+    let column = view.columns.iter().find(|c| c.id == "C-o").unwrap();
+    assert_eq!(column.state, "built");
+    let shown = |id: &str| {
+        column
+            .quantities
+            .iter()
+            .find(|q| q.id == id)
+            .and_then(|q| q.shown.clone())
+    };
+    assert_eq!(shown("column.area").as_deref(), Some("0.12 m²"));
+    assert_eq!(shown("column.volume").as_deref(), Some("0.36 m³"));
+    // The square type made odd, and back: every column of it follows, one step each way.
+    stack
+        .edit(
+            "column.place",
+            json!({ "element": "C-s", "type": SQUARE, "level": "L-g", "at": ["0", "0"],
+                    "top": { "level": "L-1" } }),
+        )
+        .await
+        .unwrap();
+    undone_and_redone(
+        &stack,
+        "column.type.section",
+        json!({ "type": SQUARE, "section": { "kind": "rect", "width": "400.00015625 mm",
+                                             "depth": "400 mm" } }),
+    )
+    .await;
+    assert_eq!(
+        stack.bounds("C-s").await.unwrap(),
+        ([-200, -200, 0], [201, 200, 3000])
+    );
 }
 
 #[tokio::test]

@@ -16,7 +16,7 @@ A column type is an element type of the columns category (`1100`) whose system b
 | `section` | `{"kind":"rect","width":<length>,"depth":<length>}` or `{"kind":"round","diameter":<length>}`, each length stored text (`length:q0:<steps>`) |
 | `material` | A construct-materials ID |
 
-Every size is above zero, a whole even number of grid steps (so a column's centre is on a step) and at most 5 m. The fields are in the order shown and nothing else is allowed; a reader refuses another spelling of the same data, an old whole-millimetre length, a version it does not read and a size the rules refuse.
+Every size is above zero, a whole number of grid steps (odd or even) and at most 5 m. A size of an odd number of steps reads as it is written; before piece A109 a reader refused it, and nothing that reader took is read differently now. The fields are in the order shown and nothing else is allowed; a reader refuses another spelling of the same data, an old whole-millimetre length, a version it does not read and a size the rules refuse.
 
 ## A column
 
@@ -44,7 +44,7 @@ A column's base stands at its base level's elevation plus its offset (construct-
 
 ## The ring the builders take
 
-What is built is derived, never stored: the filled recipe holds only `ring` (the section's corners about the column's position, turned, in grid steps, anticlockwise from above), `height` (a stored length), `material` and `grids` (the grid lines it stands on, for the regenerator's reads). A rectangle has four corners, at half its width and half its depth from the centre, turned. A round section is a regular polygon of 48 corners on its circle (interim: the engine seam's extrusion takes polygons only). A turn rotates each corner's offset from the centre and rounds it once to the grid step, half away from zero: exact for quarter turns, and within half a step plus 2^-24 of a step otherwise (interim, replaced by construct-modify's exact turn).
+What is built is derived, never stored: the filled recipe holds only `ring` (the section's corners about the column's position, turned, in grid steps, anticlockwise from above), `height` (a stored length), `material` and `grids` (the grid lines it stands on, for the regenerator's reads). A rectangle has four corners, at half its width and half its depth from the centre, turned. A round section is a regular polygon of 48 corners on its circle (interim: the engine seam's extrusion takes polygons only). A turn rotates each corner's offset from the centre and rounds it once to the grid step, half away from zero: exact for quarter turns, and within half a step plus 2^-24 of a step otherwise (interim, replaced by construct-modify's exact turn). On a quarter turn, a corner of an odd size is half a step off the grid and lands on the step above it (toward plus x and plus y): both faces across the size move the same way, so a rectangle's width and depth face to face, its area, and a round section's diameter along each axis are exactly the type's, and the column's point is within half a step (78.125 nm) of its section's centre on each axis ([note CON-A5-F1-P1-odd-sizes](../../notes/CON-A5-F1-P1-odd-sizes.md)). An even size has no half step: its ring is as before.
 
 ## What a column reads back
 
