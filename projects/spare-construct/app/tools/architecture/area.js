@@ -4,7 +4,7 @@ import { provide } from '../../core/late.js';
 import { register } from '../../core/registry.js';
 import { C, api, levelOf, modelUrl, say } from '../../core/state.js';
 import { drawBrowser } from '../../core/browser.js';
-import { nearestMm, refill, storedMm } from '../../core/shapes.js';
+import { fillAgain, nearestMm, storedMm } from '../../core/shapes.js';
 import { WORDS } from '../../core/channel.js';
 import { STEP_WORDS, UNDOING } from '../../core/undo.js';
 import { paramsFor, refreshSide } from '../../core/parameters.js';
@@ -397,13 +397,15 @@ ACT.stackdelete = () => {
   refresh();
 };
 
-/** Every area of `into` filled and built again when an entry changed something other than areas: the boundary lines round them may have moved. */
+/**
+ * Every area of `into` filled and built again when an entry changed something other than areas:
+ * the boundary lines round them may have moved. Noted even with no area held, so an area whose
+ * load is still on its way asks again when it comes (`fillAgain`).
+ */
 function areasAgain(model, into, entry) {
-  const areas = [...into].filter(([, piece]) => isArea(piece.el));
-  if (!areas.length) return;
-  const own = new Set(areas.map(([id]) => id));
+  const own = new Set([...into].filter(([, piece]) => isArea(piece.el)).map(([id]) => id));
   if (!UNDOING.has(entry.cmd) && !entry.changes.some((change) => !own.has(change.piece))) return;
-  for (const [id, piece] of areas) refill(model, into, id, piece);
+  fillAgain(model, into, entry.seq, isArea);
 }
 
 /** The browser's part for area plans: a new scheme, and a new area plan of a scheme on a level. */
