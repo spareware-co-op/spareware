@@ -4,15 +4,16 @@
 //! What it builds, for one layer of the floor's type:
 //!
 //! - **Follows** ([`Stand::Follows`]: every layer of a type with no variable layer, and the layers
-//!   above the variable one): each triangle of the top face let down by the layer's depth, lofted
-//!   straight up to the same triangle let down by the depth of its top ([`Engine::loft`]: two
-//!   parallel flat sections, every wall upright and flat), so the layer keeps its thickness, plumb,
-//!   under every point of the top.
+//!   above the variable one): each triangle of the top face, each corner let down by the depth of
+//!   the layer's bottom face under it, lofted straight up to the same triangle let down by the
+//!   depths of its top face ([`FloorPlan::face_depths`], piece A113: measured square to the
+//!   triangles round each corner, construct-slabs' `square`), two flat sections, every wall
+//!   upright and flat, so the layer keeps its thickness square to the top under every point.
 //! - **Fills** ([`Stand::Fills`]: the variable layer): each triangle flat at the layer's plain
-//!   bottom lofted up to the triangle let down by the depth of its top, so the layer is thicker
-//!   where the top is raised and thinner where it is lowered, and everything below it stays flat.
-//!   construct-slabs' check that the variable layer keeps a thickness above zero under every point
-//!   is what keeps each loft's top wholly above its bottom, as a loft needs.
+//!   bottom lofted up to the triangle let down by the depths of its top face, so the layer is
+//!   thicker where the top is raised and thinner where it is lowered, and everything below it
+//!   stays flat. construct-slabs' check that the variable layer keeps a thickness above zero under
+//!   every corner is what keeps each loft's top wholly above its bottom, as a loft needs.
 //! - **Flat** ([`Stand::Flat`]: the layers below the variable one): left to the floor's own
 //!   extrusion, as on a plain floor.
 //!
@@ -55,38 +56,49 @@ pub(super) fn stand(plan: &FloorPlan, at: usize) -> Stand {
     }
 }
 
-/// One triangle's corners as grid points of the engine, each at `z(height)` (grid steps).
+/// One triangle's corners as grid points of the engine, each at `z(height, k)` (grid steps) for
+/// its height on the top face and its index `k` among the triangle's corners.
 fn corners(
     face: &[[i64; 3]; 3],
     units: Units,
-    z: impl Fn(i64) -> Option<i64>,
+    z: impl Fn(i64, usize) -> Option<i64>,
 ) -> Result<Vec<P3>, GeometryError> {
     face.iter()
-        .map(|&[x, y, height]| {
-            let up = z(height).ok_or_else(too_big)?;
+        .enumerate()
+        .map(|(k, &[x, y, height])| {
+            let up = z(height, k).ok_or_else(too_big)?;
             P3::new(units.from_q0(x)?, units.from_q0(y)?, units.from_q0(up)?).map_err(|_| too_big())
         })
         .collect()
 }
 
-/// A layer that follows or fills, between `bottom` and `top` (its faces' depths below the top
-/// face, grid steps, at or below zero), as the module header says; each loft as the engine was
-/// asked for it is pushed to `asked`, its two sections in engine steps.
+/// Layer `at` (its index from the top), which follows or fills, as the module header says:
+/// `bottom` is its bottom face's plain height (grid steps, below zero), where a filling layer
+/// stands; a face that follows the top lies at its depths under each corner
+/// ([`FloorPlan::face_depths`]). Each loft as the engine was asked for it is pushed to `asked`,
+/// its two sections in engine steps.
 pub(super) fn layer<E: Engine>(
     engine: &mut E,
     plan: &FloorPlan,
     units: Units,
-    (bottom, top): (i64, i64),
+    (at, bottom): (usize, i64),
     stand: Stand,
     asked: &mut Vec<[Vec<[i64; 3]>; 2]>,
 ) -> Result<E::Solid, GeometryError> {
     let mut solid: Option<E::Solid> = None;
-    for face in &plan.faces {
-        let lower = match stand {
-            Stand::Fills => corners(face, units, |_| Some(bottom))?,
-            _ => corners(face, units, |h| h.checked_add(bottom))?,
+    for (face, under) in plan.faces.iter().zip(&plan.face_depths) {
+        // The height of layer face `k` under corner `c`: its top height less its depth there.
+        let let_down = |k: usize| {
+            move |h: i64, c: usize| {
+                let depth = under.get(c).and_then(|depths| depths.get(k))?;
+                h.checked_sub(*depth)
+            }
         };
-        let upper = corners(face, units, |h| h.checked_add(top))?;
+        let lower = match stand {
+            Stand::Fills => corners(face, units, |_, _| Some(bottom))?,
+            _ => corners(face, units, let_down(at.saturating_add(1)))?,
+        };
+        let upper = corners(face, units, let_down(at))?;
         asked.push([as_steps(&lower), as_steps(&upper)]);
         let piece = engine
             .loft(&[Section { corners: lower }, Section { corners: upper }])

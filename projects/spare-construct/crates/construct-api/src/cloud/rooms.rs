@@ -796,7 +796,8 @@ async fn slabs_of<R: Reader>(
         else {
             continue;
         };
-        let (Some(elevation), Some(thickness)) = (placed.elevation, plan.total()) else {
+        // A sloped floor's underside lies at its depth measured square to the slope (piece A113).
+        let (Some(elevation), Some(thickness)) = (placed.elevation, plan.plumb_total()) else {
             continue;
         };
         let mut loops: Vec<Vec<[i64; 2]>> = plan
