@@ -85,7 +85,14 @@ async function startThree() {
       if (stale) {
         stale = false;
         feeds += 1;
-        for (const feeder of entries('feeders3d')) feeder.feed(meshes.store);
+        try {
+          for (const feeder of entries('feeders3d')) feeder.feed(meshes.store);
+        } catch (error) {
+          // A feeder that fails must not lose the change: it stays noted, so the next frame tries
+          // again (no frame is asked for here, so a feeder that always fails does not loop).
+          stale = true;
+          console.error(`The 3D view could not take the model's changes: ${error}`);
+        }
       }
       renderer.render(scene, camera);
     });

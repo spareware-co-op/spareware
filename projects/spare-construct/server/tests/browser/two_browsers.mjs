@@ -606,6 +606,23 @@ check((await anna.evaluate(() => window.spare.three.stats())).feeds === fedBefor
 await anna.click('#browser [data-act="go"][data-a="3d"]');
 await anna.waitForFunction((feeds) => window.spare.three.stats().feeds === feeds + 1, fedBefore);
 pass('and the frame that shows the 3D view again feeds it once');
+// A feeder that fails once does not lose the change: it stays noted, and the next frame (here a turn of
+// the view, which asks for a frame without noting anything new) feeds it.
+const beforeFault = (await anna.evaluate(() => window.spare.three.stats())).feeds;
+await anna.evaluate(() => {
+  const { store } = window.spare.three;
+  const real = store.sync;
+  store.sync = () => {
+    store.sync = real;
+    throw new Error('a feeder failing once');
+  };
+  window.spare.three.update();
+});
+await anna.waitForFunction((feeds) => window.spare.three.stats().feeds === feeds + 1, beforeFault);
+await anna.locator('#iso-canvas canvas').hover();
+await anna.mouse.wheel(0, 40);
+await anna.waitForFunction((feeds) => window.spare.three.stats().feeds === feeds + 2, beforeFault);
+pass('a feeder that fails once leaves the change noted, and the next frame feeds it');
 // The store's own checks (storeChecks, below: what it writes for a move, a new shape, a dropped
 // element, growing, packing and a far origin), run in Anna's page against its own three.js and view3d.js.
 const storeResults = await anna.evaluate(
