@@ -13,7 +13,7 @@
 //! <host> in this model to host it."`), when it is not a wall (`"<name> is not a wall: only a wall
 //! hosts a door."`), when the face is not one of its sides, when an offset is not a length, and
 //! when the element would not fit with what is already hosted there, in the kernel builder's own
-//! words ([`construct_regen::kernel::fits`]: `"door D-1: it crosses the wall's end"`), on every
+//! words ([`construct_regen::kernel::fits`]: `"door D-1: it lies outside its wall: ..."`), on every
 //! edition, so a model drawn on the stand-in holds no door the kernel's builder would refuse.
 //!
 //! The rules the other commands keep for hosting are here too: deleting an element that still

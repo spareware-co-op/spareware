@@ -208,11 +208,11 @@ fn a_hosting_that_cant_build_says_why() {
     let failed = |text: String| answer(&text)["failed"]["code"].as_str().unwrap().to_owned();
     assert_eq!(failed(build_hosting("not json", "[]")), "BadRecipe");
     assert_eq!(failed(build_hosting(&host, "{}")), "BadRecipe");
-    let mut past = c["hosted"].clone();
-    past[0]["placement"]["x"] = json!(3500);
+    let mut beside = c["hosted"].clone();
+    beside[0]["placement"]["x"] = json!(4000);
     assert_eq!(
-        failed(build_hosting(&host, &past.to_string())),
-        "OpeningPastEnd"
+        failed(build_hosting(&host, &beside.to_string())),
+        "OpeningOutsideHost"
     );
     let unknown = json!({ "recipe": { "owner": "construct", "schema": 1, "op": "nothing",
         "op_version": 1, "args": {} }, "placement": { "x": 0, "y": 0, "z": 0 } });

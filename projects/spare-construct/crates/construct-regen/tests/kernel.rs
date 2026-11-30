@@ -1168,8 +1168,14 @@ impl Engine for Pieces {
         Ok(Signed { pieces })
     }
 
-    fn subtract_pieces(&mut self, _: &Signed, _: &Signed) -> Result<Vec<Signed>, EngineError> {
-        Err(unsupported("subtract_pieces"))
+    fn subtract_pieces(
+        &mut self,
+        target: &Signed,
+        tool: &Signed,
+    ) -> Result<Vec<Signed>, EngineError> {
+        // What is left kept as one signed solid, its pieces not told apart: the suite judges a
+        // cut this engine makes by its volume.
+        Ok(vec![self.subtract(target, tool)?])
     }
 
     fn loft(&mut self, sections: &[Section]) -> Result<Signed, EngineError> {
@@ -1261,6 +1267,16 @@ fn a_wall_moved_or_a_type_changed_moves_or_resizes_the_opening() {
 #[test]
 fn a_family_that_does_not_fit_is_refused_with_a_reason() {
     kernel_suite::a_family_that_does_not_fit_is_refused_with_a_reason(|| Pieces);
+}
+
+#[test]
+fn an_opening_at_its_walls_edge_cuts_it_clean_through() {
+    kernel_suite::an_opening_at_its_walls_edge_cuts_it_clean_through(|| Pieces, false);
+}
+
+#[test]
+fn an_opening_at_a_layered_walls_edge_cuts_every_layer() {
+    kernel_suite::an_opening_at_a_layered_walls_edge_cuts_every_layer(|| Pieces, false);
 }
 
 #[test]

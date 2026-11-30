@@ -35,18 +35,27 @@
 //!   head and its sill;
 //! - an opening whose foot is on the base, a door to the floor (the common case): its jambs and
 //!   its head; the base is cut in two and keeps its one name.
+//! - an opening that reaches or passes an edge of its wall (piece A106, as a placed door or window
+//!   may in a model drawn elsewhere): its foot at or below the base, its head at or above the top,
+//!   a jamb at or past an end. The part outside the wall is simply outside it: the wall is cut
+//!   clean through on that side ([`Reach`]), its cutter reaching [`PAST_MM`] past that edge, and
+//!   the opening makes no face there (no sill on the base, no head over the top, no jamb past an
+//!   end). So a door through a wall strip lower than its head leaves nothing over it, a door over
+//!   a wall's end leaves the wall shorter, and one that covers the whole wall leaves nothing of it:
+//!   the wall stays an element, its body empty ([`super::Kernel::build_hosting`]). A cut through
+//!   the whole height or the whole length may leave the wall in two; each piece is built.
 //!
 //! What it refuses, each with its code: `NotAHost` (only a straight wall has openings cut),
 //! `NotAnOpening` (only `door.single` and `opening.wall` cut one), `DuplicateOpening` (one key
-//! twice), `OpeningOutsideHost` (an opening wholly beside, above or below its wall),
-//! `OpeningAcrossWall` (a door not along its wall's axis), `OpeningNotInWall` (a door whose plan
-//! misses the wall's thickness), `OpeningNearFace` (a face of the opening within the band of the
-//! wall's matching face, or of another opening, without being on it: named fault SC-4's case),
-//! `OpeningPastEnd` and `OpeningAtEnd` (an opening crossing or touching an end: it would be a
-//! shorter wall, not an opening), `OpeningBelowBase`, `OpeningTooTall` (a head at or above the
-//! wall's top, which would cut the wall in two or leave no head), `OpeningsOverlap` (two openings
-//! that overlap or touch), and `NotWholeMillimetres` (an opening whose corners are not whole
-//! millimetres, which a display mesh in whole millimetres cannot hold).
+//! twice), `OpeningOutsideHost` (an opening wholly beside, above or below its wall, or touching it
+//! only from outside: it opens nothing of it), `OpeningAcrossWall` (a door not along its wall's
+//! axis), `OpeningNotInWall` (a door whose plan misses the wall's thickness), `OpeningNearFace` (a
+//! face the opening makes inside the wall within the band of a face of the wall, or of another
+//! opening, without being on it: named fault SC-4's case), `OpeningsOverlap` (two openings whose
+//! parts inside the wall overlap or touch), and `NotWholeMillimetres` (an opening whose corners
+//! are not whole millimetres, which a display mesh in whole millimetres cannot hold). An opening
+//! at or past an edge of its wall is no longer refused (it was, as `OpeningPastEnd`,
+//! `OpeningAtEnd`, `OpeningBelowBase` and `OpeningTooTall`, before piece A106).
 //!
 //! Names: each face an opening makes is named as chapter 11.9 names a tool's faces,
 //! `Created { op: the wall's operation, role: tool(key), from: [the opening's own face] }`, where
@@ -110,6 +119,64 @@ pub struct Hosted<'a> {
     pub at: P3,
 }
 
+/// Which edges of its wall an opening reaches or passes: on each such side the wall is cut clean
+/// through, the cutter reaching past the edge, and the opening makes no face of its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Reach {
+    /// Along the wall: at or before `end0`, at or past `end1`.
+    along: Ends,
+    /// Up the wall: at or below the base, at or above the top.
+    up: Ends,
+}
+
+/// Whether an opening reaches its wall's low edge and its high edge, along it or up it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Ends {
+    low: bool,
+    high: bool,
+}
+
+impl Reach {
+    /// Which edges of a wall in `frame` the opening `span` reaches or passes.
+    fn of(span: Span, frame: &Frame) -> Reach {
+        Reach {
+            along: Ends {
+                low: span.start <= 0,
+                high: frame.length.against(span.end) != Ordering::Less,
+            },
+            up: Ends {
+                low: span.foot <= 0,
+                high: span.head >= frame.height,
+            },
+        }
+    }
+
+    /// Its start jamb is at or before the wall's `end0`.
+    pub(super) fn start(self) -> bool {
+        self.along.low
+    }
+
+    /// Its end jamb is at or past the wall's `end1`.
+    pub(super) fn end(self) -> bool {
+        self.along.high
+    }
+
+    /// Its foot is at or below the wall's base.
+    pub(super) fn base(self) -> bool {
+        self.up.low
+    }
+
+    /// Its head is at or above the wall's top.
+    pub(super) fn top(self) -> bool {
+        self.up.high
+    }
+
+    /// Whether it may part what it cuts in two: through the whole height, or the whole length.
+    pub(super) fn parts(self) -> bool {
+        (self.up.low && self.up.high) || (self.along.low && self.along.high)
+    }
+}
+
 /// One opening's cutter, in the wall's frame, in grid steps.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Cut {
@@ -120,11 +187,15 @@ pub(super) struct Cut {
     /// The cutter's lowest and highest corners.
     lo: [i64; 3],
     hi: [i64; 3],
-    /// The opening's own foot and head, along start and end.
+    /// The opening's part inside the wall: its foot and head, its start and end, each cut back to
+    /// the wall's edge where it reaches one (the end of a wall at an angle, whose length is no
+    /// whole number of steps, stays the opening's own; [`Cut::reach`] says it reaches).
     foot: i64,
     head: i64,
     start: i64,
     end: i64,
+    /// Which of the wall's edges it reaches or passes.
+    reach: Reach,
     /// How far the extrusion without this opening strays from the wall with it, at most.
     stray: i64,
 }
@@ -441,16 +512,6 @@ fn cut(h: &Hosted<'_>, frame: &Frame, units: Units, band: i64) -> Result<Cut, Ge
             ));
         }
     }
-    if end <= 0
-        || frame.length.against(start) != Ordering::Less
-        || head <= 0
-        || foot >= frame.height
-    {
-        return Err(refuse(
-            "OpeningOutsideHost",
-            "it lies outside its wall: an opening is cut inside the wall that hosts it",
-        ));
-    }
     let placed = Placed {
         key,
         noun,
@@ -465,8 +526,64 @@ fn cut(h: &Hosted<'_>, frame: &Frame, units: Units, band: i64) -> Result<Cut, Ge
     cut_span(&placed, frame, units, band)
 }
 
+/// Why a face the opening `span` makes inside a wall of `frame` is refused, if one is: it may not
+/// come within `band` of a face of the wall without being on it, neither the one it faces nor the
+/// one across the opening from it (a sliver of opening at the wall's edge). A side that reaches an
+/// edge (`reach`) makes no face.
+fn near_a_face(span: Span, reach: Reach, frame: &Frame, band: i64) -> Option<String> {
+    let Span {
+        start,
+        end,
+        foot,
+        head,
+    } = span;
+    let (length, height) = (frame.length, frame.height);
+    for (face, makes, toward) in [
+        (
+            "jamb.start",
+            !reach.start(),
+            [
+                ("end0", near(start, 0, band)),
+                ("end1", length.near(start, band)),
+            ],
+        ),
+        (
+            "jamb.end",
+            !reach.end(),
+            [
+                ("end1", length.near(end, band)),
+                ("end0", near(end, 0, band)),
+            ],
+        ),
+        (
+            "head",
+            !reach.top(),
+            [
+                ("top", near(head, height, band)),
+                ("base", near(head, 0, band)),
+            ],
+        ),
+        (
+            "sill",
+            !reach.base(),
+            [
+                ("base", near(foot, 0, band)),
+                ("top", near(foot, height, band)),
+            ],
+        ),
+    ] {
+        if let Some((wall_face, _)) = toward.iter().find(|(_, is_near)| makes && *is_near) {
+            return Some(format!(
+                "its {face} lies within the engine's tolerance ({band} steps) of the wall's \
+                 {wall_face} without being on it"
+            ));
+        }
+    }
+    None
+}
+
 /// The cutter of one opening placed in a wall of `frame`, by the rules of this module's header:
-/// through the wall's whole thickness.
+/// through the wall's whole thickness, and clean through the wall past each edge it reaches.
 fn cut_span(
     placed: &Placed<'_>,
     frame: &Frame,
@@ -483,60 +600,63 @@ fn cut_span(
         foot,
         head,
     } = placed.span;
-    let width = less(end, start)?;
-    for (face, wall_face, is_near) in [
-        ("jamb.start", "end0", near(start, 0, band)),
-        ("jamb.end", "end1", length.near(end, band)),
-        ("head", "top", near(head, height, band)),
-        ("sill", "base", near(foot, 0, band)),
-    ] {
-        if is_near {
-            return Err(refuse(
-                key,
-                "OpeningNearFace",
-                format!(
-                    "its {face} lies within the engine's tolerance ({band} steps) of the wall's \
-                     {wall_face} without being on it"
-                ),
-            ));
-        }
-    }
-    if start < 0 || length.against(end) == Ordering::Greater {
+    // An opening that opens nothing of its wall, wholly beside it, over it or under it, or only
+    // touching it from outside, is not hosted there.
+    if end <= 0 || length.against(start) != Ordering::Less || head <= 0 || foot >= height {
         return Err(refuse(
             key,
-            "OpeningPastEnd",
-            "it crosses the wall's end".to_owned(),
+            "OpeningOutsideHost",
+            "it lies outside its wall: an opening is cut inside the wall that hosts it".to_owned(),
         ));
     }
-    if start == 0 || length.against(end) == Ordering::Equal {
-        return Err(refuse(
-            key,
-            "OpeningAtEnd",
-            "it touches the wall's end".to_owned(),
-        ));
+    let reach = Reach::of(placed.span, frame);
+    if let Some(why) = near_a_face(placed.span, reach, frame, band) {
+        return Err(refuse(key, "OpeningNearFace", why));
     }
-    if foot < 0 {
-        return Err(refuse(
-            key,
-            "OpeningBelowBase",
-            "it reaches below the wall's base".to_owned(),
-        ));
-    }
-    if head >= height {
-        return Err(refuse(
-            key,
-            "OpeningTooTall",
-            "its head is at or above the wall's top, which leaves no wall over it".to_owned(),
-        ));
-    }
+    // Its part inside the wall: each side that reaches an edge cut back to it.
+    let inside = Span {
+        start: start.max(0),
+        end: match length {
+            Long::Steps(steps) if reach.end() => steps,
+            _ => end,
+        },
+        foot: foot.max(0),
+        head: head.min(height),
+    };
+    let width = less(inside.end, inside.start)?;
     let past = units.steps(PAST_MM)?;
+    // Along the wall a jamb past an end stays where it is, so that it cuts a joined wall's layers
+    // that run on past the end as far as the opening goes and no farther; one at the end, or
+    // within the band past it, is put past it, so no face of the cutter lies on or near the end.
+    let (from, to) = (
+        if reach.start() && start >= less(0, band)? {
+            less(start, past)?
+        } else {
+            start
+        },
+        if reach.end() && length.against(less(end, band)?) != Ordering::Greater {
+            add(end, past)?
+        } else {
+            end
+        },
+    );
     let (a, c) = if along == 1 { (1, 0) } else { (0, 1) };
     let mut lo = [0; 3];
     let mut hi = [0; 3];
     for (axis, (l, u)) in [
-        (a, (start, end)),
+        (a, (from, to)),
         (c, (less(0, past)?, add(thickness, past)?)),
-        (2, (if foot == 0 { less(0, past)? } else { foot }, head)),
+        (
+            2,
+            (
+                if reach.base() { less(0, past)? } else { foot },
+                if reach.top() {
+                    add(height, past)?
+                } else {
+                    head
+                },
+            ),
+        ),
     ] {
         if let (Some(lo), Some(hi)) = (lo.get_mut(axis), hi.get_mut(axis)) {
             (*lo, *hi) = (l, u);
@@ -548,10 +668,11 @@ fn cut_span(
         door: placed.op,
         lo,
         hi,
-        foot,
-        head,
-        start,
-        end,
+        foot: inside.foot,
+        head: inside.head,
+        start: inside.start,
+        end: inside.end,
+        reach,
         stray: half_up(width).max(half_up(thickness)),
     })
 }
@@ -595,8 +716,9 @@ impl Cut {
         &self.key
     }
 
-    /// Where the opening itself lies in its wall's frame: along from `start` to `end`, up from
-    /// `foot` to `head`, in steps (its cutter reaches past those).
+    /// Where the opening's part inside its wall lies in the wall's frame: along from `start` to
+    /// `end`, up from `foot` to `head`, in steps (its cutter reaches past those), each side that
+    /// reaches an edge of the wall cut back to it ([`Cut::reach`]).
     pub(super) fn span(&self) -> Span {
         Span {
             start: self.start,
@@ -604,6 +726,11 @@ impl Cut {
             foot: self.foot,
             head: self.head,
         }
+    }
+
+    /// Which edges of its wall it reaches or passes.
+    pub(super) fn reach(&self) -> Reach {
+        self.reach
     }
 
     /// The cutter as the engine is asked for it: its plan at its foot, counter-clockwise from
@@ -649,12 +776,17 @@ impl Cut {
         refuse_as(self.noun, &self.key, &error.code, error.message)
     }
 
-    /// The roles of the faces this opening makes in its wall: no sill for a door to the floor.
+    /// The roles of the faces this opening makes in its wall: none on a side that reaches an edge
+    /// of the wall (no sill for a door to the floor, no head for one through the wall's top, no
+    /// jamb past an end).
     fn roles(&self) -> impl Iterator<Item = &'static str> {
-        let sill = self.foot > 0;
-        OPENING_ROLES
-            .into_iter()
-            .filter(move |role| sill || *role != "sill")
+        let reach = self.reach;
+        OPENING_ROLES.into_iter().filter(move |role| match *role {
+            "jamb.start" => !reach.start(),
+            "jamb.end" => !reach.end(),
+            "head" => !reach.top(),
+            _ => !reach.base(),
+        })
     }
 
     /// The persistent names of the faces this opening makes in the wall made by `wall`.

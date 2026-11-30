@@ -13,8 +13,8 @@ use std::fmt;
 /// Why a column type, a column, a stored text or a reading was refused.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ColumnError {
-    /// A section's width, depth or diameter is not above zero, is not a whole even number of grid
-    /// steps, or is past the largest a column has; the text says which and why.
+    /// A section's width, depth or diameter is not above zero or is past the largest a column has
+    /// (any whole number of grid steps is a size, odd or even); the text says which and why.
     BadSize(String),
     /// The column's top is at its base: it would have no height.
     NoHeight,

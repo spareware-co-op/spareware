@@ -446,7 +446,19 @@ console.log('\n   Types and parameters, on the page');
 // Ben manages them through the page's own dialogs and palette; Anna reads what the server says, from
 // her own sign-in, to see that it went through the log. Each step is then undone and redone once.
 const model = '/api/projects/example-1/models/arch-model';
-const asAnna = (path) => anna.evaluate((url) => fetch(url).then((r) => r.json()), `${model}/${path}`);
+// An answer that is not a 2xx is printed with its status and the request's ID (the server's lines
+// for it carry that ID), so a read that comes back without the field a check reads says what it
+// was; the answer is handed back as before.
+const asAnna = async (path) => {
+  const got = await anna.evaluate(
+    (url) => fetch(url).then(async (r) => ({ status: r.status, request: r.headers.get('x-request-id'), text: await r.text() })),
+    `${model}/${path}`,
+  );
+  if (got.status < 200 || got.status > 299) {
+    console.log(`      ${path} answered HTTP ${got.status} (request ${got.request}): ${got.text.slice(0, 300)}`);
+  }
+  return JSON.parse(got.text);
+};
 async function until(read, ok, label) {
   for (let tries = 0; tries < 60; tries += 1) {
     const found = await read();
@@ -2604,14 +2616,14 @@ pass('and her undo puts it back, in both browsers');
 // The undo wrote the window, so it is Anna's for 30 s: she works on it, and Ben leaves it.
 await ben.waitForFunction((id) => window.spare.claims.get(id)?.person === 'anna', famId);
 
-// A position past the wall's end is refused in words, under the field, and nothing changes.
+// A point past the wall's end is refused in words, under the field, and nothing changes.
 await famPick(anna, famId);
 const famAlong = '#pv-side input[data-key="family-along"]';
 await anna.locator(famAlong).fill('4900 mm');
 await anna.locator(famAlong).press('Enter');
 await anna.waitForSelector(`#pv-side [data-problem="family:${famId}"]`);
 const famWords = await anna.locator(`#pv-side [data-problem="family:${famId}"]`).textContent();
-check(famWords === `family ${famId}: it crosses the wall's end`, `the refusal reads: ${famWords}`);
+check(famWords === `family ${famId}: its point is past the wall's end, off the wall that hosts it`, `the refusal reads: ${famWords}`);
 check(
   (await anna.evaluate((id) => window.spare.elements.get(id).el.props['@host.along'], famId)) ===
     famRecord.props['@host.along'],
@@ -3025,7 +3037,7 @@ console.log('\n   Openings and shafts');
 // above the building, with an opening in it; Ben, after clicking off whatever he had, makes a shaft
 // through it from the shaft tool, and Anna's browser draws the floor with the shaft's hole and
 // reads its area, which has dropped by exactly the shaft's. She deletes the shaft and undoes the
-// delete; a position past the wall's end is refused in words under the field; Ben resizes the
+// delete; a position beside the wall's end is refused in words under the field; Ben resizes the
 // opening once she has let go of it; a fresh load agrees. Nobody changes what the other touched in
 // the last 30 s without the other letting go first, and an undo claims the element it writes too.
 const opKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
@@ -3202,14 +3214,14 @@ pass("and her undo puts the shaft back, the floor cut again, in both browsers");
 await ben.waitForFunction((id) => window.spare.claims.get(id)?.person === 'anna', opShaft);
 await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
 
-// A position past the wall's end is refused in words, under the field, and nothing changes.
+// A position beside the wall's end is refused in words, under the field, and nothing changes.
 await opPick(anna, opId, 'input[data-key="opening-along"]');
 const opAlong = '#pv-side input[data-key="opening-along"]';
-await anna.locator(opAlong).fill('3900 mm');
+await anna.locator(opAlong).fill('4000 mm');
 await anna.locator(opAlong).press('Enter');
 await anna.waitForSelector(`#pv-side [data-problem="opening:${opId}"]`);
 const opWords = await anna.locator(`#pv-side [data-problem="opening:${opId}"]`).textContent();
-check(opWords === `opening ${opId}: it crosses the wall's end`, `the refusal reads: ${opWords}`);
+check(opWords === `opening ${opId}: it lies outside its wall: an opening is cut inside the wall that hosts it`, `the refusal reads: ${opWords}`);
 check(
   (await anna.evaluate((id) => window.spare.elements.get(id).el.props['@host.along'], opId)) === opRecord.props['@host.along'],
   'and the opening is where it was',
@@ -7016,6 +7028,384 @@ await ben.waitForTimeout(1500);
 for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   const mismatched = await page.evaluate(() => window.spare.mismatches);
   check(mismatched.length === 0, `every body ${name}'s page built, the rooms' and the column's included, matches the server's`);
+}
+}
+
+console.log("\n   Doors at a wall's top, end and height");
+// Anna draws a wall strip 200 mm high in clear ground and puts a 900 by 2100 door through it with
+// the family tool: nothing of the strip is left over the door, and the server takes it. She puts
+// another over the strip's end; the wall is cut to its end. Each she sets exactly along the wall
+// in its properties, and the wall's area, as the server reads it, is what the doors leave: 3000 by
+// 200 = 0.60 m², less 900 x 200 = 0.42 m², less the 650 mm of the second inside the strip, 0.29
+// m². Her undos take the second door away and her redos put it back. She draws a wall
+// 3000 mm high below it; Ben places a door on it at a height of 1000 mm above its base, typed in
+// the family tool, so its head passes the wall's top: 9.00 m² less 900 x 2000 = 7.20 m². He lowers
+// it to 500 mm in its properties (7.11 m²), and his undo raises it again. On the kernel's run the
+// server cuts each wall and names only the faces each door makes inside it; the stand-in cuts
+// nothing, and both builders take the same doors. Each body the pages build is the server's.
+await anna.keyboard.press('Escape');
+await ben.keyboard.press('Escape');
+// Both on the floor plan of Level 1 (the section before left them on Level 2's), in Architecture.
+for (const page of [anna, ben]) {
+  await page.click('#browser [data-act="view"][data-a="l1"]');
+  await page.waitForSelector('#pv-canvas g.element[data-id="D-101"]');
+}
+await cwHome(anna);
+await cwHome(ben);
+// A change of level makes a page drop its pieces and load the level's again, one by one, each once
+// it is built (slower on the kernel's run): what it holds and draws is read only once that has
+// settled, the same set of pieces for three reads half a second apart.
+const oeSettled = async (page, name) => {
+  let last = '';
+  let same = 0;
+  for (let tries = 0; tries < 120 && same < 3; tries += 1) {
+    const now = await page.evaluate(() => JSON.stringify([...window.spare.elements.keys()].sort()));
+    same = now === last ? same + 1 : 0;
+    last = now;
+    await page.waitForTimeout(500);
+  }
+  check(same >= 3, `${name}'s page has loaded Level 1's pieces`);
+  return JSON.parse(last);
+};
+const oeKnown = [...new Set([...(await oeSettled(anna, 'Anna')), ...(await oeSettled(ben, 'Ben'))])];
+// Clear ground on Anna's plan: the first place on a 250 mm grid, inside the plan's view, where
+// nothing that stands on the level (a wall, a door, a window, a column, a stair, a railing) comes
+// within 500 mm of a rectangle 3000 by 1500 mm. A floor, a room or an area under it is no bar.
+const oeSeek = await anna.evaluate(() => {
+  const svg = document.querySelector('#pv-canvas svg');
+  const r = svg.getBoundingClientRect();
+  const back = svg.getScreenCTM().inverse();
+  const toModel = (x, y) => {
+    const p = svg.createSVGPoint();
+    p.x = x;
+    p.y = y;
+    const m = p.matrixTransform(back);
+    return [m.x, m.y];
+  };
+  const [ax, ay] = toModel(r.left + 60, r.top + 60);
+  const [bx, by] = toModel(r.right - 60, r.bottom - 60);
+  const [x0, x1, y0, y1] = [Math.min(ax, bx), Math.max(ax, bx), Math.min(ay, by), Math.max(ay, by)];
+  // What this plan draws: an element of another level is not in its way.
+  const drawn = new Set([...document.querySelectorAll('#pv-canvas g.element[data-id]')].map((g) => g.getAttribute('data-id')));
+  const standing = /^(wall\.|door\.|family\.|column|stair|railing|opening\.wall|block)/;
+  // Each one's box as the plan draws it (on the kernel's run a shape may still be on its way).
+  const boxes = [];
+  for (const g of document.querySelectorAll('#pv-canvas g.element[data-id]')) {
+    const piece = window.spare.elements.get(g.getAttribute('data-id'));
+    if (!standing.test(piece?.el?.recipe?.op ?? '')) continue;
+    const s = g.getBoundingClientRect();
+    if (s.width === 0 && s.height === 0) continue;
+    const [px, py] = toModel(s.left, s.top);
+    const [qx, qy] = toModel(s.right, s.bottom);
+    boxes.push([Math.min(px, qx), Math.min(py, qy), Math.max(px, qx), Math.max(py, qy)]);
+  }
+  const clear = (sx, sy) =>
+    boxes.every(([bx0, by0, bx1, by1]) => bx1 < sx - 500 || bx0 > sx + 3500 || by1 < sy - 500 || by0 > sy + 2000);
+  for (let sy = Math.ceil(y0 / 250) * 250; sy + 1500 <= y1; sy += 250) {
+    for (let sx = Math.ceil(x0 / 250) * 250; sx + 3000 <= x1; sx += 250) {
+      if (clear(sx, sy)) return { at: [sx, sy] };
+    }
+  }
+  return { at: null, view: [x0, x1, y0, y1].map(Math.round), standing: boxes.length, drawn: drawn.size };
+});
+check(oeSeek.at !== null, `there is clear ground on Anna's plan for two walls: ${JSON.stringify(oeSeek)}`);
+const [oeX, oeY] = oeSeek.at;
+const oeArea = async (wall) => (await asAnna(`parameters/${wall}`)).parameters.find((p) => p.id === 'wall.area')?.shown;
+// The walls a page holds that are not among `known`, each with its line as the server filled it.
+const oeNewWalls = (page, known) =>
+  page.evaluate((k) => {
+    const steps = (text) => Number(String(text).split(':').pop()) / 6400;
+    return [...window.spare.elements.values()]
+      .filter((p) => p.el.recipe.op === 'wall.layered' && !k.includes(p.el.id))
+      .map((p) => {
+        const args = p.fill?.recipe?.args;
+        const { x, y } = p.el.placement;
+        const line = args?.start ? [...args.start.map(steps), ...args.end.map(steps)] : null;
+        return { id: p.el.id, line: line && [line[0] + x, line[1] + y, line[2] + x, line[3] + y] };
+      });
+  }, known);
+// The wall a page holds along `want`, once the server has filled it there: found by its line, so
+// a wall another section left in a page (of another level) is never taken for it.
+const oeWallAlong = async (page, name, known, want) => {
+  for (let tries = 0; tries < 300; tries += 1) {
+    const found = (await oeNewWalls(page, known)).find((w) => w.line && mdSame(w.line, want));
+    if (found) return found.id;
+    await page.waitForTimeout(100);
+  }
+  throw new Error(`FAILED: ${name}'s page holds a wall along ${want.join(', ')}; its new walls: ${JSON.stringify(await oeNewWalls(page, known))}`);
+};
+const oeDraw = async (y, height, known) => {
+  await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+  await anna.waitForSelector(wallTopField);
+  // No first point is held from before: the wall runs from Anna's first click.
+  await anna.waitForFunction(() => S.tool === 'wall' && !S.pend);
+  await anna.locator(wallTopField).selectOption({ value: '' });
+  await anna.waitForSelector('#pv-side input[data-key="wall-height"]');
+  await anna.locator('#pv-side input[data-key="wall-height"]').fill(height);
+  await anna.locator('#pv-side input[data-key="wall-height"]').press('Enter');
+  const from = await onPlan(anna, oeX, y);
+  const to = await onPlan(anna, oeX + 3000, y);
+  await anna.mouse.click(from.x, from.y);
+  await anna.mouse.click(to.x, to.y);
+  await anna.keyboard.press('Escape');
+  const want = [oeX, y, oeX + 3000, y];
+  const wall = await oeWallAlong(anna, 'Anna', known, want);
+  check((await oeWallAlong(ben, 'Ben', known, want)) === wall, `the wall Anna drew ${height} high is in Ben's page`);
+  return wall;
+};
+const oeFamilyOn = (page, wall, known) =>
+  page.evaluate(([w, k]) => [...window.spare.elements.values()].find((p) => p.el.recipe.op === 'family.instance' && p.el.references?.[0]?.element === w && !k.includes(p.el.id))?.el.id ?? null, [wall, known]);
+// The family tool with the library's single swing door, 900 by 2100, at `up` above the wall's base.
+const oeDoorTool = async (page, up) => {
+  await page.click('#ribbon [data-act="dtool"][data-a="architecture:family"]');
+  await page.waitForSelector('#pv-side select[data-key="family-choice"] option', { state: 'attached' });
+  await page.locator('#pv-side select[data-key="family-choice"]').selectOption({ label: 'Single swing door' });
+  await page.waitForSelector('#pv-side select[data-key="family-type"] option', { state: 'attached' });
+  await page.locator('#pv-side select[data-key="family-type"]').selectOption({ label: '900 x 2100' });
+  await page.locator('#pv-side input[data-key="family-tool-up"]').fill(up);
+  await page.locator('#pv-side input[data-key="family-tool-up"]').press('Enter');
+};
+// A door placed with the family tool by a click `along` the wall at `y`, then set exactly along it
+// in its properties; it is let go of after.
+const oePlace = async (page, other, wall, y, along) => {
+  const known = await page.evaluate(() => [...window.spare.elements.keys()]);
+  await mdClick(page, oeX + along, y + 30);
+  const door = await mdUntil(() => oeFamilyOn(other, wall, known), (id) => id !== null, `the door placed on ${wall} is in both pages`);
+  await page.keyboard.press('Escape');
+  await page.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+  const at = await box(page, door);
+  await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+  await page.waitForSelector(`#pv-side [data-family-properties="${door}"] input[data-key="family-along"]`);
+  await page.locator('#pv-side input[data-key="family-along"]').fill(`${along} mm`);
+  await page.locator('#pv-side input[data-key="family-along"]').press('Enter');
+  const alongIs = (id) => window.spare.elements.get(id)?.el.props['@host.along'];
+  await mdUntil(() => other.evaluate(alongIs, door), (stored) => stored === `length:q0:${along * 6400}`, `the door is ${along} mm along its wall in both pages`);
+  return door;
+};
+// On the kernel's run, the faces door `door` makes in `wall`, as the server names them.
+const oeFaces = async (wall, door) =>
+  ((await asAnna(`shape/${wall}`)).built?.result?.shape?.names ?? []).filter((n) => n.role.startsWith(`tool(${door}).`)).map((n) => n.role.slice(`tool(${door}).`.length)).sort();
+const oeKernel = process.env.STACK_GEOMETRY === 'kernel';
+
+// The strip, 200 mm high, and a door through it.
+const oeStrip = await oeDraw(oeY, '200 mm', oeKnown);
+await mdUntil(() => oeArea(oeStrip), (shown) => shown === '0.60 m²', 'the strip is 3000 by 200 mm, 0.60 m²');
+await oeDoorTool(anna, '0 mm');
+const oeThrough = await oePlace(anna, ben, oeStrip, oeY, 1500);
+await mdUntil(() => oeArea(oeStrip), (shown) => shown === '0.42 m²', 'the door through the strip takes 900 by 200 mm of it, to 0.42 m²');
+if (oeKernel) {
+  await mdUntil(() => oeFaces(oeStrip, oeThrough), (faces) => JSON.stringify(faces) === '["jamb.end","jamb.start"]', 'the server cuts the strip through, the door making only its jambs');
+}
+pass("Anna's door through the 200 mm wall strip is taken: nothing of the strip is over it, and its area is 0.42 m²");
+await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+await ben.waitForFunction((id) => !window.spare.claims.has(id), oeThrough);
+
+// A second door over the strip's end: 650 mm of it inside.
+await oeDoorTool(anna, '0 mm');
+const oeAtEnd = await oePlace(anna, ben, oeStrip, oeY, 2800);
+await mdUntil(() => oeArea(oeStrip), (shown) => shown === '0.29 m²', 'the door over the end takes 650 by 200 mm more, to 0.29 m²');
+if (oeKernel) {
+  await mdUntil(() => oeFaces(oeStrip, oeAtEnd), (faces) => JSON.stringify(faces) === '["jamb.start"]', 'the door over the end makes no jamb past it, and no head');
+}
+pass("Anna's door over the strip's end is taken: the wall is cut to its end, 0.29 m² left");
+await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+
+// Her undos take the second door away: its move along the wall (when her click had not put it
+// exactly there already, so there was one) and its placing; as many redos put it back.
+const oeStep = (page, way) => page.evaluate((w) => (window.spare.pending.length === 0 ? window.spare.steps[w]?.cmd ?? null : 'pending'), way);
+const oeUndone = [];
+while (await anna.evaluate((id) => window.spare.elements.has(id), oeAtEnd)) {
+  const cmd = await mdUntil(() => oeStep(anna, 'undo'), (c) => c === 'family.move' || c === 'family.place', "Anna's last step is the second door's");
+  check(oeUndone.length < 2 && !oeUndone.includes(cmd), `one undo for each of the door's steps: ${[...oeUndone, cmd].join(', ')}`);
+  await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
+  oeUndone.push(cmd);
+  if (cmd === 'family.place') await ben.waitForFunction((id) => !window.spare.elements.has(id), oeAtEnd);
+  else await mdUntil(() => oeStep(anna, 'undo'), (c) => c === 'family.place', 'the move is undone');
+}
+await mdUntil(() => oeArea(oeStrip), (shown) => shown === '0.42 m²', 'without the second door the strip is 0.42 m² again');
+pass(`Anna's undos (${oeUndone.join(', ')}) take the door over the end away, in Ben's page too`);
+// A redo is the server's: it redoes her last undo (the step it lists is that undo, `edit.undo`).
+for (const cmd of [...oeUndone].reverse()) {
+  await mdUntil(() => oeStep(anna, 'redo'), (c) => c === 'edit.undo', `Anna has an undo to redo, the door's ${cmd}`);
+  await anna.click('#qat [data-act="stackredo"]:not([aria-disabled="true"])');
+  if (cmd === 'family.place') await anna.waitForFunction((id) => window.spare.elements.has(id), oeAtEnd);
+  else await anna.waitForFunction((id) => window.spare.elements.get(id)?.el.props['@host.along'] === `length:q0:${2800 * 6400}`, oeAtEnd);
+}
+await ben.waitForFunction((id) => window.spare.elements.get(id)?.el.props['@host.along'] === `length:q0:${2800 * 6400}`, oeAtEnd);
+await mdUntil(() => oeArea(oeStrip), (shown) => shown === '0.29 m²', 'the redos put it back, 0.29 m²');
+pass('and her redos put it back where she set it');
+await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+
+// A wall 3000 mm high, and Ben's raised door on it: placing a door writes the door alone, so Ben
+// may place it on the wall Anna has just drawn; he touches nothing else of hers.
+const oeTall = await oeDraw(oeY + 1500, '3000 mm', await anna.evaluate(() => [...window.spare.elements.keys()]));
+await mdUntil(() => oeArea(oeTall), (shown) => shown === '9.00 m²', 'the tall wall is 3000 by 3000 mm, 9.00 m²');
+await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+await cwHome(ben);
+await oeDoorTool(ben, '1000 mm');
+const oeRaised = await oePlace(ben, anna, oeTall, oeY + 1500, 1500);
+check(
+  (await anna.evaluate((id) => window.spare.elements.get(id).el.props['@host.up'], oeRaised)) === `length:q0:${1000 * 6400}`,
+  "Ben's door stands 1000 mm above its wall's base, as he typed it in the family tool",
+);
+await mdUntil(() => oeArea(oeTall), (shown) => shown === '7.20 m²', "the raised door's head passes the top: 900 by 2000 mm of it inside, 7.20 m² left");
+if (oeKernel) {
+  await mdUntil(() => oeFaces(oeTall, oeRaised), (faces) => JSON.stringify(faces) === '["jamb.end","jamb.start","sill"]', 'the raised door makes its jambs and its sill, no head');
+}
+pass("Ben's raised door is taken at its height, its head through the wall's top");
+await ben.waitForSelector(`#pv-side [data-family-properties="${oeRaised}"] input[data-key="family-up"]`);
+await ben.locator('#pv-side input[data-key="family-up"]').fill('500 mm');
+await ben.locator('#pv-side input[data-key="family-up"]').press('Enter');
+await mdUntil(() => oeArea(oeTall), (shown) => shown === '7.11 m²', 'lowered to 500 mm the door is all inside, 7.11 m² left');
+await anna.waitForFunction((id) => window.spare.elements.get(id)?.el.props['@host.up'] === `length:q0:${500 * 6400}`, oeRaised);
+pass("Ben lowers the door to 500 mm in its properties; Anna's page has it there");
+await ben.waitForFunction(() => window.spare.pending.length === 0 && window.spare.steps.undo?.cmd === 'family.move');
+await ben.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
+await anna.waitForFunction((id) => window.spare.elements.get(id)?.el.props['@host.up'] === `length:q0:${1000 * 6400}`, oeRaised);
+await mdUntil(() => oeArea(oeTall), (shown) => shown === '7.20 m²', "Ben's undo raises it to 1000 mm again");
+pass("Ben's undo raises the door to 1000 mm again, in Anna's page too");
+await ben.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+await mdBodiesMatch([oeStrip, oeTall, oeThrough, oeAtEnd, oeRaised], 'with doors at their walls\' edges');
+await shot(anna, 'anna-opening-edges');
+
+console.log('\n   Columns of an odd size');
+// Piece A109. On Level 2's plan, Anna makes a column type of an odd number of grid steps each way,
+// 400.00015625 by 300.00046875 mm (2,560,001 by 1,920,003 steps), through the page's own edit path,
+// and places one in the west room: the server builds it from its edges, each size exactly the
+// type's, and both browsers draw it and build its body as the server does. Ben makes a schedule of
+// columns from the project browser and it lists the odd column. Anna picks the column and ticks its
+// Room Bounding: the server takes its section out of the room's area, which both browsers tag; her
+// undo gives the area back, and her next undo takes the column away in both browsers. Nobody changes
+// what the other touched in the last 30 s without the other letting go first.
+{
+const osModel = '/api/projects/example-1/models/arch-model';
+const osAsAnna = (path) => anna.evaluate((url) => fetch(url).then((r) => r.json()), `${osModel}/${path}`);
+const osAs = (page, path) => page.evaluate((url) => fetch(url).then((r) => r.json()), `${osModel}/${path}`);
+const osUntil = async (read, ok, label) => {
+  for (let tries = 0; tries < 80; tries += 1) {
+    const found = await read();
+    if (ok(found)) return found;
+    await ben.waitForTimeout(100);
+  }
+  throw new Error(`FAILED: ${label}`);
+};
+const osBox = async (page, id) => {
+  const drawn = page.locator(`g.element[data-id="${id}"] .body`);
+  for (let tries = 0; tries < 20; tries += 1) {
+    await drawn.first().waitFor({ state: 'visible' });
+    const found = await drawn.first().boundingBox();
+    if (found) return found;
+  }
+  throw new Error(`${id} never stayed drawn long enough to find its box`);
+};
+const osClickOn = async (page, id) => {
+  const at = await osBox(page, id);
+  await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+};
+const osTagIs = (page, id, text) =>
+  page.waitForFunction(
+    ([selector, want]) => document.querySelector(selector)?.textContent === want,
+    [`#pv-canvas g.room-tag[data-room-tag="${id}"] text.room-area`, text],
+  );
+const osRoom = () => osAsAnna('filled/RB-1');
+const osArea = (view) => Number.parseFloat(view.room.area);
+const osTick = '#pv-side input[data-key="room-bounding"]';
+const osTable = '#stack-sched table[data-schedule-table]';
+for (const page of [anna, ben]) {
+  await page.click('#browser [data-act="view"][data-a="l2"]');
+  await page.waitForSelector('#pv-canvas g.element[data-id="W-205"]');
+  await page.keyboard.press('Escape');
+}
+// The west room of the room bounding section (placed again if this run started here without it).
+if (!(await osRoom()).room) {
+  await anna.evaluate(() =>
+    window.spare.edit('room.place', { element: 'RB-1', name: 'West', number: 'B1', level: '2', at: ['3000', '4000'], height: '2700 mm' }),
+  );
+}
+const osWhole = (await osUntil(osRoom, (view) => view.room?.state === 'enclosed', 'the west room is enclosed')).room.area;
+
+// Anna makes the type and places a column of it.
+await anna.evaluate(() =>
+  window.spare.edit('column.type.create', {
+    type: 'column-odd',
+    name: 'Concrete 400.00015625 x 300.00046875',
+    material: 'concrete-regular',
+    section: { kind: 'rect', width: '400.00015625 mm', depth: '300.00046875 mm' },
+  }),
+);
+const osType = (await osUntil(() => osAsAnna('columns'), (view) => view.types.some((t) => t.id === 'column-odd'), 'the server makes the odd type')).types.find(
+  (t) => t.id === 'column-odd',
+);
+check(
+  osType.width === '400.00015625 mm' && osType.depth === '300.00046875 mm',
+  'Anna makes a column type of 400.00015625 by 300.00046875 mm, an odd number of grid steps each way, and the server holds both sizes exactly',
+);
+await anna.evaluate(() =>
+  window.spare.edit('column.place', { element: 'OS-col', type: 'column-odd', level: '2', at: ['2000', '6000'], height: '2700 mm' }),
+);
+for (const page of [anna, ben]) await page.waitForFunction(() => window.spare.elements.get('OS-col')?.shape);
+await anna.waitForFunction(() => window.spare.pending.length === 0);
+const osRow = await osUntil(
+  async () => (await osAsAnna('columns')).columns.find((c) => c.id === 'OS-col'),
+  (c) => c?.state === 'built',
+  'the server builds the odd column',
+);
+check(osRow.type === 'column-odd' && osRow.height === '2700 mm', 'the server builds the column of the odd type, 2700 mm high');
+// Its ring, as the server fills it for both browsers: 2,560,001 steps along x and 1,920,003 along y.
+for (const page of [anna, ben]) {
+  const ring = (await osAs(page, 'filled/OS-col')).recipe.args.ring;
+  const span = (axis) => Math.max(...ring.map((p) => p[axis])) - Math.min(...ring.map((p) => p[axis]));
+  check(ring.length === 4 && span(0) === 2560001 && span(1) === 1920003, "its section is 2,560,001 by 1,920,003 grid steps face to face, the type's sizes exactly");
+  await page.waitForSelector('g.element[data-id="OS-col"] .body.column.column-cut');
+}
+pass("both browsers draw the odd column cut, and its section is exactly its type's");
+await shot(ben, 'ben-odd-column');
+
+// Ben makes a schedule of columns: it lists the odd column.
+await ben.locator('#browser [data-key="new-schedule-name"]').fill('Odd columns');
+await ben.locator('#browser [data-key="new-schedule-category"]').selectOption({ label: 'Columns' });
+await ben.locator('#browser [data-act="stacknewschedule"]').click();
+await ben.waitForSelector(`${osTable} tr[data-row="OS-col"]`);
+check(
+  (await ben.locator(`${osTable} tr[data-row="OS-col"]`).textContent()).includes('OS-col'),
+  "Ben's schedule of columns has a row for the odd column, by its name",
+);
+pass("Ben's schedule of columns lists the odd column");
+await ben.locator('#dlg .dlg-f [data-act="dgclose"]').click();
+await ben.waitForSelector('#dlg', { state: 'hidden' });
+const osSchedule = (await osAsAnna('schedules')).find((s) => s.name === 'Odd columns');
+await ben.locator(`#browser [data-act="stackscheddelete"][data-a="${osSchedule.id}"]`).click();
+await anna.waitForFunction(() => ![...document.querySelectorAll('#browser [data-act="stackschedule"] span')].some((s) => s.textContent === 'Odd columns'));
+
+// Anna picks the column and ticks its Room Bounding: its section is taken out of the room.
+await anna.keyboard.press('Escape');
+await osClickOn(anna, 'OS-col');
+await anna.waitForSelector(`${osTick}:not(:checked)`);
+await anna.locator(osTick).check();
+const osHoled = await osUntil(osRoom, (view) => view.room?.state === 'enclosed' && view.room.area !== osWhole, 'the server takes the odd column out of the room');
+check(
+  Math.abs(Number.parseFloat(osWhole) - osArea(osHoled) - 0.12) < 0.011,
+  `Anna ticks the odd column's Room Bounding: the room is ${osHoled.room.area}, its 0.12 m² section taken out of ${osWhole}`,
+);
+for (const page of [anna, ben]) await osTagIs(page, 'RB-1', osHoled.room.area);
+pass('both browsers tag the room with the area less the odd column');
+
+// Her undo gives the area back; her next takes the column away in both browsers.
+await anna.waitForFunction(() => window.spare.pending.length === 0 && window.spare.steps.undo?.cmd === 'element.bounding');
+await anna.locator('#qat [data-act="stackundo"]:not([aria-disabled="true"])').click();
+for (const page of [anna, ben]) await osTagIs(page, 'RB-1', osWhole);
+pass("Anna's undo: the odd column bounds no room again, and both browsers tag the room's whole area");
+await anna.keyboard.press('Escape');
+await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+await anna.waitForFunction(() => window.spare.pending.length === 0 && window.spare.steps.undo?.cmd === 'column.place');
+await anna.locator('#qat [data-act="stackundo"]:not([aria-disabled="true"])').click();
+for (const page of [anna, ben]) await page.waitForFunction(() => !window.spare.elements.has('OS-col'));
+await osUntil(async () => (await osAsAnna('columns')).columns.some((c) => c.id === 'OS-col'), (found) => !found, 'the undo takes the odd column away');
+pass("Anna's next undo takes the odd column away, in both browsers and on the server");
+await ben.waitForTimeout(1500);
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  const mismatched = await page.evaluate(() => window.spare.mismatches);
+  check(mismatched.length === 0, `every body ${name}'s page built, the odd column's included, matches the server's`);
 }
 }
 
