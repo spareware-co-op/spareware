@@ -39,6 +39,9 @@ async function startThree() {
   box.append(renderer.domElement);
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.target.set(6000, 0, 4000);
+  // The camera turns to the target only in update(): with no loop to call it, it is called here, so
+  // the first picture looks at the model as every later one does.
+  controls.update();
   // Turning model z into three.js's up reverses the triangles, so both sides are drawn.
   const paint = (name) =>
     new THREE.MeshLambertMaterial({ color: colour(name), side: THREE.DoubleSide });
