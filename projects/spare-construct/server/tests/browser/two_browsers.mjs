@@ -7499,23 +7499,35 @@ await rfViewer.route(/\/shape\/W-205\?/, async (route) => {
   await rfHeld;
   await route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"the shape cannot be had"}' });
 });
+const rfPending = () => anna.waitForFunction(() => window.spare.pending.length === 0);
+const rfServerHead = () => anna.evaluate(() => fetch('/api/projects/example-1').then((r) => r.json()).then((project) => project.head));
+const rfPiece = () =>
+  rfViewer.evaluate(() => {
+    const piece = window.spare.elements.get('W-205');
+    return { filling: piece.filling, stale: piece.stale, asked: piece.asked };
+  });
+// Anna drags the partition east. The page's first ask for the wall's shape comes to the route, and
+// is held there.
 await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
 await drag(anna, 'W-205', 25, 0);
 await anna.mouse.up();
-await anna.waitForFunction(() => window.spare.pending.length === 0);
-const rfHead = await anna.evaluate(() => fetch('/api/projects/example-1').then((r) => r.json()).then((project) => project.head));
+await rfPending();
+for (let tries = 0; tries < 900 && rfAsks === 0; tries += 1) await anna.waitForTimeout(100);
+const rfAtHold = await rfPiece();
+// Then she drags it back: the entries come while the first ask is held, and move the ask on.
+await drag(anna, 'W-205', -25, 0);
+await anna.mouse.up();
+await rfPending();
+const rfHead = await rfServerHead();
 await rfViewer.waitForFunction((head) => window.spare.head >= head, rfHead);
-const rfWhile = await rfViewer.evaluate(() => {
-  const piece = window.spare.elements.get('W-205');
-  return { filling: piece.filling, stale: piece.stale, asked: piece.asked };
-});
+const rfWhile = await rfPiece();
 check(
-  rfAsks === 1 && rfWhile.filling && rfWhile.stale && rfWhile.asked > 1,
-  `the page's first ask for the wall's shape is out, and entries since have moved its ask on (asks sent: ${rfAsks}; filling: ${rfWhile.filling}; asked: ${rfWhile.asked})`,
+  rfAsks === 1 && rfAtHold.filling && rfWhile.filling && rfWhile.stale && rfWhile.asked > rfAtHold.asked,
+  `the page's first ask for the wall's shape is held, and entries since have moved its ask on (asks sent: ${rfAsks}; filling: ${rfWhile.filling}; asked: ${rfAtHold.asked}, then ${rfWhile.asked})`,
 );
 rfLetGo();
 let rfAfter = null;
-for (let tries = 0; tries < 300 && !(rfAfter && !rfAfter.filling); tries += 1) {
+for (let tries = 0; tries < 600 && !(rfAfter && !rfAfter.filling); tries += 1) {
   rfAfter = await rfViewer.evaluate(() => {
     const piece = window.spare.elements.get('W-205');
     return { filling: piece.filling, stale: piece.stale };
