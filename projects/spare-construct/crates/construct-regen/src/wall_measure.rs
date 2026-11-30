@@ -26,8 +26,16 @@
 //! (the strip's area is the size of a cross product of grid vectors), and no library holds a
 //! layered wall.
 //!
+//! A curved wall (piece A102, [`arc_quantities`]) reads the same three along its arc: its length
+//! is its reference arc's (its radius times its sweep, the nearest step); its area that times its
+//! height, less each opening's width (in its frame, square to the arc at its middle) times its
+//! height; its volume the sum of the cells its builder makes of each layer round its openings
+//! ([`crate::arc::cells`]), each cell's plan area times its height. Its facets are interim (the
+//! interim register's row), so its layers' volumes are the facets' (a hair under the true
+//! annulus's, by at most the chords' stray).
+//!
 //! Depends on [`crate::wall_plan`] (the wall as built), [`crate::inserts`] (the openings) and
-//! construct-params. Nothing here is interim.
+//! construct-params. Nothing here is interim but the curved wall's facets.
 
 use crate::inserts::Insert;
 use crate::joins;
@@ -51,8 +59,6 @@ pub const VOLUME: &str = "wall.volume";
 pub enum MeasureError {
     /// A sum or a product does not fit.
     OutOfRange,
-    /// A piece of a layer has an odd number of half square steps, which `Area` cannot hold.
-    AreaNotExact,
     /// An opening reaches into a joint: its box is not wholly inside one piece of the layer.
     OpeningInJoint {
         /// What the opening is called.
@@ -70,7 +76,6 @@ impl fmt::Display for MeasureError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::OutOfRange => f.write_str("a quantity is beyond the kernel's grid"),
-            Self::AreaNotExact => f.write_str("an area is not a whole number of square grid steps"),
             Self::OpeningInJoint { who, layer } => write!(
                 f,
                 "{who} reaches into a joint of layer {layer}: its cut is not a plain box"
@@ -150,14 +155,12 @@ fn twice_area(corners: &[[i64; 2]]) -> Option<i128> {
     Some(sum)
 }
 
+/// A piece's area, exactly: twice it in square steps is its half square steps (piece A103), so a
+/// piece whose corners leave half a square step is held, not refused.
 fn area_of(corners: &[[i64; 2]]) -> Result<Area, MeasureError> {
-    let twice = twice_area(corners).ok_or(MeasureError::OutOfRange)?.abs();
-    if twice.checked_rem(2) != Some(0) {
-        return Err(MeasureError::AreaNotExact);
-    }
-    twice
-        .checked_div(2)
-        .map(Area::from_square_steps)
+    twice_area(corners)
+        .and_then(i128::checked_abs)
+        .map(Area::from_half_square_steps)
         .ok_or(MeasureError::OutOfRange)
 }
 
@@ -244,13 +247,13 @@ pub fn quantities(
     let axis = wall.plan.axis().map(crate::wall_plan::Axis::index);
     let start = wall.plan.start();
     let mut layers = Vec::with_capacity(wall.layers.len());
-    let mut volume = Volume::from_cubic_steps(0);
+    let mut volume = Volume::ZERO;
     for (at, layer) in wall.layers.iter().enumerate() {
         let number = at.saturating_add(1);
         let thickness = Length::from_steps(
             i64::try_from(layer.thickness()).map_err(|_| MeasureError::OutOfRange)?,
         );
-        let mut share = Volume::from_cubic_steps(0);
+        let mut share = Volume::ZERO;
         if layer.thickness() != 0 {
             let pieces: Vec<Vec<[i64; 2]>> = if let Some(joined) = &wall.joined {
                 joined.layers.get(at).cloned().unwrap_or_default()
@@ -335,6 +338,62 @@ pub fn quantities(
     })
 }
 
+/// What the curved wall `wall` reads back, its layers cut round its openings as `cells` gives them
+/// (the module header): its arc's length, its one-face area less each opening's width times its
+/// height, and each layer's volume the sum of its cells', exactly: twice it in cubic steps is its
+/// half cubic steps (piece A103).
+///
+/// # Errors
+/// [`MeasureError::OutOfRange`] when a sum or a product does not fit.
+pub fn arc_quantities(
+    wall: &crate::arc::ArcWall,
+    cells: &crate::kernel::ArcCells,
+) -> Result<Quantities, MeasureError> {
+    let length = Length::from_steps(wall.arc.length().map_err(|_| MeasureError::OutOfRange)?);
+    let height = Length::from_steps(wall.height);
+    let mut area = product(length, height)?;
+    for &[width, foot, head] in &cells.openings {
+        let tall = Length::from_steps(head.checked_sub(foot).ok_or(MeasureError::OutOfRange)?);
+        area = area
+            .checked_sub(product(Length::from_steps(width), tall)?)
+            .ok_or(MeasureError::OutOfRange)?;
+    }
+    let mut layers = Vec::with_capacity(wall.layers.len());
+    let mut volume = Volume::ZERO;
+    for (at, layer) in wall.layers.iter().enumerate() {
+        let mut twice = 0_i128;
+        for cell in cells.layers.get(at).map(Vec::as_slice).unwrap_or_default() {
+            let tall = i128::from(
+                cell.head
+                    .checked_sub(cell.foot)
+                    .ok_or(MeasureError::OutOfRange)?,
+            );
+            let part = twice_area(&cell.corners)
+                .ok_or(MeasureError::OutOfRange)?
+                .abs()
+                .checked_mul(tall)
+                .ok_or(MeasureError::OutOfRange)?;
+            twice = twice.checked_add(part).ok_or(MeasureError::OutOfRange)?;
+        }
+        let share = Volume::from_half_cubic_steps(twice);
+        volume = volume.checked_add(share).ok_or(MeasureError::OutOfRange)?;
+        layers.push(LayerQuantity {
+            function: layer.function.clone(),
+            material: layer.material.clone(),
+            thickness: Length::from_steps(
+                i64::try_from(layer.thickness()).map_err(|_| MeasureError::OutOfRange)?,
+            ),
+            volume: share,
+        });
+    }
+    Ok(Quantities {
+        length,
+        area,
+        volume,
+        layers,
+    })
+}
+
 fn define(id: &str, name: &str, kind: Kind) -> Option<Definition> {
     let id = Id::parse(id).ok()?;
     Definition::new(id, name, kind, Holder::Instance).ok()
@@ -382,6 +441,26 @@ pub async fn read_only_view<R: Reader>(
     wall: &Element,
     units: &Units,
 ) -> Result<Vec<ParameterView>, StoreError> {
+    let shown = |rows: Vec<(Definition, Option<Value>)>| -> Vec<ParameterView> {
+        rows.into_iter()
+            .map(|(def, value)| crate::slabs::shown(&def, value, units))
+            .collect()
+    };
+    if crate::arc::is_arc(&wall.recipe) {
+        let Ok(recipe) = joins::recipe_at(reader, project, document, wall, At::Now).await? else {
+            return Ok(Vec::new());
+        };
+        let (Ok(arc), Some(cells)) = (
+            crate::arc::ArcWall::of(&recipe),
+            crate::inserts::arc_cells_of(reader, project, document, wall).await?,
+        ) else {
+            return Ok(Vec::new());
+        };
+        return Ok(match arc_quantities(&arc, &cells) {
+            Ok(q) => shown(read_only(&q)),
+            Err(_) => Vec::new(),
+        });
+    }
     if !crate::wall_plan::is_layered(&wall.recipe) {
         return Ok(Vec::new());
     }
@@ -397,11 +476,6 @@ pub async fn read_only_view<R: Reader>(
         Length::checked_from_mm(wall.placement.y),
     ) else {
         return Ok(Vec::new());
-    };
-    let shown = |rows: Vec<(Definition, Option<Value>)>| -> Vec<ParameterView> {
-        rows.into_iter()
-            .map(|(def, value)| crate::slabs::shown(&def, value, units))
-            .collect()
     };
     Ok(
         match quantities(&layered, [x.steps(), y.steps()], &inserts) {

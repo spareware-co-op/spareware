@@ -102,6 +102,10 @@ fn type_routes() -> Router<Shared> {
             get(floor_types),
         )
         .route(
+            "/api/projects/{project}/models/{model}/ceiling-types",
+            get(ceiling_types),
+        )
+        .route(
             "/api/projects/{project}/models/{model}/roof-types",
             get(roof_types),
         )
@@ -128,6 +132,7 @@ fn all_routes(app: Shared) -> Router {
         .route("/connect.js", get(connect_script))
         .route("/core/{*file}", get(core_module))
         .route("/tools/{*file}", get(tool_module))
+        .route("/fonts/{file}", get(font_file))
         .route("/view3d.js", get(view_script))
         .route("/connect.css", get(connect_style))
         .route("/shapes/construct_shapes.js", get(shapes_script))
@@ -234,11 +239,13 @@ fn all_routes(app: Shared) -> Router {
         )
         .route("/ws/{project}", get(ws::upgrade))
         .merge(crate::report::routes())
+        .merge(crate::scene_cells::routes())
+        .merge(crate::scene_display::routes())
         .with_state(app)
 }
 
 /// A model's views: the list, what one shows, its plan, section or elevation as the server
-/// draws it, its graphics rules and its dimensions; and its sheets.
+/// draws it, its graphics rules, its dimensions and its text notes; and its sheets.
 fn view_routes() -> Router<Shared> {
     Router::new()
         .route("/api/projects/{project}/models/{model}/views", get(views))
@@ -257,6 +264,14 @@ fn view_routes() -> Router<Shared> {
         .route(
             "/api/projects/{project}/models/{model}/views/{view}/graphics",
             get(graphics),
+        )
+        .route(
+            "/api/projects/{project}/models/{model}/views/{view}/text",
+            get(text),
+        )
+        .route(
+            "/api/projects/{project}/models/{model}/sheets/{view}/text",
+            get(text),
         )
         .route(
             "/api/projects/{project}/models/{model}/views/{view}/dimensions",
@@ -281,6 +296,10 @@ fn view_routes() -> Router<Shared> {
         .route(
             "/api/projects/{project}/models/{model}/view-templates/{template}/filters",
             get(filters),
+        )
+        .route(
+            "/api/projects/{project}/models/{model}/views/{view}/detail",
+            get(detail),
         )
         .route("/api/projects/{project}/models/{model}/sheets", get(sheets))
         .route(
@@ -365,7 +384,7 @@ async fn page() -> Html<&'static str> {
 const JAVASCRIPT: (header::HeaderName, &str) = (header::CONTENT_TYPE, "text/javascript");
 const CSS: (header::HeaderName, &str) = (header::CONTENT_TYPE, "text/css");
 /// A record is named by its hash, so it never changes and the browser may keep it for ever.
-const FOREVER: (header::HeaderName, &str) = (
+pub(crate) const FOREVER: (header::HeaderName, &str) = (
     header::CACHE_CONTROL,
     "private, max-age=31536000, immutable",
 );
@@ -396,6 +415,21 @@ async fn core_module(Path(file): Path<String>) -> Response {
 
 async fn tool_module(Path(file): Path<String>) -> Response {
     module(&TOOLS, &file)
+}
+
+/// A font file the server measures text in, for the page to draw it in (src/fonts.rs).
+async fn font_file(Path(file): Path<String>) -> Response {
+    match crate::fonts::file(&file) {
+        Some(bytes) => (
+            [
+                (header::CONTENT_TYPE, "font/ttf"),
+                (header::CACHE_CONTROL, "public, max-age=86400"),
+            ],
+            bytes,
+        )
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 /// What the 3D view draws, as a module connect.js loads when the view opens.
@@ -841,6 +875,18 @@ async fn view_templates(
     ))
 }
 
+async fn detail(
+    State(app): State<Shared>,
+    Me(person): Me,
+    Path((project, model, view)): Path<(String, String, String)>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(
+        app.service
+            .detail(&person, &id(&project)?, &id(&model)?, &id(&view)?)
+            .await?,
+    ))
+}
+
 async fn template_graphics(
     State(app): State<Shared>,
     Me(person): Me,
@@ -849,6 +895,18 @@ async fn template_graphics(
     Ok(Json(
         app.service
             .template_graphics(&person, &id(&project)?, &id(&model)?, &id(&template)?)
+            .await?,
+    ))
+}
+
+async fn text(
+    State(app): State<Shared>,
+    Me(person): Me,
+    Path((project, model, view)): Path<(String, String, String)>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(
+        app.service
+            .text(&person, &id(&project)?, &id(&model)?, &id(&view)?)
             .await?,
     ))
 }
@@ -921,6 +979,18 @@ async fn columns(
     Ok(Json(
         app.service
             .columns(&person, &id(&project)?, &id(&model)?)
+            .await?,
+    ))
+}
+
+async fn ceiling_types(
+    State(app): State<Shared>,
+    Me(person): Me,
+    Path((project, model)): Path<(String, String)>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(
+        app.service
+            .ceiling_types(&person, &id(&project)?, &id(&model)?)
             .await?,
     ))
 }

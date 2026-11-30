@@ -19,7 +19,7 @@ A sheet is an element record of the sheets category. It has no shape: nothing bu
 | `props` key | On | Value |
 | --- | --- | --- |
 | `@category` | Every sheet | `7100`, the sheets category ([construct-categories](../construct-categories/FORMAT.md)) |
-| `@sheet.number` | Every sheet | The number as text: trimmed, 1 to 32 characters, no control character. Unique in the document without regard to case (a rule commands keep, not one reading applies) |
+| `@sheet.number` | Every sheet | The number as text: trimmed, 1 to 32 characters, no control character. Unique in the document, compared exactly (a rule commands keep, not one reading applies) |
 | `@sheet.paper` | Every sheet | `choice:` and one of `a0`, `a1`, `a2`, `a3`, `a4`, `a5` (ISO 216) or `custom` |
 | `@sheet.orientation` | A standard size | `choice:landscape` or `choice:portrait` |
 | `@sheet.width`, `@sheet.height` | A custom paper | Stored length text, each from 50 mm to 5000 mm |
@@ -67,7 +67,7 @@ A record that is not exactly as written is refused, never repaired: a reader nam
 
 ## The rules a command checks
 
-- A sheet's number is unique in its document, case aside; a sheet may change the case of its own number.
+- A sheet's number is unique in its document, compared exactly.
 - Paper is a standard size or a custom size with each side from 50 mm to 5 m. New paper that would leave a viewport's centre off it is refused.
 - A view is placed on one sheet only, and once: a second viewport of a placed view is refused, naming the sheet.
 - A viewport's centre is on its paper, edges included. (Its outline may run off the paper: layout says so with `on_paper`, and the page may warn; the feature text does not forbid it.)

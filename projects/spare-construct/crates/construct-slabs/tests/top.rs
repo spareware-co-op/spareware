@@ -126,22 +126,28 @@ fn the_waste_floors_volumes_are_worked_by_hand() {
     let q = shape_layer_quantities(&shape, &screed_to_falls(), &library).unwrap();
     assert_eq!(
         q.layers[0].volume,
-        Volume::from_cubic_steps(520_000_000 * MM3)
+        Volume::checked_from_cubic_steps(520_000_000 * MM3).unwrap()
     );
     assert_eq!(
         q.layers[1].volume,
-        Volume::from_cubic_steps(1_800_000_000 * MM3)
+        Volume::checked_from_cubic_steps(1_800_000_000 * MM3).unwrap()
     );
-    assert_eq!(q.volume, Volume::from_cubic_steps(2_320_000_000 * MM3));
+    assert_eq!(
+        q.volume,
+        Volume::checked_from_cubic_steps(2_320_000_000 * MM3).unwrap()
+    );
     let (lowest, highest) = shape.lowest_and_highest(&screed_to_falls()).unwrap();
     assert_eq!((lowest, highest), (mm(-200), mm(0)));
 
     let plain = shape_layer_quantities(&shape, &slab(), &library).unwrap();
     assert_eq!(
         plain.layers[0].volume,
-        Volume::from_cubic_steps(600_041_250 * MM3)
+        Volume::checked_from_cubic_steps(600_041_250 * MM3).unwrap()
     );
-    assert_eq!(plain.volume, Volume::from_cubic_steps(2_400_166_875 * MM3));
+    assert_eq!(
+        plain.volume,
+        Volume::checked_from_cubic_steps(2_400_166_875 * MM3).unwrap()
+    );
     let (lowest, highest) = shape.lowest_and_highest(&slab()).unwrap();
     assert_eq!(
         (lowest, highest),
@@ -209,7 +215,7 @@ fn the_triangles_cover_the_floor_exactly() {
     let shape = Shape::flat(floor.clone()).with_edits(Some(made)).unwrap();
     let top = shape.top().unwrap();
     let twice: i128 = top.faces().iter().map(Face::twice_area).sum();
-    assert_eq!(twice, 2 * area(&floor).unwrap().square_steps());
+    assert_eq!(twice, area(&floor).unwrap().half_square_steps());
     assert_eq!(top.range(), (-20 * MM, 15 * MM));
     assert_eq!(height(top, 8000, 4000), i128::from(15 * MM));
     assert_eq!(height(top, 4000, 0), i128::from(-10 * MM));

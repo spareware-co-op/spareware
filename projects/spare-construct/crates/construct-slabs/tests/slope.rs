@@ -63,8 +63,8 @@ fn a_floor_falling_to_one_side() {
     // 1,280,063.998 -> 1,280,064 steps (200.01 mm) under the top, so 240.01 mm down at the low end.
     assert_eq!(q.lowest, Length::from_steps(-40 * 6400 - 1_280_064));
     assert!(!q.top_area.exact);
-    let plan = flat.area.square_steps();
-    let top = q.top_area.area.square_steps();
+    let plan = flat.area.whole_square_steps().unwrap();
+    let top = q.top_area.area.whole_square_steps().unwrap();
     // sqrt(1.0001) = 1.0000499987500625...: the nearest whole number to the plan area times it.
     let expected = (plan as f64) * 1.000_049_998_750_062_5;
     assert!(

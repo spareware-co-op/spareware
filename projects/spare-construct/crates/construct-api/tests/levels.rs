@@ -316,13 +316,13 @@ async fn levels_are_made_renamed_moved_flagged_and_deleted_through_the_log() {
     let refusals = [
         (
             "level.create",
-            level("L-2", "ground", "6 m"),
-            "There is already a level named \"ground\" in this model.",
+            level("L-2", "Ground", "6 m"),
+            "There is already a level named \"Ground\" in this model.",
         ),
         (
             "level.create",
-            json!({ "level": "L-2", "name": "Mezzanine", "elevation": "3200" }),
-            "Mezzanine can't be a storey at 3200 mm: First is already the storey at that elevation.",
+            json!({ "level": "L-2", "name": "Mezzanine", "elevation": "3200", "storey": true }),
+            "Mezzanine can't be a building storey at 3200 mm: First is already the building storey at that elevation.",
         ),
         (
             "level.create",
@@ -350,7 +350,28 @@ async fn levels_are_made_renamed_moved_flagged_and_deleted_through_the_log() {
         assert!(refused.starts_with(why), "{cmd} {args}: {refused}");
     }
 
-    // Two levels at one elevation: allowed when only one of them is a storey.
+    // Two levels at one elevation: allowed when only one of them is a storey. Without a storey
+    // answer the later level is not a building storey, and a name differing only by case is
+    // another name.
+    stack
+        .edit(
+            "level.create",
+            json!({ "level": "L-m", "name": "Mezzanine", "elevation": "3200" }),
+        )
+        .await
+        .unwrap();
+    assert!(!stack.levels().await.get(&i("L-m")).unwrap().is_storey());
+    stack
+        .edit("level.create", level("L-c", "GROUND", "-3 m"))
+        .await
+        .unwrap();
+    assert!(stack.levels().await.get(&i("L-c")).unwrap().is_storey());
+    for id in ["L-m", "L-c"] {
+        stack
+            .edit("level.delete", json!({ "level": id }))
+            .await
+            .unwrap();
+    }
     stack
         .edit(
             "level.create",
@@ -362,7 +383,10 @@ async fn levels_are_made_renamed_moved_flagged_and_deleted_through_the_log() {
         .edit("level.storey", json!({ "level": "L-t", "storey": true }))
         .await
         .unwrap_err();
-    assert!(refused.contains("First is already the storey"), "{refused}");
+    assert!(
+        refused.contains("First is already the building storey"),
+        "{refused}"
+    );
     stack
         .edit(
             "level.rename",
@@ -721,6 +745,14 @@ async fn every_level_command_is_undone_and_redone() {
         ),
         ("level.storey", json!({ "level": "L-1", "storey": false })),
         (
+            "level.computation_height",
+            json!({ "level": "L-1", "computation_height": "0" }),
+        ),
+        (
+            "level.computation_height",
+            json!({ "level": "L-1", "computation_height": null }),
+        ),
+        (
             "level.tie",
             json!({ "element": "W-1", "level": "L-1", "offset": "50" }),
         ),
@@ -748,6 +780,65 @@ async fn every_level_command_is_undone_and_redone() {
         json!({ "level": "3", "name": "Third" }),
     )
     .await;
+}
+
+/// Job 6.3c: a level's room computation height is set in typed text, written on its record only
+/// once set, cleared with `null`, and refused below the level or without an argument.
+#[tokio::test]
+async fn a_levels_room_computation_height_is_set_and_cleared() {
+    let stack = Stack::new().await;
+    two_levels(&stack).await;
+    assert!(
+        !stack
+            .record("L-1")
+            .await
+            .props
+            .contains_key("@computation_height")
+    );
+    stack
+        .edit(
+            "level.computation_height",
+            json!({ "level": "L-1", "computation_height": "300 mm" }),
+        )
+        .await
+        .unwrap();
+    let set = Level::from_record(&stack.record("L-1").await).unwrap();
+    assert_eq!(set.computation_height(), Some(Length::from_mm(300)));
+    assert_eq!(set.elevation(), Length::from_mm(3200));
+    for (args, why) in [
+        (
+            json!({ "level": "L-1", "computation_height": "-1" }),
+            "First's room computation height can't be -1 mm: rooms are found at or above their level.",
+        ),
+        (
+            json!({ "level": "L-1" }),
+            "This command needs a computation height, or null for the default.",
+        ),
+        (
+            json!({ "level": "L-9", "computation_height": "0" }),
+            "There is no level L-9 in this model.",
+        ),
+    ] {
+        let refused = stack
+            .edit("level.computation_height", args.clone())
+            .await
+            .unwrap_err();
+        assert!(refused.starts_with(why), "{args}: {refused}");
+    }
+    stack
+        .edit(
+            "level.computation_height",
+            json!({ "level": "L-1", "computation_height": null }),
+        )
+        .await
+        .unwrap();
+    assert!(
+        !stack
+            .record("L-1")
+            .await
+            .props
+            .contains_key("@computation_height")
+    );
 }
 
 #[tokio::test]
@@ -814,7 +905,7 @@ async fn replaying_the_log_from_empty_gives_the_same_bytes() {
             json!({ "level": "L-1", "elevation": "3.4 m" }),
         ),
         ("level.rename", json!({ "level": "2", "name": "Upper" })),
-        ("level.create", level("L-x", "ground", "0")),
+        ("level.create", level("L-x", "Ground", "0")),
         (
             "level.tie",
             json!({ "element": "W-2", "level": "L-1", "offset": "10" }),

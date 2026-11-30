@@ -1,0 +1,7 @@
+{
+  "exit": 1,
+  "rules": [
+    "assertion-removed"
+  ],
+  "body": "Test change: none"
+}

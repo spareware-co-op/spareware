@@ -36,20 +36,35 @@
 //! made from built shapes, which joints change, so a search through it would depend on what was
 //! built first.
 //!
+//! A curved wall (piece A102) takes part as [`crate::arc::joins`] says: found by a short line at
+//! each end, read by the rule as a stub at the end that meets, and filled with its pieces (its
+//! facets and its joints) when a joint is made or an end wraps.
+//!
 //! Depends on construct-model (records), construct-params (lengths), construct-levels (an
 //! element's base level), construct-walls (the join rule) and this crate's readers. Nothing here
-//! is interim.
+//! is interim but a curved wall's stubs ([`crate::arc::joins`]).
 
+use crate::arc::joins::{self as arc_joins, Curved, Of};
 use crate::levels;
 use crate::parameters::{self, At};
 use crate::read_memo::{Memo, Recording, Written};
-use crate::wall_index::{Grid, WallIndex, base_level, line_in_model};
+use crate::wall_index::{Grid, Line, WallIndex, base_level, lines_in_model};
 use crate::wall_plan::{self, JOINS, Layered};
 use construct_model::element::{Element, Placement};
 use construct_model::geometry::{GeometryError, Recipe};
 use construct_params::{Length, Value};
-use construct_walls::joins::{join, meeting};
+use construct_walls::joins::join;
 use construct_walls::{AtEnds, Function, JOINING, Joined, Joining, Meeting, PlanLayer, PlanWall};
+
+/// The key a curved wall's end line is listed under in a level's [`Grid`]: its ID and the end.
+fn end_key(id: &str, end: usize) -> String {
+    format!("{id}\u{0}{end}")
+}
+
+/// The wall a [`Grid`] key names.
+fn key_id(key: &str) -> &str {
+    key.split('\u{0}').next().unwrap_or(key)
+}
 use kit_core::Id;
 use kit_store::{Reader, StoreError};
 use serde_json::{Value as Json, json};
@@ -79,24 +94,17 @@ fn without_joins(recipe: &Recipe) -> Recipe {
     out
 }
 
-/// A filled layered wall as the join rule reads it, in the model's plan: `None` for one that does
-/// not read as a wall.
-fn plan_wall(element: &Element, recipe: &Recipe, elevation: Option<Length>) -> Option<PlanWall> {
-    plan_wall_at(
-        element.id.to_string(),
-        &element.placement,
-        recipe,
-        elevation,
-    )
-}
-
-/// [`plan_wall`] of a wall known by its ID and placement.
+/// A filled layered wall as the join rule reads it, in the model's plan, known by its ID and
+/// placement: `None` for one that does not read as a wall.
 fn plan_wall_at(
     id: String,
     placement: &Placement,
     recipe: &Recipe,
     elevation: Option<Length>,
 ) -> Option<PlanWall> {
+    if !wall_plan::is_layered(recipe) {
+        return None;
+    }
     let wall = Layered::of(recipe).ok()?;
     let at = placed_at(placement)?;
     let mut layers = Vec::with_capacity(wall.layers.len());
@@ -139,14 +147,31 @@ fn plan_wall_at(
     Some(plan)
 }
 
-/// A neighbour's recipe filled as it is built, without its joints, and where its base stands.
+/// A filled wall, straight or curved, as the joins read it: `None` for one that does not read.
+fn of_wall(
+    id: String,
+    placement: &Placement,
+    recipe: &Recipe,
+    elevation: Option<Length>,
+) -> Option<Of> {
+    if crate::arc::is_arc(recipe) {
+        let base = elevation
+            .unwrap_or(Length::from_mm(0))
+            .checked_add(Length::checked_from_mm(placement.z)?)?;
+        return Curved::of(id, placed_at(placement)?, recipe, base).map(Of::Curved);
+    }
+    plan_wall_at(id, placement, recipe, elevation).map(Of::Straight)
+}
+
+/// A neighbour's recipe filled as it is built, without its joints, and where its base stands: the
+/// wall, straight or curved, as the joins read it.
 async fn neighbour<R: Reader>(
     reader: &mut R,
     project: &Id,
     document: &Id,
     element: &Element,
     at: At,
-) -> Result<Option<PlanWall>, StoreError> {
+) -> Result<Option<Of>, StoreError> {
     let Ok(recipe) = parameters::recipe_at(reader, project, document, element, at).await? else {
         return Ok(None);
     };
@@ -156,7 +181,12 @@ async fn neighbour<R: Reader>(
     let Ok(recipe) = levels::filled(&without_joins(&recipe), &placed) else {
         return Ok(None);
     };
-    Ok(plan_wall(element, &recipe, placed.elevation))
+    Ok(of_wall(
+        element.id.to_string(),
+        &element.placement,
+        &recipe,
+        placed.elevation,
+    ))
 }
 
 /// How the layered walls `a` and `b` of a document meet, as it is `at` that state: construct-walls'
@@ -182,12 +212,13 @@ pub async fn meeting_of<R: Reader>(
     ) else {
         return Ok(None);
     };
-    Ok(meeting(&[one, two], 0, 1))
+    // Two straight walls by their lines; a curved one by its stub at the end that meets.
+    Ok(arc_joins::meeting_of(&one, &two))
 }
 
 /// The neighbours a pass has filled ([`neighbour`]), each kept with the rows it read
 /// ([`crate::read_memo`]): a wall near many that are built in one pass is filled once.
-pub type Fills = Memo<Option<PlanWall>>;
+pub type Fills = Memo<Option<Of>>;
 
 /// [`neighbour`], or what `fills` kept of it while every row it read reads the same.
 async fn neighbour_kept<R: Reader>(
@@ -198,7 +229,7 @@ async fn neighbour_kept<R: Reader>(
     at: At,
     fills: &mut Fills,
     written: Option<&Written>,
-) -> Result<Option<PlanWall>, StoreError> {
+) -> Result<Option<Of>, StoreError> {
     if let Some(kept) = fills.kept(reader, element, written).await? {
         return Ok(kept);
     }
@@ -268,8 +299,15 @@ pub async fn fill<R: Reader>(
     elevation: Option<Length>,
     at: At,
 ) -> Result<(Recipe, BTreeSet<String>), StoreError> {
-    if plan_wall(element, &without_joins(recipe), elevation).is_none()
-        || line_in_model(element).is_none()
+    let plain = without_joins(recipe);
+    if of_wall(
+        element.id.to_string(),
+        &element.placement,
+        &plain,
+        elevation,
+    )
+    .is_none()
+        || lines_in_model(element).is_empty()
     {
         return Ok((without_joins(recipe), BTreeSet::new()));
     }
@@ -306,16 +344,21 @@ pub async fn fill_among<R: Reader>(
 ) -> Result<(Recipe, BTreeSet<String>), StoreError> {
     let mut recipe = without_joins(recipe);
     let (Some(me), Some(origin)) = (
-        plan_wall(element, &recipe, elevation),
+        of_wall(
+            element.id.to_string(),
+            &element.placement,
+            &recipe,
+            elevation,
+        ),
         placed_at(&element.placement),
     ) else {
         return Ok((recipe, BTreeSet::new()));
     };
-    if line_in_model(element).is_none() {
+    if lines_in_model(element).is_empty() {
         return Ok((recipe, BTreeSet::new()));
     }
     let near = walls.within_two(element);
-    let mut met: BTreeMap<String, PlanWall> = BTreeMap::new();
+    let mut met: BTreeMap<String, Of> = BTreeMap::new();
     for id in &near {
         if let Some(record) = walls.get(id)
             && let Some(wall) =
@@ -326,15 +369,59 @@ pub async fn fill_among<R: Reader>(
     }
     let mut walls = met;
     let read: BTreeSet<String> = near.iter().map(ToString::to_string).collect();
-    walls.insert(me.id.clone(), me);
-    let at_me = walls.keys().position(|id| *id == element.id.to_string());
-    let walls: Vec<PlanWall> = walls.into_values().collect();
-    if let Some(me) = at_me
-        && let Some(arg) = joins_arg(&join(&walls, me), origin)
-    {
+    walls.insert(element.id.to_string(), me.clone());
+    let walls: Vec<Of> = walls.into_values().collect();
+    if let Some(arg) = joins_of(&walls, &me, origin) {
         recipe.args.insert(JOINS.to_owned(), arg);
     }
     Ok((recipe, read))
+}
+
+/// The `joins` argument of wall `me` among the walls near it `walls` (`me` among them, in the
+/// order of their IDs), in its frame at `origin`: a straight wall's from the rule, a curved
+/// wall's from its stubs ([`arc_joins::curved_joins`]); `None` when nothing meets it.
+fn joins_of(walls: &[Of], me: &Of, origin: [i64; 2]) -> Option<Json> {
+    match me {
+        Of::Straight(plan) => {
+            let mut list = arc_joins::rule_walls(walls, [plan.start, plan.end], None);
+            list.sort_by(|a, b| a.id.cmp(&b.id));
+            let at = list.iter().position(|w| w.id == plan.id)?;
+            joins_arg(&join(&list, at), origin)
+        }
+        Of::Curved(c) => {
+            let (joints, with, unjoined) = arc_joins::curved_joins(walls, c);
+            let joined = Joined {
+                layers: joints
+                    .as_ref()
+                    .map(|j| {
+                        j.layers
+                            .iter()
+                            .map(|pieces| pieces.iter().map(|p| lengths(p, c.at)).collect())
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                outline: joints
+                    .as_ref()
+                    .map(|j| lengths(&j.outline, c.at))
+                    .unwrap_or_default(),
+                with,
+                unjoined,
+            };
+            joins_arg(&joined, origin)
+        }
+    }
+}
+
+/// A polygon of a wall's frame placed at `at`, in the model's plan.
+fn lengths(ring: &[[i64; 2]], at: [i64; 2]) -> Vec<[Length; 2]> {
+    ring.iter()
+        .map(|p| {
+            [
+                Length::from_steps(p[0].saturating_add(at[0])),
+                Length::from_steps(p[1].saturating_add(at[1])),
+            ]
+        })
+        .collect()
 }
 
 /// The recipe `element` is built from, as the document is `at` that state, every argument that
@@ -355,7 +442,7 @@ pub async fn recipe_at<R: Reader>(
         Ok(recipe) => recipe,
         Err(e) => return Ok(Err(e)),
     };
-    if !wall_plan::is_layered(&recipe) {
+    if !crate::arc::is_wall(&recipe) {
         return Ok(Ok(recipe));
     }
     let elevation = match levels::placed(reader, project, document, element, at).await? {
@@ -385,7 +472,7 @@ pub async fn recipe_among<R: Reader>(
         Ok(recipe) => recipe,
         Err(e) => return Ok(Err(e)),
     };
-    if !wall_plan::is_layered(&recipe) {
+    if !crate::arc::is_wall(&recipe) {
         return Ok(Ok(recipe));
     }
     let elevation = match levels::placed(reader, project, document, element, at).await? {
@@ -440,34 +527,51 @@ pub struct OnLevel<'a> {
 /// that does not read as a layered wall is returned as it is, without `joins`.
 #[must_use]
 pub fn on_level(walls: &[OnLevel<'_>]) -> Vec<Recipe> {
-    let mut plans: BTreeMap<String, PlanWall> = BTreeMap::new();
+    let mut plans: BTreeMap<String, Of> = BTreeMap::new();
     let mut grid: Grid<String> = Grid::default();
+    // Each wall's lines by the keys they are listed under: a straight wall's by its ID, a curved
+    // wall's at each end by its ID and the end.
+    let mut keyed: BTreeMap<String, Vec<(String, Line)>> = BTreeMap::new();
     for wall in walls {
         let recipe = without_joins(wall.recipe);
-        if let Some(plan) =
-            plan_wall_at(wall.id.to_owned(), wall.placement, &recipe, wall.elevation)
-        {
-            grid.insert(wall.id.to_owned(), None, Some([plan.start, plan.end]));
-            plans.insert(wall.id.to_owned(), plan);
+        let Some(plan) = of_wall(wall.id.to_owned(), wall.placement, &recipe, wall.elevation)
+        else {
+            continue;
+        };
+        let lines: Vec<(String, Line)> = match &plan {
+            Of::Straight(p) => vec![(wall.id.to_owned(), [p.start, p.end])],
+            Of::Curved(c) => c
+                .end_lines()
+                .into_iter()
+                .enumerate()
+                .map(|(k, (_, line))| (end_key(wall.id, k), line))
+                .collect(),
+        };
+        for (key, line) in &lines {
+            grid.insert(key.clone(), None, Some(*line));
         }
+        keyed.insert(wall.id.to_owned(), lines);
+        plans.insert(wall.id.to_owned(), plan);
     }
     walls
         .iter()
         .map(|wall| {
             let mut out = without_joins(wall.recipe);
-            let Some(plan) = plans.get(wall.id) else {
+            let (Some(me), Some(lines)) = (plans.get(wall.id), keyed.get(wall.id)) else {
                 return out;
             };
-            let me = wall.id.to_owned();
-            let mut near = grid.within_two(None, [plan.start, plan.end], &me);
-            near.insert(me);
-            let given: Vec<PlanWall> = near
+            let mut near: BTreeSet<String> = lines
+                .iter()
+                .flat_map(|(key, line)| grid.within_two(None, *line, key))
+                .map(|key| key_id(&key).to_owned())
+                .collect();
+            near.insert(wall.id.to_owned());
+            let given: Vec<Of> = near
                 .iter()
                 .filter_map(|id| plans.get(id).cloned())
                 .collect();
-            if let Some(at) = near.iter().position(|id| id == wall.id)
-                && let Some(origin) = placed_at(wall.placement)
-                && let Some(arg) = joins_arg(&join(&given, at), origin)
+            if let Some(origin) = placed_at(wall.placement)
+                && let Some(arg) = joins_of(&given, me, origin)
             {
                 out.args.insert(JOINS.to_owned(), arg);
             }

@@ -4487,3 +4487,372 @@ pub fn a_round_column_is_a_polygon_solid<E: Engine + Send + 'static>(make: impl 
     );
     assert_eq!(by_role(&b).len(), 2 + 48);
 }
+
+/// Twice the signed area of a ring of corners (the shoelace sum), exactly.
+fn twice_area(ring: &[[i128; 2]]) -> i128 {
+    let n = ring.len();
+    (0..n)
+        .map(|i| {
+            let (a, b) = (ring[i], ring[(i + 1) % n]);
+            a[0] * b[1] - b[0] * a[1]
+        })
+        .sum()
+}
+
+/// Twice the area of the parts of `layers`' pieces (convex rings of grid points) between two
+/// lines, each through two grid points (`near`, `far`), exactly: a fraction, numerator then
+/// denominator, the denominator above zero. Each piece is cut by each line (Sutherland and
+/// Hodgman's clipping, 1974), its corners whole-number fractions `[x, y, w]`, `w` above zero.
+fn exact_between(
+    layers: &[Vec<Vec<[i64; 2]>>],
+    near: ([i64; 2], [i64; 2]),
+    far: ([i64; 2], [i64; 2]),
+) -> (num_bigint::BigInt, num_bigint::BigInt) {
+    use num_bigint::BigInt;
+    type Point = [BigInt; 3];
+    // Which side of the line `(a, b)` `p` is on, times its `w`.
+    let side = |(a, b): ([i64; 2], [i64; 2]), p: &Point| -> BigInt {
+        let (ax, ay) = (BigInt::from(a[0]), BigInt::from(a[1]));
+        BigInt::from(b[0] - a[0]) * (&p[1] - &ay * &p[2])
+            - BigInt::from(b[1] - a[1]) * (&p[0] - &ax * &p[2])
+    };
+    let whole =
+        |p: [i64; 2]| -> Point { [BigInt::from(p[0]), BigInt::from(p[1]), BigInt::from(1)] };
+    // Each line keeps the side the other line's first point is on.
+    let lines = [(near, whole(far.0)), (far, whole(near.0))];
+    let zero = BigInt::from(0);
+    let (mut num, mut den) = (BigInt::from(0), BigInt::from(1));
+    for piece in layers.iter().flatten() {
+        let mut ring: Vec<Point> = piece.iter().map(|&p| whole(p)).collect();
+        for (line, inside) in &lines {
+            let way: i32 = if side(*line, inside) > zero { 1 } else { -1 };
+            let mut kept = Vec::new();
+            for i in 0..ring.len() {
+                let (p, q) = (&ring[i], &ring[(i + 1) % ring.len()]);
+                let (gp, gq) = (side(*line, p) * way, side(*line, q) * way);
+                if gp >= zero {
+                    kept.push(p.clone());
+                }
+                if (gp > zero && gq < zero) || (gp < zero && gq > zero) {
+                    let crossing: Point = [
+                        &gq * &p[0] - &gp * &q[0],
+                        &gq * &p[1] - &gp * &q[1],
+                        &gq * &p[2] - &gp * &q[2],
+                    ];
+                    kept.push(if crossing[2] < zero {
+                        crossing.map(|v| -v)
+                    } else {
+                        crossing
+                    });
+                }
+            }
+            ring = kept;
+        }
+        for i in 0..ring.len() {
+            let (p, q) = (&ring[i], &ring[(i + 1) % ring.len()]);
+            let (term, under) = (&p[0] * &q[1] - &p[1] * &q[0], &p[2] * &q[2]);
+            num = num * &under + term * &den;
+            den *= under;
+        }
+    }
+    (num, den)
+}
+
+/// A quarter circle of 5 m about the origin, from (5000, 0) anticlockwise to (0, 5000) mm, 3000 mm
+/// high, a 10 mm finish, 230 mm of structure and a 10 mm finish about its centreline (piece A102):
+/// its filled recipe.
+pub fn arc_wall() -> Recipe {
+    let q = |mm: i64| q0(mm * 6_400);
+    let layer = |function: &str, e: i64, i: i64| json!({ "function": function, "material": "m", "exterior": q(e), "interior": q(i) });
+    recipe(
+        "wall.arc",
+        json!({
+            "centre": [q(0), q(0)],
+            "radius": q(5_000),
+            "start": [q(5_000), q(0)],
+            "end": [q(0), q(5_000)],
+            "turn": "left",
+            "height": q(3_000),
+            "layers": [layer("finish", 125, 115), layer("structure", 115, -115), layer("finish", -115, -125)],
+        }),
+    )
+}
+
+/// The curved wall is its facets, each a closed solid of its own: 40 a layer (its outermost face of
+/// 5125 mm needs n^2 >= 5125 (pi/2)^2 / 8, so 40, each chord within 1 mm of its arc), 120 in all:
+/// the meshes hold exactly its pieces with their corners on whole millimetres, and the pieces
+/// hold the facets' 20 sin(pi/80) (5125^2 - 4875^2) x 3000 = 5,888,972,364 mm3 within what the
+/// lattice moves their corners. A door 900 mm wide 3477 mm along, its middle at 45 degrees, is
+/// seated on the tangent there and cuts it: the meshes hold exactly the builder's cells on whole
+/// millimetres, and the cells leave, exactly, the opening the builder records between its two
+/// jambs square to the arc (900 mm wide in its frame, from the base to 2100 mm up): the cells
+/// under its head are gone and those over it stay, so the door takes the plan area of the cells
+/// over it times 2100 mm, and the cells are the pieces cut, their plan area moved only by each
+/// jamb crossing's rounding, every cell a closed solid; the coarse display keeps the facets whole.
+/// The door itself, seated, builds and stands in the wall's band.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::too_many_lines,
+    reason = "volumes in whole steps read as millimetres to compare with the facets' formula"
+)]
+pub fn a_curved_wall_is_its_facets_and_a_door_cuts_it_square_to_its_arc<
+    E: Engine + Send + 'static,
+>(
+    make: impl Fn() -> E,
+) {
+    use construct_regen::arc::ArcWall;
+    use num_bigint::BigInt;
+    let k = kernel(make());
+    let edition = k.edition();
+    let wall = arc_wall();
+    let plain = built(&k, &wall);
+    let fine = &plain.displays[0];
+    assert_eq!(fine.parts.len(), 120);
+    let mut total = 0_i128;
+    for at in 0..fine.parts.len() {
+        let six = closed_mesh_six_volume(&part_mesh(fine, at));
+        assert!(six > 0, "facet {at} holds a volume");
+        total += six;
+    }
+    // What the meshes hold, exactly: each piece of the wall (ArcWall::pieces) with every corner
+    // put on the nearest whole millimetre (Units::nearest_mm, as the displays put it), from its
+    // base to its top. No tolerance: the volume is worked out here from the pieces themselves.
+    let arc = ArcWall::of(&wall).unwrap();
+    let pieces = arc.pieces().unwrap();
+    let units = k.units();
+    let on_mm = |steps: i64| i128::from(units.nearest_mm(steps).0);
+    let rounded = |corners: &[[i64; 2]], foot: i64, head: i64| -> i128 {
+        let mm: Vec<[i128; 2]> = corners.iter().map(|p| [on_mm(p[0]), on_mm(p[1])]).collect();
+        3 * twice_area(&mm) * (on_mm(head) - on_mm(foot))
+    };
+    let whole: i128 = pieces
+        .layers
+        .iter()
+        .flatten()
+        .map(|piece| rounded(piece, 0, arc.height))
+        .sum();
+    assert_eq!(
+        total, whole,
+        "the meshes hold the pieces rounded to whole millimetres"
+    );
+    // The pieces themselves, unrounded, hold the facets' 20 sin(pi/80) (5125^2 - 4875^2) x 3000
+    // mm3 (5,888,972,364 to the cubic millimetre), within what the lattice moves their corners.
+    // A piece's corners p_i are each within s of the true facet corner on each axis, s from the
+    // proved figures alone, rho the outermost face's radius (5125 mm) in steps: one step, as the
+    // lattice point is the nearest even step to its approximation (exact::lattice_point); rho
+    // (1/2 + 2^-70) / 2^40 steps, as the approximation scales the unit direction at 2^40 steps,
+    // within 1/2 + 2^-70 of a step (construct-dimensions' trig); and rho 2^-113 steps, as the
+    // angle used is within 2^-113 radians of k pi/80 (trig: a direction's angle and 2 pi each
+    // within 2^12 of the last of their 128 bits, so the start's, the end's and 2 pi's together
+    // under 2^14, and the sweep's division by 40 under one more: under 2^15). Moving the corners
+    // by d_i changes a piece's area by exactly 1/2 sum d_i x (p_i+1 - p_i-1) + 1/2 sum d_i x d_i+1,
+    // so by at most s/2 (|dx| + |dy| + 4 s) a corner, its neighbours' differences read from the
+    // lattice (each within 2 s of the true one on each axis), and s^2 a side. The true pieces tile
+    // the facets exactly, so the sum of these bounds over every corner bounds the whole.
+    // In whole numbers, so that every figure counts: s = S / 2^113 steps, S (`slack`) = 2^113 +
+    // rho 2^72 + 8 rho (rho (1/2 + 2^-70) / 2^40 is rho 2^-41 + rho 2^-110) + rho (rho 2^-113).
+    // Over every corner, sum s/2 (|dx| + |dy| + 4 s) + s^2 = s P / 2 + 3 n s^2, P the corners'
+    // sum of |dx| + |dy| in steps and n their count: S P 2^112 + 3 n S^2 in 2^-226 square steps.
+    // The facets' area is 20 sin(pi/80) (R^2 - r^2), R and r the outer and inner faces in steps,
+    // and sin(pi/80) lies within one of y / 2^40, y (`sine`) the point trig puts at 2.25 degrees
+    // on a circle of 2^40 steps: within 1/2 + 2^-70 of 2^40 sin of the angle it holds, within 2^-116
+    // radians of pi/80 (pi within 2^11 of its last bits). So the pieces' area, exact / 2 square
+    // steps, is held to both ends of that enclosure within the bound (their height is the same
+    // for both, so it is left out): |exact 2^225 - 20 (R^2 - r^2) (y -+ 1) 2^186| <= the bound.
+    let big = |v: i64| -> BigInt { BigInt::from(v) };
+    let rho = 5_125_i64 * 6_400;
+    let slack: BigInt = (big(1) << 113_u32) + (big(rho) << 72_u32) + big(rho) * 9_i32;
+    let (mut exact, mut corners_n, mut sum_dxdy) = (0_i128, 0_i64, 0_i64);
+    for piece in pieces.layers.iter().flatten() {
+        let wide: Vec<[i128; 2]> = piece
+            .iter()
+            .map(|p| [i128::from(p[0]), i128::from(p[1])])
+            .collect();
+        exact += twice_area(&wide);
+        let n = piece.len();
+        for i in 0..n {
+            let (before, after) = (piece[(i + n - 1) % n], piece[(i + 1) % n]);
+            sum_dxdy += (after[0] - before[0]).abs() + (after[1] - before[1]).abs();
+            corners_n += 1;
+        }
+    }
+    let moved: BigInt =
+        &slack * big(sum_dxdy) * (big(1) << 112_u32) + big(3 * corners_n) * &slack * &slack;
+    let sine = construct_dimensions::trig::point_at([0, 0], 1_i64 << 40, 20_250_000).unwrap()[1];
+    let (outer, inner) = (big(5_125 * 6_400), big(4_875 * 6_400));
+    let rings: BigInt = big(20) * (&outer * &outer - &inner * &inner);
+    let held: BigInt = BigInt::from(exact) << 225_u32;
+    for end in [sine - 1, sine + 1] {
+        let facets: BigInt = (&rings * big(end)) << 186_u32;
+        assert!(
+            (&held - &facets).magnitude() <= moved.magnitude(),
+            "the pieces hold {exact} twice square steps, the facets 20 (R^2 - r^2) {end} / 2^40"
+        );
+    }
+    let door = recipe(
+        "door.single",
+        json!({ "width": 900, "thickness": 100, "height": 2100, "axis": "x" }),
+    );
+    let (place, seated) = seat_on(&edition, &wall, ("D-1", &door), ("exterior", 3_477, 0));
+    assert_eq!((place.x, place.y, place.z), (3_942, 3_306, 0));
+    let guests = [hosted("D-1", &seated, at(&k, [place.x, place.y, place.z]))];
+    let cut = k.build_hosting(&wall, &guests).unwrap();
+    let (fine, coarse) = (&cut.displays[0], &cut.displays[1]);
+    assert_eq!(coarse.parts.len(), 120);
+    assert!(fine.parts.len() > 120);
+    let mut left = 0_i128;
+    for at in 0..fine.parts.len() {
+        let six = closed_mesh_six_volume(&part_mesh(fine, at));
+        assert!(six > 0, "cell {at} holds a volume");
+        left += six;
+    }
+    // The cells the meshes hold, exactly, as the builder cuts them (kernel::arc_cells, the same
+    // rule without the engine), each corner and each foot and head on the nearest millimetre.
+    let at_place = construct_model::geometry::Hosted {
+        key: "D-1",
+        recipe: &seated,
+        at: place,
+    };
+    let cells = construct_regen::kernel::arc_cells(
+        &edition,
+        &wall,
+        &[at_place],
+        &*construct_regen::families::baked(),
+    )
+    .unwrap();
+    let kept: i128 = cells
+        .layers
+        .iter()
+        .flatten()
+        .map(|cell| rounded(&cell.corners, cell.foot, cell.head))
+        .sum();
+    assert_eq!(
+        left, kept,
+        "the meshes hold the cells rounded to whole millimetres"
+    );
+    // The opening as the builder records it, exactly: 900 mm wide in its frame, from the wall's
+    // base to 2100 mm up.
+    let (lintel, top) = (2_100 * 6_400, arc.height);
+    assert_eq!(cells.openings, vec![[900 * 6_400, 0, lintel]]);
+    // Unrounded, exactly in steps: every cell reaches the wall's top and stands on its base or
+    // over the opening, from its head.
+    let (mut footprint, mut over, mut cut_exact) = (0_i128, 0_i128, 0_i128);
+    let mut crossings = std::collections::BTreeSet::new();
+    let corners: std::collections::BTreeSet<[i64; 2]> =
+        pieces.layers.iter().flatten().flatten().copied().collect();
+    for cell in cells.layers.iter().flatten() {
+        let wide: Vec<[i128; 2]> = cell
+            .corners
+            .iter()
+            .map(|p| [i128::from(p[0]), i128::from(p[1])])
+            .collect();
+        let twice = twice_area(&wide);
+        assert_eq!(cell.head, top, "a cell reaches the wall's top");
+        if cell.foot == lintel {
+            over += twice;
+        } else {
+            assert_eq!(
+                cell.foot, 0,
+                "a cell stands on the base or over the opening"
+            );
+        }
+        footprint += twice;
+        cut_exact += twice * i128::from(cell.head - cell.foot);
+        crossings.extend(
+            cell.corners
+                .iter()
+                .filter(|p| !corners.contains(*p))
+                .copied(),
+        );
+    }
+    assert!(over > 0, "the door cuts the wall");
+    assert_eq!(
+        footprint * i128::from(top) - cut_exact,
+        over * i128::from(lintel)
+    );
+    // And the cells are the pieces cut, rounding only where a jamb line crosses an edge: every
+    // corner of a cell that is no piece's corner is such a crossing, the true one on the edge p q
+    // rounded once to the nearest step (arc::cells), so within half a step of it on each axis. A
+    // part with that corner in place of the true one gains or loses the triangle p c q: twice its
+    // area is |(c - c_true) x (q - p)|, at most (|dx| + |dy|) / 2 of the edge, and an edge two
+    // pieces share counts twice. So twice the cells' plan area is within the crossings' count
+    // times the longest edge's |dx| + |dy| of twice the pieces'.
+    let longest = pieces
+        .layers
+        .iter()
+        .flatten()
+        .flat_map(|piece| {
+            (0..piece.len()).map(move |i| {
+                let (p, q) = (piece[i], piece[(i + 1) % piece.len()]);
+                i128::from((q[0] - p[0]).abs() + (q[1] - p[1]).abs())
+            })
+        })
+        .max()
+        .unwrap();
+    let rounding = i128::try_from(crossings.len()).unwrap() * longest;
+    assert!(!crossings.is_empty(), "the jambs cross the pieces");
+    assert!(
+        (footprint - exact).abs() <= rounding,
+        "twice the cells' plan area {footprint}, the pieces' {exact}, rounding allows {rounding}"
+    );
+    // Where the door is, worked out from its own seat apart from the cells: its opening runs from
+    // its origin (a box's near jamb, ArcWall::tangent_wall) 900 mm along its way, through the
+    // wall's two finish faces, 125 mm either side of its frame's line. Each jamb is the line
+    // through its two points on those faces, each the nearest step to its true place in the frame
+    // (construct-families' Seat::plan, the rule of a wall at an angle in construct-model's
+    // FORMAT.md), so the door's region is the pieces cut between those two lines, worked out here
+    // exactly, in fractions. The cells over the opening are that region with each crossing of a
+    // jamb and an edge rounded once to the nearest step: a crossing moved by e (within half a step
+    // on each axis) moves twice a cell's area by e x (next - previous) and e x e, at most
+    // (|vx| + |vy| + 2) / 2 + 1/2, v the cell's own next less previous corner (within a step of
+    // the true one on each axis). So twice the cells' area over the opening is within half the
+    // sum of |vx| + |vy| + 3 over their crossings of twice the door's region.
+    let seat = construct_regen::seating::seat_of(&seated).unwrap().unwrap();
+    let placed = [place.x * 6_400, place.y * 6_400];
+    let jamb = |along: i64, left: i64| -> [i64; 2] {
+        let p = seat.plan([along, left - seat.at()[1]]).unwrap();
+        [placed[0] + p[0], placed[1] + p[1]]
+    };
+    let face = 125 * 6_400;
+    let near = (jamb(0, -face), jamb(0, face));
+    let far = (jamb(900 * 6_400, -face), jamb(900 * 6_400, face));
+    let (num, den) = exact_between(&pieces.layers, near, far);
+    let mut allowed = 0_i64;
+    for cell in cells
+        .layers
+        .iter()
+        .flatten()
+        .filter(|cell| cell.foot == lintel)
+    {
+        let n = cell.corners.len();
+        for i in 0..n {
+            if corners.contains(&cell.corners[i]) {
+                continue;
+            }
+            let (before, after) = (cell.corners[(i + n - 1) % n], cell.corners[(i + 1) % n]);
+            allowed += (after[0] - before[0]).abs() + (after[1] - before[1]).abs() + 3;
+        }
+    }
+    let gap: BigInt = BigInt::from(over) * &den - &num;
+    assert!(
+        (gap * 2_i32).magnitude() <= (big(allowed) * &den).magnitude(),
+        "twice the cells' area over the opening {over}, the door's region {num} / {den}"
+    );
+    // The door's opening's faces are named, as on a straight wall.
+    assert!(cut.names.len() > plain.names.len());
+    // The seated door builds, its middle in the wall's band: the middle of its bounds (a box
+    // round a door turned 45 degrees) lies between the faces, 4900 and 5100 mm from the centre,
+    // round 45 degrees.
+    let alone = built(&k, &seated);
+    let (lo, hi) = (alone.bounds.min, alone.bounds.max);
+    let middle = (
+        place.x as f64 + (lo[0] + hi[0]) as f64 / 2.0,
+        place.y as f64 + (lo[1] + hi[1]) as f64 / 2.0,
+    );
+    let r = middle.0.hypot(middle.1);
+    assert!(r > 4_875.0 && r < 5_125.0, "{middle:?}");
+    assert!(
+        (middle.1.atan2(middle.0).to_degrees() - 45.0).abs() < 1.0,
+        "{middle:?}"
+    );
+}

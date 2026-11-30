@@ -92,7 +92,7 @@ A dimension style says how a dimension is drawn and how its values read. Two are
 | `id` | The style's permanent ID |
 | `document` | The document it belongs to |
 | `kind` | `dimension.style` |
-| `name` | Its name: 1 to 80 characters, no space at either end, unique among the document's styles and the built-in ones, case aside |
+| `name` | Its name: 1 to 80 characters, no space at either end, unique among the document's styles and the built-in ones, compared exactly |
 | `level`, `placement` | `0`, `{"x":0,"y":0,"z":0}` |
 | `recipe` | `{"owner":"construct","schema":1,"op":"dimension.style","op_version":1,"args":{}}` |
 | `references` | None |

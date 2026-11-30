@@ -9,13 +9,13 @@ use std::fmt;
 pub enum LevelError {
     /// A level needs a name with something in it besides spaces.
     EmptyName,
-    /// The document already has a level of this name (case does not matter).
+    /// The document already has a level of this name (names are compared exactly).
     DuplicateName(String),
     /// A level already has this ID.
     DuplicateLevel(Id),
     /// No level has this ID.
     UnknownLevel(Id),
-    /// Another level at this elevation is already a storey.
+    /// Another level at this elevation is already a building storey.
     StoreyAtElevation {
         /// The level that would be a storey.
         name: String,
@@ -30,6 +30,13 @@ pub enum LevelError {
         name: String,
         /// How many elements are tied to it.
         count: usize,
+    },
+    /// A room computation height below its level (job 6.3c): rooms are found at or above it.
+    ComputationBelowLevel {
+        /// The level's name.
+        name: String,
+        /// The height asked.
+        height: Length,
     },
     /// A height worked out from this level does not fit a length.
     OutOfRange(String),
@@ -54,7 +61,7 @@ impl fmt::Display for LevelError {
                 elevation,
             } => write!(
                 f,
-                "{name} can't be a storey at {elevation}: {other} is already the storey at that elevation."
+                "{name} can't be a building storey at {elevation}: {other} is already the building storey at that elevation. Several levels may share an elevation, but only one of them is a building storey."
             ),
             Self::Tied { name, count } => {
                 let elements = if *count == 1 {
@@ -64,6 +71,10 @@ impl fmt::Display for LevelError {
                 };
                 write!(f, "{name} can't be deleted: {count} {elements} tied to it.")
             }
+            Self::ComputationBelowLevel { name, height } => write!(
+                f,
+                "{name}'s room computation height can't be {height}: rooms are found at or above their level."
+            ),
             Self::OutOfRange(name) => {
                 write!(f, "A height from {name} is beyond what a length can hold.")
             }

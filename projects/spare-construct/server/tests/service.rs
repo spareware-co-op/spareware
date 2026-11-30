@@ -1310,6 +1310,67 @@ async fn quantities(
         .collect()
 }
 
+/// Through the server's commands on the stand-in (job A101): the default ceiling types made, an
+/// L-shaped ceiling with an opening and a 600 by 1200 grid drawn over level 1 on the 13 mm plaster
+/// type; its parameters view lists its area, perimeter, thickness, volume, mass and its tiles
+/// (45 whole and 29 cut, worked by hand in construct-slabs' tests) in units and read-only, and a
+/// person off the team can't draw one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_ceiling_drawn_by_command_shows_its_quantities_and_tiles() {
+    let stack = seeded().await;
+    let s = &stack.service;
+    let (anna, dan, project, model) = (i("anna"), i("dan"), i("example-1"), i("arch-model"));
+    let none = s.ceiling_types(&anna, &project, &model).await.unwrap();
+    assert!(none.types.is_empty());
+    assert!(refused(s.ceiling_types(&dan, &project, &model).await));
+    s.edit(&anna, &project, &model, "ceiling.defaults", json!({}))
+        .await
+        .unwrap();
+    let types = s.ceiling_types(&anna, &project, &model).await.unwrap();
+    assert_eq!(types.types.len(), 3);
+    let plaster = types
+        .types
+        .iter()
+        .find(|t| t.id == "ceiling-plaster-13")
+        .unwrap();
+    assert_eq!(plaster.thickness, "13 mm");
+    let ceiling = json!({ "element": "C-900", "type": "ceiling-plaster-13", "level": "1",
+                          "offset": "2700 mm", "boundary": l_floor(60_000),
+                          "grid": { "width": "600 mm", "depth": "1200 mm" } });
+    assert!(refused(
+        s.edit(&dan, &project, &model, "ceiling.create", ceiling.clone())
+            .await
+    ));
+    s.edit(&anna, &project, &model, "ceiling.create", ceiling)
+        .await
+        .unwrap();
+    let view = serde_json::to_value(
+        s.parameters(&anna, &project, &model, &i("C-900"))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(view["category"], json!({ "id": 700, "name": "Ceilings" }));
+    let read = quantities(s, &project, &model, "C-900").await;
+    let ids: Vec<&str> = read.keys().map(String::as_str).collect();
+    assert_eq!(
+        ids,
+        [
+            "ceiling.area",
+            "ceiling.mass",
+            "ceiling.perimeter",
+            "ceiling.thickness",
+            "ceiling.tiles",
+            "ceiling.tiles-cut",
+            "ceiling.volume"
+        ]
+    );
+    assert_eq!(read["ceiling.area"].1.as_deref(), Some("44.00 m²"));
+    assert_eq!(read["ceiling.thickness"].1.as_deref(), Some("13 mm"));
+    assert_eq!(read["ceiling.tiles"].1.as_deref(), Some("74"));
+    assert_eq!(read["ceiling.tiles-cut"].1.as_deref(), Some("29"));
+}
+
 /// Through the server's commands on the stand-in: the default floor types made, an L-shaped
 /// floor with a hole drawn on level 1 of the 200 mm concrete type, built as the box around it;
 /// its parameters view lists its area, perimeter, thickness, volume and mass, and each layer's
@@ -2199,6 +2260,8 @@ async fn view_templates_filters_and_overrides_are_read_as_the_log_has_them() {
 #[derive(Default)]
 struct Recording {
     asked: std::sync::Mutex<Vec<(Length, u32, Vec<ToDraw>)>>,
+    /// How many detail items each plan was asked to draw over the model.
+    detail: std::sync::Mutex<Vec<Option<usize>>>,
     /// Each request's crop: the view it is of and the crop's on, shown and corners, as text.
     crops: std::sync::Mutex<Vec<Option<AskedCrop>>>,
     /// Each section or elevation asked for.
@@ -2228,8 +2291,13 @@ impl Drawer for Recording {
         scale: Scale,
         elements: &[ToDraw],
         _looks: Option<&dyn construct_drawing::look::Looks>,
+        detail: Option<&construct_api::cloud::detailing::Prepared>,
         crop: Option<spare_server::plan::PlanCrop<'_>>,
     ) -> Result<Drawn, String> {
+        self.detail
+            .lock()
+            .unwrap()
+            .push(detail.map(|d| d.items().len()));
         self.crops.lock().unwrap().push(crop.map(|c| {
             (
                 c.view.to_string(),
@@ -3099,6 +3167,68 @@ async fn the_page_lists_sheets_and_where_their_viewports_lie_on_the_paper() {
     ));
 }
 
+/// A view's detail items: the server lists them (lines, regions with their exact area, components,
+/// repeats, slopes) with the line styles they may use, a person off the team and a view that is not
+/// there are answered as for any read, one view lists nothing of another's, and the plan's drawer
+/// is handed exactly the view's own items to lay over the model.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_views_detail_items_are_listed_and_handed_to_the_plan_drawer() {
+    let (store, files) = (Memory::new(), MemoryFiles::default());
+    let recording = Arc::new(Recording::default());
+    let drawer: Arc<dyn Drawer> = recording.clone();
+    let service = build(&store, &files).with_drawer(Some(drawer));
+    seed(&store, &service).await.unwrap();
+    let s = &service;
+    let (anna, dan, project, model) = (i("anna"), i("dan"), i("example-1"), i("arch-model"));
+    let point = |x: &str, y: &str| json!({ "x": x, "y": y });
+    for (cmd, args) in [
+        (
+            "detail.line.create",
+            json!({ "line": "DL-1", "view": "VP-1",
+                    "curve": { "kind": "straight", "start": point("0", "0"),
+                               "end": point("3 m", "0") } }),
+        ),
+        (
+            "detail.region.create",
+            json!({ "region": "MR-1", "view": "VP-1", "kind": "masking",
+                    "outline": [point("0", "0"), point("2 m", "0"), point("2 m", "1 m"),
+                                point("0", "1 m")] }),
+        ),
+        (
+            "detail.repeat.create",
+            json!({ "repeat": "RP-1", "view": "VP-1", "recipe": "blocking-cross-90x45",
+                    "from": point("0", "0"), "to": point("3 m", "0"), "spacing": "600 mm" }),
+        ),
+    ] {
+        s.edit(&anna, &project, &model, cmd, args).await.unwrap();
+    }
+    let listed = s.detail(&anna, &project, &model, &i("VP-1")).await.unwrap();
+    assert_eq!(listed.view_name, "Level 1 plan");
+    assert_eq!(listed.lines.len(), 1);
+    assert_eq!(listed.regions[0].area_text, "2.00 m²");
+    assert_eq!(listed.repeats[0].count, 6);
+    assert_eq!(listed.styles.iter().filter(|s| s.built_in).count(), 6);
+    assert_eq!(listed.library.len(), 3);
+    let other = s.detail(&anna, &project, &model, &i("VP-2")).await.unwrap();
+    assert_eq!(
+        (other.lines.len(), other.regions.len(), other.repeats.len()),
+        (0, 0, 0)
+    );
+    assert!(refused(s.detail(&dan, &project, &model, &i("VP-1")).await));
+    assert!(matches!(
+        s.detail(&anna, &project, &model, &i("VP-9")).await,
+        Err(Refusal::NotFound)
+    ));
+    assert!(matches!(
+        s.detail(&anna, &project, &model, &i("W-101")).await,
+        Err(Refusal::NotFound)
+    ));
+    // The drawer is handed each plan's own items.
+    s.plan(&anna, &project, &model, &i("VP-1")).await.unwrap();
+    s.plan(&anna, &project, &model, &i("VP-2")).await.unwrap();
+    assert_eq!(*recording.detail.lock().unwrap(), [Some(3), Some(0)]);
+}
+
 /// A viewport on a sheet reads its view's crop for its size: while the crop is on, the outline is
 /// the crop's box at the view's scale (exact, not rounded out to whole millimetres), whether or not
 /// the crop is shown; switched off or cleared, it is what the plan shows again.
@@ -3666,4 +3796,190 @@ async fn columns_placed_on_a_grid_are_listed_with_their_quantities() {
                 && p["shown"] == "3000 mm"
                 && p["from"] == "read-only")
     );
+}
+
+/// Test metrics: every character is 600 thousandths of the size wide, a line 1,200 high.
+struct Fixed;
+
+impl construct_api::cloud::text::FontMetrics for Fixed {
+    fn advance(
+        &self,
+        _: &construct_api::cloud::text::Face<'_>,
+        text: &str,
+    ) -> Result<u64, construct_api::cloud::text::TextError> {
+        Ok(text.chars().count() as u64 * 600)
+    }
+
+    fn line_height(
+        &self,
+        _: &construct_api::cloud::text::Face<'_>,
+    ) -> Result<u64, construct_api::cloud::text::TextError> {
+        Ok(1200)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_page_lists_a_views_text_notes_and_lays_them_out_only_with_fonts() {
+    let stack = seeded().await;
+    let s = &stack.service;
+    let (anna, dan, project, model) = (i("anna"), i("dan"), i("example-1"), i("arch-model"));
+    let edit = |cmd: &'static str, args: Value| {
+        let (anna, project, model) = (anna.clone(), project.clone(), model.clone());
+        async move { s.edit(&anna, &project, &model, cmd, args).await }
+    };
+    let empty = s.text(&anna, &project, &model, &i("VP-1")).await.unwrap();
+    assert!(empty.styles.is_empty() && empty.notes.is_empty() && !empty.laid_out);
+
+    edit(
+        "text.style.create",
+        json!({ "style": "TS-1", "name": "General", "font": "Test Sans", "size": "5" }),
+    )
+    .await
+    .unwrap();
+    edit(
+        "text.note.create",
+        json!({ "note": "TN-1", "view": "VP-1", "style": "TS-1", "text": "hello wide world",
+                "x": "100", "y": "200", "width": "30" }),
+    )
+    .await
+    .unwrap();
+    edit(
+        "text.leader.add",
+        json!({ "note": "TN-1", "points": [["0", "0"], ["50", "50"]] }),
+    )
+    .await
+    .unwrap();
+    edit(
+        "text.note.create",
+        json!({ "note": "TN-2", "view": "VP-2", "style": "TS-1", "text": "other view",
+                "x": "0", "y": "0" }),
+    )
+    .await
+    .unwrap();
+
+    // No font files on this server: the notes are listed, with no layout and no guessed one.
+    let listed = s.text(&anna, &project, &model, &i("VP-1")).await.unwrap();
+    assert!(!listed.laid_out);
+    assert_eq!(listed.notes.len(), 1);
+    let note = serde_json::to_value(&listed.notes[0]).unwrap();
+    assert_eq!(note["id"], "TN-1");
+    assert_eq!(note["lines"], json!(["hello wide world"]));
+    assert_eq!(
+        note["leaders"][0]["points"][1],
+        json!(["length:q0:320000", "length:q0:320000"])
+    );
+    assert!(note["laid"].is_null());
+    assert_eq!(listed.styles.len(), 1);
+    assert_eq!(listed.styles[0].notes, 2);
+
+    // With fonts the same record is laid out: ten characters of 3 mm fit 30 mm.
+    let measured =
+        build(&stack.store, &stack.files).with_font_metrics(Some(std::sync::Arc::new(Fixed)));
+    let laid = measured
+        .text(&anna, &project, &model, &i("VP-1"))
+        .await
+        .unwrap();
+    assert!(laid.laid_out);
+    let box_of = laid.notes[0].laid.as_ref().unwrap();
+    assert_eq!(box_of.width, "length:q0:192000");
+    assert_eq!(box_of.height, "length:q0:76800");
+    assert_eq!(
+        box_of
+            .lines
+            .iter()
+            .map(|l| l.text.as_str())
+            .collect::<Vec<_>>(),
+        ["hello wide", "world"]
+    );
+
+    // A view that holds notes is not deleted, and the notes are read back as written.
+    assert!(refused(
+        s.edit(
+            &anna,
+            &project,
+            &model,
+            "view.delete",
+            json!({ "view": "VP-1" })
+        )
+        .await
+    ));
+    assert!(refused(s.text(&dan, &project, &model, &i("VP-1")).await));
+    assert!(matches!(
+        s.text(&anna, &project, &model, &i("VP-9")).await,
+        Err(Refusal::NotFound)
+    ));
+    assert!(matches!(
+        s.text(&anna, &project, &model, &i("TS-1")).await,
+        Err(Refusal::NotFound)
+    ));
+}
+
+/// The server's own fonts: the text is laid out in the bundled Roboto, with the advances worked
+/// out by hand from the font file (construct-text's tests/fonts.rs shows them), and the page can
+/// load the same files.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_server_lays_notes_out_in_the_bundled_font_and_serves_its_files() {
+    let stack = seeded().await;
+    let (anna, project, model) = (i("anna"), i("example-1"), i("arch-model"));
+    let s = build(&stack.store, &stack.files)
+        .with_font_metrics(Some(spare_server::fonts::bundled().unwrap()));
+    let edit = |cmd: &'static str, args: Value| {
+        let (anna, project, model) = (anna.clone(), project.clone(), model.clone());
+        let s = &s;
+        async move { s.edit(&anna, &project, &model, cmd, args).await }
+    };
+    edit(
+        "text.style.create",
+        json!({ "style": "TS-1", "name": "General", "font": "Roboto", "size": "5" }),
+    )
+    .await
+    .unwrap();
+    edit(
+        "text.note.create",
+        json!({ "note": "TN-1", "view": "VP-1", "style": "TS-1", "text": "hello wide world",
+                "x": "100", "y": "200", "width": "30" }),
+    )
+    .await
+    .unwrap();
+    let listed = s.text(&anna, &project, &model, &i("VP-1")).await.unwrap();
+    assert_eq!(listed.fonts, ["Roboto"]);
+    let laid = listed.notes[0].laid.as_ref().unwrap();
+    // 5 mm is 32,000 steps; "hello wide" is 4475 thousandths of it, "world" 2468, a line 1172.
+    assert_eq!(
+        laid.lines
+            .iter()
+            .map(|l| (l.text.as_str(), l.width.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("hello wide", "length:q0:143200"),
+            ("world", "length:q0:78976")
+        ]
+    );
+    assert_eq!(laid.line_height, "length:q0:37504");
+    assert_eq!(laid.height, "length:q0:75008");
+    // A style in a font the server does not have is the listing's refusal, in words.
+    edit(
+        "text.style.set",
+        json!({ "style": "TS-1", "font": "Papyrus" }),
+    )
+    .await
+    .unwrap();
+    let Err(Refusal::Bad(why)) = s.text(&anna, &project, &model, &i("VP-1")).await else {
+        panic!("a font the server lacks must be refused");
+    };
+    assert_eq!(
+        why,
+        "The font Papyrus isn't one this server has: it has Roboto."
+    );
+    // The page loads the files it was measured in: four of them, each a real font.
+    for name in [
+        "Roboto-Regular.ttf",
+        "Roboto-Bold.ttf",
+        "Roboto-Italic.ttf",
+        "Roboto-BoldItalic.ttf",
+    ] {
+        let bytes = spare_server::fonts::file(name).unwrap();
+        assert_eq!(&bytes[..4], [0, 1, 0, 0], "{name} is a TrueType file");
+    }
+    assert!(spare_server::fonts::file("Papyrus-Regular.ttf").is_none());
 }

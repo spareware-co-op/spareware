@@ -22,7 +22,9 @@
 //! room inside a strip is the intersection of three regions with holes, found by cutting every
 //! edge where another region's edge meets it and keeping the pieces that lie inside the others,
 //! the same way the room search keeps a wall's edge pieces. Nothing is a float and nothing is
-//! rounded but the answer, once, to the nearest whole cubic step (a half up). A floor's openings
+//! rounded but the answer, once, to the nearest whole cubic step (a half up), and not even that
+//! when it is a whole number of half cubic steps, which a volume holds (piece A103). A floor's
+//! openings
 //! are holes in its loops, so what is cut out of a floor takes nothing.
 //!
 //! This is our own exact geometry, for the reason [`crate::plane`] gives, on the rationals of
@@ -419,8 +421,9 @@ fn nearest(v: &RBig) -> Option<i128> {
 }
 
 /// The volume of the room `found`, from `base` to `upper` (heights above the project's zero, in
-/// grid steps, `upper` above `base`), less what each of `slabs` takes of it, rounded once to the
-/// nearest whole cubic step.
+/// grid steps, `upper` above `base`), less what each of `slabs` takes of it: exactly when that is
+/// a whole number of half cubic steps, which a volume holds (piece A103), and otherwise rounded
+/// once to the nearest whole cubic step.
 ///
 /// # Errors
 /// [`RoomError::NoHeight`] for an upper limit at or below the base; [`RoomError::TooBig`] for a
@@ -452,6 +455,11 @@ pub fn net_volume(
     if net < RBig::ZERO {
         net = RBig::ZERO;
     }
+    let twice = &net * whole(2);
+    if twice.denominator().is_one() {
+        let halves = i128::try_from(twice.numerator()).map_err(|_| RoomError::TooBig)?;
+        return Ok(Volume::from_half_cubic_steps(halves));
+    }
     let cubic = nearest(&net).ok_or(RoomError::TooBig)?;
-    Ok(Volume::from_cubic_steps(cubic))
+    Volume::checked_from_cubic_steps(cubic).ok_or(RoomError::TooBig)
 }

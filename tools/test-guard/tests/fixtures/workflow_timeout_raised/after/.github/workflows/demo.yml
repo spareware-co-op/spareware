@@ -1,0 +1,21 @@
+name: Demo
+on:
+  pull_request:
+    branches: [main]
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test it
+        run: |
+          cargo clippy -- -D warnings
+          cargo test
+      - name: Lint it
+        run: cargo fmt --check
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo docs

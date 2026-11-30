@@ -3,7 +3,7 @@
 import { provide } from '../../core/late.js';
 import { register } from '../../core/registry.js';
 import { C, api, levelOf, modelUrl, say } from '../../core/state.js';
-import { LAYERED, STEPS_PER_MM, around, lineOf } from '../../core/shapes.js';
+import { ARC, LAYERED, STEPS_PER_MM, arcOf, around, lineOf, onArc, storedMm } from '../../core/shapes.js';
 import { refreshSide } from '../../core/parameters.js';
 import { canEdit, capital, manage, newId, problem } from '../../core/problems.js';
 import { hint, queueDraw, snap } from '../../core/plan.js';
@@ -16,9 +16,22 @@ import { modelLevels } from '../project/levels.js';
 // and the colours their materials are drawn in come from the server; where a model has no wall
 // types, the page sends the server's default ones through the log (`wall.type.create`). A refusal
 // is the server's reason, under the tool's options.
+//
+// A curved wall (piece A102) is the same tool with its Shape set to an arc: round a centre (click
+// the centre, the start, then the end; it turns the short way round) or through three points
+// (click the start, the end, then a point on the arc). The same `wall.draw` edit, with `centre`
+// and `turn` or `through`; the server works out the circle and rounds every point.
 
 C.wallTypes = null; // { key, view } of the open model
-C.wallTool = { type: null, top: undefined, height: '3000 mm' }; // top: a level's ID, '' for a height, undefined for the level above
+C.wallTool = { type: null, top: undefined, height: '3000 mm', shape: 'line', points: [] }; // top: a level's ID, '' for a height, undefined for the level above
+
+// The wall tool's shapes: how many points each takes, and what each click is.
+const WALL_SHAPES = [
+  ['line', 'Straight', ['start', 'end']],
+  ['centre', 'Arc round a centre', ['centre', 'start', 'end']],
+  ['three', 'Arc through three points', ['start', 'end', 'point on the arc']],
+];
+const shapeOf = () => WALL_SHAPES.find(([key]) => key === C.wallTool.shape) ?? WALL_SHAPES[0];
 C.madeDefaults = null; // the model the default wall types were sent for
 
 /** The open model's wall types, materials and defaults; null until they have come. */
@@ -87,6 +100,8 @@ function wallToolHtml() {
   tops.push(`<option value=""${top === '' ? ' selected' : ''}>A height</option>`);
   const base = levels.find((level) => level.id === here)?.name ?? here;
   html += '<table class="props">';
+  const shapes = WALL_SHAPES.map(([key, label]) => `<option value="${key}"${key === shapeOf()[0] ? ' selected' : ''}>${label}</option>`);
+  html += prow('Shape', `<select class="inp" data-chg="stackwallshape" data-key="wall-shape" aria-label="Shape of the wall">${shapes.join('')}</select>`);
   html += prow('Type', `<select class="inp" data-chg="stackwalltype" data-key="wall-type" aria-label="Wall type">${types.join('')}</select>`);
   html += prow('Thickness', esc(chosen.thickness));
   html += prow('Base', esc(base));
@@ -106,7 +121,12 @@ function wallToolHtml() {
   html += prow('At ends', wrapSelect('stacktypewrap', 'ends', WRAP_ENDS, wrap.ends, ''));
   html += prow('At inserts', wrapSelect('stacktypewrap', 'inserts', WRAP_INSERTS, wrap.inserts, ''));
   html += '</table>';
-  html += '<p class="pad small muted">Pick two points in the plan. Walking from the first to the second, the exterior is on the right. Hold Shift on the second for any angle.</p>';
+  const told = {
+    line: 'Pick two points in the plan. Walking from the first to the second, the exterior is on the right. Hold Shift on the second for any angle.',
+    centre: 'Pick the centre, then the start, then the end: the wall runs the short way round. Walking from the start to the end, the exterior is on the right.',
+    three: 'Pick the start, then the end, then a point the arc passes through. Walking from the start to the end, the exterior is on the right.',
+  };
+  html += `<p class="pad small muted">${told[shapeOf()[0]]}</p>`;
   return html + problem('wall-draw');
 }
 
@@ -226,6 +246,13 @@ CHG.stackwalltop = (select) => {
 CHG.stackwallheight = (input) => {
   C.wallTool.height = input.value;
 };
+CHG.stackwallshape = (select) => {
+  C.wallTool.shape = select.value;
+  C.wallTool.points = [];
+  S.pend = null;
+  $('#hint').innerHTML = hint();
+  refreshSide();
+};
 
 /** The open model's wall types, read now if they have not come yet. */
 async function wallTypesNow() {
@@ -244,17 +271,40 @@ async function wallTypesNow() {
  */
 async function placeWall(at, anyAngle = false) {
   const point = [snap(at.x), snap(at.y)];
-  if (!S.pend) {
-    S.pend = point;
+  // A tool whose first point was let go of (Esc) starts again.
+  if (!S.pend) C.wallTool.points = [];
+  const [shape, , clicks] = shapeOf();
+  if (!S.pend || C.wallTool.points.length + 1 < clicks.length) {
+    if (!S.pend) S.pend = point;
+    C.wallTool.points.push(point);
     $('#hint').innerHTML = hint();
     return;
   }
+  const points = [...C.wallTool.points, point];
+  C.wallTool.points = [];
   const [ax, ay] = S.pend;
   S.pend = null;
   $('#hint').innerHTML = hint();
-  // A wall runs along x or y, whichever is nearer the pointer; with Shift held, to the point itself, at any angle.
-  const along = Math.abs(point[0] - ax) >= Math.abs(point[1] - ay);
-  const end = anyAngle ? point : along ? [point[0], ay] : [ax, point[1]];
+  const mm = ([x, y]) => [`${x} mm`, `${y} mm`];
+  const curve = {};
+  let start = [ax, ay];
+  let end;
+  if (shape === 'centre') {
+    // Round the centre from the start to the end's direction, the short way round.
+    const [centre, from, to] = points;
+    start = from;
+    end = to;
+    const cross = (from[0] - centre[0]) * (to[1] - centre[1]) - (from[1] - centre[1]) * (to[0] - centre[0]);
+    curve.centre = mm(centre);
+    curve.turn = cross >= 0 ? 'left' : 'right';
+  } else if (shape === 'three') {
+    [start, end] = points;
+    curve.through = mm(points[2]);
+  } else {
+    // A wall runs along x or y, whichever is nearer the pointer; with Shift held, to the point itself, at any angle.
+    const along = Math.abs(point[0] - ax) >= Math.abs(point[1] - ay);
+    end = anyAngle ? point : along ? [point[0], ay] : [ax, point[1]];
+  }
   const level = levelOf();
   let view;
   try {
@@ -263,7 +313,7 @@ async function placeWall(at, anyAngle = false) {
     say(error.message);
     return;
   }
-  const args = { element: newId('W'), start: [`${ax} mm`, `${ay} mm`], end: [`${end[0]} mm`, `${end[1]} mm`], level };
+  const args = { element: newId('W'), start: mm(start), end: mm(end), level, ...curve };
   const type = chosenWallType(view);
   if (type) args.type = type.id;
   const top = wallTop(modelLevels());
@@ -280,6 +330,20 @@ async function placeWall(at, anyAngle = false) {
  * exterior at its high x side.
  */
 function onWall(wall, at, width) {
+  if (wall.el.recipe.op === ARC) {
+    // On a curved wall the offset is along its arc, and the side is the one clicked.
+    const arc = arcOf(wall);
+    if (!arc) return null;
+    const { x, y } = wall.el.placement;
+    const on = onArc(arc, snap(at.x) - x, snap(at.y) - y);
+    const middle = (arc.exterior + arc.interior) / 2 / STEPS_PER_MM;
+    return {
+      exterior: on.right > middle === arc.exterior > arc.interior,
+      offset: Math.round(on.along - width / 2),
+      thickness: Math.ceil(Math.abs(arc.exterior - arc.interior) / STEPS_PER_MM),
+      axis: 'x',
+    };
+  }
   if (wall.el.recipe.op === LAYERED) {
     const line = lineOf(wall);
     if (!line) return null;
@@ -314,7 +378,30 @@ register.tools({ id: 'wall', discipline: 'architecture', order: 10, place: (at, 
 register.hints({
   id: 'wall',
   order: 70,
-  hint: () => (S.tool === 'wall' ? (S.pend ? '<b>Wall:</b> pick the end point. Esc to stop.' : '<b>Wall:</b> pick a start point. Choose its type in the properties palette.') : undefined),
+  hint: () => {
+    if (S.tool !== 'wall') return undefined;
+    const [shape, , clicks] = shapeOf();
+    if (!S.pend) {
+      return shape === 'line'
+        ? '<b>Wall:</b> pick a start point. Choose its type in the properties palette.'
+        : `<b>Curved wall:</b> pick the ${clicks[0]}. Choose its shape and type in the properties palette.`;
+    }
+    const next = clicks[Math.min(C.wallTool.points.length, clicks.length - 1)];
+    return shape === 'line' ? '<b>Wall:</b> pick the end point. Esc to stop.' : `<b>Curved wall:</b> pick the ${next}. Esc to stop.`;
+  },
+});
+// A curved wall's own rows in its properties: its circle, as its record holds it.
+register.properties({
+  id: 'wall-arc',
+  order: 60,
+  properties: (piece) => {
+    const args = piece.el.recipe.op === ARC ? piece.el.recipe.args : null;
+    if (!args?.centre) return undefined;
+    const [cx, cy] = args.centre.map(storedMm);
+    const turn = args.turn === 'right' ? 'clockwise' : 'anticlockwise';
+    const row = prow('Arc', `<span class="mono">centre ${cx}, ${cy} · radius ${storedMm(args.radius)} mm · ${turn}</span>`);
+    return `<table class="props" data-arc="${esc(piece.el.id)}">${row}</table>`;
+  },
 });
 register.palettes({ id: 'wall', order: 60, palette: () => (S.tool === 'wall' && canEdit() ? wallToolHtml() : undefined) });
 

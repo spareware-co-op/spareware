@@ -1,21 +1,26 @@
 //! What the builds of a pass read their neighbours from, read once and kept in step: each
 //! document's walls (layered ones by where their lines run, [`WallIndex`]; the old box walls),
 //! the other elements that can bound rooms (curtain walls, columns: job 6.3b), the types' room
-//! bounding, and rooms, what was worked out of them with the rows it read
-//! ([`crate::read_memo`]), each bounding element's outline as a room reads it (none for one that
-//! does not bound) and each room's loop. A wall's joints ([`crate::joins`]) and a
+//! bounding, the levels (the height each level's rooms are found at: job 6.3c), and rooms, what
+//! was worked out of them with the rows it read ([`crate::read_memo`]), each bounding element's
+//! outline as a room reads it (none for one that does not bound) with how high it stands, and
+//! each room's loop. A wall's joints ([`crate::joins`]) and a
 //! room's loop ([`crate::rooms`]) are found among them, so a build reads what is near it and not
 //! every record of the document.
 //!
 //! What it promises:
-//! - A [`Plan`] holds exactly the walls, curtain walls, columns, types' room bounding and rooms a
-//!   full read of the document gives at the state it was read at ([`Plan::read`]: as regeneration
-//!   has reached them, by the kind index, or as they are now, by their pointers), each by ID and
-//!   by the level its base stands on, and the tools' room bounding defaults it was read with
-//!   ([`Plan::bounds`], construct-rooms' `Bounds`).
-//! - Its [`Outlines`] hold each wall's outline as a room reads it, as it was last worked out: an
-//!   old box wall's from its record, when it is listed; a layered wall's when it is built, and
-//!   when a room reads its level whole. A layered wall listed again has none until one of those,
+//! - A [`Plan`] holds exactly the walls, curtain walls, columns, types' room bounding, level
+//!   records and rooms a full read of the document gives at the state it was read at
+//!   ([`Plan::read`]: as regeneration has reached them, by the kind index, or as they are now, by
+//!   their pointers), each by ID and by the level its base stands on, and the tools' room bounding
+//!   defaults it was read with ([`Plan::bounds`], construct-rooms' `Bounds`). The height a level's
+//!   rooms are found at is [`Plan::plane_of`]: its record's, else its implied level's.
+//! - Its [`Outlines`] hold each wall's outline as a room reads it, as it was last worked out, with
+//!   how high it stands (construct-rooms' `Span`; none for the old box wall, which bounds the rooms
+//!   of its own level only): an old box wall's from its record, when it is listed; a layered
+//!   wall's when it is built, and when a room reads its level whole. Every outline is listed in one
+//!   grid whatever its level, so a room finds what stands at its height near it ([`Outlines::near_at`],
+//!   [`Shape::read_at`]) on any level. A layered wall listed again has none until one of those,
 //!   so an outline held is the one working it out now would give: everything a layered wall's
 //!   outline is made from (its record, its type, the parameters, its levels, the walls within two
 //!   meetings of it) builds it again when it changes, before any room round it is found again
@@ -33,8 +38,9 @@
 //!   Otherwise the pass reads afresh. A pass that does not commit keeps nothing; the least
 //!   recently kept project goes first when more than [`KEPT_PROJECTS`] are kept.
 //!
-//! Depends on construct-model (records), construct-params (lengths), construct-rooms (whether
-//! the room search takes an outline) and this crate's readers. Nothing here is interim.
+//! Depends on construct-model (records), construct-params (lengths), construct-levels (a level
+//! record), construct-rooms (whether the room search takes an outline, and the height a level's
+//! rooms are found at) and this crate's readers. Nothing here is interim.
 
 use crate::joins::Fills;
 use crate::parameters::{At, read_document};
@@ -43,10 +49,11 @@ use crate::rooms::{Recipes, WALL_KIND, box_outline, level_of};
 use crate::wall_index::{Grid, WallIndex};
 use construct_columns::COLUMN_KIND;
 use construct_curtain::CURTAIN_KIND;
+use construct_levels::{LEVEL_KIND, Level};
 use construct_model::element::Element;
 use construct_model::keys::{Place, list};
 use construct_params::Length;
-use construct_rooms::{Bound, Bounds, Outline, ROOM_KIND, ROOM_LINE_KIND};
+use construct_rooms::{Bound, Bounds, Outline, ROOM_KIND, ROOM_LINE_KIND, Span};
 use construct_types::{ROOM_BOUNDING_KEY, TYPE_KIND, read_yes_no};
 use kit_core::Id;
 use kit_store::{Key, Reader, StoreError, from_row, read_row};
@@ -105,6 +112,11 @@ impl Listing {
         self.levels.get(&level.cloned()).map_or(0, BTreeSet::len)
     }
 
+    /// The levels records stand on, in order (`None`: on no level).
+    pub fn levels(&self) -> impl Iterator<Item = Option<&Id>> {
+        self.levels.keys().map(Option::as_ref)
+    }
+
     /// Every record held, in the order of their IDs.
     pub fn all(&self) -> impl Iterator<Item = &Element> {
         self.records.values()
@@ -143,6 +155,9 @@ fn as_lengths((low, high): Box2) -> [[Length; 2]; 2] {
 pub struct Shape {
     /// The level its base stands on.
     pub level: Option<Id>,
+    /// How high it stands (job 6.3c); `None` for one whose height is not read (the old box wall),
+    /// which bounds the rooms of its own level only.
+    pub span: Option<Span>,
     /// Its corners in the model's plan, in grid steps; `None` for a wall a room passes over (one
     /// that does not build, or does not bound rooms).
     pub outline: Option<Vec<[i64; 2]>>,
@@ -159,6 +174,17 @@ impl Shape {
     #[must_use]
     pub fn bounds(&self) -> Option<Box2> {
         self.outline.as_deref().and_then(box_of)
+    }
+
+    /// Whether a room on `level`, found at the height `plane` above the project's zero, reads it
+    /// (job 6.3c): it stands at that height, whatever level it is based on; one whose height is
+    /// not read, or a room whose height is not known, by its own level.
+    #[must_use]
+    pub fn read_at(&self, level: &Id, plane: Option<Length>) -> bool {
+        match (self.span, plane) {
+            (Some(span), Some(plane)) => span.stands_at(plane),
+            _ => self.level.as_ref() == Some(level),
+        }
     }
 
     /// Its outline as a bound of the room search, of element `id`: `None` for an element a room
@@ -181,32 +207,40 @@ impl Shape {
 #[derive(Clone, Debug, Default)]
 pub struct Outlines {
     shapes: BTreeMap<Id, Shape>,
-    /// The walls with an outline, by its box.
+    /// The walls with an outline, by its box, every level's in one grid (job 6.3c).
     grid: Grid<Id>,
     /// How many walls of each level have a shape held.
     counts: BTreeMap<Option<Id>, usize>,
-    /// The walls of each level the room search refuses.
-    bad: BTreeMap<Option<Id>, BTreeSet<Id>>,
+    /// The walls the room search refuses, of every level.
+    bad: BTreeSet<Id>,
 }
 
 impl Outlines {
-    /// Holds wall `id`'s outline, worked out now, in place of what it held.
-    pub fn set(&mut self, id: &Id, level: Option<Id>, outline: Option<Vec<[i64; 2]>>) {
-        self.set_shape(id, level, outline, false);
+    /// Holds wall `id`'s outline, worked out now, in place of what it held, standing `span` high.
+    pub fn set(
+        &mut self,
+        id: &Id,
+        level: Option<Id>,
+        outline: Option<Vec<[i64; 2]>>,
+        span: Option<Span>,
+    ) {
+        self.set_shape(id, level, outline, false, span);
     }
 
     /// Holds element `id`'s outline, worked out now, in place of what it held: a polygon, or a
-    /// segment of no thickness when `line` (its two ends).
+    /// segment of no thickness when `line` (its two ends), standing `span` high.
     pub fn set_shape(
         &mut self,
         id: &Id,
         level: Option<Id>,
         outline: Option<Vec<[i64; 2]>>,
         line: bool,
+        span: Option<Span>,
     ) {
         self.forget(id);
         let shape = Shape {
             level,
+            span,
             outline,
             line,
             bad: false,
@@ -216,14 +250,11 @@ impl Outlines {
             .is_some_and(|bound| construct_rooms::check(&bound).is_err());
         let shape = Shape { bad, ..shape };
         if let Some(bounds) = shape.bounds() {
-            self.grid
-                .insert(id.clone(), shape.level.clone(), Some(as_lengths(bounds)));
+            // One grid for every level: a room reads what stands at its height on any.
+            self.grid.insert(id.clone(), None, Some(as_lengths(bounds)));
         }
         if bad {
-            self.bad
-                .entry(shape.level.clone())
-                .or_default()
-                .insert(id.clone());
+            self.bad.insert(id.clone());
         }
         let count = self.counts.entry(shape.level.clone()).or_default();
         *count = count.saturating_add(1);
@@ -236,12 +267,7 @@ impl Outlines {
             return;
         };
         self.grid.remove(id);
-        if let Some(set) = self.bad.get_mut(&shape.level) {
-            set.remove(id);
-            if set.is_empty() {
-                self.bad.remove(&shape.level);
-            }
-        }
+        self.bad.remove(id);
         if let Some(count) = self.counts.get_mut(&shape.level) {
             *count = count.saturating_sub(1);
             if *count == 0 {
@@ -262,22 +288,45 @@ impl Outlines {
         self.counts.get(&level.cloned()).copied().unwrap_or(0)
     }
 
-    /// Whether the room search refuses a wall of `level`.
+    /// Whether the room search refuses an outline a room on `level`, found at `plane`, reads
+    /// ([`Shape::read_at`]).
     #[must_use]
-    pub fn any_bad(&self, level: Option<&Id>) -> bool {
-        self.bad.contains_key(&level.cloned())
+    pub fn any_bad_at(&self, level: &Id, plane: Option<Length>) -> bool {
+        self.bad.iter().any(|id| {
+            self.shapes
+                .get(id)
+                .is_some_and(|shape| shape.read_at(level, plane))
+        })
     }
 
-    /// The walls of `level` with an outline whose box meets `area`, in the order of their IDs.
+    /// The elements with an outline whose box meets `area` that a room on `level`, found at
+    /// `plane`, reads ([`Shape::read_at`]), whatever level they are based on, in the order of
+    /// their IDs.
     #[must_use]
-    pub fn near(&self, level: Option<&Id>, area: Box2) -> BTreeSet<Id> {
+    pub fn near_at(&self, level: &Id, plane: Option<Length>, area: Box2) -> BTreeSet<Id> {
         let [low, high] = as_lengths(area);
-        self.grid.in_box(level, low, high)
+        let mut near = self.grid.in_box(None, low, high);
+        near.retain(|id| self.reads(id, level, plane));
+        near
     }
 
-    /// The walls of `level` with an outline, in the order of their IDs.
-    pub fn outlined_on(&self, level: Option<&Id>) -> impl Iterator<Item = &Id> {
-        self.grid.on_level(level)
+    /// The elements with an outline that a room on `level`, found at `plane`, reads, whatever
+    /// level they are based on, in the order of their IDs.
+    pub fn outlined_at<'a>(
+        &'a self,
+        level: &'a Id,
+        plane: Option<Length>,
+    ) -> impl Iterator<Item = &'a Id> + 'a {
+        self.grid
+            .on_level(None)
+            .filter(move |id| self.reads(id, level, plane))
+    }
+
+    /// Whether a room on `level`, found at `plane`, reads element `id`'s outline.
+    fn reads(&self, id: &Id, level: &Id, plane: Option<Length>) -> bool {
+        self.shapes
+            .get(id)
+            .is_some_and(|shape| shape.read_at(level, plane))
     }
 }
 
@@ -306,6 +355,8 @@ pub struct Plan {
     pub types: BTreeMap<Id, Option<bool>>,
     /// The tools' room bounding defaults it was read with.
     pub bounds: Bounds,
+    /// Its level records, which say the height each level's rooms are found at (job 6.3c).
+    pub levels: BTreeMap<Id, Level>,
     /// Its rooms.
     pub rooms: Listing,
     /// Its room separation lines, which bound rooms as walls do.
@@ -365,6 +416,7 @@ impl Plan {
             ROOM_LINE_KIND,
             CURTAIN_KIND,
             COLUMN_KIND,
+            LEVEL_KIND,
         ] {
             let Ok(kind) = Id::parse(kind) else {
                 continue;
@@ -399,7 +451,9 @@ impl Plan {
             self.boxes.put(record.clone());
             let outline = box_outline(record)
                 .filter(|_| crate::rooms::bounds_rooms(&self.bounds, &self.types, record));
-            self.outlines.set(&record.id, level_of(record), outline);
+            // The old box wall's height is not read: it bounds the rooms of its own level.
+            self.outlines
+                .set(&record.id, level_of(record), outline, None);
         } else {
             self.boxes.remove(&record.id);
         }
@@ -433,6 +487,15 @@ impl Plan {
         } else {
             self.types.remove(&record.id);
         }
+        // A level record that does not read is no level here, as it is none to what is tied to it.
+        match Level::from_record(record) {
+            Ok(level) if record.kind == LEVEL_KIND => {
+                self.levels.insert(record.id.clone(), level);
+            }
+            _ => {
+                self.levels.remove(&record.id);
+            }
+        }
     }
 
     /// Element `id` is listed no longer: a pass deleted its kind row `key`. What was worked out
@@ -446,15 +509,16 @@ impl Plan {
         self.curtains.remove(id);
         self.columns.remove(id);
         self.types.remove(id);
+        self.levels.remove(id);
         self.outlines.forget(id);
         self.loops.remove(id);
     }
 
-    /// Whether every wall, curtain wall and column of `level` has its outline held (none for one
-    /// that does not bound) and the room search takes each: a room on it is then found among them
-    /// without reading a wall ([`crate::rooms`]).
+    /// Whether every wall, curtain wall and column based on `level` has its outline held (none
+    /// for one that does not bound): what a room reads of that level is then in hand without
+    /// reading a wall ([`crate::rooms`]).
     #[must_use]
-    pub fn knows(&self, level: &Id) -> bool {
+    pub fn held(&self, level: &Id) -> bool {
         let on = Some(level);
         let walls = self
             .walls
@@ -462,7 +526,33 @@ impl Plan {
             .saturating_add(self.boxes.count_on(on))
             .saturating_add(self.curtains.count_on(on))
             .saturating_add(self.columns.count_on(on));
-        self.outlines.count_on(on) == walls && !self.outlines.any_bad(on)
+        self.outlines.count_on(on) == walls
+    }
+
+    /// Every level a wall, a curtain wall or a column is based on, in order: what a room may read
+    /// (job 6.3c).
+    #[must_use]
+    pub fn bounding_levels(&self) -> BTreeSet<Id> {
+        self.walls
+            .levels()
+            .chain(self.boxes.levels())
+            .chain(self.curtains.levels())
+            .chain(self.columns.levels())
+            .flatten()
+            .cloned()
+            .collect()
+    }
+
+    /// The height above the project's zero the rooms of `level` are found at (construct-rooms'
+    /// `plane_of`): its record's, else its implied level's; `None` for a level it does not know.
+    #[must_use]
+    pub fn plane_of(&self, level: &Id) -> Option<Length> {
+        match self.levels.get(level) {
+            Some(record) => construct_rooms::plane_of(record),
+            None => construct_levels::implied_number(level)
+                .and_then(construct_levels::implied)
+                .and_then(|implied| construct_rooms::plane_of(&implied)),
+        }
     }
 }
 

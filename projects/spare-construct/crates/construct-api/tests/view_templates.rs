@@ -551,10 +551,10 @@ async fn untying_keeps_what_the_view_showed_and_a_template_in_use_is_not_deleted
 async fn templates_are_named_once_and_the_generic_commands_turn_them_back() {
     let stack = setup().await;
     make_template(&stack).await;
-    let again = json!({ "template": "T-2", "name": " WORKING ", "source": "V-a" });
+    let again = json!({ "template": "T-2", "name": " Working ", "source": "V-a" });
     assert_eq!(
         stack.edit("view.template.create", again).await.unwrap_err(),
-        "There is already a view template named \"WORKING\" in this model."
+        "There is already a view template named \"Working\" in this model."
     );
     let same = json!({ "template": "T-1", "name": "Other" });
     assert_eq!(
@@ -572,7 +572,7 @@ async fn templates_are_named_once_and_the_generic_commands_turn_them_back() {
         )
         .await
         .unwrap();
-    let clash = json!({ "template": "T-2", "name": "working" });
+    let clash = json!({ "template": "T-2", "name": "Working" });
     assert!(
         stack
             .edit("view.template.rename", clash)
@@ -1001,8 +1001,8 @@ async fn a_filter_that_cannot_stand_is_refused_in_words() {
             "A filter needs a name.",
         ),
         (
-            filter("one HOUR", "equals", "1", json!({})),
-            "There is already a filter named \"one HOUR\" here.",
+            filter("One hour", "equals", "1", json!({})),
+            "There is already a filter named \"One hour\" here.",
         ),
         (
             json!({ "view": "V-a", "name": "X", "category": WALLS, "parameter": "Nothing",

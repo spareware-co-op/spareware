@@ -58,11 +58,11 @@ fn duplicate_refusals() {
     let before = types.clone();
     assert_eq!(
         types
-            .duplicate(&id("T-820"), id("T-new"), "single 900")
+            .duplicate(&id("T-820"), id("T-new"), "Single 900")
             .unwrap_err(),
         TypeError::DuplicateName {
             category: DOORS,
-            name: "single 900".to_owned(),
+            name: "Single 900".to_owned(),
         }
     );
     assert_eq!(
@@ -87,20 +87,20 @@ fn names_unique_within_a_category() {
     let params = parameters();
     let mut types = types(&params);
     let table = CategoryTable::new();
-    let clash = ElementType::new(id("T-x"), "  SINGLE 820 ", DOORS, &table).unwrap();
-    assert_eq!(clash.name(), "SINGLE 820");
+    let clash = ElementType::new(id("T-x"), "  Single 820 ", DOORS, &table).unwrap();
+    assert_eq!(clash.name(), "Single 820");
     assert_eq!(
         types.add(clash).unwrap_err(),
         TypeError::DuplicateName {
             category: DOORS,
-            name: "SINGLE 820".to_owned(),
+            name: "Single 820".to_owned(),
         }
     );
     let wall = ElementType::new(id("T-x"), "Single 820", WALLS, &table).unwrap();
     types.add(wall).unwrap();
     assert_eq!(types.in_category(WALLS).len(), 2);
     assert_eq!(
-        types.named(DOORS, "single 820").map(ElementType::id),
+        types.named(DOORS, "Single 820").map(ElementType::id),
         Some(&id("T-820"))
     );
 
@@ -120,7 +120,7 @@ fn names_unique_within_a_category() {
     );
 }
 
-/// Renaming keeps the ID; a type may change the case of its own name, not take another's.
+/// Renaming keeps the ID; a type may change the case of its own name, not take another's name exactly.
 #[test]
 fn rename() {
     let params = parameters();
@@ -130,10 +130,10 @@ fn rename() {
     types.rename(&id("T-820"), " Leaf 820 ").unwrap();
     assert_eq!(types.get(&id("T-820")).unwrap().name(), "Leaf 820");
     assert_eq!(
-        types.rename(&id("T-820"), "SINGLE 900").unwrap_err(),
+        types.rename(&id("T-820"), "Single 900").unwrap_err(),
         TypeError::DuplicateName {
             category: DOORS,
-            name: "SINGLE 900".to_owned(),
+            name: "Single 900".to_owned(),
         }
     );
     assert_eq!(

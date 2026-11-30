@@ -660,8 +660,10 @@ dependencies = [
  "construct-clash",
  "construct-columns",
  "construct-curtain",
+ "construct-detailing",
  "construct-dimensions",
  "construct-doorgen",
+ "construct-drawing",
  "construct-elements",
  "construct-families",
  "construct-formulas",
@@ -683,6 +685,7 @@ dependencies = [
  "construct-slabs",
  "construct-stairs",
  "construct-styles",
+ "construct-text",
  "construct-transport",
  "construct-types",
  "construct-versions",
@@ -745,6 +748,26 @@ dependencies = [
  "construct-params",
  "construct-types",
  "kit-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "construct-detailing"
+version = "0.0.0"
+dependencies = [
+ "construct-categories",
+ "construct-drawing",
+ "construct-grids",
+ "construct-model",
+ "construct-modify",
+ "construct-params",
+ "construct-solver",
+ "construct-styles",
+ "kit-core",
+ "libm",
+ "num-bigint",
+ "num-traits",
  "serde",
  "serde_json",
 ]
@@ -993,6 +1016,7 @@ dependencies = [
  "construct-sheets",
  "construct-slabs",
  "construct-stairs",
+ "construct-text",
  "construct-types",
  "construct-views",
  "construct-walls",
@@ -1002,6 +1026,7 @@ dependencies = [
  "kit-ops",
  "kit-store",
  "kit-sync",
+ "num-bigint",
  "serde",
  "serde_json",
 ]
@@ -1135,6 +1160,18 @@ dependencies = [
  "construct-categories",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "construct-text"
+version = "0.0.0"
+dependencies = [
+ "construct-categories",
+ "construct-model",
+ "construct-params",
+ "engine-text",
+ "kit-core",
+ "unicode-linebreak",
 ]
 
 [[package]]
@@ -1667,6 +1704,14 @@ version = "0.0.0"
 dependencies = [
  "engine-geometry",
  "kit-core",
+]
+
+[[package]]
+name = "engine-text"
+version = "0.0.0"
+dependencies = [
+ "kit-core",
+ "ttf-parser",
 ]
 
 [[package]]
@@ -4562,6 +4607,8 @@ dependencies = [
  "clap",
  "construct-api",
  "construct-categories",
+ "construct-detailing",
+ "construct-dimensions",
  "construct-drawing",
  "construct-families",
  "construct-interop",
@@ -4571,8 +4618,10 @@ dependencies = [
  "construct-regen",
  "construct-report",
  "construct-styles",
+ "construct-text",
  "construct-views",
  "engine-geometry",
+ "engine-text",
  "flate2",
  "futures",
  "geom-solidcore",
@@ -4584,6 +4633,7 @@ dependencies = [
  "kit-store",
  "kit-store-tikv",
  "kit-sync",
+ "num-bigint",
  "openidconnect",
  "rand 0.9.2",
  "reqwest",
@@ -5138,6 +5188,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 
 [[package]]
+name = "ttf-parser"
+version = "0.25.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
+
+[[package]]
 name = "tungstenite"
 version = "0.29.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5170,6 +5226,12 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "unicode-linebreak"
+version = "0.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3b09c83c3c29d37506a3e260c08c03743a6bb66a9cd432c6934ab501a190571f"
 
 [[package]]
 name = "unicode-normalization"

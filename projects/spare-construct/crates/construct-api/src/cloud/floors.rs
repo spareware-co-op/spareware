@@ -59,9 +59,10 @@
 //! and the recipe `construct/floor` with the boundary in its stored form and `layers`
 //! `{"type":"layers"}`, read from its type when it is built. Refused: an element of that ID, a
 //! type the document lacks, a type of another category or one without layers, no level or one not
-//! in the model, a boundary construct-slabs refuses (the loop and the edge named), an area that
-//! is no whole number of square grid steps, and anything the builders would refuse, in their
-//! words. `floor.boundary` refuses the same of the boundary, and an element that is not a floor.
+//! in the model, a boundary construct-slabs refuses (the loop and the edge named), and anything
+//! the builders would refuse, in their words. Every boundary's area is held exactly, half square
+//! steps and all (piece A103). `floor.boundary` refuses the same of the boundary, and an element
+//! that is not a floor.
 //!
 //! A floor type reads no parameter of the document's table (its layers are in its own block, and
 //! what a floor reads back is worked out, never stored), so these commands define and bind none;

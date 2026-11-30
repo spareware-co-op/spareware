@@ -115,24 +115,60 @@ fn a_volume_gives_the_same_mass_as_in_whole_cubic_millimetres() {
 fn a_volume_between_whole_cubic_millimetres_has_its_exact_mass() {
     // A 12.5 mm cube of steel: 1,953.125 mm3 x 7,861,000 g/m3 = 15.35 g, so 15 g.
     let side = Value::Length(Length::from_steps(80_000));
-    let cube = Volume::from_cubic_steps(80_000_i128.pow(3));
+    let cube = Volume::checked_from_cubic_steps(80_000_i128.pow(3)).unwrap();
     assert_eq!(
         side.multiply(&side).and_then(|area| area.multiply(&side)),
         Ok(Value::Volume(cube))
     );
     assert_eq!(mass_grams(cube, &physical(7_861_000)).unwrap(), 15);
     // Half a gram exactly, between whole cubic millimetres: 5 mm3 and one cubic step more is
-    // just over a half, so 1 g; 5 mm3 is exactly a half, so 0 g.
+    // just over a half, so 1 g; 5 mm3 is exactly a half, so 0 g; and so is half a cubic step
+    // more (piece A103), still just over a half.
     let half = Volume::from_mm3(5);
     assert_eq!(mass_grams(half, &physical(100_000_000)).unwrap(), 0);
-    let over = Volume::from_cubic_steps(half.cubic_steps() + 1);
+    let over = half.checked_add(Volume::from_cubic_steps(1)).unwrap();
     assert_eq!(mass_grams(over, &physical(100_000_000)).unwrap(), 1);
+    let just_over = half.checked_add(Volume::from_half_cubic_steps(1)).unwrap();
+    assert_eq!(mass_grams(just_over, &physical(100_000_000)).unwrap(), 1);
+}
+
+/// Piece A103: a volume counts half cubic steps, and its mass is the same fraction of a cubic
+/// metre as before, so every whole volume weighs what it weighed, and a half step is weighed
+/// exactly.
+#[test]
+fn a_volume_of_half_cubic_steps_weighs_the_same_fraction() {
+    let concrete = physical(2_400_000);
+    for mm3 in [0, 1, 7, 1_000_000_000, 123_456_789_012] {
+        let whole = Volume::from_mm3(mm3);
+        // grams = mm3 x density / 10^9, to the nearest gram, a half to the even one.
+        let exact = i128::from(mm3) * 2_400_000;
+        let (grams, rest) = (exact / 1_000_000_000, exact % 1_000_000_000);
+        let rounded = if rest * 2 > 1_000_000_000 || (rest * 2 == 1_000_000_000 && grams % 2 == 1) {
+            grams + 1
+        } else {
+            grams
+        };
+        assert_eq!(
+            i128::from(mass_grams(whole, &concrete).unwrap()),
+            rounded,
+            "{mm3} mm3"
+        );
+    }
+    // Half a cubic metre and half a cubic step: 1,200,000 g, the half step far below a gram.
+    let half_m3 = Volume::from_mm3(500_000_000)
+        .checked_add(Volume::from_half_cubic_steps(1))
+        .unwrap();
+    assert_eq!(mass_grams(half_m3, &concrete).unwrap(), 1_200_000);
 }
 
 #[test]
 fn a_mass_beyond_a_u64_of_grams_is_refused() {
     assert_eq!(
-        mass_grams(Volume::from_cubic_steps(i128::MAX), &physical(100_000_000)).unwrap_err(),
+        mass_grams(
+            Volume::from_half_cubic_steps(i128::MAX),
+            &physical(100_000_000)
+        )
+        .unwrap_err(),
         MaterialError::MassTooLarge
     );
 }

@@ -49,17 +49,18 @@
 //! from and its pieces; each line a ridge, hip, valley, eave or verge with its two ends.
 //!
 //! **Exact readings.** Plan area: the eaves outline's, exact (a solved roof's: its pieces', which
-//! are its outline's). Slope area: the top face as laid, the plan area times `sqrt(1 + s^2)`, the
-//! nearest square step once, for a mono-pitch roof or a gable as a whole (as version 1 gives it)
-//! and for a solved roof plane by plane, its whole their sum; each plane's own is its plan area's,
-//! the nearest square step. A flat roof's is its plan area. Each layer's volume is the solid's
+//! are its outline's). Slope area: the top face as laid, the plan area times `sqrt(1 + s^2)`, once
+//! for a mono-pitch roof or a gable as a whole (as version 1 gives it) and for a solved roof plane
+//! by plane, its whole their sum; each plane's own is its plan area's. Each is exact when it is a
+//! whole number of half square steps and otherwise the nearest square step
+//! ([`crate::exact::laid`]). A flat roof's is its plan area. Each layer's volume is the solid's
 //! exactly, from its grid corners: a flat or solved layer's plan area times its upright height, a
-//! sloped layer's section area times its length between the verges. An area or volume that falls
-//! between two whole square or cubic steps is refused ([`RoofError::NotExact`]); corners on the
-//! hundredth of a millimetre never meet it.
+//! sloped layer's section area times its length between the verges. Areas and volumes count half
+//! steps (construct-params), so every one of these is held exactly and none is refused (piece
+//! A103; a solved roof's pieces folded by rounding are still [`RoofError::NotExact`]).
 
 use crate::error::RoofError;
-use crate::exact::{along, height, on_grid};
+use crate::exact::{along, height, laid, on_grid};
 use crate::roof::{EdgeSpec, Form, Roof, on_axis};
 use crate::solve::{self, Line, LineKind, Solution, gable_ridge};
 use construct_params::{Area, Length, Slope, Volume};
@@ -397,11 +398,12 @@ impl Plan {
             };
             outline.push((id.clone(), sloped.plan(a, b)?));
         }
-        let area = Area::from_square_steps(
+        let area = Area::checked_from_square_steps(
             i128::from(sub(verges[1], verges[0])?)
                 .checked_mul(i128::from(sub(a_hi, a_lo)?))
                 .ok_or(RoofError::OutOfRange)?,
-        );
+        )
+        .ok_or(RoofError::OutOfRange)?;
         Ok(Plan {
             outline,
             sloped: Some(sloped),
@@ -420,7 +422,7 @@ impl Plan {
             .ok_or(RoofError::OutOfRange)?
             .checked(first)?;
         let solution = solve::solve(corners, slope)?;
-        let area = half_area(solution.twice_area)?;
+        let area = Area::from_half_square_steps(solution.twice_area);
         Ok(Plan {
             outline: solution.outline.clone(),
             sloped: None,
@@ -428,16 +430,6 @@ impl Plan {
             area,
         })
     }
-}
-
-/// Half of twice an area: refused when it falls between two square steps.
-fn half_area(twice: i128) -> Result<Area, RoofError> {
-    if twice.checked_rem(2) != Some(0) {
-        return Err(RoofError::NotExact);
-    }
-    Ok(Area::from_square_steps(
-        twice.checked_div(2).ok_or(RoofError::OutOfRange)?,
-    ))
 }
 
 /// The area of an eaves outline, checked as a construct-slabs boundary.
@@ -514,27 +506,22 @@ impl Sloped {
                 point(*hi, b1)?,
                 point(*hi, b0)?,
             ];
-            let plan_area = Area::from_square_steps(
+            let plan_area = Area::checked_from_square_steps(
                 i128::from(sub(b1, b0)?)
                     .checked_mul(i128::from(sub(hi.0, lo.0)?))
                     .ok_or(RoofError::OutOfRange)?,
-            );
+            )
+            .ok_or(RoofError::OutOfRange)?;
             let (edge, slope) = if k == 0 {
                 (eaves.first().cloned(), self.slope)
             } else {
                 (eaves.get(1).cloned(), self.far.unwrap_or(self.slope))
             };
-            let laid = along(
-                u128::try_from(plan_area.square_steps()).map_err(|_| RoofError::OutOfRange)?,
-                slope,
-            )?;
             planes.push(Plane {
                 edge,
                 pieces: vec![piece],
                 plan_area,
-                slope_area: Area::from_square_steps(
-                    i128::try_from(laid).map_err(|_| RoofError::OutOfRange)?,
-                ),
+                slope_area: laid(plan_area, slope)?,
             });
             for b in [b0, b1] {
                 lines.push(line(LineKind::Verge, point(*lo, b)?, point(*hi, b)?));
@@ -626,9 +613,8 @@ fn lifted(p: [i64; 3], z: i64) -> Result<[i64; 3], RoofError> {
 /// The shape of `roof` with `layers`, as the module header says.
 ///
 /// # Errors
-/// [`RoofError::OutOfRange`] for a corner beyond the kernel's grid; [`RoofError::NotExact`] for a
-/// volume between two cubic steps; [`RoofError::TooShallow`] for a gable whose ridge, on a face,
-/// leaves the span between its eaves.
+/// [`RoofError::OutOfRange`] for a corner beyond the kernel's grid; [`RoofError::TooShallow`] for
+/// a gable whose ridge, on a face, leaves the span between its eaves.
 #[allow(
     clippy::too_many_lines,
     reason = "every form's layers, planes and readings, worked in the one order the module header gives"
@@ -677,11 +663,8 @@ pub fn shape(roof: &Roof, layers: &Layers) -> Result<Shape, RoofError> {
             let twice = twice_area_across(&across)
                 .checked_mul(length)
                 .ok_or(RoofError::OutOfRange)?;
-            if twice.checked_rem(2) != Some(0) {
-                return Err(RoofError::NotExact);
-            }
-            let volume =
-                Volume::from_cubic_steps(twice.checked_div(2).ok_or(RoofError::OutOfRange)?);
+            // Twice the section's area times the length is the volume in half cubic steps.
+            let volume = Volume::from_half_cubic_steps(twice);
             (Solid::Loft { sections }, volume)
         } else {
             let up = sub(high, low)?;
@@ -725,8 +708,7 @@ pub fn shape(roof: &Roof, layers: &Layers) -> Result<Shape, RoofError> {
     let top = faces.first().copied().unwrap_or(Length::from_steps(0));
     let far_top = far_faces.first().copied().unwrap_or(top);
     let (ridge, slope_area, planes, lines, peak) = if let Some(sloped) = &plan.sloped {
-        let area = u128::try_from(plan.area.square_steps()).map_err(|_| RoofError::OutOfRange)?;
-        let laid = i128::try_from(along(area, sloped.slope)?).map_err(|_| RoofError::OutOfRange)?;
+        let whole_laid = laid(plan.area, sloped.slope)?;
         let chevron = sloped.chevron(top.steps(), far_top.steps())?;
         let ridge = match chevron.as_slice() {
             [_, (a, z), _] => Some(Ridge {
@@ -741,7 +723,7 @@ pub fn shape(roof: &Roof, layers: &Layers) -> Result<Shape, RoofError> {
         // An uneven gable's slopes are laid at two pitches: its whole is its planes' sum.
         let laid = match sloped.far {
             Some(far) if far != sloped.slope => {
-                let mut sum = Area::from_square_steps(0);
+                let mut sum = Area::ZERO;
                 for plane in &planes {
                     sum = sum
                         .checked_add(plane.slope_area)
@@ -749,12 +731,12 @@ pub fn shape(roof: &Roof, layers: &Layers) -> Result<Shape, RoofError> {
                 }
                 sum
             }
-            _ => Area::from_square_steps(laid),
+            _ => whole_laid,
         };
         (ridge, laid, planes, lines, peak)
     } else if let Some(solved) = &plan.solved {
         let (planes, lines, peak) = solved_planes(roof, solved, top.steps())?;
-        let mut laid = Area::from_square_steps(0);
+        let mut laid = Area::ZERO;
         for plane in &planes {
             laid = laid
                 .checked_add(plane.slope_area)
@@ -821,18 +803,12 @@ fn solved_planes(
         if pieces.is_empty() {
             continue;
         }
-        let plan_area = half_area(twice)?;
-        let laid = along(
-            u128::try_from(plan_area.square_steps()).map_err(|_| RoofError::OutOfRange)?,
-            solved.slope,
-        )?;
+        let plan_area = Area::from_half_square_steps(twice);
         planes.push(Plane {
             edge: Some(id.clone()),
             pieces,
             plan_area,
-            slope_area: Area::from_square_steps(
-                i128::try_from(laid).map_err(|_| RoofError::OutOfRange)?,
-            ),
+            slope_area: laid(plan_area, solved.slope)?,
         });
     }
     let mut lines = Vec::with_capacity(solved.lines.len());

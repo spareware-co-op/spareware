@@ -299,8 +299,8 @@ async fn a_sheet_is_refused_with_the_reason_it_has_in_the_crate() {
         async move { stack.edit("sheet.create", args).await.unwrap_err() }
     };
     assert_eq!(
-        refused(sheet("S-2", "a101", "Another")).await,
-        SheetError::DuplicateNumber("a101".to_owned()).to_string()
+        refused(sheet("S-2", "A101", "Another")).await,
+        SheetError::DuplicateNumber("A101".to_owned()).to_string()
     );
     assert_eq!(
         refused(sheet("S-1", "B1", "Same ID")).await,
@@ -370,13 +370,13 @@ async fn a_sheet_is_set_by_the_rules_of_the_crate() {
         .unwrap();
     let now = the_sheet(&stack, "S-1").await;
     assert_eq!((now.number(), now.name()), ("A-101", "Level 0"));
-    // Another sheet's number is taken; this sheet's own number, in another case, is not.
+    // Another sheet's number is taken; this sheet's own number, in another case, is not; nor is another sheet's number in another case.
     assert_eq!(
         stack
-            .edit("sheet.set", json!({ "sheet": "S-1", "number": "a102" }))
+            .edit("sheet.set", json!({ "sheet": "S-1", "number": "A102" }))
             .await
             .unwrap_err(),
-        SheetError::DuplicateNumber("a102".to_owned()).to_string()
+        SheetError::DuplicateNumber("A102".to_owned()).to_string()
     );
     stack
         .edit("sheet.set", json!({ "sheet": "S-1", "number": "a-101" }))

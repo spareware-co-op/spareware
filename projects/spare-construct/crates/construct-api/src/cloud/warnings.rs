@@ -32,10 +32,11 @@ use crate::cloud::Tools;
 use construct_model::element::Element;
 use construct_regen::parameters::At;
 use construct_regen::pass_plan::Plan;
-use construct_regen::rooms::{found_among, level_of, of_kind, wall_plan_among};
+use construct_regen::rooms::{found_among, level_of, loop_among, of_kind, wall_plan_among};
 use construct_rooms::Outcome;
+use construct_slabs::{CEILING_KIND, ceiling_boundary, interior_point};
 use construct_warnings::{
-    Insert, Model, ReleasedColumn, Room, RoomState, UnjoinedJoint, Wall, warnings_by,
+    Ceiling, Insert, Model, ReleasedColumn, Room, RoomState, UnjoinedJoint, Wall, warnings_by,
 };
 use kit_core::Id;
 use kit_store::{Reader, StoreError};
@@ -132,6 +133,28 @@ pub async fn read_warnings<R: Reader>(
     }
     model.areas = areas_of(reader, project, document, at).await?;
     model.released_columns = released_columns_of(reader, project, document, at).await?;
+    // A ceiling is enclosed when the walls of its level close a loop round a point inside its
+    // outline, found by the search a room uses. One whose outline holds no such point, or whose
+    // point the search refuses, is left out, as a room the search refuses is.
+    for ceiling in of_kind(reader, project, document, CEILING_KIND, at).await? {
+        let (Some(level), Ok(boundary)) = (level_of(&ceiling), ceiling_boundary(&ceiling.recipe))
+        else {
+            continue;
+        };
+        let Some(point) = interior_point(&boundary) else {
+            continue;
+        };
+        let enclosed =
+            match loop_among(reader, project, document, &level, point, at, &mut read).await? {
+                Ok(found) => found.is_some(),
+                Err(_) => continue,
+            };
+        model.ceilings.push(Ceiling {
+            id: ceiling.id.clone(),
+            who: format!("ceiling {}", ceiling.name),
+            enclosed,
+        });
+    }
     model.dimensions =
         crate::cloud::dimensions::measured_warnings(reader, project, document).await?;
     model.railings = crate::cloud::railings::measured_warnings(reader, project, document).await?;

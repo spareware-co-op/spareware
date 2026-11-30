@@ -33,7 +33,8 @@
 //! the difference over the layers below it, flat where they are on a plain floor. A following
 //! layer's thickness is measured square to the triangles over it (piece A113: [`crate::square`]
 //! says where each face between layers lies and works out every layer's volume, each a sixth of a
-//! whole number of cubic steps, rounded once).
+//! whole number of cubic steps, held exactly when it is a whole number of half cubic steps, which
+//! a volume holds (piece A103), and otherwise rounded once to the nearest cubic step).
 //!
 //! Depends on [`crate::boundary`] (the loops), [`crate::triangles`] (the division into triangles,
 //! interim: its header says why and what replaces it), construct-params' lengths and

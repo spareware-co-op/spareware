@@ -26,7 +26,7 @@
 //!   the cell is read-only, in words.
 //! - [`SchedulePlacement`], [`Placements`], [`draw()`], [`Drawn`]: a schedule placed on a sheet as
 //!   its own element, and its live table laid out as text and lines at exact places.
-//! - [`Schedules`]: a document's schedules by ID, names unique without regard to case.
+//! - [`Schedules`]: a document's schedules by ID, names unique (compared exactly).
 //! - [`rows`], [`columns`], [`Subject`], [`Row`], [`Cell`]: the live query.
 //! - [`ScheduleError`]: every refusal, as a value.
 //!
@@ -63,12 +63,13 @@ pub use draw::{CHAR_WIDTH, Drawn, DrawnRule, DrawnText, PADDING, ROW_HEIGHT, TEX
 pub use edit::EditTarget;
 pub use error::ScheduleError;
 pub use field::{
-    AREA_AREA, AREA_NUMBER, AREA_PERIMETER, AREA_SCHEME, AREA_STATE, Basis, FLOOR_AREA, FLOOR_MASS,
-    FLOOR_PERIMETER, FLOOR_THICKNESS, FLOOR_VOLUME, Field, QUANTITIES, Quantity, ROOF_AREA,
-    ROOF_MASS, ROOF_RIDGE_HEIGHT, ROOF_SLOPE_AREA, ROOF_THICKNESS, ROOF_VOLUME, ROOM_AREA,
-    ROOM_PERIMETER, ROOM_STATE, ROOM_VOLUME, SHEET_NUMBER, SHEET_PAPER, SHEET_SCHEDULES,
-    SHEET_VIEWS, VIEW_DETAIL, VIEW_KIND, VIEW_SCALE, VIEW_SHEET, WALL_AREA, WALL_LENGTH,
-    WALL_VOLUME,
+    AREA_AREA, AREA_NUMBER, AREA_PERIMETER, AREA_SCHEME, AREA_STATE, Basis, CEILING_AREA,
+    CEILING_MASS, CEILING_PERIMETER, CEILING_THICKNESS, CEILING_TILES, CEILING_TILES_CUT,
+    CEILING_VOLUME, FLOOR_AREA, FLOOR_MASS, FLOOR_PERIMETER, FLOOR_THICKNESS, FLOOR_VOLUME, Field,
+    QUANTITIES, Quantity, ROOF_AREA, ROOF_MASS, ROOF_RIDGE_HEIGHT, ROOF_SLOPE_AREA, ROOF_THICKNESS,
+    ROOF_VOLUME, ROOM_AREA, ROOM_PERIMETER, ROOM_STATE, ROOM_VOLUME, SHEET_NUMBER, SHEET_PAPER,
+    SHEET_SCHEDULES, SHEET_VIEWS, VIEW_DETAIL, VIEW_KIND, VIEW_SCALE, VIEW_SHEET, WALL_AREA,
+    WALL_LENGTH, WALL_VOLUME,
 };
 pub use filter::{Comparison, Filter, order, text_order};
 pub use placement::{

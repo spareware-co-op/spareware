@@ -10,7 +10,7 @@ use std::fmt;
 pub enum ScheduleError {
     /// A schedule needs a name with something in it besides spaces.
     EmptyName,
-    /// The document already has a schedule of this name (case does not matter).
+    /// The document already has a schedule of this name (names are compared exactly).
     DuplicateName(String),
     /// A schedule already has this ID.
     DuplicateSchedule(Id),

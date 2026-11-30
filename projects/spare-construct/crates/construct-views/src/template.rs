@@ -311,7 +311,7 @@ pub struct ViewTemplates {
 }
 
 fn same_name(a: &str, b: &str) -> bool {
-    a.to_lowercase() == b.to_lowercase()
+    a == b
 }
 
 impl ViewTemplates {
@@ -385,7 +385,7 @@ impl ViewTemplates {
     ///
     /// # Errors
     /// [`ViewError::DuplicateTemplate`] for an ID one has, [`ViewError::DuplicateTemplateName`]
-    /// for a name one has (case aside).
+    /// for a name one has (compared exactly).
     pub fn add(&mut self, template: ViewTemplate) -> Result<(), ViewError> {
         if self.by_id.contains_key(template.id()) {
             return Err(ViewError::DuplicateTemplate(template.id().clone()));

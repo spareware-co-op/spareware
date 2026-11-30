@@ -13,10 +13,10 @@
 //! | Command | Arguments | What it writes |
 //! | --- | --- | --- |
 //! | `view.create` | `view` (the new ID), `kind`, `name`; a plan (`floor_plan`, `ceiling_plan`): `level`, optional `range`; a `section` or `elevation`: `from`, `to`, `look`, `depth`; optional `scale`, `detail`, `staging`, `phasing` | A view record |
-//! | `view.rename` | `view`, `name` | The view. A name is unique among the document's views, case aside |
+//! | `view.rename` | `view`, `name` | The view. A name is unique among the document's views (compared exactly) |
 //! | `view.set` | `view`, and any of `scale`, `detail`, `level` and `range` (a plan), `from`, `to`, `look` and `depth` (a section or an elevation), `staging`, `phasing` (`null` for none) | The view; nothing at all when it already is so |
 //! | `view.duplicate` | `view`, `new` (the new ID), optional `name` | A view like the first, named `<name> copy` (then `copy 2`...) unless a name is given |
-//! | `view.delete` | `view` | Its pointer goes; refused while the view is placed on a sheet or holds dimensions |
+//! | `view.delete` | `view` | Its pointer goes; refused while the view is placed on a sheet or holds dimensions or detail items |
 //! | `view.graphics.set` | `view`, `category`, `edge` (`cut` or `projection`), `style` | One graphics rule of the view |
 //! | `view.graphics.clear` | `view`, `category`, optional `edge` | The rule, or both of the category's rules; nothing at all when there is none |
 //! | `view.crop.set` | `view`, and any of `region`, `annotation` (`null` for none), `on` | The view's crop: made from `region` when the view has none, else the named parts change |
@@ -1404,12 +1404,12 @@ async fn set<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
     }
 }
 
-/// The first name `<stem>`, `<stem> 2`, `<stem> 3`... that no view has, case aside.
+/// The first name `<stem>`, `<stem> 2`, `<stem> 3`... that no view has (compared exactly).
 pub(super) fn free_name(views: &Views, stem: &str) -> Result<String, String> {
     let taken: Vec<String> = views
         .ordered()
         .iter()
-        .map(|view| view.name().to_lowercase())
+        .map(|view| view.name().to_owned())
         .collect();
     for n in 1..=taken.len().saturating_add(1) {
         let candidate = if n == 1 {
@@ -1417,7 +1417,7 @@ pub(super) fn free_name(views: &Views, stem: &str) -> Result<String, String> {
         } else {
             format!("{stem} {n}")
         };
-        if !taken.contains(&candidate.to_lowercase()) {
+        if !taken.contains(&candidate) {
             return Ok(candidate);
         }
     }
@@ -1485,6 +1485,18 @@ async fn delete<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
     // Nor one that holds dimensions.
     if let Some(refusal) =
         crate::cloud::dimensions::held_refusal(run.txn, run.project, run.document, &id).await?
+    {
+        return Ok(Err(refusal));
+    }
+    // Nor one that holds detail items.
+    if let Some(refusal) =
+        crate::cloud::detailing::held_refusal(run.txn, run.project, run.document, &id).await?
+    {
+        return Ok(Err(refusal));
+    }
+    // Nor from under the text notes it holds.
+    if let Some(refusal) =
+        crate::cloud::text::notes_refusal(run.txn, run.project, run.document, &id).await?
     {
         return Ok(Err(refusal));
     }

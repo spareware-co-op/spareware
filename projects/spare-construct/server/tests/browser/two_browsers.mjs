@@ -320,6 +320,55 @@ await anna.waitForTimeout(500);
 await shot(anna, 'anna-3d');
 pass('the shapes draw in 3D');
 
+// The first picture faces the model: before any drag, the middle of what is drawn is near the
+// middle of the view (the camera turns to the orbit's target only when told to, and a first picture
+// once looked at the model's corner, the model off to one side). The canvas as Anna's screen shows
+// it is read back in her page: the extent of everything that is not the view's background, apart
+// from the canvas's edge (a pixel or two of its neighbours) and the toast, which shows for a few
+// seconds over its foot.
+const drawnExtent = async () => {
+  await anna.waitForFunction(() => document.getElementById('toast')?.hidden !== false, null, { timeout: 15000 });
+  const png = (await anna.locator('#iso-canvas canvas').screenshot()).toString('base64');
+  return anna.evaluate(async (data) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${data}`;
+    await image.decode();
+    const flat = document.createElement('canvas');
+    flat.width = image.width;
+    flat.height = image.height;
+    const context = flat.getContext('2d');
+    context.drawImage(image, 0, 0);
+    const { data: pixels } = context.getImageData(0, 0, flat.width, flat.height);
+    const edge = 4;
+    const ref = (edge * flat.width + edge) * 4; // the view's background, inside its edge
+    const apart = (i) => Math.abs(pixels[i] - pixels[ref]) + Math.abs(pixels[i + 1] - pixels[ref + 1]) + Math.abs(pixels[i + 2] - pixels[ref + 2]) > 24;
+    const found = { left: flat.width, right: -1, top: flat.height, bottom: -1, background: [pixels[ref], pixels[ref + 1], pixels[ref + 2]].join(',') };
+    for (let y = edge; y < flat.height - edge; y += 1) {
+      for (let x = edge; x < flat.width - edge; x += 1) {
+        if (!apart((y * flat.width + x) * 4)) continue;
+        found.left = Math.min(found.left, x);
+        found.right = Math.max(found.right, x);
+        found.top = Math.min(found.top, y);
+        found.bottom = Math.max(found.bottom, y);
+      }
+    }
+    return { width: flat.width, height: flat.height, ...found };
+  }, png);
+};
+let firstPicture = await drawnExtent();
+for (let tries = 0; tries < 50 && firstPicture.right < 0; tries += 1) {
+  await anna.waitForTimeout(200);
+  firstPicture = await drawnExtent();
+}
+const pictureMiddle = {
+  x: (firstPicture.left + firstPicture.right) / 2 / firstPicture.width,
+  y: (firstPicture.top + firstPicture.bottom) / 2 / firstPicture.height,
+};
+check(
+  firstPicture.right >= 0 && Math.abs(pictureMiddle.x - 0.5) < 0.15 && Math.abs(pictureMiddle.y - 0.5) < 0.15,
+  `the first 3D picture faces the model: what is drawn has its middle at ${(pictureMiddle.x * 100).toFixed(0)}% across and ${(pictureMiddle.y * 100).toFixed(0)}% down the view, within 15% of the middle (it spans x ${firstPicture.left} to ${firstPicture.right} of ${firstPicture.width}, y ${firstPicture.top} to ${firstPicture.bottom} of ${firstPicture.height}, against ${firstPicture.background})`,
+);
+
 console.log('\n   Shapes built here and on the server');
 await ben.waitForFunction(() => window.spare.checked > 0, null, { timeout: 15000 });
 const compared = await ben.evaluate(() => ({
@@ -446,7 +495,19 @@ console.log('\n   Types and parameters, on the page');
 // Ben manages them through the page's own dialogs and palette; Anna reads what the server says, from
 // her own sign-in, to see that it went through the log. Each step is then undone and redone once.
 const model = '/api/projects/example-1/models/arch-model';
-const asAnna = (path) => anna.evaluate((url) => fetch(url).then((r) => r.json()), `${model}/${path}`);
+// An answer that is not a 2xx is printed with its status and the request's ID (the server's lines
+// for it carry that ID), so a read that comes back without the field a check reads says what it
+// was; the answer is handed back as before.
+const asAnna = async (path) => {
+  const got = await anna.evaluate(
+    (url) => fetch(url).then(async (r) => ({ status: r.status, request: r.headers.get('x-request-id'), text: await r.text() })),
+    `${model}/${path}`,
+  );
+  if (got.status < 200 || got.status > 299) {
+    console.log(`      ${path} answered HTTP ${got.status} (request ${got.request}): ${got.text.slice(0, 300)}`);
+  }
+  return JSON.parse(got.text);
+};
 async function until(read, ok, label) {
   for (let tries = 0; tries < 60; tries += 1) {
     const found = await read();
@@ -655,9 +716,9 @@ check(
   (await levelSection('Roof').locator('[data-key^="level-elevation:"]').inputValue()) === '6200 mm',
   'a level is made from a name and an elevation typed in metres, shown in millimetres',
 );
-await makeLevel('roof', '7 m');
+await makeLevel('Roof', '7 m');
 await ben.waitForSelector(`${manager} [data-problem="new-level"]`);
-await problemIs('new-level', "a second level of that name, whatever its case, is refused in the server's words");
+await problemIs('new-level', "a second level of exactly that name is refused in the server's words");
 const roof = (await levels()).find((l) => l.name === 'Roof');
 const roofIs = (ok) => async () => ok((await levels()).find((l) => l.id === roof.id));
 const roofElevation = ben.locator(`${manager} [data-key="level-elevation:${roof.id}"]`);
@@ -3519,6 +3580,7 @@ const angAlongAfter = await angAlong(anna, angDoor);
 const angMoved = (Number(angAlongAfter.split(':').pop()) - Number(angAlongBefore.split(':').pop())) / 6400;
 check(Math.abs(angMoved - 800) <= 100, `Ben moves the door ${angMoved} mm along the wall, and Anna's page holds it`);
 await ben.waitForFunction(([id, along]) => window.spare.elements.get(id).el.props['@host.along'] === along, [angDoor, angAlongAfter]);
+await angBodiesMatch('after the move'); // each page has built the door where it now is, as the server did
 for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   await page.waitForFunction(angDoorDrawn, angDoor);
   check(await angInside(page, angDoor, true), `the moved door still stands in its wall, in ${name}'s plan`);
@@ -6880,6 +6942,616 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   const mismatched = await page.evaluate(() => window.spare.mismatches);
   check(mismatched.length === 0, `every body ${name}'s page built, the columns' included, matches the server's`);
 }
+console.log('\n   Ceilings, placed by a click in a room');
+// Anna places a ceiling by a click inside the seed building's west half, in the Ceiling tool with a
+// 600 by 1200 grid; Ben sees it drawn with its grid lines and the server's tile count, and the room
+// under it takes its height from the ceiling (its volume falls). Anna sets the grid's angle and the
+// ceiling's height in the palette, Ben sees both; a click where no walls close is refused in the
+// server's words; Anna's delete and undo take it away and bring it back in both browsers; a fresh
+// load agrees. Anna touches only the ceiling and Ben only looks.
+const ceilingKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
+const ceilingRoom = await anna.evaluate(() => [...window.spare.elements.values()].find((p) => p.el.kind === 'room')?.el.id);
+const ceilingRoomVolume = async () => {
+  const view = await asAnna(`parameters/${ceilingRoom}`);
+  return view.parameters.find((p) => p.id === 'room.volume')?.shown;
+};
+const volumeNumber = (text) => Number.parseFloat(text);
+const ceilingRoomBefore = await ceilingRoomVolume();
+await toArchitecture(anna);
+await toArchitecture(ben);
+for (const page of [anna, ben]) await page.click('#browser [data-act="view"][data-a="l1"]');
+await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
+await anna.click('#ribbon [data-act="dtool"][data-a="architecture:ceiling"]');
+await anna.waitForSelector('#pv-side select[data-key="ceiling-type"]');
+const ceilingTypeList = await asAnna('ceiling-types');
+check(
+  ['ceiling-plaster-13', 'ceiling-plaster-13-timber-45', 'ceiling-suspended-tile-15'].every((id) => ceilingTypeList.types.some((t) => t.id === id)),
+  "the Ceiling tool lists the model's ceiling types, the defaults made through the log",
+);
+await anna.locator('#pv-side input[data-key="ceiling-offset"]').fill('2000 mm');
+await anna.locator('#pv-side input[data-key="ceiling-offset"]').press('Enter');
+await anna.locator('#pv-side select[data-key="ceiling-grid-on"]').selectOption('yes');
+await anna.waitForSelector('#pv-side input[data-key="ceiling-tool-width"]');
+
+// A click where no walls close: refused in the server's words, nothing made.
+const ceilingCanvas = await boxOf(anna.locator('#pv-canvas svg'), 'the drawing');
+await anna.mouse.click(ceilingCanvas.x + 30, ceilingCanvas.y + 30); // the plan's far corner, where no walls close
+await anna.waitForFunction(() => /No closed loop of walls/.test(document.querySelector('#pv-side')?.textContent ?? ''));
+check(
+  (await anna.evaluate(() => [...window.spare.elements.values()].filter((p) => p.el.kind === 'ceiling').length)) === 0,
+  'a click where no walls close is refused in the server’s words, and no ceiling is made',
+);
+
+// A click inside the room.
+const ceilingClick = await onPlan(anna, 3000, 4000);
+await anna.mouse.click(ceilingClick.x, ceilingClick.y);
+const ceilingOf = (known) =>
+  [...window.spare.elements.values()].find((p) => p.el.kind === 'ceiling' && !known.includes(p.el.id))?.el.id;
+await ben.waitForFunction(ceilingOf, ceilingKnown);
+const ceilingId = await ben.evaluate(ceilingOf, ceilingKnown);
+const ceilingRecord = await ben.evaluate((id) => window.spare.elements.get(id).el, ceilingId);
+check(
+  ceilingRecord.recipe.op === 'ceiling' &&
+    ceilingRecord.recipe.args.grid.width === 600 * 6400 &&
+    ceilingRecord.recipe.args.grid.depth === 1200 * 6400 &&
+    ceilingRecord.recipe.args.grid.angle === 0 &&
+    ceilingRecord.props['@level.offset'] === `length:q0:${2000 * 6400}`,
+  "the ceiling Anna places is in Ben's browser: its outline found in the room, 2000 mm over its level, a 600 by 1200 grid at 0 degrees",
+);
+for (const page of [anna, ben]) {
+  await page.waitForSelector(`#pv-canvas g.element[data-id="${ceilingId}"] path.ceiling`);
+  await page.waitForSelector(`#pv-canvas path[data-ceiling-grid-lines="${ceilingId}"]`);
+}
+pass("both browsers draw the ceiling over its room, with its grid lines");
+const ceilingTiles = async (want) => {
+  const view = await until(
+    () => asAnna(`parameters/${ceilingId}`),
+    (read) => read.parameters?.some((p) => p.id === 'ceiling.tiles') && (want === undefined || read.parameters.find((p) => p.id === 'ceiling.tiles').shown === want),
+    'the server counts the ceiling’s tiles',
+  );
+  return view.parameters.find((p) => p.id === 'ceiling.tiles').shown;
+};
+const tilesFirst = await ceilingTiles();
+check(/^[0-9]+$/.test(tilesFirst) && Number(tilesFirst) > 0, `the server counts the grid's tiles over the ceiling, ${tilesFirst}`);
+const ceilingRoomAfter = await until(ceilingRoomVolume, (v) => v && volumeNumber(v) < volumeNumber(ceilingRoomBefore), 'the room under the ceiling takes its height from it');
+pass(`the room under it is bounded by the ceiling: its volume falls from ${ceilingRoomBefore} to ${ceilingRoomAfter}`);
+await shot(ben, 'ben-ceiling');
+
+// Anna picks it and changes its grid angle and its height in the palette.
+await anna.keyboard.press('Escape');
+// Its edge is what picks it (its fill takes no click, so the room under it stays pickable): a click
+// just inside the outline's top edge, 2 px under it on the screen.
+const ceilingEdge = await onPlan(anna, 3400, 225);
+await anna.mouse.click(ceilingEdge.x, ceilingEdge.y + 2);
+await anna.waitForSelector('#pv-side [data-ceiling-element]');
+await anna.waitForFunction(
+  (want) => document.querySelector('#pv-side [data-read-only="ceiling.tiles"]')?.textContent === want,
+  tilesFirst,
+);
+pass("Anna's palette shows the ceiling's tiles read-only, the same as the server's");
+const ceilingAngle = '#pv-side input[data-key="ceiling-grid-angle"]';
+await anna.locator(ceilingAngle).fill('90');
+await anna.locator(ceilingAngle).press('Enter');
+await ben.waitForFunction((id) => window.spare.elements.get(id)?.el.recipe.args.grid?.angle === 90, ceilingId);
+pass("Anna turns the grid to 90 degrees, and Ben's browser has it");
+const ceilingHeight = '#pv-side input[data-key="ceiling-height"]';
+await anna.locator(ceilingHeight).fill('1800 mm');
+await anna.locator(ceilingHeight).press('Enter');
+await ben.waitForFunction((id) => window.spare.elements.get(id)?.el.props['@level.offset'] === `length:q0:${1800 * 6400}`, ceilingId);
+const ceilingLower = await until(ceilingRoomVolume, (v) => v && volumeNumber(v) < volumeNumber(ceilingRoomAfter), 'the room follows the ceiling down');
+pass(`Anna lowers the ceiling to 1800 mm, and the room under it follows: ${ceilingLower}`);
+await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+await ben.waitForFunction((id) => !window.spare.claims.has(id), ceilingId);
+
+// Delete and undo, in both browsers.
+await anna.mouse.click(ceilingEdge.x, ceilingEdge.y + 2);
+await anna.waitForSelector('#pv-side [data-ceiling-element]');
+await anna.waitForFunction(() => !document.activeElement?.closest('input,textarea,select'));
+await anna.keyboard.press('Delete');
+for (const page of [anna, ben]) await page.waitForSelector(`#pv-canvas g.element[data-id="${ceilingId}"]`, { state: 'detached' });
+await until(ceilingRoomVolume, (v) => v === ceilingRoomBefore, 'the room is as tall as it was without the ceiling');
+pass('Anna deletes the ceiling and it goes in both browsers; the room is its old height again');
+await anna.waitForFunction(() => window.spare.pending.length === 0 && window.spare.steps.undo?.cmd === 'element.delete');
+await anna.locator('#qat [data-act="stackundo"]:not([aria-disabled="true"])').click();
+for (const page of [anna, ben]) await page.waitForSelector(`#pv-canvas g.element[data-id="${ceilingId}"] path.ceiling`);
+await until(ceilingRoomVolume, (v) => v === ceilingLower, 'the room is bounded by the ceiling again');
+pass('her undo brings the ceiling back in both browsers, and the room is under it again');
+await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+
+// A fresh load agrees.
+const ceilingFresh = await signIn('anna');
+await ceilingFresh.waitForSelector(`#pv-canvas g.element[data-id="${ceilingId}"] path.ceiling`);
+await ceilingFresh.waitForSelector(`#pv-canvas path[data-ceiling-grid-lines="${ceilingId}"]`);
+pass('a fresh load draws the ceiling and its grid as the open pages do');
+await ceilingFresh.context().close();
+await ben.waitForTimeout(1500);
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  const mismatched = await page.evaluate(() => window.spare.mismatches);
+  check(mismatched.length === 0, `every body ${name}'s page built, the ceiling's included, matches the server's`);
+}
+
+console.log('\n   Detail drawing, in a view');
+// Anna and Ben have Level 1's plan open. Anna takes the Filled Region tool, chooses a pattern and
+// clicks four corners and presses Enter: both pages have the region, the server lists it with its
+// area worked out from the corners (2 m by 1 m is 2.00 m2), and on a server with the geometry
+// kernel both draw its pattern. She draws a detail line with the Detail Line tool. Ben opens
+// Level 2's plan: it shows none of them, and neither does the server's list for that view; he comes
+// back and sees both. Anna picks the region by its edge and changes its pattern, moves it with the
+// Move tool by a typed distance, and undoes the move: Ben follows each. A floor she gives a slope
+// (1 in 20) is read by the Spot Slope tool: the words beside the mark are the server's, worked out
+// from the floor, and Ben's page shows the same. Deleting the line and undoing it are seen by both.
+const dtKernel = process.env.STACK_GEOMETRY === 'kernel';
+const dtLeaf = (name) => `#browser [data-act="stackview"]:has(span:text-is("${name}"))`;
+const dtGroup = (type) => `#pv-canvas g.dtl[data-detail-type="${type}"]`;
+const dtList = (view) => asAnna(`views/${view}/detail`);
+const dtTool = async (page, tool) => {
+  await page.locator('#ribbon [role="tab"]', { hasText: 'Annotate' }).click();
+  await page.locator(`#ribbon [data-act="dtool"][data-a="architecture:${tool}"]`).first().click();
+  await page.waitForFunction((id) => S.tool === id, tool);
+};
+const dtLeave = async (page) => {
+  await page.evaluate(() => ACT.seltool());
+  await page.waitForFunction(() => S.tool === 'select');
+};
+// Waits until the detail items the page holds satisfy a test, written as the source of a function
+// of the listing (it is read in the page).
+const dtHeld = (page, source) =>
+  page.waitForFunction((test) => {
+    const held = window.spare.detail?.listing;
+    // eslint-disable-next-line no-eval
+    return Boolean(held) && eval(test)(held);
+  }, source);
+const dtPick = async (page, x, y, id) => {
+  const at = await onPlan(page, x, y);
+  await page.mouse.click(at.x, at.y);
+  await page.waitForFunction((want) => S.sel === want, id);
+};
+
+await toArchitecture(anna);
+await toArchitecture(ben);
+await anna.click(dtLeaf('Level 1 plan'));
+await ben.click(dtLeaf('Level 1 plan'));
+const dtViews = await asAnna('views');
+const dtView1 = dtViews.find((v) => v.name === 'Level 1 plan').id;
+const dtView2 = dtViews.find((v) => v.name === 'Level 2 plan').id;
+await anna.waitForFunction((view) => window.spare.openView === view && window.spare.detail?.listing, dtView1);
+await ben.waitForFunction((view) => window.spare.openView === view && window.spare.detail?.listing, dtView1);
+check((await dtList(dtView1)).regions.length === 0, 'the first view holds no detail items to begin with');
+
+// The Filled Region tool: a pattern from the drawing's table, four corners, Enter.
+await dtTool(anna, 'detail-region');
+await anna.waitForFunction(() => document.querySelector('#pv-side select[data-key="detail-region-pattern"] option'));
+await anna.locator('#pv-side select[data-key="detail-region-pattern"]').selectOption('timber');
+for (const [x, y] of [[7000, 9000], [9000, 9000], [9000, 10000], [7000, 10000]]) await clickModel(anna, x, y);
+await anna.waitForSelector('#pv-side [data-detail-corners]:has-text("4 picked")');
+await anna.keyboard.press('Enter');
+await dtHeld(anna, '(l) => l.regions.length === 1');
+await dtHeld(ben, '(l) => l.regions.length === 1');
+await ben.waitForSelector(dtGroup('region'));
+const dtRegion = (await dtList(dtView1)).regions[0];
+check(
+  dtRegion.kind === 'filled' && dtRegion.pattern === 'timber' && dtRegion.outline.length === 4,
+  "Anna's region is a filled one in the pattern she chose, with her four corners, in the server's list",
+);
+check(dtRegion.area_text === '2.00 m²' && dtRegion.area_exact, `the server works the area out from the corners: ${dtRegion.area_text}`);
+check((await anna.locator(dtGroup('region')).getAttribute('data-detail')) === dtRegion.id, "Anna's region is the one Ben's page holds");
+if (dtKernel) {
+  for (const page of [anna, ben]) await page.waitForSelector(`#pv-canvas g.drawn [data-element="${dtRegion.id}"]`, { state: 'attached' });
+  pass("the server's drawing of the plan has the region's pattern, in both browsers");
+}
+await shot(anna, 'anna-filled-region');
+
+// The Detail Line tool: two clicks.
+await dtLeave(anna);
+await dtTool(anna, 'detail-line');
+await clickModel(anna, 9500, 9000);
+await clickModel(anna, 11000, 10000);
+await dtHeld(ben, '(l) => l.lines.length === 1');
+await ben.waitForSelector(dtGroup('line'));
+const dtLine = (await dtList(dtView1)).lines[0];
+check(dtLine.kind === 'straight' && dtLine.style === 'builtin:standard', 'Anna draws a straight detail line in the standard style, and the server lists it');
+await dtLeave(anna);
+
+// Ben opens Level 2's plan: none of it is there, in his page or in the server's list.
+await ben.click(dtLeaf('Level 2 plan'));
+await ben.waitForFunction((view) => window.spare.openView === view && window.spare.detail?.listing && window.spare.detail.wanted.endsWith(`/${view}`), dtView2);
+check((await ben.locator('#pv-canvas g.dtl').count()) === 0, "Level 2's plan shows none of Level 1's detail items");
+const dtElsewhere = await dtList(dtView2);
+check(
+  dtElsewhere.regions.length === 0 && dtElsewhere.lines.length === 0,
+  "the server's list for Level 2 holds none: a detail item is in its own view only",
+);
+check((await anna.locator(dtGroup('region')).count()) === 1 && (await anna.locator(dtGroup('line')).count()) === 1, "Anna's page, still on Level 1, shows both");
+await ben.click(dtLeaf('Level 1 plan'));
+await ben.waitForSelector(dtGroup('region'));
+await ben.waitForSelector(dtGroup('line'));
+pass('Ben comes back to Level 1 and sees the region and the line again');
+
+// Anna picks the region by its edge: its area is the server's, and she changes its pattern.
+await dtPick(anna, 8000, 9000, dtRegion.id);
+await anna.waitForSelector(`#pv-side [data-detail-region="${dtRegion.id}"] [data-detail-area]`);
+check((await anna.locator('#pv-side [data-detail-area]').textContent()) === '2.00 m²', "the palette shows the server's area");
+await anna.locator('#pv-side select[data-key="detail-region-own-pattern"]').selectOption('concrete');
+await dtHeld(ben, '(l) => l.regions[0].pattern === "concrete"');
+check((await dtList(dtView1)).regions[0].pattern === 'concrete', 'the region changes its pattern: Ben and the server hold the new one');
+
+// The Move tool takes the region 1000 mm along the plan, as one step; undone, it is back.
+const dtCorner = async () => (await dtList(dtView1)).regions[0].outline[0].x;
+const dtWas = await dtCorner();
+await mdTool(anna, 'move');
+await anna.locator(mdField('distance')).fill('1000 mm');
+await anna.locator(mdField('angle')).fill('0');
+await anna.click('#pv-side [data-act="stackmodifyapply"]');
+await dtHeld(ben, `(l) => l.regions[0].outline[0].x !== "${dtWas}"`);
+const dtMoved = await dtCorner();
+check(Number(dtMoved.split(':').pop()) - Number(dtWas.split(':').pop()) === 1000 * 6400, 'the Move tool moves the region by exactly 1000 mm, and Ben holds it');
+check((await dtList(dtView1)).regions[0].area_text === '2.00 m²', 'a move leaves its area as it was');
+await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
+await dtHeld(ben, `(l) => l.regions[0].outline[0].x === "${dtWas}"`);
+check((await dtCorner()) === dtWas, "Anna's undo takes the whole move back in one step");
+
+// The Spot Slope tool reads a floor with a slope: 1 in 20 along its arrow.
+await dtLeave(anna);
+await anna.evaluate(() => {
+  const at = (id, x, y) => ({ id, at: [`${x}`, `${y}`] });
+  const corners = [at('s0', 7000, -2300), at('s1', 10000, -2300), at('s2', 10000, -500), at('s3', 7000, -500)];
+  window.spare.edit('floor.create', { element: 'F-dt', type: 'floor-concrete-200', level: window.spare.level, boundary: { outer: corners } });
+});
+await anna.waitForFunction(() => window.spare.pending.length === 0 && window.spare.elements.has('F-dt'));
+await anna.evaluate(() => {
+  window.spare.edit('floor.slope', { element: 'F-dt', slope: { tail: ['7000', '-2300'], head: ['10000', '-2300'], at_tail: '0', gradient: { rise: 1, run: 20 } } });
+});
+await anna.waitForFunction(() => window.spare.pending.length === 0);
+await ben.waitForFunction(() => window.spare.elements.has('F-dt'));
+await dtTool(anna, 'detail-slope');
+await clickModel(anna, 8500, -1400);
+await dtHeld(ben, '(l) => l.slopes.length === 1 && l.slopes[0].reading');
+const dtSlope = (await dtList(dtView1)).slopes[0];
+check(dtSlope.face === 'F-dt' && dtSlope.reading.rise_over_run === '1/20', `the server reads the floor's slope at the point: ${dtSlope.reading.text}`);
+for (const page of [anna, ben]) {
+  await page.waitForSelector(`${dtGroup('slope')} text[data-slope-words="value"]`);
+  check((await page.locator(`${dtGroup('slope')} text[data-slope-words="value"]`).textContent()) === dtSlope.reading.text, "the words beside the mark are the server's, the same in both browsers");
+}
+// A flat floor refuses the mark, in the server's words, under the tool's options.
+await anna.evaluate(() => {
+  const at = (id, x, y) => ({ id, at: [`${x}`, `${y}`] });
+  const corners = [at('f0', 11000, -2300), at('f1', 13000, -2300), at('f2', 13000, -500), at('f3', 11000, -500)];
+  window.spare.edit('floor.create', { element: 'F-flat', type: 'floor-concrete-200', level: window.spare.level, boundary: { outer: corners } });
+});
+await anna.waitForFunction(() => window.spare.pending.length === 0 && window.spare.elements.has('F-flat'));
+await clickModel(anna, 12000, -1400);
+await anna.waitForSelector('#pv-side [data-problem="detail-slope"]');
+check(
+  /flat/.test(await anna.locator('#pv-side [data-problem="detail-slope"]').textContent()),
+  'a flat floor refuses the mark, and the server says it is flat',
+);
+await dtLeave(anna);
+
+// Delete takes a picked line; one undo brings it back; Ben follows.
+await dtPick(anna, 10250, 9500, dtLine.id);
+await anna.keyboard.press('Delete');
+await dtHeld(ben, '(l) => l.lines.length === 0');
+check((await dtList(dtView1)).lines.length === 0 && (await ben.locator(dtGroup('line')).count()) === 0, 'Delete removes the line: the server and both pages have none');
+await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
+await dtHeld(ben, '(l) => l.lines.length === 1');
+check((await dtList(dtView1)).lines[0].id === dtLine.id, "Anna's undo puts the same line back");
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  const mismatched = await page.evaluate(() => window.spare.mismatches);
+  if (mismatched.length) console.log(`      bodies that differ on ${name}'s page: ${JSON.stringify(mismatched).slice(0, 2000)}`);
+  check(mismatched.length === 0, `every body ${name}'s page built, after the detail drawing, matches the server's`);
+}
+console.log('\n   Notices over the drawing');
+// A notice the page shows (a toast) never takes a click meant for the drawing under it: the click
+// lands on the element, and only a link or a button inside the notice takes clicks itself. One of
+// these toasts took Anna's click on a curtain wall for days before it was found.
+const noticeSpot = await anna.evaluate(() => {
+  const view = document.querySelector('#pv-canvas').getBoundingClientRect();
+  for (const body of document.querySelectorAll('#pv-canvas g.element[data-id] .body')) {
+    const r = body.getBoundingClientRect();
+    const [x, y] = [r.x + r.width / 2, r.y + r.height / 2];
+    const inside = x > view.x + 60 && x < view.right - 60 && y > view.y + 60 && y < view.bottom - 60;
+    if (inside && document.elementFromPoint(x, y)?.closest('g.element')?.dataset.id === body.closest('g.element').dataset.id) {
+      return { id: body.closest('g.element').dataset.id, x, y };
+    }
+  }
+  return null;
+});
+check(noticeSpot !== null, 'an element stands in the open plan with nothing over its middle');
+await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+await anna.waitForFunction(() => !S.sel);
+// The notice is put over the element's middle, as the page shows it over the plan's lower middle.
+const noticeOver = await anna.evaluate(
+  ([x, y]) => {
+    toast('<a href="#notice-link">A link in the notice</a> and some words over the drawing.');
+    const note = document.getElementById('toast');
+    note.style.bottom = 'auto';
+    note.style.top = `${y - 14}px`;
+    note.style.left = `${x}px`;
+    const r = note.getBoundingClientRect();
+    const hit = document.elementFromPoint(x, y);
+    return {
+      covers: r.x < x && x < r.right && r.y < y && y < r.bottom,
+      hitsNotice: note.contains(hit),
+      link: getComputedStyle(note.querySelector('a')).pointerEvents,
+    };
+  },
+  [noticeSpot.x, noticeSpot.y],
+);
+check(noticeOver.covers && !noticeOver.hitsNotice, 'a notice over the drawing lets the pointer through to what is under it');
+check(noticeOver.link === 'auto', 'a link inside the notice still takes clicks');
+await anna.mouse.click(noticeSpot.x, noticeSpot.y);
+await anna.waitForFunction((id) => S.sel === id, noticeSpot.id);
+pass('a click on an element under a notice selects the element');
+await anna.evaluate(() => {
+  const note = document.getElementById('toast');
+  note.hidden = true;
+  note.removeAttribute('style');
+});
+console.log('\n   Text notes: the server lays the lines out, both browsers draw them in its font');
+// Anna writes a note in Level 1's plan by dragging a box for its width (on paper, at the view's
+// scale) and typing, then makes the width exactly 15 mm. The server breaks it into lines with the
+// advances of Roboto, which both pages load as their own font; the lines are checked by hand
+// against the font (2.5 mm text: "hello wide" is 4475 thousandths of 16,000 steps), and both
+// browsers draw those lines, in that font, in the size and place the view's scale gives. She edits
+// the words in place, makes the style bold (a different file, wider advances) and larger, and
+// changes the view's scale: the lines never change and the drawing follows. She adds a leader that
+// ends on a door Ben then drags: the end goes with the wall in both browsers. She drags the note
+// and deletes it.
+const txView = 'VP-1';
+// An answer that is not the listing fails the wait at once with its status, the request's ID (the
+// server's lines for it carry that ID) and the start of what came back: the page's text tool does
+// not ask again after one either.
+const txUntil = (page, path, source) =>
+  page.waitForFunction(
+    async ([url, test]) => {
+      const answer = await fetch(url);
+      const text = await answer.text();
+      try {
+        if (!answer.ok) throw new Error('not a 2xx answer');
+        // eslint-disable-next-line no-eval
+        return eval(test)(JSON.parse(text));
+      } catch (e) {
+        throw new Error(`${url} answered HTTP ${answer.status} (request ${answer.headers.get('x-request-id')}): ${text.slice(0, 300)} (${e.message})`);
+      }
+    },
+    [`${model}/${path}`, source],
+    { polling: 250 },
+  );
+const txListing = () => asAnna(`views/${txView}/text`);
+const txGroup = '#pv-canvas g.note.own';
+const txSteps = (text) => Number(text.split(':').pop());
+const txMm = (text) => txSteps(text) / 6400;
+// What a page drew of the note: each line's words, place, size, weight and the width the browser
+// gave it in the font it loaded.
+const txDrawn = (page) =>
+  page.locator(`${txGroup} text.note-text`).evaluateAll((texts) =>
+    texts.map((t) => ({
+      text: t.textContent,
+      x: Number(t.getAttribute('x')),
+      y: Number(t.getAttribute('y')),
+      size: t.style.fontSize,
+      weight: t.style.fontWeight,
+      family: t.style.fontFamily,
+      width: t.getComputedTextLength(),
+    })),
+  );
+const txServerLines = async () => (await txListing()).notes[0].laid.lines.map((l) => l.text).join('|');
+const txSame = async (words) => {
+  const lines = await txServerLines();
+  for (const page of [anna, ben]) {
+    await page.waitForSelector(`${txGroup}[data-lines="${lines}"]`);
+  }
+  pass(words);
+};
+// The browser's own width of line `index` is `expected` plan millimetres (the server's measure), within 3; read until it is,
+// since a width is only there once the page has laid the text out in the font.
+const txWidthIs = (page, index, expected) =>
+  page.waitForFunction(
+    ([i, e]) => {
+      const t = document.querySelectorAll('#pv-canvas g.note.own text.note-text')[i];
+      return Boolean(t) && Math.abs(t.getComputedTextLength() - e) < 3;
+    },
+    [index, expected],
+  );
+// A page has drawn the leader's last point where (x, y) is.
+const txLeaderAt = (page, [x, y]) =>
+  page.waitForFunction(([px, py]) => {
+    const line = document.querySelector('#pv-canvas g.note.own polyline.note-leader');
+    if (!line) return false;
+    const [ex, ey] = line.getAttribute('points').split(' ').at(-1).split(',').map(Number);
+    return Math.abs(ex - px) < 0.2 && Math.abs(ey - py) < 0.2;
+  }, [x, y]);
+
+for (const page of [anna, ben]) {
+  await page.click(viewLeaf('Level 1 plan'));
+  await page.waitForFunction((v) => window.spare.openView === v, txView);
+}
+await anna.evaluate((v) => window.spare.edit('view.set', { view: v, scale: 100 }), txView);
+await txUntil(ben, 'views', `(l) => l.find((v) => v.id === "${txView}").scale === 100`);
+for (const page of [anna, ben]) {
+  await page.waitForFunction((v) => window.spare.views?.find((view) => view.id === v)?.scale === 100, txView);
+}
+await anna.keyboard.press('Escape');
+await anna.locator('#ribbon [role="tab"]', { hasText: 'Annotate' }).click();
+await anna.locator('#ribbon [data-act="dtool"][data-a="architecture:text"]').first().click();
+await anna.waitForSelector('#hint b:text-is("Text:")');
+const txFrom = await onPlan(anna, 6000, 9200);
+const txTo = await onPlan(anna, 7500, 9800);
+await anna.mouse.move(txFrom.x, txFrom.y);
+await anna.mouse.down();
+for (let i = 1; i <= 10; i += 1) await anna.mouse.move(txFrom.x + ((txTo.x - txFrom.x) * i) / 10, txFrom.y + ((txTo.y - txFrom.y) * i) / 10);
+await anna.mouse.up();
+await anna.waitForSelector('#note-edit');
+await anna.locator('#note-edit').fill('hello wide world');
+await anna.locator('#note-edit').press('Control+Enter');
+await anna.waitForSelector(txGroup);
+await ben.waitForSelector(txGroup);
+const txMade = await txListing();
+check(
+  txMade.notes.length === 1 && txMade.styles.length === 1 && txMade.styles[0].font === 'Roboto' && txMade.fonts.includes('Roboto') && txMade.laid_out,
+  'Anna types a note and the model gets a style in Roboto for it: the server lists one note, laid out',
+);
+check(Math.abs(txMm(txMade.notes[0].width) - 15) < 0.5, `dragging a box 1500 mm wide at 1:100 gives a wrap width of 15 mm on paper (${txMm(txMade.notes[0].width)} mm)`);
+await shot(anna, 'anna-text-note');
+
+// The width exactly, from the palette; then the lines are the font's, worked out by hand.
+await anna.waitForSelector('#pv-side input[data-key="note-width"]');
+await anna.locator('#pv-side input[data-key="note-width"]').fill('15');
+await anna.locator('#pv-side input[data-key="note-width"]').press('Enter');
+await txUntil(anna, `views/${txView}/text`, '(l) => l.notes[0].width === "length:q0:96000" && l.notes[0].laid.lines.length === 2');
+const txLaid = (await txListing()).notes[0].laid;
+check(txLaid.lines.map((l) => l.text).join('|') === 'hello wide|world', 'at 15 mm the server breaks "hello wide world" after "wide": 17.98 mm do not fit');
+check(
+  txLaid.lines[0].width === 'length:q0:71600' && txLaid.lines[1].width === 'length:q0:39488',
+  "the lines are 71,600 and 39,488 steps wide: 4475 and 2468 thousandths of the 16,000 steps of 2.5 mm, from Roboto's advances",
+);
+check(
+  txLaid.line_height === 'length:q0:18752' && txLaid.height === 'length:q0:37504' && txLaid.width === 'length:q0:96000',
+  'a line is 1172 thousandths of the size, 18,752 steps, and the box 37,504 high and 96,000 wide',
+);
+await txSame('both browsers draw the lines the server laid out: hello wide, world');
+await anna.waitForFunction(() => document.fonts.check("400 16px 'Roboto'"));
+await ben.waitForFunction(() => document.fonts.check("400 16px 'Roboto'"));
+for (const [who, page] of [['Anna', anna], ['Ben', ben]]) {
+  await page.waitForFunction(() => [...document.querySelectorAll('#pv-canvas g.note.own text.note-text')].every((t) => t.getComputedTextLength() > 0));
+  const drawn = await txDrawn(page);
+  check(
+    drawn.length === 2 && drawn.every((t) => t.size === '250px' && t.family.includes('Roboto') && t.weight === '400'),
+    `${who}'s page draws 2.5 mm text at 1:100 as 250 mm in Roboto`,
+  );
+  check(Math.abs(drawn[1].y - drawn[0].y - 293) < 0.2, `${who}'s second line is one line height, 293 mm at 1:100, below the first`);
+  await txWidthIs(page, 0, 1118.75);
+  await txWidthIs(page, 1, 617);
+  pass(`${who}'s browser sets the words in the font it was given at the width the server measured (1118.75 and 617 mm, within 3 mm)`);
+}
+
+// She types in the note in place (a double click on it, with the select tool) and Ben sees the words.
+await anna.keyboard.press('Escape');
+const txHit = await boxOf(anna.locator(`${txGroup} rect.note-hit`), 'the note');
+await anna.mouse.dblclick(txHit.x + txHit.width / 2, txHit.y + txHit.height / 2);
+await anna.waitForSelector('#note-edit');
+check((await anna.locator('#note-edit').inputValue()) === 'hello wide world', "a double click opens the note's words in place");
+await anna.locator('#note-edit').fill('hello wide world\nsecond paragraph here');
+await anna.locator('#note-edit').press('Control+Enter');
+await txUntil(anna, `views/${txView}/text`, '(l) => l.notes[0].lines.length === 2');
+await txSame('the new words are laid out by the server and drawn by both browsers as it broke them');
+
+// Bold is another file of the font: the first line is 4550 thousandths wide, not 4475.
+await anna.locator('#pv-side input[data-key^="style-bold:"]').check();
+await txUntil(anna, `views/${txView}/text`, '(l) => l.styles[0].bold === true && l.notes[0].laid.lines[0].width === "length:q0:72800"');
+await txSame('the style made bold: the server measures in Roboto Bold, 72,800 steps for "hello wide", and both browsers draw the same lines');
+for (const page of [anna, ben]) {
+  await page.waitForFunction(() => document.querySelector('#pv-canvas g.note.own text.note-text')?.style.fontWeight === '700');
+  // The bold file is a font of its own: measured once the browser has it.
+  await page.waitForFunction(() => document.fonts.check("700 16px 'Roboto'") && [...document.querySelectorAll('#pv-canvas g.note.own text.note-text')].every((t) => t.getComputedTextLength() > 0));
+  await txWidthIs(page, 0, 1137.5);
+  pass('the bold line is 1137.5 mm wide in the browser, within 3 mm: the width the server measured');
+}
+
+// The size on paper is the style's; the view's scale turns it into the plan's millimetres.
+await anna.locator('#pv-side input[data-key^="style-size:"]').fill('5');
+await anna.locator('#pv-side input[data-key^="style-size:"]').press('Enter');
+await txUntil(anna, `views/${txView}/text`, '(l) => l.styles[0].size === "length:q0:32000"');
+await txSame('the style at 5 mm: both browsers draw the lines the server broke at that size');
+for (const page of [anna, ben]) await page.waitForFunction(() => document.querySelector('#pv-canvas g.note.own text.note-text')?.style.fontSize === '500px');
+const txLinesAt100 = await txServerLines();
+await anna.evaluate((v) => window.spare.edit('view.set', { view: v, scale: 50 }), txView);
+await txUntil(ben, 'views', `(l) => l.find((v) => v.id === "${txView}").scale === 50`);
+for (const page of [anna, ben]) {
+  await page.waitForFunction((v) => window.spare.views?.find((view) => view.id === v)?.scale === 50, txView);
+}
+for (const page of [anna, ben]) await page.waitForFunction(() => document.querySelector('#pv-canvas g.note.own text.note-text')?.style.fontSize === '250px');
+check((await txServerLines()) === txLinesAt100, 'the view at 1:50: the same lines (they are on paper), drawn half the size on the plan');
+
+// A leader on an element: it follows the element when the element moves. The door D-101 is placed
+// by its own placement, which a drag changes (a wall's ends are its recipe's, not its placement).
+const txEl = 'D-101';
+const txElPlacement = (page) =>
+  page.evaluate((id) => {
+    const { x, y } = window.spare.elements.get(id).el.placement;
+    return [x, y];
+  }, txEl);
+await anna.keyboard.press('Escape');
+await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+const txBox = await boxOf(anna.locator(`${txGroup} rect.note-hit`), 'the note');
+await anna.mouse.click(txBox.x + txBox.width / 2, txBox.y + txBox.height / 2);
+await anna.waitForSelector('#pv-side [data-act="stacktextleaderadd"]');
+await anna.click('#pv-side [data-act="stacktextleaderadd"]');
+const txElBox = await box(anna, txEl);
+await anna.mouse.click(txElBox.x + txElBox.width / 2, txElBox.y + txElBox.height / 2);
+await txUntil(anna, `views/${txView}/text`, `(l) => l.notes[0].leaders.length === 1 && l.notes[0].leaders[0].element === "${txEl}"`);
+const txLeader = async () => (await txListing()).notes[0].leaders[0];
+const txEnd = async () => (await txLeader()).points.at(-1).map(txMm);
+check((await txLeader()).follows === true, 'the leader ends on the door and follows it');
+const txEndBefore = await txEnd();
+const txPlaceBefore = await txElPlacement(anna);
+for (const page of [anna, ben]) await txLeaderAt(page, txEndBefore);
+pass('both browsers draw the leader to the point the server lists');
+
+// Ben drags the door; the end of Anna's leader goes with it.
+await ben.keyboard.press('Escape');
+await drag(ben, txEl, 0, 60);
+await ben.mouse.up();
+await ben.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+await anna.waitForFunction(
+  ([id, x, y]) => {
+    const { x: px, y: py } = window.spare.elements.get(id).el.placement;
+    return px !== x || py !== y;
+  },
+  [txEl, ...txPlaceBefore],
+);
+// The drag sends its moves as it goes: read once the door and the end have stopped.
+let txPlaceAfter = await txElPlacement(anna);
+let txEndAfter = await txEnd();
+for (let tries = 0, still = 0; tries < 100 && still < 4; tries += 1) {
+  await anna.waitForTimeout(250);
+  const place = await txElPlacement(anna);
+  const end = await txEnd();
+  still = place[1] === txPlaceAfter[1] && end[1] === txEndAfter[1] ? still + 1 : 0;
+  txPlaceAfter = place;
+  txEndAfter = end;
+}
+const txMoved = [txPlaceAfter[0] - txPlaceBefore[0], txPlaceAfter[1] - txPlaceBefore[1]];
+check(txMoved[1] > 100, `Ben drags the door ${txMoved[1]} mm`);
+check(
+  Math.abs(txEndAfter[0] - txEndBefore[0] - txMoved[0]) < 0.01 && Math.abs(txEndAfter[1] - txEndBefore[1] - txMoved[1]) < 0.01,
+  "the leader's end moved exactly as far as the door did, in the server's listing",
+);
+for (const [who, page] of [['Anna', anna], ['Ben', ben]]) {
+  await txLeaderAt(page, txEndAfter);
+  pass(`${who}'s browser draws the leader's end where the door took it`);
+}
+
+// She drags the note by its box; the anchor moves by whole millimetres and Ben's page draws it there.
+const txAnchorBefore = (await txListing()).notes[0];
+const txAt = await boxOf(anna.locator(`${txGroup} rect.note-hit`), 'the note');
+await anna.mouse.move(txAt.x + txAt.width / 2, txAt.y + txAt.height / 2);
+await anna.mouse.down();
+for (let i = 1; i <= 10; i += 1) await anna.mouse.move(txAt.x + txAt.width / 2 + 6 * i, txAt.y + txAt.height / 2 - 3 * i);
+await anna.mouse.up();
+await txUntil(anna, `views/${txView}/text`, `(l) => l.notes[0].x !== "${txAnchorBefore.x}"`);
+const txAnchorAfter = (await txListing()).notes[0];
+check(txMm(txAnchorAfter.x) > txMm(txAnchorBefore.x) && txMm(txAnchorAfter.y) < txMm(txAnchorBefore.y), 'dragging the note moves its anchor right and up, as the pointer went');
+for (const page of [anna, ben]) {
+  await page.waitForFunction(([x, y]) => {
+    const g = document.querySelector('#pv-canvas g.note.own');
+    return g && Math.abs(Number(g.dataset.x) - x) < 0.01 && Math.abs(Number(g.dataset.y) - y) < 0.01;
+  }, [txMm(txAnchorAfter.x), txMm(txAnchorAfter.y)]);
+}
+pass('both browsers draw the note at the anchor the server holds');
+
+// The leader goes, then the note with the Delete key.
+await anna.click('#pv-side [data-act="stacktextleaderremove"]');
+await txUntil(anna, `views/${txView}/text`, '(l) => l.notes[0].leaders.length === 0');
+await anna.keyboard.press('Delete');
+await txUntil(anna, `views/${txView}/text`, '(l) => l.notes.length === 0 && l.styles.length === 1');
+for (const page of [anna, ben]) await page.waitForSelector(txGroup, { state: 'detached' });
+pass('Anna deletes the note with the Delete key: it goes from both browsers and its style stays');
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  const mismatched = await page.evaluate(() => window.spare.mismatches);
+  check(mismatched.length === 0, `every body ${name}'s page built, after the text notes, matches the server's`);
+}
+
 console.log('\n   Room bounding, on walls and columns');
 // On Level 2's plan, where nothing else of the test stands, Anna places a room in each half of the
 // building (set up through the page's own edit path). Ben picks the partition between the halves
@@ -7400,5 +8072,632 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   check(mismatched.length === 0, `every body ${name}'s page built, the odd column's included, matches the server's`);
 }
 }
+
+console.log('\n   Rooms across levels, a wall from the level below');
+// On Level 2's plan, away from everything else of the test, Anna draws three walls on Level 2 and a
+// fourth on Level 1 that rises 4500 mm, through the height Level 2's rooms are found at (3000 mm
+// plus the default 1200 mm), and places a room inside (all through the page's own edit path). The
+// server finds the room enclosed by the wall from Level 1, and both browsers tag its area. Ben opens
+// the Levels dialog and finds Level 2's rooms 1600 mm up instead: the wall from Level 1 stops at
+// 4500 mm, below 4600, so the room is open, and both browsers tag it so. His undo puts the default
+// back and the room is enclosed again. Nobody changes what the other touched in the last 30 s.
+{
+const raModel = '/api/projects/example-1/models/arch-model';
+const raAsAnna = (path) => anna.evaluate((url) => fetch(url).then((r) => r.json()), `${raModel}/${path}`);
+const raUntil = async (read, ok, label) => {
+  for (let tries = 0; tries < 80; tries += 1) {
+    const found = await read();
+    if (ok(found)) return found;
+    await ben.waitForTimeout(100);
+  }
+  throw new Error(`FAILED: ${label}`);
+};
+const raTag = (part) => `#pv-canvas g.room-tag[data-room-tag="RA-1"] text.${part}`;
+const raTagIs = (page, part, text) =>
+  page.waitForFunction(([selector, want]) => document.querySelector(selector)?.textContent === want, [raTag(part), text]);
+const raRoom = () => raAsAnna('filled/RA-1');
+const raLevel = async (id) => (await raAsAnna('levels')).find((level) => level.id === id);
+const raField = '#stack-manage [data-key="level-computation:2"]';
+const [raOne, raTwo] = [await raLevel('1'), await raLevel('2')];
+check(
+  raOne?.shown === '0 mm' && raTwo?.shown === '3000 mm' && raTwo.computation_height === '1200 mm' && !raTwo.computation_set,
+  "Level 1 is at 0 and Level 2 at 3000 mm, whose rooms are found at the default height, 1200 mm up",
+);
+for (const page of [anna, ben]) {
+  await page.click('#browser [data-act="view"][data-a="l2"]');
+  await page.waitForSelector('#pv-canvas g.element[data-id="W-205"]');
+  await page.keyboard.press('Escape');
+}
+await anna.evaluate(() => {
+  const wall = (element, level, start, end, height) =>
+    window.spare.edit('wall.draw', { element, type: 'wall-concrete-200', level, start, end, height });
+  wall('RA-S', '2', ['20000', '20000'], ['24000', '20000'], '2700 mm');
+  wall('RA-E', '2', ['24000', '20000'], ['24000', '23000'], '2700 mm');
+  wall('RA-N', '2', ['24000', '23000'], ['20000', '23000'], '2700 mm');
+  // On Level 1 and 4500 mm high: up through Level 2's rooms' height, 4200 mm above zero.
+  wall('RA-W', '1', ['20000', '23000'], ['20000', '20000'], '4500 mm');
+  window.spare.edit('room.place', { element: 'RA-1', name: 'Stair hall', number: 'A1', level: '2', at: ['22000', '21500'], height: '2700 mm' });
+});
+const raClosed = await raUntil(raRoom, (view) => view.room?.state === 'enclosed', 'the server finds the room enclosed by the wall from Level 1');
+check(
+  (raClosed.recipe?.args?.loops?.[0] ?? []).some((corner) => corner.wall === 'RA-W'),
+  "the room's loop runs along RA-W, which stands on Level 1",
+);
+const raArea = raClosed.room.area;
+// The concrete type is lined 12.5 mm either side by the layered walls section: its walls are as
+// thick as the server says it is now.
+const raThick = Number.parseFloat((await raAsAnna('wall-types')).types.find((t) => t.id === 'wall-concrete-200').thickness);
+const raWant = `${(((4000 - raThick) * (3000 - raThick)) / 1e6).toFixed(2)} m²`;
+check(
+  raArea === raWant,
+  `the room is the inside of the four walls, ${raThick} mm thick on the 4000 by 3000 mm lines: ${raArea}${raArea === raWant ? '' : `, not ${raWant}: ${JSON.stringify(raClosed.recipe?.args?.loops)}`}`,
+);
+for (const page of [anna, ben]) await raTagIs(page, 'room-area', raArea);
+pass(`a room on Level 2 closed by a wall from Level 1, tagged in both browsers: ${raArea}`);
+await anna.waitForFunction(() => window.spare.pending.length === 0);
+
+// Ben finds Level 2's rooms 1600 mm up, in the Levels dialog: 4600 mm, above RA-W's top.
+await ben.locator('#ribbon [role="tab"]', { hasText: 'Manage' }).click();
+await ben.locator('#ribbon [data-act="stacklevels"]').click();
+await ben.waitForSelector(raField);
+check(
+  (await ben.locator(raField).inputValue()) === '' &&
+    (await ben.locator(raField).getAttribute('placeholder')) === 'Rooms at 1200 mm',
+  "the Levels dialog leaves Level 2's room height empty, the default, and says it is 1200 mm",
+);
+await ben.locator(raField).fill('1600');
+await ben.locator(raField).press('Tab');
+const raOpen = await raUntil(raRoom, (view) => view.room?.state === 'not enclosed', 'the server finds the room open once Level 2 is found above RA-W');
+check(raOpen.room.area === undefined || raOpen.room.area === null, `Ben sets Level 2's room height to 1600 mm: RA-W stops below it, and the room is ${raOpen.room.state}`);
+for (const page of [anna, ben]) await raTagIs(page, 'room-state', 'Not enclosed');
+pass('both browsers tag the room not enclosed');
+await ben.waitForFunction((selector) => document.querySelector(selector)?.value === '1600 mm', raField);
+check((await raLevel('2')).computation_set, "the dialog shows Level 2's own room height, 1600 mm, and the server holds it on the level");
+await shot(ben, 'ben-rooms-across-levels');
+await ben.locator('#dlg .dlg-f [data-act="dgclose"]').click();
+await ben.waitForSelector('#dlg', { state: 'hidden' });
+
+// His undo finds Level 2's rooms at the default again: RA-W bounds the room.
+await ben.waitForFunction(() => window.spare.pending.length === 0 && window.spare.steps.undo?.cmd === 'level.computation_height');
+await ben.locator('#qat [data-act="stackundo"]:not([aria-disabled="true"])').click();
+for (const page of [anna, ben]) await raTagIs(page, 'room-area', raArea);
+pass("Ben's undo: Level 2's rooms are found 1200 mm up again, RA-W closes the room, and both browsers tag its area");
+check(!(await raLevel('2')).computation_set, "and Level 2's record holds no room height of its own again");
+await ben.keyboard.press('Escape');
+await ben.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+await ben.waitForTimeout(1500);
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  const mismatched = await page.evaluate(() => window.spare.mismatches);
+  if (mismatched.length) console.log(`      bodies that differ on ${name}'s page: ${JSON.stringify(mismatched).slice(0, 4000)}`);
+  check(mismatched.length === 0, `every body ${name}'s page built, the room's and the walls' included, matches the server's`);
+}
+}
+
+console.log('\n   Curved walls, with a door along the arc');
+// Anna draws a curved wall in the clear strip west of the building, inside the plan as it is
+// zoomed to fit, with the wall tool's Shape set to an arc through three points: from (-1500, 1500)
+// to (-1500, 5500) mm through (-1900, 3500) mm, so round a centre at (3300, 3500) mm, 5200 mm
+// away (a 4000 mm chord bowed 400 mm: (2000^2 + 400^2) / 800), clockwise. Ben's page has it, drawn
+// by its facets round the arc; Anna puts a door in it with the door tool at its middle, and Ben
+// sees the door standing in the wall, square to the arc there. Both browsers build the wall and the
+// door as the server does. Both pages open Level 1's plan first: the section before this one
+// leaves them on Level 2's.
+for (const page of [anna, ben]) await page.click('#browser [data-act="view"][data-a="l1"]');
+await roofHome(anna);
+await roofHome(ben);
+const arcKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
+await anna.keyboard.press('Escape');
+await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
+await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+await anna.waitForSelector('#pv-side select[data-key="wall-shape"]');
+await anna.locator('#pv-side select[data-key="wall-shape"]').selectOption('three');
+await anna.waitForSelector('#hint:has-text("Curved wall")');
+await anna.locator('#pv-side select[data-key="wall-type"]').selectOption({ label: 'Concrete 200' });
+for (const [x, y] of [[-1500, 1500], [-1500, 5500], [-1900, 3500]]) {
+  const at = await onPlan(anna, x, y);
+  await anna.mouse.click(at.x, at.y);
+}
+await shot(anna, 'anna-curved-wall-drawn');
+const arcWallOf = (known) =>
+  [...window.spare.elements.values()].find((p) => p.el.recipe.op === 'wall.arc' && !known.includes(p.el.id))?.el.id;
+await ben.waitForFunction(arcWallOf, arcKnown);
+const arcWall = await ben.evaluate(arcWallOf, arcKnown);
+await anna.keyboard.press('Escape');
+await ben.waitForFunction((id) => window.spare.elements.get(id)?.fill?.recipe?.args?.layers, arcWall);
+const arcCircle = await ben.evaluate((id) => {
+  const args = window.spare.elements.get(id).el.recipe.args;
+  const mm = (text) => Number(String(text).split(':').pop()) / 6400;
+  return { cx: mm(args.centre[0]), cy: mm(args.centre[1]), r: mm(args.radius), turn: args.turn };
+}, arcWall);
+check(
+  Math.abs(arcCircle.cx - 3300) < 1 && Math.abs(arcCircle.cy - 3500) < 1 && Math.abs(arcCircle.r - 5200) < 1 && arcCircle.turn === 'right',
+  `Anna's curved wall is round (${arcCircle.cx}, ${arcCircle.cy}) mm, ${arcCircle.r} mm away, clockwise, and is in Ben's browser`,
+);
+// What a page draws of `id`: its outline's corners, each its distance from the arc's centre.
+const arcRadii = (page, id) =>
+  page.evaluate(
+    ([id, c]) => {
+      const polygon = document.querySelector(`g.element[data-id="${id}"] polygon.body`);
+      if (!polygon) return null;
+      return polygon
+        .getAttribute('points')
+        .trim()
+        .split(/\s+/)
+        .map((p) => p.split(',').map(Number))
+        .map(([x, y]) => Math.hypot(x - c.cx, y - c.cy));
+    },
+    [id, arcCircle],
+  );
+await ben.waitForFunction((id) => document.querySelector(`g.element[data-id="${id}"] polygon.body`), arcWall);
+const arcDrawn = await arcRadii(ben, arcWall);
+check(
+  // The type is 225 mm thick about the arc: its faces 112.5 mm either side.
+  arcDrawn.length > 20 && arcDrawn.every((r) => r > 5200 - 114 && r < 5200 + 114),
+  `Ben's plan draws the wall round its arc, ${arcDrawn.length} corners each between its faces' radii`,
+);
+
+// The door tool: the click is the middle of the door, at the arc's middle. The tool finds the wall
+// under the click among what Anna's own page holds, so her page has the wall, filled and built,
+// before she clicks: both pages are loading Level 1 again after the switch from Level 2, and hers,
+// busy drawing, can have the wall later than Ben's does.
+await anna.waitForFunction((id) => {
+  const piece = window.spare.elements.get(id);
+  return Boolean(piece?.shape?.names?.length && piece.fill?.recipe?.args?.layers);
+}, arcWall);
+await anna.click('#ribbon [data-act="dtool"][data-a="architecture:door"]');
+await anna.waitForSelector('#hint:has-text("Door:")');
+const arcDoorClick = await onPlan(anna, -1900, 3500);
+await anna.mouse.click(arcDoorClick.x, arcDoorClick.y);
+const arcDoorOn = (wall) =>
+  [...window.spare.elements.values()].find((p) => p.el.recipe.op === 'door.single' && p.el.references?.[0]?.element === wall)?.el.id;
+// Her own page has the door first; if it never comes, what her page said is why.
+await anna.waitForFunction(arcDoorOn, arcWall).catch(async () => {
+  throw new Error(`FAILED: Anna's door is not in her page; it said: ${await anna.locator('#toast-m').textContent()}`);
+});
+await ben.waitForFunction(arcDoorOn, arcWall);
+const arcDoor = await ben.evaluate(arcDoorOn, arcWall);
+await anna.keyboard.press('Escape');
+const arcAlong = await ben.evaluate((id) => window.spare.elements.get(id).el.props['@host.along'], arcDoor);
+// The arc's middle is 5200 x atan(2000 / 4800) = 2053 mm along it; the door's near jamb half its
+// 900 mm before that.
+const arcAlongMm = Number(String(arcAlong).split(':').pop()) / 6400;
+check(Math.abs(arcAlongMm - (2053 - 450)) < 20, `Anna's door is in Ben's browser, ${arcAlongMm} mm along the arc`);
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  await page.waitForFunction((id) => document.querySelector(`g.element[data-id="${id}"] polygon.body`), arcDoor);
+  // The door is straight: square to the arc at its middle, its corners within the wall's faces
+  // and the 20 mm its jambs stand off the arc (900^2 / 8 / 5200).
+  const radii = await arcRadii(page, arcDoor);
+  check(radii.every((r) => r > 5200 - 113 - 25 && r < 5200 + 113 + 25), `the door stands in the curved wall, every corner of it, in ${name}'s plan`);
+}
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  for (const id of [arcWall, arcDoor]) {
+    await until(
+      async () => [(await asAnna(`shape/${id}`)).built?.result?.shape?.body, await page.evaluate((i) => window.spare.elements.get(i)?.shape?.body, id)],
+      ([server, here]) => Boolean(server) && server === here,
+      `${name}'s page builds ${id} as the server does`,
+    );
+  }
+}
+pass("the curved wall's and its door's bodies are the server's in both browsers");
+await ben.waitForTimeout(1500);
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  const mismatched = await page.evaluate(() => window.spare.mismatches);
+  if (mismatched.length > 0) console.log(`      bodies that differ: ${JSON.stringify(mismatched).slice(0, 2000)}`);
+  check(mismatched.length === 0, `every body ${name}'s page built, the curved wall's and its door's included, matches the server's`);
+}
+await shot(ben, 'ben-curved-wall');
+
+console.log('\n   A door deleted while its record is on its way');
+// A page asks for an element's record by its hash after the entry that changes it, and builds it
+// once it comes; the entries after that one can be applied first, a deletion of the same element
+// among them. Here every record Anna's page asks for is held while Ben gives door D-104 a sill
+// height and then deletes the door: when the held record comes, her page keeps the door deleted
+// (issue #1401: a curtain wall Anna deleted came back on a slow runner, when the record of Ben's
+// redo, asked for before her delete, came after it).
+{
+const ldWithin = (promise, ms, label) =>
+  new Promise((done, failed) => {
+    const timer = setTimeout(() => failed(new Error(`FAILED: ${label}`)), ms);
+    promise.finally(() => clearTimeout(timer)).then(done, failed);
+  });
+let ldHolding = true;
+const ldHeld = [];
+let ldSawAsk;
+const ldAsked = new Promise((saw) => {
+  ldSawAsk = saw;
+});
+const ldHold = async (route) => {
+  if (!ldHolding) return route.continue();
+  ldSawAsk();
+  await new Promise((go) => ldHeld.push(go));
+  return route.continue();
+};
+for (const page of [anna, ben]) {
+  await page.keyboard.press('Escape');
+  await page.click('#browser [data-act="view"][data-a="l2"]');
+  await page.waitForSelector('#pv-canvas g.element[data-id="D-104"]');
+}
+await anna.route('**/record/**', ldHold);
+await ben.evaluate(() => window.spare.edit('element.param', { element: 'D-104', parameter: 'P-sill', value: '250 mm' }));
+await ben.waitForFunction(() => window.spare.pending.length === 0);
+const ldParam = await ben.evaluate(() => window.spare.head);
+await anna.waitForFunction((head) => window.spare.head >= head, ldParam);
+await ldWithin(ldAsked, 30000, "Ben gives the door a sill height: Anna's page asks for its new record, and it is held");
+await ben.evaluate(() => window.spare.edit('element.delete', { element: 'D-104' }));
+await ben.waitForFunction(() => window.spare.pending.length === 0);
+const ldDeleted = await ben.evaluate(() => window.spare.head);
+await anna.waitForFunction((head) => window.spare.head >= head && !window.spare.elements.has('D-104'), ldDeleted);
+await ben.waitForSelector('#pv-canvas g.element[data-id="D-104"]', { state: 'detached' });
+pass(`Ben deletes the door: Anna's page applies the delete while the door's new record is still held (${ldHeld.length} held)`);
+ldHolding = false;
+for (const go of ldHeld.splice(0)) go();
+// Every entry applied, the held record's load among them, and the page drawn after that.
+await anna.waitForFunction(() => [...window.spare.applying.values()].every((seqs) => seqs.size === 0));
+await anna.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+const ldAfter = await anna.evaluate(() => ({
+  held: window.spare.elements.has('D-104'),
+  drawn: Boolean(document.querySelector('#pv-canvas g.element[data-id="D-104"]')),
+}));
+check(!ldAfter.held && !ldAfter.drawn, `when the held record comes, Anna's page keeps the door deleted (holds it: ${ldAfter.held}, draws it: ${ldAfter.drawn})`);
+await anna.unroute('**/record/**', ldHold);
+}
+
+console.log('\n   A grid deleted while the page opening the model loads it');
+// Opening a model, a page lists its grids and asks for each one's record while entries go on being
+// applied. Here Ben makes a grid, Anna's page opens the model again (a reload) with that grid's
+// record held, and Ben deletes the grid before it comes: her page must not put the grid back. Her
+// page does not hold the grid yet when the delete comes, so the delete is applied as any element's
+// is (its kind is known only from its record), and the grid's load must see it all the same.
+{
+const lgWithin = (promise, ms, label) =>
+  new Promise((done, failed) => {
+    const timer = setTimeout(() => failed(new Error(`FAILED: ${label}`)), ms);
+    promise.finally(() => clearTimeout(timer)).then(done, failed);
+  });
+const lgGrids = '/api/projects/example-1/models/arch-model/kind/grid';
+await ben.evaluate(() =>
+  window.spare.edit('grid.create', { grid: 'G-late', name: 'LR', x0: '-3000', y0: '-1000', x1: '-3000', y1: '9000' }),
+);
+await ben.waitForFunction(() => window.spare.pending.length === 0);
+await anna.waitForFunction(() => window.spare.datums.get('arch-model')?.has('G-late'));
+const lgListed = await until(
+  () => ben.evaluate((url) => fetch(url).then((r) => r.json()), lgGrids),
+  (seen) => Boolean(seen.pieces?.['G-late']),
+  'the server lists the new grid',
+);
+const lgHash = lgListed.pieces['G-late'];
+pass("Ben makes grid LR, and Anna's page holds it");
+let lgLetGo;
+const lgHeld = new Promise((go) => {
+  lgLetGo = go;
+});
+let lgSawAsk;
+const lgAsked = new Promise((saw) => {
+  lgSawAsk = saw;
+});
+const lgHold = async (route) => {
+  lgSawAsk();
+  await lgHeld;
+  return route.continue();
+};
+await anna.route(`**/record/${lgHash}`, lgHold);
+await anna.reload();
+await lgWithin(lgAsked, 60000, "Anna's page, opening the model again, asks for the grid's record, and it is held");
+await ben.evaluate(() => window.spare.edit('grid.delete', { grid: 'G-late' }));
+await ben.waitForFunction(() => window.spare.pending.length === 0 && !window.spare.datums.get('arch-model')?.has('G-late'));
+const lgDeleted = await ben.evaluate(() => window.spare.head);
+await anna.waitForFunction((head) => window.spare.head >= head, lgDeleted);
+check(
+  (await anna.evaluate(() => document.documentElement.dataset.stack)) !== 'ready',
+  "Ben deletes the grid: Anna's page applies the delete while it is still opening the model",
+);
+lgLetGo();
+await anna.waitForSelector('html[data-stack="ready"]');
+await anna.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+const lgAfter = await anna.evaluate(() => ({
+  held: Boolean(window.spare.datums.get('arch-model')?.has('G-late')),
+  drawn: Boolean(document.querySelector('#pv-canvas g.datum[data-datum="G-late"]')),
+}));
+check(!lgAfter.held && !lgAfter.drawn, `when the held record comes, Anna's page keeps the grid deleted (holds it: ${lgAfter.held}, draws it: ${lgAfter.drawn})`);
+await anna.unroute(`**/record/${lgHash}`, lgHold);
+await anna.waitForSelector('#saved[data-state="live"]');
+}
+
+console.log('\n   A wall dragged while the server answers slowly');
+// A drag is an entry for each move, and each entry has every element that reads records filled
+// again by the server. On a busy computer each filling comes late; a page that asked for every
+// element again on every move queued all of them, and the room's last filling, the one the page
+// keeps, came after the 30 s wait (issue #1404, Ben's page after his drag in the rooms section).
+// Here Ben's page is answered as by a server that fills one element at a time, 500 ms each, while
+// he drags Level 2's partition east: the west room grows, and his page tags it with the server's
+// new area within the usual wait. Anna's page is answered as usual.
+{
+const slModel = '/api/projects/example-1/models/arch-model';
+const slAsAnna = (path) => anna.evaluate((url) => fetch(url).then((r) => r.json()), `${slModel}/${path}`);
+const slTag = (id, part) => `#pv-canvas g.room-tag[data-room-tag="${id}"] text.${part}`;
+const slTagIs = (page, id, part, text) =>
+  page.waitForFunction(([selector, want]) => document.querySelector(selector)?.textContent === want, [slTag(id, part), text]);
+for (const page of [anna, ben]) {
+  await page.keyboard.press('Escape');
+  await page.click('#browser [data-act="view"][data-a="l2"]');
+  await page.waitForSelector('#pv-canvas g.element[data-id="W-205"]');
+}
+const slBefore = (await slAsAnna('filled/RB-1')).room.area;
+for (const page of [anna, ben]) await slTagIs(page, 'RB-1', 'room-area', slBefore);
+// One filling at a time for Ben's page: each ask waits its turn, 500 ms after the one before.
+let slTurn = Promise.resolve();
+let slAsked = 0;
+const slOneAtATime = (route) => {
+  slAsked += 1;
+  slTurn = slTurn
+    .then(() => new Promise((done) => setTimeout(done, 500)))
+    .then(() => route.continue())
+    .catch(() => {});
+};
+await ben.route('**/filled/**', slOneAtATime);
+await ben.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+await drag(ben, 'W-205', 25, 0);
+await ben.mouse.up();
+await ben.waitForFunction(() => window.spare.pending.length === 0);
+let slAfter = null;
+for (let tries = 0; tries < 80 && !slAfter; tries += 1) {
+  const view = await slAsAnna('filled/RB-1');
+  if (view.room?.area && view.room.area !== slBefore) slAfter = view.room.area;
+  else await anna.waitForTimeout(100);
+}
+check(
+  slAfter !== null && Number.parseFloat(slAfter) > Number.parseFloat(slBefore),
+  `Ben drags the partition east: the server gives the west room ${slAfter}, more than ${slBefore}`,
+);
+const slShown = await slTagIs(ben, 'RB-1', 'room-area', slAfter).then(
+  () => true,
+  () => false,
+);
+check(
+  slShown,
+  `with his page's fillings answered one at a time, 500 ms each, Ben's page tags the west room with the server's ${slAfter} (it asked for ${slAsked} fillings)`,
+);
+await ben.unroute('**/filled/**', slOneAtATime);
+await slTagIs(anna, 'RB-1', 'room-area', slAfter);
+pass("and Anna's page tags it so too");
+await ben.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+await ben.waitForFunction(() => !window.spare.claims.has('W-205'));
+}
+
+console.log('\n   A shape that cannot be had lets the next ask run');
+// A piece is asked for again by each entry, one ask out at a time; an entry applied while the ask
+// is out has it ask once more when it comes back. If the ask fails (here the server's stored shape
+// for the wall comes back with an error), the newer ask must still run: it was dropped, and the wall
+// stayed stale, not compared, until some later entry asked again. The page is a viewer's, which
+// cannot build and asks the server for stored shapes; it is held at its first ask for the wall's
+// shape while Anna drags the partition, and let go with an error once every entry has reached it.
+{
+const rfViewer = await signIn('anna', '**/shapes/**');
+check(await rfViewer.evaluate(() => window.spare.viewing), 'a page that cannot build shapes loads, and asks the server for the shapes it draws');
+for (const page of [anna, rfViewer]) {
+  await page.keyboard.press('Escape');
+  await page.click('#browser [data-act="view"][data-a="l2"]');
+  await page.waitForSelector('#pv-canvas g.element[data-id="W-205"]');
+}
+let rfAsks = 0;
+let rfLetGo = () => {};
+const rfHeld = new Promise((done) => {
+  rfLetGo = done;
+});
+await rfViewer.route(/\/shape\/W-205\?/, async (route) => {
+  rfAsks += 1;
+  if (rfAsks > 1) {
+    await route.continue();
+    return;
+  }
+  await rfHeld;
+  await route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"the shape cannot be had"}' });
+});
+const rfPending = () => anna.waitForFunction(() => window.spare.pending.length === 0);
+const rfServerHead = () => anna.evaluate(() => fetch('/api/projects/example-1').then((r) => r.json()).then((project) => project.head));
+const rfPiece = () =>
+  rfViewer.evaluate(() => {
+    const piece = window.spare.elements.get('W-205');
+    return { filling: piece.filling, stale: piece.stale, asked: piece.asked };
+  });
+// Anna drags the partition east. The page's first ask for the wall's shape comes to the route, and
+// is held there.
+await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+await drag(anna, 'W-205', 25, 0);
+await anna.mouse.up();
+await rfPending();
+for (let tries = 0; tries < 900 && rfAsks === 0; tries += 1) await anna.waitForTimeout(100);
+const rfAtHold = await rfPiece();
+// Then she drags it back: the entries come while the first ask is held, and move the ask on.
+await drag(anna, 'W-205', -25, 0);
+await anna.mouse.up();
+await rfPending();
+const rfHead = await rfServerHead();
+await rfViewer.waitForFunction((head) => window.spare.head >= head, rfHead);
+const rfWhile = await rfPiece();
+check(
+  rfAsks === 1 && rfAtHold.filling && rfWhile.filling && rfWhile.stale && rfWhile.asked > rfAtHold.asked,
+  `the page's first ask for the wall's shape is held, and entries since have moved its ask on (asks sent: ${rfAsks}; filling: ${rfWhile.filling}; asked: ${rfAtHold.asked}, then ${rfWhile.asked})`,
+);
+rfLetGo();
+let rfAfter = null;
+for (let tries = 0; tries < 600 && !(rfAfter && !rfAfter.filling); tries += 1) {
+  rfAfter = await rfViewer.evaluate(() => {
+    const piece = window.spare.elements.get('W-205');
+    return { filling: piece.filling, stale: piece.stale };
+  });
+  if (rfAfter.filling) await rfViewer.waitForTimeout(100);
+}
+check(
+  rfAsks > 1 && !rfAfter.stale,
+  `the first ask fails with an error, and the newer ask runs: the wall's shape is asked for again and the wall is no longer stale (asks sent: ${rfAsks}; stale: ${rfAfter.stale})`,
+);
+await rfViewer.context().close();
+await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+await anna.waitForFunction(() => !window.spare.claims.has('W-205'));
+}
+
+console.log('\n   A pick let go of before its claim comes back');
+// Picking an element claims it, and letting go of it sends a release. A person who clicks off
+// before her page has heard back about the claim must let go of it all the same, or the element
+// stays claimed by her and nobody else can change it until the claim runs out (issue #1413: the
+// curtain wall section, on a busy computer). Here everything the server sends Anna's page is held
+// while she picks a wall of Level 2 and clicks off; once it has come and her page has heard back
+// about all she sent, neither page holds the wall claimed.
+{
+let plHolding = false;
+const plHeld = [];
+let plToPage = null;
+await anna.routeWebSocket(/\/ws\//, (ws) => {
+  const server = ws.connectToServer();
+  plToPage = (message) => ws.send(message);
+  // While held, kept in the order they came; then each as it comes.
+  server.onMessage((message) => {
+    if (plHolding) plHeld.push(message);
+    else ws.send(message);
+  });
+  ws.onMessage((message) => server.send(message));
+});
+// A route takes the sockets of documents loaded after it is set: her page loads again, and its
+// socket goes through the route.
+await anna.reload();
+await anna.waitForSelector('html[data-stack="ready"]');
+await anna.waitForSelector('#saved[data-state="live"]');
+check(plToPage !== null, "Anna's page loads again, and its socket goes through the test's route");
+for (const page of [anna, ben]) {
+  await page.keyboard.press('Escape');
+  await page.click('#browser [data-act="view"][data-a="l2"]');
+  await page.waitForSelector('#pv-canvas g.element[data-id="W-201"]');
+}
+await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+await anna.waitForFunction(() => window.spare.pending.length === 0);
+const plWall = await box(anna, 'W-201');
+plHolding = true;
+await anna.mouse.click(plWall.x + plWall.width / 2, plWall.y + plWall.height / 2);
+await anna.waitForSelector('#pv-side input[data-key="room-bounding"]');
+await shot(anna, 'anna-pick-let-go');
+await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+const plBefore = await anna.evaluate(() => ({
+  claimed: window.spare.claims.has('W-201'),
+  asked: window.spare.pending.map((edit) => `${edit.cmd} ${edit.args?.element ?? ''}`.trim()),
+  said: document.getElementById('toast-m')?.textContent ?? '',
+}));
+check(
+  !plBefore.claimed && plBefore.asked.includes('element.claim W-201'),
+  `Anna picks the wall and clicks off before her page has heard back about her claim (her page holds it claimed: ${plBefore.claimed}; waiting: ${plBefore.asked.join(', ') || 'nothing'}; it said: ${plBefore.said || 'nothing'})`,
+);
+// What was held comes, in its order, and then each message as it comes.
+plHolding = false;
+for (const message of plHeld.splice(0)) plToPage(message);
+await anna.waitForFunction(() => window.spare.pending.length === 0);
+// Every entry up to the server's head applied in both pages, her release's too if she sent one.
+const plHead = await anna.evaluate(() => fetch('/api/projects/example-1').then((r) => r.json()).then((project) => project.head));
+for (const page of [anna, ben]) await page.waitForFunction((head) => window.spare.head >= head, plHead);
+const plHolders = await Promise.all([anna, ben].map((page) => page.evaluate(() => window.spare.claims.get('W-201')?.name ?? 'nobody')));
+check(
+  plHolders.every((who) => who === 'nobody'),
+  `once both pages have heard back, neither holds the wall claimed: her page let go of the claim it had asked for (held by: ${plHolders.join(', ')})`,
+);
+// The same pick asked for again: she picks the wall, clicks off and picks it again, and the page
+// hears back about the first claim and its release but not yet about the second. Clicking off now
+// must send a release for the second claim: the answer to the first one is not an answer to it.
+plHolding = true;
+await anna.mouse.click(plWall.x + plWall.width / 2, plWall.y + plWall.height / 2);
+await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+await anna.mouse.click(plWall.x + plWall.width / 2, plWall.y + plWall.height / 2);
+await anna.waitForFunction(() => window.spare.pending.filter((edit) => edit.cmd === 'element.claim').length === 2);
+// What the server sends back, in its order, up to its entry and its confirmation of the first release.
+const plSaid = (text) => (typeof text === 'string' ? JSON.parse(text) : {});
+const plReleased = (text) => {
+  const message = plSaid(text);
+  return message.t === 'entry' && message.entry.cmd === 'element.release' && message.entry.args.element === 'W-201';
+};
+const plConfirmed = () => {
+  const at = plHeld.findIndex(plReleased);
+  if (at < 0) return -1;
+  const counter = plSaid(plHeld[at]).entry.counter;
+  return plHeld.findIndex((text) => plSaid(text).t === 'ack' && plSaid(text).counter === counter);
+};
+const plDeadline = Date.now() + 60000;
+while ((plHeld.findIndex(plReleased) < 0 || plConfirmed() < 0) && Date.now() < plDeadline) await anna.waitForTimeout(100);
+check(plHeld.findIndex(plReleased) >= 0 && plConfirmed() >= 0, "the server answers her first claim and its release while her page is still holding what it sends");
+const plUpTo = Math.max(plHeld.findIndex(plReleased), plConfirmed()) + 1;
+for (const message of plHeld.splice(0, plUpTo)) plToPage(message);
+await anna.waitForFunction(() => window.spare.pending.length === 1);
+const plAgain = await anna.evaluate(() => ({
+  claimed: window.spare.claims.has('W-201'),
+  asked: window.spare.pending.map((edit) => `${edit.cmd} ${edit.args?.element ?? ''}`.trim()),
+}));
+check(
+  !plAgain.claimed && plAgain.asked.join(', ') === 'element.claim W-201',
+  `her page has heard back about the first claim and its release, and still waits for the second claim (it holds the wall claimed: ${plAgain.claimed}; waiting: ${plAgain.asked.join(', ') || 'nothing'})`,
+);
+await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+const plLeft = await anna.evaluate(() => window.spare.pending.map((edit) => `${edit.cmd} ${edit.args?.element ?? ''}`.trim()));
+check(
+  plLeft.join(', ') === 'element.claim W-201, element.release W-201',
+  `Anna clicks off with her second claim still waiting, and her page sends the release for it (waiting: ${plLeft.join(', ') || 'nothing'})`,
+);
+plHolding = false;
+for (const message of plHeld.splice(0)) plToPage(message);
+await anna.waitForFunction(() => window.spare.pending.length === 0);
+const plHeadAgain = await anna.evaluate(() => fetch('/api/projects/example-1').then((r) => r.json()).then((project) => project.head));
+for (const page of [anna, ben]) await page.waitForFunction((head) => window.spare.head >= head, plHeadAgain);
+const plHoldersAgain = await Promise.all([anna, ben].map((page) => page.evaluate(() => window.spare.claims.get('W-201')?.name ?? 'nobody')));
+check(
+  plHoldersAgain.every((who) => who === 'nobody'),
+  `once both pages have heard back, neither holds the wall claimed: the second claim was let go of too (held by: ${plHoldersAgain.join(', ')})`,
+);
+}
+
+console.log('\n   Levels at one height, and grid names that differ by case');
+// Levels may share an elevation, and only one of them there is a building storey: Ben makes a level
+// at Level 1's height and the later one is not a storey; asking for a second building storey there
+// is refused in the server's words. Grids are named exactly: Ea and EA are two grids, and the
+// second EA is refused. Each step is undone and redone, and Anna reads the server.
+await ben.locator('#ribbon [role="tab"]', { hasText: 'Manage' }).click();
+await ben.locator('#ribbon [data-act="stacklevels"]').click();
+await ben.waitForSelector(`${manager} [data-key="new-level-name"]`);
+const atOne = (await asAnna('levels')).find((l) => l.id === '1');
+await ben.locator(`${manager} [data-key="new-level-name"]`).fill('Datum at one');
+await ben.locator(`${manager} [data-key="new-level-elevation"]`).fill(atOne.shown);
+await ben.locator(`${manager} [data-key="new-level-make"]`).click();
+const datumRow = () => asAnna('levels').then((all) => all.find((l) => l.name === 'Datum at one'));
+const datum = await until(datumRow, (found) => found, 'the level at one height is listed');
+check(datum.elevation === atOne.elevation, 'two levels stand at one height: the server lists both');
+check(datum.storey === false && (await asAnna('levels')).find((l) => l.id === '1').storey === true, 'the later level is not a building storey and Level 1 still is');
+check(
+  (await ben.locator(`${manager} [data-key="level-storey:${datum.id}"]`).isChecked()) === false,
+  "Ben's dialog shows the later level without its building storey box ticked",
+);
+await ben.locator(`${manager} [data-key="level-storey:${datum.id}"]`).check();
+await ben.waitForSelector(`${manager} [data-problem="level:${datum.id}"]`);
+const storeyWords = await ben.locator(`${manager} [data-problem="level:${datum.id}"]`).textContent();
+check(
+  /building storey at .* is already the building storey at that elevation/.test(storeyWords),
+  `a second building storey at one height is refused in the server's words: ${storeyWords}`,
+);
+check((await datumRow()).storey === false, 'and the server still holds the level as no storey');
+await closeDialog();
+await undoRedo('A level at an existing height', datumRow, (found) => found === undefined, (found) => found?.storey === false);
+
+const gridNames = () => anna.evaluate(() => [...(window.spare.datums.get(window.spare.model.id)?.values() ?? [])]
+  .filter((piece) => piece.el.kind === 'grid').map((piece) => piece.el.name).sort());
+await ben.evaluate(() => {
+  window.spare.edit('grid.create', { grid: 'G-ea', name: 'Ea', x0: '20000', y0: '0', x1: '20000', y1: '5000' });
+  window.spare.edit('grid.create', { grid: 'G-EA', name: 'EA', x0: '21000', y0: '0', x1: '21000', y1: '5000' });
+});
+await until(gridNames, (names) => names.includes('Ea') && names.includes('EA'), 'grids Ea and EA are both made');
+pass('grids named Ea and EA are two grids, in both browsers');
+await ben.evaluate(() => window.spare.edit('grid.create', { grid: 'G-EA2', name: 'EA', x0: '22000', y0: '0', x1: '22000', y1: '5000' }));
+await ben.waitForFunction(() => /Another grid is already named/.test(document.getElementById('toast-m').textContent));
+check((await gridNames()).filter((name) => name === 'EA').length === 1, 'a second grid named exactly EA is refused and changes nothing');
+await ben.waitForFunction(() => window.spare.pending.length === 0 && window.spare.steps.undo?.cmd === 'grid.create');
+await ben.locator('#qat [data-act="stackundo"]:not([aria-disabled="true"])').click();
+await until(gridNames, (names) => !names.includes('EA') && names.includes('Ea'), 'the undo takes grid EA away');
+await ben.locator('#qat [data-act="stackredo"]:not([aria-disabled="true"])').click();
+await until(gridNames, (names) => names.includes('EA') && names.includes('Ea'), 'the redo puts grid EA back');
+pass('undo and redo of grid EA leave Ea alone');
+
 await browser.close();
 console.log('\nThe browser checks passed.');

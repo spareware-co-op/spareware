@@ -96,11 +96,11 @@ fn a_single_layer_slope_is_its_thickness_square_to_the_slope() {
     let plan = 12_000_000 * MM2;
     assert_eq!(
         volumes(&shape, &layers),
-        [Volume::from_cubic_steps(plan * 1_280_064)]
+        [Volume::checked_from_cubic_steps(plan * 1_280_064).unwrap()]
     );
     assert_eq!(
-        Volume::from_cubic_steps(plan * 1_280_064),
-        Volume::from_cubic_steps(2_400_120_000 * MM3)
+        Volume::checked_from_cubic_steps(plan * 1_280_064).unwrap(),
+        Volume::checked_from_cubic_steps(2_400_120_000 * MM3).unwrap()
     );
     let (lowest, highest) = shape.lowest_and_highest(&layers).unwrap();
     assert_eq!(lowest, Length::from_steps(-40 * MM - 1_280_064));
@@ -123,7 +123,7 @@ fn a_single_layer_slope_is_its_thickness_square_to_the_slope() {
     );
     assert_eq!(
         volumes(&steep, &layers),
-        [Volume::from_cubic_steps(3_000_000_000 * MM3)]
+        [Volume::checked_from_cubic_steps(3_000_000_000 * MM3).unwrap()]
     );
     assert_eq!(
         steep.lowest_and_highest(&layers).unwrap(),
@@ -161,11 +161,14 @@ fn a_three_layer_slope_rounds_each_face_once() {
     let plan = 18_000_000 * MM2;
     let expected: Vec<Volume> = [128_018, 960_133, 320_045]
         .iter()
-        .map(|&t| Volume::from_cubic_steps(plan * t))
+        .map(|&t| Volume::checked_from_cubic_steps(plan * t).unwrap())
         .collect();
     assert_eq!(volumes(&shape, &layers), expected);
     let q = shape_layer_quantities(&shape, &layers, &Materials::default_metric()).unwrap();
-    assert_eq!(q.volume, Volume::from_cubic_steps(plan * 1_408_196));
+    assert_eq!(
+        q.volume,
+        Volume::checked_from_cubic_steps(plan * 1_408_196).unwrap()
+    );
     assert_eq!(q.thickness, mm(220));
     let (lowest, _) = shape.lowest_and_highest(&layers).unwrap();
     assert_eq!(lowest, Length::from_steps(-100 * MM - 1_408_196));
@@ -210,14 +213,17 @@ fn the_reference_floor_holds_what_the_architect_expects() {
     assert_eq!(
         v,
         [
-            Volume::from_cubic_steps(600_041_250 * MM3),
-            Volume::from_cubic_steps(1_800_125_625 * MM3)
+            Volume::checked_from_cubic_steps(600_041_250 * MM3).unwrap(),
+            Volume::checked_from_cubic_steps(1_800_125_625 * MM3).unwrap()
         ]
     );
     let total = shape_layer_quantities(&shape, &layers, &Materials::default_metric())
         .unwrap()
         .volume;
-    assert_eq!(total, Volume::from_cubic_steps(2_400_166_875 * MM3));
+    assert_eq!(
+        total,
+        Volume::checked_from_cubic_steps(2_400_166_875 * MM3).unwrap()
+    );
     let (lowest, _) = shape.lowest_and_highest(&layers).unwrap();
     assert_eq!(lowest, Length::from_steps(-20 * MM - 1_280_089));
     assert_eq!(lowest.to_string(), "-220.01390625 mm");
@@ -292,8 +298,8 @@ fn a_floor_with_a_ridge_and_a_valley_is_square_to_each_fall() {
     assert_eq!(
         volumes(&shape, &layers),
         [
-            Volume::from_cubic_steps(600_140_000 * MM3),
-            Volume::from_cubic_steps(1_800_420_000 * MM3)
+            Volume::checked_from_cubic_steps(600_140_000 * MM3).unwrap(),
+            Volume::checked_from_cubic_steps(1_800_420_000 * MM3).unwrap()
         ]
     );
     let (lowest, highest) = shape.lowest_and_highest(&layers).unwrap();

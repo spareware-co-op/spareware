@@ -25,7 +25,9 @@
 //!   top's true area, which a thickness square to each face gives. A layer is its triangles'
 //!   pieces, each between two flat triangles plumb under the top's (every side upright and flat);
 //!   a piece's volume is its plan area times the mean of its three corners' thicknesses, a sixth of
-//!   a whole number of cubic steps, and a layer's volume is their sum, rounded once.
+//!   a whole number of cubic steps, and a layer's volume is their sum: held exactly when it is a
+//!   whole number of half cubic steps, which a volume holds (piece A103), and otherwise rounded
+//!   once to the nearest cubic step, a half up.
 //! - **The variable layer**: the faces down to its top follow the top as above, the faces below it
 //!   stay flat at their plain depths, and it fills between; a corner where it would be no
 //!   thickness is refused, naming the point there, or the corner when no point is there.
@@ -221,8 +223,7 @@ impl Shape {
     /// layers each hold the plan area times their thickness.
     ///
     /// # Errors
-    /// [`SlabError::AreaNotExact`]; those of [`Shape::depths`]; [`SlabError::OutOfRange`] when a
-    /// sum does not fit 128 bits.
+    /// Those of [`Shape::depths`]; [`SlabError::OutOfRange`] when a sum does not fit 128 bits.
     pub fn layer_volumes(&self, layers: &Layers) -> Result<Option<Vec<Volume>>, SlabError> {
         let plan_area = area(self.boundary())?;
         match self.depths(layers)? {
@@ -249,7 +250,8 @@ impl Shape {
 /// A shape-edited floor's layers' volumes: a layer that follows the top, the sum over its
 /// triangles of twice the plan area times its three corners' thicknesses, sixfold; the variable
 /// one, the same from its plain bottom up to the face over it; a layer below it, the plan area
-/// times its thickness. Each sixfold sum is rounded once to the nearest cubic step, a half up.
+/// times its thickness. Each sixfold sum is held exactly when it is a whole number of half cubic
+/// steps and otherwise rounded once to the nearest cubic step, a half up.
 fn edited_volumes(
     top: &Top,
     under: &[[Vec<Length>; 3]],
@@ -297,12 +299,18 @@ fn edited_volumes(
                 .and_then(|v| six.checked_add(v))
                 .ok_or(SlabError::OutOfRange)?;
         }
-        // The nearest whole number to six / 6, a half up: floor((six + 3) / 6).
-        let volume = six
-            .checked_add(3)
-            .and_then(|n| n.checked_div_euclid(6))
-            .ok_or(SlabError::OutOfRange)?;
-        out.push(Volume::from_cubic_steps(volume));
+        // six / 6 cubic steps is six / 3 half cubic steps: exact when 3 divides it (piece A103);
+        // otherwise the nearest whole number to six / 6, a half up: floor((six + 3) / 6).
+        let volume = if six.checked_rem(3) == Some(0) {
+            Volume::from_half_cubic_steps(six.checked_div(3).ok_or(SlabError::OutOfRange)?)
+        } else {
+            let whole = six
+                .checked_add(3)
+                .and_then(|n| n.checked_div_euclid(6))
+                .ok_or(SlabError::OutOfRange)?;
+            Volume::checked_from_cubic_steps(whole).ok_or(SlabError::OutOfRange)?
+        };
+        out.push(volume);
     }
     Ok(out)
 }

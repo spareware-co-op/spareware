@@ -28,6 +28,7 @@ use construct_params::Length;
 use construct_regen::pass_plan::{Documents, Kept, Outlines, box_of, boxes_meet};
 use construct_regen::read_memo::{Memo, Recording, Written};
 use construct_regen::wall_index::{Grid, Line};
+use construct_rooms::Span;
 use construct_walls::lines_meet;
 use kit_core::Id;
 use kit_store::memory::Memory;
@@ -365,21 +366,68 @@ async fn the_walls_kept_are_taken_only_where_regeneration_still_stands() {
 fn an_outline_the_room_search_refuses_is_known_for_it() {
     let mut outlines = Outlines::default();
     let level = Some(i("L-0"));
+    let on = i("L-0");
     let square = vec![[0, 0], [10 * MM, 0], [10 * MM, 10 * MM], [0, 10 * MM]];
-    outlines.set(&i("W-1"), level.clone(), Some(square));
-    outlines.set(&i("W-2"), level.clone(), None);
+    outlines.set(&i("W-1"), level.clone(), Some(square), None);
+    outlines.set(&i("W-2"), level.clone(), None, None);
     assert_eq!(outlines.count_on(level.as_ref()), 2);
-    assert!(!outlines.any_bad(level.as_ref()));
+    assert!(!outlines.any_bad_at(&on, None));
     // No area: the search refuses it.
     let flat = vec![[0, 0], [10 * MM, 0], [20 * MM, 0]];
-    outlines.set(&i("W-3"), level.clone(), Some(flat));
-    assert!(outlines.any_bad(level.as_ref()));
+    outlines.set(&i("W-3"), level.clone(), Some(flat), None);
+    assert!(outlines.any_bad_at(&on, None));
     outlines.forget(&i("W-3"));
-    assert!(!outlines.any_bad(level.as_ref()));
+    assert!(!outlines.any_bad_at(&on, None));
     assert_eq!(outlines.count_on(level.as_ref()), 1 + 1);
     let area = ([MM, MM], [2 * MM, 2 * MM]);
     assert_eq!(
-        outlines.near(level.as_ref(), area),
+        outlines.near_at(&on, None, area),
         BTreeSet::from([i("W-1")])
     );
+}
+
+/// Job 6.3c: a room reads the outlines that stand at its level's height whatever level they are
+/// based on, and an outline whose height is not read by its own level only; one the search
+/// refuses counts only for the rooms that read it.
+#[test]
+fn a_room_reads_what_stands_at_its_height_on_any_level() {
+    let mm = |v: i32| Length::from_mm(v);
+    let mut outlines = Outlines::default();
+    let (low, high) = (i("L-0"), i("L-1"));
+    let square = vec![[0, 0], [10 * MM, 0], [10 * MM, 10 * MM], [0, 10 * MM]];
+    // Based on L-0 and 6 m high: it stands at L-1's height, 3000 + 1200 mm.
+    let tall = Span::up(mm(0), mm(6000));
+    outlines.set(&i("W-tall"), Some(low.clone()), Some(square.clone()), tall);
+    // A 600 mm upstand on L-1 does not.
+    let upstand = Span::up(mm(3000), mm(600));
+    outlines.set(
+        &i("W-up"),
+        Some(high.clone()),
+        Some(square.clone()),
+        upstand,
+    );
+    // An old box wall on L-0, whose height is not read: L-0's rooms only.
+    outlines.set(&i("W-box"), Some(low.clone()), Some(square), None);
+    let area = ([MM, MM], [2 * MM, 2 * MM]);
+    let at_high = Some(mm(4200));
+    assert_eq!(
+        outlines.near_at(&high, at_high, area),
+        BTreeSet::from([i("W-tall")])
+    );
+    assert_eq!(
+        outlines
+            .outlined_at(&low, Some(mm(1200)))
+            .cloned()
+            .collect::<Vec<_>>(),
+        [i("W-box"), i("W-tall")]
+    );
+    let flat = vec![[0, 0], [10 * MM, 0], [20 * MM, 0]];
+    outlines.set(
+        &i("W-bad"),
+        Some(low.clone()),
+        Some(flat),
+        Span::up(mm(0), mm(2700)),
+    );
+    assert!(outlines.any_bad_at(&low, Some(mm(1200))));
+    assert!(!outlines.any_bad_at(&high, at_high));
 }

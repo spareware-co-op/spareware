@@ -1,9 +1,9 @@
 //! Reading what people type and showing values. All unit arithmetic is in whole numbers, in 128
 //! bits, with one rounding rule: half to even, as the geometry kernel rounds onto its grid
 //! (geometry architecture chapters 6 and 17). A typed length, area or volume is never rounded: it
-//! is a whole number of grid steps (square or cubic steps) exactly, or it is refused naming the
-//! nearest two that are. A typed angle rounds to the angle unit. A shown value rounds to its
-//! format's places and prints exactly that many.
+//! is a value of its kind exactly (a whole number of grid steps; a whole number of half square or
+//! half cubic steps), or it is refused naming the nearest two that are. A typed angle rounds to
+//! the angle unit. A shown value rounds to its format's places and prints exactly that many.
 
 use crate::definition::{Definition, Kind};
 use crate::error::ParamError;
@@ -169,21 +169,32 @@ fn numeric(def: &Definition, text: &str, units: &Units) -> Result<Value, ParamEr
                 let units = to_whole(top, 1, bottom).ok_or_else(out_of_range)?;
                 return Ok(Value::Angle(Angle::from_units(units)));
             }
+            let per = per_unit(kind);
+            let top = top.checked_mul(per).ok_or_else(out_of_range)?;
             let base = on_grid(def, text, unit, top, bottom)?;
             Ok(match kind {
                 Kind::Length => Value::Length(Length::from_steps(
                     i64::try_from(base).map_err(|_| out_of_range())?,
                 )),
-                Kind::Area => Value::Area(Area::from_square_steps(base)),
-                _ => Value::Volume(Volume::from_cubic_steps(base)),
+                Kind::Area => Value::Area(Area::from_half_square_steps(base)),
+                _ => Value::Volume(Volume::from_half_cubic_steps(base)),
             })
         }
     }
 }
 
-/// `top / bottom` stored units (grid steps, square or cubic steps) if it is a whole number of them
-/// that fits, typed in `unit`; otherwise [`ParamError::OffGrid`] naming the whole numbers either
-/// side, shown exactly in `unit`, or [`ParamError::OutOfRange`].
+/// How many of a kind's counted units make one of its stored units: two half square (cubic) steps
+/// to the square (cubic) step an area's (volume's) unit factor is in; one for anything else.
+const fn per_unit(kind: Kind) -> i128 {
+    match kind {
+        Kind::Area | Kind::Volume => 2,
+        _ => 1,
+    }
+}
+
+/// `top / bottom` counted units (grid steps, half square or half cubic steps) if it is a whole
+/// number of them that fits, typed in `unit`; otherwise [`ParamError::OffGrid`] naming the whole
+/// numbers either side, shown exactly in `unit`, or [`ParamError::OutOfRange`].
 fn on_grid(
     def: &Definition,
     text: &str,
@@ -210,6 +221,9 @@ fn on_grid(
         return Err(out_of_range());
     }
     let (num, den) = unit.factor().ok_or_else(out_of_range)?;
+    let num = num
+        .checked_mul(per_unit(def.kind()))
+        .ok_or_else(out_of_range)?;
     let show = |base: i128| -> Result<String, ParamError> {
         let n = base.checked_mul(den).ok_or_else(out_of_range)?;
         let number = exact_decimal(n, num).ok_or_else(out_of_range)?;
@@ -316,14 +330,17 @@ pub(crate) fn format(def: &Definition, value: &Value, units: &Units) -> Result<S
     let measured = |base: i128| -> Result<String, ParamError> {
         let format = units.format(value.kind()).ok_or_else(out_of_range)?;
         let (num, den) = format.unit.factor().ok_or_else(out_of_range)?;
+        let num = num
+            .checked_mul(per_unit(value.kind()))
+            .ok_or_else(out_of_range)?;
         let top = base.checked_mul(den).ok_or_else(out_of_range)?;
         let number = shown(top, num, format.places).ok_or_else(out_of_range)?;
         Ok(format!("{number}{}", format.unit.suffix()))
     };
     match value {
         Value::Length(v) => measured(i128::from(v.steps())),
-        Value::Area(v) => measured(v.square_steps()),
-        Value::Volume(v) => measured(v.cubic_steps()),
+        Value::Area(v) => measured(v.half_square_steps()),
+        Value::Volume(v) => measured(v.half_cubic_steps()),
         Value::Angle(v) => measured(i128::from(v.units())),
         Value::Slope(v) => {
             let format = units.format(Kind::Slope).ok_or_else(out_of_range)?;

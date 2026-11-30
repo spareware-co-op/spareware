@@ -1,5 +1,5 @@
 //! A document's sheets and viewports, with the rules a command checks before it writes one: a
-//! sheet number unique in the document without regard to case, a view on one sheet only, a
+//! sheet number unique in the document (compared exactly), a view on one sheet only, a
 //! viewport's centre on its paper, alignments to viewports of the same sheet and never in a loop.
 //! Reading a document's records never applies them, so an old document always reads: they bind
 //! what is written from now on.
@@ -20,7 +20,7 @@ pub struct Sheets {
 }
 
 fn same_number(a: &str, b: &str) -> bool {
-    a.to_lowercase() == b.to_lowercase()
+    a == b
 }
 
 impl Sheets {

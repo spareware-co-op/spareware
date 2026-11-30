@@ -1,7 +1,7 @@
 //! A document's grid lines and reference planes together: the rules that need to see them all.
 //!
 //! - A grid's name is unique among grids, and a reference plane's among reference planes (when it
-//!   has one), compared without regard to case ([`crate::same_name`]). The two are separate:
+//!   has one), compared exactly ([`crate::same_name`]). The two are separate:
 //!   grid `A` and a plane named `A` can both exist.
 //! - An ID is a grid's or a plane's, never both.
 //! - Reading a document ([`Datums::from_records`]) is strict about each record and does not
@@ -120,13 +120,13 @@ impl Datums {
         self.planes.get(id)
     }
 
-    /// The grid of that name, case aside.
+    /// The grid of that name, compared exactly.
     #[must_use]
     pub fn grid_named(&self, name: &str) -> Option<&Grid> {
         self.grids().into_iter().find(|g| same_name(g.name(), name))
     }
 
-    /// The reference plane of that name, case aside: how families and sketches will find a plane
+    /// The reference plane of that name, compared exactly: how families and sketches will find a plane
     /// to snap to.
     #[must_use]
     pub fn plane_named(&self, name: &str) -> Option<&ReferencePlane> {

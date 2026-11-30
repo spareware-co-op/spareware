@@ -40,10 +40,10 @@ pub fn clean_name(name: &str) -> Result<String, GridError> {
     Ok(name.to_owned())
 }
 
-/// Whether two names are one name: equal without regard to case.
+/// Whether two names are one name: equal exactly, so `Ea` and `EA` are two names.
 #[must_use]
 pub fn same_name(a: &str, b: &str) -> bool {
-    a.to_lowercase() == b.to_lowercase()
+    a == b
 }
 
 /// Adds one to a run of ASCII digits, keeping its width: `009` is `010`, `99` is `100`.
