@@ -536,8 +536,33 @@ async function loadPieces(model = C.model?.id, into = C.elements) {
   }
 }
 
+// A record is asked for by its hash after the entry that names it (or after a listing that names
+// it), and built here once it comes: the entries after that one can be applied first, a deletion
+// of the same piece among them. So the page notes the log number of the last change it applied to
+// each piece of each model, a deletion included, and a load that a later change has overtaken is
+// dropped: a piece deleted meanwhile stays deleted, and an older record never replaces a newer one
+// (a move applied meanwhile is not undone by it). The note is the model's, not one map's: a grid
+// or a plane this page does not hold yet is changed as any element is (its kind is known only once
+// its record is in), and its load is kept in the grids' map, so a note in one map would miss it.
+// (A curtain wall Anna deleted came back on a slow runner when the record of Ben's redo, asked
+// for before her delete, came after it.) Log numbers are a project's, so the notes are by project.
+const changedAt = new Map();
+const changesOf = (model) => `${C.project} ${model}`;
+
+/** Notes that this page applied a change of piece `id` of `model` at log number `seq`. */
+function noteChange(model, id, seq) {
+  const key = changesOf(model);
+  if (!changedAt.has(key)) changedAt.set(key, new Map());
+  const known = changedAt.get(key);
+  known.set(id, Math.max(known.get(id) ?? 0, seq));
+}
+
+/** Whether this page has applied a change of piece `id` of `model` after log number `seq`. */
+const overtaken = (model, id, seq) => (changedAt.get(changesOf(model))?.get(id) ?? 0) > seq;
+
 async function loadPiece(model, id, hash, seq, into, mine = false) {
   const record = await api(`${modelUrl(model)}/record/${hash}`);
+  if (overtaken(model, id, seq)) return;
   // A type or the parameter table has no place in the plan: the properties palette reads them.
   if (!hasShape(record)) return;
   if (late.isWorkshop(record)) {
@@ -551,6 +576,7 @@ async function loadPiece(model, id, hash, seq, into, mine = false) {
   if (host) Object.assign(host, { stale: true, touched: Math.max(host.touched ?? 0, seq) });
   const fill = await fillOf(model, record);
   const answer = await shapeFor(model, record, into, fill);
+  if (overtaken(model, id, seq)) return;
   seatNote(id, fill);
   // A hosted element is built as its wall seats it once the wall is here (`seatFamilies`): a
   // placed family turned to stand in it, anything in a wall at an angle with its seat.
@@ -612,6 +638,6 @@ async function followTheLevel() {
 export {
   ARC, LAYERED, STEPS_PER_MM, alongOn, applying, arcOf, around, buildHostAgain, buildOn, builderFor,
   compareCheckpoint, cutsIn, fillAgain, followTheLevel, fromStored, hostIdOf, hostOf, lineOf,
-  loadClaims, loadGeometry, loadLinks, loadPiece, loadPieces, nearestMm, onArc, outlineOf, partsOf,
-  placementOf, refill, seatAtAngle, shapeFor, steps, storedMm,
+  loadClaims, loadGeometry, loadLinks, loadPiece, loadPieces, nearestMm, noteChange, onArc, outlineOf,
+  overtaken, partsOf, placementOf, refill, seatAtAngle, shapeFor, steps, storedMm,
 };
