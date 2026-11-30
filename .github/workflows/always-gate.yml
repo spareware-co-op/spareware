@@ -39,8 +39,8 @@ name: All checks gate
 # it waits (the token's limit is 1000 an hour for the whole repository); the run prints its count.
 
 on:
-  pull_request_target:
-    branches: [main]
+  pull_request:
+    branches: [proof/gate3-base]
     types: [opened, reopened, synchronize, edited, ready_for_review, labeled, unlabeled]
   merge_group:
 
@@ -57,7 +57,7 @@ concurrency:
 jobs:
   gate:
     name: All checks pass
-    if: github.event_name == 'pull_request_target'
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 355
     steps:
