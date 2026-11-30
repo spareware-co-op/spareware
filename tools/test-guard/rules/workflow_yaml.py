@@ -7,7 +7,10 @@ runner has none) and compares the two structures, not the text:
   - `continue-on-error` newly true on a job or step;
   - a job or step newly given an `if` (a step that may now be skipped), or an `if` made false;
   - a check command taken out of a step's script (a line with test, clippy, lint, deny, audit, check or
-    verify), and `-D warnings` taken off a line;
+    verify), or kept with any word or argument of it removed or changed (`cargo test --workspace` to
+    `cargo test --lib`, `cargo deny check licenses bans` to `cargo deny check bans`, `-D warnings` taken
+    off); a line is the same command where its first two words are the same; lines continued with a
+    backslash are read as one;
   - a matrix value removed, or a matrix `exclude` grown;
   - a trigger removed, an entry removed from its `branches`, `paths` or `types`, a path filter put on a
     trigger that had none, or an entry added to `paths-ignore`, `branches-ignore` or `tags-ignore`.
@@ -21,6 +24,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 
 import yaml
 
@@ -72,19 +76,31 @@ def _falsy_if(value) -> bool:
     return isinstance(value, bool) and not value or (isinstance(value, str) and value.strip().strip("${} ").lower() == "false")
 
 
+def _logical_lines(run: str) -> list[str]:
+    """The script's lines with each backslash continuation joined to its line, spaces made single."""
+    return [norm(x) for x in run.replace("\\\r\n", " ").replace("\\\n", " ").splitlines()]
+
+
 def _lost_checks(old_run: str, new_run: str) -> list[str]:
-    old_lines = [norm(x) for x in old_run.splitlines()]
-    new_lines = [norm(x) for x in new_run.splitlines()]
+    old_lines = _logical_lines(old_run)
+    new_lines = _logical_lines(new_run)
     out = []
     for line in old_lines:
         if not line or line.startswith("#") or line in new_lines:
             continue
         if CHECK_WORD.search(line):
-            near = [n for n in new_lines if n.split()[:1] == line.split()[:1] and n.split()[1:2] == line.split()[1:2]]
-            if "-D warnings" in line and any("-D warnings" not in n for n in near) and near:
-                out.append(f"`-D warnings` taken off `{line[:120]}`")
-            elif not near:
+            words = line.split()
+            near = [n for n in new_lines if n.split()[: len(words[:2])] == words[:2]]
+            if not near:
                 out.append(f"`{line[:120]}` is gone")
+                continue
+            # The same command still there: any word of the old line the new one lacks is a check made
+            # narrower (`cargo test --workspace` to `cargo test --lib`, `deny check licenses bans` to
+            # `deny check bans`, `-D warnings` taken off). The new line that keeps most of the words is the one compared.
+            best = max(near, key=lambda n: sum((Counter(words) & Counter(n.split())).values()))
+            lost = list((Counter(words) - Counter(best.split())).elements())
+            if lost:
+                out.append(f"`{line[:120]}` lost {', '.join(f'`{w}`' for w in lost)} (now `{best[:120]}`)")
     return out
 
 

@@ -58,7 +58,7 @@ class Change:
 
     @property
     def is_workflow(self) -> bool:
-        return bool(re.match(r"^\.github/workflows/[^/]+\.ya?ml$", self.path))
+        return is_workflow_path(self.path)
 
     @property
     def is_test_path(self) -> bool:
@@ -126,6 +126,11 @@ def load_rules() -> None:
 
     for module in sorted(m.name for m in pkgutil.iter_modules(rules.__path__)):
         importlib.import_module(f"rules.{module}")
+
+
+def is_workflow_path(path: str) -> bool:
+    """Is this a workflow file, one GitHub reads (a file of .github/workflows/ ending .yml or .yaml)?"""
+    return bool(re.match(r"^\.github/workflows/[^/]+\.ya?ml$", path))
 
 
 def is_test_path(path: str) -> bool:

@@ -1,4 +1,6 @@
 {
-  "exit": 0,
-  "rules": []
+  "exit": 1,
+  "rules": [
+    "guard-changed"
+  ]
 }

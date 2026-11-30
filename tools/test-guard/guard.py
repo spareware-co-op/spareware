@@ -19,7 +19,9 @@ new file there and nothing else changes):
               loosened (Rust, JavaScript, Python, scripts, TOML, JSON registers)
   workflow    a job, step, check command, trigger path or matrix value removed; continue-on-error or an
               `if` put on a job or step
-  guard       a change to the guard itself
+  guard       a file of the guard itself added, changed, renamed or deleted (and any change to its workflow)
+  (also)      a workflow or test file renamed so that it is no longer read (ci.yml to ci.yml.off,
+              test_x.py to test_x.py.off) is reported like a deletion
 The "Test change:" line may be anywhere in the body; it needs at least three words saying why.
 
 What it does not catch is printed at the foot of every report (NOT_CAUGHT below).
@@ -28,12 +30,19 @@ Node with acorn (rules/lang_js.py, which names the variable that points at it).
 """
 from __future__ import annotations
 
-import argparse
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+# This folder goes LAST on the import path (Python puts a script's own folder first, so it is taken
+# out and put back at the end, before anything else is imported; `os` and `sys` are already loaded
+# when Python starts). A file added to this folder, named like a library module (yaml.py, json.py,
+# tomllib.py), is then never imported in the library's place; only `core` and `rules`, which no
+# library has in the job, are found here. A rule's own helper files belong inside rules/.
+HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path[:] = [p for p in sys.path if os.path.realpath(p or os.getcwd()) != HERE]
+sys.path.append(HERE)
 
+import argparse  # noqa: E402
 import core  # noqa: E402
 
 NOT_CAUGHT = [

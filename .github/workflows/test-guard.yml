@@ -9,10 +9,17 @@ name: Test guard
 # What the guard reads, and what it does not catch, is in tools/test-guard/guard.py (and printed at
 # the foot of every run summary). Its rules are files under tools/test-guard/rules/.
 #
-# The guard that judges a pull request is the one on the base branch, not the pull request's own copy,
-# so a pull request cannot loosen the guard and be judged by the loosened one in the same run; a change
-# to the guard or to this workflow is itself listed. Until the guard exists on the base branch (the
-# pull request that adds it) the job runs the pull request's copy and says so.
+# The guard's code that judges a pull request is the one on the base branch, not the pull request's own
+# copy, so a pull request cannot loosen the guard's code and be judged by the loosened one in the same
+# run; every change to the guard's files, and every change of any kind to this workflow file, is itself
+# listed and needs a "Test change:" line. Until the guard exists on the base branch (the pull request
+# that adds it) the job runs the pull request's copy and says so.
+#
+# This workflow file is the one thing that is NOT taken from the base branch: GitHub runs a workflow as
+# the pull request writes it, so a pull request that edits this file is run by its own edited copy, which
+# could take out the check that lists the change. The listing alone cannot stop that. This workflow
+# only becomes a hard gate when `Test changes are explained` is a required check on main (the owner's
+# setting in the repository's rules); until then a person must read any change to this file.
 #
 # Outside code, installed inside the job only, from the official registries, at exact versions:
 #   acorn 8.15.0 (MIT, npm): the JavaScript parser; the version tests/browser/package.json pins.

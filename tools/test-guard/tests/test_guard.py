@@ -138,6 +138,19 @@ class Expandable(unittest.TestCase):
         self.assertEqual(rules, ["extra-rule"], text)
         self.assertEqual(code, 1, text)
 
+    def test_a_new_file_named_like_a_library_module_does_not_shadow_it(self) -> None:
+        """A file added to the guard's folder (yaml.py, tomllib.py, difflib.py) must not be imported in the library's place."""
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp) / "guard"
+            shutil.copytree(GUARD_DIR, copy, ignore=shutil.ignore_patterns("tests", "__pycache__"))
+            for name in ("yaml", "tomllib", "difflib", "argparse"):
+                (copy / f"{name}.py").write_text("raise SystemExit('shadowed by a file of the guard folder')\n", encoding="utf-8")
+            repo = Path(tmp) / "repo"
+            base, head = build_repo(FIXTURES / "workflow_check_command_removed", repo)
+            code, rules, text = judge(repo, base, head, "", guard_dir=copy)
+        self.assertEqual(rules, ["workflow-check-removed"], text)
+        self.assertEqual(code, 1, text)
+
     def test_every_rule_file_registers_itself(self) -> None:
         core.load_rules()
         names = {r.name for r in core.RULES}
