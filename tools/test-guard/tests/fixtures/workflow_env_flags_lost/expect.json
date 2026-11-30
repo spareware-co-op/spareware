@@ -2,5 +2,8 @@
   "exit": 1,
   "rules": [
     "workflow-env-loosened"
+  ],
+  "says": [
+    "no longer sets lint `warnings` to deny"
   ]
 }

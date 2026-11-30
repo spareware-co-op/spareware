@@ -6,7 +6,9 @@ and `self.assertRaises(...)`, each as the parser writes it back (so spacing and 
 Marks that loosen a test: a decorator that skips it or expects it to fail (`skip`, `skipIf`,
 `skipUnless`, `xfail`, `expectedFailure`), a call of `pytest.skip`, `pytest.importorskip`,
 `pytest.xfail` or `self.skipTest` in its body, `raise unittest.SkipTest(...)`, and `__test__ = False` in
-its class (the runner then collects none of its tests). An assertion is "guarded" when it sits under
+its class (the runner then collects none of its tests). A name that starts with `test` and is bound by an
+assignment (`test_x = None`, `test_y = other`) is what the runner collects under that name: it is a test of
+its own, and one that rebinds a test defined above it (the runner then runs what the name holds now) is a mark. An assertion is "guarded" when it sits under
 `if`, `try` or a conditional expression.
 Depends on: core.py (registers itself as the reader of `.py`; a file is a test file by its path:
 a test_*.py name or a tests folder).
@@ -40,6 +42,7 @@ class _Reader(ast.NodeVisitor):
         self.current: Unit | None = None
         self.guard = 0
         self.not_collected: list[bool] = []
+        self.bound: dict[str, tuple[int, str]] = {}
 
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
         self.scope.append(node.name)
@@ -71,6 +74,22 @@ class _Reader(ast.NodeVisitor):
         self.units[name] = unit
 
     visit_AsyncFunctionDef = visit_FunctionDef  # type: ignore[assignment]
+
+    def _bind(self, targets: list[ast.expr], value: ast.AST | None, line: int) -> None:
+        if self.current is not None:
+            return
+        for target in targets:
+            if isinstance(target, ast.Name) and target.id.startswith("test"):
+                name = ".".join([*self.scope, target.id])
+                self.bound[name] = (line, ast.unparse(value) if value is not None else "")
+
+    def visit_Assign(self, node: ast.Assign) -> None:
+        self._bind(node.targets, node.value, node.lineno)
+        self.generic_visit(node)
+
+    def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
+        self._bind([node.target], node.value, node.lineno)
+        self.generic_visit(node)
 
     def _guarded(self, node: ast.AST) -> None:
         self.guard += 1
@@ -112,6 +131,11 @@ def read(text: str) -> dict[str, Unit]:
         raise ReadError(f"Python syntax error at line {why.lineno}") from why
     reader = _Reader()
     reader.visit(tree)
+    for name, (line, value) in reader.bound.items():
+        if name in reader.units:
+            reader.units[name].marks.add(f"`{name} = {value[:40]}` (the name is rebound after its definition)")
+        else:
+            reader.units[name] = Unit(name, line, fingerprint=hashlib.sha256(value.encode()).hexdigest())
     return reader.units
 
 

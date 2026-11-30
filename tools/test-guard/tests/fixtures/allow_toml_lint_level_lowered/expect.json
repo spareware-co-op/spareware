@@ -2,5 +2,8 @@
   "exit": 1,
   "rules": [
     "allow-grown"
+  ],
+  "says": [
+    "`lints.clippy.unwrap_used` went from `deny` to `warn`"
   ]
 }

@@ -215,7 +215,31 @@ def load_changes(repo: str, base: str, head: str) -> tuple[str, list[Change]]:
         old = None if status == "A" else _text(repo, merge_base, old_path)
         new = None if status == "D" else _text(repo, head, path)
         changes.append(Change(path, status, old_path, old, new))
+    _pair_manifests(changes)
     return merge_base, changes
+
+
+def _pair_manifests(changes: list[Change]) -> None:
+    """A deleted and an added Cargo.toml that git's rename detection did not pair: give the added one the deleted one's text.
+
+    A manifest moved to a new place and rewritten (below git's similarity) is not a new crate: its lints are
+    compared with what they were. One deleted and one added: they are paired. Several: each added one is
+    paired with the deleted one it is most like, if it is at least half alike. An added manifest with no
+    pair is new to the repository.
+    """
+    gone = [c for c in changes if c.status == "D" and c.old is not None and c.path.rsplit("/", 1)[-1] == "Cargo.toml"]
+    fresh = [c for c in changes if c.status == "A" and c.new is not None and c.path.rsplit("/", 1)[-1] == "Cargo.toml"]
+    for added in fresh:
+        if len(gone) == 1 and len(fresh) == 1:
+            added.old = gone[0].old
+            continue
+        best, score = None, 0.0
+        for old in gone:
+            ratio = difflib.SequenceMatcher(None, old.old or "", added.new or "", autojunk=False).ratio()
+            if ratio > score:
+                best, score = old, ratio
+        if best is not None and score >= 0.5:
+            added.old = best.old
 
 
 # ---- the pull request's reason ---------------------------------------------------------------

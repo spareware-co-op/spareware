@@ -2,5 +2,8 @@
   "exit": 1,
   "rules": [
     "workflow-check-removed"
+  ],
+  "says": [
+    "--exclude"
   ]
 }

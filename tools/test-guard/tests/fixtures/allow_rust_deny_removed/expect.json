@@ -2,5 +2,8 @@
   "exit": 1,
   "rules": [
     "allow-grown"
+  ],
+  "says": [
+    "`unsafe_code` was denied"
   ]
 }

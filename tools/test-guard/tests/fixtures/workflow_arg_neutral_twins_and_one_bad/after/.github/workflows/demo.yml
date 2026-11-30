@@ -1,0 +1,18 @@
+name: Demo
+on:
+  pull_request:
+    branches: [main]
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check it
+        run: |
+          npm install -g tool && npm test
+          cargo test -p one -p two
+          cargo test --workspace 2>&1 | grep -E ok
+          cargo nextest run -E 'test(a)' -E 'test(b)'
+          ctest -E a -E b

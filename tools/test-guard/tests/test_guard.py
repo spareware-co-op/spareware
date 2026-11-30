@@ -7,7 +7,8 @@ missing Node is a failure.
 
 Each folder of fixtures/ is one pull request: before/ is the base branch, after/ is the branch,
 expect.json says the exit code (0 passes, 1 fails) and the rules that must be listed, and may hold the
-pull request body. Each case is built into a real git repository in a temporary folder and judged by
+pull request body, texts that must be in the listed changes ("says": the reason, not only the rule) and texts
+that must not be ("says_not"). Each case is built into a real git repository in a temporary folder and judged by
 guard.py exactly as the workflow runs it.
 """
 from __future__ import annotations
@@ -93,6 +94,12 @@ def _make(case: Path):
             code, rules, text = judge(repo, base, head, expect.get("body", ""))
         self.assertEqual(rules, expect["rules"], text)
         self.assertEqual(code, expect["exit"], text)
+        # The reason, not only the rule: each text of "says" is in a listed change, and none of "says_not" is.
+        rows = "\n".join(line for line in text.splitlines() if re.match(r"^\| [a-z]", line))
+        for part in expect.get("says", []):
+            self.assertIn(part, rows, text)
+        for part in expect.get("says_not", []):
+            self.assertNotIn(part, rows, text)
 
     return run
 
