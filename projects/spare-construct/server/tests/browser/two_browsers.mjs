@@ -182,21 +182,32 @@ for (const journey of journeys.sort((a, b) => took(b) - took(a)).slice(0, 3)) {
   for (const d of busy.doing) console.log(`        page was in ${d.what} from +${rel(d.at)} ms for ${d.ms} ms`);
   for (const a of busy.asking) console.log(`        page asked ${a.path} from +${rel(a.at)} ms for ${a.ms} ms`);
 }
+check(
+  Math.max(...toBen, ...toAnna) < 200,
+  'every edit was drawn in the other browser in under 200 ms',
+);
 // The server works the whole document out for each read of the warnings, so a page keeps one read
 // on its way at a time: reads started at every pause in the edits piled up under load, each slower
-// than the last, and the edits arriving beside them were held back (issue 1405).
+// than the last, and the edits arriving beside them were held back (issue 1405). Checked after the
+// 200 ms verdict, so a failure here never hides it. Each page made reads (a page that made none
+// proves nothing), no two overlapped, and once its last read is over its list is the server's.
 for (const [who, page] of [['Ben', ben], ['Anna', anna]]) {
   const asks = await page.evaluate(() =>
     window.spare.asking.filter((a) => a.path.endsWith('/warnings')).map((a) => [a.at, a.ms]),
   );
   console.log(`      ${who}'s page read the warnings ${asks.length} times: ${asks.map(([, ms]) => ms).join(' ')} ms`);
-  const overlap = asks.some(([at, ms], k) => k > 0 && at < asks[k - 1][0] + asks[k - 1][1]);
+  check(asks.length > 0, `${who}'s page read the warnings`);
+  const overlap = asks.some(([at], k) => k > 0 && at < asks[k - 1][0] + asks[k - 1][1]);
   check(!overlap, `${who}'s page never had two reads of the warnings on their way at once`);
+  await page.waitForFunction(() => window.spare.warningsSettled());
+  const agree = await page.evaluate(async () => {
+    const c = window.spare;
+    const server = await fetch(`/api/projects/${c.project}/models/${c.model.id}/warnings`).then((r) => r.json());
+    const ids = (list) => JSON.stringify((list ?? []).map((w) => w.identity));
+    return ids(server.warnings) === ids(c.warnings);
+  });
+  check(agree, `${who}'s list of the warnings is the server's once its reads are over`);
 }
-check(
-  Math.max(...toBen, ...toAnna) < 200,
-  'every edit was drawn in the other browser in under 200 ms',
-);
 
 if (process.env.CPU_THROTTLE_LATE) {
   for (const session of slowable) {
@@ -8974,6 +8985,70 @@ await until(gridNames, (names) => !names.includes('EA') && names.includes('Ea'),
 await ben.locator('#qat [data-act="stackredo"]:not([aria-disabled="true"])').click();
 await until(gridNames, (names) => names.includes('EA') && names.includes('Ea'), 'the redo puts grid EA back');
 pass('undo and redo of grid EA leave Ea alone');
+
+console.log('\n   A read of the warnings that never answers, or fails, is asked again');
+{
+// A read that hangs is given up after the page's limit and asked again; a read that fails is asked
+// once more and then left until the next entry, never in a loop. Either way the page ends with the
+// server's list and takes the next read.
+const wrUrl = '**/models/arch-model/warnings';
+const wrOk = () =>
+  anna.evaluate(() => window.spare.asking.filter((a) => a.path.endsWith('/warnings') && a.status === 200).length);
+const wrAgree = () =>
+  anna.evaluate(async () => {
+    const c = window.spare;
+    const server = await fetch(`/api/projects/${c.project}/models/${c.model.id}/warnings`).then((r) => r.json());
+    const ids = (list) => JSON.stringify((list ?? []).map((w) => w.identity));
+    return ids(server.warnings) === ids(c.warnings);
+  });
+let wrGrid = 0;
+const wrEdit = async () => {
+  wrGrid += 1;
+  await ben.evaluate(
+    (n) => window.spare.edit('grid.create', { grid: `G-wr${n}`, name: `Wr${n}`, x0: `${30000 + 1000 * n}`, y0: '0', x1: `${30000 + 1000 * n}`, y1: '5000' }),
+    wrGrid,
+  );
+  await ben.waitForFunction(() => window.spare.pending.length === 0);
+};
+await anna.waitForFunction(() => window.spare.warningsSettled());
+await anna.evaluate(() => {
+  window.spare.warnLimitMs = 600;
+});
+
+let wrHung = 0;
+await anna.route(wrUrl, () => {
+  wrHung += 1; // never answered: the page must give it up and ask again
+});
+const wrBefore = await wrOk();
+await wrEdit();
+await until(async () => wrHung, (n) => n >= 1, 'the page asks for the warnings and the request reaches the route');
+check(wrHung === 1, 'a read of the warnings that never answers is on its way');
+await anna.unroute(wrUrl);
+await anna.waitForFunction(() => window.spare.warningsSettled(), null, { timeout: 15000 });
+check((await wrOk()) > wrBefore, 'it is given up and asked again, and the second read is answered');
+check(await wrAgree(), "and Anna's list is the server's");
+
+let wrFailed = 0;
+await anna.route(wrUrl, (route) => {
+  wrFailed += 1;
+  return route.abort();
+});
+await wrEdit();
+await anna.waitForFunction(() => window.spare.warnFailed > 0, null, { timeout: 15000 });
+await anna.waitForFunction(() => window.spare.warningsSettled(), null, { timeout: 15000 });
+check(wrFailed === 2, `a read that fails is asked once more and no more (asked ${wrFailed} times)`);
+await anna.waitForTimeout(3000);
+check(wrFailed === 2, 'and the page does not go on asking while the failures last');
+await anna.unroute(wrUrl);
+const wrMid = await wrOk();
+await wrEdit();
+await anna.waitForFunction(() => window.spare.warningsSettled(), null, { timeout: 15000 });
+check((await wrOk()) > wrMid, 'the next entry makes it read again');
+check(await wrAgree(), "and Anna's list is the server's again");
+await anna.evaluate(() => {
+  window.spare.warnLimitMs = 20000;
+});
+}
 
 await browser.close();
 console.log('\nThe browser checks passed.');

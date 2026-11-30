@@ -17,14 +17,31 @@ import { plural } from '../../core/problems.js';
 
 C.warnings = null; // the open model's warnings as the server lists them; null until they come
 C.warnSeq = 0; // goes up with each read, so an old answer is not kept
-C.warnTimer = null;
+C.warnTimer = null; // the timer of the read that is due, or null when none is
 C.warnReading = false; // a read is on its way: there is never a second, so edits cannot pile reads up on the server
-C.warnAgain = false; // an entry came while it was: one more read follows it
+C.warnAgain = false; // an entry came while it was, or it failed: one more read follows it
+C.warnFailed = 0; // reads in a row that failed; one more is tried, then the page waits for the next entry
+C.warnLimitMs = 20000; // a read that has not answered by then is given up (its request is aborted) and tried again
+const RETRY_MS = 1000;
+const RETRIES = 1;
+
+/** True when no read is on its way or due. */
+C.warningsSettled = () => !C.warnReading && !C.warnAgain && C.warnTimer === null;
+
+function readLater(ms) {
+  clearTimeout(C.warnTimer);
+  C.warnTimer = setTimeout(() => {
+    C.warnTimer = null;
+    loadWarnings();
+  }, ms);
+}
 
 /**
  * Reads the model's warnings and draws the count and the list. The server works the whole document
  * out for each read, so one runs at a time: under load, reads started on every pause in the edits
  * piled up behind each other, each slower than the last, and held back the edits arriving beside them.
+ * A read that fails or does not answer in time (`C.warnLimitMs`) frees the page to read again: once
+ * more after a second, then never until the next entry, so a server that is down is not asked in a loop.
  */
 async function loadWarnings() {
   if (!C.model) return;
@@ -33,33 +50,39 @@ async function loadWarnings() {
     return;
   }
   C.warnReading = true;
+  let answered = false;
   try {
-    await readWarnings();
+    answered = await readWarnings();
   } finally {
     C.warnReading = false;
+    if (answered) C.warnFailed = 0;
+    else if (C.warnFailed < RETRIES) {
+      C.warnFailed += 1;
+      C.warnAgain = true;
+    }
     if (C.warnAgain) {
       C.warnAgain = false;
-      clearTimeout(C.warnTimer);
-      C.warnTimer = setTimeout(loadWarnings, 100);
+      readLater(answered ? 100 : RETRY_MS);
     }
   }
 }
 
+/** True when the read is over with nothing owed: answered, or no longer wanted; false when it failed. */
 async function readWarnings() {
-  if (!C.model) return;
+  if (!C.model) return true;
   const model = C.model.id;
   C.warnSeq += 1;
   const seq = C.warnSeq;
   let answer;
   try {
-    answer = await api(`${modelUrl(model)}/warnings`);
+    answer = await api(`${modelUrl(model)}/warnings`, { signal: AbortSignal.timeout(C.warnLimitMs) });
   } catch {
-    return;
+    return false;
   }
-  if (C.model?.id !== model || seq !== C.warnSeq) return;
+  if (C.model?.id !== model || seq !== C.warnSeq) return true;
   const same = JSON.stringify(C.warnings) === JSON.stringify(answer.warnings);
   C.warnings = answer.warnings;
-  if (same) return;
+  if (same) return true;
   spent('warnings-draw', () => {
     statusBar();
     // Only the Warnings part is drawn again, never the whole browser: a person may be typing in it.
@@ -67,13 +90,14 @@ async function readWarnings() {
     if (part) part.innerHTML = warningsList();
     else drawBrowser();
   });
+  return true;
 }
 
 /** An entry of the log arrived for the open model: read the list again once the entries arriving together have come. */
 function warningsChanged(entry) {
   if (/^element\.(claim|release)$/.test(entry.cmd)) return;
-  clearTimeout(C.warnTimer);
-  C.warnTimer = setTimeout(loadWarnings, 100);
+  C.warnFailed = 0;
+  readLater(100);
 }
 
 /** The count, always in the status bar: a button that shows the list. */

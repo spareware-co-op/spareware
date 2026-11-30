@@ -46,6 +46,7 @@ function forgetTheOpenModel() {
   C.warnings = null;
   C.warnSeq += 1;
   clearTimeout(C.warnTimer);
+  C.warnTimer = null;
   C.schedules = C.sched = C.scheduleCategories = null;
   clearTimeout(C.schedulesTimer);
   C.problems.clear();

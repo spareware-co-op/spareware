@@ -2887,35 +2887,42 @@ async fn the_warnings_view_lists_a_room_not_enclosed_and_walls_that_overlap() {
     assert_eq!(warning_identities(s, &project, &model).await, base);
 }
 
-/// Pages asking for a model's warnings together get the one list the document has, the same as one
-/// asking alone, and an edit made between two asks is in the second answer (the server works the
-/// list out once for the log head it finds, then hands that answer to whoever asks at that head).
+/// Pages asking for a model's warnings together get the one list the document has, worked out once
+/// for the log head they find (counted: four asks together are one working out, not four), the same
+/// list a single ask gives. A list is kept for its own model: another model of the project, asked at
+/// the same head, is worked out for itself and neither list is taken for the other. An edit, and an
+/// undo, move the head, so the next ask is worked out again and follows them.
 #[tokio::test(flavor = "multi_thread")]
 async fn warnings_asked_together_agree_and_follow_an_edit() {
     let stack = seeded().await;
     let s = &stack.service;
-    let (anna, project, model) = (i("anna"), i("example-1"), i("arch-model"));
-    let alone = warning_identities(s, &project, &model).await;
-    let (one, two, three, four) = tokio::join!(
-        s.warnings(&anna, &project, &model),
-        s.warnings(&anna, &project, &model),
-        s.warnings(&anna, &project, &model),
-        s.warnings(&anna, &project, &model),
-    );
-    for view in [one, two, three, four] {
-        let ids: Vec<String> = view
-            .unwrap()
+    let (anna, project) = (i("anna"), i("example-1"));
+    let (arch, interiors) = (i("arch-model"), i("interiors-model"));
+    let edit = |cmd: &'static str, args: Value| {
+        let (s, anna, project, arch) = (s, &anna, &project, &arch);
+        async move { s.edit(anna, project, arch, cmd, args).await.unwrap() }
+    };
+    let ids = |view: Result<construct_api::cloud::warnings::WarningsView, Refusal>| -> Vec<String> {
+        view.unwrap()
             .warnings
             .into_iter()
             .map(|w| w.identity)
-            .collect();
-        assert_eq!(ids, alone);
-    }
-    // An edit moves the head: the next ask is worked out again, not answered from before.
-    let edit = |cmd: &'static str, args: Value| {
-        let (s, anna, project, model) = (s, &anna, &project, &model);
-        async move { s.edit(anna, project, model, cmd, args).await.unwrap() }
+            .collect()
     };
+    let room = "room.not_enclosed|R-900".to_owned();
+
+    // The first ask works the list out; a second at the same head is answered from it.
+    let start = s.warnings_worked_out();
+    let base = warning_identities(s, &project, &arch).await;
+    assert_eq!(s.warnings_worked_out(), start + 1);
+    assert_eq!(warning_identities(s, &project, &arch).await, base);
+    assert_eq!(
+        s.warnings_worked_out(),
+        start + 1,
+        "the same head is answered from the kept list"
+    );
+
+    // An edit moves the head; four asks together then make one working out, and all agree.
     edit(
         "room.place",
         json!({ "element": "R-900", "name": "Studio", "number": "101", "level": "1",
@@ -2923,12 +2930,46 @@ async fn warnings_asked_together_agree_and_follow_an_edit() {
     )
     .await;
     edit("element.delete", json!({ "element": "W-103" })).await;
-    let after = warning_identities(s, &project, &model).await;
-    assert!(
-        after.contains(&"room.not_enclosed|R-900".to_owned()),
-        "{after:?}"
+    let (one, two, three, four) = tokio::join!(
+        s.warnings(&anna, &project, &arch),
+        s.warnings(&anna, &project, &arch),
+        s.warnings(&anna, &project, &arch),
+        s.warnings(&anna, &project, &arch),
     );
-    assert_eq!(warning_identities(s, &project, &model).await, after);
+    let open = ids(one);
+    assert!(open.contains(&room), "{open:?}");
+    for view in [two, three, four] {
+        assert_eq!(ids(view), open);
+    }
+    assert_eq!(
+        s.warnings_worked_out(),
+        start + 2,
+        "four asks together are one working out"
+    );
+
+    // Another model of the same project at the same head is worked out for itself, and asking it
+    // neither answers for the first nor throws the first's kept list away.
+    let other = ids(s.warnings(&anna, &project, &interiors).await);
+    assert_eq!(s.warnings_worked_out(), start + 3);
+    assert!(!other.contains(&room), "{other:?}");
+    assert_eq!(warning_identities(s, &project, &arch).await, open);
+    assert_eq!(ids(s.warnings(&anna, &project, &interiors).await), other);
+    assert_eq!(
+        s.warnings_worked_out(),
+        start + 3,
+        "each model's list is kept for its own model"
+    );
+
+    // An undo moves the head too: the wall is back and the room's warning leaves the next answer.
+    edit("edit.undo", json!({})).await;
+    let undone = warning_identities(s, &project, &arch).await;
+    assert!(!undone.contains(&room), "{undone:?}");
+    assert_eq!(s.warnings_worked_out(), start + 4);
+    assert_eq!(warning_identities(s, &project, &arch).await, undone);
+    assert_eq!(s.warnings_worked_out(), start + 4);
+    edit("edit.redo", json!({})).await;
+    assert_eq!(warning_identities(s, &project, &arch).await, open);
+    assert_eq!(s.warnings_worked_out(), start + 5);
 }
 
 /// The page's schedules: made and changed through the log by whoever may edit the model, read by

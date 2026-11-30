@@ -37,6 +37,7 @@ use kit_sync::{Clock, Orderer, Orderers, Reply, read_log};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use thiserror::Error;
 
@@ -437,6 +438,9 @@ pub struct Service<K: Kv, F: FileStore> {
     regenerating: Mutex<HashSet<Id>>,
     /// Each model's warnings as last worked out, with the log head they were worked out at.
     warned: Mutex<HashMap<(Id, Id), Warned>>,
+    /// How many times a model's warnings have been worked out from the document (a read answered
+    /// from the kept list is not one), so a test can tell a reused list from a recomputed one.
+    warnings_worked_out: AtomicU64,
     /// What draws a view's plan; none on a server built without the geometry kernel.
     drawer: Option<Arc<dyn Drawer>>,
     /// Reports of problems and feedback, kept apart from every project (piece A100).
@@ -475,6 +479,7 @@ impl<K: Kv, F: FileStore> Service<K, F> {
             regen: Arc::new(regen),
             regenerating: Mutex::new(HashSet::new()),
             warned: Mutex::new(HashMap::new()),
+            warnings_worked_out: AtomicU64::new(0),
             drawer: None,
             reports,
             metrics: None,
@@ -1323,8 +1328,15 @@ impl<K: Kv, F: FileStore> Service<K, F> {
             return Ok(view.clone());
         }
         let view = cloud::warnings::read_warnings(&mut snapshot, project, model).await?;
+        self.warnings_worked_out.fetch_add(1, Ordering::Relaxed);
         *last = Some((head, view.clone()));
         Ok(view)
+    }
+
+    /// How many times a model's warnings have been worked out from the document since this
+    /// service began; a read answered from the kept list does not count.
+    pub fn warnings_worked_out(&self) -> u64 {
+        self.warnings_worked_out.load(Ordering::Relaxed)
     }
 
     /// The recipe an element is built from now, each argument that reads a record filled (its
