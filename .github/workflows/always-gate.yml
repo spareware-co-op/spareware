@@ -5,8 +5,10 @@ name: All checks gate
 # It waits for the others: it does not pass while any workflow run, job or status of the commit is still
 # going, nor in the first moments after the pull request is opened or pushed to, before every workflow
 # has started (it waits until nothing new has appeared for 90 seconds). A failed check fails it at once.
-# It reads what ran, instead of keeping a list, so a workflow that a path filter or a label kept away is
-# not waited for, and a workflow added later is covered with no edit here. Which results count, and how a
+# It reads what ran, so a workflow that a path filter or a label kept away is not waited for, and a workflow
+# added later is covered with no edit here. The workflows that run on every pull request are listed in
+# tools/always-gate/required.json (the base branch's copy): each must have run and passed, so a pull request
+# cannot make them vanish; zero checks is a failure. Which results count, and how a
 # cancelled duplicate or a test guard failure replaced by a newer run is read, is in
 # tools/always-gate/gate.py (the same rules as the script that lands a green pull request, a little stricter
 # about what is newer). The script's own tests are in always-gate-tests.yml, a workflow like any other, which
@@ -35,8 +37,9 @@ name: All checks gate
 # the runner's own `gh`.
 #
 # The job's waiting is bounded: it gives up and fails after 340 minutes (the job's limit is 355). Each new
-# event on a pull request cancels the earlier run of this workflow. It reads about 30 requests an hour while
-# it waits (the token's limit is 1000 an hour for the whole repository); the run prints its count.
+# event on a pull request cancels the earlier run of this workflow. It reads about 36 requests in the first
+# hour and 12 an hour after while it waits (the token's limit is 1000 an hour for the whole repository, shared by
+# every pull request); the run prints its count.
 
 on:
   pull_request_target:

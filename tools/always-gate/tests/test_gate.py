@@ -7,6 +7,7 @@ case; its own run and check run must never count.
 from __future__ import annotations
 
 import json
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -94,23 +95,14 @@ class Verdicts(unittest.TestCase):
         self.assertTrue(v)
         self.assertEqual((v.passed, v.failed, v.pending), (0, [], []))
 
-    def test_the_gates_own_tests_are_judged_like_any_other_check(self) -> None:
-        # The gate's workflow also holds the job that tests the gate: it is not the gate, so it counts.
-        mine = run(100, "All checks", GATE_WORKFLOW, "in_progress", None)
-        failing = self.judge(check(1001, "The gate's own tests", mine, conclusion="failure"))
-        self.assertEqual(failing.failed, ["All checks: The gate's own tests (failure)"])
-        running = self.judge(check(1001, "The gate's own tests", mine, "in_progress"))
-        self.assertTrue(running.pending)
-        self.assertTrue(self.judge(check(1001, "The gate's own tests", mine)))
-
-    def test_an_older_run_of_the_gate_workflow_is_set_aside_when_this_runs_tests_pass(self) -> None:
+    def test_an_older_run_of_the_gate_workflow_is_set_aside_when_this_runs_other_job_passes(self) -> None:
         older = run(90, "All checks", GATE_WORKFLOW, "completed", "cancelled")
         mine = run(100, "All checks", GATE_WORKFLOW, "in_progress", None)
         v = gate.judge(
             Snapshot(
                 [older, mine],
-                [check(900, GATE_JOB, older, conclusion="cancelled"), check(901, "The gate's own tests", older, conclusion="cancelled"),
-                 check(1000, GATE_JOB, mine, "in_progress"), check(1001, "The gate's own tests", mine)],
+                [check(900, GATE_JOB, older, conclusion="cancelled"), check(901, "Another job", older, conclusion="cancelled"),
+                 check(1000, GATE_JOB, mine, "in_progress"), check(1001, "Another job", mine)],
                 [],
             ),
             OWN,
@@ -255,6 +247,106 @@ class Verdicts(unittest.TestCase):
         v = self.judge(a, b, check(2000, "Test changes are explained", a, conclusion="failure"), check(2001, "Test changes are explained", b))
         self.assertTrue(v)
 
+    def test_a_guard_failure_followed_by_a_newer_skipped_or_neutral_run_stays_a_failure(self) -> None:
+        for conclusion in ("skipped", "neutral"):
+            a = run(200, "Test guard", 4, conclusion="failure")
+            b = run(201, "Test guard", 4, conclusion=conclusion)
+            v = self.judge(a, b, check(2000, "Test changes are explained", a, conclusion="failure"), check(2001, "Test changes are explained", b, conclusion=conclusion))
+            self.assertEqual(len(v.failed), 1, conclusion)
+
+    def test_an_earlier_gate_run_cancelled_before_it_had_a_job_is_replaced_by_the_current_run(self) -> None:
+        # Concurrency cancelled the earlier run of the gate's workflow at once: it has no job. The current gate run
+        # is newer than it, though `runs` leaves the current run out.
+        earlier = run(90, "All checks", GATE_WORKFLOW, "completed", "cancelled")
+        mine = run(100, "All checks", GATE_WORKFLOW, "in_progress", None)
+        v = gate.judge(Snapshot([earlier, mine], [check(1000, GATE_JOB, mine, "in_progress")], []), OWN)
+        self.assertTrue(v, (v.failed, v.pending))
+        self.assertEqual(len(v.ignored), 1)
+
+    def test_a_cancelled_run_with_no_job_and_no_newer_run_still_fails(self) -> None:
+        older = run(900, "All checks", GATE_WORKFLOW, "completed", "cancelled", created="00000001")
+        mine = run(100, "All checks", GATE_WORKFLOW, "in_progress", None, created="00000002")
+        # `mine` is newer than `older` by creation time, so this is replaced...
+        self.assertTrue(gate.judge(Snapshot([older, mine], [check(1000, GATE_JOB, mine, "in_progress")], []), OWN))
+        # ...but a cancelled run NEWER than the current run, with nothing newer after it, is a failure.
+        newer = run(901, "All checks", GATE_WORKFLOW, "completed", "cancelled", created="00000003")
+        v = gate.judge(Snapshot([mine, newer], [check(1000, GATE_JOB, mine, "in_progress")], []), OWN)
+        self.assertEqual(len(v.failed), 1)
+
+    def test_a_run_waiting_for_approval_is_waited_for_not_failed(self) -> None:
+        v = self.judge(run(200, "Kernel", 2, conclusion="action_required"))
+        self.assertFalse(v.failed)
+        self.assertEqual(v.pending, ["Kernel (workflow run waiting for approval)"])
+
+    def test_a_check_of_another_workflow_with_the_gates_own_name_fails(self) -> None:
+        other = run(200, "Something else", 9)
+        v = self.judge(other, check(2000, GATE_JOB, other))
+        self.assertEqual(len(v.failed), 1)
+        self.assertIn("the gate's own name", v.failed[0])
+        v = self.judge(check(3000, GATE_JOB, None))  # from no workflow at all
+        self.assertEqual(len(v.failed), 1)
+
+    def test_the_gates_own_name_in_its_own_workflow_is_not_a_clash(self) -> None:
+        older = run(90, "All checks", GATE_WORKFLOW, "completed", "success")
+        self.assertTrue(self.judge(older, check(900, GATE_JOB, older)))
+
+    def test_names_from_a_pull_request_cannot_start_a_command_or_break_a_line(self) -> None:
+        evil = "x\n::add-mask::secret\r\n::set-output name=a::b 100% %0A `code` <b>"
+        kernel = run(200, evil, 2)
+        v = self.judge(kernel, check(2000, evil, kernel, conclusion="failure"), Status(evil, "failure"))
+        lines = []
+        for item in v.failed:
+            lines.append(gate.annotation("error", item))
+        text = gate.summary(v, 1)
+        for line in lines + text.splitlines():
+            self.assertNotIn("\r", line)
+        for line in lines:
+            self.assertTrue(line.startswith("::error::") and "\n" not in line, line)
+            self.assertNotIn("\n::", line)
+            self.assertIn("%25", line)  # the % of "100%" is escaped
+        for line in text.splitlines():
+            self.assertFalse(line.startswith("::"), line)
+        for item in v.failed:
+            self.assertNotIn("\n", item)
+        self.assertNotIn("`code`", text)  # a backtick cannot end the code span
+
+    def test_a_log_line_with_a_name_in_it_is_one_line(self) -> None:
+        evil = "x\n::stop-commands::abc"
+        kernel = run(200, "Kernel", 2, "in_progress", None)
+        lines: list[str] = []
+        clock = Clock()
+        code, _ = gate.wait(
+            lambda: snap(kernel, check(2000, evil, kernel, "in_progress")),
+            lambda: [],
+            OWN, 90, 30, 60, clock.now, clock.sleep, lines.append,
+        )
+        self.assertEqual(code, 1)
+        for line in lines:
+            self.assertEqual(len(line.splitlines()), 1, line)
+            self.assertFalse(line.startswith("::stop-commands"), line)
+
+    def test_required_jobs(self) -> None:
+        need = [gate.Required("Sign-off", "Every commit is signed off"), gate.Required("Kernel", "Kernel checks pass")]
+        signoff = run(200, "Sign-off", 5)
+        kernel = run(201, "Kernel", 2)
+        ok = snap(signoff, check(2000, "Every commit is signed off", signoff), kernel, check(2010, "Kernel checks pass", kernel))
+        self.assertEqual(gate.check_required(ok, OWN, need), [])
+        # one never ran
+        gone = snap(signoff, check(2000, "Every commit is signed off", signoff))
+        self.assertEqual(len(gate.check_required(gone, OWN, need)), 1)
+        # skipped is not a pass for a required job (a pull request made its `if` false)
+        skipped = snap(signoff, check(2000, "Every commit is signed off", signoff, conclusion="skipped"), kernel, check(2010, "Kernel checks pass", kernel))
+        self.assertEqual(len(gate.check_required(skipped, OWN, need)), 1)
+        # a job of that name in another workflow does not count
+        fake = run(202, "Not Kernel", 8)
+        decoy = snap(signoff, check(2000, "Every commit is signed off", signoff), fake, check(2020, "Kernel checks pass", fake))
+        self.assertEqual(len(gate.check_required(decoy, OWN, need)), 1)
+        # the newest run decides: an old success does not hide a newer skip
+        old = run(190, "Kernel", 2)
+        new = run(210, "Kernel", 2, conclusion="skipped")
+        newest_skipped = snap(signoff, check(2000, "Every commit is signed off", signoff), old, new, check(1900, "Kernel checks pass", old), check(2100, "Kernel checks pass", new, conclusion="skipped"))
+        self.assertEqual(len(gate.check_required(newest_skipped, OWN, need)), 1)
+
     def test_guard_failure_is_forgiven_by_a_newer_guard_pass(self) -> None:
         a = run(200, "Test guard", 4, conclusion="failure")
         b = run(201, "Test guard", 4)
@@ -297,7 +389,7 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(len(v.pending), 1)
 
     def test_run_that_could_not_start_fails(self) -> None:
-        for conclusion in ("startup_failure", "failure", "action_required", "timed_out"):
+        for conclusion in ("startup_failure", "failure", "timed_out"):
             v = self.judge(run(200, "Broken", 7, conclusion=conclusion))
             self.assertEqual(len(v.failed), 1, conclusion)
 
@@ -370,10 +462,11 @@ class Waiting(unittest.TestCase):
         self.assertEqual(code, 0, lines)
         self.assertLessEqual(seconds, 130)
 
-    def test_nothing_else_ran(self) -> None:
+    def test_nothing_else_ran_is_a_failure(self) -> None:
+        # A pull request that makes every other workflow vanish (or a conflicting one, which gets only the gate).
         code, lines, _, _ = wait_over([snap()])
-        self.assertEqual(code, 0)
-        self.assertTrue(any("No other check ran" in l for l in lines))
+        self.assertEqual(code, 1, lines)
+        self.assertTrue(any("nothing to pass" in line for line in lines), lines)
 
     def test_a_new_check_inside_the_quiet_time_restarts_it(self) -> None:
         a = run(200, "Kernel", 2)
@@ -397,7 +490,7 @@ class Waiting(unittest.TestCase):
         self.assertLess(seconds, 40 * 60)
 
     def test_a_long_wait_looks_less_often(self) -> None:
-        self.assertEqual([gate.poll_after(t, 30) for t in (0, 119, 120, 599, 600, 1799, 1800, 20000)], [30, 30, 60, 60, 180, 180, 240, 240])
+        self.assertEqual([gate.poll_after(t, 30) for t in (0, 119, 120, 599, 600, 3599, 3600, 20000)], [30, 30, 120, 120, 300, 300, 600, 600])
 
     def test_errors_do_not_add_up_across_good_looks(self) -> None:
         kernel = run(200, "Kernel", 2, "in_progress", None)
@@ -430,10 +523,10 @@ class Waiting(unittest.TestCase):
         self.assertEqual(code, 1)  # it gave up at the end of its time: it never passed
         self.assertEqual(len(paths) % 2, 0)
         per_hour = [sum(1 for t in stamps if h * 3600 <= t < (h + 1) * 3600) for h in range(6)]
-        self.assertLessEqual(per_hour[0], 80, per_hour)
+        self.assertLessEqual(per_hour[0], 40, per_hour)  # 18 looks of 2 requests
         for hour in per_hour[1:]:
-            self.assertLessEqual(hour, 35, per_hour)
-        self.assertLessEqual(sum(per_hour), 250, per_hour)
+            self.assertLessEqual(hour, 13, per_hour)  # 6 looks of 2 requests
+        self.assertLessEqual(sum(per_hour), 100, per_hour)
 
     def test_a_quick_pass_costs_few_requests(self) -> None:
         kernel = run(200, "Kernel", 2)
@@ -481,6 +574,55 @@ class Waiting(unittest.TestCase):
         b = run(201, "Variants", 6, conclusion="skipped")
         code, lines, _, _ = wait_over([snap(a, b, check(2000, "Native", a, conclusion="cancelled"), check(2001, "Native", b, conclusion="skipped"))])
         self.assertEqual(code, 0, lines)
+
+
+    def test_a_required_job_that_never_ran_fails_the_gate(self) -> None:
+        # Everything that ran passed, but the pull request made the sign-off workflow vanish.
+        kernel = run(200, "Kernel", 2)
+        need = [gate.Required("Sign-off", "Every commit is signed off")]
+        done = snap(kernel, check(2000, "Tests", kernel))
+        clock = Clock()
+        lines: list[str] = []
+        code, _ = gate.wait(lambda: Snapshot(done.runs, done.checks, []), lambda: [], OWN, 90, 30, 3600, clock.now, clock.sleep, lines.append, required=need)
+        self.assertEqual(code, 1, lines)
+        self.assertTrue(any("required on every pull request" in line for line in lines), lines)
+        # With it present and passing, the same snapshot passes.
+        signoff = run(201, "Sign-off", 5)
+        both = snap(kernel, check(2000, "Tests", kernel), signoff, check(2010, "Every commit is signed off", signoff))
+        clock = Clock()
+        code, _ = gate.wait(lambda: Snapshot(both.runs, both.checks, []), lambda: [], OWN, 90, 30, 3600, clock.now, clock.sleep, lines.append, required=need)
+        self.assertEqual(code, 0)
+
+    def test_a_required_job_that_registers_late_is_waited_for(self) -> None:
+        kernel = run(200, "Kernel", 2)
+        signoff = run(201, "Sign-off", 5)
+        need = [gate.Required("Sign-off", "Every commit is signed off")]
+        first = snap(kernel, check(2000, "Tests", kernel))
+        later = snap(kernel, check(2000, "Tests", kernel), signoff, check(2010, "Every commit is signed off", signoff))
+        shots = [first, first, later]
+        looks: list[int] = []
+        clock = Clock()
+
+        def fetch() -> Snapshot:
+            looks.append(1)
+            shot = shots[min(len(looks) - 1, len(shots) - 1)]
+            return Snapshot(shot.runs, shot.checks, [])
+
+        code, _ = gate.wait(fetch, lambda: [], OWN, 90, 30, 3600, clock.now, clock.sleep, lambda line: None, required=need)
+        self.assertEqual(code, 0)
+        self.assertGreaterEqual(clock.t, 150)  # the new run reset the quiet time
+
+    def test_a_run_waiting_for_approval_ends_as_not_finished_at_the_end_of_the_time(self) -> None:
+        code, lines, _, _ = wait_over([snap(run(200, "Kernel", 2, conclusion="action_required"))], max_wait=600)
+        self.assertEqual(code, 1)
+        self.assertTrue(any("Not finished after 600" in line and "waiting for approval" in line for line in lines), lines)
+
+    def test_a_run_waiting_for_approval_that_is_then_approved_passes(self) -> None:
+        waiting = run(200, "Kernel", 2, conclusion="action_required")
+        done = run(200, "Kernel", 2)
+        code, lines, looks, _ = wait_over([snap(waiting)] * 5 + [snap(done, check(2000, "Tests", done))])
+        self.assertEqual(code, 0, lines)
+        self.assertGreater(looks, 5)
 
 
 class Retrying(unittest.TestCase):
@@ -614,6 +756,8 @@ class Workflow(unittest.TestCase):
         self.assertNotIn("\n  pull_request:", code)
         self.assertNotIn("workflow_run", code)
         checkout = code[code.index("actions/checkout"):code.index("- name:")]
+        self.assertIn("persist-credentials: false", checkout)  # the slice must be the checkout step, not empty
+        self.assertIn("sparse-checkout: tools/always-gate", checkout)
         self.assertNotIn("ref:", checkout)
         self.assertNotIn("pull_request.head", checkout)
         # The only thing taken from the pull request's head is its commit's name, put in an environment variable.
@@ -638,6 +782,145 @@ class Workflow(unittest.TestCase):
         self.assertNotIn("test_gate.py", self.code())
 
 
+    # ---- what a revert of the workflow files must break
+
+    GATE_PERMISSIONS = "permissions:\n  contents: read\n  actions: read\n  checks: read\n  statuses: read\n"
+
+    def test_the_permissions_block_is_exactly_the_read_only_one(self) -> None:
+        # Without a permissions block the token gets the repository's default, which may be a write token.
+        self.assertIn(self.GATE_PERMISSIONS, self.code() + "\n")
+        self.assertIn("permissions:\n  contents: read\n", self.code("always-gate-tests.yml") + "\n")
+        for name in ("always-gate.yml", "always-gate-tests.yml"):
+            self.assertEqual(self.code(name).count("permissions:"), 1, name)  # top level only, none loosened in a job
+
+    def test_the_numbers_the_gate_depends_on(self) -> None:
+        code = self.code()
+        self.assertIn("--settle 90", code)
+        self.assertIn("--poll 30", code)
+        self.assertIn("--max-wait 20400", code)
+        self.assertIn("timeout-minutes: 355", code)
+        # The gate's own end (340 minutes) comes before the job's limit (355), so it says why it stopped.
+        self.assertLess(20400 / 60, 355)
+        self.assertIn("group: all-checks-${{ github.event.pull_request.number || github.ref }}", code)
+        self.assertIn("cancel-in-progress: true", code)
+        tests = self.code("always-gate-tests.yml")
+        self.assertIn("timeout-minutes: 15", tests)
+        self.assertIn("cancel-in-progress: true", tests)
+
+    def run_steps(self, name: str) -> list[str]:
+        return self.run_steps_in(self.text(name))
+
+    @staticmethod
+    def run_steps_in(text: str) -> list[str]:
+        """The text of every `run:` step of a workflow."""
+        lines = text.splitlines()
+        steps = []
+        for i, line in enumerate(lines):
+            m = re.match(r"^(\s*)(- )?run:\s*(.*)$", line)
+            if not m:
+                continue
+            indent = len(m.group(1)) + (2 if m.group(2) else 0)
+            body = [m.group(3)]
+            for follow in lines[i + 1:]:
+                if follow.strip() and len(follow) - len(follow.lstrip()) <= indent:
+                    break
+                body.append(follow)
+            steps.append("\n".join(body))
+        return steps
+
+    def test_no_text_of_the_pull_request_is_put_in_a_shell_command(self) -> None:
+        # An expression in a run: step is pasted into the script before the shell sees it: a pull request's
+        # title, branch name or body could then run commands. Values go in `env:` and are read as variables.
+        for name in ("always-gate.yml", "always-gate-tests.yml"):
+            steps = self.run_steps(name)
+            self.assertTrue(steps, f"no run step found in {name}: the reader is broken")
+            for step in steps:
+                self.assertNotIn("${{", step, name)
+                self.assertNotIn("github.event", step, name)
+                self.assertNotIn("github.head_ref", step, name)
+        # The reader finds a known bad step.
+        sample = "jobs:\n  x:\n    steps:\n      - run: echo ${{ github.event.pull_request.title }}\n"
+        self.assertIn("${{", self.run_steps_in(sample)[0])
+
+    def test_the_gate_workflow_does_not_name_the_required_file(self) -> None:
+        # The required list is the one in the checkout (the base branch's); no option may point it elsewhere.
+        self.assertNotIn("--required", self.code())
+
+    # ---- the required list against the workflow files
+
+    def workflow_facts(self) -> dict[str, dict]:
+        """For each workflow file: its name, whether it runs on every pull request, and its jobs' names and `if`s."""
+        facts = {}
+        for path in sorted(WORKFLOWS.glob("*.yml")):
+            lines = [line.split(" #")[0].rstrip() for line in path.read_text(encoding="utf-8").splitlines() if not line.strip().startswith("#")]
+            name = next(m.group(1).strip().strip("\"'") for m in (re.match(r"^name:\s*(.*)$", line) for line in lines) if m)
+            on = self.block(lines, "on:", 0)
+            pr = self.block(on, "pull_request:", 2) if any(line == "  pull_request:" for line in on) else None
+            unfiltered = False
+            if pr is not None:
+                text = "\n".join(pr)
+                types = re.search(r"types:\s*\[(.*?)\]", text)
+                branches = re.search(r"branches:\s*\[(.*?)\]", text)
+                unfiltered = (
+                    "paths" not in text
+                    and (types is None or "opened" in types.group(1))
+                    and (branches is None or "main" in branches.group(1))
+                )
+            jobs = {}
+            job_lines = self.block(lines, "jobs:", 0)
+            ids = [i for i, line in enumerate(job_lines) if re.match(r"^  [A-Za-z0-9_-]+:\s*$", line)]
+            for n, i in enumerate(ids):
+                body = job_lines[i + 1: ids[n + 1] if n + 1 < len(ids) else len(job_lines)]
+                job_name = next((m.group(1).strip().strip("\"'") for m in (re.match(r"^    name:\s*(.*)$", line) for line in body) if m), None)
+                job_if = next((m.group(1).strip() for m in (re.match(r"^    if:\s*(.*)$", line) for line in body) if m), None)
+                jobs[job_name or job_lines[i].strip().rstrip(":")] = job_if
+            facts[path.name] = {"name": name, "unfiltered": unfiltered, "jobs": jobs}
+        return facts
+
+    @staticmethod
+    def block(lines: list[str], header: str, indent: int) -> list[str]:
+        """The lines under `header` (at `indent`) that are indented deeper than it."""
+        for i, line in enumerate(lines):
+            if line == " " * indent + header:
+                out = []
+                for follow in lines[i + 1:]:
+                    if follow.strip() and len(follow) - len(follow.lstrip()) <= indent:
+                        break
+                    out.append(follow)
+                return out
+        return []
+
+    # A workflow that runs on every pull request but needs no entry in required.json, and why. Empty today.
+    NOT_REQUIRED: dict[str, str] = {}
+
+    def test_every_required_job_exists_in_a_workflow_that_runs_on_every_pull_request(self) -> None:
+        facts = {f["name"]: f for f in self.workflow_facts().values()}
+        for need in gate.load_required():
+            self.assertIn(need.workflow, facts, f"no workflow is named {need.workflow!r}")
+            workflow = facts[need.workflow]
+            self.assertTrue(workflow["unfiltered"], f"{need.workflow} does not run on every pull request")
+            self.assertIn(need.job, workflow["jobs"], f"{need.workflow} has no job named {need.job!r}")
+            condition = workflow["jobs"][need.job]
+            self.assertIn(condition, (None, "${{ always() }}", "github.event_name == 'pull_request'"), f"{need.workflow}: {need.job} may be skipped on a pull request: {condition}")
+
+    def test_every_workflow_that_runs_on_every_pull_request_is_required_or_excused(self) -> None:
+        # A new workflow that runs on every pull request must be added to required.json (or excused here, with a reason),
+        # or a pull request could make it vanish and the gate would not notice.
+        named = {need.workflow for need in gate.load_required()}
+        for filename, workflow in self.workflow_facts().items():
+            if workflow["unfiltered"]:
+                self.assertTrue(
+                    workflow["name"] in named or workflow["name"] in self.NOT_REQUIRED,
+                    f"{filename} ({workflow['name']}) runs on every pull request: add its job to tools/always-gate/required.json",
+                )
+        # The reader does see the always-running ones, and not the filtered ones.
+        facts = {f["name"]: f for f in self.workflow_facts().values()}
+        self.assertTrue(facts["Sign-off"]["unfiltered"])
+        self.assertTrue(facts["Kernel"]["unfiltered"])
+        self.assertFalse(facts["Construct server"]["unfiltered"])  # a paths filter
+        self.assertFalse(facts["Cache prune"]["unfiltered"])  # only when a pull request closes
+
+
 class MainEndToEnd(unittest.TestCase):
     """main() with a fake `gh` program first on the path: the real subprocess calls, arguments and output."""
 
@@ -658,6 +941,8 @@ class MainEndToEnd(unittest.TestCase):
         os.environ["PATH"] = f"{bin_dir}{os.pathsep}{self.old_path}"
         self.addCleanup(lambda: os.environ.__setitem__("PATH", self.old_path))
         self.scenario = Path(self.tmp.name) / "scenario.json"
+        self.required = Path(self.tmp.name) / "required.json"
+        self.required.write_text(json.dumps([{"workflow": "Kernel", "job": "Tests"}]), encoding="utf-8")
         os.environ["FAKE_GH_SCENARIO"] = str(self.scenario)
         os.environ["FAKE_GH_STATE"] = str(Path(self.tmp.name) / "state")
         self.addCleanup(lambda: [os.environ.pop(k, None) for k in ("FAKE_GH_SCENARIO", "FAKE_GH_STATE")])
@@ -669,10 +954,8 @@ class MainEndToEnd(unittest.TestCase):
         self.scenario.write_text(json.dumps(scenario), encoding="utf-8")
         out = io.StringIO()
         summary_file = Path(self.tmp.name) / "summary.md"
-        before = gate.REQUESTS[0]
         with contextlib.redirect_stdout(out):
-            code = gate.main(["--repo", "o/r", "--sha", "abc", "--run-id", "100", "--job", GATE_JOB, "--settle", "0", "--poll", "0.001", "--summary", str(summary_file), *extra])
-        self.assertGreater(gate.REQUESTS[0], before)
+            code = gate.main(["--repo", "o/r", "--sha", "abc", "--run-id", "100", "--job", GATE_JOB, "--settle", "0", "--poll", "0.001", "--summary", str(summary_file), *(extra or ("--required", str(self.required)))])
         return code, out.getvalue() + (summary_file.read_text(encoding="utf-8") if summary_file.exists() else "")
 
     def scenario_of(self, checks: list[dict], **more) -> dict:
@@ -706,9 +989,9 @@ class MainEndToEnd(unittest.TestCase):
         self.assertIn("ci/ext", text)
 
     def test_more_than_a_page_of_checks(self) -> None:
-        code, text = self.go(self.scenario_of([self.job(i, f"Job {i}") for i in range(1, 251)]))
+        code, text = self.go(self.scenario_of([self.job(0, "Tests")] + [self.job(i, f"Job {i}") for i in range(1, 251)]))
         self.assertEqual(code, 0, text)
-        self.assertIn("(250)", text)
+        self.assertIn("(251)", text)
 
     def test_a_failed_first_read_of_its_own_run_is_retried(self) -> None:
         code, text = self.go(self.scenario_of([self.job(1, "Tests")], fail_first=2))
@@ -719,6 +1002,36 @@ class MainEndToEnd(unittest.TestCase):
         code, text = self.go(self.scenario_of([self.job(1, "Tests")], fail_first=1000))
         self.assertEqual(code, 1, text)
         self.assertIn("could not be read", text)
+
+    def test_a_required_job_that_is_missing_fails(self) -> None:
+        code, text = self.go(self.scenario_of([self.job(1, "Lint")]))
+        self.assertEqual(code, 1, text)
+        self.assertIn("Kernel: Tests (required on every pull request", text)
+
+    def test_nothing_else_ran_fails(self) -> None:
+        code, text = self.go(self.scenario_of([]))
+        self.assertEqual(code, 1, text)
+
+    def test_an_unreadable_or_empty_required_list_fails(self) -> None:
+        self.required.write_text("[]", encoding="utf-8")
+        code, text = self.go(self.scenario_of([self.job(1, "Tests")]))
+        self.assertEqual(code, 1, text)
+        self.assertIn("required list", text)
+        self.required.write_text("not json", encoding="utf-8")
+        code, text = self.go(self.scenario_of([self.job(1, "Tests")]))
+        self.assertEqual(code, 1, text)
+
+    def test_a_workflow_name_with_a_newline_cannot_start_a_command(self) -> None:
+        scenario = self.scenario_of([self.job(1, "Tests"), self.job(2, "bad\n::add-mask::x", conclusion="failure")])
+        code, text = self.go(scenario)
+        self.assertEqual(code, 1)
+        for line in text.splitlines():
+            self.assertFalse(line.startswith("::add-mask"), line)
+
+    def test_the_repositorys_own_required_list_is_valid(self) -> None:
+        required = gate.load_required()
+        self.assertGreaterEqual(len(required), 5)
+        self.assertEqual(len(set(required)), len(required))
 
 
 class Summary(unittest.TestCase):
