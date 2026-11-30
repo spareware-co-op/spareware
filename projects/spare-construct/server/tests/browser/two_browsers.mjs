@@ -8709,12 +8709,14 @@ console.log('\n   Walls joined at an angle with doors and windows');
 await anna.keyboard.press('Escape');
 await ben.keyboard.press('Escape');
 // Both in Architecture, on the floor plan of Level 2: Level 1's plan, zoomed to fit, has no clear
-// ground left for two walls by now, and Level 2's rooms have room in them.
-await cwHome(anna);
-await cwHome(ben);
+// ground left for two walls by now, and Level 2's rooms have room in them. Both pages are in the
+// Architecture discipline already (the sections before worked there); each opens Level 2's plan
+// and its ribbon's Architecture tab.
 for (const page of [anna, ben]) {
   await page.click('#browser [data-act="view"][data-a="l2"]');
   await page.waitForSelector('#pv-canvas g.element[data-id="W-201"]');
+  await page.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
+  await page.waitForSelector('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
 }
 // What each page holds once a change of view has settled: the same set of pieces for three reads
 // half a second apart.
