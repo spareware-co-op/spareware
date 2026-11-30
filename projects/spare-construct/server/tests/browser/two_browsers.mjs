@@ -7237,13 +7237,8 @@ const txUntil = (page, path, source) =>
   page.waitForFunction(
     async ([url, test]) => {
       const data = await fetch(url).then((r) => r.json());
-      try {
-        // eslint-disable-next-line no-eval
-        return eval(test)(data);
-      } catch {
-        // An answer that is not the listing (the server was busy with the edit): asked again.
-        return false;
-      }
+      // eslint-disable-next-line no-eval
+      return eval(test)(data);
     },
     [`${model}/${path}`, source],
     { polling: 250 },
