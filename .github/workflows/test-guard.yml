@@ -1,0 +1,112 @@
+name: Test guard
+
+# Makes every change to a check visible, and asks for a reason in writing (piece A115, issue #1416).
+# On every pull request into main the job `guard` lists, in the run summary, each change in the diff
+# that could make a check easier to pass: an assertion removed or weakened, a tolerance, timeout or
+# limit raised, a test deleted, skipped or made conditional, an allow or ignore list grown (lint,
+# licence, interim register), a workflow job or step removed or given `continue-on-error`. It fails
+# when there is any such change and the pull request body has no line "Test change: <why>".
+# What the guard reads, and what it does not catch, is in tools/test-guard/guard.py (and printed at
+# the foot of every run summary). Its rules are files under tools/test-guard/rules/.
+#
+# The guard that judges a pull request is the one on the base branch, not the pull request's own copy,
+# so a pull request cannot loosen the guard and be judged by the loosened one in the same run; a change
+# to the guard or to this workflow is itself listed. Until the guard exists on the base branch (the
+# pull request that adds it) the job runs the pull request's copy and says so.
+#
+# Outside code, installed inside the job only, from the official registries, at exact versions:
+#   acorn 8.15.0 (MIT, npm): the JavaScript parser; the version tests/browser/package.json pins.
+#   PyYAML 6.0.2 (MIT, PyPI): the YAML parser, in a virtual environment of the job.
+# Making `guard` a required check on main is the owner's setting in the repository's rules.
+#
+# The body is read from the event as data (an environment variable), never put into a command line.
+# Edits to the body re-run the check (`edited`). In GitHub's merge queue the jobs are skipped, which
+# counts as passed, because the pull request was judged when it was pushed.
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+  merge_group:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-guard-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  guard:
+    name: Test changes are explained
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Take the guard from the base branch
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/trusted"
+          if git cat-file -e "origin/$BASE_REF:tools/test-guard/guard.py" 2>/dev/null; then
+            git archive "origin/$BASE_REF" tools/test-guard | tar -x -C "$RUNNER_TEMP/trusted"
+            echo "The guard is the one on $BASE_REF."
+          else
+            mkdir -p "$RUNNER_TEMP/trusted/tools"
+            cp -r tools/test-guard "$RUNNER_TEMP/trusted/tools/test-guard"
+            echo "::notice::$BASE_REF has no test guard yet, so this run uses the pull request's own copy."
+          fi
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24"
+      - name: Install the parsers (acorn 8.15.0, PyYAML 6.0.2), inside this job only
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/js" --ignore-scripts --no-audit --no-fund acorn@8.15.0
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install --quiet PyYAML==6.0.2
+          echo "TEST_GUARD_MODULES=$RUNNER_TEMP/js" >> "$GITHUB_ENV"
+      - name: List the changes to tests, workflows and pass limits, and check the reason
+        env:
+          BODY: ${{ github.event.pull_request.body }}
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$BODY" > "$RUNNER_TEMP/body.txt"
+          "$RUNNER_TEMP/venv/bin/python" "$RUNNER_TEMP/trusted/tools/test-guard/guard.py" \
+            --repo . --base "origin/$BASE_REF" --head "$HEAD_SHA" \
+            --body-file "$RUNNER_TEMP/body.txt" --summary "$GITHUB_STEP_SUMMARY"
+
+  self-test:
+    name: The test guard's own tests
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: "24"
+      - name: Install the parsers (acorn 8.15.0, PyYAML 6.0.2), inside this job only
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/js" --ignore-scripts --no-audit --no-fund acorn@8.15.0
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install --quiet PyYAML==6.0.2
+      - name: Known good and known bad pull requests
+        env:
+          TEST_GUARD_REQUIRE_JS: "1"
+        run: |
+          set -euo pipefail
+          export TEST_GUARD_MODULES="$RUNNER_TEMP/js"
+          "$RUNNER_TEMP/venv/bin/python" tools/test-guard/tests/test_guard.py
