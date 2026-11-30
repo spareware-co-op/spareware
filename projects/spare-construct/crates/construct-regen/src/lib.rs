@@ -11,6 +11,8 @@
 //! - [`datum`]: the display shape of grids and reference planes, which have no solid; both
 //!   builders hand a datum's recipe to it first.
 //! - [`regenerator`]: reads the log and keeps a project's derived shapes up to date.
+//! - [`turns`]: one pass of a project at a time on one regenerator, so the server's shape keeper
+//!   and a read that catches up never build the same entries side by side (piece A114).
 //! - [`parameters`]: how categories, parameters and types sit in a document's records, and how a
 //!   recipe that names a parameter is filled before it is built; the server's commands read
 //!   through it too, so the two cannot differ.
@@ -151,6 +153,8 @@ pub mod stair_plan;
 #[cfg(feature = "server")]
 pub mod stairs;
 pub mod stand_in;
+#[cfg(feature = "server")]
+pub mod turns;
 pub mod voids;
 #[cfg(feature = "server")]
 pub mod wall_index;

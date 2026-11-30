@@ -12,9 +12,14 @@
 //! Note A05's checkpoints start here: each pass returns the bodies it built, and the server appends
 //! them to the log in a checkpoint entry, which every browser compares with what it built itself.
 //! A pass also says where it began and whether another pass regenerated part of the log under it
-//! (a read that caught up for itself, another server): a body is what the log builds only at the
-//! point its own pass reached, and [`Regenerator::catch_up_alone`] keeps a pass to one unbroken
-//! stretch of the log, so a checkpoint can name each body with a point it holds at.
+//! (another server's): a body is what the log builds only at the point its own pass reached, and
+//! [`Regenerator::catch_up_alone`] keeps a pass to one unbroken stretch of the log, so a checkpoint
+//! can name each body with a point it holds at.
+//!
+//! One regenerator runs one pass of a project at a time ([`crate::turns`], piece A114): the
+//! server's shape keeper and a read that catches up for itself share it, and the second to come
+//! waits for the first and begins where it ended, so nothing is built twice. Passes on two servers
+//! still meet only in the store, where the cursor lets one win.
 //!
 //! Types, a document's parameter table and its levels have no shape: they are listed by kind and
 //! never built. A recipe that names a parameter is filled first ([`crate::parameters::filled`]),
@@ -95,6 +100,7 @@ use crate::levels;
 use crate::parameters::{self, At};
 use crate::pass_plan::{Box2, Documents, Kept, Loop, Shape, boxes_meet};
 use crate::rooms;
+use crate::turns::Turns;
 use crate::wall_plan;
 use construct_model::element::{Element, Placement};
 use construct_model::geometry::{Built, Edition, Geometry, GeometryError, Hosted, Recipe};
@@ -151,9 +157,10 @@ pub struct Pass {
     pub from: Option<u64>,
     /// The log number it regenerated through.
     pub through: u64,
-    /// Whether another pass moved regeneration on between two of this one's steps (a read that
-    /// caught up for itself, another server, a rebuild's clear): it found the log regenerated
-    /// somewhere other than where its last step left it.
+    /// Whether another pass moved regeneration on between two of this one's steps (another
+    /// server's, or a rebuild's clear run apart from this regenerator: on one regenerator a
+    /// project's passes take turns): it found the log regenerated somewhere other than where its
+    /// last step left it.
     pub overtaken: bool,
     /// The body content ID each element built to, by document and then by element.
     pub bodies: BTreeMap<Id, BTreeMap<Id, Id>>,
@@ -168,6 +175,8 @@ pub struct Regenerator<K: Kv, F: FileStore> {
     kept: Mutex<Kept>,
     /// The tools' room bounding defaults rooms are found with ([`Regenerator::with_bounds`]).
     bounds: Bounds,
+    /// Each project's turn: one pass of a project at a time ([`crate::turns`]).
+    turns: Turns,
 }
 
 impl<K: Kv, F: FileStore> Regenerator<K, F> {
@@ -181,6 +190,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
             geometry,
             kept: Mutex::new(Kept::default()),
             bounds: Bounds::NONE,
+            turns: Turns::default(),
         }
     }
 
@@ -210,14 +220,23 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
 
     /// Brings a project's shapes up to the end of its log. Safe to run on any server, any number
     /// of times: the store lets one pass win and the others start again from where it stopped.
+    /// On one regenerator it first waits for the project's turn ([`crate::turns`]): a pass of the
+    /// project already running ends first, and this one begins where it ended.
     ///
     /// # Errors
     ///
     /// A [`StoreError`] when the store fails or holds a record it can't read.
     pub async fn catch_up(&self, project: &Id) -> Result<Pass, StoreError> {
+        let _turn = self.turns.take(project).await;
+        self.pass(project, false).await
+    }
+
+    /// The steps of one pass, to the end of the log or, `alone`, to where another pass overtook
+    /// it. The caller holds the project's turn.
+    async fn pass(&self, project: &Id, alone: bool) -> Result<Pass, StoreError> {
         let mut pass = Pass::default();
         loop {
-            let done = self.step(project, &mut pass, false).await?;
+            let done = self.step(project, &mut pass, alone).await?;
             if done {
                 return Ok(pass);
             }
@@ -230,26 +249,24 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
     /// by this pass over one unbroken stretch of the log, from [`Pass::from`] to
     /// [`Pass::through`], and is what the log builds at `through`: what a checkpoint may name
     /// with that point (the server's `shapes`). A pass that ran on across another's work holds
-    /// bodies built before that work, which may have built the same elements again.
+    /// bodies built before that work, which may have built the same elements again. It takes the
+    /// project's turn as [`Regenerator::catch_up`] does, so on one regenerator only another
+    /// server's pass can overtake it.
     ///
     /// # Errors
     ///
     /// As [`Regenerator::catch_up`].
     pub async fn catch_up_alone(&self, project: &Id) -> Result<Pass, StoreError> {
-        let mut pass = Pass::default();
-        loop {
-            let done = self.step(project, &mut pass, true).await?;
-            if done {
-                return Ok(pass);
-            }
-        }
+        let _turn = self.turns.take(project).await;
+        self.pass(project, true).await
     }
 
     /// Throws a project's derived rows away and makes them again from its log, which is only safe
     /// because nothing here is the truth. Files stay: they are named by their hash, so the same
     /// bytes come back to the same place. An operator's tool, for a project nobody is editing;
     /// a server's own regeneration may still run meanwhile (its checkpoints add to the log), and
-    /// the two settle as two servers do.
+    /// the two settle as two servers do. On one regenerator it holds the project's turn from the
+    /// clear to the end of the pass after it, as any pass does ([`crate::turns`]).
     ///
     /// The rows and the cursor go in one transaction that reads what it deletes. A server's pass
     /// writes the same cursor, so the store lets only one of the two win: if the pass wins, the
@@ -263,6 +280,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
     /// A [`StoreError`] when the store fails or holds a record it can't read, or when another
     /// writer kept changing the project through every try at clearing it.
     pub async fn rebuild(&self, project: &Id) -> Result<Pass, StoreError> {
+        let _turn = self.turns.take(project).await;
         for _ in 0..CATCH_UP_TRIES {
             let mut txn = self.kv.begin().await?;
             if let Err(e) = clear(&mut txn, project).await {
@@ -270,7 +288,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
                 return Err(e);
             }
             match txn.commit().await {
-                Ok(()) => return self.catch_up(project).await,
+                Ok(()) => return self.pass(project, false).await,
                 // Another writer changed a row this was clearing: clear what it left.
                 Err(StoreError::Conflict) => {}
                 Err(e) => return Err(e),

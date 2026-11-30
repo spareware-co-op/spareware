@@ -1004,6 +1004,7 @@ dependencies = [
  "kit-sync",
  "serde",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]

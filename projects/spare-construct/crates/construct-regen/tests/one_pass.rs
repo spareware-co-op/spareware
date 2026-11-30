@@ -417,7 +417,8 @@ async fn a_read_waits_for_the_keepers_pass_and_builds_nothing_again() {
     let (keeper, go) = stack.keeper_held().await;
     assert_eq!(stack.built(), before + 1, "the keeper's pass built W-3");
 
-    let mut read = pin!(stack.regen.caught_up(&i(PROJECT)));
+    let project = i(PROJECT);
+    let mut read = pin!(stack.regen.caught_up(&project));
     let first = once(read.as_mut());
     assert_eq!(
         stack.built(),
@@ -463,7 +464,8 @@ async fn the_keepers_pass_waits_for_a_read_and_begins_where_it_ended() {
     held.await.unwrap();
     assert_eq!(stack.built(), before + 1, "the read's pass built W-3");
 
-    let mut keeper = pin!(stack.regen.catch_up_alone(&i(PROJECT)));
+    let project = i(PROJECT);
+    let mut keeper = pin!(stack.regen.catch_up_alone(&project));
     let first = once(keeper.as_mut());
     assert_eq!(
         stack.built(),
@@ -495,7 +497,8 @@ async fn the_keepers_pass_waits_for_a_read_and_begins_where_it_ended() {
 async fn a_rebuild_waits_for_the_running_pass() {
     let stack = Stack::new().await;
     let (keeper, go) = stack.keeper_held().await;
-    let mut rebuild = pin!(stack.regen.rebuild(&i(PROJECT)));
+    let project = i(PROJECT);
+    let mut rebuild = pin!(stack.regen.rebuild(&project));
     assert!(
         once(rebuild.as_mut()).is_pending(),
         "the rebuild cleared the rows under the keeper's pass"
@@ -513,7 +516,8 @@ async fn a_rebuild_waits_for_the_running_pass() {
 async fn a_pass_of_another_project_does_not_wait() {
     let stack = Stack::new().await;
     let (keeper, go) = stack.keeper_held().await;
-    let mut other = pin!(stack.regen.catch_up(&i("q")));
+    let q = i("q");
+    let mut other = pin!(stack.regen.catch_up(&q));
     assert!(
         matches!(once(other.as_mut()), Poll::Ready(Ok(_))),
         "a pass of another project waited for this one's"
