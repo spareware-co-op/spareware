@@ -25,9 +25,9 @@
 //!   face is upright, each layer's volume is the plan area times its thickness, exactly, and the
 //!   floor's top and bottom faces are parallel;
 //! - the sloped top face's true area is the plan area times `sqrt(1 + gradient^2)`: exact only
-//!   where that root is whole in ratio (an arrow of 4 rising 3, for one), so it is held as the
-//!   nearest whole square step, with [`TopArea::exact`] saying which (worked in num-bigint's
-//!   integers, never a float);
+//!   where that root is whole in ratio (an arrow of 4 rising 3, for one), so it is held exactly
+//!   when it is a whole number of half square steps and otherwise as the nearest whole square
+//!   step, with [`TopArea::exact`] saying which (worked in num-bigint's integers, never a float);
 //! - the highest and lowest points are corners of the outer loop (a plane's highest point over a
 //!   polygon is a corner, and every hole lies inside the outer loop): the highest the top face's,
 //!   the lowest the bottom face's, the type's thickness below the lowest top corner.
@@ -38,7 +38,9 @@
 //! width at the slab's underside to its foot) or [`EdgeProfile::Downturn`] (an upright downstand of
 //! one width). Each is a piece of its own: its plan at the underside, its width in from the edge,
 //! and the same at its foot, with an exact volume (the prismatoid rule over its two flat ends,
-//! twelve times which is a whole number) and length (the edge's). Where two edged sides with the
+//! twelve times which is a whole number; held when it is a whole number of half cubic steps, and
+//! refused, [`SlabError::EdgeVolumeNotExact`], when it falls between two) and length (the
+//! edge's). Where two edged sides with the
 //! same profile meet, both pieces are mitred on the corner's bisector so they join; where an edged
 //! side meets a plain one, the piece ends square; different profiles meeting are refused
 //! ([`SlabError::EdgesMeet`]), and so is a square end at a corner sharper than a right angle
@@ -488,10 +490,11 @@ pub struct Shape {
     edited: Option<(Edits, Top)>,
 }
 
-/// The sloped top face's area: the nearest whole square step, and whether that is exact.
+/// The sloped top face's area: exact when it is a whole number of half square steps, else the
+/// nearest whole square step, and whether it is exact.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TopArea {
-    /// The area, to the nearest square step.
+    /// The area, exactly or to the nearest square step.
     pub area: Area,
     /// Whether it is the area exactly.
     pub exact: bool,
@@ -794,12 +797,13 @@ impl Shape {
     }
 
     /// The top face's area: the plan area on a flat floor, exactly; on a sloped one, the plan
-    /// area times `sqrt(1 + gradient^2)` to the nearest square step. A shape-edited floor's is its
-    /// plan area, marked not exact (its triangles' true areas are not summed yet, and no page
-    /// lists it).
+    /// area times `sqrt(1 + gradient^2)`, exactly when that is a whole number of half square
+    /// steps (construct-params' [`Area`] holds it) and otherwise to the nearest square step. A
+    /// shape-edited floor's is its plan area, marked not exact (its triangles' true areas are not
+    /// summed yet, and no page lists it).
     ///
     /// # Errors
-    /// [`SlabError::AreaNotExact`] for a plan area that is not whole; [`SlabError::OutOfRange`].
+    /// [`SlabError::OutOfRange`].
     pub fn top_area(&self) -> Result<TopArea, SlabError> {
         let plan = area(&self.boundary)?;
         if self.top().is_some() {
@@ -819,10 +823,23 @@ impl Shape {
                 .map(BigUint::from)
                 .map_err(|_| SlabError::OutOfRange)
         };
-        let (root, exact) = stretched_root(&big(plan.square_steps())?, &big(over)?, &big(under)?);
+        let halves = big(plan.half_square_steps())?;
+        let (root, exact) = stretched_root(&halves, &big(over)?, &big(under)?);
+        if exact {
+            return Ok(TopArea {
+                area: Area::from_half_square_steps(
+                    i128::try_from(root).map_err(|_| SlabError::OutOfRange)?,
+                ),
+                exact,
+            });
+        }
+        // The nearest whole square step: half the half steps is the half steps over a stretch
+        // four times as wide below.
+        let quarter = big(under.checked_mul(4).ok_or(SlabError::OutOfRange)?)?;
+        let (root, _) = stretched_root(&halves, &big(over)?, &quarter);
         let nearest = i128::try_from(root).map_err(|_| SlabError::OutOfRange)?;
         Ok(TopArea {
-            area: Area::from_square_steps(nearest),
+            area: Area::checked_from_square_steps(nearest).ok_or(SlabError::OutOfRange)?,
             exact,
         })
     }
@@ -1095,7 +1112,8 @@ fn check_inside(
 /// The volume between a plan `top` at one height and `foot` at `depth` below it, corner joined
 /// to corner by flat faces (a prismatoid): `depth (A_top + A_foot + 4 A_mid) / 6`, twelve times
 /// which is `depth` times the three twice-areas (the middle section's, doubled, is the polygon of
-/// the corners' sums); `None` when it is not a whole number of cubic steps.
+/// the corners' sums); `None` when it is not a whole number of half cubic steps (twelve times it
+/// over six).
 fn prismatoid(top: [Point; 4], foot: [Point; 4], depth: Length) -> Option<Volume> {
     let sums: Vec<Point> = top
         .iter()
@@ -1109,5 +1127,5 @@ fn prismatoid(top: [Point; 4], foot: [Point; 4], depth: Length) -> Option<Volume
         .checked_add(twice_signed_area(&foot))?
         .checked_add(twice_signed_area(&sums))?;
     let twelve = twice.checked_mul(i128::from(depth.steps()))?;
-    exactly(twelve, 12).map(Volume::from_cubic_steps)
+    exactly(twelve, 6).map(Volume::from_half_cubic_steps)
 }

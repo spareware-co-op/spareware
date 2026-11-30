@@ -108,7 +108,8 @@ pub enum SlabError {
         /// The later edge.
         second: Id,
     },
-    /// A slab edge's volume is not a whole number of cubic grid steps, so it has no exact value.
+    /// A slab edge's volume is not a whole number of half cubic grid steps, so it has no exact
+    /// value.
     EdgeVolumeNotExact {
         /// The edge.
         edge: Id,
@@ -201,9 +202,6 @@ pub enum SlabError {
     },
     /// A corner or length is beyond the kernel's coordinate range, or a sum of them does not fit.
     OutOfRange,
-    /// The area is not a whole number of square grid steps (its corners are an odd number of
-    /// steps apart in a way that leaves half a square step), so it has no exact value.
-    AreaNotExact,
     /// The type is not of the floors category.
     NotAFloorType {
         /// Its category.
@@ -346,10 +344,6 @@ impl fmt::Display for SlabError {
                 "holes {first} and {second} overlap: one is inside the other"
             ),
             Self::OutOfRange => write!(f, "a corner or length is beyond the kernel's grid"),
-            Self::AreaNotExact => write!(
-                f,
-                "the floor's area falls between two square steps of the length unit"
-            ),
             Self::NotAFloorType { category } => {
                 write!(f, "a type of category {} is not a floor type", category.0)
             }
@@ -436,7 +430,7 @@ impl SlabError {
             }
             Self::EdgeVolumeNotExact { edge } => write!(
                 f,
-                "slab edge {edge}'s volume falls between two cubic steps of the length unit"
+                "slab edge {edge}'s volume falls between two half cubic steps of the length unit"
             ),
             _ => Ok(()),
         }

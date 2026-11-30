@@ -4,8 +4,8 @@
 //! ending inside the room (a nib), an island wall and a column (holes), two rooms in one loop,
 //! an L's corner that points into the room (where joined walls' faces meet, along the axes and
 //! turned), two walls whose faces cross off the grid (the corner rounded once), and the refusals:
-//! a point in a wall, a curved wall, an area that is not whole square steps. Every number is
-//! pinned exactly.
+//! a point in a wall, a curved wall. An area that ends in half a square step is held exactly
+//! (piece A103). Every number is pinned exactly.
 //!
 //! A doorway does not break a loop because a wall's outline is read whole, openings and all: the
 //! search is given no opening. construct-regen's tests put a door in a wall of the loop and find
@@ -19,7 +19,7 @@
     reason = "test code; the rules are for the crate's own code"
 )]
 
-use construct_params::{Area, Length};
+use construct_params::{Area, Length, Volume};
 use construct_rooms::{
     Bound, Corner, Neighbour, Outcome, Outline, RoomError, assess, find, measure,
 };
@@ -101,7 +101,7 @@ fn a_box_of_walls_bounds_a_room_by_their_inner_faces() {
     let m = measure(&found, height()).unwrap();
     // 3800 by 2800 mm.
     assert_eq!(m.area, Area::from_mm2(10_640_000));
-    assert_eq!(m.area.square_steps(), 435_814_400_000_000);
+    assert_eq!(m.area.whole_square_steps(), Some(435_814_400_000_000));
     assert_eq!(m.perimeter, Length::from_mm(13_200));
     assert_eq!(
         m.volume,
@@ -109,7 +109,10 @@ fn a_box_of_walls_bounds_a_room_by_their_inner_faces() {
             .checked_mul(Length::from_mm(2700))
             .unwrap()
     );
-    assert_eq!(m.volume.cubic_steps(), 435_814_400_000_000 * 2700 * 6400);
+    assert_eq!(
+        m.volume.whole_cubic_steps(),
+        Some(435_814_400_000_000 * 2700 * 6400)
+    );
     // The same walls in another order give the same loop.
     let mut turned = box_of_walls();
     turned.reverse();
@@ -359,19 +362,19 @@ fn a_slanted_wall_bounds_a_triangle_exactly() {
     assert_eq!(m.area, Area::from_square_steps(5000));
     // 100 + 100 + 141.42..., the slanted edge to the nearest step.
     assert_eq!(m.perimeter, Length::from_steps(341));
-    assert_eq!(m.volume.cubic_steps(), 35_000);
+    assert_eq!(m.volume.whole_cubic_steps(), Some(35_000));
 }
 
 #[test]
-fn what_cannot_be_held_exactly_is_refused_by_name() {
-    // A triangle whose twice-area is odd: 101 by 101 steps.
+fn a_triangle_half_a_square_step_over_is_held_exactly() {
+    // A triangle whose twice-area is odd, 101 by 101 steps, is 5,100.5 square steps: held
+    // exactly (piece A103), and so is its volume 7 steps high, 35,703.5 cubic steps.
     let mut walls = axes();
     walls.push(slant("w-slant", 101));
     let found = find(&walls, [10, 10]).unwrap().unwrap();
-    assert_eq!(
-        measure(&found, Length::from_steps(7)).unwrap_err(),
-        RoomError::AreaNotExact
-    );
+    let m = measure(&found, Length::from_steps(7)).unwrap();
+    assert_eq!(m.area, Area::from_half_square_steps(10_201));
+    assert_eq!(m.volume, Volume::from_half_cubic_steps(71_407));
 }
 
 /// Two walls whose faces cross between grid points (job 6.3b): the corner is rounded once, to the
@@ -392,11 +395,11 @@ fn walls_whose_faces_cross_off_the_grid_give_a_corner_rounded_once() {
         .collect();
     assert_eq!(raw, [([0, 0], "w-x"), ([101, 0], "w-b"), ([51, 51], "w-a")]);
     assert!(found.rounded);
-    // Twice the area of (0,0) (101,0) (51,51) is 101 * 51 = 5151 square steps, odd: rounded once,
-    // a half up, to 2576.
+    // Twice the area of (0,0) (101,0) (51,51) is 101 * 51 = 5151 square steps, odd: 2575.5 square
+    // steps, held exactly (piece A103), and its volume 7 steps high 18,028.5 cubic steps.
     let m = measure(&found, Length::from_steps(7)).unwrap();
-    assert_eq!(m.area, Area::from_square_steps(2576));
-    assert_eq!(m.volume.cubic_steps(), 2576 * 7);
+    assert_eq!(m.area, Area::from_half_square_steps(5151));
+    assert_eq!(m.volume, Volume::from_half_cubic_steps(5151 * 7));
     // The same walls in another order give the same corner.
     let mut again = walls.clone();
     again.reverse();

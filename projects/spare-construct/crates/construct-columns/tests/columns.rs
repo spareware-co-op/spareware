@@ -247,7 +247,7 @@ fn a_round_section_is_a_polygon_of_48_corners() {
         assert_eq!(ring[k][1], -ring[k + 24][1]);
     }
     let area = section.area().unwrap();
-    let mm2 = area.square_steps() / Area::SQUARE_STEPS_PER_MM2;
+    let mm2 = area.half_square_steps() / (2 * Area::SQUARE_STEPS_PER_MM2);
     assert_eq!(mm2, 158_589);
     assert!(area < Area::from_mm2(159_043));
 }

@@ -252,7 +252,7 @@ fn measure(
             Refusal::new(
                 Rule::Quantity,
                 step,
-                "the face is not whole square grid steps",
+                "the face is not swept along one axis, so it has no exact area",
             )
         })
     };
@@ -376,7 +376,7 @@ mod tests {
     }
 
     #[test]
-    fn a_face_that_is_not_whole_square_steps_is_refused_by_the_quantity_rule() {
+    fn a_half_square_step_is_measured_and_a_slanted_face_is_refused_by_the_quantity_rule() {
         let triangle = Prism {
             outer: vec![[0, 0, 0], [1, 0, 0], [0, 0, 1]],
             holes: vec![],
@@ -387,12 +387,23 @@ mod tests {
             holes: vec![],
             by: [0, 64_000, 0],
         };
-        let mut solids = BTreeMap::new();
-        for (step, prism) in [("frame", square), ("glass", triangle)] {
-            let bounds = prism.bounds().unwrap();
-            solids.insert(step.to_owned(), Solid { prism, bounds });
-        }
-        let r = measure(Template::FixedWindow, &solids, &room()).unwrap_err();
+        let solids_of = |glass: Prism| {
+            let mut solids = BTreeMap::new();
+            for (step, prism) in [("frame", square.clone()), ("glass", glass)] {
+                let bounds = prism.bounds().unwrap();
+                solids.insert(step.to_owned(), Solid { prism, bounds });
+            }
+            solids
+        };
+        // A face of half a square step is exact (piece A103).
+        let q = measure(Template::FixedWindow, &solids_of(triangle.clone()), &room()).unwrap();
+        assert_eq!(q.glass_area, Some(Area::from_half_square_steps(1)));
+        // A face swept along no one axis has no exact area: refused by the quantity rule.
+        let slanted = Prism {
+            by: [1, 64_000, 0],
+            ..triangle
+        };
+        let r = measure(Template::FixedWindow, &solids_of(slanted), &room()).unwrap_err();
         assert_eq!((r.rule, r.what.as_str()), (Rule::Quantity, "glass"));
     }
 }

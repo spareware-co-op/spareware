@@ -813,8 +813,8 @@ async fn rooms_meet_two_partitions_that_cross() {
         assert_eq!(corners, [[x0, y0], [x1, y0], [x1, y1], [x0, y1]], "{id}");
         let area = i128::from(x1 - x0) * i128::from(y1 - y0);
         assert_eq!(
-            measures.area.square_steps(),
-            area,
+            measures.area.whole_square_steps(),
+            Some(area),
             "{id}: the rectangle's area, exactly"
         );
     }

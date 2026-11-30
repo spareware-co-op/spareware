@@ -32,8 +32,8 @@
 //! loop and clockwise for each hole, each corner a grid point with the wall whose face runs from
 //! it. Where two faces cross between grid points (two walls at angles that are not a whole number
 //! of steps apart, a line at any angle), the corner is rounded once, to the nearest grid step (a
-//! half up), and [`Found::rounded`] says so: the area is then rounded once too (job 6.3b; until
-//! then a corner between two walls was refused).
+//! half up), and [`Found::rounded`] says so (job 6.3b; until then a corner between two walls was
+//! refused). The loop's area is then exact, as every loop's is (piece A103).
 //!
 //! A separation line (job 6.3) is a [`Bound`] of a different kind: a segment with no thickness
 //! ([`Outline::Line`]). It is two-sided: both of its directions are kept as pieces, so the open

@@ -64,11 +64,11 @@ fn insert(who: &str, axis: usize, low: i64, high: i64, foot: i64, head: i64) -> 
 }
 
 fn mm2(v: i64) -> Area {
-    Area::from_square_steps(i128::from(v) * 6400 * 6400)
+    Area::from_mm2(v)
 }
 
 fn mm3(v: i64) -> Volume {
-    Volume::from_cubic_steps(i128::from(v) * 6400 * 6400 * 6400)
+    Volume::from_mm3(v)
 }
 
 #[test]

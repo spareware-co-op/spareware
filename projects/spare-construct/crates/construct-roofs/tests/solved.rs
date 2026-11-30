@@ -60,7 +60,7 @@ fn plane_areas(built: &Shape) -> Vec<(String, i128)> {
         .map(|plane| {
             (
                 plane.edge.as_ref().unwrap().as_str().to_owned(),
-                plane.plan_area.square_steps() / i128::from(MM * MM),
+                plane.plan_area.whole_square_steps().unwrap() / i128::from(MM * MM),
             )
         })
         .collect()
@@ -71,15 +71,15 @@ fn sums_to_the_whole(built: &Shape) {
     let plan: i128 = built
         .planes
         .iter()
-        .map(|p| p.plan_area.square_steps())
+        .map(|p| p.plan_area.half_square_steps())
         .sum();
     let laid: i128 = built
         .planes
         .iter()
-        .map(|p| p.slope_area.square_steps())
+        .map(|p| p.slope_area.half_square_steps())
         .sum();
-    assert_eq!(plan, built.plan_area.square_steps());
-    assert_eq!(laid, built.slope_area.square_steps());
+    assert_eq!(plan, built.plan_area.half_square_steps());
+    assert_eq!(laid, built.slope_area.half_square_steps());
 }
 
 /// A piece's corners, sorted, in whole millimetres.

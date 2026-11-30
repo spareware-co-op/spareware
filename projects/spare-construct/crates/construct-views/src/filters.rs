@@ -98,8 +98,8 @@ fn text_of(value: &Value) -> Option<&str> {
 fn above(have: &Value, bound: &Value) -> bool {
     match (have, bound) {
         (Value::Length(a), Value::Length(b)) => a.steps() > b.steps(),
-        (Value::Area(a), Value::Area(b)) => a.square_steps() > b.square_steps(),
-        (Value::Volume(a), Value::Volume(b)) => a.cubic_steps() > b.cubic_steps(),
+        (Value::Area(a), Value::Area(b)) => a.half_square_steps() > b.half_square_steps(),
+        (Value::Volume(a), Value::Volume(b)) => a.half_cubic_steps() > b.half_cubic_steps(),
         (Value::Angle(a), Value::Angle(b)) => a.units() > b.units(),
         (Value::Number(a), Value::Number(b)) => a > b,
         (Value::Whole(a), Value::Whole(b)) => a > b,

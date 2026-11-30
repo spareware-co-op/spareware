@@ -87,7 +87,7 @@ fn a_wall_opening_reads_back_as_written() {
 fn an_outline_is_one_simple_loop_of_straight_edges() {
     let o = Named::opening("O-1");
     let square = Outline::from_mm(&o, &[[0, 0], [1000, 0], [1000, 1000], [0, 1000]]).unwrap();
-    assert_eq!(square.area(&o).unwrap(), Area::from_mm2(1_000_000));
+    assert_eq!(square.area(), Area::from_mm2(1_000_000));
     assert_eq!(Outline::from_value(&o, &square.to_value()).unwrap(), square);
     assert_eq!(
         square.to_value(),
@@ -307,6 +307,8 @@ fn a_layer_holds_its_shape_less_its_openings_exactly() {
     .unwrap();
     assert_eq!(floor.face, Area::from_mm2(56_000_000));
     assert_eq!(floor.volume, Volume::from_mm3(8_400_000_000));
-    let odd = floor_layer(&[[0, 0], [1, 0], [0, 1]], &[], &[], mm(1));
-    assert_eq!(odd, None);
+    // Half a square step, which an area holds (piece A103): 0.5 square steps by 6,400 steps.
+    let odd = floor_layer(&[[0, 0], [1, 0], [0, 1]], &[], &[], mm(1)).unwrap();
+    assert_eq!(odd.face, Area::from_half_square_steps(1));
+    assert_eq!(odd.volume, Volume::from_cubic_steps(3200));
 }

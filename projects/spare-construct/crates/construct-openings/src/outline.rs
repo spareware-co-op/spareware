@@ -134,21 +134,12 @@ impl Outline {
             .collect()
     }
 
-    /// The area it encloses, exact.
-    ///
-    /// # Errors
-    /// [`OpeningError::Malformed`] when it is not a whole number of square grid steps (an
-    /// outline whose twice-area is odd).
-    pub fn area(&self, element: &Named) -> Result<Area, OpeningError> {
+    /// The area it encloses, exact: twice it in square steps is its half square steps, so an
+    /// outline whose corners leave half a square step is held, not refused (piece A103).
+    #[must_use]
+    pub fn area(&self) -> Area {
         let steps: Vec<[i64; 2]> = self.corners.iter().map(|c| c.map(Length::steps)).collect();
-        let twice = twice_signed_area(&steps).saturating_abs();
-        if twice.checked_rem(2) != Some(0) {
-            return Err(OpeningError::Malformed {
-                element: element.clone(),
-                why: "its area is not a whole number of square grid steps".to_owned(),
-            });
-        }
-        Ok(Area::from_square_steps(twice.checked_div(2).unwrap_or(0)))
+        Area::from_half_square_steps(twice_signed_area(&steps).saturating_abs())
     }
 
     /// Its stored form: `[[x,y],...]` in whole grid steps.

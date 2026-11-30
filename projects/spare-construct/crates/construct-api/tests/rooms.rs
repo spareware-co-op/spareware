@@ -715,7 +715,8 @@ async fn a_separation_line_splits_two_rooms_and_follows_its_commands() {
     undone_and_redone(&stack, "roomline.draw", draw).await;
     // The walls' faces are 57.5 mm either side of their centre lines: 2000 - 57.5 = 1942.5 mm, by
     // the 2885 mm between the south and north walls' faces.
-    let half = Area::from_square_steps(i128::from(19_425 * 640) * i128::from(2885 * 6400));
+    let half = Area::checked_from_square_steps(i128::from(19_425 * 640) * i128::from(2885 * 6400))
+        .unwrap();
     assert_eq!(area_of(&outcome(&stack, "R-1").await), Ok(half));
     assert_eq!(area_of(&outcome(&stack, "R-2").await), Ok(half));
     assert_eq!(
@@ -732,8 +733,10 @@ async fn a_separation_line_splits_two_rooms_and_follows_its_commands() {
     // Moved 1 m west: the left room narrows to 942.5 mm and the right widens to 2942.5 mm.
     let moved = json!({ "element": "RL-1", "from": ["1000", "0"], "to": ["1000", "3 m"] });
     undone_and_redone(&stack, "roomline.move", moved).await;
-    let narrow = Area::from_square_steps(i128::from(9_425 * 640) * i128::from(2885 * 6400));
-    let wide = Area::from_square_steps(i128::from(29_425 * 640) * i128::from(2885 * 6400));
+    let narrow =
+        Area::checked_from_square_steps(i128::from(9_425 * 640) * i128::from(2885 * 6400)).unwrap();
+    let wide = Area::checked_from_square_steps(i128::from(29_425 * 640) * i128::from(2885 * 6400))
+        .unwrap();
     assert_eq!(area_of(&outcome(&stack, "R-1").await), Ok(narrow));
     assert_eq!(area_of(&outcome(&stack, "R-2").await), Ok(wide));
 
@@ -816,7 +819,7 @@ async fn room_volume(stack: &Stack) -> i128 {
     .unwrap()
     .unwrap();
     assert!(view.volume.is_some());
-    worked.1.unwrap().volume.cubic_steps()
+    worked.1.unwrap().volume.whole_cubic_steps().unwrap()
 }
 
 /// A room's volume is its area times its height less what the floors in its space take: the floor
@@ -1211,7 +1214,7 @@ async fn a_wall_that_does_not_bound_rooms_merges_the_rooms_either_side() {
     );
     let whole = area_of(&outcome(&stack, "R-1").await).unwrap();
     assert!(
-        whole.square_steps() >= west.square_steps() + east.square_steps(),
+        whole >= west.checked_add(east).unwrap(),
         "{whole:?} holds {west:?} and {east:?}"
     );
     assert_eq!(
@@ -1334,11 +1337,12 @@ async fn a_column_that_bounds_rooms_is_a_hole_in_the_room() {
         json!({ "element": "K-1", "bounds": true }),
     )
     .await;
-    let section = i128::from(400 * 6400) * i128::from(400 * 6400);
+    let section =
+        Area::checked_from_square_steps(i128::from(400 * 6400) * i128::from(400 * 6400)).unwrap();
     let Outcome::Enclosed { found, measures } = outcome(&stack, "R-1").await else {
         panic!("the room is enclosed");
     };
-    assert_eq!(measures.area.square_steps(), open.square_steps() - section);
+    assert_eq!(Some(measures.area), open.checked_sub(section));
     assert_eq!(found.holes.len(), 1);
     assert!(found.walls.contains(&i("K-1")));
     assert_eq!(built_loops(&stack, "R-1").await, Ok(vec![4, 4]));
@@ -1382,8 +1386,8 @@ async fn a_column_that_bounds_rooms_is_a_hole_in_the_room() {
     )
     .await;
     assert_eq!(
-        area_of(&outcome(&stack, "R-1").await).map(Area::square_steps),
-        Ok(open.square_steps() - section)
+        area_of(&outcome(&stack, "R-1").await).ok(),
+        open.checked_sub(section)
     );
     assert_eq!(built_loops(&stack, "R-1").await, Ok(vec![4, 4]));
 }
@@ -1410,7 +1414,8 @@ async fn a_curtain_wall_bounds_a_room_by_its_line() {
         .unwrap();
     // From the curtain wall's line at x = 0 to the east wall's face, 3942.5 mm, by the 2885 mm
     // between the south and north walls' faces.
-    let area = Area::from_square_steps(i128::from(39_425 * 640) * i128::from(2885 * 6400));
+    let area = Area::checked_from_square_steps(i128::from(39_425 * 640) * i128::from(2885 * 6400))
+        .unwrap();
     assert_eq!(area_of(&outcome(&stack, "R-1").await), Ok(area));
     assert_eq!(built_loops(&stack, "R-1").await, Ok(vec![4]));
     assert!(reads_of(&stack, "R-1").await.contains(&"C-w".to_owned()));

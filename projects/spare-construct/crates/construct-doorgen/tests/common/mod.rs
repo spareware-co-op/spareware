@@ -124,7 +124,7 @@ pub fn parts(spec: &Spec) -> Parts {
 ///   h - 2f, leaves 2 s' (h - 2f), glass 2 (s' - 2s)(h - 2f - 2s).
 pub fn expected(spec: &Spec, w: i64, h: i64) -> Quantities {
     let p = parts(spec);
-    let sq = |a: i64, b: i64| Some(Area::from_square_steps(i128::from(a) * i128::from(b)));
+    let sq = |a: i64, b: i64| Area::checked_from_square_steps(i128::from(a) * i128::from(b));
     let l = Length::from_steps;
     match spec.template {
         Template::SingleSwingDoor => Quantities {
