@@ -7018,5 +7018,121 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   check(mismatched.length === 0, `every body ${name}'s page built, the rooms' and the column's included, matches the server's`);
 }
 }
+
+console.log('\n   A door deleted while its record is on its way');
+// A page asks for an element's record by its hash after the entry that changes it, and builds it
+// once it comes; the entries after that one can be applied first, a deletion of the same element
+// among them. Here every record Anna's page asks for is held while Ben gives door D-104 a sill
+// height and then deletes the door: when the held record comes, her page keeps the door deleted
+// (issue #1401: a curtain wall Anna deleted came back on a slow runner, when the record of Ben's
+// redo, asked for before her delete, came after it).
+{
+const ldWithin = (promise, ms, label) =>
+  new Promise((done, failed) => {
+    const timer = setTimeout(() => failed(new Error(`FAILED: ${label}`)), ms);
+    promise.finally(() => clearTimeout(timer)).then(done, failed);
+  });
+let ldHolding = true;
+const ldHeld = [];
+let ldSawAsk;
+const ldAsked = new Promise((saw) => {
+  ldSawAsk = saw;
+});
+const ldHold = async (route) => {
+  if (!ldHolding) return route.continue();
+  ldSawAsk();
+  await new Promise((go) => ldHeld.push(go));
+  return route.continue();
+};
+for (const page of [anna, ben]) {
+  await page.keyboard.press('Escape');
+  await page.click('#browser [data-act="view"][data-a="l2"]');
+  await page.waitForSelector('#pv-canvas g.element[data-id="D-104"]');
+}
+await anna.route('**/record/**', ldHold);
+await ben.evaluate(() => window.spare.edit('element.param', { element: 'D-104', parameter: 'P-sill', value: '250 mm' }));
+await ben.waitForFunction(() => window.spare.pending.length === 0);
+const ldParam = await ben.evaluate(() => window.spare.head);
+await anna.waitForFunction((head) => window.spare.head >= head, ldParam);
+await ldWithin(ldAsked, 30000, "Ben gives the door a sill height: Anna's page asks for its new record, and it is held");
+await ben.evaluate(() => window.spare.edit('element.delete', { element: 'D-104' }));
+await ben.waitForFunction(() => window.spare.pending.length === 0);
+const ldDeleted = await ben.evaluate(() => window.spare.head);
+await anna.waitForFunction((head) => window.spare.head >= head && !window.spare.elements.has('D-104'), ldDeleted);
+await ben.waitForSelector('#pv-canvas g.element[data-id="D-104"]', { state: 'detached' });
+pass(`Ben deletes the door: Anna's page applies the delete while the door's new record is still held (${ldHeld.length} held)`);
+ldHolding = false;
+for (const go of ldHeld.splice(0)) go();
+// Every entry applied, the held record's load among them, and the page drawn after that.
+await anna.waitForFunction(() => [...window.spare.applying.values()].every((seqs) => seqs.size === 0));
+await anna.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+const ldAfter = await anna.evaluate(() => ({
+  held: window.spare.elements.has('D-104'),
+  drawn: Boolean(document.querySelector('#pv-canvas g.element[data-id="D-104"]')),
+}));
+check(!ldAfter.held && !ldAfter.drawn, `when the held record comes, Anna's page keeps the door deleted (holds it: ${ldAfter.held}, draws it: ${ldAfter.drawn})`);
+await anna.unroute('**/record/**', ldHold);
+}
+
+console.log('\n   A grid deleted while the page opening the model loads it');
+// Opening a model, a page lists its grids and asks for each one's record while entries go on being
+// applied. Here Ben makes a grid, Anna's page opens the model again (a reload) with that grid's
+// record held, and Ben deletes the grid before it comes: her page must not put the grid back. Her
+// page does not hold the grid yet when the delete comes, so the delete is applied as any element's
+// is (its kind is known only from its record), and the grid's load must see it all the same.
+{
+const lgWithin = (promise, ms, label) =>
+  new Promise((done, failed) => {
+    const timer = setTimeout(() => failed(new Error(`FAILED: ${label}`)), ms);
+    promise.finally(() => clearTimeout(timer)).then(done, failed);
+  });
+const lgGrids = '/api/projects/example-1/models/arch-model/kind/grid';
+await ben.evaluate(() =>
+  window.spare.edit('grid.create', { grid: 'G-late', name: 'LR', x0: '-3000', y0: '-1000', x1: '-3000', y1: '9000' }),
+);
+await ben.waitForFunction(() => window.spare.pending.length === 0);
+await anna.waitForFunction(() => window.spare.datums.get('arch-model')?.has('G-late'));
+const lgListed = await until(
+  () => ben.evaluate((url) => fetch(url).then((r) => r.json()), lgGrids),
+  (seen) => Boolean(seen.pieces?.['G-late']),
+  'the server lists the new grid',
+);
+const lgHash = lgListed.pieces['G-late'];
+pass("Ben makes grid LR, and Anna's page holds it");
+let lgLetGo;
+const lgHeld = new Promise((go) => {
+  lgLetGo = go;
+});
+let lgSawAsk;
+const lgAsked = new Promise((saw) => {
+  lgSawAsk = saw;
+});
+const lgHold = async (route) => {
+  lgSawAsk();
+  await lgHeld;
+  return route.continue();
+};
+await anna.route(`**/record/${lgHash}`, lgHold);
+await anna.reload();
+await lgWithin(lgAsked, 60000, "Anna's page, opening the model again, asks for the grid's record, and it is held");
+await ben.evaluate(() => window.spare.edit('grid.delete', { grid: 'G-late' }));
+await ben.waitForFunction(() => window.spare.pending.length === 0 && !window.spare.datums.get('arch-model')?.has('G-late'));
+const lgDeleted = await ben.evaluate(() => window.spare.head);
+await anna.waitForFunction((head) => window.spare.head >= head, lgDeleted);
+check(
+  (await anna.evaluate(() => document.documentElement.dataset.stack)) !== 'ready',
+  "Ben deletes the grid: Anna's page applies the delete while it is still opening the model",
+);
+lgLetGo();
+await anna.waitForSelector('html[data-stack="ready"]');
+await anna.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+const lgAfter = await anna.evaluate(() => ({
+  held: Boolean(window.spare.datums.get('arch-model')?.has('G-late')),
+  drawn: Boolean(document.querySelector('#pv-canvas g.datum[data-datum="G-late"]')),
+}));
+check(!lgAfter.held && !lgAfter.drawn, `when the held record comes, Anna's page keeps the grid deleted (holds it: ${lgAfter.held}, draws it: ${lgAfter.drawn})`);
+await anna.unroute(`**/record/${lgHash}`, lgHold);
+await anna.waitForSelector('#saved[data-state="live"]');
+}
 await browser.close();
 console.log('\nThe browser checks passed.');
