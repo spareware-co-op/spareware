@@ -16,6 +16,7 @@
 
 use construct_dimensions::trig::{self, FULL_TURN, WORK};
 use num_bigint::BigInt;
+use num_integer::Integer as _;
 use std::sync::OnceLock;
 
 /// A full turn, `2 pi`, in the working's fixed point.
@@ -58,9 +59,13 @@ pub(crate) fn on(from: &BigInt, by: &BigInt, left: bool) -> BigInt {
     }
 }
 
-/// The angle a distance of `steps` along a circle of `radius` steps turns through (rounded down).
+/// The angle a distance of `steps` along a circle of `radius` steps turns through, rounded down
+/// (towards minus infinity) for every sign of `steps`: a distance before the start of an arc is a
+/// negative angle, and a plain division would round it towards zero, up by one unit of the
+/// working's fixed point against the same distance the other way round. `num-integer`'s
+/// `div_floor` (MIT OR Apache-2.0) is the floor; a `radius` below one is read as one.
 pub(crate) fn of_distance(steps: i64, radius: i64) -> BigInt {
-    (BigInt::from(steps) << WORK) / BigInt::from(radius.max(1))
+    (BigInt::from(steps) << WORK).div_floor(&BigInt::from(radius.max(1)))
 }
 
 /// The distance along a circle of `radius` steps that turns through `theta` (`0 <= theta`), the

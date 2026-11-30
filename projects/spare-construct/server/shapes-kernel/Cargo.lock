@@ -244,6 +244,7 @@ dependencies = [
  "kit-core",
  "kit-ops",
  "num-bigint",
+ "num-integer",
  "serde",
  "serde_json",
 ]
