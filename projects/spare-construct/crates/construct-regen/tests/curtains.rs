@@ -190,8 +190,8 @@ fn a_curtain_wall_that_does_not_lay_out_says_why() {
 /// A curtain wall 4 m long and 2.4 m high embedded 1 m along a 6 m wall 3 m high: its own builder
 /// is handed it on the wall's reference line from 1 to 5 m along, at the wall's base; the wall is
 /// handed the plain opening it cuts, 4 m by 2.4 m along x, 1 m along. One that reaches past the
-/// wall's end, or as high as the wall, is refused by the kernel builder's own rules for openings,
-/// naming it.
+/// wall's end, or is as high as the wall, cuts the wall clean through there (piece A106); one
+/// beside the wall's end is refused by the kernel builder's own rules for openings, naming it.
 #[test]
 fn an_embedded_curtain_wall_stands_on_its_hosts_line_and_cuts_its_opening() {
     let host_recipe = layered_wall([0, 0], [6000, 0], 3000, &kernel_suite::PARTITION);
@@ -250,10 +250,11 @@ fn an_embedded_curtain_wall_stands_on_its_hosts_line_and_cuts_its_opening() {
         )
     };
     fits(&cw).unwrap();
-    let past = fits(&embedded(5500, 2400, 1000)).unwrap_err();
-    assert!(past.message.contains("CW-1"), "{}", past.message);
-    let tall = fits(&embedded(4000, 3000, 1000)).unwrap_err();
-    assert!(tall.message.contains("CW-1"), "{}", tall.message);
+    fits(&embedded(5500, 2400, 1000)).unwrap();
+    fits(&embedded(4000, 3000, 1000)).unwrap();
+    let beside = fits(&embedded(1000, 2400, 6000)).unwrap_err();
+    assert_eq!(beside.code, "OpeningOutsideHost");
+    assert!(beside.message.contains("CW-1"), "{}", beside.message);
     // A curtain wall is no host, and the noun a refusal names it by is its own.
     assert!(!hosting::is_host(&cw.recipe));
     assert_eq!(hosting::noun(&cw.recipe), "curtain wall");

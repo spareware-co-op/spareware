@@ -26,7 +26,7 @@ use crate::check::Sort;
 use crate::model::{Base, Constraint as Written, Key, Recipe, Sketch as RecipeSketch};
 use construct_params::{Length, Value};
 use construct_solver::{
-    Constraint, ConstraintId, Curve, CurveId, LineId, PointId, Sketch, SolveError, solve,
+    Constraint, ConstraintId, Curve, CurveId, LineId, PointId, Side, Sketch, SolveError, solve,
 };
 use engine_geometry::value::grid::P3;
 use std::collections::BTreeMap;
@@ -176,12 +176,22 @@ impl Builder<'_> {
                 line,
                 length,
                 side,
-            } => Constraint::PointLineDistance {
-                point: self.point(point)?,
-                line: self.line(line)?,
-                steps: steps(length)?,
-                side: *side,
-            },
+            } => {
+                // A length that works out below zero puts the point that far on the line's other
+                // side (FORMAT.md, "Sketches"): a window's sill below its floor line.
+                let steps = steps(length)?;
+                let (steps, side) = if steps < 0 {
+                    (steps.saturating_neg(), other_side(*side))
+                } else {
+                    (steps, *side)
+                };
+                Constraint::PointLineDistance {
+                    point: self.point(point)?,
+                    line: self.line(line)?,
+                    steps,
+                    side,
+                }
+            }
             Written::Fixed { point } => Constraint::Fixed(self.point(point)?),
             Written::PointOnLine { point, line } => {
                 Constraint::PointOnLine(self.point(point)?, self.line(line)?)
@@ -212,6 +222,14 @@ impl Builder<'_> {
                 touch: *touch,
             },
         })
+    }
+}
+
+/// The other side of a line.
+fn other_side(side: Side) -> Side {
+    match side {
+        Side::Left => Side::Right,
+        Side::Right => Side::Left,
     }
 }
 

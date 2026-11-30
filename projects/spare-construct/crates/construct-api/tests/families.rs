@@ -370,18 +370,18 @@ async fn a_family_is_retyped_with_undo_and_redo() {
     assert_eq!(stack.record("F-1").await.unwrap().0, before);
     stack.edit("edit.redo", json!({})).await.unwrap();
     assert_eq!(stack.record("F-1").await.unwrap().1, window);
-    // at 3500 mm along a 4 m wall, 1800 wide crosses the wall's end
+    // at 4100 mm along a 4 m wall its point is past the wall's end
     stack
         .edit(
             "family.move",
-            json!({ "element": "F-1", "along": "3500 mm" }),
+            json!({ "element": "F-1", "along": "4100 mm" }),
         )
         .await
         .unwrap_err();
 }
 
 /// A family moves along its wall, to another wall, and is flipped to the other side at the same
-/// place; past the wall's end is refused in words; each can be undone and redone.
+/// place; its point past the wall's end is refused in words; each can be undone and redone.
 #[tokio::test]
 async fn a_family_is_moved_flipped_and_refused_past_the_walls_end() {
     let stack = window_on_wall().await;
@@ -395,11 +395,14 @@ async fn a_family_is_moved_flipped_and_refused_past_the_walls_end() {
     let refused = stack
         .edit(
             "family.move",
-            json!({ "element": "F-1", "along": "3900 mm" }),
+            json!({ "element": "F-1", "along": "4100 mm" }),
         )
         .await
         .unwrap_err();
-    assert_eq!(refused, "family F-1: it crosses the wall's end");
+    assert_eq!(
+        refused,
+        "family F-1: its point is past the wall's end, off the wall that hosts it"
+    );
     assert_eq!(stack.record("F-1").await.unwrap().1, moved);
     stack
         .edit("family.flip", json!({ "element": "F-1" }))
@@ -601,8 +604,8 @@ async fn the_generic_commands_refuse_a_family_and_name_its_own() {
 }
 
 /// Every refusal of placing one, in words: a wall that is not there or not a wall, a side that is
-/// not one, a family or a type the library lacks, an offset that is not a length, a family past
-/// the wall's end, one on top of another; nothing is written by a refusal.
+/// not one, a family or a type the library lacks, an offset that is not a length, a family whose
+/// point is past the wall's end, one on top of another; nothing is written by a refusal.
 #[tokio::test]
 async fn placing_a_family_is_refused_in_words() {
     let stack = window_on_wall().await;
@@ -613,7 +616,7 @@ async fn placing_a_family_is_refused_in_words() {
         place("F-2", "library.nothing", "x", "W-1", "exterior", "1 m"),
         place("F-2", WINDOW, "w1x1", "W-1", "exterior", "1 m"),
         place("F-2", WINDOW, "w1200x1200", "W-1", "exterior", "far"),
-        place("F-2", WINDOW, "w1200x1200", "W-1", "exterior", "3900 mm"),
+        place("F-2", WINDOW, "w1200x1200", "W-1", "exterior", "4100 mm"),
         place("F-2", WINDOW, "w1200x1200", "W-1", "exterior", "1300 mm"),
         place("F-1", WINDOW, "w1200x1200", "W-1", "exterior", "3 m"),
         json!({ "element": "F-2" }),
@@ -640,7 +643,10 @@ async fn placing_a_family_is_refused_in_words() {
         refusals[3]
     );
     assert_ne!(refusals[4], "");
-    assert_eq!(refusals[5], "family F-2: it crosses the wall's end");
+    assert_eq!(
+        refusals[5],
+        "family F-2: its point is past the wall's end, off the wall that hosts it"
+    );
     assert_eq!(
         refusals[6],
         "family F-1 and family F-2: their openings overlap"
@@ -711,9 +717,9 @@ fn office_window() -> String {
     })
 }
 
-/// A width as stored text: `mm` millimetres of 6400 grid steps each.
-fn stored_mm(mm: i64) -> String {
-    format!("length:q0:{}", mm * 6400)
+/// A width as stored text: `mm` millimetres of 6400 grid steps each, and `steps` more.
+fn stored_mm(mm: i64, steps: i64) -> String {
+    format!("length:q0:{}", mm * 6400 + steps)
 }
 
 /// The value of column `column` of type row `ty` set to `stored`.
@@ -952,7 +958,10 @@ async fn a_reload_that_would_break_a_copy_is_refused_by_name() {
         let table = recipe.type_table.as_mut().unwrap();
         table.rows.retain(|r| r.key.as_str() != "w1200x1200");
     });
-    let wide = window_text(|recipe| set_row(recipe, "w1200x1200", "width", &stored_mm(4000)));
+    // 2400 mm less two grid steps wide, its middle 1200 mm along: its start jamb a step inside the
+    // wall's start, a sliver no face may make.
+    let sliver = stored_mm(2400, -2);
+    let wide = window_text(|recipe| set_row(recipe, "w1200x1200", "width", &sliver));
     let mut said = Vec::new();
     for args in [
         json!({ "family": WINDOW, "recipe": no_type }),
@@ -967,10 +976,13 @@ async fn a_reload_that_would_break_a_copy_is_refused_by_name() {
         "Fixed window no longer has type w1200x1200, which F-1 is: keep that type in the new \
          version, or change F-1 to another type first."
     );
-    assert_eq!(
-        said[1],
-        "F-1 would no longer cut its wall cleanly at the new version: family F-1: it crosses the \
-         wall's end"
+    assert!(
+        said[1].starts_with(
+            "F-1 would no longer cut its wall cleanly at the new version: family F-1: its \
+             jamb.start lies within the engine's tolerance"
+        ) && said[1].ends_with("of the wall's end0 without being on it"),
+        "{}",
+        said[1]
     );
     assert_eq!(
         said[2],

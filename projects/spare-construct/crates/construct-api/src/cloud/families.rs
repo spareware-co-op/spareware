@@ -38,7 +38,7 @@
 //! instance value is not what it takes (the type's own values are changed by changing the type),
 //! the element is not a placed family or is not there, another person is working on it, or the
 //! family would not fit its wall, in the kernel builder's own words naming it (`"family F-1: it
-//! crosses the wall's end"`), on every edition. Nothing is written by a refused command.
+//! lies outside its wall: ..."`), on every edition. Nothing is written by a refused command.
 //!
 //! The generic commands do not go behind these ([`generic_rules`]): `element.create` of a placed
 //! family and `element.set`, `element.move` and `element.delete` of one are refused, naming the

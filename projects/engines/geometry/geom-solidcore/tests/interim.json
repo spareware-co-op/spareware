@@ -466,6 +466,20 @@
     },
     {
       "program": "spare-construct",
+      "place": "construct-regen's kernel (subtract_all and mesh_all), a wall an opening at its edges parts or takes whole",
+      "operation": "wall.straight and wall.layered hosting an opening through its whole height or length (Kernel: one Engine::subtract while one piece is left and the cutter cannot part it, else Engine::subtract_pieces of every piece; each piece meshed one after another)",
+      "answered_by": "the engine behind the Engine trait (solidcore's boolean on the server's kernel setting, decision 32.70): each piece a solid of its own, and none when the openings take the whole wall, whose body is then empty and its bounds its drawn box",
+      "pinned_by": {
+        "file": "projects/spare-construct/server/tests/kernel.rs",
+        "test": "an_opening_at_a_layered_walls_edge_cuts_every_layer"
+      },
+      "known_faults": [
+        "a face the opening makes inside the wall within the engine's tolerance of a face of the wall is refused, as a door's is (named fault SC-4)"
+      ],
+      "replaced_by": "the kernel's own exact boolean difference (geom-bool) behind the same trait"
+    },
+    {
+      "program": "spare-construct",
       "place": "construct-regen's stand_in::Boxes, a placed family",
       "operation": "family.instance (a family recipe and its type)",
       "answered_by": "one box per solid, the box each solid lies in at its type's values worked out without an engine (construct-families' extents), its sides rounded outward to whole millimetres, by Spare Construct's own code; its wall is built alone, no opening cut",
@@ -645,10 +659,8 @@
         "file": "projects/spare-construct/server/tests/kernel.rs",
         "test": "a_curtain_wall_embedded_through_commands_cuts_its_wall"
       },
-      "known_faults": [
-        "a curtain wall as high as its wall, or reaching its end, which would cut the wall in two, is refused as such an opening is, since Engine::subtract gives one solid"
-      ],
-      "replaced_by": "the kernel's own exact boolean difference (geom-bool) behind the same trait, and a wall built from every piece Engine::subtract_pieces leaves"
+      "known_faults": [],
+      "replaced_by": "the kernel's own exact boolean difference (geom-bool) behind the same trait"
     },
     {
       "program": "spare-construct",
