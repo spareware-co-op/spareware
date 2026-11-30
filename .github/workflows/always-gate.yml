@@ -8,7 +8,7 @@ name: All checks gate
 # It reads what ran, instead of keeping a list, so a workflow that a path filter or a label kept away is
 # not waited for, and a workflow added later is covered with no edit here. Which results count, and how a
 # cancelled duplicate or a test guard failure replaced by a newer pass is read, is in tools/always-gate/gate.py
-# (the same rules as main's landing script); its tests are the job `tests` below, and the gate waits for that job
+# (the same rules as the script that lands a green pull request); its tests are the job `tests` below, and the gate waits for that job
 # like any other.
 #
 # Making `All checks pass` a required check on main is the owner's setting in the repository's rules; nothing
