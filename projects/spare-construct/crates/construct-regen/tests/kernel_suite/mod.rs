@@ -4055,14 +4055,11 @@ pub fn elements_at_any_angle_cut_their_wall_and_stand_in_it<E: Engine + Send + '
     }
 }
 
-/// Twice the signed area of a plan ring, in square steps: positive when it runs anticlockwise.
-fn twice_area(ring: &[[i64; 2]]) -> i128 {
-    (0..ring.len())
-        .map(|i| {
-            let (p, q) = (ring[i], ring[(i + 1) % ring.len()]);
-            i128::from(p[0]) * i128::from(q[1]) - i128::from(p[1]) * i128::from(q[0])
-        })
-        .sum()
+/// Twice the signed area of a plan ring of grid points, in square steps: positive when it runs
+/// anticlockwise ([`twice_area`] on the ring's corners).
+fn twice_area_of_steps(ring: &[[i64; 2]]) -> i128 {
+    let corners: Vec<[i128; 2]> = ring.iter().map(|p| p.map(i128::from)).collect();
+    twice_area(&corners)
 }
 
 /// Whether the plan ring `ring` turns left at every corner: strictly convex, anticlockwise.
@@ -4295,8 +4292,8 @@ pub fn joined_walls_at_any_angle_cut_their_pieces_in_cells<E: Engine + Send + 's
             }
             joint_crossings.push(crossings.len());
             // The stretches tile the piece, short only by the slivers of their rounded corners.
-            let tiled: i128 = stretches.keys().map(|ring| twice_area(ring)).sum();
-            let whole = twice_area(piece);
+            let tiled: i128 = stretches.keys().map(|ring| twice_area_of_steps(ring)).sum();
+            let whole = twice_area_of_steps(piece);
             let longest = sides
                 .iter()
                 .map(|(p, q)| i128::from((q[0] - p[0]).abs() + (q[1] - p[1]).abs()))
