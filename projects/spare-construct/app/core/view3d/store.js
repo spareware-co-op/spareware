@@ -2,10 +2,11 @@
 // only thing that writes to it (piece A116, the first of the 3D view's pieces).
 //
 // What it is. One batched mesh per paint, each with room to grow. An element is held as one slot per
-// part (a layered wall's layers are its parts, each in its material's paint); a slot is one instance
-// of a shape stored once in its paint's batch. A shape is keyed as the view always keyed it (the
-// element's body, and for a part which part it is, what it is made of and where it lies), with a
-// count of the slots that use it, so every door of one type is one shape drawn many times.
+// paint its parts use (a layered wall's layers are its parts, each in its material's paint, and the
+// layers of one paint are one slot, piece A117); a slot is one instance of a shape stored once in its
+// paint's batch. A shape is keyed as the view always keyed it (the element's body, and for its parts
+// which they are, what they are made of and where they lie), with a count of the slots that use it,
+// so every door of one type is one shape drawn many times.
 //
 // What it promises. `put` compares what it is given with what it holds and writes only the
 // difference: nothing differs, nothing is written; only the placement differs, one matrix is
@@ -15,6 +16,12 @@
 // batch. `last` says what the most recent change wrote, so a test can assert "one wall moved, one
 // matrix written" as a count, not a time. The picture is the same as the view drew when it built
 // every element again on every change (view3d-check.html compares the pixels).
+//
+// What the card is asked for (piece A117). One item per element and paint, not one per part: an
+// element's parts that are painted alike are one shape, so a curtain wall of 90 parts in two materials
+// is two items. What the triangles are sent as (each corner once with an index, no direction on any
+// corner) is chosen in mesh.js, which also says how a paint must be set for that (`prepare`): the store sets it on every paint it makes a batch for, so the paints
+// handed in need not be made that way.
 //
 // The origin. Positions are held relative to the model's middle, and the group is moved back by it,
 // so a site far from zero does not jitter in 32-bit numbers. While the model's middle is within a
@@ -27,14 +34,15 @@
 // built at its own zero has it taken off its placement. Which is which is read from the shape's box:
 // over 100 m from its own zero is "in the model's own coordinates".
 //
-// Depends on: nothing of the page. The three.js module, the paints and the part-to-paint rule are
-// handed in (as view3d.js hands them), and the elements are handed in by a feeder. Nothing here is
-// rebuilt while the 3D view is hidden: the viewport only asks a feeder to feed while it is shown.
+// Depends on: mesh.js (the triangles). Nothing of the page. The three.js module, the paints and the
+// part-to-paint rule are handed in (as view3d.js hands them), and the elements are handed in by a
+// feeder. Nothing here is rebuilt while the 3D view is hidden: the viewport only asks a feeder to feed
+// while it is shown.
 //
-// Interim: the corners are still sent as before (unshared, a direction on each); piece A117 moves
-// that choice into its own file (mesh.js) and lightens it. This file holds `cornersOf` until then.
 // While the library's per-frame sort and per-item test are on (its default, which piece A120
 // switches off), it rebuilds the list of what to draw every frame, so slots may change at any time.
+
+import { cardMesh, prepare } from './mesh.js';
 
 const FAR = 100000; // mm: a shape reaching further than this from its own zero is in the model's own coordinates
 const ROUND = 1000; // mm: the origin is a whole number of metres
@@ -42,7 +50,7 @@ const RECENTRE = 1000000; // mm: the model's middle may be this far from the ori
 const GROW = 1.5; // a full batch becomes this much bigger
 const HEADROOM = 1.25; // a new batch is made this much bigger than what it first holds
 const PACK = 0.25; // gaps are packed when they hold more than this part of a batch's corners
-const LEAST = { instances: 64, vertices: 4096 }; // the smallest batch
+const LEAST = { instances: 64, vertices: 4096, indices: 8192 }; // the smallest batch
 
 const blank = () => ({
   elements: 0, dropped: 0, matrices: 0, instancesAdded: 0, instancesRemoved: 0,
@@ -60,7 +68,8 @@ const blank = () => ({
 export function createStore(THREE, paints, partPaint = () => null) {
   const group = new THREE.Group();
   const batches = new Map(); // paint -> its batch
-  const held = new Map(); // element id -> { owner, piece, x, y, z, low, high, parts: [{ batch, shape, key, paint, instance }] }
+  // element id -> { owner, piece, list, partPaints, x, y, z, low, high, groups: [{ batch, shape, key, paint, parts, instance }] }
+  const held = new Map();
   const unused = new Set(); // shapes whose count reached zero in this change, deleted when it ends
   const reach = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] }; // model mm
   const spot = new THREE.Matrix4();
@@ -71,10 +80,14 @@ export function createStore(THREE, paints, partPaint = () => null) {
 
   // --- What a piece is made of ---
 
-  const keysOf = new WeakMap(); // a display -> { body, list }: its parts' keys, for the body they were made for
-  /** The keys of a display's parts (one entry with no part for a shape drawn whole). */
+  const listsOf = new WeakMap(); // a display -> { body, list }: its parts' keys, for the body they were made for
+  /**
+   * The parts of a display, each with the key that tells it apart (one entry with no part for a shape
+   * drawn whole). The same list comes back for the same display and body, so that "the same list" says
+   * that nothing about the parts changed.
+   */
   function partsOf(body, display) {
-    let known = keysOf.get(display);
+    let known = listsOf.get(display);
     if (!known || known.body !== body) {
       const parts = display.parts?.length ? display.parts : [null];
       // One body may be drawn in parts that differ (a layered wall's one box), so a part is told
@@ -83,15 +96,41 @@ export function createStore(THREE, paints, partPaint = () => null) {
         body,
         list: parts.map((part, n) => ({
           part,
-          key: part ? `${body}#${n}#${part.material}#${(part.outline ?? []).join(';')}` : body,
+          key: part ? `${n}#${part.material}#${(part.outline ?? []).join(';')}` : '',
         })),
       };
-      keysOf.set(display, known);
+      listsOf.set(display, known);
     }
     return known.list;
   }
 
   const paintOf = (part, el) => (part && partPaint(part.material)) || paints[el.kind] || paints.other;
+
+  /** Whether every part of `list` has the paint it was held with. */
+  function paintedAsHeld(rec, list, el) {
+    for (let n = 0; n < list.length; n += 1) {
+      if (paintOf(list[n].part, el) !== rec.partPaints[n]) return false;
+    }
+    return true;
+  }
+
+  /** The slots an element needs: its parts painted alike joined into one, each with the key of its shape. */
+  function groupsOf(body, list, partPaints) {
+    const groups = [];
+    const byPaint = new Map();
+    list.forEach(({ key }, n) => {
+      let slot = byPaint.get(partPaints[n]);
+      if (!slot) {
+        slot = { paint: partPaints[n], parts: [], keys: [], key: '' };
+        byPaint.set(partPaints[n], slot);
+        groups.push(slot);
+      }
+      slot.parts.push(n);
+      slot.keys.push(key);
+    });
+    for (const slot of groups) slot.key = `${body}|${slot.keys.join('|')}`;
+    return groups;
+  }
 
   const measured = new WeakMap(); // a mesh -> its box, for a shape that does not come with one
   /** A shape's box in its own coordinates: { min: [x, y, z], max: [x, y, z] } in model mm. */
@@ -118,31 +157,18 @@ export function createStore(THREE, paints, partPaint = () => null) {
   // --- Shapes, as the card holds them ---
 
   /**
-   * A shape's finest display, or one part of it, as triangles three.js can light: unshared corners,
-   * so faces stay flat, in three.js's axes (model z is up) with the origin taken off when `far`.
-   * Returns the geometry, how many corners it has and its box in the batch's own coordinates.
+   * One slot's shape for the card (mesh.js makes the triangles): the display's `list[n]` parts of
+   * `slot.parts` joined, in three.js's axes (model z is up) with the origin taken off when `far`.
+   * Returns the geometry, how many corners and indices it has and its box in the batch's own coordinates.
    */
-  function cornersOf(mesh, part, far) {
-    const { positions } = mesh;
-    const indices = part
-      ? mesh.indices.slice(part.triangles[0] * 3, (part.triangles[0] + part.triangles[1]) * 3)
-      : mesh.indices;
-    const [ox, oy, oz] = far ? [origin.x, origin.y, origin.z] : [0, 0, 0];
-    const points = new Float32Array(positions.length);
-    for (let i = 0; i < positions.length; i += 3) {
-      points[i] = positions[i] - ox;
-      points[i + 1] = positions[i + 2] - oz;
-      points[i + 2] = positions[i + 1] - oy;
-    }
-    const indexed = new THREE.BufferGeometry();
-    indexed.setAttribute('position', new THREE.BufferAttribute(points, 3));
-    indexed.setIndex(indices);
-    const geometry = indexed.toNonIndexed();
-    geometry.computeVertexNormals();
-    indexed.dispose();
-    const corners = geometry.getAttribute('position');
-    const box = new THREE.Box3().setFromBufferAttribute(corners);
-    return { geometry, vertices: corners.count, box };
+  function shapeFor(display, list, slot, far) {
+    const ranges = list[0].part ? slot.parts.map((n) => list[n].part.triangles) : null;
+    const made = cardMesh(display.mesh, ranges, far ? [origin.x, origin.y, origin.z] : [0, 0, 0]);
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(made.positions, 3));
+    geometry.setIndex(new THREE.BufferAttribute(made.indices, 1));
+    const box = new THREE.Box3(new THREE.Vector3(...made.min), new THREE.Vector3(...made.max));
+    return { geometry, vertices: made.vertices, indices: made.indices.length, box };
   }
 
   // --- Batches: one per paint, with room to grow ---
@@ -150,22 +176,24 @@ export function createStore(THREE, paints, partPaint = () => null) {
   function batchFor(paint) {
     let batch = batches.get(paint);
     if (!batch) {
+      prepare(THREE, paint);
       batch = {
-        paint, mesh: null, shapes: new Map(), pending: new Map(), live: 0, used: 0, tail: 0,
-        roomInstances: 0, roomVertices: 0, box: new THREE.Box3(), touched: false,
+        paint, mesh: null, shapes: new Map(), pending: new Map(), live: 0, used: 0, tail: 0, usedIndices: 0, indexTail: 0,
+        roomInstances: 0, roomVertices: 0, roomIndices: 0, box: new THREE.Box3(), touched: false,
       };
       batches.set(paint, batch);
     }
     return batch;
   }
 
-  /** Makes room in a batch for `instances` more slots and `vertices` more corners. */
-  function reserve(batch, instances, vertices) {
+  /** Makes room in a batch for `instances` more slots, `vertices` more corners and `indices` more indices. */
+  function reserve(batch, instances, vertices, indices) {
     const slots = batch.live + instances;
     if (!batch.mesh) {
       batch.roomInstances = Math.max(LEAST.instances, Math.ceil(slots * HEADROOM));
       batch.roomVertices = Math.max(LEAST.vertices, Math.ceil(vertices * HEADROOM));
-      batch.mesh = new THREE.BatchedMesh(batch.roomInstances, batch.roomVertices, 0, batch.paint);
+      batch.roomIndices = Math.max(LEAST.indices, Math.ceil(indices * HEADROOM));
+      batch.mesh = new THREE.BatchedMesh(batch.roomInstances, batch.roomVertices, batch.roomIndices, batch.paint);
       group.add(batch.mesh);
       return;
     }
@@ -174,20 +202,27 @@ export function createStore(THREE, paints, partPaint = () => null) {
       batch.mesh.setInstanceCount(batch.roomInstances);
       last.grown += 1;
     }
-    if (batch.tail + vertices > batch.roomVertices) {
-      if (batch.tail > batch.used) pack(batch);
-      if (batch.tail + vertices > batch.roomVertices) {
-        batch.roomVertices = Math.max(batch.tail + vertices, Math.ceil(batch.roomVertices * GROW));
-        batch.mesh.setGeometrySize(batch.roomVertices, 0);
+    const short = () => batch.tail + vertices > batch.roomVertices || batch.indexTail + indices > batch.roomIndices;
+    if (short()) {
+      if (batch.tail > batch.used || batch.indexTail > batch.usedIndices) pack(batch);
+      if (short()) {
+        if (batch.tail + vertices > batch.roomVertices) {
+          batch.roomVertices = Math.max(batch.tail + vertices, Math.ceil(batch.roomVertices * GROW));
+        }
+        if (batch.indexTail + indices > batch.roomIndices) {
+          batch.roomIndices = Math.max(batch.indexTail + indices, Math.ceil(batch.roomIndices * GROW));
+        }
+        batch.mesh.setGeometrySize(batch.roomVertices, batch.roomIndices);
         last.grown += 1;
       }
     }
   }
 
-  /** Moves every live shape's corners down over the gaps deleted shapes left. */
+  /** Moves every live shape's corners and indices down over the gaps deleted shapes left. */
   function pack(batch) {
     batch.mesh.optimize();
     batch.tail = batch.used;
+    batch.indexTail = batch.usedIndices;
     last.packed += 1;
   }
 
@@ -203,14 +238,16 @@ export function createStore(THREE, paints, partPaint = () => null) {
 
   /** Stores a shape that was made ahead in `batch.pending`. */
   function addShape(batch, key) {
-    const { geometry, vertices, box } = batch.pending.get(key);
+    const { geometry, vertices, indices, box } = batch.pending.get(key);
     batch.pending.delete(key);
     const id = batch.mesh.addGeometry(geometry);
     geometry.dispose();
     const range = batch.mesh.getGeometryRangeAt(id);
     batch.tail = range.vertexStart + range.reservedVertexCount;
+    batch.indexTail = range.indexStart + range.reservedIndexCount;
     batch.used += vertices;
-    const shape = { batch, key, id, vertices, box, users: 0 };
+    batch.usedIndices += indices;
+    const shape = { batch, key, id, vertices, indices, box, users: 0 };
     batch.shapes.set(key, shape);
     last.shapesAdded += 1;
     return shape;
@@ -223,6 +260,7 @@ export function createStore(THREE, paints, partPaint = () => null) {
       batch.mesh.deleteGeometry(shape.id);
       batch.shapes.delete(shape.key);
       batch.used -= shape.vertices;
+      batch.usedIndices -= shape.indices;
       last.shapesRemoved += 1;
     }
     unused.clear();
@@ -243,18 +281,18 @@ export function createStore(THREE, paints, partPaint = () => null) {
     last.matrices += 1;
   }
 
-  function release(part) {
-    part.batch.mesh.deleteInstance(part.instance);
-    part.batch.live -= 1;
-    part.shape.users -= 1;
-    if (part.shape.users === 0) unused.add(part.shape);
+  function release(slot) {
+    slot.batch.mesh.deleteInstance(slot.instance);
+    slot.batch.live -= 1;
+    slot.shape.users -= 1;
+    if (slot.shape.users === 0) unused.add(slot.shape);
     last.instancesRemoved += 1;
   }
 
   function forget(id) {
     const rec = held.get(id);
     if (!rec) return;
-    for (const part of rec.parts) release(part);
+    for (const slot of rec.groups) release(slot);
     held.delete(id);
     last.dropped += 1;
   }
@@ -278,7 +316,9 @@ export function createStore(THREE, paints, partPaint = () => null) {
         disposeBatch(batch);
         continue;
       }
-      if (batch.tail - batch.used > PACK * batch.roomVertices) pack(batch);
+      if (batch.tail - batch.used > PACK * batch.roomVertices || batch.indexTail - batch.usedIndices > PACK * batch.roomIndices) {
+        pack(batch);
+      }
       if (batch.touched) {
         batch.touched = false;
         // The library works its bounds out once and keeps them, so a batch that grows says its own.
@@ -361,8 +401,10 @@ export function createStore(THREE, paints, partPaint = () => null) {
 
   /** Writes the difference between `pieces` (all of `owner`) and what is held. */
   function putAll(pieces, owner) {
-    // What has to be written: { id, piece, owner, display, keys, paints, kept, at, rec, far }, where
-    // `kept[n]` says part n is held as it should be (same shape, same paint), so only its place is checked.
+    // What has to be written: { id, piece, owner, display, list, partPaints, slots, reuse, at, rec, far }, where
+    // `slots` are the slots the element needs (parts painted alike joined) and `reuse[n]` is the number of
+    // the slot held for slot n when that one is held as it should be (same shape, same paint), or -1; then
+    // only its place is checked.
     const todo = [];
     for (const piece of pieces) {
       const id = piece.el.id;
@@ -372,78 +414,91 @@ export function createStore(THREE, paints, partPaint = () => null) {
         forget(id); // nothing to draw
         continue;
       }
-      const keys = partsOf(piece.shape.body, display);
+      const list = partsOf(piece.shape.body, display);
       const { x, y, z } = piece.el.placement;
-      // The usual case first, with nothing made: held as it should be, in the same place.
-      if (rec && rec.parts.length === keys.length) {
-        let whole = true;
-        for (let n = 0; n < keys.length && whole; n += 1) {
-          whole = rec.parts[n].key === keys[n].key && rec.parts[n].paint === paintOf(keys[n].part, piece.el);
-        }
-        if (whole) {
+      const here = rec && rec.x === x && rec.y === y && rec.z === z;
+      let partPaints = null;
+      let slots = null;
+      let reuse = null;
+      if (rec && rec.list === list && paintedAsHeld(rec, list, piece.el)) {
+        // The usual case first, with nothing made: held as it should be.
+        rec.piece = piece;
+        rec.owner = owner;
+        if (here) continue; // nothing differs: nothing is written
+        partPaints = rec.partPaints;
+        slots = rec.groups;
+        reuse = slots.map((_, n) => n);
+      } else {
+        partPaints = list.map(({ part }) => paintOf(part, piece.el));
+        slots = groupsOf(piece.shape.body, list, partPaints);
+        reuse = slots.map((slot) => (rec ? rec.groups.findIndex((have) => have.paint === slot.paint && have.key === slot.key) : -1));
+        if (rec && slots.length === rec.groups.length && reuse.every((n) => n >= 0)) {
+          // The same shapes in the same paints (a shape handed in again as a new object): nothing to make.
           rec.piece = piece;
           rec.owner = owner;
-          if (rec.x === x && rec.y === y && rec.z === z) continue; // nothing differs: nothing is written
+          rec.list = list;
+          rec.partPaints = partPaints;
+          if (here) continue;
         }
       }
-      const paints = keys.map(({ part }) => paintOf(part, piece.el));
-      const kept = keys.map(({ key }, n) => rec?.parts[n]?.key === key && rec.parts[n].paint === paints[n]);
-      todo.push({ id, piece, owner, display, keys, paints, kept, at: { x, y, z }, rec });
+      todo.push({ id, piece, owner, display, list, partPaints, slots, reuse, at: { x, y, z }, rec });
     }
     if (todo.length === 0) return;
     if (origin === null) centreOn(todo);
 
-    // A part that is not held as it should be is made again on its new shape; the old slots go
+    // A slot that is not held as it should be is made again on its new shape; the old ones go
     // first, so their room is used.
-    for (const { rec, kept } of todo) {
+    for (const { rec, reuse } of todo) {
       if (!rec) continue;
-      rec.parts.forEach((part, n) => {
-        if (!kept[n]) release(part);
+      const kept = new Set(reuse);
+      rec.groups.forEach((slot, n) => {
+        if (!kept.has(n)) release(slot);
       });
     }
 
     // Shapes the batches do not hold are made ahead, so each batch is grown once for all of them.
-    const needs = new Map(); // batch -> { instances, vertices }
+    const needs = new Map(); // batch -> { instances, vertices, indices }
     for (const item of todo) {
       item.far = farFrom(extentOf(item.piece.shape, item.display));
-      item.keys.forEach(({ part, key }, n) => {
-        if (item.kept[n]) return;
-        const batch = batchFor(item.paints[n]);
-        if (!needs.has(batch)) needs.set(batch, { instances: 0, vertices: 0 });
+      item.slots.forEach((slot, n) => {
+        if (item.reuse[n] >= 0) return;
+        const batch = batchFor(slot.paint);
+        if (!needs.has(batch)) needs.set(batch, { instances: 0, vertices: 0, indices: 0 });
         const need = needs.get(batch);
         need.instances += 1;
-        if (!batch.shapes.has(key) && !batch.pending.has(key)) {
-          const made = cornersOf(item.display.mesh, part, item.far);
-          batch.pending.set(key, made);
+        if (!batch.shapes.has(slot.key) && !batch.pending.has(slot.key)) {
+          const made = shapeFor(item.display, item.list, slot, item.far);
+          batch.pending.set(slot.key, made);
           need.vertices += made.vertices;
+          need.indices += made.indices;
         }
       });
     }
-    for (const [batch, need] of needs) reserve(batch, need.instances, need.vertices);
+    for (const [batch, need] of needs) reserve(batch, need.instances, need.vertices, need.indices);
 
     for (const item of todo) {
       const { id, piece, owner, at, rec, far } = item;
       const moved = rec && !(rec.x === at.x && rec.y === at.y && rec.z === at.z);
-      const parts = item.keys.map(({ key }, n) => {
-        if (item.kept[n]) {
-          const part = rec.parts[n];
-          if (moved) write(part.batch, part.instance, part.shape, aim(far, at.x, at.y, at.z));
-          return part;
+      const made = item.slots.map((slot, n) => {
+        if (item.reuse[n] >= 0) {
+          const have = rec.groups[item.reuse[n]];
+          if (moved) write(have.batch, have.instance, have.shape, aim(far, at.x, at.y, at.z));
+          return have;
         }
-        const batch = batchFor(item.paints[n]);
-        const shape = batch.shapes.get(key) ?? addShape(batch, key);
+        const batch = batchFor(slot.paint);
+        const shape = batch.shapes.get(slot.key) ?? addShape(batch, slot.key);
         const instance = batch.mesh.addInstance(shape.id);
         batch.live += 1;
         shape.users += 1;
         last.instancesAdded += 1;
         write(batch, instance, shape, aim(far, at.x, at.y, at.z));
-        return { batch, shape, key, paint: item.paints[n], instance };
+        return { batch, shape, key: slot.key, paint: slot.paint, parts: slot.parts, instance };
       });
       // Where the element lies in the model, for the model's middle.
       const { min, max } = extentOf(piece.shape, item.display);
       const low = [at.x + min[0], at.y + min[1], at.z + min[2]];
       const high = [at.x + max[0], at.y + max[1], at.z + max[2]];
-      held.set(id, { owner, piece, x: at.x, y: at.y, z: at.z, parts, low, high });
+      held.set(id, { owner, piece, list: item.list, partPaints: item.partPaints, x: at.x, y: at.y, z: at.z, low, high, groups: made });
       for (let k = 0; k < 3; k += 1) {
         reach.min[k] = Math.min(reach.min[k], low[k]);
         reach.max[k] = Math.max(reach.max[k], high[k]);
@@ -489,8 +544,13 @@ export function createStore(THREE, paints, partPaint = () => null) {
 
     has: (id) => held.has(id),
 
-    /** Where element `id` is held, one entry per part: the batch's mesh, the instance and the geometry in it. */
-    slots: (id) => (held.get(id)?.parts ?? []).map((part) => ({ mesh: part.batch.mesh, instance: part.instance, geometry: part.shape.id })),
+    /**
+     * Where element `id` is held, one entry per slot (its parts painted alike are one): the batch's
+     * mesh, the instance, the geometry in it and which of the display's parts it joins (`parts`).
+     */
+    slots: (id) => (held.get(id)?.groups ?? []).map((slot) => ({
+      mesh: slot.batch.mesh, instance: slot.instance, geometry: slot.shape.id, parts: [...slot.parts],
+    })),
 
     /** What the store holds and what its last change wrote, as plain numbers (measure.js reads it). */
     inspect() {
@@ -506,6 +566,9 @@ export function createStore(THREE, paints, partPaint = () => null) {
           vertices: batch.used,
           vertexTail: batch.tail,
           vertexRoom: batch.roomVertices,
+          indices: batch.usedIndices,
+          indexTail: batch.indexTail,
+          indexRoom: batch.roomIndices,
         })),
       };
     },

@@ -335,32 +335,37 @@ async function storeChecks(THREE, elementMeshes) {
     for (const z of [z0, z0 + h]) for (const y of [y0, y0 + d]) for (const x of [x0, x0 + w]) out.push(x, y, z);
     return out;
   };
-  const faces = [0, 1, 3, 0, 3, 2, 4, 6, 7, 4, 7, 5, 0, 4, 5, 0, 5, 1, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 5, 7, 1, 7, 3];
+  // Every triangle wound outward as the model's shapes are (the volume they enclose is positive).
+  const faces = [0, 3, 1, 0, 2, 3, 4, 7, 6, 4, 5, 7, 0, 5, 4, 0, 1, 5, 2, 7, 3, 2, 6, 7, 0, 6, 2, 0, 4, 6, 1, 7, 5, 1, 3, 7];
   const solid = (body, x0, y0, z0, w, d, h) => ({
     body,
     bounds: { min: [x0, y0, z0], max: [x0 + w, y0 + d, z0 + h] },
     displays: [{ mesh: { positions: corners(x0, y0, z0, w, d, h), indices: [...faces] }, parts: [] }],
   });
-  // Two boxes side by side drawn as two parts, each of its own material.
-  const twoParts = (body, names) => {
-    const a = corners(0, 0, 0, 500, 100, 2000);
-    const b = corners(500, 0, 0, 500, 100, 2000);
-    const shifted = Array.from(faces, (i) => i + 8);
+  // Boxes side by side drawn as parts, each of its own material (`names`), each 500 mm wide; `lift`
+  // raises the first one's outline, so the same body can be drawn in parts that lie differently.
+  const layered = (body, names, lift = 0) => {
+    const positions = [];
+    const indices = [];
+    names.forEach((_, n) => {
+      positions.push(...corners(n * 500, 0, 0, 500, 100, 2000));
+      indices.push(...Array.from(faces, (i) => i + n * 8));
+    });
     return {
       body,
-      bounds: { min: [0, 0, 0], max: [1000, 100, 2000] },
+      bounds: { min: [0, 0, 0], max: [names.length * 500, 100, 2000] },
       displays: [{
-        mesh: { positions: [...a, ...b], indices: [...faces, ...shifted] },
-        parts: [
-          { material: names[0], outline: [[0, 0], [500, 0]], triangles: [0, 12] },
-          { material: names[1], outline: [[500, 0], [1000, 0]], triangles: [12, 12] },
-        ],
+        mesh: { positions, indices },
+        parts: names.map((material, n) => ({
+          material, outline: [[n * 500, n === 0 ? lift : 0], [n * 500 + 500, 0]], triangles: [n * 12, 12],
+        })),
       }],
     };
   };
+  const twoParts = (body, names) => layered(body, names);
   const piece = (id, kind, at, shape) => ({ el: { id, kind, placement: { x: at[0], y: at[1], z: at[2] } }, shape });
 
-  // Where element `id` is, as the store holds it: its parts' first corners in three.js's axes,
+  // Where element `id` is, as the store holds it: its slots' first corners in three.js's axes,
   // with the group's offset and the slot's matrix put back.
   const matrix = new THREE.Matrix4();
   const held = (view, id, part = 0) => {
@@ -383,13 +388,33 @@ async function storeChecks(THREE, elementMeshes) {
     return [p.el.placement.x + x, p.el.placement.z + z, p.el.placement.y + y];
   };
   const near = (a, b) => a.every((v, k) => Math.abs(v - b[k]) < 0.05);
+  // Every slot of every element (parts painted alike are one slot) has its first corner where the first
+  // of its parts' first corner should be.
   const allWhereTheyAre = (view, pieces) =>
     pieces.every((p) => {
-      const parts = p.shape.displays[0].parts.length || 1;
-      for (let n = 0; n < parts; n += 1) if (!near(held(view, p.el.id, n), wanted(p, parts > 1 ? n : null))) return false;
-      return true;
+      const slots = view.store.slots(p.el.id);
+      const drawnInParts = p.shape.displays[0].parts.length > 0;
+      return slots.length > 0 && slots.every((slot, n) => near(held(view, p.el.id, n), wanted(p, drawnInParts ? slot.parts[0] : null)));
     });
   const wrote = (view) => view.store.inspect().last;
+  // What the card holds for one slot: its corners and indices (as the batch holds them), and the volume
+  // its triangles enclose in three.js's axes (negative: the card's axes are the model's reflected and the
+  // triangles keep the order they were given), so that a layer left out or counted twice shows.
+  const solidOf = (view, id, n = 0) => {
+    const slot = view.store.slots(id)[n];
+    const range = slot.mesh.getGeometryRangeAt(slot.geometry);
+    const at = slot.mesh.geometry.getAttribute('position');
+    const index = slot.mesh.geometry.getIndex();
+    const [a, b, c] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    let volume = 0;
+    for (let i = range.indexStart; i < range.indexStart + range.indexCount; i += 3) {
+      a.fromBufferAttribute(at, index.getX(i));
+      b.fromBufferAttribute(at, index.getX(i + 1));
+      c.fromBufferAttribute(at, index.getX(i + 2));
+      volume += a.dot(b.clone().cross(c)) / 6;
+    }
+    return { vertices: range.vertexCount, indices: range.indexCount, volume, normals: Boolean(slot.mesh.geometry.getAttribute('normal')) };
+  };
 
   // --- Writing only what differs ---
   {
@@ -453,9 +478,54 @@ async function storeChecks(THREE, elementMeshes) {
     material.glass = 'timber';
     view.update([layered]);
     const now = wrote(view);
-    check(view.store.inspect().batches.length === 1 && now.instancesAdded === 1 && now.instancesRemoved === 1, 'a part whose paint changed moves to its new paint, and only that part');
-    check(allWhereTheyAre(view, [layered]), 'and both parts are where they were');
+    check(view.store.inspect().batches.length === 1 && now.instancesAdded === 1 && now.instancesRemoved === 2, `parts that end up in one paint become one slot: the two old slots go and one comes (added ${now.instancesAdded}, removed ${now.instancesRemoved})`);
+    check(view.store.slots('l1').length === 1 && view.store.slots('l1')[0].parts.join() === '0,1' && allWhereTheyAre(view, [layered]), 'and the one slot has both parts, where they were');
     material.glass = 'glass';
+    view.update([layered]);
+    check(view.store.slots('l1').length === 2 && allWhereTheyAre(view, [layered]), 'and when the paints differ again there are two slots');
+  }
+
+  // --- One slot for an element and a paint: the card is asked for fewer items ---
+  {
+    const view = elementMeshes(THREE, paints, partPaint);
+    // Five layers in two paints: glass, timber, glass, timber, glass. Two elements of one body.
+    const five = ['glass', 'timber', 'glass', 'timber', 'glass'];
+    const a = piece('c1', 'wall', [0, 0, 0], layered('curtain', five));
+    const b = piece('c2', 'wall', [0, 3000, 0], layered('curtain', five));
+    view.update([a, b]);
+    const slots = view.store.slots('c1');
+    const now = wrote(view);
+    check(slots.length === 2 && slots[0].parts.join() === '0,2,4' && slots[1].parts.join() === '1,3', 'an element of five layers in two paints is two slots, each with the layers of its paint');
+    check(now.instancesAdded === 4 && now.shapesAdded === 2, `two such elements are four slots on two shapes (${now.instancesAdded} slots, ${now.shapesAdded} shapes)`);
+    check(allWhereTheyAre(view, [a, b]), 'and each slot is where its first layer is placed');
+    const glass = solidOf(view, 'c1', 0);
+    const timber = solidOf(view, 'c1', 1);
+    check(glass.vertices === 24 && glass.indices === 108 && timber.vertices === 16 && timber.indices === 72, `the layers of a paint are joined: three boxes are ${glass.vertices} corners and ${glass.indices} indices, two are ${timber.vertices} and ${timber.indices}`);
+    const near1 = (v, w) => Math.abs(v - w) < Math.max(1, Math.abs(w)) * 1e-5;
+    check(near1(Math.abs(glass.volume), 3 * 500 * 100 * 2000) && near1(Math.abs(timber.volume), 2 * 500 * 100 * 2000), 'and the joined triangles enclose the layers, each there once');
+    check(!glass.normals && !timber.normals, 'no direction is held for any corner');
+    // The same body with a layer lying differently: the paint that layer is in gets a shape of its own, the other is shared.
+    const c = piece('c3', 'wall', [0, 6000, 0], layered('curtain', five, 40));
+    view.update([a, b, c]);
+    check(wrote(view).shapesAdded === 1 && wrote(view).instancesAdded === 2, `the same body with one layer lying differently gets its own shape for that layer's paint and shares the other (${wrote(view).shapesAdded} shape, ${wrote(view).instancesAdded} slots added)`);
+    // A layer whose material has no paint of its own is drawn in its element's paint: a slot of its own beside the glass.
+    const other = ['glass', 'concrete', 'glass'];
+    view.update([piece('c4', 'wall', [0, 9000, 0], layered('mixed', other))]);
+    check(view.store.slots('c4').length === 2 && !view.store.has('c1'), "a layer whose material has no paint of its own is drawn in its element's paint, beside the glass layers");
+  }
+
+  // --- A solid is its corners once and its indices ---
+  {
+    const view = elementMeshes(THREE, paints, partPaint);
+    const wall = piece('s1', 'wall', [0, 0, 0], solid('solid', 0, 0, 0, 4000, 200, 3000));
+    view.update([wall]);
+    const one = solidOf(view, 's1');
+    check(one.vertices === 8 && one.indices === 36, `a box is ${one.vertices} corners and ${one.indices} indices, not a corner for every triangle's corner`);
+    check(Math.abs(Math.abs(one.volume) - 4000 * 200 * 3000) < 4000 * 200 * 3000 * 1e-5, 'and its triangles enclose the whole box');
+    check(!one.normals, 'with no direction held for its corners');
+    check([...view.group.children].every((m) => m.material.flatShading === true && m.material.side === THREE.DoubleSide), "the paints it draws with are set to work out each face's direction and to draw both sides");
+    const first = view.store.inspect().batches[0];
+    check(first.vertices === 8 && first.indices === 36, 'and the batch counts the corners and indices it holds');
   }
 
   // --- Growing, packing and the origin ---
@@ -478,6 +548,19 @@ async function storeChecks(THREE, elementMeshes) {
     const [batch] = view.store.inspect().batches;
     check(packed > 0 && batch.vertexTail - batch.vertices <= batch.vertexRoom / 4, `gaps from changed bodies are packed (packed ${packed} times; ${batch.vertexTail - batch.vertices} corners of gaps in room for ${batch.vertexRoom})`);
     check(allWhereTheyAre(view, current), 'after packing, every element is where it is placed');
+  }
+  {
+    // Past 65,535 corners a batch's indices need 32 bits: the library makes them again as the batch grows,
+    // and what was written before must still draw the same shape.
+    const view = elementMeshes(THREE, paints, partPaint);
+    const many = [];
+    for (let i = 0; i < 9000; i += 1) many.push(piece(`m${i}`, 'wall', [(i % 100) * 1200, Math.floor(i / 100) * 400, 0], solid(`m-body-${i}`, 0, 0, 0, 1000 + (i % 97), 200, 3000)));
+    for (let i = 0; i < many.length; i += 1000) view.update(many.slice(0, i + 1000));
+    const [batch] = view.store.inspect().batches;
+    check(batch.vertices === 72000 && batch.mesh.geometry.getIndex().array instanceof Uint32Array, `a batch of ${batch.vertices} corners holds its indices in 32 bits`);
+    const volume = (id, i) => (1000 + (i % 97)) * 200 * 3000;
+    check([0, 4999, 8999].every((i) => Math.abs(Math.abs(solidOf(view, `m${i}`).volume) - volume(`m${i}`, i)) < volume(`m${i}`, i) * 1e-5), 'and the shapes written before and after it grew past 16 bits are the shapes put in');
+    check(allWhereTheyAre(view, many.filter((_, i) => i % 50 === 0)), 'and each of them is where it is placed');
   }
   {
     // A site far from zero: near shapes take the origin off their placement, shapes in the model's own coordinates off their corners.

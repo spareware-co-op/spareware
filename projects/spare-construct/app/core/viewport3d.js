@@ -47,9 +47,9 @@ async function startThree() {
   // The camera turns to the target only in update(): with no loop to call it, it is called here, so
   // the first picture looks at the model as every later one does.
   controls.update();
-  // Turning model z into three.js's up reverses the triangles, so both sides are drawn.
-  const paint = (name) =>
-    new THREE.MeshLambertMaterial({ color: colour(name), side: THREE.DoubleSide });
+  // How the triangles are drawn (each face's direction worked out by the card, both sides) is the
+  // store's to say (core/view3d/mesh.js), and it sets it on each paint it uses.
+  const paint = (name) => new THREE.MeshLambertMaterial({ color: colour(name) });
   const paints = { wall: paint('--ink-3'), door: paint('--app'), other: paint('--sink') };
   // A part of a shape (a layer of a wall) in its material's colour seen in projection, one paint
   // per colour; a material the server doesn't list takes its element's paint.
@@ -58,7 +58,7 @@ async function startThree() {
     const colour = late.colourOf(material, 'surface');
     if (!colour) return null;
     if (!byColour.has(colour)) {
-      byColour.set(colour, new THREE.MeshLambertMaterial({ color: new THREE.Color(colour), side: THREE.DoubleSide }));
+      byColour.set(colour, new THREE.MeshLambertMaterial({ color: new THREE.Color(colour) }));
     }
     return byColour.get(colour);
   };
