@@ -1027,6 +1027,7 @@ dependencies = [
  "kit-store",
  "kit-sync",
  "num-bigint",
+ "num-integer",
  "serde",
  "serde_json",
 ]
