@@ -652,12 +652,14 @@ pub fn the_walls_names_survive_its_openings<E: Engine + Send + 'static>(make: im
 }
 
 /// The cases at the edge that are not built are refused before the engine is asked, each with a
-/// code for its reason and a message that names the door: an opening touching or crossing either
-/// end, as tall as the wall or taller, reaching below its base, two openings that overlap or
-/// touch, an opening with a face within the engine's tolerance of a wall's face or of another
-/// opening's without being on it (named fault SC-4's case), one across its wall or beside it, one
-/// key twice, a host that is not a wall, a hosted element that is not a door, a door that can't
-/// build, and corners that are not whole millimetres. Nothing panics.
+/// code for its reason and a message that names the door: an opening wholly beside its wall's
+/// end, over its top or under its base, or touching it only from outside, two openings that
+/// overlap or touch, an opening with a face it makes inside the wall within the engine's
+/// tolerance of a wall's face or of another opening's without being on it (named fault SC-4's
+/// case, a sliver of opening at the wall's edge among them), one across its wall or beside it,
+/// one key twice, a host that is not a wall, a hosted element that is not a door, a door that
+/// can't build, and corners that are not whole millimetres. Nothing panics. (An opening at or past
+/// an edge of its wall is cut there: `an_opening_at_its_walls_edge_cuts_it_clean_through`.)
 #[allow(clippy::too_many_lines, reason = "one table of cases, each a line")]
 pub fn an_opening_at_the_edge_is_refused_with_its_door_and_reason<E: Engine + Send + 'static>(
     make: impl Fn() -> E,
@@ -666,8 +668,6 @@ pub fn an_opening_at_the_edge_is_refused_with_its_door_and_reason<E: Engine + Se
     let k = kernel(make());
     let wall = wall(4000, "x");
     let door = door();
-    let full = door_of(900, 2700, "x");
-    let taller = door_of(900, 2800, "x");
     let across = door_of(900, 2100, "y");
     let block = block();
     let bad = recipe("door.single", json!({ "thickness": 300, "height": 2100 }));
@@ -676,60 +676,53 @@ pub fn an_opening_at_the_edge_is_refused_with_its_door_and_reason<E: Engine + Se
     let one = |key, recipe, at| vec![hosted(key, recipe, at)];
     let cases: Vec<Case<'_>> = vec![
         (
-            "touching end0",
+            "beside end0, touching it",
             &wall,
-            one("D-1", &door, mm(0, 0)),
-            "OpeningAtEnd",
-            vec!["D-1"],
+            one("D-1", &door, mm(-900, 0)),
+            "OpeningOutsideHost",
+            vec!["D-1", "outside its wall"],
         ),
         (
-            "touching end1",
+            "beside end1, touching it",
             &wall,
-            one("D-1", &door, mm(3100, 0)),
-            "OpeningAtEnd",
-            vec!["D-1"],
+            one("D-1", &door, mm(4000, 0)),
+            "OpeningOutsideHost",
+            vec!["D-1", "outside its wall"],
         ),
         (
-            "crossing end0",
+            "wholly beside end1",
             &wall,
-            one("D-1", &door, mm(-100, 0)),
-            "OpeningPastEnd",
-            vec!["D-1"],
+            one("D-1", &door, mm(5000, 0)),
+            "OpeningOutsideHost",
+            vec!["D-1", "outside its wall"],
         ),
         (
-            "crossing end1",
+            "on the top",
             &wall,
-            one("D-1", &door, mm(3500, 0)),
-            "OpeningPastEnd",
-            vec!["D-1"],
+            one("D-1", &door, mm(1000, 2700)),
+            "OpeningOutsideHost",
+            vec!["D-1", "outside its wall"],
         ),
         (
-            "as tall as the wall",
+            "wholly under the base",
             &wall,
-            one("D-1", &full, mm(1000, 0)),
-            "OpeningTooTall",
-            vec!["D-1"],
+            one("D-1", &door, mm(1000, -2100)),
+            "OpeningOutsideHost",
+            vec!["D-1", "outside its wall"],
         ),
         (
-            "taller than the wall",
+            "a step of it inside end0",
             &wall,
-            one("D-1", &taller, mm(1000, 0)),
-            "OpeningTooTall",
-            vec!["D-1"],
+            one("D-1", &door, step(-900, 0, [1, 0, 0])),
+            "OpeningNearFace",
+            vec!["D-1", "jamb.end", "end0"],
         ),
         (
-            "its head at the top",
+            "a step of it over the base",
             &wall,
-            one("D-1", &door, mm(1000, 600)),
-            "OpeningTooTall",
-            vec!["D-1"],
-        ),
-        (
-            "below the base",
-            &wall,
-            one("D-1", &door, mm(1000, -10)),
-            "OpeningBelowBase",
-            vec!["D-1"],
+            one("D-1", &door, step(1000, -2100, [0, 0, 1])),
+            "OpeningNearFace",
+            vec!["D-1", "head", "base"],
         ),
         (
             "overlapping",
@@ -773,9 +766,9 @@ pub fn an_opening_at_the_edge_is_refused_with_its_door_and_reason<E: Engine + Se
             vec!["D-1", "jamb.start", "end0"],
         ),
         (
-            "jamb a step past end1",
+            "jamb a step short of end1",
             &wall,
-            one("D-1", &door, step(3100, 0, [1, 0, 0])),
+            one("D-1", &door, step(3100, 0, [-1, 0, 0])),
             "OpeningNearFace",
             vec!["D-1", "jamb.end", "end1"],
         ),
@@ -853,6 +846,148 @@ pub fn an_opening_at_the_edge_is_refused_with_its_door_and_reason<E: Engine + Se
         for word in words {
             assert!(error.message.contains(word), "{case}: {}", error.message);
         }
+    }
+}
+
+/// An opening at or past an edge of its wall cuts the wall clean through there (piece A106): the
+/// part outside is simply outside, and the wall keeps what the opening leaves of it. Each case is
+/// worked by hand on the 4000 by 200 by 2700 mm wall (2,160,000,000 mm3), the opening through its
+/// whole thickness: the level-0 mesh is closed pieces whose volume is the wall less the part of
+/// the opening inside it, the opening names only the faces it makes inside the wall, and the
+/// coarse level stays the uncut wall.
+///
+/// - over end1: a door of 900 by 2100 at 3500 mm keeps 500 mm of it inside, 500 x 200 x 2100 =
+///   210,000,000 mm3 out, 1,950,000,000 left; no `jamb.end`;
+/// - touching end0: at 0 mm, 900 x 200 x 2100 = 378,000,000 out, 1,782,000,000 left; no
+///   `jamb.start`;
+/// - through the top: 900 by 2800 at 1000 mm parts the wall in two, 900 x 200 x 2700 =
+///   486,000,000 out, 1,674,000,000 left; only its jambs;
+/// - below the base: 900 by 2100 at 1000 mm, 10 mm down, keeps 2090 mm of it, 900 x 200 x 2090 =
+///   376,200,000 out, 1,783,800,000 left; no sill;
+/// - raised: 900 by 2100 at 1000 mm, 300 mm up, 378,000,000 out, 1,782,000,000 left; a sill;
+/// - past both ends and the top: 900 by 2800 at -100 mm in a 600 mm wall takes all of it: no
+///   volume left, no face of its own, the wall's bounds its drawn box.
+///
+/// `closed` asks the level-0 mesh to be closed pieces too: an engine's subtraction that gives a
+/// real solid; a test engine that keeps a cut as signed pieces is judged by the volume alone.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one table of cases, each worked by hand"
+)]
+pub fn an_opening_at_its_walls_edge_cuts_it_clean_through<E: Engine + Send + 'static>(
+    make: impl Fn() -> E,
+    closed: bool,
+) {
+    type Case<'a> = (&'a str, Recipe, &'a Recipe, [i64; 2], i128, &'a [&'a str]);
+    let k = kernel(make());
+    let (whole, _) = box_of([4000, 200, 2700]);
+    let door = door();
+    let taller = door_of(900, 2800, "x");
+    let tool = |role: &str| format!("tool(D-1).{role}");
+    let cases: Vec<Case<'_>> = vec![
+        (
+            "over end1",
+            wall(4000, "x"),
+            &door,
+            [3500, 0],
+            whole - 6 * 210_000_000,
+            &["jamb.start", "head"],
+        ),
+        (
+            "touching end0",
+            wall(4000, "x"),
+            &door,
+            [0, 0],
+            whole - 6 * 378_000_000,
+            &["jamb.end", "head"],
+        ),
+        (
+            "through the top",
+            wall(4000, "x"),
+            &taller,
+            [1000, 0],
+            whole - 6 * 486_000_000,
+            &["jamb.start", "jamb.end"],
+        ),
+        (
+            "below the base",
+            wall(4000, "x"),
+            &door,
+            [1000, -10],
+            whole - 6 * 376_200_000,
+            &["jamb.start", "jamb.end", "head"],
+        ),
+        (
+            "raised",
+            wall(4000, "x"),
+            &door,
+            [1000, 300],
+            whole - 6 * 378_000_000,
+            &["jamb.start", "jamb.end", "head", "sill"],
+        ),
+        (
+            "past both ends and the top",
+            wall(600, "x"),
+            &taller,
+            [-100, 0],
+            0,
+            &[],
+        ),
+    ];
+    for (case, host, door, [x, z], six, roles) in &cases {
+        let plain = built(&k, host);
+        let cut = hosting(&k, host, &[hosted("D-1", door, at(&k, [*x, -50, *z]))]);
+        assert_eq!(
+            pieces_six_volume(&cut.displays[0].mesh),
+            *six,
+            "{case}: six times the volume left"
+        );
+        if closed && *six > 0 {
+            closed_mesh_six_volume(&cut.displays[0].mesh);
+        }
+        if closed && *six == 0 {
+            assert!(
+                cut.displays[0].mesh.indices.is_empty(),
+                "{case}: nothing left"
+            );
+        }
+        assert_eq!(
+            cut.displays[1].mesh, plain.displays[1].mesh,
+            "{case}: the coarse level is the uncut wall"
+        );
+        assert_eq!(cut.displays[0].outline, plain.displays[0].outline, "{case}");
+        let own: BTreeSet<String> = cut
+            .names
+            .iter()
+            .filter(|n| n.role.starts_with("tool("))
+            .map(|n| n.role.clone())
+            .collect();
+        let wanted: BTreeSet<String> = roles.iter().map(|r| tool(r)).collect();
+        assert_eq!(own, wanted, "{case}: the faces it makes inside the wall");
+        for (role, name) in WALL_NAMES {
+            assert!(
+                cut.names.iter().any(|n| n.role == role && n.name == name),
+                "{case}: the wall keeps its {role}"
+            );
+        }
+        if *six == 0 {
+            assert_eq!(cut.bounds, plain.bounds, "{case}: its drawn box");
+        }
+        // The same rules without the engine say it fits.
+        let at = construct_model::geometry::Hosted {
+            key: "D-1",
+            recipe: door,
+            at: construct_model::element::Placement {
+                x: *x,
+                y: -50,
+                z: *z,
+            },
+        };
+        assert_eq!(
+            construct_regen::kernel::fits(&k.edition(), host, &[at]),
+            Ok(()),
+            "{case}"
+        );
     }
 }
 
@@ -1576,10 +1711,10 @@ pub fn a_door_cuts_every_layer_of_a_layered_wall<E: Engine + Send + 'static>(mak
 }
 
 /// A door is refused in a layered wall as in the old box, before the engine is asked, and
-/// `fits` says the same, word for word: an opening touching or crossing an end, as tall as the
-/// wall, two openings that overlap, an element that is not a door, one beside its wall. A wall at
-/// an angle refuses a door handed to it without its seat (piece A83): every element in such a
-/// wall is placed through its seat, never by a placement.
+/// `fits` says the same, word for word: an opening beside an end or on the top, opening nothing
+/// of the wall, two openings that overlap, an element that is not a door, one beside its wall. A
+/// wall at an angle refuses a door handed to it without its seat (piece A83): every element in
+/// such a wall is placed through its seat, never by a placement.
 pub fn a_door_in_a_layered_wall_is_refused_as_in_the_box<E: Engine + Send + 'static>(
     make: impl Fn() -> E,
 ) {
@@ -1587,29 +1722,28 @@ pub fn a_door_in_a_layered_wall_is_refused_as_in_the_box<E: Engine + Send + 'sta
     let k = kernel(make());
     let wall = partition("x");
     let door = door();
-    let full = door_of(900, 2700, "x");
     let block = block();
     let mm = |x: i64, z: i64| at(&k, [x, -150, z]);
     let one = |key, recipe, at| vec![hosted(key, recipe, at)];
     let angled = layered_wall([0, 0], [2400, 3200], 2700, &PARTITION);
     let cases: Vec<Case<'_>> = vec![
         (
-            "touching end0",
+            "beside end0",
             &wall,
-            one("D-1", &door, mm(0, 0)),
-            "OpeningAtEnd",
+            one("D-1", &door, mm(-900, 0)),
+            "OpeningOutsideHost",
         ),
         (
-            "crossing end1",
+            "beside end1",
             &wall,
-            one("D-1", &door, mm(3500, 0)),
-            "OpeningPastEnd",
+            one("D-1", &door, mm(4000, 0)),
+            "OpeningOutsideHost",
         ),
         (
-            "as tall as the wall",
+            "on the top",
             &wall,
-            one("D-1", &full, mm(1000, 0)),
-            "OpeningTooTall",
+            one("D-1", &door, mm(1000, 2700)),
+            "OpeningOutsideHost",
         ),
         (
             "overlapping",
@@ -2512,6 +2646,146 @@ pub fn a_family_cuts_every_layer_and_stands_in_its_opening<E: Engine + Send + 's
     eprintln!("the engine answered {answered} of 6 subtractions of a wall layer from a solid");
 }
 
+/// Six times the volume of each layer of the three-layer wall `length` by `height` mm, less the
+/// openings' parts inside it `cut` (each a width and a height in millimetres, through the whole
+/// wall).
+fn three_of(length: i128, height: i128, cut: &[(i128, i128)]) -> Vec<i128> {
+    let open: i128 = cut.iter().map(|(w, h)| w * h).sum();
+    [15, 200, 15]
+        .iter()
+        .map(|&t| 6 * t * (length * height - open))
+        .collect()
+}
+
+/// A placed family at or past an edge of its three-layer wall cuts every layer clean through
+/// there (piece A106), each layer losing exactly the part of the opening inside the wall, worked
+/// by hand; the family names only the faces it makes inside the wall:
+///
+/// - a door of 900 by 2100 through a wall strip 150 mm high, at 2000 mm along a 4000 mm wall:
+///   900 x 150 out of each layer, nothing over the door, the strip in two; its jambs only;
+/// - the door at 3800 mm, over end1: 650 x 2100 inside; no `jamb.end`;
+/// - the door raised 300 mm: 900 x 2100 out; a sill;
+/// - the window of 1200 by 1200 with its sill 50 mm under its floor line (a sill height below
+///   zero), at the wall's base: 1200 x 1150 inside; no sill;
+/// - the door in a wall 600 mm long and 150 mm high takes all of it: no layer has volume left,
+///   and the wall's bounds are its drawn box.
+///
+/// A family whose point is past its wall's end is refused, naming it: the point it is placed by
+/// stands on its wall. `closed` asks each layer's mesh to be closed pieces too (an engine's real
+/// subtraction).
+#[allow(
+    clippy::too_many_lines,
+    reason = "one table of cases, each worked by hand"
+)]
+pub fn an_opening_at_a_layered_walls_edge_cuts_every_layer<E: Engine + Send + 'static>(
+    make: impl Fn() -> E,
+    closed: bool,
+) {
+    use construct_families::Turn;
+    type Case<'a> = (
+        &'a str,
+        Recipe,
+        &'a Recipe,
+        [i64; 3],
+        Vec<i128>,
+        &'a [&'a str],
+    );
+    let k = kernel(make());
+    let door = placed(DOOR_FAMILY, "d900x2100", Turn::Half);
+    let mut low = placed(WINDOW_FAMILY, "w1200x1200", Turn::Half);
+    low.args.insert(
+        "value.sill_height".to_owned(),
+        json!(format!("length:q0:{}", -50 * 6400)),
+    );
+    let tool = |role: &str| format!("tool(F-1).{role}");
+    let cases: Vec<Case<'_>> = vec![
+        (
+            "through a low strip",
+            layered_wall([0, 0], [4000, 0], 150, &THREE),
+            &door,
+            [2000, 0, 0],
+            three_of(4000, 150, &[(900, 150)]),
+            &["jamb.start", "jamb.end"],
+        ),
+        (
+            "over end1",
+            layered_wall([0, 0], [4000, 0], 2700, &THREE),
+            &door,
+            [3800, 0, 0],
+            three_of(4000, 2700, &[(650, 2100)]),
+            &["jamb.start", "head"],
+        ),
+        (
+            "raised",
+            layered_wall([0, 0], [4000, 0], 2700, &THREE),
+            &door,
+            [1500, 0, 300],
+            three_of(4000, 2700, &[(900, 2100)]),
+            &["jamb.start", "jamb.end", "head", "sill"],
+        ),
+        (
+            "a sill under its floor line",
+            layered_wall([0, 0], [4000, 0], 2700, &THREE),
+            &low,
+            [2000, 0, 0],
+            three_of(4000, 2700, &[(1200, 1150)]),
+            &["jamb.start", "jamb.end", "head"],
+        ),
+        (
+            "all of a short strip",
+            layered_wall([0, 0], [600, 0], 150, &THREE),
+            &door,
+            [300, 0, 0],
+            vec![0, 0, 0],
+            &[],
+        ),
+    ];
+    for (case, wall, family, origin, volumes, roles) in &cases {
+        let plain = built(&k, wall);
+        let cut = hosting(&k, wall, &[hosted("F-1", family, at(&k, *origin))]);
+        assert_eq!(
+            layer_volumes(&cut.displays[0]),
+            *volumes,
+            "{case}: each layer loses exactly the opening's part inside the wall"
+        );
+        if closed {
+            for (at, volume) in volumes.iter().enumerate() {
+                let mesh = part_mesh(&cut.displays[0], at);
+                if mesh.indices.is_empty() {
+                    assert_eq!(*volume, 0, "{case}: layer {at} is left");
+                } else {
+                    closed_mesh_six_volume(&mesh);
+                }
+            }
+        }
+        assert_eq!(
+            layer_volumes(&cut.displays[1]),
+            layer_volumes(&plain.displays[0]),
+            "{case}: the coarse level is the uncut wall"
+        );
+        let own: BTreeSet<String> = cut
+            .names
+            .iter()
+            .filter(|n| n.role.starts_with("tool("))
+            .map(|n| n.role.clone())
+            .collect();
+        let wanted: BTreeSet<String> = roles.iter().map(|r| tool(r)).collect();
+        assert_eq!(own, wanted, "{case}: the faces it makes inside the wall");
+        if volumes.iter().all(|v| *v == 0) {
+            assert_eq!(cut.bounds, plain.bounds, "{case}: its drawn box");
+        }
+    }
+    let wall = layered_wall([0, 0], [4000, 0], 2700, &THREE);
+    let off = k
+        .build_hosting(&wall, &[hosted("F-1", &door, at(&k, [4100, 0, 0]))])
+        .unwrap_err();
+    assert_eq!(off.code, "OpeningNotInWall");
+    assert_eq!(
+        off.message,
+        "family F-1: its point is past the wall's end, off the wall that hosts it"
+    );
+}
+
 /// Moving the wall moves its family's opening with it: the same family on a wall drawn 1000 mm
 /// further along x and 500 mm along y, at the same offset along it, is cut there, exactly as far
 /// away, every layer the same volume; the family itself builds to the same bytes, its place being
@@ -2566,10 +2840,11 @@ pub fn a_wall_moved_or_a_type_changed_moves_or_resizes_the_opening<E: Engine + S
 }
 
 /// A family that does not fit is refused before the engine is asked, naming the family and why,
-/// and `fits` says the same word for word: one wider than its wall, one off its end, one touching
-/// it, one as tall as the wall, two whose openings overlap, one turned across its wall, one on
-/// the old box wall, one handed to a wall at an angle without its seat and one seated for another
-/// wall (piece A83), one whose recipe is not loaded and one whose type its recipe does not name.
+/// and `fits` says the same word for word: one whose point is past its wall's end or before its
+/// start (its opening may reach past an end, piece A106, but the point it is placed by stands on
+/// its wall), two whose openings overlap, one turned across its wall, one on the old box wall,
+/// one handed to a wall at an angle without its seat and one seated for another wall (piece A83),
+/// one whose recipe is not loaded and one whose type its recipe does not name.
 #[allow(
     clippy::too_many_lines,
     reason = "one case per refusal, each asked of the builder and of fits"
@@ -2582,12 +2857,8 @@ pub fn a_family_that_does_not_fit_is_refused_with_a_reason<E: Engine + Send + 's
     let k = kernel(make());
     let boxed = wall(4000, "x");
     let wall = layered_wall([0, 0], [4000, 0], 2700, &THREE);
-    let short = layered_wall([0, 0], [900, 0], 2700, &THREE);
-    let low = layered_wall([0, 0], [4000, 0], 2400, &THREE);
     let angled = layered_wall([0, 0], [2400, 3200], 2700, &THREE);
     let door = placed(DOOR_FAMILY, "d900x2100", Turn::Half);
-    let wide = placed(DOOR_FAMILY, "d1000x2100", Turn::Half);
-    let tall = placed(DOOR_FAMILY, "d900x2400", Turn::Half);
     let window = placed(WINDOW_FAMILY, "w1200x1200", Turn::Half);
     let across = placed(DOOR_FAMILY, "d900x2100", Turn::Quarter);
     let mut missing = door.clone();
@@ -2604,28 +2875,16 @@ pub fn a_family_that_does_not_fit_is_refused_with_a_reason<E: Engine + Send + 's
     let one = |key, recipe, at| vec![hosted(key, recipe, at)];
     let cases: Vec<Case<'_>> = vec![
         (
-            "wider than its wall",
-            &short,
-            one("F-1", &wide, mm(450, 0)),
-            "OpeningPastEnd",
-        ),
-        (
-            "off its end",
+            "its point past its end",
             &wall,
-            one("F-1", &door, mm(3800, 0)),
-            "OpeningPastEnd",
+            one("F-1", &door, mm(4100, 0)),
+            "OpeningNotInWall",
         ),
         (
-            "touching its end",
+            "its point before its start",
             &wall,
-            one("F-1", &door, mm(450, 0)),
-            "OpeningAtEnd",
-        ),
-        (
-            "as tall as its wall",
-            &low,
-            one("F-1", &tall, mm(1500, 0)),
-            "OpeningTooTall",
+            one("F-1", &door, mm(-10, 0)),
+            "OpeningNotInWall",
         ),
         (
             "overlapping",
@@ -2697,8 +2956,11 @@ pub fn a_family_that_does_not_fit_is_refused_with_a_reason<E: Engine + Send + 's
         let said = construct_regen::kernel::fits(&edition, host, &placed).expect_err(case);
         assert_eq!(said, error, "{case}: fits says what building says");
     }
-    let message = k.build_hosting(&short, &cases[0].2).unwrap_err().message;
-    assert_eq!(message, "family F-1: it crosses the wall's end");
+    let message = k.build_hosting(&wall, &cases[0].2).unwrap_err().message;
+    assert_eq!(
+        message,
+        "family F-1: its point is past the wall's end, off the wall that hosts it"
+    );
     // A placed family is no host, and one whose type is unknown does not build on its own.
     let hosts = k
         .build_hosting(&door, &one("D-1", &door, mm(0, 0)))
@@ -2815,8 +3077,9 @@ pub fn an_opening_cuts_every_layer_of_a_layered_wall<E: Engine + Send + 'static>
 }
 
 /// A plain opening is refused in a wall as a door is, before the engine is asked, naming the
-/// opening, and `fits` says the same word for word: wholly outside the wall, across its end, its
-/// head above the wall's top, overlapping a door, across its wall's axis, in a wall at an angle.
+/// opening, and `fits` says the same word for word: wholly outside the wall, beside its end, over
+/// its top or under its base, overlapping a door, across its wall's axis, in a wall at an angle.
+/// (One across an end or through the top is cut there, piece A106.)
 pub fn an_opening_in_a_wall_is_refused_by_name<E: Engine + Send + 'static>(make: impl Fn() -> E) {
     type Case<'a> = (&'a str, &'a Recipe, Vec<Hosted<'a>>, &'a str, &'a str);
     let k = kernel(make());
@@ -2836,18 +3099,18 @@ pub fn an_opening_in_a_wall_is_refused_by_name<E: Engine + Send + 'static>(make:
             "opening O-1: it lies outside its wall: an opening is cut inside the wall that hosts it",
         ),
         (
-            "across its end",
+            "over its top",
             &wall,
-            one(&opening, mm(3500, 900)),
-            "OpeningPastEnd",
-            "opening O-1: it crosses the wall's end",
+            one(&opening, mm(1000, 2700)),
+            "OpeningOutsideHost",
+            "opening O-1: it lies outside its wall: an opening is cut inside the wall that hosts it",
         ),
         (
-            "its head above the top",
+            "under its base, touching it",
             &wall,
-            one(&opening, mm(1000, 2000)),
-            "OpeningTooTall",
-            "opening O-1: its head is at or above the wall's top, which leaves no wall over it",
+            one(&opening, mm(1000, -1000)),
+            "OpeningOutsideHost",
+            "opening O-1: it lies outside its wall: an opening is cut inside the wall that hosts it",
         ),
         (
             "over a door",
