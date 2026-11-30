@@ -1286,7 +1286,9 @@ fn built_again(pass: &Pass, id: &str) -> Option<Id> {
 /// outline (its span 0 to 4200 mm), the room on L-1 is not built again; moved by one that holds
 /// nothing (a server just started), its built row's span reaches 4201 mm, past L-1's height, and
 /// the room is built again for that alone: to the same body, its built and `reads` rows as they
-/// were.
+/// were. The control: a wall 4199 mm high, whose built row's span reaches only 4200 mm and so
+/// does not stand at L-1's height even widened, moved by a regenerator that holds nothing, leaves
+/// the room alone.
 #[tokio::test]
 async fn a_room_found_again_only_for_a_built_rows_widened_span_is_unchanged() {
     let mut stack = Stack::new().await;
@@ -1296,6 +1298,7 @@ async fn a_room_found_again_only_for_a_built_rows_widened_span_is_unchanged() {
         wall_on("L-1", 0, "W-N", [4000, 3000], [0, 3000], 2700),
         wall_on("L-1", 0, "W-W", [0, 3000], [0, 0], 2700),
         wall_on("L-0", 0, "W-X", [1000, 500], [1000, 2500], 4200),
+        wall_on("L-0", 0, "W-Y", [3000, 500], [3000, 2500], 4199),
     ] {
         stack.put(&wall).await;
     }
@@ -1326,4 +1329,16 @@ async fn a_room_found_again_only_for_a_built_rows_widened_span_is_unchanged() {
     assert_eq!(built_again(&fresh, "R-1").as_ref(), Some(body));
     assert_eq!(stack.built("R-1").await, before);
     assert_eq!(stack.reads("R-1").await, reads);
+
+    // The control: a wall that does not reach L-1's height even widened, moved by a regenerator
+    // that holds nothing, is built again and leaves the room alone.
+    stack.regen = Regenerator::new(stack.store.clone(), MemoryFiles::default(), Arc::new(Boxes))
+        .with_bounds(bounds());
+    stack
+        .put(&wall_on("L-0", 0, "W-Y", [3200, 500], [3200, 2500], 4199))
+        .await;
+    let control = stack.regen.catch_up(&i(PROJECT)).await.unwrap();
+    assert!(built_again(&control, "W-Y").is_some());
+    assert_eq!(built_again(&control, "R-1"), None);
+    assert_eq!(stack.built("R-1").await, before);
 }
