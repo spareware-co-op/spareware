@@ -1,18 +1,19 @@
 <!doctype html>
 <!--
-  A check of the 3D view, not part of the app: it draws the same elements with the view as it was
-  before piece A20 (one mesh per element, written out below) and with view3d.js, and prints the
-  draw calls the GPU was asked for, the triangles, the time to build the meshes and how many pixels
-  differ. Then it moves one wall 50 mm, draws both again, and prints the same for that change: the
-  time each took to update, how many matrices the scene store wrote (one), and how many pixels differ
-  (none). A last case puts the block 50 km from zero and compares both views with the block at zero.
-  The shapes are real: built by app/pkg from the seed's recipes. Serve this folder with any
-  static server (for example `python -m http.server` in app/) and open view3d-check.html.
-  Piece A117: the view now sends each corner once with an index, works out each face's direction on
-  the card, and holds one item for an element and each paint its parts use,
-  so every case also prints what the view holds (`held`: slots, corners, indices, bytes) and the
-  pixels must still be equal; the layered cases draw walls of several layers in two paints, which the
-  view before the store draws part by part, and the view now joins.
+  A check of the 3D view, not part of the app: it draws the same elements with the reference view
+  (core/view3d/compare.js: the view as the scene store first drew it, an item for every part with
+  corners of its own, nothing shared or joined) and with view3d.js, and prints the draw calls the
+  GPU was asked for, the triangles, the time to build the meshes, what each view holds (`held`: items,
+  corners, indices, bytes) and how many pixels differ. Then it moves one wall 50 mm, draws both again, and
+  prints the same for that change: the time each took to update, how many matrices the scene store wrote,
+  and how many pixels differ. A last case puts the block 50 km from zero and compares both views with the
+  block at zero. The layered cases draw walls of five layers in three materials, which the reference
+  draws part by part and the view joins into one item for each paint. The shapes of the first cases are
+  real: built by app/pkg from the seed's recipes. Serve the repository's root with any static server (for
+  example `python -m http.server` there) and open projects/spare-construct/app/view3d-check.html.
+  The page ends with PASS or FAIL (`window.passed`, `window.failures`, and the page's title): it fails on
+  any pixel that differs, with the library's per-frame sort off in both views (why, in compare.js); each
+  case also prints `sorted_pixels_differing`, both drawn with the sort on as the page draws, not judged.
 -->
 <html lang="en">
 <head>
@@ -39,6 +40,7 @@ import * as THREE from 'three';
 import init, { build } from './pkg/construct_shapes.js';
 import { elementMeshes } from './view3d.js';
 import { measure } from './core/view3d/measure.js';
+import { referenceView as before } from './core/view3d/compare.js';
 
 await init();
 
@@ -131,45 +133,6 @@ function layeredBlock(n) {
   return all;
 }
 
-// The view before piece A20, as connect.js had it: one mesh per element, placement baked in (a shape
-// with parts, part by part, each in its material's paint: the view before the store did that).
-function before(_three, paints, partPaint) {
-  const group = new THREE.Group();
-  const draw = (piece, positions, indices, paint) => {
-    const { x, y, z } = piece.el.placement;
-    const points = new Float32Array(positions.length);
-    for (let i = 0; i < positions.length; i += 3) {
-      points[i] = positions[i] + x;
-      points[i + 1] = positions[i + 2] + z;
-      points[i + 2] = positions[i + 1] + y;
-    }
-    const shape = new THREE.BufferGeometry();
-    shape.setAttribute('position', new THREE.BufferAttribute(points, 3));
-    shape.setIndex(indices);
-    const faces = shape.toNonIndexed();
-    faces.computeVertexNormals();
-    shape.dispose();
-    group.add(new THREE.Mesh(faces, paint));
-  };
-  return { group, update(pieces) {
-    for (const child of group.children) child.geometry.dispose();
-    group.clear();
-    for (const piece of pieces) {
-      if (!piece.shape) continue;
-      const { mesh, parts } = piece.shape.displays[0];
-      const kind = paints[piece.el.kind] || paints.other;
-      if (parts?.length) {
-        for (const part of parts) {
-          const [first, count] = part.triangles;
-          draw(piece, mesh.positions, mesh.indices.slice(first * 3, (first + count) * 3), partPaint(part.material) || kind);
-        }
-      } else {
-        draw(piece, mesh.positions, mesh.indices, kind);
-      }
-    }
-  } };
-}
-
 const W = 480, H = 320;
 function stage(make, label, target) {
   // connect.js's scene, camera and lights, with design-token colours written out.
@@ -209,10 +172,13 @@ function stage(make, label, target) {
     }
   }
   return { renderer, scene, camera, view, multi: !!multi, gl,
-    frame(pieces) {
+    frame(pieces, sorted = false) {
       const t0 = performance.now();
       view.update(pieces);
       const t1 = performance.now();
+      // The library's per-frame sort is off for the comparison (see core/view3d/compare.js): the order of items
+      // at the same depth is what differs between one item a part and one item a paint.
+      for (const batch of view.group.children) if (batch.isBatchedMesh) batch.sortObjects = sorted;
       draws = 0;
       renderer.render(scene, camera);
       const calls = renderer.info.render.calls;
@@ -221,20 +187,15 @@ function stage(make, label, target) {
       return { draws, calls, triangles: renderer.info.render.triangles, update_ms: +(t1 - t0).toFixed(2), pixels, held: held(view, renderer) };
     } };
 }
-// What a view holds for the card: items drawn, and the bytes of every corner and index it sent. The view
-// before the store is one mesh per part with its own corners (a position and a direction on each); the
-// store's own counts are read through core/view3d/measure.js.
+// What a view holds for the card: items drawn, and the bytes of every corner and index it sent. The
+// reference view (core/view3d/compare.js) is an item for every part with corners of its own (a position
+// and a direction on each, as the store held them); the store's own counts are read through core/view3d/measure.js.
 function held(view, renderer) {
   if (view.store) {
     const m = measure(view.store, renderer);
     return { items: m.instances, corners: m.vertices, indices: m.indices, bytes: m.vertex_bytes + m.index_bytes };
   }
-  let corners = 0, bytes = 0;
-  for (const mesh of view.group.children) {
-    corners += mesh.geometry.getAttribute('position').count;
-    for (const attribute of Object.values(mesh.geometry.attributes)) bytes += attribute.array.byteLength;
-  }
-  return { items: view.group.children.length, corners, indices: 0, bytes };
+  return view.held();
 }
 function diff(a, b) {
   let differ = 0, most = 0;
@@ -278,7 +239,9 @@ for (const [label, pieces, target, how = {}] of cases) {
   const r = { label, elements: pieces.length, multi_draw: now.multi,
     before: { draws: a.draws, calls: a.calls, triangles: a.triangles, update_ms: a.update_ms, held: a.held },
     after: { draws: b.draws, calls: b.calls, triangles: b.triangles, update_ms: b.update_ms, held: b.held },
-    pixels_differing: d.differ, largest_difference: d.most, differing_at: d.where, pixels: W * H };
+    pixels_differing: d.differ, largest_difference: d.most, differing_at: d.where, pixels: W * H,
+    // Informational, not judged: both drawn with the library's per-frame sort on, as the page runs it.
+    sorted_pixels_differing: diff(old.frame(pieces, true).pixels, now.frame(pieces, true).pixels).differ };
   // One wall moved 50 mm: the view before the store builds everything again, the store writes one matrix.
   const first = pieces.findIndex((piece) => piece.el.kind === 'wall');
   const moved = pieces.map((piece, i) => (i === first ? { ...piece, el: { ...piece.el, placement: { ...piece.el.placement, x: piece.el.placement.x + 50 } } } : piece));
@@ -311,8 +274,23 @@ for (const [label, pieces, target, how = {}] of cases) {
   results.push(r);
   lines.push(JSON.stringify(r));
 }
+// The verdict: every pixel of every case equal to the view before the store (with the sort off, see
+// core/view3d/compare.js), also after one wall moved; and at 50 km the store's picture closer to the block
+// at zero than the view before the store's. Any other difference fails the page.
+const failures = [];
+for (const r of results) {
+  if (r.pixels_differing !== undefined && (r.pixels_differing > 0 || r.moved.pixels_differing > 0)) {
+    failures.push(`${r.label}: ${r.pixels_differing} pixels differ, ${r.moved.pixels_differing} after one wall moved`);
+  }
+  if (r.store_pixels_differing !== undefined && r.store_pixels_differing >= r.before_pixels_differing) {
+    failures.push(`${r.label}: the store differs in ${r.store_pixels_differing} pixels, the view before the store in ${r.before_pixels_differing}`);
+  }
+}
 window.results = results;
-document.getElementById('out').textContent = lines.join('\n');
+window.passed = failures.length === 0;
+window.failures = failures;
+document.title = window.passed ? 'View check: PASS' : 'View check: FAIL';
+document.getElementById('out').textContent = `${window.passed ? 'PASS' : `FAIL: ${failures.join('; ')}`}\n${lines.join('\n')}`;
 </script>
 </body>
 </html>
