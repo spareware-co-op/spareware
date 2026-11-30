@@ -308,6 +308,21 @@
     },
     {
       "program": "spare-construct",
+      "place": "construct-slabs' square, a shape-edited floor's layer faces where the falls at a corner differ",
+      "operation": "where each face between a shape-edited floor's layers, and its bottom face, lies under a corner of its top where triangles of different falls meet (construct-slabs' Shape::depths, piece A113)",
+      "answered_by": "construct-slabs' own exact arithmetic (src/square.rs): the face T sqrt(1 + g^2) below the top, g^2 the mean of the squared falls of the triangles meeting there counted by plan area, rounded once to the nearest grid step, standing in for the true offset of the folded top, because the kernel's body offset (geom-offset) is not on the engine-geometry facade",
+      "pinned_by": {
+        "file": "projects/spare-construct/crates/construct-slabs/tests/square.rs",
+        "test": "a_floor_with_a_ridge_and_a_valley_is_square_to_each_fall"
+      },
+      "known_faults": [
+        "under a corner where the falls differ, a layer is thinner than its type measured square to the steeper faces there and thicker measured square to the shallower ones",
+        "the underside's creases stay plumb under the top's, where the true offset moves them in plan, and a corner where more than three faces meet stays one point, where the true offset splits it into several"
+      ],
+      "replaced_by": "the kernel's body offset and thicken of flat bodies (geom-offset, piece G275) through engine-geometry, judged by the same tests (projects/spare-construct/crates/construct-slabs/tests/square.rs)"
+    },
+    {
+      "program": "spare-construct",
       "place": "construct-slabs' triangles, the division of a shape-edited floor's top face into triangles",
       "operation": "constrained Delaunay triangulation of a floor's corners, points and split lines (construct-slabs' Top::of)",
       "answered_by": "construct-slabs' own exact triangulation (src/triangles.rs: orientation in 128 bits, the circle test in num-bigint's integers), because the kernel's own (geom-mesh's triangulate, piece G153) is internal and not on the engine-geometry facade",

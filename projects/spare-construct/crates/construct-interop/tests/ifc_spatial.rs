@@ -62,11 +62,12 @@ fn layered(
 }
 
 /// A floor's filled recipe: loops of corners in steps, each layer (function, material, thickness)
-/// in steps from the top face down, and the top heights of a sloped floor.
+/// in steps from the top face down, and the top heights of a sloped floor with its layer faces'
+/// depths under them (construct-slabs' `filled` form).
 fn floor(
     loops: &[Vec<[i64; 2]>],
     layers: &[(&str, &str, i64)],
-    tops: Option<Vec<Vec<i64>>>,
+    tops: Option<(Vec<Vec<i64>>, Vec<i64>)>,
 ) -> FloorPlan {
     let mut args = BTreeMap::new();
     let mut at = 0;
@@ -96,9 +97,10 @@ fn floor(
         ),
     );
     let mut recipe = Recipe::construct("floor", args);
-    if let Some(tops) = tops {
+    if let Some((tops, depths)) = tops {
         recipe.op_version = 2;
         recipe.args.insert("tops".to_owned(), json!(tops));
+        recipe.args.insert("depths".to_owned(), json!(depths));
     }
     FloorPlan::of(&recipe).unwrap()
 }
@@ -344,15 +346,17 @@ fn a_floor_with_a_hole_is_a_profile_with_a_void() {
 }
 
 /// A sloped floor cannot be an extrusion of its plan, so it is a closed face set of its eight
-/// corners: its top at 0, 0, 600 and 600 mm over the four corners and its underside 150 below
-/// each, a top face, a bottom face the other way round, and four sides.
+/// corners: its top at 0, 0, 600 and 600 mm over the four corners and its underside below each
+/// by the 150 mm layer measured square to the slope (piece A113: 600 mm over 4 m, so 150 mm x
+/// sqrt(409/400) = 970,739.9 steps, rounded once to 970,740, 151.678125 mm), a top face, a
+/// bottom face the other way round, and four sides.
 #[test]
 fn a_sloped_floor_is_a_closed_face_set() {
     let outer = vec![[0, 0], [mm(5000), 0], [mm(5000), mm(4000)], [0, mm(4000)]];
     let plan = floor(
         &[outer],
         &[("structure", "concrete", mm(150))],
-        Some(vec![vec![0, 0, mm(600), mm(600)]]),
+        Some((vec![vec![0, 0, mm(600), mm(600)]], vec![0, 970_740])),
     );
     let slab = Slab {
         id: "F-2".to_owned(),
@@ -368,8 +372,9 @@ fn a_sloped_floor_is_a_closed_face_set() {
     assert_eq!(count(&text, "IFCINDEXEDPOLYGONALFACE"), 6);
     // Points 1 and 2 are the first corner's top and underside; 5 and 6 the third's.
     assert!(text.contains(
-        "=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(0.,0.,-150.),(5000.,0.,0.),(5000.,0.,-150.),\
-         (5000.,4000.,600.),(5000.,4000.,450.),(0.,4000.,600.),(0.,4000.,450.)),$);"
+        "=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(0.,0.,-151.678125),(5000.,0.,0.),\
+         (5000.,0.,-151.678125),(5000.,4000.,600.),(5000.,4000.,448.321875),(0.,4000.,600.),\
+         (0.,4000.,448.321875)),$);"
     ));
     // The top face runs through the top points, the bottom face back through the undersides, and
     // the first side from the first corner's top down and along.

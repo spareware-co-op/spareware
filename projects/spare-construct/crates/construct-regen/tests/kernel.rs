@@ -219,7 +219,10 @@ fn a_shaped_floor_the_engine_cannot_build_is_refused() {
     let k = construct_regen::kernel::Kernel::new(Cuboids).unwrap();
     let flat = kernel_suite::floor_of(&[&kernel_suite::RECTANGLE], &[("structure", 200)]);
     let tops = serde_json::json!([[0, -40 * 6400, -40 * 6400, 0]]);
-    let sloped = kernel_suite::shaped_floor(flat.clone(), &[("tops", tops)]);
+    let sloped = kernel_suite::shaped_floor(
+        flat.clone(),
+        &[("tops", tops), ("depths", kernel_suite::fall_200())],
+    );
     assert!(k.build(&sloped).is_err());
     let square = [[0, 0], [4000, 0], [4000, 300], [0, 300]];
     let down = kernel_suite::slab_edge("e0", "downturn", (square, -200), (square, -600));
