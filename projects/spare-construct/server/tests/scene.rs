@@ -191,7 +191,7 @@ async fn the_model_by_cell_lists_every_level_with_its_seats_and_displays() {
             assert_eq!(element.bounds, bounds);
             assert_eq!(element.displays, displays);
             assert_eq!(Some(element.placement), shown.built.placement);
-            assert!(!element.displays.is_empty());
+            assert_ne!(element.displays.len(), 0);
         }
         for shown in &find(&view, "W-101").displays {
             let bytes = s
@@ -216,16 +216,16 @@ async fn the_model_by_cell_lists_every_level_with_its_seats_and_displays() {
 async fn cells_with_nothing_give_an_empty_list_and_bad_cells_are_refused() {
     let stack = seeded(Builder::StandIn).await;
     let none = arch(&stack, &[(500, 500), (-500, 3)]).await;
-    assert!(none.elements.is_empty());
+    assert_eq!(none.elements.len(), 0);
     assert!(none.through > 0);
-    assert!(arch(&stack, &[]).await.elements.is_empty());
+    assert_eq!(arch(&stack, &[]).await.elements.len(), 0);
     // One cell holds only what stands in it.
     let one = arch(&stack, &[(0, 0)]).await;
-    assert!(!one.elements.is_empty());
+    assert_ne!(one.elements.len(), 0);
     assert!(one.elements.len() < arch(&stack, &arch_cells()).await.elements.len());
 
     assert_eq!(parse_cells("0:0,-1:2,0:0").unwrap(), vec![(-1, 2), (0, 0)]);
-    assert!(parse_cells("").unwrap().is_empty());
+    assert_eq!(parse_cells("").unwrap().len(), 0);
     for bad in ["0", "a:b", "1:", "1:2:3", "1.5:2"] {
         assert!(
             matches!(parse_cells(bad), Err(Refusal::Bad(_))),

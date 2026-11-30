@@ -1,0 +1,69 @@
+    Checking spare-server v0.1.0 (/home/bimautomation/wt/view3d-cells/projects/spare-construct/server)
+error: used `assert!` to check that a value is not empty
+   --> tests/scene.rs:194:13
+    |
+194 |             assert!(!element.displays.is_empty());
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#assert_is_empty
+    = note: `-D clippy::assert-is-empty` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::assert_is_empty)]`
+help: use `assert_ne!` to show the value on failure
+    |
+194 -             assert!(!element.displays.is_empty());
+194 +             assert_ne!(element.displays, [] as [construct_model::rows::DisplayRef; 0]);
+    |
+
+error: used `assert!` to check that a value is empty
+   --> tests/scene.rs:219:5
+    |
+219 |     assert!(none.elements.is_empty());
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#assert_is_empty
+help: use `assert_eq!` to show the value on failure
+    |
+219 -     assert!(none.elements.is_empty());
+219 +     assert_eq!(none.elements, [] as [spare_server::scene_cells::SceneElement; 0]);
+    |
+
+error: used `assert!` to check that a value is empty
+   --> tests/scene.rs:221:5
+    |
+221 |     assert!(arch(&stack, &[]).await.elements.is_empty());
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#assert_is_empty
+help: use `assert_eq!` to show the value on failure
+    |
+221 -     assert!(arch(&stack, &[]).await.elements.is_empty());
+221 +     assert_eq!(arch(&stack, &[]).await.elements, [] as [spare_server::scene_cells::SceneElement; 0]);
+    |
+
+error: used `assert!` to check that a value is not empty
+   --> tests/scene.rs:224:5
+    |
+224 |     assert!(!one.elements.is_empty());
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#assert_is_empty
+help: use `assert_ne!` to show the value on failure
+    |
+224 -     assert!(!one.elements.is_empty());
+224 +     assert_ne!(one.elements, [] as [spare_server::scene_cells::SceneElement; 0]);
+    |
+
+error: used `assert!` to check that a value is empty
+   --> tests/scene.rs:228:5
+    |
+228 |     assert!(parse_cells("").unwrap().is_empty());
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.99.0/index.html#assert_is_empty
+help: use `assert_eq!` to show the value on failure
+    |
+228 -     assert!(parse_cells("").unwrap().is_empty());
+228 +     assert_eq!(parse_cells("").unwrap(), [] as [(i64, i64); 0]);
+    |
+
+error: could not compile `spare-server` (test "scene") due to 5 previous errors

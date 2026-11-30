@@ -55,6 +55,7 @@ impl<K: Kv, F: FileStore> Service<K, F> {
 }
 
 /// What a browser is sent for a display: its bytes as JSON, to keep for ever.
+#[must_use]
 pub fn kept_for_ever(bytes: Vec<u8>) -> Response {
     ([(header::CONTENT_TYPE, "application/json"), FOREVER], bytes).into_response()
 }
