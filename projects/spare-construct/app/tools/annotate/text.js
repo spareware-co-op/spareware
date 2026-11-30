@@ -199,9 +199,14 @@ function noteSvg(n, K) {
   const size = mm(style.size) * K;
   const [w, h] = [K * mm(laid.width), K * mm(laid.height)];
   const turn = degrees(n.rotation);
+  // geometricPrecision: the browser sets the words at the size given, in the font's own advances,
+  // at every zoom, as the server measured them. Without it a browser lays a drawing's text out at
+  // its size on the screen, and one that rounds each letter's advance to whole screen pixels there
+  // (some do, on some systems) draws a line wider or narrower than the server's, the more so the
+  // further out the plan is zoomed.
   const look =
     `font-family:'${style.font}';font-size:${n0(size)}px;font-weight:${style.bold ? 700 : 400};font-style:${style.italic ? 'italic' : 'normal'};` +
-    `fill:rgb(${style.colour.join(',')});font-kerning:normal;font-variant-ligatures:none;white-space:pre` +
+    `fill:rgb(${style.colour.join(',')});font-kerning:normal;font-variant-ligatures:none;white-space:pre;text-rendering:geometricPrecision` +
     (style.underline ? ';text-decoration:underline' : '');
   const claim = heldClaim(n.id);
   let g = '';
