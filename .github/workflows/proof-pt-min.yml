@@ -1,0 +1,10 @@
+name: Proof minimal pull_request_target
+on:
+  pull_request_target:
+permissions:
+  contents: read
+jobs:
+  hello:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "event ${{ github.event_name }} sha ${{ github.sha }} ref ${{ github.ref }} head ${{ github.event.pull_request.head.sha }}"
