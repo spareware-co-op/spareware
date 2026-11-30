@@ -138,10 +138,7 @@ impl Tool for WallTool {
     }];
     const COMMANDS: &'static [&'static str] = &COMMANDS;
     const GUARDS: &'static [&'static str] = &[ElementTool::NAME, ParamTool::NAME];
-    const RULES: &'static [construct_warnings::Rule] = &[
-        construct_warnings::WALL_OVERLAP,
-        construct_warnings::WALL_UNJOINED_AT_ANGLE,
-    ];
+    const RULES: &'static [construct_warnings::Rule] = &[construct_warnings::WALL_OVERLAP];
     const FIELDS: &'static [construct_schedules::Quantity] = &[
         construct_schedules::WALL_LENGTH,
         construct_schedules::WALL_AREA,

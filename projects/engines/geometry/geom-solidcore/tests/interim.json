@@ -436,21 +436,6 @@
     },
     {
       "program": "spare-construct",
-      "place": "construct-regen's kernel::layered, a joined wall at an angle with openings",
-      "operation": "wall.layered at an angle hosting doors, windows, plain openings or families, joined to other walls (Kernel: each layer cut in cells at its ends and jambs, each cell an Engine::extrude, united)",
-      "answered_by": "Spare Construct's own code builds such a wall unjoined at each joint, its layers cut in cells from their own strips as if the walls it is joined with were not there, on every edition, page and server alike; the warnings name each joint (construct-warnings' wall.unjoined_at_angle: joined at an angle with openings: built unjoined for now)",
-      "pinned_by": {
-        "file": "projects/spare-construct/crates/construct-regen/tests/kernel_suite/mod.rs",
-        "test": "a_joined_wall_at_an_angle_with_a_door_is_built_unjoined_and_named"
-      },
-      "known_faults": [
-        "at each such joint the wall is not trimmed or extended to the wall it is joined with, which is built joined, so the two leave a gap or overlap there",
-        "a wrapped free end of such a wall is built unwrapped"
-      ],
-      "replaced_by": "piece A91 part 5: such a wall's joints made with its cells, under the same test"
-    },
-    {
-      "program": "spare-construct",
       "place": "construct-regen's kernel::layered and kernel::opening, a placed family's opening",
       "operation": "wall.layered hosting a family.instance (Kernel: the family's solved opening as an upright box through the wall's whole thickness, Engine::subtract from every layer)",
       "answered_by": "Spare Construct's own code places the opening and asks every rule of the box door's before the engine is asked; solidcore's subtraction answers the cut on the server's kernel setting",

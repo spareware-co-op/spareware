@@ -23,10 +23,7 @@
 //! refuses is read as refused, not as a warning of this list (the refusal has its own words on
 //! the room's view). The doors, windows and openings hosted in a wall are read as the wall's
 //! builder places them ([`construct_regen::inserts`]), each with the stretch of its host its
-//! opening takes, so an opening that crosses a wall joined to its host is a warning; and in the
-//! same pass each joint of a wall at an angle with openings that its builder makes without for
-//! now ([`construct_regen::inserts::Unjoined`]), so each such joint is a warning naming the wall
-//! and the wall it is joined with, on every edition alike.
+//! opening takes, so an opening that crosses a wall joined to its host is a warning.
 
 use crate::cloud::Tools;
 use construct_model::element::Element;
@@ -34,9 +31,7 @@ use construct_regen::parameters::At;
 use construct_regen::pass_plan::Plan;
 use construct_regen::rooms::{found_among, level_of, of_kind, wall_plan_among};
 use construct_rooms::Outcome;
-use construct_warnings::{
-    Insert, Model, ReleasedColumn, Room, RoomState, UnjoinedJoint, Wall, warnings_by,
-};
+use construct_warnings::{Insert, Model, ReleasedColumn, Room, RoomState, Wall, warnings_by};
 use kit_core::Id;
 use kit_store::{Reader, StoreError};
 use serde::Serialize;
@@ -91,16 +86,7 @@ pub async fn read_warnings<R: Reader>(
             model.walls.push(wall);
         }
     }
-    let found = construct_regen::inserts::found_in_document(reader, project, document).await?;
-    model.unjoined = found
-        .unjoined
-        .into_iter()
-        .map(|joint| UnjoinedJoint {
-            wall: joint.wall,
-            with: joint.with,
-        })
-        .collect();
-    for insert in found.inserts {
+    for insert in construct_regen::inserts::in_document(reader, project, document).await? {
         if let Ok(insert) = Insert::new(
             insert.id,
             insert.who,

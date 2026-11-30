@@ -18,26 +18,24 @@
 //! - A wall at an angle (piece A83): every door, plain opening and family in it comes seated
 //!   (construct-regen's `hosting`, [`crate::seating::SEAT_ARG`]), its place read from its seat in
 //!   the wall's frame exactly, never from its placement, which is only the nearest millimetre to
-//!   it; the rules are asked in that frame (`opening::Long` for its length). Each layer is then
-//!   made without a subtraction: cut along the wall at its ends and at every opening's jambs into
-//!   stretches, each stretch's heights outside the openings in runs (a stretch beside the openings
-//!   its whole height, one across an opening the pieces under and over it), each run a cell,
-//!   extruded and united, each sharing part of a side with one before it and none touching the
-//!   rest only along an edge (the engine's union keeps its pieces and refuses that). A cell's
-//!   corners are the wall's frame points on the layer's two faces at those jambs, each put through
-//!   the wall's frame and so rounded once, as the element's own corners are (a door flush with a
-//!   face has its jambs' corners there, exactly the layer's); the layer's corners at the wall's
-//!   ends are its strip's.
-//!   So every vertex of the cut layer is a grid point, as the engine meshes only those (a
-//!   subtraction of a cutter at an angle would leave vertices where a rounded jamb meets a
-//!   rounded face, which no grid point holds). The body lists each layer's cells and each
-//!   opening's place in the frame. An element in such a wall that is not seated (an older door
-//!   hosted by its position), or seated for another wall, is refused (`NotSeated`,
-//!   `SeatMismatch`). Such a wall joined to others is built unjoined for now: its layers are cut
-//!   in cells from their own strips, as if its joints were not there, and the warnings name each
-//!   joint (construct-warnings' `wall.unjoined_at_angle`, read through
-//!   [`super::joints_built_unjoined`]). Interim, until piece A91 part 5 makes those joints with
-//!   the cells; the interim register has the row.
+//!   it; the rules are asked in that frame (`opening::Long` for its length). Each piece of each
+//!   layer (its strip, or each of its joined pieces when the wall is joined to others, piece
+//!   A110) is then made without a subtraction ([`cells`]): cut across at every opening's jambs
+//!   into stretches, each stretch's heights outside the openings in runs (a stretch beside the
+//!   openings its whole height, one across an opening the pieces under and over it), each run a
+//!   cell, extruded and united, each sharing part of a side with one before it and none touching
+//!   the rest only along an edge (the engine's union keeps its pieces and refuses that). A cell's
+//!   corners are the piece's own, and where a jamb crosses a side of the piece: on one of the
+//!   wall's faces the wall's frame point there, put through the wall's frame and so rounded once,
+//!   as the element's own corners are (a door flush with a face has its jambs' corners there,
+//!   exactly the layer's); on a joint's side (a mitre, a butt, a square-off, a wrapped end) the
+//!   true crossing rounded once. So every vertex of the cut layer is a grid point, as the engine
+//!   meshes only those (a subtraction of a cutter at an angle would leave vertices where a
+//!   rounded jamb meets a rounded face, which no grid point holds), and a joined wall at an angle
+//!   meets the walls it joins with its openings in it, as one along an axis does. The body lists
+//!   each piece's cells and each opening's place in the frame. An element in such a wall that is
+//!   not seated (an older door hosted by its position), or seated for another wall, is refused
+//!   (`NotSeated`, `SeatMismatch`).
 //! - A placed family's opening (job 6.4, [`crate::families`]): the outline its recipe declares,
 //!   solved at its type's values, placed where the family stands (its origin and its turn, as the
 //!   regenerator seats it: construct-regen's `hosting::seat`) and cut through every layer on the
@@ -77,6 +75,8 @@
 //! face share its one name where chapter 20.2 names each piece `Split` (CON-A3-F1-P2, with the
 //! body record).
 
+mod cells;
+
 use super::opening::{self, Cut, Frame, Hosted, Long, OPENING_OP, PLAIN_OP, Placed, Span};
 use super::{
     AskedCut, Extrusion, KernelSolid, LayerSolid, NamedFace, Opened, Units, WALL_ROLES, as_steps,
@@ -85,6 +85,7 @@ use super::{
 use crate::families::{self, FamilySource};
 use crate::seating;
 use crate::wall_plan::{Axis, Layered, Strip};
+use cells::{Cell, Cutting};
 use construct_families::Seat;
 use construct_model::geometry::{
     Bounds, Built, Display, FaceName, GeometryError, Mesh, Part, Recipe,
@@ -94,7 +95,6 @@ use engine_geometry::value::engine::{DisplayMesh, Engine, EngineError, GridPlane
 use engine_geometry::value::grid::P3;
 use engine_geometry::value::op::OpId;
 use serde::Serialize;
-use std::collections::BTreeSet;
 
 /// A layered wall's body bytes: what the engine was asked for each layer, and the cutter of each
 /// opening, once for all the layers. A wall with no openings writes no `subtract`.
@@ -904,219 +904,6 @@ pub(super) fn empty() -> Mesh {
     }
 }
 
-/// A cell of a layer as the engine is asked for it: its corners at its foot and the vector up to
-/// its head.
-type Cell = (Vec<P3>, [i64; 3]);
-
-/// Where a cell of a layer in a wall at an angle is cut along the wall: its start, a jamb `along`
-/// steps from the start, or its end.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Break {
-    Start,
-    At(i64),
-    End,
-}
-
-/// Each opening's part inside a wall at an angle, as its cells are cut: where it starts and ends
-/// along the wall (the wall's own end where it reaches or passes one), and its foot and head.
-fn cell_spans(cuts: &[Cut]) -> Vec<(Break, Break, Span)> {
-    cuts.iter()
-        .map(|c| {
-            let (s, reach) = (c.span(), c.reach());
-            let from = if reach.start() {
-                Break::Start
-            } else {
-                Break::At(s.start)
-            };
-            let to = if reach.end() {
-                Break::End
-            } else {
-                Break::At(s.end)
-            };
-            (from, to, s)
-        })
-        .collect()
-}
-
-/// The cells of `layer` of the wall at an angle `wall`, whose line is `line` (in the engine's
-/// steps), with the openings `cuts` taken out (the module header): each a cell's corners at its
-/// foot, anticlockwise from above, and the vector up to its head, in groups that each unite into
-/// one solid (more than one when an opening through the whole height or length parts the layer,
-/// none when the openings take all of it), each group in the order it is united. A jamb that
-/// reaches or passes an end of the wall is that end, and a foot or a head past the base or the
-/// top is cut back to it, so no cell lies outside the wall.
-fn layer_cells(
-    wall: &Layered,
-    layer: &crate::wall_plan::Strip,
-    line: &Seat,
-    cuts: &[Cut],
-    units: Units,
-) -> Result<Vec<Vec<Cell>>, GeometryError> {
-    let spans = cell_spans(cuts);
-    let mut along: Vec<Break> = spans
-        .iter()
-        .flat_map(|&(from, to, _)| [from, to])
-        .chain([Break::Start, Break::End])
-        .collect();
-    along.sort_unstable();
-    along.dedup();
-    let height = units.from_q0(wall.height)?;
-    let mut up: Vec<i64> = spans
-        .iter()
-        .flat_map(|(_, _, s)| [s.foot.max(0), s.head.min(height)])
-        .chain([0, height])
-        .collect();
-    up.sort_unstable();
-    up.dedup();
-    // The layer's corner on its face `offset` steps right of the line at a break: its strip's at
-    // the wall's ends, the frame point on that face at a jamb.
-    let corner = |at: Break, offset: i64| -> Result<[i64; 2], GeometryError> {
-        match at {
-            Break::Start | Break::End => {
-                let face = wall.plan.face(offset)?;
-                let [x, y] = if at == Break::Start { face[0] } else { face[1] };
-                Ok([units.from_q0(x)?, units.from_q0(y)?])
-            }
-            Break::At(a) => {
-                let left = units
-                    .from_q0(offset)?
-                    .checked_neg()
-                    .ok_or_else(super::too_big)?;
-                line.plan([a, left]).ok_or_else(super::too_big)
-            }
-        }
-    };
-    let open = |k: usize, b: usize| -> bool {
-        let (Some(&a0), Some(&a1)) = (along.get(k), along.get(k.saturating_add(1))) else {
-            return false;
-        };
-        let (Some(&z0), Some(&z1)) = (up.get(b), up.get(b.saturating_add(1))) else {
-            return false;
-        };
-        spans.iter().any(|&(from, to, s)| {
-            from <= a0 && a1 <= to && s.foot.max(0) <= z0 && z1 <= s.head.min(height)
-        })
-    };
-    // Each stretch along the wall, its runs of heights outside the openings: a column the whole
-    // height beside every opening, the pieces under and over one in its stretch.
-    let mut pieces: Vec<(usize, i64, i64)> = Vec::new();
-    for k in 0..along.len().saturating_sub(1) {
-        let mut run: Option<(i64, i64)> = None;
-        for b in 0..up.len().saturating_sub(1) {
-            let (Some(&z0), Some(&z1)) = (up.get(b), up.get(b.saturating_add(1))) else {
-                continue;
-            };
-            if open(k, b) {
-                if let Some((low, high)) = run.take() {
-                    pieces.push((k, low, high));
-                }
-            } else {
-                run = Some(run.map_or((z0, z1), |(low, _)| (low, z1)));
-            }
-        }
-        if let Some((low, high)) = run {
-            pieces.push((k, low, high));
-        }
-    }
-    let mut groups = Vec::new();
-    for group in joined_groups(&pieces) {
-        let mut cells = Vec::with_capacity(group.len());
-        for at in group {
-            let Some(&(k, z0, z1)) = pieces.get(at) else {
-                continue;
-            };
-            let at = |i: usize| along.get(i).copied().ok_or_else(super::too_big);
-            let (a0, a1) = (at(k)?, at(k.saturating_add(1))?);
-            let mut ring = vec![
-                corner(a0, layer.exterior)?,
-                corner(a1, layer.exterior)?,
-                corner(a1, layer.interior)?,
-                corner(a0, layer.interior)?,
-            ];
-            if area_twice(&ring) < 0 {
-                ring.reverse();
-            }
-            let outer = ring
-                .into_iter()
-                .map(|xy| point(xy, z0))
-                .collect::<Result<Vec<_>, _>>()?;
-            let rise = z1.checked_sub(z0).ok_or_else(super::too_big)?;
-            cells.push((outer, [0, 0, rise]));
-        }
-        groups.push(cells);
-    }
-    Ok(groups)
-}
-
-/// The groups pieces of a cut layer are united in, each `(stretch, low, high)`, each group in the
-/// order its pieces are united: from the least piece no group has yet, each next the least piece
-/// that shares part of a side with one already taken (a neighbouring stretch, overlapping
-/// heights), so each union stays one solid and no piece touches it only along an edge. A piece
-/// none of a group reaches starts the next group: an opening through the whole height or length
-/// has parted the layer there.
-fn joined_groups(pieces: &[(usize, i64, i64)]) -> Vec<Vec<usize>> {
-    let shares = |a: (usize, i64, i64), b: (usize, i64, i64)| {
-        a.0.abs_diff(b.0) == 1 && a.1.max(b.1) < a.2.min(b.2)
-    };
-    let mut groups = Vec::new();
-    let mut taken = BTreeSet::new();
-    while let Some(first) = (0..pieces.len()).find(|i| !taken.contains(i)) {
-        let mut order = Vec::new();
-        let mut reach = BTreeSet::from([first]);
-        while let Some(next) = reach.pop_first() {
-            if !taken.insert(next) {
-                continue;
-            }
-            order.push(next);
-            let Some(&piece) = pieces.get(next) else {
-                continue;
-            };
-            for (i, &other) in pieces.iter().enumerate() {
-                if !taken.contains(&i) && shares(piece, other) {
-                    reach.insert(i);
-                }
-            }
-        }
-        groups.push(order);
-    }
-    groups
-}
-
-/// Twice the signed area of a plan ring, positive when it runs anticlockwise from above.
-fn area_twice(ring: &[[i64; 2]]) -> i128 {
-    ring.iter()
-        .enumerate()
-        .map(|(i, a)| {
-            let next = i.checked_add(1).and_then(|n| n.checked_rem(ring.len()));
-            let b = next.and_then(|n| ring.get(n)).copied().unwrap_or(*a);
-            i128::from(a[0])
-                .saturating_mul(i128::from(b[1]))
-                .saturating_sub(i128::from(a[1]).saturating_mul(i128::from(b[0])))
-        })
-        .fold(0_i128, i128::saturating_add)
-}
-
-/// The cells `cells` extruded and united in their order, as one solid.
-fn united<E: Engine>(engine: &mut E, cells: Vec<Cell>) -> Result<E::Solid, GeometryError> {
-    let mut made: Option<E::Solid> = None;
-    for (outer, up) in cells {
-        let piece = engine
-            .extrude(
-                &Profile {
-                    outer,
-                    holes: Vec::new(),
-                },
-                up,
-            )
-            .map_err(from_engine)?;
-        made = Some(match made {
-            None => piece,
-            Some(so_far) => engine.unite(&so_far, &piece).map_err(from_engine)?,
-        });
-    }
-    made.ok_or_else(|| fault("EmptyShape", "a layer with no cell outside its openings"))
-}
-
 /// The plan pieces of layer `at` of `wall`, in the building grid's steps: its joined pieces when
 /// the wall's joints are made, else its strip.
 fn pieces_of(
@@ -1327,13 +1114,6 @@ impl Levels {
     }
 }
 
-/// Whether `wall`, with the elements `hosted` in it, is a wall at an angle with openings that is
-/// joined to others: for now it is built unjoined, its layers cut in cells from their own strips
-/// (this module's header; interim, until piece A91 part 5 makes such joints).
-pub(super) fn built_unjoined<H>(wall: &Layered, hosted: &[H]) -> bool {
-    wall.joined.is_some() && !hosted.is_empty() && wall.plan.axis().is_none()
-}
-
 /// What the body records of one piece of `layer`: its outline, its height and its cells, every
 /// group's in their order.
 fn asked_layer(layer: &Strip, outer: &[P3], by: [i64; 3], cells: &[Vec<Cell>]) -> AskedLayer {
@@ -1370,7 +1150,7 @@ fn cut_piece<E: Engine>(
     let plain = engine.mesh(&strip).map_err(from_engine)?;
     let mut solids = Vec::with_capacity(groups.len());
     for group in groups {
-        solids.push(united(engine, group)?);
+        solids.push(cells::united(engine, group)?);
     }
     let cut = super::mesh_all(engine, &solids)?;
     Ok((plain, Some(cut)))
@@ -1607,6 +1387,34 @@ fn add_turns<E: Engine>(
     Ok(())
 }
 
+/// How `wall`, which runs at an angle along `line` (its seat, in the engine's steps), has each
+/// piece of its layers cut in cells ([`Cutting`]): every layer face with its point at the line's
+/// start, the band, and the wall's height.
+fn cutting<'a>(
+    wall: &Layered,
+    line: &'a Seat,
+    band: i64,
+    units: Units,
+) -> Result<Cutting<'a>, GeometryError> {
+    let mut faces = Vec::with_capacity(wall.layers.len().saturating_mul(2));
+    for layer in &wall.layers {
+        for offset in [layer.exterior, layer.interior] {
+            let [[x, y], _] = wall.plan.face(offset)?;
+            faces.push((
+                units.from_q0(offset)?,
+                [units.from_q0(x)?, units.from_q0(y)?],
+            ));
+        }
+    }
+    faces.dedup();
+    Ok(Cutting {
+        line,
+        faces,
+        band,
+        height: units.from_q0(wall.height)?,
+    })
+}
+
 /// The cutters a wall's layers are cut by: all of them, and each layer's own where the wall wraps
 /// at inserts.
 type LayerCutters<'a, S> = (&'a [Cutter<'a, S>], &'a [Vec<Cutter<'a, S>>]);
@@ -1618,7 +1426,7 @@ fn add_layers<E: Engine>(
     engine: &mut E,
     wall: &Layered,
     (cutters, own): LayerCutters<'_, E::Solid>,
-    (line, cut_list, fit): (Option<&Seat>, &[Cut], Option<Fit<'_>>),
+    (cutting, cut_list, fit): (Option<&Cutting<'_>>, &[Cut], Option<Fit<'_>>),
     asked: &mut Asked,
     levels: &mut Levels,
     units: Units,
@@ -1636,13 +1444,18 @@ fn add_layers<E: Engine>(
             None => cutters.iter().collect(),
         };
         for corners in pieces_of(wall, at, layer)? {
-            let outer = corners
+            let steps = corners
                 .iter()
-                .map(|&[x, y]| point([units.from_q0(x)?, units.from_q0(y)?], 0))
+                .map(|&[x, y]| Ok([units.from_q0(x)?, units.from_q0(y)?]))
+                .collect::<Result<Vec<[i64; 2]>, GeometryError>>()?;
+            let outer = steps
+                .iter()
+                .map(|&xy| point(xy, 0))
                 .collect::<Result<Vec<P3>, _>>()?;
-            // A wall at an angle with what it hosts is made of its cells; one along an axis is cut.
-            let cells = match line {
-                Some(line) => Some(layer_cells(wall, layer, line, cut_list, units)?),
+            // A wall at an angle with what it hosts is made of each piece's cells, joined or not;
+            // one along an axis is cut.
+            let cells = match cutting {
+                Some(cutting) => Some(cutting.cells(&steps, cut_list)?),
                 None => None,
             };
             asked.layers.push(asked_layer(
@@ -1678,18 +1491,6 @@ pub(super) fn build<E: Engine>(
     families: &dyn FamilySource,
 ) -> Result<Built, GeometryError> {
     let op = op_id(recipe)?;
-    // A joined wall at an angle with openings is built unjoined for now: its layers are cut in
-    // cells from their own strips (this module's header).
-    let unjoined;
-    let wall = if built_unjoined(wall, hosted) {
-        unjoined = Layered {
-            joined: None,
-            ..wall.clone()
-        };
-        &unjoined
-    } else {
-        wall
-    };
     let (frame, cut_list) = match cuts(wall, hosted, units, band, families)? {
         None => (None, Vec::new()),
         Some((frame, cuts)) => (Some(frame), cuts),
@@ -1727,11 +1528,15 @@ pub(super) fn build<E: Engine>(
     };
     let mut levels = Levels::new();
     let fit = Fit::of(frame.as_ref(), wall, band, units)?;
+    let cutting = match line {
+        Some(line) => Some(cutting(wall, line, band, units)?),
+        None => None,
+    };
     add_layers(
         engine,
         wall,
         (&cutters, &own),
-        (line, &cut_list, fit),
+        (cutting.as_ref(), &cut_list, fit),
         &mut asked,
         &mut levels,
         units,

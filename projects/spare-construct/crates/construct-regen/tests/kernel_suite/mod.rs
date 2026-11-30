@@ -4055,75 +4055,315 @@ pub fn elements_at_any_angle_cut_their_wall_and_stand_in_it<E: Engine + Send + '
     }
 }
 
-/// A wall at 30 degrees joined at an L to a wall square to it, with a door in it, is built
-/// unjoined at that joint for now (interim, until piece A91 part 5 makes those joints): it builds
-/// exactly as the same wall with no joints and the same door, its layers cut in cells; the joint
-/// is named for the warnings (`joints_built_unjoined`: the wall it is joined with). With nothing
-/// hosted it is built joined, and a wall along an axis with a door is built joined.
-pub fn a_joined_wall_at_an_angle_with_a_door_is_built_unjoined_and_named<
-    E: Engine + Send + 'static,
->(
+/// Twice the signed area of a plan ring, in square steps: positive when it runs anticlockwise.
+fn twice_area(ring: &[[i64; 2]]) -> i128 {
+    (0..ring.len())
+        .map(|i| {
+            let (p, q) = (ring[i], ring[(i + 1) % ring.len()]);
+            i128::from(p[0]) * i128::from(q[1]) - i128::from(p[1]) * i128::from(q[0])
+        })
+        .sum()
+}
+
+/// Whether the plan ring `ring` turns left at every corner: strictly convex, anticlockwise.
+fn strictly_convex(ring: &[[i64; 2]]) -> bool {
+    let n = ring.len();
+    n >= 3
+        && (0..n).all(|i| {
+            let (a, b, c) = (ring[i], ring[(i + 1) % n], ring[(i + 2) % n]);
+            i128::from(b[0] - a[0]) * i128::from(c[1] - b[1])
+                - i128::from(b[1] - a[1]) * i128::from(c[0] - b[0])
+                > 0
+        })
+}
+
+/// Whether `got` is, on each axis, within half a step of where the side from `p` to `q` crosses
+/// the upright plane `along` steps along the line from the origin along `d`: the true crossing,
+/// worked in doubles from numbers far under 2^53, as a bound, not as the rule.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::many_single_char_names,
+    reason = "a test's bound in steps, from numbers far under 2^53, in the geometry's own names"
+)]
+fn crosses_at(d: [i64; 2], along: i64, (p, q): ([i64; 2], [i64; 2]), got: [i64; 2]) -> bool {
+    let f = |v: i64| v as f64;
+    let length = f(d[0]).hypot(f(d[1]));
+    let place = |x: f64, y: f64| (x * f(d[0]) + y * f(d[1])) / length;
+    let (from, to) = (place(f(p[0]), f(p[1])), place(f(q[0]), f(q[1])));
+    if (to - from).abs() < 1e-9 {
+        return false;
+    }
+    let t = (f(along) - from) / (to - from);
+    (0.0..=1.0).contains(&t)
+        && (f(got[0]) - (f(p[0]) + t * f(q[0] - p[0]))).abs() <= 0.5 + 1e-6
+        && (f(got[1]) - (f(p[1]) + t * f(q[1] - p[1]))).abs() <= 0.5 + 1e-6
+}
+
+/// Walls joined at any angle with doors and an opening in them (piece A110): a three-layer wall
+/// 5 m long at 30, 45 and 60 degrees and at a 3:4:5 slope, joined at an L at its end to a wall
+/// square to it (toward its interior) and at a T at its middle by a wall abutting its interior
+/// face, with a door near its free start, an opening past the T and a door whose end jamb lies
+/// inside the L's mitre. The wall is built with its joints made: its body asks for its joined
+/// pieces in order (its exterior finish and its structure whole, its interior finish in two,
+/// cut back for the abutting wall's structure), and its display's outline is the joined outline,
+/// not its strip. Each piece is cut in cells: 8, 8, 3 and 5 (a column the whole height between
+/// the jambs in it, the piece over each door, the pieces under and over the opening), each
+/// strictly convex and anticlockwise, swept straight up within the wall's height. Every cell
+/// corner is the piece's own, or a jamb's frame point on one of the wall's faces (the nearest
+/// grid step to it; on the 3:4:5 wall exactly that point), or, where a jamb crosses a joint's
+/// side (the door's end jamb across the structure's mitre, once), the nearest grid step to that
+/// crossing. The cells of each piece tile it: their stretches' areas add up to the piece's,
+/// short only by the slivers where a jamb's rounded corners stand off the piece's sides; each
+/// stretch's heights are the wall's height less the openings across it. Both doors stand on
+/// their holes' grid points: their own corners on the exterior face are exactly the exterior
+/// finish's. The same wall builds the same bytes twice, and its neighbours build joined.
+#[allow(
+    clippy::too_many_lines,
+    clippy::many_single_char_names,
+    reason = "one joined wall at four angles, asked of its pieces, its cells and its doors, in \
+              the cases' own names: the walls a, b and c, the line's way d and the builder k"
+)]
+pub fn joined_walls_at_any_angle_cut_their_pieces_in_cells<E: Engine + Send + 'static>(
     make: impl Fn() -> E,
 ) {
     use construct_model::geometry::Hosted as HostedAt;
-    use construct_regen::kernel::joints_built_unjoined;
+    use construct_regen::wall_plan::{Layered, nearest_mm};
     let k = kernel(make());
     let edition = k.edition();
     let door = recipe(
         "door.single",
         json!({ "width": 900, "thickness": 100, "height": 2100, "axis": "x" }),
     );
-    let a = layered_wall([0, 0], [4330, 2500], 2700, &THREE);
-    let b = layered_wall([4330, 2500], [1830, 6830], 2700, &THREE);
-    let joined = construct_regen::joins::among(&[("A", &a), ("B", &b)]);
-    let a_joined = &joined[0];
-    assert!(
-        construct_regen::wall_plan::Layered::of(a_joined)
-            .unwrap()
-            .joined
-            .is_some(),
-        "the two walls are joined at the L"
-    );
-    let hosted = |wall: &Recipe| {
-        let (at, recipe) = seat_on(&edition, wall, ("D-1", &door), ("exterior", 2000, 0));
-        (at, recipe)
-    };
-    let (at, seated) = hosted(a_joined);
-    let list = [HostedAt {
-        key: "D-1",
-        recipe: &seated,
-        at,
-    }];
-    assert_eq!(joints_built_unjoined(a_joined, &list), ["B"]);
-    assert_eq!(joints_built_unjoined(a_joined, &[]), Vec::<String>::new());
-    let built = Geometry::build_hosting(&k, a_joined, &list)
-        .unwrap_or_else(|e| panic!("the joined wall with a door builds: {e}"));
-    let (at_alone, seated_alone) = hosted(&a);
-    let alone = [HostedAt {
-        key: "D-1",
-        recipe: &seated_alone,
-        at: at_alone,
-    }];
-    let unjoined = Geometry::build_hosting(&k, &a, &alone).unwrap();
-    assert_eq!(built.body, unjoined.body, "built as with no joints");
-    assert_eq!(built.displays, unjoined.displays);
-    let body: Value = serde_json::from_slice(&built.body).unwrap();
-    for layer in body["layers"].as_array().unwrap() {
-        assert_ne!(layer["cells"], json!([]), "each layer is cut in cells");
+    let opening = plain_opening(600, 1200, "x");
+    let mm = 6400_i64;
+    let elements: [AtAngle<'_>; 3] = [
+        ("D-1", &door, "exterior", 600, 0, [600, 1500], [0, 2100]),
+        (
+            "O-1",
+            &opening,
+            "interior",
+            3000,
+            900,
+            [3000, 3600],
+            [900, 2100],
+        ),
+        ("D-2", &door, "exterior", 4050, 0, [4050, 4950], [0, 2100]),
+    ];
+    let jambs: Vec<i64> = elements
+        .iter()
+        .flat_map(|e| [e.5[0] * mm, e.5[1] * mm])
+        .collect();
+    let faces = [115 * mm, 100 * mm, -100 * mm, -115 * mm];
+    for (name, end) in ANGLES {
+        let [ex, ey] = end;
+        let left = [-ey, ex];
+        let a = layered_wall([0, 0], end, 2700, &THREE);
+        let b = layered_wall(
+            end,
+            [ex + left[0] * 4 / 5, ey + left[1] * 4 / 5],
+            2700,
+            &THREE,
+        );
+        let middle = [ex / 2, ey / 2];
+        let c = layered_wall(
+            [middle[0] + left[0] * 3 / 5, middle[1] + left[1] * 3 / 5],
+            middle,
+            2700,
+            &THREE,
+        );
+        let joined = construct_regen::joins::among(&[("A", &a), ("B", &b), ("C", &c)]);
+        let wall = &joined[0];
+        assert_eq!(wall.args["joins"]["with"], json!(["B", "C"]), "{name}");
+        let plan = Layered::of(wall).unwrap();
+        let joints = plan.joined.clone().expect("the wall is joined");
+        let pieces: Vec<&Vec<[i64; 2]>> = joints.layers.iter().flatten().collect();
+        assert_eq!(
+            joints.layers.iter().map(Vec::len).collect::<Vec<_>>(),
+            [1, 1, 2],
+            "{name}: the interior finish is cut back for the abutting structure"
+        );
+        let d = end.map(|c| c * mm);
+        let seated: Vec<_> = elements
+            .iter()
+            .map(|(key, recipe, role, along, up, ..)| {
+                seat_on(&edition, wall, (key, recipe), (role, *along, *up))
+            })
+            .collect();
+        let list: Vec<HostedAt<'_>> = elements
+            .iter()
+            .zip(&seated)
+            .map(|(e, (at, recipe))| HostedAt {
+                key: e.0,
+                recipe,
+                at: *at,
+            })
+            .collect();
+        construct_regen::kernel::fits(&edition, wall, &list)
+            .unwrap_or_else(|e| panic!("{name}: they fit: {e}"));
+        let built = Geometry::build_hosting(&k, wall, &list)
+            .unwrap_or_else(|e| panic!("{name}: the joined wall builds with them: {e}"));
+        let again = Geometry::build_hosting(&k, wall, &list).unwrap();
+        assert_eq!(built.body, again.body, "{name}: the same bytes twice");
+        assert_eq!(
+            built.displays[0].outline,
+            joints
+                .outline
+                .iter()
+                .map(|p| p.map(|c| nearest_mm(c).0))
+                .collect::<Vec<_>>(),
+            "{name}: the display's outline is the joined outline"
+        );
+        let body: Value = serde_json::from_slice(&built.body).unwrap();
+        assert!(
+            body.get("subtract").is_none(),
+            "{name}: nothing is subtracted"
+        );
+        let asked = body["layers"].as_array().unwrap();
+        assert_eq!(asked.len(), 4, "{name}: one asked layer per joined piece");
+        let mut exterior_corners = Vec::new();
+        let mut joint_crossings = Vec::new();
+        for (at, ((layer, piece), count)) in asked.iter().zip(&pieces).zip([8, 8, 3, 5]).enumerate()
+        {
+            let outline: Vec<[i64; 3]> = serde_json::from_value(layer["extrude"].clone()).unwrap();
+            assert_eq!(
+                outline.iter().map(|p| [p[0], p[1]]).collect::<Vec<_>>(),
+                **piece,
+                "{name}: piece {at} is its joined piece"
+            );
+            let cells = layer["cells"].as_array().unwrap();
+            assert_eq!(cells.len(), count, "{name}: piece {at}'s cells");
+            let sides: Vec<([i64; 2], [i64; 2])> = (0..piece.len())
+                .map(|i| (piece[i], piece[(i + 1) % piece.len()]))
+                .collect();
+            let mut crossings = BTreeSet::new();
+            let mut stretches: BTreeMap<Vec<[i64; 2]>, Vec<[i64; 2]>> = BTreeMap::new();
+            for cell in cells {
+                let corners: Vec<[i64; 3]> =
+                    serde_json::from_value(cell["extrude"].clone()).unwrap();
+                let by: [i64; 3] = serde_json::from_value(cell["by"].clone()).unwrap();
+                assert_eq!(
+                    (by[0], by[1]),
+                    (0, 0),
+                    "{name}: a cell is swept straight up"
+                );
+                let foot = corners[0][2];
+                assert!(
+                    corners.iter().all(|c| c[2] == foot) && foot >= 0 && by[2] > 0,
+                    "{name}: a cell is level, at or over the base"
+                );
+                assert!(foot + by[2] <= 2700 * mm, "{name}: a cell is under the top");
+                let ring: Vec<[i64; 2]> = corners.iter().map(|c| [c[0], c[1]]).collect();
+                assert!(
+                    strictly_convex(&ring),
+                    "{name}: piece {at}'s cell {ring:?} is strictly convex, anticlockwise"
+                );
+                for &c in &ring {
+                    let own = piece.contains(&c);
+                    let framed = jambs.iter().any(|&a| {
+                        faces.iter().any(|&o| {
+                            let landed = lands_at(d, [a, -o], c);
+                            if landed && name == "3:4:5" {
+                                // (3, 4) / 5 takes a multiple of five steps to a grid point.
+                                let l = 5000 * mm;
+                                assert_eq!(c[0] * l, a * d[0] + o * d[1]);
+                                assert_eq!(c[1] * l, a * d[1] - o * d[0]);
+                            }
+                            landed
+                        })
+                    });
+                    let across_a_joint = !own
+                        && !framed
+                        && jambs
+                            .iter()
+                            .any(|&a| sides.iter().any(|&side| crosses_at(d, a, side, c)));
+                    assert!(
+                        own || framed || across_a_joint,
+                        "{name}: piece {at}'s cell corner {c:?} is neither the piece's, a \
+                         jamb's on a face, nor a jamb's across a joint's side"
+                    );
+                    if across_a_joint {
+                        crossings.insert(c);
+                    }
+                }
+                if at == 0 {
+                    exterior_corners.extend(ring.iter().copied());
+                }
+                stretches
+                    .entry(ring)
+                    .or_default()
+                    .push([foot, foot + by[2]]);
+            }
+            joint_crossings.push(crossings.len());
+            // The stretches tile the piece, short only by the slivers of their rounded corners.
+            let tiled: i128 = stretches.keys().map(|ring| twice_area(ring)).sum();
+            let whole = twice_area(piece);
+            let longest = sides
+                .iter()
+                .map(|(p, q)| i128::from((q[0] - p[0]).abs() + (q[1] - p[1]).abs()))
+                .max()
+                .unwrap();
+            let slack = 2 * 3 * longest * i128::try_from(jambs.len()).unwrap();
+            assert!(
+                (tiled - whole).abs() <= slack,
+                "{name}: piece {at}'s stretches tile it: {tiled} against {whole}"
+            );
+            // Each stretch's heights: the wall's less the openings across it.
+            for (ring, mut runs) in stretches {
+                runs.sort_unstable();
+                let height: i64 = runs.iter().map(|r| r[1] - r[0]).sum();
+                assert!(
+                    [2700, 600, 1500].map(|h| h * mm).contains(&height),
+                    "{name}: piece {at}'s stretch {ring:?} stands {runs:?}"
+                );
+            }
+        }
+        assert_eq!(
+            joint_crossings,
+            [0, 1, 0, 0],
+            "{name}: the end jamb of the door by the L crosses the structure's mitre"
+        );
+        assert_eq!(built.displays[0].parts.len(), 4, "{name}");
+        for at in 0..4 {
+            let six = pieces_six_volume(&part_mesh(&built.displays[0], at));
+            assert!(six > 0, "{name}: piece {at} holds a volume");
+        }
+        // Each door flush with the exterior face, 115 mm right of the line and 100 mm into the
+        // wall, stands on the exterior finish's corners at its jambs.
+        for ((key, .., [a0, a1], _), (at, recipe)) in elements.iter().zip(&seated) {
+            if !key.starts_with('D') {
+                continue;
+            }
+            let own = k
+                .build(recipe)
+                .unwrap_or_else(|e| panic!("{name}: {key} builds: {e}"));
+            let own_body: Value = serde_json::from_slice(&own.body).unwrap();
+            let corners: Vec<[i64; 3]> =
+                serde_json::from_value(own_body["extrude"].clone()).unwrap();
+            let (s0, s1) = (-115 * mm, -15 * mm);
+            let frame = [[a0 * mm, s0], [a1 * mm, s0], [a1 * mm, s1], [a0 * mm, s1]];
+            for (c, f) in corners.iter().zip(frame) {
+                let got = [c[0] + at.x * mm, c[1] + at.y * mm];
+                assert!(lands_at(d, f, got), "{name}: {key}'s corner {got:?}");
+                if f[1] == s0 {
+                    assert!(
+                        exterior_corners.contains(&got),
+                        "{name}: {key}'s corner {got:?} is its hole's"
+                    );
+                }
+            }
+        }
+        for other in &joined[1..] {
+            let built = Geometry::build(&k, other)
+                .unwrap_or_else(|e| panic!("{name}: the walls it meets build joined: {e}"));
+            assert!(built.displays[0].parts.len() >= 3, "{name}");
+        }
+        assert!(
+            construct_regen::stand_in::Boxes
+                .build_hosting(wall, &list)
+                .is_ok(),
+            "{name}: the stand-in builds it with them"
+        );
     }
-    let bare = Geometry::build(&k, a_joined).unwrap();
-    assert_ne!(
-        bare.displays[0].outline, built.displays[0].outline,
-        "with nothing hosted it is built joined"
-    );
-    let on_x = &joined_l()[0];
-    let (at, seated) = seat_on(&edition, on_x, ("D-1", &door), ("exterior", 1000, 0));
-    let list = [HostedAt {
-        key: "D-1",
-        recipe: &seated,
-        at,
-    }];
-    assert_eq!(joints_built_unjoined(on_x, &list), Vec::<String>::new());
 }
 
 /// Every point of the family `key`'s mesh (whole millimetres from its placement `at`), in the
