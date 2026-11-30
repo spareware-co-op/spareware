@@ -1,4 +1,5 @@
 {
   "exit": 0,
-  "rules": []
+  "rules": [],
+  "baseline_false_alarm": "a matrix value whose number only moved (a newer image) is not a platform lost; the old guard read it as lost"
 }

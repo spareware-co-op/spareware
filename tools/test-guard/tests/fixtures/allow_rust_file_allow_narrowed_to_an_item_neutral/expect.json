@@ -1,0 +1,5 @@
+{
+  "exit": 0,
+  "rules": [],
+  "baseline_false_alarm": "an allow narrowed from the whole file to one item loosens nothing; the old guard read the new attribute as a new allow"
+}

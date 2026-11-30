@@ -42,12 +42,15 @@ def _applies(change: Change, line: int) -> bool:
 
 # A memory size of the tool that runs the check (`NODE_OPTIONS=--max-old-space-size=4096`) is not a limit a check
 # has to stay under: a bigger heap does not make a test easier to pass.
+FAIL_UNDER = re.compile(r"fail[-_]under", re.IGNORECASE)
 MEMORY_SIZE = re.compile(r"max[-_](old|semi)[-_]space[-_]size", re.IGNORECASE)
 
 
 def _looser(line: str, match: re.Match, old: float, new: float) -> str | None:
     if MEMORY_SIZE.search(line):
         return None
+    if FAIL_UNDER.search(line):  # `--cov-fail-under=80`, `--fail-under-lines 80`: a coverage floor
+        return "loosened" if new < old else None
     before = line[: match.start()]
     compare = re.search(r"(<=|<|>=|>)\s*[-+]?\s*$", before)
     if compare and ASSERTION.search(line):

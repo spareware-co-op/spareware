@@ -97,15 +97,26 @@ const blockOf = (node) => {
   const title = call.arguments[0];
   if (!BLOCKS.has(root) || !title || title.type !== 'Literal' || typeof title.value !== 'string') return null;
   const marks = props.filter((p) => SKIPS.has(p)).map((p) => `.${p}`);
-  if (root.startsWith('x') || FOCUSED.has(root)) marks.push(root);
+  if (root.startsWith('x')) marks.push(root);
+  // fit, fdescribe and ftest are the focus markers of a test block only where they take a test body: a call such as
+  // `fit('linear', data)` is not a block at all.
+  if (FOCUSED.has(root)) {
+    if (!call.arguments.some((a) => a.type === 'ArrowFunctionExpression' || a.type === 'FunctionExpression')) return null;
+    marks.push(root);
+  }
   return { title: title.value, marks, node };
 };
 
-// A call of skip, todo or fixme that is not a test block: it stops (or may stop) the test it sits in.
+// A call of skip, todo or fixme that is not a test block and is a call of the test framework (`test.skip(cond, why)`,
+// `t.skip()`, `this.skip()`): it stops (or may stop) the test it sits in. A skip of anything else (`cursor.skip(10)`,
+// `stream.skip()`) is not.
+const FRAMEWORK_ROOTS = new Set(['test', 'it', 'describe', 'suite', 'specify', 't', 'ctx', 'this']);
 const skipCallOf = (node) => {
   if (node.type !== 'ExpressionStatement' || node.expression.type !== 'CallExpression') return null;
-  const { props } = chainOf(node.expression.callee);
-  return props.find((p) => SKIP_CALLS.has(p)) || null;
+  const { root, props } = chainOf(node.expression.callee);
+  if (!FRAMEWORK_ROOTS.has(root) || !SKIP_CALLS.has(props[0])) return null;
+  if (props.length > 1 && root !== 'test') return null;
+  return props[0];
 };
 
 const units = [];

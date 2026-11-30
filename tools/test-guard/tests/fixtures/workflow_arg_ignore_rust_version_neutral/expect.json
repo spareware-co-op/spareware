@@ -1,4 +1,5 @@
 {
   "exit": 0,
-  "rules": []
+  "rules": [],
+  "baseline_false_alarm": "--ignore-rust-version ignores a toolchain version and leaves no test out; the old guard read every --ignore... flag as narrowing"
 }

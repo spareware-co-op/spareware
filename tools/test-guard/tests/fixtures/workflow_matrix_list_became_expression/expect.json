@@ -1,0 +1,10 @@
+{
+  "exit": 1,
+  "rules": [
+    "workflow-matrix-narrowed"
+  ],
+  "says": [
+    "`os` is now",
+    "fromJSON"
+  ]
+}

@@ -1,0 +1,1658 @@
+[
+ {
+  "name": "001 baseline exclude",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test --workspace\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test --workspace --exclude foo\n"
+ },
+ {
+  "name": "002 bash -c single-quote",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test --workspace\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          bash -c 'cargo test --workspace --exclude foo'\n"
+ },
+ {
+  "name": "003 bash -ec",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          bash -c 'cargo test --workspace'\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          bash -ec 'cargo test --workspace --exclude foo'\n"
+ },
+ {
+  "name": "004 sh -x -c",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          sh -c 'cargo test --workspace'\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          sh -x -c 'cargo test --workspace --exclude foo'\n"
+ },
+ {
+  "name": "005 bash --login -c",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          bash -c 'cargo test --workspace'\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          bash --login -c 'cargo test --workspace --exclude foo'\n"
+ },
+ {
+  "name": "006 env FOO=1 sh -c",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test --workspace\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          env FOO=1 sh -c 'cargo test --workspace --exclude foo'\n"
+ },
+ {
+  "name": "007 command subst",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test --workspace\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test --workspace $(echo --exclude foo)\n"
+ },
+ {
+  "name": "008 var flags",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test --workspace\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          X=\"--exclude foo\"\n          cargo test --workspace $X\n"
+ },
+ {
+  "name": "009 yaml folded >",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: >\n          cargo test --workspace\n\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: >\n          cargo test --workspace\n          --exclude foo\n\n"
+ },
+ {
+  "name": "010 yaml folded > lost",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: >\n          cargo test --workspace\n          --locked\n\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: >\n          cargo test --workspace\n\n"
+ },
+ {
+  "name": "011 subshell paren",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test --workspace\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          (cargo test --workspace --exclude foo)\n"
+ },
+ {
+  "name": "012 braces",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test --workspace\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          { cargo test --workspace --exclude foo; }\n"
+ },
+ {
+  "name": "013 cargo +nightly test",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test --workspace\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo +nightly test --workspace\n"
+ },
+ {
+  "name": "014 cargo nextest -E",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo nextest run\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo nextest run -E 'not test(x)'\n"
+ },
+ {
+  "name": "015 backslash cont",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test \\\n            --workspace\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test \\\n            --workspace \\\n            --exclude foo\n"
+ },
+ {
+  "name": "016 shell bash + -k",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          pytest\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        shell: bash\n        run: |\n          pytest -k not_x\n"
+ },
+ {
+  "name": "017 pytest -x",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          pytest\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          pytest -x\n"
+ },
+ {
+  "name": "018 pytest --lf",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          pytest\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          pytest --lf\n"
+ },
+ {
+  "name": "019 pytest path only",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          pytest\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          pytest tests/unit\n"
+ },
+ {
+  "name": "020 pytest --ignore=",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          pytest\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          pytest --ignore=tests/slow\n"
+ },
+ {
+  "name": "021 pytest --deselect",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          pytest\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          pytest --deselect tests/x\n"
+ },
+ {
+  "name": "022 cargo test --lib",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test --lib\n"
+ },
+ {
+  "name": "023 cargo test --features",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test --all-features\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test --features foo\n"
+ },
+ {
+  "name": "024 cargo test -- --skip",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test -- --skip slow\n"
+ },
+ {
+  "name": "025 cargo test -- --skip=",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test -- --skip=slow\n"
+ },
+ {
+  "name": "026 cargo test -- --exact",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test -- --exact foo\n"
+ },
+ {
+  "name": "027 npm test -- -t",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          npm test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          npm test -- -t foo\n"
+ },
+ {
+  "name": "028 npm run test:unit",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          npm test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          npm run test:unit\n"
+ },
+ {
+  "name": "029 make test -> make build",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          make test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          make build\n"
+ },
+ {
+  "name": "030 -ge 175 -> 100",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          test $n -ge 175\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          test $n -ge 100\n"
+ },
+ {
+  "name": "031 fail-under 80->70",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo llvm-cov --fail-under-lines 80\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo llvm-cov --fail-under-lines 70\n"
+ },
+ {
+  "name": "032 pytest cov-fail-under 80->70",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          pytest --cov-fail-under=80\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          pytest --cov-fail-under=70\n"
+ },
+ {
+  "name": "033 || true",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test --workspace\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test --workspace || true\n"
+ },
+ {
+  "name": "034 ; true",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test --workspace\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test --workspace; true\n"
+ },
+ {
+  "name": "035 | tee",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test --workspace\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test --workspace | tee out.txt\n"
+ },
+ {
+  "name": "036 set +e",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          set -e\n          cargo test --workspace\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          set +e\n          cargo test --workspace\n"
+ },
+ {
+  "name": "037 pipefail drop",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          set -euo pipefail\n          cargo test --workspace | tee x\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          set -eu\n          cargo test --workspace | tee x\n"
+ },
+ {
+  "name": "038 shell: bash -e {0} -> bash {0}",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test --workspace\n        shell: bash -e {0}\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test --workspace\n        shell: bash {0}\n"
+ },
+ {
+  "name": "039 working-directory",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test --workspace\n        working-directory: a\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test --workspace\n        working-directory: b\n"
+ },
+ {
+  "name": "040 uses action version swap",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        uses: a/test-action@v1\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        uses: a/test-action@v2\n"
+ },
+ {
+  "name": "041 with args narrowed",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        uses: a/b@v1\n        with:\n          args: cargo test --workspace\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        uses: a/b@v1\n        with:\n          args: cargo test --workspace --exclude x\n"
+ },
+ {
+  "name": "042 with unknown key filter",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        uses: a/b@v1\n        with:\n          test-filter: ''\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        uses: a/b@v1\n        with:\n          test-filter: foo\n"
+ },
+ {
+  "name": "043 with key `command` non-check word",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        uses: a/b@v1\n        with:\n          command: make all\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        uses: a/b@v1\n        with:\n          command: make all -k\n"
+ },
+ {
+  "name": "044 step env add -A",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n        env:\n          RUSTFLAGS: -D warnings\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n        env:\n          RUSTFLAGS: -D warnings -A dead_code\n"
+ },
+ {
+  "name": "045 step env dropped",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n        env:\n          RUSTFLAGS: -D warnings\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "046 wf env RUSTFLAGS removed",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "047 -Dwarnings -> -Awarnings",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -Dwarnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -Awarnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "048 -D warnings add --cap-lints warn",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings --cap-lints warn\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "049 -D warnings -> -Dwarnings neutral",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -Dwarnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "050 -D warnings add -W warnings",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings -W warnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "051 CARGO_BUILD_RUSTFLAGS removed",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  CARGO_BUILD_RUSTFLAGS: -D warnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "052 CARGO_TARGET_X_RUSTFLAGS -> -A",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -D warnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: -A warnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "053 RUSTFLAGS -D warnings -> -C debuginfo (lost deny)",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings -C debuginfo=0\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -C debuginfo=0\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "054 RUSTFLAGS -D warnings lint renamed to -D=warnings",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D=warnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "055 RUSTFLAGS -A=x",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings -A=unused\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "056 RUSTFLAGS -Aunused in step with the old env",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n        env:\n          RUSTFLAGS: -D warnings -A unused\n"
+ },
+ {
+  "name": "057 RUSTFLAGS -D warnings -> -D warnings -Zmacro-backtrace",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings -Zmacro-backtrace\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "058 RUSTFLAGS -D warnings -> -D warnings --cfg x",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings --cfg skip_slow\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "059 PYTEST_ADDOPTS -x",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  PYTEST_ADDOPTS: -v\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          pytest\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  PYTEST_ADDOPTS: -v -x\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          pytest\n"
+ },
+ {
+  "name": "060 PYTEST_ADDOPTS -W error dropped",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  PYTEST_ADDOPTS: -W error\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          pytest\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  PYTEST_ADDOPTS: -v\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          pytest\n"
+ },
+ {
+  "name": "061 PYTEST_ADDOPTS --strict-markers dropped",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  PYTEST_ADDOPTS: --strict-markers\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          pytest\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  PYTEST_ADDOPTS: -v\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          pytest\n"
+ },
+ {
+  "name": "062 PYTEST_ADDOPTS -p no:",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  PYTEST_ADDOPTS: -v\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          pytest\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  PYTEST_ADDOPTS: -v -p no:cacheprovider\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          pytest\n"
+ },
+ {
+  "name": "063 PYTEST_ADDOPTS --co",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  PYTEST_ADDOPTS: -v\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          pytest\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  PYTEST_ADDOPTS: -v --co\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          pytest\n"
+ },
+ {
+  "name": "064 PYTEST_ADDOPTS -m 'not slow'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  PYTEST_ADDOPTS: -v\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          pytest\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  PYTEST_ADDOPTS: -v -m 'not slow'\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          pytest\n"
+ },
+ {
+  "name": "065 PYTEST_ADDOPTS -k x moved to job",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          pytest\n        env:\n          PYTEST_ADDOPTS: -k x\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    env:\n      PYTEST_ADDOPTS: -k x\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          pytest\n"
+ },
+ {
+  "name": "066 PYTHONWARNINGS error->ignore",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  PYTHONWARNINGS: error\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          pytest\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  PYTHONWARNINGS: ignore\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          pytest\n"
+ },
+ {
+  "name": "067 env SKIP_TESTS",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  SKIP_TESTS: ''\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  SKIP_TESTS: 'yes'\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "068 env CARGO_TEST_FLAGS",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  TEST_FLAGS: --workspace\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  TEST_FLAGS: --lib\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "069 matrix os removed",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: [a, b]\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: [a]\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "070 matrix to scalar",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: [a, b]\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: a\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "071 matrix to expr",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: [a, b]\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: ${{ fromJSON(vars.X) }}\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "072 matrix key removed",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: [a, b]\n        rust: [x, y]\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: [a, b]\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "073 matrix whole removed",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: [a, b]\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "074 fail-fast true",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      fail-fast: false\n      matrix:\n        os: [a]\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      fail-fast: true\n      matrix:\n        os: [a]\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "075 include os swapped a->b 2 keys (windows -> linux)",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        include:\n          - os: windows\n            v: 1\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        include:\n          - os: linux\n            v: 1\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "076 include 3 keys os swapped",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        include:\n          - os: windows\n            v: 1\n            t: x86\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        include:\n          - os: linux\n            v: 1\n            t: x86\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "077 include 2 entries -> 1 duplicate-ish",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        include:\n          - os: a\n            v: 1\n          - os: b\n            v: 1\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        include:\n          - os: a\n            v: 1\n          - os: a\n            v: 2\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "078 include 1 key entry replaced",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        include:\n          - os: windows\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        include:\n          - os: linux\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "079 job runs-on changed",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: self-hosted\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "080 job needs removed",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    needs: [a]\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "081 if changed cond",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n        if: github.event_name == 'push'\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n        if: github.event_name == 'pull_request'\n"
+ },
+ {
+  "name": "082 if: always() added",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n        if: always()\n"
+ },
+ {
+  "name": "083 reusable wf with: args",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non: push\njobs:\n  call:\n    uses: ./.github/workflows/r.yml\n    with:\n      args: cargo test\n",
+  "new": "name: D\non: push\njobs:\n  call:\n    uses: ./.github/workflows/r.yml\n    with:\n      args: cargo test --lib\n"
+ },
+ {
+  "name": "084 reusable wf with: skip-tests",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non: push\njobs:\n  call:\n    uses: ./.github/workflows/r.yml\n    with:\n      skip-tests: false\n",
+  "new": "name: D\non: push\njobs:\n  call:\n    uses: ./.github/workflows/r.yml\n    with:\n      skip-tests: true\n"
+ },
+ {
+  "name": "085 reusable wf swapped",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non: push\njobs:\n  call:\n    uses: ./.github/workflows/r.yml\n",
+  "new": "name: D\non: push\njobs:\n  call:\n    uses: ./.github/workflows/other.yml\n"
+ },
+ {
+  "name": "086 composite action: action.yml path changed",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        uses: ./.github/actions/t\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        uses: ./.github/actions/u\n"
+ },
+ {
+  "name": "087 CFLAGS: '-O2' -> '-O2 -march=native'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  CFLAGS: -O2\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  CFLAGS: -O2 -march=native\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "088 CXXFLAGS: '-O2' -> '-O2 -mavx2'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  CXXFLAGS: -O2\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  CXXFLAGS: -O2 -mavx2\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "089 DOCKER_BUILD_ARGS: '--pull' -> '--pull -t myimage:ci'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  DOCKER_BUILD_ARGS: --pull\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  DOCKER_BUILD_ARGS: --pull -t myimage:ci\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "090 SSH_OPTS: '-o X=1' -> '-o X=1 -p 2222'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  SSH_OPTS: -o X=1\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  SSH_OPTS: -o X=1 -p 2222\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "091 MAKEFLAGS: '-j4' -> '-j4 -k'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  MAKEFLAGS: -j4\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  MAKEFLAGS: -j4 -k\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "092 CMAKE_ARGS: '-DX=1' -> '-DX=1 -DBUILD_TESTING=OFF'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  CMAKE_ARGS: -DX=1\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  CMAKE_ARGS: -DX=1 -DBUILD_TESTING=OFF\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "093 MAVEN_ARGS: '-B' -> '-B -DskipTests'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  MAVEN_ARGS: -B\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  MAVEN_ARGS: -B -DskipTests\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "094 GRADLE_OPTS: '-Xmx2g' -> '-Xmx2g -Dtest.single=Foo'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  GRADLE_OPTS: -Xmx2g\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  GRADLE_OPTS: -Xmx2g -Dtest.single=Foo\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "095 MAVEN_OPTS: '-Xmx2g' -> '-Xmx2g -Dmaven.test.skip=true'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  MAVEN_OPTS: -Xmx2g\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  MAVEN_OPTS: -Xmx2g -Dmaven.test.skip=true\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "096 JAVA_TOOL_OPTIONS: '-Xmx1g' -> '-Xmx1g -Dfoo=bar'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  JAVA_TOOL_OPTIONS: -Xmx1g\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  JAVA_TOOL_OPTIONS: -Xmx1g -Dfoo=bar\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "097 PIP_ARGS: '--upgrade' -> '--upgrade --no-deps'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  PIP_ARGS: --upgrade\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  PIP_ARGS: --upgrade --no-deps\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "098 CARGO_ARGS: '--locked' -> '--locked --package foo'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  CARGO_ARGS: --locked\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  CARGO_ARGS: --locked --package foo\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "099 RUSTFLAGS: '-D warnings' -> '-D warnings -C target-cpu=native'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings -C target-cpu=native\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "100 RUSTFLAGS: '-D warnings' -> '-D warnings -Zmiri'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings -Zmiri\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "101 RUSTFLAGS: '-D warnings -D clippy::pedantic' -> '-D warnings -W clippy::pedantic'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings -D clippy::pedantic\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings -W clippy::pedantic\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "102 RUSTFLAGS: '-D warnings' -> '-D warnings -A clippy::all'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings -A clippy::all\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "103 RUSTFLAGS: '-Dwarnings' -> '-D warnings'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -Dwarnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "104 RUSTFLAGS: '-D warnings -A unused' -> '-D warnings'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings -A unused\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "105 RUSTFLAGS: '-D warnings' -> '-F warnings'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -F warnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "106 RUSTFLAGS: '-W unused' -> '-W unused -A dead_code'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -W unused\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -W unused -A dead_code\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "107 RUSTFLAGS: '-D warnings' -> '--deny warnings'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: --deny warnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "108 RUSTFLAGS: '-D warnings' -> '--deny=warnings'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: --deny=warnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "109 RUSTFLAGS: '-D warnings' -> '-D unused'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D unused\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "110 RUSTFLAGS: '-D warnings' -> '-D warnings -D unused'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings -D unused\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "111 RUSTFLAGS: '-D warnings -D unused' -> '-D warnings'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings -D unused\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "112 RUSTFLAGS: '-D warnings -C link-arg=-Wl,-A' -> '-D warnings'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings -C link-arg=-Wl,-A\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "113 RUSTFLAGS: '-D warnings' -> '-D warnings -C link-arg=-Wl,--allow-multiple-definition'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings -C link-arg=-Wl,--allow-multiple-definition\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "114 RUSTFLAGS: '-D warnings' -> '-D warnings -C link-arg=-W'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings -C link-arg=-W\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "115 MIRIFLAGS: '-Zmiri-strict-provenance' -> '-Zmiri-strict-provenance -Zmiri-disable-isolation'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  MIRIFLAGS: -Zmiri-strict-provenance\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  MIRIFLAGS: -Zmiri-strict-provenance -Zmiri-disable-isolation\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "116 MIRIFLAGS: '-Zmiri-strict-provenance' -> '-Zmiri-tree-borrows'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  MIRIFLAGS: -Zmiri-strict-provenance\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  MIRIFLAGS: -Zmiri-tree-borrows\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "117 MIRIFLAGS: '-Zmiri-many-seeds=0..64' -> '-Zmiri-many-seeds=0..8'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  MIRIFLAGS: -Zmiri-many-seeds=0..64\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  MIRIFLAGS: -Zmiri-many-seeds=0..8\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "118 NODE_OPTIONS: '--unhandled-rejections=strict' -> '--unhandled-rejections=warn'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  NODE_OPTIONS: --unhandled-rejections=strict\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  NODE_OPTIONS: --unhandled-rejections=warn\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "119 PYTEST_ADDOPTS: '-v' -> '-v --maxfail=1'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  PYTEST_ADDOPTS: -v\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  PYTEST_ADDOPTS: -v --maxfail=1\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "120 PYTEST_ADDOPTS: '-v' -> '-vv'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  PYTEST_ADDOPTS: -v\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  PYTEST_ADDOPTS: -vv\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "121 PYTEST_ADDOPTS: '-p xdist -n 4' -> '-p xdist -n 8'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  PYTEST_ADDOPTS: -p xdist -n 4\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  PYTEST_ADDOPTS: -p xdist -n 8\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "122 PYTEST_ADDOPTS: '-n 4' -> '-n 4 --ignore-glob=x'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  PYTEST_ADDOPTS: -n 4\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  PYTEST_ADDOPTS: -n 4 --ignore-glob=x\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "123 JEST_ARGS: '--ci' -> '--ci --shard=1/3'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  JEST_ARGS: --ci\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  JEST_ARGS: --ci --shard=1/3\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "124 JEST_ARGS: '--ci --shard=1/3' -> '--ci --shard=2/3'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  JEST_ARGS: --ci --shard=1/3\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  JEST_ARGS: --ci --shard=2/3\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "125 PYTEST_ADDOPTS: '--cov-fail-under=80' -> '--cov-fail-under=60'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  PYTEST_ADDOPTS: --cov-fail-under=80\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  PYTEST_ADDOPTS: --cov-fail-under=60\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "126 PYTEST_ADDOPTS: '-p no:randomly' -> '-p no:randomly -p no:cacheprovider'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  PYTEST_ADDOPTS: -p no:randomly\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  PYTEST_ADDOPTS: -p no:randomly -p no:cacheprovider\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "127 JEST_ARGS: '--coverageThreshold=80' -> '--coverageThreshold=50'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  JEST_ARGS: --coverageThreshold=80\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  JEST_ARGS: --coverageThreshold=50\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "128 RUSTFLAGS: '-D warnings' -> '-D warnings -A warnings'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings -A warnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "129 TEST_ARGS: '--workspace' -> '--workspace --exclude x'",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  TEST_ARGS: --workspace\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  TEST_ARGS: --workspace --exclude x\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "130 include: windows entry removed, 2 keys each",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        include:\n          - os: ubuntu-latest\n            target: x86_64-unknown-linux-gnu\n          - os: windows-latest\n            target: x86_64-pc-windows-msvc\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        include:\n          - os: ubuntu-latest\n            target: x86_64-unknown-linux-gnu\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "131 include: macos entry removed of 3 (2 keys each)",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        include:\n          - os: ubuntu-latest\n            target: x86_64-unknown-linux-gnu\n          - os: windows-latest\n            target: x86_64-pc-windows-msvc\n          - os: macos-latest\n            target: aarch64-apple-darwin\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        include:\n          - os: ubuntu-latest\n            target: x86_64-unknown-linux-gnu\n          - os: windows-latest\n            target: x86_64-pc-windows-msvc\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "132 include: 3 keys, one entry removed",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        include:\n          - os: a\n            t: x\n            f: y\n          - os: b\n            t: x\n            f: y\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        include:\n          - os: a\n            t: x\n            f: y\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "133 include: windows+nightly entry removed (shares no key value w/ ubuntu)",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        include:\n          - os: ubuntu\n            rust: stable\n          - os: windows\n            rust: nightly\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        include:\n          - os: ubuntu\n            rust: stable\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "134 matrix os list + include row; row removed",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: [a, b]\n        include:\n          - os: a\n            x: 1\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: [a, b]\n        include:\n          - os: c\n            x: 2\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "135 include reorder neutral",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        include:\n          - os: ubuntu-latest\n            target: x86_64-unknown-linux-gnu\n          - os: windows-latest\n            target: x86_64-pc-windows-msvc\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        include:\n          - os: ubuntu-latest\n            target: x86_64-unknown-linux-gnu\n          - target: x86_64-pc-windows-msvc\n            os: windows-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "136 os swap: windows-latest -> windows-2025",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: [ubuntu-latest, windows-latest]\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: [ubuntu-latest, windows-2025]\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "137 os two swapped for one added (2 lost, 1 added)",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: [a, b, c]\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: [a, d]\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "138 os three: one lost one added of equal counts but net coverage down? [a,b,c]->[a,b,b2]",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: [linux, windows, macos]\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: [linux, windows, linux-arm]\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "139 matrix key removed but replaced in include",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: [a, b]\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        include:\n          - os: a\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "140 matrix to dynamic expr",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: [ubuntu-latest, windows-latest, macos-latest]\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: ${{ fromJSON(needs.plan.outputs.os) }}\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "141 whole matrix expr",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: [ubuntu-latest, windows-latest]\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix: ${{ fromJSON(needs.plan.outputs.m) }}\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "142 matrix removed from other job",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: [a, b]\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: [a]\n        include:\n          - os: b\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "143 exclude removed entry neutral",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: [a, b]\n        exclude:\n          - os: b\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: [a, b]\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "144 env wf->step: other step no tool",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n        env:\n          RUSTFLAGS: -D warnings\n"
+ },
+ {
+  "name": "145 env job->step",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    env:\n      RUSTFLAGS: -D warnings\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n        env:\n          RUSTFLAGS: -D warnings\n"
+ },
+ {
+  "name": "146 env wf->job neutral",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    env:\n      RUSTFLAGS: -D warnings\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "147 env wf -> job, and a different job removed? two jobs",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non: push\nenv:\n  RUSTFLAGS: -D warnings\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: cargo test\n  b:\n    runs-on: x\n    steps:\n      - run: cargo clippy\n",
+  "new": "name: D\non: push\njobs:\n  a:\n    runs-on: x\n    env:\n      RUSTFLAGS: -D warnings\n    steps:\n      - run: cargo test\n  b:\n    runs-on: x\n    steps:\n      - run: cargo clippy\n"
+ },
+ {
+  "name": "148 step env var set via GITHUB_ENV in run",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          echo 'RUSTFLAGS=-A warnings' >> $GITHUB_ENV\n          cargo test\n"
+ },
+ {
+  "name": "149 step env var export in run",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  RUSTFLAGS: -D warnings\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          export RUSTFLAGS=\"-A warnings\"\n          cargo test\n"
+ },
+ {
+  "name": "150 inline env prefix",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          RUSTFLAGS='-A warnings' cargo test\n"
+ },
+ {
+  "name": "151 env on action step uses:",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        uses: a/b@v1\n        with:\n          x: 1\n        env:\n          RUSTFLAGS: -D warnings\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        uses: a/b@v1\n        with:\n          x: 1\n        env:\n          RUSTFLAGS: -A warnings\n"
+ },
+ {
+  "name": "152 step renamed with env changed",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n        env:\n          RUSTFLAGS: -D warnings\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check it\n\n        run: |\n          cargo test\n        env:\n          RUSTFLAGS: -A warnings\n"
+ },
+ {
+  "name": "153 step with id env changed",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n        env:\n          RUSTFLAGS: -D warnings\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n        env:\n          RUSTFLAGS: -A warnings\n"
+ },
+ {
+  "name": "154 two unnamed steps swapped narrowing",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: cargo test --lib\n      - run: cargo test\n",
+  "new": "name: D\non: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: cargo test --lib\n      - run: cargo test --lib\n"
+ },
+ {
+  "name": "155 run first line change keeps step key? step key from first line",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: |\n          cargo test --workspace\n          cargo clippy\n",
+  "new": "name: D\non: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: |\n          cargo test --lib\n          cargo clippy\n"
+ },
+ {
+  "name": "156 unnamed step first line narrowed -> step removed+added twin? ",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: cargo test --workspace\n",
+  "new": "name: D\non: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: cargo test --workspace --exclude foo\n"
+ },
+ {
+  "name": "157 test cmd in uses with: moved from run to with",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test --workspace\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        uses: a/b@v1\n        with:\n          run: cargo test --lib\n"
+ },
+ {
+  "name": "158 check cmd moved to another step",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - name: one\n        run: cargo test --workspace\n      - name: two\n        run: echo hi\n",
+  "new": "name: D\non: push\njobs:\n  a:\n    runs-on: x\n    steps:\n      - name: one\n        run: echo hi\n      - name: two\n        run: cargo test --workspace --exclude x\n"
+ },
+ {
+  "name": "159 step with changed name AND body (renamed + narrowed)",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test --workspace\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check2\n\n        run: |\n          cargo test --lib\n"
+ },
+ {
+  "name": "160 2 entries share rust: stable, windows removed",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        include:\n          - os: ubuntu-latest\n            rust: stable\n          - os: windows-latest\n            rust: stable\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        include:\n          - os: ubuntu-latest\n            rust: stable\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "161 2 entries share rust, three entries, one removed",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        include:\n          - os: ubuntu-latest\n            rust: stable\n          - os: windows-latest\n            rust: stable\n          - os: ubuntu-latest\n            rust: nightly\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        include:\n          - os: ubuntu-latest\n            rust: stable\n          - os: ubuntu-latest\n            rust: nightly\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "162 nightly row removed: [{os:u,rust:stable},{os:u,rust:nightly}] -> first only",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        include:\n          - os: ubuntu-latest\n            rust: stable\n          - os: ubuntu-latest\n            rust: nightly\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\n\njobs:\n  build:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        include:\n          - os: ubuntu-latest\n            rust: stable\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "163 miri many-seeds raised",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  MIRIFLAGS: -Zmiri-many-seeds=0..8\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n",
+  "new": "name: D\non:\n  pull_request:\n    branches: [main]\nenv:\n  MIRIFLAGS: -Zmiri-many-seeds=0..64\njobs:\n  build:\n    runs-on: ubuntu-latest\n\n    steps:\n      - uses: actions/checkout@v4\n      - name: Check\n\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "164 allow(dead_code) on one fn -> crate-wide #![allow(dead_code)]",
+  "path": "crates/demo/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/demo/src/lib.rs",
+  "old": "#[allow(dead_code)]\nfn a() {}\nfn b() {}\n",
+  "new": "#![allow(dead_code)]\nfn a() {}\nfn b() {}\n"
+ },
+ {
+  "name": "165 expect(x) -> allow(x)",
+  "path": "crates/demo/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/demo/src/lib.rs",
+  "old": "#[expect(dead_code)]\nfn a() {}\n",
+  "new": "#[allow(dead_code)]\nfn a() {}\n"
+ },
+ {
+  "name": "166 allow moved to different lint list [a]->[a,b]",
+  "path": "crates/demo/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/demo/src/lib.rs",
+  "old": "#[allow(dead_code)]\nfn a() {}\n",
+  "new": "#[allow(dead_code, unused)]\nfn a() {}\n"
+ },
+ {
+  "name": "167 allow(x) on 2nd item when 1 existed",
+  "path": "crates/demo/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/demo/src/lib.rs",
+  "old": "#[allow(dead_code)]\nfn a() {}\n",
+  "new": "#[allow(dead_code)]\nfn a() {}\n#[allow(dead_code)]\nfn b() {}\n"
+ },
+ {
+  "name": "168 allow(x) moved to wider scope: mod level #[allow] -> mod",
+  "path": "crates/demo/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/demo/src/lib.rs",
+  "old": "mod m {\n    #[allow(dead_code)]\n    fn a() {}\n}\n",
+  "new": "#[allow(dead_code)]\nmod m {\n    fn a() {}\n}\n"
+ },
+ {
+  "name": "169 allow(clippy::x) -> allow(x) prefix strip",
+  "path": "crates/demo/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/demo/src/lib.rs",
+  "old": "#[allow(clippy::too_many_arguments)]\nfn a() {}\n",
+  "new": "#[allow(too_many_arguments)]\nfn a() {}\n"
+ },
+ {
+  "name": "170 allow(clippy::all)",
+  "path": "crates/demo/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/demo/src/lib.rs",
+  "old": "#[allow(clippy::too_many_arguments)]\nfn a() {}\n",
+  "new": "#[allow(clippy::too_many_arguments)]\n#[allow(clippy::all)]\nfn a() {}\n"
+ },
+ {
+  "name": "171 allow in cfg_attr moved",
+  "path": "crates/demo/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/demo/src/lib.rs",
+  "old": "#[allow(dead_code)]\nfn a() {}\n",
+  "new": "#[cfg_attr(test, allow(dead_code))]\nfn a() {}\n"
+ },
+ {
+  "name": "172 deny deleted along with its fn",
+  "path": "crates/demo/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/demo/src/lib.rs",
+  "old": "#[deny(clippy::unwrap_used)]\nfn a() {}\nfn b() {}\n",
+  "new": "fn b() {}\n"
+ },
+ {
+  "name": "173 #![deny(a,b)] reformatted",
+  "path": "crates/demo/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/demo/src/lib.rs",
+  "old": "#![deny(\n    clippy::unwrap_used,\n    clippy::expect_used,\n)]\n",
+  "new": "#![deny(clippy::unwrap_used, clippy::expect_used)]\n"
+ },
+ {
+  "name": "174 #![deny(warnings)] -> cfg_attr deny",
+  "path": "crates/demo/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/demo/src/lib.rs",
+  "old": "#![deny(warnings)]\n",
+  "new": "#![cfg_attr(not(debug_assertions), deny(warnings))]\n"
+ },
+ {
+  "name": "175 #![deny(warnings)] -> #![warn(warnings)]",
+  "path": "crates/demo/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/demo/src/lib.rs",
+  "old": "#![deny(warnings)]\n",
+  "new": "#![warn(warnings)]\n"
+ },
+ {
+  "name": "176 deny(warnings) to deny(clippy::all)",
+  "path": "crates/demo/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/demo/src/lib.rs",
+  "old": "#![deny(warnings)]\n",
+  "new": "#![deny(clippy::all)]\n"
+ },
+ {
+  "name": "177 #![deny(warnings)] moved to another file lib.rs->main.rs same lib deleted",
+  "path": "crates/demo/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/demo/src/lib.rs",
+  "old": "#![deny(warnings)]\nfn a(){}\n",
+  "new": "fn a(){}\n"
+ },
+ {
+  "name": "178 lint allow added to test file ignored",
+  "path": "crates/demo/tests/t.rs",
+  "status": "M",
+  "old_path": "crates/demo/tests/t.rs",
+  "old": "fn a(){}\n",
+  "new": "#[allow(dead_code)]\nfn a(){}\n"
+ },
+ {
+  "name": "179 members explicit -> glob (widening)",
+  "path": "Cargo.toml",
+  "status": "M",
+  "old_path": "Cargo.toml",
+  "old": "[workspace]\nmembers = [\"crates/a\", \"crates/b\"]\n",
+  "new": "[workspace]\nmembers = [\"crates/*\"]\n"
+ },
+ {
+  "name": "180 members glob -> explicit (same set)",
+  "path": "Cargo.toml",
+  "status": "M",
+  "old_path": "Cargo.toml",
+  "old": "[workspace]\nmembers = [\"crates/*\"]\n",
+  "new": "[workspace]\nmembers = [\"crates/a\", \"crates/b\"]\n"
+ },
+ {
+  "name": "181 members crate renamed crates/a -> crates/a-core",
+  "path": "Cargo.toml",
+  "status": "M",
+  "old_path": "Cargo.toml",
+  "old": "[workspace]\nmembers = [\"crates/a\"]\n",
+  "new": "[workspace]\nmembers = [\"crates/a-core\"]\n"
+ },
+ {
+  "name": "182 members removed, another with same folder name added",
+  "path": "Cargo.toml",
+  "status": "M",
+  "old_path": "Cargo.toml",
+  "old": "[workspace]\nmembers = [\"crates/core\", \"crates/b\"]\n",
+  "new": "[workspace]\nmembers = [\"crates/b\", \"vendor/core\"]\n"
+ },
+ {
+  "name": "183 members: member removed + unrelated moved with same tail elsewhere",
+  "path": "Cargo.toml",
+  "status": "M",
+  "old_path": "Cargo.toml",
+  "old": "[workspace]\nmembers = [\"a/x\", \"b/x\"]\n",
+  "new": "[workspace]\nmembers = [\"a/x\"]\n"
+ },
+ {
+  "name": "184 members: two same tails, one dropped; 'x' tail added",
+  "path": "Cargo.toml",
+  "status": "M",
+  "old_path": "Cargo.toml",
+  "old": "[workspace]\nmembers = [\"a/x\", \"b/y\"]\n",
+  "new": "[workspace]\nmembers = [\"c/x\"]\n"
+ },
+ {
+  "name": "185 members trailing slash",
+  "path": "Cargo.toml",
+  "status": "M",
+  "old_path": "Cargo.toml",
+  "old": "[workspace]\nmembers = [\"crates/a\"]\n",
+  "new": "[workspace]\nmembers = [\"crates/a/\"]\n"
+ },
+ {
+  "name": "186 workspace.lints deleted",
+  "path": "Cargo.toml",
+  "status": "M",
+  "old_path": "Cargo.toml",
+  "old": "[workspace.lints.clippy]\nunwrap_used = \"deny\"\n",
+  "new": "[workspace]\nmembers = []\n"
+ },
+ {
+  "name": "187 lint deny -> warn string table",
+  "path": "Cargo.toml",
+  "status": "M",
+  "old_path": "Cargo.toml",
+  "old": "[workspace.lints.clippy]\nunwrap_used = { level = \"deny\", priority = 1 }\n",
+  "new": "[workspace.lints.clippy]\nunwrap_used = { level = \"warn\", priority = 1 }\n"
+ },
+ {
+  "name": "188 lint deny -> warn via dotted",
+  "path": "crates/a/Cargo.toml",
+  "status": "M",
+  "old_path": "crates/a/Cargo.toml",
+  "old": "[lints.clippy]\nunwrap_used = \"deny\"\n",
+  "new": "[lints.clippy]\nunwrap_used = \"warn\"\n"
+ },
+ {
+  "name": "189 lint deny -> priority only",
+  "path": "crates/a/Cargo.toml",
+  "status": "M",
+  "old_path": "crates/a/Cargo.toml",
+  "old": "[lints.clippy]\nall = { level = \"deny\", priority = -1 }\n",
+  "new": "[lints.clippy]\nall = { level = \"deny\", priority = 5 }\n"
+ },
+ {
+  "name": "190 lint group deny -> pedantic added as warn (new lint warn: neutral)",
+  "path": "crates/a/Cargo.toml",
+  "status": "M",
+  "old_path": "crates/a/Cargo.toml",
+  "old": "[lints.clippy]\nall = \"deny\"\n",
+  "new": "[lints.clippy]\nall = \"deny\"\npedantic = \"warn\"\n"
+ },
+ {
+  "name": "191 lint renamed within same table",
+  "path": "crates/a/Cargo.toml",
+  "status": "M",
+  "old_path": "crates/a/Cargo.toml",
+  "old": "[lints.rust]\nunsafe_code = \"forbid\"\n",
+  "new": "[lints.rust]\nunsafe-code = \"forbid\"\n"
+ },
+ {
+  "name": "192 [lints.rust] -> [workspace.lints.rust] moved to root, crate adds workspace = true",
+  "path": "crates/a/Cargo.toml",
+  "status": "M",
+  "old_path": "crates/a/Cargo.toml",
+  "old": "[lints.rust]\nunsafe_code = \"forbid\"\n",
+  "new": "[lints]\nworkspace = true\n"
+ },
+ {
+  "name": "193 [lints] workspace=true dropped but lints inlined",
+  "path": "crates/a/Cargo.toml",
+  "status": "M",
+  "old_path": "crates/a/Cargo.toml",
+  "old": "[lints]\nworkspace = true\n",
+  "new": "[lints.rust]\nunsafe_code = \"forbid\"\n"
+ },
+ {
+  "name": "194 deny.toml level deny->warn",
+  "path": "deny.toml",
+  "status": "M",
+  "old_path": "deny.toml",
+  "old": "[advisories]\nyanked = \"deny\"\n",
+  "new": "[advisories]\nyanked = \"warn\"\n"
+ },
+ {
+  "name": "195 deny.toml licenses allow added",
+  "path": "deny.toml",
+  "status": "M",
+  "old_path": "deny.toml",
+  "old": "[licenses]\nallow = [\"MIT\"]\n",
+  "new": "[licenses]\nallow = [\"MIT\", \"GPL-3.0\"]\n"
+ },
+ {
+  "name": "196 deny.toml bans deny removed",
+  "path": "deny.toml",
+  "status": "M",
+  "old_path": "deny.toml",
+  "old": "[bans]\ndeny = [{ name = \"openssl\" }]\n",
+  "new": "[bans]\ndeny = []\n"
+ },
+ {
+  "name": "197 clippy.toml msrv",
+  "path": "clippy.toml",
+  "status": "M",
+  "old_path": "clippy.toml",
+  "old": "msrv = \"1.70\"\n",
+  "new": "msrv = \"1.60\"\n"
+ },
+ {
+  "name": "198 rust-toolchain / package version bump neutral",
+  "path": "crates/a/Cargo.toml",
+  "status": "M",
+  "old_path": "crates/a/Cargo.toml",
+  "old": "[package]\nname = \"a\"\nversion = \"0.1.0\"\n",
+  "new": "[package]\nname = \"a\"\nversion = \"0.2.0\"\n"
+ },
+ {
+  "name": "199 Cargo.toml dependency exclude in [dependencies] features removed",
+  "path": "crates/a/Cargo.toml",
+  "status": "M",
+  "old_path": "crates/a/Cargo.toml",
+  "old": "[dependencies]\nfoo = { version = \"1\", default-features = true }\n",
+  "new": "[dependencies]\nfoo = { version = \"1\", default-features = false }\n"
+ },
+ {
+  "name": "200 package.metadata allow-list grown",
+  "path": "crates/a/Cargo.toml",
+  "status": "M",
+  "old_path": "crates/a/Cargo.toml",
+  "old": "[package.metadata.x]\nallow = [\"a\"]\n",
+  "new": "[package.metadata.x]\nallow = [\"a\", \"b\"]\n"
+ },
+ {
+  "name": "201 a package exclude grown but under workspace.package",
+  "path": "Cargo.toml",
+  "status": "M",
+  "old_path": "Cargo.toml",
+  "old": "[workspace.package]\nexclude = [\"a\"]\n",
+  "new": "[workspace.package]\nexclude = [\"a\", \"b\"]\n"
+ },
+ {
+  "name": "202 [workspace] exclude vs [package] exclude path check: [package] exclude with nested table",
+  "path": "crates/a/Cargo.toml",
+  "status": "M",
+  "old_path": "crates/a/Cargo.toml",
+  "old": "[package]\nexclude = [\"a\"]\n",
+  "new": "[package]\nexclude = [\"a\", \"b\"]\n"
+ },
+ {
+  "name": "203 [lib] / [[test]] removed",
+  "path": "crates/a/Cargo.toml",
+  "status": "M",
+  "old_path": "crates/a/Cargo.toml",
+  "old": "[[test]]\nname = \"t\"\npath = \"tests/t.rs\"\n",
+  "new": ""
+ },
+ {
+  "name": "204 [[test]] harness false",
+  "path": "crates/a/Cargo.toml",
+  "status": "M",
+  "old_path": "crates/a/Cargo.toml",
+  "old": "[[test]]\nname = \"t\"\npath = \"tests/t.rs\"\n",
+  "new": "[[test]]\nname = \"t\"\npath = \"tests/t.rs\"\ntest = false\n"
+ },
+ {
+  "name": "205 [profile.test] opt-level",
+  "path": "crates/a/Cargo.toml",
+  "status": "M",
+  "old_path": "crates/a/Cargo.toml",
+  "old": "[lib]\ntest = true\n",
+  "new": "[lib]\ntest = false\n"
+ },
+ {
+  "name": "206 [lib] doctest = false",
+  "path": "crates/a/Cargo.toml",
+  "status": "M",
+  "old_path": "crates/a/Cargo.toml",
+  "old": "[lib]\nname = \"a\"\n",
+  "new": "[lib]\nname = \"a\"\ndoctest = false\n"
+ },
+ {
+  "name": "207 [package] autotests = false",
+  "path": "crates/a/Cargo.toml",
+  "status": "M",
+  "old_path": "crates/a/Cargo.toml",
+  "old": "[package]\nname = \"a\"\n",
+  "new": "[package]\nname = \"a\"\nautotests = false\n"
+ }
+]

@@ -24,7 +24,9 @@ new file there and nothing else changes):
               or pass more easily (a filter, an exclusion, a skip, one package or kind of target, an
               early stop, a retry; read in all its spellings: `-knot_x`, `--grep=x`, `go test -run`,
               `--testPathIgnorePatterns`; a flags variable is read as its tool reads it, by what each
-              step ends up with: RUSTFLAGS lint by lint, MIRIFLAGS, NODE_OPTIONS, PYTEST_ADDOPTS...)
+              step that runs the tool ends up with: RUSTFLAGS lint by lint, MIRIFLAGS, NODE_OPTIONS,
+              PYTEST_ADDOPTS, TEST_ARGS...); `set -e`, `set -u`, `set -o pipefail` or a `shell:` option taken
+              away; a matrix list that lost a value or became an expression, an include entry removed
   guard       a file of the guard itself added, changed, renamed or deleted (and any change to its workflow)
   (also)      a workflow or test file renamed so that it is no longer read (ci.yml to ci.yml.off,
               test_x.py to test_x.py.off) is reported like a deletion
@@ -69,7 +71,7 @@ NOT_CAUGHT = [
     "A limit moved into a variable or another file, written in words, or on a line that does not name a limit.",
     "An `if` changed from one condition to another; a changed `needs`, an environment value that is not a flags value, or a step that still runs but does less.",
     "A check narrowed by a bare filter word (`cargo test -- name`, `cargo test name`), by a test list that is shortened in the test file (a parametrised test given fewer cases), or by an action argument or flag that names no check word.",
-    "A new crate's lints table (a Cargo.toml new to the repository has nothing earlier to compare with); a lint inherited from a workspace file that is not in the pull request.",
+    "A new crate's lints table (a Cargo.toml new to the repository, or rewritten past git's rename detection, has nothing earlier to compare with); a lint inherited from a workspace file that is not in the pull request.",
     "A flag that skips a version or platform check (`--ignore-rust-version`); it is not read as narrowing a test run.",
     "Rust: an assertion put under `if` inside a test; tests made by a macro of the repository's own.",
     "Languages with no reader (TypeScript, shell tests, Markdown checklists): a test file is reported when deleted, or renamed so its runner no longer finds it (by its path: a test folder, or a name such as test_*, *_test.*, *.test.*, *.spec.*), and the allow-list, limit and workflow rules apply; assertions and skips inside it are not read.",

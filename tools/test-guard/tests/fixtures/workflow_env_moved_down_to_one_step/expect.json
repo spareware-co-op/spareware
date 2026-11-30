@@ -4,7 +4,10 @@
     "workflow-env-loosened"
   ],
   "says": [
-    "job `build`",
+    "step `Lint the rest` of job `build`",
     "no longer sets lint `warnings` to deny"
+  ],
+  "says_not": [
+    "step `Lint it`"
   ]
 }

@@ -12,25 +12,30 @@ Four readings:
     ones are not, so prose about them is not a finding. A line that is only moved inside its file is not
     added. A Rust allow in a test file is not reported (it loosens a lint, not a test; the repository gives
     test code such exemptions as a rule); in other files all the allows of one file are one finding.
-  - Rust files: a lint that a `#[deny(...)]`, `#![deny(...)]`, `#[forbid(...)]` or `#![forbid(...)]` attribute
-    set and that no attribute of the file sets any more (read lint by lint, so adding a lint to one is
-    fine, and so is `deny` turned into `forbid`). Allows and expects are counted by lint too, so turning
-    `#[allow(x)]` into `#[expect(x)]` (which is stricter) is not a new allowance.
+  - Rust files: a lint that a `#![deny(...)]` or `#![forbid(...)]` of the file set and that none of its
+    attributes sets any more, and a lint that an `#[deny(...)]` or `#[forbid(...)]` on an item set while the
+    item is still there (an attribute deleted along with its item is not a loss); read lint by lint, so adding a
+    lint to one is fine, and so is `deny` turned into `forbid`. Allows and expects are matched by lint, by how
+    far they reach (the whole file `#![...]`, an item such as a `mod` or `impl`, any other item) and by kind
+    (an `allow` is looser than an `expect`): a new one that no old one of the same lint, at least as wide and at
+    least as loose, stands for is an allowance added. So `#[allow(x)]` turned into `#[expect(x)]` is fine, and
+    `#[expect(x)]` turned into `#[allow(x)]`, or `#[allow(x)]` on a function turned into `#![allow(x)]`, is not.
   - TOML files (deny.toml, clippy.toml, Cargo.toml, ruff and the like), read with Python's tomllib: an entry
     added under a key named allow, ignore, skip, skip-tree, exceptions, exclude, extend-exclude,
     extend-ignore, per-file-ignores, omit or allow-* / allowed-* / ignore-*; an entry removed under a key
     named deny, disallowed-*, forbid-* or members / default-members (a crate that is no longer in the
-    workspace is no longer tested; a member whose folder only moved, the last part of its path being the
-    same, is not one); a package's own `exclude` (what it leaves out of the published package) is not an
-    exclusion from a check; a level (unmaintained, yanked, vulnerability, wildcards,
+    workspace is no longer tested; not so a member that is still there under a glob, written with a
+    trailing slash, or whose folder only moved or got a longer name, `crates/a` to `crates/a-core`); a
+    package's own `exclude` (what it leaves out of the published package, in `[package]` or
+    `[workspace.package]`) is not an exclusion from a check; a level (unmaintained, yanked, vulnerability, wildcards,
     multiple-versions, unknown-registry, unknown-git) moved from deny toward warn or allow; and, in
     a `lints` table of a Cargo.toml (`[lints.rust]`, `[workspace.lints.clippy]`), a lint that went
     from forbid, deny or warn toward a lower level, or is no longer set at all, or is newly set to allow, and
     a `[lints] workspace = true` that is no longer there (unless the file now inherits the workspace's
     lints; the workspace file's own change is read when it changes). A Cargo.toml that is new to the
     repository has nothing to compare with, so its lints table is not read; the guard pairs a deleted and an
-    added Cargo.toml (when git's own rename detection did not) so that a manifest moved to a new place is
-    compared with what it was.
+    added Cargo.toml only where git's own rename detection pairs them (a manifest rewritten past its
+    similarity is a new one).
   - JSON files: an entry added under a key whose name holds allow, ignore, exempt, exception, skip,
     waive, interim or known; and in a file named like a register (interim, register, allow, ignore,
     waiver, exempt, exception) every row added to any list.
@@ -40,6 +45,7 @@ Depends on: core.py, Python's tomllib and json.
 """
 from __future__ import annotations
 
+import fnmatch
 import json
 import re
 import tomllib
@@ -70,7 +76,8 @@ LINE_PATTERNS = [
     ),
 ]
 DENY_ATTR = re.compile(r"^\s*#!?\[\s*(deny|forbid)\s*\(")
-SUPPRESS = re.compile(r"\b(?:allow|expect)\s*\(([^)]*)\)")
+SUPPRESS = re.compile(r"\b(allow|expect)\s*\(([^)]*)\)")
+ITEM_WITH_BODY = re.compile(r"(pub(\([^)]*\))?\s+)?(unsafe\s+)?(mod|impl|trait|extern)\b")
 STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
 LINE_EXTS ={"rs", "js", "mjs", "cjs", "ts", "py", "sh", "yml", "yaml", "toml"}
 LISTS_ADD = re.compile(
@@ -110,8 +117,8 @@ def _structured(change: Change, load, register: bool):
     for path, value in new_map.items():
         key = path[-1]
         named = LISTS_ADD.match(key) if toml else JSON_KEY.search(key)
-        if toml and path == ("package", "exclude"):
-            continue  # what a package leaves out of its published files, not out of a check
+        if toml and key == "exclude" and len(path) >= 2 and path[-2] == "package":
+            continue  # what a package leaves out of its published files (`[package]` and `[workspace.package]`), not out of a check
         if (named and isinstance(value, (list, dict))) or (register and isinstance(value, list)):
             gained(path, value)
         before = old_map.get(path)
@@ -124,12 +131,34 @@ def _structured(change: Change, load, register: bool):
         for path, value in old_map.items():
             if LISTS_REMOVE.match(path[-1]) and isinstance(value, list):
                 lost = _entries(value) - _entries(new_map.get(path, []))
-                if path[-1] in ("members", "default-members"):  # a member whose folder moved (same last part) is still a member
-                    moved = {i.rsplit("/", 1)[-1].strip('"') for i in (_entries(new_map.get(path, [])) - _entries(value)).elements()}
-                    lost = Counter({i: n for i, n in lost.items() if i.rsplit("/", 1)[-1].strip('"') not in moved})
+                if path[-1] in ("members", "default-members") and all(isinstance(v, str) for v in value):
+                    lost = Counter({json.dumps(m): 1 for m in _lost_members(value, new_map.get(path, []))})
                 for item in lost.elements():
                     out.append(Finding("allow-grown", change.path, None, f"`{'.'.join(path)}` lost {item[:160]}"))
     return out
+
+
+def _lost_members(old: list, new) -> list[str]:
+    """The workspace members of the old list that the new one no longer stands for. A member stands for itself, written
+    another way (`crates/a/`, `./crates/a`), under a glob of the new list (or, an old glob, under entries of the new
+    list), or as a folder that only moved or got a longer name (`crates/a` to `libs/a-core`)."""
+    clean = lambda text: text.strip().removeprefix("./").rstrip("/")  # noqa: E731
+    now = [clean(m) for m in new] if isinstance(new, list) and all(isinstance(m, str) for m in new) else []
+    before = [clean(m) for m in old]
+    gained = [m for m in now if m not in before]
+    is_glob = lambda text: any(c in text for c in "*?[")  # noqa: E731
+    lost = []
+    for member in before:
+        tail = member.rsplit("/", 1)[-1]
+        if (
+            member in now
+            or any(is_glob(g) and fnmatch.fnmatchcase(member, g) for g in now)
+            or (is_glob(member) and any(fnmatch.fnmatchcase(m, member) for m in now))
+            or any(g.rsplit("/", 1)[-1].startswith(tail) or tail.startswith(g.rsplit("/", 1)[-1]) for g in gained)
+        ):
+            continue
+        lost.append(member)
+    return lost
 
 
 def _lint_levels(table: dict) -> dict[tuple, str]:
@@ -180,25 +209,94 @@ def _attribute_lints(flat: str) -> list[str]:
     return [item.strip() for item in inside.rsplit(")]", 1)[0].split(",") if item.strip() and not item.strip().startswith("reason")]
 
 
-def _denied(text: str) -> dict[str, int]:
-    """Each lint a `#[deny(...)]`, `#![deny(...)]`, `#[forbid(...)]` or `#![forbid(...)]` of the file sets, with its level (deny 2, forbid 3)."""
+def _item_after(lines: list[str], number: int) -> str:
+    """The first line of the item an attribute at this (1-based) line is on: the first line after the attribute (which may
+    run over several lines) and any other attributes and comments."""
+    index = number - 1
+    while index < len(lines) and ")]" not in lines[index]:
+        index += 1
+    for line in lines[index + 1:]:
+        stripped = line.strip()
+        if stripped and not stripped.startswith(("#[", "//", "/*", "*")):
+            return stripped
+    return ""
+
+
+def _denied(text: str) -> tuple[dict[str, int], list[tuple[str, str, int]]]:
+    """The lints that `#![deny(...)]` / `#![forbid(...)]` of the file set (with their level: deny 2, forbid 3), and those
+    that `#[deny(...)]` / `#[forbid(...)]` set on an item: (lint, the item's first line, level)."""
     lines = text.splitlines()
-    found: dict[str, int] = {}
-    for number, line in enumerate(lines):
+    whole: dict[str, int] = {}
+    items: list[tuple[str, str, int]] = []
+    for number, line in enumerate(lines, 1):
         match = DENY_ATTR.match(line)
-        if match:
-            flat = norm(" ".join(lines[number:number + 8]))
-            flat = flat[: flat.find(")]") + 2] if ")]" in flat else flat
-            for lint in _attribute_lints(flat):
-                found[lint] = max(found.get(lint, 0), 3 if match.group(1) == "forbid" else 2)
+        if not match:
+            continue
+        flat = norm(" ".join(lines[number - 1:number + 8]))
+        flat = flat[: flat.find(")]") + 2] if ")]" in flat else flat
+        level = 3 if match.group(1) == "forbid" else 2
+        for lint in _attribute_lints(flat):
+            if line.lstrip().startswith("#!"):
+                whole[lint] = max(whole.get(lint, 0), level)
+            else:
+                items.append((lint, _item_after(lines, number), level))
+    return whole, items
+
+
+def _lost_denies(old: str, new: str) -> list[tuple[str, int, int]]:
+    """(lint, its old level, its level now: 0 for none) for each lint an attribute used to deny and nothing denies now.
+    An attribute on an item that is gone is not a loss."""
+    old_whole, old_items = _denied(old)
+    new_whole, new_items = _denied(new)
+    new_lines = {line.strip() for line in new.splitlines()}
+    lost: dict[str, tuple[int, int]] = {}
+    for lint, level in old_whole.items():
+        if new_whole.get(lint, 0) < level:
+            lost[lint] = (level, new_whole.get(lint, 0))
+    for lint, item, level in old_items:
+        if item not in new_lines or new_whole.get(lint, 0) >= level:
+            continue  # the item is gone, or the whole file denies the lint now
+        if not any(l == lint and i == item and r >= level for l, i, r in new_items):
+            lost.setdefault(lint, (level, 0))
+    return sorted((lint, a, b) for lint, (a, b) in lost.items())
+
+
+def _suppressed(flat: str) -> list[tuple[str, str]]:
+    """(kind, lint) for each lint an allow or expect (also inside a cfg_attr) names."""
+    flat = STRING.sub('""', flat)
+    return [
+        (kind, item.strip().removeprefix("clippy::"))
+        for kind, group in SUPPRESS.findall(flat)
+        for item in group.split(",")
+        if item.strip() and not item.strip().startswith("reason")
+    ]
+
+
+def _suppressions(text: str, test_file: bool) -> list[tuple[str, int, int, int]]:
+    """(lint, how far it reaches, how loose it is, its line) for each allow or expect of a Rust file. Reach: the whole
+    file `#![...]` 3, an item with a body (`mod`, `impl`, `trait`) 2, any other item 1. Loose: allow 2, expect 1."""
+    lines = text.splitlines()
+    found = []
+    for number, what, flat in _hits(text, test_file):
+        if not what.startswith("a Rust lint"):
+            continue
+        reach = 3 if lines[number - 1].lstrip().startswith("#!") else 2 if ITEM_WITH_BODY.match(_item_after(lines, number)) else 1
+        found += [(lint, reach, 2 if kind == "allow" else 1, number) for kind, lint in _suppressed(flat)]
     return found
 
 
-def _suppressed(flat: str) -> list[str]:
-    """The lints an allow or expect (also inside a cfg_attr) names."""
-    flat = STRING.sub('""', flat)
-    names = [item.strip() for group in SUPPRESS.findall(flat) for item in group.split(",") if item.strip() and not item.strip().startswith("reason")]
-    return [name.removeprefix("clippy::") for name in names]
+def _added_allowances(old: list, new: list) -> list[tuple[str, int, int, int]]:
+    """The new suppressions that no old one stands for: one of the same lint at least as wide and at least as loose,
+    each old one standing for a single new one."""
+    left = list(old)
+    added = []
+    for entry in sorted(new, key=lambda e: (-e[1], -e[2], e[3])):  # the widest and loosest are matched first
+        fits = [o for o in left if o[0] == entry[0] and o[1] >= entry[1] and o[2] >= entry[2]]
+        if fits:
+            left.remove(min(fits, key=lambda o: (o[1], o[2])))
+        else:
+            added.append(entry)
+    return added
 
 
 def _hits(text: str, test_file: bool):
@@ -225,29 +323,21 @@ def check(change: Change):
         return []
     out: list[Finding] = []
     if change.ext in LINE_EXTS:
-        old_hits = list(_hits(change.old or "", change.is_test_path))
-        had = Counter(flat for _, what, flat in old_hits if not what.startswith("a Rust lint"))
-        old_allowed = Counter(lint for _, what, flat in old_hits if what.startswith("a Rust lint") for lint in _suppressed(flat))
-        new_allowed: Counter = Counter()
-        first_line: dict[str, int] = {}
+        had = Counter(flat for _, what, flat in _hits(change.old or "", change.is_test_path) if not what.startswith("a Rust lint"))
         for number, what, flat in _hits(change.new, change.is_test_path):
             if what.startswith("a Rust lint"):
-                for lint in _suppressed(flat):  # counted by lint, so allow turned into expect (stricter) adds nothing
-                    new_allowed[lint] += 1
-                    first_line.setdefault(lint, number)
-            elif had[flat] > 0:
+                continue  # read below, by lint, reach and kind
+            if had[flat] > 0:
                 had[flat] -= 1
             else:
                 out.append(Finding("allow-grown", change.path, number, f"{what}: `{flat[:140]}`"))
-        grown = new_allowed - old_allowed
-        if grown:  # one finding for a file, so a large change stays readable
-            lints = sorted(grown)
-            out.append(Finding("allow-grown", change.path, min(first_line[lint] for lint in lints), f"{sum(grown.values())} Rust lint allowance(s) added: {', '.join(lints)[:160]}"))
+        added = _added_allowances(_suppressions(change.old or "", change.is_test_path), _suppressions(change.new, change.is_test_path))
+        if added:  # one finding for a file, so a large change stays readable
+            names = sorted({lint + (" (the whole file)" if reach == 3 else "") for lint, reach, _, _ in added})
+            out.append(Finding("allow-grown", change.path, min(line for _, _, _, line in added), f"{len(added)} Rust lint allowance(s) added: {', '.join(names)[:160]}"))
         if change.ext == "rs" and change.old is not None:
-            now = _denied(change.new)
-            for lint, level in sorted(_denied(change.old).items()):
-                if now.get(lint, 0) < level:
-                    out.append(Finding("allow-grown", change.path, None, f"lint `{lint}` was {'forbidden' if level == 3 else 'denied'} by an attribute and is {'denied' if now.get(lint) == 2 else 'not set'} now"))
+            for lint, before, now in _lost_denies(change.old, change.new):
+                out.append(Finding("allow-grown", change.path, None, f"lint `{lint}` was {'forbidden' if before == 3 else 'denied'} by an attribute and is {'denied' if now == 2 else 'not set'} now"))
     try:
         if change.ext == "toml":
             out += _structured(change, _toml, False)

@@ -1,4 +1,5 @@
 {
   "exit": 0,
-  "rules": []
+  "rules": [],
+  "baseline_false_alarm": "--ignore-scripts on an install skips the packages' hooks, not a test; the old guard read every --ignore... flag as narrowing"
 }
