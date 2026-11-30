@@ -192,12 +192,12 @@ check(
 // 200 ms verdict, so a failure here never hides it. Each page made reads (a page that made none
 // proves nothing), no two overlapped, and once its last read is over its list is the server's.
 for (const [who, page] of [['Ben', ben], ['Anna', anna]]) {
-  const asks = await page.evaluate(() =>
-    window.spare.asking.filter((a) => a.path.endsWith('/warnings')).map((a) => [a.at, a.ms]),
-  );
-  console.log(`      ${who}'s page read the warnings ${asks.length} times: ${asks.map(([, ms]) => ms).join(' ')} ms`);
-  check(asks.length > 0, `${who}'s page read the warnings`);
-  const overlap = asks.some(([at], k) => k > 0 && at < asks[k - 1][0] + asks[k - 1][1]);
+  // Every read the page made, noted when it starts and when it ends, so one still on its way
+  // counts too (the page's list of what it asked the server for holds only finished ones).
+  const reads = await page.evaluate(() => window.spare.warnReads.map((r) => [r.at, r.end ?? Date.now()]));
+  console.log(`      ${who}'s page read the warnings ${reads.length} times: ${reads.map(([at, end]) => end - at).join(' ')} ms`);
+  check(reads.length > 0, `${who}'s page read the warnings`);
+  const overlap = reads.some(([at], k) => k > 0 && at < reads[k - 1][1]);
   check(!overlap, `${who}'s page never had two reads of the warnings on their way at once`);
   await page.waitForFunction(() => window.spare.warningsSettled());
   const agree = await page.evaluate(async () => {
@@ -9345,12 +9345,18 @@ pass('Ben deletes the room, the lines and the walls, and both pages let them go'
 
 console.log('\n   A read of the warnings that never answers, or fails, is asked again');
 {
-// A read that hangs is given up after the page's limit and asked again; a read that fails is asked
-// once more and then left until the next entry, never in a loop. Either way the page ends with the
-// server's list and takes the next read.
+// A read that hangs is given up after the page's limit and asked again about a second later; a read
+// that fails is asked once more and then left until the next entry, never in a loop; a read on its
+// way is the only one, and an entry that lands inside it makes one more follow it; leaving a model
+// aborts its read and clears what the page held of reading, so the next model's warnings are not
+// kept waiting. Every step is held or failed on the page's side, so each fails if the page does
+// otherwise, however fast the computer.
 const wrUrl = '**/models/arch-model/warnings';
 const wrOk = () =>
   anna.evaluate(() => window.spare.asking.filter((a) => a.path.endsWith('/warnings') && a.status === 200).length);
+const wrReads = () => anna.evaluate(() => window.spare.warnReads.map((r) => ({ at: r.at, end: r.end, ok: r.ok })));
+const wrEntries = () => anna.evaluate(() => window.spare.warnEntries);
+const wrSettled = () => anna.waitForFunction(() => window.spare.warningsSettled(), null, { timeout: 25000 });
 const wrAgree = () =>
   anna.evaluate(async () => {
     const c = window.spare;
@@ -9367,44 +9373,123 @@ const wrEdit = async () => {
   );
   await ben.waitForFunction(() => window.spare.pending.length === 0);
 };
-await anna.waitForFunction(() => window.spare.warningsSettled());
-await anna.evaluate(() => {
-  window.spare.warnLimitMs = 3000; // well over a read on a busy computer, so only the hung one is given up
-});
+const wrLimit = (ms) => anna.evaluate((limit) => { window.spare.warnLimitMs = limit; }, ms);
+await wrSettled();
 
+// A read that never answers: given up at the limit, asked again after about a second.
+await wrLimit(3000);
 let wrHung = 0;
 await anna.route(wrUrl, () => {
-  wrHung += 1; // never answered: the page must give it up and ask again
+  wrHung += 1; // never answered
 });
 const wrBefore = await wrOk();
+const wrEntries0 = await wrEntries();
+const wrReads0 = (await wrReads()).length;
 await wrEdit();
 await until(async () => wrHung, (n) => n >= 1, 'the page asks for the warnings and the request reaches the route');
 check(wrHung === 1, 'a read of the warnings that never answers is on its way');
 await anna.unroute(wrUrl);
-await anna.waitForFunction(() => window.spare.warningsSettled(), null, { timeout: 15000 });
+await wrSettled();
 check((await wrOk()) > wrBefore, 'it is given up and asked again, and the second read is answered');
+check((await wrEntries()) - wrEntries0 === 1, 'one entry asked for a read, so nothing but the retry asked for the second read');
+const [wrGivenUp, wrRetry, ...wrMore] = (await wrReads()).slice(wrReads0);
+check(wrMore.length === 0 && wrRetry?.ok === true, 'the hung read and its retry are the only reads, and the retry is answered');
+const wrAborted = wrGivenUp.end - wrGivenUp.at;
+check(!wrGivenUp.ok && wrAborted >= 2900 && wrAborted <= 5000, `the hung read was given up at the page's limit, 3000 ms (${wrAborted} ms)`);
+const wrWaited = wrRetry.at - wrGivenUp.end;
+check(wrWaited >= 900 && wrWaited <= 4000, `and asked again about a second later (${wrWaited} ms), not at once`);
 check(await wrAgree(), "and Anna's list is the server's");
 
+// A read that fails: asked once more after about a second, then not again.
 let wrFailed = 0;
 await anna.route(wrUrl, (route) => {
   wrFailed += 1;
   return route.abort();
 });
+const wrEntries1 = await wrEntries();
+const wrReads1 = (await wrReads()).length;
 await wrEdit();
 await anna.waitForFunction(() => window.spare.warnFailed > 0, null, { timeout: 15000 });
-await anna.waitForFunction(() => window.spare.warningsSettled(), null, { timeout: 15000 });
+await wrSettled();
 check(wrFailed === 2, `a read that fails is asked once more and no more (asked ${wrFailed} times)`);
+check((await wrEntries()) - wrEntries1 === 1, 'one entry asked for a read, so only the failure asked for the second read');
+const [wrFirstTry, wrSecondTry] = (await wrReads()).slice(wrReads1);
+const wrGap = wrSecondTry.at - wrFirstTry.end;
+check(wrGap >= 900 && wrGap <= 4000, `the second try came about a second after the first failed (${wrGap} ms), not at once`);
 await anna.waitForTimeout(3000);
 check(wrFailed === 2, 'and the page does not go on asking while the failures last');
 await anna.unroute(wrUrl);
 const wrMid = await wrOk();
 await wrEdit();
-await anna.waitForFunction(() => window.spare.warningsSettled(), null, { timeout: 15000 });
+await wrSettled();
 check((await wrOk()) > wrMid, 'the next entry makes it read again');
 check(await wrAgree(), "and Anna's list is the server's again");
-await anna.evaluate(() => {
-  window.spare.warnLimitMs = 20000;
+
+// A read held on its way: an entry landing inside it starts no second read, and one follows it.
+await wrLimit(15000);
+let wrHeld = null;
+let wrHeldAsks = 0;
+await anna.route(wrUrl, (route) => {
+  wrHeldAsks += 1;
+  if (wrHeldAsks === 1) wrHeld = route;
+  else route.continue();
 });
+const wrReads2 = (await wrReads()).length;
+await wrEdit();
+await until(async () => wrHeld, (route) => route !== null, 'the held read reaches the route');
+await wrEdit(); // lands inside the read that is on its way
+await anna.waitForTimeout(800); // long enough for a read started at every pause to have started
+check(wrHeldAsks === 1, 'an entry landing inside a read of the warnings starts no second read');
+const wrOnItsWay = (await wrReads()).slice(wrReads2).filter((read) => read.end === null).length;
+check(wrOnItsWay === 1, 'and the page has just the one read on its way');
+await wrHeld.continue();
+await wrSettled();
+check(wrHeldAsks === 2, `and once it is over one more read follows, for the entry that landed inside it (${wrHeldAsks} asks)`);
+check(await wrAgree(), "and Anna's list is the server's after it");
+await anna.unroute(wrUrl);
+
+// Leaving a model whose read never answers: the next model's warnings do not wait for it.
+await wrLimit(8000);
+let wrStuck = 0;
+await anna.route(wrUrl, () => {
+  wrStuck += 1;
+});
+await wrEdit();
+await until(async () => wrStuck, (n) => n >= 1, 'the read of the Arch model reaches the route');
+await anna.locator('[data-act="stackmodel"][data-model="interiors-model"]').click();
+const wrNext = await anna
+  .waitForFunction(() => window.spare.model?.id === 'interiors-model' && window.spare.warnings !== null, null, { timeout: 5000 })
+  .then(() => true, () => false);
+check(wrNext, "after leaving a model whose read never answers, the next model's warnings come without waiting for it");
+await wrSettled();
+await anna.unroute(wrUrl);
+
+// A failure on one model is not held against the next: the next model's read is tried once more.
+await anna.locator('[data-act="stackmodel"][data-model="arch-model"]').click();
+await anna.waitForFunction(() => window.spare.model?.id === 'arch-model');
+await wrSettled();
+await wrLimit(3000);
+await anna.route(wrUrl, (route) => route.abort());
+await wrEdit();
+await anna.waitForFunction(() => window.spare.warnFailed > 0, null, { timeout: 15000 });
+await wrSettled();
+let wrOther = 0;
+await anna.route('**/models/interiors-model/warnings', (route) => {
+  wrOther += 1;
+  return route.abort();
+});
+await anna.locator('[data-act="stackmodel"][data-model="interiors-model"]').click();
+await anna.waitForFunction(() => window.spare.model?.id === 'interiors-model');
+await until(async () => wrOther, (n) => n >= 1, 'the next model asks for its warnings');
+await wrSettled();
+check(wrOther === 2, `the failures on the Arch model are not held against the next: its read is tried once more (${wrOther} asks)`);
+await anna.unroute(wrUrl);
+await anna.unroute('**/models/interiors-model/warnings');
+await anna.locator('[data-act="stackmodel"][data-model="arch-model"]').click();
+await anna.waitForFunction(() => window.spare.model?.id === 'arch-model');
+await wrSettled();
+check(await wrAgree(), "and back on the Arch model Anna's list is the server's");
+await wrLimit(20000);
 }
 
 await browser.close();

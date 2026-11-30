@@ -43,10 +43,6 @@ function forgetTheOpenModel() {
   C.steps = { undo: null, redo: null };
   C.params = C.typeList = C.manage = C.wallTypes = null;
   C.views = C.openView = C.drawn = C.templates = null;
-  C.warnings = null;
-  C.warnSeq += 1;
-  clearTimeout(C.warnTimer);
-  C.warnTimer = null;
   C.schedules = C.sched = C.scheduleCategories = null;
   clearTimeout(C.schedulesTimer);
   C.problems.clear();
