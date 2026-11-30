@@ -78,10 +78,24 @@ export function paced(ask, every = 250, now = () => performance.now(), later = (
   };
 }
 
+/** The lowest and highest x and y of `cells`, as { min: [x, y], max: [x, y] } (a loop, not Math.min over a list: a model may have more cells than a call takes arguments). */
+function reach(cells) {
+  const low = [Infinity, Infinity];
+  const high = [-Infinity, -Infinity];
+  for (const cell of cells) {
+    for (const k of [0, 1]) {
+      if (cell[k] < low[k]) low[k] = cell[k];
+      if (cell[k] > high[k]) high[k] = cell[k];
+    }
+  }
+  return { min: low, max: high };
+}
+
 /** The cells as the groups to ask for, the ones nearest the middle of them first. */
 export function cellGroups(cells) {
   if (cells.length === 0) return [];
-  const middle = [0, 1].map((k) => (Math.min(...cells.map((cell) => cell[k])) + Math.max(...cells.map((cell) => cell[k]))) / 2);
+  const { min, max } = reach(cells);
+  const middle = [0, 1].map((k) => (min[k] + max[k]) / 2);
   const away = (cell) => Math.hypot(cell[0] - middle[0], cell[1] - middle[1]);
   const near = [...cells].sort((a, b) => away(a) - away(b) || a[0] - b[0] || a[1] - b[1]);
   const groups = [];
@@ -219,9 +233,8 @@ export function createWhole({ get, make, kindOf = () => undefined, changed = () 
     figures.cells = cells.length;
     figures.groups = groups.length;
     if (cells.length > 0) {
-      const xs = cells.map((cell) => cell[0]);
-      const ys = cells.map((cell) => cell[1]);
-      box = { min: [Math.min(...xs) * CELL, Math.min(...ys) * CELL], max: [(Math.max(...xs) + 1) * CELL, (Math.max(...ys) + 1) * CELL] };
+      const { min, max } = reach(cells);
+      box = { min: [min[0] * CELL, min[1] * CELL], max: [(max[0] + 1) * CELL, (max[1] + 1) * CELL] };
       changed();
     }
     const tasks = [];
