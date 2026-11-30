@@ -26,7 +26,7 @@
 //!   the cell is read-only, in words.
 //! - [`SchedulePlacement`], [`Placements`], [`draw()`], [`Drawn`]: a schedule placed on a sheet as
 //!   its own element, and its live table laid out as text and lines at exact places.
-//! - [`Schedules`]: a document's schedules by ID, names unique without regard to case.
+//! - [`Schedules`]: a document's schedules by ID, names unique (compared exactly).
 //! - [`rows`], [`columns`], [`Subject`], [`Row`], [`Cell`]: the live query.
 //! - [`ScheduleError`]: every refusal, as a value.
 //!

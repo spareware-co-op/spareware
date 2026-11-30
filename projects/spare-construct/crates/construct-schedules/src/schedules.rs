@@ -1,5 +1,5 @@
 //! A document's schedules by ID, with the rule a command checks before it writes one: a name
-//! unique in the document without regard to case. Reading a document's records never applies it,
+//! unique in the document, compared exactly. Reading a document's records never applies it,
 //! so an old document always reads: it binds what is written from now on.
 
 use crate::error::ScheduleError;
@@ -15,7 +15,7 @@ pub struct Schedules {
 }
 
 fn same_name(a: &str, b: &str) -> bool {
-    a.to_lowercase() == b.to_lowercase()
+    a == b
 }
 
 impl Schedules {
@@ -85,7 +85,7 @@ impl Schedules {
             .collect()
     }
 
-    /// Refuses a name another schedule has, case aside.
+    /// Refuses a name another schedule has (compared exactly).
     fn name_free(&self, name: &str, except: &Id) -> Result<(), ScheduleError> {
         if self
             .by_id

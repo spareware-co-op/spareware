@@ -5,7 +5,7 @@
 //! records in the database are the truth). Map: projects/spare-construct/FEATURES.md, parts
 //! CON-A4-F1-P2 and P3; the stored forms are in FORMAT.md beside this crate.
 //!
-//! - [`Grid`]: a grid line. Its name is unique among the document's grids without regard to case
+//! - [`Grid`]: a grid line. Its name is unique among the document's grids compared exactly
 //!   ([`same_name`]); the next name is suggested by a stated rule ([`next_name`]: after `1`
 //!   comes `2`, after `A` comes `B`, after `Z` comes `AA`). Its geometry is a [`Shape`]: a
 //!   straight segment, or an arc (centre, radius, start and end angle, anticlockwise), all in

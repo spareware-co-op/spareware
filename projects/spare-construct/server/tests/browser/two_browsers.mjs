@@ -320,6 +320,55 @@ await anna.waitForTimeout(500);
 await shot(anna, 'anna-3d');
 pass('the shapes draw in 3D');
 
+// The first picture faces the model: before any drag, the middle of what is drawn is near the
+// middle of the view (the camera turns to the orbit's target only when told to, and a first picture
+// once looked at the model's corner, the model off to one side). The canvas as Anna's screen shows
+// it is read back in her page: the extent of everything that is not the view's background, apart
+// from the canvas's edge (a pixel or two of its neighbours) and the toast, which shows for a few
+// seconds over its foot.
+const drawnExtent = async () => {
+  await anna.waitForFunction(() => document.getElementById('toast')?.hidden !== false, null, { timeout: 15000 });
+  const png = (await anna.locator('#iso-canvas canvas').screenshot()).toString('base64');
+  return anna.evaluate(async (data) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${data}`;
+    await image.decode();
+    const flat = document.createElement('canvas');
+    flat.width = image.width;
+    flat.height = image.height;
+    const context = flat.getContext('2d');
+    context.drawImage(image, 0, 0);
+    const { data: pixels } = context.getImageData(0, 0, flat.width, flat.height);
+    const edge = 4;
+    const ref = (edge * flat.width + edge) * 4; // the view's background, inside its edge
+    const apart = (i) => Math.abs(pixels[i] - pixels[ref]) + Math.abs(pixels[i + 1] - pixels[ref + 1]) + Math.abs(pixels[i + 2] - pixels[ref + 2]) > 24;
+    const found = { left: flat.width, right: -1, top: flat.height, bottom: -1, background: [pixels[ref], pixels[ref + 1], pixels[ref + 2]].join(',') };
+    for (let y = edge; y < flat.height - edge; y += 1) {
+      for (let x = edge; x < flat.width - edge; x += 1) {
+        if (!apart((y * flat.width + x) * 4)) continue;
+        found.left = Math.min(found.left, x);
+        found.right = Math.max(found.right, x);
+        found.top = Math.min(found.top, y);
+        found.bottom = Math.max(found.bottom, y);
+      }
+    }
+    return { width: flat.width, height: flat.height, ...found };
+  }, png);
+};
+let firstPicture = await drawnExtent();
+for (let tries = 0; tries < 50 && firstPicture.right < 0; tries += 1) {
+  await anna.waitForTimeout(200);
+  firstPicture = await drawnExtent();
+}
+const pictureMiddle = {
+  x: (firstPicture.left + firstPicture.right) / 2 / firstPicture.width,
+  y: (firstPicture.top + firstPicture.bottom) / 2 / firstPicture.height,
+};
+check(
+  firstPicture.right >= 0 && Math.abs(pictureMiddle.x - 0.5) < 0.15 && Math.abs(pictureMiddle.y - 0.5) < 0.15,
+  `the first 3D picture faces the model: what is drawn has its middle at ${(pictureMiddle.x * 100).toFixed(0)}% across and ${(pictureMiddle.y * 100).toFixed(0)}% down the view, within 15% of the middle (it spans x ${firstPicture.left} to ${firstPicture.right} of ${firstPicture.width}, y ${firstPicture.top} to ${firstPicture.bottom} of ${firstPicture.height}, against ${firstPicture.background})`,
+);
+
 console.log('\n   Shapes built here and on the server');
 await ben.waitForFunction(() => window.spare.checked > 0, null, { timeout: 15000 });
 const compared = await ben.evaluate(() => ({
@@ -667,9 +716,9 @@ check(
   (await levelSection('Roof').locator('[data-key^="level-elevation:"]').inputValue()) === '6200 mm',
   'a level is made from a name and an elevation typed in metres, shown in millimetres',
 );
-await makeLevel('roof', '7 m');
+await makeLevel('Roof', '7 m');
 await ben.waitForSelector(`${manager} [data-problem="new-level"]`);
-await problemIs('new-level', "a second level of that name, whatever its case, is refused in the server's words");
+await problemIs('new-level', "a second level of exactly that name is refused in the server's words");
 const roof = (await levels()).find((l) => l.name === 'Roof');
 const roofIs = (ok) => async () => ok((await levels()).find((l) => l.id === roof.id));
 const roofElevation = ben.locator(`${manager} [data-key="level-elevation:${roof.id}"]`);
@@ -8233,6 +8282,418 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   check(mismatched.length === 0, `every body ${name}'s page built, the curved wall's and its door's included, matches the server's`);
 }
 await shot(ben, 'ben-curved-wall');
+
+console.log('\n   A door deleted while its record is on its way');
+// A page asks for an element's record by its hash after the entry that changes it, and builds it
+// once it comes; the entries after that one can be applied first, a deletion of the same element
+// among them. Here every record Anna's page asks for is held while Ben gives door D-104 a sill
+// height and then deletes the door: when the held record comes, her page keeps the door deleted
+// (issue #1401: a curtain wall Anna deleted came back on a slow runner, when the record of Ben's
+// redo, asked for before her delete, came after it).
+{
+const ldWithin = (promise, ms, label) =>
+  new Promise((done, failed) => {
+    const timer = setTimeout(() => failed(new Error(`FAILED: ${label}`)), ms);
+    promise.finally(() => clearTimeout(timer)).then(done, failed);
+  });
+let ldHolding = true;
+const ldHeld = [];
+let ldSawAsk;
+const ldAsked = new Promise((saw) => {
+  ldSawAsk = saw;
+});
+const ldHold = async (route) => {
+  if (!ldHolding) return route.continue();
+  ldSawAsk();
+  await new Promise((go) => ldHeld.push(go));
+  return route.continue();
+};
+for (const page of [anna, ben]) {
+  await page.keyboard.press('Escape');
+  await page.click('#browser [data-act="view"][data-a="l2"]');
+  await page.waitForSelector('#pv-canvas g.element[data-id="D-104"]');
+}
+await anna.route('**/record/**', ldHold);
+await ben.evaluate(() => window.spare.edit('element.param', { element: 'D-104', parameter: 'P-sill', value: '250 mm' }));
+await ben.waitForFunction(() => window.spare.pending.length === 0);
+const ldParam = await ben.evaluate(() => window.spare.head);
+await anna.waitForFunction((head) => window.spare.head >= head, ldParam);
+await ldWithin(ldAsked, 30000, "Ben gives the door a sill height: Anna's page asks for its new record, and it is held");
+await ben.evaluate(() => window.spare.edit('element.delete', { element: 'D-104' }));
+await ben.waitForFunction(() => window.spare.pending.length === 0);
+const ldDeleted = await ben.evaluate(() => window.spare.head);
+await anna.waitForFunction((head) => window.spare.head >= head && !window.spare.elements.has('D-104'), ldDeleted);
+await ben.waitForSelector('#pv-canvas g.element[data-id="D-104"]', { state: 'detached' });
+pass(`Ben deletes the door: Anna's page applies the delete while the door's new record is still held (${ldHeld.length} held)`);
+ldHolding = false;
+for (const go of ldHeld.splice(0)) go();
+// Every entry applied, the held record's load among them, and the page drawn after that.
+await anna.waitForFunction(() => [...window.spare.applying.values()].every((seqs) => seqs.size === 0));
+await anna.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+const ldAfter = await anna.evaluate(() => ({
+  held: window.spare.elements.has('D-104'),
+  drawn: Boolean(document.querySelector('#pv-canvas g.element[data-id="D-104"]')),
+}));
+check(!ldAfter.held && !ldAfter.drawn, `when the held record comes, Anna's page keeps the door deleted (holds it: ${ldAfter.held}, draws it: ${ldAfter.drawn})`);
+await anna.unroute('**/record/**', ldHold);
+}
+
+console.log('\n   A grid deleted while the page opening the model loads it');
+// Opening a model, a page lists its grids and asks for each one's record while entries go on being
+// applied. Here Ben makes a grid, Anna's page opens the model again (a reload) with that grid's
+// record held, and Ben deletes the grid before it comes: her page must not put the grid back. Her
+// page does not hold the grid yet when the delete comes, so the delete is applied as any element's
+// is (its kind is known only from its record), and the grid's load must see it all the same.
+{
+const lgWithin = (promise, ms, label) =>
+  new Promise((done, failed) => {
+    const timer = setTimeout(() => failed(new Error(`FAILED: ${label}`)), ms);
+    promise.finally(() => clearTimeout(timer)).then(done, failed);
+  });
+const lgGrids = '/api/projects/example-1/models/arch-model/kind/grid';
+await ben.evaluate(() =>
+  window.spare.edit('grid.create', { grid: 'G-late', name: 'LR', x0: '-3000', y0: '-1000', x1: '-3000', y1: '9000' }),
+);
+await ben.waitForFunction(() => window.spare.pending.length === 0);
+await anna.waitForFunction(() => window.spare.datums.get('arch-model')?.has('G-late'));
+const lgListed = await until(
+  () => ben.evaluate((url) => fetch(url).then((r) => r.json()), lgGrids),
+  (seen) => Boolean(seen.pieces?.['G-late']),
+  'the server lists the new grid',
+);
+const lgHash = lgListed.pieces['G-late'];
+pass("Ben makes grid LR, and Anna's page holds it");
+let lgLetGo;
+const lgHeld = new Promise((go) => {
+  lgLetGo = go;
+});
+let lgSawAsk;
+const lgAsked = new Promise((saw) => {
+  lgSawAsk = saw;
+});
+const lgHold = async (route) => {
+  lgSawAsk();
+  await lgHeld;
+  return route.continue();
+};
+await anna.route(`**/record/${lgHash}`, lgHold);
+await anna.reload();
+await lgWithin(lgAsked, 60000, "Anna's page, opening the model again, asks for the grid's record, and it is held");
+await ben.evaluate(() => window.spare.edit('grid.delete', { grid: 'G-late' }));
+await ben.waitForFunction(() => window.spare.pending.length === 0 && !window.spare.datums.get('arch-model')?.has('G-late'));
+const lgDeleted = await ben.evaluate(() => window.spare.head);
+await anna.waitForFunction((head) => window.spare.head >= head, lgDeleted);
+check(
+  (await anna.evaluate(() => document.documentElement.dataset.stack)) !== 'ready',
+  "Ben deletes the grid: Anna's page applies the delete while it is still opening the model",
+);
+lgLetGo();
+await anna.waitForSelector('html[data-stack="ready"]');
+await anna.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+const lgAfter = await anna.evaluate(() => ({
+  held: Boolean(window.spare.datums.get('arch-model')?.has('G-late')),
+  drawn: Boolean(document.querySelector('#pv-canvas g.datum[data-datum="G-late"]')),
+}));
+check(!lgAfter.held && !lgAfter.drawn, `when the held record comes, Anna's page keeps the grid deleted (holds it: ${lgAfter.held}, draws it: ${lgAfter.drawn})`);
+await anna.unroute(`**/record/${lgHash}`, lgHold);
+await anna.waitForSelector('#saved[data-state="live"]');
+}
+
+console.log('\n   A wall dragged while the server answers slowly');
+// A drag is an entry for each move, and each entry has every element that reads records filled
+// again by the server. On a busy computer each filling comes late; a page that asked for every
+// element again on every move queued all of them, and the room's last filling, the one the page
+// keeps, came after the 30 s wait (issue #1404, Ben's page after his drag in the rooms section).
+// Here Ben's page is answered as by a server that fills one element at a time, 500 ms each, while
+// he drags Level 2's partition east: the west room grows, and his page tags it with the server's
+// new area within the usual wait. Anna's page is answered as usual.
+{
+const slModel = '/api/projects/example-1/models/arch-model';
+const slAsAnna = (path) => anna.evaluate((url) => fetch(url).then((r) => r.json()), `${slModel}/${path}`);
+const slTag = (id, part) => `#pv-canvas g.room-tag[data-room-tag="${id}"] text.${part}`;
+const slTagIs = (page, id, part, text) =>
+  page.waitForFunction(([selector, want]) => document.querySelector(selector)?.textContent === want, [slTag(id, part), text]);
+for (const page of [anna, ben]) {
+  await page.keyboard.press('Escape');
+  await page.click('#browser [data-act="view"][data-a="l2"]');
+  await page.waitForSelector('#pv-canvas g.element[data-id="W-205"]');
+}
+const slBefore = (await slAsAnna('filled/RB-1')).room.area;
+for (const page of [anna, ben]) await slTagIs(page, 'RB-1', 'room-area', slBefore);
+// One filling at a time for Ben's page: each ask waits its turn, 500 ms after the one before.
+let slTurn = Promise.resolve();
+let slAsked = 0;
+const slOneAtATime = (route) => {
+  slAsked += 1;
+  slTurn = slTurn
+    .then(() => new Promise((done) => setTimeout(done, 500)))
+    .then(() => route.continue())
+    .catch(() => {});
+};
+await ben.route('**/filled/**', slOneAtATime);
+await ben.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+await drag(ben, 'W-205', 25, 0);
+await ben.mouse.up();
+await ben.waitForFunction(() => window.spare.pending.length === 0);
+let slAfter = null;
+for (let tries = 0; tries < 80 && !slAfter; tries += 1) {
+  const view = await slAsAnna('filled/RB-1');
+  if (view.room?.area && view.room.area !== slBefore) slAfter = view.room.area;
+  else await anna.waitForTimeout(100);
+}
+check(
+  slAfter !== null && Number.parseFloat(slAfter) > Number.parseFloat(slBefore),
+  `Ben drags the partition east: the server gives the west room ${slAfter}, more than ${slBefore}`,
+);
+const slShown = await slTagIs(ben, 'RB-1', 'room-area', slAfter).then(
+  () => true,
+  () => false,
+);
+check(
+  slShown,
+  `with his page's fillings answered one at a time, 500 ms each, Ben's page tags the west room with the server's ${slAfter} (it asked for ${slAsked} fillings)`,
+);
+await ben.unroute('**/filled/**', slOneAtATime);
+await slTagIs(anna, 'RB-1', 'room-area', slAfter);
+pass("and Anna's page tags it so too");
+await ben.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+await ben.waitForFunction(() => !window.spare.claims.has('W-205'));
+}
+
+console.log('\n   A shape that cannot be had lets the next ask run');
+// A piece is asked for again by each entry, one ask out at a time; an entry applied while the ask
+// is out has it ask once more when it comes back. If the ask fails (here the server's stored shape
+// for the wall comes back with an error), the newer ask must still run: it was dropped, and the wall
+// stayed stale, not compared, until some later entry asked again. The page is a viewer's, which
+// cannot build and asks the server for stored shapes; it is held at its first ask for the wall's
+// shape while Anna drags the partition, and let go with an error once every entry has reached it.
+{
+const rfViewer = await signIn('anna', '**/shapes/**');
+check(await rfViewer.evaluate(() => window.spare.viewing), 'a page that cannot build shapes loads, and asks the server for the shapes it draws');
+for (const page of [anna, rfViewer]) {
+  await page.keyboard.press('Escape');
+  await page.click('#browser [data-act="view"][data-a="l2"]');
+  await page.waitForSelector('#pv-canvas g.element[data-id="W-205"]');
+}
+let rfAsks = 0;
+let rfLetGo = () => {};
+const rfHeld = new Promise((done) => {
+  rfLetGo = done;
+});
+await rfViewer.route(/\/shape\/W-205\?/, async (route) => {
+  rfAsks += 1;
+  if (rfAsks > 1) {
+    await route.continue();
+    return;
+  }
+  await rfHeld;
+  await route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"the shape cannot be had"}' });
+});
+const rfPending = () => anna.waitForFunction(() => window.spare.pending.length === 0);
+const rfServerHead = () => anna.evaluate(() => fetch('/api/projects/example-1').then((r) => r.json()).then((project) => project.head));
+const rfPiece = () =>
+  rfViewer.evaluate(() => {
+    const piece = window.spare.elements.get('W-205');
+    return { filling: piece.filling, stale: piece.stale, asked: piece.asked };
+  });
+// Anna drags the partition east. The page's first ask for the wall's shape comes to the route, and
+// is held there.
+await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+await drag(anna, 'W-205', 25, 0);
+await anna.mouse.up();
+await rfPending();
+for (let tries = 0; tries < 900 && rfAsks === 0; tries += 1) await anna.waitForTimeout(100);
+const rfAtHold = await rfPiece();
+// Then she drags it back: the entries come while the first ask is held, and move the ask on.
+await drag(anna, 'W-205', -25, 0);
+await anna.mouse.up();
+await rfPending();
+const rfHead = await rfServerHead();
+await rfViewer.waitForFunction((head) => window.spare.head >= head, rfHead);
+const rfWhile = await rfPiece();
+check(
+  rfAsks === 1 && rfAtHold.filling && rfWhile.filling && rfWhile.stale && rfWhile.asked > rfAtHold.asked,
+  `the page's first ask for the wall's shape is held, and entries since have moved its ask on (asks sent: ${rfAsks}; filling: ${rfWhile.filling}; asked: ${rfAtHold.asked}, then ${rfWhile.asked})`,
+);
+rfLetGo();
+let rfAfter = null;
+for (let tries = 0; tries < 600 && !(rfAfter && !rfAfter.filling); tries += 1) {
+  rfAfter = await rfViewer.evaluate(() => {
+    const piece = window.spare.elements.get('W-205');
+    return { filling: piece.filling, stale: piece.stale };
+  });
+  if (rfAfter.filling) await rfViewer.waitForTimeout(100);
+}
+check(
+  rfAsks > 1 && !rfAfter.stale,
+  `the first ask fails with an error, and the newer ask runs: the wall's shape is asked for again and the wall is no longer stale (asks sent: ${rfAsks}; stale: ${rfAfter.stale})`,
+);
+await rfViewer.context().close();
+await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+await anna.waitForFunction(() => !window.spare.claims.has('W-205'));
+}
+
+console.log('\n   A pick let go of before its claim comes back');
+// Picking an element claims it, and letting go of it sends a release. A person who clicks off
+// before her page has heard back about the claim must let go of it all the same, or the element
+// stays claimed by her and nobody else can change it until the claim runs out (issue #1413: the
+// curtain wall section, on a busy computer). Here everything the server sends Anna's page is held
+// while she picks a wall of Level 2 and clicks off; once it has come and her page has heard back
+// about all she sent, neither page holds the wall claimed.
+{
+let plHolding = false;
+const plHeld = [];
+let plToPage = null;
+await anna.routeWebSocket(/\/ws\//, (ws) => {
+  const server = ws.connectToServer();
+  plToPage = (message) => ws.send(message);
+  // While held, kept in the order they came; then each as it comes.
+  server.onMessage((message) => {
+    if (plHolding) plHeld.push(message);
+    else ws.send(message);
+  });
+  ws.onMessage((message) => server.send(message));
+});
+// A route takes the sockets of documents loaded after it is set: her page loads again, and its
+// socket goes through the route.
+await anna.reload();
+await anna.waitForSelector('html[data-stack="ready"]');
+await anna.waitForSelector('#saved[data-state="live"]');
+check(plToPage !== null, "Anna's page loads again, and its socket goes through the test's route");
+for (const page of [anna, ben]) {
+  await page.keyboard.press('Escape');
+  await page.click('#browser [data-act="view"][data-a="l2"]');
+  await page.waitForSelector('#pv-canvas g.element[data-id="W-201"]');
+}
+await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+await anna.waitForFunction(() => window.spare.pending.length === 0);
+const plWall = await box(anna, 'W-201');
+plHolding = true;
+await anna.mouse.click(plWall.x + plWall.width / 2, plWall.y + plWall.height / 2);
+await anna.waitForSelector('#pv-side input[data-key="room-bounding"]');
+await shot(anna, 'anna-pick-let-go');
+await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+const plBefore = await anna.evaluate(() => ({
+  claimed: window.spare.claims.has('W-201'),
+  asked: window.spare.pending.map((edit) => `${edit.cmd} ${edit.args?.element ?? ''}`.trim()),
+  said: document.getElementById('toast-m')?.textContent ?? '',
+}));
+check(
+  !plBefore.claimed && plBefore.asked.includes('element.claim W-201'),
+  `Anna picks the wall and clicks off before her page has heard back about her claim (her page holds it claimed: ${plBefore.claimed}; waiting: ${plBefore.asked.join(', ') || 'nothing'}; it said: ${plBefore.said || 'nothing'})`,
+);
+// What was held comes, in its order, and then each message as it comes.
+plHolding = false;
+for (const message of plHeld.splice(0)) plToPage(message);
+await anna.waitForFunction(() => window.spare.pending.length === 0);
+// Every entry up to the server's head applied in both pages, her release's too if she sent one.
+const plHead = await anna.evaluate(() => fetch('/api/projects/example-1').then((r) => r.json()).then((project) => project.head));
+for (const page of [anna, ben]) await page.waitForFunction((head) => window.spare.head >= head, plHead);
+const plHolders = await Promise.all([anna, ben].map((page) => page.evaluate(() => window.spare.claims.get('W-201')?.name ?? 'nobody')));
+check(
+  plHolders.every((who) => who === 'nobody'),
+  `once both pages have heard back, neither holds the wall claimed: her page let go of the claim it had asked for (held by: ${plHolders.join(', ')})`,
+);
+// The same pick asked for again: she picks the wall, clicks off and picks it again, and the page
+// hears back about the first claim and its release but not yet about the second. Clicking off now
+// must send a release for the second claim: the answer to the first one is not an answer to it.
+plHolding = true;
+await anna.mouse.click(plWall.x + plWall.width / 2, plWall.y + plWall.height / 2);
+await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+await anna.mouse.click(plWall.x + plWall.width / 2, plWall.y + plWall.height / 2);
+await anna.waitForFunction(() => window.spare.pending.filter((edit) => edit.cmd === 'element.claim').length === 2);
+// What the server sends back, in its order, up to its entry and its confirmation of the first release.
+const plSaid = (text) => (typeof text === 'string' ? JSON.parse(text) : {});
+const plReleased = (text) => {
+  const message = plSaid(text);
+  return message.t === 'entry' && message.entry.cmd === 'element.release' && message.entry.args.element === 'W-201';
+};
+const plConfirmed = () => {
+  const at = plHeld.findIndex(plReleased);
+  if (at < 0) return -1;
+  const counter = plSaid(plHeld[at]).entry.counter;
+  return plHeld.findIndex((text) => plSaid(text).t === 'ack' && plSaid(text).counter === counter);
+};
+const plDeadline = Date.now() + 60000;
+while ((plHeld.findIndex(plReleased) < 0 || plConfirmed() < 0) && Date.now() < plDeadline) await anna.waitForTimeout(100);
+check(plHeld.findIndex(plReleased) >= 0 && plConfirmed() >= 0, "the server answers her first claim and its release while her page is still holding what it sends");
+const plUpTo = Math.max(plHeld.findIndex(plReleased), plConfirmed()) + 1;
+for (const message of plHeld.splice(0, plUpTo)) plToPage(message);
+await anna.waitForFunction(() => window.spare.pending.length === 1);
+const plAgain = await anna.evaluate(() => ({
+  claimed: window.spare.claims.has('W-201'),
+  asked: window.spare.pending.map((edit) => `${edit.cmd} ${edit.args?.element ?? ''}`.trim()),
+}));
+check(
+  !plAgain.claimed && plAgain.asked.join(', ') === 'element.claim W-201',
+  `her page has heard back about the first claim and its release, and still waits for the second claim (it holds the wall claimed: ${plAgain.claimed}; waiting: ${plAgain.asked.join(', ') || 'nothing'})`,
+);
+await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+const plLeft = await anna.evaluate(() => window.spare.pending.map((edit) => `${edit.cmd} ${edit.args?.element ?? ''}`.trim()));
+check(
+  plLeft.join(', ') === 'element.claim W-201, element.release W-201',
+  `Anna clicks off with her second claim still waiting, and her page sends the release for it (waiting: ${plLeft.join(', ') || 'nothing'})`,
+);
+plHolding = false;
+for (const message of plHeld.splice(0)) plToPage(message);
+await anna.waitForFunction(() => window.spare.pending.length === 0);
+const plHeadAgain = await anna.evaluate(() => fetch('/api/projects/example-1').then((r) => r.json()).then((project) => project.head));
+for (const page of [anna, ben]) await page.waitForFunction((head) => window.spare.head >= head, plHeadAgain);
+const plHoldersAgain = await Promise.all([anna, ben].map((page) => page.evaluate(() => window.spare.claims.get('W-201')?.name ?? 'nobody')));
+check(
+  plHoldersAgain.every((who) => who === 'nobody'),
+  `once both pages have heard back, neither holds the wall claimed: the second claim was let go of too (held by: ${plHoldersAgain.join(', ')})`,
+);
+}
+
+console.log('\n   Levels at one height, and grid names that differ by case');
+// Levels may share an elevation, and only one of them there is a building storey: Ben makes a level
+// at Level 1's height and the later one is not a storey; asking for a second building storey there
+// is refused in the server's words. Grids are named exactly: Ea and EA are two grids, and the
+// second EA is refused. Each step is undone and redone, and Anna reads the server.
+await ben.locator('#ribbon [role="tab"]', { hasText: 'Manage' }).click();
+await ben.locator('#ribbon [data-act="stacklevels"]').click();
+await ben.waitForSelector(`${manager} [data-key="new-level-name"]`);
+const atOne = (await asAnna('levels')).find((l) => l.id === '1');
+await ben.locator(`${manager} [data-key="new-level-name"]`).fill('Datum at one');
+await ben.locator(`${manager} [data-key="new-level-elevation"]`).fill(atOne.shown);
+await ben.locator(`${manager} [data-key="new-level-make"]`).click();
+const datumRow = () => asAnna('levels').then((all) => all.find((l) => l.name === 'Datum at one'));
+const datum = await until(datumRow, (found) => found, 'the level at one height is listed');
+check(datum.elevation === atOne.elevation, 'two levels stand at one height: the server lists both');
+check(datum.storey === false && (await asAnna('levels')).find((l) => l.id === '1').storey === true, 'the later level is not a building storey and Level 1 still is');
+check(
+  (await ben.locator(`${manager} [data-key="level-storey:${datum.id}"]`).isChecked()) === false,
+  "Ben's dialog shows the later level without its building storey box ticked",
+);
+await ben.locator(`${manager} [data-key="level-storey:${datum.id}"]`).check();
+await ben.waitForSelector(`${manager} [data-problem="level:${datum.id}"]`);
+const storeyWords = await ben.locator(`${manager} [data-problem="level:${datum.id}"]`).textContent();
+check(
+  /building storey at .* is already the building storey at that elevation/.test(storeyWords),
+  `a second building storey at one height is refused in the server's words: ${storeyWords}`,
+);
+check((await datumRow()).storey === false, 'and the server still holds the level as no storey');
+await closeDialog();
+await undoRedo('A level at an existing height', datumRow, (found) => found === undefined, (found) => found?.storey === false);
+
+const gridNames = () => anna.evaluate(() => [...(window.spare.datums.get(window.spare.model.id)?.values() ?? [])]
+  .filter((piece) => piece.el.kind === 'grid').map((piece) => piece.el.name).sort());
+await ben.evaluate(() => {
+  window.spare.edit('grid.create', { grid: 'G-ea', name: 'Ea', x0: '20000', y0: '0', x1: '20000', y1: '5000' });
+  window.spare.edit('grid.create', { grid: 'G-EA', name: 'EA', x0: '21000', y0: '0', x1: '21000', y1: '5000' });
+});
+await until(gridNames, (names) => names.includes('Ea') && names.includes('EA'), 'grids Ea and EA are both made');
+pass('grids named Ea and EA are two grids, in both browsers');
+await ben.evaluate(() => window.spare.edit('grid.create', { grid: 'G-EA2', name: 'EA', x0: '22000', y0: '0', x1: '22000', y1: '5000' }));
+await ben.waitForFunction(() => /Another grid is already named/.test(document.getElementById('toast-m').textContent));
+check((await gridNames()).filter((name) => name === 'EA').length === 1, 'a second grid named exactly EA is refused and changes nothing');
+await ben.waitForFunction(() => window.spare.pending.length === 0 && window.spare.steps.undo?.cmd === 'grid.create');
+await ben.locator('#qat [data-act="stackundo"]:not([aria-disabled="true"])').click();
+await until(gridNames, (names) => !names.includes('EA') && names.includes('Ea'), 'the undo takes grid EA away');
+await ben.locator('#qat [data-act="stackredo"]:not([aria-disabled="true"])').click();
+await until(gridNames, (names) => names.includes('EA') && names.includes('Ea'), 'the redo puts grid EA back');
+pass('undo and redo of grid EA leave Ea alone');
 
 await browser.close();
 console.log('\nThe browser checks passed.');

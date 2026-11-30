@@ -421,7 +421,7 @@ pub struct View {
 
 /// Everything a person can do, each step behind Cedar.
 pub struct Service<K: Kv, F: FileStore> {
-    kv: K,
+    pub(crate) kv: K,
     /// Cedar, answering Spare Construct's questions.
     pub access: Arc<Access<K>>,
     /// People, sign-in and sessions.
@@ -429,7 +429,7 @@ pub struct Service<K: Kv, F: FileStore> {
     orderers: Arc<Orderers<K, ProjectCommands<K, Cedar>>>,
     clock: Arc<dyn Clock>,
     files: F,
-    regen: Arc<Regenerator<K, F>>,
+    pub(crate) regen: Arc<Regenerator<K, F>>,
     regenerating: Mutex<HashSet<Id>>,
     /// What draws a view's plan; none on a server built without the geometry kernel.
     drawer: Option<Arc<dyn Drawer>>,
@@ -504,7 +504,12 @@ impl<K: Kv, F: FileStore> Service<K, F> {
         }
     }
 
-    async fn require(&self, person: &Id, action: &str, target: Target<'_>) -> Result<(), Refusal> {
+    pub(crate) async fn require(
+        &self,
+        person: &Id,
+        action: &str,
+        target: Target<'_>,
+    ) -> Result<(), Refusal> {
         if self.access.allowed(person, action, target, None).await? {
             Ok(())
         } else {

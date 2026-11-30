@@ -11,7 +11,7 @@ A level is an element record like any other (the records in the database are the
 | `id` | The level's permanent ID |
 | `document` | The document it belongs to: each model has its own levels |
 | `kind` | `level` |
-| `name` | The name people see: trimmed, not empty, unique in the document without regard to case |
+| `name` | The name people see: trimmed, not empty, unique in the document, compared exactly (`Ea` and `EA` are two names) |
 | `level`, `placement`, `references` | `0`, `{"x":0,"y":0,"z":0}`, `[]` |
 | `recipe` | `{"owner":"construct","schema":1,"op":"level","op_version":1,"args":{}}`: builds nothing; its `op_version` is this format's version |
 | `props` | The entries below, and nothing else |
@@ -31,7 +31,7 @@ A record that is not exactly as written is refused, never repaired: a reader nam
 
 ## The rules a command checks
 
-Levels are listed lowest first: by elevation, then by name without regard to case, then by ID. Two levels may share an elevation, and at most one of them is a storey there: a storey is a slice of the building, so the storey above another is always one level. A level's name is unique in its document, case aside; a level may change the case of its own name. A level is not deleted while anything is tied to it, and the refusal says how many are. These bind what commands write; reading a document never applies them, so a document always reads.
+Levels are listed lowest first: by elevation, then by name without regard to case, then by ID. Any number of levels may share an elevation, and at most one of them is a building storey there: a building storey is a slice of the building, so the storey above another is always one level. A new level is a building storey by default when it is the first at its elevation and not when one is already there (`level.create` without a `storey` answer); a second building storey at one elevation is refused, saying which level already is one. A level's name is unique in its document, compared exactly. The stored format does not change: `@storey` was always kept, and every level already stored reads as before, a building storey where it says so. What reads levels as building storeys (the exported building's storeys) takes the elements of a reference datum into the building storey at its elevation, and into the building when there is none. A level is not deleted while anything is tied to it, and the refusal says how many are. These bind what commands write; reading a document never applies them, so a document always reads.
 
 ## A tie
 

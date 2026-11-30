@@ -112,7 +112,7 @@ fn above(have: &Value, bound: &Value) -> bool {
 pub struct Filter {
     /// Its number in its list, above zero and never reused while it is in the list.
     pub id: u32,
-    /// Its name, unique in its list without regard to case.
+    /// Its name, unique in its list (compared exactly).
     pub name: String,
     /// The category (or the one a subcategory belongs to) it applies to.
     pub category: CategoryId,
@@ -227,11 +227,10 @@ impl Filters {
     }
 
     fn name_free(&self, name: &str, except: Option<u32>) -> Result<(), ViewError> {
-        let wanted = name.to_lowercase();
         if self
             .list
             .iter()
-            .any(|filter| Some(filter.id) != except && filter.name.to_lowercase() == wanted)
+            .any(|filter| Some(filter.id) != except && filter.name == name)
         {
             return Err(ViewError::DuplicateFilterName(name.to_owned()));
         }

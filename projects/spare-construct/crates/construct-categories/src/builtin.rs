@@ -22,7 +22,7 @@ use crate::{CategoryId, CategoryKind};
 pub struct BuiltIn {
     /// Its permanent id.
     pub id: CategoryId,
-    /// The name people see. Unique among its siblings, compared without regard to case.
+    /// The name people see. Unique among its siblings, compared exactly.
     pub name: &'static str,
     /// What sort of thing it holds.
     pub kind: CategoryKind,

@@ -50,7 +50,7 @@ pub enum CategoryError {
     ParentNotTopLevel(CategoryId),
     /// A name must have something in it besides spaces.
     EmptyName,
-    /// The parent already has a subcategory of this name (case does not matter).
+    /// The parent already has a subcategory of this name (names are compared exactly).
     DuplicateName {
         /// The parent.
         parent: CategoryId,
@@ -127,7 +127,7 @@ fn built_in_top_level(id: CategoryId) -> Result<&'static BuiltIn, CategoryError>
 }
 
 fn same_name(a: &str, b: &str) -> bool {
-    a.to_lowercase() == b.to_lowercase()
+    a == b
 }
 
 impl CategoryTable {
@@ -206,7 +206,7 @@ impl CategoryTable {
 
     /// The table with one more subcategory under a built-in top-level category, and its id. The
     /// name is trimmed and must be new among the parent's subcategories, built-in and the
-    /// project's, compared without regard to case. This table is left as it was.
+    /// project's, compared exactly. This table is left as it was.
     ///
     /// # Errors
     ///

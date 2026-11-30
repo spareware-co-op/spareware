@@ -4,7 +4,7 @@ import { late, provide } from '../../core/late.js';
 import { register } from '../../core/registry.js';
 import { C, api, modelUrl, say } from '../../core/state.js';
 import { packaged } from '../../core/open.js';
-import { shapeFor } from '../../core/shapes.js';
+import { noteChange, overtaken, shapeFor } from '../../core/shapes.js';
 import { WORDS, edit, watchSince } from '../../core/channel.js';
 import { STEP_WORDS, UNDOING } from '../../core/undo.js';
 import { paramsFor, refreshSide } from '../../core/parameters.js';
@@ -91,7 +91,7 @@ async function keepDatum(model, id, record, hash, seq, mine = false) {
   const pieces = C.datums.get(model) ?? new Map();
   C.datums.set(model, pieces);
   const known = pieces.get(id);
-  if (known && known.seq > seq) return;
+  if ((known && known.seq > seq) || overtaken(model, id, seq)) return; // a later change, a deletion too, came first
   pieces.set(id, { el: record, ...answer, hash, seq });
   if (mine && record.kind === 'grid') G.after = { model, name: record.name };
   if (G.held?.id === id && G.held.applied) G.held = null;
@@ -108,6 +108,7 @@ function datumChange(entry, change) {
   const known = pieces?.get(change.piece);
   if (!known) return false;
   if (known.seq >= entry.seq) return true;
+  noteChange(entry.target, change.piece, entry.seq);
   if (!change.after) {
     pieces.delete(change.piece);
     if (S.sel === change.piece) {

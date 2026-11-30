@@ -138,23 +138,52 @@ function fillAgain(model, into) {
   }
 }
 
+/**
+ * `piece` filled by the server and built again, from an answer asked for after the entry that
+ * called for it: only the newest ask's answer is kept. One ask of a piece is out at a time. An
+ * entry applied while one is out moves `asked` on, and that ask asks once more when it comes
+ * back, so a burst of entries (a drag sends one per move, and each has every element that reads
+ * records filled again) costs each piece two asks, not one per entry: otherwise the browser
+ * queues an ask per entry per element and the last one, the one that is kept, waits behind
+ * them all. An ask that fails (its build or the server's stored shape throws) still lets the
+ * newer ask run.
+ */
 async function refill(model, into, id, piece) {
   piece.stale = true;
   piece.asked = (piece.asked || 0) + 1;
-  const asked = piece.asked;
-  const fill = await fillOf(model, piece.el);
-  if (into.get(id) !== piece || piece.asked !== asked) return;
-  const answer = await shapeFor(model, piece.el, into, fill);
-  if (into.get(id) !== piece || piece.asked !== asked) return;
-  Object.assign(piece, { shape: undefined, failed: undefined }, answer, { fill, stale: false, settled: asked });
-  seatNote(id, fill);
-  if ((late.isFamily(piece.el) || hostIdOf(piece.el) !== null) && late.seatOfPiece(piece)) {
-    // Built as it is stored: it is not compared until it is built again as its wall seats it.
-    Object.assign(piece, { stale: true, seatedKey: undefined });
-    late.seatFamilies();
+  if (piece.filling) return; // the ask that is out asks again when it comes back
+  piece.filling = true;
+  try {
+    while (into.get(id) === piece) {
+      const asked = piece.asked;
+      const fill = await fillOf(model, piece.el);
+      if (into.get(id) !== piece || piece.asked !== asked) continue;
+      let answer;
+      try {
+        answer = await shapeFor(model, piece.el, into, fill);
+      } catch (error) {
+        // An ask that fails is no reason to drop a newer one: it runs. With none newer, the error
+        // goes up, and the piece stays stale (not compared) until an entry asks again. A piece
+        // that has gone from the page has nothing to ask for.
+        if (into.get(id) !== piece) return;
+        if (piece.asked !== asked) continue;
+        throw error;
+      }
+      if (into.get(id) !== piece || piece.asked !== asked) continue;
+      Object.assign(piece, { shape: undefined, failed: undefined }, answer, { fill, stale: false, settled: asked });
+      seatNote(id, fill);
+      if ((late.isFamily(piece.el) || hostIdOf(piece.el) !== null) && late.seatOfPiece(piece)) {
+        // Built as it is stored: it is not compared until it is built again as its wall seats it.
+        Object.assign(piece, { stale: true, seatedKey: undefined });
+        late.seatFamilies();
+      }
+      queueDraw();
+      if (id === S.sel) refreshSide();
+      return;
+    }
+  } finally {
+    piece.filling = false;
   }
-  queueDraw();
-  if (id === S.sel) refreshSide();
 }
 
 /** A stored length, `length:q0:<steps>`, in millimetres. */
@@ -536,8 +565,33 @@ async function loadPieces(model = C.model?.id, into = C.elements) {
   }
 }
 
+// A record is asked for by its hash after the entry that names it (or after a listing that names
+// it), and built here once it comes: the entries after that one can be applied first, a deletion
+// of the same piece among them. So the page notes the log number of the last change it applied to
+// each piece of each model, a deletion included, and a load that a later change has overtaken is
+// dropped: a piece deleted meanwhile stays deleted, and an older record never replaces a newer one
+// (a move applied meanwhile is not undone by it). The note is the model's, not one map's: a grid
+// or a plane this page does not hold yet is changed as any element is (its kind is known only once
+// its record is in), and its load is kept in the grids' map, so a note in one map would miss it.
+// (A curtain wall Anna deleted came back on a slow runner when the record of Ben's redo, asked
+// for before her delete, came after it.) Log numbers are a project's, so the notes are by project.
+const changedAt = new Map();
+const changesOf = (model) => `${C.project} ${model}`;
+
+/** Notes that this page applied a change of piece `id` of `model` at log number `seq`. */
+function noteChange(model, id, seq) {
+  const key = changesOf(model);
+  if (!changedAt.has(key)) changedAt.set(key, new Map());
+  const known = changedAt.get(key);
+  known.set(id, Math.max(known.get(id) ?? 0, seq));
+}
+
+/** Whether this page has applied a change of piece `id` of `model` after log number `seq`. */
+const overtaken = (model, id, seq) => (changedAt.get(changesOf(model))?.get(id) ?? 0) > seq;
+
 async function loadPiece(model, id, hash, seq, into, mine = false) {
   const record = await api(`${modelUrl(model)}/record/${hash}`);
+  if (overtaken(model, id, seq)) return;
   // A type or the parameter table has no place in the plan: the properties palette reads them.
   if (!hasShape(record)) return;
   if (late.isWorkshop(record)) {
@@ -551,6 +605,7 @@ async function loadPiece(model, id, hash, seq, into, mine = false) {
   if (host) Object.assign(host, { stale: true, touched: Math.max(host.touched ?? 0, seq) });
   const fill = await fillOf(model, record);
   const answer = await shapeFor(model, record, into, fill);
+  if (overtaken(model, id, seq)) return;
   seatNote(id, fill);
   // A hosted element is built as its wall seats it once the wall is here (`seatFamilies`): a
   // placed family turned to stand in it, anything in a wall at an angle with its seat.
@@ -612,6 +667,6 @@ async function followTheLevel() {
 export {
   ARC, LAYERED, STEPS_PER_MM, alongOn, applying, arcOf, around, buildHostAgain, buildOn, builderFor,
   compareCheckpoint, cutsIn, fillAgain, followTheLevel, fromStored, hostIdOf, hostOf, lineOf,
-  loadClaims, loadGeometry, loadLinks, loadPiece, loadPieces, nearestMm, onArc, outlineOf, partsOf,
-  placementOf, refill, seatAtAngle, shapeFor, steps, storedMm,
+  loadClaims, loadGeometry, loadLinks, loadPiece, loadPieces, nearestMm, noteChange, onArc, outlineOf,
+  overtaken, partsOf, placementOf, refill, seatAtAngle, shapeFor, steps, storedMm,
 };

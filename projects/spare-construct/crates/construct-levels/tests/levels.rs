@@ -110,18 +110,25 @@ fn a_levels_room_computation_height_is_set_and_cleared() {
 }
 
 #[test]
-fn names_are_unique_in_the_document_without_regard_to_case() {
+fn names_are_unique_in_the_document_compared_exactly() {
     let mut levels = two();
-    let clash = levels.add(level("L-2", "GROUND", 6400, true));
-    assert_eq!(clash, Err(LevelError::DuplicateName("GROUND".to_owned())));
+    let clash = levels.add(level("L-2", "Ground", 6400, true));
+    assert_eq!(clash, Err(LevelError::DuplicateName("Ground".to_owned())));
     assert_eq!(
-        levels.rename(&id("L-1"), "ground").unwrap_err(),
-        LevelError::DuplicateName("ground".to_owned())
+        levels.rename(&id("L-1"), "Ground").unwrap_err(),
+        LevelError::DuplicateName("Ground".to_owned())
     );
+    // A name that differs only by case is another name.
+    levels.add(level("L-2", "GROUND", 6400, true)).unwrap();
+    levels.rename(&id("L-1"), "ground").unwrap();
     // A level may change the case of its own name.
     assert_eq!(
-        levels.rename(&id("L-g"), "GROUND").unwrap().name(),
-        "GROUND"
+        levels.rename(&id("L-g"), "GROUND ").unwrap_err(),
+        LevelError::DuplicateName("GROUND".to_owned())
+    );
+    assert_eq!(
+        levels.rename(&id("L-g"), "gROUND").unwrap().name(),
+        "gROUND"
     );
     assert_eq!(
         levels.add(level("L-g", "Other", 9000, true)),
@@ -182,8 +189,34 @@ fn two_levels_may_share_an_elevation_but_only_one_of_them_a_storey() {
     .to_string();
     assert_eq!(
         message,
-        "Mezzanine can't be a storey at 3200 mm: First is already the storey at that elevation."
+        "Mezzanine can't be a building storey at 3200 mm: First is already the building storey at that elevation. Several levels may share an elevation, but only one of them is a building storey."
     );
+}
+
+/// A new level is a building storey by default when it is the first at its elevation, and not
+/// when a building storey is already there; any number of levels share one elevation.
+#[test]
+fn a_later_level_at_an_elevation_is_not_a_storey_by_default() {
+    let mut levels = two();
+    assert!(levels.default_storey(mm(9000)));
+    assert!(!levels.default_storey(mm(3200)));
+    for (n, name) in ["A", "B", "C"].iter().enumerate() {
+        let storey = levels.default_storey(mm(9000));
+        assert_eq!(storey, n == 0);
+        levels
+            .add(level(&format!("L-d{n}"), name, 9000, storey))
+            .unwrap();
+    }
+    let at: Vec<bool> = levels
+        .ordered()
+        .iter()
+        .filter(|l| l.elevation() == mm(9000))
+        .map(|l| l.is_storey())
+        .collect();
+    assert_eq!(at, [true, false, false]);
+    // A datum alone at an elevation does not stop the first storey there.
+    levels.add(level("L-x", "Datum", 12000, false)).unwrap();
+    assert!(levels.default_storey(mm(12000)));
 }
 
 /// How an old record's integer maps to a level element, pinned. 0 is no level; n is the level
