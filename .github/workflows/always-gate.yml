@@ -7,9 +7,21 @@ name: All checks gate
 # has started (it waits until nothing new has appeared for 90 seconds). A failed check fails it at once.
 # It reads what ran, instead of keeping a list, so a workflow that a path filter or a label kept away is
 # not waited for, and a workflow added later is covered with no edit here. Which results count, and how a
-# cancelled duplicate or a test guard failure replaced by a newer pass is read, is in tools/always-gate/gate.py
-# (the same rules as the script that lands a green pull request); its tests are the job `tests` below, and the gate waits for that job
-# like any other.
+# cancelled duplicate or a test guard failure replaced by a newer run is read, is in
+# tools/always-gate/gate.py (the same rules as the script that lands a green pull request, a little stricter
+# about what is newer). The script's own tests are in always-gate-tests.yml, a workflow like any other, which
+# the gate waits for like any other.
+#
+# A pull request cannot change this gate. The workflow runs on `pull_request_target`: GitHub runs the
+# workflow file and the script as they are on the pull request's BASE branch (main), never the pull
+# request's copies. The job checks out the base branch only, never the pull request's code, and runs none
+# of it; the only things taken from the pull request are the commit's name (to read its checks) and the
+# event's own numbers. The token is read only (contents, actions, checks, statuses) and the job uses no
+# secret. A pull request that edits this file or the script changes nothing about its own gate; the edit
+# takes effect once it is on main. Consequence for the pull request that adds the gate: no gate runs on it,
+# because main has none yet; it starts once this file is on main. Do not add a step that checks out
+# `github.event.pull_request.head` or runs anything from it (a test in tools/always-gate/tests reads this
+# file and fails if the checkout names a ref or a write permission appears).
 #
 # Making `All checks pass` a required check on main is the owner's setting in the repository's rules; nothing
 # here changes a setting. Until then it is only a check that shows on the pull request.
@@ -19,20 +31,15 @@ name: All checks gate
 # the gate: re-run the gate after it. In GitHub's merge queue the job is skipped, which counts as passed, as
 # in the test guard's workflow, because the pull request was judged when it was pushed.
 #
-# The gate's script that judges a pull request is the one on the base branch, not the pull request's own
-# copy, so a pull request cannot loosen the gate and be judged by the loosened one; until the script exists
-# on the base branch (the pull request that adds it) the run uses the pull request's copy and says so. The
-# workflow file itself is run as the pull request writes it: a change to this file needs a person's reading.
-#
-# Outside code: none (Python's standard library and the runner's own `gh`). The job reads actions, checks
-# and statuses with the workflow's own token, read only; it runs no code of the pull request but the gate's
-# own script on the base branch (or, the first time, the pull request's copy of it).
+# Outside code: one pinned checkout action (the one the other workflows use), Python's standard library and
+# the runner's own `gh`.
 #
 # The job's waiting is bounded: it gives up and fails after 340 minutes (the job's limit is 355). Each new
-# event on a pull request cancels the earlier run of this workflow.
+# event on a pull request cancels the earlier run of this workflow. It reads about 30 requests an hour while
+# it waits (the token's limit is 1000 an hour for the whole repository); the run prints its count.
 
 on:
-  pull_request:
+  pull_request_target:
     branches: [main]
     types: [opened, reopened, synchronize, edited, ready_for_review, labeled, unlabeled]
   merge_group:
@@ -50,29 +57,15 @@ concurrency:
 jobs:
   gate:
     name: All checks pass
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request_target'
     runs-on: ubuntu-latest
     timeout-minutes: 355
     steps:
+      # No `ref`: the default for this event is the base branch, which is the point.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          sparse-checkout: tools/always-gate
           persist-credentials: false
-      - name: Take the gate's script from the base branch
-        env:
-          BASE_REF: ${{ github.base_ref }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/trusted"
-          git fetch --quiet --depth=1 origin "$BASE_SHA"
-          if git cat-file -e "FETCH_HEAD:tools/always-gate/gate.py" 2>/dev/null; then
-            git show "FETCH_HEAD:tools/always-gate/gate.py" > "$RUNNER_TEMP/trusted/gate.py"
-            echo "The gate is the one on $BASE_REF."
-          else
-            cp tools/always-gate/gate.py "$RUNNER_TEMP/trusted/gate.py"
-            echo "::notice::$BASE_REF has no gate script yet, so this run uses the pull request's own copy."
-          fi
       - name: Wait for every other check of this commit
         env:
           GH_TOKEN: ${{ github.token }}
@@ -81,18 +74,5 @@ jobs:
           RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
-          python3 -I "$RUNNER_TEMP/trusted/gate.py" --repo "$REPO" --sha "$HEAD_SHA" --run-id "$RUN_ID" \
+          python3 -I tools/always-gate/gate.py --repo "$REPO" --sha "$HEAD_SHA" --run-id "$RUN_ID" \
             --job "All checks pass" --settle 90 --poll 30 --max-wait 20400 --summary "$GITHUB_STEP_SUMMARY"
-
-  tests:
-    name: The gate's own tests
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          persist-credentials: false
-      - name: Known good and known bad sets of checks
-        run: python3 -I tools/always-gate/tests/test_gate.py

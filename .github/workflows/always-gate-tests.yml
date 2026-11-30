@@ -1,0 +1,33 @@
+name: All checks gate tests
+
+# The tests of the always-run gate (tools/always-gate/tests, piece A120). They run on the pull request's own
+# code, so they are a workflow of their own with no secret and a read-only token, apart from the gate itself
+# (always-gate.yml), which runs only code from main. Only a change to the gate starts them, and the gate waits
+# for them like for any other check that ran.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "tools/always-gate/**"
+      - ".github/workflows/always-gate.yml"
+      - ".github/workflows/always-gate-tests.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: all-checks-tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: The gate's own tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Known good and known bad sets of checks
+        run: python3 -I tools/always-gate/tests/test_gate.py
