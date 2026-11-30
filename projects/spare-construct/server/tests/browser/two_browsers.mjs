@@ -7430,11 +7430,12 @@ await anna.routeWebSocket(/\/ws\//, (ws) => {
   });
   ws.onMessage((message) => server.send(message));
 });
-// Her page connects again, through the route.
-await anna.evaluate(() => window.spare.socket.close());
-await anna.waitForFunction(() => !window.spare.connected);
-await anna.waitForFunction(() => window.spare.connected);
+// A route takes the sockets of documents loaded after it is set: her page loads again, and its
+// socket goes through the route.
+await anna.reload();
+await anna.waitForSelector('html[data-stack="ready"]');
 await anna.waitForSelector('#saved[data-state="live"]');
+check(plToPage !== null, "Anna's page loads again, and its socket goes through the test's route");
 for (const page of [anna, ben]) {
   await page.keyboard.press('Escape');
   await page.click('#browser [data-act="view"][data-a="l2"]');
@@ -7446,14 +7447,16 @@ const plWall = await box(anna, 'W-201');
 plHolding = true;
 await anna.mouse.click(plWall.x + plWall.width / 2, plWall.y + plWall.height / 2);
 await anna.waitForSelector('#pv-side input[data-key="room-bounding"]');
+await shot(anna, 'anna-pick-let-go');
 await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
 const plBefore = await anna.evaluate(() => ({
   claimed: window.spare.claims.has('W-201'),
-  asked: window.spare.pending.filter((edit) => edit.args?.element === 'W-201').map((edit) => edit.cmd),
+  asked: window.spare.pending.map((edit) => `${edit.cmd} ${edit.args?.element ?? ''}`.trim()),
+  said: document.getElementById('toast-m')?.textContent ?? '',
 }));
 check(
-  !plBefore.claimed && plBefore.asked.includes('element.claim'),
-  `Anna picks the wall and clicks off before her page has heard back about her claim (her page holds it claimed: ${plBefore.claimed}; asked for: ${plBefore.asked.join(', ')})`,
+  !plBefore.claimed && plBefore.asked.includes('element.claim W-201'),
+  `Anna picks the wall and clicks off before her page has heard back about her claim (her page holds it claimed: ${plBefore.claimed}; waiting: ${plBefore.asked.join(', ') || 'nothing'}; it said: ${plBefore.said || 'nothing'})`,
 );
 // What was held comes, in its order, and then each message as it comes.
 plHolding = false;
