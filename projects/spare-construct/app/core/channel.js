@@ -89,6 +89,7 @@ function receive(message, got) {
 async function turnBack(counter, reason) {
   const edit = C.pending.find((e) => e.counter === counter);
   C.pending = C.pending.filter((e) => e.counter !== counter);
+  claiming.delete(counter);
   say(reason);
   refused(counter, reason);
   // The first time this page's own edit is turned back, every failures entry is told (register.failures).
@@ -119,7 +120,10 @@ function apply(entry, sent, got) {
     if (mine) turnBack(entry.counter, entry.failed);
     return;
   }
-  if (mine) done(entry.counter);
+  if (mine) {
+    claiming.delete(entry.counter);
+    done(entry.counter);
+  }
   if (!mine && fresh) C.arriving.push({ ...entry, arrived_ms: Date.now(), sent_ms: sent, got_ms: got });
   const into = entry.target === C.model?.id ? C.elements : C.linked.get(entry.target);
   if (!into) return;
@@ -288,12 +292,23 @@ function edit(cmd, args) {
     author_ms: Date.now(),
   };
   C.pending.push(message);
+  if (cmd === 'element.claim') claiming.set(message.counter, args.element);
   send(message);
   return message.counter;
 }
 
+// The claims this page has asked for whose entry has not come back yet, each held by the counter
+// of its own request (a claim of one element can be asked for again and again: a pick, a let go
+// and a pick of it at once). Letting go of one sends its release all the same: the server takes a
+// person's edits in the order they were sent, so the release comes after the claim, and a pick
+// let go of at once leaves no claim behind (Anna picked a curtain wall and clicked off before
+// her claim came back: her page sent no release, and Ben's page showed the wall claimed by her
+// until the claim ran out). A request's own answer, its entry or its turning back, takes only
+// its own mark off, so the answer to an earlier claim of the element never hides a later one.
+const claiming = new Map();
+
 function letGo(id) {
-  if (id && !C.readOnly && C.claims.get(id)?.person === C.me.person.id) {
+  if (id && !C.readOnly && (C.claims.get(id)?.person === C.me.person.id || [...claiming.values()].includes(id))) {
     edit('element.release', { element: id });
   }
 }
