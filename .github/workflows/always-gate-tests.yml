@@ -1,10 +1,11 @@
-name: All checks gate tests
+name: Tests of the gate
 
 # The tests of the always-run gate (tools/always-gate/tests, piece A120). They run on the pull request's own
 # code, so they are a workflow of their own with no secret and a read-only token, apart from the gate itself
 # (always-gate.yml), which runs only code from main. A change to the gate or to any workflow file starts them (they
-# read the workflow files to check the gate's list of the workflows that run on every pull request), and the
-# gate waits for them like for any other check that ran.
+# read the workflow files to check the gate's list of the workflows that run on every pull request, and that its
+# trigger names every workflow), and the gate judges them like any other check that ran. This name must not begin
+# with G (see the gate's workflow_run list): finishing this workflow must judge the commit.
 
 on:
   pull_request:

@@ -1,81 +1,121 @@
-name: All checks gate
+name: Gate - all checks
 
-# One job, `All checks pass`, that runs on every pull request into main and passes only when every other
-# check that ran on the pull request's head commit has passed (piece A120, issue #1441, plan job 16.2).
-# It waits for the others: it does not pass while any workflow run, job or status of the commit is still
-# going, nor in the first moments after the pull request is opened or pushed to, before every workflow
-# has started (it waits until nothing new has appeared for 90 seconds). A failed check fails it at once.
-# It reads what ran, so a workflow that a path filter or a label kept away is not waited for, and a workflow
-# added later is covered with no edit here. The workflows that run on every pull request are listed in
-# tools/always-gate/required.json (the base branch's copy): each must have run and passed, so a pull request
-# cannot make them vanish; zero checks is a failure. Which results count, and how a
-# cancelled duplicate or a test guard failure replaced by a newer run is read, is in
-# tools/always-gate/gate.py (the same rules as the script that lands a green pull request, a little stricter
-# about what is newer). The script's own tests are in always-gate-tests.yml, a workflow like any other, which
-# the gate waits for like any other.
+# Sets the commit status `All checks pass` on the head commit of every pull request into main: success when every
+# other check that ran on it has passed, failure when one failed (or a workflow that must run on every pull request
+# did not), pending until then (piece A120, issue #1441, plan job 16.2). Making that status required on main is the
+# owner's setting in the repository's rules; nothing here changes a setting.
 #
-# A pull request cannot change this gate. The workflow runs on `pull_request_target`: GitHub runs the
-# workflow file and the script as they are on the pull request's BASE branch (main), never the pull
-# request's copies. The job checks out the base branch only, never the pull request's code, and runs none
-# of it; the only things taken from the pull request are the commit's name (to read its checks) and the
-# event's own numbers. The token is read only (contents, actions, checks, statuses) and the job uses no
-# secret. A pull request that edits this file or the script changes nothing about its own gate; the edit
-# takes effect once it is on main. Consequence for the pull request that adds the gate: no gate runs on it,
-# because main has none yet; it starts once this file is on main. Do not add a step that checks out
-# `github.event.pull_request.head` or runs anything from it (a test in tools/always-gate/tests reads this
-# file and fails if the checkout names a ref or a write permission appears).
+# It is event driven and never waits. It judges the commit once when
+#   - a pull request into main is opened, pushed to, reopened, edited, labelled or made ready (it sets the status
+#     pending, judges, and judges once more when the grace time for a required workflow to appear is over: the jobs
+#     `judge` and `late`), and
+#   - ANY other workflow finishes (`workflow_run`; the pattern list below is every name but this workflow's: it must
+#     not start itself, and a test reads the workflow files and fails when a name is neither matched nor this one).
+# Then it finds the open pull requests into main whose head is that commit and judges it. A workflow that takes an
+# hour is judged again when it finishes; nothing polls; no job runs for more than a few minutes. A closed pull request
+# is not judged. Two pull requests on one commit share the status. The rules, and the required list
+# (tools/always-gate/required.json), are in tools/always-gate/gate.py.
 #
-# Making `All checks pass` a required check on main is the owner's setting in the repository's rules; nothing
-# here changes a setting. Until then it is only a check that shows on the pull request.
+# A pull request cannot change this gate. Both triggers run the workflow file and the script as they are on main
+# (`pull_request_target` and `workflow_run` use the base repository's default branch), the job checks out main only
+# (no `ref`), runs no code of the pull request, and no text of a pull request is put in a shell command: values
+# reach the script through `env:` as data (a commit name, a number, the finished run's conclusion and event). The
+# token can read the repository, actions, checks and pull requests, and write commit statuses, nothing else; the job
+# uses no secret. A pull request that edits this file or the script changes nothing about its own gate; the edit takes
+# effect once it is on main. A test reads this file and fails when the checkout names a ref, a `run:` step holds an
+# expression, the permissions change, or the event types change.
 #
-# Runs again on every push, reopen, body edit, label change and ready-for-review, so a check that a label
-# starts (a workflow that reads the label) is waited for too. A check that is re-run by hand does not start
-# the gate: re-run the gate after it. In GitHub's merge queue the job is skipped, which counts as passed, as
-# in the test guard's workflow, because the pull request was judged when it was pushed.
+# IT ONLY STARTS WORKING ONCE THIS FILE IS ON MAIN: both triggers read the workflow from the default branch, so no gate
+# runs on the pull request that adds it. Not checked before that: that the pattern list (glob patterns, documented for
+# `workflows`) matches every workflow name, that a finished run's commit is found for a pull request from a fork.
 #
-# Outside code: one pinned checkout action (the one the other workflows use), Python's standard library and
-# the runner's own `gh`.
+# In GitHub's merge queue the status is set to success on the queue's commit when a workflow of the queue finishes (the
+# pull request was judged when it was pushed). A check that is re-run judges again when the re-run finishes.
 #
-# The job's waiting is bounded: it gives up and fails after 340 minutes (the job's limit is 355). Each new
-# event on a pull request cancels the earlier run of this workflow. It reads about 36 requests in the first
-# hour and 12 an hour after while it waits (the token's limit is 1000 an hour for the whole repository, shared by
-# every pull request); the run prints its count.
+# Outside code: one pinned checkout action (the one the other workflows use), Python's standard library and the runner's
+# own `gh`.
 
 on:
   pull_request_target:
     branches: [main]
-    types: [opened, reopened, synchronize, edited, ready_for_review, labeled, unlabeled]
-  merge_group:
+    types: [opened, synchronize, reopened, edited, labeled, ready_for_review]
+  workflow_run:
+    # Every workflow name except this one (which begins with G): see the test that reads the workflow files.
+    workflows: ["[A-F]*", "[H-Z]*", "[a-z]*", "[0-9]*"]
+    types: [completed]
 
 permissions:
   contents: read
   actions: read
   checks: read
-  statuses: read
-
-concurrency:
-  group: all-checks-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  pull-requests: read
+  statuses: write
 
 jobs:
-  gate:
-    name: All checks pass
-    if: github.event_name == 'pull_request_target'
+  judge:
+    name: Judge the checks
+    if: github.event_name == 'pull_request_target' || github.event.workflow_run.name != 'Gate - all checks'
     runs-on: ubuntu-latest
-    timeout-minutes: 355
+    timeout-minutes: 15
+    concurrency:
+      group: all-checks-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
+      cancel-in-progress: false
     steps:
-      # No `ref`: the default for this event is the base branch, which is the point.
+      # No `ref`: the default for these events is the default branch (main), which is the point.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: tools/always-gate
           persist-credentials: false
-      - name: Wait for every other check of this commit
+      - name: Judge the checks of this commit
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           RUN_ID: ${{ github.run_id }}
+          BASE: main
+          SHA: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
+          PR: ${{ github.event.pull_request.number }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
         run: |
           set -euo pipefail
-          python3 -I tools/always-gate/gate.py --repo "$REPO" --sha "$HEAD_SHA" --run-id "$RUN_ID" \
-            --job "All checks pass" --settle 90 --poll 30 --max-wait 20400 --summary "$GITHUB_STEP_SUMMARY"
+          python3 -I tools/always-gate/gate.py --repo "$REPO" --sha "$SHA" --run-id "$RUN_ID" --base "$BASE" \
+            --pr "$PR" --conclusion "$CONCLUSION" --run-event "$RUN_EVENT" --summary "$GITHUB_STEP_SUMMARY"
+
+  grace:
+    name: Wait out the grace time
+    if: github.event_name == 'pull_request_target'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: all-checks-grace-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    steps:
+      # A required workflow that is never created raises no event of its own: judge once more when the time to create it is over.
+      - run: sleep 630
+
+  late:
+    name: Judge the checks again
+    needs: grace
+    if: github.event_name == 'pull_request_target'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: all-checks-${{ github.event.pull_request.head.sha }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: tools/always-gate
+          persist-credentials: false
+      - name: Judge the checks of this commit, the grace time being over
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          BASE: main
+          SHA: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          python3 -I tools/always-gate/gate.py --repo "$REPO" --sha "$SHA" --run-id "$RUN_ID" --base "$BASE" \
+            --pr "$PR" --late --summary "$GITHUB_STEP_SUMMARY"
