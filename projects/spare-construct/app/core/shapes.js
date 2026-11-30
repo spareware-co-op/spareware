@@ -145,7 +145,8 @@ function fillAgain(model, into) {
  * back, so a burst of entries (a drag sends one per move, and each has every element that reads
  * records filled again) costs each piece two asks, not one per entry: otherwise the browser
  * queues an ask per entry per element and the last one, the one that is kept, waits behind
- * them all.
+ * them all. An ask that fails (its build or the server's stored shape throws) still lets the
+ * newer ask run.
  */
 async function refill(model, into, id, piece) {
   piece.stale = true;
@@ -157,7 +158,17 @@ async function refill(model, into, id, piece) {
       const asked = piece.asked;
       const fill = await fillOf(model, piece.el);
       if (into.get(id) !== piece || piece.asked !== asked) continue;
-      const answer = await shapeFor(model, piece.el, into, fill);
+      let answer;
+      try {
+        answer = await shapeFor(model, piece.el, into, fill);
+      } catch (error) {
+        // An ask that fails is no reason to drop a newer one: it runs. With none newer, the error
+        // goes up, and the piece stays stale (not compared) until an entry asks again. A piece
+        // that has gone from the page has nothing to ask for.
+        if (into.get(id) !== piece) return;
+        if (piece.asked !== asked) continue;
+        throw error;
+      }
       if (into.get(id) !== piece || piece.asked !== asked) continue;
       Object.assign(piece, { shape: undefined, failed: undefined }, answer, { fill, stale: false, settled: asked });
       seatNote(id, fill);

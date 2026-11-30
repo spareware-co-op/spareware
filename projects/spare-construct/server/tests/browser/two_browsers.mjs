@@ -7469,5 +7469,66 @@ pass("and Anna's page tags it so too");
 await ben.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
 await ben.waitForFunction(() => !window.spare.claims.has('W-205'));
 }
+
+console.log('\n   A shape that cannot be had lets the next ask run');
+// A piece is asked for again by each entry, one ask out at a time; an entry applied while the ask
+// is out has it ask once more when it comes back. If the ask fails (here the server's stored shape
+// for the wall comes back with an error), the newer ask must still run: it was dropped, and the wall
+// stayed stale, not compared, until some later entry asked again. The page is a viewer's, which
+// cannot build and asks the server for stored shapes; it is held at its first ask for the wall's
+// shape while Anna drags the partition, and let go with an error once every entry has reached it.
+{
+const rfViewer = await signIn('anna', '**/shapes/**');
+check(await rfViewer.evaluate(() => window.spare.viewing), 'a page that cannot build shapes loads, and asks the server for the shapes it draws');
+for (const page of [anna, rfViewer]) {
+  await page.keyboard.press('Escape');
+  await page.click('#browser [data-act="view"][data-a="l2"]');
+  await page.waitForSelector('#pv-canvas g.element[data-id="W-205"]');
+}
+let rfAsks = 0;
+let rfLetGo = () => {};
+const rfHeld = new Promise((done) => {
+  rfLetGo = done;
+});
+await rfViewer.route(/\/shape\/W-205\?/, async (route) => {
+  rfAsks += 1;
+  if (rfAsks > 1) {
+    await route.continue();
+    return;
+  }
+  await rfHeld;
+  await route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"the shape cannot be had"}' });
+});
+await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+await drag(anna, 'W-205', 25, 0);
+await anna.mouse.up();
+await anna.waitForFunction(() => window.spare.pending.length === 0);
+const rfHead = await anna.evaluate(() => fetch('/api/projects/example-1').then((r) => r.json()).then((project) => project.head));
+await rfViewer.waitForFunction((head) => window.spare.head >= head, rfHead);
+const rfWhile = await rfViewer.evaluate(() => {
+  const piece = window.spare.elements.get('W-205');
+  return { filling: piece.filling, stale: piece.stale, asked: piece.asked };
+});
+check(
+  rfAsks === 1 && rfWhile.filling && rfWhile.stale && rfWhile.asked > 1,
+  `the page's first ask for the wall's shape is out, and entries since have moved its ask on (asks sent: ${rfAsks}; filling: ${rfWhile.filling}; asked: ${rfWhile.asked})`,
+);
+rfLetGo();
+let rfAfter = null;
+for (let tries = 0; tries < 300 && !(rfAfter && !rfAfter.filling); tries += 1) {
+  rfAfter = await rfViewer.evaluate(() => {
+    const piece = window.spare.elements.get('W-205');
+    return { filling: piece.filling, stale: piece.stale };
+  });
+  if (rfAfter.filling) await rfViewer.waitForTimeout(100);
+}
+check(
+  rfAsks > 1 && !rfAfter.stale,
+  `the first ask fails with an error, and the newer ask runs: the wall's shape is asked for again and the wall is no longer stale (asks sent: ${rfAsks}; stale: ${rfAfter.stale})`,
+);
+await rfViewer.context().close();
+await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+await anna.waitForFunction(() => !window.spare.claims.has('W-205'));
+}
 await browser.close();
 console.log('\nThe browser checks passed.');
