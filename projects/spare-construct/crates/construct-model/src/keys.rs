@@ -53,6 +53,19 @@ pub enum Place {
         /// The element that touches it.
         element: Id,
     },
+    /// Which elements of a document name a display in their built row, so the display route
+    /// answers a hash from the rows of that display alone and not from a scan of the whole model.
+    /// Derived: written and deleted in the transaction that writes and deletes the built row.
+    Shown {
+        /// The project.
+        project: Id,
+        /// The document the element is in.
+        document: Id,
+        /// The display, by content ID.
+        display: Id,
+        /// The element whose built row names it.
+        element: Id,
+    },
     /// Which elements of a document are of a kind, whether or not they have a shape, so a page
     /// that works on one kind (Workshop's parts) finds them without a place in the plan. Derived.
     Kind {
@@ -214,6 +227,15 @@ impl Place {
                 let parts = [document.as_str(), level.as_str(), &x, &y, element.as_str()];
                 in_project(project).table("area", &parts)
             }
+            Self::Shown {
+                project,
+                document,
+                display,
+                element,
+            } => {
+                let parts = [document.as_str(), display.as_str(), element.as_str()];
+                in_project(project).table("shown", &parts)
+            }
             Self::Kind {
                 project,
                 document,
@@ -342,6 +364,12 @@ impl Place {
                 y: number(y)?,
                 element: id(element)?,
             },
+            ["shown", document, display, element] => Self::Shown {
+                project,
+                document: id(document)?,
+                display: id(display)?,
+                element: id(element)?,
+            },
             ["kind", document, kind, element] => Self::Kind {
                 project,
                 document: id(document)?,
@@ -400,6 +428,17 @@ pub mod list {
     pub fn built(project: &Id, document: &Id) -> Prefix {
         in_project(project).table_prefix("built", &[document.as_str()])
     }
+    /// The elements of a document whose built rows name one display.
+    #[must_use]
+    pub fn shown(project: &Id, document: &Id, display: &Id) -> Prefix {
+        in_project(project).table_prefix("shown", &[document.as_str(), display.as_str()])
+    }
+    /// Every display index row of a document: one for each element and display its built row
+    /// names.
+    #[must_use]
+    pub fn shown_in(project: &Id, document: &Id) -> Prefix {
+        in_project(project).table_prefix("shown", &[document.as_str()])
+    }
     /// The elements of a document of one kind.
     #[must_use]
     pub fn kind(project: &Id, document: &Id, kind: &Id) -> Prefix {
@@ -413,8 +452,8 @@ pub mod list {
     }
     /// Every derived table of a project.
     #[must_use]
-    pub fn derived(project: &Id) -> [Prefix; 6] {
-        ["body", "display", "built", "area", "kind", "reads"]
+    pub fn derived(project: &Id) -> [Prefix; 7] {
+        ["body", "display", "built", "area", "shown", "kind", "reads"]
             .map(|name| in_project(project).table_prefix(name, &[]))
     }
     /// Every model of a project.
@@ -506,6 +545,36 @@ mod tests {
         assert_eq!(Place::parse(&key("p:x/area/m/-1/-7/0/e")), None);
         let old = Place::parse(&key("p:x/area/m/1/0/0/e"));
         assert!(matches!(old, Some(Place::Area { level, .. }) if level.as_str() == "1"));
+    }
+
+    #[test]
+    fn a_display_index_row_lists_under_its_display_and_its_document() {
+        let i = |text: &str| Id::parse(text).unwrap();
+        let place = Place::Shown {
+            project: i("p"),
+            document: i("m"),
+            display: i("d1"),
+            element: i("W-1"),
+        };
+        assert_eq!(place.key().as_str(), "p:p/shown/m/d1/W-1");
+        assert_eq!(Place::parse(&place.key()), Some(place.clone()));
+        let within = |(start, end): (Vec<u8>, Vec<u8>)| {
+            place.key().as_bytes() >= &start[..] && place.key().as_bytes() < &end[..]
+        };
+        assert!(within(list::shown(&i("p"), &i("m"), &i("d1")).bounds()));
+        assert!(within(list::shown_in(&i("p"), &i("m")).bounds()));
+        // Another display, even one whose name runs on from this one's, and another document are
+        // other lists.
+        assert!(!within(list::shown(&i("p"), &i("m"), &i("d")).bounds()));
+        assert!(!within(list::shown(&i("p"), &i("m"), &i("d10")).bounds()));
+        assert!(!within(list::shown_in(&i("p"), &i("m2")).bounds()));
+        // The table is one of the derived ones, so a rebuild clears it.
+        let (start, end) = list::derived(&i("p"))
+            .into_iter()
+            .map(|prefix| prefix.bounds())
+            .find(|(start, _)| start.starts_with(b"p:p/shown/"))
+            .expect("shown is derived");
+        assert!(place.key().as_bytes() >= &start[..] && place.key().as_bytes() < &end[..]);
     }
 
     #[test]

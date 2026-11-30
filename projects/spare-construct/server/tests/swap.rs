@@ -110,8 +110,11 @@ fn layout(store: &Memory) -> BTreeSet<String> {
     let mut tables = BTreeSet::new();
     for key in store.keys() {
         let parts: Vec<&str> = key.split('/').collect();
+        // The display index (`shown`) is keyed by the displays' hashes, and which elements have a
+        // display at all is the generator's to say (this one cannot build a grid line, which has
+        // no side, so its row names none), so the index goes with the displays.
         let keep = match parts.get(1) {
-            Some(&"body" | &"display" | &"area" | &"client" | &"log") => 2,
+            Some(&"body" | &"display" | &"shown" | &"area" | &"client" | &"log") => 2,
             _ => parts.len(),
         };
         tables.insert(parts[..keep].join("/"));

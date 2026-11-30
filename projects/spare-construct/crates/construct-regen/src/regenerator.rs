@@ -2,7 +2,8 @@
 //! leaves regeneration to this, as note A05 says, so a slow rebuild never holds up the log.
 //!
 //! Everything written here is derived: bodies and display records under their content IDs, what
-//! each element built to, the area index, each document's elements listed by kind, and which
+//! each element built to, the area index, the display index ([`crate::display_index`]), each
+//! document's elements listed by kind, and which
 //! elements build from parameter values. It isn't in any log, because the log can make it again. [`Regenerator::rebuild`] does exactly that, and
 //! the tests check it gives the same bytes.
 //!
@@ -89,6 +90,7 @@
 //! for the next pass, which takes them only where regeneration still stands where this one left
 //! it ([`Kept`]). So the work of an entry follows what it touches, not the size of the model.
 
+use crate::display_index;
 use crate::hosting::{self, Hosting};
 use crate::joins;
 use crate::levels;
@@ -920,6 +922,11 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
                 txn.delete(cell.key()).await?;
             }
         }
+        // The display index goes with the row it lists: out here, and in again where the row is
+        // written below, so every path out of this function leaves the two in step.
+        if let Some(old) = &old {
+            display_index::clear(txn, project, document, element_id, old).await?;
+        }
         // Records are never deleted, so the old one still says what kind it was. A record with no
         // shape has no built row, so the change's own `before` names it.
         let mut old_host = None;
@@ -1099,6 +1106,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
             result,
         };
         txn.put(place.key(), to_row(&row)?).await?;
+        display_index::write(txn, project, document, element_id, &row).await?;
         let mut hosts: Vec<Id> = old_host.into_iter().chain(new_host).collect();
         hosts.dedup();
         if was_shaft || is_shaft_record(&element) {

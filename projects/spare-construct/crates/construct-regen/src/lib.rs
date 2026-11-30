@@ -74,6 +74,8 @@
 //!   and worked out again only when one of them changed.
 //! - [`pass_plan`]: each document's walls and rooms as a pass of the regenerator reads them, read
 //!   once and kept in step with what the pass writes, and kept between passes.
+//! - [`display_index`]: which elements of a document name a display, written and deleted with
+//!   their built rows (piece A119), so the display route reads one display's rows, not the model's.
 //!
 //! - [`curtain_plan`]: a curtain wall (`wall.curtain`, job 14.1) in plan: every panel and mullion
 //!   a quadrilateral on the kernel's grid rising between two heights, and every door panel where
@@ -119,6 +121,8 @@ pub mod curtain_plan;
 #[cfg(feature = "server")]
 pub mod curtains;
 pub mod datum;
+#[cfg(feature = "server")]
+pub mod display_index;
 pub mod families;
 pub mod flat;
 pub mod floor_plan;

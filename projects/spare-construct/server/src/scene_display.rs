@@ -12,10 +12,16 @@
 //! The route therefore answers only a hash that one of the named model's own built rows refers to
 //! (the same rule as `/record/<hash>`, which refuses another model's record, and `/shape/<id>`,
 //! which is by element): a reader of one model who names a display of another model, or a hash
-//! nothing is stored under, gets the same [`Refusal::NotFound`]. This reads the model's built rows
-//! (one scan, as the cells route does for its cells) before it reads the display.
+//! nothing is stored under, gets the same [`Refusal::NotFound`].
 //!
-//! Depends on [`crate::service`] and construct-model's rows. Not interim.
+//! It asks the display index (piece A119, [`construct_regen::display_index`]), which the
+//! regenerator keeps with the built rows in the same transaction, so it reads the rows of that
+//! display alone and never the model's built rows: a request costs as many small rows as there are
+//! elements sharing the display, and a browser's requests for a whole model cost one read of each
+//! element's displays between them, where scanning the built rows made each request cost the whole
+//! model. A project built before the index existed has none: `spare-server regenerate` makes it.
+//!
+//! Depends on [`crate::service`] and construct-regen's display index. Not interim.
 
 use crate::http::{ApiError, FOREVER, Me, Shared, id};
 use crate::service::{Refusal, Service};
@@ -25,10 +31,11 @@ use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use construct_api::cloud::Target;
-use construct_model::keys::{Place, list};
-use construct_model::rows::{BuiltElement, BuiltResult, Stored};
+use construct_model::keys::Place;
+use construct_model::rows::Stored;
+use construct_regen::display_index;
 use kit_core::Id;
-use kit_store::{FileStore, Kv, read_row, scan_rows};
+use kit_store::{FileStore, Kv, read_row};
 
 impl<K: Kv, F: FileStore> Service<K, F> {
     /// The bytes of the display named `hash`.
@@ -36,9 +43,9 @@ impl<K: Kv, F: FileStore> Service<K, F> {
     /// # Errors
     ///
     /// A [`Refusal`] when this person may not read the model, or the store fails or the bytes do
-    /// not match their hash; [`Refusal::NotFound`] when no built row of this model refers to
-    /// `hash` (whether the hash is stored for another model or for none), or no display is
-    /// stored under it.
+    /// not match their hash; [`Refusal::NotFound`] when the display index lists no element of this
+    /// model for `hash` (whether the hash is stored for another model or for none), or no display
+    /// is stored under it.
     pub async fn scene_display(
         &self,
         person: &Id,
@@ -50,15 +57,7 @@ impl<K: Kv, F: FileStore> Service<K, F> {
             .await?;
         let mut snapshot = self.kv.snapshot().await?;
         // A reader of one model must not reach another model's displays by naming a hash.
-        let built: Vec<BuiltElement> =
-            scan_rows(&mut snapshot, &list::built(project, model)).await?;
-        let named = built.iter().any(|row| match &row.result {
-            BuiltResult::Shape { displays, .. } => {
-                displays.iter().any(|display| display.id == *hash)
-            }
-            BuiltResult::Failed { .. } => false,
-        });
-        if !named {
+        if !display_index::names(&mut snapshot, project, model, hash).await? {
             return Err(Refusal::NotFound);
         }
         let place = Place::Display {
