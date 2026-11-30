@@ -1,9 +1,12 @@
 // The 3D viewport, loaded only when the view opens.
 
 import { late } from './late.js';
+import { entries, register } from './registry.js';
 import { C } from './state.js';
-import { placementOf } from './shapes.js';
 import { propertiesPalette } from './plan.js';
+
+// The model closing takes its elements out of the 3D view's store, if the view was ever opened.
+register.models({ id: 'view3d', order: 90, forget: () => C.three?.forget() });
 
 // --- The 3D viewport: three.js, loaded only when this view opens ---
 
@@ -23,6 +26,8 @@ async function startThree() {
   const THREE = await import('three');
   const { OrbitControls } = await import('three/addons/controls/OrbitControls.js');
   const { elementMeshes } = await import('/view3d.js');
+  const { measure } = await import('./view3d/measure.js');
+  await import('./view3d/index.js'); // the 3D view's own files (their feeders register themselves)
   const box = $('#iso-canvas');
   const tokens = getComputedStyle(document.documentElement);
   const colour = (name) => new THREE.Color(tokens.getPropertyValue(name).trim());
@@ -64,27 +69,43 @@ async function startThree() {
   // was open, the 3D view shown or not, and a frame opened in this page (Workshop) shares its
   // main thread: with the drawing done in software, as a browser without a graphics processor does
   // it, the loop held that thread for seconds at a time.
+  // What changed in the model is fed to the store in that same frame, and only if the view is shown:
+  // while it is hidden a change is only noted (`stale`), and the one frame that shows the view feeds
+  // every change since. The store writes only what differs (core/view3d/store.js).
+  const shown = () => renderer.domElement.isConnected && renderer.domElement.offsetParent !== null;
   let asked = false;
+  let stale = false;
+  let feeds = 0;
   const draw = () => {
     if (asked) return;
     asked = true;
     requestAnimationFrame(() => {
       asked = false;
-      if (renderer.domElement.isConnected && renderer.domElement.offsetParent !== null) renderer.render(scene, camera);
+      if (!shown()) return;
+      if (stale) {
+        stale = false;
+        feeds += 1;
+        for (const feeder of entries('feeders3d')) feeder.feed(meshes.store);
+      }
+      renderer.render(scene, camera);
     });
   };
   controls.addEventListener('change', draw);
   C.three = {
     update() {
-      late.seatFamilies();
-      // Each where it sits: a hosted door on its wall (placementOf).
-      const placed = [...C.elements.values()].filter((piece) => !late.isRoom(piece.el)).map((piece) => ({
-        ...piece,
-        el: { ...piece.el, placement: placementOf(piece.el) },
-      }));
-      meshes.update(placed);
+      stale = true;
       draw();
     },
+    // The model closed: what each feeder put in the store is taken out.
+    forget() {
+      for (const feeder of entries('feeders3d')) feeder.forget?.(meshes.store);
+      stale = false;
+      draw();
+    },
+    store: meshes.store,
+    // What is held and what the last change wrote (core/view3d/measure.js), and how often the
+    // store was fed: the two-browser test reads it.
+    stats: () => ({ ...measure(meshes.store, renderer), feeds }),
   };
   C.three.update();
 }

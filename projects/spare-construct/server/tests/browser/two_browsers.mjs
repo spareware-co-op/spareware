@@ -369,6 +369,43 @@ check(
   `the first 3D picture faces the model: what is drawn has its middle at ${(pictureMiddle.x * 100).toFixed(0)}% across and ${(pictureMiddle.y * 100).toFixed(0)}% down the view, within 15% of the middle (it spans x ${firstPicture.left} to ${firstPicture.right} of ${firstPicture.width}, y ${firstPicture.top} to ${firstPicture.bottom} of ${firstPicture.height}, against ${firstPicture.background})`,
 );
 
+// The 3D view keeps what is on the card and writes only what changed (piece A116, the scene store in
+// app/core/view3d/store.js). It holds the elements the plan holds, an update with nothing changed
+// writes nothing, and nothing is fed to it while the view is hidden: a change made then is applied
+// by the one frame that shows the view again.
+const held3d = await anna.evaluate(() => window.spare.three.stats());
+check(
+  held3d.elements > 0 && held3d.batches > 0 && held3d.instances >= held3d.elements && held3d.drawn.calls > 0,
+  `the 3D view holds ${held3d.elements} elements as ${held3d.instances} slots in ${held3d.batches} batches, and drew ${held3d.drawn.calls} calls`,
+);
+await anna.evaluate(() => window.spare.three.update());
+await anna.waitForFunction(
+  (feeds) => {
+    const now = window.spare.three.stats();
+    return now.feeds > feeds && now.last.elements === 0 && now.last.matrices === 0 && now.last.instancesAdded === 0;
+  },
+  held3d.feeds,
+);
+pass('an update with nothing changed writes nothing to the 3D view');
+const aFrame = () => anna.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+await anna.click('#browser [data-act="view"][data-a="l1"]');
+await anna.waitForSelector('#pv-canvas');
+const fedBefore = (await anna.evaluate(() => window.spare.three.stats())).feeds;
+await anna.evaluate(() => window.spare.three.update());
+await aFrame();
+check((await anna.evaluate(() => window.spare.three.stats())).feeds === fedBefore, 'while the plan is shown, a change asked of the 3D view is only noted: the store is not fed');
+await anna.click('#browser [data-act="go"][data-a="3d"]');
+await anna.waitForFunction((feeds) => window.spare.three.stats().feeds === feeds + 1, fedBefore);
+pass('and the frame that shows the 3D view again feeds it once');
+// The store's own checks (view3d_store_checks.mjs: what it writes for a move, a new shape, a dropped
+// element, growing, packing and a far origin), run in Anna's page against its own three.js and view3d.js.
+const { storeChecks } = await import('./view3d_store_checks.mjs');
+const storeResults = await anna.evaluate(
+  `(async () => { const THREE = await import('three'); const { elementMeshes } = await import('/view3d.js'); return (${storeChecks.toString()})(THREE, elementMeshes); })()`,
+);
+check(storeResults.length > 20, `the 3D store's own checks ran in the page (${storeResults.length} of them)`);
+for (const { ok, label } of storeResults) check(ok, `the 3D store: ${label}`);
+
 console.log('\n   Shapes built here and on the server');
 await ben.waitForFunction(() => window.spare.checked > 0, null, { timeout: 15000 });
 const compared = await ben.evaluate(() => ({

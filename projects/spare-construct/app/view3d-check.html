@@ -3,7 +3,10 @@
   A check of the 3D view, not part of the app: it draws the same elements with the view as it was
   before piece A20 (one mesh per element, written out below) and with view3d.js, and prints the
   draw calls the GPU was asked for, the triangles, the time to build the meshes and how many pixels
-  differ. The shapes are real: built by app/pkg from the seed's recipes. Serve this folder with any
+  differ. Then it moves one wall 50 mm, draws both again, and prints the same for that change: the
+  time each took to update, how many matrices the scene store wrote (one), and how many pixels differ
+  (none). A last case puts the block 50 km from zero and compares both views with the block at zero.
+  The shapes are real: built by app/pkg from the seed's recipes. Serve this folder with any
   static server (for example `python -m http.server` in app/) and open view3d-check.html.
 -->
 <html lang="en">
@@ -180,12 +183,20 @@ const cases = [
   ['Seeded arch model, level 1 (what the app opens)', archFloor(1), { camera: [-6000, 14000, 20000], look: [6000, 0, 4000] }],
   ['All of Example model 1, both levels, four models', wholeExample(), { camera: [-6000, 14000, 20000], look: [6000, 0, 4000] }],
   ['A block of 10 by 10 floors (800 elements)', block(10), { camera: [-40000, 120000, 200000], look: [70000, 0, 50000] }],
+  // The scene store grows its batches and packs their gaps: the same block put in 50 at a time, and every
+  // shape replaced three times (a body renamed, so each is stored again and the old one deleted), must
+  // still draw as the block does.
+  ['The same block put in 50 at a time and its shapes replaced three times', block(10), { camera: [-40000, 120000, 200000], look: [70000, 0, 50000] }, { chunk: 50, churn: 3 }],
 ];
 const lines = [];
 const results = [];
-for (const [label, pieces, target] of cases) {
+for (const [label, pieces, target, how = {}] of cases) {
   const old = stage(before, `${label}: before`, target);
   const now = stage(elementMeshes, `${label}: after`, target);
+  for (let n = how.chunk ?? pieces.length; n < pieces.length; n += how.chunk) now.view.update(pieces.slice(0, n));
+  for (let round = 0; round < (how.churn ?? 0); round += 1) {
+    now.view.update(pieces.map((piece) => ({ ...piece, shape: { ...piece.shape, body: `${piece.shape.body}~${round}` } })));
+  }
   const a = old.frame(pieces);
   const b = now.frame(pieces);
   const d = diff(a.pixels, b.pixels);
@@ -193,6 +204,35 @@ for (const [label, pieces, target] of cases) {
     before: { draws: a.draws, calls: a.calls, triangles: a.triangles, update_ms: a.update_ms },
     after: { draws: b.draws, calls: b.calls, triangles: b.triangles, update_ms: b.update_ms },
     pixels_differing: d.differ, largest_difference: d.most, pixels: W * H };
+  // One wall moved 50 mm: the view before the store builds everything again, the store writes one matrix.
+  const first = pieces.findIndex((piece) => piece.el.kind === 'wall');
+  const moved = pieces.map((piece, i) => (i === first ? { ...piece, el: { ...piece.el, placement: { ...piece.el.placement, x: piece.el.placement.x + 50 } } } : piece));
+  const a2 = old.frame(moved);
+  const b2 = now.frame(moved);
+  const d2 = diff(a2.pixels, b2.pixels);
+  const wrote = now.view.store.inspect().last;
+  r.moved = { before_update_ms: a2.update_ms, after_update_ms: b2.update_ms, matrices_written: wrote.matrices, elements_written: wrote.elements,
+    slots_added: wrote.instancesAdded, shapes_added: wrote.shapesAdded, pixels_differing: d2.differ, largest_difference: d2.most };
+  results.push(r);
+  lines.push(JSON.stringify(r));
+}
+// A site 50 km from zero (the block of 800 elements moved, the camera moved with it): the store takes the
+// origin off at the model's middle, so it should look as the block does at zero; the view before the
+// store, with the placement added to every corner in 32-bit numbers, loses millimetres there.
+{
+  const far = 50000000;
+  const there = (pieces) => pieces.map((p) => ({ ...p, el: { ...p.el, placement: { ...p.el.placement, x: p.el.placement.x + far, y: p.el.placement.y + far } } }));
+  const target = { camera: [-40000, 120000, 200000], look: [70000, 0, 50000] };
+  const moved = { camera: [target.camera[0] + far, target.camera[1], target.camera[2] + far], look: [target.look[0] + far, 0, target.look[2] + far] };
+  const pieces = block(10);
+  const atZero = stage(elementMeshes, 'the block at zero', target).frame(pieces);
+  const storeFar = stage(elementMeshes, 'the block 50 km away, store', moved).frame(there(pieces));
+  const oldFar = stage(before, 'the block 50 km away, before the store', moved).frame(there(pieces));
+  const stored = diff(atZero.pixels, storeFar.pixels);
+  const baked = diff(atZero.pixels, oldFar.pixels);
+  const r = { label: 'A block 50 km from zero, against the same block at zero', elements: pieces.length,
+    store_pixels_differing: stored.differ, store_largest_difference: stored.most,
+    before_pixels_differing: baked.differ, before_largest_difference: baked.most, pixels: W * H };
   results.push(r);
   lines.push(JSON.stringify(r));
 }

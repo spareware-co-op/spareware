@@ -1,0 +1,7 @@
+// The 3D view's own list of its own files: one line each, in the order the view asks them, as
+// tools/index.js is for the tools. A file here registers itself with the page's registry when it
+// loads (core/registry.js), so taking one out is deleting its file and its line. The store
+// (store.js) and the counts (measure.js) register nothing: the viewport and view3d.js import them.
+// Loaded by core/viewport3d.js the first time the 3D view opens, never before.
+
+import './feeders/level.js';
