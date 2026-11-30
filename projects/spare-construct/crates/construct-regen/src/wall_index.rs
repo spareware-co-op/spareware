@@ -24,6 +24,10 @@
 //! The same grid ([`Grid`]) finds the walls within two meetings of each wall of a level that a
 //! reader holds in hand (construct-regen's `joins::on_level`).
 //!
+//! A curved wall (piece A102) is held too, found by a short line at each end
+//! ([`crate::arc::joins::end_lines`]); curved walls are kept apart from the grid and tested by
+//! every search of their level, since they are few.
+//!
 //! Depends on construct-model (records), construct-params (lengths), construct-levels (an
 //! element's base level), construct-walls (the meeting test) and this crate's readers. Nothing
 //! here is interim.
@@ -89,9 +93,29 @@ pub fn base_level(element: &Element) -> Option<Id> {
         .map(|tie| tie.level)
 }
 
-/// Whether a record is one a [`WallIndex`] holds: a layered wall listed under the kind `wall`.
+/// Whether a record is one a [`WallIndex`] holds: a layered wall, straight or curved, listed under
+/// the kind `wall`.
 fn is_listed(element: &Element) -> bool {
-    element.kind == WALL_KIND && wall_plan::is_layered(&element.recipe)
+    element.kind == WALL_KIND && crate::arc::is_wall(&element.recipe)
+}
+
+/// The lines a wall's record is found by, read without filling anything: a straight wall's line,
+/// a curved wall's short line at each end.
+#[must_use]
+pub fn lines_in_model(element: &Element) -> Vec<Line> {
+    if crate::arc::is_arc(&element.recipe) {
+        let (Ok(arc), Some(at)) = (
+            crate::arc::ArcLine::of(&element.recipe),
+            placed_at(&element.placement),
+        ) else {
+            return Vec::new();
+        };
+        return crate::arc::joins::end_lines(&arc, at)
+            .into_iter()
+            .map(|(_, l)| l)
+            .collect();
+    }
+    line_in_model(element).into_iter().collect()
 }
 
 /// The cells of the grid a line's box, grown by [`GROWN`], covers on `level`, or `None` when it
@@ -302,6 +326,8 @@ impl<K: Ord + Clone> Grid<K> {
 pub struct WallIndex {
     walls: BTreeMap<Id, Element>,
     grid: Grid<Id>,
+    /// The curved walls, apart from the grid: each one's level and its lines at its ends.
+    curved: BTreeMap<Id, (Option<Id>, Vec<Line>)>,
 }
 
 impl WallIndex {
@@ -350,14 +376,22 @@ impl WallIndex {
             self.remove(&record.id);
             return;
         }
-        let (level, line) = (base_level(&record), line_in_model(&record));
-        self.grid.insert(record.id.clone(), level, line);
+        if crate::arc::is_arc(&record.recipe) {
+            self.grid.remove(&record.id);
+            let entry = (base_level(&record), lines_in_model(&record));
+            self.curved.insert(record.id.clone(), entry);
+        } else {
+            self.curved.remove(&record.id);
+            let (level, line) = (base_level(&record), line_in_model(&record));
+            self.grid.insert(record.id.clone(), level, line);
+        }
         self.walls.insert(record.id.clone(), record);
     }
 
     /// Takes the element `id` out: its kind row is gone.
     pub fn remove(&mut self, id: &Id) {
         self.grid.remove(id);
+        self.curved.remove(id);
         self.walls.remove(id);
     }
 
@@ -386,13 +420,37 @@ impl WallIndex {
 
     /// The walls whose base stands on `level` (`None`: on no level), in the order of their IDs.
     pub fn on_level(&self, level: Option<&Id>) -> impl Iterator<Item = &Element> {
-        self.grid.on_level(level).filter_map(|id| self.get(id))
+        let mut ids: BTreeSet<&Id> = self.grid.on_level(level).collect();
+        ids.extend(
+            self.curved
+                .iter()
+                .filter(|(_, (on, _))| on.as_ref() == level)
+                .map(|(id, _)| id),
+        );
+        ids.into_iter().filter_map(|id| self.get(id))
     }
 
     /// How many walls stand on `level`.
     #[must_use]
     pub fn count_on(&self, level: Option<&Id>) -> usize {
-        self.grid.count_on(level)
+        let curved = self
+            .curved
+            .values()
+            .filter(|(on, _)| on.as_ref() == level)
+            .count();
+        self.grid.count_on(level).saturating_add(curved)
+    }
+
+    /// The walls of `level` other than `me` whose lines meet `line`: the grid's, and the curved
+    /// walls' tested one by one.
+    fn meeting(&self, level: Option<&Id>, line: Line, me: &Id) -> BTreeSet<Id> {
+        let mut found = self.grid.meeting(level, line, me);
+        for (id, (on, lines)) in &self.curved {
+            if id != me && on.as_ref() == level && lines.iter().any(|l| lines_meet(line, *l)) {
+                found.insert(id.clone());
+            }
+        }
+        found
     }
 
     /// The levels walls stand on, in order (`None`: on no level).
@@ -404,10 +462,26 @@ impl WallIndex {
     /// and the walls theirs meet, other than itself, by ID. Nothing for a record with no line.
     #[must_use]
     pub fn within_two(&self, element: &Element) -> BTreeSet<Id> {
-        let Some(line) = line_in_model(element) else {
-            return BTreeSet::new();
-        };
-        self.grid
-            .within_two(base_level(element).as_ref(), line, &element.id)
+        let level = base_level(element);
+        let mine = lines_in_model(element);
+        if self.curved.is_empty() && !crate::arc::is_arc(&element.recipe) {
+            let Some(line) = mine.first() else {
+                return BTreeSet::new();
+            };
+            return self.grid.within_two(level.as_ref(), *line, &element.id);
+        }
+        let me = &element.id;
+        let first: BTreeSet<Id> = mine
+            .iter()
+            .flat_map(|line| self.meeting(level.as_ref(), *line, me))
+            .collect();
+        let mut all = first.clone();
+        for id in &first {
+            let theirs = self.get(id).map(lines_in_model).unwrap_or_default();
+            for line in theirs {
+                all.extend(self.meeting(level.as_ref(), line, me));
+            }
+        }
+        all
     }
 }

@@ -530,7 +530,7 @@
         "test": "a_curved_wall_a_point_in_a_wall_and_no_height_are_refused"
       },
       "known_faults": [
-        "a room bounded by a curved wall cannot be found (no curved wall can be drawn yet)"
+        "its search takes no arc: a curved wall reaches it by its outline as a polygon of facets (the row for construct-regen's rooms::bounds_on), never by a chord standing in for the whole arc"
       ],
       "replaced_by": "found once the kernel's exact arcs reach the walls (geom-curve, chapter 13): the search's edges take arcs, its corners the exact meeting points"
     },
@@ -675,6 +675,64 @@
         "a door panel's family is not cut: the engine seam has no move of a solid, so its solids cannot be put where its panel stands, and its cell is empty in the plan's cut"
       ],
       "replaced_by": "the kernel's own exact section, and a move of a solid by a grid vector behind the same trait, so a door panel's solids are cut where it stands"
+    },
+    {
+      "program": "spare-construct",
+      "place": "construct-regen's arc (ArcWall::facetted, facets_between), a curved wall's layers",
+      "operation": "extrusion of each layer of wall.arc, its faces concentric arcs (both builders; the kernel's through Engine::extrude, one solid a facet, no union)",
+      "answered_by": "facets made by construct-regen itself: the sweep cut into equal angles, each layer between two of them the quadrilateral on its faces' points there (each the nearest point of the two-step lattice to the true one, within a step, by construct-dimensions' trig), the count the least that keeps every chord within 1 mm of its arc on the outermost face (n^2 >= r sweep^2 / 8 t), at most 256; each facet goes to make.prism",
+      "pinned_by": {
+        "file": "projects/spare-construct/crates/construct-regen/tests/arc_walls.rs",
+        "test": "a_quarter_circle_wall_is_as_long_as_its_arc_and_built_of_facets"
+      },
+      "known_faults": [
+        "each face of a curved wall strays up to 1 mm inside its arc between facet corners (more past 256 facets, on a very great radius), so its volume, a room's area against it and its plan lines are the facets'",
+        "each facet and each cell round an opening is a solid of its own, not one solid a layer"
+      ],
+      "replaced_by": "an extrusion of a profile with arc edges behind the same trait (geom-sweep's Extrude on the kernel's exact curves, chapters 13.4 and 13): ArcWall::pieces then gives each layer its two arcs, and only construct-regen's arc module changes"
+    },
+    {
+      "program": "spare-construct",
+      "place": "construct-regen's arc::joins, a curved wall's joints at its ends",
+      "operation": "joint of wall.arc with a straight or curved wall at an end (L or T), and its free ends wrapped, by construct-walls' join rule",
+      "answered_by": "construct-walls' join rule on a straight stub: the chord of the reference arc from the end across the joint's band (found from a first ask on the end's tangent), its layers' offsets the chord's, its pieces then cut on the radius at the band and put on the face arcs' points there",
+      "pinned_by": {
+        "file": "projects/spare-construct/crates/construct-regen/tests/arc_walls.rs",
+        "test": "an_arc_and_a_straight_wall_mitre_at_a_corner_and_share_its_corners"
+      },
+      "known_faults": [
+        "across the joint's band each face of the curved wall is one chord, straying up to band^2 / 8r from its arc there (2.25 mm where a 300 mm wall meets an arc of 5 m), and a joint's corners lie on the chords (1.6 mm off the faces' true crossing for a 250 mm wall at an arc of 5 m)",
+        "a wall abutting a curved wall's side away from its ends, or crossing it, is not joined"
+      ],
+      "replaced_by": "construct-walls' join rule asking the crossing of a line and a circle, and of two circles, exactly and rounded once, in place of the chord stub"
+    },
+    {
+      "program": "spare-construct",
+      "place": "construct-regen's stand_in::Boxes (arc::stand_in), a curved wall",
+      "operation": "build of wall.arc on the stand-in's edition",
+      "answered_by": "the stand-in: one body of the wall's outline from its base to its top, its displays one part per piece of each layer (the facets and its joints) as a prism, each corner the nearest whole millimetre, named as a box",
+      "pinned_by": {
+        "file": "projects/spare-construct/crates/construct-regen/tests/arc_walls.rs",
+        "test": "a_quarter_circle_wall_is_as_long_as_its_arc_and_built_of_facets"
+      },
+      "known_faults": [
+        "it cuts no opening, as every stand-in shape"
+      ],
+      "replaced_by": "the kernel's builder, once the browser runs the kernel's engine on every page"
+    },
+    {
+      "program": "spare-construct",
+      "place": "construct-regen's rooms::bounds_on, a curved wall's outline",
+      "operation": "room found among the walls of a level with a curved wall",
+      "answered_by": "construct-rooms' search on the curved wall's outline as its pieces give it (its facets and its joints), a polygon",
+      "pinned_by": {
+        "file": "projects/spare-construct/crates/construct-api/tests/arc_walls.rs",
+        "test": "a_room_is_found_inside_a_curved_wall_and_the_walls_it_meets"
+      },
+      "known_faults": [
+        "the room's faces against a curved wall are its facets' chords, so its area is a little under the true one (0.02 % for a quarter circle of 5 m)"
+      ],
+      "replaced_by": "the search's edges taking arcs (the row for construct-rooms' find), the curved wall handed to it by its arcs"
     }
 ,
     {

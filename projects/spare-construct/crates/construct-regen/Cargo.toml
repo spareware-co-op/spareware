@@ -28,7 +28,6 @@ server = [
     "dep:construct-schedules",
     "dep:construct-sheets",
     "dep:construct-text",
-    "dep:construct-dimensions",
 ]
 
 [dependencies]
@@ -91,8 +90,10 @@ construct-openings = { path = "../construct-openings" }
 # A sheet and a viewport are records with no shape too (the viewport commands, A74).
 construct-sheets = { path = "../construct-sheets", optional = true }
 construct-text = { path = "../construct-text", optional = true }
-# A dimension is a record with no shape as well (the dimension commands, A81).
-construct-dimensions = { path = "../construct-dimensions", optional = true }
+# A dimension is a record with no shape as well (the dimension commands, A81); its `trig` gives a
+# curved wall's angles and points in whole numbers with a proved bound (src/arc), which both
+# builders read, so it is not optional. Same workspace.
+construct-dimensions = { path = "../construct-dimensions" }
 # Curtain walls (job 14.1): their layout, solids and quantities, which both builders read
 # (src/curtain_plan.rs), so it is not optional. Same workspace.
 construct-curtain = { path = "../construct-curtain" }
@@ -100,6 +101,9 @@ construct-curtain = { path = "../construct-curtain" }
 # and names, for the builder in src/kernel.rs. This repository's own, Apache-2.0.
 engine-geometry = { path = "../../../engines/crates/engine-geometry" }
 hex = "0.4.3"
+# A curved wall's angles in fixed point, as construct-dimensions' `trig` takes them (src/arc).
+# MIT OR Apache-2.0; the version the workspace already locks.
+num-bigint = "=0.4.8"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 

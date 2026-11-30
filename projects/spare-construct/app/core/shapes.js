@@ -255,6 +255,45 @@ const LAYERED = 'wall.layered';
 const STEPS_PER_MM = 6400;
 const steps = (text) => Number(String(text).split(':').pop());
 
+// A curved wall (`wall.arc`, piece A102): a layered wall on an arc of a circle, its centre, radius,
+// ends and turn in its recipe (FORMAT.md, "Walls"). The page draws it by its built outline and asks
+// the package to seat what is hosted in it; it works out where a click lands on it only to place
+// and drag a door, in floats, and the server rounds every point.
+const ARC = 'wall.arc';
+const TURN = 2 * Math.PI;
+
+/** A curved wall's circle and finish faces, from its filled recipe, in steps: null until filled. */
+function arcOf(host) {
+  const args = host.fill?.recipe?.args;
+  if (host.el.recipe.op !== ARC || !args || !Array.isArray(args.layers) || !args.layers.length || !args.centre) return null;
+  const centre = args.centre.map(steps);
+  const angle = ([x, y]) => Math.atan2(steps(y) - centre[1], steps(x) - centre[0]);
+  const left = args.turn !== 'right';
+  const [from, to] = [angle(args.start), angle(args.end)];
+  const sweep = (((left ? to - from : from - to) % TURN) + TURN) % TURN;
+  const exterior = steps(args.layers[0].exterior);
+  const interior = steps(args.layers.at(-1).interior);
+  return { centre, radius: steps(args.radius), left, from, sweep, exterior, interior };
+}
+
+/**
+ * Where a point `x`, `y` (whole millimetres in the wall's frame) lies on the curved wall `arc`: how
+ * far along its reference arc from its start, in millimetres (below zero a little before it), and
+ * how far to its right.
+ */
+function onArc(arc, x, y) {
+  const p = [x * STEPS_PER_MM - arc.centre[0], y * STEPS_PER_MM - arc.centre[1]];
+  const theta = Math.atan2(p[1], p[0]);
+  let round = (((arc.left ? theta - arc.from : arc.from - theta) % TURN) + TURN) % TURN;
+  if (round > (arc.sweep + TURN) / 2) round -= TURN;
+  const r = Math.hypot(p[0], p[1]);
+  return {
+    along: (round * arc.radius) / STEPS_PER_MM,
+    length: (arc.sweep * arc.radius) / STEPS_PER_MM,
+    right: (arc.left ? r - arc.radius : arc.radius - r) / STEPS_PER_MM,
+  };
+}
+
 /** A number of steps to the nearest whole millimetre, a half away from zero, as construct-regen's `nearest_mm`. */
 function nearestMm(value) {
   const floor = Math.floor(value / STEPS_PER_MM);
@@ -289,9 +328,14 @@ function lineOf(host) {
  * `onFamily` seat that), it is not filled yet, or the package does not answer.
  */
 function seatAtAngle(builder, el, role, host, along, up) {
-  if (!builder || typeof builder.shapes.seat !== 'function' || host.el.recipe.op !== LAYERED || !role) return null;
-  const line = lineOf(host);
-  if (!line || line.axis !== null) return null;
+  if (!builder || typeof builder.shapes.seat !== 'function' || !role) return null;
+  if (host.el.recipe.op === ARC) {
+    // A curved wall seats everything in it on the tangent at its middle, always at an angle.
+    if (!arcOf(host)) return null;
+  } else {
+    const line = host.el.recipe.op === LAYERED ? lineOf(host) : null;
+    if (!line || line.axis !== null) return null;
+  }
   const wall = JSON.stringify(host.fill.recipe);
   const text = JSON.stringify([wall, el.recipe, el.id, role, along, up]);
   if (!builder.seats.has(text)) {
@@ -338,6 +382,11 @@ function onLayered(el, role, host, along, up) {
 /** How far along its wall a hosted door at `x`, `y` (its low corner, in the model) is from the wall's start. */
 function alongOn(host, el, x, y) {
   const wall = host.el;
+  if (wall.recipe.op === ARC) {
+    // On a curved wall an element's offset is along the arc: the pointer's place round it.
+    const arc = arcOf(host);
+    return arc ? Math.round(onArc(arc, x - wall.placement.x, y - wall.placement.y).along) : null;
+  }
   if (wall.recipe.op !== LAYERED) return wall.recipe.args.axis === 'y' ? y - wall.placement.y : x - wall.placement.x;
   const line = lineOf(host);
   if (!line) return null;
@@ -561,8 +610,8 @@ async function followTheLevel() {
 }
 
 export {
-  LAYERED, STEPS_PER_MM, alongOn, applying, around, buildHostAgain, buildOn, builderFor,
+  ARC, LAYERED, STEPS_PER_MM, alongOn, applying, arcOf, around, buildHostAgain, buildOn, builderFor,
   compareCheckpoint, cutsIn, fillAgain, followTheLevel, fromStored, hostIdOf, hostOf, lineOf,
-  loadClaims, loadGeometry, loadLinks, loadPiece, loadPieces, nearestMm, outlineOf, partsOf,
+  loadClaims, loadGeometry, loadLinks, loadPiece, loadPieces, nearestMm, onArc, outlineOf, partsOf,
   placementOf, refill, seatAtAngle, shapeFor, steps, storedMm,
 };

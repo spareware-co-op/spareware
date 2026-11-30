@@ -110,6 +110,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "construct-dimensions"
+version = "0.0.0"
+dependencies = [
+ "construct-categories",
+ "construct-grids",
+ "construct-model",
+ "construct-params",
+ "construct-warnings",
+ "kit-core",
+ "num-bigint",
+]
+
+[[package]]
 name = "construct-families"
 version = "0.0.0"
 dependencies = [
@@ -218,6 +231,7 @@ name = "construct-regen"
 version = "0.0.0"
 dependencies = [
  "construct-curtain",
+ "construct-dimensions",
  "construct-families",
  "construct-grids",
  "construct-model",
@@ -229,6 +243,7 @@ dependencies = [
  "hex",
  "kit-core",
  "kit-ops",
+ "num-bigint",
  "serde",
  "serde_json",
 ]
@@ -331,6 +346,13 @@ dependencies = [
  "num-traits",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "construct-warnings"
+version = "0.0.0"
+dependencies = [
+ "kit-core",
 ]
 
 [[package]]

@@ -266,6 +266,13 @@ fn elements_at_any_angle_cut_their_wall_and_stand_in_it() {
     kernel_suite::elements_at_any_angle_cut_their_wall_and_stand_in_it(engine);
 }
 
+/// A curved wall built of its facets on solidcore, a door cutting it square to its arc (piece
+/// A102).
+#[test]
+fn a_curved_wall_is_its_facets_and_a_door_cuts_it_square_to_its_arc() {
+    kernel_suite::a_curved_wall_is_its_facets_and_a_door_cuts_it_square_to_its_arc(engine);
+}
+
 #[test]
 fn a_joined_wall_at_an_angle_with_a_door_is_built_unjoined_and_named() {
     kernel_suite::a_joined_wall_at_an_angle_with_a_door_is_built_unjoined_and_named(engine);

@@ -97,7 +97,7 @@ use crate::parameters::ParameterView;
 use crate::parameters::{self, At};
 use crate::pass_plan::{Box2, Loop, Plan, box_of};
 use crate::read_memo::{Memo, Recording, Written};
-use crate::wall_plan::{self, Layered};
+use crate::wall_plan::Layered;
 use construct_columns::COLUMN_KIND;
 use construct_curtain::CURTAIN_KIND;
 use construct_levels::base_of;
@@ -518,7 +518,7 @@ async fn layered_recipe<R: Reader>(
     wall: &Element,
     at: At,
 ) -> Result<Option<(Recipe, Option<Length>)>, StoreError> {
-    if !wall_plan::is_layered(&wall.recipe) {
+    if !crate::arc::is_wall(&wall.recipe) {
         return Ok(None);
     }
     let Ok(recipe) = parameters::recipe_at(reader, project, document, wall, at).await? else {
@@ -548,7 +548,7 @@ async fn layered_recipe_kept<R: Reader>(
     recipes: &mut Recipes,
     written: Option<&Written>,
 ) -> Result<Option<(Recipe, Option<Length>)>, StoreError> {
-    if !wall_plan::is_layered(&wall.recipe) {
+    if !crate::arc::is_wall(&wall.recipe) {
         return Ok(None);
     }
     if let Some(kept) = recipes.kept(reader, wall, written).await? {
@@ -584,6 +584,11 @@ fn strip(layered: &Layered) -> Option<Vec<[i64; 2]>> {
 /// runs: the outline is the join rule's polygon, read as it is.
 #[must_use]
 pub fn joined_outline(recipe: &Recipe, placement: &Placement) -> Option<Vec<[i64; 2]>> {
+    if crate::arc::is_arc(recipe) {
+        // A curved wall by its pieces' outline: its facets (interim) and its joints.
+        let wall = crate::arc::ArcWall::of(recipe).ok()?;
+        return moved(&wall.pieces().ok()?.outline, placement);
+    }
     let layered = Layered::of(recipe).ok()?;
     let corners = match &layered.joined {
         Some(joints) => joints.outline.clone(),
@@ -1069,6 +1074,10 @@ pub async fn wall_plan_among<R: Reader>(
     else {
         return Ok(None);
     };
+    // A curved wall runs along no one direction: what reads walls so passes it over.
+    if crate::arc::is_arc(&recipe) {
+        return Ok(None);
+    }
     let Ok(layered) = Layered::of(&recipe) else {
         return Ok(None);
     };
@@ -1960,6 +1969,7 @@ pub const AREA_PERIMETER: &str = "area.perimeter";
 )]
 mod tests {
     use super::*;
+    use crate::wall_plan;
     use serde_json::json;
     use std::collections::BTreeMap;
 

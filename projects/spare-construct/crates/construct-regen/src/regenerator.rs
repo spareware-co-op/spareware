@@ -95,7 +95,6 @@ use crate::levels;
 use crate::parameters::{self, At};
 use crate::pass_plan::{Box2, Documents, Kept, Loop, Shape, boxes_meet};
 use crate::rooms;
-use crate::wall_plan;
 use construct_model::element::{Element, Placement};
 use construct_model::geometry::{Built, Edition, Geometry, GeometryError, Hosted, Recipe};
 use construct_model::keys::{Place, list};
@@ -1502,7 +1501,7 @@ fn held_now(
             hosting::read(element),
             Ok(Some(Hosting::OnFace { .. } | Hosting::InPlan { .. }))
         );
-        if wall_plan::is_layered(&element.recipe) && !seated {
+        if crate::arc::is_wall(&element.recipe) && !seated {
             let outline = recipe
                 .as_ref()
                 .ok()
@@ -1624,7 +1623,7 @@ async fn inputs<R: Reader>(
 ) -> Result<Inputs, StoreError> {
     let (recipe, placed) = input_of(reader, project, document, element, walls).await?;
     let (mut recipe, joins) = match recipe {
-        Ok(recipe) if wall_plan::is_layered(&recipe) => {
+        Ok(recipe) if crate::arc::is_wall(&recipe) => {
             let elevation = stored_length(placed.elevation.as_ref());
             let at = At::Regenerated;
             let plan = walls.plan(reader, project, document).await?;

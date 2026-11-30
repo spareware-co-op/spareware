@@ -4,7 +4,7 @@ import { provide } from '../../core/late.js';
 import { register } from '../../core/registry.js';
 import { C, levelOf, say } from '../../core/state.js';
 import {
-  LAYERED, STEPS_PER_MM, around, hostOf, lineOf, nearestMm, placementOf, steps, storedMm,
+  ARC, LAYERED, STEPS_PER_MM, arcOf, around, hostOf, lineOf, nearestMm, onArc, placementOf, steps, storedMm,
 } from '../../core/shapes.js';
 import { WORDS } from '../../core/channel.js';
 import { STEP_WORDS } from '../../core/undo.js';
@@ -152,6 +152,13 @@ function openingHint() {
 function wallAt(at) {
   return [...C.elements.values()].find((piece) => {
     if (piece.el.kind !== 'wall' || !piece.shape) return false;
+    const arc = piece.el.recipe.op === ARC ? arcOf(piece) : null;
+    if (arc) {
+      // A curved wall is its arc and its thickness, not the box round it.
+      const on = onArc(arc, at.x - piece.el.placement.x, at.y - piece.el.placement.y);
+      const [low, high] = [arc.exterior, arc.interior].map((offset) => offset / STEPS_PER_MM).sort((a, b) => a - b);
+      return on.along >= -300 && on.along <= on.length + 300 && on.right >= low - 300 && on.right <= high + 300;
+    }
     const line = piece.el.recipe.op === LAYERED ? lineOf(piece) : null;
     if (line && line.axis === null) {
       // A wall at an angle is its line and its thickness, not the box round it.
