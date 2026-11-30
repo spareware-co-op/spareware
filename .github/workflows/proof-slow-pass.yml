@@ -1,0 +1,16 @@
+name: Proof slow pass
+# Proof only, never merged: a check that runs for four minutes and then passes.
+on:
+  pull_request:
+    branches: [proof/gate2-base]
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+
+jobs:
+  slow:
+    name: Proof slow check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - run: sleep 240
