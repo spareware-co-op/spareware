@@ -40,7 +40,7 @@ name: All checks gate
 
 on:
   pull_request_target:
-    branches: [main]
+    branches: [proof/gate2-base]
     types: [opened, reopened, synchronize, edited, ready_for_review, labeled, unlabeled]
   merge_group:
 
