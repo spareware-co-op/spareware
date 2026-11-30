@@ -23,11 +23,11 @@ mod support;
 
 use axum::http::header;
 use construct_model::geometry::Display;
-use construct_model::keys::Place;
+use construct_model::keys::{Place, list};
 use construct_model::rows::{BuiltElement, BuiltResult};
 use kit_core::Id;
 use kit_store::memory::{Memory, MemoryFiles};
-use kit_store::{Kv, Txn, read_row, to_row};
+use kit_store::{Kv, Txn, read_row, scan_rows, to_row};
 use serde_json::{Value, json};
 use spare_server::geometry::{Builder, geometry};
 use spare_server::scene_cells::{CellsView, MOST_CELLS, SceneElement, parse_cells};
@@ -270,6 +270,71 @@ async fn a_hash_not_stored_is_not_found_and_a_display_is_kept_for_ever() {
     );
     let value: Value = serde_json::from_slice(&bytes).unwrap();
     assert!(value["mesh"].is_object());
+}
+
+/// Every display the built rows of a model refer to.
+async fn displays_of(stack: &Stack, project: &Id, model: &Id) -> Vec<Id> {
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    let built: Vec<BuiltElement> = scan_rows(&mut snapshot, &list::built(project, model))
+        .await
+        .unwrap();
+    built
+        .into_iter()
+        .filter_map(|row| match row.result {
+            BuiltResult::Shape { displays, .. } => Some(displays),
+            BuiltResult::Failed { .. } => None,
+        })
+        .flatten()
+        .map(|display| display.id)
+        .collect()
+}
+
+/// A display is stored once for the whole project, but the route answers only a hash that one of
+/// the named model's own built rows refers to, as `/record/<hash>` does: a reader of the arch
+/// model who names a display that only the interiors model uses gets exactly what a hash nothing
+/// is stored under gets, while the interiors model itself serves it.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_models_display_is_answered_like_an_unknown_hash() {
+    for builder in builders() {
+        let stack = seeded(builder).await;
+        let s = &stack.service;
+        let (anna, project) = (i("anna"), i("example-1"));
+        let (arch_model, interiors) = (i("arch-model"), i("interiors-model"));
+        let arch_displays = displays_of(&stack, &project, &arch_model).await;
+        let only_interiors: Vec<Id> = displays_of(&stack, &project, &interiors)
+            .await
+            .into_iter()
+            .filter(|hash| !arch_displays.contains(hash))
+            .collect();
+        assert!(
+            !only_interiors.is_empty(),
+            "the seed has a display the interiors model alone uses"
+        );
+        let unknown = i(&"0".repeat(64));
+        for hash in &only_interiors {
+            // The model that holds the display serves it.
+            assert!(
+                s.scene_display(&anna, &project, &interiors, hash)
+                    .await
+                    .is_ok()
+            );
+            // Another model of the project does not, and says what it says of an unknown hash.
+            let other = s.scene_display(&anna, &project, &arch_model, hash).await;
+            let none = s
+                .scene_display(&anna, &project, &arch_model, &unknown)
+                .await;
+            assert!(matches!(other, Err(Refusal::NotFound)), "{other:?}");
+            assert!(matches!(none, Err(Refusal::NotFound)), "{none:?}");
+        }
+        // The arch model still serves each of its own.
+        for hash in &arch_displays {
+            assert!(
+                s.scene_display(&anna, &project, &arch_model, hash)
+                    .await
+                    .is_ok()
+            );
+        }
+    }
 }
 
 /// A person off the team gets neither route, and a person who is not signed in as anyone gets

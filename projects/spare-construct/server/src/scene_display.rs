@@ -8,9 +8,12 @@
 //! type), so the browser fetches it once. An error is never cached.
 //!
 //! Behind the same sign-in and the same `model.read` right as `/shape/<id>`. A display is stored
-//! once for the whole project, by the hash of its bytes, so unlike a record it has no model to
-//! check it against: a person reaches one only by knowing its 256-bit hash, which the cells route
-//! gives for a model they may read, and which nobody can guess.
+//! once for the whole project, by the hash of its bytes, so the display row itself names no model.
+//! The route therefore answers only a hash that one of the named model's own built rows refers to
+//! (the same rule as `/record/<hash>`, which refuses another model's record, and `/shape/<id>`,
+//! which is by element): a reader of one model who names a display of another model, or a hash
+//! nothing is stored under, gets the same [`Refusal::NotFound`]. This reads the model's built rows
+//! (one scan, as the cells route does for its cells) before it reads the display.
 //!
 //! Depends on [`crate::service`] and construct-model's rows. Not interim.
 
@@ -22,10 +25,10 @@ use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use construct_api::cloud::Target;
-use construct_model::keys::Place;
-use construct_model::rows::Stored;
+use construct_model::keys::{Place, list};
+use construct_model::rows::{BuiltElement, BuiltResult, Stored};
 use kit_core::Id;
-use kit_store::{FileStore, Kv, read_row};
+use kit_store::{FileStore, Kv, read_row, scan_rows};
 
 impl<K: Kv, F: FileStore> Service<K, F> {
     /// The bytes of the display named `hash`.
@@ -33,7 +36,9 @@ impl<K: Kv, F: FileStore> Service<K, F> {
     /// # Errors
     ///
     /// A [`Refusal`] when this person may not read the model, or the store fails or the bytes do
-    /// not match their hash; [`Refusal::NotFound`] when no display is stored under `hash`.
+    /// not match their hash; [`Refusal::NotFound`] when no built row of this model refers to
+    /// `hash` (whether the hash is stored for another model or for none), or no display is
+    /// stored under it.
     pub async fn scene_display(
         &self,
         person: &Id,
@@ -44,6 +49,18 @@ impl<K: Kv, F: FileStore> Service<K, F> {
         self.require(person, "model.read", Target::Model(project, model))
             .await?;
         let mut snapshot = self.kv.snapshot().await?;
+        // A reader of one model must not reach another model's displays by naming a hash.
+        let built: Vec<BuiltElement> =
+            scan_rows(&mut snapshot, &list::built(project, model)).await?;
+        let named = built.iter().any(|row| match &row.result {
+            BuiltResult::Shape { displays, .. } => {
+                displays.iter().any(|display| display.id == *hash)
+            }
+            BuiltResult::Failed { .. } => false,
+        });
+        if !named {
+            return Err(Refusal::NotFound);
+        }
         let place = Place::Display {
             project: project.clone(),
             id: hash.clone(),
