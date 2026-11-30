@@ -85,6 +85,11 @@ construct-params = { path = "../crates/construct-params" }
 # Family recipes, for the suite's placed families (their types, turns and the evaluator the suite
 # asks the engine through). This repository's own, Apache-2.0.
 construct-families = { path = "../crates/construct-families" }
+# Angles and points on circles in whole numbers with a proved bound, for the suite's curved wall
+# (the facets' area held exactly). This repository's own, Apache-2.0.
+construct-dimensions = { path = "../crates/construct-dimensions" }
+# Whole numbers of any size, for the suite's curved wall bounds worked out exactly.
+num-bigint = "=0.4.8"              # MIT OR Apache-2.0
 chrono = "=0.4.45"                 # MIT OR Apache-2.0
 openidconnect = { version = "=4.0.1", default-features = false }   # MIT
 reqwest = { version = "=0.13.1", default-features = false, features = ["rustls", "cookies", "json"] }  # MIT OR Apache-2.0
