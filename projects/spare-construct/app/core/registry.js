@@ -48,6 +48,10 @@ const KINDS = {
   models: { req: { id: 's' }, opt: { order: 'n', open: 'f', forget: 'f' } },
   // An entry of the log for the open model, after the elements have taken it.
   logs: { req: { id: 's', entry: 'f' }, opt: { order: 'n' } },
+  // What puts elements into the 3D view's store (core/view3d/store.js): `feed(store)` is asked, in order,
+  // each frame the 3D view is shown and something changed (never while it is hidden), and hands the
+  // store the elements it owns; `forget(store)` when the model closes, to drop them.
+  feeders3d: { req: { id: 's', feed: 'f' }, opt: { order: 'n', forget: 'f' } },
   // A dialog of the Manage tab, by the name it is opened with.
   dialogs: { req: { id: 's', html: 'f' }, opt: { order: 'n' } },
   // How a tool reads its panel's data again (`reread`, a promise once drawn), for the commands its
