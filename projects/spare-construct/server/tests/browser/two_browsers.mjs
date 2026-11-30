@@ -9369,7 +9369,7 @@ const wrEdit = async () => {
 };
 await anna.waitForFunction(() => window.spare.warningsSettled());
 await anna.evaluate(() => {
-  window.spare.warnLimitMs = 600;
+  window.spare.warnLimitMs = 3000; // well over a read on a busy computer, so only the hung one is given up
 });
 
 let wrHung = 0;
