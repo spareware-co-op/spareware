@@ -4457,6 +4457,17 @@ pub fn a_round_column_is_a_polygon_solid<E: Engine + Send + 'static>(make: impl 
     assert_eq!(by_role(&b).len(), 2 + 48);
 }
 
+/// Twice the signed area of a ring of corners (the shoelace sum), exactly.
+fn twice_area(ring: &[[i128; 2]]) -> i128 {
+    let n = ring.len();
+    (0..n)
+        .map(|i| {
+            let (a, b) = (ring[i], ring[(i + 1) % n]);
+            a[0] * b[1] - b[0] * a[1]
+        })
+        .sum()
+}
+
 /// A quarter circle of 5 m about the origin, from (5000, 0) anticlockwise to (0, 5000) mm, 3000 mm
 /// high, a 10 mm finish, 230 mm of structure and a 10 mm finish about its centreline (piece A102):
 /// its filled recipe.
@@ -4478,19 +4489,27 @@ pub fn arc_wall() -> Recipe {
 }
 
 /// The curved wall is its facets, each a closed solid of its own: 40 a layer (its outermost face of
-/// 5125 mm needs n^2 >= 5125 (pi/2)^2 / 8, so 40, each chord within 1 mm of its arc), 120 in all,
-/// holding the facets' 20 sin(pi/80) (5125^2 - 4875^2) x 3000 = 5,888,972,300 mm3 to the
-/// millimetre the display rounds its corners to. A door 900 mm wide 3477 mm along, its middle at
-/// 45 degrees, is seated on the tangent there and cuts it: the opening between its two jambs
-/// square to the arc, through the wall's 250 mm (a little more toward the jambs) and 2100 mm up,
-/// about 900 x 250.3 x 2100 = 473,100,000 mm3; the cells under its head are gone and those over it
-/// stay, every cell a closed solid; the coarse display keeps the facets whole. The door itself,
-/// seated, builds and stands in the wall's band.
+/// 5125 mm needs n^2 >= 5125 (pi/2)^2 / 8, so 40, each chord within 1 mm of its arc), 120 in all:
+/// the meshes hold exactly its pieces with their corners on whole millimetres, and the pieces
+/// hold the facets' 20 sin(pi/80) (5125^2 - 4875^2) x 3000 = 5,888,972,300 mm3 within what the
+/// lattice moves their corners. A door 900 mm wide 3477 mm along, its middle at 45 degrees, is
+/// seated on the tangent there and cuts it: the meshes hold exactly the builder's cells on whole
+/// millimetres, and the cells leave the opening between its two jambs square to the arc, through
+/// the wall's 250 mm (a little more toward the jambs) and 2100 mm up, about 900 x 250.3 x 2100 =
+/// 473,100,000 mm3; the cells under its head are gone and those over it stay, every cell a closed
+/// solid; the coarse display keeps the facets whole. The door itself, seated, builds and stands in
+/// the wall's band.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::too_many_lines,
+    reason = "volumes in whole steps read as millimetres to compare with the facets' formula"
+)]
 pub fn a_curved_wall_is_its_facets_and_a_door_cuts_it_square_to_its_arc<
     E: Engine + Send + 'static,
 >(
     make: impl Fn() -> E,
 ) {
+    use construct_regen::arc::ArcWall;
     let k = kernel(make());
     let edition = k.edition();
     let wall = arc_wall();
@@ -4503,13 +4522,63 @@ pub fn a_curved_wall_is_its_facets_and_a_door_cuts_it_square_to_its_arc<
         assert!(six > 0, "facet {at} holds a volume");
         total += six;
     }
-    let facets = 5_888_972_300.0_f64;
-    // The displays put each corner on the nearest millimetre: the two finish faces' 82 corners
-    // each move the outline by up to half a millimetre, so the volume is held to 0.2 %.
+    // What the meshes hold, exactly: each piece of the wall (ArcWall::pieces) with every corner
+    // put on the nearest whole millimetre (Units::nearest_mm, as the displays put it), from its
+    // base to its top. No tolerance: the volume is worked out here from the pieces themselves.
+    let arc = ArcWall::of(&wall).unwrap();
+    let pieces = arc.pieces().unwrap();
+    let units = k.units();
+    let on_mm = |steps: i64| i128::from(units.nearest_mm(steps).0);
+    let rounded = |corners: &[[i64; 2]], foot: i64, head: i64| -> i128 {
+        let mm: Vec<[i128; 2]> = corners.iter().map(|p| [on_mm(p[0]), on_mm(p[1])]).collect();
+        3 * twice_area(&mm) * (on_mm(head) - on_mm(foot))
+    };
+    let whole: i128 = pieces
+        .layers
+        .iter()
+        .flatten()
+        .map(|piece| rounded(piece, 0, arc.height))
+        .sum();
+    assert_eq!(
+        total, whole,
+        "the meshes hold the pieces rounded to whole millimetres"
+    );
+    // The pieces themselves, unrounded, hold the facets' 20 sin(pi/80) (5125^2 - 4875^2) x 3000
+    // mm3 (5,888,972,300 to the hundred), within what the lattice moves their corners. A piece's
+    // corners p_i are each within s of the true point on each axis (s: one step, the lattice's
+    // rounding, and 1/1000 of a step for the 2^-30 more it allows and the angles' fixed point),
+    // and moving them by d_i changes its area by exactly 1/2 sum d_i x (p_i+1 - p_i-1) + 1/2 sum
+    // d_i x d_i+1, so by at most s/2 (|dx| + |dy| + 4 s) a corner, its neighbours' differences
+    // read from the lattice (each within 2 s of the true one on each axis), and s^2 a side. The
+    // true pieces tile the facets exactly, so the sum of these bounds bounds the whole.
+    let step = 1.0 / 6_400.0_f64;
+    let s = 1.001 * step;
+    let height = (arc.height as f64) * step;
+    let mut exact = 0_i128;
+    let mut moved = 0.0_f64;
+    for piece in pieces.layers.iter().flatten() {
+        let wide: Vec<[i128; 2]> = piece
+            .iter()
+            .map(|p| [i128::from(p[0]), i128::from(p[1])])
+            .collect();
+        exact += twice_area(&wide);
+        let n = piece.len();
+        for i in 0..n {
+            let (before, after) = (piece[(i + n - 1) % n], piece[(i + 1) % n]);
+            let dx = ((after[0] - before[0]) as f64 * step).abs();
+            let dy = ((after[1] - before[1]) as f64 * step).abs();
+            moved += s / 2.0 * (dx + dy + 4.0 * s) + s * s;
+        }
+    }
+    let facets = 20.0
+        * (std::f64::consts::PI / 80.0).sin()
+        * (5_125.0_f64.powi(2) - 4_875.0_f64.powi(2))
+        * 3_000.0;
+    let held = (exact as f64) / 2.0 * step * step * height;
     assert!(
-        ((total as f64) / 6.0 - facets).abs() < facets * 2e-3,
-        "{}",
-        total / 6
+        (held - facets).abs() <= moved * height,
+        "the pieces hold {held} mm3, the facets {facets}, the lattice allows {}",
+        moved * height
     );
     let door = recipe(
         "door.single",
@@ -4528,9 +4597,45 @@ pub fn a_curved_wall_is_its_facets_and_a_door_cuts_it_square_to_its_arc<
         assert!(six > 0, "cell {at} holds a volume");
         left += six;
     }
-    let taken = (total - left) as f64 / 6.0;
+    // The cells the meshes hold, exactly, as the builder cuts them (kernel::arc_cells, the same
+    // rule without the engine), each corner and each foot and head on the nearest millimetre.
+    let at_place = construct_model::geometry::Hosted {
+        key: "D-1",
+        recipe: &seated,
+        at: place,
+    };
+    let cells = construct_regen::kernel::arc_cells(
+        &edition,
+        &wall,
+        &[at_place],
+        &*construct_regen::families::baked(),
+    )
+    .unwrap();
+    let kept: i128 = cells
+        .layers
+        .iter()
+        .flatten()
+        .map(|cell| rounded(&cell.corners, cell.foot, cell.head))
+        .sum();
+    assert_eq!(
+        left, kept,
+        "the meshes hold the cells rounded to whole millimetres"
+    );
+    // Unrounded, the door takes about 900 x 250.3 x 2100 mm3 (the module's estimate): the
+    // facets' volume less the cells', exactly in steps, rounding no part of it.
+    let mut cut_exact = 0_i128;
+    for cell in cells.layers.iter().flatten() {
+        let wide: Vec<[i128; 2]> = cell
+            .corners
+            .iter()
+            .map(|p| [i128::from(p[0]), i128::from(p[1])])
+            .collect();
+        cut_exact += twice_area(&wide) * i128::from(cell.head - cell.foot);
+    }
+    let whole_exact = exact * i128::from(arc.height);
+    let taken = (whole_exact - cut_exact) as f64 / 2.0 * step * step * step;
     assert!(
-        (taken - 473_100_000.0).abs() < 6_000_000.0,
+        (taken - 473_100_000.0).abs() < 2_000_000.0,
         "the door takes {taken} mm3"
     );
     // The door's opening's faces are named, as on a straight wall.
