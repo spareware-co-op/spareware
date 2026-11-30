@@ -5,10 +5,11 @@
 // This file is the seam, and it stays thin: `elementMeshes(THREE, paints, partPaint)` gives a group
 // to add to the scene and `update(pieces)`, which draws exactly the pieces it is given. What is
 // held on the graphics card, and the rule that only what changed is written, is the scene store
-// (core/view3d/store.js, piece A116): one batched mesh per paint, an element's parts each in their
-// material's paint, elements whose shapes have the same body sharing one geometry and differing only
-// by their placement, as the core's instances do (CON-A8-F4-P5, piece A20). The `store` is returned
-// too, for a feeder that puts one element at a time and for the counts (core/view3d/measure.js).
+// (core/view3d/store.js, piece A116): one batched mesh per paint, one item for an element and each
+// paint its parts use (piece A117; the triangles are sent as core/view3d/mesh.js says), elements
+// whose shapes have the same body sharing one geometry and differing only by their placement, as
+// the core's instances do (CON-A8-F4-P5, piece A20). The `store` is returned too, for a feeder that
+// puts one element at a time and for the counts (core/view3d/measure.js).
 
 import { createStore } from './core/view3d/store.js';
 
