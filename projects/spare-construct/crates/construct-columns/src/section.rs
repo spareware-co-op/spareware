@@ -2,9 +2,9 @@
 //! the ring of corners the builders extrude, turned about the column's centre.
 //!
 //! - **Rectangular**: a width along x and a depth along y when the column is not turned. Each is
-//!   above zero, a whole even number of steps (so the centre is a step, and the four corners are
-//!   at half the width and half the depth from it), and at most [`MOST_SIDE`].
-//! - **Round**: a diameter, with the same three rules. The engine seam's extrusion takes polygons
+//!   above zero, a whole number of steps, odd or even, and at most [`MOST_SIDE`]; the four corners
+//!   are at half the width and half the depth from the centre.
+//! - **Round**: a diameter, with the same rules. The engine seam's extrusion takes polygons
 //!   only (geometry kernel, `Engine::extrude`), so a round section is built as a regular polygon
 //!   of [`ROUND_SIDES`] corners on its circle: the INTERIM that the kernel's exact sweep of arcs
 //!   (geom-sweep, chapter 13.4) replaces (see the interim register). Its quantities are the
@@ -17,6 +17,16 @@
 //!   every machine, for every section up to [`MOST_SIDE`]. Quarter turns are exact (no sine is
 //!   taken). INTERIM: the exact rational turn of construct-modify (piece A80, `exact::Turn`, a
 //!   bound of 2^-94 of a step) replaces `libm` here once it is on main and below the builders.
+//! - **An odd size** (piece A109; decision note `notes/CON-A5-F1-P1-odd-sizes.md`): half of an
+//!   odd number of steps is a half step, which the grid does not hold. On a quarter turn a corner
+//!   whose true place is half a step off the grid lands on the step above it (toward plus x, plus
+//!   y), the one rounding it takes; both faces across an odd size are half a step off and both move
+//!   the same way, so the section is built from its edges: a rectangle's width and depth, face to
+//!   face, and its area are exactly what its type says, and so is a round section's diameter along
+//!   each axis. The column's point is then within half a step (78.125 nm) of its section's centre
+//!   on each axis. Worked out on whole numbers, the offsets held in half steps. Off the quarters
+//!   each corner is the true corner rounded once, as above. An even size has no half step: its ring
+//!   is as it always was.
 //!
 //! The ring runs anticlockwise seen from above, a rectangle's from its lower left corner before it is
 //! turned and a round section's from the corner at the turn, so one section turned one way has one
@@ -51,16 +61,12 @@ pub enum Section {
     },
 }
 
-/// One size, checked: above zero, a whole even number of steps, at most [`MOST_SIDE`].
+/// One size, checked: above zero and at most [`MOST_SIDE`]. Any whole number of steps, odd or
+/// even (an odd one is built from its edges, as the module header says).
 fn check(what: &str, size: Length) -> Result<(), ColumnError> {
     if size.steps() <= 0 {
         return Err(ColumnError::BadSize(format!(
             "a column's {what} is above zero, and this one is {size}"
-        )));
-    }
-    if size.steps().checked_rem(2) != Some(0) {
-        return Err(ColumnError::BadSize(format!(
-            "a column's {what} is a whole even number of grid steps, so that its centre is on a step; {size} is odd"
         )));
     }
     if size > MOST_SIDE {
@@ -71,9 +77,19 @@ fn check(what: &str, size: Length) -> Result<(), ColumnError> {
     Ok(())
 }
 
-/// Half of a checked size.
-fn half(size: Length) -> i64 {
-    size.steps().checked_div(2).unwrap_or(0)
+/// A whole number of half steps landed on a step: exact for an even count; an odd count is half a
+/// step off the grid and lands on the step above it (toward plus infinity), so two faces a size
+/// apart land the same way and the size between them stays exact.
+fn half_up(halves: i64) -> Result<i64, ColumnError> {
+    halves
+        .checked_add(1)
+        .and_then(|up| up.checked_div_euclid(2))
+        .ok_or(ColumnError::OutOfRange)
+}
+
+/// The same count the other way.
+fn negated(value: i64) -> Result<i64, ColumnError> {
+    value.checked_neg().ok_or(ColumnError::OutOfRange)
 }
 
 /// An `i64` as an `f64`: exact for every size here, which is below 2^26.
@@ -119,19 +135,33 @@ fn unit(units: i64) -> (f64, f64) {
     (libm::cos(at), libm::sin(at))
 }
 
-/// The offset `(dx, dy)` turned anticlockwise by `turn`, rounded once to a step.
-fn turned(dx: i64, dy: i64, turn: Angle) -> [i64; 2] {
-    let (c, s) = unit(turn.units());
-    let (dx, dy) = (float(dx), float(dy));
-    [nearest(dx * c - dy * s), nearest(dx * s + dy * c)]
+/// The offset `(dx, dy)` from the centre, given in half steps, turned anticlockwise by `units` of
+/// angle and landed on a step. A quarter turn is exact on whole numbers and a half step lands on
+/// the step above ([`half_up`]); any other turn is the true corner rounded once, half away from
+/// zero, through `libm`'s sine and cosine (an even size's corners exactly as before piece A109).
+fn turned(dx: i64, dy: i64, units: i64) -> Result<[i64; 2], ColumnError> {
+    let units = units.rem_euclid(FULL_TURN);
+    if units.rem_euclid(QUARTER) == 0 {
+        let [x, y] = match units.checked_div(QUARTER) {
+            Some(1) => [negated(dy)?, dx],
+            Some(2) => [negated(dx)?, negated(dy)?],
+            Some(3) => [dy, negated(dx)?],
+            _ => [dx, dy],
+        };
+        return Ok([half_up(x)?, half_up(y)?]);
+    }
+    let (c, s) = unit(units);
+    // Half of a whole number below 2^26 is exact in an f64.
+    let (dx, dy) = (float(dx) / 2.0, float(dy) / 2.0);
+    Ok([nearest(dx * c - dy * s), nearest(dx * s + dy * c)])
 }
 
 impl Section {
     /// A rectangular section.
     ///
     /// # Errors
-    /// [`ColumnError::BadSize`] for a width or a depth that is not above zero, is odd in steps, or
-    /// is past [`MOST_SIDE`].
+    /// [`ColumnError::BadSize`] for a width or a depth that is not above zero or is past
+    /// [`MOST_SIDE`].
     pub fn rectangular(width: Length, depth: Length) -> Result<Self, ColumnError> {
         check("width", width)?;
         check("depth", depth)?;
@@ -141,8 +171,7 @@ impl Section {
     /// A round section.
     ///
     /// # Errors
-    /// [`ColumnError::BadSize`] for a diameter that is not above zero, is odd in steps, or is past
-    /// [`MOST_SIDE`].
+    /// [`ColumnError::BadSize`] for a diameter that is not above zero or is past [`MOST_SIDE`].
     pub fn round(diameter: Length) -> Result<Self, ColumnError> {
         check("diameter", diameter)?;
         Ok(Self::Round { diameter })
@@ -166,26 +195,27 @@ impl Section {
     /// [`ColumnError::OutOfRange`] when a corner does not fit the grid's coordinates; the sizes'
     /// refusals.
     pub fn ring(self, centre: [i64; 2], turn: Angle) -> Result<Vec<[i64; 2]>, ColumnError> {
+        // Every offset from the centre is held in half steps: half a width is the width's own
+        // count of half steps, exact for an odd width too.
         let offsets: Vec<[i64; 2]> = match self.checked()? {
             Self::Rectangular { width, depth } => {
-                let (w, d) = (half(width), half(depth));
+                let (w, d) = (width.steps(), depth.steps());
+                let (left, below) = (negated(w)?, negated(d)?);
                 vec![
-                    turned(w.saturating_neg(), d.saturating_neg(), turn),
-                    turned(w, d.saturating_neg(), turn),
-                    turned(w, d, turn),
-                    turned(w.saturating_neg(), d, turn),
+                    turned(left, below, turn.units())?,
+                    turned(w, below, turn.units())?,
+                    turned(w, d, turn.units())?,
+                    turned(left, d, turn.units())?,
                 ]
             }
             Self::Round { diameter } => {
-                let r = float(half(diameter));
                 let each = FULL_TURN
                     .checked_div(i64::try_from(ROUND_SIDES).map_err(|_| ColumnError::OutOfRange)?)
                     .ok_or(ColumnError::OutOfRange)?;
                 let mut corners = Vec::with_capacity(ROUND_SIDES);
                 let mut at = turn.units();
                 for _ in 0..ROUND_SIDES {
-                    let (c, s) = unit(at);
-                    corners.push([nearest(r * c), nearest(r * s)]);
+                    corners.push(turned(diameter.steps(), 0, at)?);
                     at = at.checked_add(each).ok_or(ColumnError::OutOfRange)?;
                 }
                 corners
