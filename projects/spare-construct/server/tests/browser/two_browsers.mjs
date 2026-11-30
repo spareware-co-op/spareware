@@ -7255,5 +7255,53 @@ pass("Ben's undo raises the door to 1000 mm again, in Anna's page too");
 await ben.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
 await mdBodiesMatch([oeStrip, oeTall, oeThrough, oeAtEnd, oeRaised], 'with doors at their walls\' edges');
 await shot(anna, 'anna-opening-edges');
+
+console.log('\n   A pick let go of before its claim comes back');
+// Picking an element claims it, and letting go of it sends a release. A person who clicks off
+// before her page has heard back about the claim must let go of it all the same, or the element
+// stays claimed by her and nobody else can change it until the claim runs out (issue #1413: the
+// curtain wall section, on a busy computer). Here everything the server sends Anna's page comes
+// 2 s late while she picks a wall of Level 2 and clicks off at once; once her page has heard back
+// about both, neither page holds the wall claimed.
+{
+let plLag = 0;
+let plLast = 0;
+await anna.routeWebSocket(/\/ws\//, (ws) => {
+  const server = ws.connectToServer();
+  // In the order they came, each no sooner than plLag after it came.
+  server.onMessage((message) => {
+    const at = Math.max(Date.now() + plLag, plLast);
+    plLast = at;
+    setTimeout(() => ws.send(message), at - Date.now());
+  });
+  ws.onMessage((message) => server.send(message));
+});
+// Her page connects again, through the route.
+await anna.evaluate(() => window.spare.socket.close());
+await anna.waitForFunction(() => !window.spare.connected);
+await anna.waitForFunction(() => window.spare.connected);
+await anna.waitForSelector('#saved[data-state="live"]');
+for (const page of [anna, ben]) {
+  await page.keyboard.press('Escape');
+  await page.click('#browser [data-act="view"][data-a="l2"]');
+  await page.waitForSelector('#pv-canvas g.element[data-id="W-201"]');
+}
+await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+await anna.waitForFunction(() => window.spare.pending.length === 0);
+const plWall = await box(anna, 'W-201');
+plLag = 2000;
+await anna.mouse.click(plWall.x + plWall.width / 2, plWall.y + plWall.height / 2);
+await anna.waitForSelector('#pv-side input[data-key="room-bounding"]');
+await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+check(
+  await anna.evaluate(() => !window.spare.claims.has('W-201') && window.spare.pending.some((edit) => edit.cmd === 'element.claim')),
+  'Anna picks the wall and clicks off before her page has heard back about her claim',
+);
+plLag = 0;
+await anna.waitForFunction(() => window.spare.pending.length === 0 && !window.spare.claims.has('W-201'));
+const plHead = await anna.evaluate(() => window.spare.head);
+await ben.waitForFunction((head) => window.spare.head >= head && !window.spare.claims.has('W-201'), plHead);
+pass('once both pages have heard back, neither holds the wall claimed: her page let go of the claim it had asked for');
+}
 await browser.close();
 console.log('\nThe browser checks passed.');
