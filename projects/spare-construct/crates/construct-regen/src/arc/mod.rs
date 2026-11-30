@@ -17,7 +17,7 @@
 //!
 //! **What is derived, rounded once.** Every point on a face is the point at its angle on that
 //! face's circle, each coordinate the nearest even number of grid steps to the true one, within a
-//! step ([`exact::lattice_point`], on the bound construct-dimensions' `trig` proves): the two-step
+//! step and radius / 2^40 steps more ([`exact::lattice_point`], on `trig`'s bound): the two-step
 //! lattice, so that a room's loop against the wall has an area of whole square steps. Distances along the wall are along its reference arc:
 //! a point `s` along it is at the start angle turned by `s / radius`. The wall's length is its
 //! radius times its sweep, the nearest step.

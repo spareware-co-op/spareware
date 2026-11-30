@@ -87,8 +87,8 @@ pub(crate) fn point(centre: [i64; 2], radius: i64, theta: &BigInt) -> Option<[i6
 }
 
 /// The point at `theta` on the circle about `centre` of `radius` steps, each coordinate the
-/// nearest even number of steps: the point of the two-step lattice nearest the true one, within a
-/// step of it on each axis (and 2^-30 of a step more, the unit direction's own bound). Every corner
+/// nearest even number of steps to the true one: within a step, and `radius` (1/2 + 2^-70) / 2^40
+/// of a step more, the unit direction's bound at 2^40 steps (`trig`) scaled. Every corner
 /// a curved wall is built on is one, so a polygon whose other corners lie on whole millimetres
 /// (a room's loop against the wall and the straight walls it meets) has an even twice-area: an
 /// area of whole square steps. `None` past 64 bits.

@@ -4494,11 +4494,12 @@ pub fn arc_wall() -> Recipe {
 /// hold the facets' 20 sin(pi/80) (5125^2 - 4875^2) x 3000 = 5,888,972,364 mm3 within what the
 /// lattice moves their corners. A door 900 mm wide 3477 mm along, its middle at 45 degrees, is
 /// seated on the tangent there and cuts it: the meshes hold exactly the builder's cells on whole
-/// millimetres, and the cells leave the opening between its two jambs square to the arc, through
-/// the wall's 250 mm (a little more toward the jambs) and 2100 mm up, about 900 x 250.3 x 2100 =
-/// 473,100,000 mm3; the cells under its head are gone and those over it stay, every cell a closed
-/// solid; the coarse display keeps the facets whole. The door itself, seated, builds and stands in
-/// the wall's band.
+/// millimetres, and the cells leave, exactly, the opening the builder records between its two
+/// jambs square to the arc (900 mm wide in its frame, from the base to 2100 mm up): the cells
+/// under its head are gone and those over it stay, so the door takes the plan area of the cells
+/// over it times 2100 mm, and the cells are the pieces cut, their plan area moved only by each
+/// jamb crossing's rounding, every cell a closed solid; the coarse display keeps the facets whole.
+/// The door itself, seated, builds and stands in the wall's band.
 #[allow(
     clippy::cast_precision_loss,
     clippy::too_many_lines,
@@ -4545,14 +4546,22 @@ pub fn a_curved_wall_is_its_facets_and_a_door_cuts_it_square_to_its_arc<
     );
     // The pieces themselves, unrounded, hold the facets' 20 sin(pi/80) (5125^2 - 4875^2) x 3000
     // mm3 (5,888,972,364 to the cubic millimetre), within what the lattice moves their corners.
-    // A piece's corners p_i are each within s of the true point on each axis (s: one step, the
-    // lattice's rounding, and 1/1000 of a step for the 2^-30 more it allows and the angles' fixed
-    // point), and moving them by d_i changes its area by exactly 1/2 sum d_i x (p_i+1 - p_i-1) +
-    // 1/2 sum d_i x d_i+1, so by at most s/2 (|dx| + |dy| + 4 s) a corner, its neighbours'
-    // differences read from the lattice (each within 2 s of the true one on each axis), and s^2 a
-    // side. The true pieces tile the facets exactly, so the sum of these bounds bounds the whole.
+    // A piece's corners p_i are each within s of the true facet corner on each axis, s from the
+    // proved figures alone, rho the outermost face's radius (5125 mm) in steps: one step, as the
+    // lattice point is the nearest even step to its approximation (exact::lattice_point); rho
+    // (1/2 + 2^-70) / 2^40 steps, as the approximation scales the unit direction at 2^40 steps,
+    // within 1/2 + 2^-70 of a step (construct-dimensions' trig); and rho 2^-113 steps, as the
+    // angle used is within 2^-113 radians of k pi/80 (trig: a direction's angle and 2 pi each
+    // within 2^12 of the last of their 128 bits, so the start's, the end's and 2 pi's together
+    // under 2^14, and the sweep's division by 40 under one more: under 2^15). Moving the corners
+    // by d_i changes a piece's area by exactly 1/2 sum d_i x (p_i+1 - p_i-1) + 1/2 sum d_i x d_i+1,
+    // so by at most s/2 (|dx| + |dy| + 4 s) a corner, its neighbours' differences read from the
+    // lattice (each within 2 s of the true one on each axis), and s^2 a side. The true pieces tile
+    // the facets exactly, so the sum of these bounds over every corner bounds the whole.
     let step = 1.0 / 6_400.0_f64;
-    let s = 1.001 * step;
+    let rho = 5_125.0 * 6_400.0_f64;
+    let s = (1.0 + rho * (0.5 + 2.0_f64.powi(-70)) / 2.0_f64.powi(40) + rho * 2.0_f64.powi(-113))
+        * step;
     let height = (arc.height as f64) * step;
     let mut exact = 0_i128;
     let mut moved = 0.0_f64;
@@ -4621,22 +4630,72 @@ pub fn a_curved_wall_is_its_facets_and_a_door_cuts_it_square_to_its_arc<
         left, kept,
         "the meshes hold the cells rounded to whole millimetres"
     );
-    // Unrounded, the door takes about 900 x 250.3 x 2100 mm3 (the module's estimate): the
-    // facets' volume less the cells', exactly in steps, rounding no part of it.
-    let mut cut_exact = 0_i128;
+    // The opening as the builder records it, exactly: 900 mm wide in its frame, from the wall's
+    // base to 2100 mm up.
+    let (lintel, top) = (2_100 * 6_400, arc.height);
+    assert_eq!(cells.openings, vec![[900 * 6_400, 0, lintel]]);
+    // Unrounded, exactly in steps: every cell reaches the wall's top and stands on its base or
+    // over the opening, from its head, so the cells take from their own plan area, over the wall's
+    // height, exactly the plan area of those over the opening times its head.
+    let (mut footprint, mut over, mut cut_exact) = (0_i128, 0_i128, 0_i128);
+    let mut crossings = std::collections::BTreeSet::new();
+    let corners: std::collections::BTreeSet<[i64; 2]> =
+        pieces.layers.iter().flatten().flatten().copied().collect();
     for cell in cells.layers.iter().flatten() {
         let wide: Vec<[i128; 2]> = cell
             .corners
             .iter()
             .map(|p| [i128::from(p[0]), i128::from(p[1])])
             .collect();
-        cut_exact += twice_area(&wide) * i128::from(cell.head - cell.foot);
+        let twice = twice_area(&wide);
+        assert_eq!(cell.head, top, "a cell reaches the wall's top");
+        if cell.foot == lintel {
+            over += twice;
+        } else {
+            assert_eq!(
+                cell.foot, 0,
+                "a cell stands on the base or over the opening"
+            );
+        }
+        footprint += twice;
+        cut_exact += twice * i128::from(cell.head - cell.foot);
+        crossings.extend(
+            cell.corners
+                .iter()
+                .filter(|p| !corners.contains(*p))
+                .copied(),
+        );
     }
-    let whole_exact = exact * i128::from(arc.height);
-    let taken = (whole_exact - cut_exact) as f64 / 2.0 * step * step * step;
+    assert!(over > 0, "the door cuts the wall");
+    assert_eq!(
+        footprint * i128::from(top) - cut_exact,
+        over * i128::from(lintel),
+        "the door takes the plan area over it, from the base to its head"
+    );
+    // And the cells are the pieces cut, rounding only where a jamb line crosses an edge: every
+    // corner of a cell that is no piece's corner is such a crossing, the true one on the edge p q
+    // rounded once to the nearest step (arc::cells), so within half a step of it on each axis. A
+    // part with that corner in place of the true one gains or loses the triangle p c q: twice its
+    // area is |(c - c_true) x (q - p)|, at most (|dx| + |dy|) / 2 of the edge, and an edge two
+    // pieces share counts twice. So twice the cells' plan area is within the crossings' count
+    // times the longest edge's |dx| + |dy| of twice the pieces'.
+    let longest = pieces
+        .layers
+        .iter()
+        .flatten()
+        .flat_map(|piece| {
+            (0..piece.len()).map(move |i| {
+                let (p, q) = (piece[i], piece[(i + 1) % piece.len()]);
+                i128::from((q[0] - p[0]).abs() + (q[1] - p[1]).abs())
+            })
+        })
+        .max()
+        .unwrap();
+    let rounding = i128::try_from(crossings.len()).unwrap() * longest;
+    assert!(!crossings.is_empty(), "the jambs cross the pieces");
     assert!(
-        (taken - 473_100_000.0).abs() < 2_000_000.0,
-        "the door takes {taken} mm3"
+        (footprint - exact).abs() <= rounding,
+        "twice the cells' plan area {footprint}, the pieces' {exact}, rounding allows {rounding}"
     );
     // The door's opening's faces are named, as on a straight wall.
     assert!(cut.names.len() > plain.names.len());
