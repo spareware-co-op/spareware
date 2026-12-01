@@ -10226,7 +10226,9 @@ await anna.unroute('**/models/interiors-model/warnings');
 await anna.unroute('**/models/arch-model/claims');
 await anna.locator('[data-act="stackmodel"][data-model="arch-model"]').click();
 await anna.waitForFunction(() => window.spare.model?.id === 'arch-model');
-await wrSettled();
+// Opened to the end: the model is set before its pieces, claims and links load, and only then does
+// the warnings tool read, so settled alone would be true before the first read has begun.
+await anna.waitForFunction(() => window.spare.warnings !== null && window.spare.warningsSettled(), null, { timeout: 25000 });
 check(await wrAgree(), "and back on the Arch model Anna's list is the server's");
 await wrLimit(20000);
 }
