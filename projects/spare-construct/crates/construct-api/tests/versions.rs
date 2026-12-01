@@ -1,0 +1,618 @@
+//! Versions through the edit log, on the test store: naming one, the project's two settings,
+//! the automatic versions the log makes at a quiet gap and at a count of edits, the index that
+//! lists them (a function of the log, never behind it), and that none of it can be undone, moved
+//! or erased by what comes after.
+
+// The crate denies these outside tests (Cargo.toml); clippy.toml's allow-*-in-tests settings don't
+// reach helpers outside `#[test]` functions, and a broken helper must stop the test loudly.
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    clippy::arithmetic_side_effects,
+    clippy::too_many_lines,
+    clippy::indexing_slicing,
+    reason = "test code; the rules are for the crate's own code"
+)]
+
+use construct_api::cloud::versions::{
+    catch_up, catch_up_by, find, index_key, list, point_key, points,
+};
+use construct_api::cloud::{Access, ProjectCommands, Tools};
+use construct_model::geometry::Geometry;
+use construct_model::keys::Place;
+use construct_model::rows::{Project, Team};
+use construct_regen::stand_in::Boxes;
+use construct_versions::{Fold, Kind, Settings, Version, Why};
+use kit_core::Id;
+use kit_ops::{Decider, Edit, Question};
+use kit_store::memory::Memory;
+use kit_store::{Kv, Reader, Scope, Txn, to_row};
+use kit_sync::{Clock, Orderers, Reply, read_log, verify_log};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+const MODEL: &str = "doc";
+const MINUTE: u64 = 60_000;
+
+fn i(text: &str) -> Id {
+    Id::parse(text).unwrap()
+}
+
+/// Says yes. Access has tests of its own, in the server, against the real rules.
+struct Yes;
+
+impl Decider for Yes {
+    fn decide(&self, _: &Question) -> Result<bool, String> {
+        Ok(true)
+    }
+}
+
+/// The orderer's time, set by the test: every entry's time is one the test chose.
+struct Fixed(AtomicU64);
+
+impl Clock for Fixed {
+    fn now_ms(&self) -> u64 {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+struct Stack {
+    store: Memory,
+    orderers: Orderers<Memory, ProjectCommands<Memory, Yes>>,
+    clock: Arc<Fixed>,
+    next: AtomicU64,
+}
+
+impl Stack {
+    /// A store with a project and a model "doc", made by Anna at 1,000,000 ms.
+    async fn new() -> Self {
+        let geometry: Arc<dyn Geometry> = Arc::new(Boxes);
+        let store = Memory::new();
+        let access = Arc::new(Access::new(store.clone(), Yes));
+        let commands = ProjectCommands::new(store.clone(), access, 30_000, geometry.edition());
+        let clock = Arc::new(Fixed(AtomicU64::new(1_000_000)));
+        let orderers = Orderers::new(store.clone(), Arc::new(commands), clock.clone(), 50);
+        let mut txn = store.begin().await.unwrap();
+        let project = Project {
+            id: i("p"),
+            name: "P".to_owned(),
+            hub: i("h"),
+        };
+        txn.put(Place::Project(i("p")).key(), to_row(&project).unwrap())
+            .await
+            .unwrap();
+        let team = Team {
+            id: i("t"),
+            name: "T".to_owned(),
+        };
+        let place = Place::Team {
+            project: i("p"),
+            team: i("t"),
+        };
+        txn.put(place.key(), to_row(&team).unwrap()).await.unwrap();
+        txn.commit().await.unwrap();
+        let stack = Self {
+            store,
+            orderers,
+            clock,
+            next: AtomicU64::new(0),
+        };
+        let args = json!({ "team": "t", "name": "Doc", "package": "Doc package" });
+        stack
+            .run_as("anna", MODEL, "model.add", args)
+            .await
+            .unwrap();
+        stack
+    }
+
+    /// Moves the log's time on.
+    fn later(&self, ms: u64) {
+        self.clock.0.fetch_add(ms, Ordering::SeqCst);
+    }
+
+    fn now(&self) -> u64 {
+        self.clock.0.load(Ordering::SeqCst)
+    }
+
+    async fn run_as(
+        &self,
+        person: &str,
+        model: &str,
+        cmd: &str,
+        args: Value,
+    ) -> Result<u64, String> {
+        let n = self.next.fetch_add(1, Ordering::SeqCst);
+        let edit = Edit {
+            person: i(person),
+            client: i(&format!("c{n}")),
+            counter: 1,
+            base: 0,
+            target: i(model),
+            cmd: cmd.to_owned(),
+            args,
+            author_ms: 0,
+        };
+        match self
+            .orderers
+            .run(&Scope::Project(i("p")), edit)
+            .await
+            .unwrap()
+        {
+            Reply::Ack { seq, .. } => Ok(seq),
+            Reply::Rejected { reason, .. } => Err(reason),
+            Reply::Retry { .. } => Err("retry".to_owned()),
+        }
+    }
+
+    async fn edit_as(&self, person: &str, cmd: &str, args: Value) -> Result<u64, String> {
+        self.run_as(person, MODEL, cmd, args).await
+    }
+
+    /// An edit that changes the model: a grid line, the nth, 10 ms after the last entry.
+    async fn grid(&self, person: &str, n: u64) -> u64 {
+        self.later(10);
+        let args = json!({ "grid": format!("G-{n}"), "name": format!("N{n}"),
+                           "x0": (n * 1000).to_string(), "y0": "0",
+                           "x1": (n * 1000).to_string(), "y1": "5000" });
+        self.edit_as(person, "grid.create", args).await.unwrap()
+    }
+
+    async fn save(&self, person: &str, comment: &str) -> Result<u64, String> {
+        self.later(10);
+        self.edit_as(person, "version.save", json!({ "comment": comment }))
+            .await
+    }
+
+    async fn settings(&self, gap: u32, count: u32) -> Result<u64, String> {
+        self.later(10);
+        let args = json!({ "gap_minutes": gap, "count": count });
+        self.edit_as("anna", "version.settings", args).await
+    }
+
+    async fn versions(&self) -> Vec<Version> {
+        list(&self.store, &i("p"), &i(MODEL)).await.unwrap().1
+    }
+
+    async fn head(&self) -> u64 {
+        let mut snapshot = self.store.snapshot().await.unwrap();
+        kit_store::read_row(&mut snapshot, &Scope::Project(i("p")).head())
+            .await
+            .unwrap()
+            .unwrap_or(0)
+    }
+
+    /// Every row of the index's two tables, as bytes.
+    async fn rows(&self) -> BTreeMap<String, Vec<u8>> {
+        let mut snapshot = self.store.snapshot().await.unwrap();
+        let mut rows = BTreeMap::new();
+        for table in ["versionpoint", "versionindex"] {
+            let prefix = Scope::Project(i("p")).table_prefix(table, &[]);
+            rows.extend(
+                snapshot
+                    .scan(&prefix)
+                    .await
+                    .unwrap()
+                    .into_iter()
+                    .map(|(key, value)| (key.as_str().to_owned(), value)),
+            );
+            if let Some(value) = snapshot
+                .get(&Scope::Project(i("p")).table(table, &[]))
+                .await
+                .unwrap()
+            {
+                rows.insert(table.to_owned(), value);
+            }
+        }
+        rows
+    }
+}
+
+fn seqs(versions: &[Version]) -> Vec<u64> {
+    versions.iter().map(|v| v.seq).collect()
+}
+
+#[test]
+fn the_tool_is_listed_with_its_two_commands_and_no_undo_step() {
+    let listed = Tools::LISTED
+        .iter()
+        .find(|tool| tool.name == "version")
+        .unwrap();
+    assert_eq!(listed.commands, ["version.save", "version.settings"]);
+    assert!(
+        listed.steps.is_empty(),
+        "a saved version is not a step a person can undo"
+    );
+    assert!(Tools::is_command("version.save"));
+    assert!(!Tools::is_step("version.save"));
+    assert!(!Tools::is_step("version.settings"));
+}
+
+#[tokio::test]
+async fn a_new_model_has_no_versions_and_the_default_settings() {
+    let stack = Stack::new().await;
+    let (settings, versions) = list(&stack.store, &i("p"), &i(MODEL)).await.unwrap();
+    assert_eq!(settings, Settings::DEFAULT);
+    assert_eq!(versions, Vec::new());
+}
+
+#[tokio::test]
+async fn a_saved_version_is_the_entry_that_saved_it() {
+    let stack = Stack::new().await;
+    stack.grid("anna", 1).await;
+    stack.grid("ben", 2).await;
+    stack.later(5_000);
+    let at = stack.now() + 10;
+    let seq = stack
+        .save("ben", "  Ready for the architect  ")
+        .await
+        .unwrap();
+    stack.grid("anna", 3).await;
+
+    let versions = stack.versions().await;
+    assert_eq!(
+        versions,
+        [Version::named(
+            seq,
+            MODEL,
+            "ben",
+            at,
+            "Ready for the architect".to_owned()
+        )]
+    );
+    assert_eq!(versions[0].kind, Kind::Named);
+    // The point is the saving entry's own number, so it is in the log, and the log still follows
+    // from itself.
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    let entries = read_log(&mut snapshot, &Scope::Project(i("p")), seq - 1, seq)
+        .await
+        .unwrap();
+    assert_eq!(entries[0].cmd, "version.save");
+    assert_eq!(entries[0].orderer_ms, at, "its time is the log's");
+    assert!(
+        entries[0].changes.is_empty(),
+        "saving a version changes no record"
+    );
+    verify_log(&mut snapshot, &Scope::Project(i("p")))
+        .await
+        .unwrap();
+    // Found by its number, and nothing else is a version.
+    assert_eq!(
+        find(&stack.store, &i("p"), &i(MODEL), seq)
+            .await
+            .unwrap()
+            .unwrap()
+            .by,
+        "ben"
+    );
+    assert!(
+        find(&stack.store, &i("p"), &i(MODEL), seq - 1)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        find(&stack.store, &i("p"), &i(MODEL), seq + 1)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn versions_are_listed_newest_first_and_per_model() {
+    let stack = Stack::new().await;
+    let args = json!({ "team": "t", "name": "Other", "package": "Other package" });
+    stack
+        .run_as("anna", "other", "model.add", args)
+        .await
+        .unwrap();
+    stack.grid("anna", 1).await;
+    let first = stack.save("anna", "First").await.unwrap();
+    stack.later(10);
+    let elsewhere = stack
+        .run_as(
+            "anna",
+            "other",
+            "version.save",
+            json!({ "comment": "Not this model's" }),
+        )
+        .await
+        .unwrap();
+    stack.grid("ben", 2).await;
+    let second = stack.save("ben", "Second").await.unwrap();
+    assert_eq!(seqs(&stack.versions().await), [second, first]);
+    let other = list(&stack.store, &i("p"), &i("other")).await.unwrap().1;
+    assert_eq!(seqs(&other), [elsewhere]);
+}
+
+#[tokio::test]
+async fn a_version_that_cannot_be_saved_is_turned_back_in_words_and_leaves_nothing() {
+    let stack = Stack::new().await;
+    let head = stack.head().await;
+    let refused = |what: Result<u64, String>, words: &str| {
+        assert_eq!(what.unwrap_err(), words);
+    };
+    refused(
+        stack.save("anna", "   ").await,
+        "Say what this version is for: type a comment.",
+    );
+    refused(
+        stack.save("anna", &"x".repeat(201)).await,
+        "A version's comment can be at most 200 characters.",
+    );
+    refused(
+        stack.save("anna", "two\nlines").await,
+        "A version's comment can't hold a line break or another control character.",
+    );
+    refused(
+        stack.edit_as("anna", "version.save", json!({})).await,
+        "A version is saved with a comment: the words that say what it is for.",
+    );
+    refused(
+        stack
+            .edit_as("anna", "version.save", json!({ "comment": "x", "more": 1 }))
+            .await,
+        "A version is saved with a comment: the words that say what it is for.",
+    );
+    // A model that is not there is nobody's to edit: access turns it back before the command runs.
+    refused(
+        stack
+            .run_as(
+                "anna",
+                "nowhere",
+                "version.save",
+                json!({ "comment": "Kept" }),
+            )
+            .await,
+        "You don't have access to this.",
+    );
+    assert_eq!(stack.versions().await, Vec::new());
+    // The refusals are entries of the log (turned back, as every refused edit is), and the log
+    // still follows from itself.
+    assert!(stack.head().await > head);
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    verify_log(&mut snapshot, &Scope::Project(i("p")))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn the_settings_are_checked_when_they_are_sent_and_read_from_the_log_in_order() {
+    let stack = Stack::new().await;
+    for (gap, count, words) in [
+        (
+            1_441,
+            5,
+            "The quiet gap is a whole number of minutes from 0 to 1440; 0 turns it off.",
+        ),
+        (
+            5,
+            10_001,
+            "The number of edits is a whole number from 0 to 10000; 0 turns it off.",
+        ),
+    ] {
+        assert_eq!(stack.settings(gap, count).await.unwrap_err(), words);
+    }
+    assert_eq!(
+        stack
+            .edit_as("anna", "version.settings", json!({ "gap_minutes": 5 }))
+            .await
+            .unwrap_err(),
+        "Automatic versions are set by two whole numbers: the quiet gap in minutes (0 to 1440) and the number of edits (0 to 10000). 0 turns a rule off."
+    );
+    assert_eq!(
+        list(&stack.store, &i("p"), &i(MODEL)).await.unwrap().0,
+        Settings::DEFAULT
+    );
+    stack.settings(7, 30).await.unwrap();
+    assert_eq!(
+        list(&stack.store, &i("p"), &i(MODEL)).await.unwrap().0,
+        Settings {
+            gap_minutes: 7,
+            count: 30
+        }
+    );
+    stack.settings(0, 0).await.unwrap();
+    assert_eq!(
+        list(&stack.store, &i("p"), &i(MODEL)).await.unwrap().0,
+        Settings {
+            gap_minutes: 0,
+            count: 0
+        },
+        "the last setting in the log is the one in force"
+    );
+}
+
+#[tokio::test]
+async fn a_count_of_edits_makes_a_version_at_the_last_of_them() {
+    let stack = Stack::new().await;
+    stack.settings(0, 3).await.unwrap();
+    let mut made = Vec::new();
+    for n in 1..=7 {
+        made.push(stack.grid(if n % 2 == 0 { "ben" } else { "anna" }, n).await);
+    }
+    let versions = stack.versions().await;
+    // Edits 3 and 6 complete a count of three.
+    assert_eq!(seqs(&versions), [made[5], made[2]]);
+    for version in &versions {
+        assert_eq!(version.kind, Kind::Automatic);
+        assert_eq!(version.why, Some(Why::Count));
+        assert_eq!(version.comment, "");
+    }
+    assert_eq!(
+        versions[1].by, "anna",
+        "the person is the author of the edit it stands at"
+    );
+    assert_eq!(versions[0].by, "ben");
+}
+
+#[tokio::test]
+async fn a_quiet_gap_makes_a_version_of_the_model_as_the_last_edit_left_it() {
+    let stack = Stack::new().await;
+    stack.settings(10, 0).await.unwrap();
+    stack.grid("anna", 1).await;
+    let last = stack.grid("ben", 2).await;
+    let at = stack.now();
+    // Nine minutes is not a gap; ten is.
+    stack.later(9 * MINUTE);
+    stack.grid("anna", 3).await;
+    assert_eq!(stack.versions().await, Vec::new());
+    stack.later(10 * MINUTE);
+    let after = stack.grid("anna", 4).await;
+    let versions = stack.versions().await;
+    assert_eq!(seqs(&versions), [after - 1]);
+    assert_eq!(versions[0].why, Some(Why::Gap));
+    assert_eq!(versions[0].by, "anna");
+    assert!(versions[0].at_ms > at && versions[0].seq > last);
+}
+
+#[tokio::test]
+async fn the_log_decides_and_a_later_setting_moves_nothing() {
+    let stack = Stack::new().await;
+    stack.settings(5, 0).await.unwrap();
+    stack.grid("anna", 1).await;
+    stack.later(6 * MINUTE);
+    let marked = stack.grid("anna", 2).await - 1;
+    stack.settings(0, 0).await.unwrap();
+    stack.later(60 * MINUTE);
+    stack.grid("anna", 3).await;
+    assert_eq!(
+        seqs(&stack.versions().await),
+        [marked],
+        "off now, and the earlier version stays"
+    );
+    stack.settings(5, 0).await.unwrap();
+    stack.later(60 * MINUTE);
+    stack.grid("anna", 4).await;
+    assert_eq!(seqs(&stack.versions().await).len(), 2);
+    assert_eq!(seqs(&stack.versions().await)[1], marked);
+}
+
+#[tokio::test]
+async fn the_index_is_what_the_fold_makes_of_the_log_and_comes_back_the_same() {
+    let stack = Stack::new().await;
+    stack.settings(5, 4).await.unwrap();
+    for n in 1..=30_u64 {
+        if n % 8 == 0 {
+            stack.later(20 * MINUTE);
+        }
+        stack.grid(if n % 3 == 0 { "ben" } else { "anna" }, n).await;
+        if n == 11 {
+            stack.save("ben", "Eleven").await.unwrap();
+        }
+    }
+    let listed = stack.versions().await;
+    assert!(listed.len() >= 6, "{} versions", listed.len());
+
+    // The same fold, over the whole log from the start, by hand.
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    let head = stack.head().await;
+    let entries = read_log(&mut snapshot, &Scope::Project(i("p")), 0, head)
+        .await
+        .unwrap();
+    let mut fold = Fold::new();
+    let mut by_hand: Vec<Version> = entries.iter().flat_map(|entry| fold.see(entry)).collect();
+    by_hand.extend(listed.iter().filter(|v| v.kind == Kind::Named).cloned());
+    by_hand.sort_by_key(|v| std::cmp::Reverse(v.seq));
+    assert_eq!(listed, by_hand);
+
+    // Delete the whole index, the named rows too, but keep what the log holds: the automatic
+    // versions come back the same bytes, and the index with them.
+    let before = stack.rows().await;
+    let mut txn = stack.store.begin().await.unwrap();
+    for version in listed.iter().filter(|v| v.kind == Kind::Automatic) {
+        txn.delete(point_key(&i("p"), &i(MODEL), version.seq))
+            .await
+            .unwrap();
+    }
+    txn.delete(index_key(&i("p"))).await.unwrap();
+    txn.commit().await.unwrap();
+    assert_ne!(stack.rows().await, before);
+    catch_up(&stack.store, &i("p")).await.unwrap();
+    assert_eq!(
+        stack.rows().await,
+        before,
+        "the index is a function of the log"
+    );
+}
+
+#[tokio::test]
+async fn catching_up_twice_or_at_once_writes_the_same_rows() {
+    let stack = Stack::new().await;
+    stack.settings(0, 2).await.unwrap();
+    for n in 1..=9 {
+        stack.grid("anna", n).await;
+    }
+    let project = i("p");
+    let (first_run, second_run) = tokio::join!(
+        catch_up(&stack.store, &project),
+        catch_up(&stack.store, &project)
+    );
+    first_run.unwrap();
+    second_run.unwrap();
+    let once = stack.rows().await;
+    catch_up(&stack.store, &i("p")).await.unwrap();
+    assert_eq!(
+        stack.rows().await,
+        once,
+        "a catch-up with nothing new writes nothing"
+    );
+    assert_eq!(stack.versions().await.len(), 4);
+}
+
+#[tokio::test]
+async fn a_log_read_in_many_batches_gives_the_versions_it_gives_whole() {
+    let stack = Stack::new().await;
+    stack.settings(3, 5).await.unwrap();
+    for n in 1..=60_u64 {
+        if n % 9 == 0 {
+            stack.later(4 * MINUTE);
+        }
+        stack.grid("anna", n).await;
+    }
+    let whole = stack.versions().await;
+    assert!(whole.len() >= 10, "{} versions", whole.len());
+    let rows = stack.rows().await;
+    let mut txn = stack.store.begin().await.unwrap();
+    for version in &whole {
+        txn.delete(point_key(&i("p"), &i(MODEL), version.seq))
+            .await
+            .unwrap();
+    }
+    txn.delete(index_key(&i("p"))).await.unwrap();
+    txn.commit().await.unwrap();
+    assert!(stack.rows().await.is_empty());
+    // Seven entries to a transaction, so the log is read in many steps.
+    catch_up_by(&stack.store, &i("p"), 7).await.unwrap();
+    assert_eq!(stack.rows().await, rows);
+    assert_eq!(stack.versions().await, whole);
+}
+
+#[tokio::test]
+async fn a_version_is_not_a_step_of_undo_and_undo_does_not_touch_it() {
+    let stack = Stack::new().await;
+    stack.grid("anna", 1).await;
+    let seq = stack.save("anna", "Kept").await.unwrap();
+    // The last thing Anna did that can be undone is the grid, not the version.
+    stack.later(10);
+    stack.edit_as("anna", "edit.undo", json!({})).await.unwrap();
+    assert_eq!(seqs(&stack.versions().await), [seq]);
+    stack.later(10);
+    stack.edit_as("anna", "edit.redo", json!({})).await.unwrap();
+    assert_eq!(seqs(&stack.versions().await), [seq]);
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    verify_log(&mut snapshot, &Scope::Project(i("p")))
+        .await
+        .unwrap();
+    // Its row is where the model's versions are kept, and nowhere among the pieces.
+    assert_eq!(
+        snapshot
+            .scan(&points(&i("p"), &i(MODEL)))
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+}

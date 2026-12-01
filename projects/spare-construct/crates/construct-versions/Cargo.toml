@@ -3,11 +3,18 @@ name = "construct-versions"
 version = "0.0.0"
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [dependencies]
-kit-sync = { path = "../../../kit/crates/kit-sync" }
-construct-model = { path = "../construct-model" }
-construct-views = { path = "../construct-views" }
+# A log entry: the fold reads its number, time, author, model, command and changes.
+kit-ops = { path = "../../../kit/crates/kit-ops" }
+# The settings, the versions and the fold's state are written as JSON rows. MIT OR Apache-2.0.
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+
+[dev-dependencies]
+# IDs, for the entries the tests write.
+kit-core = { path = "../../../kit/crates/kit-core" }
 
 [lints.rust]
 unsafe_code = "forbid"
