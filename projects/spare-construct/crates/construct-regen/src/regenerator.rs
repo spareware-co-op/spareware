@@ -162,10 +162,26 @@ pub struct Pass {
     /// Whether another pass moved regeneration on between two of this one's steps (another
     /// server's, or a rebuild's clear run apart from this regenerator: on one regenerator a
     /// project's passes take turns): it found the log regenerated somewhere other than where its
-    /// last step left it.
+    /// last step left it; or the pass gave up after [`CATCH_UP_TRIES`] steps in a row that the
+    /// store refused because another writer won the cursor.
     pub overtaken: bool,
     /// The body content ID each element built to, by document and then by element.
     pub bodies: BTreeMap<Id, BTreeMap<Id, Id>>,
+}
+
+impl Pass {
+    /// Adds the pass that came after this one: `through` and what it built are the later pass's
+    /// on top of this one's, and `from` stays where this one began.
+    fn absorb(&mut self, later: Self) {
+        if self.from.is_none() {
+            self.from = later.from;
+        }
+        self.through = later.through;
+        self.overtaken |= later.overtaken;
+        for (document, bodies) in later.bodies {
+            self.bodies.entry(document).or_default().extend(bodies);
+        }
+    }
 }
 
 /// How one step of a pass ended.
@@ -312,8 +328,10 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
     ///
     /// # Errors
     ///
-    /// A [`StoreError`] when the store fails or holds a record it can't read, or when another
-    /// writer kept changing the project through every try at clearing it.
+    /// A [`StoreError`] when the store fails or holds a record it can't read, when another
+    /// writer kept changing the project through every try at clearing it, or when regeneration
+    /// after the clear stopped short of the head ([`Regenerator::catch_up_to_head`]: the error says
+    /// where): it never returns success short of the end of the log.
     pub async fn rebuild(&self, project: &Id) -> Result<Pass, StoreError> {
         let _turn = self.turns.take(project).await;
         for _ in 0..CATCH_UP_TRIES {
@@ -323,7 +341,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
                 return Err(e);
             }
             match txn.commit().await {
-                Ok(()) => return self.pass(project, false).await,
+                Ok(()) => return self.passes_to_head(project, true).await,
                 // Another writer changed a row this was clearing: clear what it left.
                 Err(StoreError::Conflict) => {}
                 Err(e) => return Err(e),
@@ -458,16 +476,9 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
     ///
     /// A [`StoreError`] when the store fails, or when the log kept growing past every try.
     pub async fn caught_up(&self, project: &Id) -> Result<K::Snapshot, StoreError> {
-        let scope = Scope::Project(project.clone());
-        let cursor = Place::Regenerated {
-            project: project.clone(),
-        }
-        .key();
         for _ in 0..CATCH_UP_TRIES {
             self.catch_up(project).await?;
-            let mut snapshot = self.kv.snapshot().await?;
-            let head: u64 = read_row(&mut snapshot, &scope.head()).await?.unwrap_or(0);
-            let through: u64 = read_row(&mut snapshot, &cursor).await?.unwrap_or(0);
+            let (snapshot, through, head) = self.standing(project).await?;
             if through >= head {
                 return Ok(snapshot);
             }
@@ -475,6 +486,57 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
         Err(StoreError::Unavailable(
             "this project is being edited too quickly to stop and look at".to_owned(),
         ))
+    }
+
+    /// A snapshot, with how far regeneration stands in it and how long the log is.
+    async fn standing(&self, project: &Id) -> Result<(K::Snapshot, u64, u64), StoreError> {
+        let scope = Scope::Project(project.clone());
+        let cursor = Place::Regenerated {
+            project: project.clone(),
+        }
+        .key();
+        let mut snapshot = self.kv.snapshot().await?;
+        let head: u64 = read_row(&mut snapshot, &scope.head()).await?.unwrap_or(0);
+        let through: u64 = read_row(&mut snapshot, &cursor).await?.unwrap_or(0);
+        Ok((snapshot, through, head))
+    }
+
+    /// Passes until regeneration has reached the end of the log as it stands when a pass ends
+    /// end short of the head ([`Regenerator::catch_up`]). The passes' results are added up.
+    /// `has_turn`: the caller already holds the project's turn.
+    /// the caller already holds the project's turn.
+    async fn passes_to_head(&self, project: &Id, has_turn: bool) -> Result<Pass, StoreError> {
+        let mut all = Pass::default();
+        let mut stopped = (0, 0);
+        for _ in 0..CATCH_UP_TRIES {
+            all.absorb(if has_turn {
+                self.pass(project, false).await?
+            } else {
+                self.catch_up(project).await?
+            });
+            let (_, through, head) = self.standing(project).await?;
+            if through >= head {
+                return Ok(all);
+            }
+            stopped = (through, head);
+        }
+        Err(StoreError::Unavailable(format!(
+            "regeneration stopped at {} of {}: another writer kept winning the cursor or the \
+             project kept being edited",
+            stopped.0, stopped.1
+        )))
+    }
+
+    /// As [`Regenerator::catch_up`], but never returns short of the head: it passes again, as
+    /// [`Regenerator::caught_up`] does, until regeneration stands at the end of the log, and fails
+    /// with an error saying where it stopped when the tries run out. For what must know the
+    /// project is regenerated (the seed, the operators' tools).
+    ///
+    /// # Errors
+    ///
+    /// A [`StoreError`] when the store fails, or when regeneration stopped short of the head.
+    pub async fn catch_up_to_head(&self, project: &Id) -> Result<Pass, StoreError> {
+        self.passes_to_head(project, false).await
     }
 
     /// Builds an element for a document, with what is hosted on it, and works out where it sits. A

@@ -10,7 +10,8 @@
 //! and began again. Now it waits for its turn, and then finds built what the first built.
 //!
 //! A pass is bounded too: a store that keeps refusing its commits ends it after the regenerator's
-//! tries, and edits that keep coming end it at the head it first found (the last three tests).
+//! tries, and edits that keep coming end it at the head it first found; what must know the log is
+//! regenerated (`rebuild`, `catch_up_to_head`) passes again until it is, or says where it stopped.
 //!
 //! Nothing here waits on a clock: the hold is let go by the test, and each wait is on something
 //! the test itself makes happen.
@@ -650,4 +651,67 @@ async fn a_pass_ends_at_the_head_it_found_when_edits_keep_coming() {
     let next = stack.regen.catch_up(&project).await.unwrap();
     assert_eq!(next.through, later_head, "the next pass takes the rest");
     stack.settled_of(903).await;
+}
+
+/// A rebuild never returns success short of the head: the store refuses the tries' worth of
+/// commits of its first pass, which ends short, and the rebuild passes again until the log is
+/// regenerated. The rows are then what a rebuild alone makes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rebuild_goes_on_past_a_pass_that_ends_short() {
+    let stack = Stack::new().await;
+    stack.store.refuse_next(CATCH_UP_TRIES);
+    let project = i(PROJECT);
+    let pass = stack.regen.rebuild(&project).await.unwrap();
+    assert_eq!(
+        stack.store.tried.load(Ordering::SeqCst),
+        CATCH_UP_TRIES + 1,
+        "the refused tries of the first pass, then the commit that landed"
+    );
+    assert_eq!(pass.through, stack.head().await);
+    assert_eq!(pass.through, stack.cursor().await);
+    assert_eq!(pass.from, Some(0), "the rebuild began from nothing");
+    stack.settled().await;
+}
+
+/// A rebuild the store keeps refusing says where it stopped, and the next one works.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rebuild_the_store_keeps_refusing_fails_saying_where_it_stopped() {
+    let stack = Stack::new().await;
+    stack.store.refuse_next(2 * CATCH_UP_TRIES * CATCH_UP_TRIES);
+    let project = i(PROJECT);
+    let head = stack.head().await;
+    let Err(StoreError::Unavailable(said)) = stack.regen.rebuild(&project).await else {
+        panic!("a rebuild the store kept refusing came back as a success");
+    };
+    assert!(said.contains(&format!("stopped at 0 of {head}")), "{said}");
+    assert_eq!(
+        stack.store.tried.load(Ordering::SeqCst),
+        CATCH_UP_TRIES * CATCH_UP_TRIES
+    );
+    stack.store.refuse_next(0);
+    stack.regen.rebuild(&project).await.unwrap();
+    stack.settled().await;
+}
+
+/// `catch_up_to_head`, what the seed and the operators' tools call, goes on past a pass that ends
+/// short, and fails saying where it stopped when the store keeps refusing.
+#[tokio::test(flavor = "multi_thread")]
+async fn catch_up_to_head_goes_on_or_says_where_it_stopped() {
+    let stack = Stack::new().await;
+    let project = i(PROJECT);
+    stack.store.refuse_next(CATCH_UP_TRIES);
+    let pass = stack.regen.catch_up_to_head(&project).await.unwrap();
+    assert_eq!(pass.through, stack.head().await);
+    assert_eq!(pass.through, stack.cursor().await);
+
+    stack.put(&wall("W-4", 6000)).await;
+    let (from, head) = (stack.cursor().await, stack.head().await);
+    stack.store.refuse_next(2 * CATCH_UP_TRIES * CATCH_UP_TRIES);
+    let Err(StoreError::Unavailable(said)) = stack.regen.catch_up_to_head(&project).await else {
+        panic!("a catch-up the store kept refusing came back as a success");
+    };
+    assert!(
+        said.contains(&format!("stopped at {from} of {head}")),
+        "{said}"
+    );
 }
