@@ -1,0 +1,3 @@
+[package]
+name = "a"
+# coverage(off) and rustfmt::skip are Rust attributes

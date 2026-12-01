@@ -1,0 +1,11 @@
+{
+  "exit": 1,
+  "rules": [
+    "allow-grown",
+    "workflow-env-loosened"
+  ],
+  "says": [
+    "`Test it`",
+    "`Lint it`"
+  ]
+}

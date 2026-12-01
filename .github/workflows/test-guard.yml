@@ -97,9 +97,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      # The whole history: the parity test takes the guard of the base branch from git and fails when this
+      # pull request's guard misses a case that one reports (tools/test-guard/tests/test_guard.py).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
@@ -113,6 +116,7 @@ jobs:
       - name: Known good and known bad pull requests
         env:
           TEST_GUARD_REQUIRE_JS: "1"
+          TEST_GUARD_REQUIRE_BASELINE: "1"
         run: |
           set -euo pipefail
           export TEST_GUARD_MODULES="$RUNNER_TEMP/js"

@@ -1,0 +1,13 @@
+{
+  "exit": 1,
+  "rules": [
+    "allow-grown",
+    "allow-grown",
+    "allow-grown"
+  ],
+  "says": [
+    "crates/geom-a",
+    "crates/geom-b",
+    "crates/geom-c"
+  ]
+}
