@@ -171,7 +171,9 @@ pub struct Pass {
 
 impl Pass {
     /// Adds the pass that came after this one: `through` and what it built are the later pass's
-    /// on top of this one's, and `from` stays where this one began.
+    /// on top of this one's, and `from` stays where this one began. `bodies` only adds up: an
+    /// element a later pass removed stays in the sum, so it says which elements were built, not
+    /// what stands (nothing reads it that way today).
     fn absorb(&mut self, later: Self) {
         if self.from.is_none() {
             self.from = later.from;
@@ -501,36 +503,37 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
         Ok((snapshot, through, head))
     }
 
-    /// Passes until regeneration has reached the end of the log as it stands when a pass ends
-    /// end short of the head ([`Regenerator::catch_up`]). The passes' results are added up.
-    /// `has_turn`: the caller already holds the project's turn.
-    /// the caller already holds the project's turn.
+    /// Passes until regeneration has reached the end of the log as it stands when this is called
+    /// (the target, taken once: entries added meanwhile are not chased), for a caller that must
+    /// know it is there, since one pass may end short of the head ([`Regenerator::catch_up`]).
+    /// Fails, saying where it stopped and the target, when [`CATCH_UP_TRIES`] passes do not reach
+    /// it. The passes' results are added up ([`Pass::absorb`]). `has_turn`: the caller already
+    /// holds the project's turn; otherwise each pass takes it.
     async fn passes_to_head(&self, project: &Id, has_turn: bool) -> Result<Pass, StoreError> {
+        let (_, mut through, target) = self.standing(project).await?;
         let mut all = Pass::default();
-        let mut stopped = (0, 0);
         for _ in 0..CATCH_UP_TRIES {
-            all.absorb(if has_turn {
+            let pass = if has_turn {
                 self.pass(project, false).await?
             } else {
                 self.catch_up(project).await?
-            });
-            let (_, through, head) = self.standing(project).await?;
-            if through >= head {
+            };
+            through = pass.through;
+            all.absorb(pass);
+            if through >= target {
                 return Ok(all);
             }
-            stopped = (through, head);
         }
         Err(StoreError::Unavailable(format!(
-            "regeneration stopped at {} of {}: another writer kept winning the cursor or the \
-             project kept being edited",
-            stopped.0, stopped.1
+            "regeneration stopped at {through} of {target}: another writer kept winning the cursor"
         )))
     }
 
-    /// As [`Regenerator::catch_up`], but never returns short of the head: it passes again, as
-    /// [`Regenerator::caught_up`] does, until regeneration stands at the end of the log, and fails
-    /// with an error saying where it stopped when the tries run out. For what must know the
-    /// project is regenerated (the seed, the operators' tools).
+    /// As [`Regenerator::catch_up`], but never returns short of the head as it stands when this is
+    /// called: it passes again, as [`Regenerator::caught_up`] does, until regeneration stands
+    /// there (entries added meanwhile are not chased), and fails with an error saying where it
+    /// stopped when the tries run out. For what must know the project is regenerated (the seed,
+    /// the operators' tools).
     ///
     /// # Errors
     ///

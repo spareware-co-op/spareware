@@ -715,3 +715,46 @@ async fn catch_up_to_head_goes_on_or_says_where_it_stopped() {
         "{said}"
     );
 }
+
+/// Edits arriving during a rebuild are not chased: it succeeds when the cursor reaches the head
+/// as it stood when the rebuild's passes began, and what came later waits for the next pass.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rebuild_succeeds_at_the_head_it_began_with_when_edits_keep_coming() {
+    let stack = Stack::new().await;
+    let target = stack.head().await;
+    let (held, go) = stack.store.hold_next();
+    let regen = stack.regen.clone();
+    let rebuild = tokio::spawn(async move { regen.rebuild(&i(PROJECT)).await });
+    held.await.unwrap();
+    stack.put(&wall("W-late", 7000)).await;
+    assert!(stack.head().await > target);
+    go.send(()).unwrap();
+    let pass = rebuild.await.unwrap().unwrap();
+    assert_eq!(
+        pass.through, target,
+        "the rebuild chased the edit made during it"
+    );
+    assert_eq!(stack.cursor().await, target);
+    let rest = stack.regen.catch_up(&i(PROJECT)).await.unwrap();
+    assert_eq!(
+        rest.through,
+        stack.head().await,
+        "the next pass takes the rest"
+    );
+}
+
+/// The same for `catch_up_to_head`.
+#[tokio::test(flavor = "multi_thread")]
+async fn catch_up_to_head_succeeds_at_the_head_it_began_with_when_edits_keep_coming() {
+    let stack = Stack::new().await;
+    let target = stack.head().await;
+    let (held, go) = stack.store.hold_next();
+    let regen = stack.regen.clone();
+    let catching = tokio::spawn(async move { regen.catch_up_to_head(&i(PROJECT)).await });
+    held.await.unwrap();
+    stack.put(&wall("W-late", 7000)).await;
+    go.send(()).unwrap();
+    let pass = catching.await.unwrap().unwrap();
+    assert_eq!(pass.through, target, "it chased the edit made during it");
+    assert_eq!(stack.cursor().await, target);
+}
