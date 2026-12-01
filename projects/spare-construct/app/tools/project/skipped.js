@@ -1,5 +1,5 @@
 // What the page says of what the server left out of a drawing. No imports: it is plain text from the
-// server's `skipped` list, so Node can test it (server/tests/browser/skipped_words.mjs).
+// server's `skipped` list, so Node can test it (server/tests/browser/check_skipped_words.mjs).
 
 /**
  * What the server left out of a drawing, in words: the elements it could not draw, and the hatches

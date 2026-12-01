@@ -3,7 +3,7 @@
 // once for each material with its count of regions. No browser needed; the list's own shape is the
 // server's test in server/src/plan.rs.
 //
-//   node skipped_words.mjs
+//   node check_skipped_words.mjs   (run by the workflow construct-server.yml, job page-checks)
 import assert from 'node:assert/strict';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -26,4 +26,4 @@ assert.equal(
   skippedWords([element('W-1'), hatch('concrete-regular', 1), hatch('brick-common', 2)]),
   'Not drawn: W-1. Hatch left out, too dense at this scale: concrete-regular (1 region), brick-common (2 regions).',
 );
-console.log('skipped_words: ok');
+console.log('check_skipped_words: ok');
