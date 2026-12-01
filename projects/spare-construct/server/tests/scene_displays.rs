@@ -1,6 +1,7 @@
-//! Several displays in one request, for the 3D view of a whole model (piece A118): the service call,
-//! in-process on the test store, on the stand-in builder and, with `--features kernel`, on the
-//! kernel's too. The answer is judged against the single-display route's, which A112 pinned.
+//! Several displays in one request, for the 3D view of a whole model (piece A118): the service call
+//! and the route's whole work (`answer`), in-process on the test store, on the stand-in builder and,
+//! with `--features kernel`, on the kernel's too. The answer is judged against the single-display
+//! route's, which A112 pinned.
 
 // The server denies these outside tests (Cargo.toml). Tests may use them, as the other tests do.
 #![allow(
@@ -15,6 +16,9 @@
 
 mod support;
 
+use axum::body::to_bytes;
+use axum::http::{StatusCode, header};
+use axum::response::IntoResponse;
 use construct_model::keys::list;
 use construct_model::rows::{BuiltElement, BuiltResult};
 use kit_core::Id;
@@ -22,7 +26,7 @@ use kit_store::memory::{Memory, MemoryFiles};
 use kit_store::{Kv, scan_rows};
 use serde_json::Value;
 use spare_server::geometry::{Builder, geometry};
-use spare_server::scene_displays::{MOST_DISPLAYS, joined, parse_hashes};
+use spare_server::scene_displays::{MOST_DISPLAYS, answer, joined, parse_hashes};
 use spare_server::seed::seed;
 use spare_server::service::{Refusal, Service};
 use std::collections::BTreeSet;
@@ -55,9 +59,9 @@ async fn seeded(builder: Builder) -> Stack {
 }
 
 /// Every display a model's built rows name, each once, in order.
-async fn displays_of(stack: &Stack, model: &Id) -> Vec<Id> {
+async fn displays_of(stack: &Stack, project: &str, model: &Id) -> Vec<Id> {
     let mut snapshot = stack.store.snapshot().await.unwrap();
-    let built: Vec<BuiltElement> = scan_rows(&mut snapshot, &list::built(&i("example-1"), model))
+    let built: Vec<BuiltElement> = scan_rows(&mut snapshot, &list::built(&i(project), model))
         .await
         .unwrap();
     built
@@ -73,14 +77,23 @@ async fn displays_of(stack: &Stack, model: &Id) -> Vec<Id> {
         .collect()
 }
 
-/// The hashes of a request are read in order, each once; one that is not a hash, or too many, is
-/// the caller's mistake in words.
+/// The hashes of a request are read each once, in the order each first appears (not sorted: the
+/// answer is in the order asked), and one that is not a hash, or too many, is the caller's mistake
+/// in words.
 #[test]
-fn the_hashes_of_a_request_are_read_in_order_each_once() {
+fn the_hashes_of_a_request_are_read_in_the_order_given_each_once() {
     let a = "a".repeat(64);
     let b = "b".repeat(64);
-    let got = parse_hashes(&format!("{b},{a},{b},")).unwrap();
-    assert_eq!(got, vec![i(&a), i(&b)]);
+    let c = "c".repeat(64);
+    assert_eq!(
+        parse_hashes(&format!("{b},{a},{b},")).unwrap(),
+        vec![i(&b), i(&a)],
+        "b before a, as asked: a sorted answer would put a first"
+    );
+    assert_eq!(
+        parse_hashes(&format!("{c},{b},{a},{c},{a}")).unwrap(),
+        vec![i(&c), i(&b), i(&a)]
+    );
     assert!(
         parse_hashes("").unwrap().is_empty(),
         "no hashes is an empty list, not a mistake"
@@ -91,30 +104,39 @@ fn the_hashes_of_a_request_are_read_in_order_each_once() {
         parse_hashes(&many.join(",")),
         Err(Refusal::Bad(_))
     ));
-    assert!(parse_hashes(&many[..MOST_DISPLAYS].join(",")).is_ok());
+    assert_eq!(
+        parse_hashes(&many[..MOST_DISPLAYS].join(","))
+            .unwrap()
+            .len(),
+        MOST_DISPLAYS
+    );
+    // A hash said again does not count again towards the most.
+    let again = format!("{},{}", many[..MOST_DISPLAYS].join(","), many[0]);
+    assert_eq!(parse_hashes(&again).unwrap().len(), MOST_DISPLAYS);
 }
 
-/// A batch is each display's own bytes, in the order asked, as the single route serves them, and
-/// the joined answer is one JSON object of them.
+/// A batch is each display's own bytes, in the order asked (the last first here), as the single
+/// route serves them, and the joined answer is one JSON object of them with none missing.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_batch_is_the_single_routes_answers_together() {
     for builder in builders() {
         let stack = seeded(builder).await;
         let s = &stack.service;
         let (anna, project, model) = (i("anna"), i("example-1"), i("arch-model"));
-        let all = displays_of(&stack, &model).await;
+        let all = displays_of(&stack, "example-1", &model).await;
         assert!(all.len() > 3, "the seed's arch model has several displays");
-        let asked: Vec<Id> = all.iter().take(MOST_DISPLAYS).cloned().collect();
+        let asked: Vec<Id> = all.iter().take(MOST_DISPLAYS).rev().cloned().collect();
         let batch = s
             .scene_displays(&anna, &project, &model, &asked)
             .await
             .unwrap();
+        assert_eq!(batch.missing, Vec::<Id>::new(), "nothing is missing");
         assert_eq!(
-            batch.iter().map(|(hash, _)| hash).collect::<Vec<_>>(),
+            batch.found.iter().map(|(hash, _)| hash).collect::<Vec<_>>(),
             asked.iter().collect::<Vec<_>>(),
             "in the order asked"
         );
-        for (hash, bytes) in &batch {
+        for (hash, bytes) in &batch.found {
             let single = s
                 .scene_display(&anna, &project, &model, hash)
                 .await
@@ -122,27 +144,32 @@ async fn a_batch_is_the_single_routes_answers_together() {
             assert_eq!(*bytes, single, "{hash}: the same bytes as the single route");
         }
         let object: Value = serde_json::from_slice(&joined(&batch)).unwrap();
-        let object = object.as_object().unwrap();
-        assert_eq!(object.len(), asked.len());
-        for (hash, bytes) in &batch {
+        let found = object["found"].as_object().unwrap();
+        assert_eq!(found.len(), asked.len());
+        assert_eq!(object["missing"], Value::Array(vec![]));
+        for (hash, bytes) in &batch.found {
             let one: Value = serde_json::from_slice(bytes).unwrap();
-            assert_eq!(object[hash.as_str()], one, "{hash}: under its own hash");
+            assert_eq!(found[hash.as_str()], one, "{hash}: under its own hash");
         }
-        assert_eq!(joined(&[]), b"{}");
     }
 }
 
-/// One hash no built row of the model names (never stored, or another model's) is not found for
-/// the whole request, and the others are not given either.
+/// One hash no built row of the model names (never stored, another model's, another project's)
+/// is missing, by itself: the others of its batch are found, in either order.
 #[tokio::test(flavor = "multi_thread")]
-async fn one_hash_the_model_does_not_name_refuses_the_whole_request() {
+async fn one_hash_the_model_does_not_name_is_missing_and_the_rest_are_found() {
     for builder in builders() {
         let stack = seeded(builder).await;
+        stack
+            .service
+            .regenerate(&i("example-1-bridged"))
+            .await
+            .unwrap();
         let s = &stack.service;
         let (anna, project) = (i("anna"), i("example-1"));
         let (arch_model, interiors) = (i("arch-model"), i("interiors-model"));
-        let arch = displays_of(&stack, &arch_model).await;
-        let only_interiors: Vec<Id> = displays_of(&stack, &interiors)
+        let arch = displays_of(&stack, "example-1", &arch_model).await;
+        let only_interiors: Vec<Id> = displays_of(&stack, "example-1", &interiors)
             .await
             .into_iter()
             .filter(|hash| !arch.contains(hash))
@@ -151,21 +178,117 @@ async fn one_hash_the_model_does_not_name_refuses_the_whole_request() {
             !only_interiors.is_empty(),
             "the seed has a display the interiors model alone uses"
         );
+        let other_project: Vec<Id> =
+            displays_of(&stack, "example-1-bridged", &i("structure-model"))
+                .await
+                .into_iter()
+                .filter(|hash| !arch.contains(hash))
+                .collect();
+        assert!(
+            !other_project.is_empty(),
+            "the seed's other project has a display this one lacks"
+        );
         let unknown = i(&"0".repeat(64));
-        for stranger in [unknown, only_interiors[0].clone()] {
-            let mut asked = vec![arch[0].clone(), stranger];
-            let answer = s.scene_displays(&anna, &project, &arch_model, &asked).await;
-            assert!(matches!(answer, Err(Refusal::NotFound)), "{answer:?}");
-            asked.reverse();
-            let answer = s.scene_displays(&anna, &project, &arch_model, &asked).await;
-            assert!(matches!(answer, Err(Refusal::NotFound)), "{answer:?}");
+        for stranger in [unknown, only_interiors[0].clone(), other_project[0].clone()] {
+            let mut asked = vec![arch[0].clone(), stranger.clone(), arch[1].clone()];
+            for _ in 0..2 {
+                let got = s
+                    .scene_displays(&anna, &project, &arch_model, &asked)
+                    .await
+                    .unwrap();
+                assert_eq!(got.missing, vec![stranger.clone()], "{stranger}");
+                let found: Vec<&Id> = got.found.iter().map(|(hash, _)| hash).collect();
+                let kept: Vec<&Id> = asked.iter().filter(|hash| **hash != stranger).collect();
+                assert_eq!(found, kept, "the others, in the order asked");
+                asked.reverse();
+            }
         }
         // The model that holds it serves it.
-        assert!(
-            s.scene_displays(&anna, &project, &interiors, &only_interiors[..1])
-                .await
-                .is_ok()
+        let got = s
+            .scene_displays(&anna, &project, &interiors, &only_interiors[..1])
+            .await
+            .unwrap();
+        assert!(got.missing.is_empty() && got.found.len() == 1);
+    }
+}
+
+/// What the route answers: 400 for 65 hashes and for a word that is not a hash; 200 with the
+/// stranger (another project's hash) in `missing` and not kept; 200 with all found, kept for ever;
+/// 403 for a person off the team.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_route_answers_each_case_with_its_status() {
+    for builder in builders() {
+        let stack = seeded(builder).await;
+        stack
+            .service
+            .regenerate(&i("example-1-bridged"))
+            .await
+            .unwrap();
+        let s = &stack.service;
+        let (anna, project, model) = (i("anna"), i("example-1"), i("arch-model"));
+        let arch = displays_of(&stack, "example-1", &model).await;
+        let foreign = displays_of(&stack, "example-1-bridged", &i("structure-model"))
+            .await
+            .into_iter()
+            .find(|hash| !arch.contains(hash))
+            .unwrap();
+        let ask = |person: &Id, text: String| {
+            let (project, model) = (project.clone(), model.clone());
+            let person = person.clone();
+            async move {
+                let response = match answer(s, &person, &project, &model, &text).await {
+                    Ok(response) => response,
+                    Err(error) => error.into_response(),
+                };
+                let status = response.status();
+                let cache = response
+                    .headers()
+                    .get(header::CACHE_CONTROL)
+                    .map(|value| value.to_str().unwrap().to_owned());
+                let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+                (status, cache, body)
+            }
+        };
+
+        let sixty_five: Vec<String> = (0..=MOST_DISPLAYS).map(|n| format!("{n:064x}")).collect();
+        let (status, _, _) = ask(&anna, sixty_five.join(",")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "65 hashes");
+        let (status, _, _) = ask(&anna, "not a hash!".to_owned()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "not a hash");
+
+        let (status, cache, body) = ask(&anna, format!("{},{}", arch[0], foreign)).await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "another project's hash is not a refusal"
         );
+        let object: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(object["missing"], serde_json::json!([foreign.as_str()]));
+        assert!(object["found"].get(arch[0].as_str()).is_some());
+        assert!(
+            !cache.unwrap().contains("immutable"),
+            "an answer with something missing is not kept for ever"
+        );
+
+        let (status, cache, body) = ask(
+            &anna,
+            arch[..3]
+                .iter()
+                .map(Id::as_str)
+                .collect::<Vec<_>>()
+                .join(","),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(
+            cache.unwrap().contains("immutable"),
+            "a whole answer is kept"
+        );
+        let object: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(object["found"].as_object().unwrap().len(), 3);
+
+        let (status, _, _) = ask(&i("dan"), arch[0].to_string()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "off the team");
     }
 }
 
@@ -175,7 +298,7 @@ async fn nobody_off_the_team_reaches_the_batch_route() {
     let stack = seeded(Builder::StandIn).await;
     let s = &stack.service;
     let (project, model) = (i("example-1"), i("arch-model"));
-    let shown = displays_of(&stack, &model).await;
+    let shown = displays_of(&stack, "example-1", &model).await;
     for person in ["dan", "nobody"] {
         let answer = s
             .scene_displays(&i(person), &project, &model, &shown[..1])

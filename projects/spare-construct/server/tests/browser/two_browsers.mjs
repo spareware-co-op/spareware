@@ -740,7 +740,10 @@ async function wholeChecks(createWhole, cellGroups, paced) {
   const asked = [];
   let running = 0;
   let most = 0;
-  const fail = new Set(); // displays that answer 404
+  const lacking = new Set(); // display hashes the server no longer has (a rebuild since the cells answer): they come back as `missing`
+  let onMissing = () => {}; // called with the hashes a displays answer lacked, to change the model as a rebuild would
+  const broken = new Map(); // path -> how many more times it answers 500 before it answers
+  const signals = new Map(); // path -> the abort signals its requests were handed
   const slow = new Map(); // path -> a promise it waits for
   // What the server says of `path` now; an answer is worked out when the request arrives and may be held back.
   const answer = (path) => {
@@ -750,11 +753,16 @@ async function wholeChecks(createWhole, cellGroups, paced) {
     return { through: 7, elements: [...model.values()].filter(({ cell }) => wanted.has(cell.join(':'))).map(({ listed: l }) => l).sort((a, b) => (a.id < b.id ? -1 : 1)) };
     }
     if (path.startsWith(`${BASE}/displays?hashes=`)) {
-      // The batch route: one JSON object of display by hash; one hash it lacks is a refusal of the whole request.
+      // The batch route: { found: display by hash, missing: the hashes it has not }; a hash it lacks costs only that display.
       const hashes = path.split('=')[1].split(',');
       if (hashes.length > 64) throw Object.assign(new Error('too many'), { status: 400 });
-      if (hashes.some((hash) => fail.has(hash))) throw Object.assign(new Error('not found'), { status: 404 });
-      return Object.fromEntries(hashes.map((hash) => [hash, { mesh: mesh(hash.length), parts: [], outline: [] }]));
+      const missing = hashes.filter((hash) => lacking.has(hash));
+      const found = hashes.filter((hash) => !lacking.has(hash));
+      if (missing.length > 0) onMissing(missing); // after the answer is worked out, as a rebuild that came after it
+      return {
+        found: Object.fromEntries(found.map((hash) => [hash, { mesh: mesh(hash.length), parts: [], outline: [] }])),
+        missing,
+      };
     }
     if (path.startsWith(`${BASE}/shape/`)) {
     const id = path.split('/').pop().split('?')[0];
@@ -769,11 +777,16 @@ async function wholeChecks(createWhole, cellGroups, paced) {
     if (path.startsWith(`${BASE}/record/`)) return { kind: 'wall', placement: { x: 0, y: 0, z: 0 } };
     throw new Error(`the test server has no ${path}`);
   };
-  const server = async (path) => {
+  const server = async (path, options) => {
     asked.push(path);
+    if (options?.signal) signals.set(path, [...(signals.get(path) ?? []), options.signal]);
     running += 1;
     most = Math.max(most, running);
     try {
+      if (broken.get(path) > 0) {
+        broken.set(path, broken.get(path) - 1);
+        throw Object.assign(new Error('the server failed'), { status: 500 });
+      }
       const reply = answer(path);
       await Promise.resolve();
       if (slow.has(path)) await slow.get(path);
@@ -885,16 +898,83 @@ async function wholeChecks(createWhole, cellGroups, paced) {
   check(!whole.pieces.has('E11'), 'an element deleted while its refresh is on its way is not brought back');
   whole.take();
 
-  // A display that is not there fails the batch it was asked in, counted and named; the other batches carry on; and
-  // reading again, when the server has it, brings what failed.
-  fail.add('d-E20');
+  // One display the server no longer has (the model was built again since the cells answer) costs that display only:
+  // the elements of the others in its batch are made, and the ones it belonged to are asked for again, their cells
+  // read once more for their new hashes, so a rebuild between the two answers loses nothing.
+  lacking.add('d-E20');
+  onMissing = () => {
+    onMissing = () => {};
+    lacking.delete('d-E20');
+    model.set('E20', { ...model.get('E20'), listed: { ...model.get('E20').listed, displays: [{ lod: 0, deviation: 0, id: 'd-E20-rebuilt' }], body: 'b-E20-rebuilt' } });
+  };
+  await whole.load(BASE);
+  const rebuilt = whole.stats();
+  check(whole.pieces.size === model.size && whole.pieces.get('E20')?.shape.body === 'b-E20-rebuilt', 'an element whose display hash went stale is asked for again and comes with its new display');
+  check(rebuilt.stale === 1 && rebuilt.failed === 0 && rebuilt.error === null, `and nothing failed: one stale display, none failed (${rebuilt.stale}, ${rebuilt.failed})`);
+  check(asked.filter((path) => path.startsWith(`${BASE}/cells?cells=`)).length >= 2, 'it read the cells once more for the new hash');
+
+  // A hash that stays missing (the element is bad on the server) is asked for a bounded number of times, then counted
+  // failed and named; the others of its batch are held (a missing hash no longer fails its whole batch).
+  lacking.add('d-E21');
+  const before21 = asked.length;
   await whole.load(BASE);
   const lost = whole.stats();
-  check(lost.failed >= 1 && lost.failed < model.size && /not found/.test(lost.error), `a display the server lacks fails the elements in its batch, counted and named (${lost.failed})`);
-  check(whole.pieces.size === model.size - lost.failed && whole.pieces.size > 0 && !whole.pieces.has('E20'), 'and the elements of the other batch are held');
-  fail.clear();
+  check(lost.failed === 1 && /E21/.test(lost.error) && lost.stale >= 1, `a display that stays missing is counted failed and named (${lost.failed}: ${lost.error})`);
+  check(whole.pieces.size === model.size - 1 && !whole.pieces.has('E21') && whole.pieces.has('E20') && whole.pieces.has('E22'), 'and every other element of its batch is held');
+  check(asked.slice(before21).filter((path) => path.startsWith(`${BASE}/cells?cells=`)).length <= 1 + 2, 'asked again a bounded number of times (the cells at most three times in all)');
+  lacking.clear();
   await whole.reload();
   check(whole.pieces.size === model.size, 'a later reading, the display being there, brings them all');
+
+  // A request that fails in a way that may pass is tried again after waits that double.
+  {
+    const waits = [];
+    const wait = async (ms) => { waits.push(ms); };
+    const patient = createWhole({ get: server, make, changed: () => {}, sleep: wait });
+    broken.set(`${BASE}/cells/occupied`, 3);
+    await patient.load(BASE);
+    check(patient.pieces.size === model.size && patient.stats().error === null, 'a cells list that fails three times and then answers is read');
+    check(waits.join() === '500,1000,2000' && patient.stats().retries === 3, `after waits that double: ${waits.join(', ')} ms`);
+    waits.length = 0;
+    broken.set(`${BASE}/cells/occupied`, 9);
+    await patient.load(BASE);
+    check(patient.pieces.size === 0 && /server failed/.test(patient.stats().error ?? '') && waits.length === 3, 'one that never answers is given up after the fourth try, with the error kept');
+    broken.clear();
+    // A refusal is not tried again.
+    waits.length = 0;
+    await patient.load(BASE);
+    await patient.refresh(['NOPE']);
+    check(waits.length === 0, 'a 404 is not tried again');
+  }
+
+  // A group of cells that fails for good is counted and shown, and the other groups are read all the same.
+  // 260 more elements give the model 300 occupied cells: two groups.
+  for (let n = 0; n < 260; n += 1) put(`G${n}`, cells[n * 2 + 1]);
+  {
+    const waits = [];
+    const sturdy = createWhole({ get: server, make, changed: () => {}, sleep: async (ms) => { waits.push(ms); } });
+    await sturdy.load(BASE);
+    const all = sturdy.pieces.size;
+    const groupsNow = cellGroups([...new Set([...model.values()].map(({ cell }) => cell.join(':')))].map((c) => c.split(':').map(Number)));
+    check(groupsNow.length === 2 && all === model.size, `with ${model.size} elements the model is two groups of cells, all read (${all})`);
+    const second = `${BASE}/cells?cells=${groupsNow[1].map(([x, y]) => `${x}:${y}`).join(',')}`;
+    broken.set(second, 99);
+    await sturdy.load(BASE);
+    const partial = sturdy.stats();
+    check(partial.groups_failed === 1 && partial.groups === 2 && partial.groups_done === 1 && /server failed/.test(partial.error), `a group that fails for good is counted and named, the other read (${partial.groups_failed} failed, ${partial.error})`);
+    check(sturdy.pieces.size > 0 && sturdy.pieces.size < all, `and the elements of the other group are held (${sturdy.pieces.size} of ${all})`);
+    check(waits.join() === '500,1000,2000', 'after the waits that double');
+    check(partial.done !== null, 'and the load still ends');
+    broken.delete(second);
+    await sturdy.reload();
+    check(sturdy.pieces.size === all && sturdy.stats().groups_failed === 0 && sturdy.stats().error === null, 'a reading again, the server answering, brings the group and forgets the failure');
+    // A reading again that cannot read a group removes nothing it holds.
+    broken.set(second, 99);
+    await sturdy.reload();
+    check(sturdy.pieces.size === all && sturdy.stats().groups_failed === 1, 'a reload that could not read a group removes none of the elements it holds');
+    broken.clear();
+  }
+  for (let n = 0; n < 260; n += 1) model.delete(`G${n}`);
 
   // Letting the model go while it is being read drops what comes after.
   slow.set(`${BASE}/cells/occupied`, new Promise((done) => { letGo = done; }));
@@ -906,6 +986,85 @@ async function wholeChecks(createWhole, cellGroups, paced) {
   check(whole.pieces.size === 0 && !whole.settled, 'a model let go while it is being read stays let go');
   const dropped = whole.take();
   check(dropped.dirty.length === 0, 'and gives nothing new');
+
+  // A request still in the queue dies with `clear()`, and one in flight is aborted: nothing more is asked of the server,
+  // and what arrives late is not taken in. (A refresh of 12 elements is 12 requests: 6 in flight, 6 queued.)
+  await whole.load(BASE);
+  whole.take();
+  const ids12 = ['E1', 'E2', 'E3', 'E4', 'E5', 'E6', 'E7', 'E8', 'E10', 'E12', 'E13', 'E14'];
+  const holds = new Map();
+  for (const id of ids12) slow.set(`${BASE}/shape/${id}?lod=0`, new Promise((done) => { holds.set(id, done); }));
+  const shapesAsked = () => asked.filter((path) => path.includes('/shape/')).length;
+  const shapesBefore = shapesAsked();
+  signals.clear();
+  const refreshing = whole.refresh(ids12);
+  await wait(() => shapesAsked() - shapesBefore === 6);
+  await new Promise((done) => setTimeout(done, 5));
+  check(shapesAsked() - shapesBefore === 6, 'of 12 requests only 6 are asked of the server at once, the rest wait in the queue');
+  const inFlight = ids12.map((id) => signals.get(`${BASE}/shape/${id}?lod=0`)?.at(-1)).filter(Boolean);
+  check(inFlight.length === 6 && inFlight.every((signal) => !signal.aborted), 'the 6 in flight were handed an abort signal, not yet aborted');
+  whole.clear();
+  check(inFlight.every((signal) => signal.aborted), 'clear() aborts every request in flight');
+  for (const done of holds.values()) done();
+  await refreshing;
+  await new Promise((done) => setTimeout(done, 5));
+  check(shapesAsked() - shapesBefore === 6, `and the 6 that were queued are never asked of the server (${shapesAsked() - shapesBefore} asked)`);
+  check(whole.pieces.size === 0 && whole.take().dirty.length === 0 && whole.stats().failed === 0, 'what arrives late is not taken in, and is not counted a failure');
+  slow.clear();
+
+  // The same when the model is let go while a load's own requests are queued: a model switch ends the old model's reading.
+  {
+    const groupsHeld = [];
+    await whole.load(BASE);
+    whole.take();
+    for (const [n, id] of ids12.entries()) slow.set(`${BASE}/shape/${id}?lod=0`, new Promise((done) => { groupsHeld[n] = done; }));
+    const before = shapesAsked();
+    const refreshed = whole.refresh(ids12);
+    await wait(() => shapesAsked() - before === 6);
+    whole.load(BASE); // another model opened (here the same route): the old reading's queue is dropped
+    for (const done of groupsHeld) done();
+    await refreshed;
+    await wait(() => whole.settled);
+    check(shapesAsked() - before === 6, 'opening another model drops the old one\'s queued requests too');
+    slow.clear();
+  }
+
+  // Leaving the 3D view stops the loading, and showing it again carries on.
+  {
+    let release;
+    slow.set(`${BASE}/cells/occupied`, new Promise((done) => { release = done; }));
+    const before = asked.length;
+    const loading = whole.load(BASE);
+    await wait(() => asked.length > before);
+    const sent = signals.get(`${BASE}/cells/occupied`).at(-1);
+    whole.pause();
+    check(sent.aborted && whole.stats().paused && !whole.settled, 'pause() aborts the request in flight and says it is not settled');
+    release();
+    await loading;
+    slow.clear();
+    const afterPause = asked.length;
+    await whole.refresh(['E5']);
+    await new Promise((done) => setTimeout(done, 5));
+    check(asked.length === afterPause && whole.pieces.size === 0, 'while paused nothing is asked for and nothing arrives');
+    const resumed = whole.resume();
+    await resumed;
+    check(whole.pieces.size === model.size && whole.settled && !whole.stats().paused, `showing the view again reads the model (${whole.pieces.size} of ${model.size})`);
+    check(whole.stats().error === null && whole.stats().done !== null, 'and the load ends as if it had not been stopped');
+
+    // A pause with nothing in flight stops nothing: what was held stays, and resuming asks only for what was owed.
+    whole.take();
+    whole.pause();
+    const quietAt = asked.length;
+    model.set('E5', { ...model.get('E5'), listed: { ...model.get('E5').listed, body: 'b-E5-paused', placement: { x: 7, y: 8, z: 9 } } });
+    await whole.refresh(['E5']);
+    check(asked.length === quietAt && whole.pieces.size === model.size, 'a refresh asked for while paused waits, and what is held stays held');
+    await whole.resume();
+    check(whole.pieces.get('E5').shape.body === 'b-E5-paused', 'and is made when the view is shown again');
+    // A reading again of a model held whole fetches no display it holds.
+    const displaysBefore = asked.filter((path) => path.includes('/displays?')).length;
+    await whole.reload();
+    check(asked.filter((path) => path.includes('/displays?')).length === displaysBefore, 'a reading again does not fetch the displays of elements it holds unchanged');
+  }
 
   // A reload that sees elements arrive meanwhile does not drop them: a refresh landed during it.
   await whole.load(BASE);

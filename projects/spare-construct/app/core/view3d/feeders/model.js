@@ -9,7 +9,10 @@
 // another level, or deletes it).
 //
 // What keeps it right. The log: a deletion removes the element, and each checkpoint the server
-// writes names the elements it built again, which are read again. A model closing lets it all go.
+// writes names the elements it built again, which are read again. A model closing lets it all go, and
+// every request waiting or in flight is dropped or aborted with it; leaving the 3D view does the same
+// to the requests (`pause`, what is held stays) and showing it again carries on (`resume`). Words
+// for the view say what could not be loaded (`notice`).
 //
 // It starts on the first frame the 3D view is shown for a model, not before: a model nobody looks at
 // in 3D costs nothing. It fits the view to the model's cells as soon as they are known and to the
@@ -62,7 +65,7 @@ function start(model) {
   fitted = false;
   fittedAll = false;
   whole = createWhole({
-    get: (path) => api(path),
+    get: (path, options) => api(path, options), // the options carry the signal that aborts the request
     make,
     kindOf: (id) => whole?.pieces.get(id)?.el.kind ?? C.elements.get(id)?.el.kind,
     changed: paced(ask, PACE),
@@ -87,6 +90,7 @@ register.feeders3d({
     if (!model) return;
     levelsReady();
     if (model !== forModel) start(model);
+    whole.resume(); // the view is shown (this runs only on a frame that shows it): it carries on if a pause stopped it
     fitToCells();
     const taken = whole.take();
     try {
@@ -115,6 +119,23 @@ register.feeders3d({
     whole = null;
     forModel = null;
     store.clear(OWNER);
+  },
+  // The 3D view is left: what was being fetched is stopped, and nothing more is asked for until it is shown again.
+  pause() {
+    whole?.pause();
+  },
+  resume() {
+    whole?.resume();
+  },
+  // Words for the view when part of the model could not be loaded, or null.
+  notice() {
+    const figures = whole?.stats();
+    if (!figures || (!figures.error && !figures.failed && !figures.groups_failed)) return null;
+    const lacking = [];
+    if (figures.groups_failed) lacking.push(`${figures.groups_failed} of ${figures.groups} parts of the model could not be read`);
+    if (figures.failed) lacking.push(`${figures.failed} elements could not be loaded`);
+    if (lacking.length === 0) return `The model could not be loaded (${figures.error}).`;
+    return `${lacking.join(' and ')}, so they are missing from this view. The rest is shown. (${figures.error})`;
   },
   stats: () => (whole ? { ...whole.stats(), model: forModel } : null),
 });

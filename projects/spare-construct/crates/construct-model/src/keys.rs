@@ -395,11 +395,11 @@ pub mod list {
         let (x, y) = (x.to_string(), y.to_string());
         in_project(project).table_prefix("area", &[document.as_str(), level.as_str(), &x, &y])
     }
-    /// Every 5 m cell of every level of a document that has an element in it (one row for each
+    /// Every 5 m cell of one level of a document that has an element in it (one row for each
     /// element and cell, so a scan of it names each occupied cell as often as it holds elements).
     #[must_use]
-    pub fn area(project: &Id, document: &Id) -> Prefix {
-        in_project(project).table_prefix("area", &[document.as_str()])
+    pub fn level_area(project: &Id, document: &Id, level: &Id) -> Prefix {
+        in_project(project).table_prefix("area", &[document.as_str(), level.as_str()])
     }
     /// What regeneration made of every element of a document.
     #[must_use]

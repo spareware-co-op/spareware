@@ -340,7 +340,7 @@ for (const [label, pieces, target, how = {}] of cases) {
         // The batch route: one object, each display under its hash.
         const hashes = path.split('=')[1].split(',');
         answers.displays += hashes.length;
-        return Object.fromEntries(hashes.map((hash) => [hash, JSON.parse(displays.get(hash))]));
+        return { found: Object.fromEntries(hashes.map((hash) => [hash, JSON.parse(displays.get(hash))])), missing: [] };
       }
       throw new Error(`the page's own server has no ${path}`);
     };

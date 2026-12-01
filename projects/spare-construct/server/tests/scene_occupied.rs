@@ -16,13 +16,14 @@
 
 mod support;
 
-use construct_model::keys::list;
+use construct_model::keys::{Place, list};
 use construct_model::rows::{BuiltElement, BuiltResult};
 use kit_core::Id;
 use kit_store::memory::{Memory, MemoryFiles};
-use kit_store::{Kv, scan_rows};
+use kit_store::{Key, Kv, Prefix, Reader, StoreError, Txn, scan_rows};
 use spare_server::geometry::{Builder, geometry};
 use spare_server::scene_cells::MOST_CELLS;
+use spare_server::scene_occupied::{BANDS, read_cells};
 use spare_server::seed::seed;
 use spare_server::service::{Refusal, Service};
 use std::collections::BTreeSet;
@@ -123,4 +124,109 @@ async fn nobody_off_the_team_learns_where_the_model_is() {
             "{person}: {answer:?}"
         );
     }
+}
+
+/// A reader that remembers the most rows any one read gave back.
+struct Recording<R> {
+    inner: R,
+    reads: usize,
+    biggest: usize,
+}
+
+impl<R: Reader> Recording<R> {
+    fn note(&mut self, rows: usize) {
+        self.reads += 1;
+        self.biggest = self.biggest.max(rows);
+    }
+}
+
+impl<R: Reader> Reader for Recording<R> {
+    async fn get(&mut self, key: &Key) -> Result<Option<Vec<u8>>, StoreError> {
+        self.inner.get(key).await
+    }
+
+    async fn scan(&mut self, prefix: &Prefix) -> Result<Vec<kit_store::Pair>, StoreError> {
+        let rows = self.inner.scan(prefix).await?;
+        self.note(rows.len());
+        Ok(rows)
+    }
+
+    async fn scan_between(
+        &mut self,
+        from: &Key,
+        to: &Key,
+    ) -> Result<Vec<kit_store::Pair>, StoreError> {
+        let rows = self.inner.scan_between(from, to).await?;
+        self.note(rows.len());
+        Ok(rows)
+    }
+}
+
+/// The index is read in bands, not by one scan of everything: no read gives back more than a
+/// band's rows (here a fraction of the index), the cells come out the same (negative and many-digit
+/// x included, each element's several rows once), and a level's rows are read only for the levels
+/// asked for.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_index_is_read_in_bands_and_gives_every_cell() {
+    let store = Memory::new();
+    let (project, model, level) = (i("p"), i("m"), i("level-9"));
+    let mut expected = BTreeSet::new();
+    let mut txn = store.begin().await.unwrap();
+    for x in -12_i64..=125 {
+        for y in 0_i64..4 {
+            expected.insert((x, y));
+            for element in ["e1", "e2"] {
+                let place = Place::Area {
+                    project: project.clone(),
+                    document: model.clone(),
+                    level: level.clone(),
+                    x,
+                    y,
+                    element: i(element),
+                };
+                txn.put(place.key(), b"1".to_vec()).await.unwrap();
+            }
+        }
+    }
+    // Rows of another level and of another model, which are not asked for.
+    for (document, other) in [(&model, "level-8"), (&i("other"), "level-9")] {
+        let place = Place::Area {
+            project: project.clone(),
+            document: document.clone(),
+            level: i(other),
+            x: 9999,
+            y: 9999,
+            element: i("e1"),
+        };
+        txn.put(place.key(), b"1".to_vec()).await.unwrap();
+    }
+    txn.commit().await.unwrap();
+
+    let mut snapshot = store.snapshot().await.unwrap();
+    let total = snapshot
+        .scan(&list::level_area(&project, &model, &level))
+        .await
+        .unwrap()
+        .len();
+    assert_eq!(total, expected.len() * 2);
+    let mut recording = Recording {
+        inner: snapshot,
+        reads: 0,
+        biggest: 0,
+    };
+    let mut found = BTreeSet::new();
+    read_cells(&mut recording, &project, &model, &[level], &mut found)
+        .await
+        .unwrap();
+    assert_eq!(found, expected, "every cell, once");
+    assert_eq!(
+        recording.reads,
+        BANDS.len(),
+        "one read for each band of the level"
+    );
+    assert!(
+        recording.biggest * 3 < total,
+        "no read gave back more than a third of the index: {} of {total}",
+        recording.biggest
+    );
 }

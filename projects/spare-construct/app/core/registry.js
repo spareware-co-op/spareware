@@ -56,8 +56,10 @@ const KINDS = {
   // What puts elements into the 3D view's store (core/view3d/store.js): `feed(store)` is asked, in order,
   // each frame the 3D view is shown and something changed (never while it is hidden), and hands the
   // store the elements it owns; `forget(store)` when the model closes, to drop them; `stats()` gives
-  // plain figures for `window.spare.three.stats()` (what it asked for, held, failed), or null.
-  feeders3d: { req: { id: 's', feed: 'f' }, opt: { order: 'n', forget: 'f', stats: 'f' } },
+  // plain figures for `window.spare.three.stats()` (what it asked for, held, failed), or null; `pause()` when the
+  // 3D view is left (stop what is being fetched) and `resume()` when it is shown again; `notice()` words for
+  // the view when something could not be loaded, or null.
+  feeders3d: { req: { id: 's', feed: 'f' }, opt: { order: 'n', forget: 'f', stats: 'f', pause: 'f', resume: 'f', notice: 'f' } },
   // A dialog of the Manage tab, by the name it is opened with.
   dialogs: { req: { id: 's', html: 'f' }, opt: { order: 'n' } },
   // How a tool reads its panel's data again (`reread`, a promise once drawn), for the commands its

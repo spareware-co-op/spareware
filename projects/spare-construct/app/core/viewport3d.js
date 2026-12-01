@@ -120,6 +120,22 @@ async function startThree() {
     controls.update();
     draw();
   };
+  // What could not be loaded, in words, over the view: each feeder may say (`notice()`); nothing shown when none does.
+  const notice = document.createElement('p');
+  notice.id = 'iso-notice';
+  notice.setAttribute('role', 'status');
+  notice.hidden = true;
+  notice.style.cssText =
+    'position:absolute;left:8px;right:8px;bottom:8px;z-index:2;margin:0;padding:6px 10px;font-size:12px;background:var(--panel);color:var(--ink);border:1px solid var(--rule)';
+  box.append(notice);
+  const showNotice = () => {
+    const words = entries('feeders3d')
+      .map((feeder) => feeder.notice?.())
+      .filter(Boolean)
+      .join(' ');
+    notice.textContent = words;
+    notice.hidden = words === '';
+  };
   const draw = () => {
     if (asked) return;
     asked = true;
@@ -137,6 +153,7 @@ async function startThree() {
           stale = true;
           console.error(`The 3D view could not take the model's changes: ${error}`);
         }
+        showNotice();
       }
       clip();
       renderer.render(scene, camera);
@@ -144,6 +161,16 @@ async function startThree() {
     });
   };
   controls.addEventListener('change', draw);
+  // Leaving the 3D view (its screen is hidden, so the canvas no longer shows) stops what the feeders
+  // are fetching; showing it again lets them carry on, and draws.
+  if (typeof IntersectionObserver === 'function') {
+    new IntersectionObserver((seen) => {
+      if (seen.length === 0) return;
+      const here = shown(); // the same test the frame makes: the screen is on show or it is not
+      for (const feeder of entries('feeders3d')) feeder[here ? 'resume' : 'pause']?.();
+      if (here) C.three?.update();
+    }).observe(renderer.domElement);
+  }
   C.three = {
     update() {
       stale = true;
@@ -153,6 +180,7 @@ async function startThree() {
     forget() {
       for (const feeder of entries('feeders3d')) feeder.forget?.(meshes.store);
       stale = false;
+      showNotice();
       draw();
     },
     store: meshes.store,
