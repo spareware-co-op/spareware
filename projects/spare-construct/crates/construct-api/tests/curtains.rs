@@ -317,18 +317,8 @@ async fn curtain_types_are_made_and_changed_by_their_own_commands() {
     assert_eq!(stack.rows("piece").await, pieces, "nothing more to make");
     let view = stack.view().await;
     let names: Vec<&str> = view.types.iter().map(|t| t.name.as_str()).collect();
-    assert_eq!(
-        names,
-        [
-            "Curtain wall 1500 x 1000",
-            "Glazing",
-            "Sloped glazing 1200",
-            "Storefront"
-        ]
-    );
-    let sloped: Vec<bool> = view.types.iter().map(|t| t.sloped).collect();
-    assert_eq!(sloped, [false, false, true, false]);
-    assert_eq!(view.defaults.len(), 4);
+    assert_eq!(names, ["Curtain wall 1500 x 1000", "Glazing", "Storefront"]);
+    assert_eq!(view.defaults.len(), 3);
     assert_eq!(
         view.types[0].spec["vertical"],
         json!({ "layout": "spacing", "spacing": "1500 mm", "justify": "centre" })
@@ -971,7 +961,18 @@ async fn sloped_glazing_is_a_roof_of_a_glazing_type() {
     let level = json!({ "level": "L-1", "name": "First", "elevation": "3 m" });
     stack.edit("level.create", level).await.unwrap();
     stack.edit("curtain.defaults", json!({})).await.unwrap();
+    // The curtain wall defaults make no sloped glazing type; asked for, its own are made.
+    assert!(stack.record(SLOPED).await.is_none());
+    stack
+        .edit("curtain.defaults", json!({ "sloped": true }))
+        .await
+        .unwrap();
     assert_eq!(stack.type_of(SLOPED).await.category(), ROOFS);
+    assert_eq!(
+        stack.view().await.types.len(),
+        3,
+        "the curtain wall types alone"
+    );
     let footprint = json!({ "outer": [corner("r0", 0, 0), corner("r1", 6000, 0),
                                       corner("r2", 6000, 4000), corner("r3", 0, 4000)] });
     let roof = json!({ "element": "R-1", "type": SLOPED, "level": "L-1", "footprint": footprint,
@@ -1078,6 +1079,10 @@ async fn sloped_glazing_is_a_roof_of_a_glazing_type() {
 async fn a_curtain_system_covers_a_walls_face() {
     let stack = Stack::new().await;
     stack.edit("curtain.defaults", json!({})).await.unwrap();
+    stack
+        .edit("curtain.defaults", json!({ "sloped": true }))
+        .await
+        .unwrap();
     let partition = walls::default_type_args().unwrap().remove(0);
     let wall_type = partition["type"].clone();
     stack.edit("wall.type.create", partition).await.unwrap();

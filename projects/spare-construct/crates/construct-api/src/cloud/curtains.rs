@@ -21,7 +21,7 @@
 //! | `curtain.type.rename` | `type`, `name` | The type, as `type.rename` |
 //! | `curtain.type.duplicate` | `type`, `new`, `name` | A copy of the type, as `type.duplicate` |
 //! | `curtain.type.delete` | `type` | Its pointer goes, as `type.delete`: refused while a curtain wall is of it |
-//! | `curtain.defaults` | none (`{}`) | Each of construct-curtain's default curtain wall types and sloped glazing types the document lacks (by ID, or by name among its types of that category); nothing when it lacks none |
+//! | `curtain.defaults` | `sloped` (default `false`) | Each of construct-curtain's default curtain wall types the document lacks (by ID, or by name among its curtain wall types), or with `sloped` `true` each default sloped glazing type it lacks (by name among its roof types); nothing when it lacks none |
 //! | `curtain.draw` | `element`, `name` (default the ID), `type`, `start`, `end`, `level`, `offset`, then `top` and `top_offset` or `height` | A new curtain wall on its own line |
 //! | `curtain.embed` | `element`, `name`, `type`, `host` (a layered wall), `side` (`exterior` or `interior`, default `exterior`), `along`, `up` (default `0`), `length`, `height` | A new curtain wall embedded in the wall, cutting its own opening there |
 //! | `curtain.face` | `element`, `name`, `type`, `host` (a layered wall), `side` (`exterior` or `interior`, default `exterior`) | A new curtain system on that face of the wall: it covers the face, its line the face's and its height the wall's, and cuts nothing (CON-A4-F6-P2) |
@@ -190,7 +190,7 @@ struct Args {
     #[serde(default, with = "kit_ops::id::option")]
     host: Option<Id>,
     side: Option<String>,
-    /// `curtain.type.create`: a sloped glazing type, of the roofs category.
+    /// `curtain.type.create` and `curtain.defaults`: a sloped glazing type, of the roofs category.
     sloped: Option<bool>,
     along: Option<String>,
     up: Option<String>,
@@ -719,7 +719,7 @@ pub async fn apply<T: Txn>(
     match edit.cmd.as_str() {
         "curtain.type.create" => create_type(&mut run, &document, args).await,
         "curtain.type.spec" => set_spec(&mut run, &document, args).await,
-        "curtain.defaults" => defaults(&mut run, &document).await,
+        "curtain.defaults" => defaults(&mut run, &document, args.sloped.unwrap_or(false)).await,
         "curtain.draw" => draw(&mut run, &document, args).await,
         "curtain.embed" => embed(&mut run, &document, args).await,
         "curtain.face" => face(&mut run, &document, args).await,
@@ -822,18 +822,20 @@ async fn set_spec<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -
     run.put_claimed(&changed.to_record(run.document)).await
 }
 
-/// Each default curtain wall type and sloped glazing type the document lacks: none of its ID is in
-/// the document and no type of its category in the document has its name. None lacking writes
-/// nothing, which is no step.
-async fn defaults<T: Txn>(run: &mut Run<'_, T>, context: &Context) -> Answer {
-    let defaults = match default_curtains().and_then(|walls| {
-        let glazing = default_glazing()?;
-        Ok(walls
-            .into_iter()
-            .map(|d| (CURTAIN_WALLS, d))
-            .chain(glazing.into_iter().map(|d| (ROOFS, d)))
-            .collect::<Vec<_>>())
-    }) {
+/// Each default curtain wall type the document lacks, or with `sloped` each default sloped glazing
+/// type: none of its ID is in the document and no type of its category in the document has its
+/// name. None lacking writes nothing, which is no step.
+async fn defaults<T: Txn>(run: &mut Run<'_, T>, context: &Context, sloped: bool) -> Answer {
+    let made = if sloped {
+        default_glazing().map(|list| list.into_iter().map(|d| (ROOFS, d)).collect::<Vec<_>>())
+    } else {
+        default_curtains().map(|list| {
+            list.into_iter()
+                .map(|d| (CURTAIN_WALLS, d))
+                .collect::<Vec<_>>()
+        })
+    };
+    let defaults = match made {
         Ok(defaults) => defaults,
         Err(e) => return Ok(Err(why(e))),
     };
@@ -1337,24 +1339,18 @@ pub async fn generic_rules<T: Txn>(
 /// # Errors
 /// None for this fixed data; construct-curtain checks each value, in its words.
 pub fn default_type_args() -> Result<Vec<Json>, String> {
-    let walls = default_curtains().map_err(why)?;
-    let glazing = default_glazing().map_err(why)?;
-    Ok(walls
+    Ok(default_curtains()
+        .map_err(why)?
         .iter()
         .map(|d| json!({ "type": d.id.as_str(), "name": d.name, "spec": spec_args(&d.spec) }))
-        .chain(glazing.iter().map(|d| {
-            json!({ "type": d.id.as_str(), "name": d.name, "spec": spec_args(&d.spec),
-                    "sloped": true })
-        }))
         .collect())
 }
 
-/// A document's curtain wall types and sloped glazing types, as the page lists them for its curtain
-/// wall and sloped glazing tools.
+/// A document's curtain wall types, as the page lists them for its curtain wall tool (its sloped
+/// glazing types are roof types: [`crate::cloud::roofs::read_roof_types`] lists them).
 #[derive(Serialize, Debug)]
 pub struct CurtainTypesView {
-    /// Every type of the curtain walls category with its grid and parts, and every sloped glazing
-    /// type, by name, then ID.
+    /// Every type of the curtain walls category with its grid and parts, by name, then ID.
     pub types: Vec<CurtainTypeView>,
     /// The materials a panel or a mullion may be made of, each with the colours a view draws it
     /// in.
@@ -1363,7 +1359,7 @@ pub struct CurtainTypesView {
     pub defaults: Vec<Json>,
 }
 
-/// One curtain wall type, or one sloped glazing type.
+/// One curtain wall type.
 #[derive(Serialize, Debug)]
 pub struct CurtainTypeView {
     /// Its ID.
@@ -1372,8 +1368,6 @@ pub struct CurtainTypeView {
     pub name: String,
     /// Its grid and parts, as [`spec_args`] gives them.
     pub spec: Json,
-    /// Whether it is a sloped glazing type, a roof type (CON-A4-F6-P2).
-    pub sloped: bool,
 }
 
 /// A document's curtain wall types as they are now, the materials (construct-materials' default
@@ -1401,7 +1395,7 @@ pub async fn read_curtain_types<R: Reader>(
         Ok(types) => types,
         Err(e) => return Ok(Err(why(e))),
     };
-    let walls = types
+    let mut listed: Vec<CurtainTypeView> = types
         .in_category(CURTAIN_WALLS)
         .into_iter()
         .filter_map(|ty| {
@@ -1410,19 +1404,9 @@ pub async fn read_curtain_types<R: Reader>(
                 id: ty.id().to_string(),
                 name: ty.name().to_owned(),
                 spec: spec_args(&spec),
-                sloped: false,
             })
-        });
-    let sloped = types.in_category(ROOFS).into_iter().filter_map(|ty| {
-        let spec = glazing_spec_of(ty).ok()?;
-        Some(CurtainTypeView {
-            id: ty.id().to_string(),
-            name: ty.name().to_owned(),
-            spec: spec_args(&spec),
-            sloped: true,
         })
-    });
-    let mut listed: Vec<CurtainTypeView> = walls.chain(sloped).collect();
+        .collect();
     listed.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
     let defaults = match default_type_args() {
         Ok(defaults) => defaults,
