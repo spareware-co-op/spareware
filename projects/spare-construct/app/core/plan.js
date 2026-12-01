@@ -269,6 +269,7 @@ function sendMove(piece) {
 function watchThePlan() {
   const canvas = $('#pv-canvas');
   let drag = null;
+  let lookedAt = null; // where a press on an element of a version that is open began, to refuse a drag of it in words
   let lastSent = 0;
 
   canvas.addEventListener('pointerdown', (event) => {
@@ -287,7 +288,7 @@ function watchThePlan() {
     const id = hit.dataset.id;
     if (S.sel !== id) select(id);
     if (C.readOnly) {
-      if (C.version) say(versionWords()); // a version is looked at, never dragged
+      lookedAt = C.version ? { x: event.clientX, y: event.clientY } : null; // a version is looked at, never dragged
       return;
     }
     const claim = claimedByOther(id);
@@ -306,6 +307,11 @@ function watchThePlan() {
   });
 
   window.addEventListener('pointermove', (event) => {
+    if (lookedAt && Math.hypot(event.clientX - lookedAt.x, event.clientY - lookedAt.y) >= 4) {
+      lookedAt = null;
+      say(versionWords());
+      return;
+    }
     if (!drag) return;
     const piece = C.elements.get(drag.id);
     if (!piece || !$('#pv-canvas svg')) return;
@@ -339,6 +345,7 @@ function watchThePlan() {
   });
 
   const finish = () => {
+    lookedAt = null;
     if (!drag) return;
     const piece = C.elements.get(drag.id);
     if (piece && drag.hosted) {

@@ -673,3 +673,79 @@ async fn opening_a_version_writes_nothing_to_the_project() {
         "no key and no file of the project changed"
     );
 }
+
+/// A layered wall's parameters at a version are its own as they were, quantities worked out of
+/// the model as it stood then (a wall's read-only rows read the walls it meets and the types it
+/// is made of, which the rebuilt store holds as the model did).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_walls_parameters_at_a_version_are_read_from_the_model_as_it_was() {
+    let stack = Stack::seeded().await;
+    let seq = stack.save("anna", ARCH, "Walls as drawn").await.unwrap();
+    // After the version: the wall is moved, which changes its length.
+    let args = json!({ "element": "W-101", "placement": { "x": 500, "y": 0, "z": 0 } });
+    stack.edit("ben", ARCH, "element.move", args).await.unwrap();
+    let (anna, project, arch) = (i("anna"), i(PROJECT), i(ARCH));
+    let then = stack
+        .service
+        .version_parameters(&anna, &project, &arch, seq, &i("W-101"))
+        .await
+        .unwrap();
+    let then = serde_json::to_value(then).unwrap();
+    assert_eq!(then["element"], "W-101");
+    assert_eq!(then["category"]["name"], "Walls");
+    let live = stack
+        .service
+        .parameters(&anna, &project, &arch, &i("W-101"))
+        .await
+        .unwrap();
+    let live = serde_json::to_value(live).unwrap();
+    assert_eq!(live["element"], "W-101");
+    // What differs is where the wall is, not what it is: the rows the page shows are the same
+    // kinds of row, and the version's are the ones the model had.
+    let rows = |view: &Value| -> Vec<String> {
+        view["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(rows(&then), rows(&live));
+}
+
+/// A wall drawn as the page draws one, with a value of a parameter on it, reads as it was.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_drawn_walls_value_at_a_version_is_the_value_it_had_then() {
+    let stack = Stack::seeded().await;
+    let draw = json!({ "element": "VS-W1", "type": "wall-brick-veneer-90", "level": "1",
+                       "start": ["14000", "-4000"], "end": ["18000", "-4000"], "height": "2700 mm" });
+    stack.edit("ben", ARCH, "wall.draw", draw).await.unwrap();
+    let define = json!({ "definition": { "id": "P-vsnote", "name": "Version note", "kind": "text",
+                                         "holder": "instance", "choices": [] } });
+    stack.edit("anna", ARCH, "parameter.define", define).await.unwrap();
+    let bind = json!({ "parameter": "P-vsnote", "categories": [100] });
+    stack.edit("anna", ARCH, "parameter.bind", bind).await.unwrap();
+    let set = |value: &str| json!({ "element": "VS-W1", "parameter": "P-vsnote", "value": value });
+    stack.edit("ben", ARCH, "element.param", set("first")).await.unwrap();
+    let seq = stack.save("anna", ARCH, "Before the extension").await.unwrap();
+    stack.edit("ben", ARCH, "element.param", set("second")).await.unwrap();
+    let (anna, project, arch) = (i("anna"), i(PROJECT), i(ARCH));
+    let read = |view: Result<construct_regen::parameters::ElementView, Refusal>| {
+        let view = serde_json::to_value(view.unwrap()).unwrap();
+        let row = view["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == "Version note")
+            .unwrap()
+            .clone();
+        row["shown"].as_str().unwrap().to_owned()
+    };
+    let then = stack
+        .service
+        .version_parameters(&anna, &project, &arch, seq, &i("VS-W1"))
+        .await;
+    assert_eq!(read(then), "first");
+    let now = stack.service.parameters(&anna, &project, &arch, &i("VS-W1")).await;
+    assert_eq!(read(now), "second");
+}

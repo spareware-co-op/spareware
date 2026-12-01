@@ -212,8 +212,11 @@ function turnedBack(failure) {
 }
 
 const style = document.createElement('style');
+// The banner stands over the corner of the plan and takes no click of its own, so the part of the
+// drawing under it can still be picked; only its button does.
 style.textContent =
-  '.stack-version-note{position:absolute;left:8px;top:8px;z-index:2;display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:calc(100% - 16px);padding:4px 8px;font-size:12px;color:var(--ink);background:var(--page);border:1px solid var(--ink-2)}';
+  '.stack-version-note{position:absolute;left:8px;top:8px;z-index:2;display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:min(60%,560px);padding:4px 8px;font-size:12px;color:var(--ink);background:var(--page);border:1px solid var(--ink-2);pointer-events:none}' +
+  '.stack-version-note .btn{pointer-events:auto}';
 document.head.append(style);
 
 // What this tool plugs into the core with (core/registry.js; note A96-tool-architecture.md).

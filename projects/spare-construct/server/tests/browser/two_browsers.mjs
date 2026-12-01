@@ -10055,6 +10055,12 @@ console.log('\n   Versions from the log');
 // all of Ben's later edits.
 {
 const vsPath = '/api/projects/example-1/models/arch-model';
+const vsErrors = [];
+for (const page of [anna, ben]) {
+  page.on('console', (message) => {
+    if (message.type() === 'error') vsErrors.push(message.text());
+  });
+}
 const vsRead = (page, path) => page.evaluate((url) => fetch(url).then((r) => r.json()), `${vsPath}/${path}`);
 const vsIds = (page) => page.evaluate(() => [...window.spare.elements.keys()].sort());
 const vsSettled = (page) => page.waitForFunction(() => window.spare.pending.length === 0);
@@ -10092,7 +10098,22 @@ const vsPick = async (page, id) => {
   await page.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
   const at = await box(page, id);
   await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
-  await page.waitForSelector('#pv-side [data-act="stacktypes"]');
+  try {
+    await page.waitForSelector('#pv-side [data-act="stacktypes"]', { timeout: 15000 });
+  } catch (error) {
+    // What the page held when the palette did not come, so the reason reads from the log.
+    const held = await page.evaluate(() => ({
+      selected: S.sel,
+      held: window.spare.elements.has(S.sel),
+      params: window.spare.params ? { key: window.spare.params.key, element: window.spare.params.view?.element } : null,
+      loading: window.spare.paramsLoading,
+      version: window.spare.version?.seq,
+      side: document.querySelector('#pv-side')?.innerText.slice(0, 300),
+      asked: window.spare.asking.slice(-4).map((a) => `${a.path} ${a.status}`),
+    }));
+    console.log(`      the palette of ${id} did not come: ${JSON.stringify(held)}`);
+    throw error;
+  }
 };
 const vsOpenVersion = async (page, seq) => {
   await vsOpenDialog(page);
@@ -10127,8 +10148,8 @@ for (const page of [anna, ben]) {
 
 // Anna defines a text parameter on walls, so that an element has a value to read as it was.
 await anna.evaluate(() => {
-  window.spare.edit('parameter.define', { definition: { id: 'P-vscheck', name: 'Checked by', kind: 'text', holder: 'instance', choices: [] } });
-  window.spare.edit('parameter.bind', { parameter: 'P-vscheck', categories: [100] });
+  window.spare.edit('parameter.define', { definition: { id: 'P-vsnote', name: 'Version note', kind: 'text', holder: 'instance', choices: [] } });
+  window.spare.edit('parameter.bind', { parameter: 'P-vsnote', categories: [100] });
 });
 await vsSettled(anna);
 
@@ -10151,9 +10172,9 @@ await vsCloseDialog(anna);
 await ben.evaluate(() => {
   const wall = (element, y) => ({ element, type: 'wall-concrete-200', level: '1', start: ['14000', String(y)], end: ['18000', String(y)], height: '2700 mm' });
   window.spare.edit('wall.draw', wall('VS-W1', -4000));
-  window.spare.edit('element.param', { element: 'VS-W1', parameter: 'P-vscheck', value: 'first' });
+  window.spare.edit('element.param', { element: 'VS-W1', parameter: 'P-vsnote', value: 'first' });
   window.spare.edit('wall.draw', wall('VS-W2', -2000));
-  window.spare.edit('element.param', { element: 'VS-W2', parameter: 'P-vscheck', value: 'first' });
+  window.spare.edit('element.param', { element: 'VS-W2', parameter: 'P-vsnote', value: 'first' });
 });
 await vsSettled(ben);
 for (const page of [anna, ben]) await vsWait(page, () => window.spare.elements.has('VS-W1') && window.spare.elements.has('VS-W2'));
@@ -10199,7 +10220,7 @@ await vsCloseDialog(anna);
 await ben.evaluate(() => {
   const wall = (element, y) => ({ element, type: 'wall-concrete-200', level: '1', start: ['14000', String(y)], end: ['18000', String(y)], height: '2700 mm' });
   window.spare.edit('element.delete', { element: 'VS-W2' });
-  window.spare.edit('element.param', { element: 'VS-W1', parameter: 'P-vscheck', value: 'second' });
+  window.spare.edit('element.param', { element: 'VS-W1', parameter: 'P-vsnote', value: 'second' });
   window.spare.edit('wall.draw', wall('VS-W3', -3000));
   window.spare.edit('wall.draw', wall('VS-W4', 10000));
 });
@@ -10240,13 +10261,15 @@ check(
 );
 
 // One element's parameters, as they were.
+const vsAsItWas = await vsRead(anna, `versions/${vsFirst.seq}/parameters/VS-W1`);
+check(Array.isArray(vsAsItWas.parameters), `the server reads VS-W1's parameters at that point of the log: ${JSON.stringify(vsAsItWas).slice(0, 300)}`);
 await vsPick(anna, 'VS-W1');
-await vsWait(anna, () => [...document.querySelectorAll('#pv-side table.props th')].some((th) => th.textContent === 'Checked by'));
-check((await vsValue(anna, 'Checked by')) === 'first', 'VS-W1 reads "Checked by: first" in the version');
-check((await anna.locator('#pv-side input[data-key="param:P-vscheck"]').count()) === 0, 'and the value is not a field to type in');
+await vsWait(anna, () => [...document.querySelectorAll('#pv-side table.props th')].some((th) => th.textContent === 'Version note'));
+check((await vsValue(anna, 'Version note')) === 'first', 'VS-W1 reads "Version note: first" in the version');
+check((await anna.locator('#pv-side input[data-key="param:P-vsnote"]').count()) === 0, 'and the value is not a field to type in');
 check(
-  (await vsRead(anna, `versions/${vsFirst.seq}/parameters/VS-W1`)).parameters.find((p) => p.name === 'Checked by').shown === 'first' &&
-    (await vsRead(anna, 'parameters/VS-W1')).parameters.find((p) => p.name === 'Checked by').shown === 'second',
+  (await vsRead(anna, `versions/${vsFirst.seq}/parameters/VS-W1`)).parameters.find((p) => p.name === 'Version note').shown === 'first' &&
+    (await vsRead(anna, 'parameters/VS-W1')).parameters.find((p) => p.name === 'Version note').shown === 'second',
   'the server reads it as "first" at that point of the log, and the live model as "second"',
 );
 
@@ -10261,6 +10284,7 @@ await anna.evaluate(() => {
 });
 const vsAt = await position(anna, 'VS-W1');
 await vsRefused(anna, 'a tool is refused in the version', async () => {
+  await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
   await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
   const area = await anna.locator('#pv-canvas').boundingBox();
   await anna.mouse.click(area.x + area.width * 0.3, area.y + area.height * 0.75);
@@ -10290,17 +10314,17 @@ check(
   `the later version has ${vsViewedLater.length} elements where the first has ${vsViewed.length}: Ben's later walls are in it and the one he deleted is not`,
 );
 await vsPick(anna, 'VS-W1');
-await vsWait(anna, () => [...document.querySelectorAll('#pv-side table.props th')].some((th) => th.textContent === 'Checked by'));
-check((await vsValue(anna, 'Checked by')) === 'second', 'VS-W1 reads "Checked by: second" in the later version');
+await vsWait(anna, () => [...document.querySelectorAll('#pv-side table.props th')].some((th) => th.textContent === 'Version note'));
+check((await vsValue(anna, 'Version note')) === 'second', 'VS-W1 reads "Version note: second" in the later version');
 
 // Back on the live model: Ben's later edits are there, and it can be changed again.
 await vsBack(anna);
 await vsWait(anna, () => window.spare.elements.has('VS-W3') && window.spare.elements.has('VS-W4') && !window.spare.elements.has('VS-W2'));
 check(await anna.evaluate(() => window.spare.readOnly === false && window.spare.version === null), 'the way back opens the live model, which can be changed');
 await vsPick(anna, 'VS-W1');
-await vsWait(anna, () => [...document.querySelectorAll('#pv-side table.props th')].some((th) => th.textContent === 'Checked by'));
-check((await vsValue(anna, 'Checked by')) === 'second', 'on the live model VS-W1 reads "Checked by: second", as Ben left it');
-check((await anna.locator('#pv-side input[data-key="param:P-vscheck"]').count()) === 1, 'and it is a field again');
+await vsWait(anna, () => [...document.querySelectorAll('#pv-side table.props th')].some((th) => th.textContent === 'Version note'));
+check((await vsValue(anna, 'Version note')) === 'second', 'on the live model VS-W1 reads "Version note: second", as Ben left it');
+check((await anna.locator('#pv-side input[data-key="param:P-vsnote"]').count()) === 1, 'and it is a field again');
 // Ben drew VS-W4 not long ago: Anna waits for what he touched to be his no longer (a claim lasts 30 s).
 await anna.waitForFunction(() => {
   const held = window.spare.claims.get('VS-W4');
@@ -10315,7 +10339,13 @@ check(
   'both versions are still in the list after all of it: a version is never erased',
 );
 
-// The model as the test found it, and the project's settings back to what they were.
+// The model as the test found it, and the project's settings back to what they were. Anna lets go of the wall she
+// picked (she claimed it), and Ben waits for the claim to be hers no longer before he deletes it.
+await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+await ben.waitForFunction(() => {
+  const held = window.spare.claims.get('VS-W1');
+  return !held || held.until_ms < Date.now();
+}, null, { timeout: 45000 });
 await ben.evaluate(() => {
   window.spare.edit('element.delete', { element: 'VS-W1' });
   window.spare.edit('element.delete', { element: 'VS-W3' });
@@ -10324,6 +10354,7 @@ await anna.evaluate(() => window.spare.edit('version.settings', { gap_minutes: 1
 await vsSettled(ben);
 await vsSettled(anna);
 await until(() => vsRead(anna, 'versions'), (list) => list.settings.count === 200 && list.settings.gap_minutes === 15, 'the settings are back to the default');
+if (vsErrors.length) console.log(`      the pages reported, meanwhile: ${vsErrors.slice(0, 5).join(' | ')}`);
 }
 
 await browser.close();
