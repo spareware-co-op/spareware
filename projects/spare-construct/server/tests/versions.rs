@@ -889,7 +889,7 @@ async fn a_rebuild_that_fails_leaves_the_project_untouched_and_is_tried_again() 
         .filter(|entry| entry.target == i(ARCH))
         .flat_map(|entry| entry.changes.iter())
         .filter_map(|change| change.after.clone())
-        .last()
+        .next_back()
         .unwrap();
     let key = KitPlace::Record {
         project: i(PROJECT),
@@ -1028,7 +1028,7 @@ async fn a_rebuild_does_not_hold_the_runtimes_worker() {
     };
     let (during, file) = opening.await.unwrap();
     ticker.abort();
-    assert!(!file.file.elements.is_empty());
+    assert_ne!(file.file.elements.len(), 0);
     assert!(
         during >= 3,
         "other tasks ran {during} times while the version was built"
@@ -1173,12 +1173,12 @@ async fn is_exact(model: &str) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_version_is_exact_through_undo_redo_and_interleaved_authors_in_the_arch_model() {
-    is_exact(ARCH).await;
+    Box::pin(is_exact(ARCH)).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_version_is_exact_through_undo_redo_and_interleaved_authors_in_the_interiors_model() {
-    is_exact("interiors-model").await;
+    Box::pin(is_exact("interiors-model")).await;
 }
 
 /// A layered wall's parameters at a version are its own as they were, quantities worked out of
