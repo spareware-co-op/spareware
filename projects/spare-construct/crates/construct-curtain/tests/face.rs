@@ -548,6 +548,101 @@ fn a_face_refuses_what_it_cannot_lay() {
     );
 }
 
+/// The two border profiles go where the module header says: the vertical one on the edges that
+/// run up the slope (the verges), the horizontal one on the eaves and the high side; and a face
+/// with only vertical borders has mullions on its verges alone, the bars inside them.
+#[test]
+fn each_edge_takes_its_own_border_profile() {
+    let verges_only = Mullions {
+        border_vertical: Some(mullion(50, 150)),
+        ..Mullions::default()
+    };
+    let grid = lay(&lean_to(), &bays(verges_only)).unwrap();
+    let lengths: Vec<i64> = grid
+        .mullions
+        .iter()
+        .map(|m| m.length.whole_mm().unwrap())
+        .collect();
+    assert_eq!(lengths, [5000, 5000]);
+    assert!(grid.mullions.iter().all(|m| m.direction.is_none()));
+    let eaves_only = Mullions {
+        border_horizontal: Some(mullion(50, 150)),
+        ..Mullions::default()
+    };
+    let grid = lay(&lean_to(), &bays(eaves_only)).unwrap();
+    let lengths: Vec<i64> = grid
+        .mullions
+        .iter()
+        .map(|m| m.length.whole_mm().unwrap())
+        .collect();
+    assert_eq!(lengths, [6000, 6000]);
+    // The panels stop at the borders' inner faces: 5 rows of 1.5 m less the two 50 mm verges.
+    let q = face_quantities(std::slice::from_ref(&grid)).unwrap();
+    let square_mm = |a: i64| Area::from_square_steps(a * 6400 * 6400);
+    assert_eq!(q.panel_area, square_mm(6000 * 4900));
+}
+
+/// An outline given closed (its first corner again at its end) is the same face; the far slope of
+/// a gable, whose frame is a mirror of the plan, still gives every solid anticlockwise from above.
+#[test]
+fn a_closed_outline_and_a_mirrored_face_lay_alike() {
+    let s = bays(all(&mullion(50, 150)));
+    let mut closed = lean_to();
+    closed.outline.push(closed.outline[0]);
+    assert_eq!(lay(&closed, &s).unwrap(), lay(&lean_to(), &s).unwrap());
+    let far = Face {
+        name: "north".to_owned(),
+        frame: FaceFrame::new(
+            pt(6000, 8000, 0),
+            plan(-6000, 0),
+            plan(0, -1),
+            Some(three_four()),
+        )
+        .unwrap(),
+        outline: vec![
+            pt(6000, 8000, 0),
+            pt(0, 8000, 0),
+            pt(0, 4000, 3000),
+            pt(6000, 4000, 3000),
+        ],
+    };
+    let grid = lay(&far, &s).unwrap();
+    assert_eq!(grid.panels.len(), 20);
+    for solid in grid.solids().unwrap() {
+        for piece in &solid.pieces {
+            let mut twice = 0_i128;
+            for (a, b) in piece.iter().zip(piece.iter().cycle().skip(1)) {
+                twice += i128::from(a[0]) * i128::from(b[1]) - i128::from(b[0]) * i128::from(a[1]);
+            }
+            assert!(twice > 0, "{}", solid.key);
+        }
+    }
+    // What sloped glazing reads back from the two faces together, under a curtain wall's IDs.
+    let both = [lay(&lean_to(), &s).unwrap(), grid];
+    let q = face_quantities(&both).unwrap();
+    let rows = construct_curtain::face_read_only(&q).unwrap();
+    let shown: Vec<(String, String)> = rows
+        .iter()
+        .map(|(def, value)| (def.id().to_string(), value.clone().unwrap().stored()))
+        .collect();
+    let square_mm = |a: i64| Area::from_square_steps(a * 6400 * 6400);
+    let panel_area = construct_params::Value::Area(q.panel_area).stored();
+    assert_eq!(q.panel_area, square_mm(2 * 27_025_000));
+    assert_eq!(
+        shown,
+        [
+            ("curtain.panels".to_owned(), "number:40".to_owned()),
+            ("curtain.panel-area".to_owned(), panel_area.clone()),
+            ("curtain.glazed-area".to_owned(), panel_area),
+            ("curtain.mullions".to_owned(), "number:70".to_owned()),
+            (
+                "curtain.mullion-length".to_owned(),
+                construct_params::Value::Length(mm(2 * (3 * 4900 + 4 * 5750 + 22_000))).stored()
+            ),
+        ]
+    );
+}
+
 /// The same face and grid give the same layout, every time and in every order of asking.
 #[test]
 fn a_face_is_laid_the_same_every_time() {

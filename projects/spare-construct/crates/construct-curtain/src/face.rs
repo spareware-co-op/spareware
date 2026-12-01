@@ -725,9 +725,9 @@ fn moved_edges(
     Ok((borders, moved))
 }
 
-/// The outline inside the border mullions: where each two neighbouring moved edges meet, a
-/// corner of the face itself where neither moved. Refused when an inner edge does not run the way
-/// its edge does, or the inside has no area.
+/// The outline inside the border mullions: where each two neighbouring moved edges meet (a
+/// corner of the face itself where neither moved, since two unmoved edges meet there exactly).
+/// Refused when an inner edge does not run the way its edge does, or the inside has no area.
 fn inside_of(
     name: &str,
     outline: &[[i64; 2]],
@@ -738,14 +738,7 @@ fn inside_of(
     for k in 0..count {
         let before = moved.get(before_of(k, count)).copied().unwrap_or_default();
         let here = moved.get(k).copied().unwrap_or_default();
-        let corner = outline.get(k).copied().unwrap_or_default();
-        let unmoved =
-            before == edge_of(outline, before_of(k, count)) && here == edge_of(outline, k);
-        inside.push(if unmoved {
-            corner
-        } else {
-            meeting(before, here)?
-        });
+        inside.push(meeting(before, here)?);
     }
     let no_room = || CurtainError::NoRoomOnFace {
         face: name.to_owned(),
@@ -1265,6 +1258,12 @@ mod tests {
         assert_eq!(turned.to_grid([0, 1000, 0]).unwrap(), [707, 707]);
         assert_eq!(turned.to_model([1000, 0]).unwrap(), [707, 707, 0]);
         assert_eq!(turned.to_model([0, 1000]).unwrap(), [-707, 707, 0]);
+        // Turned 30 degrees: (p, q) = (u cos 30 + v sin 30, v cos 30 - u sin 30).
+        let thirty = Map::new(level, Angle::from_units(30 * Angle::UNITS_PER_DEGREE)).unwrap();
+        assert_eq!(thirty.to_grid([1000, 0, 0]).unwrap(), [866, -500]);
+        assert_eq!(thirty.to_grid([0, 1000, 0]).unwrap(), [500, 866]);
+        assert_eq!(thirty.to_model([1000, 0]).unwrap(), [866, 500, 0]);
+        assert_eq!(thirty.to_model([0, 1000]).unwrap(), [-500, 866, 0]);
     }
 
     /// Cross products, areas and a polygon's clean-up, by hand.
@@ -1295,6 +1294,9 @@ mod tests {
         assert!(!wide_enough(&[[0, 0], [1000, 0], [1000, tol - 1], [0, tol - 1]]).unwrap());
         assert!(!wide_enough(&[[0, 0], [1000, 0]]).unwrap());
         assert!(!wide_enough(&[[0, 0], [0, tol], [1000, tol], [1000, 0]]).unwrap());
+        // Its longest side up the plan's y.
+        assert!(wide_enough(&[[0, 0], [tol, 0], [tol, 1000], [0, 1000]]).unwrap());
+        assert!(!wide_enough(&[[0, 0], [tol - 1, 0], [tol - 1, 1000], [0, 1000]]).unwrap());
         // A triangle's longest side is its slope: 1000 by 128 holds 64 000 square steps, under 64
         // times its 1008-step hypotenuse; 1000 by 130 holds 65 000, over 64 times its 1008.4.
         assert!(!wide_enough(&[[0, 0], [1000, 0], [0, 2 * tol]]).unwrap());
@@ -1317,6 +1319,8 @@ mod tests {
         );
         assert_eq!(segment_in(&at(-2, 5), &at(6, 5), &window), None);
         assert_eq!(segment_in(&at(5, 0), &at(9, 0), &window), None);
+        // Touching a corner only: no part inside.
+        assert_eq!(segment_in(&at(3, 5), &at(5, 3), &window), None);
         assert_eq!(
             segment_in(&at(1, 1), &at(3, 3), &window),
             Some([q(0, 1), q(1, 1)])
@@ -1423,6 +1427,23 @@ mod tests {
             ]
         );
         assert!(flat(&[[1, 2, 3], [4, 5, 6], [7, 8, 9]]));
+        // Away from the origin, and with its first three corners on a line.
+        let moved = |p: [i64; 3]| [p[0] + 5, p[1] + 7, p[2] + 11];
+        assert!(flat(
+            &[[0, 0, 0], [10, 0, 0], [10, 10, 5], [0, 10, 5]].map(moved)
+        ));
+        assert!(!flat(
+            &[[0, 0, 0], [10, 0, 0], [10, 10, 5], [0, 10, 6]].map(moved)
+        ));
+        assert!(!flat(&[
+            [0, 0, 0],
+            [5, 0, 0],
+            [10, 0, 0],
+            [10, 10, 5],
+            [0, 10, 6]
+        ]));
+        let triangle = vec![[0, 0, 0], [10, 0, 0], [0, 10, 3]];
+        assert_eq!(pieces(triangle.clone()), vec![triangle]);
         assert!(flat(&[]));
         assert_eq!(pieces(Vec::new()), Vec::<Vec<[i64; 3]>>::new());
         assert_eq!(

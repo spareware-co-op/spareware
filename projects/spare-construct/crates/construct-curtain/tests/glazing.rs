@@ -86,6 +86,15 @@ fn a_glazing_type_is_a_roof_type_with_a_curtain_block() {
         new_glazing_type(id("glazing-door"), "Door", &door, &categories),
         Err(CurtainError::DoorOnFace)
     );
+    // A roof type of layers holds no curtain block: no glazing.
+    let layers = construct_types::ElementType::new(id("roof-x"), "Roof", ROOFS, &categories)
+        .unwrap()
+        .with_system(construct_types::SystemData::new("roof", "{}").unwrap());
+    assert!(!is_glazing_type(&layers));
+    assert_eq!(
+        glazing_spec_of(&layers),
+        Err(CurtainError::NoCurtainBlock { ty: id("roof-x") })
+    );
     // The default glazing type reads back as made.
     let defaults = default_glazing().unwrap();
     assert_eq!(defaults.len(), 1);
