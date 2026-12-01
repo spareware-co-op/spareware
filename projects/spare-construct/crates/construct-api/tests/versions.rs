@@ -879,9 +879,9 @@ async fn a_row_that_is_not_a_version_is_skipped_and_counted() {
     assert_eq!(listing.skipped, 4);
     assert_eq!(listing.versions[0].comment, "Version 5");
     // None of the four is a version to open.
-    for n in 0..4 {
+    for (n, seq) in made.iter().take(4).enumerate() {
         assert!(
-            find(&stack.store, &i("p"), &i(MODEL), made[n])
+            find(&stack.store, &i("p"), &i(MODEL), *seq)
                 .await
                 .unwrap()
                 .is_none(),

@@ -449,9 +449,9 @@ impl<V: Weighed> Cache<V> {
                 let _turn = self.builds.acquire().await.map_err(|_| {
                     Refusal::Failed(StoreError::Unavailable("rebuilds have stopped".to_owned()))
                 })?;
-                let built = build().await?;
+                let fresh = build().await?;
                 self.rebuilt.fetch_add(1, Ordering::SeqCst);
-                Ok::<_, Refusal>(Arc::new(built))
+                Ok::<_, Refusal>(Arc::new(fresh))
             })
             .await;
         match made {
