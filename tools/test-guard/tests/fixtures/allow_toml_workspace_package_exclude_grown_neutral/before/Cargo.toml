@@ -1,0 +1,2 @@
+[workspace.package]
+exclude = ["a"]

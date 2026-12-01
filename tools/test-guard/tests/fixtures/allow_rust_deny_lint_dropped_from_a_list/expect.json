@@ -1,0 +1,12 @@
+{
+  "exit": 1,
+  "rules": [
+    "allow-grown"
+  ],
+  "says": [
+    "`missing_docs` was denied"
+  ],
+  "says_not": [
+    "unsafe_code"
+  ]
+}
