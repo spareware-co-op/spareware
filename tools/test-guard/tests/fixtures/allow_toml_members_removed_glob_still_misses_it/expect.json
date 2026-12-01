@@ -1,0 +1,12 @@
+{
+  "exit": 1,
+  "rules": [
+    "allow-grown"
+  ],
+  "says": [
+    "tools/b"
+  ],
+  "says_not": [
+    "crates/a"
+  ]
+}

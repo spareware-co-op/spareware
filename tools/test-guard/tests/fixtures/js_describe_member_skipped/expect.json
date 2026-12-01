@@ -1,0 +1,10 @@
+{
+  "exit": 1,
+  "rules": [
+    "test-skipped"
+  ],
+  "says": [
+    "`.skip`"
+  ],
+  "baseline_false_alarm": "the old guard did not read a skip in `test.describe.skip(...)` and reported the block as deleted (test-removed); this one reads it as skipped (test-skipped), which is what happened"
+}

@@ -1,0 +1,8 @@
+{
+  "exit": 0,
+  "rules": [],
+  "says_not": [
+    "unsafe_code",
+    "float_cmp"
+  ]
+}
