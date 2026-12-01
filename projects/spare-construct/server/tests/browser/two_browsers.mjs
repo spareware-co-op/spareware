@@ -2624,7 +2624,10 @@ check(
 await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
 await anna.waitForSelector('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
 await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
+// Each page gets its own wait: Ben's page showing the hip roof gone says nothing yet of Anna's, which
+// takes the undo's result when the server's answer reaches her (#1434).
 await ben.waitForFunction((id) => !document.querySelector(`g.element[data-id="${id}"]`), hipId);
+await anna.waitForFunction((id) => !document.querySelector(`g.element[data-id="${id}"]`), hipId);
 check(
   (await ben.evaluate(roofsOf)).length === 1 && (await anna.evaluate(roofsOf)).length === 1,
   'a last undo leaves the gable roof alone in both browsers',
