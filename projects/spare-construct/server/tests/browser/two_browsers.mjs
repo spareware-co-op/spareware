@@ -10250,12 +10250,36 @@ await anna.locator('#pv-side input[data-key="roof-eaves"]').press('Enter');
 await anna.locator('#pv-side input[data-key="roof-overhang"]').fill('0 mm');
 await anna.locator('#pv-side input[data-key="roof-overhang"]').press('Enter');
 const sgKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
-const sgFootprint = [[14800, -2600], [18800, -2600], [18800, -5600], [14800, -5600]];
+// The part of the plan the pane shows, in model millimetres: the footprint goes in its top right
+// corner, clear of what the sections before drew.
+const sgShown = await anna.evaluate(() => {
+  const svg = document.querySelector('#pv-canvas svg');
+  const pane = document.querySelector('#pv-canvas').getBoundingClientRect();
+  const back = svg.getScreenCTM().inverse();
+  const at = (x, y) => {
+    const p = svg.createSVGPoint();
+    p.x = x;
+    p.y = y;
+    return p.matrixTransform(back);
+  };
+  const [a, b] = [at(pane.left, pane.top), at(pane.right, pane.bottom)];
+  return [Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y)].map(Math.round);
+});
+const sgRight = Math.floor((sgShown[2] - 1000) / 100) * 100;
+const sgTop = Math.ceil((sgShown[1] + 1000) / 100) * 100;
+const sgFootprint = [[sgRight - 4000, sgTop + 3000], [sgRight, sgTop + 3000], [sgRight, sgTop], [sgRight - 4000, sgTop]];
+console.log(`      the plan shows x ${sgShown[0]} to ${sgShown[2]} and y ${sgShown[1]} to ${sgShown[3]} mm; the footprint is x ${sgRight - 4000} to ${sgRight}, y ${sgTop} to ${sgTop + 3000}`);
 for (const [x, y] of [...sgFootprint, sgFootprint[0]]) {
   const at = await onPlan(anna, x, y);
   await anna.mouse.click(at.x, at.y);
 }
-await anna.waitForSelector('#pv-side [data-roof-sketch="closed"]');
+try {
+  await anna.waitForSelector('#pv-side [data-roof-sketch="closed"]', { timeout: 10000 });
+} catch (error) {
+  const side = await anna.evaluate(() => document.querySelector('#pv-side')?.innerText.slice(0, 600));
+  console.log(`      the sketch did not close; the tool is ${await anna.evaluate(() => S.tool)}; the palette reads: ${JSON.stringify(side)}`);
+  throw error;
+}
 await anna.keyboard.press('Enter');
 const sgOf = (known) => [...window.spare.elements.values()].find((p) => p.el.kind === 'roof' && !known.includes(p.el.id))?.el.id;
 await ben.waitForFunction(sgOf, sgKnown);
@@ -10327,7 +10351,7 @@ pass("Ben's undo puts the 1.2 m bars back, in both browsers");
 await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
 await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
 const sgWallKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
-for (const [x, y] of [[14800, -1300], [18800, -1300]]) {
+for (const [x, y] of [[sgRight - 4000, sgTop + 4300], [sgRight, sgTop + 4300]]) {
   const at = await onPlan(anna, x, y);
   await anna.mouse.click(at.x, at.y);
 }
