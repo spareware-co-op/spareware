@@ -20,6 +20,7 @@
 //! | `ceiling.boundary` | `element`, `boundary` or `at` | The ceiling: its outline |
 //! | `ceiling.grid` | `element`, `grid`: `{"width","depth","origin":[x, y],"angle":degrees}` | The ceiling: its grid pattern, set or changed |
 //! | `ceiling.grid.clear` | `element` | The ceiling: its grid taken away |
+//! | `ceiling.shape.*` | see [`shape`] | The ceiling: its top face shape-edited by points, split lines and supports, or reset (piece A121) |
 //!
 //! `boundary` is a floor's ([`crate::cloud::floors`]): the outer loop and the holes (the ceiling's
 //! openings, drawn by sketch), each corner's `at` an `[x, y]` of typed text. `at` is instead a
@@ -52,10 +53,18 @@
 //! layers and the materials the layers are drawn in, which the page's ceiling tool lists (it sends
 //! `ceiling.defaults` where there are none).
 //!
-//! Not here: a sloped ceiling. The floors' slope arrow gives the slab's top face a slope and its
-//! layers hang plumb below it, while a ceiling's height is its exposed face; a ceiling that
-//! slopes is its own piece, with the room volume under it (a room is bounded by a flat ceiling
-//! here, and construct-rooms refuses a sloped limit by name).
+//! A ceiling's top is shape-edited as a floor's is (piece A121): `ceiling.shape.point`,
+//! `.height`, `.split`, `.support`, `.remove` and `.reset`, held in the recipe as the floor's are
+//! and built through the same builders, so a ceiling can be sloped or warped; the commands are
+//! the shared module's ([`crate::cloud::slab_shape`]) and `shape` holds their names. A point's
+//! height is how far the ceiling is raised or lowered there from its tie, every layer following
+//! the top.
+//!
+//! Not here: the floors' slope arrow on a ceiling (its edits slope it instead), and the room
+//! volume under a sloped ceiling (a room is bounded by the ceiling's tied height, and
+//! construct-rooms refuses a sloped limit by name).
+
+mod shape;
 
 use crate::cloud::elements::ElementTool;
 use crate::cloud::floors::{
@@ -101,7 +110,7 @@ pub const COMMANDS: [&str; 10] = [
 /// Whether a command is one of these.
 #[must_use]
 pub fn is_command(cmd: &str) -> bool {
-    COMMANDS.contains(&cmd)
+    COMMANDS.contains(&cmd) || shape::COMMANDS.contains(&cmd)
 }
 
 /// The ceiling tool ([`Tool`]): ceiling types and ceilings placed in a room's walls or sketched,
@@ -146,6 +155,26 @@ impl Tool for CeilingTool {
         edit: &Edit,
     ) -> Result<Result<(), String>, StoreError> {
         generic_rules(txn, project, edit).await
+    }
+}
+
+/// The ceiling shape tool ([`Tool`]): editing a ceiling's top by its points, heights, split lines
+/// and supports (`ceiling.shape.*`, piece A121). Its commands run with the ceiling tool's
+/// ([`apply`] hands them on to its shape module).
+pub struct CeilingShapeTool;
+
+impl Tool for CeilingShapeTool {
+    const NAME: &'static str = "ceiling-shape";
+    const COMMANDS: &'static [&'static str] = &shape::COMMANDS;
+
+    async fn apply<T: Txn>(
+        txn: &mut T,
+        project: &Id,
+        context: &Ordered<'_>,
+        edit: &Edit,
+        claim_ms: u64,
+    ) -> Result<Outcome, StoreError> {
+        apply(txn, project, context, edit, claim_ms).await
     }
 }
 
@@ -270,6 +299,7 @@ pub async fn apply<T: Txn>(
         "ceiling.boundary" => set_boundary(&mut run, args).await,
         "ceiling.grid" => set_grid(&mut run, args, false).await,
         "ceiling.grid.clear" => set_grid(&mut run, args, true).await,
+        cmd if shape::COMMANDS.contains(&cmd) => shape::apply(&mut run).await,
         other => Ok(Err(format!("Unknown command {other}."))),
     }
 }
@@ -572,7 +602,7 @@ async fn set_boundary<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
     };
     let record = match with_ceiling_boundary(before, &boundary) {
         Ok(record) => record,
-        Err(e) => return Ok(Err(why(e))),
+        Err(e) => return Ok(Err(e.in_words("ceiling"))),
     };
     if let Err(refusal) = buildable(run, &record).await? {
         return Ok(Err(refusal));

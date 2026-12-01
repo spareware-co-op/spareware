@@ -38,9 +38,10 @@ use construct_model::element::Element;
 use construct_model::geometry::{GeometryError, Recipe};
 use construct_params::{Definition, Units, Value};
 use construct_slabs::{
-    SlabError, ceiling_boundary, ceiling_layers_of, ceiling_read_only, filled as slabs_filled,
-    grid_of, is_ceiling, is_floor, layer_read_only, layers_of, quantities, read_only, reads_layers,
-    shape_layer_quantities, shape_of, shape_quantities, shape_read_only, slab_layers_of,
+    SlabError, ceiling_layers_of, ceiling_read_only, ceiling_shape_of, ceiling_shape_read_only,
+    filled as slabs_filled, grid_of, is_ceiling, is_floor, layer_read_only, layers_of, quantities,
+    read_only, reads_layers, shape_layer_quantities, shape_of, shape_quantities, shape_read_only,
+    slab_layers_of,
 };
 use construct_types::ElementType;
 
@@ -158,15 +159,27 @@ fn ceiling_view(
     cuts: &[Vec<[i64; 2]>],
 ) -> Vec<ParameterView> {
     let rows = (|| {
-        let mut boundary = ceiling_boundary(&element.recipe)?;
+        let shape = ceiling_shape_of(&element.recipe)?;
+        let mut boundary = shape.boundary().clone();
         if !cuts.is_empty() {
             boundary = construct_openings::with_cuts(&boundary, cuts)?;
         }
         let layers =
             ceiling_layers_of(ty.ok_or(SlabError::NotACeiling("it names no type".to_owned()))?)?;
-        let q = quantities(&boundary, &layers, &Materials::default_metric())?;
+        // A shape-edited ceiling's layers follow its top, measured square to it (piece A121, as a
+        // floor's are); such a ceiling is never cut, so its uncut shape is read.
+        let library = Materials::default_metric();
+        let q = if cuts.is_empty() {
+            shape_layer_quantities(&shape, &layers, &library)?
+        } else {
+            quantities(&boundary, &layers, &library)?
+        };
         let tiles = grid_of(&element.recipe)?.and_then(|grid| grid.tiles(&boundary).ok());
-        ceiling_read_only(&q, tiles)
+        let mut rows = ceiling_read_only(&q, tiles)?;
+        if cuts.is_empty() {
+            rows.extend(ceiling_shape_read_only(&shape, &layers)?);
+        }
+        Ok::<_, SlabError>(rows)
     })();
     rows.map_or_else(
         |_| Vec::new(),

@@ -11,7 +11,9 @@
 //! layer with a thickness, `solid`: `{"extrude":[[x,y,z], ...],"by":[x,y,z]}`,
 //! `{"loft":[[[x,y,z], ...],[[x,y,z], ...]]}` or, for a solved roof (job 6.2),
 //! `{"unite":[[[x,y,z], ...], ...],"by":[x,y,z]}`, its pieces each extruded by the vector and
-//! united in order. The roof's base is `z = 0` in its own frame (its level's elevation plus its
+//! united in order, or, for a flat roof whose top face is shape-edited (piece A121, recipe version
+//! 2), `{"lofts":[[[[x,y,z], ...],[[x,y,z], ...]], ...]}`, each piece its lower and its upper
+//! section lofted, corner to corner, and the lofts united in order. The roof's base is `z = 0` in its own frame (its level's elevation plus its
 //! offset, the height its built row holds).
 //!
 //! What it promises: a recipe it reads has an outline of at least three corners, every edge ID
@@ -39,6 +41,9 @@ use std::collections::BTreeSet;
 pub const OP: &str = "roof";
 /// The version of a roof's recipe this module reads (construct-roofs' `OP_VERSION`).
 pub const OP_VERSION: u32 = 1;
+/// The version of a shape-edited flat roof's recipe (construct-roofs' `EDITED_VERSION`, piece
+/// A121), whose filled form is read as every roof's is.
+pub const EDITED_VERSION: u32 = 2;
 /// The owner of Spare Construct's own operations.
 const OWN: &str = "construct";
 /// The farthest a point may be from the origin along an axis: the kernel's grid, 2^40 - 1 steps.
@@ -79,6 +84,12 @@ pub enum PlanSolid {
         /// The vector.
         by: [i64; 3],
     },
+    /// A shape-edited flat roof's layer (piece A121): each piece a loft from its lower section to
+    /// its upper, corner to corner, united in their order.
+    Lofts {
+        /// The pieces, each its two sections.
+        pieces: Vec<[Vec<[i64; 3]>; 2]>,
+    },
 }
 
 impl PlanSolid {
@@ -98,6 +109,7 @@ impl PlanSolid {
                 out
             }
             Self::Loft { sections } => sections.concat(),
+            Self::Lofts { pieces } => pieces.iter().flat_map(|piece| piece.concat()).collect(),
             Self::Unite { profiles, by } => profiles
                 .iter()
                 .flat_map(|profile| {
@@ -149,7 +161,7 @@ impl RoofPlan {
     /// or no layer with a solid; `TooBig` for a point beyond the grid; `DuplicateEdge` for an edge
     /// ID used twice.
     pub fn of(recipe: &Recipe) -> Result<RoofPlan, GeometryError> {
-        if !is_roof(recipe) || recipe.op_version != OP_VERSION {
+        if !is_roof(recipe) || ![OP_VERSION, EDITED_VERSION].contains(&recipe.op_version) {
             return Err(fault(
                 "NotARoof",
                 format!(
@@ -417,6 +429,36 @@ fn read_solid(solid: &Value, at: usize) -> Result<PlanSolid, GeometryError> {
         };
         return Ok(PlanSolid::Unite { profiles, by: *by });
     }
+    if let Some(pieces) = solid.get("lofts") {
+        let pieces = pieces.as_array().filter(|p| !p.is_empty()).ok_or_else(|| {
+            fault(
+                "MissingArgument",
+                format!("{what} is a list of lofts to unite"),
+            )
+        })?;
+        let mut read = Vec::with_capacity(pieces.len());
+        for piece in pieces {
+            let (Some(first), Some(second), 2) = (
+                piece.get(0).map(|s| read_points(s, &what)),
+                piece.get(1).map(|s| read_points(s, &what)),
+                piece.as_array().map_or(0, Vec::len),
+            ) else {
+                return Err(fault(
+                    "MissingArgument",
+                    format!("{what}'s every loft has two sections"),
+                ));
+            };
+            let (first, second) = (first?, second?);
+            if first.len() < 3 || first.len() != second.len() {
+                return Err(fault(
+                    "EmptyShape",
+                    format!("{what}'s lofts are of sections of one count of three corners or more"),
+                ));
+            }
+            read.push([first, second]);
+        }
+        return Ok(PlanSolid::Lofts { pieces: read });
+    }
     let sections = solid
         .get("loft")
         .and_then(Value::as_array)
@@ -570,7 +612,8 @@ mod tests {
         let thin = json!({ "function": "structure", "material": "m", "thickness": -1 });
         assert_eq!(code(with("layers", json!([thin]))), "NegativeThickness");
         let mut other = roof(base());
-        other.op_version = 2;
+        // Version 2 is the shape-edited flat roof's (piece A121); the next one is not read yet.
+        other.op_version = 3;
         assert_eq!(RoofPlan::of(&other).unwrap_err().code, "NotARoof");
     }
 }

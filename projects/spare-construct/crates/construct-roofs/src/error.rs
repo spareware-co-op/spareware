@@ -14,6 +14,9 @@ use std::fmt;
 pub enum RoofError {
     /// The footprint or the type's layers, refused by construct-slabs' checks in its own words.
     Slab(SlabError),
+    /// The roof rises from an edge at a pitch and its top face is shape-edited (piece A121): one
+    /// or the other, a pitch is one plane and edits are many.
+    EditedPitched,
     /// The footprint has holes: an opening through a roof is cut by job 4.2's openings.
     Holes {
         /// How many it has.
@@ -154,7 +157,13 @@ fn listed(edges: &[Id]) -> String {
 impl fmt::Display for RoofError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Slab(error) => error.fmt(f),
+            // A shape edit's refusal says `roof` where a floor's says `floor` (piece A121).
+            Self::Slab(error) => f.write_str(&error.in_words("roof")),
+            Self::EditedPitched => write!(
+                f,
+                "a roof either rises from an edge at a pitch or has its shape edited, not both: \
+                 take the pitch off, or reset the shape"
+            ),
             Self::Holes { count } => write!(
                 f,
                 "a roof's footprint has no holes, and this one has {count}: an opening through a \

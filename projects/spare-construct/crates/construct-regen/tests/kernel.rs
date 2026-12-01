@@ -241,6 +241,19 @@ fn a_shape_edited_floor_the_engine_cannot_build_is_refused() {
     assert!(k.build(&kernel_suite::edited_floor(true)).is_err());
 }
 
+/// A shape-edited flat roof (piece A121) on an engine that takes only level boxes is the engine's
+/// refusal too (the server's engine builds it: its tests/kernel.rs runs the suite's
+/// `an_edited_flat_roof_is_its_lofts`).
+#[test]
+fn a_shape_edited_roof_the_engine_cannot_build_is_refused() {
+    use construct_model::geometry::Geometry;
+    let k = construct_regen::kernel::Kernel::new(Cuboids).unwrap();
+    assert!(
+        k.build(&kernel_suite::edited_roof_of(&[300, 200, 0]))
+            .is_err()
+    );
+}
+
 #[test]
 fn an_opening_in_a_wall_is_refused_by_name() {
     kernel_suite::an_opening_in_a_wall_is_refused_by_name(|| Cuboids);

@@ -23,6 +23,15 @@
 //!   `{"extrude":[[x,y,z], ...],"by":[x,y,z]}`, `{"loft":[[[x,y,z], ...],[[x,y,z], ...]]}` or
 //!   `{"unite":[[[x,y,z], ...], ...],"by":[x,y,z]}` in grid steps ([`crate::Solid`]).
 //!
+//! A flat roof whose top face is shape-edited (piece A121, [`crate::edited`]) is op version
+//! [`EDITED_VERSION`], its args holding [`TOP_ARG`] (construct-slabs' stored points and split
+//! lines, as a floor's) beside the footprint, edges and layers; a roof whose edits are reset is
+//! version [`OP_VERSION`] again, byte for byte as before. Filled, it also holds [`FACES_ARG`]
+//! (each triangle of its top face as `[[x,y,z] x3]` in grid steps, `z` above the base, for the
+//! page's plan), and each layer's `solid` is `{"lofts":[[[[x,y,z], ...],[[x,y,z], ...]], ...]}`:
+//! for each triangle its section on the layer's lower face and on its upper face, lofted and
+//! united in order ([`crate::Solid::Lofts`]).
+//!
 //! Nothing else of a roof reaches the builder.
 
 use crate::error::RoofError;
@@ -32,7 +41,7 @@ use construct_categories::ROOFS;
 use construct_levels::{Tie, write_base};
 use construct_model::element::{Element, Placement};
 use construct_model::geometry::Recipe;
-use construct_slabs::{Layers, layers_arg};
+use construct_slabs::{Edits, Layers, layers_arg};
 use construct_types::{CATEGORY_KEY, TYPE_KEY};
 use kit_core::Id;
 use serde_json::{Value, json};
@@ -44,6 +53,13 @@ pub const ROOF_KIND: &str = "roof";
 pub const ROOF_OP: &str = "roof";
 /// The version of a roof's recipe this crate writes.
 pub const OP_VERSION: u32 = 1;
+/// The version of a roof's recipe this crate writes for a flat roof whose top face is
+/// shape-edited (piece A121).
+pub const EDITED_VERSION: u32 = 2;
+/// The recipe argument that holds a shape-edited roof's stored points and split lines.
+pub const TOP_ARG: &str = "top";
+/// The filled recipe's argument that holds a shape-edited roof's top face triangles.
+pub const FACES_ARG: &str = "faces";
 /// The recipe argument that holds the stored footprint.
 pub const FOOTPRINT_ARG: &str = "footprint";
 /// The recipe argument that holds what each edge does.
@@ -68,16 +84,27 @@ pub fn roof_recipe(roof: &Roof) -> Recipe {
     args.insert(LAYERS_ARG.to_owned(), layers_arg());
     let mut recipe = Recipe::construct(ROOF_OP, args);
     recipe.op_version = OP_VERSION;
+    if let Some(edits) = roof.edits() {
+        recipe.op_version = EDITED_VERSION;
+        recipe.args.insert(TOP_ARG.to_owned(), edits.to_value());
+    }
     recipe
 }
 
-/// The roof a roof's recipe holds.
+/// The roof a roof's recipe holds: its footprint and edges, and its shape edits when it is of
+/// version [`EDITED_VERSION`].
 ///
 /// # Errors
-/// [`RoofError::NotARoof`] for a recipe of another operation, version or owner, or without a
-/// footprint or edges; any refusal of [`Roof::from_values`].
+/// [`RoofError::NotARoof`] for a recipe of another operation, version or owner, without a
+/// footprint or edges, of version [`OP_VERSION`] with a top, or of version [`EDITED_VERSION`]
+/// without one; any refusal of [`Roof::from_values`], of [`Edits::from_value`] and of
+/// [`Roof::with_edits`].
 pub fn roof_of(recipe: &Recipe) -> Result<Roof, RoofError> {
-    if recipe.owner != "construct" || recipe.op != ROOF_OP || recipe.op_version != OP_VERSION {
+    let version = recipe.op_version;
+    if recipe.owner != "construct"
+        || recipe.op != ROOF_OP
+        || !(version == OP_VERSION || version == EDITED_VERSION)
+    {
         return Err(RoofError::NotARoof(format!(
             "a recipe of {}/{} version {} is not a roof's",
             recipe.owner, recipe.op, recipe.op_version
@@ -89,7 +116,25 @@ pub fn roof_of(recipe: &Recipe) -> Result<Roof, RoofError> {
             .get(name)
             .ok_or_else(|| RoofError::NotARoof(format!("its recipe holds no {name}")))
     };
-    Roof::from_values(arg(FOOTPRINT_ARG)?, arg(EDGES_ARG)?)
+    let roof = Roof::from_values(arg(FOOTPRINT_ARG)?, arg(EDGES_ARG)?)?;
+    match (version, recipe.args.get(TOP_ARG)) {
+        (EDITED_VERSION, Some(top)) => {
+            let edits = Edits::from_value(top)?;
+            if edits.is_empty() {
+                return Err(RoofError::Malformed(
+                    "a shape-edited roof's top holds at least one point".to_owned(),
+                ));
+            }
+            roof.with_edits(Some(edits))
+        }
+        (EDITED_VERSION, None) => Err(RoofError::NotARoof(format!(
+            "a roof of version {EDITED_VERSION} has a top"
+        ))),
+        (_, Some(_)) => Err(RoofError::NotARoof(format!(
+            "a roof of version {version} has no shape-edited top"
+        ))),
+        (_, None) => Ok(roof),
+    }
 }
 
 /// Grid points as JSON.
@@ -143,6 +188,13 @@ pub fn filled(recipe: &Recipe, layers: &Layers) -> Result<Recipe, RoofError> {
                     let each: Vec<Value> = profiles.iter().map(|p| points(p)).collect();
                     json!({ "unite": each, "by": by })
                 }
+                Solid::Lofts { pieces } => {
+                    let each: Vec<Value> = pieces
+                        .iter()
+                        .map(|[lower, upper]| json!([points(lower), points(upper)]))
+                        .collect();
+                    json!({ "lofts": each })
+                }
             };
             entry.insert("solid".to_owned(), solid);
         }
@@ -157,6 +209,10 @@ pub fn filled(recipe: &Recipe, layers: &Layers) -> Result<Recipe, RoofError> {
         .insert(OUTLINE_ARG.to_owned(), Value::Array(outline));
     out.args.insert(LINES_ARG.to_owned(), Value::Array(lines));
     out.args.insert(LAYERS_ARG.to_owned(), Value::Array(listed));
+    if !built.triangles.is_empty() {
+        out.args
+            .insert(FACES_ARG.to_owned(), json!(built.triangles));
+    }
     Ok(out)
 }
 
@@ -195,10 +251,13 @@ pub fn roof_record(
 }
 
 /// A roof's record with `roof` (a footprint and edges) in place of its own: its recipe changes,
-/// nothing else.
+/// nothing else. The record's shape edits (piece A121) are kept when `roof` has none, and checked
+/// again on the new roof, so a footprint or an overhang changed on an edited roof leaves its
+/// edits on it, and a pitch given to one is refused.
 ///
 /// # Errors
-/// [`RoofError::NotARoof`] for a record that is not a roof's.
+/// [`RoofError::NotARoof`] for a record that is not a roof's; any refusal of
+/// [`Roof::with_edits`] of the kept edits on the new roof.
 pub fn with_roof(mut record: Element, roof: &Roof) -> Result<Element, RoofError> {
     if !is_roof(&record) {
         return Err(RoofError::NotARoof(format!(
@@ -206,6 +265,31 @@ pub fn with_roof(mut record: Element, roof: &Roof) -> Result<Element, RoofError>
             record.name, record.kind
         )));
     }
-    record.recipe = roof_recipe(roof);
+    let kept = match roof.edits() {
+        Some(edits) => Some(edits.clone()),
+        None => roof_of(&record.recipe)
+            .ok()
+            .and_then(|old| old.edits().cloned()),
+    };
+    record.recipe = roof_recipe(&roof.clone().with_edits(kept)?);
+    Ok(record)
+}
+
+/// A roof's record with its top face shape-edited by `edits` (piece A121), or reset to its plain
+/// top with `None`: its recipe changes, nothing else.
+///
+/// # Errors
+/// [`RoofError::NotARoof`] for a record that is not a roof's; any refusal of [`roof_of`] of its
+/// recipe and of [`Roof::with_edits`] (a roof that rises from an edge, and every refusal of the
+/// edits on its eaves outline).
+pub fn with_top(mut record: Element, edits: Option<Edits>) -> Result<Element, RoofError> {
+    if !is_roof(&record) {
+        return Err(RoofError::NotARoof(format!(
+            "{} is a {}",
+            record.name, record.kind
+        )));
+    }
+    let roof = roof_of(&record.recipe)?.with_edits(edits)?;
+    record.recipe = roof_recipe(&roof);
     Ok(record)
 }

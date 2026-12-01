@@ -163,7 +163,29 @@ pub enum EditError {
 }
 
 impl fmt::Display for EditError {
+    /// The refusal in a floor's words ([`EditError::in_words`] with `floor`).
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.say(f, "floor")
+    }
+}
+
+impl EditError {
+    /// The refusal in the words of the slab it is about: `what` is what the slab is called,
+    /// `floor` (what [`fmt::Display`] says), `ceiling` or `roof` (piece A121 shares the edits).
+    /// The refusals that are a floor's alone (a slope, slab edges, a variable layer) keep a
+    /// floor's words.
+    #[must_use]
+    pub fn in_words(&self, what: &str) -> String {
+        struct Words<'a>(&'a EditError, &'a str);
+        impl fmt::Display for Words<'_> {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                self.0.say(f, self.1)
+            }
+        }
+        Words(self, what).to_string()
+    }
+
+    fn say(&self, f: &mut fmt::Formatter<'_>, what: &str) -> fmt::Result {
         match self {
             Self::IdTwice { id } => write!(f, "two points or split lines are both {id}"),
             Self::PointsMeet { first, second } => {
@@ -171,16 +193,16 @@ impl fmt::Display for EditError {
             }
             Self::PointOff { point } => write!(
                 f,
-                "point {point} is not on the floor: it is outside it or in a hole"
+                "point {point} is not on the {what}: it is outside it or in a hole"
             ),
             Self::PointTooFar { point } => write!(
                 f,
-                "point {point} is more than 10 m from the floor's top face"
+                "point {point} is more than 10 m from the {what}'s top face"
             ),
             Self::SplitEnd { split, end } => {
                 write!(
                     f,
-                    "split line {split} ends at {end}, which is no point of the floor"
+                    "split line {split} ends at {end}, which is no point of the {what}"
                 )
             }
             Self::SplitNoLength { split } => {
@@ -194,11 +216,11 @@ impl fmt::Display for EditError {
             }
             Self::SplitOff { split } => write!(
                 f,
-                "split line {split} leaves the floor: it crosses its edge or runs over a hole"
+                "split line {split} leaves the {what}: it crosses its edge or runs over a hole"
             ),
             Self::SplitAlongEdge { split } => write!(
                 f,
-                "split line {split} runs along an edge of the floor, where the top already folds"
+                "split line {split} runs along an edge of the {what}, where the top already folds"
             ),
             Self::SplitsCross { first, second } => write!(
                 f,
@@ -207,12 +229,12 @@ impl fmt::Display for EditError {
             ),
             Self::TooMany => write!(
                 f,
-                "a floor's top holds at most {MOST} points and {MOST} split lines"
+                "a {what}'s top holds at most {MOST} points and {MOST} split lines"
             ),
             Self::NotDivided => write!(
                 f,
-                "the floor's top could not be divided into triangles: take a point or a split line \
-                 away"
+                "the {what}'s top could not be divided into triangles: take a point or a split \
+                 line away"
             ),
             Self::WithSlope => write!(
                 f,
