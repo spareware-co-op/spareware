@@ -1362,3 +1362,243 @@ async fn an_edited_ceiling_caps_a_room_by_its_exact_underside() {
         "SlopedCeiling"
     );
 }
+
+/// A ceiling's underside as a room reads it: its lowest and highest points, in absolute steps
+/// (the tie's exposed face plus the range of its edited top, [`construct_slabs::underside_range`]).
+async fn underside_of(stack: &Stack, id: &str) -> (i64, i64) {
+    let record = stack.record(id).await.unwrap();
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    let placed =
+        construct_regen::levels::placed(&mut snapshot, &i("p"), &i(DOCUMENT), &record, At::Now)
+            .await
+            .unwrap()
+            .unwrap();
+    let layers = construct_regen::levels::ceiling_layers(
+        &mut snapshot,
+        &i("p"),
+        &i(DOCUMENT),
+        &record,
+        At::Now,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let shape = construct_slabs::ceiling_shape_of(&record.recipe).unwrap();
+    let (low, high) = construct_slabs::underside_range(&shape, &layers)
+        .unwrap()
+        .unwrap();
+    let under = placed.underside().unwrap().steps();
+    (under + low.steps(), under + high.steps())
+}
+
+/// `steps` as a typed length in millimetres, exact to the step (a step is 0.00015625 mm).
+fn exact_mm(steps: i64) -> String {
+    let sign = if steps < 0 { "-" } else { "" };
+    let steps = steps.abs();
+    format!("{sign}{}.{:08} mm", steps / 6400, (steps % 6400) * 15625)
+}
+
+/// Which end of a ceiling's underside [`tie_with`] puts at a given height.
+#[derive(Clone, Copy)]
+enum End {
+    Lowest,
+    Highest,
+}
+
+/// Ties `id` so that its underside's `end` is exactly `target` steps above Ground, and checks it
+/// from what the rooms read (the other end follows from the shape).
+async fn tie_with(stack: &Stack, id: &str, end: End, target: i64) {
+    let tie = |offset: String| json!({ "element": id, "level": "L-g", "offset": offset });
+    let pick = |(low, high): (i64, i64)| match end {
+        End::Lowest => low,
+        End::Highest => high,
+    };
+    stack
+        .edit("level.tie", tie("0 mm".to_owned()))
+        .await
+        .unwrap();
+    let at_zero = pick(underside_of(stack, id).await);
+    stack
+        .edit("level.tie", tie(exact_mm(target - at_zero)))
+        .await
+        .unwrap();
+    assert_eq!(
+        pick(underside_of(stack, id).await),
+        target,
+        "the tie puts the underside where it is asked"
+    );
+}
+
+/// The room's area and volume, or why it has none.
+async fn measures_of(stack: &Stack, id: &str) -> construct_rooms::Measures {
+    match outcome(stack, id).await {
+        Outcome::Enclosed { measures, .. } => measures,
+        other => panic!("{id} is {}", other.word()),
+    }
+}
+
+/// All four edges of the ceiling `C-1` (`c0` to `c3`) lowered 100 mm: its underside is flat.
+async fn all_edges_down(stack: &Stack) {
+    for edge in ["c0", "c1", "c2", "c3"] {
+        stack
+            .edit(
+                "ceiling.shape.edge",
+                json!({ "element": "C-1", "edge": edge, "height": "-100 mm" }),
+            )
+            .await
+            .unwrap();
+    }
+}
+
+/// The edited ceiling's underside against a room's top and base, judged exactly, to the step. The
+/// room's base is Ground (0) and its top 3000 mm above it (First). A ceiling whose underside is
+/// not flat and is
+/// - wholly at or above the top (its lowest point on it) caps nothing: the room builds as before;
+/// - one step below the top, or straddling it, or with its highest point on it: refused by name;
+/// - wholly at or below the base (its highest point on it) not over the room: passed over; one
+///   step above the base: refused.
+///
+/// A flat one caps at its height exactly, and at the base or below it caps nothing. An edited
+/// ceiling that does not read (its type gone from the store) is refused by name, never passed over.
+#[tokio::test]
+async fn an_edited_ceilings_underside_is_judged_to_the_step_at_the_rooms_top_and_base() {
+    const TOP: i64 = 3000 * 6400;
+    let stack = with_defaults(true).await;
+    stack
+        .edit("room.place", place("R-1", 2000, 1500))
+        .await
+        .unwrap();
+    let uncapped = Volume::from_mm3(3885 * 2885 * 3000);
+    let at = |id: &str, x: i64, y: i64| json!({ "id": id, "at": [x.to_string(), y.to_string()] });
+    let outline = json!({ "outer": [at("c0", 0, 0), at("c1", 4000, 0), at("c2", 4000, 3000), at("c3", 0, 3000)] });
+    stack
+        .edit("ceiling.create", sketched("C-1", PLASTER, "0 mm", outline))
+        .await
+        .unwrap();
+    let dome = json!({ "element": "C-1", "at": ["2 m", "1500"], "height": "100 mm" });
+    let reset = json!({ "element": "C-1" });
+    let sloped = |refusal: Option<construct_model::geometry::GeometryError>| {
+        refusal.map(|refusal| refusal.code)
+    };
+
+    // Not flat: a dome 100 mm up.
+    stack
+        .edit("ceiling.shape.point", dome.clone())
+        .await
+        .unwrap();
+    let (low, high) = underside_of(&stack, "C-1").await;
+    assert!(low < high, "the dome's underside is not flat");
+    // Its lowest point on the room's top: wholly at or above it, so nothing is capped.
+    tie_with(&stack, "C-1", End::Lowest, TOP).await;
+    assert_eq!(sloped(refusal_of(&stack, "R-1").await), None);
+    assert_eq!(volume_of(&stack, "R-1").await, uncapped);
+    // One step below the top: refused by name.
+    tie_with(&stack, "C-1", End::Lowest, TOP - 1).await;
+    assert_eq!(
+        sloped(refusal_of(&stack, "R-1").await).as_deref(),
+        Some("SlopedCeiling")
+    );
+    // Straddling the top: 50 mm under it at the lowest and more than 50 mm over it at the highest.
+    tie_with(&stack, "C-1", End::Lowest, TOP - 50 * 6400).await;
+    assert!(underside_of(&stack, "C-1").await.1 > TOP);
+    assert_eq!(
+        sloped(refusal_of(&stack, "R-1").await).as_deref(),
+        Some("SlopedCeiling")
+    );
+    // Its highest point on the top, its lowest below it: refused.
+    tie_with(&stack, "C-1", End::Highest, TOP).await;
+    assert_eq!(
+        sloped(refusal_of(&stack, "R-1").await).as_deref(),
+        Some("SlopedCeiling")
+    );
+    // Its highest point on the room's base: not over the room, passed over, the room as it was.
+    tie_with(&stack, "C-1", End::Highest, 0).await;
+    assert_eq!(sloped(refusal_of(&stack, "R-1").await), None);
+    assert_eq!(volume_of(&stack, "R-1").await, uncapped);
+    // One step above the base: over the room, refused.
+    tie_with(&stack, "C-1", End::Highest, 1).await;
+    assert_eq!(
+        sloped(refusal_of(&stack, "R-1").await).as_deref(),
+        Some("SlopedCeiling")
+    );
+
+    // Flat (all four edges 100 mm down).
+    stack
+        .edit("ceiling.shape.reset", reset.clone())
+        .await
+        .unwrap();
+    all_edges_down(&stack).await;
+    let (low, high) = underside_of(&stack, "C-1").await;
+    assert_eq!(low, high, "the underside is flat");
+    // On the top: caps nothing.
+    tie_with(&stack, "C-1", End::Lowest, TOP).await;
+    assert_eq!(sloped(refusal_of(&stack, "R-1").await), None);
+    assert_eq!(volume_of(&stack, "R-1").await, uncapped);
+    // One step below the top: capped at exactly that height.
+    tie_with(&stack, "C-1", End::Lowest, TOP - 1).await;
+    assert_eq!(sloped(refusal_of(&stack, "R-1").await), None);
+    let measures = measures_of(&stack, "R-1").await;
+    assert_eq!(
+        measures.area.checked_mul(Length::from_steps(TOP - 1)),
+        Some(measures.volume)
+    );
+    assert!(measures.volume < uncapped);
+    // One step above the base: capped at that one step; on the base: caps nothing.
+    tie_with(&stack, "C-1", End::Lowest, 1).await;
+    let measures = measures_of(&stack, "R-1").await;
+    assert_eq!(
+        measures.area.checked_mul(Length::from_steps(1)),
+        Some(measures.volume)
+    );
+    tie_with(&stack, "C-1", End::Lowest, 0).await;
+    assert_eq!(sloped(refusal_of(&stack, "R-1").await), None);
+    assert_eq!(volume_of(&stack, "R-1").await, uncapped);
+
+    // An edited ceiling that does not read is refused by name, never passed over: the dome wholly
+    // above the top builds, and with its type gone the room is refused.
+    stack.edit("ceiling.shape.reset", reset).await.unwrap();
+    stack.edit("ceiling.shape.point", dome).await.unwrap();
+    tie_with(&stack, "C-1", End::Lowest, TOP + 6400).await;
+    assert_eq!(sloped(refusal_of(&stack, "R-1").await), None);
+    assert_eq!(volume_of(&stack, "R-1").await, uncapped);
+    // The type's layers are taken out of its stored record (as a damaged document would lack
+    // them): a command would not let it be done.
+    let mut txn = stack.store.begin().await.unwrap();
+    let (hash, stored) = records::read_element(&mut txn, &i("p"), &i(DOCUMENT), &i(PLASTER))
+        .await
+        .unwrap()
+        .unwrap();
+    let context = records::read_context_at(&mut txn, &i("p"), &i(DOCUMENT), At::Now)
+        .await
+        .unwrap()
+        .unwrap();
+    let bare =
+        construct_types::ElementType::from_record(&stored, &context.params, &context.categories)
+            .unwrap()
+            .without_system();
+    let record_key = kit_store::Place::Record {
+        project: i("p"),
+        hash,
+    }
+    .key();
+    txn.put(record_key, to_row(&bare.to_record(&i(DOCUMENT))).unwrap())
+        .await
+        .unwrap();
+    txn.commit().await.unwrap();
+    let record = stack.record("C-1").await.unwrap();
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    let layers = construct_regen::levels::ceiling_layers(
+        &mut snapshot,
+        &i("p"),
+        &i(DOCUMENT),
+        &record,
+        At::Now,
+    )
+    .await
+    .unwrap();
+    assert!(layers.is_none(), "its layers do not read");
+    assert_eq!(
+        sloped(refusal_of(&stack, "R-1").await).as_deref(),
+        Some("SlopedCeiling")
+    );
+}

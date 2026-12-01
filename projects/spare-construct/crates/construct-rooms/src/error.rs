@@ -38,7 +38,7 @@ pub enum RoomError {
     SlopedLimit,
     /// A ceiling that bounds the room has its shape edited (piece A121), so its underside is not
     /// flat: a room is capped by a flat ceiling only, so it is refused by name until the kernel
-    /// can bound a room's volume by it.
+    /// can bound a room's volume by it. An edited ceiling that does not read is refused the same way.
     SlopedCeiling {
         /// The ceiling's name.
         ceiling: String,
