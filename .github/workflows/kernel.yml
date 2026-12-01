@@ -1479,7 +1479,7 @@ jobs:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           # The pinned commit of solidcore (geom-solidcore's Cargo.toml); the cache adds the
           # hash of the lock files and rust-toolchain.toml, which names the toolchain.
-          key: solidcore-e733453c04c9d63117f9488a86fcef06699034b1
+          key: solidcore-f5d00911ceb598bdfc53805cb0ab062a217affd2
           workspaces: projects/engines/geometry/geom-solidcore -> target
           # Named without the runner image's own compilers (decision 32.90).
           add-rust-environment-hash-key: false
@@ -1556,7 +1556,7 @@ jobs:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           # The pinned commit of solidcore (geom-solidcore's Cargo.toml); the cache adds the
           # hash of the lock files and rust-toolchain.toml, which names the toolchain.
-          key: solidcore-wasm-e733453c04c9d63117f9488a86fcef06699034b1
+          key: solidcore-wasm-f5d00911ceb598bdfc53805cb0ab062a217affd2
           workspaces: projects/engines/geometry/geom-solidcore -> target
           # Named without the runner image's own compilers (decision 32.90).
           add-rust-environment-hash-key: false

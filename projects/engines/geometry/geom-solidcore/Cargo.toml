@@ -18,17 +18,17 @@ description = "Spare Kit geometry kernel: solidcore, taken whole at one commit, 
 # tangency-labs/solidcore, pinned to one commit (decision 32.70). Its normal dependency tree is
 # 11 crates, every one MIT OR Apache-2.0 (unicode-ident adds Unicode-3.0), and none has unsafe code.
 # The pin moves only through every case in tests/cases.rs passing first.
-solidcore = { git = "https://github.com/spareware-co-op/solidcore", rev = "e733453c04c9d63117f9488a86fcef06699034b1" }
+solidcore = { git = "https://github.com/spareware-co-op/solidcore", rev = "f5d00911ceb598bdfc53805cb0ab062a217affd2" }
 # solidcore's own record of a body (solidcore-record, Apache-2.0) and its writer
 # (solidcore-convert, Apache-2.0), from the same repository at the same commit: the plain B-rep
 # this crate converts into the kernel's body. They add serde, serde_json and thiserror (each MIT
 # OR Apache-2.0), already in the tree.
-solidcore-convert = { git = "https://github.com/spareware-co-op/solidcore", rev = "e733453c04c9d63117f9488a86fcef06699034b1" }
-solidcore-record = { git = "https://github.com/spareware-co-op/solidcore", rev = "e733453c04c9d63117f9488a86fcef06699034b1" }
+solidcore-convert = { git = "https://github.com/spareware-co-op/solidcore", rev = "f5d00911ceb598bdfc53805cb0ab062a217affd2" }
+solidcore-record = { git = "https://github.com/spareware-co-op/solidcore", rev = "f5d00911ceb598bdfc53805cb0ab062a217affd2" }
 # solidcore's mesher (solidcore-tess, Apache-2.0), from the same repository at the same commit: its
 # planar triangulation fills each flat face of a display mesh (`engine`). It adds spade (MIT OR
 # Apache-2.0), its constrained Delaunay triangulation, and rayon (MIT OR Apache-2.0) off wasm32.
-solidcore-tess = { git = "https://github.com/spareware-co-op/solidcore", rev = "e733453c04c9d63117f9488a86fcef06699034b1" }
+solidcore-tess = { git = "https://github.com/spareware-co-op/solidcore", rev = "f5d00911ceb598bdfc53805cb0ab062a217affd2" }
 # The kernel's own crates the converted body is made of and checked by (Apache-2.0, this
 # repository).
 geom-check = { path = "../crates/geom-check" }
