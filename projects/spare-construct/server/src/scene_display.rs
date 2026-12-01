@@ -47,6 +47,7 @@ use kit_core::Id;
 use kit_store::{FileStore, Kv, StoreError, read_row};
 use std::future::Future;
 use std::time::Duration;
+use tokio_util::task::AbortOnDropHandle;
 
 /// How often the background task looks again at every project, once all have an index: a project
 /// that has lost its index (a server that does not keep it ran) is found then.
@@ -145,7 +146,9 @@ pub struct Waits {
 
 /// Runs the task `work` makes, and when it panics, is cancelled or ends, says so (`told`) and
 /// starts it again after a wait that doubles (and starts from the first again once a run has
-/// lasted longer than the longest wait). Never returns: it is a task of its own.
+/// lasted longer than the longest wait). Never returns: it is a task of its own, and aborting it
+/// (or dropping it) aborts the task it is running too, so nothing is left running with no one to
+/// start it again.
 pub async fn supervise<W, Fut>(mut work: W, waits: Waits, mut told: impl FnMut(&str))
 where
     W: FnMut() -> Fut,
@@ -154,7 +157,7 @@ where
     let mut wait = waits.first;
     loop {
         let began = tokio::time::Instant::now();
-        let how = match tokio::spawn(work()).await {
+        let how = match AbortOnDropHandle::new(tokio::spawn(work())).await {
             Ok(()) => "ended",
             Err(e) if e.is_panic() => "panicked",
             Err(_) => "was cancelled",

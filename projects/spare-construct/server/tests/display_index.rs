@@ -44,7 +44,7 @@ use spare_server::scene_display::{Waits, Within, display_response, supervise};
 use spare_server::seed::seed;
 use spare_server::service::{Refusal, Service};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 fn i(text: &str) -> Id {
@@ -1296,9 +1296,10 @@ async fn an_edit_landing_between_the_steps_of_a_build_leaves_it_whole() {
 }
 
 /// A rebuild of the project that commits while a chunk has read built rows and not yet committed
-/// makes that chunk run again: the rebuild clears the build row every chunk writes, so the store
-/// sees two writers of one key, and the chunk does not write index rows of built rows the rebuild
-/// deleted. The build then ends whole.
+/// makes that chunk run again, and the build ends whole. The rebuild writes the very index rows the
+/// chunk does here (it builds what the chunk read), so this does not show that the build row is
+/// what the two collide on; `a_rebuild_that_names_other_displays_still_makes_the_chunk_start_again`
+/// does.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_rebuild_during_a_build_makes_the_chunk_start_again() {
     for builder in builders() {
@@ -1317,6 +1318,128 @@ async fn a_rebuild_during_a_build_makes_the_chunk_start_again() {
         .unwrap();
         assert!(stats.retries >= 1, "{stats:?}");
         whole_after(&old, "rebuilt during a chunk").await;
+    }
+}
+
+/// Gives every display of every built row of a project another name, as built rows would hold
+/// that another builder had made: nothing a rebuild writes names one of them.
+async fn rename_displays(store: &Memory, project: &Id) {
+    let mut txn = store.begin().await.unwrap();
+    let mut n = 0_u64;
+    for (key, value) in txn.scan(&list::built_all(project)).await.unwrap() {
+        let mut row: BuiltElement = from_row(&value).unwrap();
+        if let BuiltResult::Shape { displays, .. } = &mut row.result {
+            for display in displays {
+                n += 1;
+                display.id = i(&format!("{n:064x}"));
+            }
+        }
+        txn.put(key, kit_store::to_row(&row).unwrap())
+            .await
+            .unwrap();
+    }
+    txn.commit().await.unwrap();
+}
+
+/// A rebuild of the project that commits while a chunk has read built rows, and the rows it builds
+/// name other displays than the ones the chunk read, still makes that chunk run again. The chunk's
+/// index rows and the rebuild's then share no key, so the only thing both write is the build row
+/// (the chunk puts it, the rebuild deletes it). Take that write out of the chunk and the chunk
+/// commits index rows of displays no built row names, which only the pass for stale rows finds
+/// (`stale` would not be 0), and no chunk is run again (`retries` would be 0).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rebuild_that_names_other_displays_still_makes_the_chunk_start_again() {
+    for builder in builders() {
+        let old = Arc::new(Box::pin(old_store(builder)).await);
+        let project = i("example-1");
+        rename_displays(&old.store, &project).await;
+        let script = Script::new(&old, vec![(Phase::ChunkRead(1), Act::Rebuild)]);
+        let stats = display_index::build_between(
+            &old.store,
+            &project,
+            7,
+            &display_index::Unlimited,
+            &script,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(stats.retries >= 1, "{stats:?}");
+        assert_eq!(
+            stats.stale, 0,
+            "nothing of the first read was committed: {stats:?}"
+        );
+        whole_after(&old, "rebuilt to other displays during a chunk").await;
+    }
+}
+
+/// The arch model's pairs from its built rows, with no look at the index but for the record each
+/// of its rows carries.
+async fn scanned(stack: &Stack) -> Pairs {
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    scanned_and_indexed(&mut snapshot, &i("example-1"), &i("arch-model"))
+        .await
+        .0
+}
+
+/// Edits that land inside a chunk, after it has read built rows and written their index rows and
+/// before it commits: an element moved (it is built again from another record, to the same
+/// display), one reshaped (to another display), one made and one taken away. The pass writes its
+/// own index rows for each, so the chunk's rows of the same keys are refused at the commit and the
+/// chunk runs again from the new rows; were they not, the chunk would commit the first read's
+/// record over the pass's. The index equals a full scan afterwards, record by record.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_edit_landing_inside_a_chunk_makes_the_chunk_start_again() {
+    for builder in builders() {
+        let old = Box::pin(old_store(builder)).await;
+        edit(&old, "element.create", block("T-3", 1000, 500)).await;
+        edit(&old, "element.create", block("T-4", 3000, 500)).await;
+        let before = scanned(&old).await;
+        let first = displays_of(&before, "T-3");
+        assert!(!first.is_empty());
+        assert_eq!(displays_of(&before, "T-4"), first, "one shape, one display");
+        let old = Arc::new(old);
+        let moved = json!({ "element": "T-4", "placement": { "x": 2000, "y": 100, "z": 0 } });
+        let reshaped = json!({ "element": "T-3", "recipe": block_recipe(700) });
+        let at = Phase::ChunkRead(1);
+        let script = Script::new(
+            &old,
+            vec![
+                (at, Act::Edit("arch-model", "element.move", moved)),
+                (at, Act::Edit("arch-model", "element.set", reshaped)),
+                (
+                    at,
+                    Act::Edit("arch-model", "element.create", block("T-9", 5000, 500)),
+                ),
+                (
+                    at,
+                    Act::Edit(
+                        "arch-model",
+                        "element.delete",
+                        json!({ "element": "W-201" }),
+                    ),
+                ),
+            ],
+        );
+        // One chunk holds the whole model, so every edit lands in the chunk that read its row.
+        let stats = display_index::build_between(
+            &old.store,
+            &i("example-1"),
+            display_index::CHUNK,
+            &display_index::Unlimited,
+            &script,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert!(stats.retries >= 1, "{stats:?}");
+        assert_eq!(stats.chunks, 1, "{stats:?}");
+        let pairs = whole_after(&old, "edited inside a chunk").await;
+        assert_eq!(displays_of(&pairs, "T-4"), first, "moved: the same display");
+        let wider = displays_of(&pairs, "T-3");
+        assert!(!wider.is_empty() && wider.is_disjoint(&first), "{wider:?}");
+        assert!(!displays_of(&pairs, "T-9").is_empty());
+        assert!(displays_of(&pairs, "W-201").is_empty());
     }
 }
 
@@ -1386,6 +1509,59 @@ async fn a_panic_in_the_builder_starts_it_again_after_a_wait() {
     assert_eq!(*told.lock().unwrap(), ["panicked", "panicked"]);
     // The first wait was 50 ms and the second twice that.
     assert!(began.elapsed() >= std::time::Duration::from_millis(150));
+}
+
+/// Aborting the supervisor stops the task it is running as well: that task does not go on running
+/// with nothing to say that it ended or to start it again, and nothing starts it again.
+#[tokio::test(flavor = "multi_thread")]
+async fn aborting_the_supervisor_stops_its_task_too() {
+    /// Says when the task that holds it is gone, however it went.
+    struct Gone(Arc<AtomicBool>);
+    impl Drop for Gone {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+    let runs = Arc::new(AtomicUsize::new(0));
+    let gone = Arc::new(AtomicBool::new(false));
+    let work = {
+        let (runs, gone) = (runs.clone(), gone.clone());
+        move || {
+            let (runs, gone) = (runs.clone(), gone.clone());
+            async move {
+                let _held = Gone(gone);
+                runs.fetch_add(1, Ordering::SeqCst);
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+    let supervisor = tokio::spawn(supervise(
+        work,
+        Waits {
+            first: std::time::Duration::from_millis(50),
+            longest: std::time::Duration::from_millis(400),
+        },
+        |_| {},
+    ));
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while runs.load(Ordering::SeqCst) < 1 {
+        assert!(std::time::Instant::now() < until, "it was not started");
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(!gone.load(Ordering::SeqCst));
+    supervisor.abort();
+    assert!(supervisor.await.unwrap_err().is_cancelled());
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !gone.load(Ordering::SeqCst) {
+        assert!(
+            std::time::Instant::now() < until,
+            "the supervisor's task went on running"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    // Nothing starts it again, though the first wait is long past.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(runs.load(Ordering::SeqCst), 1);
 }
 
 /// This server's task that builds the indexes is started once: a second call starts no second.
