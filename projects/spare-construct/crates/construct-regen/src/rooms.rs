@@ -82,9 +82,11 @@
 //!   height where it is lower than the room's own upper limit, so its volume is its area times
 //!   the height to the ceiling. A ceiling made, changed or deleted, or its Room Bounding changed,
 //!   builds the rooms of its level again ([`is_spatial`]). A ceiling above the room's own limit
-//!   changes nothing. A ceiling whose shape is edited (piece A121) has no one height: a room it
-//!   would cap is refused by name ([`RoomError::SlopedCeiling`]) until a room can be bounded by a
-//!   sloped underside, rather than capped at the height its tie gives it.
+//!   changes nothing. A ceiling whose shape is edited (piece A121) is judged by its underside's
+//!   exact range over the whole ceiling: wholly at or above the room's top it caps nothing; flat
+//!   at one height below it, it caps at that height; otherwise the room is refused by name
+//!   ([`RoomError::SlopedCeiling`]) until a room can be bounded by a sloped underside, rather
+//!   than capped at the height its tie gives the ceiling.
 //!
 //! Depends on construct-rooms (the search and the record), construct-levels (ties),
 //! construct-model, construct-params and kit-store, and on [`crate::parameters`] and
@@ -112,7 +114,9 @@ use construct_rooms::{
     Neighbour, Outcome, Outline, ROOM_KIND, ROOM_LINE_KIND, RoomError, Setting, Span, area_at_of,
     assess, assess_flat, at_of, ends_of, find, own_of, reads_lines, reads_walls, scheme_of,
 };
-use construct_slabs::{CEILING_KIND, ceiling_boundary, ceiling_shape_of, contains};
+use construct_slabs::{
+    CEILING_KIND, ceiling_boundary, ceiling_shape_of, contains, underside_range,
+};
 use kit_core::Id;
 use kit_store::{Reader, StoreError, from_row, read_row};
 use serde::Serialize;
@@ -1098,7 +1102,8 @@ pub async fn wall_plan_among<R: Reader>(
 ///
 /// # Errors
 /// A [`StoreError`] when the store fails; the inner error is [`RoomError::SlopedCeiling`] for a
-/// ceiling over the point whose shape is edited (piece A121), which has no one height.
+/// ceiling over the point whose shape is edited (piece A121) and whose underside is not flat and
+/// reaches below `top`, the room's own height above its base.
 #[allow(
     clippy::too_many_arguments,
     reason = "a room's point and level, the state it is read at, and the tools' room bounding defaults"
@@ -1110,6 +1115,7 @@ pub async fn ceiling_height<R: Reader>(
     room: &Element,
     point: [i64; 2],
     level: &Id,
+    top: Length,
     at: At,
     bounds: &Bounds,
 ) -> Result<Result<Option<Length>, RoomError>, StoreError> {
@@ -1140,15 +1146,40 @@ pub async fn ceiling_height<R: Reader>(
         let Some(under) = placed.underside() else {
             continue;
         };
-        let Some(height) = under.steps().checked_sub(base.steps()).filter(|h| *h > 0) else {
+        // A ceiling whose shape is edited (piece A121) has no one height. Over the whole ceiling (the
+        // room's outline is found after this cap, so it is not known here) its underside runs from
+        // `low` to `high` about its tie: wholly at or above the room's top it caps nothing and the
+        // room builds as it did; flat (one height) it caps at that height, exactly; otherwise it
+        // reaches below the room's top at some places and is refused by name, never capped at its
+        // tie's height.
+        let edited = ceiling_shape_of(&ceiling.recipe)
+            .ok()
+            .filter(|s| s.edits().is_some());
+        let height = if let Some(shape) = edited {
+            let Some(layers) =
+                levels::ceiling_layers(reader, project, document, &ceiling, at).await?
+            else {
+                continue;
+            };
+            let Ok(Some((low, high))) = underside_range(&shape, &layers) else {
+                continue;
+            };
+            let lowest = under.steps().saturating_add(low.steps());
+            if lowest >= base.steps().saturating_add(top.steps()) {
+                continue;
+            }
+            if low != high {
+                return Ok(Err(RoomError::SlopedCeiling {
+                    ceiling: ceiling.name.clone(),
+                }));
+            }
+            lowest.checked_sub(base.steps()).filter(|h| *h > 0)
+        } else {
+            under.steps().checked_sub(base.steps()).filter(|h| *h > 0)
+        };
+        let Some(height) = height else {
             continue;
         };
-        // An edited ceiling's underside is not one height: refuse by name, never cap at its tie's.
-        if ceiling_shape_of(&ceiling.recipe).is_ok_and(|shape| shape.edits().is_some()) {
-            return Ok(Err(RoomError::SlopedCeiling {
-                ceiling: ceiling.name.clone(),
-            }));
-        }
         lowest = Some(lowest.map_or(height, |most| most.min(height)));
     }
     Ok(Ok(lowest.map(Length::from_steps)))
@@ -1181,11 +1212,14 @@ async fn under_ceiling<R: Reader>(
     let Ok(point) = at_of(&recipe) else {
         return Ok(Ok(recipe));
     };
-    let ceiling =
-        match ceiling_height(reader, project, document, room, point, level, at, bounds).await? {
-            Ok(ceiling) => ceiling,
-            Err(refusal) => return Ok(Err(refusal)),
-        };
+    let ceiling = match ceiling_height(
+        reader, project, document, room, point, level, own, at, bounds,
+    )
+    .await?
+    {
+        Ok(ceiling) => ceiling,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
     let Some(lower) = ceiling.filter(|ceiling| ceiling.steps() < own.steps()) else {
         return Ok(Ok(recipe));
     };

@@ -1282,3 +1282,83 @@ async fn a_room_under_an_edited_ceiling_is_refused_by_name_and_capped_again_when
         "SlopedCeiling"
     );
 }
+
+/// A ceiling whose shape is edited is judged by its underside's exact range against the room's top
+/// (3000 mm, First): wholly above it (tied 3500 mm, a 100 mm dome) it caps nothing and the room
+/// builds as before; flat at one height below it (all four edges lowered 100 mm, tied 2700 mm) it
+/// caps at that height, 2600 mm, exactly; partly below it (a dome 100 mm down at a tie of 2700
+/// mm, running from about 2600 to 2700) the room is refused by name. Reset, the room is capped at
+/// the tie.
+#[tokio::test]
+async fn an_edited_ceiling_caps_a_room_by_its_exact_underside() {
+    let stack = with_defaults(true).await;
+    stack
+        .edit("room.place", place("R-1", 2000, 1500))
+        .await
+        .unwrap();
+    let area = 3885 * 2885_i64;
+    let at = |id: &str, x: i64, y: i64| json!({ "id": id, "at": [x.to_string(), y.to_string()] });
+    let outline = json!({ "outer": [at("c0", 0, 0), at("c1", 4000, 0), at("c2", 4000, 3000), at("c3", 0, 3000)] });
+    // Wholly above the room's top: nothing is capped, and nothing refused.
+    stack
+        .edit(
+            "ceiling.create",
+            sketched("C-1", PLASTER, "3500 mm", outline.clone()),
+        )
+        .await
+        .unwrap();
+    stack
+        .edit(
+            "ceiling.shape.point",
+            json!({ "element": "C-1", "at": ["2 m", "1500"], "height": "100 mm" }),
+        )
+        .await
+        .unwrap();
+    assert!(refusal_of(&stack, "R-1").await.is_none());
+    assert_eq!(
+        volume_of(&stack, "R-1").await,
+        Volume::from_mm3(area * 3000)
+    );
+    // Flat at one height below the top: capped at that height, as a flat ceiling is.
+    stack
+        .edit(
+            "level.tie",
+            json!({ "element": "C-1", "level": "L-g", "offset": "2700 mm" }),
+        )
+        .await
+        .unwrap();
+    stack
+        .edit("ceiling.shape.reset", json!({ "element": "C-1" }))
+        .await
+        .unwrap();
+    for edge in ["c0", "c1", "c2", "c3"] {
+        stack
+            .edit(
+                "ceiling.shape.edge",
+                json!({ "element": "C-1", "edge": edge, "height": "-100 mm" }),
+            )
+            .await
+            .unwrap();
+    }
+    assert!(refusal_of(&stack, "R-1").await.is_none());
+    assert_eq!(
+        volume_of(&stack, "R-1").await,
+        Volume::from_mm3(area * 2600)
+    );
+    // Partly below the top: a dome 100 mm down makes the underside run about 100 mm: refused.
+    stack
+        .edit("ceiling.shape.reset", json!({ "element": "C-1" }))
+        .await
+        .unwrap();
+    stack
+        .edit(
+            "ceiling.shape.point",
+            json!({ "element": "C-1", "at": ["2 m", "1500"], "height": "-100 mm" }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        refusal_of(&stack, "R-1").await.unwrap().code,
+        "SlopedCeiling"
+    );
+}

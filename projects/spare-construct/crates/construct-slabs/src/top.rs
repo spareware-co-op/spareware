@@ -818,8 +818,10 @@ impl Top {
             segments.insert(key(a, b));
         }
         let segments: Vec<(usize, usize)> = segments.into_iter().collect();
-        let triangles = triangulate(&vertices.at, &segments, |c| on_floor(c, &loops, 3))
-            .ok_or(edit(EditError::NotDivided))?;
+        let triangles = triangulate(&vertices.at, &vertices.heights, &segments, |c| {
+            on_floor(c, &loops, 3)
+        })
+        .ok_or(edit(EditError::NotDivided))?;
         let mut faces = Vec::with_capacity(triangles.len());
         for t in &triangles {
             let mut corners = [[0_i64; 3]; 3];

@@ -13,9 +13,16 @@
 //! points in 128 bits (coordinates within the grid's 2^40 steps, a big enclosing triangle within
 //! 2^43) and the circle test in num-bigint's integers, nothing compared with a tolerance and no
 //! point moved or made. The same points and segments in the same order give the same triangles in
-//! the same order on every machine and every run; four points on one circle (a rectangle's
-//! corners) are divided as the order of insertion leaves them, which is fixed by the input's order.
-//! Nothing panics: a triangulation that cannot finish within its work budget is `None`, which the
+//! the same order on every machine and every run. Four points on one circle (a rectangle's
+//! corners) have two equally good diagonals, so a rule that depends on neither the order the points
+//! come in nor where they are picks one: of the two, the one whose lifted segment (each point at
+//! its height) is the lower at the crossing of the plan diagonals, so the surface over the four is
+//! the lower of the two it could be (compared exactly, as fractions). When the two are level
+//! there the four lifted points are coplanar and both diagonals give one surface, so nothing is
+//! left to choose; the order of insertion then leaves it as it is. The rule uses distances and
+//! heights only, so a move, a turn or a mirror of the points (and nothing else) picks the image of
+//! the diagonal it picked. (piece A121; before it the order of insertion decided, and a turn or a
+//! mirror of a raised corner of a rectangle could pick the other diagonal.) Nothing panics: a triangulation that cannot finish within its work budget is `None`, which the
 //! caller refuses in words.
 //!
 //! Method: points inserted one by one into a triangle that encloses the grid, each splitting the
@@ -69,12 +76,13 @@ fn orient(a: Point, b: Point, c: Point) -> i128 {
         .signum()
 }
 
-/// Whether `d` lies strictly inside the circle through `a`, `b`, `c` (anticlockwise).
+/// Where `d` lies against the circle through `a`, `b`, `c` (anticlockwise): above 0 strictly
+/// inside, 0 on it, below 0 outside.
 #[allow(
     clippy::arithmetic_side_effects,
     reason = "arbitrary-precision integers cannot overflow"
 )]
-fn in_circle(a: Point, b: Point, c: Point, d: Point) -> bool {
+fn circle_side(a: Point, b: Point, c: Point, d: Point) -> i8 {
     let rel = |p: Point| {
         let x = BigInt::from(p.x) - BigInt::from(d.x);
         let y = BigInt::from(p.y) - BigInt::from(d.y);
@@ -86,7 +94,43 @@ fn in_circle(a: Point, b: Point, c: Point, d: Point) -> bool {
     let (cx, cy, cl) = rel(c);
     let det =
         al * (&bx * &cy - &cx * &by) + bl * (&cx * &ay - &ax * &cy) + cl * (&ax * &by - &bx * &ay);
-    det > BigInt::from(0)
+    match det.cmp(&BigInt::from(0)) {
+        std::cmp::Ordering::Greater => 1,
+        std::cmp::Ordering::Equal => 0,
+        std::cmp::Ordering::Less => -1,
+    }
+}
+
+/// Whether the lifted segment `c`-`d` is strictly lower than the lifted segment `u`-`v` where
+/// their plan segments cross (they cross properly: the four make a strictly convex quadrilateral),
+/// each point at its height `z`: the rule for four points on one circle, in the module header.
+#[allow(
+    clippy::arithmetic_side_effects,
+    reason = "arbitrary-precision integers cannot overflow"
+)]
+fn other_is_lower(
+    (u, zu): (Point, i64),
+    (v, zv): (Point, i64),
+    (c, zc): (Point, i64),
+    (d, zd): (Point, i64),
+) -> bool {
+    let big = |n: i64| BigInt::from(n);
+    let cross = |ax: BigInt, ay: BigInt, bx: BigInt, by: BigInt| ax * by - ay * bx;
+    let (vx, vy) = (big(v.x) - big(u.x), big(v.y) - big(u.y));
+    let (dx, dy) = (big(d.x) - big(c.x), big(d.y) - big(c.y));
+    // The crossing is u + t (v - u) = c + s (d - c), t = n1 / den, s = n2 / (-den).
+    let den = cross(vx.clone(), vy.clone(), dx.clone(), dy.clone());
+    let n1 = cross(big(c.x) - big(u.x), big(c.y) - big(u.y), dx, dy);
+    let n2 = cross(big(u.x) - big(c.x), big(u.y) - big(c.y), vx, vy);
+    // Heights at the crossing: on_uv / den on the first, on_cd / -den on the second.
+    let on_uv = big(zu) * &den + &n1 * (big(zv) - big(zu));
+    let on_cd = big(zc) * (-&den) + &n2 * (big(zd) - big(zc));
+    let second = -on_cd;
+    if den > BigInt::from(0) {
+        second < on_uv
+    } else {
+        second > on_uv
+    }
 }
 
 /// Whether the segments `a`-`b` and `c`-`d` cross at one point inside both.
@@ -254,7 +298,7 @@ impl Mesh {
 
     /// Flips every edge that is not a segment while the point across it lies inside its
     /// triangle's circle, until none does.
-    fn settle(&mut self, fixed: &BTreeSet<(usize, usize)>) -> Option<()> {
+    fn settle(&mut self, fixed: &BTreeSet<(usize, usize)>, heights: &[i64]) -> Option<()> {
         loop {
             let mut flipped = false;
             let inner: Vec<(usize, usize)> = self
@@ -273,7 +317,15 @@ impl Mesh {
                     self.point(c)?,
                     self.point(d)?,
                 );
-                if in_circle(pu, pv, pc, pd) && matches!(self.flip(u, v)?, Flip::Done(..)) {
+                let side = circle_side(pu, pv, pc, pd);
+                // Outside the circle the edge stays; on it (four points on one circle) the
+                // lower diagonal is kept, the module header's rule.
+                let better = side > 0
+                    || (side == 0 && {
+                        let z = |i: usize| heights.get(i).copied();
+                        other_is_lower((pu, z(u)?), (pv, z(v)?), (pc, z(c)?), (pd, z(d)?))
+                    });
+                if better && matches!(self.flip(u, v)?, Flip::Done(..)) {
                     flipped = true;
                 }
             }
@@ -285,17 +337,21 @@ impl Mesh {
 }
 
 /// The triangles over a floor, as the module header says: `points` (each within the grid, no two
-/// alike), `segments` (pairs of their indices; none with a point inside it, none crossing
+/// alike) and each point's height in `heights` (grid steps, one per point), `segments` (pairs of their indices; none with a point inside it, none crossing
 /// another), and `inside`, which says whether a point given at three times its coordinates (a
 /// triangle's corners summed) is on the floor. Each triangle is three indices of `points`,
 /// anticlockwise, its least index first, and the triangles are in order. `None` when the budget
 /// runs out or a segment cannot be made an edge (inputs that break the rules above).
 pub(crate) fn triangulate(
     points: &[Point],
+    heights: &[i64],
     segments: &[(usize, usize)],
     inside: impl Fn(Point) -> bool,
 ) -> Option<Vec<[usize; 3]>> {
     let n = points.len();
+    if heights.len() != n {
+        return None;
+    }
     let near = HALF.checked_mul(2)?.checked_neg()?;
     let far = HALF.checked_mul(6)?;
     let mut all = points.to_vec();
@@ -335,7 +391,7 @@ pub(crate) fn triangulate(
             mesh.take(id)?;
         }
     }
-    mesh.settle(&fixed)?;
+    mesh.settle(&fixed, heights)?;
     let mut out: Vec<[usize; 3]> = mesh
         .triangles
         .iter()
@@ -373,7 +429,7 @@ mod tests {
         let points = [p(0, 0), p(10, 0), p(10, 10), p(0, 10), p(5, 5)];
         let segments = [(0, 1), (1, 2), (2, 3), (3, 0)];
         let inside = |c: Point| c.x > 0 && c.x < 30 && c.y > 0 && c.y < 30;
-        let t = triangulate(&points, &segments, inside).unwrap();
+        let t = triangulate(&points, &[0; 5], &segments, inside).unwrap();
         assert_eq!(t, [[0, 1, 4], [0, 4, 3], [1, 2, 4], [2, 3, 4]]);
     }
 
@@ -384,9 +440,9 @@ mod tests {
         let points = [p(0, 0), p(20, -1), p(40, 0), p(20, 1)];
         let segments = [(0, 1), (1, 2), (2, 3), (3, 0), (0, 2)];
         let inside = |_: Point| true;
-        let t = triangulate(&points, &segments, inside).unwrap();
+        let t = triangulate(&points, &[0; 4], &segments, inside).unwrap();
         assert_eq!(t, [[0, 1, 2], [0, 2, 3]]);
-        let free = triangulate(&points, &segments[..4], inside).unwrap();
+        let free = triangulate(&points, &[0; 4], &segments[..4], inside).unwrap();
         assert_eq!(free, [[0, 1, 3], [1, 2, 3]]);
     }
 
@@ -397,8 +453,37 @@ mod tests {
         let points = [p(0, 0), p(20, 0), p(20, 10), p(10, 10), p(10, 20), p(0, 20)];
         let segments = [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 0)];
         let inside = |c: Point| !(c.x > 30 && c.y > 30);
-        let t = triangulate(&points, &segments, inside).unwrap();
+        let t = triangulate(&points, &[0; 6], &segments, inside).unwrap();
         assert_eq!(t.len(), 4);
         assert!(t.iter().all(|tri| !tri.contains(&usize::MAX)));
+    }
+
+    /// Four points on one circle (a square's corners): the diagonal whose lifted segment is lower
+    /// where they cross is the edge, whatever order the points come in; with the heights level
+    /// (coplanar) either is the same surface and the order of insertion stands.
+    #[test]
+    fn four_points_on_one_circle_take_the_lower_diagonal_whatever_the_order() {
+        let inside = |c: Point| c.x > 0 && c.x < 30 && c.y > 0 && c.y < 30;
+        let corners = [p(0, 0), p(10, 0), p(10, 10), p(0, 10)];
+        let heights = [0, 0, 20, 0];
+        for turn in 0..4 {
+            // The same square listed from each corner in turn, each point keeping its height.
+            let points: Vec<Point> = (0..4).map(|k| corners[(k + turn) % 4]).collect();
+            let z: Vec<i64> = (0..4).map(|k| heights[(k + turn) % 4]).collect();
+            let segments = [(0, 1), (1, 2), (2, 3), (3, 0)];
+            let t = triangulate(&points, &z, &segments, inside).unwrap();
+            // The diagonal not through the raised corner (10, 10) joins (10, 0) and (0, 10).
+            let at = |i: usize| (points[i].x, points[i].y);
+            for tri in &t {
+                let on_diagonal = |a: (i64, i64), b: (i64, i64)| {
+                    tri.iter().any(|&i| at(i) == a) && tri.iter().any(|&i| at(i) == b)
+                };
+                assert!(on_diagonal((10, 0), (0, 10)), "turn {turn}: {t:?}");
+            }
+        }
+        // Level heights: the two diagonals are one surface; the order of insertion stands.
+        let level =
+            triangulate(&corners, &[0; 4], &[(0, 1), (1, 2), (2, 3), (3, 0)], inside).unwrap();
+        assert_eq!(level.len(), 2);
     }
 }

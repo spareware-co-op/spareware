@@ -215,6 +215,33 @@ pub async fn placed<R: Reader>(
     Ok(Ok(placed))
 }
 
+/// The layers of the type a ceiling names, `at` that state: `None` when it names no type, or the
+/// type or its layers do not read (building says why).
+///
+/// # Errors
+/// A [`StoreError`] when the store fails.
+pub async fn ceiling_layers<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    document: &Id,
+    element: &Element,
+    at: At,
+) -> Result<Option<construct_slabs::Layers>, StoreError> {
+    let Some(type_id) = crate::parameters::type_of(element) else {
+        return Ok(None);
+    };
+    let Ok(context) = crate::parameters::read_context_at(reader, project, document, at).await?
+    else {
+        return Ok(None);
+    };
+    let Ok(ty) =
+        crate::parameters::read_type_at(reader, project, document, &type_id, &context, at).await?
+    else {
+        return Ok(None);
+    };
+    Ok(construct_slabs::slab_layers_of(&ty).ok())
+}
+
 /// A ceiling's tie is its exposed face, and the builders put a slab's upper face at its element's
 /// elevation: lift `placed.elevation` by the total thickness of the ceiling's type, kept in
 /// `placed.rise`. A type that does not read leaves it where it is; building says why.
@@ -226,19 +253,7 @@ async fn lift_ceiling<R: Reader>(
     at: At,
     placed: &mut Placed,
 ) -> Result<(), StoreError> {
-    let Some(type_id) = crate::parameters::type_of(element) else {
-        return Ok(());
-    };
-    let Ok(context) = crate::parameters::read_context_at(reader, project, document, at).await?
-    else {
-        return Ok(());
-    };
-    let Ok(ty) =
-        crate::parameters::read_type_at(reader, project, document, &type_id, &context, at).await?
-    else {
-        return Ok(());
-    };
-    let Ok(layers) = construct_slabs::slab_layers_of(&ty) else {
+    let Some(layers) = ceiling_layers(reader, project, document, element, at).await? else {
         return Ok(());
     };
     let rise = layers.total();

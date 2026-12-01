@@ -384,3 +384,190 @@ fn copies_arrays_and_a_selection_carry_the_edits() {
     }
     assert_eq!(model.len(), 3);
 }
+
+/// The edited top of any of the three kinds, whatever it is called.
+fn top_of(record: &Element) -> construct_slabs::Top {
+    let shape = if record.kind == "roof" {
+        slab_shape(&roof_of(&record.recipe).unwrap()).unwrap()
+    } else if record.kind == "ceiling" {
+        ceiling_shape_of(&record.recipe).unwrap()
+    } else {
+        shape_of(&record.recipe).unwrap()
+    };
+    shape.top().unwrap().clone()
+}
+
+/// A floor, a ceiling and a roof (no overhang) of 4 m by 3 m with one corner, (4 m, 3 m), 20 mm
+/// up: the four corners of a rectangle are on one circle, so either diagonal is Delaunay, and the
+/// surface depends on which is taken.
+fn one_corner_raised() -> Vec<(&'static str, Element)> {
+    let corner = || Edits::new(vec![point("k", 4000, 3000, 20)], vec![]).unwrap();
+    let roof = {
+        let plain = json!({
+            "footprint": { "outer": [
+                { "id": "e0", "at": [0, 0] },
+                { "id": "e1", "at": [4000 * MM, 0] },
+                { "id": "e2", "at": [4000 * MM, 3000 * MM] },
+                { "id": "e3", "at": [0, 3000 * MM] },
+            ] },
+        });
+        let roof = Roof::from_plain(&plain)
+            .unwrap()
+            .with_edits(Some(corner()))
+            .unwrap();
+        construct_roofs::roof_record(&i("R-1"), &doc(), "R-1", &i("roof-tiles"), &tie(), &roof)
+    };
+    vec![
+        ("floor", floor_with(corner())),
+        ("ceiling", ceiling_with(false, corner())),
+        ("roof", roof),
+    ]
+}
+
+/// Whether two exact heights, each a fraction `(numerator, denominator above 0)`, are equal.
+fn level(a: (i128, i128), b: (i128, i128)) -> bool {
+    a.0 * b.1 == b.0 * a.1
+}
+
+/// The surface of an edited top is the same under every rigid motion: at several points its height
+/// equals the moved top's at each point's image, exactly, for a floor, a ceiling and a roof, under
+/// a move, a quarter turn, a half turn, a mirror about each axis, and a turn between two
+/// directions of whole length (3, 4, 5), which takes every point of a whole millimetre to one.
+/// (Before piece A121's second review the order the points came in picked the diagonal of a
+/// rectangle's four corners, so a turn or a mirror of a raised corner could pick the other, and
+/// the surface was another.) The rule, in construct-slabs' `triangles`: of the two diagonals of
+/// four points on one circle, the one whose lifted segment is lower where the diagonals cross; for
+/// the raised corner here that is the diagonal not through it, so the middle of the rectangle is
+/// at 0.
+#[test]
+fn the_surface_is_the_same_under_every_rigid_motion() {
+    let motions = [
+        ("a move", shift(1000, 2000)),
+        ("a quarter turn", quarter()),
+        (
+            "a half turn",
+            Motion::turn_about([0, 0], &Turn::quarters(2)),
+        ),
+        ("a mirror about x = 0", mirror_x(0)),
+        (
+            "a mirror about y = 0",
+            Motion::mirror([0, 0], [MM, 0]).unwrap(),
+        ),
+        (
+            "a 3-4-5 turn",
+            Motion::turn_about([0, 0], &Turn::between([3, 4], [1, 0]).unwrap()),
+        ),
+    ];
+    let samples: [[i64; 2]; 6] = [
+        [500, 300],
+        [3500, 2700],
+        [1000, 2000],
+        [3000, 400],
+        [2000, 1500],
+        [3900, 100],
+    ];
+    for (name, record) in one_corner_raised() {
+        let before = top_of(&record);
+        // The middle of the rectangle is on the diagonal not through the raised corner: level.
+        assert_eq!(
+            before
+                .height_at(Point {
+                    x: 2000 * MM,
+                    y: 1500 * MM
+                })
+                .unwrap()
+                .0,
+            0,
+            "{name}: the surface keeps the diagonal not through the raised corner"
+        );
+        for (what, motion) in &motions {
+            let out = moved(&record, motion, &NOT_FLIPPED)
+                .unwrap_or_else(|why| panic!("{name} under {what}: {why}"));
+            let after = top_of(&out);
+            for [x, y] in samples {
+                let here = Point {
+                    x: x * MM,
+                    y: y * MM,
+                };
+                let there = motion.apply([here.x, here.y]).unwrap();
+                let image = Point {
+                    x: there[0],
+                    y: there[1],
+                };
+                let (a, b) = (
+                    before.height_at(here).unwrap(),
+                    after.height_at(image).unwrap(),
+                );
+                assert!(
+                    level(a, b),
+                    "{name} under {what} at ({x}, {y}): {a:?} against {b:?}"
+                );
+            }
+        }
+    }
+}
+
+/// A plain ceiling (no edits) is moved: its outline and its grid move, it stays version 1 with no
+/// top. A grid at 30 degrees is turned a quarter to 120 and mirrored about the y axis to 150
+/// (a half turn less its angle), its origin moved as a point.
+#[test]
+fn a_plain_ceiling_is_moved_and_its_tilted_grid_turns_and_mirrors() {
+    let boundary =
+        Boundary::from_corners(&corners(&[[0, 0], [4000, 0], [4000, 3000], [0, 3000]]), &[])
+            .unwrap();
+    let tiles = Grid::new(
+        mm(600),
+        mm(1200),
+        Point {
+            x: 100 * MM,
+            y: 200 * MM,
+        },
+        30,
+    )
+    .unwrap();
+    let plain = ceiling_record(
+        &i("C-9"),
+        &doc(),
+        "C-9",
+        &i("ceiling-plaster"),
+        &tie(),
+        &boundary,
+        Some(&tiles),
+    );
+    let by = moved(&plain, &shift(1000, 2000), &NOT_FLIPPED).unwrap();
+    assert_eq!(by.recipe.op_version, 1);
+    assert!(!by.recipe.args.contains_key("top"));
+    let corners_of = |r: &Element| {
+        ceiling_shape_of(&r.recipe)
+            .unwrap()
+            .boundary()
+            .corners(construct_slabs::Ring::Outer)
+            .unwrap()
+            .into_iter()
+            .map(|(id, p)| (id.to_string(), [p.x, p.y]))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        corners_of(&by)[0],
+        ("e0".to_owned(), [1000 * MM, 2000 * MM])
+    );
+    let grid = grid_of(&by.recipe).unwrap().unwrap();
+    assert_eq!(
+        (grid.origin().x, grid.origin().y, grid.angle()),
+        (1100 * MM, 2200 * MM, 30)
+    );
+    let turned = grid_of(&moved(&plain, &quarter(), &NOT_FLIPPED).unwrap().recipe)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (turned.origin().x, turned.origin().y, turned.angle()),
+        (-200 * MM, 100 * MM, 120)
+    );
+    let mirrored = grid_of(&moved(&plain, &mirror_x(0), &NOT_FLIPPED).unwrap().recipe)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (mirrored.origin().x, mirrored.origin().y, mirrored.angle()),
+        (-100 * MM, 200 * MM, 150)
+    );
+}
