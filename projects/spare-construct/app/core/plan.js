@@ -3,7 +3,7 @@
 import { late } from './late.js';
 import { entries, firstAnswer } from './registry.js';
 import {
-  C, NOT_YET, SEND_EVERY_MS, SNAP_MM, levelIdOf, levelOf, named, say, spent, versionWords,
+  C, NOT_YET, SEND_EVERY_MS, SNAP_MM, levelIdOf, levelOf, named, refuse, say, spent, versionWords,
 } from './state.js';
 import { packaged } from './open.js';
 import {
@@ -276,7 +276,7 @@ function watchThePlan() {
     if (event.button !== 0 || !canvas.querySelector('svg')) return;
     const at = toModel(event);
     if (S.tool !== 'select') {
-      if (C.readOnly || !C.model) say('Open a model in your team’s WIP to add to it.');
+      if (C.readOnly || !C.model) refuse('Open a model in your team’s WIP to add to it.');
       else placeWith(at, event);
       return;
     }

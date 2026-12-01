@@ -35,11 +35,14 @@ function paramsFor(piece) {
   // The open model, or the version of it that is open (job 19.1): its elements' parameters as they were then.
   const base = C.model ? modelUrl(C.model.id) : C.version ? `${modelUrl(C.version.model.id)}/versions/${C.version.seq}` : null;
   if (!base) return null;
-  const key = `${C.version ? `v${C.version.seq}/` : ''}${piece.el.id}/${piece.hash}/${C.paramsEpoch}/${late.isRoom(piece.el) || late.isArea(piece.el) ? (piece.fill?.head ?? 0) : ''}`;
+  const key = `${C.version ? `v${C.version.seq}/` : ''}${C.version?.model.id ?? C.model.id}/${piece.el.id}/${piece.hash}/${C.paramsEpoch}/${late.isRoom(piece.el) || late.isArea(piece.el) ? (piece.fill?.head ?? 0) : ''}`;
   if (C.params?.key !== key && C.paramsLoading !== key) {
     C.paramsLoading = key;
     api(`${base}/parameters/${piece.el.id}`)
       .then((view) => {
+        // An answer that comes after the page asked for another element's, or another version's or model's, is not wanted: it would
+        // stand over the answer the page is waiting for, and that one would never be asked for again.
+        if (C.paramsLoading !== key) return;
         C.params = { key, view };
         refreshSide();
       })

@@ -2,7 +2,7 @@
 
 import { late } from './late.js';
 import { entries } from './registry.js';
-import { C, say } from './state.js';
+import { C, refuse } from './state.js';
 import { drawBrowser } from './browser.js';
 import { edit } from './channel.js';
 import { refreshSide } from './parameters.js';
@@ -46,7 +46,7 @@ function clearProblems(which) {
 /** Sends one of the ten commands, and remembers where to show the reason if it is turned back. */
 function manage(cmd, args, where, after) {
   if (!C.model || C.readOnly) {
-    say('Open a model in your team’s WIP to change it.');
+    refuse('Open a model in your team’s WIP to change it.');
     return;
   }
   C.problems.delete(where);

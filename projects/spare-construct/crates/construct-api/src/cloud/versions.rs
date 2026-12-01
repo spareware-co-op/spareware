@@ -7,7 +7,7 @@
 //!
 //! | Command | Arguments | What it does |
 //! | --- | --- | --- |
-//! | `version.save` | `comment` | Names the model as it stands: the entry is the version, and its row is written beside the log with the person, the log's time and the comment |
+//! | `version.save` | `comment` | Names the model as it stands: the entry is the version, by its author at its time with the comment; the command only checks the comment and writes no row of its own |
 //! | `version.settings` | `gap_minutes`, `count` | Sets the project's two rules for automatic versions (0 turns a rule off); read out of the log in order, so it never moves a version already marked |
 //!
 //! Both go through the same log with the same access check as any edit of the model
@@ -15,22 +15,37 @@
 //! way back from a mistake is a later version, not an undo. Neither changes a record, so neither
 //! changes the model or any shape.
 //!
-//! The automatic versions are found by [`construct_versions::Fold`] over the log's entries in
-//! order. [`catch_up`] feeds it the entries it has not seen, and writes the versions they make
-//! and the fold's state in one transaction, so the index is a function of the log: delete it and
-//! it comes back the same, and two servers catching up at once write the same rows. It runs
-//! whenever the list is read ([`list`]), so the list is never behind the log.
+//! Every version, named or automatic, is found by [`construct_versions::Fold`] over the log's
+//! entries in order, so the versions are a function of the log and nothing else: a log replayed
+//! gives them all back, named ones with their person, time and comment included.
 //!
-//! The rows, all under the project (`FORMAT.md` of construct-versions has them):
+//! The rows, all under the project (`FORMAT.md` of construct-versions has them), are only what
+//! the fold has made of the log so far, kept so that a list does not read the whole log:
 //!
 //! | Key | Value |
 //! | --- | --- |
 //! | `versionpoint/<model>/<seq, 20 digits>` | the [`Version`], as JSON; the keys sort by log number |
 //! | `versionindex` | `{ through, fold }`: how far the log has been read, and the fold's state |
 //!
-//! Refused, in words: a comment that is empty, long, or holds a control character; settings out
-//! of range or of the wrong shape; a model that is not there. Nothing here reads a clock: a
-//! version's time is the log entry's, set by the orderer.
+//! **Reading writes nothing.** [`list`] and [`find`] read the rows, fold the entries after
+//! `through` (the ones nothing has written down yet) in memory, and answer from both, so a reader
+//! never writes to the project and the list is never behind the log. The rows are written by
+//! [`catch_up`], which the server's shape keeper runs after the entries of a project are
+//! ordered; two servers running it at once write the same rows, and a project that has lost them
+//! (or has had none written) still lists every version, folded from the log on each read, but a read
+//! folds at most [`MAX_UNWRITTEN`] entries that nothing has written down: past that it is turned
+//! back in words ([`ReadError::NotWrittenYet`]), so that no reader can be made to read a whole long
+//! log on every request, and the keeper's writing makes it answer. Derived rows that cannot be read
+//! are ignored, and a list says how many it skipped ([`Listing::skipped`]), because the log still
+//! holds the truth.
+//!
+//! A list is a page, newest first ([`Page`]). The written rows are read from the newest back, in
+//! windows of log numbers that double ([`Reach`]), until the page is full, so a model with many
+//! versions is not read whole to list the newest few.
+//!
+//! Refused, in words: a comment that is empty, long, or holds a control, separator or format
+//! character; settings out of range or of the wrong shape; a model that is not there. Nothing
+//! here reads a clock: a version's time is the log entry's, set by the orderer.
 
 use crate::cloud::tool::Tool;
 use construct_model::keys::Place;
@@ -38,14 +53,24 @@ use construct_model::rows::Model;
 use construct_versions::{Fold, SAVE_COMMAND, SETTINGS_COMMAND, Settings, Version, clean_comment};
 use kit_core::Id;
 use kit_ops::Edit;
-use kit_store::{Key, Kv, Prefix, Scope, StoreError, Txn, read_row, scan_rows, to_row};
+use kit_store::{Key, Kv, Prefix, Reader, Scope, StoreError, Txn, from_row, read_row, to_row};
 use kit_sync::{Applied, Context, Outcome, read_log};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// Entries the index reads in one transaction.
 const BATCH: u64 = 512;
 /// Times a catch-up starts again after another writer got there first.
 const TRIES: usize = 20;
+/// How many versions a list answers with when it is not asked for another number.
+pub const DEFAULT_PAGE: usize = 50;
+/// The most versions one list answers with, whatever it is asked for.
+pub const MAX_PAGE: usize = 200;
+/// The most entries of the log a read folds in memory that nothing has written down; past it the read is
+/// turned back until the keeper has written some (the keeper writes them as the entries are ordered).
+pub const MAX_UNWRITTEN: u64 = 5_000;
+/// How many log numbers the first window of rows a list scans spans; each window after it is twice as wide.
+const WINDOW: u64 = 1_024;
 
 const POINT: &str = "versionpoint";
 const INDEX: &str = "versionindex";
@@ -62,12 +87,12 @@ impl Tool for VersionTool {
     async fn apply<T: Txn>(
         txn: &mut T,
         project: &Id,
-        context: &Context<'_>,
+        _context: &Context<'_>,
         edit: &Edit,
         _claim_ms: u64,
     ) -> Result<Outcome, StoreError> {
         match edit.cmd.as_str() {
-            SAVE_COMMAND => save(txn, project, context, edit).await,
+            SAVE_COMMAND => save(txn, project, edit).await,
             SETTINGS_COMMAND => Ok(settings(&edit.args)),
             other => Ok(Err(format!("Unknown command {other}."))),
         }
@@ -99,12 +124,10 @@ struct Save {
     comment: String,
 }
 
-async fn save<T: Txn>(
-    txn: &mut T,
-    project: &Id,
-    context: &Context<'_>,
-    edit: &Edit,
-) -> Result<Outcome, StoreError> {
+/// `version.save`: checks the comment and that the model is there, and writes nothing. The entry
+/// this command becomes is the version: the fold reads its author, time and comment out of the
+/// log, the same entry a replay reads.
+async fn save<T: Txn>(txn: &mut T, project: &Id, edit: &Edit) -> Result<Outcome, StoreError> {
     let args: Save = match serde_json::from_value(edit.args.clone()) {
         Ok(args) => args,
         Err(_) => {
@@ -113,10 +136,9 @@ async fn save<T: Txn>(
             ));
         }
     };
-    let comment = match clean_comment(&args.comment) {
-        Ok(comment) => comment,
-        Err(words) => return Ok(Err(words)),
-    };
+    if let Err(words) = clean_comment(&args.comment) {
+        return Ok(Err(words));
+    }
     let place = Place::Model {
         project: project.clone(),
         model: edit.target.clone(),
@@ -127,17 +149,6 @@ async fn save<T: Txn>(
             "There is no such model to save a version of.".to_owned()
         ));
     }
-    // The entry this command becomes is the next in the log: that is the version's point.
-    let seq = context.head.saturating_add(1);
-    let version = Version::named(
-        seq,
-        edit.target.as_str(),
-        edit.person.as_str(),
-        context.now_ms,
-        comment,
-    );
-    txn.put(point_key(project, &edit.target, seq), to_row(&version)?)
-        .await?;
     Ok(Ok(Applied::default()))
 }
 
@@ -147,39 +158,74 @@ fn settings(args: &serde_json::Value) -> Outcome {
     Settings::from_args(args).map(|_| Applied::default())
 }
 
-/// How far the index has read the log, and the fold's state there.
+/// How far the log has been read for versions, and the fold's state there.
 #[derive(Serialize, Deserialize)]
 struct Index {
     through: u64,
     fold: Fold,
 }
 
+impl Index {
+    /// An index that has read nothing: what a project has until something has been written.
+    fn empty() -> Self {
+        Self {
+            through: 0,
+            fold: Fold::new(),
+        }
+    }
+}
+
+/// The stored index. One that is not there, or cannot be read, is an index that has read
+/// nothing: everything in it is made of the log, and is made again from it.
+async fn read_index<R: Reader>(reader: &mut R, project: &Id) -> Result<Index, StoreError> {
+    let bytes = reader.get(&index_key(project)).await?;
+    Ok(bytes
+        .and_then(|bytes| from_row::<Index>(&bytes).ok())
+        .unwrap_or_else(Index::empty))
+}
+
+/// Feeds the fold up to `batch` entries of the log it has not seen, and gives the versions they
+/// make; `None` when it has seen the whole log.
+async fn feed<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    index: &mut Index,
+    batch: u64,
+) -> Result<Option<Vec<Version>>, StoreError> {
+    let scope = Scope::Project(project.clone());
+    let head: u64 = read_row(reader, &scope.head()).await?.unwrap_or(0);
+    if index.through >= head {
+        return Ok(None);
+    }
+    let to = head.min(index.through.saturating_add(batch));
+    let mut made = Vec::new();
+    for entry in read_log(reader, &scope, index.through, to).await? {
+        made.extend(index.fold.see(&entry));
+    }
+    index.through = to;
+    Ok(Some(made))
+}
+
 /// Reads one batch of the log the index has not seen, and writes the versions it makes and the
 /// index; whether there was one.
 async fn step<T: Txn>(txn: &mut T, project: &Id, batch: u64) -> Result<bool, StoreError> {
-    let scope = Scope::Project(project.clone());
-    let index: Option<Index> = read_row(txn, &index_key(project)).await?;
-    let (through, mut fold) = index.map_or_else(|| (0, Fold::new()), |i| (i.through, i.fold));
-    let head: u64 = read_row(txn, &scope.head()).await?.unwrap_or(0);
-    if through >= head {
+    let mut index = read_index(txn, project).await?;
+    let Some(made) = feed(txn, project, &mut index, batch).await? else {
         return Ok(false);
+    };
+    for version in made {
+        let model = Id::parse(&version.model)
+            .map_err(|e| StoreError::Damaged(format!("a model's ID in the log: {e}")))?;
+        txn.put(point_key(project, &model, version.seq), to_row(&version)?)
+            .await?;
     }
-    let to = head.min(through.saturating_add(batch));
-    for entry in read_log(txn, &scope, through, to).await? {
-        for version in fold.see(&entry) {
-            let model = Id::parse(&version.model)
-                .map_err(|e| StoreError::Damaged(format!("a model's ID in the log: {e}")))?;
-            txn.put(point_key(project, &model, version.seq), to_row(&version)?)
-                .await?;
-        }
-    }
-    txn.put(index_key(project), to_row(&Index { through: to, fold })?)
-        .await?;
+    txn.put(index_key(project), to_row(&index)?).await?;
     Ok(true)
 }
 
-/// Brings a project's index of versions up to the end of its log, so that every automatic
-/// version the log makes is written.
+/// Brings a project's rows of versions up to the end of its log, so that every version the log
+/// makes is written down. This is the writing side: the server's shape keeper runs it as entries
+/// are ordered; a read never does ([`list`], [`find`]).
 ///
 /// # Errors
 ///
@@ -224,39 +270,275 @@ pub async fn catch_up_by<K: Kv>(kv: &K, project: &Id, batch: u64) -> Result<(), 
     }
 }
 
-/// A model's versions, newest first, and the project's settings, with the index brought up to the
-/// end of the log first.
+/// Which versions a list is asked for: the newest `limit` older than `before`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Page {
+    /// Only versions with a log number below this; none for the newest.
+    pub before: Option<u64>,
+    /// At most this many (at least 1, at most [`MAX_PAGE`]).
+    pub limit: usize,
+}
+
+impl Default for Page {
+    fn default() -> Self {
+        Self {
+            before: None,
+            limit: DEFAULT_PAGE,
+        }
+    }
+}
+
+impl Page {
+    /// The widest page there is.
+    #[must_use]
+    pub const fn widest() -> Self {
+        Self {
+            before: None,
+            limit: MAX_PAGE,
+        }
+    }
+}
+
+/// How far one read reaches: how many entries it may fold that nothing has written down, and how
+/// many log numbers the first window of rows it scans spans. The two numbers a server uses are
+/// [`Reach::DEFAULT`]; the tests use small ones, to cross the edges of a small log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reach {
+    /// Entries a read will fold in memory that no row accounts for; a read that would have to fold
+    /// more is turned back ([`ReadError::NotWrittenYet`]).
+    pub unwritten: u64,
+    /// Log numbers the first window of rows spans; each window after it is twice as wide.
+    pub window: u64,
+}
+
+impl Reach {
+    /// What a server reads with.
+    pub const DEFAULT: Self = Self {
+        unwritten: MAX_UNWRITTEN,
+        window: WINDOW,
+    };
+}
+
+/// Why a read of the versions did not answer.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReadError {
+    /// The store failed, or the log or a row could not be read.
+    Store(StoreError),
+    /// More of the log is not written down than a read will fold on the spot: the keeper writes
+    /// it as the project's entries are ordered, and a read that comes after that answers.
+    NotWrittenYet {
+        /// How many entries the index is behind the log.
+        entries: u64,
+    },
+}
+
+impl From<StoreError> for ReadError {
+    fn from(error: StoreError) -> Self {
+        Self::Store(error)
+    }
+}
+
+impl std::fmt::Display for ReadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Store(error) => write!(f, "{error}"),
+            Self::NotWrittenYet { entries } => write!(
+                f,
+                "The versions of this project have not been written down yet ({entries} entries of its log to go), and the log is too long to read them out of on the spot. They are written while a model of the project is open: try again in a moment."
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ReadError {}
+
+/// One answer of a list.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Listing {
+    /// The project's settings for automatic versions, as the log last set them.
+    pub settings: Settings,
+    /// The versions of the page, newest first.
+    pub versions: Vec<Version>,
+    /// Rows this page's reading met that could not be read as a version of this model, and so are
+    /// not in the list: damaged, from a program that writes what this one does not read, another
+    /// model's, or under a key that is not their own number.
+    pub skipped: usize,
+    /// When there are older versions than the page holds, the number to ask `before` for the next
+    /// page.
+    pub next: Option<u64>,
+}
+
+/// The index as it stands, the end of the log, and the versions of `model` that the entries after
+/// the index make: what has not been written down yet, folded in memory. Writes nothing.
+async fn unwritten<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    model: &Id,
+    cap: u64,
+) -> Result<(Index, u64, Vec<Version>), ReadError> {
+    let mut index = read_index(reader, project).await?;
+    let head: u64 = read_row(reader, &Scope::Project(project.clone()).head())
+        .await?
+        .unwrap_or(0);
+    let behind = head.saturating_sub(index.through);
+    if behind > cap {
+        return Err(ReadError::NotWrittenYet { entries: behind });
+    }
+    let mut mine = Vec::new();
+    while let Some(made) = feed(reader, project, &mut index, BATCH).await? {
+        mine.extend(made.into_iter().filter(|v| v.model == model.as_str()));
+    }
+    Ok((index, head, mine))
+}
+
+/// Reads the rows of a model's versions in windows of log numbers, newest first, each window twice
+/// as wide as the one before, until `fresh` (the versions the log has that no row has) and what
+/// the windows hold between them hold `want` versions below `before` that no unread row can pass.
+/// Gives them by log number, and how many rows were not versions. Reads only what that needs: a
+/// model with many versions is not read whole to list the newest few.
+async fn windows<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    model: &Id,
+    before: u64,
+    window: u64,
+    fresh: &[Version],
+    want: usize,
+) -> Result<(BTreeMap<u64, Version>, usize), StoreError> {
+    let mut found: BTreeMap<u64, Version> = fresh
+        .iter()
+        .filter(|v| v.seq < before)
+        .map(|v| (v.seq, v.clone()))
+        .collect();
+    let mut skipped = 0_usize;
+    let mut top = before;
+    let mut width = window.max(1);
+    while top > 0 {
+        let bottom = top.saturating_sub(width);
+        let rows = reader
+            .scan_between(
+                &point_key(project, model, bottom),
+                &point_key(project, model, top),
+            )
+            .await?;
+        for (key, bytes) in rows {
+            match from_row::<Version>(&bytes) {
+                Ok(version)
+                    if version.model == model.as_str()
+                        && key == point_key(project, model, version.seq) =>
+                {
+                    // What the log says now stands over what an older row says.
+                    found.entry(version.seq).or_insert(version);
+                }
+                _ => skipped = skipped.saturating_add(1),
+            }
+        }
+        // Every row from `bottom` up has been read: when the versions from there up already make a
+        // page and one more, nothing below can be in the page.
+        if found.range(bottom..).count() > want {
+            break;
+        }
+        top = bottom;
+        width = width.saturating_mul(2);
+    }
+    Ok((found, skipped))
+}
+
+/// A model's versions, newest first, a page of them, and the project's settings. The versions are
+/// the written rows and what the log holds that is not written yet, so the list is never behind
+/// the log, and nothing is written to the project. Reads with [`Reach::DEFAULT`].
 ///
 /// # Errors
 ///
-/// A [`StoreError`] when the store fails or a row cannot be read.
+/// A [`ReadError`] when the store fails, the log cannot be read, or too much of the log is not
+/// written down to be read on the spot.
 pub async fn list<K: Kv>(
     kv: &K,
     project: &Id,
     model: &Id,
-) -> Result<(Settings, Vec<Version>), StoreError> {
-    catch_up(kv, project).await?;
-    let mut snapshot = kv.snapshot().await?;
-    let index: Option<Index> = read_row(&mut snapshot, &index_key(project)).await?;
-    let settings = index.map_or(Settings::DEFAULT, |index| index.fold.settings());
-    let mut versions: Vec<Version> = scan_rows(&mut snapshot, &points(project, model)).await?;
-    versions.reverse();
-    Ok((settings, versions))
+    page: Page,
+) -> Result<Listing, ReadError> {
+    list_within(kv, project, model, page, Reach::DEFAULT).await
 }
 
-/// The version of a model at log number `seq`, if it is one, with the index brought up to the end
-/// of the log first.
+/// [`list`] reaching only `reach` far (the tests reach little, to cross the edges of a small log).
 ///
 /// # Errors
 ///
-/// A [`StoreError`] when the store fails or the row cannot be read.
+/// As [`list`].
+pub async fn list_within<K: Kv>(
+    kv: &K,
+    project: &Id,
+    model: &Id,
+    page: Page,
+    reach: Reach,
+) -> Result<Listing, ReadError> {
+    let mut snapshot = kv.snapshot().await?;
+    let (index, head, fresh) = unwritten(&mut snapshot, project, model, reach.unwritten).await?;
+    let limit = page.limit.clamp(1, MAX_PAGE);
+    let before = page
+        .before
+        .map_or(head.saturating_add(1), |b| b.min(head.saturating_add(1)));
+    let (found, skipped) = windows(
+        &mut snapshot,
+        project,
+        model,
+        before,
+        reach.window,
+        &fresh,
+        limit,
+    )
+    .await?;
+    let mut older: Vec<Version> = found.into_values().rev().collect();
+    let more = older.len() > limit;
+    older.truncate(limit);
+    let next = if more {
+        older.last().map(|v| v.seq)
+    } else {
+        None
+    };
+    Ok(Listing {
+        settings: index.fold.settings(),
+        versions: older,
+        skipped,
+        next,
+    })
+}
+
+/// The version of a model at log number `seq`, if it is one: written, or made by entries not
+/// written down yet. Writes nothing. Reads with [`Reach::DEFAULT`].
+///
+/// # Errors
+///
+/// As [`list`].
 pub async fn find<K: Kv>(
     kv: &K,
     project: &Id,
     model: &Id,
     seq: u64,
-) -> Result<Option<Version>, StoreError> {
-    catch_up(kv, project).await?;
+) -> Result<Option<Version>, ReadError> {
+    find_within(kv, project, model, seq, Reach::DEFAULT).await
+}
+
+/// [`find`] reaching only `reach` far.
+///
+/// # Errors
+///
+/// As [`list`].
+pub async fn find_within<K: Kv>(
+    kv: &K,
+    project: &Id,
+    model: &Id,
+    seq: u64,
+    reach: Reach,
+) -> Result<Option<Version>, ReadError> {
     let mut snapshot = kv.snapshot().await?;
-    read_row(&mut snapshot, &point_key(project, model, seq)).await
+    let (_, _, fresh) = unwritten(&mut snapshot, project, model, reach.unwritten).await?;
+    if let Some(version) = fresh.into_iter().find(|v| v.seq == seq) {
+        return Ok(Some(version));
+    }
+    let bytes = snapshot.get(&point_key(project, model, seq)).await?;
+    Ok(bytes
+        .and_then(|bytes| from_row::<Version>(&bytes).ok())
+        .filter(|v| v.model == model.as_str() && v.seq == seq))
 }

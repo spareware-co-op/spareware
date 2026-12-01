@@ -72,6 +72,7 @@ fn take(waiting: &mut Pass, pass: Pass) -> Option<Pass> {
 }
 
 struct Keeper<K: Kv, F: FileStore, C: Commands<K>> {
+    kv: K,
     regen: Arc<Regenerator<K, F>>,
     orderers: Arc<Orderers<K, C>>,
     clock: Arc<dyn Clock>,
@@ -127,6 +128,17 @@ impl<K: Kv, F: FileStore, C: Commands<K>> Keeper<K, F, C> {
         Ok(())
     }
 
+    /// Writes down the versions the new entries make. A reader of the versions writes nothing, so
+    /// what is written of them is written here, as entries are ordered (construct-api's
+    /// `cloud::versions`), after the shapes, which are the keeper's first work. A failure is logged
+    /// and tried again at the next entry: the versions are made of the log, and a list does not
+    /// wait for them.
+    async fn write_versions(&self) {
+        if let Err(e) = construct_api::cloud::versions::catch_up(&self.kv, &self.project).await {
+            tracing::warn!("versions of {}: {e}", self.project);
+        }
+    }
+
     /// Rebuilds what has changed, and sends a checkpoint when one is due.
     async fn turn(&mut self, waiting: &mut Pass, sent: &mut Instant) -> Result<(), StoreError> {
         loop {
@@ -158,7 +170,10 @@ impl<K: Kv, F: FileStore, C: Commands<K>> Keeper<K, F, C> {
         let mut waiting = Pass::default();
         let mut sent = Instant::now();
         loop {
-            if let Err(e) = self.turn(&mut waiting, &mut sent).await {
+            let turned = self.turn(&mut waiting, &mut sent).await;
+            // The versions are made of the log alone, so a shape that would not rebuild does not hold them up.
+            self.write_versions().await;
+            if let Err(e) = turned {
                 tracing::warn!("regenerating {}: {e}", self.project);
                 tokio::time::sleep(BACK_OFF).await;
                 continue;
@@ -178,6 +193,7 @@ impl<K: Kv, F: FileStore, C: Commands<K>> Keeper<K, F, C> {
 
 /// Starts keeping a project's shapes up to date, for as long as its orderer runs.
 pub fn keep_up<K: Kv, F: FileStore, C: Commands<K>>(
+    kv: K,
     regen: Arc<Regenerator<K, F>>,
     orderers: Arc<Orderers<K, C>>,
     clock: Arc<dyn Clock>,
@@ -185,6 +201,7 @@ pub fn keep_up<K: Kv, F: FileStore, C: Commands<K>>(
 ) {
     let client = fresh_client(clock.now_ms());
     let keeper = Keeper {
+        kv,
         regen,
         orderers,
         clock,

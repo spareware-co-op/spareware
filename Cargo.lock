@@ -1126,6 +1126,7 @@ dependencies = [
  "kit-ops",
  "serde",
  "serde_json",
+ "unicode-general-category",
 ]
 
 [[package]]

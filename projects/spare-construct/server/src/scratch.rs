@@ -6,7 +6,8 @@
 //! each key (no versions of a value), reads see what is there now (no snapshot isolation), and
 //! a commit never meets a conflict. Those are the promises the kit's `Memory` store keeps for
 //! the many writers of a database, and a store with one writer needs none of them. Nothing in it
-//! waits, so each call is an answer already made (`std::future::ready`).
+//! waits, so each call is an answer already made (`std::future::ready`): work over it never yields
+//! to the async runtime, which is why a rebuild runs on a thread of its own ([`crate::as_of`]).
 //!
 //! It is not `Memory`: that one is for tests only, it injects faults and keeps every version of
 //! every key, and nothing that ships turns it on (kit-store's lib.rs).
@@ -50,6 +51,15 @@ impl Scratch {
 
     fn rows(&self) -> MutexGuard<'_, Rows> {
         self.rows.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// How many bytes the keys and values hold: what the store costs in memory, which the cache of
+    /// rebuilt points keeps within a size ([`crate::as_of::KEEP_BYTES`]).
+    #[must_use]
+    pub fn bytes(&self) -> usize {
+        self.rows().iter().fold(0_usize, |total, (key, value)| {
+            total.saturating_add(key.len()).saturating_add(value.len())
+        })
     }
 }
 
@@ -190,6 +200,14 @@ pub struct ScratchFiles {
 impl ScratchFiles {
     fn files(&self) -> MutexGuard<'_, BTreeMap<String, Vec<u8>>> {
         self.files.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// How many bytes the paths and files hold.
+    #[must_use]
+    pub fn bytes(&self) -> usize {
+        self.files().iter().fold(0_usize, |total, (path, bytes)| {
+            total.saturating_add(path.len()).saturating_add(bytes.len())
+        })
     }
 }
 

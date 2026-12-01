@@ -15,18 +15,29 @@
 //
 // Opening a version shows it the way a package is shown, read-only, with no model open: the plan
 // and its elements as they were, the properties of an element as they were, and nothing that can
-// be changed. Every tool refuses in words (core/state.js: versionWords; core/channel.js: edit), and
-// Back to the live model, in the banner, opens the model again.
+// be changed. No tool can be chosen while one is open, and every way of changing it refuses in the
+// version's words whatever the tool would have said (core/state.js: refuse, versionWords;
+// core/channel.js: edit), and Back to the live model, in the banner, opens the model again.
+//
+// The server builds a version when it is asked for, from the log, and that can take a while for a
+// long log. The page says so while it waits (the version's row in the dialog, and a toast), asks for
+// one version at a time (a second Open while one is being built is the same wait, not another
+// rebuild), and draws the answer only if the page is still where it asked: an answer that comes
+// after another model was opened is ignored.
 
 import { register } from '../../core/registry.js';
 import { C, api, modelUrl, say, versionName, versionWords } from '../../core/state.js';
 import { edit } from '../../core/channel.js';
 import { openFixed, openModel, showPlan } from '../../core/open.js';
 
-C.versionList = null; // { model, settings, versions }: the live model's versions as the server lists them
+C.versionList = null; // { model, settings, versions, next, skipped }: a page of the live model's versions as the server lists them
+C.opening = null; // { seq }: the version this page has asked the server to build and is waiting for
 const asked = { save: '', settings: '' }; // the server's reason a save or a setting was turned back
 let loading = 0; // goes up with each read, so an old answer is not drawn
 let timer = null;
+let guarded = false;
+let saving = false; // a save has been sent and not answered: pressing Save again meanwhile would save the version twice
+let backing = false; // the way back is being opened: a second press is the same wait
 
 /** The live model the versions are of: the open one, or the one the open version is of. */
 const liveModel = () => C.model ?? C.version?.model ?? null;
@@ -48,17 +59,27 @@ function rowHtml(version) {
   html += `<span class="grow"><b data-version-title>${esc(title(version))}</b><br>`;
   html += `<span class="small muted" data-version-by>${esc(version.by_name)}</span>`;
   html += `<span class="small muted">, ${esc(when(version.at_ms))}, log entry ${esc(seq)}</span></span>`;
-  html += open
-    ? '<span class="st info" data-version-open>Open now</span>'
-    : `<button class="btn sm" data-act="stackversionopen" data-a="${seq}" aria-label="Open the version ${esc(title(version))}">Open</button>`;
+  if (open) html += '<span class="st info" data-version-open>Open now</span>';
+  else if (C.opening?.seq === version.seq) html += '<span class="st info" role="status" data-version-building>Building the version…</span>';
+  else html += `<button class="btn sm" data-act="stackversionopen" data-a="${seq}" aria-label="Open the version ${esc(title(version))}"${C.opening ? ' disabled' : ''}>Open</button>`;
   return `${html}</li>`;
 }
 
 function listHtml() {
   const list = C.versionList;
   if (!list) return '<p class="small faint">Loading.</p>';
-  if (!list.versions.length) return '<p class="small faint" data-versions-none>This model has no versions yet.</p>';
-  return `<ul class="list" data-versions-count="${list.versions.length}">${list.versions.map(rowHtml).join('')}</ul>`;
+  if (!list.versions.length && !list.skipped) return '<p class="small faint" data-versions-none>This model has no versions yet.</p>';
+  let html = '';
+  if (list.versions.length) html += `<ul class="list" data-versions-count="${list.versions.length}">${list.versions.map(rowHtml).join('')}</ul>`;
+  if (list.next) html += `<div class="pad"><button class="btn sm" data-act="stackversionsmore" data-a="${esc(list.next)}">Show older versions</button></div>`;
+  if (list.skipped) html += `<p class="small faint" data-versions-skipped>${esc(list.skipped)} ${list.skipped === 1 ? 'row' : 'rows'} of this model’s versions could not be read and ${list.skipped === 1 ? 'is' : 'are'} not listed.</p>`;
+  return html;
+}
+
+/** Draws the list again where it stands in the dialog, if the dialog is open. */
+function showList() {
+  const slot = $('#stack-versions [data-versions-list]');
+  if (slot) slot.innerHTML = listHtml();
 }
 
 /** The part of the dialog that is typed into: drawn when it opens, never over what a person is typing. */
@@ -109,8 +130,27 @@ async function loadVersions(first = false) {
     $('#stack-versions').innerHTML = formHtml();
     showProblems();
   }
-  $('#stack-versions [data-versions-list]').innerHTML = listHtml();
+  showList();
 }
+
+/** The next page of older versions, added under the ones shown. */
+ACT.stackversionsmore = async (button) => {
+  const model = liveModel();
+  const shown = C.versionList;
+  if (!model || shown?.model !== model.id) return;
+  loading += 1;
+  const mine = loading;
+  let older;
+  try {
+    older = await api(`${modelUrl(model.id)}/versions?before=${Number(button.dataset.a)}`);
+  } catch (error) {
+    if (dialogOpen()) say(error.message);
+    return;
+  }
+  if (mine !== loading || liveModel()?.id !== model.id || !dialogOpen()) return;
+  C.versionList = { ...shown, versions: [...shown.versions, ...older.versions], next: older.next, skipped: older.skipped };
+  showList();
+};
 
 function openVersions() {
   if (!liveModel()) {
@@ -128,9 +168,12 @@ ACT.stackversions = () => openVersions();
 ACT.stackversionsave = () => {
   const box = $('#stack-versions [data-key="version-comment"]');
   if (!box) return;
+  if (saving) return;
   asked.save = '';
   showProblems();
-  edit('version.save', { comment: box.value }); // the server checks the words; a refusal comes back as a failure
+  saving = true;
+  // The server checks the words; a refusal comes back as a failure. A save that was not sent (edit gives 0) is not waited for.
+  if (!edit('version.save', { comment: box.value })) saving = false;
 };
 
 ACT.stackversionsettings = () => {
@@ -143,18 +186,49 @@ ACT.stackversionsettings = () => {
   edit('version.settings', { gap_minutes: number(gap), count: number(count) });
 };
 
+/** While a version is open no tool can be chosen, by the ribbon, the command search or a key: every way of choosing one goes through
+ *  ACT.tool or ACT.dtool, and the page says why in the version's words and goes on with the tool it had. So no tool's own
+ *  refusals can come up in a version, whatever words it chose for them. Put on when the first version is opened, so that it is
+ *  outside every tool's own ACT.tool (they have all been put on by then). */
+function guardTools() {
+  if (guarded) return;
+  guarded = true;
+  for (const name of ['tool', 'dtool']) {
+    const choose = ACT[name];
+    ACT[name] = (...args) => {
+      if (!C.version) return choose(...args);
+      say(versionWords());
+      return undefined;
+    };
+  }
+}
+
 /** Opens a version: the server rebuilds the model as of its point and the page shows it, read-only. */
 async function openVersion(seq) {
   const model = liveModel();
   const team = C.team ?? C.version?.team;
-  if (!model) return;
+  if (!model || C.opening) return; // one at a time: a second Open while one is being built is the same wait
+  const asking = { seq };
+  C.opening = asking;
+  const waiting = () => C.opening === asking; // false once the page has gone to another model, or a package, meanwhile
+  guardTools();
+  showList();
+  say('Building the version: the server rebuilds the model from the project’s log, which takes a moment.');
   let file;
   try {
     file = await api(`${modelUrl(model.id)}/versions/${seq}/file`);
   } catch (error) {
-    say(error.message);
+    if (waiting()) {
+      C.opening = null;
+      showList();
+      say(error.message);
+    }
     return;
   }
+  // An answer that comes after the page went to another model is the page's no longer: it opens nothing.
+  if (!waiting() || liveModel()?.id !== model.id) return;
+  C.opening = null;
+  ACT.seltool(); // no tool stays chosen in a version
   openFixed(file);
   C.version = { ...file.version, model, team, elements: file.elements.length };
   closeDlg();
@@ -166,10 +240,15 @@ ACT.stackversionopen = (button) => openVersion(Number(button.dataset.a));
 
 /** Back to the live model: it opens again, as when a person switches to it. */
 ACT.stackversionback = async () => {
-  if (!C.version) return;
+  if (!C.version || backing) return;
+  backing = true;
   const { model, team } = C.version;
-  await openModel(team, model);
-  showPlan();
+  try {
+    await openModel(team, model);
+    showPlan();
+  } finally {
+    backing = false;
+  }
 };
 
 // Delete does nothing to a version, and says why.
@@ -194,6 +273,7 @@ function banner() {
 
 /** An entry of the log for the open model: a version saved or the settings changed, or any edit that may make an automatic one. */
 function logged(entry) {
+  if (entry.cmd === 'version.save' && entry.client === C.client) saving = false;
   if (!dialogOpen() || /^element\.(claim|release)$/.test(entry.cmd)) return;
   if (entry.cmd === 'version.save' && entry.client === C.client) {
     const box = $('#stack-versions [data-key="version-comment"]');
@@ -207,6 +287,7 @@ function logged(entry) {
 function turnedBack(failure) {
   const where = { 'refused.version.save': 'save', 'refused.version.settings': 'settings' }[failure.code];
   if (!where) return;
+  if (where === 'save') saving = false;
   asked[where] = failure.words;
   showProblems();
 }
@@ -235,4 +316,5 @@ register.ribbons({
 register.layers({ id: 'versions', order: 15, note: () => banner() });
 register.logs({ id: 'versions', order: 85, entry: (entry) => logged(entry) });
 register.failures({ id: 'versions', order: 30, failure: (failure) => turnedBack(failure) });
-register.models({ id: 'versions', order: 95, forget: () => { C.versionList = null; } });
+// What a model forgotten leaves: the list, and any version still being built for it (its answer is not wanted any more).
+register.models({ id: 'versions', order: 95, forget: () => { C.versionList = null; C.opening = null; saving = false; } });

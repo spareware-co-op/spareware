@@ -3,7 +3,7 @@
 //!
 //! | Route | Answer |
 //! | --- | --- |
-//! | `GET /api/projects/{project}/models/{model}/versions` | the settings and every version, newest first |
+//! | `GET /api/projects/{project}/models/{model}/versions?before=&limit=` | the settings and a page of versions, newest first (`next` is the `before` for the page after it; `skipped` counts rows left out) |
 //! | `GET .../versions/{seq}/file` | the model as it stood, as a package file, and which version it is |
 //! | `GET .../versions/{seq}/parameters/{element}` | an element's parameters as they were |
 //!
@@ -14,9 +14,11 @@ use crate::http::{ApiError, Me, Shared, id};
 use crate::service::Refusal;
 use axum::Json;
 use axum::Router;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::response::IntoResponse;
 use axum::routing::get;
+use construct_api::cloud::versions::{DEFAULT_PAGE, Page};
+use serde::Deserialize;
 
 /// Every route of the versions.
 pub fn routes() -> Router<Shared> {
@@ -40,14 +42,26 @@ fn number(text: &str) -> Result<u64, ApiError> {
     text.parse().map_err(|_| ApiError(Refusal::NotFound))
 }
 
+/// Which page of the list: the versions older than `before`, at most `limit` of them.
+#[derive(Deserialize)]
+struct PageQuery {
+    before: Option<u64>,
+    limit: Option<usize>,
+}
+
 async fn versions(
     State(app): State<Shared>,
     Me(person): Me,
     Path((project, model)): Path<(String, String)>,
+    Query(asked): Query<PageQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
+    let page = Page {
+        before: asked.before,
+        limit: asked.limit.unwrap_or(DEFAULT_PAGE),
+    };
     Ok(Json(
         app.service
-            .versions(&person, &id(&project)?, &id(&model)?)
+            .versions(&person, &id(&project)?, &id(&model)?, page)
             .await?,
     ))
 }

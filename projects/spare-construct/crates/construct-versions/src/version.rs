@@ -1,6 +1,7 @@
 //! A version: one point of a project's log that a person or the log's rhythm has marked.
 
 use serde::{Deserialize, Serialize};
+use unicode_general_category::{GeneralCategory, get_general_category};
 
 /// The command a person sends to name the model as it stands: `{ "comment": "..." }`.
 pub const SAVE_COMMAND: &str = "version.save";
@@ -82,16 +83,63 @@ impl Version {
         }
     }
 }
+/// Whether a character is one the comment may not hold: a control character (`Cc`, a line break
+/// among them), a line or paragraph separator (`Zl`, `Zp`: U+2028 and U+2029 break a line as a
+/// newline does), or a format character (`Cf`: a text-direction override, a zero-width space or
+/// joiner, a byte-order mark). The Unicode general categories come from `unicode-general-category`
+/// (Apache-2.0), never from a table written here.
+fn is_hidden_control(c: char) -> bool {
+    matches!(
+        get_general_category(c),
+        GeneralCategory::Control
+            | GeneralCategory::LineSeparator
+            | GeneralCategory::ParagraphSeparator
+            | GeneralCategory::Format
+    )
+}
 
-/// A named version's comment as it is kept: trimmed, not empty, at most
-/// [`MAX_COMMENT_CHARS`] characters, and no control character (a line break among them).
+/// Whether a character shows ink of its own: a letter, a number, a punctuation mark or a symbol.
+/// A space, a mark that needs a base, and every control or format character show nothing.
+fn is_visible(c: char) -> bool {
+    use GeneralCategory as G;
+    matches!(
+        get_general_category(c),
+        G::UppercaseLetter
+            | G::LowercaseLetter
+            | G::TitlecaseLetter
+            | G::ModifierLetter
+            | G::OtherLetter
+            | G::DecimalNumber
+            | G::LetterNumber
+            | G::OtherNumber
+            | G::ConnectorPunctuation
+            | G::DashPunctuation
+            | G::OpenPunctuation
+            | G::ClosePunctuation
+            | G::InitialPunctuation
+            | G::FinalPunctuation
+            | G::OtherPunctuation
+            | G::MathSymbol
+            | G::CurrencySymbol
+            | G::ModifierSymbol
+            | G::OtherSymbol
+    )
+}
+
+/// A named version's comment as it is kept: trimmed, with at least one visible character (a
+/// comment of only spaces, or only zero-width characters, says nothing and is empty), at most
+/// [`MAX_COMMENT_CHARS`] characters, and none of the characters that show nothing or move the
+/// text: no control character and no line or paragraph separator (so it cannot hold a line
+/// break), and no format character (so it cannot hold a text-direction override or a zero-width
+/// character; the zero-width joiners that glue some emoji and some scripts together are format
+/// characters too, so a comment cannot hold them either).
 ///
 /// # Errors
 ///
 /// What is wrong with it, in words a person can act on.
 pub fn clean_comment(text: &str) -> Result<String, String> {
     let text = text.trim();
-    if text.is_empty() {
+    if !text.chars().any(is_visible) {
         return Err("Say what this version is for: type a comment.".to_owned());
     }
     if text.chars().count() > MAX_COMMENT_CHARS {
@@ -99,10 +147,8 @@ pub fn clean_comment(text: &str) -> Result<String, String> {
             "A version's comment can be at most {MAX_COMMENT_CHARS} characters."
         ));
     }
-    if text.chars().any(char::is_control) {
-        return Err(
-            "A version's comment can't hold a line break or another control character.".to_owned(),
-        );
+    if text.chars().any(is_hidden_control) {
+        return Err("A version's comment can't hold a line break, a control character, or a character that shows nothing (such as a zero-width space or a text-direction mark).".to_owned());
     }
     Ok(text.to_owned())
 }

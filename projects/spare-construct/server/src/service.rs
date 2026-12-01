@@ -513,7 +513,13 @@ impl<K: Kv, F: FileStore> Service<K, F> {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if running.insert(project.clone()) {
             let (regen, orderers) = (self.regen.clone(), self.orderers.clone());
-            shapes::keep_up(regen, orderers, self.clock.clone(), project.clone());
+            shapes::keep_up(
+                self.kv.clone(),
+                regen,
+                orderers,
+                self.clock.clone(),
+                project.clone(),
+            );
         }
     }
 

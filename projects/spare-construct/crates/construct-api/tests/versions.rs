@@ -15,7 +15,8 @@
 )]
 
 use construct_api::cloud::versions::{
-    catch_up, catch_up_by, find, index_key, list, point_key, points,
+    DEFAULT_PAGE, MAX_PAGE, Page, Reach, ReadError, catch_up, catch_up_by, find, find_within,
+    index_key, list, list_within, point_key, points,
 };
 use construct_api::cloud::{Access, ProjectCommands, Tools};
 use construct_model::geometry::Geometry;
@@ -25,8 +26,8 @@ use construct_regen::stand_in::Boxes;
 use construct_versions::{Fold, Kind, Settings, Version, Why};
 use kit_core::Id;
 use kit_ops::{Decider, Edit, Question};
-use kit_store::memory::Memory;
-use kit_store::{Kv, Reader, Scope, Txn, to_row};
+use kit_store::memory::{Fault, Memory};
+use kit_store::{Kv, Prefix, Reader, Scope, Txn, to_row};
 use kit_sync::{Clock, Orderers, Reply, read_log, verify_log};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -35,6 +36,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 const MODEL: &str = "doc";
 const MINUTE: u64 = 60_000;
+/// What a refusal says of a comment that holds a character that moves the text or shows nothing.
+const HIDDEN: &str = "A version's comment can't hold a line break, a control character, or a character that shows nothing (such as a zero-width space or a text-direction mark).";
 
 fn i(text: &str) -> Id {
     Id::parse(text).unwrap()
@@ -172,7 +175,22 @@ impl Stack {
     }
 
     async fn versions(&self) -> Vec<Version> {
-        list(&self.store, &i("p"), &i(MODEL)).await.unwrap().1
+        list(&self.store, &i("p"), &i(MODEL), Page::widest())
+            .await
+            .unwrap()
+            .versions
+    }
+
+    /// Every key and value the store holds, to see that something wrote nothing.
+    async fn everything(&self) -> Vec<(String, Vec<u8>)> {
+        let mut snapshot = self.store.snapshot().await.unwrap();
+        snapshot
+            .scan(&Prefix::everything())
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|(key, value)| (key.as_str().to_owned(), value))
+            .collect()
     }
 
     async fn head(&self) -> u64 {
@@ -232,9 +250,13 @@ fn the_tool_is_listed_with_its_two_commands_and_no_undo_step() {
 #[tokio::test]
 async fn a_new_model_has_no_versions_and_the_default_settings() {
     let stack = Stack::new().await;
-    let (settings, versions) = list(&stack.store, &i("p"), &i(MODEL)).await.unwrap();
-    assert_eq!(settings, Settings::DEFAULT);
-    assert_eq!(versions, Vec::new());
+    let listing = list(&stack.store, &i("p"), &i(MODEL), Page::default())
+        .await
+        .unwrap();
+    assert_eq!(listing.settings, Settings::DEFAULT);
+    assert_eq!(listing.versions, Vec::new());
+    assert_eq!(listing.skipped, 0);
+    assert_eq!(listing.next, None);
 }
 
 #[tokio::test]
@@ -323,7 +345,10 @@ async fn versions_are_listed_newest_first_and_per_model() {
     stack.grid("ben", 2).await;
     let second = stack.save("ben", "Second").await.unwrap();
     assert_eq!(seqs(&stack.versions().await), [second, first]);
-    let other = list(&stack.store, &i("p"), &i("other")).await.unwrap().1;
+    let other = list(&stack.store, &i("p"), &i("other"), Page::widest())
+        .await
+        .unwrap()
+        .versions;
     assert_eq!(seqs(&other), [elsewhere]);
 }
 
@@ -342,9 +367,15 @@ async fn a_version_that_cannot_be_saved_is_turned_back_in_words_and_leaves_nothi
         stack.save("anna", &"x".repeat(201)).await,
         "A version's comment can be at most 200 characters.",
     );
+    refused(stack.save("anna", "two\nlines").await, HIDDEN);
+    // The classes a control-character check alone lets through: a line separator, a text-direction
+    // override, a zero-width space; and a comment of nothing but those says nothing.
+    refused(stack.save("anna", "two\u{2028}lines").await, HIDDEN);
+    refused(stack.save("anna", "gnp.exe\u{202e}fdp").await, HIDDEN);
+    refused(stack.save("anna", "a\u{200b}b").await, HIDDEN);
     refused(
-        stack.save("anna", "two\nlines").await,
-        "A version's comment can't hold a line break or another control character.",
+        stack.save("anna", "\u{200b}\u{200b}").await,
+        "Say what this version is for: type a comment.",
     );
     refused(
         stack.edit_as("anna", "version.save", json!({})).await,
@@ -403,12 +434,18 @@ async fn the_settings_are_checked_when_they_are_sent_and_read_from_the_log_in_or
         "Automatic versions are set by two whole numbers: the quiet gap in minutes (0 to 1440) and the number of edits (0 to 10000). 0 turns a rule off."
     );
     assert_eq!(
-        list(&stack.store, &i("p"), &i(MODEL)).await.unwrap().0,
+        list(&stack.store, &i("p"), &i(MODEL), Page::default())
+            .await
+            .unwrap()
+            .settings,
         Settings::DEFAULT
     );
     stack.settings(7, 30).await.unwrap();
     assert_eq!(
-        list(&stack.store, &i("p"), &i(MODEL)).await.unwrap().0,
+        list(&stack.store, &i("p"), &i(MODEL), Page::default())
+            .await
+            .unwrap()
+            .settings,
         Settings {
             gap_minutes: 7,
             count: 30
@@ -416,7 +453,10 @@ async fn the_settings_are_checked_when_they_are_sent_and_read_from_the_log_in_or
     );
     stack.settings(0, 0).await.unwrap();
     assert_eq!(
-        list(&stack.store, &i("p"), &i(MODEL)).await.unwrap().0,
+        list(&stack.store, &i("p"), &i(MODEL), Page::default())
+            .await
+            .unwrap()
+            .settings,
         Settings {
             gap_minutes: 0,
             count: 0
@@ -503,10 +543,11 @@ async fn the_index_is_what_the_fold_makes_of_the_log_and_comes_back_the_same() {
             stack.save("ben", "Eleven").await.unwrap();
         }
     }
+    catch_up(&stack.store, &i("p")).await.unwrap();
     let listed = stack.versions().await;
     assert!(listed.len() >= 6, "{} versions", listed.len());
 
-    // The same fold, over the whole log from the start, by hand.
+    // The same fold, over the whole log from the start, by hand: every version, named ones too.
     let mut snapshot = stack.store.snapshot().await.unwrap();
     let head = stack.head().await;
     let entries = read_log(&mut snapshot, &Scope::Project(i("p")), 0, head)
@@ -514,15 +555,18 @@ async fn the_index_is_what_the_fold_makes_of_the_log_and_comes_back_the_same() {
         .unwrap();
     let mut fold = Fold::new();
     let mut by_hand: Vec<Version> = entries.iter().flat_map(|entry| fold.see(entry)).collect();
-    by_hand.extend(listed.iter().filter(|v| v.kind == Kind::Named).cloned());
     by_hand.sort_by_key(|v| std::cmp::Reverse(v.seq));
     assert_eq!(listed, by_hand);
+    let named: Vec<&Version> = listed.iter().filter(|v| v.kind == Kind::Named).collect();
+    assert_eq!(named.len(), 1);
+    assert_eq!(named[0].comment, "Eleven");
+    assert_eq!(named[0].by, "ben");
 
-    // Delete the whole index, the named rows too, but keep what the log holds: the automatic
-    // versions come back the same bytes, and the index with them.
+    // Delete every row, the named version's too, and the index: a read still gives every version
+    // from the log alone, and writes nothing; the writing side makes the same rows again.
     let before = stack.rows().await;
     let mut txn = stack.store.begin().await.unwrap();
-    for version in listed.iter().filter(|v| v.kind == Kind::Automatic) {
+    for version in &listed {
         txn.delete(point_key(&i("p"), &i(MODEL), version.seq))
             .await
             .unwrap();
@@ -530,6 +574,12 @@ async fn the_index_is_what_the_fold_makes_of_the_log_and_comes_back_the_same() {
     txn.delete(index_key(&i("p"))).await.unwrap();
     txn.commit().await.unwrap();
     assert_ne!(stack.rows().await, before);
+    assert_eq!(
+        stack.versions().await,
+        listed,
+        "a replayed log keeps every version, named ones too"
+    );
+    assert!(stack.rows().await.is_empty(), "a read writes nothing");
     catch_up(&stack.store, &i("p")).await.unwrap();
     assert_eq!(
         stack.rows().await,
@@ -572,6 +622,7 @@ async fn a_log_read_in_many_batches_gives_the_versions_it_gives_whole() {
         }
         stack.grid("anna", n).await;
     }
+    catch_up(&stack.store, &i("p")).await.unwrap();
     let whole = stack.versions().await;
     assert!(whole.len() >= 10, "{} versions", whole.len());
     let rows = stack.rows().await;
@@ -602,6 +653,7 @@ async fn a_version_is_not_a_step_of_undo_and_undo_does_not_touch_it() {
     stack.later(10);
     stack.edit_as("anna", "edit.redo", json!({})).await.unwrap();
     assert_eq!(seqs(&stack.versions().await), [seq]);
+    catch_up(&stack.store, &i("p")).await.unwrap();
     let mut snapshot = stack.store.snapshot().await.unwrap();
     verify_log(&mut snapshot, &Scope::Project(i("p")))
         .await
@@ -615,4 +667,510 @@ async fn a_version_is_not_a_step_of_undo_and_undo_does_not_touch_it() {
             .len(),
         1
     );
+}
+
+/// A reader never writes to the project, whatever the index has or has not read: not to list, not
+/// to find a version, not for a model that has none. Here nothing was ever written, the case a
+/// reader meets first on a project whose index has not been kept.
+#[tokio::test]
+async fn reading_writes_nothing_even_when_no_index_was_ever_written() {
+    let stack = Stack::new().await;
+    stack.settings(0, 2).await.unwrap();
+    for n in 1..=6 {
+        stack.grid("anna", n).await;
+    }
+    let saved = stack.save("ben", "Kept").await.unwrap();
+    assert!(
+        stack.rows().await.is_empty(),
+        "no row of versions has been written"
+    );
+    let before = stack.everything().await;
+    let listed = stack.versions().await;
+    assert_eq!(listed.len(), 4, "three by the count and the named one");
+    assert!(
+        find(&stack.store, &i("p"), &i(MODEL), saved)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        find(&stack.store, &i("p"), &i(MODEL), listed[1].seq)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        find(&stack.store, &i("p"), &i(MODEL), 1)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let elsewhere = list(&stack.store, &i("p"), &i("another"), Page::default())
+        .await
+        .unwrap();
+    assert_eq!(elsewhere.versions, Vec::new());
+    assert_eq!(
+        stack.everything().await,
+        before,
+        "no key of the project changed"
+    );
+}
+
+/// What the log holds past what is written down is still listed and found: a version the first
+/// unwritten entry makes can stand at a number the index has already read past (the quiet gap
+/// names the edit before the one that broke it).
+#[tokio::test]
+async fn versions_the_log_makes_past_what_is_written_are_listed_and_found() {
+    let stack = Stack::new().await;
+    stack.settings(10, 0).await.unwrap();
+    stack.grid("anna", 1).await;
+    let last = stack.grid("ben", 2).await;
+    catch_up(&stack.store, &i("p")).await.unwrap();
+    assert_eq!(stack.versions().await, Vec::new());
+    let written = stack.rows().await;
+    stack.later(11 * MINUTE);
+    stack.grid("anna", 3).await;
+    stack.later(11 * MINUTE);
+    let saved = stack.save("ben", "After the quiet").await.unwrap();
+    let versions = stack.versions().await;
+    assert_eq!(seqs(&versions), [saved, last]);
+    assert_eq!(versions[1].why, Some(Why::Gap));
+    assert_eq!(versions[1].by, "ben");
+    let found = find(&stack.store, &i("p"), &i(MODEL), last)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(found, versions[1]);
+    assert_eq!(stack.rows().await, written, "none of it was written");
+    // Written down later, the same versions are listed.
+    catch_up(&stack.store, &i("p")).await.unwrap();
+    assert_eq!(stack.versions().await, versions);
+}
+
+/// A list is a page, newest first, and says where the next begins; no page is ever longer than
+/// the most a list holds.
+#[tokio::test]
+async fn a_list_is_paged_newest_first() {
+    let stack = Stack::new().await;
+    let mut made = Vec::new();
+    for n in 1..=7 {
+        made.push(stack.save("anna", &format!("Version {n}")).await.unwrap());
+    }
+    made.reverse();
+    let ask = |before: Option<u64>, limit: usize| {
+        let store = stack.store.clone();
+        async move {
+            list(&store, &i("p"), &i(MODEL), Page { before, limit })
+                .await
+                .unwrap()
+        }
+    };
+    let first = ask(None, 3).await;
+    assert_eq!(seqs(&first.versions), made[..3]);
+    assert_eq!(first.next, Some(made[2]));
+    let second = ask(first.next, 3).await;
+    assert_eq!(seqs(&second.versions), made[3..6]);
+    assert_eq!(second.next, Some(made[5]));
+    let third = ask(second.next, 3).await;
+    assert_eq!(seqs(&third.versions), made[6..]);
+    assert_eq!(third.next, None, "the oldest is the last page");
+    let exact = ask(None, 7).await;
+    assert_eq!(seqs(&exact.versions), made);
+    assert_eq!(exact.next, None, "a page that holds them all has no next");
+    assert_eq!(ask(None, 0).await.versions.len(), 1, "at least one");
+    assert_eq!(
+        ask(Some(made[6]), 5).await.versions,
+        Vec::new(),
+        "nothing is older than the oldest"
+    );
+    assert_eq!(
+        first.settings,
+        Settings::DEFAULT,
+        "the settings come with each page"
+    );
+}
+
+#[tokio::test]
+async fn a_list_holds_a_default_number_of_versions_and_never_more_than_the_most() {
+    let stack = Stack::new().await;
+    let total = MAX_PAGE + 5;
+    let mut made = Vec::new();
+    for n in 1..=total {
+        made.push(stack.save("anna", &format!("Version {n}")).await.unwrap());
+    }
+    made.reverse();
+    let asked = list(&stack.store, &i("p"), &i(MODEL), Page::default())
+        .await
+        .unwrap();
+    assert_eq!(asked.versions.len(), DEFAULT_PAGE);
+    assert_eq!(asked.next, Some(made[DEFAULT_PAGE - 1]));
+    let widest = list(
+        &stack.store,
+        &i("p"),
+        &i(MODEL),
+        Page {
+            before: None,
+            limit: 100_000,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(widest.versions.len(), MAX_PAGE, "however much is asked for");
+    assert_eq!(widest.next, Some(made[MAX_PAGE - 1]));
+    let rest = list(
+        &stack.store,
+        &i("p"),
+        &i(MODEL),
+        Page {
+            before: widest.next,
+            limit: MAX_PAGE,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(seqs(&rest.versions), made[MAX_PAGE..]);
+    assert_eq!(rest.next, None);
+}
+
+/// A row that is not a version (damaged, from a program that writes what this one does not read,
+/// or another model's) is not read as one: the list leaves it out and says how many it left out,
+/// where it used to fail whole for one bad row.
+#[tokio::test]
+async fn a_row_that_is_not_a_version_is_skipped_and_counted() {
+    let stack = Stack::new().await;
+    let mut made = Vec::new();
+    for n in 1..=5 {
+        made.push(stack.save("anna", &format!("Version {n}")).await.unwrap());
+    }
+    catch_up(&stack.store, &i("p")).await.unwrap();
+    let key = |n: usize| point_key(&i("p"), &i(MODEL), made[n]);
+    let good = |n: usize, model: &str| {
+        to_row(&Version::named(
+            made[n],
+            model,
+            "anna",
+            1,
+            "Elsewhere".to_owned(),
+        ))
+        .unwrap()
+    };
+    // Bytes that are no row; a row of a kind that does not exist; a field that is not one; and a
+    // version of another model under this model's key.
+    stack.store.tamper(&key(0), Some(b"{ not a row".to_vec()));
+    stack.store.tamper(
+        &key(1),
+        Some(
+            br#"{"v":1,"row":{"seq":0,"model":"doc","by":"anna","at_ms":1,"kind":"loud","comment":""}}"#
+                .to_vec(),
+        ),
+    );
+    stack.store.tamper(
+        &key(2),
+        Some(
+            br#"{"v":1,"row":{"seq":0,"model":"doc","by":"anna","at_ms":1,"kind":"named","comment":"","extra":1}}"#
+                .to_vec(),
+        ),
+    );
+    stack.store.tamper(&key(3), Some(good(3, "another")));
+    let listing = list(&stack.store, &i("p"), &i(MODEL), Page::widest())
+        .await
+        .unwrap();
+    assert_eq!(seqs(&listing.versions), [made[4]]);
+    assert_eq!(listing.skipped, 4);
+    assert_eq!(listing.versions[0].comment, "Version 5");
+    // None of the four is a version to open.
+    for n in 0..4 {
+        assert!(
+            find(&stack.store, &i("p"), &i(MODEL), made[n])
+                .await
+                .unwrap()
+                .is_none(),
+            "{n}"
+        );
+    }
+    assert!(
+        find(&stack.store, &i("p"), &i(MODEL), made[4])
+            .await
+            .unwrap()
+            .is_some()
+    );
+}
+
+/// An index that cannot be read is an index that has read nothing: the list is still right, from
+/// the log, and the writing side puts it right.
+#[tokio::test]
+async fn an_index_that_cannot_be_read_is_made_again_from_the_log() {
+    let stack = Stack::new().await;
+    stack.settings(0, 3).await.unwrap();
+    for n in 1..=9 {
+        stack.grid("anna", n).await;
+    }
+    catch_up(&stack.store, &i("p")).await.unwrap();
+    let rows = stack.rows().await;
+    let listed = stack.versions().await;
+    assert_eq!(listed.len(), 3);
+    stack
+        .store
+        .tamper(&index_key(&i("p")), Some(b"garbage".to_vec()));
+    assert_eq!(stack.versions().await, listed);
+    catch_up(&stack.store, &i("p")).await.unwrap();
+    assert_eq!(stack.rows().await, rows, "made again, the same bytes");
+}
+
+/// A catch-up that fails writes nothing at all, and one made again after it gives the rows an
+/// uninterrupted one gives, however the commit failed.
+#[tokio::test]
+async fn a_catch_up_that_fails_leaves_the_project_as_it_was() {
+    let stack = Stack::new().await;
+    stack.settings(0, 2).await.unwrap();
+    for n in 1..=7 {
+        stack.grid("anna", n).await;
+    }
+    let before = stack.everything().await;
+    stack.store.inject(Fault::Fails);
+    assert!(catch_up(&stack.store, &i("p")).await.is_err());
+    assert_eq!(
+        stack.everything().await,
+        before,
+        "a failed commit left nothing behind"
+    );
+    // A commit refused again and again gives up, and still writes nothing.
+    for _ in 0..30 {
+        stack.store.inject(Fault::Conflict);
+    }
+    assert!(catch_up(&stack.store, &i("p")).await.is_err());
+    assert_eq!(stack.everything().await, before);
+    // Made again after a commit that landed with its answer lost, the rows are the rows an
+    // uninterrupted catch-up writes.
+    let fresh = Stack::new().await;
+    fresh.settings(0, 2).await.unwrap();
+    for n in 1..=7 {
+        fresh.grid("anna", n).await;
+    }
+    catch_up(&fresh.store, &i("p")).await.unwrap();
+    let uninterrupted = fresh.rows().await;
+    let stack = Stack::new().await;
+    stack.settings(0, 2).await.unwrap();
+    for n in 1..=7 {
+        stack.grid("anna", n).await;
+    }
+    stack.store.inject(Fault::LandsAnswerLost);
+    catch_up(&stack.store, &i("p")).await.unwrap();
+    assert_eq!(stack.rows().await, uninterrupted);
+    assert_eq!(stack.versions().await, fresh.versions().await);
+}
+
+/// A read folds in memory only so much of the log as nothing has written down: past that it is
+/// turned back in words, and the keeper's writing makes it answer. A reader can't be made to read
+/// a whole long log on every request.
+#[tokio::test]
+async fn a_read_folds_only_so_much_of_the_log_as_nothing_has_written_down() {
+    let stack = Stack::new().await;
+    stack.settings(0, 2).await.unwrap();
+    for n in 1..=7 {
+        stack.grid("anna", n).await;
+    }
+    let reach = Reach {
+        unwritten: 5,
+        window: 4,
+    };
+    let (project, model) = (i("p"), i(MODEL));
+    let head = stack.head().await;
+    let asked = Page::widest();
+    // Nothing is written, so the whole log is behind: more than the reach.
+    let refused = list_within(&stack.store, &project, &model, asked, reach)
+        .await
+        .unwrap_err();
+    assert_eq!(refused, ReadError::NotWrittenYet { entries: head });
+    assert_eq!(
+        refused.to_string(),
+        format!(
+            "The versions of this project have not been written down yet ({head} entries of its log to go), and the log is too long to read them out of on the spot. They are written while a model of the project is open: try again in a moment."
+        )
+    );
+    let found = find_within(&stack.store, &project, &model, 1, reach).await;
+    assert_eq!(found, Err(ReadError::NotWrittenYet { entries: head }));
+    // Written down, it answers; five entries behind is the reach and still answers; six does not.
+    catch_up(&stack.store, &project).await.unwrap();
+    let written = list_within(&stack.store, &project, &model, asked, reach)
+        .await
+        .unwrap();
+    assert_eq!(written.versions.len(), 3);
+    for n in 8..=12 {
+        stack.grid("anna", n).await;
+    }
+    let five = list_within(&stack.store, &project, &model, asked, reach)
+        .await
+        .unwrap();
+    assert_eq!(
+        five.versions.len(),
+        6,
+        "the three written and three made by the five after"
+    );
+    assert!(
+        find_within(&stack.store, &project, &model, five.versions[0].seq, reach)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    stack.grid("anna", 13).await;
+    let six = list_within(&stack.store, &project, &model, asked, reach).await;
+    assert_eq!(six, Err(ReadError::NotWrittenYet { entries: 6 }));
+    assert_eq!(
+        find_within(&stack.store, &project, &model, 1, reach).await,
+        Err(ReadError::NotWrittenYet { entries: 6 })
+    );
+    // The default reach, a good deal wider, answers all of it.
+    assert_eq!(stack.versions().await.len(), 6);
+}
+
+/// A page reads the newest rows it needs, in windows of log numbers that double, and no more: rows
+/// far back that are damaged are not met by a page that does not reach them, and are counted by
+/// the one that does.
+#[tokio::test]
+async fn a_page_reads_only_the_windows_it_needs() {
+    let stack = Stack::new().await;
+    stack.settings(0, 1).await.unwrap();
+    let mut made = Vec::new();
+    for n in 1..=30 {
+        made.push(stack.grid("anna", n).await);
+    }
+    catch_up(&stack.store, &i("p")).await.unwrap();
+    for seq in &made[..4] {
+        stack.store.tamper(
+            &point_key(&i("p"), &i(MODEL), *seq),
+            Some(b"not a row".to_vec()),
+        );
+    }
+    made.reverse();
+    let reach = Reach {
+        unwritten: 1_000,
+        window: 2,
+    };
+    let ask = |before: Option<u64>, limit: usize| {
+        let store = stack.store.clone();
+        async move {
+            list_within(&store, &i("p"), &i(MODEL), Page { before, limit }, reach)
+                .await
+                .unwrap()
+        }
+    };
+    let first = ask(None, 3).await;
+    assert_eq!(seqs(&first.versions), made[..3]);
+    assert_eq!(first.next, Some(made[2]));
+    assert_eq!(
+        first.skipped, 0,
+        "the damaged rows are far back and were not read"
+    );
+    // A page that ends exactly where a window ends still says there are more: the windows hold 2, 6
+    // and 14 versions here, and a page of that many is full with older ones left.
+    for limit in [2, 6, 14] {
+        let page = ask(None, limit).await;
+        assert_eq!(seqs(&page.versions), made[..limit], "limit {limit}");
+        assert_eq!(
+            page.next,
+            Some(made[limit - 1]),
+            "limit {limit}: older ones remain"
+        );
+    }
+    // Walking the pages gives every readable version once, and the last page meets the damage.
+    let mut walked = Vec::new();
+    let mut before = None;
+    let mut last = first;
+    for _ in 0..20 {
+        last = ask(before, 7).await;
+        walked.extend(seqs(&last.versions));
+        match last.next {
+            Some(next) => before = Some(next),
+            None => break,
+        }
+    }
+    assert_eq!(
+        walked,
+        made[..26],
+        "the 26 versions whose rows read, newest first"
+    );
+    assert_eq!(
+        last.skipped, 4,
+        "the last page reaches the four damaged rows"
+    );
+    assert_eq!(last.next, None);
+}
+
+/// A row is a version of a model only under its own key: one that is under another number's key
+/// is not read as one.
+#[tokio::test]
+async fn a_row_under_a_key_that_is_not_its_own_is_skipped() {
+    let stack = Stack::new().await;
+    let mut made = Vec::new();
+    for n in 1..=3 {
+        made.push(stack.save("anna", &format!("Version {n}")).await.unwrap());
+    }
+    catch_up(&stack.store, &i("p")).await.unwrap();
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    let first = snapshot
+        .get(&point_key(&i("p"), &i(MODEL), made[0]))
+        .await
+        .unwrap()
+        .unwrap();
+    stack
+        .store
+        .tamper(&point_key(&i("p"), &i(MODEL), made[1]), Some(first));
+    let listing = list(&stack.store, &i("p"), &i(MODEL), Page::widest())
+        .await
+        .unwrap();
+    assert_eq!(seqs(&listing.versions), [made[2], made[0]]);
+    assert_eq!(listing.skipped, 1);
+    assert!(
+        find(&stack.store, &i("p"), &i(MODEL), made[1])
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn the_default_and_the_widest_page_are_what_they_say() {
+    assert_eq!(DEFAULT_PAGE, 50);
+    assert_eq!(MAX_PAGE, 200);
+    let newest = |limit| Page {
+        before: None,
+        limit,
+    };
+    assert_eq!(Page::default(), newest(DEFAULT_PAGE));
+    assert_eq!(Page::widest(), newest(MAX_PAGE));
+}
+
+/// What the log made after the last row was written is part of a page only when it is below the
+/// page's `before`: the newer versions are left to the page before it.
+#[tokio::test]
+async fn versions_not_written_yet_are_paged_with_the_rest() {
+    let stack = Stack::new().await;
+    stack.settings(0, 1).await.unwrap();
+    let mut made = Vec::new();
+    for n in 1..=5 {
+        made.push(stack.grid("anna", n).await);
+    }
+    catch_up(&stack.store, &i("p")).await.unwrap();
+    for n in 6..=9 {
+        made.push(stack.grid("anna", n).await);
+    }
+    let ask = |before: Option<u64>, limit: usize| {
+        let store = stack.store.clone();
+        async move {
+            list(&store, &i("p"), &i(MODEL), Page { before, limit })
+                .await
+                .unwrap()
+        }
+    };
+    let below = ask(Some(made[6]), 50).await;
+    assert_eq!(
+        seqs(&below.versions),
+        [made[5], made[4], made[3], made[2], made[1], made[0]],
+        "the three newer ones, written or not, are not in it"
+    );
+    assert_eq!(below.next, None);
+    let newest = ask(None, 3).await;
+    assert_eq!(seqs(&newest.versions), [made[8], made[7], made[6]]);
+    assert_eq!(newest.next, Some(made[6]));
 }

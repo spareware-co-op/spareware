@@ -10219,9 +10219,15 @@ const vsPath = '/api/projects/example-1/models/arch-model';
 // Level 1's plan shows x from -2500 to 14500 mm and y from -2500 to 10500 mm: the walls stand in it, south of the building
 // and above it, clear of what the other sections left.
 const vsErrors = [];
-for (const page of [anna, ben]) {
+// Every answer of 400 or more that either page got in this section, with the request and its address. Nothing here is meant to
+// fail, so any that is listed at the end is a fault of the page or the server, traced to its one cause.
+const vsFailed = [];
+for (const [who, page] of [['Anna', anna], ['Ben', ben]]) {
   page.on('console', (message) => {
     if (message.type() === 'error') vsErrors.push(message.text());
+  });
+  page.on('response', (response) => {
+    if (response.status() >= 400) vsFailed.push(`${who}: ${response.status()} ${response.request().method()} ${response.url().replace(base, '')}`);
   });
 }
 const vsRead = (page, path) => page.evaluate((url) => fetch(url).then((r) => r.json()), `${vsPath}/${path}`);
@@ -10454,12 +10460,21 @@ await anna.evaluate(() => {
   };
 });
 const vsAt = await position(anna, 'VS-W1');
-await vsRefused(anna, 'a tool is refused in the version', async () => {
+// No tool can be chosen in a version, and the page says so in the version's words whatever words the tool has of its own: the Wall
+// tool from its ribbon button, a Modify tool the way the command search and the keys start one (its ribbon button cannot be
+// pressed), and the Grid tool.
+const vsTool = (page) => page.evaluate(() => S.tool);
+await vsRefused(anna, 'the Wall tool is refused in the version', async () => {
   await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
   await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
-  const area = await anna.locator('#pv-canvas').boundingBox();
-  await anna.mouse.click(area.x + area.width * 0.3, area.y + area.height * 0.75);
 });
+check((await vsTool(anna)) === 'select', 'and Select is still the tool: no tool was chosen');
+await vsRefused(anna, 'a Modify tool (Move) is refused in the version', () => anna.evaluate(() => ACT.dtool({ dataset: { a: 'architecture:move' } })));
+check((await vsTool(anna)) === 'select', 'and again no tool was chosen');
+await anna.locator('#ribbon [role="tab"]', { hasText: /^Modify$/ }).first().click();
+check(await anna.locator('#ribbon [data-act="dtool"][data-a="architecture:move"]').first().isDisabled(), "the Modify tab's Move button cannot be pressed in a version");
+await vsRefused(anna, 'the Grid tool is refused in the version', () => anna.evaluate(() => ACT.dtool({ dataset: { a: 'architecture:grid' } })));
+check((await vsTool(anna)) === 'select', 'and no tool was chosen then either');
 await anna.keyboard.press('Escape');
 await vsPick(anna, 'VS-W1');
 await vsRefused(anna, 'Delete is refused in the version', () => anna.keyboard.press('Delete'));
@@ -10510,6 +10525,61 @@ check(
   'both versions are still in the list after all of it: a version is never erased',
 );
 
+// The list is a page, newest first, and the next page is asked for by the number of the last version of this one.
+const vsNewestPage = await vsRead(anna, 'versions?limit=1');
+check(
+  vsStill.versions.length >= 3 && vsNewestPage.versions.length === 1 && vsNewestPage.versions[0].seq === vsStill.versions[0].seq && vsNewestPage.next === vsNewestPage.versions[0].seq && vsNewestPage.skipped === 0,
+  `a page of one version is the newest, and says where the next begins: ${JSON.stringify({ next: vsNewestPage.next, skipped: vsNewestPage.skipped })}`,
+);
+const vsOlderPage = await vsRead(anna, `versions?limit=1&before=${vsNewestPage.next}`);
+check(vsOlderPage.versions.length === 1 && vsOlderPage.versions[0].seq === vsStill.versions[1].seq, 'and the page before that number is the next older version');
+
+// A version being built is not the page's to open late. Anna asks for one while the server is held up (a long log takes minutes
+// to build), asks again, and opens another model. The page says it is building, makes one request, and when the answer comes at
+// last it opens nothing: Anna is in the other model, and Back to the live model never opens the old one.
+await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+let vsAsked = 0;
+let vsLetGo;
+const vsHeld = new Promise((resolve) => {
+  vsLetGo = resolve;
+});
+const vsIsFile = /\/versions\/\d+\/file$/;
+await anna.route(vsIsFile, async (route) => {
+  await vsHeld;
+  await route.continue();
+});
+anna.on('request', (request) => {
+  if (vsIsFile.test(request.url())) vsAsked += 1;
+});
+await vsOpenDialog(anna);
+await anna.locator(`${vsDialog} [data-version="${vsFirst.seq}"] [data-act="stackversionopen"]`).click();
+await anna.waitForSelector(`${vsDialog} [data-version="${vsFirst.seq}"] [data-version-building]`);
+const vsBuilding = await anna.locator(`${vsDialog} [data-version="${vsFirst.seq}"] [data-version-building]`).textContent();
+check(/Building the version/.test(vsBuilding), `while the server builds it the page says so beside the version: ${vsBuilding}`);
+check((await anna.locator(`${vsDialog} [data-act="stackversionopen"]:not([disabled])`).count()) === 0, 'and no other Open can be pressed meanwhile');
+// Asked again, of the same version and of the other, as a double click or a key would: ignored.
+await anna.evaluate((seqs) => {
+  for (const seq of seqs) ACT.stackversionopen({ dataset: { a: String(seq) } });
+}, [vsFirst.seq, vsSecond.seq]);
+await anna.evaluate(() => 0); // the test has been told of every request the page made by now
+check(vsAsked === 1, `a second Open while it builds asks for nothing: ${vsAsked} request for a version's file`);
+await vsCloseDialog(anna);
+await anna.click('#browser [data-act="stackmodel"][data-a="interiors-model"]');
+await vsWait(anna, () => window.spare.model?.id === 'interiors-model');
+vsLetGo();
+// The page has the answer once it has noted it; what it does with it comes in the same turn.
+await vsWait(anna, (seq) => window.spare.asking.some((a) => a.path === `${seq}/file` && a.status === 200), vsFirst.seq);
+check(
+  await anna.evaluate(() => window.spare.version === null && window.spare.model?.id === 'interiors-model' && window.spare.readOnly === false && window.spare.opening === null),
+  'the answer that came late opened nothing: Anna is still in the other model, which she can change',
+);
+check((await anna.locator('#pv-canvas [data-version-banner]').count()) === 0, 'and the plan has no banner of a version');
+await anna.unroute(vsIsFile);
+await anna.click('#browser [data-act="stackmodel"][data-a="arch-model"]');
+await vsWait(anna, () => window.spare.model?.id === 'arch-model' && window.spare.elements.has('VS-W3'));
+await anna.click('#browser [data-act="view"][data-a="l1"]');
+await anna.waitForSelector('#pv-canvas g.element');
+
 // The model as the test found it, and the project's settings back to what they were. Anna lets go of the wall she
 // picked (she claimed it), and Ben waits for the claim to be hers no longer before he deletes it.
 await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
@@ -10525,7 +10595,9 @@ await anna.evaluate(() => window.spare.edit('version.settings', { gap_minutes: 1
 await vsSettled(ben);
 await vsSettled(anna);
 await until(() => vsRead(anna, 'versions'), (list) => list.settings.count === 200 && list.settings.gap_minutes === 15, 'the settings are back to the default');
-if (vsErrors.length) console.log(`      the pages reported, meanwhile: ${vsErrors.slice(0, 5).join(' | ')}`);
+// Nothing in this section is meant to fail: no answer of 400 or more, from the server to either page.
+if (vsErrors.length) console.log(`      the pages reported, meanwhile: ${vsErrors.slice(0, 8).join(' | ')}`);
+check(vsFailed.length === 0, `no request of either page was answered with an error in this section: ${vsFailed.join(' | ') || 'none'}`);
 }
 
 await browser.close();

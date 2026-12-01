@@ -109,6 +109,10 @@ const versionWords = () =>
 // While a version is open nothing changes for another reason, and the page says that one instead.
 const CANNOT_EDIT = /^Open a model in your team’s WIP/;
 const say = (text) => toast(esc(C.version && CANNOT_EDIT.test(text) ? versionWords() : text));
+/** What a refusal to change the model says. While a version is open nothing in it can be changed, whatever the tool or the control that
+ *  was tried, so the page says that and not what the control would have said: a refusal does not depend on the words the tool chose.
+ *  (A refusal sent through `say` is caught by CANNOT_EDIT above only when it starts with the words every tool uses.) */
+const refuse = (text) => say(C.version ? versionWords() : text);
 const initials = (name) => name.slice(0, 2).toUpperCase();
 
 async function api(path, options) {
@@ -142,5 +146,5 @@ const fileUrl = (team, folder, id) =>
 
 export {
   C, NOT_YET, SEND_EVERY_MS, SNAP_MM, WORKS, api, fileUrl, initials, levelIdOf, levelOf, modelUrl,
-  named, planName, post, say, spent, versionName, versionWords,
+  named, planName, post, refuse, say, spent, versionName, versionWords,
 };

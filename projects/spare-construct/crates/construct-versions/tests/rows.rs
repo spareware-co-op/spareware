@@ -13,6 +13,11 @@ use construct_versions::{
 };
 use serde_json::json;
 
+/// What a refusal says of a comment that holds a character that moves the text or shows nothing.
+const HIDDEN: &str = "A version's comment can't hold a line break, a control character, or a character that shows nothing (such as a zero-width space or a text-direction mark).";
+/// What a refusal says of a comment with nothing to read in it.
+const EMPTY: &str = "Say what this version is for: type a comment.";
+
 #[test]
 fn the_commands_are_named_as_the_page_sends_them() {
     assert_eq!(SAVE_COMMAND, "version.save");
@@ -52,11 +57,7 @@ fn a_comment_that_is_not_allowed_is_refused_in_words() {
         "A version's comment can be at most 200 characters."
     );
     for control in ["two\nlines", "tab\there", "bell\u{7}", "nul\u{0}"] {
-        assert_eq!(
-            clean_comment(control).unwrap_err(),
-            "A version's comment can't hold a line break or another control character.",
-            "{control:?}"
-        );
+        assert_eq!(clean_comment(control).unwrap_err(), HIDDEN, "{control:?}");
     }
 }
 
@@ -154,4 +155,96 @@ fn a_version_is_written_and_read_back_exactly() {
         .is_err(),
         "a row with a field no version has is not one"
     );
+}
+
+/// A line or paragraph separator breaks a line as a newline does, so a comment cannot hold one
+/// (it was the one class the comment's own words, "cannot hold a line break", did not cover).
+#[test]
+fn a_line_or_paragraph_separator_is_a_line_break_and_is_refused() {
+    for text in [
+        "two\u{2028}lines",
+        "two\u{2029}paragraphs",
+        "next\u{85}line",
+        "form\u{c}feed",
+        "return\rhere",
+        "vertical\u{b}tab",
+    ] {
+        assert_eq!(clean_comment(text).unwrap_err(), HIDDEN, "{text:?}");
+    }
+}
+
+/// A format character moves or hides text without showing anything of its own: a bidirectional
+/// override reorders what follows it on the page, a zero-width character makes two comments that
+/// read alike differ, a byte-order mark is nothing at all. Each class is refused.
+#[test]
+fn a_format_character_is_refused_whatever_class_it_is_of() {
+    for (what, text) in [
+        ("right-to-left override", "gnp.exe\u{202e}fdp"),
+        ("left-to-right override", "a\u{202d}b"),
+        ("embedding", "a\u{202b}b\u{202c}"),
+        ("isolate", "a\u{2066}b\u{2069}"),
+        ("directional mark", "a\u{200e}b"),
+        ("zero-width space", "a\u{200b}b"),
+        ("zero-width non-joiner", "a\u{200c}b"),
+        ("zero-width joiner", "a\u{200d}b"),
+        ("word joiner", "a\u{2060}b"),
+        ("byte-order mark", "a\u{feff}b"),
+        ("soft hyphen", "a\u{ad}b"),
+        ("invisible separator", "a\u{2063}b"),
+        ("language tag", "a\u{e0041}b"),
+    ] {
+        assert_eq!(clean_comment(text).unwrap_err(), HIDDEN, "{what}");
+        // At the start and the end, where a trim would not reach them.
+        assert_eq!(
+            clean_comment(&format!("{text}!")).unwrap_err(),
+            HIDDEN,
+            "{what}, then more"
+        );
+        assert_eq!(
+            clean_comment(&format!("!{text}")).unwrap_err(),
+            HIDDEN,
+            "{what}, after more"
+        );
+    }
+}
+
+/// A comment with nothing visible in it says nothing, whatever it is made of: it is empty, and is
+/// turned back with the words for an empty one, not kept to show as a blank line in a list.
+#[test]
+fn a_comment_with_no_visible_character_is_empty() {
+    for (what, text) in [
+        ("zero-width spaces", "\u{200b}\u{200b}"),
+        ("one zero-width space", "\u{200b}"),
+        ("a byte-order mark", "\u{feff}"),
+        ("directional marks", "\u{200e}\u{200f}"),
+        ("an override and a space", " \u{202e} "),
+        ("no-break spaces", "\u{a0}\u{a0}"),
+        ("ideographic spaces", "\u{3000}\u{3000}"),
+        ("en and em spaces", "\u{2002}\u{2003}"),
+        ("a mark with nothing to sit on", "\u{301}"),
+        ("an unassigned character", "\u{378}"),
+        ("a separator among spaces", " \u{2028} "),
+    ] {
+        assert_eq!(clean_comment(text).unwrap_err(), EMPTY, "{what}");
+    }
+}
+
+/// What reads as words stays: every script, punctuation, symbols and numbers, and a space that
+/// does not break the line inside the words.
+#[test]
+fn text_that_shows_ink_is_kept_in_any_script() {
+    for text in [
+        "Issued for consent",
+        "Issue 3: levels 1-2 (draft)",
+        "Przegląd – wersja 2",
+        "Réunion du 3 décembre",
+        "改訂版を発行",
+        "مراجعة أولى",
+        "Revisión №4 ✓",
+        "50\u{a0}mm clash fix",
+        "a\u{301}",
+        "€ 5 & £ 6",
+    ] {
+        assert_eq!(clean_comment(text).unwrap(), text, "{text:?}");
+    }
 }

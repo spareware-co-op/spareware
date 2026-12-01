@@ -12,19 +12,22 @@
 //!   in a model's edits end a stretch of work, and how many edits make a stretch long enough;
 //!   either off at 0. They are read out of the log in log order ([`SETTINGS_COMMAND`]), so a
 //!   change of setting never moves or erases an earlier automatic version.
-//! - [`Fold`]: the rule that finds the automatic versions. It is fed the log's entries in order
-//!   ([`Fold::see`]) and says which automatic versions each one makes. It reads the entries' own
-//!   times and nothing else, so the same log gives the same versions on every machine and on
-//!   every rerun, and feeding the log in two halves gives what feeding it whole does (its state
-//!   is data, stored by the server beside the log, and can always be made again from the log).
-//! - [`clean_comment`]: what a named version's comment may be.
+//! - [`Fold`]: the rule that finds every version, named and automatic. It is fed the log's entries in
+//!   order ([`Fold::see`]) and says which versions each one makes: a `version.save` entry is a named
+//!   version (its author, its time and its comment are the entry's own), and the quiet gaps and counts
+//!   of edits make the automatic ones. It reads the entries and nothing else, so the same log gives
+//!   the same versions on every machine and on every rerun, a replayed log gives back every version,
+//!   and feeding the log in two halves gives what feeding it whole does (its state is data, stored by
+//!   the server beside the log, and can always be made again from the log).
+//! - [`clean_comment`]: what a named version's comment may be: some visible text, with no control,
+//!   separator or format character (Unicode general categories, from `unicode-general-category`).
 //!
 //! Promises: no clock, no random number, no hash-map order; every refusal is a value in plain
 //! words; nothing panics. Nothing here touches a store or the edit log's commands:
 //! construct-api's `cloud::versions` is the commands and the index of versions, and the server
 //! opens a version.
-//! Depends on kit-core (IDs), kit-ops (a log entry), `serde` and `serde_json`. Nothing here is
-//! interim.
+//! Depends on kit-ops (a log entry), `serde`, `serde_json` and `unicode-general-category` (Apache-2.0).
+//! Nothing here is interim.
 //!
 //! Not built here (jobs 19.2 to 19.4): restoring a model to a version as new edits, comparing two
 //! versions, and scheduled backups of one project.

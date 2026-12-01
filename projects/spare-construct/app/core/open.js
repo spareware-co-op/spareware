@@ -42,6 +42,7 @@ function forgetTheOpenModel() {
   C.links = [];
   C.steps = { undo: null, redo: null };
   C.params = C.typeList = C.manage = C.wallTypes = null;
+  C.paramsLoading = null; // what was being asked for is the old model's: its answer is not wanted (core/parameters.js)
   C.views = C.openView = C.drawn = C.templates = null;
   C.warnings = null;
   C.warnSeq += 1;

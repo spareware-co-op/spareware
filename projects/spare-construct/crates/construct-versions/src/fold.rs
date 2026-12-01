@@ -7,15 +7,21 @@
 //! count long makes the model as that edit leaves it a version ([`Why::Count`]). A person's
 //! named version restarts the count (the model is already marked as it stands).
 //!
+//! A named version is read out of the log the same way: a `version.save` entry that applied is
+//! the version, by the entry's author at the entry's time, with the comment the entry carries. So
+//! every version of a project, named or automatic, is a function of the log alone, and a log
+//! replayed gives them all back; nothing about a version is kept anywhere the log does not hold.
+//!
 //! The fold reads only the entries it is given, in the order it is given them: their log number,
 //! their time, their author, their model, their command and whether they applied. So the
 //! automatic versions are a function of the log, the same on every machine, and the fold's state
 //! (which is plain data) can be kept beside the log and picked up where it stopped.
 
 use crate::settings::Settings;
-use crate::version::{SAVE_COMMAND, SETTINGS_COMMAND, Version, Why};
+use crate::version::{SAVE_COMMAND, SETTINGS_COMMAND, Version, Why, clean_comment};
 use kit_ops::Entry;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 /// Whether an entry is an edit of its model for the fold: it applied, and it changed what the
@@ -79,7 +85,7 @@ impl Fold {
         }
         if entry.cmd == SAVE_COMMAND {
             self.models.entry(model.to_owned()).or_default().since = 0;
-            return Vec::new();
+            return named(entry).into_iter().collect();
         }
         if !counts_as_edit(entry) {
             return Vec::new();
@@ -118,4 +124,19 @@ impl Fold {
         }
         made
     }
+}
+
+/// The version a saved entry names: the model as that entry leaves it, by the entry's author at
+/// the entry's time, with the comment the entry carries. The comment is read as the command
+/// checked it, so an entry that applied always reads; one that does not (a rule tightened since)
+/// makes no version rather than one with words the rules no longer allow.
+fn named(entry: &Entry) -> Option<Version> {
+    let comment = clean_comment(entry.args.get("comment").and_then(Value::as_str)?).ok()?;
+    Some(Version::named(
+        entry.seq,
+        entry.target.as_str(),
+        entry.author.as_str(),
+        entry.orderer_ms,
+        comment,
+    ))
 }

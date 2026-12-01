@@ -77,6 +77,15 @@ fn made(log: &[Entry]) -> Vec<Version> {
     log.iter().flat_map(|entry| fold.see(entry)).collect()
 }
 
+/// Only the versions the log's rhythm marked.
+fn automatic(versions: &[Version]) -> Vec<Version> {
+    versions
+        .iter()
+        .filter(|v| v.kind == Kind::Automatic)
+        .cloned()
+        .collect()
+}
+
 fn marks(versions: &[Version]) -> Vec<(u64, Why)> {
     versions
         .iter()
@@ -210,7 +219,7 @@ fn a_named_version_starts_the_count_again_and_marks_no_gap() {
         edit(4, 60 * MINUTE, "ben", "arch"),
     ];
     // The model as edit 2 left it is already named at 3, so the gap before edit 4 adds none.
-    assert_eq!(made(&log), Vec::new());
+    assert_eq!(automatic(&made(&log)), Vec::new());
     // Without the name, the gap does mark it.
     let without = [
         settings(1, 0, 10, 100),
@@ -362,5 +371,93 @@ fn the_same_log_gives_the_same_bytes() {
     assert_eq!(
         one,
         r#"[{"seq":3,"model":"arch","by":"ben","at_ms":20,"kind":"automatic","why":"gap","comment":""}]"#
+    );
+}
+
+/// A named version is read out of the entry that saved it, and nothing else: the person, the log's
+/// time and the words are the entry's own, so a log replayed anywhere gives the same version.
+#[test]
+fn a_saved_entry_is_a_named_version_made_of_the_entry_alone() {
+    let save = |seq: u64, at_ms: u64, by: &str, model: &str, comment: &str| {
+        entry(
+            seq,
+            at_ms,
+            by,
+            model,
+            "version.save",
+            json!({ "comment": comment }),
+            false,
+        )
+    };
+    let log = [
+        edit(1, 10, "anna", "arch"),
+        save(2, 5 * MINUTE, "ben", "arch", "  For the consent set  "),
+        edit(3, 6 * MINUTE, "anna", "arch"),
+        save(4, 7 * MINUTE, "anna", "site", "Site as surveyed"),
+    ];
+    let versions = made(&log);
+    assert_eq!(
+        versions,
+        [
+            Version::named(
+                2,
+                "arch",
+                "ben",
+                5 * MINUTE,
+                "For the consent set".to_owned()
+            ),
+            Version::named(4, "site", "anna", 7 * MINUTE, "Site as surveyed".to_owned()),
+        ],
+        "the entry's number, author and time, the comment as the command kept it, and the model \
+         the entry targets"
+    );
+    assert_eq!(versions[0].kind, Kind::Named);
+    assert_eq!(versions[0].why, None);
+    // The same bytes every time, and from the state stored half way.
+    let once = serde_json::to_string(&versions).unwrap();
+    assert_eq!(once, serde_json::to_string(&made(&log)).unwrap());
+    let mut first = Fold::new();
+    let mut halves: Vec<Version> = log[..2].iter().flat_map(|e| first.see(e)).collect();
+    let mut second: Fold = serde_json::from_str(&serde_json::to_string(&first).unwrap()).unwrap();
+    halves.extend(log[2..].iter().flat_map(|e| second.see(e)));
+    assert_eq!(halves, versions);
+}
+
+/// A save that was turned back, or whose arguments do not read, is not a version: the log holds
+/// the entry but the model was not named.
+#[test]
+fn a_save_that_did_not_apply_names_nothing() {
+    let mut turned_back = entry(
+        2,
+        20,
+        "anna",
+        "arch",
+        "version.save",
+        json!({ "comment": "No" }),
+        false,
+    );
+    turned_back.failed = Some("You can't.".to_owned());
+    let no_comment = entry(3, 30, "anna", "arch", "version.save", json!({}), false);
+    let not_text = entry(
+        4,
+        40,
+        "anna",
+        "arch",
+        "version.save",
+        json!({ "comment": 7 }),
+        false,
+    );
+    let blank = entry(
+        5,
+        50,
+        "anna",
+        "arch",
+        "version.save",
+        json!({ "comment": "\u{200b}" }),
+        false,
+    );
+    assert_eq!(
+        made(&[turned_back, no_comment, not_text, blank]),
+        Vec::new()
     );
 }
