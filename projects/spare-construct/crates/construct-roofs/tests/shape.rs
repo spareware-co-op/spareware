@@ -246,7 +246,7 @@ fn the_bottom_face_alone() {
     let roof = gable(slope(1, 4));
     let bare = construct_roofs::bottom_shape(&roof).unwrap();
     let layered = shape(&roof, &rafters()).unwrap();
-    assert!(bare.solids.is_empty());
+    assert_eq!(bare.solids.len(), 0, "no layer, no solid");
     assert_eq!(bare.faces, [Length::from_steps(0)]);
     assert_eq!(bare.outline, layered.outline);
     assert_eq!(bare.plan_area, layered.plan_area);

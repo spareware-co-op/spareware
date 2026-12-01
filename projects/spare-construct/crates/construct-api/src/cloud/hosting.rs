@@ -340,7 +340,8 @@ pub(crate) async fn fit<T: Txn>(
         let Ok(Some(theirs)) = hosting::read(&other) else {
             continue;
         };
-        if *theirs.host() != host.record.id {
+        // A curtain system on the host's face cuts nothing, so nothing of it is fitted.
+        if *theirs.host() != host.record.id || hosting::cuts_nothing(&other.recipe) {
             continue;
         }
         match frame_at(txn, project, document, host, &other, &theirs).await? {

@@ -468,8 +468,9 @@ pub fn spec_args(spec: &CurtainSpec) -> Json {
     });
     if spec.is_turned()
         && let Some(shown) = angle_typed(spec.turn())
+        && let Some(fields) = args.as_object_mut()
     {
-        args["angle"] = json!(shown);
+        fields.insert("angle".to_owned(), json!(shown));
     }
     args
 }

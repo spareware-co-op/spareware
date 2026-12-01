@@ -327,6 +327,10 @@ async fn opened_in<R: Reader>(
                 Ok(filled) => filled,
                 Err(failed) => return Ok(Err(format!("{}: {}", one.record.id, failed.message))),
             };
+        // A curtain system on the wall's face cuts nothing: the wall is built without it.
+        if construct_regen::hosting::cuts_nothing(&filled) {
+            continue;
+        }
         held.push(Held {
             record: one.record.clone(),
             recipe: filled,

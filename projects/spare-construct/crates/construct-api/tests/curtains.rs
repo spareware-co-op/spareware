@@ -1112,6 +1112,13 @@ async fn a_curtain_system_covers_a_walls_face() {
         .await
         .unwrap();
     assert!(stack.bounds("CS-1").await.is_ok());
+    // Something hosted in the wall beside it is fitted as if the curtain system were not there:
+    // it cuts nothing.
+    let embed = json!({ "element": "CW-9", "type": GRID, "host": "W-1", "along": "1 m",
+                        "length": "2 m", "height": "2 m" });
+    stack.edit("curtain.embed", embed).await.unwrap();
+    assert!(stack.bounds("W-1").await.is_ok());
+    assert!(stack.bounds("CS-1").await.is_ok());
     let refused = stack
         .edit(
             "curtain.face",
