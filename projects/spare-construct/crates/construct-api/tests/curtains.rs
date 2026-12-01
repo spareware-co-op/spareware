@@ -20,7 +20,7 @@
 
 use construct_api::cloud::undo::{self, State};
 use construct_api::cloud::{Access, ProjectCommands, curtains, walls};
-use construct_categories::CURTAIN_WALLS;
+use construct_categories::{CURTAIN_WALLS, ROOFS};
 use construct_model::element::Element;
 use construct_model::geometry::Geometry;
 use construct_model::keys::Place;
@@ -317,8 +317,18 @@ async fn curtain_types_are_made_and_changed_by_their_own_commands() {
     assert_eq!(stack.rows("piece").await, pieces, "nothing more to make");
     let view = stack.view().await;
     let names: Vec<&str> = view.types.iter().map(|t| t.name.as_str()).collect();
-    assert_eq!(names, ["Curtain wall 1500 x 1000", "Glazing", "Storefront"]);
-    assert_eq!(view.defaults.len(), 3);
+    assert_eq!(
+        names,
+        [
+            "Curtain wall 1500 x 1000",
+            "Glazing",
+            "Sloped glazing 1200",
+            "Storefront"
+        ]
+    );
+    let sloped: Vec<bool> = view.types.iter().map(|t| t.sloped).collect();
+    assert_eq!(sloped, [false, false, true, false]);
+    assert_eq!(view.defaults.len(), 4);
     assert_eq!(
         view.types[0].spec["vertical"],
         json!({ "layout": "spacing", "spacing": "1500 mm", "justify": "centre" })
@@ -820,6 +830,11 @@ async fn every_curtain_command_is_undone_and_redone() {
             json!({ "type": "CW-own", "new": "CW-copy", "name": "Copy" }),
         ),
         ("curtain.type.delete", json!({ "type": "CW-copy" })),
+        (
+            "curtain.face",
+            json!({ "element": "CS-1", "type": GRID, "host": "W-1", "side": "interior" }),
+        ),
+        ("curtain.delete", json!({ "element": "CS-1" })),
         ("curtain.delete", json!({ "element": "CW-2" })),
         ("curtain.delete", json!({ "element": "CW-1" })),
     ] {
@@ -904,4 +919,208 @@ async fn replaying_the_log_from_empty_gives_the_same_bytes() {
     let incremental = stack.derived().await;
     stack.regen.rebuild(&i("p")).await.unwrap();
     assert_eq!(stack.derived().await, incremental);
+}
+
+/// The default sloped glazing type, 1.2 m bars from the middle of each face.
+const SLOPED: &str = "glazing-1200";
+
+/// A footprint corner as `roof.create` takes it: its edge's ID and where it is, in millimetres.
+fn corner(id: &str, x: i64, y: i64) -> Value {
+    json!({ "id": id, "at": [x.to_string(), y.to_string()] })
+}
+
+/// A sloped glazing type's grid as a person sends it: bars every `bars` mm up the slope and
+/// transoms every 1 m along it, both from the start, 24 mm glazing, 50 by 120 mm aluminium
+/// mullions on every line and edge.
+fn sloped_grid(bars: &str) -> Value {
+    let bar = json!({ "width": "50 mm", "depth": "120 mm", "material": "aluminium-6061" });
+    json!({ "vertical": { "layout": "spacing", "spacing": bars },
+            "horizontal": { "layout": "spacing", "spacing": "1 m" },
+            "panel": { "kind": "glazed", "thickness": "24 mm", "material": "glass-plate" },
+            "mullions": { "interior-vertical": bar, "interior-horizontal": bar,
+                          "border-vertical": bar, "border-horizontal": bar } })
+}
+
+impl Stack {
+    /// Sloped glazing's read-only quantities, by parameter ID, in stored text.
+    async fn glazing_quantities(&self, id: &str) -> BTreeMap<String, String> {
+        let record = self.record(id).await.unwrap();
+        let ty = self.type_of(record.props["@type"].as_str()).await;
+        construct_regen::roofs::read_only_view(
+            &record,
+            Some(&ty),
+            &construct_params::Units::default(),
+        )
+        .into_iter()
+        .map(|row| (row.id, row.value.unwrap()))
+        .collect()
+    }
+}
+
+/// Sloped glazing through the commands (CON-A4-F6-P2): the default sloped glazing type is made with
+/// the curtain wall types, as a roof type; a roof of it is made by `roof.create` and builds; a type
+/// of its own is made by `curtain.type.create` with `sloped`; the roof changed to it reads back its
+/// panels and mullions as worked by hand (the lean-to 6 m by 4 m at 3 in 4, 5 m along its slope:
+/// 4 by 5 panels and 35 mullions); its spacing changed by `curtain.type.spec` builds it again
+/// (bars every 2 m: 3 by 5 panels and 26 mullions), and undone, it is as it was. A turn is taken by
+/// a sloped glazing type and refused on a curtain wall type; the roof types view lists the glazing
+/// types with their grids.
+#[tokio::test]
+async fn sloped_glazing_is_a_roof_of_a_glazing_type() {
+    let stack = Stack::new().await;
+    let level = json!({ "level": "L-1", "name": "First", "elevation": "3 m" });
+    stack.edit("level.create", level).await.unwrap();
+    stack.edit("curtain.defaults", json!({})).await.unwrap();
+    assert_eq!(stack.type_of(SLOPED).await.category(), ROOFS);
+    let footprint = json!({ "outer": [corner("r0", 0, 0), corner("r1", 6000, 0),
+                                      corner("r2", 6000, 4000), corner("r3", 0, 4000)] });
+    let roof = json!({ "element": "R-1", "type": SLOPED, "level": "L-1", "footprint": footprint,
+                       "form": "mono", "pitch": "3:4", "eaves": ["r0"] });
+    stack.edit("roof.create", roof).await.unwrap();
+    // 4 m deep at 3 in 4 rises 3 m above its base; the default mullions are 100 mm deep, 50 mm
+    // either side of the slope square to it, 62.5 mm upright, the bounds rounded outward.
+    assert_eq!(
+        stack.bounds("R-1").await,
+        Ok(([0, 0, -63], [6000, 4000, 3063]))
+    );
+    let own = json!({ "type": "SG-own", "name": "Own glazing", "spec": sloped_grid("1.5 m"),
+                      "sloped": true });
+    stack.edit("curtain.type.create", own).await.unwrap();
+    assert_eq!(stack.type_of("SG-own").await.category(), ROOFS);
+    stack
+        .edit("roof.retype", json!({ "element": "R-1", "type": "SG-own" }))
+        .await
+        .unwrap();
+    let q = stack.glazing_quantities("R-1").await;
+    assert_eq!(q["curtain.panels"], count(20));
+    assert_eq!(q["curtain.mullions"], count(35));
+    assert_eq!(q["roof.area"], mm2(24_000_000));
+    assert_eq!(q["roof.slope-area"], mm2(30_000_000));
+    // Bars up the slope 3 x 4.9 m, transoms 4 x 5.75 m, the borders 6 + 5 + 6 + 5 m.
+    assert_eq!(
+        q["curtain.mullion-length"],
+        mm(3 * 4900 + 4 * 5750 + 22_000)
+    );
+    let before = stack.rows("piece").await;
+    stack
+        .edit(
+            "curtain.type.spec",
+            json!({ "type": "SG-own", "spec": sloped_grid("2 m") }),
+        )
+        .await
+        .unwrap();
+    let q = stack.glazing_quantities("R-1").await;
+    assert_eq!(q["curtain.panels"], count(15));
+    assert_eq!(q["curtain.mullions"], count(26));
+    assert!(stack.bounds("R-1").await.is_ok());
+    stack.edit("edit.undo", json!({})).await.unwrap();
+    assert_eq!(stack.rows("piece").await, before);
+    assert_eq!(
+        stack.glazing_quantities("R-1").await["curtain.panels"],
+        count(20)
+    );
+    // A turn: a sloped glazing type takes one, and still builds; a curtain wall type refuses it.
+    let mut turned = sloped_grid("1.5 m");
+    turned["angle"] = json!("30°");
+    stack
+        .edit(
+            "curtain.type.spec",
+            json!({ "type": "SG-own", "spec": turned }),
+        )
+        .await
+        .unwrap();
+    let spec = construct_curtain::glazing_spec_of(&stack.type_of("SG-own").await).unwrap();
+    assert_eq!(
+        spec.turn(),
+        construct_params::Angle::from_units(30 * construct_params::Angle::UNITS_PER_DEGREE)
+    );
+    assert!(stack.bounds("R-1").await.is_ok());
+    let refused = stack
+        .edit("curtain.type.spec", json!({ "type": GRID, "spec": turned }))
+        .await
+        .unwrap_err();
+    assert!(refused.contains("turned"), "{refused}");
+    // The generic type commands name the curtain ones for a glazing type too.
+    let rename = stack
+        .edit("type.rename", json!({ "type": "SG-own", "name": "Other" }))
+        .await
+        .unwrap_err();
+    assert!(rename.contains("curtain.type.rename"), "{rename}");
+    stack
+        .edit(
+            "curtain.type.rename",
+            json!({ "type": "SG-own", "name": "Renamed glazing" }),
+        )
+        .await
+        .unwrap();
+    // The roof types view lists the glazing types with their grids, as the curtain commands take
+    // them.
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    let view = construct_api::cloud::roofs::read_roof_types(&mut snapshot, &i("p"), &i(DOCUMENT))
+        .await
+        .unwrap()
+        .unwrap();
+    let glazing: Vec<&str> = view
+        .types
+        .iter()
+        .filter(|t| t.glazing.is_some())
+        .map(|t| t.name.as_str())
+        .collect();
+    assert_eq!(glazing, ["Renamed glazing", "Sloped glazing 1200"]);
+    let renamed = view.types.iter().find(|t| t.id == "SG-own").unwrap();
+    assert_eq!(renamed.glazing.as_ref().unwrap()["angle"], "30°");
+}
+
+/// A curtain system on a wall's face (CON-A4-F6-P2): it covers the face of the 6 m wall 3 m high,
+/// the wall still builds, its grid is changed by the curtain wall's own commands, and it is
+/// refused on what is not a layered wall.
+#[tokio::test]
+async fn a_curtain_system_covers_a_walls_face() {
+    let stack = Stack::new().await;
+    stack.edit("curtain.defaults", json!({})).await.unwrap();
+    let partition = walls::default_type_args().unwrap().remove(0);
+    let wall_type = partition["type"].clone();
+    stack.edit("wall.type.create", partition).await.unwrap();
+    let wall = json!({ "element": "W-1", "type": wall_type, "start": ["0", "0"],
+                       "end": ["6 m", "0"], "height": "3 m" });
+    stack.edit("wall.draw", wall).await.unwrap();
+    let (wall_min, wall_max) = stack.bounds("W-1").await.unwrap();
+    stack
+        .edit(
+            "curtain.face",
+            json!({ "element": "CS-1", "type": GRID, "host": "W-1" }),
+        )
+        .await
+        .unwrap();
+    let (min, max) = stack.bounds("CS-1").await.unwrap();
+    assert_eq!((min[0], max[0], min[2], max[2]), (0, 6000, 0, 3000));
+    // On the exterior face, the right of the wall's line, 57.5 mm from it: its 150 mm mullions
+    // half either side of the face, from -132.5 to 17.5 mm, the bounds rounded outward.
+    assert_eq!(wall_min[1], -58);
+    assert_eq!((min[1], max[1]), (-133, 18));
+    assert_eq!(stack.bounds("W-1").await, Ok((wall_min, wall_max)));
+    stack
+        .edit(
+            "curtain.grid.add",
+            json!({ "element": "CS-1", "direction": "vertical", "at": "750 mm" }),
+        )
+        .await
+        .unwrap();
+    assert!(stack.bounds("CS-1").await.is_ok());
+    let refused = stack
+        .edit(
+            "curtain.face",
+            json!({ "element": "CS-2", "type": GRID, "host": "CS-1" }),
+        )
+        .await
+        .unwrap_err();
+    assert!(refused.contains("not a wall"), "{refused}");
+    let refused = stack
+        .edit(
+            "curtain.face",
+            json!({ "element": "CS-3", "type": SLOPED, "host": "W-1" }),
+        )
+        .await
+        .unwrap_err();
+    assert!(refused.contains("category"), "{refused}");
 }

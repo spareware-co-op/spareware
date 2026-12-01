@@ -4856,3 +4856,112 @@ pub fn a_curved_wall_is_its_facets_and_a_door_cuts_it_square_to_its_arc<
         "{middle:?}"
     );
 }
+
+/// Sloped glazing (CON-A4-F6-P2, piece A124): the lean-to 6 m by 4 m in plan at 3 in 4 (5 m along
+/// its slope), of a glazing type with bars every 1.5 m and transoms every 1 m along the slope and
+/// 50 by 120 mm mullions on every line and edge, is one solid per panel and per mullion, each
+/// rising upright from its outline on the face. Each holds exactly its outline's area on the face
+/// times its thickness square to it (an upright prism over a slope holds its slanted slab's
+/// volume): the panels 1425, 1450, 1450 and 1425 mm along by 925, 950, 950, 950 and 925 mm up the
+/// slope, 24 mm of glass; the bars up the slope 950, 1000, 1000, 1000 and 950 mm long; the
+/// transoms as long as the columns are wide; the four borders trapezoids mitred at the corners
+/// (the eaves and the high side 6 m outside and 5.9 m inside, the verges 5 m and 4.9 m). Every
+/// point falls on a whole millimetre on this slope, so the meshes are exact.
+pub fn sloped_glazing_is_its_panels_and_mullions<E: Engine + Send + 'static>(make: impl Fn() -> E) {
+    use construct_curtain::{
+        Crossing, CurtainSpec, Infill, Justify, Layout, Mullions, Panel, Profile, new_glazing_type,
+    };
+    use construct_params::Length;
+    let k = kernel(make());
+    let mm = |v: i64| Length::checked_from_mm(v).unwrap();
+    let material = |id: &str| construct_materials::MaterialId::parse(id).unwrap();
+    let bar = Profile::rectangle(mm(50), mm(120), mm(0), material("aluminium-6061")).unwrap();
+    let every = |spacing: i64| Layout::Spacing {
+        spacing: mm(spacing),
+        justify: Justify::Start,
+    };
+    let spec = CurtainSpec::new(
+        every(1500),
+        every(1000),
+        Panel::Glazed(Infill::new(mm(24), mm(0), material("glass-plate")).unwrap()),
+        Mullions {
+            interior_vertical: Some(bar.clone()),
+            interior_horizontal: Some(bar.clone()),
+            border_vertical: Some(bar.clone()),
+            border_horizontal: Some(bar),
+        },
+        Crossing::Vertical,
+    )
+    .unwrap();
+    let ty = new_glazing_type(
+        kit_core::Id::parse("glazing-a").unwrap(),
+        "Glazing A",
+        &spec,
+        &construct_categories::CategoryTable::new(),
+    )
+    .unwrap();
+    let at = |x: i64, y: i64| json!({ "at": [x * 6400, y * 6400] });
+    let roof = construct_roofs::Roof::from_plain(&json!({
+        "footprint": { "outer": [at(0, 0), at(6000, 0), at(6000, 4000), at(0, 4000)] },
+        "edges": { "o0": { "pitch": "slope:3/4" } },
+    }))
+    .unwrap();
+    let recipe =
+        construct_regen::glazing::filled(&construct_roofs::roof_recipe(&roof), &ty).unwrap();
+    let b = built(&k, &recipe);
+    let parts = &b.displays[0].parts;
+    assert_eq!(parts.len(), 20 + 35);
+    let (columns, rows) = (
+        [1425_i128, 1450, 1450, 1425],
+        [925_i128, 950, 950, 950, 925],
+    );
+    let mut expected = Vec::new();
+    for w in columns {
+        for h in rows {
+            expected.push(("panel.glazed", "glass-plate", w * h * 24));
+        }
+    }
+    for _ in 0..3 {
+        for l in [950_i128, 1000, 1000, 1000, 950] {
+            expected.push(("mullion", "aluminium-6061", 50 * l * 120));
+        }
+    }
+    for _ in 0..4 {
+        for w in columns {
+            expected.push(("mullion", "aluminium-6061", 50 * w * 120));
+        }
+    }
+    for (at, (function, material, volume)) in expected.iter().enumerate() {
+        assert_eq!(parts[at].function, *function, "part {at}");
+        assert_eq!(parts[at].material, *material, "part {at}");
+        let six = closed_mesh_six_volume(&part_mesh(&b.displays[0], at));
+        assert_eq!(six, 6 * volume, "part {at}");
+    }
+    let mut borders: Vec<i128> = (expected.len()..parts.len())
+        .map(|at| closed_mesh_six_volume(&part_mesh(&b.displays[0], at)))
+        .collect();
+    borders.sort_unstable();
+    let trapezoid = |outside: i128, inside: i128| 6 * (outside + inside) * 50 / 2 * 120;
+    assert_eq!(
+        borders,
+        [
+            trapezoid(5000, 4900),
+            trapezoid(5000, 4900),
+            trapezoid(6000, 5900),
+            trapezoid(6000, 5900)
+        ]
+    );
+    // Below the eaves by a mullion's half depth upright (60 mm square to the slope, 75 mm
+    // upright), above the high side by the same.
+    assert_eq!(b.bounds.min, [0, 0, -75]);
+    assert_eq!(b.bounds.max, [6000, 4000, 3075]);
+    assert_eq!(b.displays[0].deviation, 0);
+    let roles: BTreeSet<String> = by_role(&b).into_keys().collect();
+    assert!(roles.contains("top.o0") && !roles.iter().any(|r| r.starts_with("face.")));
+    assert_eq!(construct_regen::kernel::names(&recipe).unwrap(), b.names);
+    assert_eq!(
+        built(&k, &recipe).body,
+        b.body,
+        "the same recipe, the same bytes"
+    );
+}

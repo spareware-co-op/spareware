@@ -1939,6 +1939,10 @@ async fn hosted_in<R: Reader>(
                 }));
             }
         };
+        // A curtain system on its face cuts nothing: its host is handed nothing of it.
+        if hosting::cuts_nothing(&recipe) {
+            continue;
+        }
         // An embedded curtain wall is handed to its host as the opening it cuts.
         let seated = match hosting::cut_of(edition, host, own, &record, &recipe, &hosting) {
             Ok(Some(cut)) => Ok(cut),

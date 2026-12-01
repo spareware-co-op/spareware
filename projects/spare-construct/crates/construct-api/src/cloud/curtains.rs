@@ -16,14 +16,15 @@
 //!
 //! | Command | Arguments | What it writes |
 //! | --- | --- | --- |
-//! | `curtain.type.create` | `type`, `name`, `spec` | A curtain wall type: of the curtain walls category, its grid and parts in its `@system.curtain` block, listing every parameter bound to curtain walls |
-//! | `curtain.type.spec` | `type`, `spec` | The curtain wall type: its grid and parts |
+//! | `curtain.type.create` | `type`, `name`, `spec`, `sloped` (default `false`) | A curtain wall type: of the curtain walls category, its grid and parts in its `@system.curtain` block, listing every parameter bound to curtain walls; with `sloped` `true`, a sloped glazing type: of the roofs category, the same block, listing every parameter bound to roofs (CON-A4-F6-P2) |
+//! | `curtain.type.spec` | `type`, `spec` | The curtain wall type or sloped glazing type: its grid and parts |
 //! | `curtain.type.rename` | `type`, `name` | The type, as `type.rename` |
 //! | `curtain.type.duplicate` | `type`, `new`, `name` | A copy of the type, as `type.duplicate` |
 //! | `curtain.type.delete` | `type` | Its pointer goes, as `type.delete`: refused while a curtain wall is of it |
-//! | `curtain.defaults` | none (`{}`) | Each of construct-curtain's default types the document lacks (by ID, or by name among its curtain wall types); nothing when it lacks none |
+//! | `curtain.defaults` | none (`{}`) | Each of construct-curtain's default curtain wall types and sloped glazing types the document lacks (by ID, or by name among its types of that category); nothing when it lacks none |
 //! | `curtain.draw` | `element`, `name` (default the ID), `type`, `start`, `end`, `level`, `offset`, then `top` and `top_offset` or `height` | A new curtain wall on its own line |
 //! | `curtain.embed` | `element`, `name`, `type`, `host` (a layered wall), `side` (`exterior` or `interior`, default `exterior`), `along`, `up` (default `0`), `length`, `height` | A new curtain wall embedded in the wall, cutting its own opening there |
+//! | `curtain.face` | `element`, `name`, `type`, `host` (a layered wall), `side` (`exterior` or `interior`, default `exterior`) | A new curtain system on that face of the wall: it covers the face, its line the face's and its height the wall's, and cuts nothing (CON-A4-F6-P2) |
 //! | `curtain.retype` | `element`, `type` | The curtain wall: its type, as `element.type` |
 //! | `curtain.grid.add` | `element`, `direction`, `at` | The curtain wall: a grid line added |
 //! | `curtain.grid.remove` | `element`, `direction`, `at` | The curtain wall: a grid line removed, its own or its type's |
@@ -31,6 +32,12 @@
 //! | `curtain.segment.restore` | `element`, `direction`, `at`, `from` | The curtain wall: a left-out segment kept again |
 //! | `curtain.panel` | `element`, `at` (`[along, up]`), `panel` (`null` for the type's) | The curtain wall: the panel of one cell swapped |
 //! | `curtain.delete` | `element` | The curtain wall goes, as `element.delete` |
+//!
+//! A sloped glazing type is a roof type: a roof is made of it with `roof.create` and changed to it
+//! with `roof.retype`, and each of its faces carries its grid ([`construct_regen::glazing`]). Its
+//! `spec` may hold `angle`, the grid's turn in each face as typed text (`"30°"`, under a right
+//! angle either way); a curtain wall type's may not, since a curtain wall's grid runs along and
+//! up it.
 //!
 //! `spec` is a type's grid and parts as a person sends them: `{"vertical":{"layout":"spacing",
 //! "spacing":"1.5 m","justify":"centre"},"horizontal":{"layout":"count","count":3},"panel":{"kind":
@@ -71,24 +78,25 @@
 //! own.
 
 use crate::cloud::elements::ElementTool;
-use crate::cloud::floors::{Answer, Run, length, need, why};
+use crate::cloud::floors::{Answer, Run, length, need, units, why};
 use crate::cloud::hosting::HostingTool;
 use crate::cloud::hosting::{self, Which, fit};
 use crate::cloud::params::ParamTool;
 use crate::cloud::tool::Tool;
 use crate::cloud::walls::{MaterialView, materials_view};
 use crate::cloud::{elements, levels, params};
-use construct_categories::{CURTAIN_WALLS, CategoryId};
+use construct_categories::{CURTAIN_WALLS, CategoryId, ROOFS};
 use construct_curtain::{
     CURTAIN_KIND, Crossing, Curtain, CurtainSpec, Direction, DoorPanel, Edits, Infill, Justify,
-    Layout, Mullions, Panel, Profile, Segment, curtain_recipe, default_curtains, embedded_recipe,
-    is_curtain, new_curtain_type, spec_of, with_edits, with_spec,
+    Layout, Mullions, Panel, Profile, Segment, curtain_recipe, default_curtains, default_glazing,
+    embedded_recipe, glazing_spec_of, is_curtain, is_glazing_type, new_curtain_type,
+    new_glazing_type, spec_of, system_recipe, with_edits, with_glazing_spec, with_spec,
 };
 use construct_levels::{Length, Tie, base_of, write_base, write_top};
 use construct_materials::MaterialId;
 use construct_model::element::{Element, Placement};
 use construct_model::geometry::Recipe;
-use construct_params::Value;
+use construct_params::{Angle, Definition, Holder, Kind, Value};
 use construct_regen::hosting as placing;
 use construct_regen::levels as shape_levels;
 use construct_regen::parameters::{self as records, At, CATEGORY_KEY, Context, TYPE_KIND};
@@ -102,7 +110,7 @@ use serde_json::{Value as Json, json};
 use std::collections::BTreeMap;
 
 /// Every command here.
-pub const COMMANDS: [&str; 15] = [
+pub const COMMANDS: [&str; 16] = [
     "curtain.type.create",
     "curtain.type.spec",
     "curtain.type.rename",
@@ -111,6 +119,7 @@ pub const COMMANDS: [&str; 15] = [
     "curtain.defaults",
     "curtain.draw",
     "curtain.embed",
+    "curtain.face",
     "curtain.retype",
     "curtain.grid.add",
     "curtain.grid.remove",
@@ -181,6 +190,8 @@ struct Args {
     #[serde(default, with = "kit_ops::id::option")]
     host: Option<Id>,
     side: Option<String>,
+    /// `curtain.type.create`: a sloped glazing type, of the roofs category.
+    sloped: Option<bool>,
     along: Option<String>,
     up: Option<String>,
     length: Option<String>,
@@ -200,6 +211,8 @@ struct SpecArgs {
     #[serde(default)]
     mullions: MullionArgs,
     crossing: Option<Crossing>,
+    /// The grid's turn in a face, as typed text: a sloped glazing type's only.
+    angle: Option<String>,
 }
 
 /// A layout as a person sends it.
@@ -351,14 +364,35 @@ fn spec_from(sent: SpecArgs) -> Result<CurtainSpec, String> {
         border_vertical: profile_from(sent.mullions.border_vertical)?,
         border_horizontal: profile_from(sent.mullions.border_horizontal)?,
     };
-    CurtainSpec::new(
+    let spec = CurtainSpec::new(
         layout_from(sent.vertical)?,
         layout_from(sent.horizontal)?,
         panel_from(sent.panel)?,
         mullions,
         sent.crossing.unwrap_or(Crossing::Vertical),
     )
-    .map_err(why)
+    .map_err(why)?;
+    match sent.angle.as_deref() {
+        None => Ok(spec),
+        Some(text) => spec.with_turn(angle(text)?).map_err(why),
+    }
+}
+
+/// The definition a typed angle is read and shown by.
+fn angle_definition() -> Result<Definition, String> {
+    let id = Id::parse("curtain.angle").map_err(|_| "An angle's definition.".to_owned())?;
+    Definition::new(id, "Angle", Kind::Angle, Holder::Type).map_err(why)
+}
+
+/// A grid's turn from typed text: degrees, `"30"` or `"30°"`.
+fn angle(text: &str) -> Result<Angle, String> {
+    match angle_definition()?
+        .parse(text.trim(), &units())
+        .map_err(why)?
+    {
+        Value::Angle(turn) => Ok(turn),
+        _ => Err(format!("{text:?} is not an angle.")),
+    }
 }
 
 /// A length as typed text that reads back exactly.
@@ -425,12 +459,40 @@ pub fn spec_args(spec: &CurtainSpec) -> Json {
             mullions.insert(key.to_owned(), p);
         }
     }
-    json!({
+    let mut args = json!({
         "vertical": layout_json(spec.layout(Direction::Vertical)),
         "horizontal": layout_json(spec.layout(Direction::Horizontal)),
         "panel": panel_json(spec.panel()),
         "mullions": mullions,
         "crossing": spec.crossing(),
+    });
+    if spec.is_turned()
+        && let Some(shown) = angle_typed(spec.turn())
+    {
+        args["angle"] = json!(shown);
+    }
+    args
+}
+
+/// A turn as typed text that reads back exactly: whole degrees and up to six decimals (a millionth
+/// of a degree is 9 angle units), as every turn typed is; another (none is) as the display shows
+/// it.
+fn angle_typed(turn: Angle) -> Option<String> {
+    let held = turn.units();
+    if held.checked_rem(9) != Some(0) {
+        return angle_definition()
+            .ok()
+            .and_then(|def| def.format(&Value::Angle(turn), &units()).ok());
+    }
+    let millionths = held.checked_div(9)?;
+    let sign = if millionths < 0 { "-" } else { "" };
+    let size = millionths.unsigned_abs();
+    let (whole, rest) = (size.checked_div(1_000_000)?, size.checked_rem(1_000_000)?);
+    Some(if rest == 0 {
+        format!("{sign}{whole}°")
+    } else {
+        let digits = format!("{rest:06}");
+        format!("{sign}{whole}.{}°", digits.trim_end_matches('0'))
     })
 }
 
@@ -458,13 +520,31 @@ async fn curtain_type<T: Txn>(
     Ok(spec_of(&ty).map(|_| ty).map_err(why))
 }
 
-/// A new type that lists every parameter bound to curtain walls, as `type.create` makes one.
+/// A type whose grid and parts this tool changes: a curtain wall type, or a sloped glazing type
+/// (a roof type with a curtain block). The inner error is why not, in construct-types' or
+/// construct-curtain's words.
+async fn grid_type<T: Txn>(
+    txn: &mut T,
+    project: &Id,
+    document: &Id,
+    context: &Context,
+    id: &Id,
+) -> Result<Result<ElementType, String>, StoreError> {
+    let ty = match records::read_type(txn, project, document, id, context).await? {
+        Ok(ty) => ty,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    if is_glazing_type(&ty) {
+        return Ok(glazing_spec_of(&ty).map(|_| ty).map_err(why));
+    }
+    curtain_type(txn, project, document, context, id).await
+}
+
+/// A new type that lists every parameter bound to its category, as `type.create` makes one.
 fn listed(ty: ElementType, context: &Context) -> Result<ElementType, String> {
     let mut ty = ty;
-    for applicable in context
-        .table
-        .parameters_of(&context.categories, CURTAIN_WALLS)
-    {
+    let category = ty.category();
+    for applicable in context.table.parameters_of(&context.categories, category) {
         let parameter = applicable.definition.id();
         if !ty.has(parameter) {
             ty.add_parameter(&context.params, parameter).map_err(why)?;
@@ -504,12 +584,12 @@ async fn seated<T: Txn>(
             Ok(filled) => filled,
             Err(failed) => return Ok(Err(named(failed.message))),
         };
-    if !construct_curtain::is_embedded(&filled) {
+    if !construct_curtain::is_embedded(&filled) && !construct_curtain::is_system(&filled) {
         return Ok(Ok(filled));
     }
     let hosting = match placing::read(record) {
         Ok(Some(hosting)) => hosting,
-        Ok(None) => return Ok(Err(named("it is embedded in no wall".to_owned()))),
+        Ok(None) => return Ok(Err(named("it is on no wall".to_owned()))),
         Err(why) => return Ok(Err(why)),
     };
     let host = match hosting::host_for(
@@ -560,6 +640,15 @@ async fn curtain_of<T: Txn>(
     run: &mut Run<'_, T>,
     record: &Element,
 ) -> Result<Result<Curtain, String>, StoreError> {
+    // A curtain system is laid out on its host's face, so it is read as seated there.
+    if construct_curtain::is_system(&record.recipe) {
+        return Ok(match seated(run, record).await? {
+            Ok(recipe) => construct_curtain::Filled::of(&recipe)
+                .map(|filled| filled.curtain)
+                .map_err(|e| format!("{}: {e}", record.name)),
+            Err(refusal) => Err(refusal),
+        });
+    }
     let filled =
         match shape_levels::recipe_at(run.txn, run.project, run.document, record, At::Now).await? {
             Ok(filled) => filled,
@@ -612,7 +701,7 @@ pub async fn apply<T: Txn>(
             Ok(id) => id,
             Err(refusal) => return Ok(Err(refusal)),
         };
-        if let Err(refusal) = curtain_type(txn, project, &edit.target, &document, &id).await? {
+        if let Err(refusal) = grid_type(txn, project, &edit.target, &document, &id).await? {
             return Ok(Err(refusal));
         }
         let mut by_type = edit.clone();
@@ -633,6 +722,7 @@ pub async fn apply<T: Txn>(
         "curtain.defaults" => defaults(&mut run, &document).await,
         "curtain.draw" => draw(&mut run, &document, args).await,
         "curtain.embed" => embed(&mut run, &document, args).await,
+        "curtain.face" => face(&mut run, &document, args).await,
         "curtain.retype" | "curtain.delete" => delegate(&mut run, &document, context, args).await,
         "curtain.grid.add"
         | "curtain.grid.remove"
@@ -686,9 +776,13 @@ async fn create_type<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args
     if run.current(&id).await?.is_some() {
         return Ok(Err("That element already exists.".to_owned()));
     }
-    let made = new_curtain_type(id, &name, &spec, &context.categories)
-        .map_err(why)
-        .and_then(|ty| listed(ty, context));
+    let made = if args.sloped.unwrap_or(false) {
+        new_glazing_type(id, &name, &spec, &context.categories)
+    } else {
+        new_curtain_type(id, &name, &spec, &context.categories)
+    }
+    .map_err(why)
+    .and_then(|ty| listed(ty, context));
     let ty = match made {
         Ok(ty) => ty,
         Err(refusal) => return Ok(Err(refusal)),
@@ -713,21 +807,33 @@ async fn set_spec<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -
         Ok(sent) => sent,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    let ty = match curtain_type(run.txn, run.project, run.document, context, &id).await? {
+    let ty = match grid_type(run.txn, run.project, run.document, context, &id).await? {
         Ok(ty) => ty,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    let changed = match with_spec(ty, &spec) {
+    let changed = match if is_glazing_type(&ty) {
+        with_glazing_spec(ty, &spec)
+    } else {
+        with_spec(ty, &spec)
+    } {
         Ok(changed) => changed,
         Err(e) => return Ok(Err(why(e))),
     };
     run.put_claimed(&changed.to_record(run.document)).await
 }
 
-/// Each default curtain wall type the document lacks: none of its ID is in the document and no
-/// curtain wall type of the document has its name. None lacking writes nothing, which is no step.
+/// Each default curtain wall type and sloped glazing type the document lacks: none of its ID is in
+/// the document and no type of its category in the document has its name. None lacking writes
+/// nothing, which is no step.
 async fn defaults<T: Txn>(run: &mut Run<'_, T>, context: &Context) -> Answer {
-    let defaults = match default_curtains() {
+    let defaults = match default_curtains().and_then(|walls| {
+        let glazing = default_glazing()?;
+        Ok(walls
+            .into_iter()
+            .map(|d| (CURTAIN_WALLS, d))
+            .chain(glazing.into_iter().map(|d| (ROOFS, d)))
+            .collect::<Vec<_>>())
+    }) {
         Ok(defaults) => defaults,
         Err(e) => return Ok(Err(why(e))),
     };
@@ -736,17 +842,21 @@ async fn defaults<T: Txn>(run: &mut Run<'_, T>, context: &Context) -> Answer {
         Err(refusal) => return Ok(Err(refusal)),
     };
     let mut made = Vec::new();
-    for default in defaults {
+    for (category, default) in defaults {
         let named = types
-            .in_category(CURTAIN_WALLS)
+            .in_category(category)
             .iter()
             .any(|other| other.name() == default.name);
         if named || run.current(&default.id).await?.is_some() {
             continue;
         }
-        let ty = new_curtain_type(default.id, default.name, &default.spec, &context.categories)
-            .map_err(why)
-            .and_then(|ty| listed(ty, context));
+        let ty = if category == ROOFS {
+            new_glazing_type(default.id, default.name, &default.spec, &context.categories)
+        } else {
+            new_curtain_type(default.id, default.name, &default.spec, &context.categories)
+        }
+        .map_err(why)
+        .and_then(|ty| listed(ty, context));
         let ty = match ty {
             Ok(ty) => ty,
             Err(refusal) => return Ok(Err(refusal)),
@@ -993,6 +1103,53 @@ async fn embed<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> A
     create(run, &record).await
 }
 
+/// `curtain.face`: a curtain system on a face of a layered wall, covering it (CON-A4-F6-P2). It
+/// stands on its host's level, hosted on that side as an embedded curtain wall is, and cuts
+/// nothing, so nothing of its host's fit is asked.
+async fn face<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> Answer {
+    let (id, name, ty) = match new_of(run, context, &args).await? {
+        Ok(found) => found,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let host_id = match need(args.host.clone(), "a wall to stand on") {
+        Ok(host) => host,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let host = match hosting::host_for(
+        run.txn,
+        run.project,
+        run.document,
+        &host_id,
+        Which::Role(args.side.as_deref().unwrap_or("exterior")),
+        "a curtain system",
+    )
+    .await?
+    {
+        Ok(host) => host,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let recipe = match system_recipe(&Edits::new()) {
+        Ok(recipe) => recipe,
+        Err(e) => return Ok(Err(format!("{name}: {e}"))),
+    };
+    let mut record = new_record(&id, run.document, &name, &ty, recipe);
+    match base_of(&host.record) {
+        Ok(base) => write_base(&mut record.props, base.as_ref()),
+        Err(e) => return Ok(Err(why(e))),
+    }
+    placing::write(
+        &mut record,
+        &host_id,
+        &host.face,
+        Length::from_steps(0),
+        Length::from_steps(0),
+    );
+    if let Err(refusal) = buildable(run, &record).await? {
+        return Ok(Err(refusal));
+    }
+    create(run, &record).await
+}
+
 /// The grid and panel commands: the wall's edits changed by construct-curtain's own edit, checked
 /// as the builders take it, and written.
 async fn change_grid<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
@@ -1092,11 +1249,14 @@ struct GenericArgs {
     category: Option<CategoryId>,
 }
 
-/// Whether a record is a curtain wall type: of the curtain walls category, holding its grid and
-/// parts in its block.
+/// Whether a record is a curtain wall type or a sloped glazing type: of the curtain walls or the
+/// roofs category, holding its grid and parts in its block.
 fn is_curtain_type(record: &Element) -> bool {
     record.kind == TYPE_KIND
-        && records::stored_category(record) == Some(CURTAIN_WALLS)
+        && matches!(
+            records::stored_category(record),
+            Some(CURTAIN_WALLS | ROOFS)
+        )
         && record
             .props
             .contains_key(&format!("{SYSTEM_KEY_PREFIX}{}", construct_curtain::OWNER))
@@ -1177,17 +1337,24 @@ pub async fn generic_rules<T: Txn>(
 /// # Errors
 /// None for this fixed data; construct-curtain checks each value, in its words.
 pub fn default_type_args() -> Result<Vec<Json>, String> {
-    Ok(default_curtains()
-        .map_err(why)?
+    let walls = default_curtains().map_err(why)?;
+    let glazing = default_glazing().map_err(why)?;
+    Ok(walls
         .iter()
         .map(|d| json!({ "type": d.id.as_str(), "name": d.name, "spec": spec_args(&d.spec) }))
+        .chain(glazing.iter().map(|d| {
+            json!({ "type": d.id.as_str(), "name": d.name, "spec": spec_args(&d.spec),
+                    "sloped": true })
+        }))
         .collect())
 }
 
-/// A document's curtain wall types, as the page lists them for its curtain wall tool.
+/// A document's curtain wall types and sloped glazing types, as the page lists them for its curtain
+/// wall and sloped glazing tools.
 #[derive(Serialize, Debug)]
 pub struct CurtainTypesView {
-    /// Every type of the curtain walls category with its grid and parts, by name, then ID.
+    /// Every type of the curtain walls category with its grid and parts, and every sloped glazing
+    /// type, by name, then ID.
     pub types: Vec<CurtainTypeView>,
     /// The materials a panel or a mullion may be made of, each with the colours a view draws it
     /// in.
@@ -1196,7 +1363,7 @@ pub struct CurtainTypesView {
     pub defaults: Vec<Json>,
 }
 
-/// One curtain wall type.
+/// One curtain wall type, or one sloped glazing type.
 #[derive(Serialize, Debug)]
 pub struct CurtainTypeView {
     /// Its ID.
@@ -1205,6 +1372,8 @@ pub struct CurtainTypeView {
     pub name: String,
     /// Its grid and parts, as [`spec_args`] gives them.
     pub spec: Json,
+    /// Whether it is a sloped glazing type, a roof type (CON-A4-F6-P2).
+    pub sloped: bool,
 }
 
 /// A document's curtain wall types as they are now, the materials (construct-materials' default
@@ -1232,7 +1401,7 @@ pub async fn read_curtain_types<R: Reader>(
         Ok(types) => types,
         Err(e) => return Ok(Err(why(e))),
     };
-    let mut listed: Vec<CurtainTypeView> = types
+    let walls = types
         .in_category(CURTAIN_WALLS)
         .into_iter()
         .filter_map(|ty| {
@@ -1241,9 +1410,19 @@ pub async fn read_curtain_types<R: Reader>(
                 id: ty.id().to_string(),
                 name: ty.name().to_owned(),
                 spec: spec_args(&spec),
+                sloped: false,
             })
+        });
+    let sloped = types.in_category(ROOFS).into_iter().filter_map(|ty| {
+        let spec = glazing_spec_of(ty).ok()?;
+        Some(CurtainTypeView {
+            id: ty.id().to_string(),
+            name: ty.name().to_owned(),
+            spec: spec_args(&spec),
+            sloped: true,
         })
-        .collect();
+    });
+    let mut listed: Vec<CurtainTypeView> = walls.chain(sloped).collect();
     listed.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
     let defaults = match default_type_args() {
         Ok(defaults) => defaults,
@@ -1267,12 +1446,13 @@ pub struct Seat {
     /// starts for its length).
     pub recipe: Recipe,
     /// What it cuts in its host: where the opening is in the host's frame, and its recipe
-    /// (`opening.wall`).
-    pub cut: (Placement, Recipe),
+    /// (`opening.wall`); none for a curtain system on a face, which cuts nothing.
+    pub cut: Option<(Placement, Recipe)>,
 }
 
 /// The seat of the curtain wall `record`, whose filled recipe is `filled`: none for a curtain wall
-/// that is not embedded. The inner error is why it cannot be seated, in words.
+/// that is neither embedded nor a curtain system on a face. The inner error is why it cannot be
+/// seated, in words.
 ///
 /// # Errors
 /// A store error.
@@ -1283,7 +1463,7 @@ pub async fn read_seat<R: Reader>(
     record: &Element,
     filled: &Recipe,
 ) -> Result<Result<Option<Seat>, String>, StoreError> {
-    if !construct_curtain::is_embedded(filled) {
+    if !construct_curtain::is_embedded(filled) && !construct_curtain::is_system(filled) {
         return Ok(Ok(None));
     }
     let hosting = match placing::read(record) {
@@ -1320,7 +1500,8 @@ pub async fn read_seat<R: Reader>(
         Err(e) => return Ok(Err(e.message)),
     };
     let cut = match placing::cut_of(&edition, &host, &host_recipe, record, filled, &hosting) {
-        Ok(Some(cut)) => cut,
+        Ok(Some(cut)) => Some(cut),
+        Ok(None) if construct_curtain::is_system(filled) => None,
         Ok(None) => return Ok(Err("it cuts no opening".to_owned())),
         Err(e) => return Ok(Err(e.message)),
     };

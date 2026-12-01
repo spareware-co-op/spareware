@@ -25,7 +25,9 @@
 //! Faces' roles ([`RoofPlan::roles`]): a flat roof's `top`, `bottom`, `face.<k>` between layer
 //! `k - 1` and layer `k`, and `side.<edge ID>` for each edge's eaves or verge; a sloped roof names
 //! each slope by the edge it rises from, `top.<edge>`, `bottom.<edge>` and `face.<k>.<edge>`,
-//! and `side.<edge ID>` for every edge.
+//! and `side.<edge ID>` for every edge. Sloped glazing (its filled recipe holds `glazing`,
+//! CON-A4-F6-P2, [`crate::glazing`]) lists its panels and mullions as its layers, each a `unite`
+//! of flat pieces, and names no face between two of them.
 //!
 //! Depends on construct-model (the recipe) and [`crate::floor_plan`] (a corner of a loop). Nothing
 //! here is interim.
@@ -134,8 +136,12 @@ pub struct RoofPlan {
     pub slopes: Vec<String>,
     /// The eaves outline, anticlockwise from above.
     pub outline: Vec<PlanCorner>,
-    /// The layers from the top face down.
+    /// The layers from the top face down; sloped glazing's panels and mullions, each a layer of
+    /// its own.
     pub layers: Vec<RoofLayer>,
+    /// Whether it is sloped glazing (CON-A4-F6-P2: its filled recipe holds `glazing`): its faces
+    /// are named as a roof's, with no face between layers.
+    pub glazed: bool,
 }
 
 impl RoofPlan {
@@ -206,6 +212,7 @@ impl RoofPlan {
             slopes,
             outline,
             layers,
+            glazed: args.contains_key("glazing"),
         })
     }
 
@@ -213,17 +220,19 @@ impl RoofPlan {
     #[must_use]
     pub fn roles(&self) -> Vec<String> {
         let mut roles = Vec::new();
+        // Sloped glazing's layers are its panels and mullions: no face between two is named.
+        let between = if self.glazed { 1 } else { self.layers.len() };
         if self.slopes.is_empty() {
             roles.push("top".to_owned());
             roles.push("bottom".to_owned());
-            for k in 1..self.layers.len() {
+            for k in 1..between {
                 roles.push(format!("face.{k}"));
             }
         }
         for edge in &self.slopes {
             roles.push(format!("top.{edge}"));
             roles.push(format!("bottom.{edge}"));
-            for k in 1..self.layers.len() {
+            for k in 1..between {
                 roles.push(format!("face.{k}.{edge}"));
             }
         }

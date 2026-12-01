@@ -90,6 +90,10 @@ construct-families = { path = "../crates/construct-families" }
 construct-dimensions = { path = "../crates/construct-dimensions" }
 # Whole numbers of any size, for the suite's curved wall bounds worked out exactly.
 num-bigint = "=0.4.8"              # MIT OR Apache-2.0
+# A sloped glazing type and the roof it glazes, for the suite's sloped glazing (CON-A4-F6-P2).
+# This repository's own, Apache-2.0.
+construct-curtain = { path = "../crates/construct-curtain" }
+construct-roofs = { path = "../crates/construct-roofs" }
 chrono = "=0.4.45"                 # MIT OR Apache-2.0
 openidconnect = { version = "=4.0.1", default-features = false }   # MIT
 reqwest = { version = "=0.13.1", default-features = false, features = ["rustls", "cookies", "json"] }  # MIT OR Apache-2.0

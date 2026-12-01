@@ -615,21 +615,42 @@ fn lifted(p: [i64; 3], z: i64) -> Result<[i64; 3], RoofError> {
 /// # Errors
 /// [`RoofError::OutOfRange`] for a corner beyond the kernel's grid; [`RoofError::TooShallow`] for
 /// a gable whose ridge, on a face, leaves the span between its eaves.
+pub fn shape(roof: &Roof, layers: &Layers) -> Result<Shape, RoofError> {
+    shape_of(roof, Some(layers))
+}
+
+/// The shape of `roof` with no layers: its form, eaves outline, ridge, planes, lines and areas,
+/// each of its bottom face (the face that crosses every footprint edge at its base), and no solid.
+/// What a roof whose type has no layers is laid on: sloped glazing, each of whose planes carries a
+/// curtain grid (construct-curtain's `face`, CON-A4-F6-P2).
+///
+/// # Errors
+/// As [`shape`].
+pub fn bottom_shape(roof: &Roof) -> Result<Shape, RoofError> {
+    shape_of(roof, None)
+}
+
+/// [`shape`] with `layers`, or [`bottom_shape`] with none: the top face is then the bottom face.
 #[allow(
     clippy::too_many_lines,
     reason = "every form's layers, planes and readings, worked in the one order the module header gives"
 )]
-pub fn shape(roof: &Roof, layers: &Layers) -> Result<Shape, RoofError> {
+fn shape_of(roof: &Roof, layers: Option<&Layers>) -> Result<Shape, RoofError> {
     let plan = Plan::of(roof)?;
     let slope = match (&plan.sloped, &plan.solved) {
         (Some(sloped), _) => Some(sloped.slope),
         (_, Some(solved)) => Some(solved.slope),
         _ => None,
     };
-    let faces = uprights(layers, slope)?;
-    let far_faces = match plan.sloped.as_ref().and_then(|s| s.far) {
-        Some(far) => uprights(layers, Some(far))?,
-        None => faces.clone(),
+    let bottom = || vec![Length::from_steps(0)];
+    let faces = match layers {
+        Some(layers) => uprights(layers, slope)?,
+        None => bottom(),
+    };
+    let far_faces = match (layers, plan.sloped.as_ref().and_then(|s| s.far)) {
+        (Some(layers), Some(far)) => uprights(layers, Some(far))?,
+        (None, _) => bottom(),
+        (Some(_), None) => faces.clone(),
     };
     let eaves = roof.form().eaves();
     let mut solids = Vec::new();

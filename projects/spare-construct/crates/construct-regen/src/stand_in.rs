@@ -583,7 +583,8 @@ fn roof(recipe: &Recipe) -> Result<Built, GeometryError> {
         rounded |= !(a && b);
         outline.push([x, y]);
     }
-    let (mesh, parts, deviation) = if plan.slopes.is_empty() {
+    // Sloped glazing on a flat roof is its panels and mullions, drawn as a sloped roof's pieces.
+    let (mesh, parts, deviation) = if plan.slopes.is_empty() && !plan.glazed {
         let (mesh, parts) = flat_layers(&plan, min, max, &outline, &mut rounded)?;
         let upright = plan.outline.len() == 4
             && plan
