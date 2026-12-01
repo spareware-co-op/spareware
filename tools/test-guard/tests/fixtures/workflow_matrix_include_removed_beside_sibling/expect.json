@@ -1,0 +1,12 @@
+{
+  "exit": 1,
+  "rules": [
+    "workflow-matrix-narrowed"
+  ],
+  "says": [
+    "windows-latest"
+  ],
+  "says_not": [
+    "'os': 'ubuntu-latest'"
+  ]
+}

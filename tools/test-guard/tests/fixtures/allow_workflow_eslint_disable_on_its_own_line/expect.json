@@ -1,0 +1,9 @@
+{
+  "exit": 1,
+  "rules": [
+    "allow-grown"
+  ],
+  "says": [
+    "eslint-disable-next-line"
+  ]
+}

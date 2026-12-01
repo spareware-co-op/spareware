@@ -1,0 +1,2 @@
+[lints.rust]
+unused = { level = "allow", priority = 1 }

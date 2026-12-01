@@ -1,0 +1,2 @@
+[lints.rust]
+unused = "warn"

@@ -1,0 +1,16 @@
+{
+  "exit": 1,
+  "rules": [
+    "workflow-check-removed"
+  ],
+  "says": [
+    "ctest -E a -E b",
+    "gained `-E`"
+  ],
+  "says_not": [
+    "install -g",
+    "-p two",
+    "grep -E",
+    "test(b)"
+  ]
+}

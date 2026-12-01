@@ -1,0 +1,9 @@
+{
+  "exit": 1,
+  "rules": [
+    "test-removed"
+  ],
+  "says": [
+    "`test_also_adds` is gone"
+  ]
+}

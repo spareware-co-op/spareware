@@ -28,6 +28,7 @@ server = [
     "dep:construct-schedules",
     "dep:construct-sheets",
     "dep:construct-text",
+    "dep:tokio",
 ]
 
 [dependencies]
@@ -104,15 +105,22 @@ hex = "0.4.3"
 # A curved wall's angles in fixed point, as construct-dimensions' `trig` takes them (src/arc).
 # MIT OR Apache-2.0; the version the workspace already locks.
 num-bigint = "=0.4.8"
+# Floor division of those integers (src/arc/exact.rs `of_distance`): a plain division rounds
+# towards zero. MIT OR Apache-2.0; the version the workspace already locks (construct-walls pins
+# the same).
+num-integer = "=0.1.47"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+# The lock that gives each project one regeneration pass at a time (src/turns.rs); kit-sync's
+# orderers already run on it. Only its sync part. MIT.
+tokio = { version = "1.54.1", features = ["sync"], optional = true }
 
 [dev-dependencies]
 # Fuzz harnesses: see kit-store's tests/fuzz_keys.rs. MIT.
 bolero = "0.13.7"
 construct-regen = { path = ".", features = ["server"] }
 kit-store = { path = "../../../kit/crates/kit-store", features = ["memory"] }
-tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
+tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "sync"] }
 
 [lints.rust]
 unsafe_code = "forbid"
