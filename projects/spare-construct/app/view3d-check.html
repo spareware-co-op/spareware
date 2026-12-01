@@ -11,6 +11,10 @@
   draws part by part and the view joins into one item for each paint. The shapes of the first cases are
   real: built by app/pkg from the seed's recipes. Serve the repository's root with any static server (for
   example `python -m http.server` there) and open projects/spare-construct/app/view3d-check.html.
+  The last cases (piece A118) read the same elements as the whole model by cell, from a server of this page's own
+  (core/view3d/whole.js: the cells, then the elements' displays by their hashes, each level at its height), put them in the
+  store as they arrive, and compare the pixels with the same elements put in at once; the store must hold the same items,
+  corners and bytes.
   The page ends with PASS or FAIL (`window.passed`, `window.failures`, and the page's title): it fails on
   any pixel that differs, with the library's per-frame sort off in both views (why, in compare.js); each
   case is also drawn with the sort on, as the page draws: a pixel may then differ from the reference's only where
@@ -42,6 +46,7 @@ import init, { build } from './pkg/construct_shapes.js';
 import { elementMeshes } from './view3d.js';
 import { measure } from './core/view3d/measure.js';
 import { referenceView as before, storeOrder, outsideTies } from './core/view3d/compare.js';
+import { createWhole, pieceFor } from './core/view3d/whole.js';
 
 await init();
 
@@ -289,12 +294,97 @@ for (const [label, pieces, target, how = {}] of cases) {
   results.push(r);
   lines.push(JSON.stringify(r));
 }
+// The whole model as the model feeder brings it (piece A118): the same elements read by cell from a server of
+// this page's own (the cells route's and the displays route's answers, worked out from the pieces and sent
+// through JSON as the real ones are), standing at their levels' heights, put in the store as they arrive, and
+// drawn; against the same elements put in at once with each one's height added by hand. Every pixel must be
+// equal, and the store must hold the same items, corners and bytes.
+{
+  const CELL = 5000;
+  const stored = (mm) => `length:q0:${Math.round(mm * 6400)}`;
+  const mmOf = (text) => Number(text.split(':').pop()) / 6400;
+  const heights = { 1: 0, 2: 3000 };
+  const model = async (label, elements, target) => {
+    // What the server would hold: each element's row (kind, level, height, seat, body, display by hash), its cells.
+    const rows = new Map();
+    const displays = new Map();
+    for (const { el, shape } of elements) {
+      const hash = `d-${shape.body}`;
+      displays.set(hash, JSON.stringify(shape.displays[0]));
+      const { min, max } = shape.bounds;
+      const cells = [];
+      for (let x = Math.floor((el.placement.x + min[0]) / CELL); x <= Math.floor((el.placement.x + max[0]) / CELL); x += 1) {
+        for (let y = Math.floor((el.placement.y + min[1]) / CELL); y <= Math.floor((el.placement.y + max[1]) / CELL); y += 1) cells.push([x, y]);
+      }
+      rows.set(el.id, { cells, listed: { id: el.id, kind: el.kind, level: String(el.level), elevation: stored(heights[el.level]), placement: el.placement,
+        seated: true, body: shape.body, bounds: shape.bounds, displays: [{ lod: 0, deviation: 0, id: hash }] } });
+    }
+    const base = '/api/projects/p/models/m';
+    const answers = { occupied: 0, cells: 0, displays: 0, groups: [] };
+    const get = async (path) => {
+      await Promise.resolve();
+      if (path === `${base}/cells/occupied`) {
+        answers.occupied += 1;
+        const seen = new Set([...rows.values()].flatMap((row) => row.cells.map((cell) => cell.join(':'))));
+        return JSON.parse(JSON.stringify({ through: 1, cells: [...seen].map((cell) => cell.split(':').map(Number)) }));
+      }
+      if (path.startsWith(`${base}/cells?cells=`)) {
+        const wanted = path.split('=')[1].split(',');
+        answers.cells += 1;
+        answers.groups.push(wanted.length);
+        const asked = new Set(wanted);
+        const found = [...rows.values()].filter((row) => row.cells.some((cell) => asked.has(cell.join(':')))).map((row) => row.listed).sort((a, b) => (a.id < b.id ? -1 : 1));
+        return JSON.parse(JSON.stringify({ through: 1, elements: found }));
+      }
+      if (path.startsWith(`${base}/displays?hashes=`)) {
+        // The batch route: one object, each display under its hash.
+        const hashes = path.split('=')[1].split(',');
+        answers.displays += hashes.length;
+        return { found: Object.fromEntries(hashes.map((hash) => [hash, JSON.parse(displays.get(hash))])), missing: [] };
+      }
+      throw new Error(`the page's own server has no ${path}`);
+    };
+    const whole = createWhole({ get, make: (entry) => pieceFor(entry, mmOf), changed: () => {} });
+    const direct = stage(elementMeshes, `${label}: put in at once`, target);
+    const fed = stage(elementMeshes, `${label}: read by cell`, target);
+    const lifted = elements.map((piece) => ({ ...piece, el: { ...piece.el, placement: { ...piece.el.placement, z: piece.el.placement.z + heights[piece.el.level] } } }));
+    direct.view.update(lifted);
+    const t0 = performance.now();
+    // As the feeder does: what has come is put in as it comes (here, once the cells and their displays are all in).
+    await whole.load(base);
+    const readMs = performance.now() - t0;
+    fed.view.store.putMany([...whole.pieces.values()], 'model');
+    const shoot = (view) => {
+      for (const batch of view.view.group.children) if (batch.isBatchedMesh) batch.sortObjects = false;
+      view.renderer.render(view.scene, view.camera);
+      const pixels = new Uint8Array(W * H * 4);
+      view.gl.readPixels(0, 0, W, H, view.gl.RGBA, view.gl.UNSIGNED_BYTE, pixels);
+      return { pixels, held: held(view.view, view.renderer) };
+    };
+    const a = shoot(direct);
+    const b = shoot(fed);
+    const d = diff(a.pixels, b.pixels);
+    // Something is drawn: the pixels that are not the view's background (its first pixel).
+    let drawn = 0;
+    for (let i = 0; i < a.pixels.length; i += 4) if (a.pixels[i] !== a.pixels[0] || a.pixels[i + 1] !== a.pixels[1] || a.pixels[i + 2] !== a.pixels[2]) drawn += 1;
+    return { label, drawn_pixels: drawn, elements: elements.length, pieces: whole.pieces.size, requests: whole.stats().requests, groups: answers.groups, displays_fetched: answers.displays,
+      read_ms: +readMs.toFixed(1), failed: whole.stats().failed, pixels_differing: d.differ, largest_difference: d.most, differing_at: d.where,
+      direct_held: a.held, fed_held: b.held, pixels: W * H };
+  };
+  for (const r of [
+    await model('The whole model by cell: both levels of Example model 1 (each level at its height)', wholeExample(), { camera: [-6000, 14000, 20000], look: [6000, 1500, 4000] }),
+    await model('The whole model by cell: a block of 800 elements (more cells than one request takes)', block(10), { camera: [-40000, 120000, 200000], look: [70000, 0, 50000] }),
+  ]) {
+    results.push(r);
+    lines.push(JSON.stringify(r));
+  }
+}
 // The verdict: every pixel of every case equal to the view before the store (with the sort off, see
 // core/view3d/compare.js), also after one wall moved; and at 50 km the store's picture closer to the block
 // at zero than the view before the store's. Any other difference fails the page.
 const failures = [];
 for (const r of results) {
-  if (r.pixels_differing !== undefined && (r.pixels_differing > 0 || r.moved.pixels_differing > 0)) {
+  if (r.pixels_differing !== undefined && r.moved && (r.pixels_differing > 0 || r.moved.pixels_differing > 0)) {
     failures.push(`${r.label}: ${r.pixels_differing} pixels differ, ${r.moved.pixels_differing} after one wall moved`);
   }
   for (const [what, sorted] of r.sorted ? [['', r.sorted], [' after one wall moved', r.moved.sorted]] : []) {
@@ -303,6 +393,13 @@ for (const r of results) {
   if (r.store_pixels_differing !== undefined && r.store_pixels_differing >= r.before_pixels_differing) {
     failures.push(`${r.label}: the store differs in ${r.store_pixels_differing} pixels, the view before the store in ${r.before_pixels_differing}`);
   }
+}
+for (const r of results) {
+  if (r.fed_held === undefined) continue;
+  if (r.pieces !== r.elements || r.failed > 0) failures.push(`${r.label}: ${r.pieces} of ${r.elements} elements came, ${r.failed} failed`);
+  if (r.pixels_differing > 0) failures.push(`${r.label}: ${r.pixels_differing} pixels differ from the same elements put in at once`);
+  if (r.drawn_pixels < 1000) failures.push(`${r.label}: only ${r.drawn_pixels} pixels are drawn at all, so equal pictures prove nothing`);
+  if (JSON.stringify(r.fed_held) !== JSON.stringify(r.direct_held)) failures.push(`${r.label}: the store holds ${JSON.stringify(r.fed_held)} where the same elements put in at once hold ${JSON.stringify(r.direct_held)}`);
 }
 window.results = results;
 window.passed = failures.length === 0;

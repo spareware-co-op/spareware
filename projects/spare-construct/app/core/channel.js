@@ -110,6 +110,7 @@ function apply(entry, sent, got) {
   const fresh = entry.seq > C.head;
   C.head = Math.max(C.head, entry.seq);
   if (entry.cmd === 'document.checkpoint') {
+    for (const hook of entries('checkpoints')) hook.checkpoint(entry); // what each keeper of the server's builds does with it
     compareCheckpoint(entry);
     return;
   }
