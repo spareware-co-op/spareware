@@ -56,7 +56,7 @@ use construct_styles::Scale;
 use construct_views::{CutLine, Side};
 use engine_geometry::value::engine::Engine;
 
-use crate::plan::{Defaults, Drawn, PlanCrop, Skipped, ToDraw, crop_strokes};
+use crate::plan::{Defaults, Drawn, PlanCrop, Skipped, ToDraw, crop_strokes, unhatched};
 
 /// What a section or an elevation is drawn from.
 #[derive(Clone, Copy, Debug)]
@@ -264,6 +264,7 @@ pub(crate) fn draw<E: Engine + Send + 'static>(
     let drawing = section(&view, &parts).map_err(|e| e.to_string())?;
     let datums: Vec<Datum> = ask.datums.iter().map(datum_of).collect();
     let mut pic = picture(&drawing, styles, ask.scale).map_err(|e| e.to_string())?;
+    skipped.extend(unhatched(&pic));
     // The view's width: between its line's two ends, at every height the drawing reaches.
     let filled = frame(&view, &drawing, &datums).map_err(|e| e.to_string())?;
     if let Some(filled) = filled

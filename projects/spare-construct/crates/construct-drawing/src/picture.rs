@@ -79,9 +79,39 @@ pub struct Solid {
     pub opacity: u8,
     /// The region: its outline anticlockwise and its holes clockwise, in view coordinates.
     pub loops: Vec<Vec<ViewPoint>>,
-    /// The crop outline that cuts it, once the picture has been cropped ([`crate::crop::clip`]): a
-    /// filled area cannot be cut exactly here, so the output draws it inside that outline.
-    pub crop: Option<Vec<ViewPoint>>,
+    /// The crop outlines that cut it, in the order the clips were made ([`crate::crop::clip`] adds
+    /// one each time it is called): a filled area cannot be cut exactly here, so the output draws
+    /// it inside all of them at once (their intersection). Empty: not cropped.
+    pub crops: Vec<Vec<ViewPoint>>,
+}
+
+/// A merged region whose hatch was refused for its size: the picture draws its outline and no
+/// hatch, so one fine pattern over a very large region does not stop the whole picture (chapter
+/// 14.6 of the geometry architecture: a limit is never silent, so it is reported here).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unhatched {
+    /// The region's material.
+    pub material: MaterialId,
+    /// The name of the pattern that was refused.
+    pub pattern: String,
+    /// The lines the hatch would have drawn (as far as it was counted).
+    pub lines: u64,
+    /// The most a hatch may draw.
+    pub most: u64,
+}
+
+impl Unhatched {
+    /// What a person is told, in words.
+    #[must_use]
+    pub fn words(&self) -> String {
+        format!(
+            "the {} fill of material {} would draw {} lines, past the {} a hatch may draw: its regions are outlined without it (use a coarser pattern or a smaller scale)",
+            self.pattern,
+            self.material.as_str(),
+            self.lines,
+            self.most
+        )
+    }
 }
 
 /// A drawing ready to print at one scale.
@@ -93,6 +123,9 @@ pub struct Picture {
     pub solids: Vec<Solid>,
     /// The hatches, drawn over the solid fills, in the order of the merged regions.
     pub hatches: Vec<Hatch>,
+    /// The regions left unhatched because their pattern would draw more lines than a hatch may
+    /// ([`crate::hatch::MOST_HATCH_LINES`]): each is still outlined, and a caller tells the person.
+    pub unhatched: Vec<Unhatched>,
     /// The lines, drawn over the hatches: the merged outlines, then the other lines in the
     /// drawing's order.
     pub strokes: Vec<Stroke>,
@@ -237,6 +270,8 @@ enum Filled {
     Solid(Solid),
     /// The pattern's lines.
     Hatch(Hatch),
+    /// The pattern would draw more lines than a hatch may: the region is left unhatched.
+    Unhatched(Unhatched),
 }
 
 /// The fill of one merged region: the view's fill for its category where it has one, else its
@@ -283,10 +318,24 @@ fn filled(
             colour,
             opacity,
             loops: region.loops.clone(),
-            crop: None,
+            crops: Vec::new(),
         }));
     }
-    let lines = hatch(&region.loops, pattern, scale)?;
+    // A hatch past its budget is not drawn, and the picture is not lost for it: the region keeps
+    // its outline (the strokes are made apart from the hatch) and the picture says what was left
+    // unhatched. Any other refusal stops the picture, as before.
+    let lines = match hatch(&region.loops, pattern, scale) {
+        Ok(lines) => lines,
+        Err(DrawingError::Budget { lines, most }) => {
+            return Ok(Filled::Unhatched(Unhatched {
+                material: id.clone(),
+                pattern: fill.to_owned(),
+                lines,
+                most,
+            }));
+        }
+        Err(other) => return Err(other),
+    };
     if lines.is_empty() {
         return Ok(Filled::Nothing);
     }
@@ -309,22 +358,32 @@ fn filled(
 ///
 /// [`DrawingError::NoMaterial`] for a region whose material `styles` does not hold,
 /// [`DrawingError::NoFillPattern`] for a material whose cut fill names no pattern there, what
-/// [`crate::pens::style`] refuses, and the errors of [`merge`] and [`hatch`].
+/// [`crate::pens::style`] refuses, [`DrawingError::Style`] for a fill pattern whose pen the
+/// project's pens do not have (or for standard patterns that were not all read), and the errors of [`merge`] and [`hatch`] (but a hatch past its
+/// budget is not one: that region is left in [`Picture::unhatched`]).
 pub fn picture(
     drawing: &Drawing,
     styles: Styles<'_>,
     scale: Scale,
 ) -> Result<Picture, DrawingError> {
+    // The patterns' pens are checked where the table meets the pens, before any region is hatched:
+    // a pattern with a pen the project does not have is refused by name, used or not.
+    styles
+        .fills
+        .check(&styles.lines.model_pens)
+        .map_err(|why| DrawingError::Style(why.to_string()))?;
     let left = shown(drawing, styles)?;
     let drawing = left.as_ref().unwrap_or(drawing);
     let merged = merged_regions(drawing, styles)?;
     let mut hatches = Vec::new();
     let mut solids = Vec::new();
+    let mut unhatched = Vec::new();
     for region in &merged {
         match filled(styles, region, scale)? {
             Filled::Nothing => {}
             Filled::Solid(solid) => solids.push(solid),
             Filled::Hatch(hatch) => hatches.push(hatch),
+            Filled::Unhatched(left) => unhatched.push(left),
         }
     }
     // The outlines, heaviest pen first, then in the drawing's order: where two lie on one another
@@ -379,6 +438,7 @@ pub fn picture(
         scale,
         solids,
         hatches,
+        unhatched,
         strokes,
         over: Over::none(),
     })

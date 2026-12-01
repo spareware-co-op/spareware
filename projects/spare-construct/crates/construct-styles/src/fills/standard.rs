@@ -5,8 +5,12 @@
 //! same reader and the same checks as a project's own pattern.
 //!
 //! The files are written by hand in a readable spelling; they are read, never compared byte for
-//! byte. A file that cannot be read is left out of the set, and [`failures`] says which and why
-//! (the crate's tests fail on any), so a faulty file never stops a program.
+//! byte. A file that cannot be read is left out of the set, so a faulty file never panics a
+//! program, but it is never left out silently: `build.rs` stops the build on a file that is not
+//! JSON or that repeats another's ID or name, [`failures`] says which and why for anything the
+//! build cannot see (the crate's tests fail on any), and [`crate::FillPatternTable::check`]
+//! refuses the whole table with those words, which a picture asks before it draws and the server
+//! asks as it starts.
 
 use crate::fills::pattern::FillPattern;
 use std::sync::OnceLock;
@@ -21,10 +25,10 @@ struct Loaded {
     failures: Vec<String>,
 }
 
-fn load() -> Loaded {
+fn read(files: &[(&str, &str)]) -> Loaded {
     let mut patterns: Vec<FillPattern> = Vec::new();
     let mut failures = Vec::new();
-    for (file, text) in STANDARD_FILES {
+    for (file, text) in files {
         match serde_json::from_str::<FillPattern>(text) {
             Ok(pattern) if pattern.id.0 > LAST_STANDARD_ID || pattern.id.0 == 0 => {
                 failures.push(format!(
@@ -52,9 +56,17 @@ fn load() -> Loaded {
     Loaded { patterns, failures }
 }
 
+/// What reading `files` (each a name and its text, as `build.rs` lists them) as a standard set
+/// would leave out, each with why: a file that is not a valid pattern, whose ID is not from 1 to
+/// 999 or is another's, or whose name is another's. Empty when the set is sound.
+#[must_use]
+pub fn failures_of(files: &[(&str, &str)]) -> Vec<String> {
+    read(files).failures
+}
+
 fn loaded() -> &'static Loaded {
     static LOADED: OnceLock<Loaded> = OnceLock::new();
-    LOADED.get_or_init(load)
+    LOADED.get_or_init(|| read(STANDARD_FILES))
 }
 
 /// The standard patterns, in order of ID.

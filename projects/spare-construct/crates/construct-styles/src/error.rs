@@ -91,6 +91,15 @@ pub enum StyleError {
     },
     /// A changed pattern would be of the other kind.
     FillKindChanged,
+    /// A fill pattern prints with a pen the project's pens do not have.
+    NoSuchFillPen {
+        /// The pattern's name.
+        name: String,
+        /// Its pen.
+        pen: u16,
+    },
+    /// Standard fill pattern files that could not be read as the standard set, each with why.
+    BadStandardFills(String),
     /// More patterns than the project may add.
     TooManyPatterns,
     /// The stored form is not a valid table: the reason as the JSON reader gave it.
@@ -157,6 +166,15 @@ impl fmt::Display for StyleError {
             Self::NoSuchFill { id } => write!(f, "there is no fill pattern {id}"),
             Self::FillKindChanged => {
                 f.write_str("a fill pattern cannot change between drafting and model")
+            }
+            Self::NoSuchFillPen { name, pen } => {
+                write!(
+                    f,
+                    "the fill pattern {name:?} prints with pen {pen}, which the project's pens do not have"
+                )
+            }
+            Self::BadStandardFills(why) => {
+                write!(f, "the standard fill patterns are not sound: {why}")
             }
             Self::TooManyPatterns => f.write_str("too many fill patterns"),
             Self::Format(why) => write!(f, "not a valid stored form: {why}"),

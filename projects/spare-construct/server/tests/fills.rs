@@ -86,3 +86,10 @@ async fn the_fill_patterns_are_read_behind_the_models_access() {
         panic!("a person with no access read the fill patterns");
     };
 }
+
+/// The server's start check passes on the standard set it ships with: every file read, every pen
+/// one of the default pens.
+#[test]
+fn the_standard_fills_pass_the_start_check() {
+    spare_server::fills::check_standard().unwrap();
+}

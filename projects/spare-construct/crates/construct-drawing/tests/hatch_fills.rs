@@ -448,3 +448,45 @@ fn the_hardcore_dots_are_staggered() {
     expected.sort_unstable();
     assert_eq!(dots, expected);
 }
+
+/// A turn whose squares are past 128 bits is refused as too big. Two overflows used to compare
+/// equal (both read as nothing), so a number that is no rotation was accepted.
+#[test]
+fn a_turn_whose_squares_overflow_is_refused() {
+    // cos and sin of 2^63 each square to 2^126, which fit, but their sum and the denominator's
+    // square (2^64 squared) do not: both used to overflow to nothing and compare equal.
+    assert_eq!(
+        Turn::new(1 << 63, 1 << 63, 1 << 64),
+        Err(DrawingError::TooBig)
+    );
+    assert_eq!(
+        Turn::new(i128::MAX, i128::MAX, i128::MAX),
+        Err(DrawingError::TooBig)
+    );
+    // The ordinary refusals and acceptances are as they were.
+    assert!(Turn::new(3, 4, 5).is_ok());
+    assert!(matches!(Turn::new(1, 1, 1), Err(DrawingError::BadShape(_))));
+    assert!(matches!(Turn::new(3, 4, 0), Err(DrawingError::BadShape(_))));
+}
+
+/// The budget is a hatch's, as the docs say, not each family's. Over 1000 by 500 mm, one family is a
+/// run of 4,000 dashes (a dash of 1,600 grid steps along a line), and the other 96,971 lines 33 steps
+/// apart: each is within the 100,000 alone, and together they are past it. The pattern is refused
+/// with the count of both, before the second family's lines are made.
+#[test]
+fn the_budget_is_per_hatch_not_per_family() {
+    let steps = |n: i64| ModelLength::from_units(n).unwrap();
+    let dashes = model_family([1, 0], mm(0), mm(250), vec![Mark::Dash(steps(1600))]);
+    let lines = model_family([1, 0], mm(0), steps(33), Vec::new());
+    let region = rect(0, 0, 1000, 500);
+    match hatch(&region, &model(vec![dashes, lines]), scale(100)) {
+        Err(DrawingError::Budget { lines, most }) => {
+            assert_eq!(most, MOST_HATCH_LINES);
+            assert!(
+                (100_001..102_000).contains(&lines),
+                "both families' count: {lines}"
+            );
+        }
+        other => panic!("expected the budget refusal for the two families, got {other:?}"),
+    }
+}

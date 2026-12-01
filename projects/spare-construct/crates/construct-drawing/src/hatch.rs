@@ -8,9 +8,11 @@
 //! each line's pieces inside it, exactly: a hole is not hatched, and a line along an edge or
 //! touching a corner draws nothing. A family with marks is cut into its dashes and dots; a dot is
 //! a segment of no length, written `[p, p]`, which an output draws as a round mark (a dot exactly
-//! on the region's edge is not drawn). The lines are counted before they are made and a hatch of
-//! more than [`MOST_HATCH_LINES`] is refused ([`DrawingError::Budget`]), never cut short. Hatch
-//! lines are derived each time a drawing is printed and never stored.
+//! on the region's edge is not drawn). The lines are counted before they are made, over all the
+//! families of the one hatch together, and a hatch of more than [`MOST_HATCH_LINES`] is refused
+//! ([`DrawingError::Budget`]), never cut short. (What a whole picture does with a refused hatch is
+//! [`crate::picture::picture`]'s: the region keeps its outline, unhatched, and the picture says so.)
+//! Hatch lines are derived each time a drawing is printed and never stored.
 //!
 //! **Drafting patterns** are fixed to the paper: a length is printed micrometres, so on the
 //! model's grid it is the micrometres times the scale's denominator times 6,400 steps a
@@ -93,10 +95,18 @@ impl Turn {
     /// The turn `cos / den`, `sin / den`.
     ///
     /// # Errors
-    /// [`DrawingError::BadShape`] unless `den` is above zero and `cos^2 + sin^2 = den^2` exactly.
+    /// [`DrawingError::BadShape`] unless `den` is above zero and `cos^2 + sin^2 = den^2` exactly;
+    /// [`DrawingError::TooBig`] when a square is past 128 bits.
     pub fn new(cos: i128, sin: i128, den: i128) -> Result<Self, DrawingError> {
-        let sum = add(mul(cos, cos)?, mul(sin, sin)?);
-        if den <= 0 || sum.ok() != mul(den, den).ok() {
+        if den <= 0 {
+            return Err(DrawingError::BadShape(
+                "a turn whose cosine and sine do not square to one".to_owned(),
+            ));
+        }
+        // A square past 128 bits is refused as too big, never compared: two overflows are not two
+        // equal numbers.
+        let sum = add(mul(cos, cos)?, mul(sin, sin)?)?;
+        if sum != mul(den, den)? {
             return Err(DrawingError::BadShape(
                 "a turn whose cosine and sine do not square to one".to_owned(),
             ));
@@ -311,14 +321,29 @@ fn lay<L: FillLength>(
             .map_err(|why| DrawingError::BadShape(why.to_string()))?;
         // n . origin, with n = (-dy, dx): the cross coordinate of line 0.
         let first = sub(mul(dx, origin[1])?, mul(dy, origin[0])?)?;
+        // The budget is the hatch's, not the family's: what the families before it made is spent.
         let lines = Overlay::family(
             loops,
             [dx, dy],
             scaled(first, unit)?,
             scaled(cross, unit)?,
-            MOST_HATCH_LINES,
-        )?;
+            MOST_HATCH_LINES.saturating_sub(spent),
+        )
+        .map_err(|why| match why {
+            DrawingError::Budget { lines, .. } => DrawingError::Budget {
+                lines: spent.saturating_add(lines),
+                most: MOST_HATCH_LINES,
+            },
+            other => other,
+        })?;
         if family.marks.is_empty() {
+            spent = spent.saturating_add(u64::try_from(lines.len()).unwrap_or(u64::MAX));
+            if spent > MOST_HATCH_LINES {
+                return Err(DrawingError::Budget {
+                    lines: spent,
+                    most: MOST_HATCH_LINES,
+                });
+            }
             out.extend(lines.into_iter().map(|(_, piece)| piece));
             continue;
         }
@@ -373,8 +398,8 @@ pub fn hatch(
 ///
 /// # Errors
 ///
-/// [`DrawingError::Budget`] for a family of more than [`MOST_HATCH_LINES`] lines across the
-/// region, or marks that would make more; [`DrawingError::TooBig`] for a number past 128 bits;
+/// [`DrawingError::Budget`] for a hatch of more than [`MOST_HATCH_LINES`] lines across the region
+/// in all its families together, or marks that would make more; [`DrawingError::TooBig`] for a number past 128 bits;
 /// [`DrawingError::BadShape`] for a family that cannot be laid.
 pub fn hatch_on(
     loops: &[Vec<ViewPoint>],

@@ -5,15 +5,63 @@
 //! and checks them (`src/fills/standard.rs`, and its tests that every file is a valid pattern with
 //! an ID and name of its own).
 //!
-//! Dependency-free on purpose: it only lists a folder and writes one source file into Cargo's
-//! output folder.
+//! It also stops the build on a file that is not JSON, has no whole `id` from 1 to 999 or no
+//! `name`, or whose `id` or `name` another file has: a file that would otherwise be left out of
+//! the set when the program runs is a fault found here, by name. (The rest of what makes a
+//! pattern sound, its pen and its families, is the crate's reader's, which refuses the whole
+//! table at start: `FillPatternTable::check`.) The one dependency is `serde_json`, the crate's own,
+//! so no JSON is read by hand.
 
+use serde_json::Value;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::{env, fs};
 
 const FOLDER: &str = "fill-patterns";
+
+/// A standard pattern's ID is from 1 to this (`src/fills/standard.rs`: `LAST_STANDARD_ID`).
+const LAST_ID: u64 = 999;
+
+/// Reads each file, and says in words what is wrong with the set: a file that is not JSON, has no
+/// usable `id` or `name`, or repeats another's.
+fn check(folder: &std::path::Path, names: &[String]) -> Result<(), String> {
+    let mut seen: Vec<(u64, String, &str)> = Vec::new();
+    let mut faults: Vec<String> = Vec::new();
+    for file in names {
+        let path = folder.join(file);
+        let text = fs::read_to_string(&path)
+            .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let value: Value = match serde_json::from_str(&text) {
+            Ok(value) => value,
+            Err(why) => {
+                faults.push(format!("{file}: not JSON: {why}"));
+                continue;
+            }
+        };
+        let id = value.get("id").and_then(Value::as_u64);
+        let name = value.get("name").and_then(Value::as_str);
+        let (Some(id), Some(name)) = (id, name) else {
+            faults.push(format!("{file}: needs a whole \"id\" and a \"name\" text"));
+            continue;
+        };
+        if !(1..=LAST_ID).contains(&id) {
+            faults.push(format!("{file}: the id {id} is not from 1 to {LAST_ID}"));
+        }
+        if let Some((_, _, other)) = seen.iter().find(|(seen_id, _, _)| *seen_id == id) {
+            faults.push(format!("{file}: the id {id} is also in {other}"));
+        }
+        if let Some((_, _, other)) = seen.iter().find(|(_, seen_name, _)| seen_name == name) {
+            faults.push(format!("{file}: the name {name:?} is also in {other}"));
+        }
+        seen.push((id, name.to_owned(), file));
+    }
+    if faults.is_empty() {
+        Ok(())
+    } else {
+        Err(faults.join("; "))
+    }
+}
 
 fn run() -> Result<(), String> {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").map_err(|e| e.to_string())?);
@@ -30,6 +78,7 @@ fn run() -> Result<(), String> {
         })
         .collect();
     names.sort();
+    check(&folder, &names)?;
     let mut source = String::from(
         "/// Each standard fill pattern's file name and text, in the order of the names.\n",
     );

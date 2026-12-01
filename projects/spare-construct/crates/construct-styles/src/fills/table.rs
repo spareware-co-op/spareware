@@ -15,6 +15,7 @@
 use crate::error::StyleError;
 use crate::fills::pattern::{FillBody, FillId, FillKind, FillPattern};
 use crate::fills::standard;
+use crate::pens::PenTable;
 use serde::{Deserialize, Serialize};
 
 /// The first ID given to a pattern a project adds. IDs below it are the standard set's.
@@ -111,6 +112,30 @@ impl FillPatternTable {
         names.sort_unstable();
         names.dedup();
         names
+    }
+
+    /// Checks the table against the project's pens: the standard set was read whole (a file left
+    /// out when the program started is refused here, with why, never dropped silently), and every
+    /// pattern prints with a pen the pens have. Call it where the table is put with the pens it
+    /// prints with ([`FillPattern::check`] alone knows only that a pen is not zero).
+    ///
+    /// # Errors
+    /// [`StyleError::BadStandardFills`] naming each standard file that could not be read, or
+    /// [`StyleError::NoSuchFillPen`] naming the first pattern whose pen the pens do not have.
+    pub fn check(&self, pens: &PenTable) -> Result<(), StyleError> {
+        let failures = standard::failures();
+        if !failures.is_empty() {
+            return Err(StyleError::BadStandardFills(failures.join("; ")));
+        }
+        for pattern in self.iter() {
+            if pens.pen(pattern.pen).is_none() {
+                return Err(StyleError::NoSuchFillPen {
+                    name: pattern.name.clone(),
+                    pen: pattern.pen,
+                });
+            }
+        }
+        Ok(())
     }
 
     /// The ID the next added pattern will get.

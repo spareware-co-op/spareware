@@ -78,6 +78,7 @@ pub fn swatch(
         scale,
         solids: Vec::new(),
         hatches: Vec::new(),
+        unhatched: Vec::new(),
         strokes: Vec::new(),
         over,
     };

@@ -27,7 +27,9 @@ use construct_drawing::swatch::swatch;
 use construct_drawing::view::View;
 use construct_materials::{MaterialId, Materials, RefName};
 use construct_params::Length;
-use construct_styles::{Colour, LineStyles, ObjectStyles, Scale};
+use construct_styles::{
+    Colour, FillBody, FillLength, LineFamily, LineStyles, ObjectStyles, PaperLength, Scale,
+};
 use kit_core::Id;
 
 fn p(x: i128, y: i128) -> ViewPoint {
@@ -41,6 +43,11 @@ fn rect(x0: i128, y0: i128, x1: i128, y1: i128) -> Vec<ViewPoint> {
 /// One wall of the default concrete, 4000 by 200 mm, printed at 1:100, whose material's cut fill is
 /// `fill`. The picture, or the drawing's refusal.
 fn wall_with(fill: &str) -> Result<Picture, DrawingError> {
+    wall_in(&FillPatterns::default_metric(), fill, 100)
+}
+
+/// As [`wall_with`], with the project's fill patterns `fills` and the picture printed at 1:`scale`.
+fn wall_in(fills: &FillPatterns, fill: &str, scale: u32) -> Result<Picture, DrawingError> {
     let id = Id::parse("wall-a").unwrap();
     let ring = rect(0, 0, 4000, 200);
     let lines = (0..4)
@@ -71,11 +78,10 @@ fn wall_with(fill: &str) -> Result<Picture, DrawingError> {
     let mut graphics = defaults.get(&material).unwrap().drawing.clone();
     graphics.cut.fill = Some(RefName::new(fill).unwrap());
     let materials = defaults.with_drawing(&material, graphics).unwrap();
-    let (categories, lines, objects, fills) = (
+    let (categories, lines, objects) = (
         CategoryTable::new(),
         LineStyles::default_metric(),
         ObjectStyles::default_metric(),
-        FillPatterns::default_metric(),
     );
     let styles = Styles {
         looks: None,
@@ -83,9 +89,9 @@ fn wall_with(fill: &str) -> Result<Picture, DrawingError> {
         lines: &lines,
         objects: &objects,
         materials: &materials,
-        fills: &fills,
+        fills,
     };
-    picture(&drawing, styles, Scale::new(100).unwrap())
+    picture(&drawing, styles, Scale::new(scale).unwrap())
 }
 
 #[test]
@@ -97,7 +103,7 @@ fn a_solid_cut_fill_is_the_whole_region_in_its_colour() {
     assert_eq!(solid.material.as_str(), "concrete-regular");
     assert_eq!(solid.colour, Colour(90, 90, 90));
     assert_eq!(solid.opacity, 100);
-    assert_eq!(solid.crop, None);
+    assert_eq!(solid.crops, Vec::<Vec<ViewPoint>>::new());
     assert_eq!(solid.loops.len(), 1);
     assert_eq!(solid.loops[0].len(), 4);
     let svg = Svg.document(&pic).unwrap();
@@ -111,21 +117,16 @@ fn a_solid_cut_fill_is_the_whole_region_in_its_colour() {
 }
 
 #[test]
-fn a_cropped_solid_fill_is_drawn_inside_its_crop_and_only_once_cropped() {
+fn a_cropped_solid_fill_is_drawn_inside_its_crop() {
     let pic = wall_with("solid").unwrap();
     let outline = rect(1000, -100, 3000, 300);
     let cropped = clip(&pic, &outline).unwrap();
     assert_eq!(cropped.solids.len(), 1);
-    assert_eq!(cropped.solids[0].crop, Some(outline.clone()));
+    assert_eq!(cropped.solids[0].crops, vec![outline.clone()]);
     assert_eq!(cropped.solids[0].loops, pic.solids[0].loops);
     let svg = Svg.document(&cropped).unwrap();
     assert!(svg.contains("<clipPath id=\"solid-crop-0\"><path d=\"M 1000"));
     assert!(svg.contains("clip-path=\"url(#solid-crop-0)\""));
-    // A second crop cannot be applied exactly to an area.
-    assert!(matches!(
-        clip(&cropped, &rect(0, 0, 100, 100)),
-        Err(DrawingError::Crop(_))
-    ));
 }
 
 #[test]
@@ -190,4 +191,98 @@ fn every_standard_pattern_has_a_swatch_that_is_the_same_every_time() {
     let brick = swatch(table.by_name("brick running").unwrap(), &lines, grey).unwrap();
     assert!(brick.contains("width=\"34mm\" height=\"22mm\""));
     assert!(brick.contains("data-role=\"pattern\""));
+}
+
+/// A second clip of a picture with a solid fill is the intersection of the two (a section is cut
+/// to its box and then to its crop): the fill keeps both outlines, and the output draws it inside
+/// both, one `clipPath` on a `g` round the other.
+#[test]
+fn a_solid_fill_cut_twice_is_drawn_inside_both_cuts() {
+    let pic = wall_with("solid").unwrap();
+    let (first, second) = (rect(1000, -100, 3000, 300), rect(2000, 0, 3500, 100));
+    let once = clip(&pic, &first).unwrap();
+    let twice = clip(&once, &second).unwrap();
+    assert_eq!(twice.solids.len(), 1);
+    assert_eq!(twice.solids[0].crops, vec![first, second]);
+    assert_eq!(twice.solids[0].loops, pic.solids[0].loops);
+    let svg = Svg.document(&twice).unwrap();
+    assert!(svg.contains("<clipPath id=\"solid-crop-0\"><path d=\"M 1000"));
+    assert!(svg.contains("<clipPath id=\"solid-crop-0-1\"><path d=\"M 2000"));
+    let outer = svg.find("<g clip-path=\"url(#solid-crop-0)\">").unwrap();
+    let inner = svg.find("clip-path=\"url(#solid-crop-0-1)\"").unwrap();
+    assert!(outer < inner && inner < svg.find("</g>").unwrap());
+}
+
+/// A picture is as big as what is drawn: a solid fill cut to a crop counts only inside the crop,
+/// and one wholly outside it counts for nothing.
+#[test]
+fn a_cropped_picture_is_sized_to_what_is_drawn_not_to_the_whole_fill() {
+    let pic = wall_with("solid").unwrap();
+    // The wall is 4000 by 200 mm at 1:100: 40 by 2 mm of paper and 5 mm margins all round.
+    let whole = Svg.document(&pic).unwrap();
+    assert!(whole.contains("width=\"50mm\" height=\"12mm\""), "{whole}");
+    // Cut to 1000 to 3000 mm along: 20 mm of paper, not 40.
+    let cropped = clip(&pic, &rect(1000, -100, 3000, 300)).unwrap();
+    let svg = Svg.document(&cropped).unwrap();
+    assert!(svg.contains("width=\"30mm\" height=\"12mm\""), "{svg}");
+    // Cut again to 2000 to 3500 mm along and up to 100 mm: both cuts count, 1000 mm by 100 mm.
+    let twice = clip(&cropped, &rect(2000, 0, 3500, 100)).unwrap();
+    let svg = Svg.document(&twice).unwrap();
+    assert!(svg.contains("width=\"20mm\" height=\"11mm\""), "{svg}");
+    // Cut where the wall is not: nothing is drawn, so the picture is its margins alone.
+    let away = clip(&pic, &rect(5000, 0, 6000, 100)).unwrap();
+    let svg = Svg.document(&away).unwrap();
+    assert!(svg.contains("width=\"10mm\" height=\"10mm\""), "{svg}");
+}
+
+/// One paper-fixed family of horizontal lines `spacing` micrometres apart.
+fn hairlines(spacing: i64) -> FillBody {
+    FillBody::Drafting(vec![LineFamily {
+        direction: [1, 0],
+        origin: [
+            PaperLength::from_units(0).unwrap(),
+            PaperLength::from_units(0).unwrap(),
+        ],
+        shift: PaperLength::from_units(0).unwrap(),
+        offset: PaperLength::from_units(spacing).unwrap(),
+        marks: Vec::new(),
+    }])
+}
+
+/// A pattern that would draw more lines than a hatch may does not stop the picture: its region
+/// keeps its outline, has no hatch, and the picture says what was left out. 200 mm of wall at
+/// 1:1 with lines 1 micrometre apart is 200,000 lines against a budget of 100,000.
+#[test]
+fn a_hatch_past_its_budget_leaves_the_region_outlined_and_says_so() {
+    let (table, _) = FillPatterns::default_metric()
+        .with_pattern("hairline", 1, hairlines(1))
+        .unwrap();
+    let pic = wall_in(&table, "hairline", 1).unwrap();
+    assert_eq!(pic.hatches, vec![]);
+    assert_eq!(pic.solids, vec![]);
+    assert_eq!(pic.strokes.len(), 4, "the wall keeps its four edges");
+    assert_eq!(pic.unhatched.len(), 1);
+    let left = &pic.unhatched[0];
+    assert_eq!(left.material.as_str(), "concrete-regular");
+    assert_eq!(left.pattern, "hairline");
+    assert!(left.lines > left.most && left.most == construct_drawing::hatch::MOST_HATCH_LINES);
+    assert!(left.words().contains("hairline") && left.words().contains("concrete-regular"));
+    // The same wall with a pattern that fits has no such note.
+    assert_eq!(wall_with("diagonal").unwrap().unhatched, vec![]);
+    // A crop keeps the note.
+    let cropped = clip(&pic, &rect(0, 0, 1000, 200)).unwrap();
+    assert_eq!(cropped.unhatched, pic.unhatched);
+}
+
+/// A pattern whose pen the project's pens do not have is refused by name when the picture is made,
+/// whether or not the drawing uses it (it used to be checked only as not zero).
+#[test]
+fn a_fill_pattern_with_a_pen_the_project_does_not_have_is_refused_by_name() {
+    let (table, _) = FillPatterns::default_metric()
+        .with_pattern("ghost pen", 99, hairlines(1000))
+        .unwrap();
+    let Err(DrawingError::Style(why)) = wall_in(&table, "diagonal", 100) else {
+        panic!("a pattern with pen 99 was drawn with");
+    };
+    assert!(why.contains("ghost pen") && why.contains("99"), "{why}");
 }

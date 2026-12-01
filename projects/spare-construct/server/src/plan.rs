@@ -150,6 +150,18 @@ pub struct Skipped {
     pub why: String,
 }
 
+/// The regions a picture left unhatched (a hatch past its budget), each named by its material, so
+/// the page tells the person what is drawn without its hatch.
+pub(crate) fn unhatched(pic: &construct_drawing::picture::Picture) -> Vec<Skipped> {
+    pic.unhatched
+        .iter()
+        .map(|left| Skipped {
+            element: left.material.as_str().to_owned(),
+            why: left.words(),
+        })
+        .collect()
+}
+
 /// A drawn plan.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Drawn {
@@ -379,6 +391,7 @@ impl<E: Engine + Send + 'static> Drawer for Kernel<E> {
         let drawing = Drawing::new(view, lines, regions).map_err(|e| e.to_string())?;
         let styles = defaults.styles(looks);
         let mut pic = picture(&drawing, styles, scale).map_err(|e| e.to_string())?;
+        skipped.extend(unhatched(&pic));
         if let Some(PlanCrop { view, crop }) = crop {
             let outline = corners(crop);
             if crop.is_on() {

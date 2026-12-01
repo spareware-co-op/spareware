@@ -18,6 +18,19 @@ use serde::Serialize;
 /// The colour a swatch is drawn in: a mid grey, readable on the page's light and dark grounds.
 const SWATCH_COLOUR: Colour = Colour(120, 120, 120);
 
+/// Checks the standard fill patterns as the server starts: every standard file was read, and each
+/// pattern's pen is one of the default pens. A server that would draw with a set missing a pattern
+/// does not start, and says which file and why, rather than draw without it.
+///
+/// # Errors
+///
+/// The refusal of [`FillPatternTable::check`], in words.
+pub fn check_standard() -> Result<(), String> {
+    FillPatternTable::default_metric()
+        .check(&LineStyles::default_metric().model_pens)
+        .map_err(|why| why.to_string())
+}
+
 /// One fill pattern, as a page lists it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct FillView {

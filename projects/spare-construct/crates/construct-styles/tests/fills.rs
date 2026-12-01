@@ -12,8 +12,8 @@ use construct_params::Length;
 use construct_styles::fills::standard;
 use construct_styles::fills::unit::{MOST_MODEL_STEPS, MOST_PAPER_MICROMETRES};
 use construct_styles::{
-    FIRST_USER_FILL_ID, FillBody, FillId, FillKind, FillLength, FillPatternTable, LineFamily, Mark,
-    ModelLength, PaperLength, StyleError,
+    FIRST_USER_FILL_ID, FillBody, FillId, FillKind, FillLength, FillPatternTable, LineFamily,
+    LineStyles, Mark, ModelLength, PaperLength, StyleError,
 };
 
 fn paper(units: i64) -> PaperLength {
@@ -368,4 +368,64 @@ fn a_stored_table_that_breaks_a_rule_is_refused() {
         ))),
         Err(StyleError::Format(_))
     ));
+}
+
+/// Standard pattern files that are repeated, unreadable or out of range are named, never left out
+/// without a word (`build.rs` stops the build on the first two kinds; this is what the reader says
+/// of whatever reaches it).
+#[test]
+fn a_standard_set_with_a_repeated_or_unreadable_file_names_each_fault() {
+    let good = r#"{"id": 1, "name": "a", "pen": 1, "drafting": []}"#;
+    assert_eq!(
+        standard::failures_of(&[("a.json", good)]),
+        Vec::<String>::new()
+    );
+    let same_id = r#"{"id": 1, "name": "b", "pen": 1, "drafting": []}"#;
+    let same_name = r#"{"id": 2, "name": "a", "pen": 1, "drafting": []}"#;
+    let faults = standard::failures_of(&[
+        ("a.json", good),
+        ("b.json", same_id),
+        ("c.json", same_name),
+        ("d.json", "not json"),
+        (
+            "e.json",
+            r#"{"id": 1000, "name": "e", "pen": 1, "drafting": []}"#,
+        ),
+    ]);
+    assert_eq!(faults.len(), 4, "{faults:?}");
+    assert!(
+        faults[0].starts_with("b.json") && faults[0].contains("ID 1"),
+        "{faults:?}"
+    );
+    assert!(
+        faults[1].starts_with("c.json") && faults[1].contains("\"a\""),
+        "{faults:?}"
+    );
+    assert!(faults[2].starts_with("d.json"), "{faults:?}");
+    assert!(
+        faults[3].starts_with("e.json") && faults[3].contains("1 to 999"),
+        "{faults:?}"
+    );
+}
+
+/// A pattern's pen is checked against the project's pen table, not only as not zero: the standard
+/// set prints with pens the default table has, and a pattern of the project's own with a pen it
+/// has not is refused by name.
+#[test]
+fn a_fill_pattern_s_pen_must_be_in_the_pen_table() {
+    let pens = LineStyles::default_metric().model_pens;
+    let table = FillPatternTable::default_metric();
+    assert_eq!(table.check(&pens), Ok(()));
+    let body = FillBody::Drafting(vec![lines([1, 0], 1000)]);
+    // Pen 99 passes the pattern's own check (it is not zero), and is caught against the pens.
+    let (own, _) = table.with_pattern("ghost pen", 99, body.clone()).unwrap();
+    assert_eq!(
+        own.check(&pens),
+        Err(StyleError::NoSuchFillPen {
+            name: "ghost pen".to_owned(),
+            pen: 99
+        })
+    );
+    let (fine, _) = table.with_pattern("pen two", 2, body).unwrap();
+    assert_eq!(fine.check(&pens), Ok(()));
 }
