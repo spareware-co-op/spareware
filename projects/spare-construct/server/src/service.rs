@@ -70,13 +70,18 @@ const NO_ACCESS: &str = "You don't have access to this.";
 
 /// The whole model at one moment, as a package file holds it. Finished shapes travel with it: a
 /// host draws them and never rebuilds them, so it doesn't need this model's edition.
-#[derive(Serialize)]
-struct PackageFile {
-    project: String,
-    document: String,
-    edition: Edition,
-    seq: u64,
-    elements: Vec<Value>,
+#[derive(Serialize, Debug)]
+pub struct PackageFile {
+    /// The project.
+    pub project: String,
+    /// The model.
+    pub document: String,
+    /// The geometry edition its shapes were built with.
+    pub edition: Edition,
+    /// The log number it is the model at.
+    pub seq: u64,
+    /// Each element with a shape: its record, what was built of it and its display.
+    pub elements: Vec<Value>,
 }
 
 /// The pieces in view. `through` is how far regeneration had got when these were read, which may
@@ -438,6 +443,12 @@ pub struct Service<K: Kv, F: FileStore> {
     /// What measures text in a font, so that a view's notes can be laid out; none while the server
     /// has no font files, and then the notes are listed with no layout.
     metrics: Option<Arc<dyn FontMetrics + Send + Sync>>,
+    /// What shapes are built with, for a version opened: the project as of a point of its log is
+    /// built with the same geometry (job 19.1).
+    pub(crate) geometry: Arc<dyn Geometry>,
+    /// The few versions opened lately, rebuilt, kept so that a person looking at one asks for the
+    /// model and an element's parameters without a rebuild each time.
+    pub(crate) as_of: crate::as_of::Cache,
 }
 
 impl<K: Kv, F: FileStore> Service<K, F> {
@@ -457,7 +468,7 @@ impl<K: Kv, F: FileStore> Service<K, F> {
             geometry.clone(),
             clock.clone(),
         );
-        let regen = Regenerator::new(kv.clone(), files.clone(), geometry)
+        let regen = Regenerator::new(kv.clone(), files.clone(), geometry.clone())
             .with_bounds(cloud::Tools::bounds());
         Self {
             kv,
@@ -471,6 +482,8 @@ impl<K: Kv, F: FileStore> Service<K, F> {
             drawer: None,
             reports,
             metrics: None,
+            geometry,
+            as_of: crate::as_of::Cache::default(),
         }
     }
 
@@ -821,10 +834,6 @@ impl<K: Kv, F: FileStore> Service<K, F> {
     ///
     /// A [`Refusal`] when this person may not do it, the store fails, or there is no such
     /// element; [`Refusal::Bad`] when its stored values cannot be read, saying why.
-    #[allow(
-        clippy::too_many_lines,
-        reason = "each kind's read-only rows one after another: walls, curtain walls, rooms, areas, columns, stairs, railings"
-    )]
     pub async fn parameters(
         &self,
         person: &Id,
@@ -835,138 +844,7 @@ impl<K: Kv, F: FileStore> Service<K, F> {
         self.require(person, "model.read", Target::Model(project, model))
             .await?;
         let mut snapshot = self.kv.snapshot().await?;
-        let Some((_, record)) =
-            records::read_element(&mut snapshot, project, model, element).await?
-        else {
-            return Err(Refusal::NotFound);
-        };
-        let context = records::read_context(&mut snapshot, project, model)
-            .await?
-            .map_err(Refusal::Bad)?;
-        let ty = match records::type_of(&record) {
-            None => None,
-            Some(type_id) => Some(
-                records::read_type(&mut snapshot, project, model, &type_id, &context)
-                    .await?
-                    .map_err(Refusal::Bad)?,
-            ),
-        };
-        let cuts = if construct_regen::floor_plan::is_floor(&record.recipe) {
-            cloud::openings::floor_cuts(&mut snapshot, project, model, &record).await?
-        } else {
-            Vec::new()
-        };
-        let mut view = context
-            .view_cut(&record, ty.as_ref(), &cuts)
-            .map_err(Refusal::Bad)?;
-        // A wall's length, area and volume, openings taken out and joints made, and each layer's
-        // volume, worked out of the document as it stands and never stored.
-        view.parameters.extend(
-            construct_regen::wall_measure::read_only_view(
-                &mut snapshot,
-                project,
-                model,
-                &record,
-                &context.units,
-            )
-            .await?,
-        );
-        // A curtain wall's quantities, from its recipe as it is built now: its type's grid read in
-        // and its top tie read.
-        if construct_regen::curtain_plan::is_curtain(&record.recipe)
-            && let Ok(filled) = construct_regen::levels::recipe_at(
-                &mut snapshot,
-                project,
-                model,
-                &record,
-                records::At::Now,
-            )
-            .await?
-        {
-            view.parameters
-                .extend(construct_regen::curtains::read_only_view(
-                    &filled,
-                    &context.units,
-                ));
-        }
-        if construct_regen::rooms::is_room(&record) {
-            let viewed = cloud::rooms::view_of(
-                &mut snapshot,
-                project,
-                model,
-                &record,
-                &context.units,
-                records::At::Now,
-            )
-            .await?;
-            if let Ok((_, room)) = viewed {
-                view.parameters.extend(room.rows());
-            }
-        }
-        if construct_regen::rooms::is_area(&record) {
-            let worked = construct_regen::rooms::area_worked_at(
-                &mut snapshot,
-                project,
-                model,
-                &record,
-                records::At::Now,
-            )
-            .await?;
-            if let Ok(worked) = worked {
-                let area = construct_regen::rooms::AreaView::of(&worked, &context.units);
-                view.parameters.extend(area.rows());
-            }
-        }
-        // Its Room Bounding, for an element that can bound rooms: by every tool's defaults.
-        view.bounding = construct_regen::rooms::bounding_view(
-            &mut snapshot,
-            project,
-            model,
-            &record,
-            records::At::Now,
-            &cloud::Tools::bounds(),
-        )
-        .await?;
-        // A column's height, section area, volume and mass, worked out from its type and levels.
-        view.parameters.extend(
-            construct_regen::columns::view_rows(
-                &mut snapshot,
-                project,
-                model,
-                &record,
-                ty.as_ref(),
-                &context.units,
-                records::At::Now,
-            )
-            .await?,
-        );
-        // A stair's rise, risers, riser height, treads, going, total run, pitch and width, read
-        // only, from its layout as its levels stand.
-        view.parameters.extend(
-            construct_regen::stairs::read_only_at(
-                &mut snapshot,
-                project,
-                model,
-                &record,
-                &context.units,
-                records::At::Now,
-            )
-            .await?,
-        );
-        // A railing's rail and handrail lengths, balusters, posts and height, read only, as its
-        // path or its stair lays it out.
-        view.parameters.extend(
-            construct_regen::railings::read_only_at(
-                &mut snapshot,
-                project,
-                model,
-                &record,
-                &context.units,
-                records::At::Now,
-            )
-            .await?,
-        );
-        Ok(view)
+        element_view(&mut snapshot, project, model, element).await
     }
 
     /// A model's railings as the page's railing tool needs them: the rule set's categories and
@@ -2027,39 +1905,7 @@ impl<K: Kv, F: FileStore> Service<K, F> {
         element: &Id,
         lod: Option<u32>,
     ) -> Result<ShapeView, Refusal> {
-        let place = Place::Built {
-            project: project.clone(),
-            document: model.clone(),
-            element: element.clone(),
-        };
-        let built: Option<BuiltElement> = read_row(snapshot, &place.key()).await?;
-        let built = built.ok_or(Refusal::NotFound)?;
-        let BuiltResult::Shape { displays, .. } = &built.result else {
-            return Ok(ShapeView {
-                built,
-                display: None,
-            });
-        };
-        let wanted = match lod {
-            Some(lod) => displays.iter().find(|display| display.lod == lod),
-            None => displays.iter().max_by_key(|display| display.lod),
-        };
-        let Some(wanted) = wanted else {
-            return Err(Refusal::NotFound);
-        };
-        let place = Place::Display {
-            project: project.clone(),
-            id: wanted.id.clone(),
-        };
-        let stored: Option<Stored> = read_row(snapshot, &place.key()).await?;
-        let stored = stored.ok_or_else(|| StoreError::Damaged("display missing".into()))?;
-        let bytes = self.regen.read_bytes(&stored, &wanted.id).await?;
-        let display =
-            serde_json::from_slice(&bytes).map_err(|e| StoreError::Damaged(e.to_string()))?;
-        Ok(ShapeView {
-            built,
-            display: Some(display),
-        })
+        stored_shape_of(&self.regen, snapshot, project, model, element, lod).await
     }
 
     /// A model as an IFC 4.3 file (the STEP text form): its levels as storeys, its layered walls
@@ -2145,46 +1991,8 @@ impl<K: Kv, F: FileStore> Service<K, F> {
         project: &Id,
         model: &Id,
     ) -> Result<(Vec<u8>, u64, usize), Refusal> {
-        let mut snapshot = self.regen.caught_up(project).await?;
-        let scope = Scope::Project(project.clone());
-        let seq: u64 = read_row(&mut snapshot, &scope.head()).await?.unwrap_or(0);
-        let place = Place::Model {
-            project: project.clone(),
-            model: model.clone(),
-        };
-        let row: Option<Model> = read_row(&mut snapshot, &place.key()).await?;
-        let row = row.ok_or(Refusal::NotFound)?;
-        let mut elements = Vec::new();
-        for (_, hash) in snapshot.scan(&kit_list::pieces(project, model)).await? {
-            let hash = from_row::<String>(&hash)?;
-            let hash = Id::parse(&hash).map_err(|e| StoreError::Damaged(e.to_string()))?;
-            let place = KitPlace::Record {
-                project: project.clone(),
-                hash,
-            };
-            let element: Option<Element> = read_row(&mut snapshot, &place.key()).await?;
-            let element = element.ok_or_else(|| StoreError::Damaged("record missing".into()))?;
-            // A type (a wall or floor type among them), the parameter table, a level and a view
-            // have no shape: a package carries what is drawn, and an element reads them when it
-            // is built, not when it is drawn.
-            if !records::has_shape(&element) {
-                continue;
-            }
-            let shape = self
-                .stored_shape(&mut snapshot, project, model, &element.id, None)
-                .await?;
-            elements.push(
-                json!({ "element": element, "built": shape.built, "display": shape.display }),
-            );
-        }
-        let count = elements.len();
-        let file = PackageFile {
-            project: project.to_string(),
-            document: model.to_string(),
-            edition: row.edition,
-            seq,
-            elements,
-        };
+        let file = package_of(&self.regen, project, model).await?;
+        let (seq, count) = (file.seq, file.elements.len());
         let bytes = serde_json::to_vec(&file).map_err(|e| StoreError::Damaged(e.to_string()))?;
         Ok((bytes, seq, count))
     }
@@ -2416,4 +2224,245 @@ impl<K: Kv, F: FileStore> Service<K, F> {
         let scope = Scope::Project(project.clone());
         Ok(read_log(&mut snapshot, &scope, from, to).await?)
     }
+}
+
+/// An element's stored shape at a level of detail, or its coarsest, read from `snapshot` of
+/// `regen`'s store: the one reader the live model's shapes and a version's are both read with.
+async fn stored_shape_of<K: Kv, F: FileStore>(
+    regen: &Regenerator<K, F>,
+    snapshot: &mut K::Snapshot,
+    project: &Id,
+    model: &Id,
+    element: &Id,
+    lod: Option<u32>,
+) -> Result<ShapeView, Refusal> {
+    let place = Place::Built {
+        project: project.clone(),
+        document: model.clone(),
+        element: element.clone(),
+    };
+    let built: Option<BuiltElement> = read_row(snapshot, &place.key()).await?;
+    let built = built.ok_or(Refusal::NotFound)?;
+    let BuiltResult::Shape { displays, .. } = &built.result else {
+        return Ok(ShapeView {
+            built,
+            display: None,
+        });
+    };
+    let wanted = match lod {
+        Some(lod) => displays.iter().find(|display| display.lod == lod),
+        None => displays.iter().max_by_key(|display| display.lod),
+    };
+    let Some(wanted) = wanted else {
+        return Err(Refusal::NotFound);
+    };
+    let place = Place::Display {
+        project: project.clone(),
+        id: wanted.id.clone(),
+    };
+    let stored: Option<Stored> = read_row(snapshot, &place.key()).await?;
+    let stored = stored.ok_or_else(|| StoreError::Damaged("display missing".into()))?;
+    let bytes = regen.read_bytes(&stored, &wanted.id).await?;
+    let display = serde_json::from_slice(&bytes).map_err(|e| StoreError::Damaged(e.to_string()))?;
+    Ok(ShapeView {
+        built,
+        display: Some(display),
+    })
+}
+
+/// The whole model at one moment, as a package file holds it: every element with a shape, with
+/// the record it was built from and the shape the regenerator made of it, as `regen`'s store
+/// stands once it has caught up with its log. A publish reads it from the project's own store;
+/// a version reads it from a store rebuilt as of a point of the log ([`crate::as_of`]).
+///
+/// # Errors
+///
+/// A [`Refusal`] when the store fails or a row cannot be read, or the model is not there.
+pub(crate) async fn package_of<K: Kv, F: FileStore>(
+    regen: &Regenerator<K, F>,
+    project: &Id,
+    model: &Id,
+) -> Result<PackageFile, Refusal> {
+    let mut snapshot = regen.caught_up(project).await?;
+    let scope = Scope::Project(project.clone());
+    let seq: u64 = read_row(&mut snapshot, &scope.head()).await?.unwrap_or(0);
+    let place = Place::Model {
+        project: project.clone(),
+        model: model.clone(),
+    };
+    let row: Option<Model> = read_row(&mut snapshot, &place.key()).await?;
+    let row = row.ok_or(Refusal::NotFound)?;
+    let mut elements = Vec::new();
+    for (_, hash) in snapshot.scan(&kit_list::pieces(project, model)).await? {
+        let hash = from_row::<String>(&hash)?;
+        let hash = Id::parse(&hash).map_err(|e| StoreError::Damaged(e.to_string()))?;
+        let place = KitPlace::Record {
+            project: project.clone(),
+            hash,
+        };
+        let element: Option<Element> = read_row(&mut snapshot, &place.key()).await?;
+        let element = element.ok_or_else(|| StoreError::Damaged("record missing".into()))?;
+        // A type (a wall or floor type among them), the parameter table, a level and a view
+        // have no shape: a package carries what is drawn, and an element reads them when it
+        // is built, not when it is drawn.
+        if !records::has_shape(&element) {
+            continue;
+        }
+        let shape =
+            stored_shape_of(regen, &mut snapshot, project, model, &element.id, None).await?;
+        elements
+            .push(json!({ "element": element, "built": shape.built, "display": shape.display }));
+    }
+    Ok(PackageFile {
+        project: project.to_string(),
+        document: model.to_string(),
+        edition: row.edition,
+        seq,
+        elements,
+    })
+}
+
+/// What the page shows of an element, read from `snapshot`: the one reader a person's request
+/// for the live model and for a version of it both use (a version reads it from a store rebuilt as
+/// of a point of the log, [`crate::as_of`]).
+///
+/// # Errors
+///
+/// A [`Refusal`] when the store fails or there is no such element; [`Refusal::Bad`] when its
+/// stored values cannot be read, saying why.
+#[allow(
+    clippy::too_many_lines,
+    reason = "each kind's read-only rows one after another: walls, curtain walls, rooms, areas, columns, stairs, railings"
+)]
+pub(crate) async fn element_view<R: Reader>(
+    snapshot: &mut R,
+    project: &Id,
+    model: &Id,
+    element: &Id,
+) -> Result<ElementView, Refusal> {
+    let Some((_, record)) = records::read_element(snapshot, project, model, element).await? else {
+        return Err(Refusal::NotFound);
+    };
+    let context = records::read_context(snapshot, project, model)
+        .await?
+        .map_err(Refusal::Bad)?;
+    let ty = match records::type_of(&record) {
+        None => None,
+        Some(type_id) => Some(
+            records::read_type(snapshot, project, model, &type_id, &context)
+                .await?
+                .map_err(Refusal::Bad)?,
+        ),
+    };
+    let cuts = if construct_regen::floor_plan::is_floor(&record.recipe) {
+        cloud::openings::floor_cuts(snapshot, project, model, &record).await?
+    } else {
+        Vec::new()
+    };
+    let mut view = context
+        .view_cut(&record, ty.as_ref(), &cuts)
+        .map_err(Refusal::Bad)?;
+    // A wall's length, area and volume, openings taken out and joints made, and each layer's
+    // volume, worked out of the document as it stands and never stored.
+    view.parameters.extend(
+        construct_regen::wall_measure::read_only_view(
+            snapshot,
+            project,
+            model,
+            &record,
+            &context.units,
+        )
+        .await?,
+    );
+    // A curtain wall's quantities, from its recipe as it is built now: its type's grid read in
+    // and its top tie read.
+    if construct_regen::curtain_plan::is_curtain(&record.recipe)
+        && let Ok(filled) =
+            construct_regen::levels::recipe_at(snapshot, project, model, &record, records::At::Now)
+                .await?
+    {
+        view.parameters
+            .extend(construct_regen::curtains::read_only_view(
+                &filled,
+                &context.units,
+            ));
+    }
+    if construct_regen::rooms::is_room(&record) {
+        let viewed = cloud::rooms::view_of(
+            snapshot,
+            project,
+            model,
+            &record,
+            &context.units,
+            records::At::Now,
+        )
+        .await?;
+        if let Ok((_, room)) = viewed {
+            view.parameters.extend(room.rows());
+        }
+    }
+    if construct_regen::rooms::is_area(&record) {
+        let worked = construct_regen::rooms::area_worked_at(
+            snapshot,
+            project,
+            model,
+            &record,
+            records::At::Now,
+        )
+        .await?;
+        if let Ok(worked) = worked {
+            let area = construct_regen::rooms::AreaView::of(&worked, &context.units);
+            view.parameters.extend(area.rows());
+        }
+    }
+    // Its Room Bounding, for an element that can bound rooms: by every tool's defaults.
+    view.bounding = construct_regen::rooms::bounding_view(
+        snapshot,
+        project,
+        model,
+        &record,
+        records::At::Now,
+        &cloud::Tools::bounds(),
+    )
+    .await?;
+    // A column's height, section area, volume and mass, worked out from its type and levels.
+    view.parameters.extend(
+        construct_regen::columns::view_rows(
+            snapshot,
+            project,
+            model,
+            &record,
+            ty.as_ref(),
+            &context.units,
+            records::At::Now,
+        )
+        .await?,
+    );
+    // A stair's rise, risers, riser height, treads, going, total run, pitch and width, read
+    // only, from its layout as its levels stand.
+    view.parameters.extend(
+        construct_regen::stairs::read_only_at(
+            snapshot,
+            project,
+            model,
+            &record,
+            &context.units,
+            records::At::Now,
+        )
+        .await?,
+    );
+    // A railing's rail and handrail lengths, balusters, posts and height, read only, as its
+    // path or its stair lays it out.
+    view.parameters.extend(
+        construct_regen::railings::read_only_at(
+            snapshot,
+            project,
+            model,
+            &record,
+            &context.units,
+            records::At::Now,
+        )
+        .await?,
+    );
+    Ok(view)
 }

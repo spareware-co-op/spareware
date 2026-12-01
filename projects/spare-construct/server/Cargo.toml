@@ -36,6 +36,8 @@ construct-styles = { path = "../crates/construct-styles" }
 construct-text = { path = "../crates/construct-text" }
 engine-text = { path = "../../engines/crates/engine-text" }
 construct-views = { path = "../crates/construct-views" }
+# A model's versions (job 19.1): what a version is, how settings and comments read.
+construct-versions = { path = "../crates/construct-versions" }
 engine-geometry = { path = "../../engines/crates/engine-geometry" }
 construct-model = { path = "../crates/construct-model" }
 construct-regen = { path = "../crates/construct-regen", features = ["server"] }

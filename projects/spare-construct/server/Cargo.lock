@@ -1200,9 +1200,9 @@ dependencies = [
 name = "construct-versions"
 version = "0.0.0"
 dependencies = [
- "construct-model",
- "construct-views",
- "kit-sync",
+ "kit-ops",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -4621,6 +4621,7 @@ dependencies = [
  "construct-report",
  "construct-styles",
  "construct-text",
+ "construct-versions",
  "construct-views",
  "engine-geometry",
  "engine-text",

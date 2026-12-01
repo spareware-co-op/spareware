@@ -2,6 +2,7 @@
 //! it online, and note K08 for why it is shaped this way. Thin on purpose: the rules are in the
 //! kit, in `construct-api`, and in [`service`].
 
+pub mod as_of;
 pub mod backup;
 pub mod directory;
 pub mod fonts;
@@ -16,9 +17,12 @@ pub mod scene_cells;
 pub mod scene_display;
 pub mod scene_displays;
 pub mod scene_occupied;
+pub mod scratch;
 pub mod section;
 pub mod seed;
 pub mod service;
 pub mod settings;
 pub mod shapes;
+pub mod version_routes;
+pub mod versions;
 mod ws;

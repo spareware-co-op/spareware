@@ -139,6 +139,7 @@ fn all_routes(app: Shared) -> Router {
         .route("/shapes/construct_shapes_bg.wasm", get(shapes_wasm))
         .merge(kernel_shapes())
         .merge(type_routes())
+        .merge(crate::version_routes::routes())
         .route("/workshop/", get(workshop_page))
         .route("/workshop/js/{file}", get(workshop_script))
         .route(
