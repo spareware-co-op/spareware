@@ -10440,6 +10440,90 @@ await anna.waitForFunction(() => window.spare.model?.id === 'arch-model');
 // the warnings tool read, so settled alone would be true before the first read has begun.
 await anna.waitForFunction(() => window.spare.warnings !== null && window.spare.warningsSettled(), null, { timeout: 25000 });
 check(await wrAgree(), "and back on the Arch model Anna's list is the server's");
+// An opening overtaken while it reads its links, and a link added whose links read is overtaken, write
+// nothing into what is open after them. A package is opened over each, because a package holds no model:
+// its page holds no links, no linked model, no fixed file and watches neither of the two models, so
+// anything of the held one that is written shows. Each hold is released in a finally.
+const wrHoldLinks = async (model) => {
+  let asked = 0;
+  let open = () => {};
+  const gate = new Promise((done) => {
+    open = done;
+  });
+  const url = `**/models/${model}/links`;
+  await anna.route(url, async (route) => {
+    if (route.request().method() !== 'GET') return route.continue();
+    asked += 1;
+    await gate;
+    return route.continue();
+  });
+  return {
+    asked: () => asked,
+    release: () => open(),
+    drop: async () => {
+      open();
+      await anna.unroute(url);
+    },
+  };
+};
+const wrHoldsNothing = async (what) => {
+  const held = await anna.evaluate(() => ({
+    model: window.spare.model?.id ?? null,
+    links: window.spare.links.length,
+    linked: [...window.spare.linked.keys()],
+    fixed: [...window.spare.fixed.keys()],
+    watching: [...window.spare.watching].filter((id) => id === 'arch-model' || id === 'interiors-model'),
+  }));
+  check(held.model === null, `${what}: a package is open`);
+  check(
+    held.links === 0 && held.linked.length === 0 && held.fixed.length === 0,
+    `${what}: the page holds no links, linked models or fixed files (${JSON.stringify(held)})`,
+  );
+  check(held.watching.length === 0, `${what}: the page watches neither model (${held.watching.join(' ')})`);
+};
+const wrOpenPackage = async () => {
+  await anna.locator('[data-act="stackpackage"]').first().click();
+  await anna.waitForFunction(() => window.spare.model === null);
+};
+const wrOpenModel = async (id) => {
+  await anna.locator(`[data-act="stackmodel"][data-model="${id}"]`).click();
+  await anna.waitForFunction((model) => window.spare.model?.id === model, id);
+  await anna.waitForFunction(() => window.spare.warnings !== null && window.spare.warningsSettled(), null, { timeout: 25000 });
+};
+
+// A link added to the Interiors model (which makes the live link to the Arch model that the next hold
+// needs), its links read held, a package opened before it comes.
+await wrOpenModel('interiors-model');
+const wrAddHold = await wrHoldLinks('interiors-model');
+try {
+  await anna.locator('#pal-browser [data-act="stacklink"]').first().click();
+  await anna.locator('#dlg-b li', { hasText: 'Arch model: live' }).locator('[data-act="stackpick"]').click();
+  await until(async () => wrAddHold.asked(), (n) => n >= 1, 'the links read after the added link is on its way');
+  await wrOpenPackage();
+  check(wrAddHold.asked() === 1, 'the links read of the Interiors model was still held when the package was opened: the added link was overtaken');
+  wrAddHold.release();
+  await anna.waitForTimeout(2500); // the held answer comes, and what asked for it would go on
+  await wrHoldsNothing('after a link was added to the Interiors model and a package opened before its links came');
+} finally {
+  await wrAddHold.drop();
+}
+
+// An opening of the Interiors model (which now links the Arch model live), held at its links read,
+// overtaken by a package.
+const wrOpenHold = await wrHoldLinks('interiors-model');
+try {
+  await anna.locator('[data-act="stackmodel"][data-model="interiors-model"]').click();
+  await until(async () => wrOpenHold.asked(), (n) => n >= 1, 'the Interiors opening asks for its links');
+  await wrOpenPackage();
+  check(wrOpenHold.asked() === 1, 'the Interiors opening was still waiting for its links when the package was opened: it was overtaken');
+  wrOpenHold.release();
+  await anna.waitForTimeout(2500);
+  await wrHoldsNothing('after the Interiors opening was overtaken at its links read');
+} finally {
+  await wrOpenHold.drop();
+}
+await wrOpenModel('arch-model');
+check(await wrAgree(), "and back on the Arch model once more Anna's list is the server's");
 await wrLimit(20000);
 }
 

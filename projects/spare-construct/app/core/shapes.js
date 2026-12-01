@@ -680,16 +680,18 @@ async function buildHostAgain(model, into, id) {
 }
 
 /**
- * The open model's claims. `still` says whether the opening that asks is still the page's (see
- * `openModel`): an opening that another overtook writes, sends and watches nothing.
+ * The open model's claims. `still` says whether the asker (an opening of a model, see `openModel`,
+ * or a link added to it) is still the page's: one that another overtook writes, sends and watches
+ * nothing. It has no default, so a caller cannot leave it out and have everything pass.
  */
-async function loadClaims(still = () => true) {
+async function loadClaims(still) {
   const claims = await api(`${modelUrl(C.model.id)}/claims`);
   if (!still()) return;
   C.claims = new Map(Object.entries(claims));
 }
 
-async function loadLinks(still = () => true) {
+/** The open model's links, and what they bring in; `still` as for `loadClaims`. */
+async function loadLinks(still) {
   const links = await api(`${modelUrl(C.model.id)}/links`);
   if (!still()) return;
   C.links = links;
