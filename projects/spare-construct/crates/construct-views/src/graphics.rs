@@ -14,8 +14,9 @@
 //! project's object styles say: that is every view stored before this part existed.
 //!
 //! **Which rules are allowed** ([`Graphics::check`]): the category exists and is not the views
-//! category; a cut rule only on a category that can be cut; a fill only on a cut rule and only one
-//! of [`FILL_PATTERNS`]; the pen exists in the pen table the category's kind uses (annotation and
+//! category; a cut rule only on a category that can be cut; a fill only on a cut rule and only a
+//! drafting pattern of the project's fill patterns (construct-styles' `FillPatternTable`: the
+//! standard set and the project's own); the pen exists in the pen table the category's kind uses (annotation and
 //! view categories use the annotation pens, every other the model pens, as construct-styles'
 //! object styles do); the line pattern exists; transparency is a whole percentage, 0 to 100.
 //!
@@ -27,7 +28,7 @@
 use crate::error::ViewError;
 use crate::kind::ViewKind;
 use construct_categories::{CategoryId, CategoryKind, CategoryTable};
-use construct_styles::{Colour, Edge, LineStyles, PatternId};
+use construct_styles::{Colour, Edge, FillKind, FillPatternTable, LineStyles, PatternId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -37,20 +38,6 @@ pub const GRAPHICS_KEY: &str = "@view.graphics";
 pub const GRAPHICS_FORMAT_VERSION: u32 = 1;
 /// The most transparency there is, as a percentage: nothing of the element shows.
 pub const MOST_TRANSPARENCY: u8 = 100;
-/// The fill patterns a rule may name: construct-drawing's default set, by name. Interim: a project
-/// stores no fill patterns of its own yet; the server's tests pin this list to the drawing's own,
-/// and the job that stores a project's patterns replaces this list with the project's.
-pub const FILL_PATTERNS: [&str; 9] = [
-    "concrete",
-    "earth",
-    "glass",
-    "insulation",
-    "membrane",
-    "metal",
-    "plaster",
-    "steel",
-    "timber",
-];
 
 /// The key an edge is spelt with, in commands and in answers.
 #[must_use]
@@ -75,7 +62,7 @@ pub fn edge_from_key(key: &str) -> Option<Edge> {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Fill {
-    /// One of [`FILL_PATTERNS`].
+    /// The name of a drafting pattern in the project's fill patterns.
     pub pattern: String,
     /// The colour of the pattern's lines.
     pub colour: Colour,
@@ -282,9 +269,10 @@ impl Graphics {
         kind: &ViewKind,
         categories: &CategoryTable,
         lines: &LineStyles,
+        fills: &FillPatternTable,
     ) -> Result<(), ViewError> {
         self.check_kind(kind)?;
-        self.check_rules(categories, lines)
+        self.check_rules(categories, lines, fills)
     }
 
     /// Asks whether these rules stand against `categories` and `lines` whatever kind of view holds
@@ -297,6 +285,7 @@ impl Graphics {
         &self,
         categories: &CategoryTable,
         lines: &LineStyles,
+        fills: &FillPatternTable,
     ) -> Result<(), ViewError> {
         for (id, rule) in self.rules() {
             let category = categories.get(id).ok_or(ViewError::UnknownCategory(id))?;
@@ -308,7 +297,7 @@ impl Graphics {
             }
             for (edge, style) in [(Edge::Cut, &rule.cut), (Edge::Projected, &rule.projection)] {
                 if let Some(style) = style {
-                    check_style(lines, category.kind, edge, style)?;
+                    check_style(lines, fills, category.kind, edge, style)?;
                 }
             }
         }
@@ -392,6 +381,7 @@ pub(crate) fn pen_exists(lines: &LineStyles, kind: CategoryKind, number: u16) ->
 /// The refusal of the first value that is not allowed.
 pub fn check_style(
     lines: &LineStyles,
+    fills: &FillPatternTable,
     kind: CategoryKind,
     edge: Edge,
     style: &RuleStyle,
@@ -408,8 +398,18 @@ pub fn check_style(
         if edge == Edge::Projected {
             return Err(ViewError::FillOnProjection);
         }
-        if !FILL_PATTERNS.contains(&fill.pattern.as_str()) {
-            return Err(ViewError::NoSuchFill(fill.pattern.clone()));
+        let found = fills
+            .by_name(&fill.pattern)
+            .ok_or_else(|| ViewError::NoSuchFill {
+                name: fill.pattern.clone(),
+                available: fills
+                    .names(FillKind::Drafting)
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect(),
+            })?;
+        if found.kind() != FillKind::Drafting {
+            return Err(ViewError::ModelFillOnCut(fill.pattern.clone()));
         }
     }
     if style.transparency > MOST_TRANSPARENCY {

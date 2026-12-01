@@ -1,0 +1,9 @@
+{
+  "id": 7,
+  "name": "hardcore",
+  "pen": 1,
+  "drafting": [
+    {"direction": [1,0], "origin": [0,0], "shift": 0, "offset": 2000, "marks": [0, -2000]},
+    {"direction": [1,0], "origin": [1000,1000], "shift": 0, "offset": 2000, "marks": [0, -2000]}
+  ]
+}
