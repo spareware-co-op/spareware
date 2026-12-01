@@ -1,1 +1,3 @@
 /target
+# Python's compiled files (main, 1 Dec: two were committed by mistake in #1442)
+__pycache__/
