@@ -10472,7 +10472,7 @@ check((await vsTool(anna)) === 'select', 'and Select is still the tool: no tool 
 await vsRefused(anna, 'a Modify tool (Move) is refused in the version', () => anna.evaluate(() => ACT.dtool({ dataset: { a: 'architecture:move' } })));
 check((await vsTool(anna)) === 'select', 'and again no tool was chosen');
 await anna.locator('#ribbon [role="tab"]', { hasText: /^Modify$/ }).first().click();
-check(await anna.locator('#ribbon [data-act="dtool"][data-a="architecture:move"]').first().isDisabled(), "the Modify tab's Move button cannot be pressed in a version");
+check((await anna.locator('#ribbon [data-act="dtool"][data-a="architecture:move"]:not([disabled])').count()) === 0, "no Move button of the ribbon can be pressed in a version");
 await vsRefused(anna, 'the Grid tool is refused in the version', () => anna.evaluate(() => ACT.dtool({ dataset: { a: 'architecture:grid' } })));
 check((await vsTool(anna)) === 'select', 'and no tool was chosen then either');
 await anna.keyboard.press('Escape');
