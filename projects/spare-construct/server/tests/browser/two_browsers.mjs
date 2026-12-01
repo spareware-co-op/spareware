@@ -10206,5 +10206,179 @@ check(wmErrors.length === 0, 'and nothing went wrong in the 3D view meanwhile');
 await wm.context().close();
 }
 
+console.log('\n   Sloped glazing and curtain systems');
+// Anna has the server make the default sloped glazing types from the roof tool's palette, chooses
+// one as the roof's type and sketches a lean-to 4 m by 3 m rising at 3 in 4 from its first edge, in
+// an empty corner of the plan. Ben sees its grid drawn over it in the plan from the lines the server
+// gave, and its panels and mullions as the parts of his page's own build of it, which the 3D view
+// draws; the server counts them. Ben picks it and changes its type's bars from every 1.2 m to every
+// 2 m: both pages draw the new grid and build the new panels, and the server counts them; his undo
+// puts the 1.2 m bars back in both. Then Anna draws a wall below it and covers its face with a
+// curtain system of the Storefront type, picking the wall in the curtain tool's "On a wall's face"
+// mode: both pages draw its four panels along the wall, and her undo and redo take it away and
+// bring it back in both. Every body either page built matches the server's. Nobody changes what the
+// other touched in the last 30 s without the other letting go first.
+const sgHome = async (page) => {
+  await page.click('#b-disc');
+  await page.click('#disc-menu [data-a="architecture"]');
+  await page.waitForSelector('#pv-canvas svg');
+  await page.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
+};
+await sgHome(anna);
+await sgHome(ben);
+await anna.click('#ribbon [data-act="dtool"][data-a="architecture:roof"]');
+const sgTypeField = '#pv-side select[data-key="roof-type"]';
+await anna.waitForSelector(sgTypeField);
+await anna.waitForSelector('#pv-side [data-glazing-tool]');
+if ((await anna.locator('#pv-side [data-glazing-tool="none"]').count()) > 0) {
+  await anna.click('#pv-side [data-act="stackglazingdefaults"]');
+}
+await anna.waitForSelector(`${sgTypeField} option[value="glazing-1200"]`, { state: 'attached' });
+const sgTypes = await asAnna('roof-types');
+const sgGlazing = sgTypes.types.find((t) => t.id === 'glazing-1200');
+check(
+  sgGlazing?.glazing?.vertical?.spacing === '1200 mm' && sgGlazing.glazing.horizontal.spacing === '1500 mm',
+  'the roof tool has the server make the default sloped glazing type through the log, a roof type with its grid',
+);
+await anna.locator(sgTypeField).selectOption({ value: 'glazing-1200' });
+await anna.locator('#pv-side select[data-key="roof-form"]').selectOption('mono');
+await anna.waitForSelector('#pv-side input[data-key="roof-pitch"]');
+await anna.locator('#pv-side input[data-key="roof-pitch"]').fill('3:4');
+await anna.locator('#pv-side input[data-key="roof-pitch"]').press('Enter');
+await anna.locator('#pv-side input[data-key="roof-eaves"]').fill('1');
+await anna.locator('#pv-side input[data-key="roof-eaves"]').press('Enter');
+await anna.locator('#pv-side input[data-key="roof-overhang"]').fill('0 mm');
+await anna.locator('#pv-side input[data-key="roof-overhang"]').press('Enter');
+const sgKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
+const sgFootprint = [[14800, -2600], [18800, -2600], [18800, -5600], [14800, -5600]];
+for (const [x, y] of [...sgFootprint, sgFootprint[0]]) {
+  const at = await onPlan(anna, x, y);
+  await anna.mouse.click(at.x, at.y);
+}
+await anna.waitForSelector('#pv-side [data-roof-sketch="closed"]');
+await anna.keyboard.press('Enter');
+const sgOf = (known) => [...window.spare.elements.values()].find((p) => p.el.kind === 'roof' && !known.includes(p.el.id))?.el.id;
+await ben.waitForFunction(sgOf, sgKnown);
+const sgId = await ben.evaluate(sgOf, sgKnown);
+await anna.keyboard.press('Escape');
+const sgRecord = await ben.evaluate((id) => window.spare.elements.get(id).el, sgId);
+check(
+  sgRecord.props['@type'] === 'glazing-1200' && sgRecord.recipe.op === 'roof' && sgRecord.recipe.args.edges.filter((e) => e.pitch).length === 1,
+  "Anna's sloped glazing is in Ben's browser: a roof of the sloped glazing type, rising from one edge",
+);
+// The grid the server laid out: bars every 1.2 m from the middle of the 4 m (three of them) and
+// transoms every 1.5 m up the 3.75 m slope (two): 4 by 3 panels, and 21 mullions (9 bars, 8
+// transoms, the 4 edges).
+const sgPanels = async () => Number.parseInt((await asAnna(`parameters/${sgId}`)).parameters.find((p) => p.id === 'curtain.panels')?.shown, 10);
+const sgLines = ([id, count]) => document.querySelectorAll(`g.glazing-grid[data-glazing="${id}"] line.glazing-line`).length === count;
+const sgParts = ([id, panels, mullions]) => {
+  const parts = window.spare.elements.get(id)?.shape?.displays?.[0]?.parts ?? [];
+  return parts.filter((p) => p.function === 'panel.glazed').length === panels && parts.filter((p) => p.function === 'mullion').length === mullions;
+};
+await until(sgPanels, (count) => count === 12, 'the server counts twelve panels in the sloped glazing');
+for (const page of [anna, ben]) {
+  await page.waitForFunction(sgLines, [sgId, 5]);
+  await page.waitForFunction(sgParts, [sgId, 12, 21]);
+}
+pass('both browsers draw its five grid lines over it in the plan, and build its 12 panels and 21 mullions as parts of its shape');
+await shot(ben, 'ben-sloped-glazing');
+// Ben's 3D view draws it: his page's own build, which the 3D view's store holds.
+await ben.click('#browser [data-act="go"][data-a="3d"]');
+await ben.waitForSelector('#iso-canvas canvas');
+await ben.waitForFunction((id) => window.spare.three?.store?.has(id), sgId);
+await shot(ben, 'ben-sloped-glazing-3d');
+pass('and Ben opens the 3D view: it holds the sloped glazing, its panels and mullions');
+await ben.click('#browser [data-act="view"][data-a="l1"]');
+await ben.waitForSelector('#pv-canvas svg');
+await ben.waitForFunction(sgLines, [sgId, 5]);
+
+// Ben picks it and changes its type's bars to every 2 m: one bar from the middle, 2 by 3 panels.
+const sgPick = async (page) => {
+  await page.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+  const at = await box(page, sgId);
+  await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+  await page.waitForSelector('#pv-side [data-glazing-grid="glazing-1200"]');
+};
+await sgPick(ben);
+check(
+  (await ben.locator('#pv-side input[data-key="glazing-vertical"]').inputValue()) === '1200 mm' &&
+    (await ben.locator('#pv-side [data-glazing-lines]').textContent()) === '5',
+  "Ben's palette shows the type's grid, bars every 1200 mm, and the five lines the server laid out",
+);
+await ben.locator('#pv-side input[data-key="glazing-vertical"]').fill('2000 mm');
+await ben.locator('#pv-side input[data-key="glazing-vertical"]').press('Enter');
+await until(sgPanels, (count) => count === 6, 'the server counts six panels once Ben has changed the bars to every 2 m');
+for (const page of [anna, ben]) {
+  await page.waitForFunction(sgLines, [sgId, 3]);
+  await page.waitForFunction(sgParts, [sgId, 6, 11]);
+}
+pass('Ben changes the bars to every 2 m: both browsers draw three grid lines and build six panels and eleven mullions');
+await shot(anna, 'anna-sloped-glazing-2m');
+await ben.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+await ben.click('#qat [data-act="stackundo"]');
+await until(sgPanels, (count) => count === 12, "the server counts twelve panels again once Ben's undo has put the 1.2 m bars back");
+for (const page of [anna, ben]) {
+  await page.waitForFunction(sgLines, [sgId, 5]);
+  await page.waitForFunction(sgParts, [sgId, 12, 21]);
+}
+pass("Ben's undo puts the 1.2 m bars back, in both browsers");
+
+// A wall below the glazing, and a curtain system of the Storefront type on its face.
+await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
+const sgWallKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
+for (const [x, y] of [[14800, -1300], [18800, -1300]]) {
+  const at = await onPlan(anna, x, y);
+  await anna.mouse.click(at.x, at.y);
+}
+const sgWallOf = (known) =>
+  [...window.spare.elements.values()].find((p) => p.el.recipe.op === 'wall.layered' && !known.includes(p.el.id))?.el.id;
+await ben.waitForFunction(sgWallOf, sgWallKnown);
+const sgWall = await ben.evaluate(sgWallOf, sgWallKnown);
+await anna.keyboard.press('Escape');
+await anna.click('#ribbon [data-act="dtool"][data-a="architecture:curtain"]');
+await anna.waitForSelector('#pv-side select[data-key="curtain-mode"]');
+await anna.locator('#pv-side select[data-key="curtain-mode"]').selectOption('face');
+await anna.waitForSelector('#pv-side [data-curtain-tool="face"]');
+await anna.locator('#pv-side select[data-key="curtain-type"]').selectOption({ label: 'Storefront' });
+const sgWallBox = await box(anna, sgWall);
+const sgSystemKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
+await anna.mouse.click(sgWallBox.x + sgWallBox.width / 2, sgWallBox.y + sgWallBox.height / 2);
+const sgSystemOf = (known) => [...window.spare.elements.values()].find((p) => p.el.kind === 'curtain' && !known.includes(p.el.id))?.el.id;
+await ben.waitForFunction(sgSystemOf, sgSystemKnown);
+const sgSystem = await ben.evaluate(sgSystemOf, sgSystemKnown);
+await anna.keyboard.press('Escape');
+const sgSystemRecord = await ben.evaluate((id) => window.spare.elements.get(id).el, sgSystem);
+check(
+  sgSystemRecord.recipe.args.system === 'face' &&
+    sgSystemRecord.references[0]?.kind === 'face' &&
+    sgSystemRecord.references[0].element === sgWall &&
+    sgSystemRecord.props['@type'] === 'curtain-storefront',
+  "Anna's curtain system is in Ben's browser: on a named face of her wall, of the Storefront type",
+);
+// The Storefront's fewest equal panels none wider than 1.2 m, along the 4 m face: four.
+const sgSystemParts = ([id, count]) => document.querySelectorAll(`g.element[data-id="${id}"] polygon.part[data-function="panel.glazed"]`).length === count;
+for (const page of [anna, ben]) await page.waitForFunction(sgSystemParts, [sgSystem, 4]);
+for (const page of [anna, ben]) {
+  const on = await box(page, sgSystem);
+  const wall = await box(page, sgWall);
+  check(
+    on.x >= wall.x - 2 && on.x + on.width <= wall.x + wall.width + 2 && on.y < wall.y + wall.height + 2 && on.y + on.height > wall.y - 2,
+    'it is drawn along its wall, on the face Anna clicked, with its four glazed panels',
+  );
+}
+await shot(ben, 'ben-curtain-system');
+await anna.click('#qat [data-act="stackundo"]');
+for (const page of [anna, ben]) await page.waitForSelector(`g.element[data-id="${sgSystem}"]`, { state: 'detached' });
+await anna.click('#qat [data-act="stackredo"]');
+for (const page of [anna, ben]) await page.waitForFunction(sgSystemParts, [sgSystem, 4]);
+pass("Anna's undo takes the curtain system away in both browsers, and her redo brings it back");
+await ben.waitForTimeout(1500);
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  const mismatched = await page.evaluate(() => window.spare.mismatches);
+  if (mismatched.length) console.log(`      bodies that differ on ${name}'s page: ${JSON.stringify(mismatched).slice(0, 4000)}`);
+  check(mismatched.length === 0, `every body ${name}'s page built, the sloped glazing's and the curtain system's included, matches the server's`);
+}
+
 await browser.close();
 console.log('\nThe browser checks passed.');
