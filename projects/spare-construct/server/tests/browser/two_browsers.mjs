@@ -10055,6 +10055,8 @@ console.log('\n   Versions from the log');
 // all of Ben's later edits.
 {
 const vsPath = '/api/projects/example-1/models/arch-model';
+// Level 1's plan shows x from -2500 to 14500 mm and y from -2500 to 10500 mm: the walls stand in it, south of the building
+// and above it, clear of what the other sections left.
 const vsErrors = [];
 for (const page of [anna, ben]) {
   page.on('console', (message) => {
@@ -10097,6 +10099,11 @@ const vsValue = (page, label) =>
 const vsPick = async (page, id) => {
   await page.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
   const at = await box(page, id);
+  // A click only picks what the plan's view shows: an element drawn outside it is out of reach.
+  const shown = await boxOf(page.locator('#pv-canvas svg.dw'), 'the plan');
+  if (at.x < shown.x || at.y < shown.y || at.x + at.width > shown.x + shown.width || at.y + at.height > shown.y + shown.height) {
+    throw new Error(`FAILED: ${id} is drawn outside the plan's view, at ${JSON.stringify(at)} of ${JSON.stringify(shown)}`);
+  }
   await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
   try {
     await page.waitForSelector('#pv-side [data-act="stacktypes"]', { timeout: 15000 });
@@ -10170,10 +10177,10 @@ await vsCloseDialog(anna);
 
 // Ben's edits make an automatic version by the count; the model is Ben's, with a value to read.
 await ben.evaluate(() => {
-  const wall = (element, y) => ({ element, type: 'wall-concrete-200', level: '1', start: ['14000', String(y)], end: ['18000', String(y)], height: '2700 mm' });
-  window.spare.edit('wall.draw', wall('VS-W1', -4000));
+  const wall = (element, y) => ({ element, type: 'wall-concrete-200', level: '1', start: ['5000', String(y)], end: ['9000', String(y)], height: '2700 mm' });
+  window.spare.edit('wall.draw', wall('VS-W1', -2200));
   window.spare.edit('element.param', { element: 'VS-W1', parameter: 'P-vsnote', value: 'first' });
-  window.spare.edit('wall.draw', wall('VS-W2', -2000));
+  window.spare.edit('wall.draw', wall('VS-W2', -1700));
   window.spare.edit('element.param', { element: 'VS-W2', parameter: 'P-vsnote', value: 'first' });
 });
 await vsSettled(ben);
@@ -10218,11 +10225,11 @@ await vsCloseDialog(anna);
 
 // Ben goes on: one wall deleted, a value changed, two walls drawn.
 await ben.evaluate(() => {
-  const wall = (element, y) => ({ element, type: 'wall-concrete-200', level: '1', start: ['14000', String(y)], end: ['18000', String(y)], height: '2700 mm' });
+  const wall = (element, y) => ({ element, type: 'wall-concrete-200', level: '1', start: ['5000', String(y)], end: ['9000', String(y)], height: '2700 mm' });
   window.spare.edit('element.delete', { element: 'VS-W2' });
   window.spare.edit('element.param', { element: 'VS-W1', parameter: 'P-vsnote', value: 'second' });
-  window.spare.edit('wall.draw', wall('VS-W3', -3000));
-  window.spare.edit('wall.draw', wall('VS-W4', 10000));
+  window.spare.edit('wall.draw', wall('VS-W3', -1200));
+  window.spare.edit('wall.draw', wall('VS-W4', 9500));
 });
 await vsSettled(ben);
 await vsWait(anna, () => window.spare.elements.has('VS-W3') && window.spare.elements.has('VS-W4') && !window.spare.elements.has('VS-W2'));
