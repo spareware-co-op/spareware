@@ -1,0 +1,10 @@
+{
+  "exit": 1,
+  "rules": [
+    "allow-grown",
+    "workflow-env-loosened"
+  ],
+  "says": [
+    "sets lint `dead_code` to allow"
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "exit": 1,
+  "rules": [
+    "workflow-matrix-narrowed"
+  ],
+  "says": [
+    "`exclude` gained"
+  ]
+}

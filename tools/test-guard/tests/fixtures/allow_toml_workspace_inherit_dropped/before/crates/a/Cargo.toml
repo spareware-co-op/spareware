@@ -1,0 +1,5 @@
+[package]
+name = "a"
+
+[lints]
+workspace = true

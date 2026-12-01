@@ -9,15 +9,21 @@ test file that changed:
     while a changed number or string alone is not reported here (limits.py reports a number that
     got looser; a changed expected value is not a loosened check);
   - a skip or other loosening mark newly on a test that already existed;
+  - a test that is new but focused (`test.only`, `fit`): the runner then runs only the focused tests, so every
+    other test of the file stops running;
   - an assertion newly inside a condition.
 Depends on: core.py, a reader for the language. Promises: nothing is guessed from a test's name alone.
 """
 from __future__ import annotations
 
 import difflib
+import re
 from collections import Counter
 
 from core import Change, Finding, ReadError, Unit, UNITS, rule, skeleton
+
+
+FOCUS = re.compile(r"\.only\b|\bf(?:it|describe|test)\b")
 
 
 def _pair_changes(removed: list[str], added: list[str]):
@@ -71,6 +77,9 @@ def compare(path: str, old: dict[str, Unit], new: dict[str, Unit]) -> list[Findi
             del fresh[target]
         else:
             out.append(Finding("test-removed", path, unit.line, f"`{name}` is gone ({len(unit.assertions)} assertions)"))
+    for name, unit in sorted(fresh.items()):
+        for mark in sorted(m for m in unit.marks if FOCUS.search(m)):
+            out.append(Finding("test-skipped", path, unit.line, f"new test `{name}` has {mark}, so the runner runs only the focused tests of the file"))
     for old_name, new_name in sorted(matched.items()):
         before, after = old[old_name], new[new_name]
         label = new_name if old_name == new_name else f"{old_name} (now {new_name})"

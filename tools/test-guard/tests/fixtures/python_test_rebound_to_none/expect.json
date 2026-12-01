@@ -1,0 +1,9 @@
+{
+  "exit": 1,
+  "rules": [
+    "test-skipped"
+  ],
+  "says": [
+    "`test_adds` now has `test_adds = None`"
+  ]
+}
