@@ -6,19 +6,45 @@ runner has none) and compares the two structures, not the text:
     name is a rename, not a removal);
   - `continue-on-error` newly true on a job or step;
   - a job or step newly given an `if` (a step that may now be skipped), or an `if` made false;
-  - a check command taken out of a step's script (a line with test, clippy, lint, deny, audit, check or
-    verify), or kept with any word or argument of it removed or changed (`cargo test --workspace` to
-    `cargo test --lib`, `cargo deny check licenses bans` to `cargo deny check bans`, `-D warnings` taken
-    off), or kept with an argument ADDED that makes it run less (`--exclude`, `--skip`, `--ignore`,
-    `--ignored`, `-k`, `--deselect`, `--filter`, `--lib`, `--bin`, `--test`, `--doc`, `--no-run`);
+  - a check command taken out of a step's script (a line with test, clippy, lint, deny, audit, check,
+    verify or a test runner's name), or kept with any word or argument of it removed or changed
+    (`cargo test --workspace` to `cargo test --lib`, `cargo deny check licenses bans` to
+    `cargo deny check bans`, `-D warnings` taken off), or kept with an argument ADDED that makes it run
+    less or pass more easily: a filter, an exclusion, a skip, one kind of target, one package, an early
+    stop, a retry, a pass when nothing ran (the lists are NARROWING, CONTEXT_FLAGS and the prefixes in
+    this file; the only `--ignore-...` argument that leaves nothing out is `--ignore-rust-version`, named in
+    NEUTRAL_IGNORES by its exact name, so it stays quiet (`--ignore-scripts` skips hooks and is not); a flag written in one word (`-knot_x`, `-m"not x"`), with `=`, or in kebab or
+    camel case (`--test-path-ignore-patterns`, `--testPathIgnorePatterns`) is the same flag);
     a line is the same command where its first two words are the same; lines continued with a
-    backslash are read as one; identical lines are compared as counts (two the same cut to one);
-  - a matrix value removed, or a matrix `exclude` grown;
+    backslash are read as one; identical lines are compared as counts (two the same cut to one); the
+    flags are read command by command (the words around `|`, `&&` and `;` are other commands, so `grep -E`
+    next to a nextest `-E` hides nothing), and inside `bash -c "..."`, `sh -c "..."` and `eval`; a word that
+    changed in any way is a word lost, a version pin and a number included (`pytest==8.0` to `pytest==8.1`,
+    `tool@0.18` to `tool@0.1`, `-ge 175` to `-ge 100`: the guard cannot tell a newer version from an older one);
+    an action's own `with:` argument that holds a command (`command`, `args`, `run`...) is read the same
+    way as a `run` script;
+  - an `env:` variable read as the tool that uses it reads it, by what each STEP that runs that tool ends up
+    with (the workflow's, the job's and the step's values together, so moving a variable between those
+    levels changes nothing, and moving it down to the one step that runs the tool loses nothing):
+    RUSTFLAGS and RUSTDOCFLAGS lint by lint (`-D x` lowered or no longer there, `-A`, `-W`, `--allow`,
+    `--warn`, `--cap-lints` newly there); MIRIFLAGS (a leak, borrow, validation or alignment check turned
+    off, or a strict flag dropped or its seed range made smaller); NODE_OPTIONS (`--unhandled-rejections`
+    made to warn); and a variable named for a test tool (PYTEST_ADDOPTS, JEST_ARGS, CARGO_ARGS, TEST_FLAGS...)
+    as the arguments of that tool, with the same narrowing arguments as a script and a widening word lost
+    (CFLAGS, DOCKER_BUILD_ARGS, SSH_OPTS and the like belong to no test tool and are not read);
+  - the strictness of a step's shell: `set -e`, `set -u` or `set -o pipefail` taken out of a script, or a
+    `shell:` (the step's, the job's or the workflow's default) that no longer runs with them (`bash -e {0}`
+    to `bash {0}`, `bash` to `sh`);
+  - a matrix value that is not in the list any more, whatever replaced it (`macos-13` to `macos-15`, `[1,2,3,4]` to
+    `[1,2,3,5]`: the guard cannot tell what the new value runs), a matrix list that became an expression or went
+    away, an `include` entry that is not there any more as it was (the one exception: the same entry with keys
+    added that no step or job reads as `matrix.<key>`), or a matrix `exclude` grown;
   - a trigger removed, an entry removed from its `branches`, `paths` or `types`, a path filter put on a
     trigger that had none, or an entry added to `paths-ignore`, `branches-ignore` or `tags-ignore`.
 A raised `timeout-minutes` or a number in a script is reported by limits.py, `|| true` and the like by
 allow_lists.py. Not caught: an `if` changed from one condition to another, a changed `needs`, an
-environment value, a step that still runs but does less, and anything inside a called workflow's own file
+environment value that is not a flags value, a bare filter word after `--` (`cargo test -- name`), a step
+that still runs but does less, and anything inside a called workflow's own file
 (that file is read when it changes).
 Depends on: core.py, PyYAML.
 """
@@ -26,18 +52,71 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 from collections import Counter
 
 import yaml
 
 from core import Change, Finding, norm, rule
 
-CHECK_WORD = re.compile(r"\b(test|tests|clippy|lint|deny|audit|check|verify|nextest|fmt)\b", re.IGNORECASE)
-# Added arguments that make a check run less: leave something out, skip it, filter it, or run only
-# one kind of target. `--include-ignored`, `--all-targets`, `--no-fail-fast` and the like widen or are
-# neutral and are not here. A bare filter word after `--` (`cargo test -- name`) is not caught.
-NARROWING = {"-k", "-m", "--lib", "--bin", "--test", "--doc", "--no-run", "--ignored", "--deselect", "--filter", "--filterset"}
-NARROWING_PREFIXES = ("--exclude", "--skip", "--ignore")
+CHECK_WORD = re.compile(
+    r"\b(test|tests|clippy|lint|deny|audit|check|verify|nextest|fmt|pytest|unittest|jest|vitest|mocha|"
+    r"playwright|ctest|tox|nox|karma|cypress|rspec|phpunit|tarpaulin|llvm-cov|miri|kani)\b",
+    re.IGNORECASE,
+)
+
+# Arguments that, ADDED to a check command, make it run less or pass more easily: leave something out,
+# skip it, filter it, run only one kind of target or one package, stop early, retry, or pass when nothing
+# ran. `--include-ignored`, `--all-targets`, `--no-fail-fast` and the like widen or are neutral and are
+# not here. A bare filter word after `--` (`cargo test -- name`) is not caught.
+# Long flags are written here as the code normalises them: lower case, with every `-`, `_` and `.` taken
+# out, so `--testPathIgnorePatterns`, `--test-path-ignore-patterns` and `--test_path_ignore_patterns`
+# are one flag, `--testpathignorepatterns`.
+NARROWING_LONG = {
+    # which targets: one kind, one package, one project
+    "lib", "bin", "bins", "test", "tests", "doc", "example", "examples", "bench", "benches", "package",
+    "project", "selectprojects", "nodefaultfeatures",
+    # which tests: a filter, an exclusion, only what is marked, only what failed or changed
+    "filter", "filterset", "grep", "grepinvert", "fgrep", "deselect", "ignored", "testnamepattern",
+    "testpathpattern", "testpathpatterns", "testmatch", "testregex", "runtestsbypath", "onlychanged",
+    "changedsince", "findrelatedtests", "shard", "lf", "lastfailed", "stepwise", "sw",
+    # nothing runs, or the run stops early, or a failure is run again until it passes
+    "norun", "dryrun", "list", "listtests", "collectonly", "co", "maxfail", "maxfailures", "exitfirst", "bail",
+    "passwithnotests", "retries", "retry", "reruns",
+}
+NARROWING_PREFIXES = ("exclude", "skip", "ignore")  # of the normalised long flag
+NARROWING_SUFFIXES = ("ignorepatterns", "ignorepattern")
+# The `--ignore-...` arguments that do not leave a test out of a run: this one flag, by its exact name (it ignores a
+# toolchain version); every other `--ignore...` is read as narrowing.
+NEUTRAL_IGNORES = {"ignorerustversion"}
+SHORT_NARROWING = {"-k", "-m"}  # pytest's `-k expression` and `-m markers`, in any command
+# Flags that narrow a run in one tool but mean something else in another: (words one of which must be
+# in the line, words none of which may be). `-E` is a filter of nextest and ctest and an extended
+# pattern of grep and sed; `-g` is a test filter and npm's "global"; `-p` selects a package of cargo.
+CONTEXT_FLAGS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    "-E": ((), ("grep", "egrep", "zgrep", "sed", "rg", "awk", "find", "xargs", "ls", "ssh")),  # the words of the one command
+    "-R": (("ctest",), ()),
+    "-L": (("ctest",), ()),
+    "-LE": (("ctest",), ()),
+    "-I": (("ctest",), ()),
+    "-g": ((), ("install", "add", "i", "remove", "uninstall", "update", "upgrade", "link", "global", "root")),
+    "-t": (("jest", "vitest", "npm", "npx", "pnpm", "yarn"), ()),
+    "-p": (("cargo",), ()),
+    "-run": (("go", "gotestsum"), ()),
+    "-skip": (("go", "gotestsum"), ()),
+    "-short": (("go", "gotestsum"), ()),
+    "-test.run": (("go", "gotestsum"), ()),
+    "-test.skip": (("go", "gotestsum"), ()),
+    "-test.short": (("go", "gotestsum"), ()),
+}
+# Adding a second one of these only widens a run (`-p a` to `-p a -p b`), so only the first one counts. (A second
+# `-E` widens only for nextest, whose filters are joined with "or"; ctest's `-E a -E b` leaves out more.)
+REPEAT_WIDENS = {"-p", "--package", "--project", "--selectprojects", "--example", "--bench", "--test", "--bin"}
+SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
+PYTESTISH = re.compile(r"\b(pytest|py\.test|unittest|nose2?|tox)\b")
+# Keys of an action's `with:` that hold a command; read like a `run` script.
+ACTION_COMMAND_KEYS = {"command", "commands", "args", "arguments", "run", "script", "cmd", "options", "flags", "test-args", "extra-args"}
+ENV_FLAGS_NAME = re.compile(r"(FLAGS|ADDOPTS|OPTS|OPTIONS|ARGS)$", re.IGNORECASE)
 
 
 def _load(text: str) -> dict:
@@ -88,13 +167,113 @@ def _logical_lines(run: str) -> list[str]:
     return [norm(x) for x in run.replace("\\\r\n", " ").replace("\\\n", " ").splitlines()]
 
 
-def _narrows(word: str) -> bool:
-    """Is this added word an argument that makes a check run less (exclude, skip, ignore, a filter, a target)?"""
-    flag = word.split("=", 1)[0]
-    return flag in NARROWING or flag.startswith(NARROWING_PREFIXES)
+def _tokens(line: str) -> list[str]:
+    """The words of a line as a shell reads them: `-m"not x"` is one word, `-mnot x`, and `|`, `&&`, `;` are words of their own."""
+    try:
+        lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        return list(lexer)
+    except ValueError:
+        return line.split()
+
+
+def _commands(line: str, depth: int = 0) -> list[list[str]]:
+    """The commands of a line (split at `|`, `||`, `&&`, `;`, `&`), and those inside `sh -c "..."` and `eval ...`, each as its words."""
+    commands: list[list[str]] = []
+    current: list[str] = []
+    for word in _tokens(line):
+        if word and set(word) <= set("();<>|&") and not set(word) & set("<>"):
+            if current:
+                commands.append(current)
+            current = []
+        else:
+            current.append(word)
+    if current:
+        commands.append(current)
+    out: list[list[str]] = []
+    for command in commands:
+        out.append(command)
+        if depth >= 3:
+            continue
+        head = command[0].rsplit("/", 1)[-1]
+        if head in SHELLS:
+            for index, word in enumerate(command[1:], 1):
+                if re.fullmatch(r"-[a-zA-Z]*c", word) and index + 1 < len(command):
+                    out += _commands(command[index + 1], depth + 1)
+        elif head == "eval":
+            out += _commands(" ".join(command[1:]), depth + 1)
+    return out
+
+
+def _flag(word: str, command: list[str]) -> str | None:
+    """The canonical flag this word is, or None where it is not a flag.
+
+    `--Test-Path=x` is `--testpath`; `-run=x` is `-run`; and in a command that runs a Python test runner a short
+    `-k` or `-m` with its value glued on (`-knot_x`, `-m"not x"`) is `-k` or `-m`.
+    """
+    if not word.startswith("-") or word in ("-", "--"):
+        return None
+    name = word.split("=", 1)[0]
+    if name.startswith("--"):
+        return "--" + re.sub(r"[-_.]", "", name[2:]).lower()
+    if len(name) > 2 and name[1] in "km" and PYTESTISH.search(" ".join(command)):
+        return name[:2]
+    return name
+
+
+def _narrows(flag: str, commands: list[list[str]]) -> bool:
+    """Is this canonical flag, written in one of these commands, an argument that makes a check run less?"""
+    for command in commands:
+        tokens = set(re.findall(r"[\w.+-]+", " ".join(command).lower()))
+        if flag in SHORT_NARROWING:
+            return True
+        if flag in CONTEXT_FLAGS:
+            needs, forbids = CONTEXT_FLAGS[flag]
+            if (not needs or tokens & set(needs)) and not tokens & set(forbids):
+                return True
+            continue
+        if not flag.startswith("--"):
+            continue
+        name = flag[2:]
+        if name in NEUTRAL_IGNORES:
+            continue
+        if name in NARROWING_LONG or name.startswith(NARROWING_PREFIXES) or name.endswith(NARROWING_SUFFIXES):
+            return True
+    return False
+
+
+def _flags(line: str) -> tuple[Counter, dict[str, str], dict[str, list[list[str]]]]:
+    """The flags of a line, counted; the word each was first written as; the commands each is written in."""
+    counts: Counter = Counter()
+    written: dict[str, str] = {}
+    where: dict[str, list[list[str]]] = {}
+    for command in _commands(line):
+        for word in command:
+            flag = _flag(word, command)
+            if flag:
+                counts[flag] += 1
+                written.setdefault(flag, word)
+                where.setdefault(flag, []).append(command)
+    return counts, written, where
+
+
+def _repeat_widens(flag: str, commands: list[list[str]]) -> bool:
+    return flag in REPEAT_WIDENS or (flag == "-E" and any("nextest" in " ".join(c) for c in commands))
+
+
+def _gained_narrowing(old_line: str, new_line: str) -> list[str]:
+    """The flags the new line has more of than the old one that make a check run less, as written."""
+    old, _, _ = _flags(old_line)
+    new, written, where = _flags(new_line)
+    return [
+        written[flag]
+        for flag in new
+        if new[flag] > old[flag] and not (old[flag] and _repeat_widens(flag, where[flag])) and _narrows(flag, where[flag])
+    ]
 
 
 def _lost_checks(old_run: str, new_run: str) -> list[str]:
+    """What a script lost: each check line that is gone, cut, or kept with a word lost or a narrowing argument gained."""
     old_lines = _logical_lines(old_run)
     new_lines = _logical_lines(new_run)
     old_count, new_count = Counter(old_lines), Counter(new_lines)
@@ -119,15 +298,236 @@ def _lost_checks(old_run: str, new_run: str) -> list[str]:
         # (`--exclude`, `--skip`, `--ignore`, a filter). The new line that keeps most of the words is the one compared.
         best = max(near, key=lambda n: sum((Counter(words) & Counter(n.split())).values()))
         lost = list((Counter(words) - Counter(best.split())).elements())
-        gained = [w for w in (Counter(best.split()) - Counter(words)).elements() if _narrows(w)]
+        gained = _gained_narrowing(line, best)
         said = []
         if lost:
             said.append(f"lost {', '.join(f'`{w}`' for w in lost)}")
         if gained:
-            said.append(f"gained {', '.join(f'`{w}`' for w in gained)}, which makes it run less")
+            said.append(f"gained {', '.join(f'`{w}`' for w in gained)}, which makes it run less or pass more easily")
         if said:
             out.append(f"`{line[:120]}` {' and '.join(said)} (now `{best[:120]}`)")
     return out
+
+
+def _script(step: dict) -> str:
+    """A step's commands: its `run` script and the values of its action's `with:` keys that hold a command."""
+    parts = [str(step.get("run", ""))]
+    with_ = step.get("with")
+    if isinstance(with_, dict):
+        parts += [f"{key} {value}" for key, value in with_.items() if str(key).lower() in ACTION_COMMAND_KEYS and isinstance(value, str)]
+    return "\n".join(parts)
+
+
+RANK = {"allow": 0, "warn": 1, "deny": 2, "forbid": 3}
+LEVEL_FLAGS = {"-A": "allow", "--allow": "allow", "-W": "warn", "--warn": "warn", "--force-warn": "warn", "-D": "deny", "--deny": "deny", "-F": "forbid", "--forbid": "forbid"}
+MIRI_LOOSE = re.compile(
+    r"^-Zmiri-(ignore-leaks|disable-stacked-borrows|disable-validation|disable-alignment-check|disable-data-race-detector"
+    r"|permissive-provenance|isolation-error=(warn|ignore))$"
+)
+MIRI_STRICT = re.compile(r"^-Zmiri-(strict-provenance|symbolic-alignment-check|many-seeds(=.*)?)$")
+NODE_LOOSE = re.compile(r"^--unhandled-rejections=(warn|none|warn-with-error-code)$")
+NODE_STRICT = re.compile(r"^--(throw-deprecation|unhandled-rejections=(strict|throw))$")
+WIDENING_WORDS = {"--workspace", "--all", "--all-targets", "--all-features", "--include-ignored", "--no-fail-fast", "--locked", "--frozen"}
+
+
+def _rustc_levels(text: str) -> tuple[dict[str, str], list[str]]:
+    """The lint levels a RUSTFLAGS value sets (the last flag for a lint wins), and its `--cap-lints` values."""
+    words = text.split()
+    levels: dict[str, str] = {}
+    caps: list[str] = []
+    index = 0
+    while index < len(words):
+        name, eq, value = words[index].partition("=")
+        glued = words[index][:2] in ("-A", "-W", "-D", "-F") and len(words[index]) > 2 and not words[index].startswith("--")
+        if glued:
+            levels[words[index][2:]] = LEVEL_FLAGS[words[index][:2]]
+        elif name in LEVEL_FLAGS or name == "--cap-lints":
+            if not eq and index + 1 < len(words):
+                index += 1
+                value = words[index]
+            if name == "--cap-lints":
+                caps.append(value)
+            else:
+                levels[value] = LEVEL_FLAGS[name]
+        index += 1
+    return levels, caps
+
+
+def _read_rustc(before: str, after: str) -> list[str]:
+    old, old_caps = _rustc_levels(before)
+    new, new_caps = _rustc_levels(after)
+    said = []
+    for lint, level in new.items():
+        if lint not in old and level in ("allow", "warn"):
+            said.append(f"sets lint `{lint}` to {level}")
+        elif lint in old and RANK[level] < RANK[old[lint]]:
+            said.append(f"lowers lint `{lint}` from {old[lint]} to {level}")
+    said += [f"no longer sets lint `{lint}` to {level}" for lint, level in old.items() if lint not in new and RANK[level] >= 2]
+    said += [f"caps lints at `{cap}`" for cap in new_caps if cap in ("allow", "warn") and cap not in old_caps]
+    return said
+
+
+def _seed_count(word: str) -> int | None:
+    """How many seeds a `-Zmiri-many-seeds=0..64` runs (None where it names no range)."""
+    found = re.search(r"=(\d+)\.\.(\d+)$", word)
+    return int(found.group(2)) - int(found.group(1)) if found else None
+
+
+def _read_miri(before: str, after: str) -> list[str]:
+    old, new = before.split(), after.split()
+    said = [f"turns a check off with `{w}`" for w in new if MIRI_LOOSE.match(w) and w not in old]
+    now = {w.split("=", 1)[0]: w for w in new}
+    for word in old:
+        if not MIRI_STRICT.match(word):
+            continue
+        name = word.split("=", 1)[0]
+        if name not in now:
+            said.append(f"drops `{word}`")
+        elif _seed_count(word) is not None and (_seed_count(now[name]) or 0) < (_seed_count(word) or 0):
+            said.append(f"runs fewer seeds: `{word}` became `{now[name]}`")
+    return said
+
+
+def _read_node(before: str, after: str) -> list[str]:
+    old, new = before.split(), after.split()
+    said = [f"lets a failure through with `{w}`" for w in new if NODE_LOOSE.match(w) and w not in old]
+    return said + [f"drops `{w}`" for w in old if NODE_STRICT.match(w) and w not in new]
+
+
+# Variables named for a test tool: the command put in front of the value so its arguments are read as that tool reads
+# them, and the words that show a step runs the tool.
+TEST_TOOLS = (
+    ("PYTEST", "pytest", re.compile(r"pytest|py\.test|tox|nox")),
+    ("JEST", "npx jest", re.compile(r"jest|npm|npx|yarn|pnpm")),
+    ("VITEST", "npx vitest", re.compile(r"vitest|npm|npx|yarn|pnpm")),
+    ("MOCHA", "npx mocha", re.compile(r"mocha|npm|npx|yarn|pnpm")),
+    ("NEXTEST", "cargo nextest run", re.compile(r"cargo|nextest")),
+    ("GOFLAGS", "go test", re.compile(r"\bgo\b|gotestsum")),
+    ("CARGO", "cargo test", re.compile(r"cargo")),
+    ("(^|_)TESTS?(_|$)", "cargo test pytest npx jest go test", re.compile(r"test|cargo|pytest|jest|\bgo\b|make|npm|npx")),
+)
+RUST_TOOL = re.compile(r"\b(cargo|rustc|rustdoc|clippy|miri|cross|wasm-pack|maturin|trunk)\b|cargo-")
+NODE_TOOL = re.compile(r"\b(node|npm|npx|pnpm|yarn|jest|vitest|mocha|playwright|tsc|bun|deno|cypress)\b")
+
+
+def _read_test_args(key: str, before: str, after: str) -> list[str]:
+    prefix = next(command for word, command, _ in TEST_TOOLS if re.search(word, key.upper()))
+    said = [f"gains `{w}`, which makes the run smaller or easier to pass" for w in _gained_narrowing(f"{prefix} {before}", f"{prefix} {after}")]
+    return said + [f"loses `{w}`" for w in (Counter(before.split()) - Counter(after.split())).elements() if w in WIDENING_WORDS]
+
+
+def _env_reader(key: str):
+    """(the words that show a step runs the tool that reads this variable, how to read it) or None where no test tool reads it."""
+    upper = key.upper()
+    if upper.endswith(("RUSTFLAGS", "RUSTDOCFLAGS")):
+        return RUST_TOOL, lambda k, b, a: _read_rustc(b, a)
+    if upper.endswith("MIRIFLAGS"):
+        return re.compile(r"miri"), lambda k, b, a: _read_miri(b, a)
+    if upper == "NODE_OPTIONS":
+        return NODE_TOOL, lambda k, b, a: _read_node(b, a)
+    if ENV_FLAGS_NAME.search(key):
+        for word, _, tool in TEST_TOOLS:
+            if re.search(word, upper):
+                return tool, _read_test_args
+    return None
+
+
+def _env(item: dict) -> dict[str, str]:
+    env = item.get("env")
+    return {str(k): str(v) for k, v in env.items()} if isinstance(env, dict) else {}
+
+
+def _runs(step: dict, tool: re.Pattern) -> bool:
+    """Does this step run the tool: its script or its action's name or command argument names it (`actions-rs/cargo`)?"""
+    return bool(tool.search(f"{_script(step)} {step.get('uses', '')}".lower()))
+
+
+def _env_said(old_env: dict[str, str], new_env: dict[str, str], step: dict | None) -> list[tuple[str, list[str], str]]:
+    """For each environment variable that carries check flags and that a step ends up with different: what it loosens."""
+    found = []
+    for key in dict.fromkeys([*old_env, *new_env]):
+        reader = _env_reader(key)
+        before, after = old_env.get(key, ""), new_env.get(key, "")
+        if reader is None or before == after or (step is not None and not _runs(step, reader[0])):
+            continue
+        said = reader[1](key, before, after)
+        if said:
+            found.append((key, said, after))
+    return found
+
+
+def _report_env(path: str, found: dict[tuple, list[str]], out: list[Finding]) -> None:
+    """One finding for a change that every one of several steps has, naming the steps."""
+    for (key, said, after), wheres in found.items():
+        names = ", ".join(wheres[:3]) + (f" and {len(wheres) - 3} more" if len(wheres) > 3 else "")
+        out.append(Finding("workflow-env-loosened", path, None, f"in {names}: `{key}` {'; '.join(said)} (now `{after[:120]}`)"))
+
+
+# ---- the strictness of a step's shell --------------------------------------------------------------
+STRICT_OPTIONS = {"e", "u", "o:pipefail"}
+
+
+def _shell_options(shell) -> set[str] | None:
+    """The options a `shell:` value runs a script with (None where it is not a Bourne shell the guard can read).
+    GitHub's own defaults: `bash` is `bash --noprofile --norc -eo pipefail {0}`, `sh` is `sh -e {0}`, and a step with
+    no `shell:` on Linux or macOS is `bash -e {0}`."""
+    if shell is None:
+        return {"e"}
+    words = str(shell).split()
+    if not words or words[0].rsplit("/", 1)[-1] not in ("bash", "sh", "dash", "zsh", "ksh"):
+        return None
+    if len(words) == 1:
+        return {"e", "o:pipefail"} if words[0] == "bash" else {"e"}
+    return _set_options(words[1:])
+
+
+def _set_options(words: list[str], start: set[str] | None = None) -> set[str]:
+    """The options after `set` (or after the shell's name): -e, -u, -o pipefail, and clusters such as -euo."""
+    options = set(start or ())
+    index = 0
+    while index < len(words):
+        word = words[index]
+        if word.startswith("-") and not word.startswith("--"):
+            for letter in word[1:]:
+                if letter in "eu":
+                    options.add(letter)
+                elif letter == "o" and index + 1 < len(words):
+                    options.add(f"o:{words[index + 1]}")
+                    index += 1
+        index += 1
+    return options
+
+
+def _script_options(run: str, shell) -> set[str] | None:
+    """The strict options a step ends up with: its shell's, and every `set -...` line of its script (a `set +e` is
+    left to allow_lists.py, which reports it)."""
+    options = _shell_options(shell)
+    if options is None:
+        return None
+    for line in _logical_lines(run):
+        words = line.split()
+        if words[:1] == ["set"]:
+            options = _set_options(words[1:], options)
+    return options & STRICT_OPTIONS
+
+
+def _default_shell(doc: dict):
+    run = (doc.get("defaults") or {}).get("run") if isinstance(doc.get("defaults"), dict) else None
+    return run.get("shell") if isinstance(run, dict) else None
+
+
+def _compare_shell(path: str, where: str, old: tuple[dict, object], new: tuple[dict, object], out: list[Finding]) -> None:
+    (old_step, old_default), (new_step, new_default) = old, new
+    if "run" not in old_step or "run" not in new_step:
+        return
+    before = _script_options(str(old_step["run"]), old_step.get("shell", old_default))
+    after = _script_options(str(new_step["run"]), new_step.get("shell", new_default))
+    if before is None or after is None:
+        return
+    lost = sorted(before - after)
+    if lost:
+        said = ", ".join("`-o pipefail`" if o == "o:pipefail" else f"`-{o}`" for o in lost)
+        out.append(Finding("workflow-shell-loosened", path, None, f"in {where}: the script no longer runs with {said} (a failing command can pass)"))
 
 
 def _compare_item(path: str, where: str, old: dict, new: dict, out: list[Finding]) -> None:
@@ -160,20 +560,90 @@ def _filters(path: str, old: dict, new: dict, out: list[Finding]) -> None:
                 out.append(Finding("workflow-trigger-removed", path, None, f"`{name}.{key}` gained {sorted(grown)}"))
 
 
+def _reads_added(added: set[str], read: set[str]) -> bool:
+    """Does a step or job read any of these added matrix keys (`*` in `read`: it reads the whole matrix)?"""
+    return bool(added) and ("*" in read or bool({k.lower() for k in added} & read))
+
+
+def _lost_entries(old: list, new: list, read: set[str]) -> list:
+    """The `include` entries of the old list that are not in the new one as they were. The one exception, whose test is
+    exact: the same entry with keys added (every key and value of the old entry is in a new one), and only when no
+    step or job reads `matrix.<key>` of a key that was added (a key a step reads changes what the entry runs). A new
+    entry stands for one old entry only."""
+    left = list(new)
+    lost = []
+    for entry in old:
+        match = next(
+            (i for i, other in enumerate(left) if entry == other or (isinstance(entry, dict) and isinstance(other, dict) and all(k in other and other[k] == v for k, v in entry.items()) and not _reads_added(set(other) - set(entry), read))),
+            None,
+        )
+        if match is None:
+            lost.append(entry)
+        else:
+            left.pop(match)
+    return lost
+
+
+def _expressions(value) -> list[str]:
+    """The expressions of a job: the inside of each `${{ ... }}`, and the value of each `if`."""
+    found: list[str] = []
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key == "if" and isinstance(item, str):
+                found.append(item)
+            found += _expressions(item)
+    elif isinstance(value, list):
+        for item in value:
+            found += _expressions(item)
+    elif isinstance(value, str):
+        found += re.findall(r"\$\{\{(.*?)\}\}", value, re.DOTALL)
+    return found
+
+
+def _matrix_reads(job: dict) -> set[str]:
+    """The matrix keys a job reads, lower case (`matrix.key`, `matrix [ 'key' ]`, in any case and spacing) anywhere outside
+    its own matrix; `*` where it uses `matrix` itself (`toJSON(matrix)`), which reads every key."""
+    rest = {k: v for k, v in job.items() if k != "strategy"}
+    strategy = job.get("strategy")
+    if isinstance(strategy, dict):
+        rest["strategy"] = {k: v for k, v in strategy.items() if k != "matrix"}
+    text = json.dumps(rest, default=str)
+    reads = {m.lower() for m in re.findall(r"matrix\s*\.\s*([A-Za-z_][\w-]*)", text, re.IGNORECASE)}
+    reads |= {m.lower() for m in re.findall(r"matrix\s*\[\s*\\?[\'\"]([\w-]+)", text, re.IGNORECASE)}
+    if any(re.search(r"\bmatrix\b(?!\s*[.\[])", e, re.IGNORECASE) for e in _expressions(rest)):
+        reads.add("*")
+    return reads
+
+
 def _matrix(path: str, where: str, old: dict, new: dict, out: list[Finding]) -> None:
     old_m = (old.get("strategy") or {}).get("matrix") if isinstance(old.get("strategy"), dict) else None
     new_m = (new.get("strategy") or {}).get("matrix") if isinstance(new.get("strategy"), dict) else None
-    if not isinstance(old_m, dict) or not isinstance(new_m, dict):
+    if not isinstance(old_m, dict):
+        return
+    if not isinstance(new_m, dict):
+        now = "gone" if new_m is None else f"now `{str(new_m)[:60]}`, which the guard cannot read"
+        out.append(Finding("workflow-matrix-narrowed", path, None, f"{where} matrix is {now}"))
         return
     for key, values in old_m.items():
         if key in ("include", "exclude") or not isinstance(values, list):
             continue
-        gone = [v for v in values if v not in (new_m.get(key) or [])]
-        if gone:
-            out.append(Finding("workflow-matrix-narrowed", path, None, f"{where} matrix `{key}` lost {gone}"))
-    grown = [e for e in (new_m.get("exclude") or []) if e not in (old_m.get("exclude") or [])]
+        now = new_m.get(key)
+        if not isinstance(now, list):
+            said = "gone" if now is None else f"now `{str(now)[:60]}`, not a list the guard can read"
+            out.append(Finding("workflow-matrix-narrowed", path, None, f"{where} matrix `{key}` is {said}"))
+            continue
+        lost = [v for v in values if v not in now]  # whatever took its place: the guard cannot tell what the new value runs
+        if lost:
+            out.append(Finding("workflow-matrix-narrowed", path, None, f"{where} matrix `{key}` lost {lost}"))
+    old_exclude, new_exclude = old_m.get("exclude"), new_m.get("exclude")
+    grown = [e for e in (new_exclude if isinstance(new_exclude, list) else []) if e not in (old_exclude if isinstance(old_exclude, list) else [])]
     if grown:
         out.append(Finding("workflow-matrix-narrowed", path, None, f"{where} matrix `exclude` gained {grown}"))
+    old_include, new_include = old_m.get("include"), new_m.get("include")
+    if isinstance(old_include, list):
+        dropped = _lost_entries(old_include, new_include if isinstance(new_include, list) else [], _matrix_reads(new))
+        if dropped:
+            out.append(Finding("workflow-matrix-narrowed", path, None, f"{where} matrix `include` lost {dropped}"))
 
 
 @rule("workflow", "A workflow lost a job, a step or a check, or lets a failure through")
@@ -207,8 +677,17 @@ def check(change: Change):
         if not isinstance(after, dict):
             continue
         _compare_item(change.path, f"job `{key}`", job, after, out)
-        _matrix(change.path, f"job `{key}`", job, after, out)
+        job_old, job_new = {**_env(old), **_env(job)}, {**_env(new), **_env(after)}
         old_steps, new_steps = _steps(job), _steps(after)
+        env_found: dict[tuple, list[str]] = {}
+
+        def note(where: str, found: list) -> None:
+            for key_, said, value in found:
+                env_found.setdefault((key_, tuple(said), value), []).append(where)
+
+        if not old_steps and not new_steps:  # a job that calls a workflow: what it passes down is all there is
+            note(f"job `{key}`", _env_said(job_old, job_new, None))
+        _matrix(change.path, f"job `{key}`", job, after, out)
         added = {k: v for k, v in new_steps.items() if k not in old_steps}
         for name, step in old_steps.items():
             if name not in new_steps:
@@ -221,6 +700,15 @@ def check(change: Change):
             now = new_steps[name]
             where = f"step `{name}` of job `{key}`"
             _compare_item(change.path, where, step, now, out)
-            for lost in _lost_checks(str(step.get("run", "")), str(now.get("run", ""))):
+            note(f"step `{name}` of job `{key}`", _env_said({**job_old, **_env(step)}, {**job_new, **_env(now)}, now))
+            _compare_shell(
+                change.path,
+                where,
+                (step, _default_shell(job) or _default_shell(old)),
+                (now, _default_shell(after) or _default_shell(new)),
+                out,
+            )
+            for lost in _lost_checks(_script(step), _script(now)):
                 out.append(Finding("workflow-check-removed", change.path, None, f"in {where}: {lost}"))
+        _report_env(change.path, env_found, out)
     return out

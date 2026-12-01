@@ -9,8 +9,11 @@
 // console.log('\n<label>') at the top level (the form two_browsers.mjs uses) and runs to the next.
 // Its assertions are the statements that call an assertion function: check, assert (and assert.x),
 // expect (and chains), ok, equal, strictEqual, deepEqual, throws and the like. An assertion is
-// "guarded" when it sits under if, try, a condition or && / ||. A test block marked skip, todo,
-// fixme, only-not, or written xit / xdescribe / xtest carries a mark.
+// "guarded" when it sits under if, try, a condition or && / ||. A test block carries a mark when it is
+// marked skip, todo, fixme or only anywhere in its chain (`test.skip`, `test.describe.skip`,
+// `it.concurrent.only`), or is written xit / xdescribe / xtest (skipped) or fit / fdescribe / ftest
+// (focused: the runner then runs only the focused ones). A call of skip, todo or fixme inside a test
+// (`test.skip(cond, why)`, `t.skip()`, `this.skip()`) marks the test it is in.
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 
@@ -44,8 +47,10 @@ const ASSERTS = new Set([
   'deepStrictEqual', 'notDeepStrictEqual', 'throws', 'rejects', 'doesNotThrow', 'doesNotReject', 'match',
   'doesNotMatch',
 ]);
-const BLOCKS = new Set(['test', 'it', 'describe', 'suite', 'specify', 'xit', 'xdescribe', 'xtest']);
-const SKIPS = new Set(['skip', 'todo', 'fixme', 'skipIf']);
+const BLOCKS = new Set(['test', 'it', 'describe', 'suite', 'specify', 'xit', 'xdescribe', 'xtest', 'fit', 'fdescribe', 'ftest']);
+const SKIPS = new Set(['skip', 'todo', 'fixme', 'skipIf', 'only']);
+const SKIP_CALLS = new Set(['skip', 'todo', 'fixme']);
+const FOCUSED = new Set(['fit', 'fdescribe', 'ftest']);
 const norm = (text) => text.split(/\s+/).filter(Boolean).join(' ');
 
 const rootName = (node) => {
@@ -70,20 +75,48 @@ const headingOf = (stmt) => {
   return text !== null && text.startsWith('\n') && text.trim() ? text.trim() : null;
 };
 
+// The root of a call chain and the property names along it: `test.describe.skip(...)` is root `test`,
+// properties skip and describe; `it.each(rows)(...)` is root `it`, property each.
+const chainOf = (callee) => {
+  const props = [];
+  let e = callee;
+  for (;;) {
+    if (e.type === 'MemberExpression') {
+      if (!e.computed && e.property.type === 'Identifier') props.push(e.property.name);
+      e = e.object;
+    } else if (e.type === 'CallExpression') e = e.callee;
+    else break;
+  }
+  return { root: e.type === 'Identifier' ? e.name : e.type === 'ThisExpression' ? 'this' : null, props };
+};
+
 const blockOf = (node) => {
   if (node.type !== 'ExpressionStatement' || node.expression.type !== 'CallExpression') return null;
   const call = node.expression;
-  let name = null;
-  const marks = [];
-  if (call.callee.type === 'Identifier') name = call.callee.name;
-  else if (call.callee.type === 'MemberExpression' && call.callee.object.type === 'Identifier') {
-    name = call.callee.object.name;
-    if (SKIPS.has(call.callee.property.name)) marks.push(`.${call.callee.property.name}`);
-  }
+  const { root, props } = chainOf(call.callee);
   const title = call.arguments[0];
-  if (!BLOCKS.has(name) || !title || title.type !== 'Literal' || typeof title.value !== 'string') return null;
-  if (name.startsWith('x')) marks.push(name);
+  if (!BLOCKS.has(root) || !title || title.type !== 'Literal' || typeof title.value !== 'string') return null;
+  const marks = props.filter((p) => SKIPS.has(p)).map((p) => `.${p}`);
+  if (root.startsWith('x')) marks.push(root);
+  // fit, fdescribe and ftest are the focus markers of a test block only where they take a test body: a call such as
+  // `fit('linear', data)` is not a block at all.
+  if (FOCUSED.has(root)) {
+    if (!call.arguments.some((a) => a.type === 'ArrowFunctionExpression' || a.type === 'FunctionExpression')) return null;
+    marks.push(root);
+  }
   return { title: title.value, marks, node };
+};
+
+// A call of skip, todo or fixme that is not a test block and is a call of the test framework (`test.skip(cond, why)`,
+// `t.skip()`, `this.skip()`): it stops (or may stop) the test it sits in. A skip of anything else (`cursor.skip(10)`,
+// `stream.skip()`) is not.
+const FRAMEWORK_ROOTS = new Set(['test', 'it', 'describe', 'suite', 'specify', 't', 'ctx', 'this']);
+const skipCallOf = (node) => {
+  if (node.type !== 'ExpressionStatement' || node.expression.type !== 'CallExpression') return null;
+  const { root, props } = chainOf(node.expression.callee);
+  if (!FRAMEWORK_ROOTS.has(root) || !SKIP_CALLS.has(props[0])) return null;
+  if (props.length > 1 && root !== 'test') return null;
+  return props[0];
 };
 
 const units = [];
@@ -111,6 +144,8 @@ const walk = (node, guarded) => {
     titles.pop();
     return;
   }
+  const skipCall = skipCallOf(node);
+  if (skipCall) current.marks.push(`.${skipCall}()`);
   const expr = node.type === 'ExpressionStatement' && node.expression.type === 'AwaitExpression' ? node.expression.argument : node.expression;
   if (node.type === 'ExpressionStatement' && expr.type === 'CallExpression' && ASSERTS.has(rootName(expr))) {
     const text = norm(src.slice(node.start, node.end));

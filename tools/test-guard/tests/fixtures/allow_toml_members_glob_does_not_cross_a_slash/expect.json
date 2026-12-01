@@ -1,0 +1,12 @@
+{
+  "exit": 1,
+  "rules": [
+    "allow-grown"
+  ],
+  "says": [
+    "crates/x/y"
+  ],
+  "says_not": [
+    "lost \"crates/a\""
+  ]
+}
