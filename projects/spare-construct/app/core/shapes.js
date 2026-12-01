@@ -679,12 +679,20 @@ async function buildHostAgain(model, into, id) {
   host.stale = (host.asked || 0) !== (host.settled || 0);
 }
 
-async function loadClaims() {
-  C.claims = new Map(Object.entries(await api(`${modelUrl(C.model.id)}/claims`)));
+/**
+ * The open model's claims. `still` says whether the opening that asks is still the page's (see
+ * `openModel`): an opening that another overtook writes, sends and watches nothing.
+ */
+async function loadClaims(still = () => true) {
+  const claims = await api(`${modelUrl(C.model.id)}/claims`);
+  if (!still()) return;
+  C.claims = new Map(Object.entries(claims));
 }
 
-async function loadLinks() {
-  C.links = await api(`${modelUrl(C.model.id)}/links`);
+async function loadLinks(still = () => true) {
+  const links = await api(`${modelUrl(C.model.id)}/links`);
+  if (!still()) return;
+  C.links = links;
   for (const link of C.links) {
     if (link.kind === 'live') {
       const pieces = C.linked.get(link.model) || new Map();
@@ -694,8 +702,10 @@ async function loadLinks() {
       await loadPieces(link.model, pieces);
     } else {
       const file = await api(fileUrl(link.team, link.kind, link.package));
+      if (!still()) return;
       C.fixed.set(link.id, file.elements);
     }
+    if (!still()) return;
   }
 }
 

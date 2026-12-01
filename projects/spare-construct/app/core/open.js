@@ -77,10 +77,11 @@ async function openModel(team, model) {
   // done for the model that is open now, a second time.
   await loadPieces();
   if (mine !== opening) return;
-  await loadClaims();
-  if (mine !== opening) return;
-  await loadLinks();
-  if (mine !== opening) return;
+  const still = () => mine === opening;
+  await loadClaims(still);
+  if (!still()) return;
+  await loadLinks(still);
+  if (!still()) return;
   for (const entry of entries('models')) {
     if (!entry.open) continue;
     await entry.open(model); // in order, each awaited (register.models)

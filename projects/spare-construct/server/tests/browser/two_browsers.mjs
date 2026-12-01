@@ -10355,15 +10355,37 @@ await wrSettled();
 await anna.unroute(wrUrl);
 
 // A failure on one model is not held against the next: the next model's read is tried once more.
-// The Arch model is slow to open (its claims come 2.5 s late), so Anna leaves it for the Interiors
-// model while it is still opening, as a person on a slow computer does: what the Arch opening goes on
-// to do when its claims come must not be done again for the Interiors model (a third read of its warnings).
+// Anna leaves the Arch model for the Interiors model while the Arch model is still opening (its claims
+// are held here till she has), as a person on a slow computer does. What the Arch opening goes on to
+// do when its claims come must not be done at all: not a third read of the Interiors model's warnings,
+// not its claims written over the Interiors model's, not its links, pieces or watches kept.
+// Ben holds a claim in the Arch model, so that the two models' claims differ.
+await ben.evaluate(() => window.spare.edit('element.claim', { element: 'D-101' }));
+await ben.waitForFunction(() => window.spare.pending.length === 0);
+const wrClaimKeys = (model) =>
+  anna.evaluate(
+    async (id) => {
+      const c = window.spare;
+      const claims = await fetch(`/api/projects/${c.project}/models/${id}/claims`).then((r) => r.json());
+      return Object.keys(claims).sort();
+    },
+    model,
+  );
+const wrArchKeys = await wrClaimKeys('arch-model');
+check(wrArchKeys.length > 0, `the Arch model holds a claim (${wrArchKeys.join(' ')}), so its claims are not the Interiors model's`);
+let wrClaimsAsked = 0;
+let wrReleaseClaims = () => {};
+const wrClaimsHeld = new Promise((done) => {
+  wrReleaseClaims = done;
+});
 await anna.route('**/models/arch-model/claims', async (route) => {
-  await new Promise((done) => setTimeout(done, 2500));
+  wrClaimsAsked += 1;
+  await wrClaimsHeld;
   await route.continue();
 });
 await anna.locator('[data-act="stackmodel"][data-model="arch-model"]').click();
 await anna.waitForFunction(() => window.spare.model?.id === 'arch-model');
+await until(async () => wrClaimsAsked, (n) => n >= 1, 'the Arch opening asks for its claims');
 await wrSettled();
 await wrLimit(3000);
 await anna.route(wrUrl, (route) => route.abort());
@@ -10379,9 +10401,36 @@ await anna.locator('[data-act="stackmodel"][data-model="interiors-model"]').clic
 await anna.waitForFunction(() => window.spare.model?.id === 'interiors-model');
 await until(async () => wrOther, (n) => n >= 1, 'the next model asks for its warnings');
 await wrSettled();
-await anna.waitForTimeout(3500); // past the moment the Arch opening's claims come and it would go on
+check(wrClaimsAsked === 1, 'the Arch opening is still waiting for its claims, held, while the Interiors model is open: it was overtaken');
+wrReleaseClaims();
+await anna.waitForTimeout(3500); // the held claims come, and the Arch opening would go on
 await wrSettled();
 check(wrOther === 2, `the failures on the Arch model are not held against the next: its read is tried once more (${wrOther} asks)`);
+const wrNow = await anna.evaluate(() => ({
+  model: window.spare.model?.id,
+  claims: [...window.spare.claims.keys()].sort(),
+  links: JSON.stringify(window.spare.links),
+  linked: [...window.spare.linked.keys()],
+  watching: [...window.spare.watching],
+}));
+const wrInteriorsLinks = await anna.evaluate(
+  (url) => fetch(url).then((r) => r.json()),
+  `/api/projects/example-1/models/interiors-model/links`,
+);
+const wrInteriorsLive = wrInteriorsLinks.filter((link) => link.kind === 'live').map((link) => link.model);
+check(wrNow.model === 'interiors-model', 'Anna is on the Interiors model');
+check(
+  wrNow.claims.join() === (await wrClaimKeys('interiors-model')).join(),
+  `the claims Anna's page holds are the Interiors model's, not the Arch model's late ones (${wrNow.claims.join(' ')})`,
+);
+check(wrNow.links === JSON.stringify(wrInteriorsLinks), "the links Anna's page holds are the Interiors model's");
+check(
+  wrNow.linked.includes('arch-model') === wrInteriorsLive.includes('arch-model') &&
+    wrNow.watching.includes('arch-model') === wrInteriorsLive.includes('arch-model'),
+  'and the Arch model is neither held as linked nor watched, unless the Interiors model links it',
+);
+await ben.evaluate(() => window.spare.edit('element.release', { element: 'D-101' }));
+await ben.waitForFunction(() => window.spare.pending.length === 0);
 await anna.unroute(wrUrl);
 await anna.unroute('**/models/interiors-model/warnings');
 await anna.unroute('**/models/arch-model/claims');
