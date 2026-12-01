@@ -61,7 +61,9 @@ const KINDS = {
   // the view when something could not be loaded, or null.
   feeders3d: { req: { id: 's', feed: 'f' }, opt: { order: 'n', forget: 'f', stats: 'f', pause: 'f', resume: 'f', notice: 'f' } },
   // A dialog of the Manage tab, by the name it is opened with.
-  dialogs: { req: { id: 's', html: 'f' }, opt: { order: 'n' } },
+  // `title` is the dialog's heading and `load(base, get)` (awaited) reads its data from the model's URL `base`
+  // with `get` (the page's api call) into `m.data`: a tool that has both needs nothing in core/dialogs.js.
+  dialogs: { req: { id: 's', html: 'f' }, opt: { order: 'n', title: 's', load: 'f' } },
   // How a tool reads its panel's data again (`reread`, a promise once drawn), for the commands its
   // panel sends (by the `where` they are sent with): a control the person changed keeps their value
   // until the server answers and the tool has read its data again (core/problems.js, held values).

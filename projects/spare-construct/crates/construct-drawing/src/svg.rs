@@ -7,7 +7,10 @@
 //! `width` and `height` are the paper size at the picture's scale, in millimetres, with a margin
 //! of 5 mm of paper all round. Each hatch is one SVG `path` of straight pieces in its pen's colour
 //! at its printed width, with square ends cut off at the region's edge (`stroke-linecap="butt"`),
-//! carrying its material as `data-material`; the strokes follow, over the hatches, each an SVG
+//! carrying its material as `data-material` (a pattern's dots, pieces of no length, are a second
+//! `path` of round-capped marks after it); a region with the solid fill is written before the hatches
+//! as one closed `path` filled in its colour (`fill-rule="evenodd"`, inside an SVG `clipPath` when the
+//! picture was cropped); the strokes follow, over the hatches, each an SVG
 //! `line` (a segment) or `path` (an arc) at its printed width with round ends, carrying its
 //! element and its face's role as `data-element` and `data-role`. Line patterns are drawn solid.
 //! [`Svg::labelled`] writes the names a section's or an elevation's levels and grids carry
@@ -34,7 +37,7 @@ use crate::datum::{Anchor, Label};
 use crate::drawing::{Drawing, Shape, Turn, ViewPoint};
 use crate::over::Over;
 use crate::pens::Styles;
-use crate::picture::{Output, Picture, Stroke, picture};
+use crate::picture::{Output, Picture, Solid, Stroke, picture};
 
 /// `num / den` as a decimal: exact when it terminates, else to nine places.
 fn decimal(num: i128, den: i128) -> Result<String, DrawingError> {
@@ -121,9 +124,68 @@ fn approx(p: ViewPoint) -> (f64, f64) {
     (p.x as f64 / d, p.y as f64 / d)
 }
 
-/// The least and greatest of the picture's points, and of `more`, along each axis, as `(num, den)`.
+/// Whether `a / ad` is less than `b / bd` (both denominators positive).
+fn less(a: i128, ad: i128, b: i128, bd: i128) -> Result<bool, DrawingError> {
+    Ok(a.checked_mul(bd).ok_or(DrawingError::TooBig)?
+        < b.checked_mul(ad).ok_or(DrawingError::TooBig)?)
+}
+
+/// The point at `x / xd` across and `y / yd` up, over one denominator.
+fn corner(x: i128, xd: i128, y: i128, yd: i128) -> Result<ViewPoint, DrawingError> {
+    ViewPoint::new(
+        x.checked_mul(yd).ok_or(DrawingError::TooBig)?,
+        y.checked_mul(xd).ok_or(DrawingError::TooBig)?,
+        xd.checked_mul(yd).ok_or(DrawingError::TooBig)?,
+    )
+}
+
+/// The box a solid fill is drawn in: its loops' box cut to each of its crop outlines' boxes (a
+/// crop outline's box holds the outline, so the cut box holds what the clip leaves). No points
+/// when nothing is left, so a fill wholly outside its crop sizes nothing.
+fn drawn_box(solid: &Solid) -> Result<Vec<ViewPoint>, DrawingError> {
+    let Some([mut lo, mut hi]) = bounds(solid.loops.iter().flatten().copied().collect())? else {
+        return Ok(Vec::new());
+    };
+    for crop in &solid.crops {
+        let Some([clo, chi]) = bounds(crop.clone())? else {
+            return Ok(Vec::new());
+        };
+        // The later of the two near corners and the earlier of the two far ones, per axis.
+        let (lx, lxd) = if less(lo.x, lo.den, clo.x, clo.den)? {
+            (clo.x, clo.den)
+        } else {
+            (lo.x, lo.den)
+        };
+        let (ly, lyd) = if less(lo.y, lo.den, clo.y, clo.den)? {
+            (clo.y, clo.den)
+        } else {
+            (lo.y, lo.den)
+        };
+        let (hx, hxd) = if less(chi.x, chi.den, hi.x, hi.den)? {
+            (chi.x, chi.den)
+        } else {
+            (hi.x, hi.den)
+        };
+        let (hy, hyd) = if less(chi.y, chi.den, hi.y, hi.den)? {
+            (chi.y, chi.den)
+        } else {
+            (hi.y, hi.den)
+        };
+        if less(hx, hxd, lx, lxd)? || less(hy, hyd, ly, lyd)? {
+            return Ok(Vec::new());
+        }
+        (lo, hi) = (corner(lx, lxd, ly, lyd)?, corner(hx, hxd, hy, hyd)?);
+    }
+    Ok(vec![lo, hi])
+}
+
+/// The least and greatest of what the picture draws, and of `more`, along each axis. A solid fill
+/// counts only where it is drawn: inside its crops.
 fn extent(picture: &Picture, more: &[ViewPoint]) -> Result<Option<[ViewPoint; 2]>, DrawingError> {
     let mut points = more.to_vec();
+    for solid in &picture.solids {
+        points.extend(drawn_box(solid)?);
+    }
     for hatch in &picture.hatches {
         for [a, b] in &hatch.lines {
             points.extend([*a, *b]);
@@ -145,10 +207,12 @@ fn extent(picture: &Picture, more: &[ViewPoint]) -> Result<Option<[ViewPoint; 2]
             points.extend([*a, *b]);
         }
     }
-    let less = |a: i128, ad: i128, b: i128, bd: i128| -> Result<bool, DrawingError> {
-        Ok(a.checked_mul(bd).ok_or(DrawingError::TooBig)?
-            < b.checked_mul(ad).ok_or(DrawingError::TooBig)?)
-    };
+    bounds(points)
+}
+
+/// The least and greatest of `points` along each axis, as the box's two corners; `None` for no
+/// points.
+fn bounds(points: Vec<ViewPoint>) -> Result<Option<[ViewPoint; 2]>, DrawingError> {
     let mut it = points.into_iter();
     let Some(first) = it.next() else {
         return Ok(None);
@@ -171,15 +235,10 @@ fn extent(picture: &Picture, more: &[ViewPoint]) -> Result<Option<[ViewPoint; 2]
             (hi.2, hi.3) = (p.y, p.den);
         }
     }
-    // Over one denominator per corner: x / d and y / d.
-    let corner = |(x, xd, y, yd): (i128, i128, i128, i128)| -> Result<ViewPoint, DrawingError> {
-        ViewPoint::new(
-            x.checked_mul(yd).ok_or(DrawingError::TooBig)?,
-            y.checked_mul(xd).ok_or(DrawingError::TooBig)?,
-            xd.checked_mul(yd).ok_or(DrawingError::TooBig)?,
-        )
-    };
-    Ok(Some([corner(lo)?, corner(hi)?]))
+    Ok(Some([
+        corner(lo.0, lo.1, lo.2, lo.3)?,
+        corner(hi.0, hi.1, hi.2, hi.3)?,
+    ]))
 }
 
 /// The document's opening tag: the paper size at 1:`n` and the box round the drawing in model
@@ -315,22 +374,19 @@ impl Svg {
         }
         let mut out = opening(picture, n, &reach)?;
         out.push('\n');
+        for (i, solid) in picture.solids.iter().enumerate() {
+            write_solid(&mut out, i, solid)?;
+        }
         for hatch in &picture.hatches {
-            let mut d = String::new();
-            for [a, b] in &hatch.lines {
-                let ((x1, y1), (x2, y2)) = (xy(*a)?, xy(*b)?);
-                if !d.is_empty() {
-                    d.push(' ');
-                }
-                let _ = write!(d, "M {x1} {y1} L {x2} {y2}");
-            }
-            let _ = writeln!(
-                out,
-                "<path d=\"{d}\" fill=\"none\" {} stroke-linecap=\"butt\"{} data-material=\"{}\"/>",
-                pen(hatch.colour, hatch.width, n)?,
-                tone(hatch.opacity)?,
-                hatch.material.as_str()
-            );
+            let attrs = |cap: &str| -> Result<String, DrawingError> {
+                Ok(format!(
+                    "fill=\"none\" {} stroke-linecap=\"{cap}\"{} data-material=\"{}\"",
+                    pen(hatch.colour, hatch.width, n)?,
+                    tone(hatch.opacity)?,
+                    hatch.material.as_str()
+                ))
+            };
+            write_pattern(&mut out, &hatch.lines, &attrs)?;
         }
         for line in &picture.strokes {
             write_stroke(&mut out, line, n)?;
@@ -419,6 +475,98 @@ fn label_box(label: &Label, n: i128) -> Result<[ViewPoint; 2], DrawingError> {
     })
 }
 
+/// The SVG path data of a closed outline: its corners, then `Z`.
+fn ring_data(ring: &[ViewPoint]) -> Result<String, DrawingError> {
+    let mut d = String::new();
+    for (i, p) in ring.iter().enumerate() {
+        let (x, y) = xy(*p)?;
+        let _ = write!(d, "{} {x} {y} ", if i == 0 { "M" } else { "L" });
+    }
+    d.push('Z');
+    Ok(d)
+}
+
+/// A solid fill: one closed `path` of its loops, filled in its colour with no stroke (the even-odd
+/// rule leaves a hole open), carrying its material as `data-material`. A cropped one is drawn
+/// inside its crop outline by an SVG `clipPath` written before it; one with several crops
+/// (clipped more than once) is drawn inside them all, each further `clipPath` on a `g` round the
+/// ones before.
+fn write_solid(out: &mut String, index: usize, solid: &Solid) -> Result<(), DrawingError> {
+    let mut d = String::new();
+    for ring in &solid.loops {
+        if !d.is_empty() {
+            d.push(' ');
+        }
+        d.push_str(&ring_data(ring)?);
+    }
+    // The first crop's clip is `solid-crop-<index>`, a later one's `solid-crop-<index>-<n>`.
+    let ids: Vec<String> = (0..solid.crops.len())
+        .map(|n| match n {
+            0 => format!("solid-crop-{index}"),
+            _ => format!("solid-crop-{index}-{n}"),
+        })
+        .collect();
+    for (id, crop) in ids.iter().zip(&solid.crops) {
+        let _ = writeln!(
+            out,
+            "<clipPath id=\"{id}\"><path d=\"{}\"/></clipPath>",
+            ring_data(crop)?
+        );
+    }
+    // All but the last clip are on `g` elements round the path, which the last clips itself.
+    let (outer, own) = match ids.split_last() {
+        Some((last, outer)) => (outer, format!(" clip-path=\"url(#{last})\"")),
+        None => (&[][..], String::new()),
+    };
+    for id in outer {
+        let _ = writeln!(out, "<g clip-path=\"url(#{id})\">");
+    }
+    let c = solid.colour;
+    let _ = writeln!(
+        out,
+        "<path d=\"{d}\" fill=\"#{:02x}{:02x}{:02x}\" fill-rule=\"evenodd\" stroke=\"none\"{}{own} data-material=\"{}\"/>",
+        c.0,
+        c.1,
+        c.2,
+        tone(solid.opacity)?,
+        solid.material.as_str()
+    );
+    for _ in outer {
+        out.push_str("</g>\n");
+    }
+    Ok(())
+}
+
+/// The lines of one pattern: one `path` of the straight pieces with butt ends (`attrs("butt")`),
+/// then, if the pattern has dots (pieces of no length), one `path` of them with round ends, which
+/// is what makes a dot show. A pattern with no dots writes the one path it always did.
+fn write_pattern(
+    out: &mut String,
+    lines: &[[ViewPoint; 2]],
+    attrs: &dyn Fn(&str) -> Result<String, DrawingError>,
+) -> Result<(), DrawingError> {
+    let (mut pieces, mut dots) = (String::new(), String::new());
+    for [a, b] in lines {
+        let ((x1, y1), (x2, y2)) = (xy(*a)?, xy(*b)?);
+        let (d, text) = if a == b {
+            (&mut dots, format!("M {x1} {y1} h0"))
+        } else {
+            (&mut pieces, format!("M {x1} {y1} L {x2} {y2}"))
+        };
+        if !d.is_empty() {
+            d.push(' ');
+        }
+        d.push_str(&text);
+    }
+    if !pieces.is_empty() || dots.is_empty() {
+        let _ = writeln!(out, "<path d=\"{pieces}\" {}/>", attrs("butt")?);
+    }
+    if !dots.is_empty() {
+        let _ = writeln!(out, "<path d=\"{dots}\" {}/>", attrs("round")?);
+    }
+    Ok(())
+}
+
 /// One line of the picture: an SVG `line` (a segment) or `path` (an arc).
 fn write_stroke(out: &mut String, line: &Stroke, n: i128) -> Result<(), DrawingError> {
     let stroke = format!(
@@ -473,20 +621,14 @@ fn write_over(out: &mut String, over: &Over, n: i128) -> Result<(), DrawingError
         );
     }
     for hatch in &over.hatches {
-        let mut d = String::new();
-        for [a, b] in &hatch.lines {
-            let ((x1, y1), (x2, y2)) = (xy(*a)?, xy(*b)?);
-            if !d.is_empty() {
-                d.push(' ');
-            }
-            let _ = write!(d, "M {x1} {y1} L {x2} {y2}");
-        }
-        let _ = writeln!(
-            out,
-            "<path d=\"{d}\" fill=\"none\" {} stroke-linecap=\"butt\" data-element=\"{}\" data-role=\"pattern\"/>",
-            pen(hatch.colour, hatch.width, n)?,
-            hatch.element.as_str()
-        );
+        let attrs = |cap: &str| -> Result<String, DrawingError> {
+            Ok(format!(
+                "fill=\"none\" {} stroke-linecap=\"{cap}\" data-element=\"{}\" data-role=\"pattern\"",
+                pen(hatch.colour, hatch.width, n)?,
+                hatch.element.as_str()
+            ))
+        };
+        write_pattern(out, &hatch.lines, &attrs)?;
     }
     for line in &over.strokes {
         write_stroke(out, line, n)?;

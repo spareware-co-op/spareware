@@ -30,10 +30,13 @@
 //!   ([`datum::frame`]).
 //! - [`merge`]: [`merge::merge`], cut regions of one category and material that touch joined into
 //!   one [`merge::MergedRegion`], with no line between them; each outline edge keeps its source.
-//! - [`hatch`]: [`hatch::hatch`], a region filled with a [`hatch::FillPattern`] (families of
-//!   parallel lines at a printed spacing), its lines clipped exactly to the region, holes left
-//!   unhatched, counted before they are made; [`hatch::FillPatterns::default_metric`], one pattern
-//!   for each cut fill of the default materials.
+//! - [`hatch`]: [`hatch::hatch`] and [`hatch::hatch_on`], a region filled with a fill pattern of
+//!   construct-styles' project table (families of lines with an exact origin, shift, offset and
+//!   dashes, gaps and dots; drafting patterns at a printed size, model patterns in real lengths in an
+//!   element's [`hatch::Frame`]), its lines clipped exactly to the region, holes left unhatched,
+//!   counted before they are made.
+//! - [`swatch`]: [`swatch::swatch`], a pattern as it prints, as a small SVG document, for a list of
+//!   patterns.
 //! - [`picture`]: [`picture::picture`], a drawing ready to print at one scale for any output:
 //!   merged regions hatched in their material's cut pattern and outlined at their category's cut
 //!   weight for the scale, a line two regions share drawn once; [`picture::Output`], the writer
@@ -89,6 +92,7 @@ pub mod picture;
 pub mod plan;
 pub mod section;
 pub mod svg;
+pub mod swatch;
 mod sweep;
 pub mod view;
 

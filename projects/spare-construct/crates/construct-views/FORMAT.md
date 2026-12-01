@@ -76,7 +76,7 @@ A view holds graphics rules, per category and per subcategory (a category's numb
 | `pen` | The line weight: a pen's number, in the model pens for a model, datum, analytical or import category and in the annotation pens for an annotation category ([construct-styles](../construct-styles/src/pens.rs)). It prints as thin or thick as the view's scale says |
 | `pattern` | A line pattern's number (the project's line patterns) |
 | `colour` | `[r, g, b]`, each a whole number from 0 to 255 |
-| `fill` | A cut's fill, `{"pattern": <name>, "colour": [r, g, b]}`, or `null`: no rule about it, the element's material fills the cut. The name is one of `concrete`, `earth`, `glass`, `insulation`, `membrane`, `metal`, `plaster`, `steel`, `timber` (the drawing's own fill patterns). Always `null` on a projection |
+| `fill` | A cut's fill, `{"pattern": <name>, "colour": [r, g, b]}`, or `null`: no rule about it, the element's material fills the cut. The name is a *drafting* pattern of the project's fill patterns (construct-styles' `FillPatternTable`, see its FORMAT.md: the standard set, which has the solid fill, diagonal hatches, crosshatch, `concrete`, `earth`, `glass`, `insulation`, `membrane`, `metal`, `plaster`, `steel` and `timber` among others, and the project's own); a model pattern (real lengths on a surface, such as brick courses) is refused for a cut. Always `null` on a projection |
 | `halftone` | `true` or `false` |
 | `transparency` | A whole percentage from 0 (solid) to 100 |
 | `shown` | `false` hides it in this view |
@@ -91,7 +91,7 @@ Through the log: `view.graphics.set` and `view.graphics.clear` ([cloud format](.
 
 **Drawn.** A floor plan's drawing (the server's `plan` module, over construct-drawing) asks `resolve` for every line and every cut fill it gives, through construct-drawing's `Looks` trait: a line is penned at the answer's printed width, colour and line pattern; a cut region's fill is the answer's fill pattern and colour where it has one, the material's own where it has none; halftone and transparency become one opacity written on the line or hatch (halftone is half strength, transparency takes its percentage off that; full strength writes nothing); a hidden category's lines and regions are left out, so nothing of it is hatched either. The drawing never works a look out a second way, and a view with no rules resolves to the project's object styles, so it is drawn in the same bytes as before rules existed.
 
-Interim: a document stores no pens, line patterns or object styles yet, so rules are checked and resolved against our defaults (construct-styles' `default_metric`), and the fill patterns are the drawing's default set, named in this crate and pinned to the drawing's own by a test in the server. The jobs that store them replace those places and no stored view changes.
+Interim: a document stores no pens, line patterns or object styles yet, so rules are checked and resolved against our defaults (construct-styles' `default_metric`), and the fill patterns are the standard set of construct-styles' `FillPatternTable` (`default_metric`). The jobs that store them replace those places and no stored view changes.
 
 ## View templates
 

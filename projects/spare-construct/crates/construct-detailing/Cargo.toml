@@ -16,7 +16,7 @@ construct-params = { path = "../construct-params" }
 construct-grids = { path = "../construct-grids" }
 # A line style names a model pen and a line pattern of construct-styles, and a colour.
 construct-styles = { path = "../construct-styles" }
-# A fill pattern and its exact hatching, and the over-layer a view's drawing carries.
+# A fill pattern's exact hatching, and the over-layer a view's drawing carries.
 construct-drawing = { path = "../construct-drawing" }
 # An arc is checked as the sketch solver checks one: its ends on its circle within the model's
 # tolerance; and the kernel's grid limit.

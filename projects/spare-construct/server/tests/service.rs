@@ -1965,7 +1965,7 @@ async fn the_page_lists_views_and_what_a_plan_shows() {
 
 /// A view's graphics rules are read behind the same access as the views, and as the log's head
 /// has them: none at first, then what `view.graphics.set` wrote, by category, with the category's
-/// name. The fill patterns a rule may name are the drawing's own, no more and no fewer.
+/// name. The fill patterns a rule may name are the project's drafting ones, no more and no fewer.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_views_graphics_rules_are_read_as_the_log_has_them() {
     let stack = seeded().await;
@@ -1999,7 +1999,12 @@ async fn a_views_graphics_rules_are_read_as_the_log_has_them() {
     assert!(none["pens"].as_array().unwrap().len() > 1);
     assert!(none["annotation_pens"].as_array().unwrap().len() > 1);
     assert!(none["line_patterns"].as_array().unwrap().len() > 1);
-    assert_eq!(none["fill_patterns"].as_array().unwrap().len(), 9);
+    assert_eq!(
+        none["fill_patterns"].as_array().unwrap().len(),
+        construct_styles::FillPatternTable::default_metric()
+            .names(construct_styles::FillKind::Drafting)
+            .len()
+    );
 
     let hide = json!({ "shown": false, "transparency": 30 });
     let set = |view: &str, category: u32, edge: &str, style: Value| json!({ "view": view, "category": category, "edge": edge, "style": style });
@@ -2059,10 +2064,10 @@ async fn a_views_graphics_rules_are_read_as_the_log_has_them() {
     let again = s.graphics(&anna, &project, &model, &plan_1).await.unwrap();
     assert_eq!(again.rules.len(), 2);
 
-    // The fill patterns a rule may name are the drawing's own: each of them is taken, and the
+    // The fill patterns a rule may name are the project's drafting ones: each of them is taken, and the
     // refusal of any other lists exactly them.
     let drawing = construct_drawing::hatch::FillPatterns::default_metric();
-    let names: Vec<&str> = drawing.patterns().iter().map(|p| p.name.as_str()).collect();
+    let names: Vec<&str> = drawing.names(construct_styles::FillKind::Drafting);
     for name in &names {
         let fill = json!({ "fill": { "pattern": name, "colour": [0, 0, 0] } });
         s.edit(

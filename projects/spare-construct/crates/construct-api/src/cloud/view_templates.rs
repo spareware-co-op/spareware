@@ -251,7 +251,11 @@ pub(super) async fn graphics<T: Txn>(run: &mut Run<'_, T>, args: Args, set: bool
             settings.graphics = settings.graphics.with_style(category, edge, style);
             settings
                 .graphics
-                .check_rules(world.categories(), world.line_styles())
+                .check_rules(
+                    world.categories(),
+                    world.line_styles(),
+                    world.fill_patterns(),
+                )
                 .map_err(|e| e.to_string())?;
         } else {
             if args.style.is_some() {

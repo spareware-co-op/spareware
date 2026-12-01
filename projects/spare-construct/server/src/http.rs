@@ -268,6 +268,10 @@ fn view_routes() -> Router<Shared> {
             get(graphics),
         )
         .route(
+            "/api/projects/{project}/models/{model}/fill-patterns",
+            get(fill_patterns),
+        )
+        .route(
             "/api/projects/{project}/models/{model}/views/{view}/text",
             get(text),
         )
@@ -811,6 +815,18 @@ async fn views(
     Ok(Json(
         app.service
             .views(&person, &id(&project)?, &id(&model)?)
+            .await?,
+    ))
+}
+
+async fn fill_patterns(
+    State(app): State<Shared>,
+    Me(person): Me,
+    Path((project, model)): Path<(String, String)>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(
+        app.service
+            .fill_patterns(&person, &id(&project)?, &id(&model)?)
             .await?,
     ))
 }
