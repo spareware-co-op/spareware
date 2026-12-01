@@ -9950,6 +9950,7 @@ if (fpKernel) {
 // She picks it by its edge and changes it to the solid fill.
 await anna.evaluate(() => ACT.seltool());
 await anna.waitForFunction(() => S.tool === 'select');
+await anna.waitForSelector(`#pv-canvas g.dtl.own[data-detail="${fpRegion.id}"]`, { state: 'attached' });
 const fpAt = await onPlan(anna, 13000, 9000);
 await anna.mouse.click(fpAt.x, fpAt.y);
 await anna.waitForFunction((want) => S.sel === want, fpRegion.id);
