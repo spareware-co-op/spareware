@@ -9344,6 +9344,14 @@ console.log('\n   Ceilings, shape-edited');
     await page.waitForSelector('#pv-canvas g.element[data-id="D-101"]');
   }
   await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
+  // The detail section's floor F-dt, with its slope, is left standing where this section draws: Anna
+  // deletes it first, so nothing of hers is under the ceiling.
+  if (await anna.evaluate(() => window.spare.elements.has('F-dt'))) {
+    await anna.evaluate(() => window.spare.edit('element.delete', { element: 'F-dt' }));
+    for (const page of [anna, ben]) await page.waitForFunction(() => !window.spare.elements.has('F-dt'));
+    await anna.waitForFunction(() => window.spare.pending.length === 0);
+    await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+  }
   await anna.click('#ribbon [data-act="dtool"][data-a="architecture:ceiling"]');
   await anna.waitForSelector('#pv-side select[data-key="ceiling-mode"]');
   await anna.locator('#pv-side select[data-key="ceiling-mode"]').selectOption('sketch');
