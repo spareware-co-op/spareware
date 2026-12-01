@@ -9335,14 +9335,14 @@ console.log('\n   Ceilings, shape-edited');
 // own, and both records hold both people's points. Her reset takes the shape off and her undo puts it
 // back, each seen in both browsers; she deletes the ceiling so the plan ends as it began.
 {
-  // The plan of Level 1, where the seed building's door stands; the section before this one left Level 2's open.
+  // The plan of Level 1, where the seed building's wall W-101 stands (an earlier section deletes its door D-101); the section before this one left Level 2's open.
   for (const [who, page] of [['Anna', anna], ['Ben', ben]]) {
     await page.click('#b-disc');
     await page.click('#disc-menu [data-a="architecture"]');
     await page.waitForSelector('#browser [data-act="view"][data-a="l1"]');
     await page.click('#browser [data-act="view"][data-a="l1"]');
     try {
-      await page.waitForSelector('#pv-canvas g.element[data-id="D-101"]');
+      await page.waitForSelector('#pv-canvas g.element[data-id="W-101"]');
     } catch (error) {
       // Say what the page showed instead (diagnostics only).
       const seen = await page.evaluate(() => ({
@@ -9350,7 +9350,7 @@ console.log('\n   Ceilings, shape-edited');
         browser: document.querySelector('#browser')?.innerText.slice(0, 200),
         side: document.querySelector('#pv-side')?.innerText.slice(0, 120),
       }));
-      console.log(`      ${who}'s page shows no D-101 on Level 1: ${JSON.stringify(seen)}`);
+      console.log(`      ${who}'s page shows no wall W-101 on Level 1: ${JSON.stringify(seen)}`);
       throw error;
     }
   }
@@ -9548,14 +9548,14 @@ console.log('\n   Roofs, flat and shape-edited');
 // then does Ben pick the roof and put a point of his own. Her reset and her undo of it are seen in both
 // browsers, and she deletes the roof so the plan ends as it began.
 {
-  // The plan of Level 1, where the seed building's door stands; the section before this one left Level 2's open.
+  // The plan of Level 1, where the seed building's wall W-101 stands (an earlier section deletes its door D-101); the section before this one left Level 2's open.
   for (const [who, page] of [['Anna', anna], ['Ben', ben]]) {
     await page.click('#b-disc');
     await page.click('#disc-menu [data-a="architecture"]');
     await page.waitForSelector('#browser [data-act="view"][data-a="l1"]');
     await page.click('#browser [data-act="view"][data-a="l1"]');
     try {
-      await page.waitForSelector('#pv-canvas g.element[data-id="D-101"]');
+      await page.waitForSelector('#pv-canvas g.element[data-id="W-101"]');
     } catch (error) {
       // Say what the page showed instead (diagnostics only).
       const seen = await page.evaluate(() => ({
@@ -9563,7 +9563,7 @@ console.log('\n   Roofs, flat and shape-edited');
         browser: document.querySelector('#browser')?.innerText.slice(0, 200),
         side: document.querySelector('#pv-side')?.innerText.slice(0, 120),
       }));
-      console.log(`      ${who}'s page shows no D-101 on Level 1: ${JSON.stringify(seen)}`);
+      console.log(`      ${who}'s page shows no wall W-101 on Level 1: ${JSON.stringify(seen)}`);
       throw error;
     }
   }
