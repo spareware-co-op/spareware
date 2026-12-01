@@ -588,6 +588,26 @@ fn part_of(run: [Length; 2], share: &[BigRational; 2]) -> Result<Length, Curtain
 /// A corner of a face: its place in the grid's frame and the model point it came from.
 type Corner = ([i64; 2], [i64; 3]);
 
+/// How far a polygon reaches along the way a line of `direction` runs: its highest `q` less its
+/// lowest for a vertical line, its `p` for a horizontal one.
+fn reach(poly: &[[i64; 2]], direction: Direction) -> Result<Length, CurtainError> {
+    let along = |c: &[i64; 2]| match direction {
+        Direction::Vertical => c[1],
+        Direction::Horizontal => c[0],
+    };
+    let low = poly
+        .iter()
+        .map(along)
+        .min()
+        .ok_or(CurtainError::OutOfRange)?;
+    let high = poly
+        .iter()
+        .map(along)
+        .max()
+        .ok_or(CurtainError::OutOfRange)?;
+    Ok(Length::from_steps(minus(high, low)?))
+}
+
 /// The face's outline in the grid's frame, anticlockwise, with the model point each corner came
 /// from.
 fn outline_in_grid(face: &Face, map: &Map) -> Result<Vec<Corner>, CurtainError> {
@@ -871,9 +891,12 @@ pub fn lay(face: &Face, spec: &CurtainSpec) -> Result<FaceGrid, CurtainError> {
             }
         };
         let (start, end) = (start.map(frac), end.map(frac));
+        // Its length is its centre line's inside the face; a piece of a mullion that the centre
+        // line misses (a corner of the face's inside cutting one side of its band) is as long as
+        // it reaches along its line.
         let length = match segment_in(&start, &end, &inside) {
             Some(share) => part_of(place.run, &share)?,
-            None => ZERO,
+            None => reach(&poly, place.direction)?,
         };
         out_mullions.push(FaceMullion {
             key: format!(
@@ -1002,8 +1025,12 @@ fn flat(points: &[[i64; 3]]) -> bool {
     })
 }
 
-/// A model outline as flat pieces: itself when flat, else triangles from its first corner.
+/// A model outline as flat pieces: itself when flat, else triangles from its first corner; none
+/// for fewer than three corners.
 fn pieces(points: Vec<[i64; 3]>) -> Vec<Vec<[i64; 3]>> {
+    if points.len() < 3 {
+        return Vec::new();
+    }
     if flat(&points) {
         return vec![points];
     }
@@ -1149,4 +1176,258 @@ pub fn face_quantities(grids: &[FaceGrid]) -> Result<FaceQuantities, CurtainErro
         }
     }
     Ok(q)
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "test code; the rules are for the crate's own code"
+)]
+mod tests {
+    use super::*;
+
+    fn q(n: i64, d: i64) -> BigRational {
+        BigRational::new(big(n), big(d))
+    }
+
+    /// A plan way along an axis is its unit; anything else is none.
+    #[test]
+    fn a_way_along_an_axis_is_its_unit() {
+        assert_eq!(unit_axis([3, 0]), Some([1, 0]));
+        assert_eq!(unit_axis([-3, 0]), Some([-1, 0]));
+        assert_eq!(unit_axis([0, -2]), Some([0, -1]));
+        assert_eq!(unit_axis([0, 7]), Some([0, 1]));
+        assert_eq!(unit_axis([1, 1]), None);
+        assert_eq!(unit_axis([0, 0]), None);
+    }
+
+    /// A turn's whole vector: exact at none and at 45 degrees either way, at 30 degrees the point
+    /// on the circle of 2^40 steps (its sine a half exactly), each the nearest step.
+    #[test]
+    fn a_turn_is_a_whole_vector() {
+        let deg = |d: i64| Angle::from_units(d * Angle::UNITS_PER_DEGREE);
+        assert_eq!(direction(deg(0)).unwrap(), [1, 0]);
+        assert_eq!(direction(deg(45)).unwrap(), [1, 1]);
+        assert_eq!(direction(deg(-45)).unwrap(), [1, -1]);
+        let [x, y] = direction(deg(30)).unwrap();
+        assert_eq!(y, 1 << 39);
+        // x is the nearest step to 2^40 cos 30: x^2 + y^2 is within one step of 2^40 squared.
+        let r = i128::from(DIRECTION_RADIUS);
+        let len = i128::from(x) * i128::from(x) + i128::from(y) * i128::from(y);
+        assert!((len - r * r).abs() <= 2 * r, "{x} {y}");
+        let [x, y] = direction(deg(-30)).unwrap();
+        assert_eq!(y, -(1 << 39));
+        assert!(x > 0);
+    }
+
+    /// A frame along -x runs along +x; along y runs along +y.
+    #[test]
+    fn a_frame_runs_the_positive_way_of_its_axis() {
+        let f = FaceFrame::new([1, 2, 3], [-5, 0], [0, -1], Slope::new(3, 4)).unwrap();
+        assert_eq!((f.along, f.up, f.rise, f.run), ([1, 0], [0, -1], 3, 4));
+        let level = FaceFrame::new([0, 0, 0], [0, 9], [-1, 0], None).unwrap();
+        assert_eq!(
+            (level.along, level.up, level.rise, level.run),
+            ([0, 1], [-1, 0], 0, 1)
+        );
+        assert_eq!(
+            FaceFrame::new([0, 0, 0], [0, 9], [0, 1], None),
+            Err(CurtainError::BadFace(
+                "the way it rises is not square to the line it rises from".to_owned()
+            ))
+        );
+    }
+
+    /// On a 3 in 4 slope a point is put into the face's frame and back exactly where 5 divides;
+    /// a thickness square to the face stands 5/4 of it upright.
+    #[test]
+    fn a_point_goes_into_the_face_and_back() {
+        let frame = FaceFrame::new([10, 20, 30], [1, 0], [0, 1], Slope::new(3, 4)).unwrap();
+        let map = Map::new(frame, Angle::from_units(0)).unwrap();
+        assert!(map.straight());
+        assert_eq!(map.to_grid([110, 420, 330]).unwrap(), [100, 500]);
+        assert_eq!(map.to_model([100, 500]).unwrap(), [110, 420, 330]);
+        assert_eq!(map.to_model([-100, -500]).unwrap(), [-90, -380, -270]);
+        assert_eq!(map.lift(Length::from_steps(40)).unwrap(), 50);
+        assert_eq!(map.lift(Length::from_steps(-40)).unwrap(), -50);
+        // Rising toward -y from the line: up runs -y in plan.
+        let back = FaceFrame::new([0, 0, 0], [1, 0], [0, -1], Slope::new(3, 4)).unwrap();
+        let map = Map::new(back, Angle::from_units(0)).unwrap();
+        assert_eq!(map.to_grid([7, -400, 300]).unwrap(), [7, 500]);
+        assert_eq!(map.to_model([7, 500]).unwrap(), [7, -400, 300]);
+        // Turned 45 degrees on a level face: (p, q) = ((u + v), (v - u)) / sqrt 2.
+        let level = FaceFrame::new([0, 0, 0], [1, 0], [0, 1], None).unwrap();
+        let turned = Map::new(level, Angle::from_units(45 * Angle::UNITS_PER_DEGREE)).unwrap();
+        assert!(!turned.straight());
+        assert_eq!(turned.to_grid([1000, 0, 0]).unwrap(), [707, -707]);
+        assert_eq!(turned.to_grid([0, 1000, 0]).unwrap(), [707, 707]);
+        assert_eq!(turned.to_model([1000, 0]).unwrap(), [707, 707, 0]);
+        assert_eq!(turned.to_model([0, 1000]).unwrap(), [-707, 707, 0]);
+    }
+
+    /// Cross products, areas and a polygon's clean-up, by hand.
+    #[test]
+    fn polygons_are_cleaned_and_measured() {
+        assert_eq!(cross([0, 0], [2, 0], [0, 3]).unwrap(), 6);
+        assert_eq!(cross([1, 1], [3, 1], [1, 4]).unwrap(), 6);
+        assert_eq!(cross([0, 0], [0, 3], [2, 0]).unwrap(), -6);
+        assert_eq!(twice_area(&[[0, 0], [4, 0], [4, 3], [0, 3]]).unwrap(), 24);
+        assert_eq!(twice_area(&[[0, 0], [0, 3], [4, 3], [4, 0]]).unwrap(), -24);
+        assert_eq!(
+            cleaned(vec![[0, 0], [2, 0], [4, 0], [4, 0], [4, 3], [0, 3], [0, 0]]).unwrap(),
+            vec![[4, 0], [4, 3], [0, 3], [0, 0]]
+        );
+        assert_eq!(cleaned(vec![[0, 0], [1, 0]]).unwrap(), vec![[0, 0], [1, 0]]);
+        assert_eq!(cleaned(vec![[0, 0], [1, 0], [2, 0]]).unwrap().len(), 2);
+        assert_eq!(round_of(5, 4), 1);
+        assert_eq!(next_of(3, 4), 0);
+        assert_eq!(before_of(0, 4), 3);
+        assert_eq!(round_of(3, 0), 0);
+    }
+
+    /// A piece is kept when its area is at least the tolerance (64 steps) times its longest side.
+    #[test]
+    fn a_piece_narrower_than_the_tolerance_is_none() {
+        let tol = TOLERANCE.steps();
+        assert!(wide_enough(&[[0, 0], [1000, 0], [1000, tol], [0, tol]]).unwrap());
+        assert!(!wide_enough(&[[0, 0], [1000, 0], [1000, tol - 1], [0, tol - 1]]).unwrap());
+        assert!(!wide_enough(&[[0, 0], [1000, 0]]).unwrap());
+        assert!(!wide_enough(&[[0, 0], [0, tol], [1000, tol], [1000, 0]]).unwrap());
+        // A triangle's longest side is its slope: 1000 by 128 holds 64 000 square steps, under 64
+        // times its 1008-step hypotenuse; 1000 by 130 holds 65 000, over 64 times its 1008.4.
+        assert!(!wide_enough(&[[0, 0], [1000, 0], [0, 2 * tol]]).unwrap());
+        assert!(wide_enough(&[[0, 0], [1000, 0], [0, 130]]).unwrap());
+    }
+
+    /// A segment through a square enters a quarter of the way along and leaves at three quarters;
+    /// one outside it is none; one along an edge is inside.
+    #[test]
+    fn a_segment_is_cut_to_a_window() {
+        let window = [[0, 0], [4, 0], [4, 4], [0, 4]];
+        let at = |x: i64, y: i64| [frac(x), frac(y)];
+        assert_eq!(
+            segment_in(&at(-2, 2), &at(6, 2), &window),
+            Some([q(1, 4), q(3, 4)])
+        );
+        assert_eq!(
+            segment_in(&at(6, 2), &at(-2, 2), &window),
+            Some([q(1, 4), q(3, 4)])
+        );
+        assert_eq!(segment_in(&at(-2, 5), &at(6, 5), &window), None);
+        assert_eq!(segment_in(&at(5, 0), &at(9, 0), &window), None);
+        assert_eq!(
+            segment_in(&at(1, 1), &at(3, 3), &window),
+            Some([q(0, 1), q(1, 1)])
+        );
+        assert_eq!(
+            part_of(
+                [Length::from_steps(10), Length::from_steps(50)],
+                &[q(1, 4), q(3, 4)]
+            )
+            .unwrap(),
+            Length::from_steps(20)
+        );
+        assert_eq!(steps_of(&q(5, 2)).unwrap(), Length::from_steps(3));
+    }
+
+    /// A rectangle cut to a triangle keeps the triangle's part, each corner the nearest step.
+    #[test]
+    fn a_rectangle_is_cut_to_a_window() {
+        let tri = [[0, 0], [1000, 0], [0, 1000]];
+        let cut_once = cut([[0, 600], [0, 600]], &tri).unwrap().unwrap();
+        assert_eq!(
+            cut_once,
+            vec![[0, 0], [600, 0], [600, 400], [400, 600], [0, 600]]
+        );
+        assert_eq!(
+            twice_area(&cut_once).unwrap(),
+            2 * (600 * 600 - 200 * 200 / 2)
+        );
+        // Outside: nothing kept.
+        assert_eq!(cut([[2000, 3000], [0, 100]], &tri).unwrap(), None);
+        // Exact fractions: a square cut on a line from (0, 3) to (3, 0) keeps its crossings exactly.
+        let exact = clipped(
+            vec![
+                [frac(0), frac(0)],
+                [frac(2), frac(0)],
+                [frac(2), frac(2)],
+                [frac(0), frac(2)],
+            ],
+            &[[0, 0], [3, 0], [0, 3]],
+        );
+        assert!(exact.contains(&[frac(2), frac(1)]) && exact.contains(&[frac(1), frac(2)]));
+        assert!(!exact.contains(&[frac(2), frac(2)]));
+        assert_eq!(rounded(&[q(1, 3), q(5, 3)]).unwrap(), [0, 2]);
+        assert_eq!(rounded(&[q(-1, 2), q(1, 2)]).unwrap(), [-1, 1]);
+    }
+
+    /// Two edges of a square each moved inside by 10 meet 10 in from their corner; parallel edges
+    /// are refused.
+    #[test]
+    fn moved_edges_meet_at_the_mitre() {
+        let a = [[0, 10], [100, 10]];
+        let b = [[90, 0], [90, 100]];
+        assert_eq!(meeting(a, b).unwrap(), [90, 10]);
+        assert_eq!(
+            meeting(a, [[0, 20], [100, 20]]),
+            Err(CurtainError::BadFace(
+                "two neighbouring edges are parallel".to_owned()
+            ))
+        );
+        let (borders, moved) = moved_edges(
+            &[[0, 0], [100, 0], [100, 50], [0, 50]],
+            &Mullions::default(),
+        )
+        .unwrap();
+        assert!(borders.iter().all(Option::is_none));
+        assert_eq!(moved[0], [[0, 0], [100, 0]]);
+        assert_eq!(
+            inside_of("f", &[[0, 0], [100, 0], [100, 50], [0, 50]], &moved).unwrap(),
+            vec![[0, 0], [100, 0], [100, 50], [0, 50]]
+        );
+    }
+
+    /// A mullion's reach along its line: its highest less its lowest along the way it runs.
+    #[test]
+    fn a_reach_is_along_its_line() {
+        let poly = [[5, 10], [40, 12], [30, 90]];
+        assert_eq!(
+            reach(&poly, Direction::Vertical).unwrap(),
+            Length::from_steps(80)
+        );
+        assert_eq!(
+            reach(&poly, Direction::Horizontal).unwrap(),
+            Length::from_steps(35)
+        );
+        assert_eq!(
+            reach(&[], Direction::Vertical),
+            Err(CurtainError::OutOfRange)
+        );
+    }
+
+    /// Flat points stay one piece; four not on one plane are two triangles from the first corner.
+    #[test]
+    fn a_creased_outline_is_cut_into_triangles() {
+        let flat_quad = vec![[0, 0, 0], [10, 0, 0], [10, 10, 5], [0, 10, 5]];
+        assert!(flat(&flat_quad));
+        assert_eq!(pieces(flat_quad.clone()), vec![flat_quad]);
+        let creased = vec![[0, 0, 0], [10, 0, 0], [10, 10, 5], [0, 10, 6]];
+        assert!(!flat(&creased));
+        assert_eq!(
+            pieces(creased),
+            vec![
+                vec![[0, 0, 0], [10, 0, 0], [10, 10, 5]],
+                vec![[0, 0, 0], [10, 10, 5], [0, 10, 6]],
+            ]
+        );
+        assert!(flat(&[[1, 2, 3], [4, 5, 6], [7, 8, 9]]));
+        assert!(flat(&[]));
+        assert_eq!(pieces(Vec::new()), Vec::<Vec<[i64; 3]>>::new());
+        assert_eq!(
+            pieces(vec![[0, 0, 0], [1, 0, 0]]),
+            Vec::<Vec<[i64; 3]>>::new()
+        );
+    }
 }

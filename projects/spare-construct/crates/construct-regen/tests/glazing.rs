@@ -202,10 +202,12 @@ fn a_hip_roof_glazes_and_a_turned_roof_is_refused_in_words() {
     );
     let refused = glazing::filled(&roof_recipe(&turned), &ty).unwrap_err();
     assert_eq!(refused.code, "BadGlazing");
-    assert!(
-        refused.message.contains("x and y axes"),
-        "{}",
-        refused.message
+    assert_eq!(
+        refused.message,
+        format!(
+            "the slope from edge o0: {}",
+            construct_curtain::CurtainError::FaceOffAxis
+        )
     );
 }
 

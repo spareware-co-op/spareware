@@ -331,7 +331,8 @@ impl fmt::Display for CurtainError {
             ),
             Self::TurnedOnWall(turn) => write!(
                 f,
-                "its type's grid is turned {} degrees: a curtain wall's grid runs along and up                  it, and a turned grid is for sloped glazing and curtain systems on faces",
+                "its type's grid is turned {} degrees: a curtain wall's grid runs along and up \
+                 it, and a turned grid is for sloped glazing and curtain systems on faces",
                 degrees(*turn)
             ),
             Self::NotAFaceType { category } => write!(
@@ -342,11 +343,13 @@ impl fmt::Display for CurtainError {
             Self::BadFace(why) => write!(f, "a face a curtain grid is laid on: {why}"),
             Self::FaceOffAxis => write!(
                 f,
-                "a sloped face whose eaves run off the plan's x and y axes takes no curtain grid                  yet: its points are not each one rounding from exact values there"
+                "a sloped face whose eaves run off the plan's x and y axes takes no curtain grid \
+                 yet: its points are not each one rounding from exact values there"
             ),
             Self::DoorOnFace => write!(
                 f,
-                "a door panel stands upright in a curtain wall: sloped glazing and a face's                  curtain system take glazed, solid and empty panels"
+                "a door panel stands upright in a curtain wall: sloped glazing and a face's \
+                 curtain system take glazed, solid and empty panels"
             ),
             Self::NoRoomOnFace { face } => write!(
                 f,
@@ -358,3 +361,54 @@ impl fmt::Display for CurtainError {
 }
 
 impl std::error::Error for CurtainError {}
+
+#[cfg(test)]
+#[allow(clippy::arithmetic_side_effects, reason = "test code")]
+mod tests {
+    use super::*;
+
+    /// A turn reads in degrees: whole, to six decimals without trailing zeros, either way.
+    #[test]
+    fn a_turn_reads_in_degrees() {
+        let units = |u: i64| Angle::from_units(u);
+        let per = Angle::UNITS_PER_DEGREE;
+        assert_eq!(degrees(units(30 * per)), "30");
+        assert_eq!(degrees(units(-30 * per)), "-30");
+        assert_eq!(degrees(units(0)), "0");
+        assert_eq!(degrees(units(30 * per + per / 2)), "30.5");
+        assert_eq!(degrees(units(-(per / 4))), "-0.25");
+        assert_eq!(degrees(units(12 * per + 9)), "12.000001");
+        assert_eq!(
+            CurtainError::BadTurn(units(90 * per)).to_string(),
+            "a grid turned 90 degrees: a face's grid turns less than a right angle either way"
+        );
+        assert_eq!(
+            CurtainError::TurnedOnWall(units(-15 * per)).to_string(),
+            "its type's grid is turned -15 degrees: a curtain wall's grid runs along and up it, \
+             and a turned grid is for sloped glazing and curtain systems on faces"
+        );
+        assert_eq!(
+            CurtainError::NoRoomOnFace {
+                face: "o1".to_owned()
+            }
+            .to_string(),
+            "the border mullions of face o1 leave no room inside it"
+        );
+        assert_eq!(
+            CurtainError::DoorOnFace.to_string(),
+            "a door panel stands upright in a curtain wall: sloped glazing and a face's curtain \
+             system take glazed, solid and empty panels"
+        );
+        assert_eq!(
+            CurtainError::NotAFaceType {
+                category: construct_categories::CURTAIN_WALLS
+            }
+            .to_string(),
+            "a sloped glazing type is of the roofs category, not category 200"
+        );
+        assert_eq!(
+            CurtainError::BadFace("x".to_owned()).to_string(),
+            "a face a curtain grid is laid on: x"
+        );
+    }
+}

@@ -3,7 +3,7 @@
 
 import { late } from '../../core/late.js';
 import { entries, register } from '../../core/registry.js';
-import { C, api, modelUrl } from '../../core/state.js';
+import { C, api, modelUrl, say } from '../../core/state.js';
 import { nearestMm, placementOf } from '../../core/shapes.js';
 import { paramsFor, refreshSide } from '../../core/parameters.js';
 import { canEdit, manage, plural, problem } from '../../core/problems.js';
@@ -125,9 +125,18 @@ function glazingGrid(piece) {
   return html + problem('glazing-edit');
 }
 
-/** Sends the selected roof's type's grid with one field changed. */
+/**
+ * Sends the selected roof's type's grid with one field changed: the type as the server listed it
+ * since the last change to any type, never an older listing (which would send back what another
+ * person has changed since); until it has come again, nothing is sent and the person is told.
+ */
 function changeGrid(change) {
   const piece = C.elements.get(S.sel);
+  if (C.glazingTypes?.key !== `${C.model?.id}/${C.paramsEpoch}`) {
+    say('The grid is being read again: change it once it shows.');
+    glazingTypes();
+    return;
+  }
   const view = glazingTypes();
   const own = piece && paramsFor(piece)?.type?.id;
   const type = view?.types.find((t) => t.id === own && t.glazing);

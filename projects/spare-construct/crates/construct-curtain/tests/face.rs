@@ -499,10 +499,23 @@ fn a_face_refuses_what_it_cannot_lay() {
         ),
         Err(CurtainError::FaceOffAxis)
     );
-    assert!(matches!(
+    assert_eq!(
         FaceFrame::new(pt(0, 0, 0), plan(1, 0), plan(1, 0), None),
-        Err(CurtainError::BadFace(_))
-    ));
+        Err(CurtainError::BadFace(
+            "the way it rises is not square to the line it rises from".to_owned()
+        ))
+    );
+    assert_eq!(
+        FaceFrame::new(
+            pt(0, 0, 0),
+            plan(1, 0),
+            plan(0, 1),
+            Some(Slope::new(-1, 4).unwrap())
+        ),
+        Err(CurtainError::BadFace(
+            "a face rises from the line it is set out from".to_owned()
+        ))
+    );
     let notched = Face {
         name: "l".to_owned(),
         frame: FaceFrame::new(pt(0, 0, 0), plan(1, 0), plan(0, 1), None).unwrap(),
@@ -515,10 +528,13 @@ fn a_face_refuses_what_it_cannot_lay() {
             pt(0, 4000, 0),
         ],
     };
-    assert!(matches!(
+    assert_eq!(
         lay(&notched, &bays(Mullions::default())),
-        Err(CurtainError::BadFace(_))
-    ));
+        Err(CurtainError::BadFace(
+            "face l: it is not convex (a roof plane with an inside corner is laid out later)"
+                .to_owned()
+        ))
+    );
     let narrow = Face {
         name: "strip".to_owned(),
         frame: FaceFrame::new(pt(0, 0, 0), plan(1, 0), plan(0, 1), None).unwrap(),

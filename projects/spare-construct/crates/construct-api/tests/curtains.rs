@@ -1040,13 +1040,19 @@ async fn sloped_glazing_is_a_roof_of_a_glazing_type() {
         .edit("curtain.type.spec", json!({ "type": GRID, "spec": turned }))
         .await
         .unwrap_err();
-    assert!(refused.contains("turned"), "{refused}");
+    assert_eq!(
+        refused,
+        construct_curtain::CurtainError::TurnedOnWall(spec.turn()).to_string()
+    );
     // The generic type commands name the curtain ones for a glazing type too.
     let rename = stack
         .edit("type.rename", json!({ "type": "SG-own", "name": "Other" }))
         .await
         .unwrap_err();
-    assert!(rename.contains("curtain.type.rename"), "{rename}");
+    assert_eq!(
+        rename,
+        "A curtain wall type is renamed with curtain.type.rename, which checks it as a curtain wall."
+    );
     stack
         .edit(
             "curtain.type.rename",
@@ -1126,7 +1132,10 @@ async fn a_curtain_system_covers_a_walls_face() {
         )
         .await
         .unwrap_err();
-    assert!(refused.contains("not a wall"), "{refused}");
+    assert_eq!(
+        refused,
+        "CS-1 is not a wall: only a wall hosts a curtain system."
+    );
     let refused = stack
         .edit(
             "curtain.face",
@@ -1134,5 +1143,12 @@ async fn a_curtain_system_covers_a_walls_face() {
         )
         .await
         .unwrap_err();
-    assert!(refused.contains("category"), "{refused}");
+    assert_eq!(
+        refused,
+        construct_types::TypeError::OtherCategory {
+            from: CURTAIN_WALLS,
+            to: ROOFS
+        }
+        .to_string()
+    );
 }
