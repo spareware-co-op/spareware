@@ -1,0 +1,2 @@
+[workspace]
+members = ['crates/kernel','crates/server']

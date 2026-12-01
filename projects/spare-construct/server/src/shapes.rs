@@ -13,6 +13,14 @@
 //! with a later point would be compared with what a browser built from the later records, and
 //! differ.
 //!
+//! On this server a read and the keeper share one regenerator, which runs one pass of a project at
+//! a time (construct-regen's `turns`, piece A114): a read that comes while a pass of the keeper's
+//! runs waits for it, and a pass of the keeper's waits for a read's, so the two never build the
+//! same entries side by side and a read's comes only between two of the keeper's. Only another
+//! server's pass can come inside one of the keeper's (`Pass::overtaken`). A pass is bounded: after
+//! as many refusals in a row by the store as a read tries, it ends marked overtaken and the keeper
+//! asks again, with the project's turn given back between.
+//!
 //! A checkpoint lost in a crash loses nothing but one comparison: the shapes it would have named
 //! are in the store, and rebuilding from the log gives the same bytes.
 
