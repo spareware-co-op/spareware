@@ -1442,6 +1442,12 @@ mod tests {
             [10, 10, 5],
             [0, 10, 6]
         ]));
+        // On the plane x + 2y + 3z = 0, its normal across every axis, moved off the origin.
+        let general = [[0, 0, 0], [3, 0, -1], [6, 3, -4], [0, 3, -2]].map(moved);
+        assert!(flat(&general));
+        assert!(!flat(
+            &[[0, 0, 0], [3, 0, -1], [6, 3, -4], [0, 3, -1]].map(moved)
+        ));
         let triangle = vec![[0, 0, 0], [10, 0, 0], [0, 10, 3]];
         assert_eq!(pieces(triangle.clone()), vec![triangle]);
         assert!(flat(&[]));

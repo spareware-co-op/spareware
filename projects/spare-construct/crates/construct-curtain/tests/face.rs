@@ -582,6 +582,36 @@ fn each_edge_takes_its_own_border_profile() {
     assert_eq!(q.panel_area, square_mm(6000 * 4900));
 }
 
+/// The box's own borders carry no mullion: on a level face shaped as a parallelogram whose edges
+/// all run nearer the horizontal lines' way, a type with vertical border mullions only puts none
+/// anywhere, and its one panel is the whole face.
+#[test]
+fn the_box_round_a_face_carries_no_border() {
+    let face = Face {
+        name: "flat".to_owned(),
+        frame: FaceFrame::new(pt(0, 0, 0), plan(1, 0), plan(0, 1), None).unwrap(),
+        outline: vec![
+            pt(0, 0, 0),
+            pt(4000, 0, 0),
+            pt(6000, 500, 0),
+            pt(2000, 500, 0),
+        ],
+    };
+    let verges_only = Mullions {
+        border_vertical: Some(mullion(50, 150)),
+        ..Mullions::default()
+    };
+    let s = spec(Layout::None, Layout::None, verges_only, Crossing::Vertical);
+    let grid = lay(&face, &s).unwrap();
+    assert_eq!(grid.mullions.len(), 0);
+    assert_eq!(grid.panels.len(), 1);
+    assert_eq!(grid.panels[0].area, grid.area);
+    assert_eq!(
+        grid.area,
+        Area::from_square_steps(mm(4000).steps() * mm(500).steps())
+    );
+}
+
 /// An outline given closed (its first corner again at its end) is the same face; the far slope of
 /// a gable, whose frame is a mirror of the plan, still gives every solid anticlockwise from above.
 #[test]
