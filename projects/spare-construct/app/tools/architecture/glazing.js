@@ -154,13 +154,20 @@ CHG.stackglazingangle = (input) => {
   input.blur();
 };
 
-/** The properties palette's part: under the roof tool's options, or under a selected sloped glazing roof. */
+/**
+ * The properties palette's part: the roof tool's own part (`late.roofPalette`) with this under it,
+ * while the roof tool is in use or a sloped glazing roof is selected; nothing otherwise, so the
+ * roof tool answers as it always has.
+ */
 function glazingPalette(piece) {
-  if (S.tool === 'roof' && canEdit()) return glazingToolHtml() || undefined;
-  if (isGlazed(piece) && !(S.tool === 'wall' && canEdit())) return glazingGrid(piece) || undefined;
-  return undefined;
+  let mine = '';
+  if (S.tool === 'roof' && canEdit()) mine = glazingToolHtml();
+  else if (isGlazed(piece) && !(S.tool === 'wall' && canEdit())) mine = glazingGrid(piece);
+  else return undefined;
+  return `${late.roofPalette(piece) || ''}${mine}`;
 }
 
-// What this tool plugs into the core with (core/registry.js; note A96-tool-architecture.md).
-register.palettes({ id: 'glazing', order: 21, always: true, palette: (piece) => glazingPalette(piece) });
+// What this tool plugs into the core with (core/registry.js; note A96-tool-architecture.md): its
+// palette part is asked just before the roof tool's, and holds the roof tool's own above its own.
+register.palettes({ id: 'glazing', order: 19, palette: (piece) => glazingPalette(piece) });
 register.layers({ id: 'glazing', order: 20, over: () => gridInPlan() });
