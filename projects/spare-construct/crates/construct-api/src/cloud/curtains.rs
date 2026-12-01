@@ -1496,3 +1496,43 @@ pub async fn read_seat<R: Reader>(
         cut,
     })))
 }
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::arithmetic_side_effects,
+    reason = "test code; the rules are for the crate's own code"
+)]
+mod tests {
+    use super::*;
+
+    /// A turn as typed text reads back exactly, either way, whole or to six decimals.
+    #[test]
+    fn a_turn_is_typed_as_it_reads_back() {
+        let per = Angle::UNITS_PER_DEGREE;
+        for (units, typed) in [
+            (30 * per, "30°"),
+            (-30 * per, "-30°"),
+            (30 * per + per / 2, "30.5°"),
+            (-(30 * per + per / 2), "-30.5°"),
+            (-(per / 4), "-0.25°"),
+            (12 * per + 9, "12.000001°"),
+            (-(12 * per + 9), "-12.000001°"),
+        ] {
+            let turn = Angle::from_units(units);
+            assert_eq!(angle_typed(turn).unwrap(), typed);
+            assert_eq!(angle(typed).unwrap(), turn, "{typed}");
+        }
+        // One no typed turn gives (not a whole millionth of a degree) is shown as the display
+        // shows an angle.
+        let odd = Angle::from_units(30 * per + 1);
+        assert_eq!(
+            angle_typed(odd),
+            angle_definition()
+                .unwrap()
+                .format(&Value::Angle(odd), &units())
+                .ok()
+        );
+        assert!(angle("thirty").is_err());
+    }
+}
