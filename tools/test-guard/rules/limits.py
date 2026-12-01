@@ -9,8 +9,8 @@ their numbers are a pair; the numbers are then judged:
     deadline, slack, ulp, delay) a bigger number is looser; on a line that names a floor (min,
     minimum, floor, coverage, score, least, required) a smaller one is;
   - on a line that names a threshold, any change is reported (which way is looser is not known).
-A changed expected value (`assert_eq!(n, 3)` to `4`) names no limit and is not reported; nor is a heap size of
-the tool (`--max-old-space-size`).
+A changed expected value (`assert_eq!(n, 3)` to `4`) names no limit and is not reported.
+A number that follows `fail-under` (a coverage floor flag) is a floor: lower is looser.
 Not caught: a limit moved to another line or into a variable, a limit written in words, and a number
 the line does not name a limit for. Comment lines are skipped.
 Depends on: core.py.
@@ -40,18 +40,13 @@ def _applies(change: Change, line: int) -> bool:
     return change.is_workflow or bool(LIMIT_FILE.search(change.path)) or change.in_test(line)
 
 
-# A memory size of the tool that runs the check (`NODE_OPTIONS=--max-old-space-size=4096`) is not a limit a check
-# has to stay under: a bigger heap does not make a test easier to pass.
-FAIL_UNDER = re.compile(r"fail[-_]under", re.IGNORECASE)
-MEMORY_SIZE = re.compile(r"max[-_](old|semi)[-_]space[-_]size", re.IGNORECASE)
+FAIL_UNDER = re.compile(r"fail[-_]under[\w-]*[= ]\s*$", re.IGNORECASE)  # the number a coverage floor flag ends with
 
 
 def _looser(line: str, match: re.Match, old: float, new: float) -> str | None:
-    if MEMORY_SIZE.search(line):
-        return None
-    if FAIL_UNDER.search(line):  # `--cov-fail-under=80`, `--fail-under-lines 80`: a coverage floor
-        return "loosened" if new < old else None
     before = line[: match.start()]
+    if FAIL_UNDER.search(before):  # `--cov-fail-under=80`, `--fail-under-lines 80`: this number is a coverage floor
+        return "loosened" if new < old else None
     compare = re.search(r"(<=|<|>=|>)\s*[-+]?\s*$", before)
     if compare and ASSERTION.search(line):
         looser = new > old if compare.group(1).startswith("<") else new < old

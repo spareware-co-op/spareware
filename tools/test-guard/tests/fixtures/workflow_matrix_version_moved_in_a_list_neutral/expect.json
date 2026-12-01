@@ -1,5 +1,0 @@
-{
-  "exit": 0,
-  "rules": [],
-  "baseline_false_alarm": "matrix values whose numbers only moved (newer images) are not platforms lost; the old guard read them as lost"
-}

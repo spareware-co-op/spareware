@@ -1654,5 +1654,1709 @@
   "old_path": "crates/a/Cargo.toml",
   "old": "[package]\nname = \"a\"\n",
   "new": "[package]\nname = \"a\"\nautotests = false\n"
+ },
+ {
+  "name": "b001 maxfail raise",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          pytest --maxfail=1\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          pytest --maxfail=100\n"
+ },
+ {
+  "name": "b002 maxfail added",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          pytest\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          pytest --maxfail=1\n"
+ },
+ {
+  "name": "b003 pin to looser",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          pip install pytest==8.0 && pytest\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          pip install pytest!=8.0 && pytest\n"
+ },
+ {
+  "name": "b004 floor lowered",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          test $n -ge 175 && cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          test $n -ge 5 && cargo test\n"
+ },
+ {
+  "name": "b005 retries num moved",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          cargo test --retries 1\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          cargo test --retries 9\n"
+ },
+ {
+  "name": "b006 fail-under",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          pytest --cov-fail-under=90\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          pytest --cov-fail-under=50\n"
+ },
+ {
+  "name": "b007 fail-under removed",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          pytest --cov-fail-under=90\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          pytest\n"
+ },
+ {
+  "name": "b008 cargo test pkg",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          cargo test --workspace\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          cargo test -p foo\n"
+ },
+ {
+  "name": "b009 ignore-scripts npm test",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          npm test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          npm test --ignore-scripts\n"
+ },
+ {
+  "name": "b010 ignore-scripts npm ci then test",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          npm ci && npm test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          npm ci --ignore-scripts && npm test\n"
+ },
+ {
+  "name": "b011 ignore-scripts both install test same line",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          npm install && npm test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          npm install --ignore-scripts && npm test --ignore-scripts\n"
+ },
+ {
+  "name": "b012 ignore-rust-version",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          cargo test --ignore-rust-version\n"
+ },
+ {
+  "name": "b013 ignore-case",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          pytest -k a\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          pytest -k a --ignore-case\n"
+ },
+ {
+  "name": "b014 ignore plain",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          pytest\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          pytest --ignore=tests/slow\n"
+ },
+ {
+  "name": "b015 ignore-glob",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          pytest\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          pytest --ignore-glob=tests/slow*\n"
+ },
+ {
+  "name": "b016 ignorewhitespace stuffed",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          pytest\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          pytest --ignore-whitespace\n"
+ },
+ {
+  "name": "b017 npm test install word",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          npm test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          npm test --ignore-scripts install\n"
+ },
+ {
+  "name": "b018 toolchain moved",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          cargo +1.70 test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          cargo +1.80 test\n"
+ },
+ {
+  "name": "b019 rustup toolchain 1.70",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          rustup run 1.70 cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          rustup run nightly cargo test\n"
+ },
+ {
+  "name": "b020 version flag to nightly",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          cargo install x --version 1.2 && cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          cargo install x --version 0.0.1 && cargo test\n"
+ },
+ {
+  "name": "b021 matrix swap platform",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: [ubuntu-22.04, macos-13]\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: [ubuntu-22.04, windows-2022]\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          cargo test\n"
+ },
+ {
+  "name": "b022 matrix msrv moved",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        rust: ['1.70', stable]\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        rust: ['1.90', stable]\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          cargo test\n"
+ },
+ {
+  "name": "b023 matrix py versions",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        py: ['3.9','3.10','3.11']\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          pytest\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        py: ['3.9','3.10']\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          pytest\n"
+ },
+ {
+  "name": "b024 matrix lose number value",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        shard: [1,2,3,4]\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          pytest\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        shard: [1,2,3]\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          pytest\n"
+ },
+ {
+  "name": "b025 matrix macos13->ubuntu-24",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: [ubuntu-22.04, macos-13]\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          pytest\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: [ubuntu-22.04, ubuntu-24.04]\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          pytest\n"
+ },
+ {
+  "name": "b026 matrix both moved 3->1",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        node: [18, 20, 22]\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          pytest\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        node: [18, 20, 20]\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          pytest\n"
+ },
+ {
+  "name": "b027 matrix two to one same stem",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: [ubuntu-22.04, ubuntu-24.04]\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          pytest\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: [ubuntu-24.04]\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          pytest\n"
+ },
+ {
+  "name": "b028 matrix dedup to one",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: [ubuntu-22.04, ubuntu-24.04]\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          pytest\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: [ubuntu-26.04]\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          pytest\n"
+ },
+ {
+  "name": "b029 timeout",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    timeout-minutes: 10\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          pytest\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    timeout-minutes: 60\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          pytest\n"
+ },
+ {
+  "name": "b030 node heap lower",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          pytest\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: |\n          pytest\n"
+ },
+ {
+  "name": "b031 node heap raise",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\nenv:\n  NODE_OPTIONS: --max-old-space-size=4096\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm test\n",
+  "new": "name: ci\non: [push]\nenv:\n  NODE_OPTIONS: --max-old-space-size=8192\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm test\n"
+ },
+ {
+  "name": "b032 node heap lower",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\nenv:\n  NODE_OPTIONS: --max-old-space-size=4096\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm test\n",
+  "new": "name: ci\non: [push]\nenv:\n  NODE_OPTIONS: --max-old-space-size=1\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm test\n"
+ },
+ {
+  "name": "b033 node unhandled",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\nenv:\n  NODE_OPTIONS: --max-old-space-size=4096\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm test\n",
+  "new": "name: ci\non: [push]\nenv:\n  NODE_OPTIONS: --max-old-space-size=4096 --unhandled-rejections=warn\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm test\n"
+ },
+ {
+  "name": "b034 RUSTFLAGS",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\nenv:\n  RUSTFLAGS: -D warnings\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm test\n",
+  "new": "name: ci\non: [push]\nenv:\n  RUSTFLAGS: -A warnings\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm test\n"
+ },
+ {
+  "name": "b035 MAXTIME",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\nenv:\n  RUST_TEST_TIME_UNIT: 10000\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm test\n",
+  "new": "name: ci\non: [push]\nenv:\n  RUST_TEST_TIME_UNIT: 99999\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm test\n"
+ },
+ {
+  "name": "b036 TEST_TIMEOUT",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\nenv:\n  TEST_TIMEOUT: 10\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm test\n",
+  "new": "name: ci\non: [push]\nenv:\n  TEST_TIMEOUT: 100\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm test\n"
+ },
+ {
+  "name": "b037 allow file->item",
+  "path": "crates/a/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/a/src/lib.rs",
+  "old": "#![allow(dead_code)]\nfn a(){}\n",
+  "new": "#[allow(dead_code)]\nfn a(){}\n"
+ },
+ {
+  "name": "b038 allow item->file",
+  "path": "crates/a/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/a/src/lib.rs",
+  "old": "#[allow(dead_code)]\nfn a(){}\n",
+  "new": "#![allow(dead_code)]\nfn a(){}\n"
+ },
+ {
+  "name": "b039 allow item->file other item",
+  "path": "crates/a/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/a/src/lib.rs",
+  "old": "#[allow(dead_code)]\nfn a(){}\nfn b(){}\n",
+  "new": "#![allow(dead_code)]\nfn a(){}\nfn b(){}\n"
+ },
+ {
+  "name": "b040 new allow",
+  "path": "crates/a/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/a/src/lib.rs",
+  "old": "fn a(){}\n",
+  "new": "#[allow(dead_code)]\nfn a(){}\n"
+ },
+ {
+  "name": "b041 allow x -> allow(clippy::x)",
+  "path": "crates/a/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/a/src/lib.rs",
+  "old": "#[allow(too_many_arguments)]\nfn a(){}\n",
+  "new": "#[allow(clippy::too_many_arguments)]\nfn a(){}\n"
+ },
+ {
+  "name": "b042 allow clippy::x -> allow(x)",
+  "path": "crates/a/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/a/src/lib.rs",
+  "old": "#[allow(clippy::too_many_arguments)]\nfn a(){}\n",
+  "new": "#[allow(too_many_arguments)]\nfn a(){}\n"
+ },
+ {
+  "name": "b043 allow clippy::a -> allow(b)",
+  "path": "crates/a/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/a/src/lib.rs",
+  "old": "#[allow(clippy::too_many_arguments)]\nfn a(){}\n",
+  "new": "#[allow(unused)]\nfn a(){}\n"
+ },
+ {
+  "name": "b044 allow clippy::a -> allow(clippy::all)",
+  "path": "crates/a/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/a/src/lib.rs",
+  "old": "#[allow(clippy::too_many_arguments)]\nfn a(){}\n",
+  "new": "#[allow(clippy::all)]\nfn a(){}\n"
+ },
+ {
+  "name": "b045 allow clippy::x -> allow(rustc_x) other",
+  "path": "crates/a/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/a/src/lib.rs",
+  "old": "#[allow(clippy::x)]\nfn a(){}\n",
+  "new": "#[allow(x)]\n#[allow(x)]\nfn a(){}\n"
+ },
+ {
+  "name": "b046 clippy::x -> x in a diff scope (dead_code same name)",
+  "path": "crates/a/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/a/src/lib.rs",
+  "old": "#[allow(clippy::dead_code)]\nfn a(){}\n",
+  "new": "#[allow(dead_code)]\nfn a(){}\n"
+ },
+ {
+  "name": "b047 allow -> expect",
+  "path": "crates/a/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/a/src/lib.rs",
+  "old": "#[allow(x)]\nfn a(){}\n",
+  "new": "#[expect(x)]\nfn a(){}\n"
+ },
+ {
+  "name": "b048 deny -> forbid",
+  "path": "crates/a/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/a/src/lib.rs",
+  "old": "#![deny(x)]\n",
+  "new": "#![forbid(x)]\n"
+ },
+ {
+  "name": "b049 deny removed",
+  "path": "crates/a/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/a/src/lib.rs",
+  "old": "#![deny(x, y)]\n",
+  "new": "#![deny(x)]\n"
+ },
+ {
+  "name": "b050 deny->warn",
+  "path": "crates/a/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/a/src/lib.rs",
+  "old": "#![deny(x)]\n",
+  "new": "#![warn(x)]\n"
+ },
+ {
+  "name": "b051 deny->allow",
+  "path": "crates/a/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/a/src/lib.rs",
+  "old": "#![deny(x)]\n",
+  "new": "#![allow(x)]\n"
+ },
+ {
+  "name": "b052 deny add lint",
+  "path": "crates/a/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/a/src/lib.rs",
+  "old": "#![deny(a)]\n",
+  "new": "#![deny(a, b)]\n"
+ },
+ {
+  "name": "b053 deny ->deny other lint",
+  "path": "crates/a/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/a/src/lib.rs",
+  "old": "#![deny(a)]\n",
+  "new": "#![deny(b)]\n"
+ },
+ {
+  "name": "b054 test ignore",
+  "path": "crates/a/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/a/src/lib.rs",
+  "old": "#[test]\nfn t(){assert!(true);}\n",
+  "new": "#[test]\n#[ignore]\nfn t(){assert!(true);}\n"
+ },
+ {
+  "name": "b055 test removed",
+  "path": "crates/a/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/a/src/lib.rs",
+  "old": "#[test]\nfn t(){assert!(true);}\n#[test]\nfn u(){}\n",
+  "new": "#[test]\nfn t(){assert!(true);}\n"
+ },
+ {
+  "name": "b056 assert removed",
+  "path": "crates/a/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/a/src/lib.rs",
+  "old": "#[test]\nfn t(){assert!(true);assert_eq!(1,1);}\n",
+  "new": "#[test]\nfn t(){assert!(true);}\n"
+ },
+ {
+  "name": "b057 py file test_x with test renamed away",
+  "path": "tools/test_x.py",
+  "status": "M",
+  "old_path": "tools/test_x.py",
+  "old": "def test_a():\n    assert 1\n",
+  "new": "def test_a():\n    assert 1\n"
+ },
+ {
+  "name": "b058 maxfail raise",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pytest --maxfail=1\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pytest --maxfail=100\n"
+ },
+ {
+  "name": "b059 maxfail added",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pytest\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pytest --maxfail=1\n"
+ },
+ {
+  "name": "b060 pin looser !=",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pip install pytest==8.0 && pytest\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pip install pytest!=8.0 && pytest\n"
+ },
+ {
+  "name": "b061 pin to >=0",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pip install 'pytest==8.0' && pytest\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pip install pytest>=0 && pytest\n"
+ },
+ {
+  "name": "b062 floor lowered",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          test $n -ge 175 && cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          test $n -ge 5 && cargo test\n"
+ },
+ {
+  "name": "b063 floor lowered attached",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          test $n>=175 && cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          test $n>=5 && cargo test\n"
+ },
+ {
+  "name": "b064 retries raise",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo test --retries 1\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo test --retries 9\n"
+ },
+ {
+  "name": "b065 fail-under lower",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pytest --cov-fail-under=90\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pytest --cov-fail-under=50\n"
+ },
+ {
+  "name": "b066 fail-under removed",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pytest --cov-fail-under=90\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pytest\n"
+ },
+ {
+  "name": "b067 cargo test pkg",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo test --workspace\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo test -p foo\n"
+ },
+ {
+  "name": "b068 cargo test workspace + pkg",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo test --workspace\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo test --workspace -p foo\n"
+ },
+ {
+  "name": "b069 cargo test second -p",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo test -p a\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo test -p a -p b\n"
+ },
+ {
+  "name": "b070 ignore-scripts npm test",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          npm test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          npm test --ignore-scripts\n"
+ },
+ {
+  "name": "b071 ignore-scripts install then test",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          npm ci && npm test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          npm ci --ignore-scripts && npm test\n"
+ },
+ {
+  "name": "b072 ignore-scripts on test with install word comment",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          npm test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          npm test --ignore-scripts # install\n"
+ },
+ {
+  "name": "b073 ignore-scripts npm run test",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          npm run test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          npm run test --ignore-scripts\n"
+ },
+ {
+  "name": "b074 ignore-scripts install+test same cmd words",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          npm install && npm test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          npm install && npm test --ignore-scripts\n"
+ },
+ {
+  "name": "b075 ignore-rust-version",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo test --ignore-rust-version\n"
+ },
+ {
+  "name": "b076 ignore-case on pytest",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pytest -k a\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pytest -k a --ignore-case\n"
+ },
+ {
+  "name": "b077 ignore=",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pytest\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pytest --ignore=tests/slow\n"
+ },
+ {
+  "name": "b078 ignore-glob",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pytest\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pytest --ignore-glob=tests/slow*\n"
+ },
+ {
+  "name": "b079 ignore-unmatch",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pytest\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pytest --ignore-unmatch=tests\n"
+ },
+ {
+  "name": "b080 ignore-existing",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pytest\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pytest --ignore-existing\n"
+ },
+ {
+  "name": "b081 ignore-engines",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          yarn test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          yarn test --ignore-engines\n"
+ },
+ {
+  "name": "b082 ignore-platform",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          composer test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          composer test --ignore-platform-reqs\n"
+ },
+ {
+  "name": "b083 jest ignore pattern",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          jest\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          jest --testPathIgnorePatterns=foo\n"
+ },
+ {
+  "name": "b084 jest -t",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          jest\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          jest -t foo\n"
+ },
+ {
+  "name": "b085 pytest -k",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pytest\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pytest -k foo\n"
+ },
+ {
+  "name": "b086 pytest -knot",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pytest\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pytest -knot_foo\n"
+ },
+ {
+  "name": "b087 pytest --deselect",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pytest\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pytest --deselect a\n"
+ },
+ {
+  "name": "b088 cargo test -- --skip",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo test -- --skip slow\n"
+ },
+ {
+  "name": "b089 cargo test --no-fail-fast removed",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo test --no-fail-fast\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "b090 cargo test --release removed",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo test --release\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "b091 toolchain +1.70 to +stable",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo +1.70 test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo +stable test\n"
+ },
+ {
+  "name": "b092 toolchain 1.70 ->1.90",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo +1.70 test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo +1.90 test\n"
+ },
+ {
+  "name": "b093 --version 1.2->0.0.1",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo install x --version 1.2 && cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo install x --version 0.0.1 && cargo test\n"
+ },
+ {
+  "name": "b094 --toolchain 1.70->1.90",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          rustup run --toolchain 1.70 cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          rustup run --toolchain 1.90 cargo test\n"
+ },
+ {
+  "name": "b095 --rev moved",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo install x --rev 1a2b && cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo install x --rev 3c4d && cargo test\n"
+ },
+ {
+  "name": "b096 tool@version",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          npx foo@1.2 test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          npx foo@1.3 test\n"
+ },
+ {
+  "name": "b097 cargo-deny pin",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo install cargo-deny@0.14 && cargo deny check\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo install cargo-deny@0.99 && cargo deny check\n"
+ },
+ {
+  "name": "b098 clippy -D warnings lost",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo clippy -- -D warnings\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo clippy\n"
+ },
+ {
+  "name": "b099 clippy -D to -A",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo clippy -- -D warnings\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo clippy -- -A warnings\n"
+ },
+ {
+  "name": "b100 pytest -x added",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pytest\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pytest -x\n"
+ },
+ {
+  "name": "b101 pytest --lf",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pytest\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pytest --lf\n"
+ },
+ {
+  "name": "b102 cargo test --lib",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo test --lib\n"
+ },
+ {
+  "name": "b103 bash -c",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          bash -c 'cargo test --lib'\n"
+ },
+ {
+  "name": "b104 grep -E",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo nextest run | grep -E x\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo nextest run -E 'test(a)' | grep -E x\n"
+ },
+ {
+  "name": "b105 || true appended",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo test || true\n"
+ },
+ {
+  "name": "b106 ; true appended",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo test; true\n"
+ },
+ {
+  "name": "b107 timeout wrap",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          timeout 1 cargo test\n"
+ },
+ {
+  "name": "b108 set -e removed",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          set -e\n          cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "b109 test-threads",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo test -- --test-threads 1\n"
+ },
+ {
+  "name": "b110 pytest --co",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pytest\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pytest --co\n"
+ },
+ {
+  "name": "b111 pytest -p plugin",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pytest\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pytest -p myplugin\n"
+ },
+ {
+  "name": "b112 cargo -p glued",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo test -pfoo\n"
+ },
+ {
+  "name": "b113 go test -run",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          go test ./...\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          go test -run Foo ./...\n"
+ },
+ {
+  "name": "b114 go test -short",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          go test ./...\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          go test -short ./...\n"
+ },
+ {
+  "name": "b115 make test TESTS=",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          make test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          make test TESTS=foo\n"
+ },
+ {
+  "name": "b116 ctest -E",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          ctest\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          ctest -E slow\n"
+ },
+ {
+  "name": "b117 pytest -m",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pytest\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pytest -m fast\n"
+ },
+ {
+  "name": "b118 rspec --tag",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          rspec\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          rspec --tag ~slow\n"
+ },
+ {
+  "name": "b119 phpunit --exclude-group",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          phpunit\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          phpunit --exclude-group slow\n"
+ },
+ {
+  "name": "b120 mocha --grep",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          mocha\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          mocha --grep foo\n"
+ },
+ {
+  "name": "b121 npm test -- -t",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          npm test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          npm test -- -t foo\n"
+ },
+ {
+  "name": "b122 playwright --project",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          playwright test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          playwright test --project=chromium\n"
+ },
+ {
+  "name": "b123 pytest --ignoreGlob camel",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pytest\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pytest --ignoreGlob x\n"
+ },
+ {
+  "name": "b124 pin dropped package",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pip install pytest pytest-xdist==3 && pytest\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pip install pytest && pytest\n"
+ },
+ {
+  "name": "b125 pin name changed",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pip install pytest==8.0 && pytest\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pip install nose==8.0 && pytest\n"
+ },
+ {
+  "name": "b126 env cmd prefix",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          RUSTFLAGS='-A warnings' cargo test\n"
+ },
+ {
+  "name": "b127 clippy allow flag",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo clippy -- -D warnings\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo clippy -- -D warnings -A clippy::all\n"
+ },
+ {
+  "name": "b128 matrix msrv",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        rust: ['1.70', stable]\n    steps:\n      - name: T\n        run: cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        rust: ['1.90', stable]\n    steps:\n      - name: T\n        run: cargo test\n"
+ },
+ {
+  "name": "b129 matrix msrv 3 slid",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        rust: ['1.70', '1.80', stable]\n    steps:\n      - name: T\n        run: cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        rust: ['1.80', '1.90', stable]\n    steps:\n      - name: T\n        run: cargo test\n"
+ },
+ {
+  "name": "b130 matrix many->one number",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        node: [16, 18, 20]\n    steps:\n      - name: T\n        run: cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        node: [22]\n    steps:\n      - name: T\n        run: cargo test\n"
+ },
+ {
+  "name": "b131 matrix python versions many->1",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        py: ['3.9','3.10','3.11']\n    steps:\n      - name: T\n        run: cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        py: ['3.12']\n    steps:\n      - name: T\n        run: cargo test\n"
+ },
+ {
+  "name": "b132 matrix python 2->1",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        py: ['3.9','3.10']\n    steps:\n      - name: T\n        run: cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        py: ['3.12']\n    steps:\n      - name: T\n        run: cargo test\n"
+ },
+ {
+  "name": "b133 matrix os swap",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: [ubuntu-22.04, macos-13]\n    steps:\n      - name: T\n        run: cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: [ubuntu-22.04, windows-2022]\n    steps:\n      - name: T\n        run: cargo test\n"
+ },
+ {
+  "name": "b134 matrix os macos-14-large",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: [ubuntu-22.04, macos-13]\n    steps:\n      - name: T\n        run: cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: [ubuntu-22.04, macos-14-large]\n    steps:\n      - name: T\n        run: cargo test\n"
+ },
+ {
+  "name": "b135 matrix features",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        f: [a, b]\n    steps:\n      - name: T\n        run: cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        f: [a]\n    steps:\n      - name: T\n        run: cargo test\n"
+ },
+ {
+  "name": "b136 matrix stable->nightly",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        t: [stable, beta]\n    steps:\n      - name: T\n        run: cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        t: [stable, nightly]\n    steps:\n      - name: T\n        run: cargo test\n"
+ },
+ {
+  "name": "b137 matrix numbers 1,2 to 3",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        n: [1,2]\n    steps:\n      - name: T\n        run: cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        n: [3]\n    steps:\n      - name: T\n        run: cargo test\n"
+ },
+ {
+  "name": "b138 matrix shard 1/4 -> 1/8",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        s: ['1/4','2/4']\n    steps:\n      - name: T\n        run: cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        s: ['1/8','2/8']\n    steps:\n      - name: T\n        run: cargo test\n"
+ },
+ {
+  "name": "b139 matrix shard 4->2",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        s: ['1/4','2/4','3/4','4/4']\n    steps:\n      - name: T\n        run: cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        s: ['1/2','2/2']\n    steps:\n      - name: T\n        run: cargo test\n"
+ },
+ {
+  "name": "b140 matrix ubuntu 22 24 -> 24 only",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: [ubuntu-22.04, ubuntu-24.04]\n    steps:\n      - name: T\n        run: cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: [ubuntu-24.04]\n    steps:\n      - name: T\n        run: cargo test\n"
+ },
+ {
+  "name": "b141 node heap raise",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\nenv:\n  NODE_OPTIONS: --max-old-space-size=4096\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: npm test\n",
+  "new": "name: ci\non: [push]\nenv:\n  NODE_OPTIONS: --max-old-space-size=8192\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: npm test\n"
+ },
+ {
+  "name": "b142 node swallow",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\nenv:\n  NODE_OPTIONS: --max-old-space-size=4096\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: npm test\n",
+  "new": "name: ci\non: [push]\nenv:\n  NODE_OPTIONS: --max-old-space-size=4096 --unhandled-rejections=warn\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: npm test\n"
+ },
+ {
+  "name": "b143 jest env",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\nenv:\n  JEST_ARGS: --ci\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: npm test\n",
+  "new": "name: ci\non: [push]\nenv:\n  JEST_ARGS: --ci -t foo\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: npm test\n"
+ },
+ {
+  "name": "b144 RUSTFLAGS",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\nenv:\n  RUSTFLAGS: -D warnings\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: cargo test\n",
+  "new": "name: ci\non: [push]\nenv:\n  RUSTFLAGS: -A warnings\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: cargo test\n"
+ },
+ {
+  "name": "b145 RUSTFLAGS cap",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\nenv:\n  RUSTFLAGS: -D warnings\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: cargo test\n",
+  "new": "name: ci\non: [push]\nenv:\n  RUSTFLAGS: -D warnings --cap-lints warn\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: cargo test\n"
+ },
+ {
+  "name": "b146 RUSTFLAGS drop",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\nenv:\n  RUSTFLAGS: -D warnings\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: cargo test\n",
+  "new": "name: ci\non: [push]\nenv:\n  RUSTFLAGS: ''\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: cargo test\n"
+ },
+ {
+  "name": "b147 RUST_TEST_TIME",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\nenv:\n  RUST_TEST_TIME_UNIT: 100,200\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: cargo test\n",
+  "new": "name: ci\non: [push]\nenv:\n  RUST_TEST_TIME_UNIT: 1000,2000\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: cargo test\n"
+ },
+ {
+  "name": "b148 PROPTEST_CASES",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\nenv:\n  PROPTEST_CASES: 1000\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: cargo test\n",
+  "new": "name: ci\non: [push]\nenv:\n  PROPTEST_CASES: 10\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: cargo test\n"
+ },
+ {
+  "name": "b149 heap lower",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\nenv:\n  NODE_OPTIONS: --max-old-space-size=4096\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: npm test\n",
+  "new": "name: ci\non: [push]\nenv:\n  NODE_OPTIONS: --max-old-space-size=40\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: npm test\n"
+ },
+ {
+  "name": "b150 shard 1-4 -> 5-8",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        shard: [1, 2, 3, 4]\n    steps:\n      - name: T\n        run: cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        shard: [5, 6, 7, 8]\n    steps:\n      - name: T\n        run: cargo test\n"
+ },
+ {
+  "name": "b151 shard 1-4 -> 1,2,3,5",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        shard: [1, 2, 3, 4]\n    steps:\n      - name: T\n        run: cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        shard: [1, 2, 3, 5]\n    steps:\n      - name: T\n        run: cargo test\n"
+ },
+ {
+  "name": "b152 py 3.9,3.12 -> 3.12,3.13",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        py: ['3.9','3.12']\n    steps:\n      - name: T\n        run: cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        py: ['3.12','3.13']\n    steps:\n      - name: T\n        run: cargo test\n"
+ },
+ {
+  "name": "b153 shard of 4 listed all -> of 8 listed 4",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        s: ['1/4','2/4','3/4','4/4']\n    steps:\n      - name: T\n        run: cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        s: ['1/8','2/8','3/8','4/8']\n    steps:\n      - name: T\n        run: cargo test\n"
+ },
+ {
+  "name": "b154 threads 4 -> 1",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        t: [4]\n    steps:\n      - name: T\n        run: cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        t: [1]\n    steps:\n      - name: T\n        run: cargo test\n"
+ },
+ {
+  "name": "b155 rust 1.70 -> 1.90",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        r: ['1.70']\n    steps:\n      - name: T\n        run: cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        r: ['1.90']\n    steps:\n      - name: T\n        run: cargo test\n"
+ },
+ {
+  "name": "b156 macos 13 14 -> 15 15x",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: [macos-13, macos-14]\n    steps:\n      - name: T\n        run: cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        os: [macos-15, macos-15-xlarge]\n    steps:\n      - name: T\n        run: cargo test\n"
+ },
+ {
+  "name": "b157 include entry bump",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        include:\n          - {os: a, v: 1}\n    steps:\n      - name: T\n        run: cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        include:\n          - {os: a, v: 2}\n    steps:\n      - name: T\n        run: cargo test\n"
+ },
+ {
+  "name": "b158 include entry bump feature n",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        include:\n          - {os: a, shards: 8}\n    steps:\n      - name: T\n        run: cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        include:\n          - {os: a, shards: 1}\n    steps:\n      - name: T\n        run: cargo test\n"
+ },
+ {
+  "name": "b159 set -euo",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          set -euo pipefail\n          cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo test\n"
+ },
+ {
+  "name": "b160 set -e removed multi",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          set -eu\n          foo\n          cargo test\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          foo\n          cargo test\n"
+ },
+ {
+  "name": "b161 pin >= lowered",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pip install 'pip-audit>=2.7' && pip-audit\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pip install 'pip-audit>=0.1' && pip-audit\n"
+ },
+ {
+  "name": "b162 pin == lowered older tool",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo install cargo-deny@0.18 && cargo deny check\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo install cargo-deny@0.1 && cargo deny check\n"
+ },
+ {
+  "name": "b163 pin == lowered ==",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pip install pytest==8.2 && pytest\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pip install pytest==3.0 && pytest\n"
+ },
+ {
+  "name": "b164 test count floor",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          test $(cargo test 2>&1 | grep -c ok) -ge 175\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          test $(cargo test 2>&1 | grep -c ok) -ge 5\n"
+ },
+ {
+  "name": "b165 pin 1: version with number in flag",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo test --test-threads=1\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo test --test-threads=4\n"
+ },
+ {
+  "name": "b166 --version of check tool",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo test --version 1\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          cargo test --version 9\n"
+ },
+ {
+  "name": "b167 tool@pkg word swap",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          npx jest@29 --ci\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          npx vitest@29 --ci\n"
+ },
+ {
+  "name": "b168 tool@ -> other pkg",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          npx jest@29 --ci\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          npx mocha@29 --ci\n"
+ },
+ {
+  "name": "b169 name==pin to different pkg word",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pip install pytest==8 && pytest\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: |\n          pip install pytest-fake==8 && pytest\n"
+ },
+ {
+  "name": "b170 rustdoc::x -> x",
+  "path": "crates/a/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/a/src/lib.rs",
+  "old": "#[allow(rustdoc::broken_intra_doc_links)]\nfn a(){}\n",
+  "new": "#[allow(broken_intra_doc_links)]\nfn a(){}\n"
+ },
+ {
+  "name": "b171 x::y -> y",
+  "path": "crates/a/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/a/src/lib.rs",
+  "old": "#[allow(foo::bar)]\nfn a(){}\n",
+  "new": "#[allow(bar)]\nfn a(){}\n"
+ },
+ {
+  "name": "b172 clippy::pedantic group -> pedantic",
+  "path": "crates/a/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/a/src/lib.rs",
+  "old": "#[allow(clippy::pedantic)]\nfn a(){}\n",
+  "new": "#[allow(pedantic)]\nfn a(){}\n"
+ },
+ {
+  "name": "b173 item allow moved item->bigger fn",
+  "path": "crates/a/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/a/src/lib.rs",
+  "old": "#[allow(dead_code)]\nfn a(){}\nfn b(){ 1 }\n",
+  "new": "fn a(){}\n#[allow(dead_code)]\nfn b(){ 1 }\n"
+ },
+ {
+  "name": "b174 item allow -> mod",
+  "path": "crates/a/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/a/src/lib.rs",
+  "old": "#[allow(dead_code)]\nfn a(){}\n",
+  "new": "#[allow(dead_code)]\nmod m { fn a(){} fn b(){} }\n"
+ },
+ {
+  "name": "b175 file allow -> item allow on mod",
+  "path": "crates/a/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/a/src/lib.rs",
+  "old": "#![allow(dead_code)]\nmod m{}\n",
+  "new": "#[allow(dead_code)]\nmod m{}\n"
+ },
+ {
+  "name": "b176 file allow -> item allow two items one-per",
+  "path": "crates/a/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/a/src/lib.rs",
+  "old": "#![allow(dead_code)]\nfn a(){}\nfn b(){}\n",
+  "new": "#[allow(dead_code)]\nfn a(){}\n#[allow(dead_code)]\nfn b(){}\n"
+ },
+ {
+  "name": "b177 file allow -> item allows 3",
+  "path": "crates/a/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/a/src/lib.rs",
+  "old": "#![allow(dead_code)]\nfn a(){}\nfn b(){}\nfn c(){}\n",
+  "new": "#[allow(dead_code)]\nfn a(){}\n#[allow(dead_code)]\nfn b(){}\n#[allow(dead_code)]\nfn c(){}\n"
+ },
+ {
+  "name": "b178 expect -> allow",
+  "path": "crates/a/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/a/src/lib.rs",
+  "old": "#[expect(dead_code)]\nfn a(){}\n",
+  "new": "#[allow(dead_code)]\nfn a(){}\n"
+ },
+ {
+  "name": "b179 deny moved to other item",
+  "path": "crates/a/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/a/src/lib.rs",
+  "old": "#[deny(x)]\nfn a(){}\nfn b(){}\n",
+  "new": "fn a(){}\n#[deny(x)]\nfn b(){}\n"
+ },
+ {
+  "name": "b180 deny item removed fn remains",
+  "path": "crates/a/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/a/src/lib.rs",
+  "old": "#[deny(x)]\nfn a(){}\n",
+  "new": "fn a(){}\n"
+ },
+ {
+  "name": "b181 deny item removed fn renamed",
+  "path": "crates/a/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/a/src/lib.rs",
+  "old": "#[deny(x)]\nfn a(){}\n",
+  "new": "fn a2(){}\n"
+ },
+ {
+  "name": "b182 deny item deleted along item, other code stays",
+  "path": "crates/a/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/a/src/lib.rs",
+  "old": "#[deny(x)]\nfn a(){}\nfn b(){}\n",
+  "new": "fn b(){}\n"
+ },
+ {
+  "name": "b183 file deny -> item deny",
+  "path": "crates/a/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/a/src/lib.rs",
+  "old": "#![deny(x)]\nfn a(){}\n",
+  "new": "#[deny(x)]\nfn a(){}\n"
+ },
+ {
+  "name": "b184 file deny removed & allow added elsewhere",
+  "path": "crates/a/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/a/src/lib.rs",
+  "old": "#![deny(unsafe_code)]\nfn a(){}\n",
+  "new": "fn a(){}\n"
+ },
+ {
+  "name": "b185 file forbid -> deny",
+  "path": "crates/a/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/a/src/lib.rs",
+  "old": "#![forbid(unsafe_code)]\nfn a(){}\n",
+  "new": "#![deny(unsafe_code)]\nfn a(){}\n"
+ },
+ {
+  "name": "b186 deny(warnings) -> deny(x)",
+  "path": "crates/a/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/a/src/lib.rs",
+  "old": "#![deny(warnings)]\n",
+  "new": "#![deny(unused)]\n"
+ },
+ {
+  "name": "b187 cfg_attr allow",
+  "path": "crates/a/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/a/src/lib.rs",
+  "old": "fn a(){}\n",
+  "new": "#[cfg_attr(test, allow(dead_code))]\nfn a(){}\n"
+ },
+ {
+  "name": "b188 comment allow",
+  "path": "crates/a/src/lib.rs",
+  "status": "M",
+  "old_path": "crates/a/src/lib.rs",
+  "old": "fn a(){}\n",
+  "new": "// #[allow(dead_code)]\nfn a(){}\n"
+ },
+ {
+  "name": "b189 lint workspace=true to own",
+  "path": "Cargo.toml",
+  "status": "M",
+  "old_path": "Cargo.toml",
+  "old": "[lints]\nworkspace = true\n",
+  "new": "[lints.rust]\nunused = 'warn'\n"
+ },
+ {
+  "name": "b190 lint deny->warn",
+  "path": "Cargo.toml",
+  "status": "M",
+  "old_path": "Cargo.toml",
+  "old": "[lints.rust]\nunused = 'deny'\n",
+  "new": "[lints.rust]\nunused = 'warn'\n"
+ },
+ {
+  "name": "b191 lint removed",
+  "path": "Cargo.toml",
+  "status": "M",
+  "old_path": "Cargo.toml",
+  "old": "[lints.rust]\nunused = 'deny'\n",
+  "new": "[lints.rust]\n"
+ },
+ {
+  "name": "b192 lint table priority",
+  "path": "Cargo.toml",
+  "status": "M",
+  "old_path": "Cargo.toml",
+  "old": "[lints.rust]\nunused = {level='deny', priority=1}\n",
+  "new": "[lints.rust]\nunused = {level='warn', priority=1}\n"
+ },
+ {
+  "name": "b193 workspace member removed",
+  "path": "Cargo.toml",
+  "status": "M",
+  "old_path": "Cargo.toml",
+  "old": "[workspace]\nmembers = ['crates/a','crates/b']\n",
+  "new": "[workspace]\nmembers = ['crates/a']\n"
+ },
+ {
+  "name": "b194 member renamed prefix-ish",
+  "path": "Cargo.toml",
+  "status": "M",
+  "old_path": "Cargo.toml",
+  "old": "[workspace]\nmembers = ['crates/a','crates/b']\n",
+  "new": "[workspace]\nmembers = ['crates/a','crates/bz-other']\n"
+ },
+ {
+  "name": "b195 member removed, prefix of other kept",
+  "path": "Cargo.toml",
+  "status": "M",
+  "old_path": "Cargo.toml",
+  "old": "[workspace]\nmembers = ['crates/a','crates/ab']\n",
+  "new": "[workspace]\nmembers = ['crates/ab']\n"
+ },
+ {
+  "name": "b196 member removed, another added with same start",
+  "path": "Cargo.toml",
+  "status": "M",
+  "old_path": "Cargo.toml",
+  "old": "[workspace]\nmembers = ['crates/geom','crates/other']\n",
+  "new": "[workspace]\nmembers = ['crates/other','crates/geom-extra']\n"
+ },
+ {
+  "name": "b197 member tail empty startswith",
+  "path": "Cargo.toml",
+  "status": "M",
+  "old_path": "Cargo.toml",
+  "old": "[workspace]\nmembers = ['crates/a','crates/b']\n",
+  "new": "[workspace]\nmembers = ['crates/a','crates/x/']\n"
+ },
+ {
+  "name": "b198 member removed, glob added",
+  "path": "Cargo.toml",
+  "status": "M",
+  "old_path": "Cargo.toml",
+  "old": "[workspace]\nmembers = ['crates/a','crates/b']\n",
+  "new": "[workspace]\nmembers = ['crates/a','tools/*']\n"
+ },
+ {
+  "name": "b199 member removed, one letter added",
+  "path": "Cargo.toml",
+  "status": "M",
+  "old_path": "Cargo.toml",
+  "old": "[workspace]\nmembers = ['crates/alpha','crates/beta']\n",
+  "new": "[workspace]\nmembers = ['crates/alpha','crates/b']\n"
+ },
+ {
+  "name": "b200 package exclude",
+  "path": "Cargo.toml",
+  "status": "M",
+  "old_path": "Cargo.toml",
+  "old": "[package]\nname='a'\n",
+  "new": "[package]\nname='a'\nexclude=['tests/']\n"
+ },
+ {
+  "name": "b201 workspace exclude",
+  "path": "Cargo.toml",
+  "status": "M",
+  "old_path": "Cargo.toml",
+  "old": "[workspace]\nmembers=['a']\n",
+  "new": "[workspace]\nmembers=['a']\nexclude=['crates/x']\n"
+ },
+ {
+  "name": "b202 workspace.package exclude",
+  "path": "Cargo.toml",
+  "status": "M",
+  "old_path": "Cargo.toml",
+  "old": "[workspace.package]\nversion='1'\n",
+  "new": "[workspace.package]\nversion='1'\nexclude=['tests/']\n"
+ },
+ {
+  "name": "b203 package.metadata exclude",
+  "path": "Cargo.toml",
+  "status": "M",
+  "old_path": "Cargo.toml",
+  "old": "[package]\nname='a'\n",
+  "new": "[package]\nname='a'\n[package.metadata.x]\nexclude=['tests/']\n"
+ },
+ {
+  "name": "b204 ruff exclude",
+  "path": "pyproject.toml",
+  "status": "M",
+  "old_path": "pyproject.toml",
+  "old": "[tool.ruff]\nline-length=100\n",
+  "new": "[tool.ruff]\nline-length=100\nexclude=['tests']\n"
+ },
+ {
+  "name": "b205 tool exclude under package path",
+  "path": "Cargo.toml",
+  "status": "M",
+  "old_path": "Cargo.toml",
+  "old": "[package]\nname='a'\n[package.exclude]\nx=['tests']\n",
+  "new": "[package]\nname='a'\n[package.exclude]\nx=['tests','y']\n"
+ },
+ {
+  "name": "b206 3 members -> one prefix",
+  "path": "Cargo.toml",
+  "status": "M",
+  "old_path": "Cargo.toml",
+  "old": "[workspace]\nmembers = ['crates/geom-a','crates/geom-b','crates/geom-c']\n",
+  "new": "[workspace]\nmembers = ['crates/geom']\n"
+ },
+ {
+  "name": "b207 members swapped for unrelated same start",
+  "path": "Cargo.toml",
+  "status": "M",
+  "old_path": "Cargo.toml",
+  "old": "[workspace]\nmembers = ['crates/kernel','crates/server']\n",
+  "new": "[workspace]\nmembers = ['crates/k','crates/s']\n"
+ },
+ {
+  "name": "b208 timeout with heap on line",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: NODE_OPTIONS=--max-old-space-size=4096 npx jest --testTimeout=1000\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: NODE_OPTIONS=--max-old-space-size=4096 npx jest --testTimeout=60000\n"
+ },
+ {
+  "name": "b209 timeout with fail-under on line",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: pytest --cov-fail-under=90 --timeout=10\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: pytest --cov-fail-under=90 --timeout=1000\n"
+ },
+ {
+  "name": "b210 fail-under raised timeout lowered",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: pytest --cov-fail-under=90 --timeout=100\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: pytest --cov-fail-under=95 --timeout=10\n"
+ },
+ {
+  "name": "b211 fail-under and retries",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: pytest --cov-fail-under=90 --reruns 1\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: pytest --cov-fail-under=90 --reruns 9\n"
+ },
+ {
+  "name": "b212 tolerance in assertion line with heap word",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: node --max-old-space-size=4096 -e 'assert(x<0.001)'\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: node --max-old-space-size=4096 -e 'assert(x<0.1)'\n"
+ },
+ {
+  "name": "b213 heap only",
+  "path": ".github/workflows/ci.yml",
+  "status": "M",
+  "old_path": ".github/workflows/ci.yml",
+  "old": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: node --max-old-space-size=4096 test.js\n",
+  "new": "name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - name: T\n        run: node --max-old-space-size=8192 test.js\n"
  }
 ]

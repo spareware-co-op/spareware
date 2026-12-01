@@ -12,15 +12,15 @@ runner has none) and compares the two structures, not the text:
     `cargo deny check bans`, `-D warnings` taken off), or kept with an argument ADDED that makes it run
     less or pass more easily: a filter, an exclusion, a skip, one kind of target, one package, an early
     stop, a retry, a pass when nothing ran (the lists are NARROWING, CONTEXT_FLAGS and the prefixes in
-    this file; a few `--ignore-...` arguments that do not narrow anything are named in NEUTRAL_IGNORES,
-    so they stay quiet; a flag written in one word (`-knot_x`, `-m"not x"`), with `=`, or in kebab or
+    this file; the only `--ignore-...` argument that leaves nothing out is `--ignore-rust-version`, named in
+    NEUTRAL_IGNORES by its exact name, so it stays quiet (`--ignore-scripts` skips hooks and is not); a flag written in one word (`-knot_x`, `-m"not x"`), with `=`, or in kebab or
     camel case (`--test-path-ignore-patterns`, `--testPathIgnorePatterns`) is the same flag);
     a line is the same command where its first two words are the same; lines continued with a
     backslash are read as one; identical lines are compared as counts (two the same cut to one); the
     flags are read command by command (the words around `|`, `&&` and `;` are other commands, so `grep -E`
-    next to a nextest `-E` hides nothing), and inside `bash -c "..."`, `sh -c "..."` and `eval`; a version
-    pin that moved (`pytest==8.0` to `pytest==8.1`, `tool@1.2`, `--version 1.2`) is not a word lost, a number
-    that went down (`-ge 175`) is;
+    next to a nextest `-E` hides nothing), and inside `bash -c "..."`, `sh -c "..."` and `eval`; a word that
+    changed in any way is a word lost, a version pin and a number included (`pytest==8.0` to `pytest==8.1`,
+    `tool@0.18` to `tool@0.1`, `-ge 175` to `-ge 100`: the guard cannot tell a newer version from an older one);
     an action's own `with:` argument that holds a command (`command`, `args`, `run`...) is read the same
     way as a `run` script;
   - an `env:` variable read as the tool that uses it reads it, by what each STEP that runs that tool ends up
@@ -35,10 +35,10 @@ runner has none) and compares the two structures, not the text:
   - the strictness of a step's shell: `set -e`, `set -u` or `set -o pipefail` taken out of a script, or a
     `shell:` (the step's, the job's or the workflow's default) that no longer runs with them (`bash -e {0}`
     to `bash {0}`, `bash` to `sh`);
-  - a matrix value removed (a value whose number only moved, `macos-13` to `macos-15`, is not; a platform swapped
-    for another is), a matrix list that became an expression or went away, an `include` entry removed (an entry
-    that gained a key, or has one number moved in one value, is the same entry; one that only looks like another
-    entry is not), or a matrix `exclude` grown;
+  - a matrix value that is not in the list any more, whatever replaced it (`macos-13` to `macos-15`, `[1,2,3,4]` to
+    `[1,2,3,5]`: the guard cannot tell what the new value runs), a matrix list that became an expression or went
+    away, an `include` entry that is not there any more as it was (the one exception: the same entry with keys
+    added), or a matrix `exclude` grown;
   - a trigger removed, an entry removed from its `branches`, `paths` or `types`, a path filter put on a
     trigger that had none, or an entry added to `paths-ignore`, `branches-ignore` or `tags-ignore`.
 A raised `timeout-minutes` or a number in a script is reported by limits.py, `|| true` and the like by
@@ -86,14 +86,9 @@ NARROWING_LONG = {
 }
 NARROWING_PREFIXES = ("exclude", "skip", "ignore")  # of the normalised long flag
 NARROWING_SUFFIXES = ("ignorepatterns", "ignorepattern")
-# `--ignore-...` arguments that do not leave a test out of a run (they ignore a version, a script, a case).
-NEUTRAL_IGNORES = {
-    "ignorerustversion", "ignorecase", "ignoreengines", "ignoreplatform", "ignoreplatformreqs",
-    "ignoreexisting", "ignorewhitespace", "ignorespaceateol", "ignoreunmatch",
-}
-# `--ignore-scripts` is neutral for an install (it skips hooks of the packages), not for `npm test` or `npm run`
-# (it skips the test's own hooks): it is neutral only in a command that has one of these words.
-INSTALL_WORDS = {"install", "i", "ci", "add", "update", "upgrade", "rebuild", "uninstall", "remove", "link", "pack", "publish"}
+# The `--ignore-...` arguments that do not leave a test out of a run: this one flag, by its exact name (it ignores a
+# toolchain version); every other `--ignore...` is read as narrowing.
+NEUTRAL_IGNORES = {"ignorerustversion"}
 SHORT_NARROWING = {"-k", "-m"}  # pytest's `-k expression` and `-m markers`, in any command
 # Flags that narrow a run in one tool but mean something else in another: (words one of which must be
 # in the line, words none of which may be). `-E` is a filter of nextest and ctest and an extended
@@ -240,10 +235,6 @@ def _narrows(flag: str, commands: list[list[str]]) -> bool:
         if not flag.startswith("--"):
             continue
         name = flag[2:]
-        if name == "ignorescripts":
-            if not tokens & INSTALL_WORDS:
-                return True
-            continue
         if name in NEUTRAL_IGNORES:
             continue
         if name in NARROWING_LONG or name.startswith(NARROWING_PREFIXES) or name.endswith(NARROWING_SUFFIXES):
@@ -281,27 +272,6 @@ def _gained_narrowing(old_line: str, new_line: str) -> list[str]:
     ]
 
 
-PIN = re.compile(r"^(?:([\w.\-\[\],]+?)(?:===|==|>=|<=|~=|!=)[\w.*+!\-]+|(@?[\w.\-/]+)@[\w.^~*<>=\-]+)$")
-VERSION = re.compile(r"^v?\d[\w.+\-]*$")
-VERSION_FLAGS = {"--version", "--tag", "--rev", "--toolchain"}
-
-
-def _unversioned(words: list[str]) -> list[str]:
-    """The words with a version that only moved taken out: a package pin (`pytest==8.0` is `pytest`, `tool@1.2` is
-    `tool`) and the value of `--version`, `--tag` and the like. A bare number elsewhere (`-ge 175`) is kept: a floor
-    that went down is a loosened check."""
-    out: list[str] = []
-    for index, word in enumerate(words):
-        found = None if word.startswith("-") else PIN.match(word)
-        if found:
-            out.append(found.group(1) or found.group(2))
-        elif index and words[index - 1].split("=", 1)[0] in VERSION_FLAGS and VERSION.match(word):
-            out.append("<version>")
-        else:
-            out.append(word)
-    return out
-
-
 def _lost_checks(old_run: str, new_run: str) -> list[str]:
     """What a script lost: each check line that is gone, cut, or kept with a word lost or a narrowing argument gained."""
     old_lines = _logical_lines(old_run)
@@ -327,10 +297,7 @@ def _lost_checks(old_run: str, new_run: str) -> list[str]:
         # `deny check bans`, `-D warnings` taken off); so is an added argument that makes it run less
         # (`--exclude`, `--skip`, `--ignore`, a filter). The new line that keeps most of the words is the one compared.
         best = max(near, key=lambda n: sum((Counter(words) & Counter(n.split())).values()))
-        first_written: dict[str, str] = {}
-        for plain, word in zip(_unversioned(words), words):
-            first_written.setdefault(plain, word)
-        lost = [first_written[w] for w in (Counter(_unversioned(words)) - Counter(_unversioned(best.split()))).elements()]
+        lost = list((Counter(words) - Counter(best.split())).elements())
         gained = _gained_narrowing(line, best)
         said = []
         if lost:
@@ -593,44 +560,21 @@ def _filters(path: str, old: dict, new: dict, out: list[Finding]) -> None:
                 out.append(Finding("workflow-trigger-removed", path, None, f"`{name}.{key}` gained {sorted(grown)}"))
 
 
-def _skeleton(value) -> str:
-    """A value with its numbers made the same: `macos-13` and `macos-15` are one skeleton, `windows` and `linux` are not."""
-    return re.sub(r"\d+", "#", str(value))
-
-
 def _lost_entries(old: list, new: list) -> list:
-    """The `include` entries of the old list that nothing in the new list stands for. An entry stands for itself, or
-    for itself with keys added; or, once, for an entry that has the same keys and one value whose number moved. A new
-    entry stands for one old entry only, so one that already stands for another does not hide a deletion."""
+    """The `include` entries of the old list that are not in the new one as they were. The one exception, whose test is
+    exact: the same entry with keys added (every key and value of the old entry is in a new one). A new entry stands for
+    one old entry only."""
     left = list(new)
-    open_entries = []
+    lost = []
     for entry in old:
         match = next(
-            (i for i, other in enumerate(left) if (entry == other) or (isinstance(entry, dict) and isinstance(other, dict) and all(k in other and other[k] == v for k, v in entry.items()))),
+            (i for i, other in enumerate(left) if entry == other or (isinstance(entry, dict) and isinstance(other, dict) and all(k in other and other[k] == v for k, v in entry.items()))),
             None,
         )
         if match is None:
-            open_entries.append(entry)
-        else:
-            left.pop(match)
-    lost = []
-    for entry in open_entries:
-        bumped = next(
-            (
-                i
-                for i, other in enumerate(left)
-                if isinstance(entry, dict)
-                and isinstance(other, dict)
-                and set(entry) == set(other)
-                and len([k for k in entry if entry[k] != other[k]]) == 1
-                and all(_skeleton(entry[k]) == _skeleton(other[k]) for k in entry)
-            ),
-            None,
-        )
-        if bumped is None:
             lost.append(entry)
         else:
-            left.pop(bumped)
+            left.pop(match)
     return lost
 
 
@@ -651,14 +595,7 @@ def _matrix(path: str, where: str, old: dict, new: dict, out: list[Finding]) -> 
             said = "gone" if now is None else f"now `{str(now)[:60]}`, not a list the guard can read"
             out.append(Finding("workflow-matrix-narrowed", path, None, f"{where} matrix `{key}` is {said}"))
             continue
-        added = [v for v in now if v not in values]
-        lost = []
-        for value in (v for v in values if v not in now):
-            twin = next((a for a in added if _skeleton(a) == _skeleton(value)), None)  # only its number moved
-            if twin is None:
-                lost.append(value)
-            else:
-                added.remove(twin)
+        lost = [v for v in values if v not in now]  # whatever took its place: the guard cannot tell what the new value runs
         if lost:
             out.append(Finding("workflow-matrix-narrowed", path, None, f"{where} matrix `{key}` lost {lost}"))
     old_exclude, new_exclude = old_m.get("exclude"), new_m.get("exclude")

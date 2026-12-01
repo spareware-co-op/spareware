@@ -1,5 +1,0 @@
-{
-  "exit": 0,
-  "rules": [],
-  "baseline_false_alarm": "a bigger heap for the tool is not a limit a check has to stay under; the old guard read max-old-space-size as a limit raised"
-}

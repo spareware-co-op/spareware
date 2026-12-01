@@ -8,9 +8,9 @@ rename out of what is read like a deletion, with the same rule names the deletio
 A workflow is read where its path is `.github/workflows/<name>.yml` or `.yaml`.
 A test file is read where the language's own test runner would find it, by the runner's name
 pattern and not by folder and extension:
-  - Python (pytest and unittest): `test*.py` and `*_test.py`, and only when the file holds a test (a test
-    function or a method of a test class, by the Python reader): a helper called `testing.py` or
-    `testdata.py`, with no test in it, is an ordinary file, and so is a `test_x.py` that holds none;
+  - Python (pytest and unittest): `test_*.py`, `*_test.py`, `test.py` and `tests.py` always; any other name that
+    starts with `test` (`testing.py`, `testdata.py`) only when the file holds a test (a test function or a method of
+    a test class, by the Python reader): such a file with no test in it is an ordinary file;
   - JavaScript (node's runner and the usual ones): `*.test.*`, `*.spec.*`, `*_test.*`, `*-test.*`,
     `test.*`, anything in a `test` or `__tests__` folder, and the browser test `two_browsers`;
   - Rust: any `.rs` file (a test file in `tests/` is a target, and other files hold tests inline).
@@ -25,9 +25,11 @@ import re
 
 from core import UNITS, Change, Finding, ReadError, is_test_path, is_workflow_path, rule
 
-# The names a runner opens: pytest's `test_*.py` and `*_test.py`, unittest discovery's `test*.py`. A file with such a
-# name counts only if it holds a test (see _holds_python_tests), so a helper named `testing.py` is just a file.
-PYTHON_TEST = re.compile(r"^(test.*|.*_test)\.py$", re.IGNORECASE)
+# The names a runner opens: pytest's `test_*.py` and `*_test.py` (and `test.py`, `tests.py`) are always tests. A name that
+# only starts with `test` (unittest discovery's `test*.py`: `testing.py`, `testdata.py`) counts only if the file holds a
+# test (see _holds_python_tests); that is the one exception, and it is exact.
+PYTHON_TEST = re.compile(r"^(test_.*|.*_test|tests?)\.py$", re.IGNORECASE)
+PYTHON_TEST_LOOSE = re.compile(r"^test.*\.py$", re.IGNORECASE)
 JS_TEST = re.compile(r"^(.*[.\-_](test|spec)|test)\.[cm]?[jt]sx?$|two_browsers", re.IGNORECASE)
 JS_EXTS = {"js", "mjs", "cjs", "ts", "mts", "cts", "jsx", "tsx"}
 
@@ -53,7 +55,7 @@ def _runner_reads(path: str, text: str | None) -> bool | None:
     name = path.rsplit("/", 1)[-1]
     ext = _ext(path)
     if ext == "py":
-        return bool(PYTHON_TEST.match(name)) and _holds_python_tests(text)
+        return bool(PYTHON_TEST.match(name)) or (bool(PYTHON_TEST_LOOSE.match(name)) and _holds_python_tests(text))
     if ext in JS_EXTS:
         folders = path.lower().split("/")[:-1]
         return bool(JS_TEST.search(name)) or any(f in ("test", "__tests__") for f in folders)

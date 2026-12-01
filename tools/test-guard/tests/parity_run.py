@@ -1,7 +1,7 @@
 """Runs a guard's rules over recorded changes and prints, for each, what it reports.
 
 Usage: python3 parity_run.py <a guard's folder (tools/test-guard)> <cases.json>
-Output (JSON on standard output): a list, one entry per case, of [rule, what] pairs (an exception is ["EXC", text]).
+Output (JSON on standard output): a list, one entry per case, of [rule, path, line, what] (an exception is ["EXC <rule>", path, null, text]).
 Each case: {path, status, old_path, old, new}. Used by the parity test (test_guard.py) with two guards: the one on
 the base branch and this one, so it imports nothing of this repository but the guard folder it is given.
 """
@@ -22,8 +22,8 @@ for case in cases:
     found = []
     for item in core.RULES:
         try:
-            found += [[f.rule, f.what] for f in item.check(change)]
+            found += [[f.rule, f.path, f.line, f.what] for f in item.check(change)]
         except Exception as why:  # noqa: BLE001 (a rule that fails is a finding of the harness, never silence)
-            found.append(["EXC " + item.name, repr(why)])
+            found.append(["EXC " + item.name, case["path"], None, repr(why)])
     answers.append(found)
 sys.stdout.write(json.dumps(answers))

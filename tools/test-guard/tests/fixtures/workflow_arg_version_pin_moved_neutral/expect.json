@@ -1,5 +1,0 @@
-{
-  "exit": 0,
-  "rules": [],
-  "baseline_false_alarm": "a version pin that moved is not a word lost from the command; the old guard reported the old pin as lost"
-}
