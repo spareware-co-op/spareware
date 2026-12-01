@@ -10194,6 +10194,13 @@ await wrSettled();
 await anna.unroute(wrUrl);
 
 // A failure on one model is not held against the next: the next model's read is tried once more.
+// The Arch model is slow to open (its claims come 2.5 s late), so Anna leaves it for the Interiors
+// model while it is still opening, as a person on a slow computer does: what the Arch opening goes on
+// to do when its claims come must not be done again for the Interiors model (a third read of its warnings).
+await anna.route('**/models/arch-model/claims', async (route) => {
+  await new Promise((done) => setTimeout(done, 2500));
+  await route.continue();
+});
 await anna.locator('[data-act="stackmodel"][data-model="arch-model"]').click();
 await anna.waitForFunction(() => window.spare.model?.id === 'arch-model');
 await wrSettled();
@@ -10211,9 +10218,12 @@ await anna.locator('[data-act="stackmodel"][data-model="interiors-model"]').clic
 await anna.waitForFunction(() => window.spare.model?.id === 'interiors-model');
 await until(async () => wrOther, (n) => n >= 1, 'the next model asks for its warnings');
 await wrSettled();
+await anna.waitForTimeout(3500); // past the moment the Arch opening's claims come and it would go on
+await wrSettled();
 check(wrOther === 2, `the failures on the Arch model are not held against the next: its read is tried once more (${wrOther} asks)`);
 await anna.unroute(wrUrl);
 await anna.unroute('**/models/interiors-model/warnings');
+await anna.unroute('**/models/arch-model/claims');
 await anna.locator('[data-act="stackmodel"][data-model="arch-model"]').click();
 await anna.waitForFunction(() => window.spare.model?.id === 'arch-model');
 await wrSettled();
