@@ -10208,14 +10208,14 @@ await wm.context().close();
 
 console.log('\n   Sloped glazing and curtain systems');
 // Anna has the server make the default sloped glazing types from the roof tool's palette, chooses
-// one as the roof's type and sketches a lean-to 4 m by 3 m rising at 3 in 4 from its first edge, in
-// an empty corner of the plan. Ben sees its grid drawn over it in the plan from the lines the server
+// one as the roof's type and sketches a lean-to 3.6 m by 2.4 m rising at 3 in 4 from its first edge,
+// in a clear part of the plan. Ben sees its grid drawn over it in the plan from the lines the server
 // gave, and its panels and mullions as the parts of his page's own build of it, which the 3D view
 // draws; the server counts them. Ben picks it and changes its type's bars from every 1.2 m to every
 // 2 m: both pages draw the new grid and build the new panels, and the server counts them; his undo
 // puts the 1.2 m bars back in both. Then Anna draws a wall below it and covers its face with a
 // curtain system of the Storefront type, picking the wall in the curtain tool's "On a wall's face"
-// mode: both pages draw its four panels along the wall, and her undo and redo take it away and
+// mode: both pages draw its three panels along the wall, and her undo and redo take it away and
 // bring it back in both. Every body either page built matches the server's. Nobody changes what the
 // other touched in the last 30 s without the other letting go first.
 const sgHome = async (page) => {
@@ -10250,25 +10250,42 @@ await anna.locator('#pv-side input[data-key="roof-eaves"]').press('Enter');
 await anna.locator('#pv-side input[data-key="roof-overhang"]').fill('0 mm');
 await anna.locator('#pv-side input[data-key="roof-overhang"]').press('Enter');
 const sgKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
-// The part of the plan the pane shows, in model millimetres: the footprint goes in its top right
-// corner, clear of what the sections before drew.
-const sgShown = await anna.evaluate(() => {
-  const svg = document.querySelector('#pv-canvas svg');
-  const pane = document.querySelector('#pv-canvas').getBoundingClientRect();
-  const back = svg.getScreenCTM().inverse();
-  const at = (x, y) => {
-    const p = svg.createSVGPoint();
-    p.x = x;
-    p.y = y;
-    return p.matrixTransform(back);
-  };
-  const [a, b] = [at(pane.left, pane.top), at(pane.right, pane.bottom)];
-  return [Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y)].map(Math.round);
-});
-const sgRight = Math.floor((sgShown[2] - 1000) / 100) * 100;
-const sgTop = Math.ceil((sgShown[1] + 1000) / 100) * 100;
-const sgFootprint = [[sgRight - 4000, sgTop + 3000], [sgRight, sgTop + 3000], [sgRight, sgTop], [sgRight - 4000, sgTop]];
-console.log(`      the plan shows x ${sgShown[0]} to ${sgShown[2]} and y ${sgShown[1]} to ${sgShown[3]} mm; the footprint is x ${sgRight - 4000} to ${sgRight}, y ${sgTop} to ${sgTop + 3000}`);
+// A clear place in the part of the plan the pane shows, in model millimetres: the first spot, from
+// the top left, where a `w` by `d` rectangle and a margin round it meet nothing the plan draws.
+const sgClear = (page, w, d) =>
+  page.evaluate(([width, depth]) => {
+    const svg = document.querySelector('#pv-canvas svg');
+    const pane = document.querySelector('#pv-canvas').getBoundingClientRect();
+    const back = svg.getScreenCTM().inverse();
+    const at = (x, y) => {
+      const p = svg.createSVGPoint();
+      p.x = x;
+      p.y = y;
+      return p.matrixTransform(back);
+    };
+    const [a, b] = [at(pane.left, pane.top), at(pane.right, pane.bottom)];
+    const shown = [Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y)];
+    const taken = [...svg.querySelectorAll('g.element, g[data-id], g.glazing-grid')].map((g) => {
+      const box = g.getBBox();
+      return [box.x, box.y, box.x + box.width, box.y + box.height];
+    });
+    const margin = 400;
+    const step = 100;
+    for (let y = Math.ceil((shown[1] + 600) / step) * step; y + depth + 600 <= shown[3]; y += step) {
+      for (let x = Math.ceil((shown[0] + 600) / step) * step; x + width + 600 <= shown[2]; x += step) {
+        const clear = taken.every(
+          ([x0, y0, x1, y1]) => x1 < x - margin || x0 > x + width + margin || y1 < y - margin || y0 > y + depth + margin,
+        );
+        if (clear) return { at: [x, y], shown: shown.map(Math.round) };
+      }
+    }
+    return { at: null, shown: shown.map(Math.round) };
+  }, [w, d]);
+const sgSpot = await sgClear(anna, 3600, 2400);
+console.log(`      the plan shows x ${sgSpot.shown[0]} to ${sgSpot.shown[2]} and y ${sgSpot.shown[1]} to ${sgSpot.shown[3]} mm; a clear place for the glazing: ${JSON.stringify(sgSpot.at)}`);
+check(sgSpot.at !== null, 'the plan has a clear place for a lean-to 3.6 m by 2.4 m');
+const [sgX, sgY] = sgSpot.at;
+const sgFootprint = [[sgX, sgY + 2400], [sgX + 3600, sgY + 2400], [sgX + 3600, sgY], [sgX, sgY]];
 for (const [x, y] of [...sgFootprint, sgFootprint[0]]) {
   const at = await onPlan(anna, x, y);
   await anna.mouse.click(at.x, at.y);
@@ -10290,21 +10307,21 @@ check(
   sgRecord.props['@type'] === 'glazing-1200' && sgRecord.recipe.op === 'roof' && sgRecord.recipe.args.edges.filter((e) => e.pitch).length === 1,
   "Anna's sloped glazing is in Ben's browser: a roof of the sloped glazing type, rising from one edge",
 );
-// The grid the server laid out: bars every 1.2 m from the middle of the 4 m (three of them) and
-// transoms every 1.5 m up the 3.75 m slope (two): 4 by 3 panels, and 21 mullions (9 bars, 8
-// transoms, the 4 edges).
+// The grid the server laid out on the lean-to 3.6 m by 2.4 m in plan (3 m up its slope): bars every
+// 1.2 m from the middle (three of them) and a transom 1.5 m up the slope: 4 by 2 panels, and 14
+// mullions (6 bars, 4 transoms, the 4 edges).
 const sgPanels = async () => Number.parseInt((await asAnna(`parameters/${sgId}`)).parameters.find((p) => p.id === 'curtain.panels')?.shown, 10);
 const sgLines = ([id, count]) => document.querySelectorAll(`g.glazing-grid[data-glazing="${id}"] line.glazing-line`).length === count;
 const sgParts = ([id, panels, mullions]) => {
   const parts = window.spare.elements.get(id)?.shape?.displays?.[0]?.parts ?? [];
   return parts.filter((p) => p.function === 'panel.glazed').length === panels && parts.filter((p) => p.function === 'mullion').length === mullions;
 };
-await until(sgPanels, (count) => count === 12, 'the server counts twelve panels in the sloped glazing');
+await until(sgPanels, (count) => count === 8, 'the server counts eight panels in the sloped glazing');
 for (const page of [anna, ben]) {
-  await page.waitForFunction(sgLines, [sgId, 5]);
-  await page.waitForFunction(sgParts, [sgId, 12, 21]);
+  await page.waitForFunction(sgLines, [sgId, 4]);
+  await page.waitForFunction(sgParts, [sgId, 8, 14]);
 }
-pass('both browsers draw its five grid lines over it in the plan, and build its 12 panels and 21 mullions as parts of its shape');
+pass('both browsers draw its four grid lines over it in the plan, and build its 8 panels and 14 mullions as parts of its shape');
 await shot(ben, 'ben-sloped-glazing');
 // Ben's 3D view draws it: his page's own build, which the 3D view's store holds.
 await ben.click('#browser [data-act="go"][data-a="3d"]');
@@ -10314,9 +10331,9 @@ await shot(ben, 'ben-sloped-glazing-3d');
 pass('and Ben opens the 3D view: it holds the sloped glazing, its panels and mullions');
 await ben.click('#browser [data-act="view"][data-a="l1"]');
 await ben.waitForSelector('#pv-canvas svg');
-await ben.waitForFunction(sgLines, [sgId, 5]);
+await ben.waitForFunction(sgLines, [sgId, 4]);
 
-// Ben picks it and changes its type's bars to every 2 m: one bar from the middle, 2 by 3 panels.
+// Ben picks it and changes its type's bars to every 2 m: one bar on the middle, 2 by 2 panels.
 const sgPick = async (page) => {
   await page.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
   const at = await box(page, sgId);
@@ -10326,24 +10343,24 @@ const sgPick = async (page) => {
 await sgPick(ben);
 check(
   (await ben.locator('#pv-side input[data-key="glazing-vertical"]').inputValue()) === '1200 mm' &&
-    (await ben.locator('#pv-side [data-glazing-lines]').textContent()) === '5',
-  "Ben's palette shows the type's grid, bars every 1200 mm, and the five lines the server laid out",
+    (await ben.locator('#pv-side [data-glazing-lines]').textContent()) === '4',
+  "Ben's palette shows the type's grid, bars every 1200 mm, and the four lines the server laid out",
 );
 await ben.locator('#pv-side input[data-key="glazing-vertical"]').fill('2000 mm');
 await ben.locator('#pv-side input[data-key="glazing-vertical"]').press('Enter');
-await until(sgPanels, (count) => count === 6, 'the server counts six panels once Ben has changed the bars to every 2 m');
+await until(sgPanels, (count) => count === 4, 'the server counts four panels once Ben has changed the bars to every 2 m');
 for (const page of [anna, ben]) {
-  await page.waitForFunction(sgLines, [sgId, 3]);
-  await page.waitForFunction(sgParts, [sgId, 6, 11]);
+  await page.waitForFunction(sgLines, [sgId, 2]);
+  await page.waitForFunction(sgParts, [sgId, 4, 8]);
 }
-pass('Ben changes the bars to every 2 m: both browsers draw three grid lines and build six panels and eleven mullions');
+pass('Ben changes the bars to every 2 m: both browsers draw two grid lines and build four panels and eight mullions');
 await shot(anna, 'anna-sloped-glazing-2m');
 await ben.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
 await ben.click('#qat [data-act="stackundo"]');
-await until(sgPanels, (count) => count === 12, "the server counts twelve panels again once Ben's undo has put the 1.2 m bars back");
+await until(sgPanels, (count) => count === 8, "the server counts eight panels again once Ben's undo has put the 1.2 m bars back");
 for (const page of [anna, ben]) {
-  await page.waitForFunction(sgLines, [sgId, 5]);
-  await page.waitForFunction(sgParts, [sgId, 12, 21]);
+  await page.waitForFunction(sgLines, [sgId, 4]);
+  await page.waitForFunction(sgParts, [sgId, 8, 14]);
 }
 pass("Ben's undo puts the 1.2 m bars back, in both browsers");
 
@@ -10351,7 +10368,10 @@ pass("Ben's undo puts the 1.2 m bars back, in both browsers");
 await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
 await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
 const sgWallKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
-for (const [x, y] of [[sgRight - 4000, sgTop + 4300], [sgRight, sgTop + 4300]]) {
+const sgWallSpot = await sgClear(anna, 3600, 600);
+check(sgWallSpot.at !== null, 'the plan has a clear place for a wall 3.6 m long');
+const sgWallY = sgWallSpot.at[1] + 300;
+for (const [x, y] of [[sgWallSpot.at[0], sgWallY], [sgWallSpot.at[0] + 3600, sgWallY]]) {
   const at = await onPlan(anna, x, y);
   await anna.mouse.click(at.x, at.y);
 }
@@ -10380,22 +10400,22 @@ check(
     sgSystemRecord.props['@type'] === 'curtain-storefront',
   "Anna's curtain system is in Ben's browser: on a named face of her wall, of the Storefront type",
 );
-// The Storefront's fewest equal panels none wider than 1.2 m, along the 4 m face: four.
+// The Storefront's fewest equal panels none wider than 1.2 m, along the 3.6 m face: three.
 const sgSystemParts = ([id, count]) => document.querySelectorAll(`g.element[data-id="${id}"] polygon.part[data-function="panel.glazed"]`).length === count;
-for (const page of [anna, ben]) await page.waitForFunction(sgSystemParts, [sgSystem, 4]);
+for (const page of [anna, ben]) await page.waitForFunction(sgSystemParts, [sgSystem, 3]);
 for (const page of [anna, ben]) {
   const on = await box(page, sgSystem);
   const wall = await box(page, sgWall);
   check(
     on.x >= wall.x - 2 && on.x + on.width <= wall.x + wall.width + 2 && on.y < wall.y + wall.height + 2 && on.y + on.height > wall.y - 2,
-    'it is drawn along its wall, on the face Anna clicked, with its four glazed panels',
+    'it is drawn along its wall, on the face Anna clicked, with its three glazed panels',
   );
 }
 await shot(ben, 'ben-curtain-system');
 await anna.click('#qat [data-act="stackundo"]');
 for (const page of [anna, ben]) await page.waitForSelector(`g.element[data-id="${sgSystem}"]`, { state: 'detached' });
 await anna.click('#qat [data-act="stackredo"]');
-for (const page of [anna, ben]) await page.waitForFunction(sgSystemParts, [sgSystem, 4]);
+for (const page of [anna, ben]) await page.waitForFunction(sgSystemParts, [sgSystem, 3]);
 pass("Anna's undo takes the curtain system away in both browsers, and her redo brings it back");
 await ben.waitForTimeout(1500);
 for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {

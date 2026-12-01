@@ -66,7 +66,8 @@ function gridInPlan() {
       const [a, b] = [line.from, line.to].map(planPoint);
       group += `<line class="roof-line glazing-line" data-glazing-line x1="${x + a[0]}" y1="${y + a[1]}" x2="${x + b[0]}" y2="${y + b[1]}"/>`;
     }
-    shapes += `<g class="glazing-grid" data-glazing="${esc(piece.el.id)}">${group}</g>`;
+    // Drawn over the roof but never picked: a click there picks the roof under it.
+    shapes += `<g class="glazing-grid" data-glazing="${esc(piece.el.id)}" pointer-events="none">${group}</g>`;
   }
   return shapes;
 }
