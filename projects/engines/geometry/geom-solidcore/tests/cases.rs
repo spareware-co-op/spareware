@@ -866,6 +866,165 @@ fn named_faults_name_their_cases() {
     }
 }
 
+/// The seam cut of solidcore's own test `a_cut_whose_seam_edge_ends_within_tolerance_across_the_seam_is_valid`
+/// (solidcore-ops, `tests/boolean.rs`, the original's #13295), through solidcore-ops as that test
+/// runs it, with every one of solidcore's fixes on: a bar of L section, 100 long, less the circle
+/// of radius 4.717 on the plane at 45 degrees through the step's top edge, its centre `d` off the
+/// edge, swept 60 against its normal into the bar. The boolean's refusal in words otherwise.
+fn seam_cut(d: f64) -> Result<solidcore_ops::Body, String> {
+    use solidcore_ops::sweep::{Curve, DraftCorner, extrude};
+    solidcore_ops::session::set_thread_fixes(
+        solidcore::kernel::UpstreamFixes::NAMES.iter().copied(),
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    let (y0, z1, yc, z2) = (
+        16.423877938511588,
+        13.06859205815335,
+        12.527075811882755,
+        19.566787029154483,
+    );
+    let p = [
+        [0.0, 0.0, 0.0],
+        [0.0, y0, 0.0],
+        [0.0, y0, z1],
+        [0.0, yc, z1],
+        [0.0, yc, z2],
+        [0.0, 0.0, z2],
+    ];
+    let profile: Vec<Curve> = (0..6)
+        .map(|i| Curve::Line {
+            start: p[i],
+            end: p[(i + 1) % 6],
+        })
+        .collect();
+    let s = std::f64::consts::FRAC_1_SQRT_2;
+    let bar = extrude(
+        &profile,
+        [1.0, 0.0, 0.0],
+        100.0,
+        0.0,
+        DraftCorner::Curvature,
+        true,
+    )
+    .map_err(|e| format!("bar: {e:?}"))?;
+    let circle = [Curve::Arc {
+        center: [20.4216146277246, yc + d * s, z2 - d * s],
+        axis: [0.0, s, s],
+        reference: [1.0, 0.0, 0.0],
+        radius: SEAM_CUT_RADIUS,
+        start: 0.0,
+        end: std::f64::consts::TAU,
+    }];
+    let tool = extrude(
+        &circle,
+        [0.0, -s, -s],
+        60.0,
+        0.0,
+        DraftCorner::Curvature,
+        true,
+    )
+    .map_err(|e| format!("tool: {e:?}"))?;
+    match solidcore_ops::boolean::boolean(bar, tool, solidcore_ops::BooleanOp::Subtract) {
+        Ok(Some(b)) => Ok(b),
+        Ok(None) => Err("no body".to_string()),
+        Err(e) => Err(format!("{e:?}")),
+    }
+}
+
+/// The radius of [`seam_cut`]'s circle.
+const SEAM_CUT_RADIUS: f64 = 4.716_990_566_008_734;
+
+/// SC-9's window: the distances of [`seam_cut`] at which the seam's end vertex lies past both
+/// tolerances but within their sum.
+const SEAM_WINDOW: [f64; 10] = [
+    2.05e-5, 2.1e-5, 2.15e-5, 2.2e-5, 2.25e-5, 2.3e-5, 2.35e-5, 2.4e-5, 2.45e-5, 2.5e-5,
+];
+
+/// Whether [`seam_cut`] `d` off is one valid solid whose volume is within what the wall's move
+/// allows of the cut's at 0, `exact` (as solidcore's own test holds it); what fails in words.
+fn seam_cut_holds(
+    d: f64,
+    cut: Result<solidcore_ops::Body, String>,
+    exact: f64,
+) -> Result<(), String> {
+    let r = cut.map_err(|e| format!("d {d}: {e}"))?;
+    let report = r
+        .check(solidcore_ops::CheckLevel::All)
+        .map_err(|e| format!("d {d}: {e:?}"))?;
+    if !report.is_valid() {
+        return Err(format!("d {d}: {}", report.text));
+    }
+    let solids = r.solid_count().map_err(|e| format!("d {d}: {e:?}"))?;
+    if solids != 1 {
+        return Err(format!("d {d}: {solids} solids"));
+    }
+    let v = r.volume(1e-8).map_err(|e| format!("d {d}: {e:?}"))?;
+    let bound = std::f64::consts::TAU * SEAM_CUT_RADIUS * 60.0 * d + 1e-7 * exact;
+    if (v - exact).abs() > bound {
+        return Err(format!("d {d}: volume {v} against {exact}"));
+    }
+    Ok(())
+}
+
+/// The volume of [`seam_cut`] at 0.
+fn seam_cut_exact() -> f64 {
+    seam_cut(0.0)
+        .and_then(|b| b.volume(1e-8).map_err(|e| format!("{e:?}")))
+        .expect("the cut on the edge")
+}
+
+/// SC-9, a named fault: the cut of [`seam_cut`] is one valid solid at every distance of its
+/// window, as at every distance either side of it that solidcore's own test holds; the boolean
+/// refuses it at the distances the named list gives (`refused_at`), every region of the result
+/// void, so this test fails by design.
+#[test]
+fn seam_cut_past_both_tolerances_is_one_valid_solid() {
+    let exact = seam_cut_exact();
+    let failed: Vec<String> = SEAM_WINDOW
+        .iter()
+        .filter_map(|&d| seam_cut_holds(d, seam_cut(d), exact).err())
+        .collect();
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// SC-9 stays exactly as named: across the window, the boolean refuses [`seam_cut`]
+/// (`Status(1001)`) at exactly the distances of SC-9's `refused_at` (the same natively and under
+/// WebAssembly), and at every other one the cut is one valid solid of the volume its move allows.
+/// A distance that starts to pass, or another that starts to be refused or to give anything else,
+/// fails this test, so the named fault cannot move unseen.
+#[test]
+fn seam_cut_past_both_tolerances_is_refused_where_named() {
+    let named = named();
+    let entry = named["faults"]
+        .as_array()
+        .expect("faults")
+        .iter()
+        .find(|f| f["test"] == "seam_cut_past_both_tolerances_is_one_valid_solid")
+        .expect("SC-9 is named");
+    let key = "refused_at";
+    let listed: Vec<f64> = entry[key]
+        .as_array()
+        .unwrap_or_else(|| panic!("SC-9 {key}"))
+        .iter()
+        .map(num)
+        .collect();
+    let exact = seam_cut_exact();
+    let mut refused = Vec::new();
+    let mut wrong = Vec::new();
+    for d in SEAM_WINDOW {
+        match seam_cut(d) {
+            Err(e) if e == "Status(1001)" => refused.push(d),
+            cut => {
+                if let Err(e) = seam_cut_holds(d, cut, exact) {
+                    wrong.push(e);
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert_eq!(refused, listed, "the distances SC-9 refuses ({key})");
+}
+
 macro_rules! cases {
     ($($name:ident => $id:literal,)*) => {
         $(

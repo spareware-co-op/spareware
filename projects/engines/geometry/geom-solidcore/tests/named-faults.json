@@ -196,6 +196,15 @@
       "solidcore_gives": "the extrusion it cuts with refused by the kernel's checker before the difference: 10 faults, the first \"group 3, edge 0: no certified test of this pair exists yet (edge 4)\"",
       "expected": "two solids, the frame and the round core, of 13 faces and volume 36 - (4 - 0.25 pi), passed by the checker",
       "blocks": "the extrusion of a profile with a round hole (geom-solidcore's extrude with a circle): behind it, the cap's evaluation (as SC-5) and then group 3's flat face holding a circle (CK-2); extrusions of polygons with polygon holes are not affected (bldg-49, bldg-50 pass)"
+    },
+    {
+      "case": null,
+      "test": "seam_cut_past_both_tolerances_is_one_valid_solid",
+      "fault": "SC-9, a cut whose wall's seam ends past both tolerances but within their sum across the seam is refused: solidcore's own seam cut (solidcore-ops, tests/boolean.rs, the original's #13295), a bar of L section less a circle of radius 4.717 swept 60 into it on the plane at 45 degrees through its step's top edge, the circle's centre d off the edge; from d = 2.05e-5 to 2.5e-5 the boolean refuses the cut at most distances (Defect, stage Classify: every region of the result void, SM_ERR). The original's code refuses it too (its test passed only at the distances its rounded half-turn let through), and the circle swept along its reversed normal, which no turn touches, is refused at the same distances (the fork's a_cut_whose_seam_end_lies_past_both_tolerances_is_refused_where_named); issue #1478",
+      "solidcore_gives": "a refusal, Status(1001), at d = 2.05e-5 and from 2.15e-5 to 2.5e-5 in steps of 5e-7 (refused_at); one valid solid at 2.1e-5",
+      "refused_at": [2.05e-5, 2.15e-5, 2.2e-5, 2.25e-5, 2.3e-5, 2.35e-5, 2.4e-5, 2.45e-5, 2.5e-5],
+      "expected": "one valid solid at every distance of the window, its volume within the wall's swept area times d of the cut's at d = 0, as at every distance either side of the window",
+      "blocks": "nothing of Spare Construct's yet: Construct's cuts reach solidcore's boolean only for a curved solid, and none of its cases puts a cut's seam this near an edge; a cut of a curved wall whose seam lands within 2.5e-5 of a body's edge would be refused"
     }
   ],
   "upstream": {
