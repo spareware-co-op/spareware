@@ -10088,11 +10088,14 @@ const vsRows = (page) =>
       by: row.querySelector('[data-version-by]').textContent,
     })),
   );
-// What a selected element's palette says a parameter is, by its label.
+// What a selected element's palette says a parameter is, by its label: the text of a value that cannot be changed, or
+// what stands in the field of one that can.
 const vsValue = (page, label) =>
   page.evaluate((name) => {
     for (const row of document.querySelectorAll('#pv-side table.props tr')) {
-      if (row.querySelector('th')?.textContent === name) return row.querySelector('td')?.textContent ?? '';
+      if (row.querySelector('th')?.textContent !== name) continue;
+      const field = row.querySelector('td input');
+      return field ? field.value : (row.querySelector('td')?.textContent ?? '');
     }
     return null;
   }, label);
