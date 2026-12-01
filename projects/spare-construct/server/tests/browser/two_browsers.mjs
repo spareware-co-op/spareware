@@ -9142,6 +9142,68 @@ await ben.locator('#qat [data-act="stackredo"]:not([aria-disabled="true"])').cli
 await until(gridNames, (names) => names.includes('EA') && names.includes('Ea'), 'the redo puts grid EA back');
 pass('undo and redo of grid EA leave Ea alone');
 
+console.log('\n   A level the page has left answers late');
+// Issue #1436: door D-101 was not drawn on Ben's page, which had been to Level 2 and was back on Level 1.
+// A page that goes to another level asks the server for the pieces of the level it goes to, and the
+// answers can come in any order. The answer for a level the page has left must change nothing; it once
+// took out every piece it did not list, those of the level the page was back on with them, and nothing
+// asked for them again.
+// Here Ben's page is on Level 1 and holds its pieces; he goes to Level 2, whose answer is held on its
+// way; he comes back to Level 1 and its pieces are drawn again; then the held answer is let through,
+// and every piece that was drawn must still be drawn.
+{
+const leLevelTwoArea = (url) => url.pathname.endsWith('/models/arch-model/area') && url.searchParams.get('level') === '2';
+const leDrawnIds = () => [...document.querySelectorAll('#pv-canvas g.element[data-id] .body')].map((body) => body.closest('g.element').dataset.id).sort();
+const leAtLevel = async (level) => {
+  await ben.click(`#browser [data-act="view"][data-a="l${level}"]`);
+  await ben.waitForFunction((want) => window.spare.level === want && window.spare.elements.size > 0 && document.querySelector('#pv-canvas g.element .body'), level);
+  await ben.waitForFunction(() => window.spare.pending.length === 0 && [...window.spare.applying.values()].every((seqs) => seqs.size === 0));
+};
+await ben.keyboard.press('Escape');
+await leAtLevel('2');
+await leAtLevel('1');
+// The first ask for Level 2 is held on its way; any other goes through.
+let leLetThrough = null;
+const leHeld = new Promise((held) => {
+  leLetThrough = held;
+});
+let leFirst = true;
+await ben.route(leLevelTwoArea, (route) => {
+  if (!leFirst) return route.continue();
+  leFirst = false;
+  return leLetThrough(route);
+});
+await ben.click('#browser [data-act="view"][data-a="l2"]');
+const leRoute = await leHeld;
+await ben.waitForFunction(() => window.spare.level === '2');
+const leLevelOneAnswer = ben.waitForResponse((res) => new URL(res.url()).pathname.endsWith('/models/arch-model/area') && new URL(res.url()).searchParams.get('level') === '1');
+await ben.click('#browser [data-act="view"][data-a="l1"]');
+const leLevelOnePieces = Object.keys((await (await leLevelOneAnswer).json()).pieces);
+// Every piece that answer lists is held and drawn before the held answer is let through.
+await ben.waitForFunction((ids) => window.spare.level === '1' && ids.every((id) => window.spare.elements.has(id)), leLevelOnePieces);
+await ben.waitForFunction(() => window.spare.pending.length === 0 && [...window.spare.applying.values()].every((seqs) => seqs.size === 0));
+const leBefore = await ben.evaluate(leDrawnIds);
+const leHeldPieces = await ben.evaluate(() => [...window.spare.elements.keys()].sort());
+await ben.evaluate(() => {
+  window.__lateDrawing = document.querySelector('#pv-canvas svg');
+});
+pass(`Ben's page is back on Level 1 with ${leBefore.length} pieces drawn, while the answer for Level 2 is still on its way`);
+await leRoute.continue();
+// The page draws once more when the answer for the level it left has been dealt with.
+await ben.waitForFunction(() => document.querySelector('#pv-canvas svg') !== window.__lateDrawing);
+await ben.unroute(leLevelTwoArea);
+const leAfterPieces = await ben.evaluate(() => [...window.spare.elements.keys()].sort());
+const leAfter = await ben.evaluate(leDrawnIds);
+const leMissing = (want, got) => want.filter((id) => !got.includes(id));
+if (leMissing(leHeldPieces, leAfterPieces).length || leMissing(leBefore, leAfter).length) {
+  console.log(`      pieces gone: ${leMissing(leHeldPieces, leAfterPieces)}; no longer drawn: ${leMissing(leBefore, leAfter)}; held before: ${leHeldPieces}; held after: ${leAfterPieces}`);
+}
+check(
+  leMissing(leHeldPieces, leAfterPieces).length === 0 && leMissing(leBefore, leAfter).length === 0,
+  `the answer for Level 2, coming after Ben's page is back on Level 1, takes none of its ${leHeldPieces.length} pieces away, and the ${leBefore.length} drawn are still drawn`,
+);
+}
+
 console.log('\n   A wall filled before a wall that meets it comes');
 // A layered wall is built from the server's filling of its recipe, which holds its joints with the
 // walls it meets, and every entry that may change where walls meet has each wall a page holds filled

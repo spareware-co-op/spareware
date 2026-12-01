@@ -573,13 +573,21 @@ function compareCheckpoint(entry) {
   queueDraw();
 }
 
-/** Fetches what is on this level. Records are named by hash, so a repeat comes from the cache. */
+/**
+ * Fetches what is on this level. Records are named by hash, so a repeat comes from the cache. A page
+ * that goes to another level and back asks for each level in turn, and the answers can come in any
+ * order: the answer for a level the page has left changes nothing. It once took away every piece it
+ * did not list, those of the level the page was back on with them, and nothing asked for them again
+ * (door D-101 was not drawn on a page that had been to Level 2 and back, issue #1436).
+ */
 async function loadPieces(model = C.model?.id, into = C.elements) {
   if (!model) return;
-  C.level = levelOf();
+  const level = levelOf();
+  C.level = level;
   const [x, y, w, h] = VB[S.view];
-  const area = `level=${encodeURIComponent(C.level)}&x0=${x}&y0=${y}&x1=${x + w}&y1=${y + h}`;
+  const area = `level=${encodeURIComponent(level)}&x0=${x}&y0=${y}&x1=${x + w}&y1=${y + h}`;
   const seen = await api(`${modelUrl(model)}/area?${area}`);
+  if (C.level !== level) return;
   // Regeneration can be behind the log, so ask for what came after what this shows.
   if (seen.through < C.head) watchSince(model, seen.through);
   const ids = new Set(Object.keys(seen.pieces));
@@ -590,6 +598,7 @@ async function loadPieces(model = C.model?.id, into = C.elements) {
       await loadPiece(model, id, seen.pieces[id], seen.through, into);
     }),
   );
+  if (C.level !== level) return;
   for (const [id, piece] of into) {
     if (!ids.has(id) && piece.seq <= seen.through) into.delete(id);
   }
