@@ -9336,11 +9336,23 @@ console.log('\n   Ceilings, shape-edited');
 // back, each seen in both browsers; she deletes the ceiling so the plan ends as it began.
 {
   // The plan of Level 1, where the seed building's door stands; the section before this one left Level 2's open.
-  for (const page of [anna, ben]) {
+  for (const [who, page] of [['Anna', anna], ['Ben', ben]]) {
     await page.click('#b-disc');
     await page.click('#disc-menu [data-a="architecture"]');
+    await page.waitForSelector('#browser [data-act="view"][data-a="l1"]');
     await page.click('#browser [data-act="view"][data-a="l1"]');
-    await page.waitForSelector('#pv-canvas g.element[data-id="D-101"]');
+    try {
+      await page.waitForSelector('#pv-canvas g.element[data-id="D-101"]');
+    } catch (error) {
+      // Say what the page showed instead (diagnostics only).
+      const seen = await page.evaluate(() => ({
+        elements: [...document.querySelectorAll('#pv-canvas g.element')].map((g) => g.dataset.id).slice(0, 12),
+        browser: document.querySelector('#browser')?.innerText.slice(0, 200),
+        side: document.querySelector('#pv-side')?.innerText.slice(0, 120),
+      }));
+      console.log(`      ${who}'s page shows no D-101 on Level 1: ${JSON.stringify(seen)}`);
+      throw error;
+    }
   }
   await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
   // The detail section's floor F-dt, with its slope, is left standing where this section draws: Anna
@@ -9537,11 +9549,23 @@ console.log('\n   Roofs, flat and shape-edited');
 // browsers, and she deletes the roof so the plan ends as it began.
 {
   // The plan of Level 1, where the seed building's door stands; the section before this one left Level 2's open.
-  for (const page of [anna, ben]) {
+  for (const [who, page] of [['Anna', anna], ['Ben', ben]]) {
     await page.click('#b-disc');
     await page.click('#disc-menu [data-a="architecture"]');
+    await page.waitForSelector('#browser [data-act="view"][data-a="l1"]');
     await page.click('#browser [data-act="view"][data-a="l1"]');
-    await page.waitForSelector('#pv-canvas g.element[data-id="D-101"]');
+    try {
+      await page.waitForSelector('#pv-canvas g.element[data-id="D-101"]');
+    } catch (error) {
+      // Say what the page showed instead (diagnostics only).
+      const seen = await page.evaluate(() => ({
+        elements: [...document.querySelectorAll('#pv-canvas g.element')].map((g) => g.dataset.id).slice(0, 12),
+        browser: document.querySelector('#browser')?.innerText.slice(0, 200),
+        side: document.querySelector('#pv-side')?.innerText.slice(0, 120),
+      }));
+      console.log(`      ${who}'s page shows no D-101 on Level 1: ${JSON.stringify(seen)}`);
+      throw error;
+    }
   }
   await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
   // What stands on Level 1 now, which Ben's page holds only once it shows that plan.
