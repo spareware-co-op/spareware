@@ -9662,6 +9662,8 @@ console.log('\n   Roofs, flat and shape-edited');
 
   // A form that rises from an edge: refused, in the roof's words, and the roof is as it was.
   await anna.locator('#pv-side select[data-key="roof-own-form"]').selectOption('mono');
+  // A panel is not drawn again under the control a person is still in: they click away, and it shows the refusal.
+  await anna.evaluate(() => document.activeElement?.blur());
   await anna.waitForSelector('#pv-side [data-problem="roof-edit"]');
   const rsRefusal = await anna.locator('#pv-side [data-problem="roof-edit"]').textContent();
   check(

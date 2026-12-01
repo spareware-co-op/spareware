@@ -153,11 +153,14 @@ export function slabShape(config) {
   CHG[act('height')] = (input) => {
     if (S.sel) manage(cmd('height'), { element: S.sel, point: input.dataset.point, height: input.value }, topKey);
   };
+  // Let go of the field once its height is sent, so the palette may be drawn again with what the server made.
   CHG[act('line')] = (input) => {
     if (S.sel && input.value.trim() !== '') manage(cmd('height'), { element: S.sel, split: input.dataset.split, height: input.value }, topKey);
+    input.blur();
   };
   CHG[act('edge')] = (input) => {
     if (S.sel && input.value.trim() !== '') manage(cmd('edge'), { element: S.sel, edge: input.dataset.edge, height: input.value }, topKey);
+    input.blur();
   };
 
   /** A click in the plan while a point, a split line or a support is awaited. */
