@@ -13,6 +13,11 @@
 //! - [`SPEC_ARG`]: `{"type":"curtain"}` ([`type_arg`]), filled with its type's grid and parts (the
 //!   type's block text, [`filled`]) before it is built.
 //! - [`GRID_ARG`]: its own edits ([`Edits::to_json`]); left out when it has none.
+//!
+//! A **curtain system** on a face of a wall (CON-A4-F6-P2, piece A124) is a record of the same
+//! kind whose recipe holds [`SYSTEM_ARG`] `"face"` in place of a line and a height: it covers its
+//! host's face, so its line is that face's and its height its host's, written into the recipe its
+//! builder is handed ([`with_face`]), derived and never stored.
 
 use crate::edits::Edits;
 use crate::error::CurtainError;
@@ -40,6 +45,10 @@ pub const HEIGHT_ARG: &str = "height";
 pub const SPEC_ARG: &str = "curtain";
 /// The argument of its own edits.
 pub const GRID_ARG: &str = "grid";
+/// The argument that makes a curtain wall a curtain system on its host's face.
+pub const SYSTEM_ARG: &str = "system";
+/// [`SYSTEM_ARG`]'s one value: on the face it is hosted on.
+pub const ON_FACE: &str = "face";
 /// The owner of Spare Construct's own operations.
 const OWN: &str = "construct";
 
@@ -65,6 +74,50 @@ pub fn reads_type(recipe: &Recipe) -> bool {
 #[must_use]
 pub fn is_embedded(recipe: &Recipe) -> bool {
     is_curtain(recipe) && recipe.args.contains_key(LENGTH_ARG)
+}
+
+/// Whether `recipe` is a curtain system's on its host's face.
+#[must_use]
+pub fn is_system(recipe: &Recipe) -> bool {
+    is_curtain(recipe) && recipe.args.get(SYSTEM_ARG).and_then(Json::as_str) == Some(ON_FACE)
+}
+
+/// The recipe of a curtain system on the face of the wall it is hosted on, with its own `edits`.
+///
+/// # Errors
+/// [`CurtainError::Malformed`] only if the edits do not write, which they do.
+pub fn system_recipe(edits: &Edits) -> Result<Recipe, CurtainError> {
+    let mut args = BTreeMap::new();
+    args.insert(SYSTEM_ARG.to_owned(), json!(ON_FACE));
+    args.insert(SPEC_ARG.to_owned(), type_arg());
+    with_edits(&Recipe::construct(OP, args), edits)
+}
+
+/// The same curtain system's recipe on its host's face, from `start` to `end` (walking from the
+/// start to the end, the side away from its host on the right) and `height` high: how a builder
+/// is handed it, as a curtain wall on that line.
+///
+/// # Errors
+/// [`CurtainError::NotACurtainWall`] for a recipe that is not a curtain system's.
+pub fn with_face(
+    recipe: &Recipe,
+    start: [Length; 2],
+    end: [Length; 2],
+    height: Length,
+) -> Result<Recipe, CurtainError> {
+    if !is_system(recipe) {
+        return Err(CurtainError::NotACurtainWall(format!(
+            "a {} that is not a curtain system",
+            recipe.op
+        )));
+    }
+    let mut out = recipe.clone();
+    out.args.remove(SYSTEM_ARG);
+    out.args.insert(START_ARG.to_owned(), stored_point(start));
+    out.args.insert(END_ARG.to_owned(), stored_point(end));
+    out.args
+        .insert(HEIGHT_ARG.to_owned(), json!(length::write(height)));
+    Ok(out)
 }
 
 /// A point as a recipe holds it.
@@ -205,11 +258,12 @@ fn point_arg(recipe: &Recipe, name: &str) -> Result<[Length; 2], CurtainError> {
 
 /// A free curtain wall's line in the model's plan, from its start to its end, as its record holds
 /// it (what bounds a room when it bounds rooms: job 6.3b). An embedded curtain wall has none of its
-/// own: its line is its host's.
+/// own: its line is its host's; nor has a curtain system: its line is its host's face.
 ///
 /// # Errors
 /// [`CurtainError::NotACurtainWall`] for a recipe that is not a curtain wall's;
-/// [`CurtainError::Malformed`] for an embedded one, or a start or an end not as written.
+/// [`CurtainError::Malformed`] for an embedded one or a curtain system, or a start or an end not
+/// as written.
 pub fn line_of(recipe: &Recipe) -> Result<[[Length; 2]; 2], CurtainError> {
     if !is_curtain(recipe) {
         return Err(CurtainError::NotACurtainWall(recipe.op.clone()));
@@ -217,6 +271,11 @@ pub fn line_of(recipe: &Recipe) -> Result<[[Length; 2]; 2], CurtainError> {
     if is_embedded(recipe) {
         return Err(CurtainError::Malformed(
             "an embedded curtain wall's line is its host's".to_owned(),
+        ));
+    }
+    if is_system(recipe) {
+        return Err(CurtainError::Malformed(
+            "a curtain system's line is its host's face".to_owned(),
         ));
     }
     Ok([point_arg(recipe, START_ARG)?, point_arg(recipe, END_ARG)?])
@@ -292,6 +351,12 @@ impl Filled {
         if is_embedded(recipe) {
             return Err(CurtainError::Malformed(
                 "an embedded curtain wall is laid out on its host's line once it is seated there"
+                    .to_owned(),
+            ));
+        }
+        if is_system(recipe) {
+            return Err(CurtainError::Malformed(
+                "a curtain system is laid out on its host's face once it is seated there"
                     .to_owned(),
             ));
         }

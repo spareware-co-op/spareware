@@ -5,7 +5,7 @@
 
 use crate::grid::Direction;
 use construct_categories::CategoryId;
-use construct_params::Length;
+use construct_params::{Angle, Length};
 use construct_types::TypeError;
 use kit_core::Id;
 use std::fmt;
@@ -157,6 +157,26 @@ pub enum CurtainError {
     },
     /// A door panel's family or type text does not read.
     BadDoor(String),
+    /// A grid turned a right angle or more either way.
+    BadTurn(Angle),
+    /// A curtain wall of a type whose grid is turned: a curtain wall's grid runs along and up it.
+    TurnedOnWall(Angle),
+    /// A sloped glazing type or a curtain system type of a category it cannot be.
+    NotAFaceType {
+        /// Its category.
+        category: CategoryId,
+    },
+    /// A face that is not one this crate lays a grid on, in words.
+    BadFace(String),
+    /// A face whose frame runs off the plan's axes: not laid out yet.
+    FaceOffAxis,
+    /// A door panel on a face: a door stands upright in a curtain wall only.
+    DoorOnFace,
+    /// The border mullions of a face leave no room inside it.
+    NoRoomOnFace {
+        /// The face, by name.
+        face: String,
+    },
     /// A sum or a product beyond what a length holds.
     OutOfRange,
 }
@@ -164,6 +184,28 @@ pub enum CurtainError {
 impl From<TypeError> for CurtainError {
     fn from(error: TypeError) -> Self {
         Self::Type(error)
+    }
+}
+
+/// An angle in degrees for a sentence, to six decimal places (a turn is typed in whole degrees or
+/// their decimals, so these are its own figures).
+fn degrees(turn: Angle) -> String {
+    let units = i128::from(turn.units());
+    let per = i128::from(Angle::UNITS_PER_DEGREE);
+    let sign = if units < 0 { "-" } else { "" };
+    let size = units.unsigned_abs();
+    let per = per.unsigned_abs();
+    let whole = size.checked_div(per).unwrap_or(0);
+    let millionths = size
+        .checked_rem(per)
+        .and_then(|rest| rest.checked_mul(1_000_000))
+        .and_then(|rest| rest.checked_div(per))
+        .unwrap_or(0);
+    if millionths == 0 {
+        format!("{sign}{whole}")
+    } else {
+        let digits = format!("{millionths:06}");
+        format!("{sign}{whole}.{}", digits.trim_end_matches('0'))
     }
 }
 
@@ -282,6 +324,34 @@ impl fmt::Display for CurtainError {
                 corner(at)
             ),
             Self::BadDoor(why) => write!(f, "a door panel: {why}"),
+            Self::BadTurn(turn) => write!(
+                f,
+                "a grid turned {} degrees: a face's grid turns less than a right angle either way",
+                degrees(*turn)
+            ),
+            Self::TurnedOnWall(turn) => write!(
+                f,
+                "its type's grid is turned {} degrees: a curtain wall's grid runs along and up                  it, and a turned grid is for sloped glazing and curtain systems on faces",
+                degrees(*turn)
+            ),
+            Self::NotAFaceType { category } => write!(
+                f,
+                "a sloped glazing type is of the roofs category, not category {}",
+                category.0
+            ),
+            Self::BadFace(why) => write!(f, "a face a curtain grid is laid on: {why}"),
+            Self::FaceOffAxis => write!(
+                f,
+                "a sloped face whose eaves run off the plan's x and y axes takes no curtain grid                  yet: its points are not each one rounding from exact values there"
+            ),
+            Self::DoorOnFace => write!(
+                f,
+                "a door panel stands upright in a curtain wall: sloped glazing and a face's                  curtain system take glazed, solid and empty panels"
+            ),
+            Self::NoRoomOnFace { face } => write!(
+                f,
+                "the border mullions of face {face} leave no room inside it"
+            ),
             Self::OutOfRange => write!(f, "a length is beyond what a curtain wall holds"),
         }
     }

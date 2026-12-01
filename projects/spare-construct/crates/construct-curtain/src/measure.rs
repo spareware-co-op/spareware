@@ -10,6 +10,7 @@
 //! [`PANEL_AREA`], [`GLAZED_AREA`], [`MULLIONS`] and [`MULLION_LENGTH`].
 
 use crate::error::CurtainError;
+use crate::face::FaceQuantities;
 use crate::layout::Grid;
 use crate::length;
 use crate::spec::PanelKind;
@@ -118,6 +119,41 @@ pub fn read_only(q: &Quantities) -> Result<Vec<(Definition, Option<Value>)>, Cur
             Some(Value::Length(q.height)),
         ),
         (define(AREA, "Area", Kind::Area)?, Some(Value::Area(q.area))),
+        (
+            define(PANELS, "Panels", Kind::Number)?,
+            Some(count(q.panels)?),
+        ),
+        (
+            define(PANEL_AREA, "Panel area", Kind::Area)?,
+            Some(Value::Area(q.panel_area)),
+        ),
+        (
+            define(GLAZED_AREA, "Glazed area", Kind::Area)?,
+            Some(Value::Area(q.glazed_area)),
+        ),
+        (
+            define(MULLIONS, "Mullions", Kind::Number)?,
+            Some(count(q.mullions)?),
+        ),
+        (
+            define(MULLION_LENGTH, "Mullion length", Kind::Length)?,
+            Some(Value::Length(q.mullion_length)),
+        ),
+    ])
+}
+
+/// The read-only parameters sloped glazing adds to its roof's (CON-A4-F6-P2): how many panels and
+/// their area, the glazed area, and how many mullions and their length, over all its faces, under
+/// the same IDs a curtain wall's have ([`PANELS`], [`PANEL_AREA`], [`GLAZED_AREA`], [`MULLIONS`],
+/// [`MULLION_LENGTH`]), in that order.
+///
+/// # Errors
+/// [`CurtainError::OutOfRange`] for a count beyond a decimal; [`CurtainError::Malformed`] never,
+/// for these fixed definitions.
+pub fn face_read_only(
+    q: &FaceQuantities,
+) -> Result<Vec<(Definition, Option<Value>)>, CurtainError> {
+    Ok(vec![
         (
             define(PANELS, "Panels", Kind::Number)?,
             Some(count(q.panels)?),
