@@ -105,10 +105,9 @@ impl Unhatched {
     #[must_use]
     pub fn words(&self) -> String {
         format!(
-            "the {} fill of material {} would draw {} lines, past the {} a hatch may draw: its regions are outlined without it (use a coarser pattern or a smaller scale)",
+            "the {} fill of material {} is too dense at this scale: a hatch may draw at most {} lines, so its regions are outlined without it (use a coarser pattern or a smaller scale)",
             self.pattern,
             self.material.as_str(),
-            self.lines,
             self.most
         )
     }

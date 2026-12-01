@@ -141,25 +141,66 @@ pub struct PlanCrop<'a> {
     pub crop: &'a Crop,
 }
 
-/// An element left out of the drawing, and why.
+/// What kind of thing a [`Skipped`] entry names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SkippedKind {
+    /// An element that is not drawn at all.
+    Element,
+    /// A fill whose hatch is left out (too dense at this scale); its regions are drawn outlined.
+    Hatch,
+}
+
+/// Something left out of the drawing, and why.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Skipped {
-    /// The element's ID.
+    /// What `element` names: an element not drawn, or a material whose hatch is left out.
+    pub kind: SkippedKind,
+    /// The element's ID, or for a hatch the ID of the material whose fill it is.
     pub element: String,
     /// The reason, in words.
     pub why: String,
+    /// How many regions this entry stands for: one for an element, and for a hatch every region of
+    /// that material and pattern left unhatched (the page says it once).
+    pub regions: usize,
 }
 
-/// The regions a picture left unhatched (a hatch past its budget), each named by its material, so
-/// the page tells the person what is drawn without its hatch.
+impl Skipped {
+    /// An element that is not drawn.
+    pub(crate) fn element(element: String, why: String) -> Self {
+        Self {
+            kind: SkippedKind::Element,
+            element,
+            why,
+            regions: 1,
+        }
+    }
+}
+
+/// The regions a picture left unhatched (a hatch past its budget): one entry for each material and
+/// pattern, counting its regions, so the page says it once and plainly.
 pub(crate) fn unhatched(pic: &construct_drawing::picture::Picture) -> Vec<Skipped> {
-    pic.unhatched
-        .iter()
-        .map(|left| Skipped {
-            element: left.material.as_str().to_owned(),
-            why: left.words(),
-        })
-        .collect()
+    let mut out: Vec<(&str, Skipped)> = Vec::new();
+    for left in &pic.unhatched {
+        let material = left.material.as_str();
+        if let Some((_, seen)) = out
+            .iter_mut()
+            .find(|(pattern, seen)| *pattern == left.pattern && seen.element == material)
+        {
+            seen.regions = seen.regions.saturating_add(1);
+        } else {
+            out.push((
+                left.pattern.as_str(),
+                Skipped {
+                    kind: SkippedKind::Hatch,
+                    element: material.to_owned(),
+                    why: left.words(),
+                    regions: 1,
+                },
+            ));
+        }
+    }
+    out.into_iter().map(|(_, skipped)| skipped).collect()
 }
 
 /// A drawn plan.
@@ -382,10 +423,7 @@ impl<E: Engine + Send + 'static> Drawer for Kernel<E> {
                     lines.extend(drawing.lines().iter().cloned());
                     regions.extend(drawing.regions().iter().cloned());
                 }
-                Err(why) => skipped.push(Skipped {
-                    element: element.id.to_string(),
-                    why,
-                }),
+                Err(why) => skipped.push(Skipped::element(element.id.to_string(), why)),
             }
         }
         let drawing = Drawing::new(view, lines, regions).map_err(|e| e.to_string())?;
@@ -419,10 +457,12 @@ impl<E: Engine + Send + 'static> Drawer for Kernel<E> {
             };
             let drawn = render(&detail.items(), &settings, detail.faces());
             pic.over = drawn.over;
-            skipped.extend(drawn.skipped.into_iter().map(|s| Skipped {
-                element: s.item.to_string(),
-                why: s.why,
-            }));
+            skipped.extend(
+                drawn
+                    .skipped
+                    .into_iter()
+                    .map(|s| Skipped::element(s.item.to_string(), s.why)),
+            );
         }
         let bytes = Svg.write(&pic).map_err(|e| e.to_string())?;
         let svg = String::from_utf8(bytes).map_err(|e| e.to_string())?;
@@ -475,4 +515,64 @@ fn corners(crop: &Crop) -> Vec<ViewPoint> {
         .iter()
         .map(|p| ViewPoint::grid(i128::from(p.x.steps()), i128::from(p.y.steps())))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Skipped, SkippedKind, unhatched};
+    use construct_drawing::over::Over;
+    use construct_drawing::picture::{Picture, Unhatched};
+    use construct_materials::MaterialId;
+    use construct_styles::Scale;
+    use serde_json::json;
+
+    fn left(material: &str, pattern: &str) -> Unhatched {
+        Unhatched {
+            material: MaterialId::parse(material).unwrap(),
+            pattern: pattern.to_owned(),
+            lines: 250_000,
+            most: 100_000,
+        }
+    }
+
+    /// A hatch left out is its own kind in the list, once for each material and pattern with its
+    /// count of regions (not once per region), and an element not drawn stays what it was.
+    #[test]
+    fn a_hatch_left_out_is_listed_once_per_material_with_its_regions() {
+        let pic = Picture {
+            scale: Scale::new(100).unwrap(),
+            solids: Vec::new(),
+            hatches: Vec::new(),
+            unhatched: vec![
+                left("concrete-regular", "diagonal fine"),
+                left("brick-common", "diagonal fine"),
+                left("concrete-regular", "diagonal fine"),
+                left("concrete-regular", "diagonal fine"),
+            ],
+            strokes: Vec::new(),
+            over: Over::none(),
+        };
+        let listed = unhatched(&pic);
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].kind, SkippedKind::Hatch);
+        assert_eq!(
+            (listed[0].element.as_str(), listed[0].regions),
+            ("concrete-regular", 3)
+        );
+        assert_eq!(
+            (listed[1].element.as_str(), listed[1].regions),
+            ("brick-common", 1)
+        );
+        let sent = serde_json::to_value(&listed[0]).unwrap();
+        assert_eq!(sent["kind"], json!("hatch"));
+        assert_eq!(sent["element"], json!("concrete-regular"));
+        assert_eq!(sent["regions"], json!(3));
+        assert!(sent["why"].as_str().unwrap().contains("too dense"));
+        let element =
+            serde_json::to_value(Skipped::element("W-1".to_owned(), "no".to_owned())).unwrap();
+        assert_eq!(
+            element,
+            json!({ "kind": "element", "element": "W-1", "why": "no", "regions": 1 })
+        );
+    }
 }
