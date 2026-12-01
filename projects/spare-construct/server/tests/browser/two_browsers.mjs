@@ -9336,8 +9336,11 @@ console.log('\n   Ceilings, shape-edited');
 // back, each seen in both browsers; she deletes the ceiling so the plan ends as it began.
 {
   const csKnown = await ben.evaluate(() => [...window.spare.elements.keys()]);
-  await floorHome(anna);
-  await floorHome(ben);
+  // The plan of Level 1, where the seed building's door stands, as the sections before this one left it.
+  await toArchitecture(anna);
+  await toArchitecture(ben);
+  for (const page of [anna, ben]) await page.click('#browser [data-act="view"][data-a="l1"]');
+  await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
   await anna.click('#ribbon [data-act="dtool"][data-a="architecture:ceiling"]');
   await anna.waitForSelector('#pv-side select[data-key="ceiling-mode"]');
   await anna.locator('#pv-side select[data-key="ceiling-mode"]').selectOption('sketch');
@@ -9506,8 +9509,11 @@ console.log('\n   Roofs, flat and shape-edited');
 // browsers, and she deletes the roof so the plan ends as it began.
 {
   const rsKnown = await ben.evaluate(() => [...window.spare.elements.keys()]);
-  await floorHome(anna);
-  await floorHome(ben);
+  // The plan of Level 1, where the seed building's door stands, as the sections before this one left it.
+  await toArchitecture(anna);
+  await toArchitecture(ben);
+  for (const page of [anna, ben]) await page.click('#browser [data-act="view"][data-a="l1"]');
+  await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
   await anna.click('#ribbon [data-act="dtool"][data-a="architecture:roof"]');
   const rsTypeField = '#pv-side select[data-key="roof-type"]';
   await anna.waitForSelector(`${rsTypeField} option[value="roof-concrete-200-insulated"]`, { state: 'attached' });
