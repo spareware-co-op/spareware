@@ -1340,6 +1340,73 @@ async fn the_server_draws_a_section_and_an_elevation_on_the_kernel() {
     assert!(why.contains("along a grid axis"), "{why}");
 }
 
+/// A section with its crop on and a solid cut fill (a view's rule names "solid") is drawn. The
+/// section is cut to its own width and then to the crop; the second cut used to be refused for a
+/// solid fill ("a solid fill cropped twice cannot be cut exactly"), so the whole section failed.
+/// Both cuts now apply to the fill, and the same section draws the same bytes twice.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cropped_section_with_a_solid_cut_fill_is_drawn() {
+    let (store, files) = (Memory::new(), MemoryFiles::default());
+    let kernel = geometry(Builder::Kernel).unwrap();
+    let s = support::build(&store, &files, kernel).with_drawer(spare_server::geometry::drawer());
+    seed(&store, &s).await.unwrap();
+    let (anna, project, model) = (i("anna"), i("example-1"), i("arch-model"));
+    let edit = |cmd: &'static str, args: serde_json::Value| {
+        let (s, anna, project, model) = (&s, &anna, &project, &model);
+        async move { s.edit(anna, project, model, cmd, args).await.unwrap() }
+    };
+    edit(
+        "view.create",
+        json!({ "view": "VS-1", "kind": "section", "name": "Section A", "look": "right",
+            "depth": "4 m", "from": { "x": "3 m", "y": "-2 m" }, "to": { "x": "3 m", "y": "10 m" } }),
+    )
+    .await;
+    edit(
+        "view.graphics.set",
+        json!({ "view": "VS-1", "category": 100, "edge": "cut",
+                "style": { "fill": { "pattern": "solid", "colour": [10, 90, 20] } } }),
+    )
+    .await;
+    let draw = || async {
+        s.section(&anna, &project, &model, &i("VS-1"))
+            .await
+            .unwrap()
+            .svg
+    };
+    let whole = draw().await;
+    assert!(
+        whole.contains("fill-rule=\"evenodd\""),
+        "the walls are solid"
+    );
+    assert!(whole.contains("fill=\"#0a5a14\""), "in the rule's colour");
+    assert!(
+        !whole.contains("solid-crop-0-1"),
+        "one cut so far: the section's width"
+    );
+
+    edit(
+        "view.crop.set",
+        json!({ "view": "VS-1", "on": true, "region": { "rectangle": {
+            "min": { "x": "1 m", "y": "0" }, "max": { "x": "6 m", "y": "3 m" } } } }),
+    )
+    .await;
+    let cropped = draw().await;
+    assert!(
+        cropped.contains("fill-rule=\"evenodd\""),
+        "still drawn solid"
+    );
+    assert!(
+        cropped.contains("<clipPath id=\"solid-crop-0-1\">"),
+        "the fill is cut to the width and then to the crop"
+    );
+    assert_ne!(cropped, whole);
+    assert_eq!(
+        cropped,
+        draw().await,
+        "the same section draws the same bytes"
+    );
+}
+
 /// A view's graphics rules reach the drawing on the kernel: with no rule the plan is the bytes it
 /// was; a heavier pen, another fill and colour, and halftone for what walls cut change those lines
 /// and hatches and nothing else; a hidden category leaves its edges and hatches out (the walls', not

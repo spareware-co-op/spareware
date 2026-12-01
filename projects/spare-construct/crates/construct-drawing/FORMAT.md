@@ -19,7 +19,7 @@ A section's or an elevation's drawing (`section::section`) is a drawing of this 
 
 ## What is not stored
 
-Merged regions (`merge::merge`: the regions of one category and material that touch, as one), hatch lines (`hatch::hatch`) and the picture (`picture::picture`: the drawing ready to print at one scale, each line at its pen's printed width) are derived from a stored drawing and the project's styles, materials and fill patterns each time it is printed, and never stored. The fill patterns are `hatch::FillPatterns` in this crate until construct-styles holds them as project data.
+Merged regions (`merge::merge`: the regions of one category and material that touch, as one), hatch lines (`hatch::hatch`) and the picture (`picture::picture`: the drawing ready to print at one scale, each line at its pen's printed width) are derived from a stored drawing and the project's styles, materials and fill patterns each time it is printed, and never stored. The fill patterns are construct-styles' project table (`FillPatternTable`, re-exported as `hatch::FillPatterns`); the stored form of a pattern is in construct-styles' FORMAT.md.
 
 ## SVG
 

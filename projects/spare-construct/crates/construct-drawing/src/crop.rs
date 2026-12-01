@@ -11,6 +11,10 @@
 //! source of the line it came from. Nothing is drawn along the cut: the crop's own outline is the
 //! caller's to draw when the view shows it.
 //!
+//! Solid fills: an area is not cut here; it keeps its whole loops and carries the outline (after any
+//! it already has: a second clip is the intersection of the two), and the output draws it inside
+//! them all.
+//!
 //! Arcs: an arc is kept whole when its circle is clear of the outline and the arc is inside it,
 //! dropped when the circle is clear and the arc is outside, and refused ([`DrawingError::Crop`])
 //! when the circle meets the outline: where it crosses, the cut point has a square root in it and
@@ -28,7 +32,7 @@
 use crate::DrawingError;
 use crate::drawing::{Shape, ViewPoint};
 use crate::overlay::Window;
-use crate::picture::{Hatch, Picture, Stroke};
+use crate::picture::{Hatch, Picture, Solid, Stroke};
 
 /// `picture` kept to the inside of the crop outline through `outline` (its corners in order, the
 /// last joined to the first, either way round).
@@ -76,9 +80,23 @@ pub fn clip(picture: &Picture, outline: &[ViewPoint]) -> Result<Picture, Drawing
             },
         }
     }
+    // A solid fill is an area, which this module cannot cut exactly: it is kept whole and carries
+    // the crop outline after any it already has, and the output draws it inside all of them (two
+    // clips compose: the picture is cut to their intersection, as strokes and hatch lines are).
+    let mut solids = Vec::with_capacity(picture.solids.len());
+    for solid in &picture.solids {
+        let mut crops = solid.crops.clone();
+        crops.push(outline.to_vec());
+        solids.push(Solid {
+            crops,
+            ..solid.clone()
+        });
+    }
     Ok(Picture {
         scale: picture.scale,
+        solids,
         hatches,
+        unhatched: picture.unhatched.clone(),
         strokes,
         // What a view lays over its model (its detail items) is the caller's and is not cut: the
         // caller lays it on after the crop, whole.

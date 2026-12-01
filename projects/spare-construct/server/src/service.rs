@@ -1669,10 +1669,7 @@ impl<K: Kv, F: FileStore> Service<K, F> {
             }
             match to_draw(&mut snapshot, project, model, one, &shaped, false).await? {
                 Ok(element) => elements.push(element),
-                Err(why) => left_out.push(Skipped {
-                    element: one.record.id.to_string(),
-                    why,
-                }),
+                Err(why) => left_out.push(Skipped::element(one.record.id.to_string(), why)),
             }
         }
         let drawn_records: Vec<Element> = shaped
@@ -1761,7 +1758,7 @@ impl<K: Kv, F: FileStore> Service<K, F> {
             }
             match to_draw(&mut snapshot, project, model, one, &shaped, true).await? {
                 Ok(element) => elements.push(element),
-                Err(why) => left_out.push(Skipped { element: id, why }),
+                Err(why) => left_out.push(Skipped::element(id, why)),
             }
         }
         let datums = cloud::views::datums_of(&mut snapshot, project, model, &world)

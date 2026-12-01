@@ -13,11 +13,11 @@ use construct_categories::{
 use construct_params::Length;
 use construct_phases::{DesignOptions, ElementStaging, PhaseList};
 use construct_styles::patterns::{DASHED, DOTTED, SOLID};
-use construct_styles::{Colour, LineStyles, PatternId};
+use construct_styles::{Colour, FillBody, FillKind, FillPatternTable, LineStyles, PatternId};
 use construct_styles::{ObjectStyles, Scale};
 use construct_views::{
-    CutLine, DetailLevel, Edge, FILL_PATTERNS, Fill, GRAPHICS_KEY, Graphics, Origin, PlanSetup,
-    Point, RuleStyle, Side, View, ViewError, ViewKind, ViewRange, edge_from_key, edge_key, resolve,
+    CutLine, DetailLevel, Edge, Fill, GRAPHICS_KEY, Graphics, Origin, PlanSetup, Point, RuleStyle,
+    Side, View, ViewError, ViewKind, ViewRange, edge_from_key, edge_key, resolve,
 };
 use kit_core::Id;
 
@@ -300,6 +300,66 @@ fn an_annotation() -> CategoryId {
         .id
 }
 
+/// The names of the drafting patterns of `fills`, in order of name: what a cut's rule may name.
+fn drafting_names(fills: &FillPatternTable) -> Vec<String> {
+    fills
+        .names(FillKind::Drafting)
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A cut's fill is a drafting pattern of the project's table: a model pattern (real lengths on a
+/// surface) is refused for a cut, the solid fill is taken, a pattern the table lacks is refused
+/// with the names that are there, and a pattern the project adds is taken once the table holds it.
+#[test]
+fn a_cuts_fill_is_a_drafting_pattern_of_the_projects_table() {
+    let (lines, categories) = (lines(), CategoryTable::new());
+    let fills = FillPatternTable::default_metric();
+    let rules = |name: &str| {
+        let mut style = red(&lines);
+        style.fill = Some(Fill {
+            pattern: name.to_owned(),
+            colour: Colour(0, 0, 0),
+        });
+        Graphics::new().with_style(WALLS, Edge::Cut, style)
+    };
+    let check = |name: &str, table: &FillPatternTable| {
+        rules(name).check(&plan(), &categories, &lines, table)
+    };
+    let drafting = drafting_names(&fills);
+    assert_eq!(
+        check("brick running", &fills),
+        Err(ViewError::ModelFillOnCut("brick running".to_owned()))
+    );
+    assert!(drafting.contains(&"solid".to_owned()));
+    assert!(!drafting.contains(&"brick running".to_owned()));
+    assert_eq!(check("solid", &fills), Ok(()));
+    let own = fills
+        .with_pattern("screed", 1, FillBody::Drafting(Vec::new()))
+        .unwrap()
+        .0;
+    assert_eq!(
+        check("screed", &fills),
+        Err(ViewError::NoSuchFill {
+            name: "screed".to_owned(),
+            available: drafting
+        })
+    );
+    assert_eq!(check("screed", &own), Ok(()));
+    // Only a cut has a fill: a drafting pattern on a projection rule is refused.
+    let mut style = red(&lines);
+    style.fill = Some(Fill {
+        pattern: "concrete".to_owned(),
+        colour: Colour(0, 0, 0),
+    });
+    let on_projection = Graphics::new().with_style(WALLS, Edge::Projected, style);
+    assert_eq!(
+        on_projection.check(&plan(), &categories, &lines, &fills),
+        Err(ViewError::FillOnProjection)
+    );
+}
+
 #[test]
 fn every_rule_is_checked_against_the_categories_and_the_pens() {
     let lines = lines();
@@ -307,7 +367,8 @@ fn every_rule_is_checked_against_the_categories_and_the_pens() {
     let ok = red(&lines);
     let with =
         |id: CategoryId, edge: Edge, style: RuleStyle| Graphics::new().with_style(id, edge, style);
-    let check = |g: &Graphics, kind: &ViewKind| g.check(kind, &categories, &lines);
+    let fills = FillPatternTable::default_metric();
+    let check = |g: &Graphics, kind: &ViewKind| g.check(kind, &categories, &lines, &fills);
 
     let fine = with(WALLS, Edge::Cut, ok.clone());
     assert_eq!(check(&fine, &plan()), Ok(()));
@@ -377,19 +438,20 @@ fn every_rule_is_checked_against_the_categories_and_the_pens() {
     let mut bad = ok.clone();
     bad.fill = Some(fill("nonsense"));
     let refusal = check(&with(WALLS, Edge::Cut, bad), &plan()).unwrap_err();
-    assert_eq!(refusal, ViewError::NoSuchFill("nonsense".to_owned()));
+    let drafting = drafting_names(&fills);
+    assert_eq!(
+        refusal,
+        ViewError::NoSuchFill {
+            name: "nonsense".to_owned(),
+            available: drafting.clone()
+        }
+    );
     assert!(refusal.to_string().contains("concrete"));
-    for name in FILL_PATTERNS {
+    for name in &drafting {
         let mut good = ok.clone();
         good.fill = Some(fill(name));
         assert_eq!(check(&with(WALLS, Edge::Cut, good), &plan()), Ok(()));
     }
-    let mut bad = ok.clone();
-    bad.fill = Some(fill("concrete"));
-    assert_eq!(
-        check(&with(WALLS, Edge::Projected, bad), &plan()),
-        Err(ViewError::FillOnProjection)
-    );
 
     // An annotation category takes the annotation pens: a model pen number may not exist there.
     let note = an_annotation();

@@ -120,7 +120,7 @@ impl Q {
     }
 
     /// The least whole number at or above it, and the greatest at or below it.
-    fn ceil(&self) -> Result<i128, DrawingError> {
+    pub(crate) fn ceil(&self) -> Result<i128, DrawingError> {
         i128::try_from(self.0.ceil().to_integer()).map_err(|_| DrawingError::TooBig)
     }
 
@@ -561,15 +561,17 @@ impl Overlay {
     }
 
     /// The pieces inside the area bounded by `loops` (outlines counter-clockwise, holes
-    /// clockwise) of each line `n · p = k · step` for whole `k`, where `n` is `direction` turned a
-    /// quarter counter-clockwise: in order of `k`, then along `direction`. The lines are counted
-    /// first, from the area's extent across them, and more than `most` is refused.
+    /// clockwise) of each line `n · p = first + k · step` for whole `k`, where `n` is `direction`
+    /// turned a quarter counter-clockwise: in order of `k`, then along `direction`, each with its
+    /// `k`. The lines are counted first, from the area's extent across them, and more than `most`
+    /// is refused.
     pub(crate) fn family(
         loops: &[Vec<ViewPoint>],
         direction: [i128; 2],
+        first: (i128, i128),
         step: (i128, i128),
         most: u64,
-    ) -> Result<Vec<[ViewPoint; 2]>, DrawingError> {
+    ) -> Result<Vec<(i128, [ViewPoint; 2])>, DrawingError> {
         let d = Pt {
             x: Q::whole(direction[0]),
             y: Q::whole(direction[1]),
@@ -577,6 +579,7 @@ impl Overlay {
         let n = d.left();
         let dd = d.dot(&d);
         let step = Q::fraction(step.0, step.1)?;
+        let base = Q::fraction(first.0, first.1)?;
         if dd.is_zero() || step.is_zero() {
             return Err(DrawingError::BadShape(
                 "a hatch family with no direction or no spacing".to_owned(),
@@ -604,7 +607,7 @@ impl Overlay {
         let Some((lo, hi)) = range else {
             return Ok(Vec::new());
         };
-        let (lo, hi) = (lo.over(&step)?, hi.over(&step)?);
+        let (lo, hi) = (lo.minus(&base).over(&step)?, hi.minus(&base).over(&step)?);
         let (first, last) = (lo.clone().min(hi.clone()).ceil()?, lo.max(hi).floor()?);
         let count = if last < first {
             0
@@ -621,11 +624,11 @@ impl Overlay {
         let mut out = Vec::new();
         let mut k = first;
         while k <= last {
-            let c = Q::whole(k).times(&step);
+            let c = base.plus(&Q::whole(k).times(&step));
             for [s0, s1] in inside(&edges, &n, &d, &c)? {
                 // The point of the line at s along it: (c n + s d) / |d|².
                 let at = |s: &Q| n.scaled(&c).plus(&d.scaled(s)).scaled(&per).view();
-                out.push([at(&s0)?, at(&s1)?]);
+                out.push((k, [at(&s0)?, at(&s1)?]));
             }
             k = k.checked_add(1).ok_or(DrawingError::TooBig)?;
         }
