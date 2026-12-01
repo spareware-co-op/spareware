@@ -749,10 +749,12 @@ async function wholeChecks(createWhole, cellGroups, paced) {
     const wanted = new Set(path.split('=')[1].split(','));
     return { through: 7, elements: [...model.values()].filter(({ cell }) => wanted.has(cell.join(':'))).map(({ listed: l }) => l).sort((a, b) => (a.id < b.id ? -1 : 1)) };
     }
-    if (path.startsWith(`${BASE}/displays/`)) {
-    const hash = path.split('/').pop();
-    if (fail.has(hash)) throw Object.assign(new Error('not found'), { status: 404 });
-    return { mesh: mesh(hash.length), parts: [], outline: [] };
+    if (path.startsWith(`${BASE}/displays?hashes=`)) {
+      // The batch route: one JSON object of display by hash; one hash it lacks is a refusal of the whole request.
+      const hashes = path.split('=')[1].split(',');
+      if (hashes.length > 64) throw Object.assign(new Error('too many'), { status: 400 });
+      if (hashes.some((hash) => fail.has(hash))) throw Object.assign(new Error('not found'), { status: 404 });
+      return Object.fromEntries(hashes.map((hash) => [hash, { mesh: mesh(hash.length), parts: [], outline: [] }]));
     }
     if (path.startsWith(`${BASE}/shape/`)) {
     const id = path.split('/').pop().split('?')[0];
@@ -832,8 +834,10 @@ async function wholeChecks(createWhole, cellGroups, paced) {
   check(figures.settled && figures.failed === 0 && figures.error === null, 'the load ends settled with nothing failed');
   check(figures.cells === 40 && figures.groups === 1 && figures.groups_done === 1, `it read the ${figures.cells} occupied cells in ${figures.groups} group`);
   check(figures.displays_fetched === 38, `a display three elements share is fetched once: 38 of 40 (${figures.displays_fetched})`);
-  check(asked.filter((path) => path.includes('/displays/')).length === 38, 'and the server was asked for it once');
-  check(figures.requests === asked.length && figures.requests === 1 + 1 + 38, `requests counted: ${figures.requests} (occupied, one group, 38 displays)`);
+  const askedFor = asked.filter((path) => path.includes('/displays?')).flatMap((path) => path.split('=')[1].split(','));
+  check(askedFor.length === 38 && new Set(askedFor).size === 38, 'and the server was asked for each display once');
+  check(asked.filter((path) => path.includes('/displays?')).every((path) => path.split('=')[1].split(',').length <= 32), 'at most 32 to a request');
+  check(figures.requests === asked.length && figures.requests === 1 + 1 + 2, `requests counted: ${figures.requests} (occupied, one group, two batches of displays)`);
   check(most <= 6, `never more than 6 requests at once (${most})`);
   check(arrivals > 0 && figures.first_piece !== null && figures.first_piece >= 0, 'it said when something arrived and when the first piece did');
   check(whole.box && whole.box.min[0] === 0 && whole.box.min[1] === 0 && whole.box.max[0] === 0 + (cells[39 * 15][0] + 1) * 5000, 'the occupied cells make a box in plan');
@@ -881,11 +885,16 @@ async function wholeChecks(createWhole, cellGroups, paced) {
   check(!whole.pieces.has('E11'), 'an element deleted while its refresh is on its way is not brought back');
   whole.take();
 
-  // A display that is not there leaves that element out and nothing else.
+  // A display that is not there fails the batch it was asked in, counted and named; the other batches carry on; and
+  // reading again, when the server has it, brings what failed.
   fail.add('d-E20');
   await whole.load(BASE);
-  check(whole.pieces.size === 38 && !whole.pieces.has('E20') && whole.stats().failed === 1 && /E20/.test(whole.stats().error), 'a display the server lacks leaves only its element out, counted and named');
+  const lost = whole.stats();
+  check(lost.failed >= 1 && lost.failed < model.size && /not found/.test(lost.error), `a display the server lacks fails the elements in its batch, counted and named (${lost.failed})`);
+  check(whole.pieces.size === model.size - lost.failed && whole.pieces.size > 0 && !whole.pieces.has('E20'), 'and the elements of the other batch are held');
   fail.clear();
+  await whole.reload();
+  check(whole.pieces.size === model.size, 'a later reading, the display being there, brings them all');
 
   // Letting the model go while it is being read drops what comes after.
   slow.set(`${BASE}/cells/occupied`, new Promise((done) => { letGo = done; }));

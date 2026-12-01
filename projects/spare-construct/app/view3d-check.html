@@ -12,7 +12,7 @@
   real: built by app/pkg from the seed's recipes. Serve the repository's root with any static server (for
   example `python -m http.server` there) and open projects/spare-construct/app/view3d-check.html.
   The last cases (piece A118) read the same elements as the whole model by cell, from a server of this page's own
-  (core/view3d/whole.js: the cells, then each element's display by its hash, each level at its height), put them in the
+  (core/view3d/whole.js: the cells, then the elements' displays by their hashes, each level at its height), put them in the
   store as they arrive, and compare the pixels with the same elements put in at once; the store must hold the same items,
   corners and bytes.
   The page ends with PASS or FAIL (`window.passed`, `window.failures`, and the page's title): it fails on
@@ -336,9 +336,11 @@ for (const [label, pieces, target, how = {}] of cases) {
         const found = [...rows.values()].filter((row) => row.cells.some((cell) => asked.has(cell.join(':')))).map((row) => row.listed).sort((a, b) => (a.id < b.id ? -1 : 1));
         return JSON.parse(JSON.stringify({ through: 1, elements: found }));
       }
-      if (path.startsWith(`${base}/displays/`)) {
-        answers.displays += 1;
-        return JSON.parse(displays.get(path.split('/').pop()));
+      if (path.startsWith(`${base}/displays?hashes=`)) {
+        // The batch route: one object, each display under its hash.
+        const hashes = path.split('=')[1].split(',');
+        answers.displays += hashes.length;
+        return Object.fromEntries(hashes.map((hash) => [hash, JSON.parse(displays.get(hash))]));
       }
       throw new Error(`the page's own server has no ${path}`);
     };

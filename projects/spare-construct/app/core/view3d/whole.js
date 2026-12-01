@@ -4,8 +4,8 @@
 // What it does. It asks the server which 5 m cells the model occupies (`/cells/occupied`), then
 // for the elements in them, nearest the middle first, in groups the server's cells route takes
 // (`/cells?cells=`: each element's kind, where it stands, its body and its displays by hash), then
-// each element's finest display by its hash (`/displays/<hash>`, which never changes, so the browser
-// keeps it and an element that shares its display with another fetches it once). Each element becomes
+// each element's finest display by its hash, 32 hashes to a request (`/displays?hashes=`; a display
+// that elements share is fetched once). Each element becomes
 // a piece as soon as its display is here, so the picture fills from the middle out. After that it
 // keeps itself right from the log: `refresh(ids)` reads the elements the server built again
 // (`/shape/<id>?lod=0`, which carries the display too), `remove(id)` forgets a deleted one, and
@@ -27,6 +27,7 @@
 
 const MOST_CELLS = 256; // what the server's cells route takes at once (server/src/scene_cells.rs)
 const AT_ONCE = 6; // requests in flight
+const DISPLAYS_AT_ONCE = 32; // displays asked for in one request (the server takes 64)
 const CELL = 5000; // mm: the server's cells are 5 m
 const AT_ONCE_REFRESH = 24; // elements a checkpoint may name before it is cheaper to read the cells again
 
@@ -165,14 +166,32 @@ export function createWhole({ get, make, kindOf = () => undefined, changed = () 
     return run(() => get(path));
   };
 
-  /** A display by its hash: fetched once while anything is being fetched. */
-  function displayOf(hash) {
-    if (!displays.has(hash)) {
-      figures.displays_fetched += 1;
-      const answer = fetchJson(`${base}/displays/${hash}`);
-      displays.set(hash, answer);
-      answer.catch(() => displays.delete(hash)); // a failure is not remembered: the next ask tries again
+  /**
+   * Asks for the displays `hashes` that are not held or on their way, `DISPLAYS_AT_ONCE` to a request
+   * (the server's batch route: one pass over the model's rows for all of them, where one request each
+   * was a pass each). Each becomes a promise for its display in `displays`; a request that fails
+   * fails each display in it, and none is remembered failed: the next ask tries again.
+   */
+  function wantDisplays(hashes) {
+    const fresh = [...new Set(hashes)].filter((hash) => !displays.has(hash));
+    for (let at = 0; at < fresh.length; at += DISPLAYS_AT_ONCE) {
+      const chunk = fresh.slice(at, at + DISPLAYS_AT_ONCE);
+      figures.displays_fetched += chunk.length;
+      const answer = fetchJson(`${base}/displays?hashes=${chunk.join(',')}`);
+      for (const hash of chunk) {
+        const one = answer.then((all) => {
+          if (!(hash in all)) throw new Error(`the server sent no display ${hash}`);
+          return all[hash];
+        });
+        displays.set(hash, one);
+        one.catch(() => displays.delete(hash));
+      }
     }
+  }
+
+  /** A display by its hash: asked for now if it was not asked for already. */
+  function displayOf(hash) {
+    wantDisplays([hash]);
     return displays.get(hash);
   }
 
@@ -242,6 +261,8 @@ export function createWhole({ get, make, kindOf = () => undefined, changed = () 
       const view = await fetchJson(`${base}/cells?cells=${group.map(([x, y]) => `${x}:${y}`).join(',')}`);
       if (mine !== epoch) return;
       figures.groups_done += 1;
+      // The displays of the whole group are asked for together, before any element waits on its own.
+      wantDisplays(view.elements.map((listed) => listed.displays?.[0]?.id).filter(Boolean));
       for (const listed of view.elements) {
         figures.elements_listed += 1;
         seen?.add(listed.id);
