@@ -9364,7 +9364,23 @@ console.log('\n   Ceilings, shape-edited');
     await page.waitForSelector(`g.element[data-id="${csId}"] path.ceiling`, { state: 'attached' });
     const at = await onPlan(page, x, y);
     await page.mouse.click(at.x, at.y);
-    await page.waitForSelector('#pv-side [data-ceiling-top-part]');
+    try {
+      await page.waitForSelector('#pv-side [data-ceiling-top-part]');
+    } catch (error) {
+      // Say what the page showed instead (diagnostics only).
+      const seen = await page.evaluate(
+        ([px, py]) => {
+          const hit = document.elementFromPoint(px, py);
+          return {
+            under: hit ? `${hit.tagName}.${hit.getAttribute('class') ?? ''} in ${hit.closest('[data-id]')?.dataset.id ?? 'nothing'}` : 'nothing',
+            side: document.querySelector('#pv-side')?.innerText.slice(0, 300),
+          };
+        },
+        [at.x, at.y],
+      );
+      console.log(`      pick of ${csId} at ${at.x},${at.y} found no shape part: ${JSON.stringify(seen)}`);
+      throw error;
+    }
     await page.waitForFunction((who) => window.spare.claims.get(who)?.person === window.spare.me.person.id, csId);
   };
   const csLetGo = async (page) => {
@@ -9540,7 +9556,23 @@ console.log('\n   Roofs, flat and shape-edited');
     await page.waitForSelector(`g.element[data-id="${rsId}"] path.roof`, { state: 'attached' });
     const at = await onPlan(page, 8500, -1400);
     await page.mouse.click(at.x, at.y);
-    await page.waitForSelector('#pv-side [data-roof-top-part]');
+    try {
+      await page.waitForSelector('#pv-side [data-roof-top-part]');
+    } catch (error) {
+      // Say what the page showed instead (diagnostics only).
+      const seen = await page.evaluate(
+        ([px, py]) => {
+          const hit = document.elementFromPoint(px, py);
+          return {
+            under: hit ? `${hit.tagName}.${hit.getAttribute('class') ?? ''} in ${hit.closest('[data-id]')?.dataset.id ?? 'nothing'}` : 'nothing',
+            side: document.querySelector('#pv-side')?.innerText.slice(0, 300),
+          };
+        },
+        [at.x, at.y],
+      );
+      console.log(`      pick of ${rsId} at ${at.x},${at.y} found no shape part: ${JSON.stringify(seen)}`);
+      throw error;
+    }
     await page.waitForFunction((who) => window.spare.claims.get(who)?.person === window.spare.me.person.id, rsId);
   };
   const rsLetGo = async (page) => {
