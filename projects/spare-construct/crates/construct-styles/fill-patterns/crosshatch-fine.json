@@ -1,0 +1,9 @@
+{
+  "id": 6,
+  "name": "crosshatch fine",
+  "pen": 1,
+  "drafting": [
+    {"direction": [1,1], "origin": [0,0], "shift": 0, "offset": -1000, "marks": []},
+    {"direction": [1,-1], "origin": [0,0], "shift": 0, "offset": 1000, "marks": []}
+  ]
+}

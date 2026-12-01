@@ -3,10 +3,12 @@
 //! 1. Drawing graphics ([`Drawing`]): how a view draws the material, in projection (`surface`)
 //!    and where it cuts through it (`cut`). Each is a [`Graphics`]: a line colour and a line
 //!    pattern ([`construct_styles::Colour`], [`construct_styles::PatternId`], as object styles
-//!    use them) and a *fill*, a named reference to an area fill pattern.
-//!    **The place for fill patterns:** area fill patterns (hatches) are a later job
-//!    (CON-A8-F3-P3); this crate stores only the fill's name as a [`RefName`] and never looks it
-//!    up, so that job can define the patterns and nothing here changes.
+//!    use them) and a *fill*, a named reference to an area fill pattern of the project's table
+//!    (construct-styles' `FillPatternTable`, job 8.8). The cut's fill names a *drafting* pattern
+//!    (fixed to the paper, hatching the cut face) and the surface's fill a *model* pattern (real
+//!    lengths laid on the face, such as brick courses). This crate stores only the fill's name as
+//!    a [`RefName`], so a library does not change when the table does; [`Drawing::check_fills`]
+//!    and [`crate::Materials::check_fills`] ask whether the names resolve, and to the right kind.
 //! 2. Physical data ([`Physical`]): density, and optional thermal conductivity and specific heat,
 //!    each a whole number in a stated unit with the source it came from ([`Measure`]).
 //! 3. A render look ([`Material::look`]): a name only. Looks are a later job (CON-A16-F1-P3).
@@ -14,7 +16,7 @@
 //! The three are separate fields so that a change to one never touches another.
 
 use crate::error::MaterialError;
-use construct_styles::{Colour, PatternId};
+use construct_styles::{Colour, FillKind, FillPatternTable, PatternId};
 use kit_core::Id;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -171,7 +173,8 @@ pub struct Graphics {
     pub colour: Colour,
     /// The line pattern, by ID in the project's pattern table.
     pub pattern: PatternId,
-    /// The area fill, by name: the place for fill patterns, a later job. `None` draws no fill.
+    /// The area fill, by the name of a pattern in the project's fill patterns: a drafting pattern
+    /// for a cut, a model pattern for a surface. `None` draws no fill.
     pub fill: Option<RefName>,
 }
 
@@ -183,6 +186,37 @@ pub struct Drawing {
     pub surface: Graphics,
     /// How a view draws the material where the view's cut plane passes through it.
     pub cut: Graphics,
+}
+
+impl Drawing {
+    /// Asks whether the fills resolve in `fills`: the cut's names a drafting pattern and the
+    /// surface's a model pattern, or has none.
+    ///
+    /// # Errors
+    /// [`MaterialError::UnknownFill`] for a name the table does not have, and
+    /// [`MaterialError::WrongFillKind`] for a pattern of the other kind; the cut is asked first.
+    pub fn check_fills(&self, fills: &FillPatternTable) -> Result<(), MaterialError> {
+        for (role, fill, wanted) in [
+            ("cut", &self.cut.fill, FillKind::Drafting),
+            ("surface", &self.surface.fill, FillKind::Model),
+        ] {
+            let Some(name) = fill else { continue };
+            let found = fills
+                .by_name(name.as_str())
+                .ok_or_else(|| MaterialError::UnknownFill {
+                    role,
+                    name: name.as_str().to_owned(),
+                })?;
+            if found.kind() != wanted {
+                return Err(MaterialError::WrongFillKind {
+                    role,
+                    name: name.as_str().to_owned(),
+                    wanted: wanted.key(),
+                });
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Where a value came from: a source in the library by key, and where in it.

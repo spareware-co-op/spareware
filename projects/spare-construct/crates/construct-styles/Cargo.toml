@@ -11,6 +11,8 @@ construct-categories = { path = "../construct-categories" }
 # Stored form is JSON. MIT OR Apache-2.0.
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+# A model fill pattern's lengths are the grid's own `Length`. Same workspace.
+construct-params = { path = "../construct-params" }
 
 [dev-dependencies]
 # Reader fuzz target, as in construct-model's tests. MIT.
@@ -47,3 +49,8 @@ cast_sign_loss = "deny"
 # As in the kernel: doubles are compared exactly. Here a comparison asks whether a stored input
 # changed, never whether two computed values are close.
 float_cmp = "allow"
+
+[build-dependencies]
+# build.rs reads each standard fill pattern file's id and name, to fail the build on a file that is
+# not JSON or that repeats another's id or name. The same serde_json as above. MIT OR Apache-2.0.
+serde_json = "1.0.154"

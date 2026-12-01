@@ -63,6 +63,23 @@ pub enum MaterialError {
         /// The material.
         id: MaterialId,
     },
+    /// A material's fill names no pattern in the project's fill patterns.
+    UnknownFill {
+        /// Where the fill is: `cut` or `surface`.
+        role: &'static str,
+        /// The name the fill gives.
+        name: String,
+    },
+    /// A material's fill names a pattern of the wrong kind: a cut takes a drafting pattern and a
+    /// surface a model one.
+    WrongFillKind {
+        /// Where the fill is: `cut` or `surface`.
+        role: &'static str,
+        /// The name the fill gives.
+        name: String,
+        /// The kind wanted, `drafting` or `model`.
+        wanted: &'static str,
+    },
     /// A mass was asked for a volume below zero.
     NegativeVolume,
     /// The mass is more whole grams than a `u64` holds (over 1.8 x 10^13 tonnes): a volume far
@@ -103,6 +120,15 @@ impl fmt::Display for MaterialError {
             }
             Self::BuiltInNotDeletable { id } => {
                 write!(out, "built-in material {id} cannot be deleted")
+            }
+            Self::UnknownFill { role, name } => {
+                write!(
+                    out,
+                    "the {role} fill {name:?} is not one of the fill patterns"
+                )
+            }
+            Self::WrongFillKind { role, name, wanted } => {
+                write!(out, "the {role} fill {name:?} is not a {wanted} pattern")
             }
             Self::NegativeVolume => write!(out, "a volume below zero has no mass"),
             Self::MassTooLarge => write!(out, "the mass is too large to store in grams"),

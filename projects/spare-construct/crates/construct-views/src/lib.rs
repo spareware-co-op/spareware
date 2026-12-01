@@ -91,8 +91,8 @@ pub use cut::{CutLine, Point, Side};
 pub use error::ViewError;
 pub use filters::{FILTERS_FORMAT_VERSION, FILTERS_KEY, Filter, Filters, Operator};
 pub use graphics::{
-    FILL_PATTERNS, Fill, GRAPHICS_FORMAT_VERSION, GRAPHICS_KEY, Graphics, MOST_TRANSPARENCY, Rule,
-    RuleStyle, check_style, edge_from_key, edge_key,
+    Fill, GRAPHICS_FORMAT_VERSION, GRAPHICS_KEY, Graphics, MOST_TRANSPARENCY, Rule, RuleStyle,
+    check_style, edge_from_key, edge_key,
 };
 pub use kind::{AreaPlan, DetailLevel, PlanSetup, ViewKind};
 pub use listing::{How, Listing, Model, Shown, ViewElement, list};
