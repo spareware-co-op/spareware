@@ -42,9 +42,12 @@ class _Reader(ast.NodeVisitor):
         self.current: Unit | None = None
         self.guard = 0
         self.not_collected: list[bool] = []
-        self.bound: dict[str, tuple[int, str]] = {}
+        self.bound: dict[str, tuple[int, str, bool]] = {}
+        self.defined: set[str] = set()  # functions and classes defined at the top of the module
 
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
+        if not self.scope and self.current is None:
+            self.defined.add(node.name)
         self.scope.append(node.name)
         self.not_collected.append(any(_is_test_false(stmt) for stmt in node.body))
         self.generic_visit(node)
@@ -52,6 +55,8 @@ class _Reader(ast.NodeVisitor):
         self.scope.pop()
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+        if not self.scope and self.current is None:
+            self.defined.add(node.name)
         if not node.name.startswith("test") or self.current is not None:
             self.generic_visit(node)
             return
@@ -81,7 +86,8 @@ class _Reader(ast.NodeVisitor):
         for target in targets:
             if isinstance(target, ast.Name) and target.id.startswith("test"):
                 name = ".".join([*self.scope, target.id])
-                self.bound[name] = (line, ast.unparse(value) if value is not None else "")
+                callable_ = isinstance(value, ast.Lambda) or (isinstance(value, ast.Name) and value.id in self.defined)
+                self.bound[name] = (line, ast.unparse(value) if value is not None else "", callable_)
 
     def visit_Assign(self, node: ast.Assign) -> None:
         self._bind(node.targets, node.value, node.lineno)
@@ -131,10 +137,10 @@ def read(text: str) -> dict[str, Unit]:
         raise ReadError(f"Python syntax error at line {why.lineno}") from why
     reader = _Reader()
     reader.visit(tree)
-    for name, (line, value) in reader.bound.items():
+    for name, (line, value, callable_) in reader.bound.items():
         if name in reader.units:
             reader.units[name].marks.add(f"`{name} = {value[:40]}` (the name is rebound after its definition)")
-        else:
+        elif callable_:  # `test_x = test_y`: a test under another name; `test_dir = "x"` is a variable, not a test
             reader.units[name] = Unit(name, line, fingerprint=hashlib.sha256(value.encode()).hexdigest())
     return reader.units
 

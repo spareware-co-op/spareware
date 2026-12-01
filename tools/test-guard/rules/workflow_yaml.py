@@ -38,7 +38,7 @@ runner has none) and compares the two structures, not the text:
   - a matrix value that is not in the list any more, whatever replaced it (`macos-13` to `macos-15`, `[1,2,3,4]` to
     `[1,2,3,5]`: the guard cannot tell what the new value runs), a matrix list that became an expression or went
     away, an `include` entry that is not there any more as it was (the one exception: the same entry with keys
-    added), or a matrix `exclude` grown;
+    added that no step or job reads as `matrix.<key>`), or a matrix `exclude` grown;
   - a trigger removed, an entry removed from its `branches`, `paths` or `types`, a path filter put on a
     trigger that had none, or an entry added to `paths-ignore`, `branches-ignore` or `tags-ignore`.
 A raised `timeout-minutes` or a number in a script is reported by limits.py, `|| true` and the like by
@@ -560,15 +560,16 @@ def _filters(path: str, old: dict, new: dict, out: list[Finding]) -> None:
                 out.append(Finding("workflow-trigger-removed", path, None, f"`{name}.{key}` gained {sorted(grown)}"))
 
 
-def _lost_entries(old: list, new: list) -> list:
+def _lost_entries(old: list, new: list, read: set[str]) -> list:
     """The `include` entries of the old list that are not in the new one as they were. The one exception, whose test is
-    exact: the same entry with keys added (every key and value of the old entry is in a new one). A new entry stands for
-    one old entry only."""
+    exact: the same entry with keys added (every key and value of the old entry is in a new one), and only when no
+    step or job reads `matrix.<key>` of a key that was added (a key a step reads changes what the entry runs). A new
+    entry stands for one old entry only."""
     left = list(new)
     lost = []
     for entry in old:
         match = next(
-            (i for i, other in enumerate(left) if entry == other or (isinstance(entry, dict) and isinstance(other, dict) and all(k in other and other[k] == v for k, v in entry.items()))),
+            (i for i, other in enumerate(left) if entry == other or (isinstance(entry, dict) and isinstance(other, dict) and all(k in other and other[k] == v for k, v in entry.items()) and not (set(other) - set(entry)) & read)),
             None,
         )
         if match is None:
@@ -576,6 +577,15 @@ def _lost_entries(old: list, new: list) -> list:
         else:
             left.pop(match)
     return lost
+
+
+def _matrix_reads(job: dict) -> set[str]:
+    """The matrix keys a job reads (`matrix.key`, `matrix['key']`) anywhere outside its own matrix."""
+    text = json.dumps({k: v for k, v in job.items() if k != "strategy"}, default=str)
+    strategy = job.get("strategy")
+    if isinstance(strategy, dict):
+        text += json.dumps({k: v for k, v in strategy.items() if k != "matrix"}, default=str)
+    return set(re.findall(r"matrix\.([A-Za-z_][\w-]*)", text)) | set(re.findall(r"matrix\[\\?[\'\"]([\w-]+)", text))
 
 
 def _matrix(path: str, where: str, old: dict, new: dict, out: list[Finding]) -> None:
@@ -604,7 +614,7 @@ def _matrix(path: str, where: str, old: dict, new: dict, out: list[Finding]) -> 
         out.append(Finding("workflow-matrix-narrowed", path, None, f"{where} matrix `exclude` gained {grown}"))
     old_include, new_include = old_m.get("include"), new_m.get("include")
     if isinstance(old_include, list):
-        dropped = _lost_entries(old_include, new_include if isinstance(new_include, list) else [])
+        dropped = _lost_entries(old_include, new_include if isinstance(new_include, list) else [], _matrix_reads(new))
         if dropped:
             out.append(Finding("workflow-matrix-narrowed", path, None, f"{where} matrix `include` lost {dropped}"))
 

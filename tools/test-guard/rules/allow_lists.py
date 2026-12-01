@@ -16,10 +16,12 @@ Four readings:
     attributes sets any more, and a lint that an `#[deny(...)]` or `#[forbid(...)]` on an item set while the
     item is still there (an attribute deleted along with its item is not a loss); read lint by lint, so adding a
     lint to one is fine, and so is `deny` turned into `forbid`.
-  - Rust allows: each `#[allow(...)]`, `#![allow(...)]`, `#[expect(...)]` or `#[cfg_attr(..., allow(...))]` whose text
-    is not in the old file (one finding for the file, counting them). An attribute that is only moved is not new. The
-    one exception, whose test is exact: an `#[allow(x)]` of the old file that became `#[expect(x)]` of the same lint
-    on the same item (an expect is stricter: it fails when the lint no longer fires). An attribute whose text is
+  - Rust allows: each `#[allow(...)]`, `#![allow(...)]`, `#[cfg_attr(..., allow(...))]`, and each `#[expect(...)]`
+    (also inside a cfg_attr) that gives no `reason = "..."`, whose text is not in the old file (one finding for the
+    file, counting them). An `#[expect(.., reason = "...")]` is this repository's own pattern and is not reported. An
+    attribute that is only moved is not new. The one exception, whose test is exact: an `#[allow(x)]` of the old file
+    that became `#[expect(x)]` of the same lint on the same item, the item being named by its own line and the
+    `mod`, `impl`, `trait` or `fn` lines that enclose it (an expect is stricter: it fails when the lint no longer fires). An attribute whose text is
     in the old file too but that now reaches further (on a `mod`, `impl` or `trait` where it was on a function) is
     a new allowance as well.
   - TOML files (deny.toml, clippy.toml, Cargo.toml, ruff and the like), read with Python's tomllib: an entry
@@ -27,7 +29,7 @@ Four readings:
     extend-ignore, per-file-ignores, omit or allow-* / allowed-* / ignore-*; an entry removed under a key
     named deny, disallowed-*, forbid-* or members / default-members (a crate that is no longer in the
     workspace is no longer tested; the exceptions, exact: the same path written with a trailing slash or a
-    leading `./`, and a member that a glob of the new list matches, `crates/a` under `crates/*`); a
+    leading `./`, and a member that a glob of the new list matches, `crates/a` under `crates/*`, where `*` stops at a `/`); a
     package's own `exclude` (what it leaves out of the published package, in `[package]` or
     `[workspace.package]`) is not an exclusion from a check; a level (unmaintained, yanked, vulnerability, wildcards,
     multiple-versions, unknown-registry, unknown-git) moved from deny toward warn or allow; and, in
@@ -58,7 +60,7 @@ from core import Change, Finding, norm, rule
 # (pattern, what it is, read in a comment line too). A directive that lives in a comment (`// eslint-disable-next-line`,
 # `# pylint: disable=x` on its own line) is read there; a statement (`#[allow]`, `|| true`) is not read in prose.
 LINE_PATTERNS = [
-    (re.compile(r"^\s*#!?\[\s*(?:allow|expect)\s*\(|^\s*#!?\[\s*cfg_attr\s*\(.*\ballow\s*\("), "a Rust lint allowed", False),
+    (re.compile(r"^\s*#!?\[\s*(?:allow|expect)\s*\(|^\s*#!?\[\s*cfg_attr\s*\(.*\b(?:allow|expect)\s*\("), "a Rust lint allowed", False),
     (re.compile(r"eslint-disable|@ts-ignore|@ts-nocheck|@ts-expect-error"), "a JavaScript check switched off", True),
     (
         re.compile(r"#\s*(noqa|type:\s*ignore|nosec|pylint:\s*disable|pyright:\s*ignore|mypy:\s*ignore-errors)"),
@@ -81,6 +83,10 @@ DENY_ATTR = re.compile(r"^\s*#!?\[\s*(deny|forbid)\s*\(")
 ITEM_WITH_BODY = re.compile(r"(pub(\([^)]*\))?\s+)?(unsafe\s+)?(mod|impl|trait|extern)\b")
 SUPPRESS = re.compile(r"\b(allow|expect)\s*\(([^)]*)\)")
 STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
+# Comment lines are read for directives (`# noqa`, `// eslint-disable-next-line`) only in the languages that have them: not in YAML,
+# TOML or shell, where a comment is prose.
+DIRECTIVE_EXTS = {"rs", "js", "mjs", "cjs", "ts", "py"}
+SCOPE_LINE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:unsafe\s+)?(?:async\s+)?(?:mod|impl|trait|fn|struct|enum)\b")
 LINE_EXTS ={"rs", "js", "mjs", "cjs", "ts", "py", "sh", "yml", "yaml", "toml"}
 LISTS_ADD = re.compile(
     r"^(allow|ignore|skip|skip-tree|exceptions|exclude|extend-exclude|extend-ignore|per-file-ignores|omit|allow-.*|allowed-.*|ignore-.*)$"
@@ -140,6 +146,12 @@ def _structured(change: Change, load, register: bool):
     return out
 
 
+def _glob_match(path: str, pattern: str) -> bool:
+    """Does a workspace glob match a path? As cargo's does: each `/`-separated part against its own part (`*` stops at a `/`)."""
+    parts, globs = path.split("/"), pattern.split("/")
+    return len(parts) == len(globs) and all(fnmatch.fnmatchcase(p, g) for p, g in zip(parts, globs))
+
+
 def _lost_members(old: list, new) -> list[str]:
     """The workspace members of the old list that the new one no longer stands for. A member stands for itself, written
     with a trailing slash or a leading `./` (the same path), or when a glob of the new list matches it. Nothing else does:
@@ -147,7 +159,7 @@ def _lost_members(old: list, new) -> list[str]:
     clean = lambda text: text.strip().removeprefix("./").rstrip("/")  # noqa: E731
     now = [clean(m) for m in new] if isinstance(new, list) and all(isinstance(m, str) for m in new) else []
     is_glob = lambda text: any(c in text for c in "*?[")  # noqa: E731
-    return [m for m in map(clean, old) if m not in now and not any(is_glob(g) and fnmatch.fnmatchcase(m, g) for g in now)]
+    return [m for m in map(clean, old) if m not in now and not any(is_glob(g) and _glob_match(m, g) for g in now)]
 
 
 def _lint_levels(table: dict) -> dict[tuple, str]:
@@ -211,6 +223,23 @@ def _item_after(lines: list[str], number: int) -> str:
     return ""
 
 
+def _item_id(lines: list[str], number: int) -> tuple[tuple[str, ...], str]:
+    """The item an attribute at this (1-based) line is on, by itself: its first line, and the `mod`, `impl`, `trait` and
+    `fn` lines (outermost first) that enclose the attribute."""
+    indent = len(lines[number - 1]) - len(lines[number - 1].lstrip())
+    path: list[str] = []
+    for line in reversed(lines[: number - 1]):
+        if not line.strip():
+            continue
+        depth = len(line) - len(line.lstrip())
+        if depth < indent and SCOPE_LINE.match(line):
+            path.append(line.strip())
+            indent = depth
+        if indent == 0:
+            break
+    return tuple(reversed(path)), _item_after(lines, number)
+
+
 def _denied(text: str) -> tuple[dict[str, int], list[tuple[str, str, int]]]:
     """The lints that `#![deny(...)]` / `#![forbid(...)]` of the file set (with their level: deny 2, forbid 3), and those
     that `#[deny(...)]` / `#[forbid(...)]` set on an item: (lint, the item's first line, level)."""
@@ -265,20 +294,22 @@ def _lint_names(flat: str) -> list[str]:
     return sorted({m for group in inside for m in re.findall(r"(?:clippy::)?(\w+)(?=[,)\s]|$)", group)})
 
 
-def _hits(text: str, test_file: bool):
+def _hits(text: str, test_file: bool, ext: str = ""):
     """(line, what, statement) for each line that switches a check off. A Rust allow is read to its closing bracket."""
     lines = text.splitlines()
     for number, line in enumerate(lines, 1):
         flat = norm(line)
         comment = flat.startswith(("//", "* ", "/*")) or (flat.startswith("#") and not flat.startswith(("#[", "#![")))
         for index, (pattern, what, in_comments) in enumerate(LINE_PATTERNS):
-            if (comment and not in_comments) or not pattern.search(line):
+            if (comment and not (in_comments and ext in DIRECTIVE_EXTS)) or not pattern.search(line):
                 continue
             if index == 0:
                 if test_file:
                     break  # lint attributes in test code loosen a lint, not a test: not reported
                 flat = norm(" ".join(lines[number - 1:number + 8]))
                 flat = flat[: flat.find(")]") + 2] if ")]" in flat else flat
+                if re.search(r"\bexpect\s*\(", flat) and not re.search(r"\ballow\s*\(", flat) and re.search(r"\breason\s*=", flat):
+                    break  # an expect that gives its reason: the repository's own pattern
             yield number, what, flat
             break
 
@@ -289,14 +320,14 @@ def check(change: Change):
         return []
     out: list[Finding] = []
     if change.ext in LINE_EXTS:
-        old_hits = list(_hits(change.old or "", change.is_test_path))
+        old_hits = list(_hits(change.old or "", change.is_test_path, change.ext))
         old_lines, new_lines = (change.old or "").splitlines(), change.new.splitlines()
         had = Counter(flat for _, _, flat in old_hits)
         old_reach = Counter((flat, _reach(old_lines, number)) for number, what, flat in old_hits if what.startswith("a Rust lint"))
         # an allow of the old file, by its text and the item it is on: what an `expect` of the same lint may stand for
-        allowed_on = Counter((flat, _item_after(old_lines, number)) for number, what, flat in old_hits if what.startswith("a Rust lint"))
+        allowed_on = Counter((flat, _item_id(old_lines, number)) for number, what, flat in old_hits if what.startswith("a Rust lint"))
         rust_allows: list[tuple[int, str]] = []
-        for number, what, flat in _hits(change.new, change.is_test_path):
+        for number, what, flat in _hits(change.new, change.is_test_path, change.ext):
             if had[flat] > 0:
                 had[flat] -= 1
                 if what.startswith("a Rust lint"):
@@ -307,7 +338,7 @@ def check(change: Change):
                         rust_allows.append((number, flat))  # the same attribute, now reaching further
                 continue
             if what.startswith("a Rust lint"):
-                twin = (re.sub(r"\bexpect\(", "allow(", flat, count=1), _item_after(new_lines, number))
+                twin = (re.sub(r"\bexpect\(", "allow(", flat, count=1), _item_id(new_lines, number))
                 if twin[0] != flat and allowed_on[twin] > 0:
                     allowed_on[twin] -= 1  # the exception: an allow turned into an expect of the same lint on the same item
                     continue
