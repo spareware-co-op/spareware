@@ -245,9 +245,11 @@ pub async fn ceiling_layers<R: Reader>(
 /// A shape-edited ceiling's underside, `at` that state, as `placed` has it: its lowest and its
 /// highest point, in steps above the project's zero (its tie's exposed face and the range its edits
 /// give, [`construct_slabs::underside_range`]) of `shape`, which `element`'s recipe gave. The inner
-/// error says what did not read: its type's layers (which also give the exposed face its place), or
-/// the range itself, which for a shape and layers that read is only a sum that does not fit a
-/// length.
+/// error says what did not read: "its type's layers"; "its height" when the ceiling's exposed face,
+/// or a height its underside runs between, is not a length (a tie at the end of what a length
+/// holds); "its underside" when the range does not come out, as it does not where a layer measured
+/// square to a face that falls very steeply (a sliver of a triangle with a point 10 m off) is deeper
+/// than a length holds.
 ///
 /// # Errors
 /// A [`StoreError`] when the store fails.
@@ -260,22 +262,27 @@ pub async fn ceiling_underside<R: Reader>(
     placed: &Placed,
     at: At,
 ) -> Result<Result<(i64, i64), &'static str>, StoreError> {
-    let (Some(layers), Some(under)) = (
-        ceiling_layers(reader, project, document, element, at).await?,
-        placed.underside(),
-    ) else {
+    let Some(layers) = ceiling_layers(reader, project, document, element, at).await? else {
         return Ok(Err("its type's layers"));
     };
-    Ok(construct_slabs::underside_range(shape, &layers)
+    let Some(under) = placed.underside() else {
+        return Ok(Err("its height"));
+    };
+    let Some((low, high)) = construct_slabs::underside_range(shape, &layers)
         .ok()
         .flatten()
-        .map(|(low, high)| {
-            (
-                under.steps().saturating_add(low.steps()),
-                under.steps().saturating_add(high.steps()),
-            )
-        })
-        .ok_or("its underside"))
+    else {
+        return Ok(Err("its underside"));
+    };
+    Ok(
+        match (
+            under.steps().checked_add(low.steps()),
+            under.steps().checked_add(high.steps()),
+        ) {
+            (Some(lowest), Some(highest)) => Ok((lowest, highest)),
+            _ => Err("its height"),
+        },
+    )
 }
 
 /// A ceiling's tie is its exposed face, and the builders put a slab's upper face at its element's

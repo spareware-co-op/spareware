@@ -1562,7 +1562,7 @@ async fn an_edited_ceilings_underside_is_judged_to_the_step_at_the_rooms_top_and
     assert_eq!(sloped(refusal_of(&stack, "R-1").await), None);
     assert_eq!(volume_of(&stack, "R-1").await, uncapped);
     damage_type_layers(&stack).await;
-    assert_unreadable(&stack, "R-1", "C-1", "its type's layers could not be read").await;
+    assert_unreadable(&stack, "R-1", "C-1", "its type's layers").await;
 }
 
 /// A stored element, rewritten by `change` under the hash it is held by, as a damaged document
@@ -1617,9 +1617,10 @@ async fn damage_type_layers(stack: &Stack) {
     assert!(layers.is_none(), "its layers do not read");
 }
 
-/// A ceiling tie's offset taken past what the level's height and it add up to: the ceiling cannot
-/// be placed, and the room's own place is untouched (Ground stands 1 mm up).
-async fn damage_place(stack: &Stack, id: &str) {
+/// A ceiling tie's offset set to `steps` over Ground, which stands 1 mm up: the offset and the
+/// level's height add up to what they add up to, as a damaged document could hold it (a command
+/// would not let it be done).
+async fn tie_over_ground(stack: &Stack, id: &str, steps: i64) {
     stack
         .edit(
             "level.elevation",
@@ -1630,35 +1631,49 @@ async fn damage_place(stack: &Stack, id: &str) {
     rewrite(stack, id, |record| {
         record.props.insert(
             construct_levels::LEVEL_OFFSET_KEY.to_owned(),
-            construct_params::Value::Length(Length::from_steps(i64::MAX)).stored(),
+            construct_params::Value::Length(Length::from_steps(steps)).stored(),
         );
     })
     .await;
-    let record = stack.record(id).await.unwrap();
-    let mut snapshot = stack.store.snapshot().await.unwrap();
-    let placed =
-        construct_regen::levels::placed(&mut snapshot, &i("p"), &i(DOCUMENT), &record, At::Now)
-            .await
-            .unwrap();
-    assert!(placed.is_err(), "the ceiling cannot be placed");
 }
 
-/// The room is refused by name because ceiling `ceiling` did not read, `what` (the start of what
-/// the refusal says) having not.
+/// Whether the ceiling can be placed at all.
+async fn can_be_placed(stack: &Stack, id: &str) -> bool {
+    let record = stack.record(id).await.unwrap();
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    construct_regen::levels::placed(&mut snapshot, &i("p"), &i(DOCUMENT), &record, At::Now)
+        .await
+        .unwrap()
+        .is_ok()
+}
+
+/// A ceiling tie's offset taken past what the level's height and it add up to: the ceiling cannot
+/// be placed, and the room's own place is untouched.
+async fn damage_place(stack: &Stack, id: &str) {
+    tie_over_ground(stack, id, i64::MAX).await;
+    assert!(
+        !can_be_placed(stack, id).await,
+        "the ceiling cannot be placed"
+    );
+}
+
+/// What the refusal of a room says when ceiling `ceiling` did not read, `what` having not.
+fn unreadable_words(ceiling: &str, what: &str) -> String {
+    format!(
+        "Ceiling {ceiling} over the room has its shape edited, and {what} could not be read, so how far down it reaches is not known and the room is not built under it: put right what did not read, or set the ceiling not to bound rooms."
+    )
+}
+
+/// The room is refused by name because ceiling `ceiling` did not read, `what` having not: the code,
+/// the whole message, and the room's built row say so.
 async fn assert_unreadable(stack: &Stack, room: &str, ceiling: &str, what: &str) {
     let refusal = refusal_of(stack, room).await.unwrap();
     assert_eq!(refusal.code, "UnreadableCeiling");
-    let words = format!("Ceiling {ceiling} over the room has its shape edited, and {what}");
-    assert!(refusal.message.starts_with(&words), "{}", refusal.message);
-    assert!(
-        refusal.message.contains(" could not be read, so "),
-        "{}",
-        refusal.message
-    );
-    let built = stack.bounds(room).await.unwrap_err();
-    assert!(
-        built.starts_with(&format!("UnreadableCeiling: {words}")),
-        "{built}"
+    let words = unreadable_words(ceiling, what);
+    assert_eq!(refusal.message, words);
+    assert_eq!(
+        stack.bounds(room).await.unwrap_err(),
+        format!("UnreadableCeiling: {words}")
     );
 }
 
@@ -1676,50 +1691,56 @@ async fn a_room_under_a_plain_ceiling() -> Stack {
     stack
 }
 
-/// An edited ceiling that does not read is refused by name, and the refusal names the ceiling and
-/// says what did not read: its type's layers, or its place (a tie past what its level adds up to).
-/// It is never built under uncapped. One whose recipe does not read has no outline to say it is
-/// over the room, and is passed over.
-#[tokio::test]
-async fn a_room_under_an_edited_ceiling_that_does_not_read_is_refused_and_says_why() {
-    let area = 3885 * 2885_i64;
-    let dome = json!({ "element": "C-1", "at": ["2 m", "1500"], "height": "100 mm" });
-    // Its type's layers.
+/// The same, with a dome 100 mm up put into the ceiling.
+async fn a_room_under_a_domed_ceiling() -> Stack {
     let stack = a_room_under_a_plain_ceiling().await;
     stack
-        .edit("ceiling.shape.point", dome.clone())
+        .edit(
+            "ceiling.shape.point",
+            json!({ "element": "C-1", "at": ["2 m", "1500"], "height": "100 mm" }),
+        )
         .await
         .unwrap();
     assert_eq!(
         refusal_of(&stack, "R-1").await.unwrap().code,
         "SlopedCeiling"
     );
-    damage_type_layers(&stack).await;
-    assert_unreadable(&stack, "R-1", "C-1", "its type's layers could not be read").await;
-    // Its place.
-    let stack = a_room_under_a_plain_ceiling().await;
     stack
-        .edit("ceiling.shape.point", dome.clone())
-        .await
-        .unwrap();
-    damage_place(&stack, "C-1").await;
-    assert_unreadable(&stack, "R-1", "C-1", "its place (").await;
-    // A shape's recipe that does not read (a top not as written) has no outline to say it is over
-    // the room: it is passed over, and the room is as it was without it.
-    let stack = a_room_under_a_plain_ceiling().await;
-    stack.edit("ceiling.shape.point", dome).await.unwrap();
-    rewrite(&stack, "C-1", |record| {
+}
+
+/// An edited ceiling that does not read is refused by name, and the refusal names the ceiling and
+/// says, in whole, what did not read: its type's layers, or its place (a tie past what its level
+/// adds up to), or its shape's edits (its recipe not as written, or of another owner), when its
+/// outline still reads and holds the room's point. It is never built under uncapped. One whose
+/// outline does not read, or does not hold the point, says nothing about the room and is passed
+/// over.
+#[tokio::test]
+async fn a_room_under_an_edited_ceiling_that_does_not_read_is_refused_and_says_why() {
+    let area = 3885 * 2885_i64;
+    let damaged = |record: &mut Element| {
         record
             .recipe
             .args
             .insert(construct_slabs::TOP_ARG.to_owned(), json!("damaged"));
-    })
+    };
+    // Its type's layers.
+    let stack = a_room_under_a_domed_ceiling().await;
+    damage_type_layers(&stack).await;
+    assert_unreadable(&stack, "R-1", "C-1", "its type's layers").await;
+    // Its place.
+    let stack = a_room_under_a_domed_ceiling().await;
+    damage_place(&stack, "C-1").await;
+    assert_unreadable(
+        &stack,
+        "R-1",
+        "C-1",
+        "its place (A height from Ground is beyond what a length can hold.)",
+    )
     .await;
-    assert!(refusal_of(&stack, "R-1").await.is_none());
-    assert_eq!(
-        volume_of(&stack, "R-1").await,
-        Volume::from_mm3(area * 3000)
-    );
+    // Its shape's edits, a top not as written: its outline reads and holds the room's point.
+    let stack = a_room_under_a_domed_ceiling().await;
+    rewrite(&stack, "C-1", damaged).await;
+    assert_unreadable(&stack, "R-1", "C-1", "its shape edits").await;
     // Put right, by taking the edits off (a command would not read the damaged top): the ceiling
     // is plain again and caps the room at 2700 mm.
     rewrite(&stack, "C-1", |record| {
@@ -1732,11 +1753,160 @@ async fn a_room_under_an_edited_ceiling_that_does_not_read_is_refused_and_says_w
         volume_of(&stack, "R-1").await,
         Volume::from_mm3(area * 2700)
     );
+    // Its shape's edits, of an owner the shape's reader does not take.
+    let stack = a_room_under_a_domed_ceiling().await;
+    rewrite(&stack, "C-1", |record| {
+        "other".clone_into(&mut record.recipe.owner);
+    })
+    .await;
+    assert_unreadable(&stack, "R-1", "C-1", "its shape edits").await;
+    // Its outline does not read either: nothing says it is over the room, so it is passed over.
+    let stack = a_room_under_a_domed_ceiling().await;
+    rewrite(&stack, "C-1", |record| {
+        damaged(record);
+        record
+            .recipe
+            .args
+            .insert(construct_slabs::BOUNDARY_ARG.to_owned(), json!("damaged"));
+    })
+    .await;
+    assert!(refusal_of(&stack, "R-1").await.is_none());
+    assert_eq!(
+        volume_of(&stack, "R-1").await,
+        Volume::from_mm3(area * 3000)
+    );
+    // Its outline reads but does not hold the room's point (a ceiling in the far corner): passed
+    // over, the room capped by the plain ceiling over it.
+    let stack = a_room_under_a_plain_ceiling().await;
+    stack
+        .edit(
+            "ceiling.create",
+            sketched("C-2", PLASTER, "2400 mm", rect(10_000, 10_000, 3000, 3000)),
+        )
+        .await
+        .unwrap();
+    stack
+        .edit(
+            "ceiling.shape.point",
+            json!({ "element": "C-2", "at": ["11 m", "11 m"], "height": "-50 mm" }),
+        )
+        .await
+        .unwrap();
+    rewrite(&stack, "C-2", damaged).await;
+    assert!(refusal_of(&stack, "R-1").await.is_none());
+    assert_eq!(
+        volume_of(&stack, "R-1").await,
+        Volume::from_mm3(area * 2700)
+    );
+}
+
+/// An edited ceiling whose height does not fit a length is refused by name, never built under
+/// uncapped: its tie so near the end of what a length holds that the exposed face's upper face
+/// does not fit (the 13 mm of its type on top), and one that fits but whose dome's highest point
+/// (100 mm up) does not. A sum that saturated would have put it above the room's top, and the room
+/// would be built as if it were not there.
+#[tokio::test]
+async fn a_room_under_an_edited_ceiling_at_the_end_of_what_a_length_holds_is_refused() {
+    const GROUND: i64 = 6400;
+    const PLASTER_STEPS: i64 = 13 * 6400;
+    // Its upper face is one step past the end of a length.
+    let stack = a_room_under_a_domed_ceiling().await;
+    tie_over_ground(&stack, "C-1", i64::MAX - GROUND).await;
+    assert!(can_be_placed(&stack, "C-1").await);
+    assert_unreadable(&stack, "R-1", "C-1", "its height").await;
+    // Its upper face fits, its highest point does not.
+    let stack = a_room_under_a_domed_ceiling().await;
+    tie_over_ground(&stack, "C-1", i64::MAX - GROUND - PLASTER_STEPS).await;
+    assert!(can_be_placed(&stack, "C-1").await);
+    assert_unreadable(&stack, "R-1", "C-1", "its height").await;
+}
+
+/// An edited ceiling whose underside does not come out is refused by name: a type 8 m thick under
+/// a top that holds a sliver of a face, three points 3000 mm along and one step across (twice the
+/// plan area of one step squared) with one 10 m up and the next 10 m down, so the face falls some
+/// 1e15 steps to a step and a layer measured square to it is deeper than a length holds.
+///
+/// No command makes such a top: the builder refuses a face whose layers lie deeper than the grid
+/// (about 1e12 steps), as it refuses the first of the points (10 m up, one step from the edge), in
+/// the words of its check. So the top is written into the stored record, as a damaged document
+/// would hold it.
+#[tokio::test]
+async fn a_room_under_an_edited_ceiling_with_a_sliver_face_is_refused() {
+    let stack = with_defaults(true).await;
+    stack
+        .edit("room.place", place("R-1", 2000, 1500))
+        .await
+        .unwrap();
+    stack
+        .edit(
+            "ceiling.type.create",
+            json!({ "type": "ct-deep", "name": "Deep", "layers": [
+                { "function": "finish", "thickness": "8 m", "material": "plaster-gypsum" }] }),
+        )
+        .await
+        .unwrap();
+    let at = |id: &str, x: i64, y: i64| json!({ "id": id, "at": [x.to_string(), y.to_string()] });
+    let outline = json!({ "outer": [at("c0", 0, 0), at("c1", 4000, 0), at("c2", 4000, 3000), at("c3", 0, 3000)] });
+    stack
+        .edit(
+            "ceiling.create",
+            sketched("C-1", "ct-deep", "3000 mm", outline),
+        )
+        .await
+        .unwrap();
+    // The command's refusal, and the ceiling left as it was.
+    let before = stack.record("C-1").await.unwrap();
+    let refused = stack
+        .edit(
+            "ceiling.shape.point",
+            json!({ "element": "C-1", "at": [exact_mm(3000 * 6400), exact_mm(1)], "height": "10000 mm" }),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        refused,
+        "C-1: face_depths must be, for each face, for each corner, the depths of the layer faces that follow the top, 0 first"
+    );
+    assert_eq!(stack.record("C-1").await.unwrap(), before);
+    // The sliver is the face of A (0, 0), P (3000 mm, 1 step) and Q (one step short of P): twice its
+    // plan area is one step squared. R puts a point on the left edge, one step up, for the faces on
+    // A's other side to be as thin, and the lines from A, Q and P keep the faces as they are.
+    let (steps, id) = (3000 * 6400, |name: &str| i(name));
+    let point = |name: &str, x: i64, y: i64, mm: i32| construct_slabs::TopPoint {
+        id: id(name),
+        at: construct_slabs::Point { x, y },
+        height: Length::from_mm(mm),
+    };
+    let split = |name: &str, from: &str, to: &str| construct_slabs::SplitLine {
+        id: id(name),
+        from: id(from),
+        to: id(to),
+    };
+    let edits = construct_slabs::Edits::new(
+        vec![
+            point("a", 0, 0, 0),
+            point("p", steps, 1, 10_000),
+            point("q", steps - 1, 1, -10_000),
+            point("r", 0, 1, 0),
+            point("b", 4000 * 6400, 0, 0),
+        ],
+        vec![
+            split("s0", "a", "p"),
+            split("s1", "a", "q"),
+            split("s2", "q", "r"),
+            split("s3", "p", "b"),
+        ],
+    )
+    .unwrap();
+    let sliver = construct_slabs::with_ceiling_top(before, Some(edits)).unwrap();
+    rewrite(&stack, "C-1", |record| *record = sliver).await;
+    assert_unreadable(&stack, "R-1", "C-1", "its underside").await;
 }
 
 /// A ceiling that is not edited and does not read is passed over, as a wall that does not build
-/// is: the room is as it was without it (3000 mm). Its type's layers gone, and its place (a tie
-/// past what its level adds up to), each in turn.
+/// is: the room is as it was without it (3000 mm). Its type's layers gone, its place (a tie past
+/// what its level adds up to), and its recipe (a top on a recipe that has none, though its outline
+/// reads), each in turn.
 #[tokio::test]
 async fn a_room_under_a_plain_ceiling_that_does_not_read_is_built_without_it() {
     let area = 3885 * 2885_i64;
@@ -1759,5 +1929,18 @@ async fn a_room_under_a_plain_ceiling_that_does_not_read_is_built_without_it() {
         measures.area.checked_mul(Length::from_mm(3000 - 1)),
         Some(measures.volume),
         "the room is as high as it is without the ceiling (Ground is 1 mm up)"
+    );
+    let stack = a_room_under_a_plain_ceiling().await;
+    rewrite(&stack, "C-1", |record| {
+        record
+            .recipe
+            .args
+            .insert(construct_slabs::TOP_ARG.to_owned(), json!("damaged"));
+    })
+    .await;
+    assert!(refusal_of(&stack, "R-1").await.is_none());
+    assert_eq!(
+        volume_of(&stack, "R-1").await,
+        Volume::from_mm3(area * 3000)
     );
 }

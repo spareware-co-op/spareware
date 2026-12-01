@@ -116,7 +116,7 @@ use construct_rooms::{
     Neighbour, Outcome, Outline, ROOM_KIND, ROOM_LINE_KIND, RoomError, Setting, Span, area_at_of,
     assess, assess_flat, at_of, ends_of, find, own_of, reads_lines, reads_walls, scheme_of,
 };
-use construct_slabs::{CEILING_KIND, ceiling_shape_of, contains};
+use construct_slabs::{Boundary, CEILING_KIND, ceiling_shape_of, contains};
 use kit_core::Id;
 use kit_store::{Reader, StoreError, from_row, read_row};
 use serde::Serialize;
@@ -1132,12 +1132,32 @@ pub async fn ceiling_height<R: Reader>(
         if level_of(&ceiling).as_ref() != Some(level) {
             continue;
         }
-        // A ceiling whose recipe does not read has no outline to say it is over the room's point,
-        // and is passed over.
-        let Ok(shape) = ceiling_shape_of(&ceiling.recipe) else {
-            continue;
+        // The ceiling's recipe, whole. An edited one (its recipe's version) whose recipe does not
+        // read as a whole may still hold an outline that reads, which says whether it is over the
+        // room's point; one that is not edited, or whose outline does not read either, is passed
+        // over.
+        let shape = ceiling_shape_of(&ceiling.recipe);
+        let edited = ceiling.recipe.op_version == construct_slabs::EDITED_VERSION;
+        let outline;
+        let boundary = match (&shape, edited) {
+            (Ok(shape), _) => shape.boundary(),
+            (Err(_), true) => {
+                match ceiling
+                    .recipe
+                    .args
+                    .get(construct_slabs::BOUNDARY_ARG)
+                    .map(Boundary::from_value)
+                {
+                    Some(Ok(read)) => {
+                        outline = read;
+                        &outline
+                    }
+                    _ => continue,
+                }
+            }
+            (Err(_), false) => continue,
         };
-        if !contains(shape.boundary(), point) {
+        if !contains(boundary, point) {
             continue;
         }
         let bounding = bounding_at(reader, project, document, &ceiling, at, bounds).await?;
@@ -1155,14 +1175,15 @@ pub async fn ceiling_height<R: Reader>(
         // (its place or its type's layers) is refused by name too: a room never builds
         // uncapped under an edited ceiling that could not be read. A ceiling that is not edited
         // and does not read is passed over, as a wall that does not build is.
-        let height = if ceiling.recipe.op_version == construct_slabs::EDITED_VERSION {
-            let range = match &placed {
-                Ok(placed) => levels::ceiling_underside(
-                    reader, project, document, &ceiling, &shape, placed, at,
+        let height = if edited {
+            let range = match (&shape, &placed) {
+                (Err(_), _) => Err("its shape edits".to_owned()),
+                (Ok(shape), Ok(placed)) => levels::ceiling_underside(
+                    reader, project, document, &ceiling, shape, placed, at,
                 )
                 .await?
                 .map_err(str::to_owned),
-                Err(failure) => Err(format!("its place ({})", failure.message)),
+                (Ok(_), Err(failure)) => Err(format!("its place ({})", failure.message)),
             };
             let (lowest, highest) = match range {
                 Ok(range) => range,
