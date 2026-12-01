@@ -1175,3 +1175,110 @@ async fn a_ceiling_no_walls_enclose_is_a_warning() {
         ["ceiling.not_enclosed|C-1", "ceiling.not_enclosed|C-2"]
     );
 }
+
+/// What a room's build says now: its refusal, when it has one.
+async fn refusal_of(stack: &Stack, id: &str) -> Option<construct_model::geometry::GeometryError> {
+    let record = stack.record(id).await.unwrap();
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    found_at(
+        &mut snapshot,
+        &i("p"),
+        &i(DOCUMENT),
+        &record,
+        At::Now,
+        construct_api::cloud::Tools::bounds(),
+    )
+    .await
+    .unwrap()
+    .err()
+}
+
+/// A room under a ceiling whose shape is edited (piece A121) is refused by name, in the room's own
+/// build and its built row, never capped at the height the ceiling's tie gives it (the ceiling's
+/// underside is not one height); the same ceiling reset caps it again, 2700 mm; an edited ceiling
+/// that does not hold the room's point changes nothing; and the ceiling not enclosed warning reads
+/// an edited ceiling by its outline as it does a plain one.
+#[tokio::test]
+async fn a_room_under_an_edited_ceiling_is_refused_by_name_and_capped_again_when_reset() {
+    let stack = with_defaults(true).await;
+    stack
+        .edit("room.place", place("R-1", 2000, 1500))
+        .await
+        .unwrap();
+    stack
+        .edit("ceiling.create", clicked("C-1", "2700 mm", 2000, 1500))
+        .await
+        .unwrap();
+    let area = 3885 * 2885_i64;
+    assert_eq!(
+        volume_of(&stack, "R-1").await,
+        Volume::from_mm3(area * 2700)
+    );
+    // An edited ceiling that does not hold the room's point (sketched in the far corner of the
+    // room's level, where no wall closes) leaves the room as it was.
+    stack
+        .edit(
+            "ceiling.create",
+            sketched("C-2", PLASTER, "2400 mm", rect(10_000, 10_000, 3000, 3000)),
+        )
+        .await
+        .unwrap();
+    stack
+        .edit(
+            "ceiling.shape.point",
+            json!({ "element": "C-2", "at": ["11 m", "11 m"], "height": "-50 mm" }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        volume_of(&stack, "R-1").await,
+        Volume::from_mm3(area * 2700)
+    );
+    // The first ceiling edited: the room is refused, naming the ceiling, and its built row says so.
+    stack
+        .edit(
+            "ceiling.shape.point",
+            json!({ "element": "C-1", "at": ["2 m", "1500"], "height": "-100 mm" }),
+        )
+        .await
+        .unwrap();
+    let refusal = refusal_of(&stack, "R-1").await.unwrap();
+    assert_eq!(refusal.code, "SlopedCeiling");
+    assert!(
+        refusal
+            .message
+            .starts_with("Ceiling C-1 over the room has its shape edited"),
+        "{}",
+        refusal.message
+    );
+    let built = stack.bounds("R-1").await.unwrap_err();
+    assert!(built.starts_with("SlopedCeiling: Ceiling C-1"), "{built}");
+    // The warnings read the edited ceiling by its outline: enclosed, so no warning for C-1.
+    let store = stack.store.clone();
+    let mut snapshot = store.snapshot().await.unwrap();
+    let listed =
+        construct_api::cloud::warnings::read_warnings(&mut snapshot, &i("p"), &i(DOCUMENT))
+            .await
+            .unwrap()
+            .warnings
+            .into_iter()
+            .filter(|w| w.kind == "ceiling.not_enclosed")
+            .map(|w| w.identity)
+            .collect::<Vec<_>>();
+    assert_eq!(listed, ["ceiling.not_enclosed|C-2"]);
+    // Reset, the ceiling is flat again and caps the room at 2700 mm; undone, it is refused again.
+    stack
+        .edit("ceiling.shape.reset", json!({ "element": "C-1" }))
+        .await
+        .unwrap();
+    assert!(refusal_of(&stack, "R-1").await.is_none());
+    assert_eq!(
+        volume_of(&stack, "R-1").await,
+        Volume::from_mm3(area * 2700)
+    );
+    stack.edit("edit.undo", json!({})).await.unwrap();
+    assert_eq!(
+        refusal_of(&stack, "R-1").await.unwrap().code,
+        "SlopedCeiling"
+    );
+}

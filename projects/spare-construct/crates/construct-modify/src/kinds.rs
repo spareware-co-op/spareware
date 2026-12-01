@@ -6,8 +6,9 @@
 //! | Kind | What moves | Read and written by |
 //! | --- | --- | --- |
 //! | Layered wall (`wall.layered`) | Its line, `start` and `end`; mirrored, its `wall.flipped` turns over so its exterior is where the mirror puts it | its stored lengths (construct-params); construct-walls' parameter |
-//! | Floor | Its boundary's corners, each edge keeping its ID | construct-slabs |
-//! | Roof | Its footprint's corners, each edge keeping its ID and what it does | construct-roofs |
+//! | Floor | Its boundary's corners, each edge keeping its ID, and its shape edits' points (piece A121) | construct-slabs |
+//! | Ceiling | The same, and its tile grid's origin and angle | construct-slabs |
+//! | Roof | Its footprint's corners, each edge keeping its ID and what it does, and its shape edits' points | construct-roofs |
 //! | Room | Its point | construct-rooms |
 //! | Shaft, floor opening | Its outline's corners | construct-openings |
 //! | Grid line, reference plane | Its geometry; an arc's centre, and its angles by the whole angle units a turn by an angle or a square's motion changes them by | construct-grids |
@@ -33,12 +34,12 @@ use crate::exact::{Motion, Steps};
 use construct_families::{Key, ParameterValue, Recipe as FamilyRecipe};
 use construct_grids::{Grid, PlaneShape, Point as GridPoint, ReferencePlane, Shape};
 use construct_model::element::{Element, Placement};
-use construct_params::{Holder, Kind as ParamKind, Length, Value};
+use construct_params::{Angle, Holder, Kind as ParamKind, Length, Value};
 use construct_regen::families::{self, Instance};
 use construct_regen::hosting::{self, Hosting};
 use construct_regen::parameters::has_shape;
 use construct_regen::wall_plan;
-use construct_slabs::{Boundary, Corner, Ring};
+use construct_slabs::{Boundary, Corner, Edits, Grid as TileGrid, Ring, TopPoint};
 use construct_solver::Point;
 use serde_json::Value as Json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -141,6 +142,8 @@ pub(crate) enum What {
     Layered,
     /// A floor.
     Floor,
+    /// A ceiling.
+    Ceiling,
     /// A roof.
     Roof,
     /// A room.
@@ -197,6 +200,8 @@ pub(crate) fn what(record: &Element) -> Result<What, ModifyError> {
         What::Layered
     } else if construct_slabs::is_floor(record) {
         What::Floor
+    } else if construct_slabs::is_ceiling(record) {
+        What::Ceiling
     } else if construct_roofs::is_roof(record) {
         What::Roof
     } else if construct_rooms::is_room(record) {
@@ -276,6 +281,7 @@ pub fn moved(record: &Element, motion: &Motion, sense: &dyn Sense) -> Result<Ele
     match what(record)? {
         What::Layered => layered(record, motion, sense),
         What::Floor => floor(record, motion),
+        What::Ceiling => ceiling(record, motion),
         What::Roof => roof(record, motion),
         What::Room => room(record, motion),
         What::Outline | What::InPlan(_) => outline(record, motion),
@@ -374,10 +380,94 @@ fn moved_boundary(
     Boundary::from_corners(&outer, &holes).map_err(|e| refused(record)(&e))
 }
 
+/// A slab's or a roof's shape edits with every point moved by `motion` as the plan point it is, each
+/// keeping its ID and its height, and the split lines as they were (they name their points):
+/// checked again by construct-slabs, so two points the rounding brings to one place are refused.
+fn moved_edits(record: &Element, edits: &Edits, motion: &Motion) -> Result<Edits, ModifyError> {
+    let frame = origin(record)?;
+    let points = edits
+        .points()
+        .iter()
+        .map(|point| {
+            let [x, y] = moved_point(motion, frame, [point.at.x, point.at.y], &record.name)?;
+            Ok(TopPoint {
+                id: point.id.clone(),
+                at: Point { x, y },
+                height: point.height,
+            })
+        })
+        .collect::<Result<Vec<_>, ModifyError>>()?;
+    Edits::new(points, edits.splits().to_vec()).map_err(|e| refused(record)(&e))
+}
+
 fn floor(record: &Element, motion: &Motion) -> Result<Element, ModifyError> {
-    let boundary = construct_slabs::boundary_of(&record.recipe).map_err(|e| refused(record)(&e))?;
-    let moved = moved_boundary(record, &boundary, motion)?;
-    construct_slabs::with_boundary(record.clone(), &moved).map_err(|e| refused(record)(&e))
+    let shape = construct_slabs::shape_of(&record.recipe).map_err(|e| refused(record)(&e))?;
+    let moved = moved_boundary(record, shape.boundary(), motion)?;
+    let Some(edits) = shape.edits() else {
+        return construct_slabs::with_boundary(record.clone(), &moved)
+            .map_err(|e| refused(record)(&e));
+    };
+    // The edits go with the floor: taken off while its boundary moves, and put back at their moved
+    // points, so each is checked on the new boundary.
+    let edits = moved_edits(record, edits, motion)?;
+    let bare = construct_slabs::with_top(record.clone(), None).map_err(|e| refused(record)(&e))?;
+    let placed = construct_slabs::with_boundary(bare, &moved).map_err(|e| refused(record)(&e))?;
+    construct_slabs::with_top(placed, Some(edits)).map_err(|e| refused(record)(&e))
+}
+
+/// A ceiling's tile grid under `motion`: its origin moved as a point, its angle changed as an angle
+/// is (whole degrees, a tile pattern repeating every half turn); a motion that turns it by other
+/// than whole degrees is refused.
+fn moved_grid(record: &Element, grid: &TileGrid, motion: &Motion) -> Result<TileGrid, ModifyError> {
+    let frame = origin(record)?;
+    let [x, y] = moved_point(
+        motion,
+        frame,
+        [grid.origin().x, grid.origin().y],
+        &record.name,
+    )?;
+    let angles = motion.angles().ok_or_else(|| ModifyError::Refused {
+        element: record.name.clone(),
+        why: "its tile grid is turned by a motion that changes angles by no whole number of angle units: take the grid off first"
+            .to_owned(),
+    })?;
+    let degrees = angles
+        .angle(Angle::from_units(
+            i64::from(grid.angle()).saturating_mul(Angle::UNITS_PER_DEGREE),
+        ))
+        .units();
+    if degrees.rem_euclid(Angle::UNITS_PER_DEGREE) != 0 {
+        return Err(ModifyError::Refused {
+            element: record.name.clone(),
+            why: "its tile grid would be turned to an angle that is not whole degrees: take the grid off first"
+                .to_owned(),
+        });
+    }
+    let degrees = (degrees / Angle::UNITS_PER_DEGREE).rem_euclid(180);
+    TileGrid::new(grid.width(), grid.depth(), Point { x, y }, degrees)
+        .map_err(|e| refused(record)(&e))
+}
+
+fn ceiling(record: &Element, motion: &Motion) -> Result<Element, ModifyError> {
+    let shape =
+        construct_slabs::ceiling_shape_of(&record.recipe).map_err(|e| refused(record)(&e))?;
+    let grid = construct_slabs::grid_of(&record.recipe).map_err(|e| refused(record)(&e))?;
+    let moved = moved_boundary(record, shape.boundary(), motion)?;
+    let grid = grid
+        .map(|grid| moved_grid(record, &grid, motion))
+        .transpose()?;
+    let edits = shape
+        .edits()
+        .map(|edits| moved_edits(record, edits, motion))
+        .transpose()?;
+    let fail = |e: construct_slabs::SlabError| refused(record)(&e);
+    let bare = construct_slabs::with_ceiling_top(record.clone(), None).map_err(fail)?;
+    let placed = construct_slabs::with_ceiling_boundary(bare, &moved).map_err(fail)?;
+    let gridded = construct_slabs::with_grid(placed, grid.as_ref()).map_err(fail)?;
+    match edits {
+        Some(edits) => construct_slabs::with_ceiling_top(gridded, Some(edits)).map_err(fail),
+        None => Ok(gridded),
+    }
 }
 
 fn roof(record: &Element, motion: &Motion) -> Result<Element, ModifyError> {
@@ -385,6 +475,12 @@ fn roof(record: &Element, motion: &Motion) -> Result<Element, ModifyError> {
     let footprint = moved_boundary(record, roof.footprint(), motion)?;
     let edges: BTreeMap<_, _> = roof.edges().iter().cloned().collect();
     let moved = construct_roofs::Roof::new(footprint, &edges).map_err(|e| refused(record)(&e))?;
+    // The edits go with the roof (piece A121), at their moved points on its moved eaves outline.
+    let edits = roof
+        .edits()
+        .map(|edits| moved_edits(record, edits, motion))
+        .transpose()?;
+    let moved = moved.with_edits(edits).map_err(|e| refused(record)(&e))?;
     construct_roofs::with_roof(record.clone(), &moved).map_err(|e| refused(record)(&e))
 }
 

@@ -6695,6 +6695,17 @@ await anna.waitForFunction(() => window.spare.steps.undo?.cmd === 'floor.shape.r
 await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
 for (const page of [anna, ben]) await page.waitForSelector(fsPoint(fsId), { state: 'attached' });
 pass('and her undo puts the waste back, in both browsers');
+// An edge lowered by its own row, once: a point at each end of it, 5 mm down, in both browsers.
+const fsEdge = anna.locator('#pv-side input[data-key^="floor-top-edge-"]').first();
+await fsEdge.fill('-5 mm');
+await fsEdge.press('Enter');
+for (const page of [anna, ben]) {
+  await page.waitForFunction((id) => window.spare.elements.get(id)?.el.recipe.args.top?.points?.length === 3, fsId);
+}
+check(
+  (await ben.evaluate((id) => window.spare.elements.get(id).el.recipe.args.top.points.filter((p) => p.height === `length:q0:${-5 * 6400}`).length, fsId)) === 2,
+  "Anna lowers one edge of the floor 5 mm in its row: both records hold a point at each end of it, 5 mm down",
+);
 await ben.waitForTimeout(1500);
 for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   const mismatched = await page.evaluate(() => window.spare.mismatches);
@@ -10257,6 +10268,41 @@ console.log('\n   Ceilings, shape-edited');
   await anna.keyboard.press('Delete');
   await ben.waitForFunction((id) => !document.querySelector(`g.element[data-id="${id}"]`), csId);
   pass('Anna deletes her ceiling, and it is gone from both plans');
+
+  // A hole's edges are listed with the outline's and raised the same way: a second ceiling with an
+  // opening has eight rows, and the last (an edge of the opening) puts a point at each end of it.
+  await anna.evaluate(() => {
+    const at = (x, y) => ({ at: [`${x}`, `${y}`] });
+    window.spare.edit('ceiling.create', {
+      element: 'CH-1',
+      type: 'ceiling-plaster-13',
+      level: window.spare.level,
+      offset: '2700 mm',
+      boundary: {
+        outer: [at(7000, -2300), at(10000, -2300), at(10000, -500), at(7000, -500)],
+        holes: [[at(7500, -2000), at(8000, -2000), at(8000, -1600), at(7500, -1600)]],
+      },
+    });
+  });
+  await anna.waitForFunction(() => window.spare.pending.length === 0 && window.spare.elements.has('CH-1'));
+  await ben.waitForFunction(() => window.spare.elements.has('CH-1'));
+  for (const page of [anna, ben]) await page.waitForSelector('g.element[data-id="CH-1"] path.ceiling', { state: 'attached' });
+  await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+  const chAt = await onPlan(anna, 7000, -1400);
+  await anna.mouse.click(chAt.x, chAt.y);
+  await anna.waitForSelector('#pv-side [data-ceiling-top-part]');
+  await anna.waitForFunction(() => document.querySelectorAll('#pv-side input[data-key^="ceiling-top-edge-"]').length === 8);
+  const chHole = anna.locator('#pv-side input[data-key^="ceiling-top-edge-"]').last();
+  await chHole.fill('40 mm');
+  await chHole.press('Enter');
+  for (const page of [anna, ben]) {
+    await page.waitForFunction((id) => window.spare.elements.get(id)?.el.recipe.args.top?.points?.length === 2, 'CH-1');
+  }
+  pass("a ceiling with an opening lists the opening's four edges with the outline's four, and the last row raises an edge of the opening: a point at each end, in both browsers");
+  await anna.waitForFunction(() => !document.activeElement?.closest('input,textarea,select'));
+  await anna.keyboard.press('Delete');
+  for (const page of [anna, ben]) await page.waitForFunction(() => !window.spare.elements.has('CH-1'));
+  pass('Anna deletes the ceiling with an opening, and it is gone from both pages');
 }
 
 console.log('\n   Roofs, flat and shape-edited');
@@ -10441,6 +10487,38 @@ console.log('\n   Roofs, flat and shape-edited');
   await anna.keyboard.press('Delete');
   await ben.waitForFunction((id) => !document.querySelector(`g.element[data-id="${id}"]`), rsId);
   pass('Anna deletes her roof, and it is gone from both plans');
+
+  // A roof that rises from an edge shows no shape controls, not even for the moment before its
+  // filling comes: a watcher on the page sees none appear while Anna picks it.
+  await anna.evaluate(() => {
+    const at = (x, y) => ({ id: `m${x}-${y}`, at: [`${x}`, `${y}`] });
+    window.spare.edit('roof.create', {
+      element: 'RP-1',
+      type: 'roof-concrete-200-insulated',
+      level: window.spare.level,
+      footprint: { outer: [at(7000, -2300), at(10000, -2300), at(10000, -500), at(7000, -500)] },
+      form: 'mono',
+      pitch: '1:4',
+    });
+  });
+  await anna.waitForFunction(() => window.spare.pending.length === 0 && window.spare.elements.has('RP-1'));
+  await anna.waitForSelector('g.element[data-id="RP-1"] path.roof', { state: 'attached' });
+  await anna.evaluate(() => {
+    window.sawRoofTop = false;
+    new MutationObserver(() => {
+      if (document.querySelector('#pv-side [data-roof-top-part]')) window.sawRoofTop = true;
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  const rpAt = await onPlan(anna, 8500, -1400);
+  await anna.mouse.click(rpAt.x, rpAt.y);
+  await anna.waitForSelector('#pv-side [data-roof-top-pitched]');
+  check(
+    !(await anna.evaluate(() => window.sawRoofTop)) && (await anna.locator('#pv-side [data-roof-top-part]').count()) === 0,
+    'a mono-pitch roof shows words in place of the shape controls, and no control appeared while it was picked',
+  );
+  await anna.waitForFunction(() => !document.activeElement?.closest('input,textarea,select'));
+  await anna.keyboard.press('Delete');
+  for (const page of [anna, ben]) await page.waitForFunction(() => !window.spare.elements.has('RP-1'));
 }
 
 await browser.close();

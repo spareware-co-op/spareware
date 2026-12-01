@@ -16,10 +16,15 @@ import { slabShape } from './slab-shape.js';
 
 const roof = slabShape({ name: 'roof', isKind: isRoof, height: '-30 mm' });
 
-/** The roof's shape part: the shared one on a flat roof, a line of words on one that rises from an edge. */
+/**
+ * The roof's shape part: the shared one on a flat roof, a line of words on one that rises from an edge,
+ * and nothing until the roof's form is known (its filling has not come), so a pitched roof never shows
+ * the controls for a moment.
+ */
 function roofTopHtml(piece) {
   const form = piece.fill?.recipe?.args?.form;
-  if (form && form !== 'flat') {
+  if (!form) return '';
+  if (form !== 'flat') {
     return '<span class="lbl">Shape</span><p class="pad small muted" data-roof-top-pitched>Falls are shaped on a flat roof. A roof that rises from an edge keeps its pitch: make it flat first.</p>';
   }
   return roof.html(piece);

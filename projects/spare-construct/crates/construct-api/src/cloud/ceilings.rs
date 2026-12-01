@@ -61,8 +61,10 @@
 //! the top.
 //!
 //! Not here: the floors' slope arrow on a ceiling (its edits slope it instead), and the room
-//! volume under a sloped ceiling (a room is bounded by the ceiling's tied height, and
-//! construct-rooms refuses a sloped limit by name).
+//! volume under a ceiling whose shape is edited: a room is capped by a flat ceiling only, so a
+//! room such a ceiling would cap is refused by name (`SlopedCeiling`, construct-regen's `rooms`)
+//! rather than capped at the height its tie gives the ceiling; reset the ceiling's shape and the
+//! room is capped again.
 
 mod shape;
 

@@ -82,7 +82,9 @@
 //!   height where it is lower than the room's own upper limit, so its volume is its area times
 //!   the height to the ceiling. A ceiling made, changed or deleted, or its Room Bounding changed,
 //!   builds the rooms of its level again ([`is_spatial`]). A ceiling above the room's own limit
-//!   changes nothing.
+//!   changes nothing. A ceiling whose shape is edited (piece A121) has no one height: a room it
+//!   would cap is refused by name ([`RoomError::SlopedCeiling`]) until a room can be bounded by a
+//!   sloped underside, rather than capped at the height its tie gives it.
 //!
 //! Depends on construct-rooms (the search and the record), construct-levels (ties),
 //! construct-model, construct-params and kit-store, and on [`crate::parameters`] and
@@ -110,7 +112,7 @@ use construct_rooms::{
     Neighbour, Outcome, Outline, ROOM_KIND, ROOM_LINE_KIND, RoomError, Setting, Span, area_at_of,
     assess, assess_flat, at_of, ends_of, find, own_of, reads_lines, reads_walls, scheme_of,
 };
-use construct_slabs::{CEILING_KIND, ceiling_boundary, contains};
+use construct_slabs::{CEILING_KIND, ceiling_boundary, ceiling_shape_of, contains};
 use kit_core::Id;
 use kit_store::{Reader, StoreError, from_row, read_row};
 use serde::Serialize;
@@ -1095,7 +1097,8 @@ pub async fn wall_plan_among<R: Reader>(
 /// does not build is.
 ///
 /// # Errors
-/// A [`StoreError`] when the store fails.
+/// A [`StoreError`] when the store fails; the inner error is [`RoomError::SlopedCeiling`] for a
+/// ceiling over the point whose shape is edited (piece A121), which has no one height.
 #[allow(
     clippy::too_many_arguments,
     reason = "a room's point and level, the state it is read at, and the tools' room bounding defaults"
@@ -1109,12 +1112,12 @@ pub async fn ceiling_height<R: Reader>(
     level: &Id,
     at: At,
     bounds: &Bounds,
-) -> Result<Option<Length>, StoreError> {
+) -> Result<Result<Option<Length>, RoomError>, StoreError> {
     let Ok(own) = levels::placed(reader, project, document, room, at).await? else {
-        return Ok(None);
+        return Ok(Ok(None));
     };
     let Some(base) = own.elevation else {
-        return Ok(None);
+        return Ok(Ok(None));
     };
     let mut lowest: Option<i64> = None;
     for ceiling in of_kind(reader, project, document, CEILING_KIND, at).await? {
@@ -1140,14 +1143,20 @@ pub async fn ceiling_height<R: Reader>(
         let Some(height) = under.steps().checked_sub(base.steps()).filter(|h| *h > 0) else {
             continue;
         };
+        // An edited ceiling's underside is not one height: refuse by name, never cap at its tie's.
+        if ceiling_shape_of(&ceiling.recipe).is_ok_and(|shape| shape.edits().is_some()) {
+            return Ok(Err(RoomError::SlopedCeiling {
+                ceiling: ceiling.name.clone(),
+            }));
+        }
         lowest = Some(lowest.map_or(height, |most| most.min(height)));
     }
-    Ok(lowest.map(Length::from_steps))
+    Ok(Ok(lowest.map(Length::from_steps)))
 }
 
 /// `recipe` with its height lowered to the ceiling over the room's point ([`ceiling_height`]),
 /// when that is lower than the height it holds; as it is otherwise, and when its height is not
-/// yet a stored length or its point is not read.
+/// yet a stored length or its point is not read. The inner error is [`ceiling_height`]'s refusal.
 #[allow(
     clippy::too_many_arguments,
     reason = "a room, its recipe and level, the state it is read at, and the tools' room bounding defaults"
@@ -1161,29 +1170,31 @@ async fn under_ceiling<R: Reader>(
     level: &Id,
     at: At,
     bounds: &Bounds,
-) -> Result<Recipe, StoreError> {
+) -> Result<Result<Recipe, RoomError>, StoreError> {
     let own = match recipe.args.get(HEIGHT_ARG) {
         Some(Json::String(text)) => match Value::from_stored(text) {
             Some(Value::Length(length)) => length,
-            _ => return Ok(recipe),
+            _ => return Ok(Ok(recipe)),
         },
-        _ => return Ok(recipe),
+        _ => return Ok(Ok(recipe)),
     };
     let Ok(point) = at_of(&recipe) else {
-        return Ok(recipe);
+        return Ok(Ok(recipe));
     };
-    let Some(lower) = ceiling_height(reader, project, document, room, point, level, at, bounds)
-        .await?
-        .filter(|ceiling| ceiling.steps() < own.steps())
-    else {
-        return Ok(recipe);
+    let ceiling =
+        match ceiling_height(reader, project, document, room, point, level, at, bounds).await? {
+            Ok(ceiling) => ceiling,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+    let Some(lower) = ceiling.filter(|ceiling| ceiling.steps() < own.steps()) else {
+        return Ok(Ok(recipe));
     };
     let mut out = recipe;
     out.args.insert(
         HEIGHT_ARG.to_owned(),
         Json::String(Value::Length(lower).stored()),
     );
-    Ok(out)
+    Ok(Ok(out))
 }
 
 /// The loop of walls of `level` round the grid point `point`, as the document stands `at` that
@@ -1293,7 +1304,7 @@ pub async fn outcome_among<R: Reader>(
         Ok(point) => point,
         Err(e) => return Ok(Err(refused(&e))),
     };
-    let capped = under_ceiling(
+    let capped = match under_ceiling(
         reader,
         project,
         document,
@@ -1303,7 +1314,11 @@ pub async fn outcome_among<R: Reader>(
         at,
         &plan.bounds,
     )
-    .await?;
+    .await?
+    {
+        Ok(capped) => capped,
+        Err(refusal) => return Ok(Err(refused(&refusal))),
+    };
     let recipe = &capped;
     let height = match recipe.args.get(HEIGHT_ARG) {
         Some(Json::String(text)) => match Value::from_stored(text) {
@@ -1533,7 +1548,7 @@ pub async fn filled_at_among<R: Reader>(
     }
     let recipe = match level {
         Some(level) => {
-            under_ceiling(
+            match under_ceiling(
                 reader,
                 project,
                 document,
@@ -1544,6 +1559,10 @@ pub async fn filled_at_among<R: Reader>(
                 &plan.bounds,
             )
             .await?
+            {
+                Ok(capped) => capped,
+                Err(refusal) => return Ok((Err(refused(&refusal)), None)),
+            }
         }
         None => recipe,
     };

@@ -101,16 +101,19 @@ export function slabShape(config) {
       const remove = editable ? ` <button class="btn sm" data-act="${act('remove')}" data-split="${esc(s.id)}" data-key="${name}-top-remove-${esc(s.id)}">Remove</button>` : '';
       out += prow(`Line ${esc(s.id)}`, `<span data-${name}-top-row="${esc(s.id)}">${esc(s.from)} to ${esc(s.to)}${raise}${remove}</span>`);
     }
-    // An edge of the outline raised or lowered: every point on it takes the height typed, and each
-    // end of it that has no point gets one. The edges come from the recipe as the server filled it.
-    const ring = piece.fill?.recipe?.args?.loops?.[0] ?? piece.fill?.recipe?.args?.outline;
-    if (editable && Array.isArray(ring)) {
-      ring.forEach((corner, k) => {
-        const next = ring[(k + 1) % ring.length];
-        const [from, to] = [mmPoint(corner.at), mmPoint(next.at)];
-        const where = `${from[0]}, ${from[1]} to ${to[0]}, ${to[1]}`;
-        out += prow(`Edge ${esc(corner.id)}`, `<input class="inp" data-chg="${act('edge')}" data-edge="${esc(corner.id)}" data-key="${name}-top-edge-${esc(corner.id)}" placeholder="height" aria-label="Height of edge ${esc(corner.id)}, from ${esc(where)}"> <span class="faint small">${esc(where)}</span>`);
-      });
+    // An edge of the outline, or of a hole, raised or lowered: every point on it takes the height typed,
+    // and each end of it that has no point gets one. The edges come from the recipe as the server filled it.
+    const args = piece.fill?.recipe?.args;
+    const rings = Array.isArray(args?.loops) ? args.loops : Array.isArray(args?.outline) ? [args.outline] : [];
+    if (editable) {
+      for (const ring of rings) {
+        ring.forEach((corner, k) => {
+          const next = ring[(k + 1) % ring.length];
+          const [from, to] = [mmPoint(corner.at), mmPoint(next.at)];
+          const where = `${from[0]}, ${from[1]} to ${to[0]}, ${to[1]}`;
+          out += prow(`Edge ${esc(corner.id)}`, `<input class="inp" data-chg="${act('edge')}" data-edge="${esc(corner.id)}" data-key="${name}-top-edge-${esc(corner.id)}" placeholder="height" aria-label="Height of edge ${esc(corner.id)}, from ${esc(where)}"> <span class="faint small">${esc(where)}</span>`);
+        });
+      }
     }
     if (editable) {
       out += prow('New height', `<input class="inp" data-chg="${act('new')}" data-key="${name}-top-height" value="${esc(tool.height)}" aria-label="Height of a new point, from the ${noun}’s top">`);
