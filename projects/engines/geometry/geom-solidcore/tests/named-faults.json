@@ -23,7 +23,7 @@
       "case": "bldg-22",
       "test": "bldg_22_window_leaving_a_1e_6_sliver_of_head",
       "fault": "SC-4, a window leaving a sliver of 1e-6 above it loses the sliver: solidcore takes the cutter's top, 1e-6 below the wall's, as the wall's top",
-      "solidcore_gives": "volume 1.9999999999999993, one solid: the 1e-6 head over the window is gone",
+      "solidcore_gives": "volume 2.0, one solid: the 1e-6 head over the window is gone",
       "expected": "volume 2.0000002 (2.4 - 0.2 x 1 x (2 - 1e-6)), one solid with the sliver kept",
       "blocks": "the difference of two solids (geom-solidcore's difference) where a face of the cutter comes within 1e-5 of a face of the body: openings in walls and slabs stay on the kernel's exact geom-bool"
     },
