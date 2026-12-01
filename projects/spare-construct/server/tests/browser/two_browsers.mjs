@@ -9335,7 +9335,6 @@ console.log('\n   Ceilings, shape-edited');
 // own, and both records hold both people's points. Her reset takes the shape off and her undo puts it
 // back, each seen in both browsers; she deletes the ceiling so the plan ends as it began.
 {
-  const csKnown = await ben.evaluate(() => [...window.spare.elements.keys()]);
   // The plan of Level 1, where the seed building's door stands; the section before this one left Level 2's open.
   for (const page of [anna, ben]) {
     await page.click('#b-disc');
@@ -9352,6 +9351,8 @@ console.log('\n   Ceilings, shape-edited');
     await anna.waitForFunction(() => window.spare.pending.length === 0);
     await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
   }
+  // What stands on Level 1 now, which Ben's page holds only once it shows that plan.
+  const csKnown = await ben.evaluate(() => [...window.spare.elements.keys()]);
   await anna.click('#ribbon [data-act="dtool"][data-a="architecture:ceiling"]');
   await anna.waitForSelector('#pv-side select[data-key="ceiling-mode"]');
   await anna.locator('#pv-side select[data-key="ceiling-mode"]').selectOption('sketch');
@@ -9535,7 +9536,6 @@ console.log('\n   Roofs, flat and shape-edited');
 // then does Ben pick the roof and put a point of his own. Her reset and her undo of it are seen in both
 // browsers, and she deletes the roof so the plan ends as it began.
 {
-  const rsKnown = await ben.evaluate(() => [...window.spare.elements.keys()]);
   // The plan of Level 1, where the seed building's door stands; the section before this one left Level 2's open.
   for (const page of [anna, ben]) {
     await page.click('#b-disc');
@@ -9544,6 +9544,8 @@ console.log('\n   Roofs, flat and shape-edited');
     await page.waitForSelector('#pv-canvas g.element[data-id="D-101"]');
   }
   await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
+  // What stands on Level 1 now, which Ben's page holds only once it shows that plan.
+  const rsKnown = await ben.evaluate(() => [...window.spare.elements.keys()]);
   await anna.click('#ribbon [data-act="dtool"][data-a="architecture:roof"]');
   const rsTypeField = '#pv-side select[data-key="roof-type"]';
   await anna.waitForSelector(`${rsTypeField} option[value="roof-concrete-200-insulated"]`, { state: 'attached' });
