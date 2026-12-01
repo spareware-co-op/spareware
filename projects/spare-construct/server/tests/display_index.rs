@@ -540,6 +540,11 @@ async fn index_bytes(stack: &Stack) -> BTreeMap<String, Vec<u8>> {
 }
 
 /// A store as it was before the index existed: built rows, and no index rows and no version row.
+/// Only for a store nothing else writes to: a server that has been used keeps its shapes up in the
+/// background (`shapes::keep_up`: a checkpoint to the log a second after a build, and the pass that
+/// follows it moves the cursor and the index's marker), and a commit of these deletes that meets
+/// one of its passes is a conflict. That happens when the build is slow (the kernel's engine) and
+/// never otherwise, so no test ages a store that has a used server on it: see [`copy_of`].
 async fn age(store: &Memory) {
     let mut snapshot = store.snapshot().await.unwrap();
     let mut txn = store.begin().await.unwrap();
@@ -582,16 +587,18 @@ const PROJECTS: [&str; 4] = [
     "riverside-bridged",
 ];
 
-/// A copy of the seeded store as an old one: every project regenerated, the index and its
-/// version row taken away, and the whole put through a backup into a store of its own, which
-/// no server of this process is regenerating (so a fault injected into it lands where the test
-/// says). Returns the new store, its files and the builder.
-async fn old_store(builder: Builder) -> Stack {
-    let stack = seeded(builder).await;
+/// A copy of a stack's store, every project regenerated first, put through a backup into a store
+/// of its own with a server on it that has not been used: nothing writes to the copy until a test
+/// does. The stack it came from has a shape keeper running for each project it used (started by
+/// the seed's edits, writing on its own clock), which a test that writes rows of that store
+/// directly can meet in a conflict; the copy has none, so such a test is the same on a slow
+/// engine and a fast one, and a fault injected into the copy lands where the test says. With
+/// `aged` the copy is an old store: the index and its version row are taken away, before its
+/// server is built.
+async fn copy_of(stack: &Stack, aged: bool) -> Stack {
     for project in PROJECTS {
         stack.service.regenerate(&i(project)).await.unwrap();
     }
-    age(&stack.store).await;
     let target = MemoryFiles::default();
     backup::backup(&stack.store, &stack.files, &target, "old")
         .await
@@ -600,12 +607,21 @@ async fn old_store(builder: Builder) -> Stack {
     backup::restore(&store, &files, &target, "old")
         .await
         .unwrap();
+    if aged {
+        age(&store).await;
+    }
     Stack {
-        service: support::build(&store, &files, geometry(builder).unwrap()),
+        service: support::build(&store, &files, geometry(stack.builder).unwrap()),
         store,
         files,
-        builder,
+        builder: stack.builder,
     }
+}
+
+/// The seeded store as an old one (see [`copy_of`]).
+async fn old_store(builder: Builder) -> Stack {
+    let stack = seeded(builder).await;
+    Box::pin(copy_of(&stack, true)).await
 }
 
 async fn is_ready(store: &Memory, project: &str) -> bool {
@@ -642,7 +658,8 @@ async fn an_old_store_answers_from_the_built_rows_until_its_index_is_built() {
         route_matches(&stack, "new").await;
         assert!(regenerator(&stack).verify(&project).await.is_ok());
 
-        age(&stack.store).await;
+        // The same store as an old one, on a server of its own.
+        let stack = Box::pin(copy_of(&stack, true)).await;
         assert!(!is_ready(&stack.store, "example-1").await);
         route_follows_scan(&stack, "old").await;
         let checked = regenerator(&stack).verify(&project).await;
@@ -706,7 +723,9 @@ async fn no_request_starts_a_build() {
 /// names, and a row naming another record.
 #[tokio::test(flavor = "multi_thread")]
 async fn verify_finds_an_index_that_differs_from_the_built_rows() {
+    // On a copy, which no shape keeper writes to while the test rewrites its rows (see `copy_of`).
     let stack = seeded(Builder::StandIn).await;
+    let stack = Box::pin(copy_of(&stack, false)).await;
     let project = i("example-1");
     assert!(regenerator(&stack).verify(&project).await.is_ok());
     let mut snapshot = stack.store.snapshot().await.unwrap();
