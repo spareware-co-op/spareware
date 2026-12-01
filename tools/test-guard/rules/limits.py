@@ -10,8 +10,8 @@ their numbers are a pair; the numbers are then judged:
     minimum, floor, coverage, score, least, required) a smaller one is;
   - on a line that names a threshold, any change is reported (which way is looser is not known).
 A changed expected value (`assert_eq!(n, 3)` to `4`) names no limit and is not reported.
-A number that follows one of the coverage floor flags, by exact name (`--cov-fail-under`, `--fail-under`,
-`--fail-under-lines|functions|regions`), is a floor: lower is looser.
+A number that follows a `fail-under` or `fail_under` flag (`--cov-fail-under`, `--fail-under-branches`...) is a
+floor, lower is looser, unless the flag's name says max or ceiling.
 Not caught: a limit moved to another line or into a variable, a limit written in words, and a number
 the line does not name a limit for. Comment lines are skipped.
 Depends on: core.py.
@@ -41,12 +41,14 @@ def _applies(change: Change, line: int) -> bool:
     return change.is_workflow or bool(LIMIT_FILE.search(change.path)) or change.in_test(line)
 
 
-FAIL_UNDER = re.compile(r"(?:--cov-fail-under|--fail-under(?:-lines|-functions|-regions)?)[= ]\s*$")  # the number a coverage floor flag ends with
+FAIL_UNDER = re.compile(r"(--[\w-]*fail[-_]under[\w-]*)[= ]\s*$", re.IGNORECASE)  # the flag a number follows
+NOT_A_FLOOR = re.compile(r"max|ceil", re.IGNORECASE)  # the number a coverage floor flag ends with
 
 
 def _looser(line: str, match: re.Match, old: float, new: float) -> str | None:
     before = line[: match.start()]
-    if FAIL_UNDER.search(before):  # `--cov-fail-under=80`, `--fail-under-lines 80`: this number is a coverage floor
+    flag = FAIL_UNDER.search(before)
+    if flag and not NOT_A_FLOOR.search(flag.group(1)):  # `--cov-fail-under=80`, `--fail-under-lines 80`: this number is a coverage floor
         return "loosened" if new < old else None
     compare = re.search(r"(<=|<|>=|>)\s*[-+]?\s*$", before)
     if compare and ASSERTION.search(line):

@@ -8,8 +8,9 @@ Four readings:
     `coverage(off)`); code left out of a format or lint check (`#[rustfmt::skip]`, `# fmt: off`,
     `prettier-ignore`, `# isort: skip`, `nolint`); in a script or workflow `|| true`, `set +e`,
     `--cap-lints`, `-A warnings` and `-A clippy::...`, `--allow clippy::...`. These directives are read in
-    comment lines too (an `// eslint-disable-next-line` is a comment line); the Rust allow and the script
-    ones are not, so prose about them is not a finding. A line that is only moved inside its file is not
+    comment lines too (an `// eslint-disable-next-line` is a comment line), in any file; the Rust allow and the
+    script ones are not, so prose about them is not a finding; a Rust attribute word (`coverage(off)`,
+    `rustfmt::skip`) in a comment of a YAML or TOML file is prose and is not either. A line that is only moved inside its file is not
     added. A Rust allow in a test file is not reported (it loosens a lint, not a test; the repository gives
     test code such exemptions as a rule); in other files all the allows of one file are one finding.
   - Rust files: a lint that a `#![deny(...)]` or `#![forbid(...)]` of the file set and that none of its
@@ -18,7 +19,8 @@ Four readings:
     lint to one is fine, and so is `deny` turned into `forbid`.
   - Rust allows: each `#[allow(...)]`, `#![allow(...)]`, `#[cfg_attr(..., allow(...))]`, and each `#[expect(...)]`
     (also inside a cfg_attr) that gives no `reason = "..."`, whose text is not in the old file (one finding for the
-    file, counting them). An `#[expect(.., reason = "...")]` is this repository's own pattern and is not reported. An
+    file, counting them). An `#[expect(.., reason = "...")]` is this repository's own pattern and is not reported (an empty reason is not a
+    reason, and nor is a `reason` in a cfg_attr condition). An
     attribute that is only moved is not new. The one exception, whose test is exact: an `#[allow(x)]` of the old file
     that became `#[expect(x)]` of the same lint on the same item, the item being named by its own line and the
     `mod`, `impl`, `trait` or `fn` lines that enclose it (an expect is stricter: it fails when the lint no longer fires). An attribute whose text is
@@ -83,9 +85,12 @@ DENY_ATTR = re.compile(r"^\s*#!?\[\s*(deny|forbid)\s*\(")
 ITEM_WITH_BODY = re.compile(r"(pub(\([^)]*\))?\s+)?(unsafe\s+)?(mod|impl|trait|extern)\b")
 SUPPRESS = re.compile(r"\b(allow|expect)\s*\(([^)]*)\)")
 STRING = re.compile(r'"(?:[^"\\]|\\.)*"')
-# Comment lines are read for directives (`# noqa`, `// eslint-disable-next-line`) only in the languages that have them: not in YAML,
-# TOML or shell, where a comment is prose.
-DIRECTIVE_EXTS = {"rs", "js", "mjs", "cjs", "ts", "py"}
+# A directive in a comment line (`# noqa`, `// eslint-disable-next-line`, `# pragma: no cover`) is read in any file. The one
+# exception: a Rust attribute word (`coverage(off)`, `rustfmt::skip`) in a comment of a YAML or TOML file can only be prose.
+PROSE_EXTS = {"yml", "yaml", "toml"}
+RUST_ATTRIBUTE_WORDS = re.compile(r"coverage\(off\)|rustfmt::skip")
+EXPECT_ARGS = re.compile(r'\bexpect\s*\(((?:"(?:[^"\\]|\\.)*"|[^)"])*)\)')
+REASON = re.compile(r'\breason\s*=\s*"((?:[^"\\]|\\.)*)"')
 SCOPE_LINE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:unsafe\s+)?(?:async\s+)?(?:mod|impl|trait|fn|struct|enum)\b")
 LINE_EXTS ={"rs", "js", "mjs", "cjs", "ts", "py", "sh", "yml", "yaml", "toml"}
 LISTS_ADD = re.compile(
@@ -294,6 +299,14 @@ def _lint_names(flat: str) -> list[str]:
     return sorted({m for group in inside for m in re.findall(r"(?:clippy::)?(\w+)(?=[,)\s]|$)", group)})
 
 
+def _expect_gives_reason(flat: str) -> bool:
+    """Does the `expect(...)` of this attribute give `reason = "..."` with something in it (not an empty string, and not a
+    `reason` of a cfg_attr condition around it)?"""
+    found = EXPECT_ARGS.search(flat)
+    reason = REASON.search(found.group(1)) if found else None
+    return bool(reason and reason.group(1).strip())
+
+
 def _hits(text: str, test_file: bool, ext: str = ""):
     """(line, what, statement) for each line that switches a check off. A Rust allow is read to its closing bracket."""
     lines = text.splitlines()
@@ -301,14 +314,15 @@ def _hits(text: str, test_file: bool, ext: str = ""):
         flat = norm(line)
         comment = flat.startswith(("//", "* ", "/*")) or (flat.startswith("#") and not flat.startswith(("#[", "#![")))
         for index, (pattern, what, in_comments) in enumerate(LINE_PATTERNS):
-            if (comment and not (in_comments and ext in DIRECTIVE_EXTS)) or not pattern.search(line):
+            seen = RUST_ATTRIBUTE_WORDS.sub("", line) if comment and ext in PROSE_EXTS else line
+            if (comment and not in_comments) or not pattern.search(seen):
                 continue
             if index == 0:
                 if test_file:
                     break  # lint attributes in test code loosen a lint, not a test: not reported
                 flat = norm(" ".join(lines[number - 1:number + 8]))
                 flat = flat[: flat.find(")]") + 2] if ")]" in flat else flat
-                if re.search(r"\bexpect\s*\(", flat) and not re.search(r"\ballow\s*\(", flat) and re.search(r"\breason\s*=", flat):
+                if re.search(r"\bexpect\s*\(", flat) and not re.search(r"\ballow\s*\(", flat) and _expect_gives_reason(flat):
                     break  # an expect that gives its reason: the repository's own pattern
             yield number, what, flat
             break

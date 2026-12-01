@@ -7,8 +7,9 @@ Marks that loosen a test: a decorator that skips it or expects it to fail (`skip
 `skipUnless`, `xfail`, `expectedFailure`), a call of `pytest.skip`, `pytest.importorskip`,
 `pytest.xfail` or `self.skipTest` in its body, `raise unittest.SkipTest(...)`, and `__test__ = False` in
 its class (the runner then collects none of its tests). A name that starts with `test` and is bound by an
-assignment (`test_x = None`, `test_y = other`) is what the runner collects under that name: it is a test of
-its own, and one that rebinds a test defined above it (the runner then runs what the name holds now) is a mark. An assertion is "guarded" when it sits under
+assignment (`test_x = other.test_x`, `test_y = partial(f)`) is what the runner collects under that name: it is a test of
+its own, unless it is bound to a plain literal (`test_dir = "tests"`), and one that rebinds a test defined above it
+(the runner then runs what the name holds now) is a mark. An assertion is "guarded" when it sits under
 `if`, `try` or a conditional expression.
 Depends on: core.py (registers itself as the reader of `.py`; a file is a test file by its path:
 a test_*.py name or a tests folder).
@@ -23,6 +24,20 @@ from core import ReadError, Unit, is_test_path, register_units
 
 ASSERT_CALL = re.compile(r"(?:^|\.)(?:assert\w*|raises|warns|deprecated_call|approx)$")
 SKIP_NAME = re.compile(r"skip|xfail|expectedFailure", re.IGNORECASE)
+
+
+def _is_literal(value: ast.AST | None) -> bool:
+    """Is this a plain literal (a string, bytes, number, None, or a tuple or list of those)? A module-level name that starts with
+    `test` and is bound to one is a variable (`test_dir = "tests"`), not a test."""
+    if value is None:
+        return False
+    if isinstance(value, ast.Constant):
+        return True
+    if isinstance(value, ast.UnaryOp) and isinstance(value.op, (ast.USub, ast.UAdd)):
+        return _is_literal(value.operand)
+    if isinstance(value, (ast.Tuple, ast.List)):
+        return all(_is_literal(e) for e in value.elts)
+    return False
 
 
 def _is_test_false(stmt: ast.stmt) -> bool:
@@ -43,11 +58,8 @@ class _Reader(ast.NodeVisitor):
         self.guard = 0
         self.not_collected: list[bool] = []
         self.bound: dict[str, tuple[int, str, bool]] = {}
-        self.defined: set[str] = set()  # functions and classes defined at the top of the module
 
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
-        if not self.scope and self.current is None:
-            self.defined.add(node.name)
         self.scope.append(node.name)
         self.not_collected.append(any(_is_test_false(stmt) for stmt in node.body))
         self.generic_visit(node)
@@ -55,8 +67,6 @@ class _Reader(ast.NodeVisitor):
         self.scope.pop()
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
-        if not self.scope and self.current is None:
-            self.defined.add(node.name)
         if not node.name.startswith("test") or self.current is not None:
             self.generic_visit(node)
             return
@@ -86,8 +96,7 @@ class _Reader(ast.NodeVisitor):
         for target in targets:
             if isinstance(target, ast.Name) and target.id.startswith("test"):
                 name = ".".join([*self.scope, target.id])
-                callable_ = isinstance(value, ast.Lambda) or (isinstance(value, ast.Name) and value.id in self.defined)
-                self.bound[name] = (line, ast.unparse(value) if value is not None else "", callable_)
+                self.bound[name] = (line, ast.unparse(value) if value is not None else "", not _is_literal(value))
 
     def visit_Assign(self, node: ast.Assign) -> None:
         self._bind(node.targets, node.value, node.lineno)
@@ -137,10 +146,10 @@ def read(text: str) -> dict[str, Unit]:
         raise ReadError(f"Python syntax error at line {why.lineno}") from why
     reader = _Reader()
     reader.visit(tree)
-    for name, (line, value, callable_) in reader.bound.items():
+    for name, (line, value, collected) in reader.bound.items():
         if name in reader.units:
             reader.units[name].marks.add(f"`{name} = {value[:40]}` (the name is rebound after its definition)")
-        elif callable_:  # `test_x = test_y`: a test under another name; `test_dir = "x"` is a variable, not a test
+        elif collected:  # `test_x = other.test_x`, `partial(f)`, `make(1)`: collected under that name; a plain literal is not
             reader.units[name] = Unit(name, line, fingerprint=hashlib.sha256(value.encode()).hexdigest())
     return reader.units
 

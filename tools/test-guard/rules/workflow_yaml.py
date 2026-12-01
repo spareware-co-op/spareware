@@ -560,6 +560,11 @@ def _filters(path: str, old: dict, new: dict, out: list[Finding]) -> None:
                 out.append(Finding("workflow-trigger-removed", path, None, f"`{name}.{key}` gained {sorted(grown)}"))
 
 
+def _reads_added(added: set[str], read: set[str]) -> bool:
+    """Does a step or job read any of these added matrix keys (`*` in `read`: it reads the whole matrix)?"""
+    return bool(added) and ("*" in read or bool({k.lower() for k in added} & read))
+
+
 def _lost_entries(old: list, new: list, read: set[str]) -> list:
     """The `include` entries of the old list that are not in the new one as they were. The one exception, whose test is
     exact: the same entry with keys added (every key and value of the old entry is in a new one), and only when no
@@ -569,7 +574,7 @@ def _lost_entries(old: list, new: list, read: set[str]) -> list:
     lost = []
     for entry in old:
         match = next(
-            (i for i, other in enumerate(left) if entry == other or (isinstance(entry, dict) and isinstance(other, dict) and all(k in other and other[k] == v for k, v in entry.items()) and not (set(other) - set(entry)) & read)),
+            (i for i, other in enumerate(left) if entry == other or (isinstance(entry, dict) and isinstance(other, dict) and all(k in other and other[k] == v for k, v in entry.items()) and not _reads_added(set(other) - set(entry), read))),
             None,
         )
         if match is None:
@@ -579,13 +584,35 @@ def _lost_entries(old: list, new: list, read: set[str]) -> list:
     return lost
 
 
+def _expressions(value) -> list[str]:
+    """The expressions of a job: the inside of each `${{ ... }}`, and the value of each `if`."""
+    found: list[str] = []
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key == "if" and isinstance(item, str):
+                found.append(item)
+            found += _expressions(item)
+    elif isinstance(value, list):
+        for item in value:
+            found += _expressions(item)
+    elif isinstance(value, str):
+        found += re.findall(r"\$\{\{(.*?)\}\}", value, re.DOTALL)
+    return found
+
+
 def _matrix_reads(job: dict) -> set[str]:
-    """The matrix keys a job reads (`matrix.key`, `matrix['key']`) anywhere outside its own matrix."""
-    text = json.dumps({k: v for k, v in job.items() if k != "strategy"}, default=str)
+    """The matrix keys a job reads, lower case (`matrix.key`, `matrix [ 'key' ]`, in any case and spacing) anywhere outside
+    its own matrix; `*` where it uses `matrix` itself (`toJSON(matrix)`), which reads every key."""
+    rest = {k: v for k, v in job.items() if k != "strategy"}
     strategy = job.get("strategy")
     if isinstance(strategy, dict):
-        text += json.dumps({k: v for k, v in strategy.items() if k != "matrix"}, default=str)
-    return set(re.findall(r"matrix\.([A-Za-z_][\w-]*)", text)) | set(re.findall(r"matrix\[\\?[\'\"]([\w-]+)", text))
+        rest["strategy"] = {k: v for k, v in strategy.items() if k != "matrix"}
+    text = json.dumps(rest, default=str)
+    reads = {m.lower() for m in re.findall(r"matrix\s*\.\s*([A-Za-z_][\w-]*)", text, re.IGNORECASE)}
+    reads |= {m.lower() for m in re.findall(r"matrix\s*\[\s*\\?[\'\"]([\w-]+)", text, re.IGNORECASE)}
+    if any(re.search(r"\bmatrix\b(?!\s*[.\[])", e, re.IGNORECASE) for e in _expressions(rest)):
+        reads.add("*")
+    return reads
 
 
 def _matrix(path: str, where: str, old: dict, new: dict, out: list[Finding]) -> None:

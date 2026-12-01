@@ -1,3 +1,0 @@
-[package]
-name = "a"
-# pragma: no cover is for Python; # noqa too
