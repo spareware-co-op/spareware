@@ -3,7 +3,7 @@
 import { late } from './late.js';
 import { entries, firstAnswer } from './registry.js';
 import {
-  C, NOT_YET, SEND_EVERY_MS, SNAP_MM, levelIdOf, levelOf, named, say, spent,
+  C, NOT_YET, SEND_EVERY_MS, SNAP_MM, levelIdOf, levelOf, named, say, spent, versionWords,
 } from './state.js';
 import { packaged } from './open.js';
 import {
@@ -32,7 +32,7 @@ function plan() {
 
 function hint() {
   if (C.viewing) return 'This browser can’t build this model, so it shows the server’s stored shapes. You can look, not edit.';
-  if (C.readOnly) return 'A package is a fixed version: look, but it doesn’t change.';
+  if (C.readOnly) return C.version ? esc(versionWords()) : 'A package is a fixed version: look, but it doesn’t change.';
   if (!C.model) return 'Pick a package from a Shared or Consumed folder to view it.';
   // The tool in use says what to do next (register.hints): the first that answers.
   const told = firstAnswer('hints', (entry) => entry.hint());
@@ -286,7 +286,10 @@ function watchThePlan() {
     }
     const id = hit.dataset.id;
     if (S.sel !== id) select(id);
-    if (C.readOnly) return;
+    if (C.readOnly) {
+      if (C.version) say(versionWords()); // a version is looked at, never dragged
+      return;
+    }
     const claim = claimedByOther(id);
     if (claim) {
       say(`${claim.name} is working on this.`);

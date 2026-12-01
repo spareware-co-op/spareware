@@ -2,7 +2,7 @@
 
 import { late } from './late.js';
 import { entries } from './registry.js';
-import { C, api, modelUrl, named, say, spent } from './state.js';
+import { C, api, modelUrl, named, say, spent, versionWords } from './state.js';
 import { setStatus } from './frame.js';
 import {
   applying, buildHostAgain, compareCheckpoint, cutsIn, fillAgain, hostIdOf, loadPiece, noteChange,
@@ -282,6 +282,11 @@ function logEntry(entry) {
 }
 
 function edit(cmd, args) {
+  // A version of the model that is open is a fixed picture: no tool changes it, and the page says so in words (job 19.1).
+  if (C.version) {
+    say(versionWords());
+    return 0;
+  }
   C.counter += 1;
   const message = {
     t: 'op',

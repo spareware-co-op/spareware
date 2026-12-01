@@ -10045,5 +10045,286 @@ check(wmErrors.length === 0, 'and nothing went wrong in the 3D view meanwhile');
 await wm.context().close();
 }
 
+console.log('\n   Versions from the log');
+// A version is a point in the project's log (job 19.1, piece A123): the model as every entry up to and
+// including it made it. Anna sets the project's automatic versions from the Manage tab's dialog, and
+// Ben's edits make one by the count. Anna saves a named version with a comment, which Ben's open dialog
+// lists at once; Ben edits on. Anna opens the version: the server rebuilds the model as of its point and
+// her page shows it as it was (its elements, one element's parameters), read-only, with every way of
+// changing it refused in words and nothing sent to the log. The way back opens the live model, with
+// all of Ben's later edits.
+{
+const vsPath = '/api/projects/example-1/models/arch-model';
+const vsRead = (page, path) => page.evaluate((url) => fetch(url).then((r) => r.json()), `${vsPath}/${path}`);
+const vsIds = (page) => page.evaluate(() => [...window.spare.elements.keys()].sort());
+const vsSettled = (page) => page.waitForFunction(() => window.spare.pending.length === 0);
+const vsWait = (page, fn, arg) => page.waitForFunction(fn, arg, { timeout: 30000 });
+const vsDialog = '#stack-versions';
+const vsOpenDialog = async (page) => {
+  await page.locator('#ribbon [role="tab"]', { hasText: 'Manage' }).click();
+  await page.locator('#ribbon [data-act="stackversions"]').click();
+  await page.waitForSelector(`${vsDialog} [data-key="version-comment"]`);
+  await page.waitForSelector(`${vsDialog} [data-versions-list] ul, ${vsDialog} [data-versions-none]`);
+};
+const vsCloseDialog = async (page) => {
+  await page.locator('#dlg .dlg-f [data-act="dgclose"]').click();
+  await page.waitForSelector('#dlg', { state: 'hidden' });
+};
+const vsRows = (page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll('#stack-versions [data-version]')].map((row) => ({
+      seq: Number(row.dataset.version),
+      kind: row.dataset.kind,
+      why: row.dataset.why ?? null,
+      title: row.querySelector('[data-version-title]').textContent,
+      by: row.querySelector('[data-version-by]').textContent,
+    })),
+  );
+// What a selected element's palette says a parameter is, by its label.
+const vsValue = (page, label) =>
+  page.evaluate((name) => {
+    for (const row of document.querySelectorAll('#pv-side table.props tr')) {
+      if (row.querySelector('th')?.textContent === name) return row.querySelector('td')?.textContent ?? '';
+    }
+    return null;
+  }, label);
+const vsPick = async (page, id) => {
+  await page.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+  const at = await box(page, id);
+  await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+  await page.waitForSelector('#pv-side [data-act="stacktypes"]');
+};
+const vsOpenVersion = async (page, seq) => {
+  await vsOpenDialog(page);
+  await page.locator(`${vsDialog} [data-version="${seq}"] [data-act="stackversionopen"]`).click();
+  // The server rebuilds the model from its log to give the version: as long as that takes, on its engine.
+  await page.waitForFunction((at) => window.spare.version?.seq === at && window.spare.model === null, seq, { timeout: 240000 });
+  await page.waitForSelector('#pv-canvas [data-version-banner]');
+};
+const vsBack = async (page) => {
+  await page.click('#pv-canvas [data-act="stackversionback"]');
+  await vsWait(page, () => window.spare.model?.id === 'arch-model' && window.spare.version === null);
+  await page.waitForSelector('#pv-canvas [data-version-banner]', { state: 'detached' });
+};
+const vsWords = /fixed picture of the model as it was/;
+// A way of changing the model, tried in the version: the page says why in words, and the toast is cleared first so
+// the words are this try's own.
+const vsRefused = async (page, label, act) => {
+  await page.evaluate(() => {
+    document.getElementById('toast').hidden = true;
+    document.getElementById('toast-m').textContent = '';
+  });
+  await act();
+  await page.waitForFunction(() => /fixed picture of the model as it was/.test(document.getElementById('toast-m').textContent), null, { timeout: 15000 });
+  const said = await page.locator('#toast-m').textContent();
+  check(vsWords.test(said) && /Go back to the live model/.test(said), `${label}: ${said}`);
+};
+for (const page of [anna, ben]) {
+  await page.keyboard.press('Escape');
+  await page.click('#browser [data-act="view"][data-a="l1"]');
+  await page.waitForSelector('#pv-canvas g.element');
+}
+
+// Anna defines a text parameter on walls, so that an element has a value to read as it was.
+await anna.evaluate(() => {
+  window.spare.edit('parameter.define', { definition: { id: 'P-vscheck', name: 'Checked by', kind: 'text', holder: 'instance', choices: [] } });
+  window.spare.edit('parameter.bind', { parameter: 'P-vscheck', categories: [100] });
+});
+await vsSettled(anna);
+
+// The project's automatic versions, set in the dialog: a bad number is refused in the server's words beside it.
+await vsOpenDialog(anna);
+const vsAutoBefore = (await vsRows(anna)).filter((row) => row.kind === 'automatic').length;
+await anna.locator(`${vsDialog} [data-key="version-count"]`).fill('20000');
+await anna.locator(`${vsDialog} [data-key="version-gap"]`).fill('0');
+await anna.locator(`${vsDialog} [data-act="stackversionsettings"]`).click();
+await anna.waitForSelector(`${vsDialog} [data-problem="version-settings"]`);
+const vsBadWords = await anna.locator(`${vsDialog} [data-problem="version-settings"]`).textContent();
+check(/whole number from 0 to 10000/.test(vsBadWords), `an automatic version after 20000 edits is refused in the server's words: ${vsBadWords}`);
+await anna.locator(`${vsDialog} [data-key="version-count"]`).fill('4');
+await anna.locator(`${vsDialog} [data-act="stackversionsettings"]`).click();
+await until(() => vsRead(anna, 'versions'), (list) => list.settings.count === 4 && list.settings.gap_minutes === 0, 'the project is set to a version after every 4 edits');
+pass("Anna sets automatic versions to every 4 edits and no quiet gap: the server's list says so");
+await vsCloseDialog(anna);
+
+// Ben's edits make an automatic version by the count; the model is Ben's, with a value to read.
+await ben.evaluate(() => {
+  const wall = (element, y) => ({ element, type: 'wall-concrete-200', level: '1', start: ['14000', String(y)], end: ['18000', String(y)], height: '2700 mm' });
+  window.spare.edit('wall.draw', wall('VS-W1', -4000));
+  window.spare.edit('element.param', { element: 'VS-W1', parameter: 'P-vscheck', value: 'first' });
+  window.spare.edit('wall.draw', wall('VS-W2', -2000));
+  window.spare.edit('element.param', { element: 'VS-W2', parameter: 'P-vscheck', value: 'first' });
+});
+await vsSettled(ben);
+for (const page of [anna, ben]) await vsWait(page, () => window.spare.elements.has('VS-W1') && window.spare.elements.has('VS-W2'));
+const vsAuto = await until(
+  () => vsRead(anna, 'versions'),
+  (list) => list.versions.filter((v) => v.kind === 'automatic').length > vsAutoBefore,
+  "Ben's edits make an automatic version",
+);
+const vsNewest = vsAuto.versions.find((v) => v.kind === 'automatic');
+check(
+  vsNewest.why === 'count' && vsNewest.by === 'ben' && vsNewest.by_name === 'Ben' && vsNewest.comment === '' && vsNewest.at_ms > 0,
+  `Ben's four edits make an automatic version at his edit #${vsNewest.seq}: by the count, by Ben, at the log's own time ${vsNewest.at_ms}`,
+);
+
+// Ben has the dialog open; Anna saves a named version, and a blank comment is refused first.
+await vsOpenDialog(ben);
+await vsOpenDialog(anna);
+const vsThen = await vsIds(anna);
+await anna.locator(`${vsDialog} [data-act="stackversionsave"]`).click();
+await anna.waitForSelector(`${vsDialog} [data-problem="version-save"]`);
+const vsBlank = await anna.locator(`${vsDialog} [data-problem="version-save"]`).textContent();
+check(/Say what this version is for/.test(vsBlank), `a version with no comment is refused, in the server's words: ${vsBlank}`);
+await anna.locator(`${vsDialog} [data-key="version-comment"]`).fill('Before the extension');
+await anna.locator(`${vsDialog} [data-act="stackversionsave"]`).click();
+const vsNamed = await until(
+  () => vsRead(anna, 'versions'),
+  (list) => list.versions.some((v) => v.kind === 'named' && v.comment === 'Before the extension'),
+  'Anna saves a named version',
+);
+const vsFirst = vsNamed.versions.find((v) => v.comment === 'Before the extension');
+check(vsFirst.by === 'anna' && vsFirst.by_name === 'Anna' && vsFirst.why === undefined && vsFirst.at_ms > 0, `Anna saves "Before the extension": log entry ${vsFirst.seq}, by Anna, at the log's time ${vsFirst.at_ms}`);
+await vsWait(ben, (seq) => [...document.querySelectorAll('#stack-versions [data-version]')].some((row) => Number(row.dataset.version) === seq), vsFirst.seq);
+const vsBenRow = (await vsRows(ben)).find((row) => row.seq === vsFirst.seq);
+check(
+  vsBenRow.title === 'Before the extension' && vsBenRow.kind === 'named' && vsBenRow.by === 'Anna',
+  "Ben's open dialog lists Anna's version at once, with her name and her words",
+);
+check((await anna.locator(`${vsDialog} [data-key="version-comment"]`).inputValue()) === '', "Anna's comment box is empty again once the version is saved");
+await vsCloseDialog(ben);
+await vsCloseDialog(anna);
+
+// Ben goes on: one wall deleted, a value changed, two walls drawn.
+await ben.evaluate(() => {
+  const wall = (element, y) => ({ element, type: 'wall-concrete-200', level: '1', start: ['14000', String(y)], end: ['18000', String(y)], height: '2700 mm' });
+  window.spare.edit('element.delete', { element: 'VS-W2' });
+  window.spare.edit('element.param', { element: 'VS-W1', parameter: 'P-vscheck', value: 'second' });
+  window.spare.edit('wall.draw', wall('VS-W3', -3000));
+  window.spare.edit('wall.draw', wall('VS-W4', 10000));
+});
+await vsSettled(ben);
+await vsWait(anna, () => window.spare.elements.has('VS-W3') && window.spare.elements.has('VS-W4') && !window.spare.elements.has('VS-W2'));
+const vsLater = await vsIds(anna);
+check(vsLater.length === vsThen.length + 1, `the live model has ${vsLater.length} elements on Level 1 where it had ${vsThen.length} when the version was saved`);
+
+// Anna saves a second version, so that the two can be looked at the same way.
+await vsOpenDialog(anna);
+await anna.locator(`${vsDialog} [data-key="version-comment"]`).fill('After the extension');
+await anna.locator(`${vsDialog} [data-act="stackversionsave"]`).click();
+const vsBoth = await until(
+  () => vsRead(anna, 'versions'),
+  (list) => list.versions.some((v) => v.comment === 'After the extension'),
+  'Anna saves a second named version',
+);
+const vsSecond = vsBoth.versions.find((v) => v.comment === 'After the extension');
+check(vsSecond.seq > vsFirst.seq, `her second version, "After the extension", is later in the log: ${vsSecond.seq}`);
+await vsCloseDialog(anna);
+
+// Anna opens the first: the model as it was.
+await vsOpenVersion(anna, vsFirst.seq);
+const vsBanner = await anna.locator('#pv-canvas [data-version-banner]').textContent();
+check(
+  /Before the extension/.test(vsBanner) && /Anna/.test(vsBanner) && /nothing in it can be changed/.test(vsBanner) && /Back to the live model/.test(vsBanner),
+  `a banner says which version this is and how to go back: ${vsBanner}`,
+);
+check(await anna.evaluate(() => window.spare.readOnly === true && window.spare.model === null), 'the page holds no live model: it is read-only');
+const vsViewed = await vsIds(anna);
+check(vsViewed.includes('VS-W1') && vsViewed.includes('VS-W2') && !vsViewed.includes('VS-W3') && !vsViewed.includes('VS-W4'), 'the version holds the two walls there were, and neither wall Ben drew later');
+await anna.waitForSelector('#pv-canvas g.element[data-id="VS-W2"]');
+check((await anna.locator('#pv-canvas g.element[data-id="VS-W3"]').count()) === 0, 'the plan draws the wall Ben deleted afterwards, and not those he drew');
+const vsFileThen = await vsRead(anna, `versions/${vsFirst.seq}/file`);
+check(
+  vsFileThen.version.seq === vsFirst.seq && vsFileThen.seq === vsFirst.seq && vsFileThen.elements.some((e) => e.element.id === 'VS-W2') && !vsFileThen.elements.some((e) => e.element.id === 'VS-W3'),
+  "the server's file for the version is the model at its log entry, and the page shows it",
+);
+
+// One element's parameters, as they were.
+await vsPick(anna, 'VS-W1');
+await vsWait(anna, () => [...document.querySelectorAll('#pv-side table.props th')].some((th) => th.textContent === 'Checked by'));
+check((await vsValue(anna, 'Checked by')) === 'first', 'VS-W1 reads "Checked by: first" in the version');
+check((await anna.locator('#pv-side input[data-key="param:P-vscheck"]').count()) === 0, 'and the value is not a field to type in');
+check(
+  (await vsRead(anna, `versions/${vsFirst.seq}/parameters/VS-W1`)).parameters.find((p) => p.name === 'Checked by').shown === 'first' &&
+    (await vsRead(anna, 'parameters/VS-W1')).parameters.find((p) => p.name === 'Checked by').shown === 'second',
+  'the server reads it as "first" at that point of the log, and the live model as "second"',
+);
+
+// Every way of changing it is refused in words, and nothing is sent.
+await anna.evaluate(() => {
+  window.__vsSent = [];
+  const send = window.spare.socket.send.bind(window.spare.socket);
+  window.spare.socket.send = (text) => {
+    window.__vsSent.push(JSON.parse(text).t);
+    return send(text);
+  };
+});
+const vsAt = await position(anna, 'VS-W1');
+await vsRefused(anna, 'a tool is refused in the version', async () => {
+  await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+  const area = await anna.locator('#pv-canvas').boundingBox();
+  await anna.mouse.click(area.x + area.width * 0.3, area.y + area.height * 0.75);
+});
+await anna.keyboard.press('Escape');
+await vsPick(anna, 'VS-W1');
+await vsRefused(anna, 'Delete is refused in the version', () => anna.keyboard.press('Delete'));
+await vsRefused(anna, 'an edit sent by the page is refused in the version', async () => {
+  const sent = await anna.evaluate(() => window.spare.edit('element.delete', { element: 'VS-W1' }));
+  check(sent === 0, 'and sends nothing');
+});
+await vsRefused(anna, 'dragging an element is refused in the version', async () => {
+  await drag(anna, 'VS-W1', 80, 0);
+  await anna.mouse.up();
+});
+check(JSON.stringify(await position(anna, 'VS-W1')) === JSON.stringify(vsAt), 'the dragged wall has not moved');
+const vsSent = await anna.evaluate(() => window.__vsSent);
+check(!vsSent.includes('op') && (await anna.evaluate(() => window.spare.pending.length)) === 0, `none of it reached the log: the page sent ${JSON.stringify(vsSent)} and holds nothing pending`);
+await anna.keyboard.press('Escape');
+
+// The other version, the same way: one element fewer in one place, and the value as it then was.
+await vsBack(anna);
+await vsOpenVersion(anna, vsSecond.seq);
+const vsViewedLater = await vsIds(anna);
+check(
+  vsViewedLater.length === vsViewed.length + 1 && !vsViewedLater.includes('VS-W2') && vsViewedLater.includes('VS-W3') && vsViewedLater.includes('VS-W4'),
+  `the later version has ${vsViewedLater.length} elements where the first has ${vsViewed.length}: Ben's later walls are in it and the one he deleted is not`,
+);
+await vsPick(anna, 'VS-W1');
+await vsWait(anna, () => [...document.querySelectorAll('#pv-side table.props th')].some((th) => th.textContent === 'Checked by'));
+check((await vsValue(anna, 'Checked by')) === 'second', 'VS-W1 reads "Checked by: second" in the later version');
+
+// Back on the live model: Ben's later edits are there, and it can be changed again.
+await vsBack(anna);
+await vsWait(anna, () => window.spare.elements.has('VS-W3') && window.spare.elements.has('VS-W4') && !window.spare.elements.has('VS-W2'));
+check(await anna.evaluate(() => window.spare.readOnly === false && window.spare.version === null), 'the way back opens the live model, which can be changed');
+await vsPick(anna, 'VS-W1');
+await vsWait(anna, () => [...document.querySelectorAll('#pv-side table.props th')].some((th) => th.textContent === 'Checked by'));
+check((await vsValue(anna, 'Checked by')) === 'second', 'on the live model VS-W1 reads "Checked by: second", as Ben left it');
+check((await anna.locator('#pv-side input[data-key="param:P-vscheck"]').count()) === 1, 'and it is a field again');
+// Ben drew VS-W4 not long ago: Anna waits for what he touched to be his no longer (a claim lasts 30 s).
+await anna.waitForFunction(() => {
+  const held = window.spare.claims.get('VS-W4');
+  return !held || held.until_ms < Date.now();
+}, null, { timeout: 45000 });
+await anna.evaluate(() => window.spare.edit('element.delete', { element: 'VS-W4' }));
+await ben.waitForFunction(() => !window.spare.elements.has('VS-W4'));
+pass("Anna's edit on the live model reaches Ben: nothing was left read-only");
+const vsStill = await vsRead(anna, 'versions');
+check(
+  [vsFirst.seq, vsSecond.seq].every((seq) => vsStill.versions.some((v) => v.seq === seq)),
+  'both versions are still in the list after all of it: a version is never erased',
+);
+
+// The model as the test found it, and the project's settings back to what they were.
+await ben.evaluate(() => {
+  window.spare.edit('element.delete', { element: 'VS-W1' });
+  window.spare.edit('element.delete', { element: 'VS-W3' });
+});
+await anna.evaluate(() => window.spare.edit('version.settings', { gap_minutes: 15, count: 200 }));
+await vsSettled(ben);
+await vsSettled(anna);
+await until(() => vsRead(anna, 'versions'), (list) => list.settings.count === 200 && list.settings.gap_minutes === 15, 'the settings are back to the default');
+}
+
 await browser.close();
 console.log('\nThe browser checks passed.');

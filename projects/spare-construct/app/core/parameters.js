@@ -32,11 +32,13 @@ C.paramsEpoch = 0; // goes up when a type or a parameter changes
 C.edit = edit; // the browser test defines parameters through the page's own edit path
 
 function paramsFor(piece) {
-  if (!C.model) return null;
-  const key = `${piece.el.id}/${piece.hash}/${C.paramsEpoch}/${late.isRoom(piece.el) || late.isArea(piece.el) ? (piece.fill?.head ?? 0) : ''}`;
+  // The open model, or the version of it that is open (job 19.1): its elements' parameters as they were then.
+  const base = C.model ? modelUrl(C.model.id) : C.version ? `${modelUrl(C.version.model.id)}/versions/${C.version.seq}` : null;
+  if (!base) return null;
+  const key = `${C.version ? `v${C.version.seq}/` : ''}${piece.el.id}/${piece.hash}/${C.paramsEpoch}/${late.isRoom(piece.el) || late.isArea(piece.el) ? (piece.fill?.head ?? 0) : ''}`;
   if (C.params?.key !== key && C.paramsLoading !== key) {
     C.paramsLoading = key;
-    api(`${modelUrl(C.model.id)}/parameters/${piece.el.id}`)
+    api(`${base}/parameters/${piece.el.id}`)
       .then((view) => {
         C.params = { key, view };
         refreshSide();

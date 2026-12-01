@@ -22,6 +22,7 @@ const C = {
   model: null, // the open model's row
   team: null,
   readOnly: false,
+  version: null, // a version of a model, opened read-only (job 19.1, tools/project/versions.js): its row, the model's row and the team
   level: 0, // the level the pieces in hand are from
   elements: new Map(), // id -> { el, shape, failed, hash, seq }
   claims: new Map(),
@@ -95,7 +96,19 @@ const planName = () =>
 /** The ID of the level a record stands on: its tie, or the level its old integer names (construct-levels' FORMAT.md). */
 const levelIdOf = (record) =>
   record.props?.['@level'] ?? (record.level > 0 ? String(record.level) : record.level < 0 ? `m${-record.level}` : null);
-const say = (text) => toast(esc(text));
+// What the open version is called in a sentence: its comment or how the log marked it, who made it and when.
+function versionName(version) {
+  const when = new Date(version.at_ms).toLocaleString();
+  if (version.kind === 'named') return `the version “${version.comment}” saved by ${version.by_name} on ${when}`;
+  return `an automatic version from ${when}, as ${version.by_name} left the model`;
+}
+/** Why nothing can be changed while a version of the model is open, in words; empty when none is open. */
+const versionWords = () =>
+  C.version ? `You are looking at ${versionName(C.version)}: a fixed picture of the model as it was, so nothing in it can be changed. Go back to the live model to change it.` : '';
+// The words every tool says when it will not change anything ("Open a model in your team’s WIP to add to it.").
+// While a version is open nothing changes for another reason, and the page says that one instead.
+const CANNOT_EDIT = /^Open a model in your team’s WIP/;
+const say = (text) => toast(esc(C.version && CANNOT_EDIT.test(text) ? versionWords() : text));
 const initials = (name) => name.slice(0, 2).toUpperCase();
 
 async function api(path, options) {
@@ -129,5 +142,5 @@ const fileUrl = (team, folder, id) =>
 
 export {
   C, NOT_YET, SEND_EVERY_MS, SNAP_MM, WORKS, api, fileUrl, initials, levelIdOf, levelOf, modelUrl,
-  named, planName, post, say, spent,
+  named, planName, post, say, spent, versionName, versionWords,
 };
