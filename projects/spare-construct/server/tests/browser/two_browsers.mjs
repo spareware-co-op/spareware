@@ -9379,8 +9379,11 @@ await wrSettled();
 // A read that never answers: given up at the limit, asked again after about a second.
 await wrLimit(3000);
 let wrHung = 0;
-await anna.route(wrUrl, () => {
-  wrHung += 1; // never answered
+await anna.route(wrUrl, (route) => {
+  wrHung += 1;
+  // The first never answers; the route stays in place till the retry is over, because taking it away
+  // would let a request held in it go on.
+  if (wrHung > 1) route.continue();
 });
 const wrBefore = await wrOk();
 const wrEntries0 = await wrEntries();
@@ -9388,8 +9391,9 @@ const wrReads0 = (await wrReads()).length;
 await wrEdit();
 await until(async () => wrHung, (n) => n >= 1, 'the page asks for the warnings and the request reaches the route');
 check(wrHung === 1, 'a read of the warnings that never answers is on its way');
-await anna.unroute(wrUrl);
 await wrSettled();
+await anna.unroute(wrUrl);
+check(wrHung === 2, `it was asked again, once (${wrHung} asks)`);
 check((await wrOk()) > wrBefore, 'it is given up and asked again, and the second read is answered');
 check((await wrEntries()) - wrEntries0 === 1, 'one entry asked for a read, so nothing but the retry asked for the second read');
 const [wrGivenUp, wrRetry, ...wrMore] = (await wrReads()).slice(wrReads0);
