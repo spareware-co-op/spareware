@@ -1561,10 +1561,32 @@ async fn an_edited_ceilings_underside_is_judged_to_the_step_at_the_rooms_top_and
     tie_with(&stack, "C-1", End::Lowest, TOP + 6400).await;
     assert_eq!(sloped(refusal_of(&stack, "R-1").await), None);
     assert_eq!(volume_of(&stack, "R-1").await, uncapped);
-    // The type's layers are taken out of its stored record (as a damaged document would lack
-    // them): a command would not let it be done.
+    damage_type_layers(&stack).await;
+    assert_unreadable(&stack, "R-1", "C-1", "its type's layers could not be read").await;
+}
+
+/// A stored element, rewritten by `change` under the hash it is held by, as a damaged document
+/// would hold it: the commands do not let these things be done.
+async fn rewrite(stack: &Stack, id: &str, change: impl FnOnce(&mut Element)) {
     let mut txn = stack.store.begin().await.unwrap();
-    let (hash, stored) = records::read_element(&mut txn, &i("p"), &i(DOCUMENT), &i(PLASTER))
+    let (hash, mut stored) = records::read_element(&mut txn, &i("p"), &i(DOCUMENT), &i(id))
+        .await
+        .unwrap()
+        .unwrap();
+    change(&mut stored);
+    let key = kit_store::Place::Record {
+        project: i("p"),
+        hash,
+    }
+    .key();
+    txn.put(key, to_row(&stored).unwrap()).await.unwrap();
+    txn.commit().await.unwrap();
+}
+
+/// The ceiling type `PLASTER` without its layers.
+async fn damage_type_layers(stack: &Stack) {
+    let mut txn = stack.store.begin().await.unwrap();
+    let (_, stored) = records::read_element(&mut txn, &i("p"), &i(DOCUMENT), &i(PLASTER))
         .await
         .unwrap()
         .unwrap();
@@ -1576,15 +1598,11 @@ async fn an_edited_ceilings_underside_is_judged_to_the_step_at_the_rooms_top_and
         construct_types::ElementType::from_record(&stored, &context.params, &context.categories)
             .unwrap()
             .without_system();
-    let record_key = kit_store::Place::Record {
-        project: i("p"),
-        hash,
-    }
-    .key();
-    txn.put(record_key, to_row(&bare.to_record(&i(DOCUMENT))).unwrap())
-        .await
-        .unwrap();
-    txn.commit().await.unwrap();
+    drop(txn);
+    rewrite(stack, PLASTER, |record| {
+        *record = bare.to_record(&i(DOCUMENT));
+    })
+    .await;
     let record = stack.record("C-1").await.unwrap();
     let mut snapshot = stack.store.snapshot().await.unwrap();
     let layers = construct_regen::levels::ceiling_layers(
@@ -1597,8 +1615,149 @@ async fn an_edited_ceilings_underside_is_judged_to_the_step_at_the_rooms_top_and
     .await
     .unwrap();
     assert!(layers.is_none(), "its layers do not read");
+}
+
+/// A ceiling tie's offset taken past what the level's height and it add up to: the ceiling cannot
+/// be placed, and the room's own place is untouched (Ground stands 1 mm up).
+async fn damage_place(stack: &Stack, id: &str) {
+    stack
+        .edit(
+            "level.elevation",
+            json!({ "level": "L-g", "elevation": "1 mm" }),
+        )
+        .await
+        .unwrap();
+    rewrite(stack, id, |record| {
+        record.props.insert(
+            construct_levels::LEVEL_OFFSET_KEY.to_owned(),
+            construct_params::Value::Length(Length::from_steps(i64::MAX)).stored(),
+        );
+    })
+    .await;
+    let record = stack.record(id).await.unwrap();
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    let placed =
+        construct_regen::levels::placed(&mut snapshot, &i("p"), &i(DOCUMENT), &record, At::Now)
+            .await
+            .unwrap();
+    assert!(placed.is_err(), "the ceiling cannot be placed");
+}
+
+/// The room is refused by name because ceiling `ceiling` did not read, `what` (the start of what
+/// the refusal says) having not.
+async fn assert_unreadable(stack: &Stack, room: &str, ceiling: &str, what: &str) {
+    let refusal = refusal_of(stack, room).await.unwrap();
+    assert_eq!(refusal.code, "UnreadableCeiling");
+    let words = format!("Ceiling {ceiling} over the room has its shape edited, and {what}");
+    assert!(refusal.message.starts_with(&words), "{}", refusal.message);
+    assert!(
+        refusal.message.contains(" could not be read, so "),
+        "{}",
+        refusal.message
+    );
+    let built = stack.bounds(room).await.unwrap_err();
+    assert!(
+        built.starts_with(&format!("UnreadableCeiling: {words}")),
+        "{built}"
+    );
+}
+
+/// A room with a box of walls, and its plain ceiling `C-1` 2700 mm up, over its point.
+async fn a_room_under_a_plain_ceiling() -> Stack {
+    let stack = with_defaults(true).await;
+    stack
+        .edit("room.place", place("R-1", 2000, 1500))
+        .await
+        .unwrap();
+    stack
+        .edit("ceiling.create", clicked("C-1", "2700 mm", 2000, 1500))
+        .await
+        .unwrap();
+    stack
+}
+
+/// An edited ceiling that does not read is refused by name, and the refusal names the ceiling and
+/// says what did not read: its type's layers, or its place (a tie past what its level adds up to).
+/// It is never built under uncapped. One whose recipe does not read has no outline to say it is
+/// over the room, and is passed over.
+#[tokio::test]
+async fn a_room_under_an_edited_ceiling_that_does_not_read_is_refused_and_says_why() {
+    let area = 3885 * 2885_i64;
+    let dome = json!({ "element": "C-1", "at": ["2 m", "1500"], "height": "100 mm" });
+    // Its type's layers.
+    let stack = a_room_under_a_plain_ceiling().await;
+    stack
+        .edit("ceiling.shape.point", dome.clone())
+        .await
+        .unwrap();
     assert_eq!(
-        sloped(refusal_of(&stack, "R-1").await).as_deref(),
-        Some("SlopedCeiling")
+        refusal_of(&stack, "R-1").await.unwrap().code,
+        "SlopedCeiling"
+    );
+    damage_type_layers(&stack).await;
+    assert_unreadable(&stack, "R-1", "C-1", "its type's layers could not be read").await;
+    // Its place.
+    let stack = a_room_under_a_plain_ceiling().await;
+    stack
+        .edit("ceiling.shape.point", dome.clone())
+        .await
+        .unwrap();
+    damage_place(&stack, "C-1").await;
+    assert_unreadable(&stack, "R-1", "C-1", "its place (").await;
+    // A shape's recipe that does not read (a top not as written) has no outline to say it is over
+    // the room: it is passed over, and the room is as it was without it.
+    let stack = a_room_under_a_plain_ceiling().await;
+    stack.edit("ceiling.shape.point", dome).await.unwrap();
+    rewrite(&stack, "C-1", |record| {
+        record
+            .recipe
+            .args
+            .insert(construct_slabs::TOP_ARG.to_owned(), json!("damaged"));
+    })
+    .await;
+    assert!(refusal_of(&stack, "R-1").await.is_none());
+    assert_eq!(
+        volume_of(&stack, "R-1").await,
+        Volume::from_mm3(area * 3000)
+    );
+    // Put right, by taking the edits off (a command would not read the damaged top): the ceiling
+    // is plain again and caps the room at 2700 mm.
+    rewrite(&stack, "C-1", |record| {
+        record.recipe.args.remove(construct_slabs::TOP_ARG);
+        record.recipe.op_version = construct_slabs::OP_VERSION;
+    })
+    .await;
+    assert!(refusal_of(&stack, "R-1").await.is_none());
+    assert_eq!(
+        volume_of(&stack, "R-1").await,
+        Volume::from_mm3(area * 2700)
+    );
+}
+
+/// A ceiling that is not edited and does not read is passed over, as a wall that does not build
+/// is: the room is as it was without it (3000 mm). Its type's layers gone, and its place (a tie
+/// past what its level adds up to), each in turn.
+#[tokio::test]
+async fn a_room_under_a_plain_ceiling_that_does_not_read_is_built_without_it() {
+    let area = 3885 * 2885_i64;
+    let stack = a_room_under_a_plain_ceiling().await;
+    assert_eq!(
+        volume_of(&stack, "R-1").await,
+        Volume::from_mm3(area * 2700)
+    );
+    damage_type_layers(&stack).await;
+    assert!(refusal_of(&stack, "R-1").await.is_none());
+    assert_eq!(
+        volume_of(&stack, "R-1").await,
+        Volume::from_mm3(area * 3000)
+    );
+    let stack = a_room_under_a_plain_ceiling().await;
+    damage_place(&stack, "C-1").await;
+    assert!(refusal_of(&stack, "R-1").await.is_none());
+    let measures = measures_of(&stack, "R-1").await;
+    assert_eq!(
+        measures.area.checked_mul(Length::from_mm(3000 - 1)),
+        Some(measures.volume),
+        "the room is as high as it is without the ceiling (Ground is 1 mm up)"
     );
 }

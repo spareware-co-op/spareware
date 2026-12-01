@@ -86,7 +86,9 @@
 //!   exact range over the whole ceiling: wholly at or above the room's top it caps nothing; flat
 //!   at one height below it, it caps at that height; otherwise the room is refused by name
 //!   ([`RoomError::SlopedCeiling`]) until a room can be bounded by a sloped underside, rather
-//!   than capped at the height its tie gives the ceiling.
+//!   than capped at the height its tie gives the ceiling. An edited ceiling that does not read
+//!   (its place, its type's layers) refuses the room by name
+//!   ([`RoomError::UnreadableCeiling`]), never builds it uncapped.
 //!
 //! Depends on construct-rooms (the search and the record), construct-levels (ties),
 //! construct-model, construct-params and kit-store, and on [`crate::parameters`] and
@@ -114,9 +116,7 @@ use construct_rooms::{
     Neighbour, Outcome, Outline, ROOM_KIND, ROOM_LINE_KIND, RoomError, Setting, Span, area_at_of,
     assess, assess_flat, at_of, ends_of, find, own_of, reads_lines, reads_walls, scheme_of,
 };
-use construct_slabs::{
-    CEILING_KIND, ceiling_boundary, ceiling_shape_of, contains, underside_range,
-};
+use construct_slabs::{CEILING_KIND, ceiling_shape_of, contains};
 use kit_core::Id;
 use kit_store::{Reader, StoreError, from_row, read_row};
 use serde::Serialize;
@@ -1097,14 +1097,15 @@ pub async fn wall_plan_among<R: Reader>(
 /// The height from a room's base to the lowest ceiling over its point, if any: the ceilings of
 /// `level` that bound rooms ([`bounding_at`], with the tools' defaults `bounds`), whose outline
 /// holds `point` and whose exposed face is above the room's base, as the document stands `at`
-/// that state. A ceiling that does not read (its tie, its type) is passed over, as a wall that
-/// does not build is.
+/// that state. A ceiling that is not edited and does not read (its tie, its type) is passed over, as
+/// a wall that does not build is; an edited one that does not read is refused, below.
 ///
 /// # Errors
 /// A [`StoreError`] when the store fails; the inner error is [`RoomError::SlopedCeiling`] for a
 /// ceiling over the point whose shape is edited (piece A121) and whose underside is not flat and
-/// reaches below `top`, the room's own height above its base, while reaching above the base; or
-/// whose layers or underside do not read.
+/// reaches below `top`, the room's own height above its base, while reaching above the base, and
+/// [`RoomError::UnreadableCeiling`] for an edited ceiling over the point whose place, type's layers
+/// do not read.
 #[allow(
     clippy::too_many_arguments,
     reason = "a room's point and level, the state it is read at, and the tools' room bounding defaults"
@@ -1131,60 +1132,60 @@ pub async fn ceiling_height<R: Reader>(
         if level_of(&ceiling).as_ref() != Some(level) {
             continue;
         }
-        let Ok(boundary) = ceiling_boundary(&ceiling.recipe) else {
+        // A ceiling whose recipe does not read has no outline to say it is over the room's point,
+        // and is passed over.
+        let Ok(shape) = ceiling_shape_of(&ceiling.recipe) else {
             continue;
         };
-        if !contains(&boundary, point) {
+        if !contains(shape.boundary(), point) {
             continue;
         }
         let bounding = bounding_at(reader, project, document, &ceiling, at, bounds).await?;
         if !bounding.is_some_and(|setting| setting.bounds) {
             continue;
         }
-        let Ok(placed) = levels::placed(reader, project, document, &ceiling, at).await? else {
-            continue;
-        };
-        // A ceiling whose shape is edited (piece A121) has no one height. Over the whole ceiling (the
-        // room's outline is found after this cap, so it is not known here) its underside runs from
-        // `low` to `high` about its tie: wholly at or above the room's top it caps nothing and the
-        // room builds as it did; wholly at or below the room's base it is not over the room and is
-        // passed over; flat (one height) it caps at that height, exactly; otherwise it reaches
-        // below the room's top at some place above the base and is refused by name, never capped
-        // at its tie's height. An edited ceiling whose layers or underside do not read is refused
-        // the same way: a room never builds uncapped under an edited ceiling that could not be read.
-        let edited = ceiling_shape_of(&ceiling.recipe)
-            .ok()
-            .filter(|s| s.edits().is_some());
-        let sloped = || RoomError::SlopedCeiling {
-            ceiling: ceiling.name.clone(),
-        };
-        let Some(under) = placed.underside() else {
-            // Its type's layers do not read, so its exposed face is not known: a ceiling that does
-            // not build is passed over, but an edited one is refused, never built under uncapped.
-            if edited.is_some() {
-                return Ok(Err(sloped()));
-            }
-            continue;
-        };
-        let height = if let Some(shape) = edited {
-            let Some(layers) =
-                levels::ceiling_layers(reader, project, document, &ceiling, at).await?
-            else {
-                return Ok(Err(sloped()));
+        let placed = levels::placed(reader, project, document, &ceiling, at).await?;
+        // A ceiling whose shape is edited (piece A121, its recipe's version) has no one height.
+        // Over the whole ceiling (the room's outline is found after this cap, so it is not known
+        // here) its underside runs from `lowest` to `highest`: wholly at or above the room's top it
+        // caps nothing and the room builds as it did; wholly at or below the room's base it is not
+        // over the room and is passed over; flat (one height) it caps at that height, exactly;
+        // otherwise it reaches below the room's top at some place above the base and the room is
+        // refused by name, never capped at its tie's height. An edited ceiling that does not read
+        // (its place or its type's layers) is refused by name too: a room never builds
+        // uncapped under an edited ceiling that could not be read. A ceiling that is not edited
+        // and does not read is passed over, as a wall that does not build is.
+        let height = if ceiling.recipe.op_version == construct_slabs::EDITED_VERSION {
+            let range = match &placed {
+                Ok(placed) => levels::ceiling_underside(
+                    reader, project, document, &ceiling, &shape, placed, at,
+                )
+                .await?
+                .map_err(str::to_owned),
+                Err(failure) => Err(format!("its place ({})", failure.message)),
             };
-            let Ok(Some((low, high))) = underside_range(&shape, &layers) else {
-                return Ok(Err(sloped()));
+            let (lowest, highest) = match range {
+                Ok(range) => range,
+                Err(what) => {
+                    return Ok(Err(RoomError::UnreadableCeiling {
+                        ceiling: ceiling.name.clone(),
+                        what,
+                    }));
+                }
             };
-            let lowest = under.steps().saturating_add(low.steps());
-            let highest = under.steps().saturating_add(high.steps());
             if lowest >= base.steps().saturating_add(top.steps()) || highest <= base.steps() {
                 continue;
             }
-            if low != high {
-                return Ok(Err(sloped()));
+            if lowest != highest {
+                return Ok(Err(RoomError::SlopedCeiling {
+                    ceiling: ceiling.name.clone(),
+                }));
             }
             lowest.checked_sub(base.steps()).filter(|h| *h > 0)
         } else {
+            let Some(under) = placed.ok().and_then(|placed| placed.underside()) else {
+                continue;
+            };
             under.steps().checked_sub(base.steps()).filter(|h| *h > 0)
         };
         let Some(height) = height else {

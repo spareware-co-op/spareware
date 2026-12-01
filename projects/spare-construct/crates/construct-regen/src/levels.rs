@@ -242,6 +242,42 @@ pub async fn ceiling_layers<R: Reader>(
     Ok(construct_slabs::slab_layers_of(&ty).ok())
 }
 
+/// A shape-edited ceiling's underside, `at` that state, as `placed` has it: its lowest and its
+/// highest point, in steps above the project's zero (its tie's exposed face and the range its edits
+/// give, [`construct_slabs::underside_range`]) of `shape`, which `element`'s recipe gave. The inner
+/// error says what did not read: its type's layers (which also give the exposed face its place), or
+/// the range itself, which for a shape and layers that read is only a sum that does not fit a
+/// length.
+///
+/// # Errors
+/// A [`StoreError`] when the store fails.
+pub async fn ceiling_underside<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    document: &Id,
+    element: &Element,
+    shape: &construct_slabs::Shape,
+    placed: &Placed,
+    at: At,
+) -> Result<Result<(i64, i64), &'static str>, StoreError> {
+    let (Some(layers), Some(under)) = (
+        ceiling_layers(reader, project, document, element, at).await?,
+        placed.underside(),
+    ) else {
+        return Ok(Err("its type's layers"));
+    };
+    Ok(construct_slabs::underside_range(shape, &layers)
+        .ok()
+        .flatten()
+        .map(|(low, high)| {
+            (
+                under.steps().saturating_add(low.steps()),
+                under.steps().saturating_add(high.steps()),
+            )
+        })
+        .ok_or("its underside"))
+}
+
 /// A ceiling's tie is its exposed face, and the builders put a slab's upper face at its element's
 /// elevation: lift `placed.elevation` by the total thickness of the ceiling's type, kept in
 /// `placed.rise`. A type that does not read leaves it where it is; building says why.
