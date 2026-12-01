@@ -4,6 +4,7 @@
 
 pub mod backup;
 pub mod directory;
+pub mod fills;
 pub mod fonts;
 pub mod geometry;
 pub mod http;

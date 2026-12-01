@@ -1159,6 +1159,7 @@ name = "construct-styles"
 version = "0.0.0"
 dependencies = [
  "construct-categories",
+ "construct-params",
  "serde",
  "serde_json",
 ]

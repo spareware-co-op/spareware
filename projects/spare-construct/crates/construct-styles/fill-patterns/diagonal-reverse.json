@@ -1,0 +1,8 @@
+{
+  "id": 3,
+  "name": "diagonal reverse",
+  "pen": 1,
+  "drafting": [
+    {"direction": [1,-1], "origin": [0,0], "shift": 0, "offset": 2000, "marks": []}
+  ]
+}

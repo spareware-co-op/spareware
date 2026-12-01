@@ -76,6 +76,23 @@ pub enum StyleError {
     TooManySegments,
     /// No more pattern IDs can be given out.
     IdsExhausted,
+    /// A fill length outside what is stored: between minus one metre and one metre for a printed
+    /// length, one kilometre for a model length.
+    BadFillLength {
+        /// What was given, in the pattern kind's own whole units.
+        units: i64,
+    },
+    /// A line family that cannot be drawn, in words.
+    BadFillFamily(String),
+    /// No fill pattern has this ID.
+    NoSuchFill {
+        /// The ID asked for.
+        id: u32,
+    },
+    /// A changed pattern would be of the other kind.
+    FillKindChanged,
+    /// More patterns than the project may add.
+    TooManyPatterns,
     /// The stored form is not a valid table: the reason as the JSON reader gave it.
     Format(String),
     /// The stored form is of a version this reader does not know.
@@ -133,6 +150,15 @@ impl fmt::Display for StyleError {
             Self::ZeroCycle => f.write_str("a pattern's cycle must have a length above zero"),
             Self::TooManySegments => f.write_str("too many segments in a pattern"),
             Self::IdsExhausted => f.write_str("no more pattern IDs"),
+            Self::BadFillLength { units } => {
+                write!(f, "a fill length of {units} is outside what is stored")
+            }
+            Self::BadFillFamily(why) => write!(f, "a line family cannot be drawn: {why}"),
+            Self::NoSuchFill { id } => write!(f, "there is no fill pattern {id}"),
+            Self::FillKindChanged => {
+                f.write_str("a fill pattern cannot change between drafting and model")
+            }
+            Self::TooManyPatterns => f.write_str("too many fill patterns"),
             Self::Format(why) => write!(f, "not a valid stored form: {why}"),
             Self::Version { found } => write!(f, "stored form version {found} is not known"),
             Self::NotCanonical => f.write_str("the stored form is not spelt the way it is written"),

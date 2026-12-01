@@ -25,7 +25,7 @@ use construct_params::Length;
 use construct_phases::{OptionRef, PhaseError};
 use construct_regen::regenerator::Regenerator;
 use construct_regen::stand_in::Boxes;
-use construct_styles::{Colour, Edge, LineStyles, ObjectStyles};
+use construct_styles::{Colour, Edge, FillKind, FillPatternTable, LineStyles, ObjectStyles};
 use construct_views::{DetailLevel, Origin, Scale, Side, View, ViewError, ViewKind};
 use kit_core::Id;
 use kit_ops::{Decider, Edit, Question};
@@ -1283,7 +1283,15 @@ async fn a_rule_that_is_not_allowed_is_refused_in_words_and_changes_nothing() {
         (
             "view.graphics.set",
             rule("V-g", WALLS, "cut", tartan),
-            ViewError::NoSuchFill("tartan".to_owned()).to_string(),
+            ViewError::NoSuchFill {
+                name: "tartan".to_owned(),
+                available: FillPatternTable::default_metric()
+                    .names(FillKind::Drafting)
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect(),
+            }
+            .to_string(),
         ),
         (
             "view.graphics.set",

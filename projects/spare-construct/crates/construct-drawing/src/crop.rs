@@ -28,7 +28,7 @@
 use crate::DrawingError;
 use crate::drawing::{Shape, ViewPoint};
 use crate::overlay::Window;
-use crate::picture::{Hatch, Picture, Stroke};
+use crate::picture::{Hatch, Picture, Solid, Stroke};
 
 /// `picture` kept to the inside of the crop outline through `outline` (its corners in order, the
 /// last joined to the first, either way round).
@@ -76,8 +76,23 @@ pub fn clip(picture: &Picture, outline: &[ViewPoint]) -> Result<Picture, Drawing
             },
         }
     }
+    // A solid fill is an area, which this module cannot cut exactly: it is kept whole and carries
+    // the crop outline, and the output draws it inside that outline.
+    let mut solids = Vec::with_capacity(picture.solids.len());
+    for solid in &picture.solids {
+        if solid.crop.is_some() {
+            return Err(DrawingError::Crop(
+                "a solid fill cropped twice cannot be cut exactly".to_owned(),
+            ));
+        }
+        solids.push(Solid {
+            crop: Some(outline.to_vec()),
+            ..solid.clone()
+        });
+    }
     Ok(Picture {
         scale: picture.scale,
+        solids,
         hatches,
         strokes,
         // What a view lays over its model (its detail items) is the caller's and is not cut: the

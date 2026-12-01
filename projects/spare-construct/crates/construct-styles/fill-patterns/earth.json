@@ -1,0 +1,9 @@
+{
+  "id": 11,
+  "name": "earth",
+  "pen": 1,
+  "drafting": [
+    {"direction": [1,-1], "origin": [0,0], "shift": 0, "offset": 3000, "marks": []},
+    {"direction": [1,1], "origin": [0,0], "shift": 0, "offset": -6000, "marks": []}
+  ]
+}

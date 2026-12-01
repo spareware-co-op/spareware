@@ -113,7 +113,9 @@ use construct_params::{Length, Units, Value};
 use construct_phases::{DesignOptions, ElementStaging, PhaseList, ViewSettings};
 use construct_regen::levels::read_levels;
 use construct_regen::parameters as records;
-use construct_styles::{Colour, Edge, LineStyles, ObjectStyles, PatternId};
+use construct_styles::{
+    Colour, Edge, FillKind, FillPatternTable, LineStyles, ObjectStyles, PatternId,
+};
 /// A part of a style an override or a filter gives an element: the server draws with it.
 pub use construct_views::ElementStyle;
 use construct_views::{
@@ -456,6 +458,7 @@ pub struct World {
     views: Views,
     templates: ViewTemplates,
     lines: LineStyles,
+    fills: FillPatternTable,
     objects: ObjectStyles,
 }
 
@@ -500,6 +503,12 @@ impl World {
     #[must_use]
     pub fn line_styles(&self) -> &LineStyles {
         &self.lines
+    }
+
+    /// The project's fill patterns a rule's fill is checked against.
+    #[must_use]
+    pub fn fill_patterns(&self) -> &FillPatternTable {
+        &self.fills
     }
 
     /// The project's object styles: what a view with no rule for a category looks like.
@@ -552,6 +561,7 @@ pub async fn read_world<R: Reader>(
         // Interim: a document stores no pens, patterns or object styles yet, so every document has
         // our defaults. The job that stores them through the log replaces these two lines.
         lines: LineStyles::default_metric(),
+        fills: FillPatternTable::default_metric(),
         objects: ObjectStyles::default_metric(),
     }))
 }
@@ -2089,7 +2099,7 @@ pub(super) fn graphics_set(args: &Args, world: &World, view: &View) -> Result<Vi
     let style = style_over(look_now(world, view, category, edge)?, named)?;
     let graphics = view.graphics().with_style(category, edge, style);
     graphics
-        .check(view.kind(), &world.categories, &world.lines)
+        .check(view.kind(), &world.categories, &world.lines, &world.fills)
         .map_err(|e| e.to_string())?;
     Ok(view.clone().with_graphics(graphics))
 }
@@ -2233,7 +2243,7 @@ pub struct GraphicsListing {
     /// The line patterns.
     pub line_patterns: Vec<PatternSummary>,
     /// The fill patterns a cut may be given.
-    pub fill_patterns: Vec<&'static str>,
+    pub fill_patterns: Vec<String>,
     /// The categories (and subcategories) the view does not draw, by number.
     pub hidden: Vec<u32>,
 }
@@ -2365,7 +2375,7 @@ pub fn graphics_of(world: &World, id: &Id) -> Option<GraphicsListing> {
         pens: shared.pens,
         annotation_pens: shared.annotation_pens,
         line_patterns: shared.line_patterns,
-        fill_patterns: construct_views::FILL_PATTERNS.to_vec(),
+        fill_patterns: drafting_fills(world),
         hidden: shared.hidden,
     })
 }
@@ -2387,7 +2397,7 @@ pub struct TemplateGraphics {
     /// The line patterns.
     pub line_patterns: Vec<PatternSummary>,
     /// The fill patterns a cut may be given.
-    pub fill_patterns: Vec<&'static str>,
+    pub fill_patterns: Vec<String>,
     /// The categories (and subcategories) the template does not draw, by number.
     pub hidden: Vec<u32>,
 }
@@ -2420,7 +2430,7 @@ pub fn template_graphics_of(world: &World, id: &Id) -> Option<TemplateGraphics> 
         pens: shared.pens,
         annotation_pens: shared.annotation_pens,
         line_patterns: shared.line_patterns,
-        fill_patterns: construct_views::FILL_PATTERNS.to_vec(),
+        fill_patterns: drafting_fills(world),
         hidden: shared.hidden,
     })
 }
@@ -2630,4 +2640,15 @@ pub async fn undo_rules<T: Txn>(
         }
     }
     Ok(Ok(()))
+}
+
+/// The names of the drafting fill patterns a cut's rule may name, in order of name: the project's
+/// fill patterns of that kind.
+fn drafting_fills(world: &World) -> Vec<String> {
+    world
+        .fills
+        .names(FillKind::Drafting)
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
 }
