@@ -11588,8 +11588,10 @@ const wrClaimsReads = await wrReadsNow();
 const wrClaimsBefore = await wrAnswers('arch-model/claims');
 wrReleaseClaims();
 await wrAnswered('arch-model/claims', wrClaimsBefore);
-const wrGoneOn = (await wrReadsSince(wrClaimsReads)).filter((path) => path.includes('/models/arch-model/'));
-check(wrGoneOn.length === 0, `once its claims come, the overtaken Arch opening reads nothing more: not its links, nor what follows them (${wrGoneOn.join(' ')})`);
+// Of any model: what it reads next it asks under the model open by then (its links read names the
+// Interiors model), and Anna's page, settled on the Interiors model, asks nothing of its own here.
+const wrGoneOn = await wrReadsSince(wrClaimsReads);
+check(wrGoneOn.length === 0, `once its claims come, the overtaken Arch opening reads nothing more: not links, nor what follows them (${wrGoneOn.join(' ')})`);
 await wrSettled();
 check(wrOther === 2, `the failures on the Arch model are not held against the next: its read is tried once more (${wrOther} asks)`);
 const wrNow = await anna.evaluate(() => ({
@@ -12232,6 +12234,9 @@ for (const tool of ['floor', 'roof']) {
   await laOpenModel(la, 'arch-model');
   check(await la.evaluate((t) => S.tool === t, tool), `the ${tool} tool is still the one in use`);
   check(await laHasOpen(la, `${tool}Types.key`), `opened again, the ${tool} tool has the Arch model's ${tool} types`);
+  // The plan, and with it the hint, is drawn again once the opening is over: until then it is the package's.
+  const named = `${tool[0].toUpperCase()}${tool.slice(1)}:`;
+  await la.waitForFunction((n) => document.querySelector('#hint')?.textContent.startsWith(n), named, { timeout: 15000 });
   const hint = await la.locator('#hint').textContent();
   check(!hint.includes('Enter to make'), `the ${tool} sketch of the earlier opening is gone (the hint says "${hint}")`);
   await la.evaluate(() => document.activeElement?.blur());
