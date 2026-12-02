@@ -61,6 +61,7 @@ window.spare = C; // the browser test reads this
 C.longTasks = []; // stretches the main thread was held for 50 ms or more: { at, ms }
 C.doing = []; // named stretches of this page's own work, 2 ms or more: { what, at, ms }
 C.asking = []; // what it asked the server for: { path, at, ms }
+C.frames = []; // frames that took 50 ms or more to be drawn: { at, ms, render, layout }
 try {
   new PerformanceObserver((list) => {
     for (const task of list.getEntries()) {
@@ -69,6 +70,20 @@ try {
   }).observe({ type: 'longtask', buffered: true });
 } catch {
   // A browser without long-task reports just has none.
+}
+try {
+  new PerformanceObserver((list) => {
+    for (const frame of list.getEntries()) {
+      C.frames.push({
+        at: Math.round(performance.timeOrigin + frame.startTime),
+        ms: Math.round(frame.duration),
+        render: Math.round(frame.renderStart - frame.startTime), // from the frame's start to its drawing step
+        layout: Math.round(frame.styleAndLayoutStart - frame.startTime),
+      });
+    }
+  }).observe({ type: 'long-animation-frame', buffered: true });
+} catch {
+  // A browser without long-frame reports just has none.
 }
 /** Runs `work` and notes how long it held the page, if it did for 2 ms or more. */
 function spent(what, work) {
@@ -84,6 +99,7 @@ function spent(what, work) {
 C.busyIn = (from, to) => ({
   longTasks: C.longTasks.filter((t) => t.at + t.ms >= from && t.at <= to),
   doing: C.doing.filter((d) => d.at + d.ms >= from && d.at <= to),
+  frames: C.frames.filter((f) => f.at + f.ms >= from && f.at <= to),
   asking: C.asking.filter((a) => a.at + a.ms >= from && a.at <= to),
 });
 
