@@ -219,8 +219,11 @@ export function missingCovers(sections, exists) {
 // first), as [{ name, dir, deps: [dir] }] with folders from the repository's root: the crates a crate
 // builds with (its dependencies with a path, its build-dependencies too, not its dev-dependencies).
 // With `dev` (for the Rust tests' plan, rust_targets.mjs), each also has devDeps (the crates its
-// tests build with: its dev-dependencies with a path) and buildScript (its build script's file, or
-// null).
+// tests build with: its dev-dependencies with a path), buildScript (its build script's file, or
+// null), edges (each dependency with a path, of any kind, as { dir, name: the name the crate calls
+// it by, kind, features: the features it asks for, defaults: whether it asks for the default ones,
+// optional: whether it is an optional dependency })
+// and features (its own [features] table).
 export function cratesFromMetadata(lines, { dev = false } = {}) {
   const metas = lines.filter((l) => l.trim()).map((l) => JSON.parse(l));
   if (!metas.length) throw new Error('FAILED: no cargo metadata');
@@ -241,6 +244,17 @@ export function cratesFromMetadata(lines, { dev = false } = {}) {
         crate.devDeps = [...new Set(p.dependencies.filter((d) => d.path && d.kind === 'dev').map((d) => rel(d.path)))];
         const build = (p.targets ?? []).find((t) => t.kind.includes('custom-build'));
         crate.buildScript = build ? relFile(build.src_path) : null;
+        crate.edges = p.dependencies
+          .filter((d) => d.path)
+          .map((d) => ({
+            dir: rel(d.path),
+            name: d.rename ?? d.name,
+            kind: d.kind ?? 'normal',
+            features: d.features ?? [],
+            defaults: d.uses_default_features !== false,
+            optional: d.optional === true,
+          }));
+        crate.features = p.features ?? {};
       }
       crates.set(dir, crate);
     }

@@ -9,8 +9,9 @@ name: Construct server
 # The two-browser test runs from the first section a change reaches to its end: the jobs
 # `sections-plan` and `sections` at the foot of this file say how. The Rust jobs run the clippy and
 # tests of the crates a change reaches, and only those: the job `rust-plan` says how. On a pull
-# request every job runs on what its change reaches; on main, after a landing, only the browser
-# sections the landing reaches run (and save the states they leave), as they would on a pull request.
+# request every job runs on what its change reaches. On main, after a landing, every Rust job runs on
+# every crate, and the browser sections the landing reaches run (and save the states they leave), as
+# they would on a pull request.
 
 on:
   pull_request:
@@ -57,8 +58,9 @@ on:
       - "design/vendor/**"
       - ".github/workflows/construct-server.yml"
 
-  # On main only the browser sections the landing reaches run, to save the states they leave; every
-  # other job runs on pull requests only (each has `if: github.event_name == 'pull_request'`).
+  # On main every Rust job runs on every crate (the job `rust-plan` chooses everything on a push), and
+  # the browser sections the landing reaches run, to save the states they leave; every other job runs
+  # on pull requests only (each has `if: github.event_name == 'pull_request'`).
   push:
     branches: [main]
     paths:
@@ -118,17 +120,18 @@ jobs:
   # Which crates' clippy and tests a pull request runs: those its change reaches, chosen by
   # tests/browser/rust_targets.mjs (its top says how; the job's summary says why each crate was
   # chosen). A change reaches the crate whose folder holds the file, or that compiles it in or reads
-  # it as it runs, and every crate that depends on that one (cargo metadata), at any depth; a crate
-  # whose tests use a reached crate runs its tests too. What every crate is built with (a workspace's
-  # manifest or lock, the toolchain, a cargo or shared clippy setting, a build script, this workflow,
-  # the plan's own code), or a path this workflow runs for that no crate claims, runs every step on all
-  # its crates. The change is what the pull request's merge commit adds to the commit of the branch it
-  # lands on. Each Rust job below waits for this one and runs only the steps, and crates, it chose; a
-  # job it chose nothing for is skipped, which the gate counts as passing. The plan's own tests run
-  # first, on the real crates and sources.
+  # it as it runs, or that a clippy, rustfmt or toolchain setting above it sets, and every crate that
+  # depends on that one (cargo metadata), at any depth; a crate whose tests use a reached crate runs
+  # its tests too, and a crate that switches on a feature the chosen crates' build would leave off
+  # joins them. What every crate is built with (a workspace's manifest or lock, the toolchain, a cargo
+  # setting, a build script, this workflow, the plan's own code), a path the plan cannot place, or a
+  # path this workflow runs for that no crate claims, runs every step on all its crates. The change is
+  # what the pull request's merge commit adds to the commit of the branch it lands on (`git diff -z`).
+  # A push to main runs every step on all its crates. Each Rust job below waits for this one and runs
+  # only the steps, and crates, it chose; a job it chose nothing for is skipped, which the gate counts
+  # as passing. The plan's own tests run first, on the real crates and sources.
   rust-plan:
     name: Rust tests, the crates this change reaches
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -164,9 +167,17 @@ jobs:
         id: plan
         run: |
           set -euo pipefail
-          test "$(git rev-list --parents -n 1 HEAD | wc -w)" = 3
-          git diff --name-only --no-renames HEAD^1 HEAD >"$RUNNER_TEMP/changed.txt"
-          node rust_targets.mjs --changed "$RUNNER_TEMP/changed.txt" --metadata "$RUNNER_TEMP/metadata.jsonl" \
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            test "$(git rev-list --parents -n 1 HEAD | wc -w)" = 3
+            set -- --base HEAD^1 --head HEAD
+          elif [ "$GITHUB_EVENT_NAME" = push ]; then
+            set -- --everything "a push to main runs every crate's clippy and tests"
+          else
+            # Run by hand: the browser sections only, as before.
+            : >"$RUNNER_TEMP/nothing"
+            set -- --changed "$RUNNER_TEMP/nothing"
+          fi
+          node rust_targets.mjs "$@" --metadata "$RUNNER_TEMP/metadata.jsonl" \
             --summary "$GITHUB_STEP_SUMMARY" >"$RUNNER_TEMP/plan.txt"
           cat "$RUNNER_TEMP/plan.txt"
           cat "$RUNNER_TEMP/plan.txt" >>"$GITHUB_OUTPUT"
@@ -200,7 +211,7 @@ jobs:
   crates:
     name: Construct's crates, native and for the browser
     needs: rust-plan
-    if: github.event_name == 'pull_request' && needs.rust-plan.outputs.construct != ''
+    if: needs.rust-plan.outputs.construct != ''
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -293,7 +304,7 @@ jobs:
   transport:
     name: Transport's core against the prototype's answers
     needs: rust-plan
-    if: github.event_name == 'pull_request' && needs.rust-plan.outputs.transport != ''
+    if: needs.rust-plan.outputs.transport != ''
     runs-on: ubuntu-latest
     # Its truth tests take about 40 minutes of test time in a debug build on a 3-thread machine;
     # they run in their own job so the crates job keeps its limit.
@@ -312,7 +323,7 @@ jobs:
   kernel:
     name: The server built and tested with the kernel engine
     needs: rust-plan
-    if: github.event_name == 'pull_request' && needs.rust-plan.outputs.server != ''
+    if: needs.rust-plan.outputs.server != ''
     # The server's Cargo feature `kernel` links the geometry kernel's builder with solidcore's
     # engine behind it (src/geometry.rs), chosen at run time by STACK_GEOMETRY=kernel. No other job
     # builds it, so these are its checks: the build, clippy, and every test that needs no database
@@ -353,7 +364,7 @@ jobs:
   kernel-browser:
     name: The kernel engine builds for the browser's target
     needs: rust-plan
-    if: github.event_name == 'pull_request' && needs.rust-plan.outputs.solidcore != ''
+    if: needs.rust-plan.outputs.solidcore != ''
     # The browser's page builds shapes with construct-regen, whose kernel builder (src/kernel.rs)
     # sees only the engine seam; the crates job's check of construct-shapes and construct-wasm
     # covers that. This checks the engine that answers behind it, geom-solidcore (its own
@@ -390,7 +401,7 @@ jobs:
   checklist:
     name: The checklist on ARM Linux
     needs: rust-plan
-    if: github.event_name == 'pull_request' && (needs.rust-plan.outputs.server != '' || needs.rust-plan.outputs.services != '' || needs.rust-plan.outputs.store != '')
+    if: needs.rust-plan.outputs.server != '' || needs.rust-plan.outputs.services != '' || needs.rust-plan.outputs.store != ''
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 120
     env:
@@ -460,7 +471,7 @@ jobs:
   checklist-kernel:
     name: The checklist on ARM Linux, on the kernel engine in the server and the browser
     needs: rust-plan
-    if: github.event_name == 'pull_request' && (needs.rust-plan.outputs.server != '' || needs.rust-plan.outputs.store != '' || needs.rust-plan.outputs.shapes-kernel != '')
+    if: needs.rust-plan.outputs.server != '' || needs.rust-plan.outputs.store != '' || needs.rust-plan.outputs.shapes-kernel != ''
     # The job `checklist`'s run on one node, with the server built with its
     # `kernel` feature and run with STACK_GEOMETRY=kernel: every document is seeded on the kernel's
     # edition, and the page builds its shapes with the kernel's own package for the browser
