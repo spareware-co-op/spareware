@@ -502,6 +502,27 @@ test('what a crate brings in from outside its step switches features on too; wha
   assert.deepEqual([...on.get(at('construct-regen'))].sort(), ['default', 'server']);
 });
 
+test("a crate that joins a later step and is a crate of an earlier one grows that step's build: the steps are gone round again", () => {
+  // Made-up steps: `early` holds construct-transport too, and none of the change's crates. A change to
+  // construct-cli: construct-transport joins `late` (it switches on regen's `server`, which
+  // construct-cli's build leaves off); chosen in `early` then, its build compiles kit-accounts, whose
+  // `a` construct-doorgen switches on, so construct-doorgen joins `early` in the second round.
+  const graph = withEdges((g) => {
+    g.get('construct-regen').features = { server: [] };
+    g.get('construct-transport').edges.push(edge('construct-regen', { features: ['server'] }));
+    g.get('construct-transport').deps.push('projects/kit/services/accounts/');
+    g.get('kit-accounts').features = { a: [] };
+    g.get('construct-doorgen').edges.push(edge('projects/kit/services/accounts/', { name: 'kit-accounts', features: ['a'] }));
+  });
+  const steps = {
+    early: (c) => ['construct-doorgen', 'construct-styles', 'construct-transport'].includes(c.name),
+    late: (c) => ['construct-cli', 'construct-transport'].includes(c.name),
+  };
+  const r = mod.plan([`${C}crates/construct-cli/src/main.rs`], { crates: graph, steps });
+  assert.deepEqual(r.steps, { early: ['construct-doorgen', 'construct-transport'], late: ['construct-cli', 'construct-transport'] });
+  assert.deepEqual(r.why.get(at('construct-doorgen')), ["it switches on the feature a of kit-accounts, which the chosen crates' build leaves off"]);
+});
+
 test('what Rust code reads as it runs reaches the crate that reads it', () => {
   const register = JSON.stringify({
     programs: [

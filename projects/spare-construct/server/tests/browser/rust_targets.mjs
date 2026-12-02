@@ -512,10 +512,11 @@ export function changedFiles(base, head, cwd = root) {
 
 // The plan for the changed paths, as { everything: [why], why: Map(crate folder => [why]), steps:
 // { step: [crate name] } }. `context` holds the crates (cratesFromMetadata with `dev`), what they
-// compile in (compiledIn), READS (readsOf) and the workflow's paths (a matcher); `all`, a reason to run
-// every step on all its crates whatever changed. See the header for the rules.
+// compile in (compiledIn), READS (readsOf), the workflow's paths (a matcher) and the steps (STEPS, or
+// made-up ones in a test); `all`, a reason to run every step on all its crates whatever changed. See
+// the header for the rules.
 export function plan(changed, context, { all } = {}) {
-  const { crates, compiled = { files: {}, folders: [] }, reads = [], inWorkflow = () => true } = context;
+  const { crates, compiled = { files: {}, folders: [] }, reads = [], inWorkflow = () => true, steps: stepsOf = STEPS } = context;
   const byDir = new Map(crates.map((c) => [c.dir, c]));
   const nameOf = (dir) => byDir.get(dir)?.name ?? dir;
   const holding = holdingOf(crates);
@@ -577,11 +578,13 @@ export function plan(changed, context, { all } = {}) {
     const used = (c.devDeps ?? []).filter((d) => reachedNow.has(d));
     if (used.length) note(c.dir, `its tests use ${used.map(nameOf).join(', ')}`);
   }
-  // A step's crates that switch on a feature its build would leave off join it.
+  // A step's crates that switch on a feature its build would leave off join it; round the steps again
+  // while any crate joins, since a crate that joins a later step may be a crate of an earlier one too
+  // (construct-transport is in the steps construct and transport), whose build then grows.
   if (!everything.length) {
     for (let grew = true; grew; ) {
       grew = false;
-      for (const [step, matches] of Object.entries(STEPS)) {
+      for (const [step, matches] of Object.entries(stepsOf)) {
         const universe = crates.filter(matches);
         const chosen = universe.filter((c) => why.has(c.dir)).map((c) => c.dir);
         if (!chosen.length) continue;
@@ -593,7 +596,7 @@ export function plan(changed, context, { all } = {}) {
     }
   }
   const steps = {};
-  for (const [step, matches] of Object.entries(STEPS)) {
+  for (const [step, matches] of Object.entries(stepsOf)) {
     steps[step] = crates
       .filter((c) => matches(c) && (everything.length > 0 || why.has(c.dir)))
       .map((c) => c.name)
