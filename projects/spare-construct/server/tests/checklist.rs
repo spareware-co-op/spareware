@@ -498,6 +498,17 @@ async fn one_signs_in_and_lands_in_their_hub(base: &str) {
         status == StatusCode::UNAUTHORIZED,
         "nothing opens without signing in",
     );
+    // The routes of a model's versions are part of the server's routes (src/http.rs merges
+    // src/version_routes.rs): without signing in each is turned back at the door, and none is "not
+    // found". A server whose routes were empty would answer 404 to this, as to every page.
+    for path in ["versions", "versions/1/file", "versions/1/parameters/D-101"] {
+        let url = format!("{base}/api/projects/example-1/models/arch-model/{path}");
+        let (status, answer) = stranger.get(url).await;
+        check(
+            status == StatusCode::UNAUTHORIZED && answer["error"] == "Please sign in.",
+            &format!("without signing in, /{path} of a model is turned back, not found"),
+        );
+    }
 }
 
 async fn two_switches_hubs(base: &str) {
