@@ -337,7 +337,9 @@ export async function runSections(testUrl) {
         fs.writeFileSync(path.join(folder, 'vars.json'), JSON.stringify(vars));
         const shown = {};
         for (const [who, page] of Object.entries(pages())) {
-          if (!page || page.isClosed()) continue; // a page a run started later never signed in, or one closed
+          // A page a started run never opened (signed in before the start, and used by no section
+          // it runs) is undefined here; one closed since shows nothing.
+          if (!page || page.isClosed()) continue;
           shown[who] = await page.evaluate(() => ({ openView: window.spare.openView, screen: S.screen, view: S.view }));
         }
         fs.writeFileSync(path.join(folder, 'pages.json'), JSON.stringify(shown));
