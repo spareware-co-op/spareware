@@ -44,6 +44,28 @@ const CHECKPOINT_BODIES: usize = 256;
 /// How long to wait after the store fails.
 const BACK_OFF: Duration = Duration::from_secs(1);
 
+/// How much of a project's versions the keeper writes in one turn: `batches` transactions of
+/// `batch` entries of the log each. A project whose log has none of its versions written yet (every
+/// project that was in use before versions) is not folded whole in one turn, which would hold the
+/// shapes up for as long as that takes: the keeper does a part, then its other work, then the next
+/// part.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VersionSteps {
+    /// Entries of the log read in each transaction.
+    pub batch: u64,
+    /// Transactions in one turn.
+    pub batches: usize,
+}
+
+impl Default for VersionSteps {
+    fn default() -> Self {
+        Self {
+            batch: construct_api::cloud::versions::BATCH,
+            batches: 4,
+        }
+    }
+}
+
 /// A new client, for what the server itself writes to a log.
 #[must_use]
 pub fn fresh_client(now_ms: u64) -> Id {
@@ -79,6 +101,7 @@ struct Keeper<K: Kv, F: FileStore, C: Commands<K>> {
     project: Id,
     client: Id,
     counter: u64,
+    steps: VersionSteps,
 }
 
 impl<K: Kv, F: FileStore, C: Commands<K>> Keeper<K, F, C> {
@@ -130,12 +153,25 @@ impl<K: Kv, F: FileStore, C: Commands<K>> Keeper<K, F, C> {
 
     /// Writes down the versions the new entries make. A reader of the versions writes nothing, so
     /// what is written of them is written here, as entries are ordered (construct-api's
-    /// `cloud::versions`), after the shapes, which are the keeper's first work. A failure is logged
-    /// and tried again at the next entry: the versions are made of the log, and a list does not
-    /// wait for them.
-    async fn write_versions(&self) {
-        if let Err(e) = construct_api::cloud::versions::catch_up(&self.kv, &self.project).await {
-            tracing::warn!("versions of {}: {e}", self.project);
+    /// `cloud::versions`), after the shapes, which are the keeper's first work. A part of what is
+    /// not written ([`VersionSteps`]) is written in a turn; whether all of it is. A failure is
+    /// logged and tried again at the next entry (and so counts as all written: the versions are
+    /// made of the log, and a list does not wait for them).
+    async fn write_versions(&self) -> bool {
+        let steps = self.steps;
+        match construct_api::cloud::versions::catch_up_within(
+            &self.kv,
+            &self.project,
+            steps.batch,
+            steps.batches,
+        )
+        .await
+        {
+            Ok(written) => written,
+            Err(e) => {
+                tracing::warn!("versions of {}: {e}", self.project);
+                true
+            }
         }
     }
 
@@ -172,10 +208,14 @@ impl<K: Kv, F: FileStore, C: Commands<K>> Keeper<K, F, C> {
         loop {
             let turned = self.turn(&mut waiting, &mut sent).await;
             // The versions are made of the log alone, so a shape that would not rebuild does not hold them up.
-            self.write_versions().await;
+            let written = self.write_versions().await;
             if let Err(e) = turned {
                 tracing::warn!("regenerating {}: {e}", self.project);
                 tokio::time::sleep(BACK_OFF).await;
+                continue;
+            }
+            // Versions still to be written: another turn at once, which is the shapes again first.
+            if !written {
                 continue;
             }
             let due = !waiting.bodies.is_empty();
@@ -198,6 +238,7 @@ pub fn keep_up<K: Kv, F: FileStore, C: Commands<K>>(
     orderers: Arc<Orderers<K, C>>,
     clock: Arc<dyn Clock>,
     project: Id,
+    steps: VersionSteps,
 ) {
     let client = fresh_client(clock.now_ms());
     let keeper = Keeper {
@@ -208,6 +249,7 @@ pub fn keep_up<K: Kv, F: FileStore, C: Commands<K>>(
         project,
         client,
         counter: 0,
+        steps,
     };
     tokio::spawn(keeper.run());
 }

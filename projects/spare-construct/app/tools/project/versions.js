@@ -104,7 +104,7 @@ function formHtml() {
   html += `<label class="small">After <input class="inp" type="number" min="0" max="10000" step="1" data-key="version-count" value="${esc(settings?.count ?? '')}" aria-label="Edits between automatic versions"${off}> edits</label>`;
   html += `<label class="small">or <input class="inp" type="number" min="0" max="1440" step="1" data-key="version-gap" value="${esc(settings?.gap_minutes ?? '')}" aria-label="Quiet minutes before an automatic version"${off}> quiet minutes</label>`;
   html += `<button class="btn sm" data-act="stackversionsettings" data-key="version-settings"${off}>Set</button></div>`;
-  html += '<p class="small faint">The same for every model of the project. 0 turns a rule off.</p>';
+  html += '<p class="small faint">These are for this model only. 0 turns a rule off.</p>';
   html += '<div data-versions-problem="settings"></div>';
   html += '<h3 class="mt2">Versions</h3><div data-versions-list></div>';
   return html;

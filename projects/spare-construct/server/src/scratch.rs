@@ -22,6 +22,13 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 type Rows = BTreeMap<String, Vec<u8>>;
 
+/// What one entry of a map of text to bytes costs besides the room its key and value were
+/// allocated: the key's and value's own headers (24 bytes each), the map's node it sits in (a
+/// node holds 11 entries and is between a half and all full), and what the allocator keeps for
+/// each of the two allocations. The test in `tests/as_of_size.rs` measures a real rebuild against
+/// the size it is given here, so a figure too low for it fails there.
+pub const ENTRY_COST: usize = 160;
+
 /// Every pair from `from` up to, and not including, `to`, in key order.
 fn between(rows: &Rows, from: &str, to: &str) -> Vec<Pair> {
     if from >= to {
@@ -53,12 +60,16 @@ impl Scratch {
         self.rows.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// How many bytes the keys and values hold: what the store costs in memory, which the cache of
-    /// rebuilt points keeps within a size ([`crate::as_of::KEEP_BYTES`]).
+    /// What the store costs in memory, which the cache of rebuilt points keeps within a size
+    /// ([`crate::as_of::KEEP_BYTES`]): the room each key and value was allocated, and [`ENTRY_COST`]
+    /// for each entry besides.
     #[must_use]
     pub fn bytes(&self) -> usize {
         self.rows().iter().fold(0_usize, |total, (key, value)| {
-            total.saturating_add(key.len()).saturating_add(value.len())
+            total
+                .saturating_add(key.capacity())
+                .saturating_add(value.capacity())
+                .saturating_add(ENTRY_COST)
         })
     }
 }
@@ -202,11 +213,14 @@ impl ScratchFiles {
         self.files.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// How many bytes the paths and files hold.
+    /// What the paths and files cost in memory, as [`Scratch::bytes`] counts it.
     #[must_use]
     pub fn bytes(&self) -> usize {
         self.files().iter().fold(0_usize, |total, (path, bytes)| {
-            total.saturating_add(path.len()).saturating_add(bytes.len())
+            total
+                .saturating_add(path.capacity())
+                .saturating_add(bytes.capacity())
+                .saturating_add(ENTRY_COST)
         })
     }
 }
@@ -232,5 +246,207 @@ impl FileStore for ScratchFiles {
 
     fn list(&self) -> impl Future<Output = Result<Vec<String>, StoreError>> + Send {
         ready(Ok(self.files().keys().cloned().collect()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ENTRY_COST, Rows, Scratch, ScratchFiles, between, text};
+    use kit_store::{FileStore, Key, Kv, Prefix, Reader, StoreError, Txn, table_prefix};
+
+    fn key(text: &str) -> Key {
+        Key::from_stored(text.to_owned())
+    }
+
+    fn names(pairs: &[(Key, Vec<u8>)]) -> Vec<&str> {
+        pairs.iter().map(|(key, _)| key.as_str()).collect()
+    }
+
+    async fn stored(rows: &[(&str, &[u8])]) -> Scratch {
+        let scratch = Scratch::new();
+        let mut txn = scratch.begin().await.unwrap();
+        for (name, value) in rows {
+            txn.put(key(name), value.to_vec()).await.unwrap();
+        }
+        txn.commit().await.unwrap();
+        scratch
+    }
+
+    #[test]
+    fn a_range_is_the_rows_from_its_start_up_to_but_not_its_end() {
+        let rows: Rows = [("a", 1_u8), ("b", 2), ("c", 3)]
+            .into_iter()
+            .map(|(name, value)| (name.to_owned(), vec![value]))
+            .collect();
+        assert_eq!(names(&between(&rows, "a", "c")), ["a", "b"]);
+        assert_eq!(names(&between(&rows, "b", "z")), ["b", "c"]);
+        assert_eq!(names(&between(&rows, "a", "b")), ["a"]);
+        assert!(
+            between(&rows, "c", "a").is_empty(),
+            "a range that ends before it starts holds nothing"
+        );
+        assert!(
+            between(&rows, "b", "b").is_empty(),
+            "and so does one that is empty"
+        );
+    }
+
+    #[test]
+    fn a_stored_key_is_read_as_the_text_it_was() {
+        assert_eq!(text(b"p:x/log/1"), "p:x/log/1");
+        assert_eq!(text(b""), "");
+    }
+
+    #[tokio::test]
+    async fn a_snapshot_reads_what_was_committed() {
+        let scratch = stored(&[("a/t/1", b"one"), ("a/t/2", b"two"), ("a/u/1", b"other")]).await;
+        let mut view = scratch.snapshot().await.unwrap();
+        assert_eq!(
+            view.get(&key("a/t/2")).await.unwrap(),
+            Some(b"two".to_vec())
+        );
+        assert_eq!(view.get(&key("a/t/3")).await.unwrap(), None);
+        let prefix = table_prefix("a", "t", &[]);
+        let scanned = view.scan(&prefix).await.unwrap();
+        assert_eq!(names(&scanned), ["a/t/1", "a/t/2"]);
+        assert_eq!(scanned[1].1, b"two".to_vec());
+        let all = view.scan(&Prefix::everything()).await.unwrap();
+        assert_eq!(names(&all), ["a/t/1", "a/t/2", "a/u/1"]);
+        let between = view
+            .scan_between(&key("a/t/2"), &key("a/u/1"))
+            .await
+            .unwrap();
+        assert_eq!(names(&between), ["a/t/2"]);
+        assert_eq!(between[0].1, b"two".to_vec());
+        let backwards = view
+            .scan_between(&key("a/u/1"), &key("a/t/1"))
+            .await
+            .unwrap();
+        assert_eq!(names(&backwards), Vec::<&str>::new());
+    }
+
+    #[tokio::test]
+    async fn a_transaction_sees_its_own_writes_and_they_land_at_commit() {
+        let scratch = stored(&[("k/1", b"old"), ("k/2", b"two"), ("k/3", b"three")]).await;
+        let mut txn = scratch.begin().await.unwrap();
+        txn.put(key("k/1"), b"new".to_vec()).await.unwrap();
+        txn.put(key("k/4"), b"four".to_vec()).await.unwrap();
+        txn.delete(key("k/2")).await.unwrap();
+        assert_eq!(txn.get(&key("k/1")).await.unwrap(), Some(b"new".to_vec()));
+        assert_eq!(
+            txn.get(&key("k/2")).await.unwrap(),
+            None,
+            "a row it deleted is gone to it"
+        );
+        assert_eq!(txn.get(&key("k/3")).await.unwrap(), Some(b"three".to_vec()));
+        let seen = txn.scan_between(&key("k/0"), &key("k/9")).await.unwrap();
+        assert_eq!(names(&seen), ["k/1", "k/3", "k/4"]);
+        assert_eq!(seen[0].1, b"new".to_vec());
+        let by_prefix = txn.scan(&Prefix::everything()).await.unwrap();
+        assert_eq!(
+            names(&by_prefix),
+            ["k/1", "k/3", "k/4"],
+            "a scan by prefix sees them too"
+        );
+        let backwards = txn.scan_between(&key("k/4"), &key("k/1")).await.unwrap();
+        assert_eq!(names(&backwards), Vec::<&str>::new());
+        let nothing = txn.scan_between(&key("k/4"), &key("k/4")).await.unwrap();
+        assert_eq!(names(&nothing), Vec::<&str>::new());
+        let mut outside = scratch.snapshot().await.unwrap();
+        assert_eq!(
+            outside.get(&key("k/1")).await.unwrap(),
+            Some(b"old".to_vec()),
+            "nothing lands before the commit"
+        );
+        txn.commit().await.unwrap();
+        assert_eq!(
+            outside.get(&key("k/1")).await.unwrap(),
+            Some(b"new".to_vec()),
+            "and then a snapshot sees it as it stands"
+        );
+        assert_eq!(outside.get(&key("k/2")).await.unwrap(), None);
+        assert_eq!(
+            outside.get(&key("k/4")).await.unwrap(),
+            Some(b"four".to_vec())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_transaction_that_is_rolled_back_leaves_nothing() {
+        let scratch = stored(&[("k/1", b"old")]).await;
+        let mut txn = scratch.begin().await.unwrap();
+        txn.put(key("k/1"), b"new".to_vec()).await.unwrap();
+        txn.delete(key("k/9")).await.unwrap();
+        txn.rollback().await.unwrap();
+        let mut view = scratch.snapshot().await.unwrap();
+        assert_eq!(view.get(&key("k/1")).await.unwrap(), Some(b"old".to_vec()));
+    }
+
+    #[tokio::test]
+    async fn a_committed_delete_removes_the_row() {
+        let scratch = stored(&[("k/1", b"one"), ("k/2", b"two")]).await;
+        let mut txn = scratch.begin().await.unwrap();
+        txn.delete(key("k/1")).await.unwrap();
+        txn.commit().await.unwrap();
+        let mut view = scratch.snapshot().await.unwrap();
+        assert_eq!(view.get(&key("k/1")).await.unwrap(), None);
+        assert_eq!(view.get(&key("k/2")).await.unwrap(), Some(b"two".to_vec()));
+    }
+
+    #[tokio::test]
+    async fn a_store_weighs_what_it_holds_and_each_entry_besides() {
+        let empty = Scratch::new();
+        assert_eq!(empty.bytes(), 0);
+        let scratch = stored(&[("k/1", &[0_u8; 1_000]), ("k/2", &[0_u8; 3_000])]).await;
+        let held = scratch.bytes();
+        assert!(
+            held >= 4_000 + 6 + 2 * ENTRY_COST,
+            "the keys, the values and the entries are counted: {held}"
+        );
+        assert!(
+            held < 4_000 + 6 + 2 * ENTRY_COST + 2_000,
+            "and not much more: {held}"
+        );
+        let more = stored(&[
+            ("k/1", &[0_u8; 1_000]),
+            ("k/2", &[0_u8; 3_000]),
+            ("k/3", &[0_u8; 10]),
+        ])
+        .await;
+        assert!(
+            more.bytes() > held + ENTRY_COST,
+            "a third entry adds its own cost"
+        );
+    }
+
+    #[tokio::test]
+    async fn files_are_kept_listed_weighed_and_missing_ones_say_so() {
+        let files = ScratchFiles::default();
+        assert_eq!(files.bytes(), 0);
+        assert_eq!(files.list().await.unwrap(), Vec::<String>::new());
+        files.put("b/two", vec![2; 500]).await.unwrap();
+        files.put("a/one", vec![1; 1_500]).await.unwrap();
+        assert_eq!(files.get("a/one").await.unwrap(), vec![1; 1_500]);
+        assert_eq!(files.list().await.unwrap(), ["a/one", "b/two"]);
+        let held = files.bytes();
+        assert!(
+            held >= 2_000 + 10 + 2 * ENTRY_COST,
+            "paths, files and entries are counted: {held}"
+        );
+        assert!(
+            held < 2_000 + 10 + 2 * ENTRY_COST + 2_000,
+            "and not much more: {held}"
+        );
+        let missing = files.get("c/none").await;
+        assert_eq!(
+            missing,
+            Err(StoreError::Unavailable("no file c/none".to_owned()))
+        );
+        files.put("a/one", vec![9; 10]).await.unwrap();
+        assert_eq!(
+            files.get("a/one").await.unwrap(),
+            vec![9; 10],
+            "a file put again is replaced"
+        );
     }
 }

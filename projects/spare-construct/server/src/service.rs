@@ -449,6 +449,8 @@ pub struct Service<K: Kv, F: FileStore> {
     /// The few versions opened lately, rebuilt, kept so that a person looking at one asks for the
     /// model and an element's parameters without a rebuild each time.
     pub(crate) as_of: crate::as_of::Cache,
+    /// How much of a project's versions the shape keeper writes in one turn.
+    version_steps: shapes::VersionSteps,
 }
 
 impl<K: Kv, F: FileStore> Service<K, F> {
@@ -484,7 +486,17 @@ impl<K: Kv, F: FileStore> Service<K, F> {
             metrics: None,
             geometry,
             as_of: crate::as_of::Cache::default(),
+            version_steps: shapes::VersionSteps::default(),
         }
+    }
+
+    /// This service with its shape keepers writing a project's versions `steps` at a time in a
+    /// turn (the default is [`shapes::VersionSteps::default`]; a test takes small steps to cross
+    /// them with a small log).
+    #[must_use]
+    pub const fn with_version_steps(mut self, steps: shapes::VersionSteps) -> Self {
+        self.version_steps = steps;
+        self
     }
 
     /// This service with `drawer` drawing the plans people open ([`Service::plan`]).
@@ -519,6 +531,7 @@ impl<K: Kv, F: FileStore> Service<K, F> {
                 orderers,
                 self.clock.clone(),
                 project.clone(),
+                self.version_steps,
             );
         }
     }

@@ -62,7 +62,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// Entries the index reads in one transaction.
-const BATCH: u64 = 512;
+pub const BATCH: u64 = 512;
 /// Times a catch-up starts again after another writer got there first.
 const TRIES: usize = 20;
 /// How many versions a list answers with when it is not asked for another number.
@@ -244,8 +244,31 @@ pub async fn catch_up<K: Kv>(kv: &K, project: &Id) -> Result<(), StoreError> {
 ///
 /// As [`catch_up`].
 pub async fn catch_up_by<K: Kv>(kv: &K, project: &Id, batch: u64) -> Result<(), StoreError> {
-    let mut failures = 0_usize;
+    catch_up_within(kv, project, batch, usize::MAX)
+        .await
+        .map(|_| ())
+}
+
+/// [`catch_up`] for at most `batches` transactions (at least one) of `batch` entries each: a
+/// project whose log has none of its versions written yet (every project that was in use before
+/// versions) is brought up a part at a time, so whoever calls it can do its other work between
+/// the parts. Whether the rows are now up to the end of the log; `false` is not that they are
+/// not (there may be nothing more), only that it stopped at its bound: ask again.
+///
+/// # Errors
+///
+/// As [`catch_up`].
+pub async fn catch_up_within<K: Kv>(
+    kv: &K,
+    project: &Id,
+    batch: u64,
+    batches: usize,
+) -> Result<bool, StoreError> {
+    let (mut failures, mut written) = (0_usize, 0_usize);
     loop {
+        if written >= batches.max(1) {
+            return Ok(false);
+        }
         let mut txn = kv.begin().await?;
         let more = match step(&mut txn, project, batch.max(1)).await {
             Ok(more) => more,
@@ -256,10 +279,13 @@ pub async fn catch_up_by<K: Kv>(kv: &K, project: &Id, batch: u64) -> Result<(), 
         };
         if !more {
             let _ = txn.rollback().await;
-            return Ok(());
+            return Ok(true);
         }
         match txn.commit().await {
-            Ok(()) => failures = 0,
+            Ok(()) => {
+                failures = 0;
+                written = written.saturating_add(1);
+            }
             // Another server read the same entries, or the answer to a commit that landed was
             // lost: the rows are the same either way, so look again from what is stored.
             Err(e @ (StoreError::Conflict | StoreError::Undetermined(_))) => {

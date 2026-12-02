@@ -15,8 +15,8 @@
 )]
 
 use construct_api::cloud::versions::{
-    DEFAULT_PAGE, MAX_PAGE, Page, Reach, ReadError, catch_up, catch_up_by, find, find_within,
-    index_key, list, list_within, point_key, points,
+    DEFAULT_PAGE, MAX_PAGE, Page, Reach, ReadError, catch_up, catch_up_by, catch_up_within, find,
+    find_within, index_key, list, list_within, point_key, points,
 };
 use construct_api::cloud::{Access, ProjectCommands, Tools};
 use construct_model::geometry::Geometry;
@@ -27,7 +27,7 @@ use construct_versions::{Fold, Kind, Settings, Version, Why};
 use kit_core::Id;
 use kit_ops::{Decider, Edit, Question};
 use kit_store::memory::{Fault, Memory};
-use kit_store::{Kv, Prefix, Reader, Scope, StoreError, Txn, to_row};
+use kit_store::{Kv, Prefix, Reader, Scope, StoreError, Txn, read_row, to_row};
 use kit_sync::{Clock, Orderers, Reply, read_log, verify_log};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -1422,4 +1422,67 @@ async fn the_last_page_counts_the_damaged_rows_down_to_the_start_of_the_log() {
     assert_eq!(seqs(&last.versions), [made[2]]);
     assert_eq!(last.next, None);
     assert_eq!(last.skipped, 2, "both, down to the start of the log");
+}
+
+/// A catch-up with a bound writes a part of what is unwritten and says whether that was all: a part
+/// is the transactions it is allowed, each of the entries it is asked to read, and asking again goes
+/// on from where it stopped, to the same rows a whole catch-up writes.
+#[tokio::test]
+async fn a_catch_up_within_a_bound_writes_a_part_and_says_whether_it_is_all() {
+    let stack = Stack::new().await;
+    stack.settings(3, 5).await.unwrap();
+    for n in 1..=60_u64 {
+        if n % 9 == 0 {
+            stack.later(4 * MINUTE);
+        }
+        stack.grid("anna", n).await;
+    }
+    catch_up(&stack.store, &i("p")).await.unwrap();
+    let whole = stack.versions().await;
+    let rows = stack.rows().await;
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    let head: u64 = read_row(&mut snapshot, &Scope::Project(i("p")).head())
+        .await
+        .unwrap()
+        .unwrap();
+    let mut txn = stack.store.begin().await.unwrap();
+    for version in &whole {
+        txn.delete(point_key(&i("p"), &i(MODEL), version.seq))
+            .await
+            .unwrap();
+    }
+    txn.delete(index_key(&i("p"))).await.unwrap();
+    txn.commit().await.unwrap();
+    assert!(stack.rows().await.is_empty());
+    let through = || async {
+        let mut snapshot = stack.store.snapshot().await.unwrap();
+        let index: Option<Value> = read_row(&mut snapshot, &index_key(&i("p"))).await.unwrap();
+        index.map_or(0, |index| index["through"].as_u64().unwrap())
+    };
+    // One transaction of seven entries is as far as one call goes: it is not all of the log.
+    assert!(!catch_up_within(&stack.store, &i("p"), 7, 1).await.unwrap());
+    assert_eq!(through().await, 7);
+    // Two transactions: fourteen more.
+    assert!(!catch_up_within(&stack.store, &i("p"), 7, 2).await.unwrap());
+    assert_eq!(through().await, 21);
+    // A bound of none is a bound of one.
+    assert!(!catch_up_within(&stack.store, &i("p"), 7, 0).await.unwrap());
+    assert_eq!(through().await, 28);
+    assert_ne!(stack.rows().await, rows, "a part is not all");
+    // And on, from where it stopped, until a call finds nothing more to write.
+    let mut calls = 0_u64;
+    while !catch_up_within(&stack.store, &i("p"), 7, 2).await.unwrap() {
+        calls += 1;
+        assert!(calls < 100);
+    }
+    assert_eq!(through().await, head);
+    assert_eq!(stack.rows().await, rows, "the rows a whole catch-up writes");
+    assert_eq!(stack.versions().await, whole);
+    // Nothing more: it is all, and says so.
+    assert!(catch_up_within(&stack.store, &i("p"), 7, 1).await.unwrap());
+    assert!(
+        catch_up_within(&stack.store, &i("p"), 7, usize::MAX)
+            .await
+            .unwrap()
+    );
 }

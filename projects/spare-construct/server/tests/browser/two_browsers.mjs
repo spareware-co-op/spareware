@@ -10208,7 +10208,7 @@ await wm.context().close();
 
 console.log('\n   Versions from the log');
 // A version is a point in the project's log (job 19.1, piece A123): the model as every entry up to and
-// including it made it. Anna sets the project's automatic versions from the Manage tab's dialog, and
+// including it made it. Anna sets the model's automatic versions from the Manage tab's dialog, and
 // Ben's edits make one by the count. Anna saves a named version with a comment, which Ben's open dialog
 // lists at once; Ben edits on. Anna opens the version: the server rebuilds the model as of its point and
 // her page shows it as it was (its elements, one element's parameters), read-only, with every way of
@@ -10371,7 +10371,7 @@ await anna.evaluate(() => {
 });
 await vsSettled(anna);
 
-// The project's automatic versions, set in the dialog: a bad number is refused in the server's words beside it.
+// The model's automatic versions, set in the dialog: a bad number is refused in the server's words beside it.
 await vsOpenDialog(anna);
 const vsAutoBefore = (await vsRows(anna)).filter((row) => row.kind === 'automatic').length;
 await anna.locator(`${vsDialog} [data-key="version-count"]`).fill('20000');

@@ -16,6 +16,7 @@ use construct_model::rows::LinkKind;
 use include_dir::{Dir, include_dir};
 use kit_accounts::SignInError;
 use kit_core::Id;
+use kit_store::{FileStore, Kv};
 use kit_store_tikv::{Files, Tikv};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -80,13 +81,57 @@ impl FromRequestParts<Shared> for Me {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, app: &Shared) -> Result<Self, ApiError> {
-        let jar = CookieJar::from_headers(&parts.headers);
-        let cookie = jar.get(COOKIE).ok_or(ApiError(Refusal::SignIn))?;
-        let person = app.service.accounts.session(cookie.value()).await?;
-        let me = person.map(Me).ok_or(ApiError(Refusal::SignIn))?;
-        // The request's lines carry the account, so a person's report finds only their own.
-        tracing::Span::current().record("person", me.0.as_str());
-        Ok(me)
+        signed_in(&parts.headers, &app.service).await.map(Me)
+    }
+}
+
+/// Who a request is from, by its session cookie.
+async fn signed_in<K: Kv, F: FileStore>(
+    headers: &axum::http::HeaderMap,
+    service: &Service<K, F>,
+) -> Result<Id, ApiError> {
+    let jar = CookieJar::from_headers(headers);
+    let cookie = jar.get(COOKIE).ok_or(ApiError(Refusal::SignIn))?;
+    let person = service
+        .accounts
+        .session(cookie.value())
+        .await?
+        .ok_or(ApiError(Refusal::SignIn))?;
+    // The request's lines carry the account, so a person's report finds only their own.
+    tracing::Span::current().record("person", person.as_str());
+    Ok(person)
+}
+
+/// What a set of routes needs of the app it is mounted on: the service, whatever store is behind
+/// it. The server's routes are over [`Shared`], which is the TiKV one; a set of routes written
+/// over this runs over a test's in-memory store as well, so its wiring can be tested without TiKV
+/// (`version_routes` is the first).
+pub trait Served: Clone + Send + Sync + 'static {
+    /// The store.
+    type K: Kv;
+    /// The file store.
+    type F: FileStore;
+    /// The service every handler calls.
+    fn service(&self) -> &Service<Self::K, Self::F>;
+}
+
+impl Served for Shared {
+    type K = Tikv;
+    type F = Files;
+
+    fn service(&self) -> &Service<Tikv, Files> {
+        &self.service
+    }
+}
+
+/// The signed-in person, as [`Me`] is, over any app ([`Served`]).
+pub struct Who(pub Id);
+
+impl<S: Served> FromRequestParts<S> for Who {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, app: &S) -> Result<Self, ApiError> {
+        signed_in(&parts.headers, app.service()).await.map(Who)
     }
 }
 

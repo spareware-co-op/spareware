@@ -97,6 +97,9 @@ construct-dimensions = { path = "../crates/construct-dimensions" }
 # Whole numbers of any size, for the suite's curved wall bounds worked out exactly.
 num-bigint = "=0.4.8"              # MIT OR Apache-2.0
 chrono = "=0.4.45"                 # MIT OR Apache-2.0
+# An allocator that counts what is allocated, for tests/as_of_size.rs, which measures a rebuilt point
+# against the size the cache keeps it by (this crate forbids unsafe code, which one of our own needs).
+cap = "=0.1.2"                     # MIT OR Apache-2.0
 openidconnect = { version = "=4.0.1", default-features = false }   # MIT
 reqwest = { version = "=0.13.1", default-features = false, features = ["rustls", "cookies", "json"] }  # MIT OR Apache-2.0
 rsa = "=0.9.10"                    # MIT OR Apache-2.0

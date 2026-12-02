@@ -135,6 +135,14 @@ impl<K: Kv, F: FileStore> Service<K, F> {
     ) -> Result<ElementView, Refusal> {
         self.require(person, "model.read", Target::Model(project, model))
             .await?;
+        // A page asks for an element's parameters at every element it picks in an open version. A
+        // point that is kept was a version when it was built (only a version is ever built), and
+        // it still is: the log never changes. So the read of the log that finds a version (up to
+        // `MAX_UNWRITTEN` entries folded, on this worker) is made when the point is built, and not
+        // at each ask.
+        if let Some(kept) = self.as_of.peek(project, model, seq) {
+            return kept.element(element).await;
+        }
         self.version_at(project, model, seq).await?;
         let as_of = self.as_of(project, model, seq).await?;
         as_of.element(element).await
