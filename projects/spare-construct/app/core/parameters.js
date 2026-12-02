@@ -1,7 +1,7 @@
 // The side panel host's own rows: an element's parameters and its type, in the properties palette.
 
 import { late } from './late.js';
-import { C, api, modelUrl } from './state.js';
+import { C, api, modelUrl, say } from './state.js';
 import { edit } from './channel.js';
 import { canEdit, manage, problem } from './problems.js';
 import { redraw } from './dialogs.js';
@@ -46,7 +46,13 @@ function paramsFor(piece) {
         C.params = { key, view };
         refreshSide();
       })
-      .catch(() => {});
+      .catch((error) => {
+        // The server turned the ask back (a version being built, say): its words are said, and the element is asked for again the
+        // next time the palette is drawn. Left as it was, the key stayed "loading" and the element was never asked for again.
+        if (C.paramsLoading !== key) return;
+        C.paramsLoading = null;
+        say(error.message);
+      });
   }
   return C.params?.view.element === piece.el.id ? C.params.view : null;
 }
