@@ -11888,14 +11888,19 @@ check(
 );
 await sgListed(ben);
 // Ben's page reads the roof types again after each change to a type. Its reads go through a hand
-// here: the one the test names next is held until let go, or answered "not found".
-const sgReads = { next: null, held: [] };
-const sgRoute = async (route) => {
+// here: the one the test names next is held until let go, or answered "not found". Each answer
+// is kept, and the hand is taken away only once they have all gone (Playwright answers a read
+// still in the hand itself when the hand is taken away, and refuses the hand's own after that).
+const sgReads = { next: null, held: [], going: [] };
+const sgRoute = (route) => {
   const how = sgReads.next;
   sgReads.next = null;
-  if (how === 'fail') return route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ error: 'Not found.' }) });
-  if (how === 'hold') await new Promise((done) => sgReads.held.push(done));
-  return route.continue();
+  const going =
+    how === 'fail'
+      ? route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ error: 'Not found.' }) })
+      : (how === 'hold' ? new Promise((done) => sgReads.held.push(done)) : Promise.resolve()).then(() => route.continue());
+  sgReads.going.push(going);
+  return going;
 };
 // How many reads of the roof types Ben's page has had answered (api() notes each as it comes).
 const sgTypesRead = () => ben.evaluate(() => window.spare.asking.filter((a) => a.path.endsWith('/roof-types')).length);
@@ -11929,7 +11934,11 @@ try {
   await sgTypesReadPast(sgFailedAt);
   check(sgReads.next === null, "Ben picks the roof again and his page's read of the roof types fails");
   await sgPick(ben);
-  await sgListed(ben);
+  await until(
+    () => ben.evaluate(() => window.spare.glazingTypes?.key === `${window.spare.model?.id}/${window.spare.paramsEpoch}`),
+    (listed) => listed,
+    'his next pick reads them again: his page holds the roof types as they are since his undo',
+  );
   pass('his next pick reads them again: his page holds the roof types as they are since his undo');
   // The read held since his change comes now, older than the one his page holds: it is dropped.
   const sgHeldAt = await sgTypesRead();
@@ -11941,6 +11950,7 @@ try {
   );
 } finally {
   for (const done of sgReads.held.splice(0)) done();
+  await Promise.allSettled(sgReads.going);
   await ben.unroute('**/roof-types', sgRoute);
 }
 await ben.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
