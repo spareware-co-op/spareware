@@ -1,0 +1,5 @@
+[package]
+name = "a"
+
+[lints.clippy]
+expect_used = "deny"

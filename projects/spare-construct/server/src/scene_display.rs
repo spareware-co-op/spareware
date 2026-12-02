@@ -7,6 +7,9 @@
 //! lives under it, so they never change; many elements share one display (every door of one
 //! type), so the browser fetches it once. An error is never cached.
 //!
+//! The whole model's 3D view asks for many at once through [`crate::scene_displays`], which does
+//! this route's check once for all of them.
+//!
 //! Behind the same sign-in and the same `model.read` right as `/shape/<id>`. A display is stored
 //! once for the whole project, by the hash of its bytes, so the display row itself names no model.
 //! The route therefore answers only a hash that one of the named model's own built rows refers to

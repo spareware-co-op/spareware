@@ -1,0 +1,9 @@
+{
+  "id": 105,
+  "name": "tile 600 by 300 running",
+  "pen": 1,
+  "model": [
+    {"direction": [1,0], "origin": [0,0], "shift": 0, "offset": 1920000, "marks": []},
+    {"direction": [0,1], "origin": [0,0], "shift": 1920000, "offset": 1920000, "marks": [1920000, -1920000]}
+  ]
+}

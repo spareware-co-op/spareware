@@ -9,6 +9,7 @@ import { canEdit, manage, problem } from '../../core/problems.js';
 import { queueDraw } from '../../core/plan.js';
 import { refreshSide } from '../../core/parameters.js';
 import { loadViews } from '../project/views.js';
+import { skippedWords } from '../project/skipped.js';
 
 // --- Sections and elevations ---
 // A section or an elevation is a view of the model (construct-views' FORMAT.md): a line in the plan,
@@ -201,7 +202,7 @@ function sectionNote() {
     text = drawn.error;
     cls += ' bad';
   } else if (drawn.skipped.length) {
-    text = `Not drawn: ${drawn.skipped.map((skipped) => skipped.element).join(', ')}.`;
+    text = skippedWords(drawn.skipped);
   } else return asked;
   return `${asked}<div class="${cls}" role="status" data-section-note>${esc(text)}</div>`;
 }

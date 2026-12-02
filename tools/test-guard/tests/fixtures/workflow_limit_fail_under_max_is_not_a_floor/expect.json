@@ -1,0 +1,10 @@
+{
+  "exit": 1,
+  "rules": [
+    "limit-raised",
+    "workflow-check-removed"
+  ],
+  "says": [
+    "`60` became `80`"
+  ]
+}

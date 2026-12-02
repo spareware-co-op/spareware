@@ -1,0 +1,8 @@
+[package]
+name = "c"
+
+[dependencies]
+toml = "0.8"
+
+[lints.clippy]
+float_cmp = "allow"

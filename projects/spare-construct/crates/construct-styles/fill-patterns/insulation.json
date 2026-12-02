@@ -1,0 +1,9 @@
+{
+  "id": 13,
+  "name": "insulation",
+  "pen": 1,
+  "drafting": [
+    {"direction": [1,0], "origin": [0,0], "shift": 0, "offset": 1000, "marks": []},
+    {"direction": [0,1], "origin": [0,0], "shift": 0, "offset": 1000, "marks": []}
+  ]
+}

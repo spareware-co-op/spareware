@@ -16,12 +16,12 @@
 
 use construct_drawing::DrawingError;
 use construct_drawing::drawing::ViewPoint;
-use construct_drawing::hatch::{
-    Family, FillPattern, FillPatterns, HATCH_PEN, MOST_HATCH_LINES, hatch,
-};
+use construct_drawing::hatch::{FillPatterns, HATCH_PEN, MOST_HATCH_LINES, hatch};
 use construct_drawing::svg::PER_MM;
 use construct_materials::Materials;
-use construct_styles::{Micrometres, Scale};
+use construct_styles::{
+    FillBody, FillId, FillKind, FillLength, FillPattern, LineFamily, PaperLength, Scale,
+};
 
 fn p(x: i128, y: i128) -> ViewPoint {
     ViewPoint::grid(x * PER_MM, y * PER_MM)
@@ -35,15 +35,28 @@ fn hole(x0: i128, y0: i128, x1: i128, y1: i128) -> Vec<ViewPoint> {
     vec![p(x0, y0), p(x0, y1), p(x1, y1), p(x1, y0)]
 }
 
-/// A pattern of one family: `direction`, `um` printed micrometres apart.
+/// A pattern of one family: `direction`, lines `um` printed micrometres apart measured along the
+/// sheet's x axis (along y for a family along x), through the points `(k um, 0)` (`(0, k um)` for
+/// a family along x). In the pattern's own terms (construct-styles' line family) that is an offset
+/// of `-dy um` for a slanted line, and `um` for one along an axis.
 fn one(direction: [i32; 2], um: u32) -> FillPattern {
+    let um = i64::from(um);
+    let offset = if direction[0] == 0 || direction[1] == 0 {
+        um
+    } else {
+        -i64::from(direction[1]) * um / i64::from(direction[0])
+    };
     FillPattern {
+        id: FillId(1),
         name: "test".to_owned(),
-        families: vec![Family {
-            direction,
-            spacing: Micrometres::new(um).unwrap(),
-        }],
         pen: HATCH_PEN,
+        body: FillBody::Drafting(vec![LineFamily {
+            direction,
+            origin: [PaperLength::from_units(0).unwrap(); 2],
+            shift: PaperLength::from_units(0).unwrap(),
+            offset: PaperLength::from_units(offset).unwrap(),
+            marks: Vec::new(),
+        }]),
     }
 }
 
@@ -159,32 +172,19 @@ fn every_default_cut_fill_has_a_pattern() {
     let mut named = 0;
     for material in Materials::default_metric().materials() {
         if let Some(fill) = &material.drawing.cut.fill {
-            assert!(fills.get(fill.as_str()).is_some(), "{}", fill.as_str());
+            let Some(pattern) = fills.by_name(fill.as_str()) else {
+                panic!("no fill pattern {}", fill.as_str());
+            };
+            assert_eq!(pattern.kind(), FillKind::Drafting, "{}", fill.as_str());
             named += 1;
         }
     }
     assert!(named > 0);
-    assert_eq!(fills.patterns().len(), 9);
-    assert_eq!(
-        FillPatterns::new(fills.patterns().to_vec()),
-        Ok(fills.clone())
-    );
-    let concrete = fills.get("concrete").unwrap();
-    assert_eq!(concrete.families.len(), 2);
-    assert_eq!(concrete.families[0].direction, [1, 1]);
-    assert_eq!(concrete.families[0].spacing.get(), 1500);
-}
-
-/// A table with two patterns of one name, a pattern with no family, or a family with no direction
-/// is refused.
-#[test]
-fn a_bad_fill_table_is_refused() {
-    let bad = |patterns: Vec<FillPattern>| {
-        matches!(FillPatterns::new(patterns), Err(DrawingError::BadShape(_)))
+    let concrete = fills.by_name("concrete").unwrap();
+    let FillBody::Drafting(families) = &concrete.body else {
+        panic!("concrete is a drafting pattern");
     };
-    assert!(bad(vec![one([1, 0], 1000), one([1, 1], 1000)]));
-    let mut empty = one([1, 0], 1000);
-    empty.families.clear();
-    assert!(bad(vec![empty]));
-    assert!(bad(vec![one([0, 0], 1000)]));
+    assert_eq!(families.len(), 2);
+    assert_eq!(families[0].direction, [1, 1]);
+    assert_eq!(families[0].offset.units(), -1500);
 }

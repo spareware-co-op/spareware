@@ -37,9 +37,11 @@
 //! `num-traits` (MIT OR Apache-2.0), `libm` (MIT), `serde` and `serde_json` (MIT OR Apache-2.0),
 //! each version pinned.
 //!
-//! Interim: fill patterns are construct-drawing's table (construct-styles holds pens and line
-//! patterns only; its own fill patterns are a later job, and this crate then reads them there);
-//! line patterns print solid, as every line does. Not here, each with its place kept: text beside
+//! Fill patterns are construct-styles' project table (its `FillPatternTable`: the standard set and
+//! the project's own); a filled region names a drafting pattern of it, and the solid fill is a
+//! region filled in its colour.
+//!
+//! Interim: line patterns print solid, as every line does (job 8.9). Not here, each with its place kept: text beside
 //! a spot slope (job 7.4), mirroring a placed component, a component with parameters or a 3D
 //! part, detail items in a sheet's legend, and drafting views (a view with no model), which are
 //! job 8's.

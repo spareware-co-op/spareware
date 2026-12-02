@@ -9,6 +9,7 @@ import { canEdit, manage, newId, problem } from '../../core/problems.js';
 import { renderManage } from '../../core/dialogs.js';
 import { queueDraw } from '../../core/plan.js';
 import { modelLevels } from './levels.js';
+import { skippedWords } from './skipped.js';
 
 // A view is a record of the model with a name, a kind, a scale and, for a plan, a level
 // (construct-views' FORMAT.md). The project browser lists them as the server reads them and keeps
@@ -173,7 +174,7 @@ function planNote() {
     text = drawn.error;
     cls += ' bad';
   } else if (drawn.skipped.length) {
-    text = `Not drawn: ${drawn.skipped.map((s) => s.element).join(', ')}.`;
+    text = skippedWords(drawn.skipped);
   } else return '';
   return `<div class="${cls}" role="status">${esc(text)}</div>`;
 }

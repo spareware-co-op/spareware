@@ -1,0 +1,8 @@
+{
+  "id": 4,
+  "name": "diagonal fine",
+  "pen": 1,
+  "drafting": [
+    {"direction": [1,1], "origin": [0,0], "shift": 0, "offset": -1000, "marks": []}
+  ]
+}

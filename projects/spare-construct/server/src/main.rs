@@ -196,6 +196,8 @@ async fn verify(kv: &Tikv, files: Files, geometry: Arc<dyn Geometry>) -> Result<
 }
 
 async fn run(cli: Cli) -> Result<(), String> {
+    // Refuse to start on a set of standard fill patterns that was not read whole.
+    spare_server::fills::check_standard()?;
     let settings = cli.settings;
     let kv = Tikv::connect(&settings.pd).await.map_err(plain)?;
     let files = Files::open(&settings.files_url).map_err(plain)?;

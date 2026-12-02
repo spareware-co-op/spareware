@@ -244,6 +244,27 @@ impl Materials {
         self.changed(id, |material| material.drawing = drawing)
     }
 
+    /// Every material whose fills do not resolve in `fills` (see [`Drawing::check_fills`]), each
+    /// with the refusal, in the order of the library. Empty when every fill names a pattern of the
+    /// right kind. The library itself never looks a fill up, so a table that loses a pattern a
+    /// material names shows here.
+    #[must_use]
+    pub fn check_fills(
+        &self,
+        fills: &construct_styles::FillPatternTable,
+    ) -> Vec<(MaterialId, MaterialError)> {
+        self.materials
+            .iter()
+            .filter_map(|material| {
+                material
+                    .drawing
+                    .check_fills(fills)
+                    .err()
+                    .map(|why| (material.id.clone(), why))
+            })
+            .collect()
+    }
+
     /// A library with material `id` given new physical data (group 2). The drawing graphics and
     /// the look are untouched.
     ///

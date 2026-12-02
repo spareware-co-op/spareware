@@ -20,17 +20,19 @@
 use construct_api::cloud::{POLICY, ProjectCommands, SCHEMA};
 use construct_model::geometry::Geometry;
 use kit_accounts::{Accounts, Cedar, SignInSettings};
-use kit_store::memory::{Memory, MemoryFiles};
+use kit_store::Kv;
+use kit_store::memory::MemoryFiles;
 use kit_sync::{Clock, Orderers, SystemClock};
 use spare_server::directory::DirectoryCommands;
 use spare_server::service::{Access, Service};
 use std::sync::Arc;
 
-pub fn build(
-    store: &Memory,
+/// A whole server over `store`: the test store, or one that wraps it to stage a moment.
+pub fn build<K: Kv>(
+    store: &K,
     files: &MemoryFiles,
     geometry: Arc<dyn Geometry>,
-) -> Service<Memory, MemoryFiles> {
+) -> Service<K, MemoryFiles> {
     let cedar = Cedar::new(POLICY, SCHEMA).unwrap();
     let access = Arc::new(Access::new(store.clone(), cedar));
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);

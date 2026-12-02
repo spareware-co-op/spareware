@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use construct_categories::CategoryId;
 use construct_materials::MaterialId;
-use construct_styles::{Colour, Micrometres, PatternId, Scale};
+use construct_styles::{Colour, FillKind, Micrometres, PatternId, Scale};
 use kit_core::Id;
 
 use crate::DrawingError;
@@ -67,13 +67,64 @@ pub struct Hatch {
     pub lines: Vec<[ViewPoint; 2]>,
 }
 
+/// A merged region filled solid: the whole of its area in one colour, as a material's solid cut
+/// fill says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Solid {
+    /// The region's material.
+    pub material: MaterialId,
+    /// The fill's colour: the material's cut colour.
+    pub colour: Colour,
+    /// How much of full strength it prints at, in whole percent.
+    pub opacity: u8,
+    /// The region: its outline anticlockwise and its holes clockwise, in view coordinates.
+    pub loops: Vec<Vec<ViewPoint>>,
+    /// The crop outlines that cut it, in the order the clips were made ([`crate::crop::clip`] adds
+    /// one each time it is called): a filled area cannot be cut exactly here, so the output draws
+    /// it inside all of them at once (their intersection). Empty: not cropped.
+    pub crops: Vec<Vec<ViewPoint>>,
+}
+
+/// A merged region whose hatch was refused for its size: the picture draws its outline and no
+/// hatch, so one fine pattern over a very large region does not stop the whole picture (chapter
+/// 14.6 of the geometry architecture: a limit is never silent, so it is reported here).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unhatched {
+    /// The region's material.
+    pub material: MaterialId,
+    /// The name of the pattern that was refused.
+    pub pattern: String,
+    /// The lines the hatch would have drawn (as far as it was counted).
+    pub lines: u64,
+    /// The most a hatch may draw.
+    pub most: u64,
+}
+
+impl Unhatched {
+    /// What a person is told, in words.
+    #[must_use]
+    pub fn words(&self) -> String {
+        format!(
+            "the {} fill of material {} is too dense at this scale: a hatch may draw at most {} lines, so its regions are outlined without it (use a coarser pattern or a smaller scale)",
+            self.pattern,
+            self.material.as_str(),
+            self.most
+        )
+    }
+}
+
 /// A drawing ready to print at one scale.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Picture {
     /// The scale it prints at.
     pub scale: Scale,
-    /// The hatches, drawn first, in the order of the merged regions.
+    /// The solid fills, drawn first, in the order of the merged regions.
+    pub solids: Vec<Solid>,
+    /// The hatches, drawn over the solid fills, in the order of the merged regions.
     pub hatches: Vec<Hatch>,
+    /// The regions left unhatched because their pattern would draw more lines than a hatch may
+    /// ([`crate::hatch::MOST_HATCH_LINES`]): each is still outlined, and a caller tells the person.
+    pub unhatched: Vec<Unhatched>,
     /// The lines, drawn over the hatches: the merged outlines, then the other lines in the
     /// drawing's order.
     pub strokes: Vec<Stroke>,
@@ -210,62 +261,129 @@ fn merged_regions(
     Ok(merged)
 }
 
+/// What a merged region's cut fill makes of it.
+enum Filled {
+    /// The region has no material or no fill, or no pattern line falls inside it.
+    Nothing,
+    /// The whole region in one colour.
+    Solid(Solid),
+    /// The pattern's lines.
+    Hatch(Hatch),
+    /// The pattern would draw more lines than a hatch may: the region is left unhatched.
+    Unhatched(Unhatched),
+}
+
+/// The fill of one merged region: the view's fill for its category where it has one, else its
+/// material's cut fill, a drafting pattern of the project's table, laid at `scale`.
+fn filled(
+    styles: Styles<'_>,
+    region: &crate::merge::MergedRegion,
+    scale: Scale,
+) -> Result<Filled, DrawingError> {
+    let Some(id) = &region.material else {
+        return Ok(Filled::Nothing);
+    };
+    let material = styles
+        .materials
+        .get(id)
+        .ok_or_else(|| DrawingError::NoMaterial(id.as_str().to_owned()))?;
+    let cut = cut_look(styles, region)?;
+    let over = cut.as_ref().and_then(|look| look.fill.as_ref());
+    let Some(fill) = over.map(|f| f.pattern.as_str()).or_else(|| {
+        material
+            .drawing
+            .cut
+            .fill
+            .as_ref()
+            .map(construct_materials::RefName::as_str)
+    }) else {
+        return Ok(Filled::Nothing);
+    };
+    let pattern = styles
+        .fills
+        .by_name(fill)
+        .ok_or_else(|| DrawingError::NoFillPattern(fill.to_owned()))?;
+    if pattern.kind() != FillKind::Drafting {
+        return Err(DrawingError::WrongFillKind {
+            name: fill.to_owned(),
+            wanted: "drafting",
+        });
+    }
+    let colour = over.map_or(material.drawing.cut.colour, |f| f.colour);
+    let opacity = cut.as_ref().map_or(100, opacity);
+    if pattern.is_solid() {
+        return Ok(Filled::Solid(Solid {
+            material: id.clone(),
+            colour,
+            opacity,
+            loops: region.loops.clone(),
+            crops: Vec::new(),
+        }));
+    }
+    // A hatch past its budget is not drawn, and the picture is not lost for it: the region keeps
+    // its outline (the strokes are made apart from the hatch) and the picture says what was left
+    // unhatched. Any other refusal stops the picture, as before.
+    let lines = match hatch(&region.loops, pattern, scale) {
+        Ok(lines) => lines,
+        Err(DrawingError::Budget { lines, most }) => {
+            return Ok(Filled::Unhatched(Unhatched {
+                material: id.clone(),
+                pattern: fill.to_owned(),
+                lines,
+                most,
+            }));
+        }
+        Err(other) => return Err(other),
+    };
+    if lines.is_empty() {
+        return Ok(Filled::Nothing);
+    }
+    Ok(Filled::Hatch(Hatch {
+        material: id.clone(),
+        width: styles
+            .lines
+            .model_pens
+            .width(pattern.pen, scale)
+            .map_err(|why| DrawingError::Style(format!("{why:?}")))?,
+        colour,
+        opacity,
+        lines,
+    }))
+}
+
 /// `drawing` ready to print at `scale` with `styles`.
 ///
 /// # Errors
 ///
 /// [`DrawingError::NoMaterial`] for a region whose material `styles` does not hold,
 /// [`DrawingError::NoFillPattern`] for a material whose cut fill names no pattern there, what
-/// [`crate::pens::style`] refuses, and the errors of [`merge`] and [`hatch`].
+/// [`crate::pens::style`] refuses, [`DrawingError::Style`] for a fill pattern whose pen the
+/// project's pens do not have (or for standard patterns that were not all read), and the errors of [`merge`] and [`hatch`] (but a hatch past its
+/// budget is not one: that region is left in [`Picture::unhatched`]).
 pub fn picture(
     drawing: &Drawing,
     styles: Styles<'_>,
     scale: Scale,
 ) -> Result<Picture, DrawingError> {
+    // The patterns' pens are checked where the table meets the pens, before any region is hatched:
+    // a pattern with a pen the project does not have is refused by name, used or not.
+    styles
+        .fills
+        .check(&styles.lines.model_pens)
+        .map_err(|why| DrawingError::Style(why.to_string()))?;
     let left = shown(drawing, styles)?;
     let drawing = left.as_ref().unwrap_or(drawing);
     let merged = merged_regions(drawing, styles)?;
     let mut hatches = Vec::new();
+    let mut solids = Vec::new();
+    let mut unhatched = Vec::new();
     for region in &merged {
-        let Some(id) = &region.material else {
-            continue;
-        };
-        let material = styles
-            .materials
-            .get(id)
-            .ok_or_else(|| DrawingError::NoMaterial(id.as_str().to_owned()))?;
-        // The view's fill for the category, where it has one, in place of the material's.
-        let cut = cut_look(styles, region)?;
-        let over = cut.as_ref().and_then(|look| look.fill.as_ref());
-        let Some(fill) = over.map(|f| f.pattern.as_str()).or_else(|| {
-            material
-                .drawing
-                .cut
-                .fill
-                .as_ref()
-                .map(construct_materials::RefName::as_str)
-        }) else {
-            continue;
-        };
-        let pattern = styles
-            .fills
-            .get(fill)
-            .ok_or_else(|| DrawingError::NoFillPattern(fill.to_owned()))?;
-        let lines = hatch(&region.loops, pattern, scale)?;
-        if lines.is_empty() {
-            continue;
+        match filled(styles, region, scale)? {
+            Filled::Nothing => {}
+            Filled::Solid(solid) => solids.push(solid),
+            Filled::Hatch(hatch) => hatches.push(hatch),
+            Filled::Unhatched(left) => unhatched.push(left),
         }
-        hatches.push(Hatch {
-            material: id.clone(),
-            width: styles
-                .lines
-                .model_pens
-                .width(pattern.pen, scale)
-                .map_err(|why| DrawingError::Style(format!("{why:?}")))?,
-            colour: over.map_or(material.drawing.cut.colour, |f| f.colour),
-            opacity: cut.as_ref().map_or(100, opacity),
-            lines,
-        });
     }
     // The outlines, heaviest pen first, then in the drawing's order: where two lie on one another
     // the first is drawn.
@@ -317,7 +435,9 @@ pub fn picture(
     }
     Ok(Picture {
         scale,
+        solids,
         hatches,
+        unhatched,
         strokes,
         over: Over::none(),
     })
