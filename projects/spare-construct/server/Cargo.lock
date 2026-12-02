@@ -2861,6 +2861,7 @@ dependencies = [
  "kit-store",
  "object_store",
  "tikv-client",
+ "tonic",
  "url",
 ]
 
