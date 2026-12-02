@@ -11693,7 +11693,9 @@ await vsWait(anna, () => window.spare.model !== null && window.spare.version ===
 
 // A model opened afresh asks again for what it held: the wall tool's palette needs the model's wall types, which the page let go of
 // with the model and was still not asking for, because the key of its earlier ask was kept (core/open.js). The section after this one
-// begins by choosing the wall tool.
+// begins by choosing the wall tool. (The project was opened through the page's own action, which leaves the project switch's scrim up; Escape
+// puts it away, as the next section does first.)
+await anna.keyboard.press('Escape');
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
 await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
 await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
