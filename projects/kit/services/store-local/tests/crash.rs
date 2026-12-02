@@ -161,7 +161,10 @@ async fn check(path: &std::path::Path, said: &Said) -> u64 {
     }
     wanted.sort();
     assert_eq!(rows.len(), wanted.len(), "rows after a kill at head {head}");
-    assert!(rows == wanted, "a row is missing, extra or not whole at head {head}");
+    assert!(
+        rows == wanted,
+        "a row is missing, extra or not whole at head {head}"
+    );
 
     let files = store.files();
     let listed = files.list().await.unwrap();

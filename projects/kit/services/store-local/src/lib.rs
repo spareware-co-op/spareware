@@ -16,11 +16,12 @@
 //! How a transaction works here. `Kv` promises transactions that run side by side and are told at
 //! commit that another writer got there first, as the shared store's are. The database has one
 //! writer at a time, and its write transactions wait for one another. So a transaction here is one
-//! of the database's read transactions (its snapshot) and the writes it holds itself ([`txn`]),
-//! and its commit is one short write transaction of the database that first looks at every key it
+//! of the database's read transactions (its snapshot) and the writes it holds itself ([`txn`]), and
+//! its commit is one short write transaction of the database that first looks at every key it
 //! writes: if a commit after this transaction's snapshot wrote one of them, nothing lands and the
-//! answer is [`StoreError::Conflict`], as on the shared store. To know that, every key carries a stamp, the number of the last commit that wrote it, and a
-//! deleted key keeps its stamp until no open transaction began before the delete.
+//! answer is [`StoreError::Conflict`], as on the shared store. To know that, every key carries a
+//! stamp, the number of the last commit that wrote it, and a deleted key keeps its stamp until no
+//! open transaction began before the delete.
 
 mod files;
 mod read;
@@ -90,8 +91,8 @@ async fn blocking<T: Send + 'static>(
 
 impl Local {
     /// Opens the store in the file at `path`, making the file if there is none. A file another
-    /// program has open, or one that is no store, is refused; a file a newer version of this
-    /// layout wrote is [`StoreError::TooNew`]. After a crash, opening puts the file back as its last
+    /// program has open, or one that is no store, is refused; a file a newer version of this layout
+    /// wrote is [`StoreError::TooNew`]. After a crash, opening puts the file back as its last
     /// commit left it.
     ///
     /// # Errors

@@ -7,7 +7,7 @@ use kit_core::Id;
 use kit_store::key::list;
 use kit_store::{FileStore, Key, Kv, Reader, Scope, StoreError, Txn};
 use kit_store_local::{FORMAT, Local};
-use redb::{Database, TableDefinition};
+use redb::{Database, ReadableTable, TableDefinition};
 use std::path::{Path, PathBuf};
 
 fn scope() -> Scope {
@@ -46,7 +46,8 @@ async fn names<R: Reader>(reader: &mut R) -> Vec<String> {
         .collect()
 }
 
-/// Writes straight into the file with the database, as a damaged file or a newer program would have.
+/// Writes straight into the file with the database, as a damaged file or a newer program would
+/// have.
 fn tamper(path: &Path, change: impl FnOnce(&redb::WriteTransaction)) {
     let db = Database::create(path).unwrap();
     let write = db.begin_write().unwrap();
@@ -67,7 +68,10 @@ async fn a_closed_store_opens_again_with_everything_in_it() {
     drop(store);
 
     let store = Local::open(file(&dir)).await.unwrap();
-    assert_eq!(names(&mut store.snapshot().await.unwrap()).await, ["a", "c", "d"]);
+    assert_eq!(
+        names(&mut store.snapshot().await.unwrap()).await,
+        ["a", "c", "d"]
+    );
     assert_eq!(store.files().get("files/one").await.unwrap(), vec![7; 3000]);
     assert_eq!(store.files().list().await.unwrap(), ["files/one"]);
     let mut older = store.begin().await.unwrap();
@@ -109,7 +113,10 @@ async fn a_file_of_a_newer_layout_is_refused() {
     drop(Local::open(file(&dir)).await.unwrap());
     tamper(&file(&dir), |write| {
         let mut meta = write.open_table(META).unwrap();
-        assert_eq!(meta.get("format").unwrap().unwrap().value(), u64::from(FORMAT));
+        assert_eq!(
+            meta.get("format").unwrap().unwrap().value(),
+            u64::from(FORMAT)
+        );
         meta.insert("format", u64::from(FORMAT) + 1).unwrap();
     });
     let Err(error) = Local::open(file(&dir)).await else {
@@ -177,7 +184,10 @@ async fn a_delete_since_the_snapshot_is_a_conflict() {
     assert_eq!(older.commit().await, Err(StoreError::Conflict));
     // Begun after the delete, it lands.
     put(&store, &["n"], &[]).await.unwrap();
-    assert_eq!(names(&mut store.snapshot().await.unwrap()).await, ["n", "x"]);
+    assert_eq!(
+        names(&mut store.snapshot().await.unwrap()).await,
+        ["n", "x"]
+    );
 }
 
 /// Transactions that write different keys both land, whichever commits first.
@@ -191,7 +201,10 @@ async fn writers_of_different_keys_both_land() {
     second.put(key("b"), b"b".to_vec()).await.unwrap();
     second.commit().await.unwrap();
     first.commit().await.unwrap();
-    assert_eq!(names(&mut store.snapshot().await.unwrap()).await, ["a", "b"]);
+    assert_eq!(
+        names(&mut store.snapshot().await.unwrap()).await,
+        ["a", "b"]
+    );
 }
 
 /// A page read in a transaction is its snapshot's rows with its own puts and deletes over them,
@@ -200,7 +213,9 @@ async fn writers_of_different_keys_both_land() {
 async fn a_transactions_page_has_its_own_writes_over_the_stored_rows() {
     let dir = tempfile::tempdir().unwrap();
     let store = Local::open(file(&dir)).await.unwrap();
-    put(&store, &["a", "b", "c", "d", "e", "f"], &[]).await.unwrap();
+    put(&store, &["a", "b", "c", "d", "e", "f"], &[])
+        .await
+        .unwrap();
     let mut txn = store.begin().await.unwrap();
     for name in ["b", "c", "d"] {
         txn.delete(key(name)).await.unwrap();
@@ -214,8 +229,14 @@ async fn a_transactions_page_has_its_own_writes_over_the_stored_rows() {
             .map(|(_, value)| String::from_utf8(value).unwrap())
             .collect::<Vec<_>>()
     };
-    assert_eq!(page(txn.scan_page(&from, &to, 3).await.unwrap()), ["a", "bb", "e"]);
-    assert_eq!(page(txn.scan_page(&from, &to, 2).await.unwrap()), ["a", "bb"]);
+    assert_eq!(
+        page(txn.scan_page(&from, &to, 3).await.unwrap()),
+        ["a", "bb", "e"]
+    );
+    assert_eq!(
+        page(txn.scan_page(&from, &to, 2).await.unwrap()),
+        ["a", "bb"]
+    );
     assert_eq!(
         page(txn.scan_page(&from, &to, 10).await.unwrap()),
         ["a", "bb", "e", "f", "g"]
@@ -274,5 +295,13 @@ async fn keys_are_read_in_byte_order() {
         .await
         .unwrap();
     let values: Vec<_> = rows.into_iter().map(|(_, v)| v).collect();
-    assert_eq!(values, [b"1".to_vec(), b"9".to_vec(), b"10".to_vec(), b"100".to_vec()]);
+    assert_eq!(
+        values,
+        [
+            b"1".to_vec(),
+            b"9".to_vec(),
+            b"10".to_vec(),
+            b"100".to_vec()
+        ]
+    );
 }

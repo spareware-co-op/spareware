@@ -31,8 +31,8 @@ impl LocalSnapshot {
         .await
     }
 
-    /// At most `limit` pairs from `from` up to, and not including, `to`, in key order. Reading stops
-    /// at the limit, so a page of a big range costs a page.
+    /// At most `limit` pairs from `from` up to, and not including, `to`, in key order. Reading
+    /// stops at the limit, so a page of a big range costs a page.
     pub(crate) async fn range(
         &self,
         from: Vec<u8>,

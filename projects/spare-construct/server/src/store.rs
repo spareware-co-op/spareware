@@ -120,7 +120,11 @@ macro_rules! reader {
                 each!(self, inner => inner.scan(prefix).await)
             }
 
-            async fn scan_between(&mut self, from: &Key, to: &Key) -> Result<Vec<Pair>, StoreError> {
+            async fn scan_between(
+                &mut self,
+                from: &Key,
+                to: &Key,
+            ) -> Result<Vec<Pair>, StoreError> {
                 each!(self, inner => inner.scan_between(from, to).await)
             }
 

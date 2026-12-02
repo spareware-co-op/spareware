@@ -166,7 +166,9 @@ fn a_failed_commit_may_have_landed_unless_it_was_rolled_back() {
         StoreError::Unavailable(_)
     ));
     assert!(matches!(
-        undetermined(CommitError::Storage(StorageError::Corrupted("x".to_owned()))),
+        undetermined(CommitError::Storage(StorageError::Corrupted(
+            "x".to_owned()
+        ))),
         StoreError::Undetermined(_)
     ));
 }

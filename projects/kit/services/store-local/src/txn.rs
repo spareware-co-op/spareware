@@ -1,5 +1,6 @@
 //! Writing: a transaction holds its own writes over its snapshot, and commits them in one of the
-//! database's write transactions once it has found that no commit since its snapshot wrote any of its keys.
+//! database's write transactions once it has found that no commit since its snapshot wrote any of
+//! its keys.
 //!
 //! Every key carries a stamp in the file: the number of the last commit that wrote it. A commit
 //! whose key has a stamp newer than its snapshot is a conflict, and nothing of it lands. A deleted
@@ -13,7 +14,9 @@ use crate::{
     read::LocalSnapshot,
 };
 use kit_store::{Key, Pair, Prefix, Reader, StoreError, Txn};
-use redb::{CommitError, MultimapTable, ReadableDatabase, ReadableMultimapTable, ReadableTable, Table};
+use redb::{
+    CommitError, MultimapTable, ReadableDatabase, ReadableMultimapTable, ReadableTable, Table,
+};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -80,7 +83,12 @@ impl LocalTxn {
 
     /// At most `limit` pairs from `from` up to, and not including, `to`: the snapshot's, with this
     /// transaction's own writes over them.
-    async fn range(&self, from: Vec<u8>, to: Vec<u8>, limit: usize) -> Result<Vec<Pair>, StoreError> {
+    async fn range(
+        &self,
+        from: Vec<u8>,
+        to: Vec<u8>,
+        limit: usize,
+    ) -> Result<Vec<Pair>, StoreError> {
         if to <= from {
             return Ok(Vec::new());
         }
@@ -146,15 +154,21 @@ impl Reader for LocalTxn {
 }
 
 impl Txn for LocalTxn {
-    async fn put(&mut self, key: Key, value: Vec<u8>) -> Result<(), StoreError> {
+    /// Held by the transaction until it commits: nothing touches the file.
+    fn put(
+        &mut self,
+        key: Key,
+        value: Vec<u8>,
+    ) -> impl Future<Output = Result<(), StoreError>> + Send {
         self.writes
             .insert(key.as_bytes().to_vec(), Write::Put(key, value));
-        Ok(())
+        std::future::ready(Ok(()))
     }
 
-    async fn delete(&mut self, key: Key) -> Result<(), StoreError> {
+    /// Held by the transaction until it commits: nothing touches the file.
+    fn delete(&mut self, key: Key) -> impl Future<Output = Result<(), StoreError>> + Send {
         self.writes.insert(key.as_bytes().to_vec(), Write::Delete);
-        Ok(())
+        std::future::ready(Ok(()))
     }
 
     /// Lands every write or none. A transaction that wrote nothing has nothing to land and leaves
@@ -180,8 +194,10 @@ impl Txn for LocalTxn {
         .await
     }
 
-    async fn rollback(self) -> Result<(), StoreError> {
-        Ok(())
+    /// Its writes were only ever its own, and its place among the open transactions goes with it.
+    fn rollback(self) -> impl Future<Output = Result<(), StoreError>> + Send {
+        drop(self);
+        std::future::ready(Ok(()))
     }
 }
 
@@ -195,18 +211,21 @@ fn oldest_open(shared: &Shared, held: u64) -> u64 {
         .map_or(held, |oldest| (*oldest).min(held))
 }
 
-/// Writes `writes` in one write transaction of the database, unless a commit after `start` wrote one of
-/// their keys.
+/// Writes `writes` in one write transaction of the database, unless a commit after `start` wrote
+/// one of their keys.
 fn land(shared: &Shared, start: u64, writes: &BTreeMap<Vec<u8>, Write>) -> Result<(), StoreError> {
     let mut write = shared.db.begin_write().map_err(failed)?;
-    // Each commit records what the database would otherwise rebuild by reading the whole file when it is
-    // opened after a crash: a commit costs a little more, and opening after a crash is quick
+    // Each commit records what the database would otherwise rebuild by reading the whole file when
+    // it is opened after a crash: a commit costs a little more, and opening after a crash is quick
     // however large the file has grown.
     write.set_quick_repair(true);
     {
         let mut stamps = write.open_table(STAMPS).map_err(failed)?;
         for key in writes.keys() {
-            let stamp = stamps.get(key.as_slice()).map_err(failed)?.map(|s| s.value());
+            let stamp = stamps
+                .get(key.as_slice())
+                .map_err(failed)?
+                .map(|s| s.value());
             if stamp.is_some_and(|stamp| stamp > start) {
                 return Err(StoreError::Conflict);
             }
@@ -260,7 +279,10 @@ fn drop_stamps(
     }
     for (stamp, keys) in expired {
         for key in keys {
-            let now = stamps.get(key.as_slice()).map_err(failed)?.map(|s| s.value());
+            let now = stamps
+                .get(key.as_slice())
+                .map_err(failed)?
+                .map(|s| s.value());
             if now == Some(stamp) {
                 stamps.remove(key.as_slice()).map_err(failed)?;
             }
@@ -270,8 +292,8 @@ fn drop_stamps(
     Ok(())
 }
 
-/// The database's commit failed. Poisoned, it was rolled back and nothing landed; any other failure
-/// came after it began to write, and the database says its writes may already be on disk.
+/// The database's commit failed. Poisoned, it was rolled back and nothing landed; any other
+/// failure came after it began to write, and the database says its writes may already be on disk.
 pub(crate) fn undetermined(error: CommitError) -> StoreError {
     match error {
         CommitError::TransactionPoisoned => StoreError::Unavailable(error.to_string()),
