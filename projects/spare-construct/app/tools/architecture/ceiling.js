@@ -1,5 +1,6 @@
 // Tool: the ceiling tool, a ceiling in the plan and the properties palette, its grid pattern and its outline by a click in a room or a sketch.
 
+import { late } from '../../core/late.js';
 import { register } from '../../core/registry.js';
 import { C, api, levelIdOf, levelOf, modelUrl, say } from '../../core/state.js';
 import { around, nearestMm, storedMm } from '../../core/shapes.js';
@@ -468,6 +469,8 @@ function ceilingProperties(piece) {
   if (!shape) html += prow('Shape', esc(failed?.message || 'Not built yet'));
   html += `${prow('Claimed by', claim ? esc(claim.name) : 'Nobody')}</table>`;
   html += gridHtml(e);
+  // Its top face shape-edited, for a sloped or warped ceiling: the ceiling-shape module's part (piece A121).
+  html += late.ceilingTopHtml?.(piece) ?? '';
   if (view?.parameters.some((p) => p.from !== READ_ONLY)) html += parametersTable(view);
   if (view) {
     html += readOnlyTable(view);

@@ -376,6 +376,17 @@ impl fmt::Display for SlabError {
 }
 
 impl SlabError {
+    /// The refusal in the words of the slab it is about (piece A121): a shape edit's refusal
+    /// ([`crate::top::EditError::in_words`]) says `what`, `floor`, `ceiling` or `roof`, where
+    /// [`fmt::Display`] says `floor`; any other refusal is [`fmt::Display`]'s.
+    #[must_use]
+    pub fn in_words(&self, what: &str) -> String {
+        match self {
+            Self::Edit(error) => error.in_words(what),
+            other => other.to_string(),
+        }
+    }
+
     /// The words of a refusal about a floor's slope or slab edges (job 5.2); nothing for any
     /// other, which [`fmt::Display`] words itself.
     fn shape_text(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

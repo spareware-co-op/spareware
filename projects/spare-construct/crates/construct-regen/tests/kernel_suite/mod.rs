@@ -2226,6 +2226,89 @@ pub fn a_flat_roof_is_its_layers<E: Engine + Send + 'static>(make: impl Fn() -> 
     );
 }
 
+/// A filled shape-edited flat roof recipe (piece A121, version 2): the outline of [`roof_of`] with a
+/// point in its middle (3 m, 2 m) 30 mm below the plain top, four triangles round it, and each layer
+/// (`faces` the upright heights of its layer faces above the base, top first, 0 last, as [`roof_of`]
+/// takes them) one loft per triangle from its lower face to its upper, every face plumb under
+/// each corner of the top, which is `faces[0]` high at the corners and `faces[0] - 30` at the middle.
+pub fn edited_roof_of(faces: &[i64]) -> Recipe {
+    let steps = |mm: i64| mm * 6400;
+    let top = faces.first().copied().unwrap_or(0);
+    let corners = [(-300, -500), (6300, -500), (6300, 4500), (-300, 4500)];
+    let middle = (3000, 2000);
+    let triangles: Vec<[(i64, i64); 3]> = (0..4)
+        .map(|k| [corners[k], corners[(k + 1) % 4], middle])
+        .collect();
+    let at = |(x, y): (i64, i64), below: i64| {
+        let corner_top = if (x, y) == middle { top - 30 } else { top };
+        [steps(x), steps(y), steps(corner_top - below)]
+    };
+    let functions = ["finish", "substrate", "structure"];
+    let mut layers = Vec::new();
+    for (k, pair) in faces.windows(2).enumerate() {
+        let (high, low) = (pair[0], pair[1]);
+        let lofts: Vec<Value> = triangles
+            .iter()
+            .map(|tri| {
+                json!([
+                    tri.map(|c| at(c, top - low)),
+                    tri.map(|c| at(c, top - high)),
+                ])
+            })
+            .collect();
+        layers.push(json!({
+            "function": functions[k % 3], "material": "concrete-regular",
+            "thickness": steps(high - low), "solid": { "lofts": lofts },
+        }));
+    }
+    let outline: Vec<Value> = corners
+        .iter()
+        .enumerate()
+        .map(|(k, (x, y))| json!({ "id": format!("o{k}"), "at": [steps(*x), steps(*y)] }))
+        .collect();
+    let mut recipe = recipe(
+        "roof",
+        json!({ "form": "flat", "slopes": [], "outline": outline, "layers": layers }),
+    );
+    recipe.op_version = 2;
+    recipe
+}
+
+/// A shape-edited flat roof (piece A121) is one solid per layer, each triangle of its top face
+/// lofted from the layer's lower face to its upper and the lofts united in order: with the top
+/// 300 mm over the base at the corners and 270 mm at the middle and every layer plumb under it,
+/// each layer holds the outline's 6.6 m by 5 m by its thickness, 100 mm and 200 mm, the box goes
+/// down to 30 mm under the base at the middle and up to 300 mm (the stand-in's box, the same), the
+/// faces keep a flat roof's names, and the body lists each layer's four lofts.
+pub fn an_edited_flat_roof_is_its_lofts<E: Engine + Send + 'static>(make: impl Fn() -> E) {
+    let k = kernel(make());
+    let edited = edited_roof_of(&[300, 200, 0]);
+    let b = built(&k, &edited);
+    assert_eq!(
+        (b.bounds.min, b.bounds.max),
+        ([-300, -500, -30], [6300, 4500, 300])
+    );
+    assert_eq!(
+        b.bounds,
+        construct_regen::geometry().build(&edited).unwrap().bounds
+    );
+    for (at, thick) in [(0, 100_i128), (1, 200)] {
+        let six = signed_six_volume(&part_mesh(&b.displays[0], at));
+        assert_eq!(six, 6 * 6600 * 5000 * thick, "layer {at}");
+    }
+    let flat = by_role(&built(&k, &roof_of("flat", &[300, 200, 0])));
+    assert_eq!(by_role(&b), flat);
+    let body: Value = serde_json::from_slice(&b.body).unwrap();
+    for at in [0, 1] {
+        assert_eq!(body["layers"][at]["lofts"].as_array().unwrap().len(), 4);
+        assert!(body["layers"][at].get("extrude").is_none());
+    }
+    assert_eq!(
+        body["layers"][0]["lofts"][0][1][2],
+        edited.args["layers"][0]["solid"]["lofts"][0][1][2]
+    );
+}
+
 /// A filled solved roof recipe (construct-roofs' `filled` form, `solved`, job 6.2): rising from
 /// every edge of `outline` (corners in whole millimetres, anticlockwise), its bottom face the flat
 /// `pieces` (corners in whole millimetres, each anticlockwise from above, in the order they are

@@ -36,6 +36,22 @@ pub enum RoomError {
     /// A sloped upper limit (a roof, a sloped ceiling): refused until the kernel can bound a
     /// room's volume by a sloped plane.
     SlopedLimit,
+    /// A ceiling that bounds the room has its shape edited (piece A121), so its underside is not
+    /// flat: a room is capped by a flat ceiling only, so it is refused by name until the kernel
+    /// can bound a room's volume by it.
+    SlopedCeiling {
+        /// The ceiling's name.
+        ceiling: String,
+    },
+    /// A ceiling that bounds the room has its shape edited (piece A121) and something it needs to
+    /// say how far down it reaches did not read (its place, its type's layers), so the room is
+    /// refused rather than built uncapped under a ceiling that could not be read.
+    UnreadableCeiling {
+        /// The ceiling's name.
+        ceiling: String,
+        /// What did not read, in words.
+        what: String,
+    },
     /// A wall's outline has fewer than three corners, or no area.
     NoOutline {
         /// The wall.
@@ -64,6 +80,8 @@ impl RoomError {
             Self::NoPlane => "NoPlane",
             Self::CurvedWall { .. } => "CurvedWall",
             Self::SlopedLimit => "SlopedLimit",
+            Self::SlopedCeiling { .. } => "SlopedCeiling",
+            Self::UnreadableCeiling { .. } => "UnreadableCeiling",
             Self::NoOutline { .. } => "NoOutline",
             Self::NoHeight => "NoHeight",
             Self::TooBig => "TooBig",
@@ -93,6 +111,14 @@ impl fmt::Display for RoomError {
             ),
             Self::SlopedLimit => f.write_str(
                 "A sloped upper limit is not taken yet: give the room a level above or a height.",
+            ),
+            Self::SlopedCeiling { ceiling } => write!(
+                f,
+                "Ceiling {ceiling} over the room has its shape edited, so its underside is not flat, and a room is not capped by a sloped ceiling yet: reset the ceiling's shape, or set the ceiling not to bound rooms."
+            ),
+            Self::UnreadableCeiling { ceiling, what } => write!(
+                f,
+                "Ceiling {ceiling} over the room has its shape edited, and {what} could not be read, so how far down it reaches is not known and the room is not built under it: put right what did not read, or set the ceiling not to bound rooms."
             ),
             Self::NoOutline { wall } => {
                 write!(f, "Wall {wall} has no outline in plan with an area.")

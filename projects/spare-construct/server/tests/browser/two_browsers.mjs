@@ -14,6 +14,14 @@ import { chromium } from 'playwright-core';
 //   SAVE_SECTIONS=<folder>  after each section, save the state it leaves
 //   START_AT=<label>        start at that section, on the state saved after the one before it
 //   ONLY=1                  with START_AT: that section alone       START_AT=?  lists the sections
+//   STOP_AT=<label>         with START_AT: run from it through that section
+//
+// Each section's heading is followed by a "// Covers:" comment: the paths of the program the section
+// tests, from projects/spare-construct/ ('app/...', 'crates/...', 'server/src/...'; a path that ends
+// in '/' is a folder; one that starts with '/' is from the repository's root), on one line or more
+// (a line after the first starts with "//  "). A change to one of them runs the test in the workflow
+// from that section to its end (select.mjs says how sections are chosen). A new section needs its own
+// Covers line, and a Covers path must name something in the repository, or the workflow fails.
 if (!globalThis.__sectionsChild && (process.env.SAVE_SECTIONS || process.env.START_AT)) {
   await (await import('./sections.mjs')).runSections(import.meta.url);
   process.exit(0);
@@ -98,6 +106,8 @@ function stats(list) {
 }
 
 console.log('\n   Before signing in');
+// Covers: app/connect.js app/core/hub.js app/core/open.js server/src/directory.rs server/src/recent.rs
+//   /projects/kit/services/accounts/
 const stranger = await (await browser.newContext()).newPage();
 await stranger.goto(base);
 await stranger.waitForSelector('#stack-signin a[href="/auth/login"]');
@@ -105,6 +115,8 @@ check(!(await stranger.locator('#app').isVisible()), 'the page offers sign-in an
 await shot(stranger, 'sign-in');
 
 console.log('\n1. Anna logs in and lands in Company 1');
+// Covers: app/connect.js app/core/hub.js app/core/open.js server/src/directory.rs server/src/recent.rs
+//   /projects/kit/services/accounts/
 const anna = await signIn('anna');
 await anna.waitForSelector('g.element[data-id="D-101"]');
 check((await anna.locator('#stack-hub').inputValue()) === 'company-1', 'the page opens in Company 1');
@@ -115,6 +127,8 @@ check(await anna.locator('#pal-props').isVisible(), 'and its properties palette'
 await shot(anna, 'anna-company-1');
 
 console.log('\n2. Dan switches between Company 2 and Company 1');
+// Covers: app/connect.js app/core/hub.js app/core/open.js server/src/directory.rs server/src/recent.rs
+//   /projects/kit/services/accounts/
 const dan = await signIn('dan');
 check((await dan.locator('#stack-hub').inputValue()) === 'company-2', 'Dan starts in Company 2');
 check((await dan.locator('#stack-project').textContent()).includes('(bridged)'), 'with his own project');
@@ -131,6 +145,8 @@ await dan.waitForSelector('[data-folder="structure/wip"]');
 pass('and back to Company 2, where his WIP is');
 
 console.log("\n3. Two browsers each see the other's edit in under 200 ms");
+// Covers: app/core/channel.js app/core/plan.js server/src/ws.rs server/src/service.rs app/core/state.js
+//   crates/construct-api/src/cloud/access.rs
 const ben = await signIn('ben');
 await ben.waitForSelector('g.element[data-id="D-101"]');
 const start = await position(ben, 'D-101');
@@ -255,6 +271,7 @@ if (process.env.STACK_KILL) {
 }
 
 console.log('\n4. Arch v12 is shared, bridged and consumed, on the page');
+// Covers: app/core/browser.js crates/construct-versions/ server/src/service.rs
 await anna.click('#browser [data-act="stackshare"][data-a="arch-model"]');
 await anna.waitForSelector('[data-package="arch-package-v12"]');
 pass('Anna clicks Share and Arch package v12 appears in Shared');
@@ -283,6 +300,12 @@ pass('and opens it in the plan as a fixed version');
 await shot(dan, 'dan-consumed');
 
 console.log('\n   Drawing and deleting');
+// Covers: app/tools/architecture/wall.js crates/construct-walls/ crates/construct-api/src/cloud/walls.rs
+//   crates/construct-regen/src/walls.rs crates/construct-regen/src/wall_plan.rs
+//   crates/construct-regen/src/wall_index.rs crates/construct-regen/src/wall_measure.rs
+//   crates/construct-regen/src/joins.rs app/tools/architecture/door.js
+//   crates/construct-api/src/cloud/hosting.rs crates/construct-regen/src/hosting.rs
+//   crates/construct-regen/src/inserts.rs crates/construct-regen/src/voids.rs
 const newWall = () =>
   [...document.querySelectorAll('g.element')].find((g) => /^W-[0-9a-f]{8}$/.test(g.dataset.id))
     ?.dataset.id;
@@ -1111,6 +1134,11 @@ async function wholeChecks(createWhole, cellGroups, paced) {
 // --- the whole model's checks, end ---
 
 console.log('\n   The 3D view');
+// Covers: app/core/view3d/ app/core/viewport3d.js app/view3d.js server/src/scene_cells.rs
+//   server/src/scene_display.rs server/src/scene_displays.rs server/src/scene_occupied.rs app/core/shapes.js
+//   crates/construct-shapes/ crates/construct-wasm/ app/pkg/ server/src/shapes.rs server/src/geometry.rs
+//   crates/construct-regen/src/regenerator.rs crates/construct-regen/src/kernel.rs
+//   crates/construct-regen/src/kernel/ crates/construct-regen/src/stand_in.rs server/shapes-kernel/
 await anna.click('#browser [data-act="go"][data-a="3d"]');
 await anna.waitForSelector('#iso-canvas canvas');
 await anna.waitForTimeout(500);
@@ -1227,6 +1255,9 @@ check(pictureResults.length === 30, `the 3D view's picture checks ran in the pag
 for (const { ok, label } of pictureResults) check(ok, `the 3D picture: ${label}`);
 
 console.log('\n   Shapes built here and on the server');
+// Covers: app/core/shapes.js crates/construct-shapes/ crates/construct-wasm/ app/pkg/ server/src/shapes.rs
+//   server/src/geometry.rs crates/construct-regen/src/regenerator.rs crates/construct-regen/src/kernel.rs
+//   crates/construct-regen/src/kernel/ crates/construct-regen/src/stand_in.rs server/shapes-kernel/
 await ben.waitForFunction(() => window.spare.checked > 0, null, { timeout: 15000 });
 const compared = await ben.evaluate(() => ({
   checked: window.spare.checked,
@@ -1247,6 +1278,8 @@ if (process.env.STACK_GEOMETRY === 'kernel') {
 }
 
 console.log('\n   Parameters, through the edit log');
+// Covers: crates/construct-params/ crates/construct-api/src/cloud/params.rs
+//   crates/construct-regen/src/parameters.rs app/core/frame.js app/core/parameters.js
 // No page yet defines parameters, so Ben's page sends the two edits a parameters dialog will.
 await ben.evaluate(() => {
   const definition = { id: 'P-sill', name: 'Sill height', kind: 'length', holder: 'instance', choices: [] };
@@ -1278,6 +1311,14 @@ pass('and Ben sees it in units');
 await shot(ben, 'ben-parameters');
 
 console.log('\n   Undo and redo, through the edit log');
+// Covers: app/core/undo.js crates/construct-api/src/cloud/undo.rs crates/construct-params/
+//   crates/construct-api/src/cloud/params.rs crates/construct-regen/src/parameters.rs
+//   app/tools/architecture/wall.js crates/construct-walls/ crates/construct-api/src/cloud/walls.rs
+//   crates/construct-regen/src/walls.rs crates/construct-regen/src/wall_plan.rs
+//   crates/construct-regen/src/wall_index.rs crates/construct-regen/src/wall_measure.rs
+//   crates/construct-regen/src/joins.rs app/tools/architecture/door.js
+//   crates/construct-api/src/cloud/hosting.rs crates/construct-regen/src/hosting.rs
+//   crates/construct-regen/src/inserts.rs crates/construct-regen/src/voids.rs
 await ben.waitForSelector('#qat [data-act="stackundo"]');
 pass("Ben's Undo is ready: his last change is his to undo");
 // Enter committed the value and the page let go of the field, so Ctrl+Z is the page's, not the field's.
@@ -1349,6 +1390,11 @@ check(
 await shot(anna, 'anna-undo-turned-back');
 
 console.log('\n   Types and parameters, on the page');
+// Covers: crates/construct-types/ crates/construct-materials/ crates/construct-regen/src/catalog.rs
+//   crates/construct-params/ crates/construct-api/src/cloud/params.rs
+//   crates/construct-regen/src/parameters.rs app/tools/architecture/door.js
+//   crates/construct-api/src/cloud/hosting.rs crates/construct-regen/src/hosting.rs
+//   crates/construct-regen/src/inserts.rs crates/construct-regen/src/voids.rs
 // Ben manages them through the page's own dialogs and palette; Anna reads what the server says, from
 // her own sign-in, to see that it went through the log. Each step is then undone and redone once.
 const model = '/api/projects/example-1/models/arch-model';
@@ -1549,6 +1595,11 @@ pass("and Ben's properties palette shows it without being asked");
 await shot(ben, 'ben-types');
 
 console.log('\n   Levels, on the page');
+// Covers: app/tools/project/levels.js crates/construct-levels/ crates/construct-api/src/cloud/levels.rs
+//   crates/construct-regen/src/levels.rs app/tools/architecture/wall.js crates/construct-walls/
+//   crates/construct-api/src/cloud/walls.rs crates/construct-regen/src/walls.rs
+//   crates/construct-regen/src/wall_plan.rs crates/construct-regen/src/wall_index.rs
+//   crates/construct-regen/src/wall_measure.rs crates/construct-regen/src/joins.rs
 // Ben makes and changes levels in the Manage tab's dialog and draws on one; Anna reads what the server says.
 const levels = async () => asAnna('levels');
 const levelSection = (name) =>
@@ -1606,6 +1657,11 @@ check((await ben.locator('#h-view').textContent()) === 'Level 1 plan', 'and Leve
 await shot(ben, 'ben-levels');
 
 console.log('\n   Formulas, on the page');
+// Covers: crates/construct-formulas/ crates/construct-params/ crates/construct-api/src/cloud/params.rs
+//   crates/construct-regen/src/parameters.rs crates/construct-types/ crates/construct-materials/
+//   crates/construct-regen/src/catalog.rs app/tools/architecture/door.js
+//   crates/construct-api/src/cloud/hosting.rs crates/construct-regen/src/hosting.rs
+//   crates/construct-regen/src/inserts.rs crates/construct-regen/src/voids.rs
 // A parameter given by a formula of others: defined in the Project parameters dialog, worked out by
 // the server wherever it is read, shown read-only with its formula, and following its inputs.
 const openParams = async () => {
@@ -1687,6 +1743,16 @@ await undoRedo('Changing a formula', () => door('D-103'), (view) => clear(view).
 await shot(ben, 'ben-formulas');
 
 console.log('\n   Layered walls, of a chosen type');
+// Covers: app/tools/architecture/wall.js crates/construct-walls/ crates/construct-api/src/cloud/walls.rs
+//   crates/construct-regen/src/walls.rs crates/construct-regen/src/wall_plan.rs
+//   crates/construct-regen/src/wall_index.rs crates/construct-regen/src/wall_measure.rs
+//   crates/construct-regen/src/joins.rs crates/construct-types/ crates/construct-materials/
+//   crates/construct-regen/src/catalog.rs app/tools/architecture/door.js
+//   crates/construct-api/src/cloud/hosting.rs crates/construct-regen/src/hosting.rs
+//   crates/construct-regen/src/inserts.rs crates/construct-regen/src/voids.rs app/core/shapes.js
+//   crates/construct-shapes/ crates/construct-wasm/ app/pkg/ server/src/shapes.rs server/src/geometry.rs
+//   crates/construct-regen/src/regenerator.rs crates/construct-regen/src/kernel.rs
+//   crates/construct-regen/src/kernel/ crates/construct-regen/src/stand_in.rs server/shapes-kernel/
 // Anna draws a wall of a type she chooses in the wall tool's options, below the seed's floor where
 // nothing else is; Ben sees it built of its type's layers, each in its material's colour. Her undo
 // and redo of the draw take it away and back. Then Ben places a door on it, which cuts it on the
@@ -1816,6 +1882,13 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
 await shot(anna, 'anna-layered-wall');
 
 console.log('\n   Walls that meet');
+// Covers: app/tools/architecture/wall.js crates/construct-walls/ crates/construct-api/src/cloud/walls.rs
+//   crates/construct-regen/src/walls.rs crates/construct-regen/src/wall_plan.rs
+//   crates/construct-regen/src/wall_index.rs crates/construct-regen/src/wall_measure.rs
+//   crates/construct-regen/src/joins.rs app/core/undo.js crates/construct-api/src/cloud/undo.rs
+//   app/core/shapes.js crates/construct-shapes/ crates/construct-wasm/ app/pkg/ server/src/shapes.rs
+//   server/src/geometry.rs crates/construct-regen/src/regenerator.rs crates/construct-regen/src/kernel.rs
+//   crates/construct-regen/src/kernel/ crates/construct-regen/src/stand_in.rs server/shapes-kernel/
 // Anna draws a second Concrete 200 wall from the end of the first, to make a corner: the server
 // re-works the first wall's end, and both browsers take what it says (`filled`) for that wall, as
 // they take it for the wall that was drawn. Then she deletes the new wall and undoes that, and
@@ -1893,6 +1966,13 @@ check(
 await freshWalls.context().close();
 
 console.log('\n   Wall joins and wrapping');
+// Covers: app/tools/architecture/wall.js crates/construct-walls/ crates/construct-api/src/cloud/walls.rs
+//   crates/construct-regen/src/walls.rs crates/construct-regen/src/wall_plan.rs
+//   crates/construct-regen/src/wall_index.rs crates/construct-regen/src/wall_measure.rs
+//   crates/construct-regen/src/joins.rs app/core/undo.js crates/construct-api/src/cloud/undo.rs
+//   app/core/shapes.js crates/construct-shapes/ crates/construct-wasm/ app/pkg/ server/src/shapes.rs
+//   server/src/geometry.rs crates/construct-regen/src/regenerator.rs crates/construct-regen/src/kernel.rs
+//   crates/construct-regen/src/kernel/ crates/construct-regen/src/stand_in.rs server/shapes-kernel/
 // Anna's undo of the move puts the corner wall back at the first wall's end. A joint's choice is
 // kept by the wall of the lower ID, so she picks that wall and makes the joint a butt in its
 // palette: both pages take the server's new filling of both walls. She lets go of it by clicking
@@ -2020,6 +2100,7 @@ check(
 );
 
 console.log('\n   Workshop');
+// Covers: app/tools/workshop/ demo/workshop/ crates/construct-workshop/ server/scripts/build-workshop.sh
 await anna.click('#b-disc');
 await anna.click('#disc-menu [data-a="workshop"]');
 await anna.frameLocator('#sc-workshop iframe').locator('#engine[data-engine="kernel"]').waitFor({ timeout: 30000 });
@@ -2073,6 +2154,8 @@ await again.waitForFunction(() => window.WorkshopFrame.state().kept === 'model')
 check((await bracketWidth(again)) === 135.5, 'and after a reload the part comes back from the model');
 
 console.log('\n   Grids, on the page');
+// Covers: app/tools/architecture/grid.js crates/construct-grids/ crates/construct-api/src/cloud/grids.rs
+//   crates/construct-regen/src/datum.rs app/core/undo.js crates/construct-api/src/cloud/undo.rs
 // The seeded grids stand in the site setout, which the Arch model links as a shared package: both
 // browsers draw them, seen and never picked. Ben then draws, undoes and redoes, renames, moves and
 // deletes grids of the Arch model itself, and Anna's browser follows each step. Anna changes none of
@@ -2213,6 +2296,11 @@ check(
 await shot(ben, 'ben-grids');
 
 console.log('\n   Floors, from a boundary');
+// Covers: app/tools/architecture/floor.js crates/construct-slabs/ crates/construct-api/src/cloud/floors.rs
+//   crates/construct-api/src/cloud/floors/ crates/construct-regen/src/slabs.rs
+//   crates/construct-regen/src/floor_plan.rs crates/construct-types/ crates/construct-materials/
+//   crates/construct-regen/src/catalog.rs crates/construct-params/ crates/construct-api/src/cloud/params.rs
+//   crates/construct-regen/src/parameters.rs
 // Anna draws an L-shaped floor with a hole, of a type she chooses in the floor tool's options, south
 // of the building where nothing else is; Ben sees it, its hole drawn from its record. A boundary
 // that crosses itself is turned back with the server's reason, beside the tool. Her undo and redo
@@ -2341,6 +2429,11 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
 }
 
 console.log('\n   Views, in the project browser');
+// Covers: app/tools/project/views.js crates/construct-views/ crates/construct-api/src/cloud/views.rs
+//   server/src/plan.rs crates/construct-drawing/ crates/construct-styles/ app/tools/architecture/wall.js
+//   crates/construct-walls/ crates/construct-api/src/cloud/walls.rs crates/construct-regen/src/walls.rs
+//   crates/construct-regen/src/wall_plan.rs crates/construct-regen/src/wall_index.rs
+//   crates/construct-regen/src/wall_measure.rs crates/construct-regen/src/joins.rs
 // Anna opens Level 1's plan from the browser's list of the model's views and the server draws it;
 // Ben draws a wall, and the open plan shows it; Anna makes a plan view and renames it, and Ben's
 // list follows each step; a fresh load agrees. A server on the geometry kernel draws the plan (the
@@ -2438,6 +2531,13 @@ check(
 );
 await fresh.context().close();
 console.log('\n   Dimensions, between two walls');
+// Covers: app/tools/architecture/dimension.js crates/construct-dimensions/
+//   crates/construct-api/src/cloud/dimensions.rs crates/construct-api/src/cloud/dimensions/
+//   app/tools/project/views.js crates/construct-views/ crates/construct-api/src/cloud/views.rs
+//   server/src/plan.rs crates/construct-drawing/ crates/construct-styles/ app/tools/architecture/wall.js
+//   crates/construct-walls/ crates/construct-api/src/cloud/walls.rs crates/construct-regen/src/walls.rs
+//   crates/construct-regen/src/wall_plan.rs crates/construct-regen/src/wall_index.rs
+//   crates/construct-regen/src/wall_measure.rs crates/construct-regen/src/joins.rs
 // Both people have Level 1's working plan open: a dimension belongs to one view. Anna draws two
 // vertical walls south of the building and dimensions them with the dimension tool, picking each
 // wall at the side she means and then the place for the line; both browsers draw the line, its
@@ -2598,6 +2698,13 @@ await ben.waitForFunction((id) => !document.querySelector(`g.element[data-id="${
 await ben.click('#browser [data-act="view"][data-a="l1"]');
 pass('both walls are deleted, and the plan is as it was before the dimension');
 console.log('\n   Dimensions: angles, an aligned dimension and equal segments');
+// Covers: app/tools/architecture/dimension.js crates/construct-dimensions/
+//   crates/construct-api/src/cloud/dimensions.rs crates/construct-api/src/cloud/dimensions/
+//   app/tools/architecture/grid.js crates/construct-grids/ crates/construct-api/src/cloud/grids.rs
+//   crates/construct-regen/src/datum.rs app/tools/architecture/wall.js crates/construct-walls/
+//   crates/construct-api/src/cloud/walls.rs crates/construct-regen/src/walls.rs
+//   crates/construct-regen/src/wall_plan.rs crates/construct-regen/src/wall_index.rs
+//   crates/construct-regen/src/wall_measure.rs crates/construct-regen/src/joins.rs
 // Both people have Level 1's working plan open. Anna draws grid lines south of the building, above the view bar (the
 // wall tool draws along x or y; a grid goes any way): one running east, one at 3:4 off it, one
 // square to that (a 3:4:5 corner, off the axes) and one parallel to the 3:4 grid, 500 mm across
@@ -2890,6 +2997,10 @@ for (const id of angGrids) {
 check((await dimListing()).length === 0, 'Anna deletes the dimensions, the walls and the grids, and the server lists no dimension');
 await ben.click('#browser [data-act="view"][data-a="l1"]');
 console.log('\n   Roofs, on a rectangle');
+// Covers: app/tools/architecture/roof.js crates/construct-roofs/ crates/construct-api/src/cloud/roofs.rs
+//   crates/construct-regen/src/roofs.rs crates/construct-regen/src/roof_plan.rs crates/construct-types/
+//   crates/construct-materials/ crates/construct-regen/src/catalog.rs crates/construct-params/
+//   crates/construct-api/src/cloud/params.rs crates/construct-regen/src/parameters.rs
 // Anna makes a gable roof over the seed building, of a type she chooses in the roof tool's options;
 // Ben sees it, its ridge drawn from its record. A roof the server refuses (hips) is turned back in the
 // server's words beside the tool, and nothing is drawn wrongly. She picks the roof, reads its area,
@@ -3153,6 +3264,11 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
 }
 
 console.log('\n   Stairs');
+// Covers: app/tools/architecture/stair.js crates/construct-stairs/ crates/construct-api/src/cloud/stairs.rs
+//   crates/construct-regen/src/stairs.rs crates/construct-regen/src/stair_plan.rs app/tools/project/levels.js
+//   crates/construct-levels/ crates/construct-api/src/cloud/levels.rs crates/construct-regen/src/levels.rs
+//   crates/construct-params/ crates/construct-api/src/cloud/params.rs
+//   crates/construct-regen/src/parameters.rs
 // Ben makes a level 400 mm above Level 1. Anna picks the stair tool, chooses it for the top and clicks
 // twice: no count of risers fits 400 mm, and the server's refusal, with the nearest heights that work,
 // stands under the tool's options; nothing is drawn. Ben moves the level up to 3.1 m; Anna chooses a
@@ -3408,6 +3524,17 @@ await stairLevelClose();
 pass("Ben deletes the level, and the plan is as it was before the stair");
 
 console.log('\n   Placed families');
+// Covers: app/tools/architecture/family.js crates/construct-families/
+//   crates/construct-api/src/cloud/families.rs crates/construct-regen/src/families.rs library/
+//   app/tools/architecture/wall.js crates/construct-walls/ crates/construct-api/src/cloud/walls.rs
+//   crates/construct-regen/src/walls.rs crates/construct-regen/src/wall_plan.rs
+//   crates/construct-regen/src/wall_index.rs crates/construct-regen/src/wall_measure.rs
+//   crates/construct-regen/src/joins.rs app/tools/architecture/door.js
+//   crates/construct-api/src/cloud/hosting.rs crates/construct-regen/src/hosting.rs
+//   crates/construct-regen/src/inserts.rs crates/construct-regen/src/voids.rs app/core/shapes.js
+//   crates/construct-shapes/ crates/construct-wasm/ app/pkg/ server/src/shapes.rs server/src/geometry.rs
+//   crates/construct-regen/src/regenerator.rs crates/construct-regen/src/kernel.rs
+//   crates/construct-regen/src/kernel/ crates/construct-regen/src/stand_in.rs server/shapes-kernel/
 // Anna draws a wall of her own in clear ground above the building, where the floor was, and puts a window of the
 // library on it from the family tool; Ben sees the window, and the wall cut for it where this run's
 // geometry cuts. Ben changes its type after Anna lets go of it, and Anna sees the new size. Anna
@@ -3561,6 +3688,14 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben], ['the fresh load', fam
 }
 
 console.log('\n   Families in the document');
+// Covers: app/tools/architecture/family.js crates/construct-families/
+//   crates/construct-api/src/cloud/families.rs crates/construct-regen/src/families.rs library/
+//   crates/construct-doorgen/ app/tools/project/families.js app/tools/architecture/door.js
+//   crates/construct-api/src/cloud/hosting.rs crates/construct-regen/src/hosting.rs
+//   crates/construct-regen/src/inserts.rs crates/construct-regen/src/voids.rs app/core/shapes.js
+//   crates/construct-shapes/ crates/construct-wasm/ app/pkg/ server/src/shapes.rs server/src/geometry.rs
+//   crates/construct-regen/src/regenerator.rs crates/construct-regen/src/kernel.rs
+//   crates/construct-regen/src/kernel/ crates/construct-regen/src/stand_in.rs server/shapes-kernel/
 // Ben makes door types from a spec in the Families dialog (a spec the server refuses is shown in its
 // words); Anna's family tool lists them too. One family of two types: the first made, undone and
 // redone, the second added to it. Anna places the first type in the wall of the last section; it is
@@ -3759,6 +3894,11 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
 }
 
 console.log('\n   Components');
+// Covers: app/tools/architecture/component.js app/tools/architecture/family.js crates/construct-families/
+//   crates/construct-api/src/cloud/families.rs crates/construct-regen/src/families.rs library/
+//   app/core/shapes.js crates/construct-shapes/ crates/construct-wasm/ app/pkg/ server/src/shapes.rs
+//   server/src/geometry.rs crates/construct-regen/src/regenerator.rs crates/construct-regen/src/kernel.rs
+//   crates/construct-regen/src/kernel/ crates/construct-regen/src/stand_in.rs server/shapes-kernel/
 // Anna puts a desk beside the wall of the last section, and hangs a basin on that wall's face, from the
 // Component tool; Ben sees both, the desk of its family's category (furniture), standing on
 // a level at the point she clicked and turned half a turn, the basin of plumbing fixtures hung on a named face
@@ -3941,6 +4081,18 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben], ['the fresh load', cmp
 }
 
 console.log('\n   Openings and shafts');
+// Covers: app/tools/architecture/opening.js crates/construct-openings/
+//   crates/construct-api/src/cloud/openings.rs crates/construct-regen/src/voids.rs
+//   app/tools/architecture/floor.js crates/construct-slabs/ crates/construct-api/src/cloud/floors.rs
+//   crates/construct-api/src/cloud/floors/ crates/construct-regen/src/slabs.rs
+//   crates/construct-regen/src/floor_plan.rs app/tools/architecture/wall.js crates/construct-walls/
+//   crates/construct-api/src/cloud/walls.rs crates/construct-regen/src/walls.rs
+//   crates/construct-regen/src/wall_plan.rs crates/construct-regen/src/wall_index.rs
+//   crates/construct-regen/src/wall_measure.rs crates/construct-regen/src/joins.rs crates/construct-params/
+//   crates/construct-api/src/cloud/params.rs crates/construct-regen/src/parameters.rs app/core/shapes.js
+//   crates/construct-shapes/ crates/construct-wasm/ app/pkg/ server/src/shapes.rs server/src/geometry.rs
+//   crates/construct-regen/src/regenerator.rs crates/construct-regen/src/kernel.rs
+//   crates/construct-regen/src/kernel/ crates/construct-regen/src/stand_in.rs server/shapes-kernel/
 // Anna draws a wall of her own below the building and cuts an opening in it from the opening tool;
 // Ben sees the opening, and the wall cut for it where this run's geometry cuts. She draws a floor
 // above the building, with an opening in it; Ben, after clicking off whatever he had, makes a shaft
@@ -4169,6 +4321,10 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben], ['the fresh load', opF
 }
 
 console.log('\n   Rooms, found from the walls round a point');
+// Covers: app/tools/architecture/room.js crates/construct-rooms/ crates/construct-spatial/
+//   crates/construct-api/src/cloud/rooms.rs crates/construct-api/src/cloud/spaces.rs
+//   crates/construct-regen/src/rooms.rs crates/construct-regen/src/room_plan.rs crates/construct-params/
+//   crates/construct-api/src/cloud/params.rs crates/construct-regen/src/parameters.rs
 // Anna places a room by a click inside the seed building's west half; Ben sees its tag and its area.
 // After Anna lets go, Ben moves the wall on its west side and both see the area the server gives
 // for the new loop; Ben deletes that wall and both see the room not enclosed, with no area; his undo
@@ -4302,6 +4458,17 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
 
 
 console.log('\n   Doors and windows in walls at any angle');
+// Covers: app/tools/architecture/door.js crates/construct-api/src/cloud/hosting.rs
+//   crates/construct-regen/src/hosting.rs crates/construct-regen/src/inserts.rs
+//   crates/construct-regen/src/voids.rs app/tools/architecture/family.js crates/construct-families/
+//   crates/construct-api/src/cloud/families.rs crates/construct-regen/src/families.rs library/
+//   app/tools/architecture/wall.js crates/construct-walls/ crates/construct-api/src/cloud/walls.rs
+//   crates/construct-regen/src/walls.rs crates/construct-regen/src/wall_plan.rs
+//   crates/construct-regen/src/wall_index.rs crates/construct-regen/src/wall_measure.rs
+//   crates/construct-regen/src/joins.rs app/core/shapes.js crates/construct-shapes/ crates/construct-wasm/
+//   app/pkg/ server/src/shapes.rs server/src/geometry.rs crates/construct-regen/src/regenerator.rs
+//   crates/construct-regen/src/kernel.rs crates/construct-regen/src/kernel/
+//   crates/construct-regen/src/stand_in.rs server/shapes-kernel/
 // Anna draws a wall at 30 degrees in clear ground below the building and puts a door in
 // it with the door tool, and a window of the library with the family tool; Ben sees both standing
 // in the wall, and moves the door along it, once Anna has let go, and flips the window to the other
@@ -4488,6 +4655,9 @@ pass('a fresh load builds the angled wall, its door and its window as the server
 
 
 console.log('\n   Graphics rules, in a view');
+// Covers: app/tools/project/graphics.js app/tools/project/views.js crates/construct-views/
+//   crates/construct-api/src/cloud/views.rs server/src/plan.rs crates/construct-drawing/
+//   crates/construct-styles/ app/core/undo.js crates/construct-api/src/cloud/undo.rs
 // Anna opens Level 1's plan and its Graphics from the view's line in the browser. She gives what
 // walls cut a heavier pen, a colour, another fill in another colour and halftone: Ben's page and
 // hers both read the rule, and on a server with the geometry kernel both draw the plan with it. A
@@ -4631,6 +4801,10 @@ if (withKernel) {
 }
 pass('her redos hide the walls and clear the rule again, and the plan is as it was in both browsers');
 console.log('\n   Floors, sloped and with slab edges');
+// Covers: app/tools/architecture/floor.js crates/construct-slabs/ crates/construct-api/src/cloud/floors.rs
+//   crates/construct-api/src/cloud/floors/ crates/construct-regen/src/slabs.rs
+//   crates/construct-regen/src/floor_plan.rs app/tools/annotate/slope.js app/core/undo.js
+//   crates/construct-api/src/cloud/undo.rs
 // Anna draws two floors south of the building, of the 200 mm concrete type. She picks the first,
 // types its two heights, draws its slope arrow in the plan with two clicks, and both browsers draw
 // the arrow with its heights and hold the floor's body as the server built it (40 mm lower at one
@@ -4836,6 +5010,14 @@ await anna.waitForFunction((id) => !document.querySelector(`g.element[data-id="$
 pass('each deletes their own floor, and both are gone from both plans');
 
 console.log('\n   Warnings, listed from the server');
+// Covers: app/tools/project/warnings.js crates/construct-warnings/ crates/construct-api/src/cloud/warnings.rs
+//   app/tools/architecture/wall.js crates/construct-walls/ crates/construct-api/src/cloud/walls.rs
+//   crates/construct-regen/src/walls.rs crates/construct-regen/src/wall_plan.rs
+//   crates/construct-regen/src/wall_index.rs crates/construct-regen/src/wall_measure.rs
+//   crates/construct-regen/src/joins.rs app/tools/architecture/room.js crates/construct-rooms/
+//   crates/construct-spatial/ crates/construct-api/src/cloud/rooms.rs
+//   crates/construct-api/src/cloud/spaces.rs crates/construct-regen/src/rooms.rs
+//   crates/construct-regen/src/room_plan.rs app/core/undo.js crates/construct-api/src/cloud/undo.rs
 // The page keeps no rules: the count in the status bar and the list in the project browser are what
 // the server's /warnings gives, read again after every entry of the log. On the sound model both
 // browsers say there are none; Ben deletes the wall on the room's west side, so the room is not
@@ -5017,6 +5199,12 @@ await warnFresh.context().close();
 pass('a fresh load reads the same list, none');
 
 console.log('\n   Schedules, in the project browser');
+// Covers: app/tools/project/schedules.js crates/construct-schedules/
+//   crates/construct-api/src/cloud/schedules.rs app/tools/architecture/room.js crates/construct-rooms/
+//   crates/construct-spatial/ crates/construct-api/src/cloud/rooms.rs
+//   crates/construct-api/src/cloud/spaces.rs crates/construct-regen/src/rooms.rs
+//   crates/construct-regen/src/room_plan.rs crates/construct-params/ crates/construct-api/src/cloud/params.rs
+//   crates/construct-regen/src/parameters.rs
 // Ben makes a schedule of rooms from the browser's Schedules group and Anna's list shows it. Its
 // table is the server's: a heading for each field, a row for each room, each value as the server
 // shows it, and it is asked for again after every entry of the log, so a room Anna places, renames
@@ -5272,6 +5460,9 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
 }
 
 console.log('\n   Crop region and view range, in a view');
+// Covers: app/tools/project/crop.js app/tools/project/views.js crates/construct-views/
+//   crates/construct-api/src/cloud/views.rs server/src/plan.rs crates/construct-drawing/
+//   crates/construct-styles/ app/core/undo.js crates/construct-api/src/cloud/undo.rs
 // Anna opens Level 1's plan, then its Crop and range from the view's line in the browser, and Ben
 // opens his own, which stays open and follows. She makes a crop (typing its corners and pressing
 // Enter), and on a server with the geometry kernel both pages draw the plan cut at its edge with its
@@ -5560,6 +5751,17 @@ await ben.waitForSelector('#dlg', { state: 'hidden' });
 
 
 console.log('\n   Curtain walls');
+// Covers: app/tools/architecture/curtain.js crates/construct-curtain/
+//   crates/construct-api/src/cloud/curtains.rs crates/construct-regen/src/curtains.rs
+//   crates/construct-regen/src/curtain_plan.rs app/tools/architecture/wall.js crates/construct-walls/
+//   crates/construct-api/src/cloud/walls.rs crates/construct-regen/src/walls.rs
+//   crates/construct-regen/src/wall_plan.rs crates/construct-regen/src/wall_index.rs
+//   crates/construct-regen/src/wall_measure.rs crates/construct-regen/src/joins.rs crates/construct-types/
+//   crates/construct-materials/ crates/construct-regen/src/catalog.rs crates/construct-params/
+//   crates/construct-api/src/cloud/params.rs crates/construct-regen/src/parameters.rs app/core/shapes.js
+//   crates/construct-shapes/ crates/construct-wasm/ app/pkg/ server/src/shapes.rs server/src/geometry.rs
+//   crates/construct-regen/src/regenerator.rs crates/construct-regen/src/kernel.rs
+//   crates/construct-regen/src/kernel/ crates/construct-regen/src/stand_in.rs server/shapes-kernel/
 // Anna draws a curtain wall of the Storefront type with the curtain wall tool, six metres along and
 // 2.2 m high; Ben sees its panels and mullions drawn from the display the server's shapes agree with.
 // She picks it, reads what the server works out of it and lets go. Ben picks it and adds a vertical
@@ -5819,6 +6021,11 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
 }
 
 console.log('\n   View templates, element overrides and view filters');
+// Covers: app/tools/project/templates.js crates/construct-api/src/cloud/view_templates.rs
+//   app/tools/project/graphics.js app/tools/project/views.js crates/construct-views/
+//   crates/construct-api/src/cloud/views.rs server/src/plan.rs crates/construct-drawing/
+//   crates/construct-styles/ crates/construct-params/ crates/construct-api/src/cloud/params.rs
+//   crates/construct-regen/src/parameters.rs
 // Anna opens Level 1's plan and sets an override on one wall (a colour and halftone, then hiding it,
 // then clearing it) from the Overrides dialog on the view's line, and Ben's page reads it and, on
 // a server with the geometry kernel, both draw it. She gives walls a text parameter and a filter on
@@ -6067,6 +6274,12 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
 }
 
 console.log('\n   Room separation lines and area plans');
+// Covers: app/tools/architecture/room.js crates/construct-rooms/ crates/construct-spatial/
+//   crates/construct-api/src/cloud/rooms.rs crates/construct-api/src/cloud/spaces.rs
+//   crates/construct-regen/src/rooms.rs crates/construct-regen/src/room_plan.rs
+//   app/tools/architecture/area.js crates/construct-api/src/cloud/areas.rs app/tools/project/views.js
+//   crates/construct-views/ crates/construct-api/src/cloud/views.rs server/src/plan.rs
+//   crates/construct-drawing/ crates/construct-styles/
 // Anna places a room beside Studio A, in the seed building's west half: one open space, so one of
 // the two is redundant. She draws a room separation line between them with the Room separation
 // tool (two clicks); Ben's browser draws the line and both rooms are enclosed, each tagged with
@@ -6303,6 +6516,10 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
 }
 }
 console.log('\n   Schedules: grouping, totals, formulas, edits in a cell, and a schedule on a sheet');
+// Covers: app/tools/project/schedules.js crates/construct-schedules/
+//   crates/construct-api/src/cloud/schedules.rs crates/construct-sheets/
+//   crates/construct-api/src/cloud/sheets.rs crates/construct-params/
+//   crates/construct-api/src/cloud/params.rs crates/construct-regen/src/parameters.rs
 // Ben makes a door schedule. Anna sets every door's sill height, so she holds the doors and Ben
 // touches only the schedule. Ben groups the doors by sill height with a header and a footer, totals
 // the sills (sum and greatest) and the grand total, adds a calculated field (twice the sill, a
@@ -6608,6 +6825,10 @@ for (const page of [anna, ben]) {
 }
 
 console.log('\n   Floors, shape-edited');
+// Covers: app/tools/architecture/floor.js crates/construct-slabs/ crates/construct-api/src/cloud/floors.rs
+//   crates/construct-api/src/cloud/floors/ crates/construct-regen/src/slabs.rs
+//   crates/construct-regen/src/floor_plan.rs app/tools/architecture/floor-shape.js app/core/undo.js
+//   crates/construct-api/src/cloud/undo.rs
 // Anna draws a plain floor, 3 m by 1.8 m, of the screed over concrete type, picks it, types a height
 // of -20 mm and clicks the middle of the floor: a waste. Both plans draw the point with its height
 // and the creases the server's triangles make (four falls, so eight lines), and both browsers hold
@@ -6718,6 +6939,17 @@ await anna.waitForFunction(() => window.spare.steps.undo?.cmd === 'floor.shape.r
 await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
 for (const page of [anna, ben]) await page.waitForSelector(fsPoint(fsId), { state: 'attached' });
 pass('and her undo puts the waste back, in both browsers');
+// An edge lowered by its own row, once: a point at each end of it, 5 mm down, in both browsers.
+const fsEdge = anna.locator('#pv-side input[data-key^="floor-top-edge-"]').first();
+await fsEdge.fill('-5 mm');
+await fsEdge.press('Enter');
+for (const page of [anna, ben]) {
+  await page.waitForFunction((id) => window.spare.elements.get(id)?.el.recipe.args.top?.points?.length === 3, fsId);
+}
+check(
+  (await ben.evaluate((id) => window.spare.elements.get(id).el.recipe.args.top.points.filter((p) => p.height === `length:q0:${-5 * 6400}`).length, fsId)) === 2,
+  "Anna lowers one edge of the floor 5 mm in its row: both records hold a point at each end of it, 5 mm down",
+);
 await ben.waitForTimeout(1500);
 for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   const mismatched = await page.evaluate(() => window.spare.mismatches);
@@ -6731,6 +6963,7 @@ await anna.keyboard.press('Delete');
 await ben.waitForFunction((id) => !document.querySelector(`g.element[data-id="${id}"]`), fsId);
 pass('Anna deletes her floor, and it is gone from both plans');
 console.log('\n   Report a problem, with a replay');
+// Covers: app/tools/help/report.js server/src/report.rs server/src/replay.rs crates/construct-report/
 // Anna types a weight where Ben's length parameter goes, as Ben did earlier; the page offers a report
 // beside the server's refusal, on the spot. She sees every part before it is sent, leaves her
 // browser's name out, and sends it; the server keeps it under its own number and replays its edits
@@ -6787,6 +7020,14 @@ await shot(anna, 'anna-report');
 await anna.click('#dlg [data-act="dgclose"]');
 await anna.keyboard.press('Escape');
 console.log('\n   Move, copy, rotate, mirror and array');
+// Covers: app/tools/modify/ crates/construct-modify/ crates/construct-api/src/cloud/modify.rs
+//   app/tools/architecture/wall.js crates/construct-walls/ crates/construct-api/src/cloud/walls.rs
+//   crates/construct-regen/src/walls.rs crates/construct-regen/src/wall_plan.rs
+//   crates/construct-regen/src/wall_index.rs crates/construct-regen/src/wall_measure.rs
+//   crates/construct-regen/src/joins.rs app/tools/architecture/door.js
+//   crates/construct-api/src/cloud/hosting.rs crates/construct-regen/src/hosting.rs
+//   crates/construct-regen/src/inserts.rs crates/construct-regen/src/voids.rs app/core/undo.js
+//   crates/construct-api/src/cloud/undo.rs
 // Anna draws a wall in clear ground at the right of the plan and puts a door in it. She turns the wall
 // by 30 degrees about its start, typing the angle, and the door turns with it: Ben's page holds the
 // turned wall and the door still hosted on it, and every body, the door's included, is the server's.
@@ -7106,6 +7347,15 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
 }
 await shot(ben, 'ben-modify-done');
 console.log('\n   Sections and elevations, in the plan and opened');
+// Covers: app/tools/views/ server/src/section.rs app/tools/project/views.js crates/construct-views/
+//   crates/construct-api/src/cloud/views.rs server/src/plan.rs crates/construct-drawing/
+//   crates/construct-styles/ app/tools/architecture/wall.js crates/construct-walls/
+//   crates/construct-api/src/cloud/walls.rs crates/construct-regen/src/walls.rs
+//   crates/construct-regen/src/wall_plan.rs crates/construct-regen/src/wall_index.rs
+//   crates/construct-regen/src/wall_measure.rs crates/construct-regen/src/joins.rs
+//   app/tools/architecture/door.js crates/construct-api/src/cloud/hosting.rs
+//   crates/construct-regen/src/hosting.rs crates/construct-regen/src/inserts.rs
+//   crates/construct-regen/src/voids.rs
 // Anna draws a wall in clear ground and puts a door in it, then draws a section across the wall
 // through the door with the section tool; Ben sees its mark in his plan, with its name and the side
 // it looks to. She turns it round and back from its properties. A second press on a mark opens the
@@ -7330,6 +7580,13 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   check((await page.locator('#pv-canvas g.element').count()) > 0, `${name} is back in the plan, with the model's elements drawn again`);
 }
 console.log('\n   Railings, on a stair and along a path');
+// Covers: app/tools/architecture/railing.js crates/construct-railings/
+//   crates/construct-api/src/cloud/railings.rs crates/construct-regen/src/railings.rs
+//   crates/construct-regen/src/railing_plan.rs app/tools/architecture/stair.js crates/construct-stairs/
+//   crates/construct-api/src/cloud/stairs.rs crates/construct-regen/src/stairs.rs
+//   crates/construct-regen/src/stair_plan.rs app/tools/project/levels.js crates/construct-levels/
+//   crates/construct-api/src/cloud/levels.rs crates/construct-regen/src/levels.rs
+//   app/tools/project/warnings.js crates/construct-warnings/ crates/construct-api/src/cloud/warnings.rs
 // Ben makes a level 3.1 m above Level 1 and Anna makes a main private stair up to it. She picks the
 // railing tool and picks the stair: a railing is made on it, and Ben sees its top rail, its posts and
 // every baluster the server laid out, and its shape built for 3D. Ben moves the level up and the
@@ -7555,6 +7812,12 @@ await until(
 await stairLevelClose();
 pass("Anna deletes the stair and Ben the level, and the plan is as it was before the railings");
 console.log('\n   Columns, at grid intersections');
+// Covers: app/tools/architecture/column.js crates/construct-columns/
+//   crates/construct-api/src/cloud/columns.rs crates/construct-regen/src/columns.rs
+//   crates/construct-regen/src/column_plan.rs app/tools/architecture/grid.js crates/construct-grids/
+//   crates/construct-api/src/cloud/grids.rs crates/construct-regen/src/datum.rs
+//   app/tools/project/schedules.js crates/construct-schedules/ crates/construct-api/src/cloud/schedules.rs
+//   app/tools/project/warnings.js crates/construct-warnings/ crates/construct-api/src/cloud/warnings.rs
 // Anna draws two vertical and two horizontal grid lines in clear ground with the grid tool, picks the
 // column tool, has the server make its default column types, chooses the 400 by 400 type with an
 // unconnected height of 3 m and the way "pick grid lines", and clicks the four lines: the tool shows a
@@ -7805,6 +8068,10 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   check(mismatched.length === 0, `every body ${name}'s page built, the columns' included, matches the server's`);
 }
 console.log('\n   Ceilings, placed by a click in a room');
+// Covers: app/tools/architecture/ceiling.js crates/construct-slabs/
+//   crates/construct-api/src/cloud/ceilings.rs crates/construct-types/ crates/construct-materials/
+//   crates/construct-regen/src/catalog.rs crates/construct-params/ crates/construct-api/src/cloud/params.rs
+//   crates/construct-regen/src/parameters.rs
 // Anna places a ceiling by a click inside the seed building's west half, in the Ceiling tool with a
 // 600 by 1200 grid; Ben sees it drawn with its grid lines and the server's tile count, and the room
 // under it takes its height from the ceiling (its volume falls). Anna sets the grid's angle and the
@@ -7933,6 +8200,13 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
 }
 
 console.log('\n   Detail drawing, in a view');
+// Covers: app/tools/annotate/detail.js app/tools/annotate/detail-component.js app/tools/annotate/line.js
+//   app/tools/annotate/region.js crates/construct-detailing/ crates/construct-api/src/cloud/detailing.rs
+//   app/tools/project/views.js crates/construct-views/ crates/construct-api/src/cloud/views.rs
+//   server/src/plan.rs crates/construct-drawing/ crates/construct-styles/ app/tools/architecture/floor.js
+//   crates/construct-slabs/ crates/construct-api/src/cloud/floors.rs crates/construct-api/src/cloud/floors/
+//   crates/construct-regen/src/slabs.rs crates/construct-regen/src/floor_plan.rs app/tools/annotate/slope.js
+//   app/tools/modify/ crates/construct-modify/ crates/construct-api/src/cloud/modify.rs
 // Anna and Ben have Level 1's plan open. Anna takes the Filled Region tool, chooses a pattern and
 // clicks four corners and presses Enter: both pages have the region, the server lists it with its
 // area worked out from the corners (2 m by 1 m is 2.00 m2), and on a server with the geometry
@@ -8103,6 +8377,9 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   check(mismatched.length === 0, `every body ${name}'s page built, after the detail drawing, matches the server's`);
 }
 console.log('\n   Notices over the drawing');
+// Covers: app/core/problems.js app/core/dialogs.js app/tools/architecture/curtain.js
+//   crates/construct-curtain/ crates/construct-api/src/cloud/curtains.rs
+//   crates/construct-regen/src/curtains.rs crates/construct-regen/src/curtain_plan.rs
 // A notice the page shows (a toast) never takes a click meant for the drawing under it: the click
 // lands on the element, and only a link or a button inside the notice takes clicks itself. One of
 // these toasts took Anna's click on a curtain wall for days before it was found.
@@ -8150,6 +8427,10 @@ await anna.evaluate(() => {
   note.removeAttribute('style');
 });
 console.log('\n   Text notes: the server lays the lines out, both browsers draw them in its font');
+// Covers: app/tools/annotate/text.js crates/construct-text/ crates/construct-api/src/cloud/text.rs
+//   server/src/fonts.rs app/tools/project/views.js crates/construct-views/
+//   crates/construct-api/src/cloud/views.rs server/src/plan.rs crates/construct-drawing/
+//   crates/construct-styles/
 // Anna writes a note in Level 1's plan by dragging a box for its width (on paper, at the view's
 // scale) and typing, then makes the width exactly 15 mm. The server breaks it into lines with the
 // advances of Roboto, which both pages load as their own font; the lines are checked by hand
@@ -8415,6 +8696,12 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
 }
 
 console.log('\n   Room bounding, on walls and columns');
+// Covers: app/tools/architecture/room-bounding.js crates/construct-api/src/cloud/bounding.rs
+//   app/tools/architecture/room.js crates/construct-rooms/ crates/construct-spatial/
+//   crates/construct-api/src/cloud/rooms.rs crates/construct-api/src/cloud/spaces.rs
+//   crates/construct-regen/src/rooms.rs crates/construct-regen/src/room_plan.rs
+//   app/tools/architecture/column.js crates/construct-columns/ crates/construct-api/src/cloud/columns.rs
+//   crates/construct-regen/src/columns.rs crates/construct-regen/src/column_plan.rs
 // On Level 2's plan, where nothing else of the test stands, Anna places a room in each half of the
 // building (set up through the page's own edit path). Ben picks the partition between the halves
 // and unticks its Room Bounding in the properties palette: the server finds one room where there
@@ -8558,6 +8845,18 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
 }
 
 console.log("\n   Doors at a wall's top, end and height");
+// Covers: app/tools/architecture/family.js crates/construct-families/
+//   crates/construct-api/src/cloud/families.rs crates/construct-regen/src/families.rs library/
+//   app/tools/architecture/door.js crates/construct-api/src/cloud/hosting.rs
+//   crates/construct-regen/src/hosting.rs crates/construct-regen/src/inserts.rs
+//   crates/construct-regen/src/voids.rs app/tools/architecture/wall.js crates/construct-walls/
+//   crates/construct-api/src/cloud/walls.rs crates/construct-regen/src/walls.rs
+//   crates/construct-regen/src/wall_plan.rs crates/construct-regen/src/wall_index.rs
+//   crates/construct-regen/src/wall_measure.rs crates/construct-regen/src/joins.rs crates/construct-params/
+//   crates/construct-api/src/cloud/params.rs crates/construct-regen/src/parameters.rs app/core/shapes.js
+//   crates/construct-shapes/ crates/construct-wasm/ app/pkg/ server/src/shapes.rs server/src/geometry.rs
+//   crates/construct-regen/src/regenerator.rs crates/construct-regen/src/kernel.rs
+//   crates/construct-regen/src/kernel/ crates/construct-regen/src/stand_in.rs server/shapes-kernel/
 // Anna draws a wall strip 200 mm high in clear ground and puts a 900 by 2100 door through it with
 // the family tool: nothing of the strip is left over the door, and the server takes it. She puts
 // another over the strip's end; the wall is cut to its end. Each she sets exactly along the wall
@@ -8795,6 +9094,14 @@ await mdBodiesMatch([oeStrip, oeTall, oeThrough, oeAtEnd, oeRaised], 'with doors
 await shot(anna, 'anna-opening-edges');
 
 console.log('\n   Columns of an odd size');
+// Covers: app/tools/architecture/column.js crates/construct-columns/
+//   crates/construct-api/src/cloud/columns.rs crates/construct-regen/src/columns.rs
+//   crates/construct-regen/src/column_plan.rs crates/construct-types/ crates/construct-materials/
+//   crates/construct-regen/src/catalog.rs app/tools/architecture/room.js crates/construct-rooms/
+//   crates/construct-spatial/ crates/construct-api/src/cloud/rooms.rs
+//   crates/construct-api/src/cloud/spaces.rs crates/construct-regen/src/rooms.rs
+//   crates/construct-regen/src/room_plan.rs app/tools/project/schedules.js crates/construct-schedules/
+//   crates/construct-api/src/cloud/schedules.rs
 // Piece A109. On Level 2's plan, Anna makes a column type of an odd number of grid steps each way,
 // 400.00015625 by 300.00046875 mm (2,560,001 by 1,920,003 steps), through the page's own edit path,
 // and places one in the west room: the server builds it from its edges, each size exactly the
@@ -8936,6 +9243,17 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
 }
 
 console.log('\n   Rooms across levels, a wall from the level below');
+// Covers: app/tools/architecture/room.js crates/construct-rooms/ crates/construct-spatial/
+//   crates/construct-api/src/cloud/rooms.rs crates/construct-api/src/cloud/spaces.rs
+//   crates/construct-regen/src/rooms.rs crates/construct-regen/src/room_plan.rs app/tools/project/levels.js
+//   crates/construct-levels/ crates/construct-api/src/cloud/levels.rs crates/construct-regen/src/levels.rs
+//   app/tools/architecture/wall.js crates/construct-walls/ crates/construct-api/src/cloud/walls.rs
+//   crates/construct-regen/src/walls.rs crates/construct-regen/src/wall_plan.rs
+//   crates/construct-regen/src/wall_index.rs crates/construct-regen/src/wall_measure.rs
+//   crates/construct-regen/src/joins.rs app/core/shapes.js crates/construct-shapes/ crates/construct-wasm/
+//   app/pkg/ server/src/shapes.rs server/src/geometry.rs crates/construct-regen/src/regenerator.rs
+//   crates/construct-regen/src/kernel.rs crates/construct-regen/src/kernel/
+//   crates/construct-regen/src/stand_in.rs server/shapes-kernel/
 // On Level 2's plan, away from everything else of the test, Anna draws three walls on Level 2 and a
 // fourth on Level 1 that rises 4500 mm, through the height Level 2's rooms are found at (3000 mm
 // plus the default 1200 mm), and places a room inside (all through the page's own edit path). The
@@ -9036,6 +9354,15 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
 }
 
 console.log('\n   Curved walls, with a door along the arc');
+// Covers: app/tools/architecture/wall.js crates/construct-walls/ crates/construct-api/src/cloud/walls.rs
+//   crates/construct-regen/src/walls.rs crates/construct-regen/src/wall_plan.rs
+//   crates/construct-regen/src/wall_index.rs crates/construct-regen/src/wall_measure.rs
+//   crates/construct-regen/src/joins.rs app/tools/architecture/door.js
+//   crates/construct-api/src/cloud/hosting.rs crates/construct-regen/src/hosting.rs
+//   crates/construct-regen/src/inserts.rs crates/construct-regen/src/voids.rs app/core/shapes.js
+//   crates/construct-shapes/ crates/construct-wasm/ app/pkg/ server/src/shapes.rs server/src/geometry.rs
+//   crates/construct-regen/src/regenerator.rs crates/construct-regen/src/kernel.rs
+//   crates/construct-regen/src/kernel/ crates/construct-regen/src/stand_in.rs server/shapes-kernel/
 // Anna draws a curved wall in the clear strip west of the building, inside the plan as it is
 // zoomed to fit, with the wall tool's Shape set to an arc through three points: from (-1500, 1500)
 // to (-1500, 5500) mm through (-1900, 3500) mm, so round a centre at (3300, 3500) mm, 5200 mm
@@ -9150,6 +9477,10 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
 await shot(ben, 'ben-curved-wall');
 
 console.log('\n   A door deleted while its record is on its way');
+// Covers: app/core/late.js app/core/channel.js app/core/state.js app/tools/architecture/door.js
+//   crates/construct-api/src/cloud/hosting.rs crates/construct-regen/src/hosting.rs
+//   crates/construct-regen/src/inserts.rs crates/construct-regen/src/voids.rs crates/construct-params/
+//   crates/construct-api/src/cloud/params.rs crates/construct-regen/src/parameters.rs
 // A page asks for an element's record by its hash after the entry that changes it, and builds it
 // once it comes; the entries after that one can be applied first, a deletion of the same element
 // among them. Here every record Anna's page asks for is held while Ben gives door D-104 a sill
@@ -9205,6 +9536,8 @@ await anna.unroute('**/record/**', ldHold);
 }
 
 console.log('\n   A grid deleted while the page opening the model loads it');
+// Covers: app/core/late.js app/core/channel.js app/core/state.js app/tools/architecture/grid.js
+//   crates/construct-grids/ crates/construct-api/src/cloud/grids.rs crates/construct-regen/src/datum.rs
 // Opening a model, a page lists its grids and asks for each one's record while entries go on being
 // applied. Here Ben makes a grid, Anna's page opens the model again (a reload) with that grid's
 // record held, and Ben deletes the grid before it comes: her page must not put the grid back. Her
@@ -9266,6 +9599,13 @@ await anna.waitForSelector('#saved[data-state="live"]');
 }
 
 console.log('\n   A wall dragged while the server answers slowly');
+// Covers: app/core/late.js app/core/channel.js app/core/state.js app/tools/architecture/wall.js
+//   crates/construct-walls/ crates/construct-api/src/cloud/walls.rs crates/construct-regen/src/walls.rs
+//   crates/construct-regen/src/wall_plan.rs crates/construct-regen/src/wall_index.rs
+//   crates/construct-regen/src/wall_measure.rs crates/construct-regen/src/joins.rs
+//   app/tools/architecture/room.js crates/construct-rooms/ crates/construct-spatial/
+//   crates/construct-api/src/cloud/rooms.rs crates/construct-api/src/cloud/spaces.rs
+//   crates/construct-regen/src/rooms.rs crates/construct-regen/src/room_plan.rs
 // A drag is an entry for each move, and each entry has every element that reads records filled
 // again by the server. On a busy computer each filling comes late; a page that asked for every
 // element again on every move queued all of them, and the room's last filling, the one the page
@@ -9327,6 +9667,14 @@ await ben.waitForFunction(() => !window.spare.claims.has('W-205'));
 }
 
 console.log('\n   A shape that cannot be had lets the next ask run');
+// Covers: app/core/late.js app/core/channel.js app/core/state.js app/core/shapes.js crates/construct-shapes/
+//   crates/construct-wasm/ app/pkg/ server/src/shapes.rs server/src/geometry.rs
+//   crates/construct-regen/src/regenerator.rs crates/construct-regen/src/kernel.rs
+//   crates/construct-regen/src/kernel/ crates/construct-regen/src/stand_in.rs server/shapes-kernel/
+//   app/tools/architecture/wall.js crates/construct-walls/ crates/construct-api/src/cloud/walls.rs
+//   crates/construct-regen/src/walls.rs crates/construct-regen/src/wall_plan.rs
+//   crates/construct-regen/src/wall_index.rs crates/construct-regen/src/wall_measure.rs
+//   crates/construct-regen/src/joins.rs
 // A piece is asked for again by each entry, one ask out at a time; an entry applied while the ask
 // is out has it ask once more when it comes back. If the ask fails (here the server's stored shape
 // for the wall comes back with an error), the newer ask must still run: it was dropped, and the wall
@@ -9400,6 +9748,7 @@ await anna.waitForFunction(() => !window.spare.claims.has('W-205'));
 }
 
 console.log('\n   A pick let go of before its claim comes back');
+// Covers: app/core/late.js app/core/channel.js app/core/state.js crates/construct-api/src/cloud/access.rs
 // Picking an element claims it, and letting go of it sends a release. A person who clicks off
 // before her page has heard back about the claim must let go of it all the same, or the element
 // stays claimed by her and nobody else can change it until the claim runs out (issue #1413: the
@@ -9513,6 +9862,10 @@ check(
 }
 
 console.log('\n   Levels at one height, and grid names that differ by case');
+// Covers: app/tools/project/levels.js crates/construct-levels/ crates/construct-api/src/cloud/levels.rs
+//   crates/construct-regen/src/levels.rs app/tools/architecture/grid.js crates/construct-grids/
+//   crates/construct-api/src/cloud/grids.rs crates/construct-regen/src/datum.rs app/core/undo.js
+//   crates/construct-api/src/cloud/undo.rs
 // Levels may share an elevation, and only one of them there is a building storey: Ben makes a level
 // at Level 1's height and the later one is not a storey; asking for a second building storey there
 // is refused in the server's words. Grids are named exactly: Ea and EA are two grids, and the
@@ -9562,6 +9915,11 @@ await until(gridNames, (names) => names.includes('EA') && names.includes('Ea'), 
 pass('undo and redo of grid EA leave Ea alone');
 
 console.log('\n   A level the page has left answers late');
+// Covers: app/core/late.js app/core/channel.js app/core/state.js app/tools/project/levels.js
+//   crates/construct-levels/ crates/construct-api/src/cloud/levels.rs crates/construct-regen/src/levels.rs
+//   app/tools/architecture/door.js crates/construct-api/src/cloud/hosting.rs
+//   crates/construct-regen/src/hosting.rs crates/construct-regen/src/inserts.rs
+//   crates/construct-regen/src/voids.rs
 // Issue #1436: door D-101 was not drawn on Ben's page, which had been to Level 2 and was back on Level 1.
 // A page that goes to another level, or opens another model, asks the server for the pieces it now
 // shows, and the answers can come in any order. An answer for a level or a model the page has left must
@@ -9695,6 +10053,16 @@ try {
 }
 
 console.log('\n   A wall filled before a wall that meets it comes');
+// Covers: app/core/late.js app/core/channel.js app/core/state.js app/tools/architecture/wall.js
+//   crates/construct-walls/ crates/construct-api/src/cloud/walls.rs crates/construct-regen/src/walls.rs
+//   crates/construct-regen/src/wall_plan.rs crates/construct-regen/src/wall_index.rs
+//   crates/construct-regen/src/wall_measure.rs crates/construct-regen/src/joins.rs
+//   app/tools/architecture/room.js crates/construct-rooms/ crates/construct-spatial/
+//   crates/construct-api/src/cloud/rooms.rs crates/construct-api/src/cloud/spaces.rs
+//   crates/construct-regen/src/rooms.rs crates/construct-regen/src/room_plan.rs app/core/shapes.js
+//   crates/construct-shapes/ crates/construct-wasm/ app/pkg/ server/src/shapes.rs server/src/geometry.rs
+//   crates/construct-regen/src/regenerator.rs crates/construct-regen/src/kernel.rs
+//   crates/construct-regen/src/kernel/ crates/construct-regen/src/stand_in.rs server/shapes-kernel/
 // A layered wall is built from the server's filling of its recipe, which holds its joints with the
 // walls it meets, and every entry that may change where walls meet has each wall a page holds filled
 // again. A page asks for a new wall's record and filling after the entry that makes it, and holds it
@@ -9873,6 +10241,11 @@ pass('Ben deletes the room, the lines and the walls, and both pages let them go'
 }
 
 console.log('\n   Fill patterns, drafting and model');
+// Covers: app/tools/project/fills.js app/tools/annotate/region.js server/src/fills.rs
+//   app/tools/annotate/detail.js app/tools/annotate/detail-component.js app/tools/annotate/line.js
+//   crates/construct-detailing/ crates/construct-api/src/cloud/detailing.rs app/tools/project/graphics.js
+//   app/tools/project/views.js crates/construct-views/ crates/construct-api/src/cloud/views.rs
+//   server/src/plan.rs crates/construct-drawing/ crates/construct-styles/
 // The project's table of fill patterns, in a dialog and in the tools that name one. Anna opens Manage,
 // Fill patterns: the dialog lists the server's table, drafting and model patterns apart, each with
 // the swatch the server drew; Ben's page lists the same. The Filled Region tool offers the drafting
@@ -10034,6 +10407,13 @@ await ben.waitForFunction((id) => !window.spare.detail?.listing?.regions?.some((
 pass("Anna deletes the region and Ben's page lets it go");
 
 console.log('\n   The whole model in 3D');
+// Covers: app/core/view3d/ app/core/viewport3d.js app/view3d.js server/src/scene_cells.rs
+//   server/src/scene_display.rs server/src/scene_displays.rs server/src/scene_occupied.rs
+//   app/tools/project/levels.js crates/construct-levels/ crates/construct-api/src/cloud/levels.rs
+//   crates/construct-regen/src/levels.rs app/tools/architecture/wall.js crates/construct-walls/
+//   crates/construct-api/src/cloud/walls.rs crates/construct-regen/src/walls.rs
+//   crates/construct-regen/src/wall_plan.rs crates/construct-regen/src/wall_index.rs
+//   crates/construct-regen/src/wall_measure.rs crates/construct-regen/src/joins.rs
 // The 3D view draws every level of the model, wherever it stands, not only the plan's level inside the
 // plan's box (piece A118, core/view3d/feeders/model.js): the server's rows by cell and its displays by hash,
 // each element at its level's height, fitted to the model, kept right from the log. A page that has never
@@ -10229,7 +10609,487 @@ check(wmErrors.length === 0, 'and nothing went wrong in the 3D view meanwhile');
 await wm.context().close();
 }
 
+console.log('\n   Ceilings, shape-edited');
+// Covers: app/tools/architecture/ceiling.js app/tools/architecture/ceiling-shape.js app/tools/architecture/slab-shape.js crates/construct-slabs/ crates/construct-api/src/cloud/ceilings.rs crates/construct-api/src/cloud/ceilings/
+// Anna sketches a plain ceiling, 3 m by 1.8 m, of the first ceiling type, 2700 mm over its level, picks
+// it, and puts a point 100 mm up in the middle: a dome. Both plans draw the point with its height and the
+// creases the server's triangles make (four falls, so eight lines), and both browsers hold the body as it
+// was built: every layer follows the top, the 13 mm plaster measured square to its falls, so the box goes
+// out to 14 mm under the corners and up to 100 mm at the dome; the server's rows give the exposed face's
+// highest point. She raises one edge by the row of its own in the palette (the point on each end of it is
+// made), draws a split line and sets its height in its row, and a point put off the ceiling is turned
+// back in the server's words. She lets go; only then does Ben pick the ceiling and lower a point of his
+// own, and both records hold both people's points. Her reset takes the shape off and her undo puts it
+// back, each seen in both browsers; she deletes the ceiling so the plan ends as it began.
+{
+  // The plan of Level 1, where the seed building's wall W-101 stands (an earlier section deletes its door D-101); the section before this one left Level 2's open.
+  for (const [who, page] of [['Anna', anna], ['Ben', ben]]) {
+    await page.click('#b-disc');
+    await page.click('#disc-menu [data-a="architecture"]');
+    await page.waitForSelector('#browser [data-act="view"][data-a="l1"]');
+    await page.click('#browser [data-act="view"][data-a="l1"]');
+    try {
+      await page.waitForSelector('#pv-canvas g.element[data-id="W-101"]');
+    } catch (error) {
+      // Say what the page showed instead (diagnostics only).
+      const seen = await page.evaluate(() => ({
+        elements: [...document.querySelectorAll('#pv-canvas g.element')].map((g) => g.dataset.id).slice(0, 12),
+        browser: document.querySelector('#browser')?.innerText.slice(0, 200),
+        side: document.querySelector('#pv-side')?.innerText.slice(0, 120),
+      }));
+      console.log(`      ${who}'s page shows no wall W-101 on Level 1: ${JSON.stringify(seen)}`);
+      throw error;
+    }
+  }
+  await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
+  // The detail section's floor F-dt, with its slope, is left standing where this section draws: Anna
+  // deletes it first, so nothing of hers is under the ceiling.
+  if (await anna.evaluate(() => window.spare.elements.has('F-dt'))) {
+    await anna.evaluate(() => window.spare.edit('element.delete', { element: 'F-dt' }));
+    for (const page of [anna, ben]) await page.waitForFunction(() => !window.spare.elements.has('F-dt'));
+    await anna.waitForFunction(() => window.spare.pending.length === 0);
+    await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+  }
+  // What stands on Level 1 now, which Ben's page holds only once it shows that plan.
+  const csKnown = await ben.evaluate(() => [...window.spare.elements.keys()]);
+  await anna.click('#ribbon [data-act="dtool"][data-a="architecture:ceiling"]');
+  await anna.waitForSelector('#pv-side select[data-key="ceiling-mode"]');
+  await anna.locator('#pv-side select[data-key="ceiling-mode"]').selectOption('sketch');
+  await anna.waitForSelector('#pv-side [data-ceiling-sketch="empty"]');
+  const csCorners = [[7000, -2300], [10000, -2300], [10000, -500], [7000, -500]];
+  await floorClicks(anna, [...csCorners, csCorners[0]]);
+  await anna.waitForSelector('#pv-side [data-ceiling-sketch="closed"]');
+  await anna.keyboard.press('Enter');
+  const csOf = (known) => [...window.spare.elements.values()].find((p) => p.el.kind === 'ceiling' && !known.includes(p.el.id))?.el.id;
+  await ben.waitForFunction(csOf, csKnown);
+  const csId = await ben.evaluate(csOf, csKnown);
+  check(Boolean(csId), 'Anna sketches a plain ceiling, 3 m by 1.8 m, and Ben has it');
+  await anna.keyboard.press('Escape');
+
+  // A page draws a ceiling once it has fetched it: wait for its plan to show it, then click its edge,
+  // which is what picks it (its fill takes no click).
+  const csPick = async (page, x, y) => {
+    await page.waitForSelector(`g.element[data-id="${csId}"] path.ceiling`, { state: 'attached' });
+    const at = await onPlan(page, x, y);
+    await page.mouse.click(at.x, at.y);
+    try {
+      await page.waitForSelector('#pv-side [data-ceiling-top-part]');
+    } catch (error) {
+      // Say what the page showed instead (diagnostics only).
+      const seen = await page.evaluate(
+        ([px, py]) => {
+          const hit = document.elementFromPoint(px, py);
+          return {
+            under: hit ? `${hit.tagName}.${hit.getAttribute('class') ?? ''} in ${hit.closest('[data-id]')?.dataset.id ?? 'nothing'}` : 'nothing',
+            side: document.querySelector('#pv-side')?.innerText.slice(0, 300),
+          };
+        },
+        [at.x, at.y],
+      );
+      console.log(`      pick of ${csId} at ${at.x},${at.y} found no shape part: ${JSON.stringify(seen)}`);
+      throw error;
+    }
+    await page.waitForFunction((who) => window.spare.claims.get(who)?.person === window.spare.me.person.id, csId);
+  };
+  const csLetGo = async (page) => {
+    await page.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+    await ben.waitForFunction((who) => !window.spare.claims.has(who), csId);
+    await anna.waitForFunction((who) => !window.spare.claims.has(who), csId);
+  };
+  const csRead = (id) => ben.evaluate((url) => fetch(url).then((r) => r.json()), `${model}/parameters/${id}`);
+  const csShown = (view, id) => view.parameters.find((p) => p.id === id)?.shown;
+  const csPoints = (id) => window.spare.elements.get(id)?.el.recipe.args.top?.points?.map((p) => p.id).join(',');
+  const csBody = ([id, low, high]) => window.spare.elements.get(id)?.shape?.bounds?.min?.[2] === low && window.spare.elements.get(id).shape.bounds.max[2] === high;
+  const csPoint = (id, point) => `[data-ceiling-top="${id}"] [data-ceiling-top-point="${point}"]`;
+
+  await csPick(anna, 7000, -1400);
+  check((await anna.locator('#pv-side [data-ceiling-top-now]').textContent()) === 'Plain', "Anna's palette says the ceiling's top is plain");
+  await anna.locator('#pv-side input[data-key="ceiling-top-height"]').fill('100 mm');
+  await anna.locator('#pv-side input[data-key="ceiling-top-height"]').press('Enter');
+  await anna.click('#pv-side [data-key="ceiling-top-point"]');
+  await anna.waitForSelector('#pv-side [data-ceiling-pick="point"]');
+  const csDome = await onPlan(anna, 8500, -1400);
+  await anna.mouse.click(csDome.x, csDome.y);
+  for (const [who, page] of [['Anna', anna], ['Ben', ben]]) {
+    await page.waitForSelector(csPoint(csId, 'p0'), { state: 'attached' });
+    await page.waitForFunction(csBody, [csId, -14, 100]);
+    await page.waitForFunction((id) => document.querySelectorAll(`[data-ceiling-top="${id}"] line.ceiling-top-crease`).length === 8, csId);
+    const label = await page.locator(`${csPoint(csId, 'p0')} text`).textContent();
+    check(label === '100 mm', `${who}'s plan draws the dome with its height, ${label}, and its four falls, and holds the body 14 mm under its corners and 100 mm up at the dome`);
+  }
+  pass("Anna's dome raises the ceiling's top, and Ben sees the new top");
+  const csDomeRows = await until(
+    () => csRead(csId),
+    (view) => csShown(view, 'ceiling.highest') !== undefined,
+    'the server works out the edited ceiling',
+  );
+  check(
+    csShown(csDomeRows, 'ceiling.highest') === '100 mm' && csShown(csDomeRows, 'ceiling.area') === '5.40 m²',
+    `the server gives the dome's highest point, ${csShown(csDomeRows, 'ceiling.highest')}, and its area, ${csShown(csDomeRows, 'ceiling.area')}`,
+  );
+  await anna.waitForFunction(() => document.querySelector('#pv-side [data-read-only="ceiling.highest"]')?.textContent === '100 mm');
+  check(
+    (await anna.locator('#pv-side [data-ceiling-top-now]').textContent()) === '1 point, 0 split lines',
+    "Anna's palette lists the point, read from the record",
+  );
+  await shot(ben, 'ben-ceiling-dome');
+
+  // An edge raised by its own row: every point on it, and a point at each end of it.
+  const csEdge = anna.locator('#pv-side input[data-key^="ceiling-top-edge-"]').first();
+  await csEdge.fill('60 mm');
+  await csEdge.press('Enter');
+  for (const page of [anna, ben]) await page.waitForFunction((id) => window.spare.elements.get(id)?.el.recipe.args.top?.points?.length === 3, csId);
+  check(
+    (await ben.evaluate(csPoints, csId)) === 'p0,p1,p2' &&
+      (await ben.evaluate((id) => window.spare.elements.get(id).el.recipe.args.top.points.filter((p) => p.height === `length:q0:${60 * 6400}`).length, csId)) === 2,
+    "Anna raises one edge 60 mm in its row: both browsers' records hold a point at each end of it, 60 mm up",
+  );
+  for (const page of [anna, ben]) await page.waitForFunction(csBody, [csId, -14, 100]);
+
+  // A split line by two clicks, on the two long sides, and its height in its row: both its ends.
+  await anna.click('#pv-side [data-key="ceiling-top-split"]');
+  await anna.waitForSelector('#pv-side [data-ceiling-pick="split"]');
+  const csFrom = await onPlan(anna, 7000, -1000);
+  await anna.mouse.click(csFrom.x, csFrom.y);
+  await anna.waitForSelector('#pv-side [data-ceiling-pick="split-end"]');
+  const csTo = await onPlan(anna, 10000, -1000);
+  await anna.mouse.click(csTo.x, csTo.y);
+  for (const page of [anna, ben]) await page.waitForSelector(`[data-ceiling-top="${csId}"] [data-ceiling-top-split="s0"]`, { state: 'attached' });
+  const csLine = anna.locator('#pv-side input[data-key="ceiling-top-line-s0"]');
+  await csLine.fill('50 mm');
+  await csLine.press('Enter');
+  for (const page of [anna, ben]) {
+    await page.waitForFunction((id) => window.spare.elements.get(id)?.el.recipe.args.top?.points?.filter((p) => p.height === `length:q0:${50 * 6400}`).length === 2, csId);
+  }
+  pass("Anna draws a split line and sets its height in its row: both ends are 50 mm, in both browsers");
+
+  // A point off the ceiling: turned back in the server's words, nothing changed.
+  await anna.click('#pv-side [data-key="ceiling-top-point"]');
+  await anna.waitForSelector('#pv-side [data-ceiling-pick="point"]');
+  const csOff = await onPlan(anna, 12000, -1400);
+  await anna.mouse.click(csOff.x, csOff.y);
+  await anna.waitForSelector('#pv-side [data-problem="ceiling-top"]');
+  const csRefusal = await anna.locator('#pv-side [data-problem="ceiling-top"]').textContent();
+  check(
+    csRefusal === `${csId}'s shape: point p5 is not on the ceiling: it is outside it or in a hole`,
+    `a point off the ceiling is turned back in the server's words: ${csRefusal}`,
+  );
+
+  // Anna lets go; Ben picks the ceiling and puts a point of his own, 30 mm down.
+  await csLetGo(anna);
+  await csPick(ben, 7000, -1400);
+  await ben.locator('#pv-side input[data-key="ceiling-top-height"]').fill('-30 mm');
+  await ben.locator('#pv-side input[data-key="ceiling-top-height"]').press('Enter');
+  await ben.click('#pv-side [data-key="ceiling-top-point"]');
+  await ben.waitForSelector('#pv-side [data-ceiling-pick="point"]');
+  const csBen = await onPlan(ben, 9500, -700);
+  await ben.mouse.click(csBen.x, csBen.y);
+  for (const [who, page] of [['Anna', anna], ['Ben', ben]]) {
+    await page.waitForSelector(csPoint(csId, 'p5'), { state: 'attached' });
+    const label = await page.locator(`${csPoint(csId, 'p5')} text`).textContent();
+    check(label === '-30 mm', `${who}'s plan draws Ben's point with its height, ${label}`);
+  }
+  check(
+    (await anna.evaluate(csPoints, csId)) === 'p0,p1,p2,p3,p4,p5',
+    "both people's points are in the ceiling: Anna's dome, edge and line, and Ben's point",
+  );
+  pass("Ben's point lands on top of Anna's edits once she has let go, and she sees it");
+  await csLetGo(ben);
+
+  // Reset shape, and its undo.
+  await csPick(anna, 7000, -1400);
+  await anna.click('#pv-side [data-key="ceiling-top-reset"]');
+  for (const page of [anna, ben]) {
+    await page.waitForFunction((id) => !document.querySelector(`[data-ceiling-top="${id}"]`) && !window.spare.elements.get(id)?.el.recipe.args.top, csId);
+    await page.waitForFunction(csBody, [csId, -13, 0]);
+  }
+  pass("Anna's reset takes the shape off, and both browsers hold the plain ceiling's body, 13 mm deep");
+  await anna.waitForFunction(() => window.spare.steps.undo?.cmd === 'ceiling.shape.reset');
+  await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
+  for (const page of [anna, ben]) await page.waitForSelector(csPoint(csId, 'p0'), { state: 'attached' });
+  pass('and her undo puts the shape back, in both browsers');
+  await ben.waitForTimeout(1500);
+  for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+    const mismatched = await page.evaluate(() => window.spare.mismatches);
+    if (mismatched.length) console.log(JSON.stringify(mismatched).slice(0, 3000));
+    check(mismatched.length === 0, `every body ${name}'s page built, the shape-edited ceiling included, matches the server's`);
+  }
+
+  // The ceiling deleted: the plan ends as it began.
+  await csLetGo(anna);
+  await csPick(anna, 7000, -1400);
+  await anna.waitForFunction(() => !document.activeElement?.closest('input,textarea,select'));
+  await anna.keyboard.press('Delete');
+  await ben.waitForFunction((id) => !document.querySelector(`g.element[data-id="${id}"]`), csId);
+  pass('Anna deletes her ceiling, and it is gone from both plans');
+
+  // A hole's edges are listed with the outline's and raised the same way: a second ceiling with an
+  // opening has eight rows, and the last (an edge of the opening) puts a point at each end of it.
+  await anna.evaluate(() => {
+    const at = (x, y) => ({ at: [`${x}`, `${y}`] });
+    window.spare.edit('ceiling.create', {
+      element: 'CH-1',
+      type: 'ceiling-plaster-13',
+      level: window.spare.level,
+      offset: '2700 mm',
+      boundary: {
+        outer: [at(7000, -2300), at(10000, -2300), at(10000, -500), at(7000, -500)],
+        holes: [[at(7500, -2000), at(8000, -2000), at(8000, -1600), at(7500, -1600)]],
+      },
+    });
+  });
+  await anna.waitForFunction(() => window.spare.pending.length === 0 && window.spare.elements.has('CH-1'));
+  await ben.waitForFunction(() => window.spare.elements.has('CH-1'));
+  for (const page of [anna, ben]) await page.waitForSelector('g.element[data-id="CH-1"] path.ceiling', { state: 'attached' });
+  await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+  const chAt = await onPlan(anna, 7000, -1400);
+  await anna.mouse.click(chAt.x, chAt.y);
+  await anna.waitForSelector('#pv-side [data-ceiling-top-part]');
+  await anna.waitForFunction(() => document.querySelectorAll('#pv-side input[data-key^="ceiling-top-edge-"]').length === 8);
+  const chHole = anna.locator('#pv-side input[data-key^="ceiling-top-edge-"]').last();
+  await chHole.fill('40 mm');
+  await chHole.press('Enter');
+  for (const page of [anna, ben]) {
+    await page.waitForFunction((id) => window.spare.elements.get(id)?.el.recipe.args.top?.points?.length === 2, 'CH-1');
+  }
+  pass("a ceiling with an opening lists the opening's four edges with the outline's four, and the last row raises an edge of the opening: a point at each end, in both browsers");
+  await anna.waitForFunction(() => !document.activeElement?.closest('input,textarea,select'));
+  await anna.keyboard.press('Delete');
+  for (const page of [anna, ben]) await page.waitForFunction(() => !window.spare.elements.has('CH-1'));
+  pass('Anna deletes the ceiling with an opening, and it is gone from both pages');
+}
+
+console.log('\n   Roofs, flat and shape-edited');
+// Covers: app/tools/architecture/roof.js app/tools/architecture/roof-shape.js crates/construct-roofs/ crates/construct-api/src/cloud/roofs.rs crates/construct-api/src/cloud/roofs/ crates/construct-regen/src/roofs.rs crates/construct-regen/src/roof_plan.rs
+// Anna sketches a flat roof, 3 m by 1.8 m, of the Concrete 200, 100 insulation type (300 mm in all), 300
+// mm of overhang on every side; she picks it and puts a point 30 mm down in the middle: an outlet. Both
+// plans draw the point with its height and the creases of its four falls (eight lines), and both browsers
+// hold the body: every layer follows the top, so it is built down to 31 mm under the outlet (30 mm and the
+// square-measured thickness's little more) and up to 300 mm at the corners; the server's rows give its top
+// face's highest and lowest points, and no slope area. She lowers one edge by the row of its own; a form
+// that rises from an edge is turned back in the server's words (one or the other); she lets go, and only
+// then does Ben pick the roof and put a point of his own. Her reset and her undo of it are seen in both
+// browsers, and she deletes the roof so the plan ends as it began.
+{
+  // The plan of Level 1, where the seed building's wall W-101 stands (an earlier section deletes its door D-101); the section before this one left Level 2's open.
+  for (const [who, page] of [['Anna', anna], ['Ben', ben]]) {
+    await page.click('#b-disc');
+    await page.click('#disc-menu [data-a="architecture"]');
+    await page.waitForSelector('#browser [data-act="view"][data-a="l1"]');
+    await page.click('#browser [data-act="view"][data-a="l1"]');
+    try {
+      await page.waitForSelector('#pv-canvas g.element[data-id="W-101"]');
+    } catch (error) {
+      // Say what the page showed instead (diagnostics only).
+      const seen = await page.evaluate(() => ({
+        elements: [...document.querySelectorAll('#pv-canvas g.element')].map((g) => g.dataset.id).slice(0, 12),
+        browser: document.querySelector('#browser')?.innerText.slice(0, 200),
+        side: document.querySelector('#pv-side')?.innerText.slice(0, 120),
+      }));
+      console.log(`      ${who}'s page shows no wall W-101 on Level 1: ${JSON.stringify(seen)}`);
+      throw error;
+    }
+  }
+  await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
+  // What stands on Level 1 now, which Ben's page holds only once it shows that plan.
+  const rsKnown = await ben.evaluate(() => [...window.spare.elements.keys()]);
+  await anna.click('#ribbon [data-act="dtool"][data-a="architecture:roof"]');
+  const rsTypeField = '#pv-side select[data-key="roof-type"]';
+  await anna.waitForSelector(`${rsTypeField} option[value="roof-concrete-200-insulated"]`, { state: 'attached' });
+  await anna.locator(rsTypeField).selectOption({ label: 'Concrete 200, 100 insulation' });
+  await anna.waitForSelector('#pv-side [data-roof-layers="roof-concrete-200-insulated"]');
+  await anna.locator('#pv-side select[data-key="roof-form"]').selectOption('flat');
+  const rsCorners = [[7000, -2300], [10000, -2300], [10000, -500], [7000, -500]];
+  await floorClicks(anna, [...rsCorners, rsCorners[0]]);
+  await anna.waitForSelector('#pv-side [data-roof-sketch="closed"]');
+  await anna.keyboard.press('Enter');
+  const rsOf = (known) => [...window.spare.elements.values()].find((p) => p.el.kind === 'roof' && !known.includes(p.el.id))?.el.id;
+  await ben.waitForFunction(rsOf, rsKnown);
+  const rsId = await ben.evaluate(rsOf, rsKnown);
+  check(Boolean(rsId), 'Anna sketches a flat roof, 3 m by 1.8 m with 300 mm of overhang, and Ben has it');
+  await anna.keyboard.press('Escape');
+
+  const rsPick = async (page) => {
+    await page.waitForSelector(`g.element[data-id="${rsId}"] path.roof`, { state: 'attached' });
+    const at = await onPlan(page, 8500, -1400);
+    await page.mouse.click(at.x, at.y);
+    try {
+      await page.waitForSelector('#pv-side [data-roof-top-part]');
+    } catch (error) {
+      // Say what the page showed instead (diagnostics only).
+      const seen = await page.evaluate(
+        ([px, py]) => {
+          const hit = document.elementFromPoint(px, py);
+          return {
+            under: hit ? `${hit.tagName}.${hit.getAttribute('class') ?? ''} in ${hit.closest('[data-id]')?.dataset.id ?? 'nothing'}` : 'nothing',
+            side: document.querySelector('#pv-side')?.innerText.slice(0, 300),
+          };
+        },
+        [at.x, at.y],
+      );
+      console.log(`      pick of ${rsId} at ${at.x},${at.y} found no shape part: ${JSON.stringify(seen)}`);
+      throw error;
+    }
+    await page.waitForFunction((who) => window.spare.claims.get(who)?.person === window.spare.me.person.id, rsId);
+  };
+  const rsLetGo = async (page) => {
+    await page.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+    await ben.waitForFunction((who) => !window.spare.claims.has(who), rsId);
+    await anna.waitForFunction((who) => !window.spare.claims.has(who), rsId);
+  };
+  const rsRead = (id) => ben.evaluate((url) => fetch(url).then((r) => r.json()), `${model}/parameters/${id}`);
+  const rsShown = (view, id) => view.parameters.find((p) => p.id === id)?.shown;
+  const rsPoints = (id) => window.spare.elements.get(id)?.el.recipe.args.top?.points?.map((p) => p.id).join(',');
+  const rsBody = ([id, low, high]) => window.spare.elements.get(id)?.shape?.bounds?.min?.[2] === low && window.spare.elements.get(id).shape.bounds.max[2] === high;
+  const rsPoint = (id, point) => `[data-roof-top="${id}"] [data-roof-top-point="${point}"]`;
+
+  await rsPick(anna);
+  check((await anna.locator('#pv-side [data-roof-top-now]').textContent()) === 'Plain', "Anna's palette says the roof's top is plain");
+  await anna.locator('#pv-side input[data-key="roof-top-height"]').fill('-30 mm');
+  await anna.locator('#pv-side input[data-key="roof-top-height"]').press('Enter');
+  await anna.click('#pv-side [data-key="roof-top-point"]');
+  await anna.waitForSelector('#pv-side [data-roof-pick="point"]');
+  const rsOutlet = await onPlan(anna, 8500, -1400);
+  await anna.mouse.click(rsOutlet.x, rsOutlet.y);
+  for (const [who, page] of [['Anna', anna], ['Ben', ben]]) {
+    await page.waitForSelector(rsPoint(rsId, 'p0'), { state: 'attached' });
+    await page.waitForFunction(rsBody, [rsId, -31, 300]);
+    await page.waitForFunction((id) => document.querySelectorAll(`[data-roof-top="${id}"] line.roof-top-crease`).length === 8, rsId);
+    const label = await page.locator(`${rsPoint(rsId, 'p0')} text`).textContent();
+    check(label === '-30 mm', `${who}'s plan draws the outlet with its height, ${label}, and its four falls, and holds the body 31 mm under the base at the outlet and 300 mm up at the corners`);
+  }
+  pass("Anna's outlet lowers the roof's top, and Ben sees the new top");
+  const rsRows = await until(
+    () => rsRead(rsId),
+    (view) => rsShown(view, 'roof.lowest') !== undefined,
+    'the server works out the edited roof',
+  );
+  check(
+    rsShown(rsRows, 'roof.highest') === '300 mm' && rsShown(rsRows, 'roof.lowest') === '270 mm' && rsShown(rsRows, 'roof.slope-area') === undefined,
+    `the server gives the roof's highest point, ${rsShown(rsRows, 'roof.highest')}, and its lowest, ${rsShown(rsRows, 'roof.lowest')}, and claims no slope area`,
+  );
+  await anna.waitForFunction(() => document.querySelector('#pv-side [data-read-only="roof.lowest"]')?.textContent === '270 mm');
+  await shot(ben, 'ben-roof-outlet');
+
+  // An edge lowered by its own row: every point on it, and a point at each end of it.
+  const rsEdge = anna.locator('#pv-side input[data-key^="roof-top-edge-"]').first();
+  await rsEdge.fill('-60 mm');
+  await rsEdge.press('Enter');
+  for (const page of [anna, ben]) await page.waitForFunction((id) => window.spare.elements.get(id)?.el.recipe.args.top?.points?.length === 3, rsId);
+  const rsLowest = await until(
+    () => rsRead(rsId),
+    (view) => rsShown(view, 'roof.lowest') === '240 mm',
+    'the server reads the lowered edge',
+  );
+  check(rsShown(rsLowest, 'roof.highest') === '300 mm', "Anna lowers one edge 60 mm in its row: the server's lowest point is 240 mm, the corners of the others still 300 mm");
+
+  // A form that rises from an edge: refused, in the roof's words, and the roof is as it was.
+  await anna.locator('#pv-side select[data-key="roof-own-form"]').selectOption('mono');
+  // A panel is not drawn again under the control a person is still in: they click away, and it shows the refusal.
+  await anna.evaluate(() => document.activeElement?.blur());
+  await anna.waitForSelector('#pv-side [data-problem="roof-edit"]');
+  const rsRefusal = await anna.locator('#pv-side [data-problem="roof-edit"]').textContent();
+  check(
+    /a roof either rises from an edge at a pitch or has its shape edited, not both/.test(rsRefusal) &&
+      (await anna.evaluate((id) => window.spare.elements.get(id).el.recipe.args.edges.every((edge) => !edge.pitch), rsId)),
+    `a pitch on an edited roof is turned back in the server's words, and the roof is as it was: ${rsRefusal}`,
+  );
+
+  // Anna lets go; Ben picks the roof and puts a point of his own, 10 mm down.
+  await rsLetGo(anna);
+  await rsPick(ben);
+  await ben.locator('#pv-side input[data-key="roof-top-height"]').fill('-10 mm');
+  await ben.locator('#pv-side input[data-key="roof-top-height"]').press('Enter');
+  await ben.click('#pv-side [data-key="roof-top-point"]');
+  await ben.waitForSelector('#pv-side [data-roof-pick="point"]');
+  const rsBen = await onPlan(ben, 9500, -700);
+  await ben.mouse.click(rsBen.x, rsBen.y);
+  for (const [who, page] of [['Anna', anna], ['Ben', ben]]) {
+    await page.waitForSelector(rsPoint(rsId, 'p3'), { state: 'attached' });
+    const label = await page.locator(`${rsPoint(rsId, 'p3')} text`).textContent();
+    check(label === '-10 mm', `${who}'s plan draws Ben's point with its height, ${label}`);
+  }
+  check(
+    (await anna.evaluate(rsPoints, rsId)) === 'p0,p1,p2,p3',
+    "both people's points are in the roof: Anna's outlet and edge, and Ben's point",
+  );
+  pass("Ben's point lands on top of Anna's edits once she has let go, and she sees it");
+  await rsLetGo(ben);
+
+  // Reset shape, and its undo.
+  await rsPick(anna);
+  await anna.click('#pv-side [data-key="roof-top-reset"]');
+  for (const page of [anna, ben]) {
+    await page.waitForFunction((id) => !document.querySelector(`[data-roof-top="${id}"]`) && !window.spare.elements.get(id)?.el.recipe.args.top, rsId);
+    await page.waitForFunction(rsBody, [rsId, 0, 300]);
+  }
+  pass("Anna's reset takes the shape off, and both browsers hold the plain roof's body, 300 mm up from its base");
+  await anna.waitForFunction(() => window.spare.steps.undo?.cmd === 'roof.shape.reset');
+  await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
+  for (const page of [anna, ben]) await page.waitForSelector(rsPoint(rsId, 'p0'), { state: 'attached' });
+  pass('and her undo puts the shape back, in both browsers');
+  await ben.waitForTimeout(1500);
+  for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+    const mismatched = await page.evaluate(() => window.spare.mismatches);
+    if (mismatched.length) console.log(JSON.stringify(mismatched).slice(0, 3000));
+    check(mismatched.length === 0, `every body ${name}'s page built, the shape-edited roof included, matches the server's`);
+  }
+
+  // The roof deleted: the plan ends as it began.
+  await rsLetGo(anna);
+  await rsPick(anna);
+  await anna.waitForFunction(() => !document.activeElement?.closest('input,textarea,select'));
+  await anna.keyboard.press('Delete');
+  await ben.waitForFunction((id) => !document.querySelector(`g.element[data-id="${id}"]`), rsId);
+  pass('Anna deletes her roof, and it is gone from both plans');
+
+  // A roof that rises from an edge shows no shape controls, not even for the moment before its
+  // filling comes: a watcher on the page sees none appear while Anna picks it.
+  await anna.evaluate(() => {
+    const at = (x, y) => ({ id: `m${x}-${y}`, at: [`${x}`, `${y}`] });
+    window.spare.edit('roof.create', {
+      element: 'RP-1',
+      type: 'roof-concrete-200-insulated',
+      level: window.spare.level,
+      footprint: { outer: [at(7000, -2300), at(10000, -2300), at(10000, -500), at(7000, -500)] },
+      form: 'mono',
+      pitch: '1:4',
+    });
+  });
+  await anna.waitForFunction(() => window.spare.pending.length === 0 && window.spare.elements.has('RP-1'));
+  await anna.waitForSelector('g.element[data-id="RP-1"] path.roof', { state: 'attached' });
+  await anna.evaluate(() => {
+    window.sawRoofTop = false;
+    new MutationObserver(() => {
+      if (document.querySelector('#pv-side [data-roof-top-part]')) window.sawRoofTop = true;
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  const rpAt = await onPlan(anna, 8500, -1400);
+  await anna.mouse.click(rpAt.x, rpAt.y);
+  await anna.waitForSelector('#pv-side [data-roof-top-pitched]');
+  check(
+    !(await anna.evaluate(() => window.sawRoofTop)) && (await anna.locator('#pv-side [data-roof-top-part]').count()) === 0,
+    'a mono-pitch roof shows words in place of the shape controls, and no control appeared while it was picked',
+  );
+  await anna.waitForFunction(() => !document.activeElement?.closest('input,textarea,select'));
+  await anna.keyboard.press('Delete');
+  for (const page of [anna, ben]) await page.waitForFunction(() => !window.spare.elements.has('RP-1'));
+}
+
+
 console.log('\n   Walls joined at an angle with doors and windows');
+// Covers: app/tools/architecture/wall.js crates/construct-walls/ crates/construct-api/src/cloud/walls.rs
+//   crates/construct-regen/src/walls.rs crates/construct-regen/src/wall_plan.rs
+//   crates/construct-regen/src/wall_index.rs crates/construct-regen/src/wall_measure.rs
+//   crates/construct-regen/src/joins.rs app/tools/architecture/door.js
+//   crates/construct-api/src/cloud/hosting.rs crates/construct-regen/src/hosting.rs
+//   crates/construct-regen/src/inserts.rs crates/construct-regen/src/voids.rs
+//   app/tools/architecture/family.js crates/construct-families/ crates/construct-api/src/cloud/families.rs
+//   crates/construct-regen/src/families.rs library/ app/tools/project/warnings.js crates/construct-warnings/
+//   crates/construct-api/src/cloud/warnings.rs app/core/shapes.js crates/construct-shapes/
+//   crates/construct-wasm/ app/pkg/ server/src/shapes.rs server/src/geometry.rs
+//   crates/construct-regen/src/regenerator.rs crates/construct-regen/src/kernel.rs
+//   crates/construct-regen/src/kernel/ crates/construct-regen/src/stand_in.rs server/shapes-kernel/
 // Anna draws two walls at an angle in clear ground, the second from the end of the first and
 // square to it, so they meet at a corner: the server joins them, each wall's filling naming the
 // other, and both pages take it. She puts a door in the first wall with the door tool and lets
@@ -10446,6 +11306,7 @@ await ajFresh.context().close();
 pass('a fresh load builds the joined wall at an angle, its door and its window as the server does');
 
 console.log('\n   A read of the warnings that never answers, or fails, is asked again');
+// Covers: app/tools/project/warnings.js crates/construct-warnings/ crates/construct-api/src/cloud/warnings.rs
 {
 // A read that hangs is given up after the page's limit and asked again about a second later; a read
 // that fails is asked once more and then left until the next entry, never in a loop; a read on its
