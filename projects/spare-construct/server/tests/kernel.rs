@@ -159,6 +159,11 @@ fn a_flat_roof_is_its_layers() {
 }
 
 #[test]
+fn an_edited_flat_roof_is_its_lofts() {
+    kernel_suite::an_edited_flat_roof_is_its_lofts(engine);
+}
+
+#[test]
 fn a_stair_is_its_pieces() {
     kernel_suite::a_stair_is_its_pieces(engine);
 }

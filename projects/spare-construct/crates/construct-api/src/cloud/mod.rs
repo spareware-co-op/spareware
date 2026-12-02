@@ -25,6 +25,9 @@
 //!   log.
 //! - [`ceilings`]: ceiling types and their layers, and ceilings placed by clicking inside a room's
 //!   walls or drawn from a sketched outline, with a tile grid, through the same log.
+//! - `slab_shape`: the shape-editing commands of a floor's, a ceiling's and a flat roof's top
+//!   face, written once (`floor.shape.*`, `ceiling.shape.*`, `roof.shape.*`; each kind's module
+//!   holds its names and registers its own tool).
 //! - [`roofs`]: roof types and their layers, and roofs on a rectangle (flat, mono-pitch and gable),
 //!   through the same log.
 //! - [`curtains`]: curtain wall types (their grid and parts) and curtain walls, drawn on their own
@@ -89,6 +92,7 @@ pub mod roofs;
 pub mod rooms;
 pub mod schedules;
 pub mod sheets;
+mod slab_shape;
 pub mod spaces;
 pub mod stairs;
 pub mod text;
@@ -125,10 +129,12 @@ tool::tools! {
     hosting::HostingTool,
     rooms::RoomTool,
     ceilings::CeilingTool,
+    ceilings::CeilingShapeTool,
     floors::FloorTool,
     floors::FloorShapeTool,
     walls::WallTool,
     roofs::RoofTool,
+    roofs::RoofShapeTool,
     columns::ColumnTool,
     stairs::StairTool,
     railings::RailingTool,

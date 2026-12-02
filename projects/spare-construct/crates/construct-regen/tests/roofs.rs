@@ -387,3 +387,69 @@ fn a_roofs_read_only_quantities_are_worked_out_from_its_shape_and_type() {
     let level = level.to_record(&i(DOCUMENT));
     assert_eq!(roofs::read_only_view(&level, None, &units).len(), 0);
 }
+
+/// A flat roof of 100 mm insulation on 200 mm concrete with an outlet 30 mm below its middle
+/// (piece A121): filled from its type, its recipe holds the four triangles (`faces`) and each layer
+/// as four lofts; the stand-in builds the box around them (down to 31 mm under the base at the
+/// outlet, where every layer follows the top and its thickness measured square to the falls is a
+/// little more than plumb, up to 300 mm) and draws each layer; its read-only rows give the highest
+/// and lowest points and no slope area; a version 1 reader's roof is as it was.
+#[test]
+fn a_shape_edited_flat_roof_is_filled_and_built_by_the_stand_in() {
+    use construct_params::Units;
+    use construct_slabs::{Edits, Point, TopPoint};
+    let ty = roof_type("roof-concrete-200-insulated");
+    let tie = Tie {
+        level: i("1"),
+        offset: mm(0),
+    };
+    let footprint = Roof::from_plain(&json!({
+        "footprint": { "outer": [
+            json!({ "at": [0, 0] }),
+            json!({ "at": [6400 * 4000, 0] }),
+            json!({ "at": [6400 * 4000, 6400 * 3000] }),
+            json!({ "at": [0, 6400 * 3000] }),
+        ] },
+    }))
+    .unwrap();
+    let outlet = Edits::new(
+        vec![TopPoint {
+            id: i("w"),
+            at: Point::mm(2000, 1500),
+            height: mm(-30),
+        }],
+        vec![],
+    )
+    .unwrap();
+    let record = roof_record(
+        &i("R-1"),
+        &i(DOCUMENT),
+        "R-1",
+        &i("roof-concrete-200-insulated"),
+        &tie,
+        &footprint.with_edits(Some(outlet)).unwrap(),
+    );
+    assert_eq!(record.recipe.op_version, 2);
+    let filled = roofs::filled(&record.recipe, Some(&ty)).unwrap();
+    assert_eq!(filled.args["form"], json!("flat"));
+    assert_eq!(filled.args["faces"].as_array().unwrap().len(), 4);
+    for layer in filled.args["layers"].as_array().unwrap() {
+        assert_eq!(layer["solid"]["lofts"].as_array().unwrap().len(), 4);
+    }
+    let built = Boxes.build(&filled).unwrap();
+    assert_eq!(built.bounds.min, [0, 0, -31]);
+    assert_eq!(built.bounds.max, [4000, 3000, 300]);
+    assert_eq!(built.displays[0].parts.len(), 2);
+    assert!(built.names.iter().any(|n| n.name == "box.top"));
+    let rows = roofs::read_only_view(&record, Some(&ty), &Units::default());
+    let ids: Vec<&str> = rows.iter().map(|row| row.id.as_str()).collect();
+    assert!(ids.contains(&"roof.highest") && ids.contains(&"roof.lowest"));
+    assert!(!ids.contains(&"roof.slope-area"));
+    let shown = |id: &str| {
+        rows.iter()
+            .find(|row| row.id == id)
+            .and_then(|row| row.shown.clone())
+    };
+    assert_eq!(shown("roof.highest").as_deref(), Some("300 mm"));
+    assert_eq!(shown("roof.lowest").as_deref(), Some("270 mm"));
+}

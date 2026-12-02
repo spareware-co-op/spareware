@@ -34,7 +34,8 @@
 //! - Ceilings (job A101, CON-A4-F4-P2): [`ceiling`] (the record, its recipe and its grid),
 //!   [`ceiling_type`] (a type's layers), [`ceiling_measure`] (what a ceiling reads back) and
 //!   [`tiles`] (a grid pattern, its exact count, and where a point stands against a boundary). A
-//!   ceiling is a flat layered slab and is built as a floor is.
+//!   ceiling is a flat layered slab and is built as a floor is; its top is shape-edited by the
+//!   same [`top`] edits ([`with_ceiling_top`], piece A121).
 //! - [`error`]: [`SlabError`], every refusal as a value.
 //!
 //! Promises: every [`Layers`] and [`Boundary`] passes every check; every length is exact in
@@ -73,10 +74,14 @@ mod triangles;
 
 pub use boundary::{BOUNDARY_VERSION, Boundary, Corner, Edge, Ring, Segment};
 pub use ceiling::{
-    CEILING_KIND, CEILING_OP, GRID_ARG, ceiling_boundary, ceiling_recipe, ceiling_record, grid_of,
-    is_ceiling, with_ceiling_boundary, with_grid,
+    CEILING_KIND, CEILING_OP, GRID_ARG, ceiling_boundary, ceiling_recipe, ceiling_record,
+    ceiling_shape_of, ceiling_shaped_recipe, grid_of, is_ceiling, with_ceiling_boundary,
+    with_ceiling_top, with_grid,
 };
-pub use ceiling_measure::ceiling_read_only;
+pub use ceiling_measure::{
+    HIGHEST as CEILING_HIGHEST, LOWEST as CEILING_LOWEST, ceiling_read_only,
+    ceiling_shape_read_only, underside_range,
+};
 pub use ceiling_type::{
     OWNER as CEILING_OWNER, ceiling_layers_of, new_ceiling_type, slab_layers_of,
     with_ceiling_layers,

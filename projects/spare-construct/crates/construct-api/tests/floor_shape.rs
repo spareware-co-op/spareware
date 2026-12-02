@@ -477,3 +477,67 @@ async fn split_lines_supports_and_slopes() {
         "F-3's shape: a floor either slopes by an arrow or has its shape edited, not both: clear the slope, or reset the shape"
     );
 }
+
+/// `floor.shape.edge` raises or lowers a whole edge: every point already on it is set, and each end
+/// of it that has none gets one, all at the height typed, in one entry (one undo). A point put on
+/// the edge first (1 m along, 5 mm up) is set with the two ends: three points at -10 mm. A hole's
+/// edge is an edge too: the 1 m square hole of a floor, its edge `h0`, raised 25 mm puts a point at
+/// each of its two corners on it. An edge the floor has not is refused in words, nothing changed;
+/// the whole stands in the stored form the points have.
+#[tokio::test]
+async fn an_edge_is_raised_or_lowered_with_every_point_on_it() {
+    let stack = Stack::new().await;
+    let at = |id: &str, x: i64, y: i64| json!({ "id": id, "at": [x.to_string(), y.to_string()] });
+    let boundary = json!({
+        "outer": [at("r0", 0, 0), at("r1", 4000, 0), at("r2", 4000, 3000), at("r3", 0, 3000)],
+        "holes": [[at("h0", 1000, 1000), at("h1", 1000, 2000), at("h2", 2000, 2000), at("h3", 2000, 1000)]],
+    });
+    stack
+        .edit("floor.create", create("F-4", CONCRETE, &boundary))
+        .await
+        .unwrap();
+    let plain = stack.record("F-4").await.recipe;
+    let beside = json!({ "element": "F-4", "at": ["1 m", "0"], "height": "5 mm" });
+    stack.edit("floor.shape.point", beside).await.unwrap();
+    let lower = json!({ "element": "F-4", "edge": "r0", "height": "-10 mm" });
+    stack.undone_and_redone("floor.shape.edge", lower).await;
+    let shape = shape_of(&stack.record("F-4").await.recipe).unwrap();
+    let points = shape.edits().unwrap().points();
+    assert_eq!(points.len(), 3);
+    let mut places: Vec<(i64, i64)> = points.iter().map(|p| (p.at.x, p.at.y)).collect();
+    places.sort_unstable();
+    assert_eq!(places, [(0, 0), (1000 * 6400, 0), (4000 * 6400, 0)]);
+    assert!(points.iter().all(|p| p.height.steps() == -10 * 6400));
+    let hole = json!({ "element": "F-4", "edge": "h0", "height": "25 mm" });
+    stack.undone_and_redone("floor.shape.edge", hole).await;
+    let shape = shape_of(&stack.record("F-4").await.recipe).unwrap();
+    let raised = shape
+        .edits()
+        .unwrap()
+        .points()
+        .iter()
+        .filter(|p| p.height.steps() == 25 * 6400)
+        .count();
+    assert_eq!(raised, 2, "a point at each end of the hole's edge");
+    let before = stack.pieces().await;
+    let nowhere = json!({ "element": "F-4", "edge": "nope", "height": "1 mm" });
+    assert_eq!(
+        stack.edit("floor.shape.edge", nowhere).await.unwrap_err(),
+        "F-4's shape: there is no edge nope"
+    );
+    let no_height = json!({ "element": "F-4", "edge": "r1" });
+    assert_eq!(
+        stack.edit("floor.shape.edge", no_height).await.unwrap_err(),
+        "F-4's shape: This command needs a height."
+    );
+    let no_edge = json!({ "element": "F-4", "height": "1 mm" });
+    assert_eq!(
+        stack.edit("floor.shape.edge", no_edge).await.unwrap_err(),
+        "F-4's shape: This command needs an edge."
+    );
+    assert_eq!(stack.pieces().await, before);
+    stack
+        .undone_and_redone("floor.shape.reset", json!({ "element": "F-4" }))
+        .await;
+    assert_eq!(stack.record("F-4").await.recipe, plain);
+}

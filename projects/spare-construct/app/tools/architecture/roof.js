@@ -1,6 +1,6 @@
 // Tool: the roof tool, a roof in the plan and the properties palette.
 
-import { provide } from '../../core/late.js';
+import { late, provide } from '../../core/late.js';
 import { register } from '../../core/registry.js';
 import { C, api, levelOf, modelUrl, say } from '../../core/state.js';
 import { around, nearestMm, placementOf, storedMm } from '../../core/shapes.js';
@@ -313,6 +313,8 @@ function roofProperties(piece) {
   if (!shape) html += prow('Shape', esc(failed?.message || 'Not built yet'));
   html += `${prow('Claimed by', claim ? esc(claim.name) : 'Nobody')}</table>`;
   html += problem('roof-edit');
+  // A flat roof's top face shape-edited, for falls to outlets: the roof-shape module's part (piece A121).
+  html += late.roofTopHtml?.(piece) ?? '';
   html += boundingRows(piece);
   if (view?.parameters.some((p) => p.from !== READ_ONLY)) html += parametersTable(view);
   if (view) {
@@ -366,3 +368,5 @@ provide({
   get makeRoof() { return makeRoof; }, get roofHint() { return roofHint; },
   get typedPitch() { return typedPitch; },
 });
+
+export { isRoof };
