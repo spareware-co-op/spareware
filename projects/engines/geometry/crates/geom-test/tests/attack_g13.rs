@@ -483,7 +483,9 @@ fn the_same_tree_gives_the_same_report() {
 }
 
 /// The check reads the kernel's crates and leaves out geom-solidcore, which the map reads too:
-/// its calls go into solidcore, whose source is not in this workspace.
+/// its calls go into solidcore, whose source is not in this workspace. It reads the repository,
+/// which a WebAssembly test cannot open, so it runs natively only (as `map_repo.rs`).
+#[cfg(not(target_family = "wasm"))]
 #[test]
 fn the_check_reads_the_kernel_crates_and_not_geom_solidcore() {
     use geom_test::map::{SOLIDCORE_DIR, repo};
