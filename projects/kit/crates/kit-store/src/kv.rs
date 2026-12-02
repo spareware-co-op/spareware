@@ -51,6 +51,23 @@ pub trait Reader: Send {
         from: &Key,
         to: &Key,
     ) -> impl Future<Output = Result<Vec<Pair>, StoreError>> + Send;
+
+    /// At most `limit` pairs from one key up to, and not including, another, in key order: a page
+    /// of a range, so a caller that goes through a big range holds a page of it and not the whole.
+    /// The next page starts at the last key read followed by a zero byte. This default reads the
+    /// range and cuts it; a store that can stop early overrides it (TiKV's does).
+    fn scan_page(
+        &mut self,
+        from: &Key,
+        to: &Key,
+        limit: usize,
+    ) -> impl Future<Output = Result<Vec<Pair>, StoreError>> + Send {
+        async move {
+            let mut pairs = self.scan_between(from, to).await?;
+            pairs.truncate(limit);
+            Ok(pairs)
+        }
+    }
 }
 
 /// A transaction. It sees a snapshot plus its own writes. Dropping one without committing leaves

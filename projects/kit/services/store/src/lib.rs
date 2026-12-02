@@ -146,17 +146,25 @@ pub struct TikvTxn(Transaction);
 macro_rules! reader {
     ($name:ident) => {
         impl $name {
-            /// Every pair in a range, a page at a time. A page given up at another writer's lock
-            /// is read again, for [`LOCK_WAIT`] in all for the whole range.
+            /// Every pair in a range, or the first `limit` of them, a page at a time. A page given
+            /// up at another writer's lock is read again, for [`LOCK_WAIT`] in all for the whole
+            /// range.
             async fn range(
                 &mut self,
                 mut from: Vec<u8>,
                 to: Vec<u8>,
+                limit: usize,
             ) -> Result<Vec<Pair>, StoreError> {
                 let mut pairs = Vec::new();
                 let began = Instant::now();
                 loop {
-                    let rows = match self.0.scan(from.clone()..to.clone(), PAGE).await {
+                    let want = u32::try_from(limit.saturating_sub(pairs.len()))
+                        .unwrap_or(PAGE)
+                        .min(PAGE);
+                    if want == 0 {
+                        return Ok(pairs);
+                    }
+                    let rows = match self.0.scan(from.clone()..to.clone(), want).await {
                         Ok(rows) => rows,
                         Err(error) if stopped_at_a_lock(&error) && began.elapsed() < LOCK_WAIT => {
                             continue;
@@ -164,7 +172,7 @@ macro_rules! reader {
                         Err(error) => return Err(classify(error)),
                     };
                     let rows: Vec<_> = rows.collect();
-                    let last_page = rows.len() < PAGE as usize;
+                    let last_page = rows.len() < want as usize;
                     for pair in rows {
                         let key: Vec<u8> = pair.0.into();
                         from.clone_from(&key);
@@ -173,7 +181,7 @@ macro_rules! reader {
                             .map_err(|e| StoreError::Damaged(e.to_string()))?;
                         pairs.push((Key::from_stored(text), pair.1));
                     }
-                    if last_page {
+                    if last_page || pairs.len() >= limit {
                         return Ok(pairs);
                     }
                 }
@@ -198,7 +206,7 @@ macro_rules! reader {
 
             async fn scan(&mut self, prefix: &Prefix) -> Result<Vec<Pair>, StoreError> {
                 let (from, to) = prefix.bounds();
-                self.range(from, to).await
+                self.range(from, to, usize::MAX).await
             }
 
             async fn scan_between(
@@ -206,7 +214,18 @@ macro_rules! reader {
                 from: &Key,
                 to: &Key,
             ) -> Result<Vec<Pair>, StoreError> {
-                self.range(from.as_bytes().to_vec(), to.as_bytes().to_vec())
+                self.range(from.as_bytes().to_vec(), to.as_bytes().to_vec(), usize::MAX)
+                    .await
+            }
+
+            /// Stops reading when it has `limit` pairs, so a page of a big range costs a page.
+            async fn scan_page(
+                &mut self,
+                from: &Key,
+                to: &Key,
+                limit: usize,
+            ) -> Result<Vec<Pair>, StoreError> {
+                self.range(from.as_bytes().to_vec(), to.as_bytes().to_vec(), limit)
                     .await
             }
         }
