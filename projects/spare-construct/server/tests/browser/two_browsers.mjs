@@ -10744,6 +10744,7 @@ await wrLimit(20000);
 }
 
 console.log('\n   Sloped glazing and curtain systems');
+// Covers: app/tools/architecture/curtain.js app/tools/architecture/glazing.js app/tools/architecture/roof.js crates/construct-curtain/ crates/construct-roofs/ crates/construct-api/src/cloud/curtains.rs crates/construct-api/src/cloud/roofs.rs crates/construct-regen/src/glazing.rs crates/construct-regen/src/roofs.rs crates/construct-regen/src/roof_plan.rs
 // Anna has the server make the default sloped glazing types from the roof tool's palette, chooses
 // one as the roof's type and sketches a lean-to 3.6 m by 2.4 m rising at 3 in 4 from its first edge,
 // in a clear part of the plan of a level of her own (the glazing deck, 60 m up, which she makes and
