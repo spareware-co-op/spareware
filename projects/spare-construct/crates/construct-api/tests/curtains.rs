@@ -771,6 +771,10 @@ async fn every_curtain_command_is_undone_and_redone() {
     let wall = json!({ "element": "W-1", "type": wall_type, "start": ["0", "0"],
                        "end": ["6 m", "0"], "height": "3 m" });
     stack.edit("wall.draw", wall).await.unwrap();
+    // A second wall for the curtain system: none stands over a curtain wall embedded in W-1.
+    let other = json!({ "element": "W-2", "type": wall_type, "start": ["0", "5 m"],
+                        "end": ["6 m", "5 m"], "height": "3 m" });
+    stack.edit("wall.draw", other).await.unwrap();
     for (cmd, args) in [
         (
             "curtain.type.create",
@@ -822,7 +826,7 @@ async fn every_curtain_command_is_undone_and_redone() {
         ("curtain.type.delete", json!({ "type": "CW-copy" })),
         (
             "curtain.face",
-            json!({ "element": "CS-1", "type": GRID, "host": "W-1", "side": "interior" }),
+            json!({ "element": "CS-1", "type": GRID, "host": "W-2", "side": "interior" }),
         ),
         ("curtain.delete", json!({ "element": "CS-1" })),
         ("curtain.delete", json!({ "element": "CW-2" })),
@@ -913,6 +917,188 @@ async fn replaying_the_log_from_empty_gives_the_same_bytes() {
 
 /// The default sloped glazing type, 1.2 m bars from the middle of each face.
 const SLOPED: &str = "glazing-1200";
+
+/// A stack with the default curtain wall and wall types, the 6 m partition `W-1` 3 m high from the
+/// origin along x, and the curtain system `CS-1` of the 1.5 m by 1 m type on its exterior face.
+async fn with_system() -> (Stack, Value) {
+    let stack = Stack::new().await;
+    stack.edit("curtain.defaults", json!({})).await.unwrap();
+    let partition = walls::default_type_args().unwrap().remove(0);
+    let wall_type = partition["type"].clone();
+    stack.edit("wall.type.create", partition).await.unwrap();
+    let wall = json!({ "element": "W-1", "type": wall_type, "start": ["0", "0"],
+                       "end": ["6 m", "0"], "height": "3 m" });
+    stack.edit("wall.draw", wall).await.unwrap();
+    stack
+        .edit(
+            "curtain.face",
+            json!({ "element": "CS-1", "type": GRID, "host": "W-1" }),
+        )
+        .await
+        .unwrap();
+    (stack, wall_type)
+}
+
+/// A curtain system is as long and as high as its wall's face (CON-A4-F6-P2): it is not moved,
+/// copied or moved along its wall alone, each refused by name; moved with its wall it follows. It
+/// stands on its wall's level: tied alone it is refused, and its wall tied to a level ties it too,
+/// in the same entry; its wall's top tied to a level 4 m above, it is 4 m high.
+#[tokio::test]
+async fn a_curtain_system_moves_and_is_tied_with_its_wall() {
+    let (stack, _) = with_system().await;
+    let alone = "Curtain system CS-1 covers a face of W-1: it moves and is copied with W-1, not \
+                 alone.";
+    let by = json!(["1 m", "0"]);
+    let moved = json!({ "elements": ["CS-1"], "by": by });
+    assert_eq!(stack.edit("modify.move", moved).await.unwrap_err(), alone);
+    let copied = json!({ "elements": ["CS-1"], "by": by, "copy": "k" });
+    assert_eq!(stack.edit("modify.copy", copied).await.unwrap_err(), alone);
+    assert_eq!(
+        stack
+            .edit("hosted.move", json!({ "element": "CS-1", "along": "1 m" }))
+            .await
+            .unwrap_err(),
+        "Curtain system CS-1 covers its wall's whole face: it does not move along it."
+    );
+    let before = stack.bounds("CS-1").await.unwrap();
+    let both = json!({ "elements": ["W-1", "CS-1"], "by": ["0", "1 m"] });
+    stack.edit("modify.move", both).await.unwrap();
+    let after = stack.bounds("CS-1").await.unwrap();
+    assert_eq!(after.0[1], before.0[1] + 1000);
+    assert_eq!(after.1[1], before.1[1] + 1000);
+    // Its level is its wall's.
+    for (level, elevation) in [("L-1", "1 m"), ("L-2", "5 m")] {
+        let args = json!({ "level": level, "name": level, "elevation": elevation });
+        stack.edit("level.create", args).await.unwrap();
+    }
+    assert_eq!(
+        stack
+            .edit("level.tie", json!({ "element": "CS-1", "level": "L-1" }))
+            .await
+            .unwrap_err(),
+        "CS-1 stands on W-1's level: tie W-1 and it follows."
+    );
+    let before_tie = stack.record("CS-1").await.unwrap();
+    stack
+        .edit(
+            "level.tie",
+            json!({ "element": "W-1", "level": "L-1", "offset": "0" }),
+        )
+        .await
+        .unwrap();
+    assert!(!before_tie.props.contains_key("@level"));
+    let tied = stack.record("CS-1").await.unwrap();
+    assert_eq!(tied.props["@level"], "L-1");
+    assert_eq!(
+        tied.props["@level"],
+        stack.record("W-1").await.unwrap().props["@level"]
+    );
+    // Its wall's top tied to L-2, 4 m above its base: the system is 4 m high too (bounds are
+    // from the base).
+    stack
+        .edit("level.top", json!({ "element": "W-1", "level": "L-2" }))
+        .await
+        .unwrap();
+    let (min, max) = stack.bounds("CS-1").await.unwrap();
+    assert_eq!((min[2], max[2]), (0, 4000));
+}
+
+/// A change to a wall that would leave a curtain system on it no room is refused, naming the
+/// system, and leaves the model as it was (CON-A4-F6-P2): the 1 m rows from the bottom of a wall
+/// raised to 3.02 m leave a top row of 20 mm, narrower than its mullions; and a wall drawn on its
+/// level to meet it at its end, whose joint runs its exterior face on to 6.0575 m, moves the 1.5 m
+/// bars measured from its middle to leave a first bay of 28.75 mm.
+#[tokio::test]
+async fn a_wall_change_that_leaves_a_curtain_system_no_room_is_refused() {
+    let (stack, wall_type) = with_system().await;
+    for (level, elevation) in [("L-0", "0"), ("L-1", "3.02 m")] {
+        let args = json!({ "level": level, "name": level, "elevation": elevation });
+        stack.edit("level.create", args).await.unwrap();
+    }
+    stack
+        .edit("level.tie", json!({ "element": "W-1", "level": "L-0" }))
+        .await
+        .unwrap();
+    let before = stack.rows("piece").await;
+    let refused = stack
+        .edit("level.top", json!({ "element": "W-1", "level": "L-1" }))
+        .await
+        .unwrap_err();
+    assert!(
+        refused.starts_with("Curtain system CS-1: ") && refused.contains("no room"),
+        "{refused}"
+    );
+    let corner = json!({ "element": "W-2", "type": wall_type, "start": ["6 m", "0"],
+                         "end": ["6 m", "4 m"], "height": "3 m", "level": "L-0" });
+    let refused = stack.edit("wall.draw", corner).await.unwrap_err();
+    assert!(
+        refused.starts_with("Curtain system CS-1: ") && refused.contains("no room"),
+        "{refused}"
+    );
+    assert_eq!(stack.rows("piece").await, before);
+}
+
+/// Sloped glazing follows its roof (CON-A4-F6-P2): the lean-to of 1.5 m bars pitched at 15 in 8
+/// instead is 8.5 m along its slope, so 4 columns by 9 rows of panels, its bars 3 in each of 9
+/// rows, its transoms 8 across 4 columns and its 4 borders; its footprint made 8 m deep at 3 in 4,
+/// 10 m along the slope, 4 by 10. A retype to a glazing type it cannot lay (bars every 40 mm, each
+/// 50 mm wide, leave no panel room between them) is refused as `roof.create` refuses one, in the
+/// builders' words, and leaves the roof as it was.
+#[tokio::test]
+async fn sloped_glazing_follows_its_roof_and_refuses_a_type_it_cannot_lay() {
+    let stack = Stack::new().await;
+    let level = json!({ "level": "L-1", "name": "First", "elevation": "3 m" });
+    stack.edit("level.create", level).await.unwrap();
+    stack
+        .edit("curtain.defaults", json!({ "sloped": true }))
+        .await
+        .unwrap();
+    for (ty, bars) in [("SG-own", "1.5 m"), ("SG-bad", "40 mm")] {
+        let own = json!({ "type": ty, "name": ty, "spec": sloped_grid(bars), "sloped": true });
+        stack.edit("curtain.type.create", own).await.unwrap();
+    }
+    let footprint = json!({ "outer": [corner("r0", 0, 0), corner("r1", 6000, 0),
+                                      corner("r2", 6000, 4000), corner("r3", 0, 4000)] });
+    let roof = json!({ "element": "R-1", "type": "SG-own", "level": "L-1",
+                       "footprint": footprint, "form": "mono", "pitch": "3:4", "eaves": ["r0"] });
+    stack.edit("roof.create", roof).await.unwrap();
+    assert_eq!(
+        stack.glazing_quantities("R-1").await["curtain.panels"],
+        count(20)
+    );
+    stack
+        .edit("roof.pitch", json!({ "element": "R-1", "pitch": "15:8" }))
+        .await
+        .unwrap();
+    let q = stack.glazing_quantities("R-1").await;
+    assert_eq!(q["curtain.panels"], count(4 * 9));
+    assert_eq!(q["curtain.mullions"], count(3 * 9 + 8 * 4 + 4));
+    assert!(stack.bounds("R-1").await.is_ok());
+    stack
+        .edit("roof.pitch", json!({ "element": "R-1", "pitch": "3:4" }))
+        .await
+        .unwrap();
+    let deeper = json!({ "outer": [corner("r0", 0, 0), corner("r1", 6000, 0),
+                                   corner("r2", 6000, 8000), corner("r3", 0, 8000)] });
+    stack
+        .edit(
+            "roof.footprint",
+            json!({ "element": "R-1", "footprint": deeper }),
+        )
+        .await
+        .unwrap();
+    let q = stack.glazing_quantities("R-1").await;
+    assert_eq!(q["curtain.panels"], count(4 * 10));
+    assert!(stack.bounds("R-1").await.is_ok());
+    let before = stack.rows("piece").await;
+    let refused = stack
+        .edit("roof.retype", json!({ "element": "R-1", "type": "SG-bad" }))
+        .await
+        .unwrap_err();
+    assert!(refused.starts_with("R-1: "), "{refused}");
+    assert!(refused.contains("no room"), "{refused}");
+    assert_eq!(stack.rows("piece").await, before);
+}
 
 /// A footprint corner as `roof.create` takes it: its edge's ID and where it is, in millimetres.
 fn corner(id: &str, x: i64, y: i64) -> Value {
@@ -1100,7 +1286,9 @@ async fn sloped_glazing_is_a_roof_of_a_glazing_type() {
 
 /// A curtain system on a wall's face (CON-A4-F6-P2): it covers the face of the 6 m wall 3 m high,
 /// the wall still builds, its grid is changed by the curtain wall's own commands, and it is
-/// refused on what is not a layered wall.
+/// refused on what is not a layered wall. A second system on the same face is refused, naming the
+/// first, and so is a curtain wall embedded under it; a system over an embedded curtain wall is
+/// refused, naming it. An opening in the wall is fitted as if the system were not there.
 #[tokio::test]
 async fn a_curtain_system_covers_a_walls_face() {
     let stack = Stack::new().await;
@@ -1138,13 +1326,39 @@ async fn a_curtain_system_covers_a_walls_face() {
         .await
         .unwrap();
     assert!(stack.bounds("CS-1").await.is_ok());
-    // Something hosted in the wall beside it is fitted as if the curtain system were not there:
-    // it cuts nothing.
-    let embed = json!({ "element": "CW-9", "type": GRID, "host": "W-1", "along": "1 m",
-                        "length": "2 m", "height": "2 m" });
-    stack.edit("curtain.embed", embed).await.unwrap();
+    // An opening in the wall is fitted as if the curtain system were not there: it cuts nothing.
+    let opening = json!({ "element": "OP-1", "host": "W-1", "along": "1 m", "width": "1 m",
+                          "height": "2 m" });
+    stack.edit("opening.place", opening).await.unwrap();
     assert!(stack.bounds("W-1").await.is_ok());
     assert!(stack.bounds("CS-1").await.is_ok());
+    // Nothing lies over it: no curtain wall embedded under it, no second system on its face; on
+    // the other face a system stands.
+    let embed = json!({ "element": "CW-9", "type": GRID, "host": "W-1", "along": "3 m",
+                        "length": "2 m", "height": "2 m" });
+    assert_eq!(
+        stack.edit("curtain.embed", embed).await.unwrap_err(),
+        "Curtain system CS-1 covers a face of W-1: no curtain wall is embedded under it."
+    );
+    let again = json!({ "element": "CS-4", "type": GRID, "host": "W-1" });
+    assert_eq!(
+        stack.edit("curtain.face", again).await.unwrap_err(),
+        "Curtain system CS-1 already covers that face of W-1."
+    );
+    let inside = json!({ "element": "CS-5", "type": GRID, "host": "W-1", "side": "interior" });
+    stack.edit("curtain.face", inside).await.unwrap();
+    // A curtain wall embedded in another wall: a system on that wall's face is refused.
+    let other = json!({ "element": "W-2", "type": wall_type, "start": ["0", "5 m"],
+                        "end": ["6 m", "5 m"], "height": "3 m" });
+    stack.edit("wall.draw", other).await.unwrap();
+    let embed = json!({ "element": "CW-9", "type": GRID, "host": "W-2", "along": "1 m",
+                        "length": "2 m", "height": "2 m" });
+    stack.edit("curtain.embed", embed).await.unwrap();
+    let over = json!({ "element": "CS-6", "type": GRID, "host": "W-2", "side": "interior" });
+    assert_eq!(
+        stack.edit("curtain.face", over).await.unwrap_err(),
+        "Curtain wall CW-9 is embedded in W-2: a curtain system on its face would cover it."
+    );
     // The page is told where each is seated: the system on the wall's face with no cut, the
     // embedded one on the wall's line with the opening it cuts, a free one not at all.
     let system = stack.seat_of("CS-1").await.unwrap();

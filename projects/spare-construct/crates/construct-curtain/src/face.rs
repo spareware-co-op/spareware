@@ -33,13 +33,17 @@
 //!   ([`crate::Layout::lines`]), measured from its low corner: justified at the start, from the
 //!   face's low end along it and from its eaves up it. Each interior line is drawn where it
 //!   crosses the face.
-//! - **Borders.** A face's borders are its own edges, not the box's. An edge that runs nearer the
-//!   vertical lines' way (up the face, as a verge does) takes the type's vertical border mullion,
-//!   any other (an eaves, a ridge, a hip) the horizontal one. Each border mullion stands inside
-//!   the face on its edge, its width square to the edge, and two meet at a corner on its mitre:
-//!   the line from the face's corner to where their inner faces meet. So at a **hip** or a
-//!   **ridge** (and a valley) each face's border mullion stands inside its own face, and the two
-//!   meet over the fold; one mullion across a fold is a corner mullion, job 14.1c.
+//! - **Borders.** A face's borders are its own edges, not the box's. A **verge**, an edge that
+//!   runs straight up the face in plan (square to its eaves), takes the type's vertical border
+//!   mullion; any other edge (an eaves, a ridge, a hip, at whatever angle) the horizontal one,
+//!   whichever way the grid is turned. Each border mullion stands inside the face on its edge, its
+//!   width square to the edge, and two meet at a corner on its mitre: the line from the face's
+//!   corner to where their inner faces meet. So at a **hip** or a **ridge** (and a valley) each
+//!   face's border mullion stands inside its own face, and the two meet over the fold; one mullion
+//!   across a fold is a corner mullion, job 14.1c. An edge whose inner face would run backwards
+//!   (a ridge shorter than the hips' borders leave it, on a hip roof all but square) drops out:
+//!   its neighbours meet below it and its border is the triangle up to it; where the edges left
+//!   are fewer than three, or two neighbours run parallel, the face has no room inside.
 //! - **Panels and interior mullions** are the curtain wall's on the box (crossings as its type
 //!   says), each cut to the face inside its border mullions. A piece of a cell or of a mullion
 //!   whose area is less than the model's tolerance (0.01 mm) times its longest side is no panel
@@ -647,25 +651,23 @@ fn outline_in_grid(face: &Face, map: &Map) -> Result<Vec<Corner>, CurtainError> 
 }
 
 /// Where the inner faces of the border mullions on two neighbouring edges meet: the edges `a0` to
-/// `a1` and `b0` to `b1`, each moved inside by its whole vector.
+/// `a1` and `b0` to `b1`, each moved inside by its whole vector; `None` for parallel edges.
 #[allow(
     clippy::arithmetic_side_effects,
-    reason = "arbitrary-precision fractions, which never overflow; neighbouring edges are not parallel"
+    reason = "arbitrary-precision fractions, which never overflow; the denominator is not zero"
 )]
-fn meeting(a: [[i64; 2]; 2], b: [[i64; 2]; 2]) -> Result<[i64; 2], CurtainError> {
+fn meeting(a: [[i64; 2]; 2], b: [[i64; 2]; 2]) -> Result<Option<[i64; 2]>, CurtainError> {
     let [a0, a1] = a.map(|p| p.map(frac));
     let [b0, b1] = b.map(|p| p.map(frac));
     let ea = [&a1[0] - &a0[0], &a1[1] - &a0[1]];
     let eb = [&b1[0] - &b0[0], &b1[1] - &b0[1]];
     let denominator = &ea[0] * &eb[1] - &ea[1] * &eb[0];
     if exact::is_zero(&denominator) {
-        return Err(CurtainError::BadFace(
-            "two neighbouring edges are parallel".to_owned(),
-        ));
+        return Ok(None);
     }
     let gap = [&b0[0] - &a0[0], &b0[1] - &a0[1]];
     let s = (&gap[0] * &eb[1] - &gap[1] * &eb[0]) / denominator;
-    rounded(&between(&a0, &a1, &s))
+    rounded(&between(&a0, &a1, &s)).map(Some)
 }
 
 /// An edge of a polygon in the grid's frame: from one corner to the next.
@@ -679,10 +681,36 @@ fn edge_of(outline: &[[i64; 2]], k: usize) -> [[i64; 2]; 2] {
     [from, to]
 }
 
-/// Each edge's border profile, as the module header says, and the edge moved inside by its
-/// width, square to it, as a whole vector (each coordinate the nearest step).
+/// Whether each edge of a face is a verge: its corners in the model at the same place along the
+/// face's eaves, so that in plan it runs straight up the face.
+fn verges(corners: &[Corner], frame: &FaceFrame) -> Result<Vec<bool>, CurtainError> {
+    let count = corners.len();
+    let mut out = Vec::with_capacity(count);
+    for k in 0..count {
+        let (Some(from), Some(to)) = (corners.get(k), corners.get(next_of(k, count))) else {
+            continue;
+        };
+        let (from, to) = (from.1, to.1);
+        let run = [minus(to[0], from[0])?, minus(to[1], from[1])?];
+        let along = i128::from(run[0])
+            .checked_mul(i128::from(frame.along[0]))
+            .and_then(|x| {
+                i128::from(run[1])
+                    .checked_mul(i128::from(frame.along[1]))
+                    .and_then(|y| x.checked_add(y))
+            })
+            .ok_or(CurtainError::OutOfRange)?;
+        out.push(along == 0);
+    }
+    Ok(out)
+}
+
+/// Each edge's border profile, as the module header says (`verge` for each edge whether it is
+/// one), and the edge moved inside by its width, square to it, as a whole vector (each coordinate
+/// the nearest step).
 fn moved_edges(
     outline: &[[i64; 2]],
+    verge: &[bool],
     mullions: &Mullions,
 ) -> Result<(Vec<Option<Profile>>, Vec<Edge>), CurtainError> {
     let count = outline.len();
@@ -691,8 +719,7 @@ fn moved_edges(
     for k in 0..count {
         let [from, to] = edge_of(outline, k);
         let run = [minus(to[0], from[0])?, minus(to[1], from[1])?];
-        let vertical = run[1].unsigned_abs() >= run[0].unsigned_abs();
-        let profile = if vertical {
+        let profile = if verge.get(k).copied().unwrap_or(false) {
             mullions.border_vertical.clone()
         } else {
             mullions.border_horizontal.clone()
@@ -719,44 +746,71 @@ fn moved_edges(
     Ok((borders, moved))
 }
 
-/// The outline inside the border mullions: where each two neighbouring moved edges meet (a
-/// corner of the face itself where neither moved, since two unmoved edges meet there exactly).
-/// Refused when an inner edge does not run the way its edge does, or the inside has no area.
+/// The inside of a face's border mullions: for each corner of the outline, where the inner faces
+/// of the edges kept round it meet (a corner of the face itself where neither moved, since two
+/// unmoved edges meet there exactly), and the inside as a polygon, those places each once.
+type Inside = (Vec<[i64; 2]>, Vec<[i64; 2]>);
+
+/// The outline inside the border mullions, as the module header says: where each two neighbouring
+/// moved edges meet, an edge whose inner edge does not run its way (with a length) dropped, the
+/// first such each time, until every inner edge does. Refused when fewer than three edges are
+/// left, two left neighbours are parallel, or the inside has no area.
 fn inside_of(
     name: &str,
     outline: &[[i64; 2]],
     moved: &[[[i64; 2]; 2]],
-) -> Result<Vec<[i64; 2]>, CurtainError> {
-    let count = outline.len();
-    let mut inside = Vec::with_capacity(count);
-    for k in 0..count {
-        let before = moved.get(before_of(k, count)).copied().unwrap_or_default();
-        let here = moved.get(k).copied().unwrap_or_default();
-        inside.push(meeting(before, here)?);
-    }
+) -> Result<Inside, CurtainError> {
     let no_room = || CurtainError::NoRoomOnFace {
         face: name.to_owned(),
     };
-    for k in 0..count {
-        let [from, to] = edge_of(outline, k);
-        let [inner_from, inner_to] = edge_of(&inside, k);
-        // Each inner edge runs the way its edge does, with a length.
-        let along = i128::from(minus(to[0], from[0])?)
-            .checked_mul(i128::from(minus(inner_to[0], inner_from[0])?))
-            .and_then(|x| {
-                i128::from(minus(to[1], from[1]).ok()?)
-                    .checked_mul(i128::from(minus(inner_to[1], inner_from[1]).ok()?))
-                    .and_then(|y| x.checked_add(y))
-            })
-            .ok_or(CurtainError::OutOfRange)?;
-        if along <= 0 {
+    let mut kept: Vec<usize> = (0..outline.len()).collect();
+    loop {
+        let n = kept.len();
+        if n < 3 {
             return Err(no_room());
         }
+        // Where each kept edge's inner edge starts: it meets the kept edge before it there.
+        let mut starts = Vec::with_capacity(n);
+        for i in 0..n {
+            let (Some(before), Some(here)) = (kept.get(before_of(i, n)), kept.get(i)) else {
+                continue;
+            };
+            let before = moved.get(*before).copied().unwrap_or_default();
+            let here = moved.get(*here).copied().unwrap_or_default();
+            starts.push(meeting(before, here)?.ok_or_else(no_room)?);
+        }
+        let mut backwards = None;
+        for (i, k) in kept.iter().enumerate() {
+            let [from, to] = edge_of(outline, *k);
+            let [inner_from, inner_to] = edge_of(&starts, i);
+            let along = i128::from(minus(to[0], from[0])?)
+                .checked_mul(i128::from(minus(inner_to[0], inner_from[0])?))
+                .and_then(|x| {
+                    i128::from(minus(to[1], from[1]).ok()?)
+                        .checked_mul(i128::from(minus(inner_to[1], inner_from[1]).ok()?))
+                        .and_then(|y| x.checked_add(y))
+                })
+                .ok_or(CurtainError::OutOfRange)?;
+            if along <= 0 {
+                backwards = Some(i);
+                break;
+            }
+        }
+        if let Some(i) = backwards {
+            kept.remove(i);
+            continue;
+        }
+        if twice_area(&starts)? <= 0 {
+            return Err(no_room());
+        }
+        // Each corner of the outline: the start of the first kept edge from it on.
+        let mut corners = Vec::with_capacity(outline.len());
+        for k in 0..outline.len() {
+            let i = kept.iter().position(|e| *e >= k).unwrap_or(0);
+            corners.push(starts.get(i).copied().unwrap_or_default());
+        }
+        return Ok((corners, starts));
     }
-    if twice_area(&inside)? <= 0 {
-        return Err(no_room());
-    }
-    Ok(inside)
 }
 
 /// A face laid out: its grid's lines, panels and mullions, as the module header says.
@@ -819,8 +873,8 @@ pub fn lay(face: &Face, spec: &CurtainSpec) -> Result<FaceGrid, CurtainError> {
         .with_mullions(inner);
     let grid = Curtain::new(size[0], size[1], boxed, Edits::new())?.grid()?;
     // The border mullions: each edge's profile, its width moved inside square to it.
-    let (borders, moved) = moved_edges(&outline, &mullions)?;
-    let inside = inside_of(&face.name, &outline, &moved)?;
+    let (borders, moved) = moved_edges(&outline, &verges(&corners, &face.frame)?, &mullions)?;
+    let (inner_corners, inside) = inside_of(&face.name, &outline, &moved)?;
     // Panels: each cell cut to the inside.
     let mut panels = Vec::with_capacity(grid.panels.len());
     for place in &grid.panels {
@@ -916,7 +970,7 @@ pub fn lay(face: &Face, spec: &CurtainSpec) -> Result<FaceGrid, CurtainError> {
             continue;
         };
         let [from, to] = edge_of(&outline, k);
-        let [inner_from, inner_to] = edge_of(&inside, k);
+        let [inner_from, inner_to] = edge_of(&inner_corners, k);
         let poly = cleaned(vec![from, to, inner_to, inner_from])?;
         if !wide_enough(&poly)? {
             continue;
@@ -1370,23 +1424,61 @@ mod tests {
     fn moved_edges_meet_at_the_mitre() {
         let a = [[0, 10], [100, 10]];
         let b = [[90, 0], [90, 100]];
-        assert_eq!(meeting(a, b).unwrap(), [90, 10]);
-        assert_eq!(
-            meeting(a, [[0, 20], [100, 20]]),
-            Err(CurtainError::BadFace(
-                "two neighbouring edges are parallel".to_owned()
-            ))
-        );
+        assert_eq!(meeting(a, b).unwrap(), Some([90, 10]));
+        assert_eq!(meeting(a, [[0, 20], [100, 20]]), Ok(None));
         let (borders, moved) = moved_edges(
             &[[0, 0], [100, 0], [100, 50], [0, 50]],
+            &[false, true, false, true],
             &Mullions::default(),
         )
         .unwrap();
         assert!(borders.iter().all(Option::is_none));
         assert_eq!(moved[0], [[0, 0], [100, 0]]);
+        let square = vec![[0, 0], [100, 0], [100, 50], [0, 50]];
         assert_eq!(
-            inside_of("f", &[[0, 0], [100, 0], [100, 50], [0, 50]], &moved).unwrap(),
-            vec![[0, 0], [100, 0], [100, 50], [0, 50]]
+            inside_of("f", &square, &moved).unwrap(),
+            (square.clone(), square)
+        );
+    }
+
+    /// A top edge whose inner face would lie above where its neighbours' inner faces meet drops
+    /// out: its two corners go to that meeting, and the inside is the triangle of the three edges
+    /// left, wherever in the outline the dropped edge is; two edges left are no room.
+    #[test]
+    fn an_edge_whose_inside_runs_backwards_drops_out() {
+        let bottom = [[0, 10], [100, 10]];
+        let right = [[90, 0], [42, 48]];
+        let top = [[52, 44], [48, 44]];
+        let left = [[58, 48], [10, 0]];
+        let outline = [[0, 0], [100, 0], [52, 48], [48, 48]];
+        assert_eq!(
+            inside_of("f", &outline, &[bottom, right, top, left]).unwrap(),
+            (
+                vec![[20, 10], [80, 10], [50, 40], [50, 40]],
+                vec![[20, 10], [80, 10], [50, 40]]
+            )
+        );
+        let outline = [[48, 48], [0, 0], [100, 0], [52, 48]];
+        assert_eq!(
+            inside_of("f", &outline, &[left, bottom, right, top]).unwrap(),
+            (
+                vec![[50, 40], [20, 10], [80, 10], [50, 40]],
+                vec![[50, 40], [20, 10], [80, 10]]
+            )
+        );
+        // A strip whose ends drop out leaves its two long edges parallel: no room.
+        let strip = [[0, 0], [100, 0], [100, 8], [0, 8]];
+        let moved = [
+            [[0, 5], [100, 5]],
+            [[95, 0], [95, 8]],
+            [[100, 3], [0, 3]],
+            [[5, 8], [5, 0]],
+        ];
+        assert_eq!(
+            inside_of("s", &strip, &moved),
+            Err(CurtainError::NoRoomOnFace {
+                face: "s".to_owned()
+            })
         );
     }
 

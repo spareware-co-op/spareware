@@ -144,11 +144,23 @@ fn sloped_glazing_is_filled_as_a_roof_of_panels_and_mullions() {
     assert_eq!(at(&lines[0]["to"]), [1500, 4000, 3000]);
     assert_eq!(at(&lines[3]["from"]), [0, 800, 600]);
     assert_eq!(at(&lines[3]["to"]), [6000, 800, 600]);
-    // The stand-in draws every panel and mullion as a part of the roof.
+    // The stand-in draws every panel and mullion as a part of the roof, each by its own outline
+    // in plan: the first panel 50 to 1475 mm along and 50 to 975 mm up the slope, 40 to 780 mm in
+    // plan; the first bar 1475 to 1525 mm along, from the eaves border to the first transom.
     let built = construct_regen::geometry().build(&filled).unwrap();
-    assert_eq!(built.displays[0].parts.len(), 55);
-    assert_eq!(built.displays[0].parts[0].function, "panel.glazed");
-    assert_eq!(built.displays[0].parts[0].material, "glass-plate");
+    let parts = &built.displays[0].parts;
+    assert_eq!(parts.len(), 55);
+    assert_eq!(parts[0].function, "panel.glazed");
+    assert_eq!(parts[0].material, "glass-plate");
+    assert_eq!(
+        parts[0].outline,
+        [[50, 40], [1475, 40], [1475, 780], [50, 780]]
+    );
+    assert_eq!(parts[20].function, "mullion");
+    assert_eq!(
+        parts[20].outline,
+        [[1475, 40], [1525, 40], [1525, 800], [1475, 800]]
+    );
     // The same recipe, the same bytes.
     assert_eq!(glazing::filled(&recipe, &ty).unwrap(), filled);
 }
@@ -177,10 +189,51 @@ fn sloped_glazing_reads_back_its_panels_and_mullions() {
     assert_eq!(rows.len(), 8);
 }
 
-/// A hip roof's four faces each take the grid (the ends are triangles); a roof turned off the
-/// plan's axes is refused in construct-curtain's words; a type of layers is no glazing.
+/// How many panels and mullions a filled glazing roof's layers hold, and how many parts the
+/// stand-in draws.
+fn counted(filled: &Recipe) -> (usize, usize, usize) {
+    let plan = RoofPlan::of(filled).unwrap();
+    let of = |f: &str| plan.layers.iter().filter(|l| l.function == f).count();
+    let built = construct_regen::geometry().build(filled).unwrap();
+    (
+        of("panel.glazed"),
+        of("mullion"),
+        built.displays[0].parts.len(),
+    )
+}
+
+/// The grid's lines of a filled glazing roof, each from and to in whole millimetres.
+fn lines_mm(filled: &Recipe) -> Vec<[[i64; 3]; 2]> {
+    let at = |v: &Json| -> [i64; 3] {
+        let c: Vec<i64> = v
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c.as_i64().unwrap() / MM)
+            .collect();
+        [c[0], c[1], c[2]]
+    };
+    filled.args["glazing"]["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| [at(&l["from"]), at(&l["to"])])
+        .collect()
+}
+
+/// A hip roof 8 m by 6 m at 3 in 4 (ridge 2 m long, 2.25 m up, 3.75 m up each slope), each face
+/// laid in its own eaves' frame, worked by hand. A long slope's box is 6 bays of 1.5 m by 4 rows
+/// (3 of 1 m and 0.75 m); a row reaches as far as the hips at its foot leave it, 0.8 m in plan for
+/// each metre up the slope, so 6, 5, 4 and 3 panels a row: 18. An end's box is 4 bays by 4 rows:
+/// 4, 4, 2 and 2: 12. So 60 panels. Its mullions: a long slope's bars in each row 5, 4, 3 and 2,
+/// its transoms 5, 4 and 3, its borders 4 (eaves, two hips and the ridge): 30; an end's bars 3,
+/// 3, 1 and 1, transoms 4, 2 and 2, borders 3: 19. So 98 mullions. Every border of the hips is the
+/// type's horizontal one. A line stands where it is worked: the south slope's first bar from the
+/// eaves at 1.5 m to the hip, 1.5 m in and 1.125 m up; the east end's first bar along its eaves
+/// from (8, 1.5) to the hip at (6.5, 1.5); each slope's first transom 0.8 m in plan from its
+/// eaves, 0.6 m up, from hip to hip.
 #[test]
-fn a_hip_roof_glazes_and_a_turned_roof_is_refused_in_words() {
+fn a_hip_roof_glazes_each_face_as_worked_by_hand() {
     let hip = roof(
         &[[0, 0], [8000, 0], [8000, 6000], [0, 6000]],
         &json!({
@@ -188,14 +241,120 @@ fn a_hip_roof_glazes_and_a_turned_roof_is_refused_in_words() {
             "o2": { "pitch": "slope:3/4" }, "o3": { "pitch": "slope:3/4" },
         }),
     );
-    let ty = glazing_type();
-    let filled = glazing::filled(&roof_recipe(&hip), &ty).unwrap();
+    let filled = glazing::filled(&roof_recipe(&hip), &glazing_type()).unwrap();
+    assert_eq!(RoofPlan::of(&filled).unwrap().slopes.len(), 4);
+    assert_eq!(counted(&filled), (60, 98, 158));
+    let lines = lines_mm(&filled);
+    for line in [
+        [[1500, 0, 0], [1500, 1500, 1125]],
+        [[8000, 1500, 0], [6500, 1500, 1125]],
+        [[800, 800, 600], [7200, 800, 600]],
+        [[7200, 800, 600], [7200, 5200, 600]],
+    ] {
+        assert!(lines.contains(&line), "{line:?} in {lines:?}");
+    }
+}
+
+/// A gable 8 m by 6 m at 3 in 4: two slopes, each a box of 6 bays by 4 rows whole, 24 panels;
+/// its bars 5 in each of 4 rows, its transoms 3 across 6 bays, its borders 4 (eaves, ridge, two
+/// verges): 42 mullions. Its first bar runs from the eaves straight up to the ridge, 3 m in and
+/// 2.25 m up.
+#[test]
+fn a_gable_glazes_both_slopes_as_worked_by_hand() {
+    let gable = roof(
+        &[[0, 0], [8000, 0], [8000, 6000], [0, 6000]],
+        &json!({ "o0": { "pitch": "slope:3/4" }, "o2": { "pitch": "slope:3/4" } }),
+    );
+    let filled = glazing::filled(&roof_recipe(&gable), &glazing_type()).unwrap();
     let plan = RoofPlan::of(&filled).unwrap();
-    assert_eq!(plan.slopes.len(), 4);
-    // Each face has its eaves and hip borders: two hips and an eaves on each end, the long slopes
-    // a ridge too.
-    let built = construct_regen::geometry().build(&filled).unwrap();
-    assert!(built.displays[0].parts.len() > 30);
+    assert_eq!(plan.form, "gable");
+    assert_eq!(plan.slopes.len(), 2);
+    assert_eq!(counted(&filled), (48, 84, 132));
+    let lines = lines_mm(&filled);
+    assert_eq!(lines.len(), 2 * (5 + 3));
+    assert!(
+        lines.contains(&[[1500, 0, 0], [1500, 3000, 2250]]),
+        "{lines:?}"
+    );
+    assert!(
+        lines.contains(&[[0, 800, 600], [8000, 800, 600]]),
+        "{lines:?}"
+    );
+}
+
+/// Sloped glazing on a flat roof 6 m by 4 m, end to end: one face in plan's x and y, 4 by 4
+/// panels, 3 bars and 3 transoms each in 4 pieces and 4 borders, 28 mullions; its lines where
+/// they stand; what a page is told of it; and the stand-in draws every part.
+#[test]
+fn sloped_glazing_on_a_flat_roof_is_laid_in_plan() {
+    let flat = roof(&[[0, 0], [6000, 0], [6000, 4000], [0, 4000]], &json!({}));
+    let ty = glazing_type();
+    let recipe = roof_recipe(&flat);
+    let filled = roofs::filled(&recipe, Some(&ty)).unwrap();
+    let plan = RoofPlan::of(&filled).unwrap();
+    assert!(plan.glazed);
+    assert_eq!(plan.form, "flat");
+    assert_eq!(counted(&filled), (16, 28, 44));
+    let lines = lines_mm(&filled);
+    assert_eq!(lines.len(), 6);
+    assert_eq!(lines[0], [[1500, 0, 0], [1500, 4000, 0]]);
+    assert_eq!(lines[3], [[0, 1000, 0], [6000, 1000, 0]]);
+    let tie = construct_levels::Tie {
+        level: i("L-1"),
+        offset: mm(0),
+    };
+    let element = construct_roofs::roof_record(&i("R-2"), &i("doc"), "R-2", ty.id(), &tie, &flat);
+    let rows = roofs::read_only_view(&element, Some(&ty), &Units::default());
+    let by: BTreeMap<&str, Option<&str>> = rows
+        .iter()
+        .map(|r| (r.id.as_str(), r.value.as_deref()))
+        .collect();
+    assert_eq!(by["curtain.panels"], Some("number:16"));
+    assert_eq!(by["curtain.mullions"], Some("number:28"));
+}
+
+/// A hip roof all but square (6.02 m by 6 m, its ridge 20 mm long, shorter than its borders
+/// leave it) and one square (no ridge) both glaze: the ridge's border drops out where the hips'
+/// meet below it. The grid is of equal bays, so no bay is narrower than its mullions.
+#[test]
+fn a_hip_roof_all_but_square_or_square_glazes() {
+    let bar = Profile::rectangle(mm(50), mm(120), mm(0), material("aluminium-6061")).unwrap();
+    let spec = CurtainSpec::new(
+        Layout::Most { spacing: mm(1500) },
+        Layout::Most { spacing: mm(1000) },
+        Panel::Glazed(Infill::new(mm(24), mm(0), material("glass-plate")).unwrap()),
+        Mullions {
+            interior_vertical: Some(bar.clone()),
+            interior_horizontal: Some(bar.clone()),
+            border_vertical: Some(bar.clone()),
+            border_horizontal: Some(bar),
+        },
+        Crossing::Vertical,
+    )
+    .unwrap();
+    let ty = new_glazing_type(i("glazing-b"), "Glazing B", &spec, &CategoryTable::new()).unwrap();
+    for x in [6020, 6000] {
+        let hip = roof(
+            &[[0, 0], [x, 0], [x, 6000], [0, 6000]],
+            &json!({
+                "o0": { "pitch": "slope:3/4" }, "o1": { "pitch": "slope:3/4" },
+                "o2": { "pitch": "slope:3/4" }, "o3": { "pitch": "slope:3/4" },
+            }),
+        );
+        let filled = glazing::filled(&roof_recipe(&hip), &ty)
+            .unwrap_or_else(|e| panic!("{x} by 6000: {}", e.message));
+        let (panels, mullions, parts) = counted(&filled);
+        assert!(
+            panels >= 4 * 4 && parts == panels + mullions,
+            "{x}: {panels} {mullions}"
+        );
+    }
+}
+
+/// A roof turned off the plan's axes is refused in construct-curtain's words.
+#[test]
+fn a_turned_roof_is_refused_in_words() {
+    let ty = glazing_type();
     let turned = roof(
         &[[0, 0], [3000, 4000], [-1000, 7000], [-4000, 3000]],
         &json!({ "o0": { "pitch": "slope:1/4" } }),
@@ -260,4 +419,66 @@ fn a_curtain_system_stands_on_its_hosts_face() {
         &system_recipe(&Edits::new()).unwrap()
     ));
     assert!(!hosting::cuts_nothing(&host_recipe));
+}
+
+/// The line a curtain system stands on, seated on the face `side` of `host_recipe` (a filled
+/// layered wall, its joints filled or not), with the grid of [`kernel_suite::curtain_spec`] every
+/// 1.4 m (so no bay of a face 6 m, 6.0575 m or 5.9425 m long is narrower than its mullions).
+fn seated_line(host_recipe: &Recipe, side: &str) -> [[i64; 2]; 2] {
+    let host = element("W-1", "wall", host_recipe.clone());
+    let spec = CurtainSpec::from_text(&kernel_suite::curtain_spec(1400, 1000, true)).unwrap();
+    let edition = Boxes.edition();
+    let recipe = construct_curtain::filled(&system_recipe(&Edits::new()).unwrap(), &spec).unwrap();
+    let mut cs = element("CS-1", "curtain", recipe);
+    let face = hosting::side_by_role(&edition, host_recipe, side).unwrap();
+    hosting::write(&mut cs, &host.id, &face, mm(0), mm(0));
+    let hosting = hosting::read(&cs).unwrap().unwrap();
+    let (_, seated) =
+        hosting::seat(&edition, &host, host_recipe, &cs, &cs.recipe, &hosting).unwrap();
+    let plan = CurtainPlan::of(&seated).unwrap();
+    [plan.line.start(), plan.line.end()]
+}
+
+/// A flipped wall has its exterior on the left of its line: a system on its exterior face stands
+/// on that face, run so the side away from the wall is on its right, whichever way the wall is
+/// drawn; on its interior face the other way. The partition's faces are 57.5 mm (368 000 steps)
+/// either side of its line.
+#[test]
+fn a_curtain_system_faces_out_from_a_flipped_wall_drawn_either_way() {
+    let (x, y) = (6000 * MM, 368_000);
+    let p = &kernel_suite::PARTITION;
+    let ahead = kernel_suite::layered_wall_flipped([0, 0], [6000, 0], 3000, p);
+    assert_eq!(seated_line(&ahead, "exterior"), [[x, y], [0, y]]);
+    assert_eq!(seated_line(&ahead, "interior"), [[0, -y], [x, -y]]);
+    let back = kernel_suite::layered_wall_flipped([6000, 0], [0, 0], 3000, p);
+    assert_eq!(seated_line(&back, "exterior"), [[0, -y], [x, -y]]);
+    assert_eq!(seated_line(&back, "interior"), [[x, y], [0, y]]);
+    // Not flipped, drawn backwards: the exterior on the right of its line again.
+    let plain_back = kernel_suite::layered_wall([6000, 0], [0, 0], 3000, p);
+    assert_eq!(seated_line(&plain_back, "exterior"), [[x, y], [0, y]]);
+    assert_eq!(seated_line(&plain_back, "interior"), [[0, -y], [x, -y]]);
+}
+
+/// At an L-corner the wall's faces are as its joint shapes them: a system on the outer face runs
+/// to the corner of the two walls' outer faces, one on the inner face stops where the inner faces
+/// meet, as the wall's own body does.
+#[test]
+fn a_curtain_system_runs_to_its_hosts_faces_as_joined() {
+    let partition = &kernel_suite::PARTITION;
+    let along = kernel_suite::layered_wall([0, 0], [6000, 0], 3000, partition);
+    let up = kernel_suite::layered_wall([6000, 0], [6000, 4000], 3000, partition);
+    let joined = construct_regen::joins::among(&[("A", &along), ("B", &up)]);
+    assert!(
+        construct_regen::wall_plan::Layered::of(&joined[0])
+            .unwrap()
+            .joined
+            .is_some()
+    );
+    let (x, y) = (6000 * MM, 368_000);
+    // A runs along +x, B up +y from A's end: A's exterior (y = -57.5 mm) is the outer face, out
+    // to x = 6057.5 mm; its interior (y = +57.5 mm) stops at x = 5942.5 mm.
+    assert_eq!(seated_line(&joined[0], "exterior"), [[0, -y], [x + y, -y]]);
+    assert_eq!(seated_line(&joined[0], "interior"), [[x - y, y], [0, y]]);
+    // Unjoined, the bare faces.
+    assert_eq!(seated_line(&along, "exterior"), [[0, -y], [x, -y]]);
 }

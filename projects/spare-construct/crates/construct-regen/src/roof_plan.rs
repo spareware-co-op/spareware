@@ -84,6 +84,34 @@ pub enum PlanSolid {
 }
 
 impl PlanSolid {
+    /// The outline its part is drawn by seen from above, each corner the nearest whole millimetre:
+    /// a united solid's own (sloped glazing's panel or mullion, CON-A4-F6-P2), its pieces' corners
+    /// at their low faces each once, in the order the pieces first reach them, so a piece cut into
+    /// triangles from its first corner is its outline again; any other layer's the roof's, `roof`
+    /// (already in millimetres). Each corner is a corner of the solid's mesh too, so a builder that
+    /// says whether it rounded its mesh has said it of these.
+    #[must_use]
+    pub fn part_outline(&self, roof: &[[i64; 2]]) -> Vec<[i64; 2]> {
+        let Self::Unite { profiles, .. } = self else {
+            return roof.to_vec();
+        };
+        let mut corners: Vec<[i64; 2]> = Vec::new();
+        for p in profiles.iter().flatten() {
+            if !corners.contains(&[p[0], p[1]]) {
+                corners.push([p[0], p[1]]);
+            }
+        }
+        corners
+            .iter()
+            .map(|&[x, y]| {
+                [
+                    crate::floor_plan::nearest_mm(x).0,
+                    crate::floor_plan::nearest_mm(y).0,
+                ]
+            })
+            .collect()
+    }
+
     /// Every point it names.
     #[must_use]
     pub fn points(&self) -> Vec<[i64; 3]> {

@@ -15,8 +15,12 @@
 //! | `level.storey` | `level`, `storey` | The level |
 //! | `level.computation_height` | `level`, `computation_height` (typed text, or `null` for the room search's default) | The level: how far above it its rooms are found (job 6.3c). The rooms on it are found again by the regenerator |
 //! | `level.delete` | `level` | Its pointer goes; refused while anything is tied to it, naming how many |
-//! | `level.tie` | `element`, `level`, `offset` (typed text, default `0`) | The element: its base tie, and `level` 0 |
+//! | `level.tie` | `element`, `level`, `offset` (typed text, default `0`) | The element: its base tie, and `level` 0; a wall's curtain systems tied as it is, in the same entry (a curtain system alone is refused: it stands on its wall's level) |
 //! | `level.top` | `element`, `level` (or `null`), `offset` (typed text, default `0`) | A wall: its top tie, and its recipe's `height` read from it; `null` unties the top and writes the height it had |
+//!
+//! A change to how high or where a wall stands (`level.tie` and `level.top` of a wall,
+//! `level.elevation`) is refused, naming the curtain system, when a curtain system on a wall would
+//! no longer build (CON-A4-F6-P2).
 //!
 //! A level an old record's integer implies (construct-levels' `implied`) has no record: the
 //! rename, elevation and storey commands write its record, in the same entry, and from then on
@@ -24,6 +28,7 @@
 //! until a project keeps its own: `3.2 m`, `-450`, `12.5 mm`. A new element is tied to a level
 //! by `element.create`'s `level` argument ([`tie_of_new`]).
 
+use crate::cloud::curtains;
 use crate::cloud::elements::write_record;
 use crate::cloud::tool::Tool;
 use construct_categories::WALLS;
@@ -362,8 +367,18 @@ async fn change<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
         Ok(before) => before,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    run.put_claimed(&level.to_record(run.document), before)
-        .await
+    let applied = run
+        .put_claimed(&level.to_record(run.document), before)
+        .await?;
+    // A level moved up or down changes how high the walls tied to it are, so every curtain
+    // system on a wall is asked whether it still builds.
+    if applied.is_ok() && run.edit.cmd == "level.elevation" {
+        let still = curtains::systems_still_build(run.txn, run.project, run.document, None).await?;
+        if let Err(refusal) = still {
+            return Ok(Err(refusal));
+        }
+    }
+    Ok(applied)
 }
 
 async fn delete<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
@@ -473,13 +488,47 @@ async fn tie<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
         Ok(offset) => offset,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    write_base(&mut record.props, Some(&Tie { level: id, offset }));
+    // A curtain system stands on its wall's level, so it is tied with its wall, never alone.
+    if construct_curtain::is_system(&record.recipe) {
+        let host = construct_regen::hosting::host_of(&record)
+            .map_or_else(|| "its wall".to_owned(), |host| host.to_string());
+        return Ok(Err(format!(
+            "{} stands on {host}'s level: tie {host} and it follows.",
+            record.name
+        )));
+    }
+    let tie = Tie { level: id, offset };
+    write_base(&mut record.props, Some(&tie));
     // The tie is the level from now on; the old integer is not written again.
     record.level = 0;
     if let Err(refusal) = top_above_base(run, &record).await? {
         return Ok(Err(refusal));
     }
-    run.put_claimed(&record, Some(hash)).await
+    let mut applied = match run.put_claimed(&record, Some(hash)).await? {
+        Ok(applied) => applied,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    // Each curtain system on the wall is tied as the wall is, in the same entry.
+    let on = std::slice::from_ref(&record.id);
+    for (mut system, before) in
+        curtains::systems_on(run.txn, run.project, run.document, Some(on)).await?
+    {
+        write_base(&mut system.props, Some(&tie));
+        system.level = 0;
+        match run.put_claimed(&system, Some(before)).await? {
+            Ok(more) => {
+                applied.changes.extend(more.changes);
+                applied.claims.extend(more.claims);
+            }
+            Err(refusal) => return Ok(Err(refusal)),
+        }
+    }
+    if let Err(refusal) =
+        curtains::systems_still_build(run.txn, run.project, run.document, Some(on)).await?
+    {
+        return Ok(Err(refusal));
+    }
+    Ok(Ok(applied))
 }
 
 /// Refuses a wall whose top would be at or below its base, by its ties as they are now.
@@ -588,7 +637,17 @@ async fn top<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
             }
         }
     }
-    run.put_claimed(&record, Some(hash)).await
+    let applied = run.put_claimed(&record, Some(hash)).await?;
+    // A curtain system on the wall is as high as the wall: asked whether it still builds.
+    if applied.is_ok() {
+        let on = std::slice::from_ref(&record.id);
+        let still =
+            curtains::systems_still_build(run.txn, run.project, run.document, Some(on)).await?;
+        if let Err(refusal) = still {
+            return Ok(Err(refusal));
+        }
+    }
+    Ok(applied)
 }
 
 /// The tie of a new element, from `element.create`'s `level` argument: a level's ID, or the

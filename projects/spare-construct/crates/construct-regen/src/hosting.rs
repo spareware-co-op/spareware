@@ -571,10 +571,12 @@ fn curtain_on_layered(
 
 /// Where a curtain system on a face of a layered wall (its filled recipe) stands (CON-A4-F6-P2,
 /// piece A124): at its host's base, its recipe with the line it stands on and its height. Its line
-/// is the face of the side `role` from the host's start to its end (on the interior side from its
-/// end to its start), so walking along it the side away from the wall is on its right, as a
-/// curtain wall's exterior is; its height is its host's. It cuts nothing. A wall at an angle has
-/// its face's ends rounded once to the grid, as its own layers' are.
+/// is the face of the side `role` as the wall's joints shape it ([`Layered::joined_face`], the
+/// faces the wall's own body has), run so that walking along it the side away from the wall is
+/// on its right, as a curtain wall's exterior is: from the host's start to its end where that
+/// face is right of the other (an exterior face, the wall not flipped), else from its end to its
+/// start. Its height is its host's. It cuts nothing. A wall at an angle has its face's ends
+/// rounded once to the grid, as its own layers' are.
 fn system_on_layered(
     host: &Element,
     host_recipe: &Recipe,
@@ -595,9 +597,9 @@ fn system_on_layered(
     }
     let wall = Layered::of(host_recipe).map_err(|e| refuse(&e.code, e.message))?;
     let (exterior, interior) = wall.outer();
-    let (offset, reversed) = match role {
-        "exterior" => (exterior, false),
-        "interior" => (interior, true),
+    let (offset, other) = match role {
+        "exterior" => (exterior, interior),
+        "interior" => (interior, exterior),
         other => {
             return Err(refuse(
                 "NotASide",
@@ -608,8 +610,12 @@ fn system_on_layered(
             ));
         }
     };
-    let [start, end] = wall.plan.face(offset)?;
-    let (start, end) = if reversed { (end, start) } else { (start, end) };
+    let [start, end] = wall.joined_face(offset)?;
+    let (start, end) = if offset < other {
+        (end, start)
+    } else {
+        (start, end)
+    };
     let at = |[x, y]: [i64; 2]| [Length::from_steps(x), Length::from_steps(y)];
     let seated = construct_curtain::with_face(
         hosted_recipe,

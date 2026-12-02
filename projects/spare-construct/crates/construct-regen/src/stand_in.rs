@@ -370,28 +370,15 @@ fn sloped_layers(
     };
     let corner = |list: &[[i64; 3]], k: usize| list.get(k).copied().unwrap_or_default();
     for layer in &plan.layers {
-        if let Some(PlanSolid::Unite { profiles, by }) = &layer.solid {
+        if let Some(solid @ PlanSolid::Unite { profiles, by }) = &layer.solid {
             let start = part_count(mesh.indices.len().checked_div(3).unwrap_or(0))?;
-            let mut triangles = 0_usize;
-            for profile in profiles {
-                let low: Vec<[i64; 3]> = profile.iter().map(|p| near(*p)).collect();
-                let high: Vec<[i64; 3]> = profile
-                    .iter()
-                    .map(|p| {
-                        near([
-                            p[0].saturating_add(by[0]),
-                            p[1].saturating_add(by[1]),
-                            p[2].saturating_add(by[2]),
-                        ])
-                    })
-                    .collect();
-                triangles = triangles.saturating_add(prism(&mut mesh, &low, &high)?);
-            }
+            let triangles = prisms(&mut mesh, profiles, *by, &mut near)?;
+            let own = solid.part_outline(outline);
             parts.push(Part {
                 material: layer.material.clone(),
                 function: layer.function.clone(),
                 triangles: [start, part_count(triangles)?],
-                outline: outline.to_vec(),
+                outline: own,
             });
             continue;
         }
@@ -458,6 +445,32 @@ fn sloped_layers(
         });
     }
     Ok((mesh, parts))
+}
+
+/// Each of `profiles` as a prism to itself moved by `by`, added to `mesh`, every point as `near`
+/// gives it: how many triangles they add.
+fn prisms(
+    mesh: &mut Mesh,
+    profiles: &[Vec<[i64; 3]>],
+    by: [i64; 3],
+    near: &mut impl FnMut([i64; 3]) -> [i64; 3],
+) -> Result<usize, GeometryError> {
+    let mut triangles = 0_usize;
+    for profile in profiles {
+        let low: Vec<[i64; 3]> = profile.iter().map(|p| near(*p)).collect();
+        let high: Vec<[i64; 3]> = profile
+            .iter()
+            .map(|p| {
+                near([
+                    p[0].saturating_add(by[0]),
+                    p[1].saturating_add(by[1]),
+                    p[2].saturating_add(by[2]),
+                ])
+            })
+            .collect();
+        triangles = triangles.saturating_add(prism(mesh, &low, &high)?);
+    }
+    Ok(triangles)
 }
 
 /// A prism between two rings of one count, `low` anticlockwise from above and `high` the same

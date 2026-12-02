@@ -2125,6 +2125,16 @@ fn sloped_glazing_is_its_panels_and_mullions() {
 }
 
 #[test]
+fn sloped_glazing_on_a_gable_is_both_slopes() {
+    kernel_suite::sloped_glazing_on_a_gable_is_both_slopes(engine);
+}
+
+#[test]
+fn sloped_glazing_on_a_hip_is_its_four_faces() {
+    kernel_suite::sloped_glazing_on_a_hip_is_its_four_faces(engine);
+}
+
+#[test]
 fn a_door_panel_is_its_familys_solids() {
     kernel_suite::a_door_panel_is_its_familys_solids(engine);
 }

@@ -579,12 +579,21 @@ async fn seated<T: Txn>(
     run: &mut Run<'_, T>,
     record: &Element,
 ) -> Result<Result<Recipe, String>, StoreError> {
+    seated_in(run.txn, run.project, run.document, record).await
+}
+
+/// [`seated`], in `document` of `project` as `txn` reads it.
+async fn seated_in<T: Txn>(
+    txn: &mut T,
+    project: &Id,
+    document: &Id,
+    record: &Element,
+) -> Result<Result<Recipe, String>, StoreError> {
     let named = |message: String| format!("{}: {message}", record.name);
-    let filled =
-        match shape_levels::recipe_at(run.txn, run.project, run.document, record, At::Now).await? {
-            Ok(filled) => filled,
-            Err(failed) => return Ok(Err(named(failed.message))),
-        };
+    let filled = match shape_levels::recipe_at(txn, project, document, record, At::Now).await? {
+        Ok(filled) => filled,
+        Err(failed) => return Ok(Err(named(failed.message))),
+    };
     if !construct_curtain::is_embedded(&filled) && !construct_curtain::is_system(&filled) {
         return Ok(Ok(filled));
     }
@@ -594,9 +603,9 @@ async fn seated<T: Txn>(
         Err(why) => return Ok(Err(why)),
     };
     let host = match hosting::host_for(
-        run.txn,
-        run.project,
-        run.document,
+        txn,
+        project,
+        document,
         hosting.host(),
         Which::Name(hosting.face()),
         "a curtain wall",
@@ -606,10 +615,18 @@ async fn seated<T: Txn>(
         Ok(host) => host,
         Err(refusal) => return Ok(Err(refusal)),
     };
+    // Seated on its host as the regenerator seats it: on the wall with its joints filled.
+    let joined =
+        match construct_regen::joins::recipe_at(txn, project, document, &host.record, At::Now)
+            .await?
+        {
+            Ok(joined) => joined,
+            Err(failed) => return Ok(Err(named(failed.message))),
+        };
     Ok(placing::seat(
         &host.edition,
         &host.record,
-        &host.recipe,
+        &joined,
         record,
         &filled,
         &hosting,
@@ -625,7 +642,17 @@ async fn buildable<T: Txn>(
     run: &mut Run<'_, T>,
     record: &Element,
 ) -> Result<Result<(), String>, StoreError> {
-    let recipe = match seated(run, record).await? {
+    buildable_in(run.txn, run.project, run.document, record).await
+}
+
+/// [`buildable`], in `document` of `project` as `txn` reads it.
+async fn buildable_in<T: Txn>(
+    txn: &mut T,
+    project: &Id,
+    document: &Id,
+    record: &Element,
+) -> Result<Result<(), String>, StoreError> {
+    let recipe = match seated_in(txn, project, document, record).await? {
         Ok(recipe) => recipe,
         Err(refusal) => return Ok(Err(refusal)),
     };
@@ -633,6 +660,94 @@ async fn buildable<T: Txn>(
         .build(&recipe)
         .map(|_| ())
         .map_err(|failed| format!("{}: {}", record.name, failed.message)))
+}
+
+/// The curtain systems of `document` hosted on a wall of `hosts` (on any wall for `None`), each
+/// with its record's content ID, in the order of their IDs.
+pub(crate) async fn systems_on<T: Txn>(
+    txn: &mut T,
+    project: &Id,
+    document: &Id,
+    hosts: Option<&[Id]>,
+) -> Result<Vec<(Element, Id)>, StoreError> {
+    let mut found = Vec::new();
+    for (_, (hash, record)) in records::read_document(txn, project, document).await? {
+        if !construct_curtain::is_system(&record.recipe) {
+            continue;
+        }
+        let Ok(Some(hosting)) = placing::read(&record) else {
+            continue;
+        };
+        if hosts.is_none_or(|hosts| hosts.contains(hosting.host())) {
+            found.push((record, hash));
+        }
+    }
+    Ok(found)
+}
+
+/// Refuses a change to walls, written in the staged transaction, that would leave a curtain system
+/// on one of `hosts` (on any wall for `None`) that does not build, naming the system: each is
+/// seated and built as the builders take it now (CON-A4-F6-P2). The inner error is the refusal.
+///
+/// # Errors
+/// A store error.
+pub(crate) async fn systems_still_build<T: Txn>(
+    txn: &mut T,
+    project: &Id,
+    document: &Id,
+    hosts: Option<&[Id]>,
+) -> Result<Result<(), String>, StoreError> {
+    for (system, _) in systems_on(txn, project, document, hosts).await? {
+        if let Err(refusal) = buildable_in(txn, project, document, &system).await? {
+            return Ok(Err(format!("Curtain system {refusal}")));
+        }
+    }
+    Ok(Ok(()))
+}
+
+/// Refuses a curtain system on `host`'s `face`, or a curtain wall embedded in `host`, that would
+/// lie over another (CON-A4-F6-P2): a system is refused on a face that has one already and on a
+/// wall with a curtain wall embedded in it, which it would cover; an embedded curtain wall is
+/// refused in a wall that a system covers a face of. Each refusal names the other. `face` is
+/// `None` for an embedded curtain wall.
+async fn nothing_under<T: Txn>(
+    run: &mut Run<'_, T>,
+    host: &Element,
+    face: Option<&str>,
+) -> Result<Result<(), String>, StoreError> {
+    for (_, (_, other)) in records::read_document(run.txn, run.project, run.document).await? {
+        let Ok(Some(theirs)) = placing::read(&other) else {
+            continue;
+        };
+        if *theirs.host() != host.id {
+            continue;
+        }
+        let system = construct_curtain::is_system(&other.recipe);
+        let embedded = construct_curtain::is_embedded(&other.recipe);
+        match face {
+            Some(face) if system && theirs.face() == face => {
+                return Ok(Err(format!(
+                    "Curtain system {} already covers that face of {}.",
+                    other.name, host.name
+                )));
+            }
+            Some(_) if embedded => {
+                return Ok(Err(format!(
+                    "Curtain wall {} is embedded in {}: a curtain system on its face would cover \
+                     it.",
+                    other.name, host.name
+                )));
+            }
+            None if system => {
+                return Ok(Err(format!(
+                    "Curtain system {} covers a face of {}: no curtain wall is embedded under it.",
+                    other.name, host.name
+                )));
+            }
+            _ => {}
+        }
+    }
+    Ok(Ok(()))
 }
 
 /// A curtain wall's layout inputs, from its record as it is now: its length, height, type's grid
@@ -1097,6 +1212,9 @@ async fn embed<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> A
         Err(e) => return Ok(Err(why(e))),
     }
     placing::write(&mut record, &host_id, &host.face, along, up);
+    if let Err(refusal) = nothing_under(run, &host.record, None).await? {
+        return Ok(Err(refusal));
+    }
     if let Err(refusal) = fit(run.txn, run.project, run.document, &host, &record).await? {
         return Ok(Err(refusal));
     }
@@ -1108,7 +1226,8 @@ async fn embed<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> A
 
 /// `curtain.face`: a curtain system on a face of a layered wall, covering it (CON-A4-F6-P2). It
 /// stands on its host's level, hosted on that side as an embedded curtain wall is, and cuts
-/// nothing, so nothing of its host's fit is asked.
+/// nothing, so nothing of its host's fit is asked. Refused on a face another system covers, and on
+/// a wall with a curtain wall embedded in it ([`nothing_under`]).
 async fn face<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> Answer {
     let (id, name, ty) = match new_of(run, context, &args).await? {
         Ok(found) => found,
@@ -1147,6 +1266,9 @@ async fn face<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> An
         Length::from_steps(0),
         Length::from_steps(0),
     );
+    if let Err(refusal) = nothing_under(run, &host.record, Some(&host.face.name)).await? {
+        return Ok(Err(refusal));
+    }
     if let Err(refusal) = buildable(run, &record).await? {
         return Ok(Err(refusal));
     }
@@ -1463,8 +1585,9 @@ pub async fn read_seat<R: Reader>(
             hosting.host()
         )));
     };
+    // The wall with its joints filled, as the regenerator seats on it.
     let host_recipe =
-        match shape_levels::recipe_at(reader, project, document, &host, At::Now).await? {
+        match construct_regen::joins::recipe_at(reader, project, document, &host, At::Now).await? {
             Ok(recipe) => recipe,
             Err(e) => return Ok(Err(e.message)),
         };

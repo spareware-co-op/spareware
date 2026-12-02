@@ -260,8 +260,10 @@ fn inside_plan(poly: &[[i64; 2]], p: [i64; 2], slack: i64) -> bool {
 /// ends triangles, meeting at hips. The rule at a hip: each face's border mullion stands inside
 /// its own face, the two as long as the hip, and every solid rises upright from inside its own
 /// face, so the solids of two faces meet in the upright plane over the hip and never overlap.
-#[test]
-fn at_a_hip_each_face_keeps_its_own_border_and_nothing_overlaps() {
+/// The four faces of a hip roof `x` by `y` mm in plan (`x` at least `y`, `y` a multiple of 8) at
+/// 3 in 4 from eaves at 0: south and north run the length, east and west are the ends, and the
+/// ridge runs from `(y/2, y/2)` to `(x - y/2, y/2)`, `3y/8` up (a point where `x` is `y`).
+fn hip_faces(x: i64, y: i64) -> [Face; 4] {
     let hip =
         |name: &str, origin: [i64; 2], eaves: [i64; 2], up: [i64; 2], corners: &[[i64; 3]]| Face {
             name: name.to_owned(),
@@ -274,46 +276,63 @@ fn at_a_hip_each_face_keeps_its_own_border_and_nothing_overlaps() {
             .unwrap(),
             outline: corners.iter().map(|c| pt(c[0], c[1], c[2])).collect(),
         };
-    let faces = [
+    let (h, top) = (y / 2, y * 3 / 8);
+    let (west_end, east_end) = (h, x - h);
+    [
         hip(
             "south",
             [0, 0],
-            [8000, 0],
+            [x, 0],
             [0, 1],
-            &[
-                [0, 0, 0],
-                [8000, 0, 0],
-                [5000, 3000, 2250],
-                [3000, 3000, 2250],
-            ],
+            &[[0, 0, 0], [x, 0, 0], [east_end, h, top], [west_end, h, top]],
         ),
         hip(
             "east",
-            [8000, 0],
-            [0, 6000],
+            [x, 0],
+            [0, y],
             [-1, 0],
-            &[[8000, 0, 0], [8000, 6000, 0], [5000, 3000, 2250]],
+            &[[x, 0, 0], [x, y, 0], [east_end, h, top]],
         ),
         hip(
             "north",
-            [8000, 6000],
-            [-8000, 0],
+            [x, y],
+            [-x, 0],
             [0, -1],
-            &[
-                [8000, 6000, 0],
-                [0, 6000, 0],
-                [3000, 3000, 2250],
-                [5000, 3000, 2250],
-            ],
+            &[[x, y, 0], [0, y, 0], [west_end, h, top], [east_end, h, top]],
         ),
         hip(
             "west",
-            [0, 6000],
-            [0, -6000],
+            [0, y],
+            [0, -y],
             [1, 0],
-            &[[0, 6000, 0], [0, 0, 0], [3000, 3000, 2250]],
+            &[[0, y, 0], [0, 0, 0], [west_end, h, top]],
         ),
-    ];
+    ]
+}
+
+/// Every solid of each face rises from inside that face in plan (within two steps), so no solid
+/// of one face reaches into another's.
+fn each_inside_its_face(faces: &[Face], grids: &[FaceGrid]) {
+    for (face, grid) in faces.iter().zip(grids) {
+        let outline: Vec<[i64; 2]> = face.outline.iter().map(|p| [p[0], p[1]]).collect();
+        for solid in grid.solids().unwrap() {
+            for piece in &solid.pieces {
+                for p in piece {
+                    assert!(
+                        inside_plan(&outline, [p[0], p[1]], 2),
+                        "{} {} at {p:?}",
+                        face.name,
+                        solid.key
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn at_a_hip_each_face_keeps_its_own_border_and_nothing_overlaps() {
+    let faces = hip_faces(8000, 6000);
     let s = bays(all(&mullion(50, 150)));
     let grids: Vec<FaceGrid> = faces.iter().map(|f| lay(f, &s).unwrap()).collect();
     // The hip from the south-east corner to the ridge's east end, 3 m each way in plan and 2.25 m
@@ -344,23 +363,7 @@ fn at_a_hip_each_face_keeps_its_own_border_and_nothing_overlaps() {
     assert_eq!(east.iter().filter(|l| near_hip(**l)).count(), 2, "{east:?}");
     assert!(south.contains(&mm(8000).steps()) && south.contains(&mm(2000).steps()));
     assert!(east.contains(&mm(6000).steps()));
-    // Every solid of a face rises from inside that face in plan (within two steps), so no solid of
-    // one face reaches into another's.
-    for (face, grid) in faces.iter().zip(&grids) {
-        let outline: Vec<[i64; 2]> = face.outline.iter().map(|p| [p[0], p[1]]).collect();
-        for solid in grid.solids().unwrap() {
-            for piece in &solid.pieces {
-                for p in piece {
-                    assert!(
-                        inside_plan(&outline, [p[0], p[1]], 2),
-                        "{} {} at {p:?}",
-                        face.name,
-                        solid.key
-                    );
-                }
-            }
-        }
-    }
+    each_inside_its_face(&faces, &grids);
     // A triangle's grid: its cells cut to it, none narrower than the tolerance.
     assert!(grids[1].panels.len() > 1, "a triangle holds cells");
     for panel in &grids[1].panels {
@@ -605,9 +608,99 @@ fn each_edge_takes_its_own_border_profile() {
     assert_eq!(q.panel_area, square_mm(6000 * 4900));
 }
 
-/// The box's own borders carry no mullion: on a level face shaped as a parallelogram whose edges
-/// all run nearer the horizontal lines' way, a type with vertical border mullions only puts none
-/// anywhere, and its one panel is the whole face.
+/// Only a verge (an edge running straight up the slope in plan) takes the type's vertical border;
+/// an eaves, a ridge and a hip take its horizontal one. With a 50 mm vertical border and an 80 mm
+/// horizontal one, the lean-to's two verges are 50 mm and its eaves and top 80 mm, and every
+/// border of a hip roof's faces is 80 mm, its hips too (they run as much up the slope as along).
+#[test]
+fn a_hip_takes_the_horizontal_border_and_only_a_verge_the_vertical() {
+    let (verge, other) = (mullion(50, 150), mullion(80, 150));
+    let two = Mullions {
+        border_vertical: Some(verge.clone()),
+        border_horizontal: Some(other.clone()),
+        ..Mullions::default()
+    };
+    let borders = |grid: &FaceGrid| -> Vec<(i64, i64)> {
+        grid.mullions
+            .iter()
+            .filter(|m| m.direction.is_none())
+            .map(|m| {
+                (
+                    m.length.whole_mm().unwrap_or(-1),
+                    m.profile.width().whole_mm().unwrap(),
+                )
+            })
+            .collect()
+    };
+    let grid = lay(&lean_to(), &bays(two.clone())).unwrap();
+    let mut lean = borders(&grid);
+    lean.sort_unstable();
+    assert_eq!(lean, [(5000, 50), (5000, 50), (6000, 80), (6000, 80)]);
+    let faces = hip_faces(8000, 6000);
+    let grids: Vec<FaceGrid> = faces
+        .iter()
+        .map(|f| lay(f, &bays(two.clone())).unwrap())
+        .collect();
+    for grid in &grids {
+        let widths: Vec<i64> = borders(grid).iter().map(|b| b.1).collect();
+        assert!(!widths.is_empty(), "{}", grid.name);
+        assert!(widths.iter().all(|w| *w == 80), "{}: {widths:?}", grid.name);
+    }
+    assert!(
+        grids[0]
+            .mullions
+            .iter()
+            .all(|m| m.direction.is_some() || m.profile == other),
+        "the south slope's hips, eaves and ridge"
+    );
+    each_inside_its_face(&faces, &grids);
+}
+
+/// A hip roof all but square in plan has a ridge shorter than its border mullions are wide, and
+/// one square has none: the ridge's border drops out where the hips' borders meet below it, and
+/// every face is laid, its borders inside it. On 6020 by 6000 mm each long slope keeps a border
+/// on its eaves and two hips (and on its 20 mm ridge a sliver, or none); on 6000 square every face
+/// is a triangle of three borders. (The grid is of equal bays, so no bay of the box is narrower
+/// than a mullion: that is refused on a face as on a wall.)
+#[test]
+fn a_hip_roof_all_but_square_or_square_is_laid() {
+    let s = spec(
+        Layout::Most { spacing: mm(1500) },
+        Layout::Most { spacing: mm(1000) },
+        all(&mullion(50, 150)),
+        Crossing::Vertical,
+    );
+    for (x, long_borders) in [(6020, 3..=4), (6000, 3..=3)] {
+        let faces = hip_faces(x, 6000);
+        let grids: Vec<FaceGrid> = faces
+            .iter()
+            .map(|f| lay(f, &s).unwrap_or_else(|e| panic!("{x} by 6000, {}: {e}", f.name)))
+            .collect();
+        for grid in &grids {
+            let count = grid
+                .mullions
+                .iter()
+                .filter(|m| m.direction.is_none())
+                .count();
+            let want = if grid.name == "south" || grid.name == "north" {
+                long_borders.clone()
+            } else {
+                3..=3
+            };
+            assert!(
+                want.contains(&count),
+                "{x}: {} has {count} borders",
+                grid.name
+            );
+            assert!(grid.panels.len() > 1, "{x}: {}", grid.name);
+        }
+        each_inside_its_face(&faces, &grids);
+    }
+}
+
+/// The box's own borders carry no mullion: on a level face shaped as a parallelogram none of whose
+/// edges is a verge, a type with vertical border mullions only puts none anywhere, and its one
+/// panel is the whole face.
 #[test]
 fn the_box_round_a_face_carries_no_border() {
     let face = Face {

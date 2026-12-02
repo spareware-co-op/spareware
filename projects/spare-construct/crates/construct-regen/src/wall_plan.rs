@@ -189,6 +189,16 @@ pub(crate) fn less2(a: [i64; 2], b: [i64; 2]) -> Result<[i64; 2], GeometryError>
     ])
 }
 
+/// `a . b`, the dot product of two plan vectors, each within twice [`LIMIT`].
+pub(crate) fn dot(a: [i64; 2], b: [i64; 2]) -> i128 {
+    let [ax, ay] = a;
+    let [bx, by] = b;
+    // Each product is under 2^82 in size, so the sum is an i128.
+    i128::from(ax)
+        .wrapping_mul(i128::from(bx))
+        .wrapping_add(i128::from(ay).wrapping_mul(i128::from(by)))
+}
+
 /// `a x b`, the cross product of two plan vectors, each within twice [`LIMIT`].
 pub(crate) fn cross(a: [i64; 2], b: [i64; 2]) -> i128 {
     let [ax, ay] = a;
@@ -664,6 +674,43 @@ impl Layered {
     #[must_use]
     pub fn outer(&self) -> (i64, i64) {
         outer_of(&self.layers)
+    }
+
+    /// The face `offset` steps to the right of its line as its joints shape it (CON-A4-F6-P2): from
+    /// the first to the last corner of its joined outline within a step of that face's line, along
+    /// the line, so a joint that lengthens or shortens the face at a corner does the same to it;
+    /// the bare face ([`Plan::face`]) when it is not joined or fewer than two corners lie on it.
+    ///
+    /// # Errors
+    ///
+    /// `TooBig` for a corner beyond the grid.
+    pub fn joined_face(&self, offset: i64) -> Result<[[i64; 2]; 2], GeometryError> {
+        let bare = self.plan.face(offset)?;
+        let Some(joints) = &self.joined else {
+            return Ok(bare);
+        };
+        let [start, end] = bare;
+        let d = less2(end, start)?;
+        let reach = u128::from(d[0].unsigned_abs().max(d[1].unsigned_abs()));
+        let mut first: Option<(i128, [i64; 2])> = None;
+        let mut last: Option<(i128, [i64; 2])> = None;
+        for corner in &joints.outline {
+            let from_start = less2(*corner, start)?;
+            if cross(d, from_start).unsigned_abs() > reach {
+                continue;
+            }
+            let along = dot(d, from_start);
+            if first.is_none_or(|(least, _)| along < least) {
+                first = Some((along, *corner));
+            }
+            if last.is_none_or(|(most, _)| along > most) {
+                last = Some((along, *corner));
+            }
+        }
+        match (first, last) {
+            (Some((from, near)), Some((to, far))) if from < to => Ok([near, far]),
+            _ => Ok(bare),
+        }
     }
 
     /// How thick it is, in steps.

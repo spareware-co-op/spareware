@@ -212,11 +212,12 @@ impl<E: Engine> Kernel<E> {
                 let shown = engine.mesh(&made).map_err(from_engine)?;
                 let appended = append(&mut mesh, &shown, units, &mut extent)?;
                 rounded |= appended.rounded;
+                let own = solid.part_outline(&outline);
                 parts.push(Part {
                     material: layer.material.clone(),
                     function: layer.function.clone(),
                     triangles: appended.triangles,
-                    outline: outline.clone(),
+                    outline: own,
                 });
             }
         }

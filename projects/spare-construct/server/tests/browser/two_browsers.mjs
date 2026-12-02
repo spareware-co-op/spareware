@@ -10744,7 +10744,7 @@ await wrLimit(20000);
 }
 
 console.log('\n   Sloped glazing and curtain systems');
-// Covers: app/tools/architecture/curtain.js app/tools/architecture/glazing.js app/tools/architecture/roof.js crates/construct-curtain/ crates/construct-roofs/ crates/construct-api/src/cloud/curtains.rs crates/construct-api/src/cloud/roofs.rs crates/construct-regen/src/glazing.rs crates/construct-regen/src/roofs.rs crates/construct-regen/src/roof_plan.rs
+// Covers: app/tools/architecture/curtain.js app/tools/architecture/glazing.js app/tools/architecture/roof.js crates/construct-curtain/ crates/construct-roofs/ crates/construct-api/src/cloud/curtains.rs crates/construct-api/src/cloud/roofs.rs crates/construct-api/src/cloud/levels.rs crates/construct-api/src/cloud/walls.rs crates/construct-api/src/cloud/modify.rs crates/construct-api/src/cloud/hosting.rs crates/construct-regen/src/glazing.rs crates/construct-regen/src/roofs.rs crates/construct-regen/src/roof_plan.rs crates/construct-regen/src/hosting.rs crates/construct-regen/src/wall_plan.rs crates/construct-regen/src/stand_in.rs crates/construct-regen/src/kernel/roof.rs
 // Anna has the server make the default sloped glazing types from the roof tool's palette, chooses
 // one as the roof's type and sketches a lean-to 3.6 m by 2.4 m rising at 3 in 4 from its first edge,
 // in a clear part of the plan of a level of her own (the glazing deck, 60 m up, which she makes and
@@ -10752,11 +10752,14 @@ console.log('\n   Sloped glazing and curtain systems');
 // gave, and its panels and mullions as the parts of his page's own build of it, which the 3D view
 // draws; the server counts them. Ben picks it and changes its type's bars from every 1.2 m to every
 // 2 m: both pages draw the new grid and build the new panels, and the server counts them; his undo
-// puts the 1.2 m bars back in both. Then Anna draws a wall below it and covers its face with a
-// curtain system of the Storefront type, picking the wall in the curtain tool's "On a wall's face"
-// mode: both pages draw its three panels along the wall, and her undo and redo take it away and
-// bring it back in both. Every body either page built matches the server's. Nobody changes what the
-// other touched in the last 30 s without the other letting go first.
+// puts the 1.2 m bars back in both. His page's read of the types made after his change is held
+// past a newer one and dropped when it comes, and a read that fails is asked again. Then Anna draws
+// a wall below it and covers the face she clicks with a curtain system of the Storefront type, in
+// the curtain tool's "On a wall's face" mode: both pages draw its three panels on that face, and her
+// undo and redo take it away and bring it back in both. Every body either page built is the
+// server's. Last, a click on a wall's face whose curtain types come only after Anna has opened
+// another model sends nothing. Nobody changes what the other touched in the last 30 s without the
+// other letting go first.
 const sgHome = async (page) => {
   await page.click('#b-disc');
   await page.click('#disc-menu [data-a="architecture"]');
@@ -10863,10 +10866,7 @@ check(
   sgRecord.props['@type'] === 'glazing-1200' && sgRecord.recipe.op === 'roof' && sgRecord.recipe.args.edges.filter((e) => e.pitch).length === 1,
   "Anna's sloped glazing is in Ben's browser: a roof of the sloped glazing type, rising from one edge",
 );
-check(
-  (await ben.evaluate(() => window.spare.level)) === sgLevel.level,
-  "and it stands on the glazing deck: Ben's page holds that level's elements",
-);
+check(sgRecord.props['@level'] === sgLevel.level, 'and it stands on the glazing deck, the level whose plan Anna sketched it in');
 // The grid the server laid out on the lean-to 3.6 m by 2.4 m in plan (3 m up its slope): bars every
 // 1.2 m from the middle (three of them) and a transom 1.5 m up the slope: 4 by 2 panels, and 14
 // mullions (6 bars, 4 transoms, the 4 edges).
@@ -10901,12 +10901,18 @@ for (const page of [anna, ben]) {
 }
 pass('both browsers draw its four grid lines over it in the plan, and build its 8 panels and 14 mullions as parts of its shape');
 await shot(ben, 'ben-sloped-glazing');
-// Ben's 3D view draws it: his page's own build, which the 3D view's store holds.
+// Ben's 3D view draws it: his page's own build, every one of its 22 parts (8 panels, 14 mullions)
+// held in the 3D view's store.
 await ben.click('#browser [data-act="go"][data-a="3d"]');
 await ben.waitForSelector('#iso-canvas canvas');
-await ben.waitForFunction((id) => window.spare.three?.store?.has(id), sgId);
+await ben.waitForFunction((id) => {
+  const store = window.spare.three?.store;
+  const parts = window.spare.elements.get(id)?.shape?.displays?.[0]?.parts ?? [];
+  const held = store?.has(id) ? store.slots(id).flatMap((slot) => slot.parts).sort((a, b) => a - b) : [];
+  return parts.length === 22 && held.length === parts.length && held.every((part, n) => part === n);
+}, sgId);
 await shot(ben, 'ben-sloped-glazing-3d');
-pass('and Ben opens the 3D view: it holds the sloped glazing, its panels and mullions');
+pass('and Ben opens the 3D view: it holds the sloped glazing, every one of its 8 panels and 14 mullions');
 await sgShowLevel(ben);
 await ben.waitForFunction(sgLines, [sgId, 4]);
 
@@ -10939,23 +10945,63 @@ check(
   "Ben's palette shows the type's grid, bars every 1200 mm, and the four lines the server laid out",
 );
 await sgListed(ben);
-await ben.locator('#pv-side input[data-key="glazing-vertical"]').fill('2000 mm');
-await ben.locator('#pv-side input[data-key="glazing-vertical"]').press('Enter');
-await sgCount(4, 'the server counts four panels once Ben has changed the bars to every 2 m');
-for (const page of [anna, ben]) {
-  await page.waitForFunction(sgLines, [sgId, 2]);
-  await page.waitForFunction(sgParts, [sgId, 4, 8]);
+// Ben's page reads the roof types again after each change to a type. Its reads go through a hand
+// here: the one the test names next is held until let go, or answered "not found".
+const sgReads = { next: null, held: [] };
+const sgRoute = async (route) => {
+  const how = sgReads.next;
+  sgReads.next = null;
+  if (how === 'fail') return route.fulfill({ status: 404, contentType: 'application/json', body: JSON.stringify({ error: 'Not found.' }) });
+  if (how === 'hold') await new Promise((done) => sgReads.held.push(done));
+  return route.continue();
+};
+// How many reads of the roof types Ben's page has had answered (api() notes each as it comes).
+const sgTypesRead = () => ben.evaluate(() => window.spare.asking.filter((a) => a.path.endsWith('/roof-types')).length);
+const sgTypesReadPast = (n) => ben.waitForFunction((was) => window.spare.asking.filter((a) => a.path.endsWith('/roof-types')).length > was, n);
+await ben.route('**/roof-types', sgRoute);
+try {
+  sgReads.next = 'hold';
+  await ben.locator('#pv-side input[data-key="glazing-vertical"]').fill('2000 mm');
+  await ben.locator('#pv-side input[data-key="glazing-vertical"]').press('Enter');
+  await sgCount(4, 'the server counts four panels once Ben has changed the bars to every 2 m');
+  for (const page of [anna, ben]) {
+    await page.waitForFunction(sgLines, [sgId, 2]);
+    await page.waitForFunction(sgParts, [sgId, 4, 8]);
+  }
+  pass('Ben changes the bars to every 2 m: both browsers draw two grid lines and build four panels and eight mullions');
+  await until(async () => sgReads.held.length, (n) => n === 1, "Ben's page reads the roof types again after his change, and that read is held");
+  await shot(anna, 'anna-sloped-glazing-2m');
+  await ben.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+  await ben.click('#qat [data-act="stackundo"]');
+  await sgCount(8, "the server counts eight panels again once Ben's undo has put the 1.2 m bars back");
+  for (const page of [anna, ben]) {
+    await page.waitForFunction(sgLines, [sgId, 4]);
+    await page.waitForFunction(sgParts, [sgId, 8, 14]);
+  }
+  pass("Ben's undo puts the 1.2 m bars back, in both browsers");
+  // His undo changed the types again, so picking the roof reads them again: that read fails, and
+  // the next pick reads them once more.
+  sgReads.next = 'fail';
+  const sgFailedAt = await sgTypesRead();
+  await sgPick(ben);
+  await sgTypesReadPast(sgFailedAt);
+  check(sgReads.next === null, "Ben picks the roof again and his page's read of the roof types fails");
+  await sgPick(ben);
+  await sgListed(ben);
+  pass('his next pick reads them again: his page holds the roof types as they are since his undo');
+  // The read held since his change comes now, older than the one his page holds: it is dropped.
+  const sgHeldAt = await sgTypesRead();
+  for (const done of sgReads.held.splice(0)) done();
+  await sgTypesReadPast(sgHeldAt);
+  check(
+    await ben.evaluate(() => window.spare.glazingTypes?.key === `${window.spare.model?.id}/${window.spare.paramsEpoch}`),
+    'and the read held since his change, answered last, is dropped: his page still holds the roof types as they are now',
+  );
+} finally {
+  for (const done of sgReads.held.splice(0)) done();
+  await ben.unroute('**/roof-types', sgRoute);
 }
-pass('Ben changes the bars to every 2 m: both browsers draw two grid lines and build four panels and eight mullions');
-await shot(anna, 'anna-sloped-glazing-2m');
 await ben.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
-await ben.click('#qat [data-act="stackundo"]');
-await sgCount(8, "the server counts eight panels again once Ben's undo has put the 1.2 m bars back");
-for (const page of [anna, ben]) {
-  await page.waitForFunction(sgLines, [sgId, 4]);
-  await page.waitForFunction(sgParts, [sgId, 8, 14]);
-}
-pass("Ben's undo puts the 1.2 m bars back, in both browsers");
 
 // A wall below the glazing, and a curtain system of the Storefront type on its face.
 await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
@@ -10980,7 +11026,8 @@ await anna.waitForSelector('#pv-side [data-curtain-tool="face"]');
 await anna.locator('#pv-side select[data-key="curtain-type"]').selectOption({ label: 'Storefront' });
 const sgWallBox = await box(anna, sgWall);
 const sgSystemKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
-await anna.mouse.click(sgWallBox.x + sgWallBox.width / 2, sgWallBox.y + sgWallBox.height / 2);
+// Anna clicks the wall a quarter of its thickness in from its face at the top of the plan: that face.
+await anna.mouse.click(sgWallBox.x + sgWallBox.width / 2, sgWallBox.y + sgWallBox.height / 4);
 const sgSystemOf = (known) => [...window.spare.elements.values()].find((p) => p.el.kind === 'curtain' && !known.includes(p.el.id))?.el.id;
 await ben.waitForFunction(sgSystemOf, sgSystemKnown);
 const sgSystem = await ben.evaluate(sgSystemOf, sgSystemKnown);
@@ -10990,18 +11037,24 @@ check(
   sgSystemRecord.recipe.args.system === 'face' &&
     sgSystemRecord.references[0]?.kind === 'face' &&
     sgSystemRecord.references[0].element === sgWall &&
-    sgSystemRecord.props['@type'] === 'curtain-storefront',
-  "Anna's curtain system is in Ben's browser: on a named face of her wall, of the Storefront type",
+    sgSystemRecord.props['@type'] === 'curtain-storefront' &&
+    sgSystemRecord.props['@level'] === sgLevel.level,
+  "Anna's curtain system is in Ben's browser: on a named face of her wall, of the Storefront type, on its wall's level",
 );
 // The Storefront's fewest equal panels none wider than 1.2 m, along the 3.6 m face: three.
 const sgSystemParts = ([id, count]) => document.querySelectorAll(`g.element[data-id="${id}"] polygon.part[data-function="panel.glazed"]`).length === count;
 for (const page of [anna, ben]) await page.waitForFunction(sgSystemParts, [sgSystem, 3]);
+// On the face she clicked: across the wall's top edge in the plan and short of its middle, within
+// its length.
 for (const page of [anna, ben]) {
   const on = await box(page, sgSystem);
   const wall = await box(page, sgWall);
+  const facts = { system: [on.x, on.y, on.width, on.height].map(Math.round), wall: [wall.x, wall.y, wall.width, wall.height].map(Math.round) };
+  const onFace = on.y <= wall.y + 1 && on.y + on.height >= wall.y - 1 && on.y + on.height < wall.y + wall.height / 2;
+  if (!onFace) console.log(`      the system and its wall, x y width height on the page: ${JSON.stringify(facts)}`);
   check(
-    on.x >= wall.x - 2 && on.x + on.width <= wall.x + wall.width + 2 && on.y < wall.y + wall.height + 2 && on.y + on.height > wall.y - 2,
-    'it is drawn along its wall, on the face Anna clicked, with its three glazed panels',
+    onFace && on.x >= wall.x - 1 && on.x + on.width <= wall.x + wall.width + 1,
+    'it is drawn on the face Anna clicked, along its wall, with its three glazed panels',
   );
 }
 await shot(ben, 'ben-curtain-system');
@@ -11010,11 +11063,68 @@ for (const page of [anna, ben]) await page.waitForSelector(`g.element[data-id="$
 await anna.click('#qat [data-act="stackredo"]');
 for (const page of [anna, ben]) await page.waitForFunction(sgSystemParts, [sgSystem, 3]);
 pass("Anna's undo takes the curtain system away in both browsers, and her redo brings it back");
-await ben.waitForTimeout(1500);
+// Each page's own build of the glazing, the wall and the system is the server's copy, read until it
+// is (a checkpoint compares only what the server's own pass built, so one may never name them).
+const sgBuilt = [sgId, sgWall, sgSystem];
+const sgServerBodies = () =>
+  anna.evaluate(
+    ([base, ids]) => Promise.all(ids.map((id) => fetch(`${base}/shape/${id}?lod=0`).then((r) => (r.ok ? r.json() : null)).then((v) => v?.built?.result?.shape?.body ?? null))),
+    [model, sgBuilt],
+  );
 for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  let same = false;
+  for (let tries = 0; tries < 300 && !same; tries += 1) {
+    const here = await page.evaluate((ids) => ids.map((id) => window.spare.elements.get(id)?.shape?.body ?? null), sgBuilt);
+    const there = await sgServerBodies();
+    same = here.every((body, n) => body !== null && body === there[n]);
+    if (!same) await page.waitForTimeout(200);
+  }
+  check(same, `${name}'s page builds the sloped glazing, its wall and the curtain system as the server does`);
   const mismatched = await page.evaluate(() => window.spare.mismatches);
   if (mismatched.length) console.log(`      bodies that differ on ${name}'s page: ${JSON.stringify(mismatched).slice(0, 4000)}`);
-  check(mismatched.length === 0, `every body ${name}'s page built, the sloped glazing's and the curtain system's included, matches the server's`);
+  check(mismatched.length === 0, `and every body the server's checkpoints compared on ${name}'s page matched`);
 }
+
+// A click on a wall's face while the open model's curtain types are still being read, and another
+// model opened before they come: the click was on the model left behind, so nothing is sent.
+const sgOpenModel = async (id) => {
+  await anna.locator(`[data-act="stackmodel"][data-model="${id}"]`).click();
+  await anna.waitForFunction((want) => window.spare.model?.id === want && window.spare.pending.length === 0, id);
+};
+// Anna's page holds the Interiors model's curtain types, so on the Arch model it has none until read.
+await sgOpenModel('interiors-model');
+await anna.click('#ribbon [data-act="dtool"][data-a="architecture:curtain"]');
+await anna.waitForFunction(() => window.spare.curtainTypes?.key.startsWith('interiors-model/'));
+const sgCurtainReads = [];
+const sgHoldCurtains = async (route) => {
+  await new Promise((done) => sgCurtainReads.push(done));
+  return route.continue();
+};
+const sgCurtainsRead = () => anna.evaluate(() => window.spare.asking.filter((a) => a.path.endsWith('/curtain-types')).length);
+await anna.route('**/curtain-types', sgHoldCurtains);
+try {
+  await sgOpenModel('arch-model');
+  await sgShowLevel(anna);
+  await anna.click('#ribbon [data-act="dtool"][data-a="architecture:curtain"]');
+  const sgSent = await anna.evaluate(() => window.spare.counter);
+  const sgAsked = sgCurtainReads.length;
+  const at = await box(anna, sgWall);
+  await anna.mouse.click(at.x + at.width / 2, at.y + at.height / 4);
+  await until(async () => sgCurtainReads.length, (n) => n > sgAsked, "Anna's click on the wall's face asks for the curtain types, and the read is held");
+  await sgOpenModel('interiors-model');
+  await anna.unroute('**/curtain-types', sgHoldCurtains);
+  const sgReadAt = await sgCurtainsRead();
+  const sgLetGo = sgCurtainReads.length;
+  for (const done of sgCurtainReads.splice(0)) done();
+  await anna.waitForFunction(([was, more]) => window.spare.asking.filter((a) => a.path.endsWith('/curtain-types')).length >= was + more, [sgReadAt, sgLetGo]);
+  check(
+    (await anna.evaluate(() => window.spare.counter)) === sgSent,
+    'Anna opens the Interiors model before the types come: her click on the Arch model sends nothing to it',
+  );
+} finally {
+  for (const done of sgCurtainReads.splice(0)) done();
+  await anna.unroute('**/curtain-types', sgHoldCurtains);
+}
+await sgOpenModel('arch-model');
 await browser.close();
 console.log('\nThe browser checks passed.');

@@ -310,13 +310,16 @@ async function faceCurtain(at) {
     say('Click on a side of a wall to cover that face with a curtain system.');
     return;
   }
+  // The click was on the model open now: another opened while its types are read leaves it behind.
+  const model = C.model;
   let view;
   try {
     view = await curtainTypesNow();
   } catch (error) {
-    say(error.message);
+    if (C.model === model) say(error.message);
     return;
   }
+  if (C.model !== model) return;
   const args = { element: newId('CS'), host: wall.el.id, side: spot.exterior ? 'exterior' : 'interior' };
   const type = chosenCurtainType(view);
   if (type) args.type = type.id;

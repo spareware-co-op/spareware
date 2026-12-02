@@ -37,10 +37,16 @@ function glazingTypes() {
     C.glazingTypesLoading = key;
     api(`${modelUrl(model)}/roof-types`)
       .then((view) => {
+        // An answer to a read a newer one has overtaken is dropped: the newer one's is the types now.
+        if (C.glazingTypesLoading !== key) return;
+        C.glazingTypesLoading = null;
         C.glazingTypes = { key, view };
         refreshSide();
       })
-      .catch(() => {});
+      .catch(() => {
+        // A read that failed is asked again the next time the types are wanted.
+        if (C.glazingTypesLoading === key) C.glazingTypesLoading = null;
+      });
   }
   return C.glazingTypes?.key.startsWith(`${model}/`) ? C.glazingTypes.view : null;
 }

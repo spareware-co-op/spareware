@@ -27,7 +27,7 @@
 //! | `roof.pitch` | `element`, `pitch`, `edge` | The roof: the pitch of every edge it rises from, or of `edge` |
 //! | `roof.overhang` | `element`, `overhang`, `edge` | The roof: the overhang of every edge, or of `edge` |
 //! | `roof.level` | `element`, `level`, `offset` | The roof: the level its base is tied to, as `level.tie` |
-//! | `roof.retype` | `element`, `type` | The roof: its type, as `element.type` |
+//! | `roof.retype` | `element`, `type` | The roof: its type, as `element.type`; refused, as `roof.create` is, when the builders would refuse the roof of that type |
 //! | `roof.delete` | `element` | The roof goes, as `element.delete` |
 //!
 //! `layers` is as the floor commands take it (`[{"function":"structure","thickness":"200 mm",
@@ -559,7 +559,18 @@ async fn delegate<T: Txn>(
                 return Ok(Err(refusal));
             }
             "element.type".clone_into(&mut generic.cmd);
-            return params::apply(run.txn, run.project, context, &generic, run.claim_ms).await;
+            let applied =
+                params::apply(run.txn, run.project, context, &generic, run.claim_ms).await?;
+            // Written in the staged transaction: the roof of its new type is checked as
+            // `roof.create` checks one, and a refusal leaves nothing.
+            if applied.is_ok()
+                && let Some(element) = args.element
+                && let Some((_, after)) = run.current(&element).await?
+                && let Err(refusal) = buildable(run, &after).await?
+            {
+                return Ok(Err(refusal));
+            }
+            return Ok(applied);
         }
         _ => {}
     }
