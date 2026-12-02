@@ -81,7 +81,7 @@ async fn a_key_carries_the_number_of_its_last_commit() {
     commit(&store, &["b"], &[]).await;
     let (_, stamps, dead) = file(&store);
     assert_eq!(stamps, [stamp("a", 1), stamp("b", 2)]);
-    assert!(dead.is_empty());
+    assert_eq!(dead, Vec::<u64>::new());
     let older = store.begin().await.unwrap();
     commit(&store, &[], &["a"]).await;
     let (_, stamps, dead) = file(&store);
@@ -113,7 +113,7 @@ async fn a_deleted_keys_stamp_is_kept_while_an_older_transaction_is_open() {
         stamps,
         [stamp("b", 4), stamp("c", 1), stamp("x", 3), stamp("y", 5)]
     );
-    assert!(dead.is_empty());
+    assert_eq!(dead, Vec::<u64>::new());
 }
 
 /// A commit drops the stamps of deletes no later than the oldest open transaction's snapshot, and
@@ -135,7 +135,7 @@ async fn a_commit_drops_the_stamps_no_open_transaction_can_need() {
     commit(&store, &["y"], &[]).await;
     let (_, stamps, dead) = file(&store);
     assert_eq!(stamps, [stamp("c", 1), stamp("x", 4), stamp("y", 5)]);
-    assert!(dead.is_empty());
+    assert_eq!(dead, Vec::<u64>::new());
 }
 
 /// The oldest snapshot among the open transactions, or the committing one's own when it is the

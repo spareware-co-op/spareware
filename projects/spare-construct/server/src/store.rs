@@ -32,8 +32,9 @@ pub enum StoreFiles {
 
 /// A snapshot of the store the settings chose.
 pub enum StoreSnapshot {
-    /// A snapshot of the shared store.
-    Shared(TikvSnapshot),
+    /// A snapshot of the shared store, boxed: it is far larger than the local store's, and every
+    /// snapshot of either would otherwise take its size.
+    Shared(Box<TikvSnapshot>),
     /// A snapshot of the local store.
     Local(LocalSnapshot),
 }
@@ -85,7 +86,7 @@ impl Kv for Store {
 
     async fn snapshot(&self) -> Result<StoreSnapshot, StoreError> {
         Ok(match self {
-            Self::Shared(kv) => StoreSnapshot::Shared(kv.snapshot().await?),
+            Self::Shared(kv) => StoreSnapshot::Shared(Box::new(kv.snapshot().await?)),
             Self::Local(kv) => StoreSnapshot::Local(kv.snapshot().await?),
         })
     }
