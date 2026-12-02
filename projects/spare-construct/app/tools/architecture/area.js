@@ -2,7 +2,7 @@
 
 import { provide } from '../../core/late.js';
 import { register } from '../../core/registry.js';
-import { C, levelOf, readInBackground, say } from '../../core/state.js';
+import { C, levelOf, ofOpen, openKey, readInBackground, say } from '../../core/state.js';
 import { drawBrowser } from '../../core/browser.js';
 import { fillAgain, nearestMm, storedMm } from '../../core/shapes.js';
 import { WORDS } from '../../core/channel.js';
@@ -109,8 +109,7 @@ function roomAreaRibbon(config) {
 /** The model's area schemes, read now if they have not come yet: `[{id, name, measure, next_number}]`, or null until they do. */
 function areaSchemes() {
   if (!C.model) return null;
-  const model = C.model.id;
-  const key = `${model}/${C.head}`;
+  const key = `${openKey()}/${C.head}`;
   if (C.areas?.key !== key && C.areasLoading !== key) {
     readInBackground('areas', 'areasLoading', key, (view) => {
       C.areas = { key, schemes: view.schemes };
@@ -118,7 +117,7 @@ function areaSchemes() {
       refreshSide();
     });
   }
-  return C.areas?.schemes ?? null;
+  return ofOpen(C.areas?.key) ? C.areas.schemes : null; // the open model's, not one left
 }
 
 const sizedMm = (n) => `${Math.round(n)} mm`;

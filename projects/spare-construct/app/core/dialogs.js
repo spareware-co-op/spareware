@@ -2,7 +2,7 @@
 
 import { late } from './late.js';
 import { registered } from './registry.js';
-import { C, api, modelUrl, say } from './state.js';
+import { C, api, modelUrl, openKey, say } from './state.js';
 import { FROM, worked } from './parameters.js';
 import {
   canEdit, capital, keepHeld, manage, newId, plural, problem, topLevel,
@@ -50,15 +50,18 @@ ACT.stackviewcrop = () => {
 /** Reads what the open dialog shows from the server, then draws it. Does nothing when no dialog is open. */
 async function loadManage() {
   const m = C.manage;
-  if (!m || !C.model || !$('#stack-manage') || $('#dlg').hidden) return;
+  const shown = () => C.manage === m && Boolean($('#stack-manage')) && !$('#dlg').hidden;
+  if (!m || !C.model || !shown()) return;
   const model = C.model.id;
+  const open = openKey();
   m.seq += 1;
   const seq = m.seq;
   try {
     if (m.which !== 'families' && C.catalog?.model !== model) {
       const catalog = await api(`${modelUrl(model)}/catalog`);
-      if (C.model?.id !== model) return; // the model was left while it came: it is not the open one's, and nothing more is read for it
+      if (openKey() !== open) return; // the model was left while it came: it is not the open one's, and nothing more is read for it
       C.catalog = { model, ...catalog };
+      if (!shown()) return; // the dialog was closed while it came: nothing more is read for it
     }
     const own = registered('dialogs', m.which);
     if (own?.load) {
@@ -83,7 +86,8 @@ async function loadManage() {
       m.graphics = await api(`${modelUrl(model)}/views/${encodeURIComponent(m.view)}/graphics`);
     } else if (m.which === 'levels') {
       m.data = { levels: await api(`${modelUrl(model)}/levels`) };
-      late.knowLevels(`${model}/${C.paramsEpoch}`, m.data.levels);
+      if (openKey() !== open) return; // the left model's levels: not known as the open one's
+      late.knowLevels(`${open}/${C.paramsEpoch}`, m.data.levels);
     } else {
       m.data = await api(`${modelUrl(model)}/project-parameters`);
     }

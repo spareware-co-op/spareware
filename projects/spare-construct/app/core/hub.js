@@ -31,7 +31,7 @@ async function boot() {
 }
 
 // Which opening of a hub, and of a project, is the latest: one still waiting for an answer when a
-// later one has begun stops where it is and changes nothing.
+// later one has begun, or the project was closed, stops where it is and changes nothing.
 let hubOpening = 0;
 let projectOpening = 0;
 
@@ -50,6 +50,7 @@ async function openHub(id) {
 
 function closeProject() {
   stopOpening();
+  projectOpening += 1; // an opening of a project, or a read of one, still on its way stops where it is
   if (C.socket) {
     C.socket.onclose = null;
     C.socket.close();
@@ -65,8 +66,8 @@ function closeProject() {
 }
 
 async function openProject(id) {
-  const mine = (projectOpening += 1);
   closeProject();
+  const mine = projectOpening;
   C.project = id;
   await refreshProject();
   if (mine !== projectOpening) return;
@@ -76,14 +77,15 @@ async function openProject(id) {
     team.folders.flatMap((f) => (f.models || []).map((model) => ({ team: team.id, model }))),
   );
   if (models.length) await openModel(models[0].team, models[0].model);
+  if (mine !== projectOpening) return; // another project was opened, or this one closed, while its model opened
   if (S.screen !== 'plan' && S.screen !== '3d') go(`plan:${S.view}`);
   else refresh();
 }
 
 async function refreshProject() {
-  const project = C.project;
-  const data = await api(`/api/projects/${project}`);
-  if (C.project !== project) return; // another project was opened, or this one closed, while this came
+  const mine = projectOpening;
+  const data = await api(`/api/projects/${C.project}`);
+  if (mine !== projectOpening) return; // another project was opened, or this one closed, while this came (even the same one again)
   C.data = data;
   C.models.clear();
   for (const team of C.data.teams) {

@@ -2,7 +2,7 @@
 
 import { late, provide } from '../../core/late.js';
 import { register } from '../../core/registry.js';
-import { C, api, levelOf, modelUrl, readInBackground, say } from '../../core/state.js';
+import { C, api, levelOf, modelUrl, ofOpen, openKey, readInBackground, say } from '../../core/state.js';
 import { LAYERED, STEPS_PER_MM, lineOf } from '../../core/shapes.js';
 import { WORDS } from '../../core/channel.js';
 import { STEP_WORDS } from '../../core/undo.js';
@@ -89,25 +89,24 @@ function curtainRibbon(config) {
 /** The open model's curtain wall types, their grids and parts, and the materials; null until they have come. */
 function curtainTypes() {
   if (!C.model) return null;
-  const model = C.model.id;
-  const key = `${model}/${C.paramsEpoch}`;
+  const key = `${openKey()}/${C.paramsEpoch}`;
   if (C.curtainTypes?.key !== key && C.curtainTypesLoading !== key) {
     readInBackground('curtain-types', 'curtainTypesLoading', key, (view) => {
       C.curtainTypes = { key, view };
       refreshSide();
     });
   }
-  return C.curtainTypes?.key.startsWith(`${model}/`) ? C.curtainTypes.view : null;
+  return ofOpen(C.curtainTypes?.key) ? C.curtainTypes.view : null;
 }
 
 /** The open model's curtain wall types, read now if they have not come yet; null if the model was left before they came. */
 async function curtainTypesNow() {
   const view = curtainTypes();
   if (view) return view;
-  const model = C.model.id;
-  const fresh = await api(`${modelUrl(model)}/curtain-types`);
-  if (C.model?.id !== model) return null; // the left model's: neither kept nor drawn with
-  C.curtainTypes = { key: `${model}/${C.paramsEpoch}`, view: fresh };
+  const open = openKey();
+  const fresh = await api(`${modelUrl(C.model.id)}/curtain-types`);
+  if (openKey() !== open) return null; // what was open when they were asked was left, even if opened again since: neither kept nor drawn with
+  C.curtainTypes = { key: `${open}/${C.paramsEpoch}`, view: fresh };
   return fresh;
 }
 

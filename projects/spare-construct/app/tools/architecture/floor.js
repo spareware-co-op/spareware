@@ -2,7 +2,7 @@
 
 import { late, provide } from '../../core/late.js';
 import { register } from '../../core/registry.js';
-import { C, api, levelOf, modelUrl, readInBackground, say } from '../../core/state.js';
+import { C, api, levelOf, modelUrl, ofOpen, openKey, readInBackground, say } from '../../core/state.js';
 import { around, nearestMm, placementOf, storedMm } from '../../core/shapes.js';
 import { WORDS } from '../../core/channel.js';
 import { STEP_WORDS } from '../../core/undo.js';
@@ -67,25 +67,24 @@ const FLOOR = { loops: [], current: [], at: null, sent: null };
 /** The open model's floor types and materials; null until they have come. */
 function floorTypes() {
   if (!C.model) return null;
-  const model = C.model.id;
-  const key = `${model}/${C.paramsEpoch}`;
+  const key = `${openKey()}/${C.paramsEpoch}`;
   if (C.floorTypes?.key !== key && C.floorTypesLoading !== key) {
     readInBackground('floor-types', 'floorTypesLoading', key, (view) => {
       C.floorTypes = { key, view };
       refreshSide();
     });
   }
-  return C.floorTypes?.key.startsWith(`${model}/`) ? C.floorTypes.view : null;
+  return ofOpen(C.floorTypes?.key) ? C.floorTypes.view : null;
 }
 
 /** The open model's floor types, read now if they have not come yet; null if the model was left before they came. */
 async function floorTypesNow() {
   const view = floorTypes();
   if (view) return view;
-  const model = C.model.id;
-  const fresh = await api(`${modelUrl(model)}/floor-types`);
-  if (C.model?.id !== model) return null; // the left model's: neither kept nor drawn with
-  C.floorTypes = { key: `${model}/${C.paramsEpoch}`, view: fresh };
+  const open = openKey();
+  const fresh = await api(`${modelUrl(C.model.id)}/floor-types`);
+  if (openKey() !== open) return null; // what was open when they were asked was left, even if opened again since: neither kept nor drawn with
+  C.floorTypes = { key: `${open}/${C.paramsEpoch}`, view: fresh };
   return fresh;
 }
 
@@ -605,6 +604,9 @@ register.palettes({ id: 'floor', order: 10, palette: (piece) => floorPalette(pie
 register.elements({ id: 'floor', order: 20, owns: isFloor, inPlan: (piece, data, scale) => floorInPlan(piece, data, scale) });
 register.drawOrders({ id: 'floor', order: 30, drawOrder: (el) => (isFloor(el) ? 0 : undefined) });
 register.layers({ id: 'floor-sketch', order: 50, over: () => floorSketch() });
+// A sketch belongs to the model it was drawn in: leaving it (for another model, a package or the same
+// one opened again) forgets it, so Enter in the next makes nothing of it. The roof tool shares it.
+register.models({ id: 'floor-sketch', order: 30, forget: () => clearSketch() });
 
 // What files loaded before this one use from it, bound once it has loaded.
 provide({ get READ_ONLY() { return READ_ONLY; } });

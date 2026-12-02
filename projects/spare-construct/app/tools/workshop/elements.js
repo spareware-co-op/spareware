@@ -2,7 +2,7 @@
 
 import { provide } from '../../core/late.js';
 import { register } from '../../core/registry.js';
-import { C, api, modelUrl } from '../../core/state.js';
+import { C, api, modelUrl, openKey } from '../../core/state.js';
 import { edit, watchSince } from '../../core/channel.js';
 
 // --- Workshop's elements ---
@@ -71,8 +71,12 @@ function workshopEntry(entry, change, mine) {
 async function workshopTurnBack(edit, reason) {
   const id = edit.args.element;
   const known = WS.elements.get(id);
-  if (known?.hash && C.model) known.el = await api(`${modelUrl(C.model.id)}/record/${known.hash}`);
-  else if (known && !known.hash) WS.elements.delete(id);
+  if (known?.hash && C.model) {
+    const open = openKey();
+    const el = await api(`${modelUrl(C.model.id)}/record/${known.hash}`);
+    if (openKey() !== open) return; // the model was left while it came: the one open now is told nothing
+    known.el = el;
+  } else if (known && !known.hash) WS.elements.delete(id);
   workshopChanged({ turnedBack: reason });
 }
 

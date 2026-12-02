@@ -11493,13 +11493,35 @@ await until(async () => wrOther, (n) => n >= 1, 'the next model asks for its war
 await wrSettled();
 check(wrClaimsAsked === 1, 'the Arch opening is still waiting for its claims, held, while the Interiors model is open: it was overtaken');
 // An answer is counted (spare.asking) before the code that asked for it goes on, so once the held
-// claims are counted, what the Arch opening does with them on the spot is done.
+// claims are counted, what the Arch opening does with them on the spot is done. What it would go on
+// to do later (its links, then its tools' opening and a third read of the Interiors model's warnings)
+// starts with a read, and every read Anna's page asks for is noted as it asks (window.fetch watched):
+// so it shows at once, where its answer would come only later.
 const wrAnswers = (path) => anna.evaluate((p) => window.spare.asking.filter((a) => a.path === p).length, path);
 const wrAnswered = (path, before) =>
   anna.waitForFunction(([p, n]) => window.spare.asking.filter((a) => a.path === p).length > n, [path, before], { timeout: 15000 });
+const wrWatchReads = () =>
+  anna.evaluate(() => {
+    const c = window.spare;
+    if (c.readsAsked) return;
+    c.readsAsked = [];
+    const fetchBefore = window.fetch;
+    window.fetch = (path, options) => {
+      c.readsAsked.push(String(path));
+      return fetchBefore(path, options);
+    };
+  });
+const wrReadsNow = () => anna.evaluate(() => window.spare.readsAsked.length);
+// The reads of a model or a package asked since `from`: a package open holds no model, so it asks none.
+const wrReadsSince = (from) =>
+  anna.evaluate((n) => window.spare.readsAsked.slice(n).filter((path) => path.includes('/models/') || path.includes('/packages/')), from);
+await wrWatchReads();
+const wrClaimsReads = await wrReadsNow();
 const wrClaimsBefore = await wrAnswers('arch-model/claims');
 wrReleaseClaims();
 await wrAnswered('arch-model/claims', wrClaimsBefore);
+const wrGoneOn = (await wrReadsSince(wrClaimsReads)).filter((path) => path.includes('/models/arch-model/'));
+check(wrGoneOn.length === 0, `once its claims come, the overtaken Arch opening reads nothing more: not its links, nor what follows them (${wrGoneOn.join(' ')})`);
 await wrSettled();
 check(wrOther === 2, `the failures on the Arch model are not held against the next: its read is tried once more (${wrOther} asks)`);
 const wrNow = await anna.evaluate(() => ({
@@ -11525,6 +11547,8 @@ check(
     wrNow.watching.includes('arch-model') === wrInteriorsLive.includes('arch-model'),
   'and the Arch model is neither held as linked nor watched, unless the Interiors model links it',
 );
+const wrThird = (await wrReadsSince(wrClaimsReads)).filter((path) => path.includes('/models/interiors-model/warnings'));
+check(wrThird.length === 0, `and by now no third read of the Interiors model's warnings has begun (${wrThird.length})`);
 await ben.evaluate(() => window.spare.edit('element.release', { element: 'D-101' }));
 await ben.waitForFunction(() => window.spare.pending.length === 0);
 await anna.unroute(wrUrl);
@@ -11577,9 +11601,23 @@ const wrHoldsNothing = async (what) => {
   );
   check(held.watching.length === 0, `${what}: the page watches neither model (${held.watching.join(' ')})`);
 };
+// A package open to the end: no model, and its file in (Workshop's state says so once it is), so that
+// no read of its own is still to come when a held one is let through.
 const wrOpenPackage = async () => {
   await anna.locator('[data-act="stackpackage"]').first().click();
-  await anna.waitForFunction(() => window.spare.model === null);
+  await anna.waitForFunction(() => window.spare.model === null && window.spare.workshop.state().fixed, null, { timeout: 15000 });
+};
+// A held links read let through once the package is open: it writes nothing, and nothing more is read
+// for it. A fixed link's file read, or a live link's pieces, would show among the reads at once, though
+// what it would write comes only later.
+const wrLetThrough = async (hold, what) => {
+  const reads = await wrReadsNow();
+  const before = await wrAnswers('interiors-model/links');
+  hold.release();
+  await wrAnswered('interiors-model/links', before); // the held answer comes, and what asked for it would go on
+  const more = await wrReadsSince(reads);
+  check(more.length === 0, `${what}: nothing is read for the held links once they come (${more.join(' ')})`);
+  await wrHoldsNothing(what);
 };
 const wrOpenModel = async (id) => {
   await anna.locator(`[data-act="stackmodel"][data-model="${id}"]`).click();
@@ -11597,10 +11635,7 @@ try {
   await until(async () => wrAddHold.asked(), (n) => n >= 1, 'the links read after the added link is on its way');
   await wrOpenPackage();
   check(wrAddHold.asked() === 1, 'the links read of the Interiors model was still held when the package was opened: the added link was overtaken');
-  const wrLinksBefore = await wrAnswers('interiors-model/links');
-  wrAddHold.release();
-  await wrAnswered('interiors-model/links', wrLinksBefore); // the held answer comes, and what asked for it would go on
-  await wrHoldsNothing('after a link was added to the Interiors model and a package opened before its links came');
+  await wrLetThrough(wrAddHold, 'after a link was added to the Interiors model and a package opened before its links came');
 } finally {
   await wrAddHold.drop();
 }
@@ -11613,10 +11648,7 @@ try {
   await until(async () => wrOpenHold.asked(), (n) => n >= 1, 'the Interiors opening asks for its links');
   await wrOpenPackage();
   check(wrOpenHold.asked() === 1, 'the Interiors opening was still waiting for its links when the package was opened: it was overtaken');
-  const wrLinksBefore = await wrAnswers('interiors-model/links');
-  wrOpenHold.release();
-  await wrAnswered('interiors-model/links', wrLinksBefore);
-  await wrHoldsNothing('after the Interiors opening was overtaken at its links read');
+  await wrLetThrough(wrOpenHold, 'after the Interiors opening was overtaken at its links read');
 } finally {
   await wrOpenHold.drop();
 }
@@ -11629,7 +11661,9 @@ console.log('\n   An answer that comes after what asked for it was left changes 
 // Covers: app/core/state.js app/core/open.js app/core/hub.js app/core/browser.js app/core/channel.js
 //  app/core/dialogs.js app/core/parameters.js app/tools/architecture/wall.js app/tools/architecture/ceiling.js
 //  app/tools/architecture/curtain.js app/tools/architecture/floor.js app/tools/architecture/roof.js
-//  app/tools/architecture/grid.js app/tools/workshop/elements.js
+//  app/tools/architecture/grid.js app/tools/workshop/elements.js app/tools/architecture/family.js
+//  app/tools/architecture/area.js app/tools/architecture/room.js app/tools/architecture/railing.js
+//  app/tools/architecture/column.js app/tools/architecture/stair.js app/tools/project/levels.js
 {
 // Each answer here is held on the page's side (fetched from the server, then kept back), the person
 // moves on before it comes (opens a package, another model, another hub), and only then is it let
@@ -11639,6 +11673,7 @@ console.log('\n   An answer that comes after what asked for it was left changes 
 // or read on from.
 const laHold = async (page, url, method = 'GET') => {
   let asked = 0;
+  let last = null;
   let open = () => {};
   const gate = new Promise((done) => {
     open = done;
@@ -11646,10 +11681,48 @@ const laHold = async (page, url, method = 'GET') => {
   const hold = async (route) => {
     if (route.request().method() !== method) return route.fallback();
     asked += 1;
+    last = new URL(route.request().url()).pathname.split('/').slice(-2).join('/'); // as spare.asking names it
     try {
       const response = await route.fetch();
       await gate;
       await route.fulfill({ response });
+    } catch {
+      // the page was closed while it was held
+    }
+  };
+  await page.route(url, hold);
+  return {
+    asked: () => asked,
+    path: () => last,
+    release: () => open(),
+    drop: async () => {
+      open();
+      await page.unroute(url, hold);
+    },
+  };
+};
+const laAnswers =(page, path) => page.evaluate((p) => window.spare.asking.filter((a) => a.path === p).length, path);
+const laAnswered = (page, path, before, count = 1) =>
+  page.waitForFunction(([p, n]) => window.spare.asking.filter((a) => a.path === p).length >= n, [path, before + count], { timeout: 15000 });
+// The same, holding only the first read of `url` and answering it as `answer` says: `{ status }` fails
+// it, `{ json }` changes what it says (so that an answer that must not be taken shows if it is); later
+// reads go through as they are.
+const laHoldFirst = async (page, url, answer) => {
+  let asked = 0;
+  let open = () => {};
+  const gate = new Promise((done) => {
+    open = done;
+  });
+  const hold = async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    asked += 1;
+    if (asked > 1) return route.fallback();
+    try {
+      const response = await route.fetch();
+      const json = answer.json ? answer.json(await response.json()) : undefined;
+      await gate;
+      if (answer.status) await route.fulfill({ status: answer.status, json: { error: 'Held, then failed.' } });
+      else await route.fulfill({ response, json });
     } catch {
       // the page was closed while it was held
     }
@@ -11664,25 +11737,53 @@ const laHold = async (page, url, method = 'GET') => {
     },
   };
 };
-const laAnswers = (page, path) => page.evaluate((p) => window.spare.asking.filter((a) => a.path === p).length, path);
-const laAnswered = (page, path, before, count = 1) =>
-  page.waitForFunction(([p, n]) => window.spare.asking.filter((a) => a.path === p).length >= n, [path, before + count], { timeout: 15000 });
 // Every read a page asks for, in order, as it asks: what a late answer goes on to read shows here
 // at once, where its answer would come only later.
 const laWatchReads = (page) =>
   page.evaluate(() => {
     const c = window.spare;
-    if (c.laReads) return;
-    c.laReads = [];
+    if (c.readsAsked) return;
+    c.readsAsked = [];
     const fetchBefore = window.fetch;
     window.fetch = (path, options) => {
-      c.laReads.push(String(path));
+      c.readsAsked.push(String(path));
       return fetchBefore(path, options);
     };
   });
-const laReadsNow = (page) => page.evaluate(() => window.spare.laReads.length);
+const laReadsNow = (page) => page.evaluate(() => window.spare.readsAsked.length);
 const laReadsOf = (page, from, model) =>
-  page.evaluate(([n, m]) => window.spare.laReads.slice(n).filter((path) => path.includes(`/models/${m}/`)), [from, model]);
+  page.evaluate(([n, m]) => window.spare.readsAsked.slice(n).filter((path) => path.includes(`/models/${m}/`)), [from, model]);
+// Whether `key` (a kept read's) names the opening open now: core/state.js's openKey.
+const laOfOpen = (page, name) =>
+  page.evaluate((k) => {
+    const c = window.spare;
+    const key = k.split('.').reduce((at, part) => at?.[part], c);
+    return typeof key === 'string' && key.startsWith(`${c.project}/${c.model?.id ?? ''}/${c.opening}/`);
+  }, name);
+// Whether a kept read's key, once it has come, names `model` (whichever opening it was read in).
+const laNamesModel = (page, name, model) =>
+  page
+    .waitForFunction(
+      ([k, m]) => {
+        const key = k.split('.').reduce((at, part) => at?.[part], window.spare);
+        return typeof key === 'string' && key.split('/').includes(m);
+      },
+      [name, model],
+      { timeout: 15000 },
+    )
+    .then(() => true, () => false);
+const laHasOpen = (page, name) =>
+  page
+    .waitForFunction(
+      (k) => {
+        const c = window.spare;
+        const key = k.split('.').reduce((at, part) => at?.[part], c);
+        return typeof key === 'string' && key.startsWith(`${c.project}/${c.model?.id ?? ''}/${c.opening}/`);
+      },
+      name,
+      { timeout: 15000 },
+    )
+    .then(() => true, () => false);
 const laToast = (page) => page.evaluate(() => document.getElementById('toast-m')?.textContent ?? '');
 const laClick = async (page, x, y) => {
   const at = await page.evaluate(([mx, my]) => {
@@ -11822,9 +11923,61 @@ try {
   await laCatalog.drop();
 }
 
-// 3b. Back on the Arch model after the package: what the page had read of it (the selected wall's
-// parameters, its category's types, the wall types) is read again, not left waiting on a read long
-// over (core/open.js, what forgetting a model clears).
+// 3a2. The same read held again, the dialog closed and the model kept open: the catalog that comes is
+// kept, as the open model's, and the closed dialog reads nothing more for itself (core/dialogs.js).
+await laOpenModel(la, 'arch-model');
+await la.evaluate(() => select('W-101'));
+await la.waitForFunction((id) => window.spare.params?.view.element === 'W-101' && window.spare.typeList?.view.category?.id === id, laCategory, {
+  timeout: 15000,
+});
+const laCatalogKept = await laHold(la, '**/models/arch-model/catalog');
+try {
+  await la.locator('#pv-side [data-act="stacktypes"]').first().click();
+  await until(async () => laCatalogKept.asked(), (n) => n >= 1, "the Types dialog asks for the Arch model's catalog again");
+  await la.locator('#dlg .dlg-f [data-act="dgclose"]').click();
+  const reads = await laReadsNow(la);
+  const answers = await laAnswers(la, 'arch-model/catalog');
+  laCatalogKept.release();
+  await laAnswered(la, 'arch-model/catalog', answers);
+  check(await la.evaluate(() => window.spare.catalog?.model === 'arch-model'), "the catalog that comes once the dialog is closed is kept, as the open model's");
+  const more = (await laReadsOf(la, reads, 'arch-model')).filter((path) => path.includes('/types'));
+  check(more.length === 0, `and the closed dialog reads no types for itself (${more.join(' ')})`);
+} finally {
+  await laCatalogKept.drop();
+}
+
+// 3a3. The Levels dialog's read of the Arch model's levels, held; the dialog closed and the Interiors
+// model opened, whose own Levels dialog reads its levels first; then the Arch model's come: the levels
+// the page knows (what the properties palette and the header name a level by) stay the Interiors
+// model's (core/dialogs.js).
+const laLevels = await laHold(la, '**/models/arch-model/levels');
+try {
+  await la.locator('#ribbon [role="tab"]', { hasText: 'Manage' }).click();
+  await la.locator('#ribbon [data-act="stacklevels"]').click();
+  await until(async () => laLevels.asked(), (n) => n >= 1, "the Levels dialog asks for the Arch model's levels");
+  await la.locator('#dlg .dlg-f [data-act="dgclose"]').click();
+  await laOpenModel(la, 'interiors-model');
+  await la.locator('#ribbon [role="tab"]', { hasText: 'Manage' }).click();
+  await la.locator('#ribbon [data-act="stacklevels"]').click();
+  const first = await laNamesModel(la, 'levelList.key', 'interiors-model');
+  check(first, "the Interiors model's Levels dialog reads its levels, and the page knows them");
+  await la.locator('#dlg .dlg-f [data-act="dgclose"]').click();
+  const answers = await laAnswers(la, 'arch-model/levels');
+  const held = laLevels.asked();
+  laLevels.release();
+  await laAnswered(la, 'arch-model/levels', answers, held);
+  const known = (await la.evaluate(() => window.spare.levelList?.key ?? null))?.split('/') ?? [];
+  check(
+    known.includes('interiors-model') && !known.includes('arch-model'),
+    `the Arch model's levels come once the Interiors model's are known, and the levels the page knows stay the Interiors model's (${known.join('/')})`,
+  );
+} finally {
+  await laLevels.drop();
+}
+
+// 3b. Back on the Arch model after other things were open: what the page had read of it (the selected
+// wall's parameters, its category's types, the wall types) is read again, not left waiting on a read
+// long over (core/state.js: a read is kept under a key that names the opening it was asked in).
 await laOpenModel(la, 'arch-model');
 await la.evaluate(() => select('W-101'));
 const laParamsAgain = await la
@@ -11837,16 +11990,38 @@ const laTypeListAgain = await la
 check(laTypeListAgain, "and so are its category's types");
 await la.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
 await la.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
-const laWallTypesAgain = await la
-  .waitForFunction(() => window.spare.wallTypes?.key.startsWith('arch-model/'), null, { timeout: 15000 })
-  .then(() => true, () => false);
-check(laWallTypesAgain, 'and so are the wall types');
+check(await laNamesModel(la, 'wallTypes.key', 'arch-model'), 'and so are the wall types');
+await la.keyboard.press('Escape');
+
+// 3b2. One wall's parameters held, another wall selected and its own shown; then the first's come:
+// the second's stay shown (core/state.js, readInBackground keeps an answer only while its mark still
+// names it). A new opening, so that neither wall's parameters are in hand.
+await laOpenPackage(la);
+await laOpenModel(la, 'arch-model');
+const laOther = await la.evaluate(
+  () => [...window.spare.elements.values()].find((piece) => piece.el.kind === 'wall' && piece.el.id !== 'W-101')?.el.id ?? null,
+);
+check(Boolean(laOther), `a second wall is drawn beside W-101 (${laOther})`);
+const laFirst = await laHold(la, '**/models/arch-model/parameters/W-101');
+try {
+  await la.evaluate(() => select('W-101'));
+  await until(async () => laFirst.asked(), (n) => n >= 1, "W-101's parameters are asked for");
+  await la.evaluate((id) => select(id), laOther);
+  await la.waitForFunction((id) => window.spare.params?.view.element === id, laOther, { timeout: 15000 });
+  const answers = await laAnswers(la, 'parameters/W-101');
+  laFirst.release();
+  await laAnswered(la, 'parameters/W-101', answers);
+  const shown = await la.evaluate(() => window.spare.params?.view.element ?? null);
+  check(shown === laOther, `W-101's parameters come once ${laOther} is selected and shown, and ${laOther}'s stay shown (${shown})`);
+} finally {
+  await laFirst.drop();
+}
 await la.keyboard.press('Escape');
 
 // 3c. A tool's types, read when its palette is drawn and again by the gesture that draws with them,
-// both held, and a package opened before they come: neither answer is kept, the read is not left
-// marked as on its way, and nothing is drawn or said; back on the Arch model the tool reads them
-// again (core/state.js, readInBackground; each tool's types read now). A straight layered wall in
+// both held, and a package opened before they come: neither answer is kept, and nothing is drawn or
+// said; back on the Arch model the tool reads them again, its mark naming an opening that is over
+// (core/state.js, readInBackground; each tool's types read now). A straight layered wall in
 // view takes the curtain wall tool's embedding click.
 const laHostAt = () =>
   la.evaluate(() => {
@@ -11918,7 +12093,6 @@ for (const { tool, mode, what, gesture } of laCases) {
         counter: window.spare.counter,
         toast: document.getElementById('toast-m')?.textContent ?? '',
         kept: window.spare[`${t}Types`]?.key ?? null,
-        loading: window.spare[`${t}TypesLoading`] ?? null,
       }),
       tool,
     );
@@ -11926,7 +12100,7 @@ for (const { tool, mode, what, gesture } of laCases) {
       after.counter === before.counter && after.toast === before.toast,
       `${what}: its ${tool} types come once a package is open, and nothing is drawn or said (${after.counter - before.counter} edits; it says "${after.toast}")`,
     );
-    check(after.kept === null && after.loading === null, `and the Arch model's ${tool} types are neither kept nor left marked as on their way (${after.kept}, ${after.loading})`);
+    check(after.kept === null, `and the Arch model's ${tool} types are not kept (${after.kept})`);
   } finally {
     await hold.drop();
   }
@@ -11936,10 +12110,65 @@ await laOpenModel(la, 'arch-model');
 await la.evaluate(() => { window.spare.curtainTool.mode = 'draw'; });
 for (const tool of ['wall', 'ceiling', 'curtain', 'floor', 'roof']) {
   await la.click(`#ribbon [data-act="dtool"][data-a="architecture:${tool}"]`);
-  const again = await la
-    .waitForFunction((t) => window.spare[`${t}Types`]?.key.startsWith('arch-model/'), tool, { timeout: 15000 })
-    .then(() => true, () => false);
-  check(again, `back on the Arch model, the ${tool} tool reads the model's ${tool} types again and has them`);
+  check(await laNamesModel(la, `${tool}Types.key`, 'arch-model'), `back on the Arch model, the ${tool} tool reads the model's ${tool} types again and has them`);
+  await la.keyboard.press('Escape');
+}
+
+// 3c2. The same gestures, but the Arch model opened again (after a package) before their types come:
+// what was asked in the earlier opening is not drawn into the new one, though it is the same model
+// (each tool's types read now compares the opening, core/open.js's counter, not the model).
+for (const { tool, mode, what, gesture } of laCases) {
+  const path = `arch-model/${tool}-types`;
+  const hold = await laHold(la, `**/models/${path}`);
+  try {
+    await laOpenModel(la, 'arch-model');
+    if (mode) await la.evaluate((m) => { window.spare.curtainTool.mode = m; }, mode);
+    await la.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
+    await la.click(`#ribbon [data-act="dtool"][data-a="architecture:${tool}"]`);
+    await until(async () => hold.asked(), (n) => n >= 1, `the ${tool} tool asks for the Arch model's ${tool} types`);
+    await gesture();
+    await until(async () => hold.asked(), (n) => n >= 2, `${what} asks for them itself, to draw with`);
+    await laOpenPackage(la);
+    await laOpenModel(la, 'arch-model');
+    const before = await la.evaluate(() => ({ counter: window.spare.counter, toast: document.getElementById('toast-m')?.textContent ?? '' }));
+    const answers = await laAnswers(la, path);
+    const held = hold.asked();
+    hold.release();
+    await laAnswered(la, path, answers, held);
+    const after = await la.evaluate(() => ({ counter: window.spare.counter, toast: document.getElementById('toast-m')?.textContent ?? '' }));
+    check(
+      after.counter === before.counter && after.toast === before.toast,
+      `${what}, the Arch model opened again before its ${tool} types came: nothing is drawn or said in the new opening (${after.counter - before.counter} edits; it says "${after.toast}")`,
+    );
+  } finally {
+    await hold.drop();
+  }
+  await la.keyboard.press('Escape');
+}
+await la.evaluate(() => { window.spare.curtainTool.mode = 'draw'; });
+
+// 3c3. A floor's and a roof's sketch, closed but not yet made, and the Arch model left for a package
+// and opened again: the sketch is gone, and Enter in the new opening makes nothing of it
+// (tools/architecture/floor.js, forgotten with the model; the roof tool draws on the same sketch).
+for (const tool of ['floor', 'roof']) {
+  await la.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
+  await la.click(`#ribbon [data-act="dtool"][data-a="architecture:${tool}"]`);
+  check(await laHasOpen(la, `${tool}Types.key`), `the ${tool} tool has the Arch model's ${tool} types`);
+  for (const [x, y] of [[6000, 5000], [9000, 5000], [9000, 7000], [6000, 5000]]) await laClick(la, x, y);
+  const ready = await la.locator('#hint').textContent();
+  check(ready.includes('Enter to make'), `the ${tool} sketch is closed, ready to be made (the hint says "${ready}")`);
+  // The tool stays chosen (choosing it again would drop the sketch itself).
+  await laOpenPackage(la);
+  await laOpenModel(la, 'arch-model');
+  check(await la.evaluate((t) => S.tool === t, tool), `the ${tool} tool is still the one in use`);
+  check(await laHasOpen(la, `${tool}Types.key`), `opened again, the ${tool} tool has the Arch model's ${tool} types`);
+  const hint = await la.locator('#hint').textContent();
+  check(!hint.includes('Enter to make'), `the ${tool} sketch of the earlier opening is gone (the hint says "${hint}")`);
+  await la.evaluate(() => document.activeElement?.blur());
+  const before = await la.evaluate(() => window.spare.counter);
+  await la.keyboard.press('Enter');
+  const after = await la.evaluate(() => window.spare.counter);
+  check(after === before, `and Enter makes nothing of it (${after - before} edits)`);
   await la.keyboard.press('Escape');
 }
 
@@ -11964,6 +12193,87 @@ for (const [kind, what] of [['grid', 'its grids'], ['workshop.part', "Workshop's
     await hold.drop();
   }
 }
+
+// 3e. A read that fails frees its mark, so the next use asks again and no tool is left loading: the wall
+// types the wall tool reads, and the library the family tool lists, each held and then failed, in a new
+// opening; the tool chosen again reads them again and has them (core/state.js, readInBackground;
+// tools/architecture/family.js, which reads the library through it). There is no retry of its own.
+for (const [tool, path, kept] of [['wall', 'wall-types', 'wallTypes'], ['family', 'families', 'library']]) {
+  const fail = await laHoldFirst(la, `**/models/arch-model/${path}`, { status: 404 });
+  try {
+    await laOpenModel(la, 'arch-model');
+    await la.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
+    await la.click(`#ribbon [data-act="dtool"][data-a="architecture:${tool}"]`);
+    await until(async () => fail.asked(), (n) => n >= 1, `the ${tool} tool asks for the Arch model's ${path}`);
+    const answers = await laAnswers(la, `arch-model/${path}`);
+    fail.release();
+    await laAnswered(la, `arch-model/${path}`, answers);
+    await la.keyboard.press('Escape');
+    await la.click(`#ribbon [data-act="dtool"][data-a="architecture:${tool}"]`);
+    await until(async () => fail.asked(), (n) => n >= 2, `the read failed, and the ${tool} tool chosen again asks again`);
+    check(await laHasOpen(la, `${kept}.key`), `and has them: it is not left loading (${fail.asked()} asks)`);
+  } finally {
+    await fail.drop();
+  }
+  await la.keyboard.press('Escape');
+}
+// The library's read held in one opening, and the Arch model opened again before it comes: the new
+// opening reads the library itself, and the earlier answer (changed here to an empty list, so that it
+// shows) is not put over it.
+const laLibrary = await laHoldFirst(la, '**/models/arch-model/families', { json: () => [] });
+try {
+  await laOpenModel(la, 'arch-model');
+  await la.click('#ribbon [data-act="dtool"][data-a="architecture:family"]');
+  await until(async () => laLibrary.asked(), (n) => n >= 1, 'the family tool asks for the library');
+  await la.keyboard.press('Escape');
+  await laOpenPackage(la);
+  await laOpenModel(la, 'arch-model');
+  await la.click('#ribbon [data-act="dtool"][data-a="architecture:family"]');
+  await until(async () => laLibrary.asked(), (n) => n >= 2, 'opened again, the Arch model reads the library itself');
+  check(await laHasOpen(la, 'library.key'), 'and has it');
+  const answers = await laAnswers(la, 'arch-model/families');
+  laLibrary.release();
+  await laAnswered(la, 'arch-model/families', answers);
+  const now = await la.evaluate(() => window.spare.library?.list.length ?? null);
+  check(now > 0 && (await laOfOpen(la, 'library.key')), `the earlier opening's answer comes after, and the library listed stays the new opening's (${now} families)`);
+} finally {
+  await laLibrary.drop();
+}
+await la.keyboard.press('Escape');
+
+// 3g. The area schemes the browser lists and the next number the room tool offers, read in one opening
+// of the Arch model and held in the next: until the next opening's come, neither is given from the
+// earlier one (tools/architecture/area.js, room.js).
+// What the room tool and the browser show, read off the page.
+const laOffered = () =>
+  la.evaluate(() => {
+    const browser = document.querySelector('#browser');
+    return {
+      number: document.querySelector('#pv-side [data-key="room-tool-number"]')?.value ?? null,
+      schemes: Boolean(browser?.querySelector('[data-key="new-areaplan-scheme"]')) || Boolean(browser?.textContent.includes('Add an area scheme to make an area plan.')),
+    };
+  });
+await laOpenModel(la, 'arch-model');
+await la.click('#ribbon [data-act="dtool"][data-a="architecture:room"]');
+const laFirstOffered = await until(laOffered, (now) => now.number && now.schemes, 'the room tool offers the next number, and the browser lists the area schemes');
+check(Boolean(laFirstOffered), `in this opening the room tool offers ${laFirstOffered?.number}`);
+await la.keyboard.press('Escape');
+await laOpenPackage(la);
+const laRooms = await laHold(la, '**/models/arch-model/rooms');
+const laAreas = await laHold(la, '**/models/arch-model/areas');
+try {
+  await laOpenModel(la, 'arch-model');
+  await la.click('#ribbon [data-act="dtool"][data-a="architecture:room"]');
+  await until(async () => laRooms.asked(), (n) => n >= 1, 'the room tool asks for the next number again');
+  await until(async () => laAreas.asked(), (n) => n >= 1, 'the browser asks for the area schemes again');
+  const shown = await laOffered();
+  check(shown.number === '', `while the new opening's number is held, the room tool offers none from the earlier one ("${shown.number}")`);
+  check(!shown.schemes, "and the browser lists no area schemes of the earlier opening: it waits for the new one's");
+} finally {
+  await laRooms.drop();
+  await laAreas.drop();
+}
+await la.keyboard.press('Escape');
 await la.context().close();
 
 // 4. Anna's move of a wall Ben is working on is turned back, and her page asks for the wall's last
@@ -12001,6 +12311,40 @@ try {
 }
 await ben.evaluate(() => window.spare.edit('element.release', { element: 'LA-W' }));
 await ben.waitForFunction(() => window.spare.pending.length === 0);
+
+// 4b. Anna's change of a Workshop part Ben is working on is turned back, and her page asks for the
+// part's last record; she opens a package before it comes. The record, when it comes, changes nothing
+// there, and Workshop is told of no turned-back change in the package (tools/workshop/elements.js).
+const laPart = await anna.evaluate(() => window.spare.workshop.elements().find((el) => el.kind === 'workshop.part') ?? null);
+check(Boolean(laPart), `the Arch model holds a Workshop part (${laPart?.id})`);
+await ben.evaluate((id) => window.spare.edit('element.claim', { element: id }), laPart.id);
+await ben.waitForFunction(() => window.spare.pending.length === 0);
+await anna.waitForFunction((id) => window.spare.claims.get(id)?.person === 'ben', laPart.id);
+await anna.evaluate(() => {
+  const c = window.spare;
+  c.laTurnedBack = [];
+  c.laStopListening = c.workshop.subscribe((why) => {
+    if (why.turnedBack) c.laTurnedBack.push(why.turnedBack);
+  });
+});
+const laPartRecord = await laHold(anna, '**/models/arch-model/record/*');
+try {
+  await anna.evaluate((part) => window.spare.workshop.set(part.id, part.name, part.recipe), laPart);
+  await until(async () => laPartRecord.asked(), (n) => n >= 1, "Anna's change of the part is turned back, and her page asks for its last record");
+  await laOpenPackage(anna);
+  const path = laPartRecord.path();
+  const answers = await laAnswers(anna, path);
+  laPartRecord.release();
+  await laAnswered(anna, path, answers);
+  const told = await anna.evaluate(() => window.spare.laTurnedBack);
+  check(told.length === 0, `the record comes once a package is open, and Workshop is told of no turned-back change there (${told.join(' ')})`);
+} finally {
+  await laPartRecord.drop();
+  await anna.evaluate(() => window.spare.laStopListening());
+}
+await ben.evaluate((id) => window.spare.edit('element.release', { element: id }), laPart.id);
+await ben.waitForFunction(() => window.spare.pending.length === 0);
+await laOpenModel(anna, 'arch-model');
 
 // 5. Dan between his two hubs. A hub's read held while he goes back to the other; then a project's
 // read held the same way; then his model's opening held at its claims while he leaves for the other
@@ -12086,6 +12430,15 @@ try {
   await laProject.drop();
 }
 
+// His model's opening held at its claims while he leaves for Company 1. The model holds a claim of his,
+// set up here, so that its claims, if kept, would show; and by the time they come he has gone on to
+// the project's files, so that the overtaken opening, if it went on, would take him back to the plan
+// (core/hub.js, openProject once its model has opened).
+const laClaimed = await dan.evaluate(() => [...window.spare.elements.keys()].sort()[0] ?? null);
+check(Boolean(laClaimed), `Dan's model has an element for him to claim (${laClaimed})`);
+await dan.evaluate((id) => window.spare.edit('element.claim', { element: id }), laClaimed);
+await dan.waitForFunction(() => window.spare.pending.length === 0);
+await dan.waitForFunction((id) => window.spare.claims.get(id)?.person === 'dan', laClaimed);
 await laDanTo('company-1');
 await laDanOn('example-1', null);
 const laClaims = await laHold(dan, '**/models/structure-model/claims');
@@ -12094,6 +12447,8 @@ try {
   await until(async () => laClaims.asked(), (n) => n >= 1, "Dan's model, opening in Company 2, asks for its claims");
   await laDanTo('company-1');
   await laDanOn('example-1', null);
+  await dan.evaluate(() => go('files'));
+  await dan.waitForFunction(() => S.screen === 'files');
   const answers = await laAnswers(dan, 'structure-model/claims');
   laClaims.release();
   await laAnswered(dan, 'structure-model/claims', answers);
@@ -12102,12 +12457,78 @@ try {
     now.project === 'example-1' && now.model === null && now.claims === 0,
     `his model's claims come once he is in Company 1, and the opening they were for goes no further (${JSON.stringify(now)})`,
   );
+  const shown = await dan.evaluate(() => ({ screen: S.screen, hash: location.hash }));
+  check(shown.hash === '#files', `and he stays on the project's files, not taken back to the plan (${JSON.stringify(shown)})`);
 } finally {
   await laClaims.drop();
 }
+
+// His project's read held while he goes to Company 1 and back, so that the same project is opened again.
+// The first read's answer (changed here, so that it shows if taken) comes last and is not taken: it was
+// asked for an opening that is over (core/hub.js, refreshProject).
+const laAgain = await laHoldFirst(dan, '**/api/projects/example-1-bridged', {
+  json: (data) => ({ ...data, project: { ...data.project, name: 'An answer for an opening that is over' } }),
+});
+try {
+  await dan.locator('#stack-hub').selectOption('company-2');
+  await until(async () => laAgain.asked(), (n) => n >= 1, "Dan's switch to Company 2 opens his project, and asks for it");
+  await laDanTo('company-1');
+  await laDanOn('example-1', null);
+  await laDanTo('company-2');
+  await laDanOn('example-1-bridged', 'structure-model');
+  await laKeepSocket();
+  const answers = await laAnswers(dan, 'projects/example-1-bridged');
+  laAgain.release();
+  await laAnswered(dan, 'projects/example-1-bridged', answers);
+  const now = await laDanNow();
+  check(
+    now.data === 'Example model 1 (bridged)' && now.shown === now.data && now.model === 'structure-model' && now.connection,
+    `the first opening's answer comes once he has opened his project again, and is not taken (${JSON.stringify(now)})`,
+  );
+} finally {
+  await laAgain.drop();
+}
+
+// A project's read held while he goes to a hub with no projects (Company 2's answer changed here to list
+// none: no one in the seed has such a hub). The project's answer, when it comes, opens nothing: the page
+// holds no project, no connection and no model (core/hub.js, closing a project moves its openings on).
+const laPending = await laHold(dan, '**/api/projects/example-1');
+const laNoProjects = async (route) => {
+  const response = await route.fetch();
+  const hub = await response.json();
+  await route.fulfill({ response, json: { ...hub, projects: [] } });
+};
+try {
+  await dan.locator('#stack-hub').selectOption('company-1');
+  await until(async () => laPending.asked(), (n) => n >= 1, "Dan's switch to Company 1 opens its project, and asks for it");
+  await dan.route('**/api/hubs/company-2', laNoProjects);
+  await laDanTo('company-2');
+  await dan.waitForFunction(() => window.spare.hub?.id === 'company-2' && window.spare.project === null);
+  const answers = await laAnswers(dan, 'projects/example-1');
+  laPending.release();
+  await laAnswered(dan, 'projects/example-1', answers);
+  const now = await dan.evaluate(() => ({
+    hub: window.spare.hub?.name,
+    project: window.spare.project,
+    data: Boolean(window.spare.data),
+    socket: Boolean(window.spare.socket),
+    model: window.spare.model?.id ?? null,
+  }));
+  check(
+    now.hub === 'Company 2' && now.project === null && !now.data && !now.socket && now.model === null,
+    `Example model 1's answer comes once Dan is in a hub with no projects, and opens nothing there (${JSON.stringify(now)})`,
+  );
+} finally {
+  await dan.unroute('**/api/hubs/company-2', laNoProjects);
+  await laPending.drop();
+}
+await laDanTo('company-1');
+await laDanOn('example-1', null);
 await laDanTo('company-2');
 await laDanOn('example-1-bridged', 'structure-model');
 pass('and back in Company 2 his model opens to the end');
+await dan.evaluate((id) => window.spare.edit('element.release', { element: id }), laClaimed);
+await dan.waitForFunction(() => window.spare.pending.length === 0);
 }
 await browser.close();
 console.log('\nThe browser checks passed.');

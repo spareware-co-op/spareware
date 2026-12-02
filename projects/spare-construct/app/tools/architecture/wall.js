@@ -2,7 +2,7 @@
 
 import { provide } from '../../core/late.js';
 import { register } from '../../core/registry.js';
-import { C, api, levelOf, modelUrl, readInBackground, say } from '../../core/state.js';
+import { C, api, levelOf, modelUrl, ofOpen, openKey, readInBackground, say } from '../../core/state.js';
 import { ARC, LAYERED, STEPS_PER_MM, arcOf, around, lineOf, onArc, storedMm } from '../../core/shapes.js';
 import { refreshSide } from '../../core/parameters.js';
 import { canEdit, capital, manage, newId, problem } from '../../core/problems.js';
@@ -37,8 +37,7 @@ C.madeDefaults = null; // the model the default wall types were sent for
 /** The open model's wall types, materials and defaults; null until they have come. */
 function wallTypes() {
   if (!C.model) return null;
-  const model = C.model.id;
-  const key = `${model}/${C.paramsEpoch}`;
+  const key = `${openKey()}/${C.paramsEpoch}`;
   if (C.wallTypes?.key !== key && C.wallTypesLoading !== key) {
     readInBackground('wall-types', 'wallTypesLoading', key, (view) => {
       C.wallTypes = { key, view };
@@ -46,7 +45,7 @@ function wallTypes() {
       queueDraw();
     });
   }
-  return C.wallTypes?.key.startsWith(`${model}/`) ? C.wallTypes.view : null;
+  return ofOpen(C.wallTypes?.key) ? C.wallTypes.view : null;
 }
 
 /** A material's colour where a view cuts it (`cut`) or seen beyond (`surface`); null for a material not listed. */
@@ -255,10 +254,10 @@ CHG.stackwallshape = (select) => {
 async function wallTypesNow() {
   const view = wallTypes();
   if (view) return view;
-  const model = C.model.id;
-  const fresh = await api(`${modelUrl(model)}/wall-types`);
-  if (C.model?.id !== model) return null; // the left model's: neither kept nor drawn with
-  C.wallTypes = { key: `${model}/${C.paramsEpoch}`, view: fresh };
+  const open = openKey();
+  const fresh = await api(`${modelUrl(C.model.id)}/wall-types`);
+  if (openKey() !== open) return null; // what was open when they were asked was left, even if opened again since: neither kept nor drawn with
+  C.wallTypes = { key: `${open}/${C.paramsEpoch}`, view: fresh };
   return fresh;
 }
 

@@ -1,7 +1,7 @@
 // The side panel host's own rows: an element's parameters and its type, in the properties palette.
 
 import { late } from './late.js';
-import { C, readInBackground } from './state.js';
+import { C, ofOpen, openKey, readInBackground } from './state.js';
 import { edit } from './channel.js';
 import { canEdit, manage, problem } from './problems.js';
 import { redraw } from './dialogs.js';
@@ -33,14 +33,14 @@ C.edit = edit; // the browser test defines parameters through the page's own edi
 
 function paramsFor(piece) {
   if (!C.model) return null;
-  const key = `${C.model.id}/${piece.el.id}/${piece.hash}/${C.paramsEpoch}/${late.isRoom(piece.el) || late.isArea(piece.el) ? (piece.fill?.head ?? 0) : ''}`;
+  const key = `${openKey()}/${piece.el.id}/${piece.hash}/${C.paramsEpoch}/${late.isRoom(piece.el) || late.isArea(piece.el) ? (piece.fill?.head ?? 0) : ''}`;
   if (C.params?.key !== key && C.paramsLoading !== key) {
     readInBackground(`parameters/${piece.el.id}`, 'paramsLoading', key, (view) => {
       C.params = { key, view };
       refreshSide();
     });
   }
-  return C.params?.view.element === piece.el.id ? C.params.view : null;
+  return ofOpen(C.params?.key) && C.params.view.element === piece.el.id ? C.params.view : null;
 }
 
 function parametersTable(view) {
@@ -87,14 +87,14 @@ ACT.stackdelete = () => {
 
 function typesOfCategory(category) {
   if (!C.model || !category) return null;
-  const key = `${C.model.id}/${category.id}/${C.paramsEpoch}`;
+  const key = `${openKey()}/${category.id}/${C.paramsEpoch}`;
   if (C.typeList?.key !== key && C.typeListLoading !== key) {
     readInBackground(`types?category=${category.id}`, 'typeListLoading', key, (view) => {
       C.typeList = { key, view };
       refreshSide();
     });
   }
-  return C.typeList?.view.category?.id === category.id ? C.typeList.view : null;
+  return ofOpen(C.typeList?.key) && C.typeList.view.category?.id === category.id ? C.typeList.view : null;
 }
 
 function typeCell(view) {

@@ -2,7 +2,7 @@
 
 import { provide } from '../../core/late.js';
 import { register } from '../../core/registry.js';
-import { C, levelIdOf, levelOf, readInBackground, say } from '../../core/state.js';
+import { C, levelIdOf, levelOf, ofOpen, openKey, readInBackground, say } from '../../core/state.js';
 import { fillAgain, nearestMm, storedMm } from '../../core/shapes.js';
 import { WORDS } from '../../core/channel.js';
 import { STEP_WORDS, UNDOING } from '../../core/undo.js';
@@ -50,15 +50,14 @@ C.roomNext = null; // { key, next }: the next free number the server offers
 /** The next free room number the server offers, once it has come; '' until then. */
 function nextRoomNumber() {
   if (!C.model) return '';
-  const model = C.model.id;
-  const key = `${model}/${C.head}`;
+  const key = `${openKey()}/${C.head}`;
   if (C.roomNext?.key !== key && C.roomNextLoading !== key) {
     readInBackground('rooms', 'roomNextLoading', key, (view) => {
       C.roomNext = { key, next: view.next_number };
       refreshSide();
     });
   }
-  return C.roomNext?.next ?? '';
+  return ofOpen(C.roomNext?.key) ? C.roomNext.next : ''; // the open model's, not one left
 }
 
 /** The upper limit the tool places to: a level's ID, or '' for a height. By default the level above the plan's. */

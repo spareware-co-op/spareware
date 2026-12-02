@@ -42,9 +42,6 @@ function forgetTheOpenModel() {
   C.links = [];
   C.steps = { undo: null, redo: null };
   C.params = C.typeList = C.manage = C.wallTypes = null;
-  // And their reads' marks (core/state.js, readInBackground): a mark kept with its answer gone would
-  // stop the same read being asked again, and the model opened again would never show them.
-  C.paramsLoading = C.typeListLoading = C.wallTypesLoading = null;
   C.views = C.openView = C.drawn = C.templates = null;
   C.schedules = C.sched = C.scheduleCategories = null;
   clearTimeout(C.schedulesTimer);
@@ -60,17 +57,18 @@ function forgetTheOpenModel() {
   late.workshopChanged({});
 }
 
-let opening = 0; // which opening is the latest: an earlier one still loading stops where it is
+// Which opening is the latest is C.opening (core/state.js): an earlier one still loading stops where
+// it is, and what the page reads of the open model is kept under a key that names its opening.
 
 /** The project is closed: an opening of one of its models still loading stops where it is. */
 function stopOpening() {
-  opening += 1;
+  C.opening += 1;
 }
 
 async function openModel(team, model) {
-  const mine = (opening += 1);
+  const mine = (C.opening += 1);
   const builder = await builderFor(model);
-  if (mine !== opening) return;
+  if (mine !== C.opening) return;
   forgetTheOpenModel();
   C.model = model;
   C.team = team;
@@ -84,8 +82,8 @@ async function openModel(team, model) {
   // went on to load and run (its tools' opening, reading whichever model is open by then) would be
   // done for the model that is open now, a second time.
   await loadPieces();
-  if (mine !== opening) return;
-  const still = () => mine === opening;
+  if (mine !== C.opening) return;
+  const still = () => mine === C.opening;
   await loadClaims(still);
   if (!still()) return;
   await loadLinks(still);
@@ -93,18 +91,18 @@ async function openModel(team, model) {
   for (const entry of entries('models')) {
     if (!entry.open) continue;
     await entry.open(model); // in order, each awaited (register.models)
-    if (mine !== opening) return;
+    if (mine !== C.opening) return;
   }
 }
 
 async function openPackage(team, folder, id) {
-  const mine = (opening += 1);
+  const mine = (C.opening += 1);
   forgetTheOpenModel();
   C.model = null;
   C.readOnly = true;
   C.viewing = false;
   const file = await api(fileUrl(team, folder, id));
-  if (mine !== opening) return; // a model or another package was opened while this one came: nothing of it is kept
+  if (mine !== C.opening) return; // a model or another package was opened while this one came: nothing of it is kept
   showPackage(file);
   C.file = file;
   for (const piece of file.elements) {

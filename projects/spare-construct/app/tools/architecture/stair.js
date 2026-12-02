@@ -1,7 +1,7 @@
 // Tool: the stair tool, a stair in the plan and the properties palette.
 
 import { register } from '../../core/registry.js';
-import { C, levelIdOf, levelOf, readInBackground } from '../../core/state.js';
+import { C, levelIdOf, levelOf, ofOpen, openKey, readInBackground } from '../../core/state.js';
 import { boot } from '../../core/hub.js';
 import { STEPS_PER_MM, around, outlineOf, steps, storedMm } from '../../core/shapes.js';
 import { WORDS } from '../../core/channel.js';
@@ -68,8 +68,7 @@ C.stairsEpoch = 0; // goes up when an entry may change what `/stairs` says
 /** The open model's stairs as the server reads them (its categories, plan cuts and each stair's layout); null until they have come. */
 function stairsView() {
   if (!C.model) return null;
-  const model = C.model.id;
-  const key = `${model}/${C.paramsEpoch}/${C.stairsEpoch}`;
+  const key = `${openKey()}/${C.paramsEpoch}/${C.stairsEpoch}`;
   if (C.stairsView?.key !== key && C.stairsLoading !== key) {
     readInBackground('stairs', 'stairsLoading', key, (view) => {
       C.stairsView = { key, view };
@@ -77,7 +76,7 @@ function stairsView() {
       queueDraw();
     });
   }
-  return C.stairsView?.key.startsWith(`${model}/`) ? C.stairsView.view : null;
+  return ofOpen(C.stairsView?.key) ? C.stairsView.view : null;
 }
 
 /** An entry arrived for the open model: what a stair's layout, or where a plan cuts it, may now be. */
