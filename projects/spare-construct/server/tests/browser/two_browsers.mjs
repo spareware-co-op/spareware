@@ -10596,6 +10596,16 @@ const sgPick = async (page) => {
   await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
   await page.waitForSelector('#pv-side [data-glazing-grid="glazing-1200"]');
 };
+// The roof and its type were Anna's edits, so they are hers for 30 s and the server would turn Ben
+// away ("Anna is working on this"): she lets go of the roof the way a person does, picking it and
+// clicking off it, and Ben waits until his page holds neither as hers.
+await sgPick(anna);
+await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+await ben.waitForFunction(
+  (ids) => ids.every((id) => window.spare.claims.get(id)?.person !== 'anna'),
+  [sgId, 'glazing-1200'],
+  { timeout: 60000 },
+);
 await sgPick(ben);
 check(
   (await ben.locator('#pv-side input[data-key="glazing-vertical"]').inputValue()) === '1200 mm' &&
