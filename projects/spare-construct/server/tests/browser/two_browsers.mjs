@@ -10826,6 +10826,7 @@ await ajFresh.context().close();
 pass('a fresh load builds the joined wall at an angle, its door and its window as the server does');
 
 console.log('\n   A read of the warnings that never answers, or fails, is asked again');
+// Covers: app/tools/project/warnings.js crates/construct-warnings/ crates/construct-api/src/cloud/warnings.rs
 {
 // A read that hangs is given up after the page's limit and asked again about a second later; a read
 // that fails is asked once more and then left until the next entry, never in a loop; a read on its
