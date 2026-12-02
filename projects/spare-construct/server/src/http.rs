@@ -1,7 +1,7 @@
 //! The web layer: pages and the JSON API, nothing else. Each handler turns a request into one
 //! call on [`Service`], which holds every rule. There is no store in reach here.
 
-use crate::service::{Refusal, Service, View};
+use crate::service::{FilledView, Refusal, Service, View};
 use crate::settings::Settings;
 use crate::ws;
 use axum::extract::{FromRequestParts, Path, Query, State};
@@ -1098,16 +1098,30 @@ async fn warnings(
     ))
 }
 
+/// A page asks for the filling of every wall it holds when a wall changes, and an entry that deletes one
+/// may be ordered before its ask is read (a browser queues its asks, and sends some after the entry
+/// that deletes the element has been ordered). That is not a fault of the page or of the server, so
+/// the answer is not an error: `{ "gone": true }`, which the page takes as nothing to build. Anything
+/// else that is refused stays a refusal.
+fn filling(answer: Result<FilledView, Refusal>) -> Result<Value, Refusal> {
+    match answer {
+        Ok(view) => serde_json::to_value(view)
+            .map_err(|e| Refusal::Failed(kit_store::StoreError::Damaged(e.to_string()))),
+        Err(Refusal::NotFound) => Ok(json!({ "gone": true })),
+        Err(other) => Err(other),
+    }
+}
+
 async fn filled(
     State(app): State<Shared>,
     Me(person): Me,
     Path((project, model, element)): Path<(String, String, String)>,
 ) -> Result<impl IntoResponse, ApiError> {
-    Ok(Json(
-        app.service
-            .filled(&person, &id(&project)?, &id(&model)?, &id(&element)?)
-            .await?,
-    ))
+    let answer = app
+        .service
+        .filled(&person, &id(&project)?, &id(&model)?, &id(&element)?)
+        .await;
+    Ok(Json(filling(answer)?))
 }
 
 async fn view(
@@ -1283,4 +1297,52 @@ async fn add_link(
         )
         .await?;
     Ok(Json(json!({ "ok": true })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::filling;
+    use crate::service::{FilledView, Refusal};
+    use serde_json::json;
+
+    fn view() -> FilledView {
+        FilledView {
+            head: 7,
+            recipe: None,
+            failed: None,
+            cut_by: None,
+            room: None,
+            area: None,
+            curtain: None,
+            placement: None,
+            cut: None,
+        }
+    }
+
+    /// An element that is not there is an answer a page can take, not an error.
+    #[test]
+    fn an_element_that_is_not_there_answers_gone_and_not_an_error() {
+        assert_eq!(
+            filling(Err(Refusal::NotFound)).unwrap(),
+            json!({ "gone": true })
+        );
+    }
+
+    /// A filling is told as it was, and every other refusal is still a refusal.
+    #[test]
+    fn a_filling_is_told_as_it_is_and_other_refusals_stay_refusals() {
+        assert_eq!(filling(Ok(view())).unwrap(), json!({ "head": 7 }));
+        assert!(matches!(
+            filling(Err(Refusal::Refused("No.".to_owned()))),
+            Err(Refusal::Refused(_))
+        ));
+        assert!(matches!(
+            filling(Err(Refusal::SignIn)),
+            Err(Refusal::SignIn)
+        ));
+        assert!(matches!(
+            filling(Err(Refusal::Bad("Bad.".to_owned()))),
+            Err(Refusal::Bad(_))
+        ));
+    }
 }
