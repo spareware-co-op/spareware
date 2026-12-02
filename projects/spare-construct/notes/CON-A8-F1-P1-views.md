@@ -29,6 +29,7 @@ A drawing is made from a view of the model: a plan cut at some height, a section
 - **Levels cannot be deleted from under a range**, nor undone from under one: construct-levels' `tied_to` counts the range ties, and an undo that would leave a view on a missing level is turned back.
 - **Interim: phases.** A document stores no phases or options yet (the phases crate is values only), so a view's staging and phase settings are checked against the two phases every project starts with and no options. One function in the command file (`phases`, `options`) is replaced by the job that stores them.
 - **What a view shows is read by the server.** `GET .../views` and `GET .../views/<view>`. The shapes' boxes are in each element's own frame with its base's height kept beside them (the built row's `elevation`), so the listing lifts each box by that height before asking `list`; a model whose elements stand on different levels is therefore cut at the right height.
+- **A refused plan is asked for once.** The page keeps an answer of 400 to 499 to a view's plan request (a server built without the kernel says so in words) with the model, the view and the view's record, shows it in the plan pane, and asks again only when the view's record, a level, an undo or a redo, or the model changes; elements edited meanwhile do not change that answer. A failure that may pass (a lost connection, a server error) is not kept. The server's answer is unchanged: a 400 with its words naming the kernel.
 
 ## Why
 

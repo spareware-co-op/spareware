@@ -2517,6 +2517,10 @@ check(
   (await anna.locator('#browser [data-act="stackview"]').allTextContents()).join('|').includes('Level 2 plan'),
   "the browser lists the model's views, one plan for each level",
 );
+const planReads = (page, name) =>
+  page.evaluate((n) => { const id = window.spare.views.find((v) => v.name === n).id; return window.spare.asking.filter((a) => a.path === id + '/plan').length; }, name);
+const levelOneReadsBefore = await planReads(anna, 'Level 1 plan');
+const levelTwoReadsBefore = await planReads(anna, 'Level 2 plan');
 await anna.click(viewLeaf('Level 1 plan'));
 if (withKernel) {
   await anna.waitForSelector('#pv-canvas g.drawn path[data-material]', { state: 'attached' });
@@ -2561,6 +2565,38 @@ if (withKernel) {
   pass("Ben draws a wall and it reaches Anna's plan");
 }
 await shot(anna, 'anna-view-with-ben-wall');
+
+// A plan the server refuses is asked for once. On a server without the kernel Level 1's plan was
+// refused when Anna opened it, and Ben's wall has sent the log's entries to her page since: none of
+// them can change that answer, so her page keeps the refusal and shows it in words instead of asking
+// at every entry. Leaving for another plan and coming back asks nothing either; another plan's
+// own refusal is asked once. (A server on the kernel draws the plan, so there is nothing refused.)
+if (!withKernel) {
+  await anna.waitForTimeout(1000); // past the pause before a plan is asked for again
+  const readsOne = (await planReads(anna, 'Level 1 plan')) - levelOneReadsBefore;
+  check(
+    readsOne <= 1,
+    "a refused plan is asked for once, not again at each entry of the log (Ben's wall sent several): " + readsOne + ' read(s)',
+  );
+  const refusedWords = await anna.locator('#pv-canvas .stack-plan-note.bad').textContent();
+  await anna.click(viewLeaf('Level 2 plan'));
+  // Its refusal has come (the pane's old note is Level 1's until then), so there is one to keep.
+  await anna.waitForFunction(() => window.spare.drawn?.error && window.spare.drawn.view === window.spare.openView && window.spare.views.find((v) => v.id === window.spare.openView).name === 'Level 2 plan');
+  await anna.click(viewLeaf('Level 1 plan'));
+  await anna.click(viewLeaf('Level 2 plan'));
+  await anna.click(viewLeaf('Level 1 plan'));
+  await anna.waitForTimeout(1000);
+  const readsOneAfter = (await planReads(anna, 'Level 1 plan')) - levelOneReadsBefore;
+  const readsTwoAfter = (await planReads(anna, 'Level 2 plan')) - levelTwoReadsBefore;
+  check(
+    readsOneAfter === readsOne && readsTwoAfter <= 1,
+    'entering the plans again asks for nothing more: Level 1 ' + readsOneAfter + ' read(s) (was ' + readsOne + '), Level 2 ' + readsTwoAfter + ' (at most one), both refused',
+  );
+  check(
+    (await anna.locator('#pv-canvas .stack-plan-note.bad').textContent()) === refusedWords,
+    'and the plan pane still says, in the server’s words, that it cannot draw the plan',
+  );
+}
 
 // Anna makes a plan view; Ben's list shows it.
 await anna.locator('#browser [data-key="new-view-name"]').fill('Ground floor plan');

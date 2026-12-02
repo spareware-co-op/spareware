@@ -22,10 +22,32 @@ import { skippedWords } from './skipped.js';
 // `.dw.drawn` in connect.css), so a click still picks what it lands on and a wall drawn here or
 // by someone else shows in the server's picture when the model changes. The plan is asked for
 // again, after a short pause, whenever an edit changes the model or the view.
+//
+// A plan the server refuses (an answer of 400 to 499: this server was built without the kernel, a
+// view it cannot read) is not asked for again at every entry of the log. The refusal is kept, for
+// each view, with the model and the view's record it was given for, and shown in the plan pane in the
+// server's words; the plan is asked for again only when something that could change the answer
+// changes: the view's own record (renamed, a new range or crop), a level, an undo or
+// a redo, or another model. An element edited, drawn or deleted does not change what a server that
+// cannot draw plans says. A failure that may pass (a lost connection, a server error) is not kept:
+// the next entry asks again, once.
 
 C.viewsSeq = 0; // goes up with each read of the list, so an old answer is not kept
 C.planSeq = 0; // the same for the plan
 C.planTimer = null;
+C.planRefused = new Map(); // view id -> { model, record, words }: each plan the server refused, and for what
+
+/** A refusal that stands: 400 to 499, but not 408 or 429, and never a server error, which may pass. */
+const refusal = (error) => error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429;
+
+/** The record of a view as the list holds it: what a refusal was given for. */
+const recordOf = (view) => JSON.stringify(C.views?.find((v) => v.id === view) ?? null);
+
+/** The refusal still standing for the open view of this model, or null when the answer could differ. */
+function refusedNow() {
+  const kept = C.planRefused.get(C.openView);
+  return kept && kept.model === C.model?.id && kept.record === recordOf(C.openView) ? kept : null;
+}
 
 /** Reads the model's views, and drops the open one if it has gone. */
 async function loadViews() {
@@ -76,6 +98,7 @@ function leaveView() {
 
 /** An entry of the log arrived for the open model: what it changes of views and of the plan. */
 function viewsChanged(entry) {
+  if (/^level\.|^edit\.(undo|redo)$/.test(entry.cmd)) C.planRefused.clear(); // these could change what the server says of a plan
   if (/^view\.|^level\.|^edit\.(undo|redo)$/.test(entry.cmd)) loadViews();
   else if (!/^element\.(claim|release)$/.test(entry.cmd)) planChanged();
   if (!/^element[.](claim|release)$/.test(entry.cmd)) late.dimsChanged();
@@ -83,7 +106,7 @@ function viewsChanged(entry) {
 
 /** Asks for the open view's plan again, once the edits arriving together have all come. */
 function planChanged() {
-  if (!C.openView) return;
+  if (!C.openView || refusedNow()) return;
   clearTimeout(C.planTimer);
   C.planTimer = setTimeout(loadPlan, 150);
 }
@@ -101,12 +124,26 @@ async function loadPlan() {
     queueDraw();
     return;
   }
+  const kept = refusedNow();
+  if (kept) {
+    C.drawn = { view, error: kept.words };
+    queueDraw();
+    return;
+  }
+  const record = recordOf(view); // what the answer is for, as the view stands when it is asked
   let drawn;
+  let refused = false;
   try {
     const answer = await api(`${modelUrl(model)}/views/${encodeURIComponent(view)}/plan`);
     drawn = { view, svg: answer.svg, skipped: answer.skipped, through: answer.through };
   } catch (error) {
     drawn = { view, error: error.message };
+    refused = refusal(error);
+  }
+  // A refusal is kept even when the person has gone to another view since: it is still the answer.
+  if (C.model?.id === model) {
+    if (refused) C.planRefused.set(view, { model, words: drawn.error, record });
+    else C.planRefused.delete(view);
   }
   if (C.openView !== view || C.model?.id !== model || seq !== C.planSeq) return;
   C.drawn = drawn;
@@ -231,7 +268,7 @@ ACT.stacknewview = () => {
 
 // What this tool plugs into the core with (core/registry.js; note A96-tool-architecture.md).
 register.layers({ id: 'server-drawing', order: 20, under: () => drawnPlan(), note: () => planNote() });
-register.models({ id: 'views', order: 40, open: () => loadViews() });
+register.models({ id: 'views', order: 40, open: () => loadViews(), forget: () => C.planRefused.clear() });
 register.logs({ id: 'views', order: 10, entry: (entry) => viewsChanged(entry) });
 
 // What files loaded before this one use from it, bound once it has loaded.
