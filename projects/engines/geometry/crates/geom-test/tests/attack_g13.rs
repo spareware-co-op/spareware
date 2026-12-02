@@ -481,3 +481,21 @@ fn the_same_tree_gives_the_same_report() {
     assert_eq!(a.instances, b.instances);
     assert_eq!(a.edges, b.edges);
 }
+
+/// The check reads the kernel's crates and leaves out geom-solidcore, which the map reads too:
+/// its calls go into solidcore, whose source is not in this workspace.
+#[test]
+fn the_check_reads_the_kernel_crates_and_not_geom_solidcore() {
+    use geom_test::map::{SOLIDCORE_DIR, repo};
+    let root = repo::workspace_root().unwrap();
+    let read: BTreeSet<String> = geom_test::recursion::sources(&root)
+        .unwrap()
+        .into_iter()
+        .map(|s| s.folder)
+        .collect();
+    assert!(read.contains("projects/engines/geometry/crates/geom-bool"));
+    assert!(read.contains("projects/engines/crates/engine-geometry"));
+    assert!(!read.contains(SOLIDCORE_DIR));
+    let mapped = repo::read(&root).unwrap();
+    assert!(mapped.crates.iter().any(|c| c.folder == SOLIDCORE_DIR));
+}
