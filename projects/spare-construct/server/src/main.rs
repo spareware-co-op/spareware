@@ -146,6 +146,10 @@ async fn serve(app: Shared, kv: Tikv) -> Result<(), String> {
         .await
         .map_err(plain)?;
     println!("listening on {}", app.settings.bind);
+    // A store made before the display index existed has built rows and no index. Build it now,
+    // in the background and a project at a time: a big store, a busy project or a damaged row
+    // never delays or stops the server, and a project that lacks one answers that on its own route.
+    app.service.keep_display_indexes();
     axum::serve(listener, http::routes(app))
         .await
         .map_err(plain)

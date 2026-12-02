@@ -68,6 +68,10 @@ sha2 = "=0.11.0"                   # MIT OR Apache-2.0
 thiserror = "=2.0.21"              # MIT OR Apache-2.0
 time = "=0.3.55"                   # MIT OR Apache-2.0
 tokio = { version = "=1.54.1", features = ["full"] }  # MIT
+# A task that is aborted when its handle is dropped (src/scene_display.rs: the display index's
+# supervised builder), so aborting the supervisor stops the task it started too. Already in the
+# lock through axum and reqwest.
+tokio-util = { version = "=0.7.20", default-features = false, features = ["rt"] }  # MIT
 # Every request's ID, answered in x-request-id, and a span and a line for each request
 # (src/recent.rs).
 tower-http = { version = "=0.6.11", features = ["request-id", "trace"] }  # MIT
