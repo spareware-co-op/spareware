@@ -637,7 +637,7 @@ pub fn shape(roof: &Roof, layers: &Layers) -> Result<Shape, RoofError> {
 /// curtain grid (construct-curtain's `face`, CON-A4-F6-P2).
 ///
 /// # Errors
-/// As [`shape`].
+/// As [`shape`]; [`RoofError::EditedBottom`] for a roof whose top face is shape-edited.
 pub fn bottom_shape(roof: &Roof) -> Result<Shape, RoofError> {
     shape_of(roof, None)
 }
@@ -649,8 +649,12 @@ pub fn bottom_shape(roof: &Roof) -> Result<Shape, RoofError> {
 )]
 fn shape_of(roof: &Roof, layers: Option<&Layers>) -> Result<Shape, RoofError> {
     let plan = Plan::of(roof)?;
-    // A flat roof whose top face is shape-edited (piece A121) has its own working-out.
+    // A flat roof whose top face is shape-edited (piece A121) has its own working-out; its
+    // bottom face, bent with the top, is no set of planes to lay a grid on.
     if let Some(edits) = roof.edits() {
+        let Some(layers) = layers else {
+            return Err(RoofError::EditedBottom);
+        };
         return crate::edited::edited_shape(roof, plan, layers, edits);
     }
     let slope = match (&plan.sloped, &plan.solved) {
