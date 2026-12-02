@@ -2916,6 +2916,12 @@ async fn warnings_asked_together_agree_and_follow_an_edit() {
     };
     let room = "room.not_enclosed|R-900".to_owned();
 
+    // The shape keeper writes checkpoints into the log by itself, and each one moves the head; a
+    // list kept for a head is worked out again at the next, so each step below waits for the
+    // keeper to stop before it asks (a checkpoint that landed between two asks made the count
+    // one too many, on a busy computer).
+    quiet(&stack).await;
+
     // The first ask works the list out; a second at the same head is answered from it.
     let start = s.warnings_worked_out();
     let base = warning_identities(s, &project, &arch).await;
@@ -2935,6 +2941,7 @@ async fn warnings_asked_together_agree_and_follow_an_edit() {
     )
     .await;
     edit("element.delete", json!({ "element": "W-103" })).await;
+    quiet(&stack).await;
     let (one, two, three, four) = tokio::join!(
         s.warnings(&anna, &project, &arch),
         s.warnings(&anna, &project, &arch),
@@ -2967,12 +2974,14 @@ async fn warnings_asked_together_agree_and_follow_an_edit() {
 
     // An undo moves the head too: the wall is back and the room's warning leaves the next answer.
     edit("edit.undo", json!({})).await;
+    quiet(&stack).await;
     let undone = warning_identities(s, &project, &arch).await;
     assert!(!undone.contains(&room), "{undone:?}");
     assert_eq!(s.warnings_worked_out(), start + 4);
     assert_eq!(warning_identities(s, &project, &arch).await, undone);
     assert_eq!(s.warnings_worked_out(), start + 4);
     edit("edit.redo", json!({})).await;
+    quiet(&stack).await;
     assert_eq!(warning_identities(s, &project, &arch).await, open);
     assert_eq!(s.warnings_worked_out(), start + 5);
 }
