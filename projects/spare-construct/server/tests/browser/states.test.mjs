@@ -1,13 +1,16 @@
 // The tests of the saved states' rules: which a run may start from (sections.mjs's stateRefusal),
 // which the plan takes from GitHub (states.mjs's chooseStates, on made-up answers: no test calls
-// GitHub), and which a run that saves hands on (states.mjs's keepStates, on made-up folders).
+// GitHub), which a run that saves hands on (states.mjs's keepStates, on made-up folders), and what a
+// section's end keeps of the pages (sections.mjs's runSections, on a made-up test).
 // `node --test states.test.mjs`; the workflow's plan job runs them before it plans.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { stateRefusal } from './sections.mjs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { stateName, stateRefusal } from './sections.mjs';
 import { chooseStates, cli, keepStates } from './states.mjs';
 
 // 4. A carried state is taken only when the plan measured from the commit it was saved at.
@@ -194,4 +197,66 @@ test('a run that passed hands on every state the test can start from', () => {
 test('a run that never began keeps only the states before its start', () => {
   const at = folder(names.map((n) => [n, OLD]));
   assert.deepEqual(keepStates({ folder: at, names, state: 's2', started: path.join(at, 'never') }).kept, ['s0', 's1', 's2']);
+});
+
+// 8. The end of each section keeps the view each signed-in page shows. A run started after the
+// section that signs someone in, whose page no section it runs uses, never opens that page: the end
+// leaves it out (it threw there in run 46889146491). SECTIONS_UNDER_TEST=<path> runs this against
+// another copy of sections.mjs.
+
+test('a section ends, and keeps its state, without a page the started run never opened', () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const sections = pathToFileURL(path.resolve(here, process.env.SECTIONS_UNDER_TEST ?? './sections.mjs')).href;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sections-end-'));
+  try {
+    // A made-up test: the first section signs `viewer` in; the second never names that page.
+    const madeUp = path.join(dir, 'made_up.mjs');
+    fs.writeFileSync(
+      madeUp,
+      [
+        'if (!globalThis.__sectionsChild && (process.env.SAVE_SECTIONS || process.env.START_AT)) {',
+        `  await (await import(${JSON.stringify(sections)})).runSections(import.meta.url);`,
+        '  process.exit(0);',
+        '}',
+        "const signIn = async (who) => ({ who, isClosed: () => false, evaluate: async () => ({ openView: null, screen: 'plan', view: 'l1' }) });",
+        "console.log('\\nSign one person in');",
+        "const viewer = await signIn('viewer');",
+        'const count = 1;',
+        "console.log('\\nA later section');",
+        'const total = count + 1;',
+        "console.log('\\nThe browser checks passed');",
+        '',
+      ].join('\n'),
+    );
+    const states = path.join(dir, 'states');
+    const run = (more) =>
+      spawnSync(process.execPath, [madeUp], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          SAVE_SECTIONS: '1',
+          SECTION_STATES: states,
+          STACK_SAVE: `"${process.execPath}" -e 0`,
+          SECTION_CODE: 'abc123 default',
+          START_AT: '',
+          ONLY: '',
+          STOP_AT: '',
+          SECTIONS_PLAN: '',
+          SECTION_STATES_CARRIED: '',
+          SECTIONS_RESTORED: '',
+          ...more,
+        },
+      });
+    const pagesOf = (label) => JSON.parse(fs.readFileSync(path.join(states, stateName(label), 'pages.json'), 'utf8'));
+    // The whole test saves the state after each section, the viewer's view with it.
+    const whole = run({});
+    assert.equal(whole.status, 0, `${whole.stdout}${whole.stderr}`);
+    assert.deepEqual(pagesOf('Sign one person in'), { viewer: { openView: null, screen: 'plan', view: 'l1' } });
+    // Started at the later section, it never signs the viewer in, and still saves its state.
+    const later = run({ START_AT: 'A later section', SECTIONS_RESTORED: '1' });
+    assert.equal(later.status, 0, `${later.stdout}${later.stderr}`);
+    assert.deepEqual(pagesOf('A later section'), {});
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
