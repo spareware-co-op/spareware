@@ -615,7 +615,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ matrix.engine == 'default' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
-          key: sections-${{ matrix.engine }}-1d8e14b46dedccbb03572956e7c708782fef1b8f
+          # The pinned commit of solidcore (geom-solidcore's Cargo.toml), as the other kernel jobs.
+          key: sections-${{ matrix.engine }}-3d0121e9b7226b4e21c155d9d5d75572168618d9
           workspaces: |
             projects/spare-construct/server -> target
             projects/spare-construct/server/shapes-kernel -> target
