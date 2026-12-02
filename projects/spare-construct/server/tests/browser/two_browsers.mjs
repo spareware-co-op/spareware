@@ -10241,6 +10241,7 @@ await wm.context().close();
 }
 
 console.log('\n   Ceilings, shape-edited');
+// Covers: app/tools/architecture/ceiling.js app/tools/architecture/ceiling-shape.js app/tools/architecture/slab-shape.js crates/construct-slabs/ crates/construct-api/src/cloud/ceilings.rs crates/construct-api/src/cloud/ceilings/
 // Anna sketches a plain ceiling, 3 m by 1.8 m, of the first ceiling type, 2700 mm over its level, picks
 // it, and puts a point 100 mm up in the middle: a dome. Both plans draw the point with its height and the
 // creases the server's triangles make (four falls, so eight lines), and both browsers hold the body as it
@@ -10490,6 +10491,7 @@ console.log('\n   Ceilings, shape-edited');
 }
 
 console.log('\n   Roofs, flat and shape-edited');
+// Covers: app/tools/architecture/roof.js app/tools/architecture/roof-shape.js crates/construct-roofs/ crates/construct-api/src/cloud/roofs.rs crates/construct-api/src/cloud/roofs/ crates/construct-regen/src/roofs.rs crates/construct-regen/src/roof_plan.rs
 // Anna sketches a flat roof, 3 m by 1.8 m, of the Concrete 200, 100 insulation type (300 mm in all), 300
 // mm of overhang on every side; she picks it and puts a point 30 mm down in the middle: an outlet. Both
 // plans draw the point with its height and the creases of its four falls (eight lines), and both browsers
