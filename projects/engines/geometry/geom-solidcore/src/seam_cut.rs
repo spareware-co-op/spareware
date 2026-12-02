@@ -9,7 +9,8 @@
 //! of a result whose every region is void (its classification stage's defect, read in the
 //! kernel's own words, `session::take_failure_detail`), or an empty result an operand's vertex
 //! refutes. The named fault SC-9 (`tests/named-faults.json`) lists the window's distances and
-//! what each gives (`window`). `seam_cut_window_is_one_valid_solid` expects one valid solid at
+//! what each gives, natively (`window`) and in WebAssembly (`window_wasm32`), as the sweep
+//! measured them. `seam_cut_window_is_one_valid_solid` expects one valid solid at
 //! every listed distance and so fails, by design, while the fault stands;
 //! `seam_cut_window_gives_what_the_named_fault_lists` holds every distance to the list.
 //!
@@ -28,7 +29,7 @@
 //! Method: solidcore's own test of the cut, at the commit linked below (solidcore-ops,
 //! `tests/boolean.rs`), and its operations at the pin (decision 32.111,
 //! `projects/engines/geometry/architecture/32-decisions.md`, with its sweep of every distance
-//! from 1.9e-5 to 3.1e-5 in steps of 1e-7).
+//! from 1.9e-5 to 3.1e-5 in steps of 1e-7, natively and, run inside this crate, under wasmtime).
 //!
 //! Cost: one bar, one swept circle and one boolean per distance, about a second each
 //! unoptimised.
@@ -153,8 +154,15 @@ fn gives(d: f64, exact: f64) -> Result<&'static str, String> {
     }
 }
 
-/// SC-9's list: each distance of the window and what it gives.
+/// SC-9's list for the target the tests run on: each distance of the window and what it gives.
+/// The window is not quite the same natively and in WebAssembly (SC-9's `window` and
+/// `window_wasm32`): at 2.34e-5 the cut builds natively and is refused, void, in WebAssembly.
 fn window() -> Vec<(f64, String)> {
+    let key = if cfg!(target_arch = "wasm32") {
+        "window_wasm32"
+    } else {
+        "window"
+    };
     let named: serde_json::Value =
         serde_json::from_str(include_str!("../tests/named-faults.json")).unwrap();
     let sc9 = named["faults"]
@@ -163,9 +171,9 @@ fn window() -> Vec<(f64, String)> {
         .iter()
         .find(|f| f["test"] == "seam_cut::seam_cut_window_is_one_valid_solid")
         .expect("SC-9 is named");
-    sc9["window"]
+    sc9[key]
         .as_array()
-        .expect("SC-9's window")
+        .expect("SC-9's window for this target")
         .iter()
         .map(|w| (w[0].as_f64().unwrap(), w[1].as_str().unwrap().to_owned()))
         .collect()

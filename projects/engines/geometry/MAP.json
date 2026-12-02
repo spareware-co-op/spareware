@@ -16065,7 +16065,7 @@
         },
         {
           "cost": "one bar, one swept circle and one boolean per distance, about a second each unoptimised.",
-          "does": "[`seam_cut`] builds solidcore-ops' test case `a_cut_whose_seam_edge_ends_within_tolerance_across_the_seam_is_valid`: a bar of L section, 100 long, less the circle of radius 4.717 on the plane at 45 degrees through the step's top edge, its centre `d` off that edge, swept 60 against its normal into the bar, with every one of solidcore's fixes on. [`gives`] reads what a cut gives: one valid solid, the boolean's refusal of a result whose every region is void (its classification stage's defect, read in the kernel's own words, `session::take_failure_detail`), or an empty result an operand's vertex refutes. The named fault SC-9 (`tests/named-faults.json`) lists the window's distances and what each gives (`window`). `seam_cut_window_is_one_valid_solid` expects one valid solid at every listed distance and so fails, by design, while the fault stands; `seam_cut_window_gives_what_the_named_fault_lists` holds every distance to the list.",
+          "does": "[`seam_cut`] builds solidcore-ops' test case `a_cut_whose_seam_edge_ends_within_tolerance_across_the_seam_is_valid`: a bar of L section, 100 long, less the circle of radius 4.717 on the plane at 45 degrees through the step's top edge, its centre `d` off that edge, swept 60 against its normal into the bar, with every one of solidcore's fixes on. [`gives`] reads what a cut gives: one valid solid, the boolean's refusal of a result whose every region is void (its classification stage's defect, read in the kernel's own words, `session::take_failure_detail`), or an empty result an operand's vertex refutes. The named fault SC-9 (`tests/named-faults.json`) lists the window's distances and what each gives, natively (`window`) and in WebAssembly (`window_wasm32`), as the sweep measured them. `seam_cut_window_is_one_valid_solid` expects one valid solid at every listed distance and so fails, by design, while the fault stands; `seam_cut_window_gives_what_the_named_fault_lists` holds every distance to the list.",
           "family": [],
           "file": "projects/engines/geometry/geom-solidcore/src/seam_cut.rs",
           "guarantees": [
@@ -16078,7 +16078,7 @@
             "links": [
               "projects/engines/geometry/architecture/32-decisions.md"
             ],
-            "text": "solidcore's own test of the cut, at the commit linked below (solidcore-ops, `tests/boolean.rs`), and its operations at the pin (decision 32.111, `projects/engines/geometry/architecture/32-decisions.md`, with its sweep of every distance from 1.9e-5 to 3.1e-5 in steps of 1e-7)."
+            "text": "solidcore's own test of the cut, at the commit linked below (solidcore-ops, `tests/boolean.rs`), and its operations at the pin (decision 32.111, `projects/engines/geometry/architecture/32-decisions.md`, with its sweep of every distance from 1.9e-5 to 3.1e-5 in steps of 1e-7, natively and, run inside this crate, under wasmtime)."
           },
           "path": "geom_solidcore::seam_cut",
           "provenance": [

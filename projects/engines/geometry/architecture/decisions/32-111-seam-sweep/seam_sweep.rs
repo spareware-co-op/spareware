@@ -6,7 +6,9 @@
 //! normal reversed and swept along it (no turn). One line per distance and sweep: the result's
 //! check, solid count and volume, or the call's error with the kernel's own words for it
 //! (`session::take_failure_detail`: a boolean defect's stage and reason) and its failure code. Run by
-//! `seam_sweep.sh`, which adds this file to a checkout of the fork or of the original.
+//! `seam_sweep.sh`, which adds this file to a checkout of the fork or of the original, and by
+//! `seam_sweep_geom.sh`, which adds it to geom-solidcore's tests and runs it natively and under
+//! wasmtime.
 
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing)]
 
