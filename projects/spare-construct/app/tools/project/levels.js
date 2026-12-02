@@ -2,7 +2,7 @@
 
 import { late, provide } from '../../core/late.js';
 import { register } from '../../core/registry.js';
-import { C, api, levelIdOf, levelOf, modelUrl } from '../../core/state.js';
+import { C, levelIdOf, levelOf, readInBackground } from '../../core/state.js';
 import { drawBrowser } from '../../core/browser.js';
 import { followTheLevel } from '../../core/shapes.js';
 import { refreshSide } from '../../core/parameters.js';
@@ -37,13 +37,10 @@ function modelLevels() {
   if (!C.model) return null;
   const key = `${C.model.id}/${C.paramsEpoch}`;
   if (C.levelList?.key !== key && C.levelListLoading !== key) {
-    C.levelListLoading = key;
-    api(`${modelUrl(C.model.id)}/levels`)
-      .then((levels) => {
-        knowLevels(key, levels);
-        refreshSide();
-      })
-      .catch(() => {});
+    readInBackground('levels', 'levelListLoading', key, (levels) => {
+      knowLevels(key, levels);
+      refreshSide();
+    });
   }
   return C.levelList?.key.startsWith(`${C.model.id}/`) ? C.levelList.levels : null;
 }

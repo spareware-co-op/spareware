@@ -1,7 +1,7 @@
 // The side panel host's own rows: an element's parameters and its type, in the properties palette.
 
 import { late } from './late.js';
-import { C, api, modelUrl } from './state.js';
+import { C, readInBackground } from './state.js';
 import { edit } from './channel.js';
 import { canEdit, manage, problem } from './problems.js';
 import { redraw } from './dialogs.js';
@@ -33,15 +33,12 @@ C.edit = edit; // the browser test defines parameters through the page's own edi
 
 function paramsFor(piece) {
   if (!C.model) return null;
-  const key = `${piece.el.id}/${piece.hash}/${C.paramsEpoch}/${late.isRoom(piece.el) || late.isArea(piece.el) ? (piece.fill?.head ?? 0) : ''}`;
+  const key = `${C.model.id}/${piece.el.id}/${piece.hash}/${C.paramsEpoch}/${late.isRoom(piece.el) || late.isArea(piece.el) ? (piece.fill?.head ?? 0) : ''}`;
   if (C.params?.key !== key && C.paramsLoading !== key) {
-    C.paramsLoading = key;
-    api(`${modelUrl(C.model.id)}/parameters/${piece.el.id}`)
-      .then((view) => {
-        C.params = { key, view };
-        refreshSide();
-      })
-      .catch(() => {});
+    readInBackground(`parameters/${piece.el.id}`, 'paramsLoading', key, (view) => {
+      C.params = { key, view };
+      refreshSide();
+    });
   }
   return C.params?.view.element === piece.el.id ? C.params.view : null;
 }
@@ -90,15 +87,12 @@ ACT.stackdelete = () => {
 
 function typesOfCategory(category) {
   if (!C.model || !category) return null;
-  const key = `${category.id}/${C.paramsEpoch}`;
+  const key = `${C.model.id}/${category.id}/${C.paramsEpoch}`;
   if (C.typeList?.key !== key && C.typeListLoading !== key) {
-    C.typeListLoading = key;
-    api(`${modelUrl(C.model.id)}/types?category=${category.id}`)
-      .then((view) => {
-        C.typeList = { key, view };
-        refreshSide();
-      })
-      .catch(() => {});
+    readInBackground(`types?category=${category.id}`, 'typeListLoading', key, (view) => {
+      C.typeList = { key, view };
+      refreshSide();
+    });
   }
   return C.typeList?.view.category?.id === category.id ? C.typeList.view : null;
 }

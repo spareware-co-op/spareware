@@ -143,7 +143,27 @@ const modelUrl = (model) => `/api/projects/${C.project}/models/${model}`;
 const fileUrl = (team, folder, id) =>
   `/api/projects/${C.project}/teams/${team}/folders/${folder}/packages/${id}/file`;
 
+/**
+ * A read of the open model that the page keeps in the background (a tool's types, the model's levels,
+ * the selected element's parameters). `C[mark] = key` says it is on its way, so a second read of the
+ * same key does not start; `path` is read under the model's URL, and `keep` is given the answer only if
+ * that model is still the open one when it comes. An answer that comes after the model was left (another
+ * model or a package opened) is the left model's: it is dropped, and the mark is freed if it still
+ * names this read, so the model is read again when it is opened again. A read that fails keeps its
+ * mark, as it always has: it is asked again when its key changes.
+ */
+function readInBackground(path, mark, key, keep) {
+  const model = C.model.id;
+  C[mark] = key;
+  api(`${modelUrl(model)}/${path}`)
+    .then((answer) => {
+      if (C.model?.id === model) keep(answer);
+      else if (C[mark] === key) C[mark] = null;
+    })
+    .catch(() => {});
+}
+
 export {
   C, NOT_YET, SEND_EVERY_MS, SNAP_MM, WORKS, api, fileUrl, initials, levelIdOf, levelOf, modelUrl,
-  named, planName, post, say, spent,
+  named, planName, post, readInBackground, say, spent,
 };

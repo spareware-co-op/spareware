@@ -1,7 +1,7 @@
 // Tool: the column tool, architectural columns in the plan and the properties palette.
 
 import { register } from '../../core/registry.js';
-import { C, api, levelOf, modelUrl, say } from '../../core/state.js';
+import { C, levelOf, readInBackground, say } from '../../core/state.js';
 import { around, outlineOf, steps } from '../../core/shapes.js';
 import { WORDS } from '../../core/channel.js';
 import { STEP_WORDS } from '../../core/undo.js';
@@ -72,14 +72,11 @@ function columnsView() {
   const model = C.model.id;
   const key = `${model}/${C.paramsEpoch}/${C.columnsEpoch}`;
   if (C.columnsView?.key !== key && C.columnsLoading !== key) {
-    C.columnsLoading = key;
-    api(`${modelUrl(model)}/columns`)
-      .then((view) => {
-        C.columnsView = { key, view };
-        refreshSide();
-        queueDraw();
-      })
-      .catch(() => {});
+    readInBackground('columns', 'columnsLoading', key, (view) => {
+      C.columnsView = { key, view };
+      refreshSide();
+      queueDraw();
+    });
   }
   return C.columnsView?.key.startsWith(`${model}/`) ? C.columnsView.view : null;
 }

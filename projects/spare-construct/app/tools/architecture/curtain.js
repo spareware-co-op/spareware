@@ -2,7 +2,7 @@
 
 import { late, provide } from '../../core/late.js';
 import { register } from '../../core/registry.js';
-import { C, api, levelOf, modelUrl, say } from '../../core/state.js';
+import { C, api, levelOf, modelUrl, readInBackground, say } from '../../core/state.js';
 import { LAYERED, STEPS_PER_MM, lineOf } from '../../core/shapes.js';
 import { WORDS } from '../../core/channel.js';
 import { STEP_WORDS } from '../../core/undo.js';
@@ -92,23 +92,21 @@ function curtainTypes() {
   const model = C.model.id;
   const key = `${model}/${C.paramsEpoch}`;
   if (C.curtainTypes?.key !== key && C.curtainTypesLoading !== key) {
-    C.curtainTypesLoading = key;
-    api(`${modelUrl(model)}/curtain-types`)
-      .then((view) => {
-        C.curtainTypes = { key, view };
-        refreshSide();
-      })
-      .catch(() => {});
+    readInBackground('curtain-types', 'curtainTypesLoading', key, (view) => {
+      C.curtainTypes = { key, view };
+      refreshSide();
+    });
   }
   return C.curtainTypes?.key.startsWith(`${model}/`) ? C.curtainTypes.view : null;
 }
 
-/** The open model's curtain wall types, read now if they have not come yet. */
+/** The open model's curtain wall types, read now if they have not come yet; null if the model was left before they came. */
 async function curtainTypesNow() {
   const view = curtainTypes();
   if (view) return view;
   const model = C.model.id;
   const fresh = await api(`${modelUrl(model)}/curtain-types`);
+  if (C.model?.id !== model) return null; // the left model's: neither kept nor drawn with
   C.curtainTypes = { key: `${model}/${C.paramsEpoch}`, view: fresh };
   return fresh;
 }
@@ -216,6 +214,7 @@ async function placeCurtain(at) {
     say(error.message);
     return;
   }
+  if (!view) return; // the model was left while its types came: nothing is drawn in the one open now
   const args = { element: newId('CW'), start: [`${ax} mm`, `${ay} mm`], end: [`${end[0]} mm`, `${end[1]} mm`], level: levelOf() };
   const type = chosenCurtainType(view);
   if (type) args.type = type.id;
@@ -266,6 +265,7 @@ async function embedCurtain(at) {
     say(error.message);
     return;
   }
+  if (!view) return; // the model was left while its types came: nothing is drawn in the one open now
   const args = {
     element: newId('CW'),
     host: wall.el.id,

@@ -1,7 +1,7 @@
 // Tool: the stair tool, a stair in the plan and the properties palette.
 
 import { register } from '../../core/registry.js';
-import { C, api, levelIdOf, levelOf, modelUrl } from '../../core/state.js';
+import { C, levelIdOf, levelOf, readInBackground } from '../../core/state.js';
 import { boot } from '../../core/hub.js';
 import { STEPS_PER_MM, around, outlineOf, steps, storedMm } from '../../core/shapes.js';
 import { WORDS } from '../../core/channel.js';
@@ -71,14 +71,11 @@ function stairsView() {
   const model = C.model.id;
   const key = `${model}/${C.paramsEpoch}/${C.stairsEpoch}`;
   if (C.stairsView?.key !== key && C.stairsLoading !== key) {
-    C.stairsLoading = key;
-    api(`${modelUrl(model)}/stairs`)
-      .then((view) => {
-        C.stairsView = { key, view };
-        refreshSide();
-        queueDraw();
-      })
-      .catch(() => {});
+    readInBackground('stairs', 'stairsLoading', key, (view) => {
+      C.stairsView = { key, view };
+      refreshSide();
+      queueDraw();
+    });
   }
   return C.stairsView?.key.startsWith(`${model}/`) ? C.stairsView.view : null;
 }

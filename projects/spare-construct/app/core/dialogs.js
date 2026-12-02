@@ -55,7 +55,11 @@ async function loadManage() {
   m.seq += 1;
   const seq = m.seq;
   try {
-    if (m.which !== 'families' && C.catalog?.model !== model) C.catalog = { model, ...(await api(`${modelUrl(model)}/catalog`)) };
+    if (m.which !== 'families' && C.catalog?.model !== model) {
+      const catalog = await api(`${modelUrl(model)}/catalog`);
+      if (C.model?.id !== model) return; // the model was left while it came: it is not the open one's, and nothing more is read for it
+      C.catalog = { model, ...catalog };
+    }
     const own = registered('dialogs', m.which);
     if (own?.load) {
       m.data = await own.load(modelUrl(model), api); // a tool's dialog reads its own data (register.dialogs)

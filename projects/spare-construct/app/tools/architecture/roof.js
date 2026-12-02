@@ -2,7 +2,7 @@
 
 import { late, provide } from '../../core/late.js';
 import { register } from '../../core/registry.js';
-import { C, api, levelOf, modelUrl, say } from '../../core/state.js';
+import { C, api, levelOf, modelUrl, readInBackground, say } from '../../core/state.js';
 import { around, nearestMm, placementOf, storedMm } from '../../core/shapes.js';
 import { WORDS } from '../../core/channel.js';
 import { STEP_WORDS } from '../../core/undo.js';
@@ -80,23 +80,21 @@ function roofTypes() {
   const model = C.model.id;
   const key = `${model}/${C.paramsEpoch}`;
   if (C.roofTypes?.key !== key && C.roofTypesLoading !== key) {
-    C.roofTypesLoading = key;
-    api(`${modelUrl(model)}/roof-types`)
-      .then((view) => {
-        C.roofTypes = { key, view };
-        refreshSide();
-      })
-      .catch(() => {});
+    readInBackground('roof-types', 'roofTypesLoading', key, (view) => {
+      C.roofTypes = { key, view };
+      refreshSide();
+    });
   }
   return C.roofTypes?.key.startsWith(`${model}/`) ? C.roofTypes.view : null;
 }
 
-/** The open model's roof types, read now if they have not come yet. */
+/** The open model's roof types, read now if they have not come yet; null if the model was left before they came. */
 async function roofTypesNow() {
   const view = roofTypes();
   if (view) return view;
   const model = C.model.id;
   const fresh = await api(`${modelUrl(model)}/roof-types`);
+  if (C.model?.id !== model) return null; // the left model's: neither kept nor drawn with
   C.roofTypes = { key: `${model}/${C.paramsEpoch}`, view: fresh };
   return fresh;
 }
@@ -175,6 +173,7 @@ async function makeRoof() {
     say(error.message);
     return;
   }
+  if (!view) return; // the model was left while its types came: nothing is drawn in the one open now
   const corners = (loop) => loop.map(([x, y]) => ({ at: [`${x} mm`, `${y} mm`] }));
   const [outer, ...holes] = FLOOR.loops;
   const tool = C.roofTool;

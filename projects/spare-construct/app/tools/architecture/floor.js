@@ -2,7 +2,7 @@
 
 import { late, provide } from '../../core/late.js';
 import { register } from '../../core/registry.js';
-import { C, api, levelOf, modelUrl, say } from '../../core/state.js';
+import { C, api, levelOf, modelUrl, readInBackground, say } from '../../core/state.js';
 import { around, nearestMm, placementOf, storedMm } from '../../core/shapes.js';
 import { WORDS } from '../../core/channel.js';
 import { STEP_WORDS } from '../../core/undo.js';
@@ -70,23 +70,21 @@ function floorTypes() {
   const model = C.model.id;
   const key = `${model}/${C.paramsEpoch}`;
   if (C.floorTypes?.key !== key && C.floorTypesLoading !== key) {
-    C.floorTypesLoading = key;
-    api(`${modelUrl(model)}/floor-types`)
-      .then((view) => {
-        C.floorTypes = { key, view };
-        refreshSide();
-      })
-      .catch(() => {});
+    readInBackground('floor-types', 'floorTypesLoading', key, (view) => {
+      C.floorTypes = { key, view };
+      refreshSide();
+    });
   }
   return C.floorTypes?.key.startsWith(`${model}/`) ? C.floorTypes.view : null;
 }
 
-/** The open model's floor types, read now if they have not come yet. */
+/** The open model's floor types, read now if they have not come yet; null if the model was left before they came. */
 async function floorTypesNow() {
   const view = floorTypes();
   if (view) return view;
   const model = C.model.id;
   const fresh = await api(`${modelUrl(model)}/floor-types`);
+  if (C.model?.id !== model) return null; // the left model's: neither kept nor drawn with
   C.floorTypes = { key: `${model}/${C.paramsEpoch}`, view: fresh };
   return fresh;
 }
@@ -209,6 +207,7 @@ async function makeFloor() {
     say(error.message);
     return;
   }
+  if (!view) return; // the model was left while its types came: nothing is drawn in the one open now
   const corners = (loop) => loop.map(([x, y]) => ({ at: [`${x} mm`, `${y} mm`] }));
   const [outer, ...holes] = FLOOR.loops;
   const args = { element: newId('F'), level: levelOf(), boundary: { outer: corners(outer), holes: holes.map(corners) } };

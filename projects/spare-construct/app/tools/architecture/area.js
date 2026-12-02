@@ -2,7 +2,7 @@
 
 import { provide } from '../../core/late.js';
 import { register } from '../../core/registry.js';
-import { C, api, levelOf, modelUrl, say } from '../../core/state.js';
+import { C, levelOf, readInBackground, say } from '../../core/state.js';
 import { drawBrowser } from '../../core/browser.js';
 import { fillAgain, nearestMm, storedMm } from '../../core/shapes.js';
 import { WORDS } from '../../core/channel.js';
@@ -112,14 +112,11 @@ function areaSchemes() {
   const model = C.model.id;
   const key = `${model}/${C.head}`;
   if (C.areas?.key !== key && C.areasLoading !== key) {
-    C.areasLoading = key;
-    api(`${modelUrl(model)}/areas`)
-      .then((view) => {
-        C.areas = { key, schemes: view.schemes };
-        drawBrowser();
-        refreshSide();
-      })
-      .catch(() => {});
+    readInBackground('areas', 'areasLoading', key, (view) => {
+      C.areas = { key, schemes: view.schemes };
+      drawBrowser();
+      refreshSide();
+    });
   }
   return C.areas?.schemes ?? null;
 }

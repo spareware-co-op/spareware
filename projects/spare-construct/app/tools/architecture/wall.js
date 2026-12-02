@@ -2,7 +2,7 @@
 
 import { provide } from '../../core/late.js';
 import { register } from '../../core/registry.js';
-import { C, api, levelOf, modelUrl, say } from '../../core/state.js';
+import { C, api, levelOf, modelUrl, readInBackground, say } from '../../core/state.js';
 import { ARC, LAYERED, STEPS_PER_MM, arcOf, around, lineOf, onArc, storedMm } from '../../core/shapes.js';
 import { refreshSide } from '../../core/parameters.js';
 import { canEdit, capital, manage, newId, problem } from '../../core/problems.js';
@@ -40,14 +40,11 @@ function wallTypes() {
   const model = C.model.id;
   const key = `${model}/${C.paramsEpoch}`;
   if (C.wallTypes?.key !== key && C.wallTypesLoading !== key) {
-    C.wallTypesLoading = key;
-    api(`${modelUrl(model)}/wall-types`)
-      .then((view) => {
-        C.wallTypes = { key, view };
-        refreshSide();
-        queueDraw();
-      })
-      .catch(() => {});
+    readInBackground('wall-types', 'wallTypesLoading', key, (view) => {
+      C.wallTypes = { key, view };
+      refreshSide();
+      queueDraw();
+    });
   }
   return C.wallTypes?.key.startsWith(`${model}/`) ? C.wallTypes.view : null;
 }
@@ -254,12 +251,13 @@ CHG.stackwallshape = (select) => {
   refreshSide();
 };
 
-/** The open model's wall types, read now if they have not come yet. */
+/** The open model's wall types, read now if they have not come yet; null if the model was left before they came. */
 async function wallTypesNow() {
   const view = wallTypes();
   if (view) return view;
   const model = C.model.id;
   const fresh = await api(`${modelUrl(model)}/wall-types`);
+  if (C.model?.id !== model) return null; // the left model's: neither kept nor drawn with
   C.wallTypes = { key: `${model}/${C.paramsEpoch}`, view: fresh };
   return fresh;
 }
@@ -313,6 +311,7 @@ async function placeWall(at, anyAngle = false) {
     say(error.message);
     return;
   }
+  if (!view) return; // the model was left while its types came: nothing is drawn in the one open now
   const args = { element: newId('W'), start: mm(start), end: mm(end), level, ...curve };
   const type = chosenWallType(view);
   if (type) args.type = type.id;

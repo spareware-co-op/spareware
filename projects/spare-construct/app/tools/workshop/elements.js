@@ -32,6 +32,7 @@ async function loadWorkshop() {
   if (model) {
     for (const kind of WORKSHOP_KINDS) {
       const seen = await api(`${modelUrl(model)}/kind/${kind}`);
+      if (C.model?.id !== model) return; // the model was left while this came: nothing is watched or kept for it
       if (seen.through < C.head) watchSince(model, seen.through);
       await Promise.all(
         Object.entries(seen.pieces).map(async ([id, hash]) => {

@@ -2,7 +2,7 @@
 
 import { provide } from '../../core/late.js';
 import { register } from '../../core/registry.js';
-import { C, api, levelIdOf, levelOf, modelUrl, say } from '../../core/state.js';
+import { C, levelIdOf, levelOf, readInBackground, say } from '../../core/state.js';
 import { fillAgain, nearestMm, storedMm } from '../../core/shapes.js';
 import { WORDS } from '../../core/channel.js';
 import { STEP_WORDS, UNDOING } from '../../core/undo.js';
@@ -53,13 +53,10 @@ function nextRoomNumber() {
   const model = C.model.id;
   const key = `${model}/${C.head}`;
   if (C.roomNext?.key !== key && C.roomNextLoading !== key) {
-    C.roomNextLoading = key;
-    api(`${modelUrl(model)}/rooms`)
-      .then((view) => {
-        C.roomNext = { key, next: view.next_number };
-        refreshSide();
-      })
-      .catch(() => {});
+    readInBackground('rooms', 'roomNextLoading', key, (view) => {
+      C.roomNext = { key, next: view.next_number };
+      refreshSide();
+    });
   }
   return C.roomNext?.next ?? '';
 }

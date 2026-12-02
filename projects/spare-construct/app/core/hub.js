@@ -3,7 +3,7 @@
 import { C, api, initials } from './state.js';
 import { reloadEarlyFrame, takeOverTheFrame } from './frame.js';
 import { drawBrowser } from './browser.js';
-import { openModel } from './open.js';
+import { openModel, stopOpening } from './open.js';
 import { loadGeometry } from './shapes.js';
 import { connect } from './channel.js';
 
@@ -30,9 +30,16 @@ async function boot() {
   document.documentElement.dataset.stack = 'ready';
 }
 
+// Which opening of a hub, and of a project, is the latest: one still waiting for an answer when a
+// later one has begun stops where it is and changes nothing.
+let hubOpening = 0;
+let projectOpening = 0;
+
 async function openHub(id) {
+  const mine = (hubOpening += 1);
   $('#stack-hub').value = id;
   const data = await api(`/api/hubs/${id}`);
+  if (mine !== hubOpening) return;
   C.hub = data.hub;
   C.people = data;
   C.projects = data.projects;
@@ -42,6 +49,7 @@ async function openHub(id) {
 }
 
 function closeProject() {
+  stopOpening();
   if (C.socket) {
     C.socket.onclose = null;
     C.socket.close();
@@ -57,9 +65,11 @@ function closeProject() {
 }
 
 async function openProject(id) {
+  const mine = (projectOpening += 1);
   closeProject();
   C.project = id;
   await refreshProject();
+  if (mine !== projectOpening) return;
   C.head = C.data.head;
   connect();
   const models = C.data.teams.flatMap((team) =>
@@ -71,7 +81,10 @@ async function openProject(id) {
 }
 
 async function refreshProject() {
-  C.data = await api(`/api/projects/${C.project}`);
+  const project = C.project;
+  const data = await api(`/api/projects/${project}`);
+  if (C.project !== project) return; // another project was opened, or this one closed, while this came
+  C.data = data;
   C.models.clear();
   for (const team of C.data.teams) {
     for (const folder of team.folders) {
