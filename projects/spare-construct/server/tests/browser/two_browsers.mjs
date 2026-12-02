@@ -10230,6 +10230,7 @@ await wm.context().close();
 }
 
 console.log('\n   Versions from the log');
+// Covers: app/tools/project/versions.js crates/construct-versions/ crates/construct-api/src/cloud/versions.rs server/src/versions.rs server/src/version_routes.rs server/src/as_of.rs server/src/scratch.rs
 // A version is a point in the project's log (job 19.1, piece A123): the model as every entry up to and
 // including it made it. Anna sets the model's automatic versions from the Manage tab's dialog, and
 // Ben's edits make one by the count. Anna saves a named version with a comment, which Ben's open dialog
