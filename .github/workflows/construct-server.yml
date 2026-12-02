@@ -6,10 +6,10 @@ name: Construct server
 # (Transport's core in a job of its own) and the kit's services are tested here too. The kit's own
 # crates, which need no database, are tested in kit.yml.
 #
-# The two-browser test runs a section at a time, and only the sections a change touches: the jobs
-# `sections-plan`, `sections-build`, `sections` and `sections-save` at the foot of this file say how.
-# On a pull request every job runs; on main, after a landing, only the browser sections the landing
-# touched run (and save the states they leave), as they would on a pull request.
+# The two-browser test runs from the first section a change reaches to its end: the jobs
+# `sections-plan`, `sections-build` and `sections` at the foot of this file say how. On a pull
+# request every job runs; on main, after a landing, only the browser sections the landing reaches
+# run (and save the states they leave), as they would on a pull request.
 
 on:
   pull_request:
@@ -36,7 +36,7 @@ on:
       - "design/vendor/**"
       - ".github/workflows/construct-server.yml"
 
-  # On main only the browser sections the landing touched run, to save the states they leave; every
+  # On main only the browser sections the landing reaches run, to save the states they leave; every
   # other job runs on pull requests only (each has `if: github.event_name == 'pull_request'`).
   push:
     # fix/browser-sections: for this branch's first states only; taken out before it lands.
@@ -315,7 +315,7 @@ jobs:
         run: |
           sudo prlimit --pid $$ --nofile=1000000:1000000
           bash scripts/run-checklist.sh
-      # The real browsers: the jobs `sections`, a section at a time.
+      # The real browsers: the jobs `sections`, from the first section a change reaches.
 
   checklist-kernel:
     name: The checklist on ARM Linux, on the kernel engine in the server and the browser
@@ -384,7 +384,7 @@ jobs:
         run: |
           sudo prlimit --pid $$ --nofile=1000000:1000000
           bash scripts/run-checklist.sh
-      # The real browsers on the kernel: the jobs `sections`, a section at a time.
+      # The real browsers on the kernel: the jobs `sections`, from the first section a change reaches.
 
   licences:
     name: Every dependency's licence
@@ -463,29 +463,28 @@ jobs:
         run: |
           sudo journalctl -n 80 --no-pager -u spare-pd -u spare-tikv -u spare-rustfs -u spare-server -u caddy
 
-  # The two-browser test (tests/browser/two_browsers.mjs), a section at a time, and only the sections
-  # a change touches. tests/browser/select.mjs chooses them: a section whose own text changed, or a
-  # helper it uses that an earlier section declares; a section whose "// Covers:" lines name a path
-  # the change touches; and EVERY section when the change touches the stack they all run on: the
-  # test's prelude and runners (tests/browser/sections.mjs, select.mjs, its packages), the scripts
-  # and settings that start the server, this workflow, and the server's and the page's core (the
-  # list is select.mjs's STACK). A change that touches none of them runs no browser.
+  # The two-browser test (tests/browser/two_browsers.mjs), from the first section a change reaches to
+  # the end of the test, on each engine. tests/browser/select.mjs chooses where a run starts (its top
+  # says how): at the first section whose own text changed, or that uses a helper that changed, or
+  # whose "// Covers:" lines name a path the change touches (or the Rust crate the path is in, or a
+  # crate built with that one); at the first section of all when the change touches the stack every
+  # section runs on (select.mjs's STACK: the test's prelude and runners, what starts the server and
+  # makes its first data, this workflow, the server, the page's core), or a path this workflow runs
+  # for that nothing names. A change that touches none of them runs no browser. A run goes on to the
+  # end of the test, so what a section changes reaches every section after it.
   #
-  # Each chosen section runs in its own job, on each engine, alone (START_AT and ONLY), on the state
-  # saved after the section before it. The states are saved once per main commit, as the artifact
-  # browser-states-<engine> of a main run, and a run starts from those of the newest such artifact
-  # whose commit is in its history. On a pull request the change is the pull request's (from where
-  # it left main); on main it is everything since the commit of the states the run starts from, so a
-  # main run that failed or was cancelled leaves its sections to the next one. On main only the
-  # sections the landing touched run, as on a pull request, and the states they leave are saved on
-  # top of the others (job `sections-save`); nothing runs every section on a schedule. A section
-  # whose state before it is not saved (one added after another new one, or no states saved yet)
-  # runs in one job from the nearest section before it whose state is saved, or from the seed,
-  # through it. Run by hand (workflow_dispatch), the workflow makes every state anew: every
-  # section in order from the seed, one job per engine. A job's name is its section's label, so a
-  # red names its section.
+  # A run starts on the state saved after the section before its start. The states are saved by this
+  # workflow's own runs on a push (and by hand), each engine's as the artifact browser-states-<engine>,
+  # and a run takes the newest saved on the branch its change lands on whose commit is in its history
+  # (browser-sections-plan.sh says which runs it trusts). The change is measured from the commit
+  # those states were made at; with none, from where it left the branch, and the run starts on the
+  # seed. A pull request is tested as its merge with that branch. A run on a push saves the states it
+  # leaves over the ones it started from; a red run saves none, so the next push's run measures from
+  # the older states and runs that change again. Run by hand (workflow_dispatch), every state is made
+  # anew: every section in order from the seed. A job's name says the section it starts at, and a red
+  # names the section it failed in, as an error on the job.
   sections-plan:
-    name: Browser sections, the ones this change touches
+    name: Browser sections, the ones this change reaches
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -494,31 +493,50 @@ jobs:
     outputs:
       jobs: ${{ steps.plan.outputs.jobs }}
       count: ${{ steps.plan.outputs.count }}
-      count-default: ${{ steps.plan.outputs.count-default }}
-      count-kernel: ${{ steps.plan.outputs.count-kernel }}
-      states-default: ${{ steps.plan.outputs.states-default }}
-      states-kernel: ${{ steps.plan.outputs.states-kernel }}
+      states-commit-default: ${{ steps.plan.outputs.states-commit-default }}
+      states-commit-kernel: ${{ steps.plan.outputs.states-commit-kernel }}
       save: ${{ steps.plan.outputs.save }}
     steps:
-      # The whole history (trees only; a file's text is fetched when it is read), for the changes
-      # since the base and for which saved states are in this commit's history.
+      # The whole history (trees only; a file's text is fetched when it is read), for the change
+      # since the states and for which saved states are in this commit's history. On a pull request
+      # the commit is its merge with the branch it lands on, as in every job here.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
       - name: Install the test's packages
         working-directory: projects/spare-construct/server/tests/browser
         run: npm ci
+      - name: The tests of choosing the sections (select.test.mjs)
+        working-directory: projects/spare-construct/server/tests/browser
+        run: node --test select.test.mjs
       - name: Choose the sections, and the states they start from
         id: plan
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           EVENT: ${{ github.event_name }}
-          BASE_REF: ${{ github.base_ref }}
+          LANDS_ON: ${{ github.base_ref || github.ref_name }}
+          # Only the crates' manifests are read (cargo metadata --no-deps), which the runner's own
+          # compiler does as well as the pinned one, without installing it.
+          RUSTUP_TOOLCHAIN: stable
         run: bash projects/spare-construct/server/scripts/browser-sections-plan.sh
+      # What each engine's run starts from (none when it starts on the seed).
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sections-start-default
+          path: ${{ runner.temp }}/start-default/
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sections-start-kernel
+          path: ${{ runner.temp }}/start-kernel/
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 1
 
   sections-build:
     name: Browser sections, the server built (${{ matrix.engine }})
@@ -540,7 +558,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
         with:
@@ -576,6 +593,7 @@ jobs:
             projects/spare-construct/server/target/release/examples/mock_oidc
             projects/spare-construct/app/pkg-kernel/
           if-no-files-found: error
+          overwrite: true
           retention-days: 1
 
   sections:
@@ -584,9 +602,6 @@ jobs:
     if: needs.sections-plan.outputs.count != '0'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 120
-    permissions:
-      contents: read
-      actions: read
     strategy:
       fail-fast: false
       matrix:
@@ -597,19 +612,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: sections-build-${{ matrix.engine }}
           path: projects/spare-construct
-      - name: The saved states the section starts from
-        if: (matrix.engine == 'kernel' && needs.sections-plan.outputs.states-kernel || needs.sections-plan.outputs.states-default) != 'none'
+      - name: The saved state the run starts on
+        if: matrix.state
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: browser-states-${{ matrix.engine }}
-          run-id: ${{ matrix.engine == 'kernel' && needs.sections-plan.outputs.states-kernel || needs.sections-plan.outputs.states-default }}
-          github-token: ${{ github.token }}
+          name: sections-start-${{ matrix.engine }}
           path: ${{ runner.temp }}/states
       - name: Install TiKV, PD and RustFS
         run: |
@@ -626,16 +638,18 @@ jobs:
         run: |
           npm ci
           npx playwright-core install --with-deps chromium
-      # The section alone (START_AT and ONLY), or the sections from START_AT through STOP_AT, on the
-      # state saved after the section before the first: the test names it (SECTIONS_PLAN), and the
-      # server starts on it (scripts/browser-state.sh). The states are carried from main commit to
-      # main commit (SECTION_STATES_CARRIED; sections.mjs says what that changes). On main, each
-      # section's state is saved as it ends (SAVE_SECTIONS).
+      # From START_AT to the end of the test, on the state saved after the section before it: the
+      # test names it and checks its stamp (SECTIONS_PLAN), and the server starts on it
+      # (scripts/browser-state.sh). The states are carried from one commit of the branch to the next
+      # (SECTION_STATES_CARRIED, PLAN_BASE and STATES_COMMIT; sections.mjs says what that changes).
+      # On a push, each section's state is saved as it ends (SAVE_SECTIONS).
       - name: Run it
         env:
           ENGINE: ${{ matrix.engine }}
           START_AT: ${{ matrix.start }}
-          STOP: ${{ matrix.stop }}
+          STATE: ${{ matrix.state }}
+          PLAN_BASE: ${{ matrix.base }}
+          STATES_COMMIT: ${{ needs.sections-plan.outputs[format('states-commit-{0}', matrix.engine)] }}
           SAVE: ${{ needs.sections-plan.outputs.save }}
         run: |
           sudo prlimit --pid $$ --nofile=1000000:1000000
@@ -643,80 +657,37 @@ jobs:
           export SECTION_STATES="$RUNNER_TEMP/states" SECTION_STATES_CARRIED=1 BROWSER=bundled
           export SECTION_CODE="$GITHUB_SHA $ENGINE"
           if [ "$ENGINE" = kernel ]; then export STACK_GEOMETRY=kernel RUST_MIN_STACK=8388608; fi
-          if [ "$START_AT" = "$STOP" ]; then export ONLY=1; else export STOP_AT="$STOP"; fi
           plan="$(cd tests/browser && SECTIONS_PLAN=1 node two_browsers.mjs)"
           echo "$plan"
           state="$(sed -n 's/^STATE \([^ ]*\).*/\1/p' <<<"$plan" | head -1)"
-          test -n "$state"
+          test "$state" = "${STATE:-none}"
           bash scripts/browser-state.sh start "$state"
-          touch "$RUNNER_TEMP/started"
           trap "bash $PWD/scripts/store-sync-times.sh" EXIT
           if [ "$SAVE" = true ]; then export SAVE_SECTIONS=1 STACK_SAVE="bash $PWD/scripts/browser-state.sh save"; fi
           cd tests/browser
           SECTIONS_RESTORED=1 STACK_KILL='pkill -9 -x spare-server' \
             STACK_START='bash ../../scripts/start-server.sh' node two_browsers.mjs
-      - name: The states it saved
+      # On a push and by hand, once the run passed: the states it left, laid over the ones it started
+      # from, less those of sections no longer in the test, as this commit's browser-states-<engine>.
+      # Each engine saves its own, whatever the other engine's run did.
+      - name: The states, less those of sections no longer in the test
         if: needs.sections-plan.outputs.save == 'true'
+        working-directory: projects/spare-construct/server/tests/browser
         run: |
-          mkdir -p "$RUNNER_TEMP/saved"
-          for meta in $(find "$RUNNER_TEMP/states" -name meta.json -newer "$RUNNER_TEMP/started"); do
-            cp -r "$(dirname "$meta")" "$RUNNER_TEMP/saved/"
-          done
-          ls "$RUNNER_TEMP/saved"
-      - if: needs.sections-plan.outputs.save == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: section-states-${{ matrix.engine }}-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/saved/
-          if-no-files-found: error
-          retention-days: 1
-
-  # On main and by hand, once every section job passed: the states the sections left, on top of the
-  # states they started from, as this commit's browser-states-<engine>. A run with a red section
-  # saves none, so the next main run starts from the older states and runs its sections again.
-  sections-save:
-    name: Browser sections, their states saved (${{ matrix.engine }})
-    needs: [sections-plan, sections]
-    if: needs.sections-plan.outputs.save == 'true' && needs.sections-plan.outputs.count != '0'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      actions: read
-    strategy:
-      fail-fast: false
-      matrix:
-        engine: [default, kernel]
-    steps:
-      - name: The states the sections started from
-        if: (matrix.engine == 'kernel' && needs.sections-plan.outputs.states-kernel || needs.sections-plan.outputs.states-default) != 'none'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: browser-states-${{ matrix.engine }}
-          run-id: ${{ matrix.engine == 'kernel' && needs.sections-plan.outputs.states-kernel || needs.sections-plan.outputs.states-default }}
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/states
-      - name: The states this run's sections left
-        if: (matrix.engine == 'kernel' && needs.sections-plan.outputs.count-kernel || needs.sections-plan.outputs.count-default) != '0'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: section-states-${{ matrix.engine }}-*
-          merge-multiple: true
-          path: ${{ runner.temp }}/saved
-      - name: Put the new states over the old
-        run: |
-          mkdir -p "$RUNNER_TEMP/states" "$RUNNER_TEMP/saved"
-          for state in "$RUNNER_TEMP"/saved/*/; do
-            [ -d "$state" ] || continue
-            name="$(basename "$state")"
-            rm -rf "${RUNNER_TEMP:?}/states/$name"
-            cp -r "$state" "$RUNNER_TEMP/states/$name"
-            echo "saved anew: $name, $(jq -r .label "$state/meta.json")"
+          names="$(node select.mjs --state-names)"
+          for folder in "$RUNNER_TEMP"/states/*/; do
+            name="$(basename "$folder")"
+            if ! grep -qxF "$name" <<<"$names"; then
+              echo "left out: $name, $(jq -r .label "$folder/meta.json" || true)"
+              rm -rf "$folder"
+            fi
           done
           echo "$(find "$RUNNER_TEMP/states" -name meta.json | wc -l) states in all"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - if: needs.sections-plan.outputs.save == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: browser-states-${{ matrix.engine }}
           path: ${{ runner.temp }}/states/
           if-no-files-found: error
+          overwrite: true
           retention-days: 90
