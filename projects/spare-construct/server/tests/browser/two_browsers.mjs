@@ -10598,12 +10598,17 @@ const sgPick = async (page) => {
 };
 // The roof and its type were Anna's edits, so they are hers for 30 s and the server would turn Ben
 // away ("Anna is working on this"): she lets go of the roof the way a person does, picking it and
-// clicking off it, and Ben waits until his page holds neither as hers.
+// clicking off it, and Ben waits until his page holds it as hers no longer and her claim on the type
+// she made has run out (a claim runs out by itself, with no word of it).
 await sgPick(anna);
 await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+await ben.waitForFunction((id) => window.spare.claims.get(id)?.person !== 'anna', sgId);
 await ben.waitForFunction(
-  (ids) => ids.every((id) => window.spare.claims.get(id)?.person !== 'anna'),
-  [sgId, 'glazing-1200'],
+  (id) => {
+    const claim = window.spare.claims.get(id);
+    return claim?.person !== 'anna' || claim.until_ms + 1000 < Date.now();
+  },
+  'glazing-1200',
   { timeout: 60000 },
 );
 await sgPick(ben);
