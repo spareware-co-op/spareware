@@ -10218,15 +10218,12 @@ console.log('\n   Versions from the log');
 const vsPath = '/api/projects/example-1/models/arch-model';
 // Level 1's plan shows x from -2500 to 14500 mm and y from -2500 to 10500 mm: the walls stand in it, south of the building
 // and above it, clear of what the other sections left.
-const vsErrors = [];
 // Every answer of 400 or more that either page got to a request of its own in this section, with the request and its address (see
-// vsOwn below). Nothing here is meant to fail, so any that is listed at the end is a fault of the page or the server.
+// vsOwn below), every error either page wrote to its console, and every request of either that failed. Nothing here is meant to
+// fail, so any that is listed at the end is a fault of the page or the server. The one answer of 400 the section makes the server give
+// itself (a parameters ask turned back, below) is told here beforehand, and is not counted.
 const vsFailed = [];
-for (const page of [anna, ben]) {
-  page.on('console', (message) => {
-    if (message.type() === 'error') vsErrors.push(message.text());
-  });
-}
+const vsExpected = new Set(); // the requests that are meant to be answered with an error
 const vsRead = (page, path) => page.evaluate((url) => fetch(url).then((r) => r.json()), `${vsPath}/${path}`);
 const vsIds = (page) => page.evaluate(() => [...window.spare.elements.keys()].sort());
 const vsSettled = (page) => page.waitForFunction(() => window.spare.pending.length === 0);
@@ -10301,19 +10298,31 @@ const vsBack = async (page) => {
   await vsWait(page, () => window.spare.model?.id === 'arch-model' && window.spare.version === null);
   await page.waitForSelector('#pv-canvas [data-version-banner]', { state: 'detached' });
 };
-const vsWords = /fixed picture of the model as it was/;
-// A way of changing the model, tried in the version: the page says why in words, and the toast is cleared first so
-// the words are this try's own.
-const vsRefused = async (page, label, act) => {
+// The page's own way of writing a time (the browser's locale), for the words that carry one.
+const vsWhen = (page, ms) => page.evaluate((at) => new Date(at).toLocaleString(), ms);
+// What the page says while a named version is open when something that would change the model is tried: the whole of it, with the
+// version's own comment, person and time (core/state.js, versionWords).
+const vsOpenWords = async (page, version) =>
+  `You are looking at the version “${version.comment}” saved by ${version.by_name} on ${await vsWhen(page, version.at_ms)}: a fixed picture of the model as it was, so nothing in it can be changed. Go back to the live model to change it.`;
+// A way of changing the model, tried in the version: the page says why in words (`said`, the whole toast), and the toast is cleared
+// first so the words are this try's own.
+const vsRefused = async (page, label, said, act) => {
   await page.evaluate(() => {
     document.getElementById('toast').hidden = true;
     document.getElementById('toast-m').textContent = '';
   });
   await act();
-  await page.waitForFunction(() => /fixed picture of the model as it was/.test(document.getElementById('toast-m').textContent), null, { timeout: 15000 });
-  const said = await page.locator('#toast-m').textContent();
-  check(vsWords.test(said) && /Go back to the live model/.test(said), `${label}: ${said}`);
+  await page.waitForFunction(() => document.getElementById('toast-m').textContent !== '', null, { timeout: 15000 });
+  const told = await page.locator('#toast-m').textContent();
+  check(told === said, `${label}: ${told === said ? said : `the page said "${told}", not "${said}"`}`);
 };
+// Points at an element in the plan and does not wait for its palette: the palette may be waiting for the server.
+const vsClick = async (page, id) => {
+  await page.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+  const at = await box(page, id);
+  await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+};
+const vsCount = (page, path) => page.evaluate((name) => window.spare.asking.filter((a) => a.path === name).length, path);
 for (const page of [anna, ben]) {
   await page.keyboard.press('Escape');
   await page.click('#browser [data-act="view"][data-a="l1"]');
@@ -10327,9 +10336,33 @@ const vsOwn = new Set();
 for (const [who, page] of [['Anna', anna], ['Ben', ben]]) {
   page.on('request', (request) => vsOwn.add(request));
   page.on('response', (response) => {
-    if (response.status() >= 400 && vsOwn.has(response.request())) vsFailed.push(`${who}: ${response.status()} ${response.request().method()} ${response.url().replace(base, '')}`);
+    if (response.status() >= 400 && vsOwn.has(response.request()) && !vsExpected.has(response.request())) vsFailed.push(`${who}: ${response.status()} ${response.request().method()} ${response.url().replace(base, '')}`);
+  });
+  // From here on: no error in either page's console, and no request of its own that failed. The browser writes "Failed to load
+  // resource" to the console for each answer of 400 or more and each request that failed; those are counted above and here, with
+  // the request they are of (one made before this point, answered after it, is not this section's), and not twice.
+  page.on('console', (message) => {
+    if (message.type() === 'error' && !message.text().startsWith('Failed to load resource')) vsFailed.push(`${who}: console error: ${message.text()}`);
+  });
+  page.on('requestfailed', (request) => {
+    if (vsOwn.has(request)) vsFailed.push(`${who}: request failed: ${request.method()} ${request.url().replace(base, '')}: ${request.failure()?.errorText}`);
+  });
+  // The log's own time of every entry the page is told of: the time a version made by an entry must carry.
+  await page.evaluate(() => {
+    window.__vsTimes = {};
+    window.__vsSaved = 0; // the versions saved that the page has been told of
+    window.spare.socket.addEventListener('message', (event) => {
+      const message = JSON.parse(event.data);
+      if (message.t !== 'entry') return;
+      window.__vsTimes[message.entry.seq] = message.entry.orderer_ms;
+      if (message.entry.cmd === 'version.save') window.__vsSaved += 1;
+    });
   });
 }
+const vsTime = async (page, seq) => {
+  await page.waitForFunction((at) => window.__vsTimes[at] !== undefined, seq, { timeout: 15000 });
+  return page.evaluate((at) => window.__vsTimes[at], seq);
+};
 
 // Anna defines a text parameter on walls, so that an element has a value to read as it was.
 await anna.evaluate(() => {
@@ -10346,7 +10379,10 @@ await anna.locator(`${vsDialog} [data-key="version-gap"]`).fill('0');
 await anna.locator(`${vsDialog} [data-act="stackversionsettings"]`).click();
 await anna.waitForSelector(`${vsDialog} [data-problem="version-settings"]`);
 const vsBadWords = await anna.locator(`${vsDialog} [data-problem="version-settings"]`).textContent();
-check(/whole number from 0 to 10000/.test(vsBadWords), `an automatic version after 20000 edits is refused in the server's words: ${vsBadWords}`);
+check(
+  vsBadWords === 'The number of edits is a whole number from 0 to 10000; 0 turns it off.',
+  `an automatic version after 20000 edits is refused in the server's words: ${vsBadWords}`,
+);
 await anna.locator(`${vsDialog} [data-key="version-count"]`).fill('4');
 await anna.locator(`${vsDialog} [data-act="stackversionsettings"]`).click();
 await until(() => vsRead(anna, 'versions'), (list) => list.settings.count === 4 && list.settings.gap_minutes === 0, 'the project is set to a version after every 4 edits');
@@ -10369,9 +10405,10 @@ const vsAuto = await until(
   "Ben's edits make an automatic version",
 );
 const vsNewest = vsAuto.versions.find((v) => v.kind === 'automatic');
+const vsNewestTime = await vsTime(anna, vsNewest.seq);
 check(
-  vsNewest.why === 'count' && vsNewest.by === 'ben' && vsNewest.by_name === 'Ben' && vsNewest.comment === '' && vsNewest.at_ms > 0,
-  `Ben's four edits make an automatic version at his edit #${vsNewest.seq}: by the count, by Ben, at the log's own time ${vsNewest.at_ms}`,
+  vsNewest.kind === 'automatic' && vsNewest.why === 'count' && vsNewest.by === 'ben' && vsNewest.by_name === 'Ben' && vsNewest.comment === '' && vsNewest.at_ms === vsNewestTime,
+  `Ben's four edits make an automatic version at his edit #${vsNewest.seq}: by the count, by Ben, at the log's own time of that entry, ${vsNewestTime} (the version says ${vsNewest.at_ms})`,
 );
 
 // Ben has the dialog open; Anna saves a named version, and a blank comment is refused first.
@@ -10381,7 +10418,7 @@ const vsThen = await vsIds(anna);
 await anna.locator(`${vsDialog} [data-act="stackversionsave"]`).click();
 await anna.waitForSelector(`${vsDialog} [data-problem="version-save"]`);
 const vsBlank = await anna.locator(`${vsDialog} [data-problem="version-save"]`).textContent();
-check(/Say what this version is for/.test(vsBlank), `a version with no comment is refused, in the server's words: ${vsBlank}`);
+check(vsBlank === 'Say what this version is for: type a comment.', `a version with no comment is refused, in the server's words: ${vsBlank}`);
 await anna.locator(`${vsDialog} [data-key="version-comment"]`).fill('Before the extension');
 await anna.locator(`${vsDialog} [data-act="stackversionsave"]`).click();
 const vsNamed = await until(
@@ -10390,7 +10427,11 @@ const vsNamed = await until(
   'Anna saves a named version',
 );
 const vsFirst = vsNamed.versions.find((v) => v.comment === 'Before the extension');
-check(vsFirst.by === 'anna' && vsFirst.by_name === 'Anna' && vsFirst.why === undefined && vsFirst.at_ms > 0, `Anna saves "Before the extension": log entry ${vsFirst.seq}, by Anna, at the log's time ${vsFirst.at_ms}`);
+const vsFirstTime = await vsTime(anna, vsFirst.seq);
+check(
+  vsFirst.kind === 'named' && vsFirst.by === 'anna' && vsFirst.by_name === 'Anna' && vsFirst.why === undefined && vsFirst.at_ms === vsFirstTime,
+  `Anna saves "Before the extension": log entry ${vsFirst.seq}, by Anna, at the log's own time of that entry, ${vsFirstTime} (the version says ${vsFirst.at_ms})`,
+);
 await vsWait(ben, (seq) => [...document.querySelectorAll('#stack-versions [data-version]')].some((row) => Number(row.dataset.version) === seq), vsFirst.seq);
 const vsBenRow = (await vsRows(ben)).find((row) => row.seq === vsFirst.seq);
 check(
@@ -10431,9 +10472,10 @@ await vsCloseDialog(anna);
 await vsOpenVersion(anna, vsFirst.seq);
 const vsBanner = await anna.locator('#pv-canvas [data-version-banner]').textContent();
 check(
-  /Before the extension/.test(vsBanner) && /Anna/.test(vsBanner) && /nothing in it can be changed/.test(vsBanner) && /Back to the live model/.test(vsBanner),
+  vsBanner === `Version “Before the extension”, saved by Anna on ${await vsWhen(anna, vsFirst.at_ms)}. You are looking at the model as it was: nothing in it can be changed.Back to the live model`,
   `a banner says which version this is and how to go back: ${vsBanner}`,
 );
+const vsFirstWords = await vsOpenWords(anna, vsFirst);
 check(await anna.evaluate(() => window.spare.readOnly === true && window.spare.model === null), 'the page holds no live model: it is read-only');
 const vsViewed = await vsIds(anna);
 check(vsViewed.includes('VS-W1') && vsViewed.includes('VS-W2') && !vsViewed.includes('VS-W3') && !vsViewed.includes('VS-W4'), 'the version holds the two walls there were, and neither wall Ben drew later');
@@ -10472,25 +10514,25 @@ const vsAt = await position(anna, 'VS-W1');
 // tool from its ribbon button, a Modify tool the way the command search and the keys start one (its ribbon button cannot be
 // pressed), and the Grid tool.
 const vsTool = (page) => page.evaluate(() => S.tool);
-await vsRefused(anna, 'the Wall tool is refused in the version', async () => {
+await vsRefused(anna, 'the Wall tool is refused in the version', vsFirstWords, async () => {
   await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
   await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
 });
 check((await vsTool(anna)) === 'select', 'and Select is still the tool: no tool was chosen');
-await vsRefused(anna, 'a Modify tool (Move) is refused in the version', () => anna.evaluate(() => ACT.dtool({ dataset: { a: 'architecture:move' } })));
+await vsRefused(anna, 'a Modify tool (Move) is refused in the version', vsFirstWords, () => anna.evaluate(() => ACT.dtool({ dataset: { a: 'architecture:move' } })));
 check((await vsTool(anna)) === 'select', 'and again no tool was chosen');
 await anna.locator('#ribbon [role="tab"]', { hasText: /^Modify$/ }).first().click();
 check((await anna.locator('#ribbon [data-act="dtool"][data-a="architecture:move"]:not([disabled])').count()) === 0, "no Move button of the ribbon can be pressed in a version");
-await vsRefused(anna, 'the Grid tool is refused in the version', () => anna.evaluate(() => ACT.dtool({ dataset: { a: 'architecture:grid' } })));
+await vsRefused(anna, 'the Grid tool is refused in the version', vsFirstWords, () => anna.evaluate(() => ACT.dtool({ dataset: { a: 'architecture:grid' } })));
 check((await vsTool(anna)) === 'select', 'and no tool was chosen then either');
 await anna.keyboard.press('Escape');
 await vsPick(anna, 'VS-W1');
-await vsRefused(anna, 'Delete is refused in the version', () => anna.keyboard.press('Delete'));
-await vsRefused(anna, 'an edit sent by the page is refused in the version', async () => {
+await vsRefused(anna, 'Delete is refused in the version', vsFirstWords, () => anna.keyboard.press('Delete'));
+await vsRefused(anna, 'an edit sent by the page is refused in the version', vsFirstWords, async () => {
   const sent = await anna.evaluate(() => window.spare.edit('element.delete', { element: 'VS-W1' }));
   check(sent === 0, 'and sends nothing');
 });
-await vsRefused(anna, 'dragging an element is refused in the version', async () => {
+await vsRefused(anna, 'dragging an element is refused in the version', vsFirstWords, async () => {
   await drag(anna, 'VS-W1', 80, 0);
   await anna.mouse.up();
 });
@@ -10510,6 +10552,54 @@ check(
 await vsPick(anna, 'VS-W1');
 await vsWait(anna, () => [...document.querySelectorAll('#pv-side table.props th')].some((th) => th.textContent === 'Version note'));
 check((await vsValue(anna, 'Version note')) === 'second', 'VS-W1 reads "Version note: second" in the later version');
+
+// A parameters answer that comes late is not drawn over the one the page is waiting for. Anna picks VS-W3 and the server holds its
+// answer back; she picks VS-W4 (asked, answered, drawn); then VS-W3's answer is let go. VS-W4 must still show its parameters: the late
+// answer is taken for nothing, and the page does not go on waiting for an answer it will never ask for again (core/parameters.js).
+let vsLetParams;
+const vsHeldParams = new Promise((resolve) => {
+  vsLetParams = resolve;
+});
+const vsIsW3 = /\/versions\/\d+\/parameters\/VS-W3$/;
+await anna.route(vsIsW3, async (route) => {
+  await vsHeldParams;
+  await route.continue();
+});
+await vsClick(anna, 'VS-W3');
+await vsWait(anna, () => window.spare.paramsLoading?.includes('/VS-W3/') === true);
+await vsClick(anna, 'VS-W4');
+await vsWait(anna, () => window.spare.params?.view.element === 'VS-W4' && [...document.querySelectorAll('#pv-side table.props th')].some((th) => th.textContent === 'Version note'));
+const vsW3Before = await vsCount(anna, 'parameters/VS-W3');
+vsLetParams();
+await vsWait(anna, (before) => window.spare.asking.filter((a) => a.path === 'parameters/VS-W3').length === before + 1, vsW3Before);
+await anna.evaluate(() => 0); // the page has handled the answer by now
+const vsLate = await anna.evaluate(() => ({ element: window.spare.params?.view.element ?? null, noted: [...document.querySelectorAll('#pv-side table.props th')].some((th) => th.textContent === 'Version note') }));
+check(
+  vsLate.element === 'VS-W4' && vsLate.noted,
+  `VS-W3's parameters came after VS-W4 was picked, and VS-W4 still shows its own (${JSON.stringify(vsLate)}; its note reads "${await vsValue(anna, 'Version note')}"): the late answer was not drawn over it`,
+);
+await anna.unroute(vsIsW3);
+
+// A parameters ask the server turns back (it is building other versions) says its words, and the element is asked for again: it is
+// not left waiting for an answer that was never going to come.
+const vsBuildingWords = 'The server is building other versions just now: try again in a moment.';
+await anna.route(vsIsW3, async (route) => {
+  vsExpected.add(route.request());
+  await route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: vsBuildingWords }) });
+});
+await anna.evaluate(() => {
+  document.getElementById('toast').hidden = true;
+  document.getElementById('toast-m').textContent = '';
+});
+await vsClick(anna, 'VS-W3');
+await anna.waitForFunction(() => document.getElementById('toast-m').textContent !== '', null, { timeout: 15000 });
+const vsTold = await anna.locator('#toast-m').textContent();
+check(vsTold === vsBuildingWords, `the server turned the parameters ask back, and the page says its words: ${vsTold}`);
+check(await anna.evaluate(() => window.spare.paramsLoading === null), 'and the page is no longer waiting for that answer');
+await anna.unroute(vsIsW3);
+await vsPick(anna, 'VS-W3');
+await vsWait(anna, () => window.spare.params?.view.element === 'VS-W3' && [...document.querySelectorAll('#pv-side table.props th')].some((th) => th.textContent === 'Version note'));
+check((await vsValue(anna, 'Version note')) !== null, `picked again, VS-W3 is asked for again and shows its parameters (its note reads "${await vsValue(anna, 'Version note')}")`);
 
 // Back on the live model: Ben's later edits are there, and it can be changed again.
 await vsBack(anna);
@@ -10542,6 +10632,55 @@ check(
 const vsOlderPage = await vsRead(anna, `versions?limit=1&before=${vsNewestPage.next}`);
 check(vsOlderPage.versions.length === 1 && vsOlderPage.versions[0].seq === vsStill.versions[1].seq, 'and the page before that number is the next older version');
 
+// The dialog keeps the older versions it shows. A page asks the server for fifty versions at a time, so for its pages to be more than
+// one here, Anna's requests for the list are made to ask for one. She shows the next older version, and then Ben saves a version: her
+// list takes the new one at the top and still shows the two it had. And a page of older versions that is on its way (the server holds
+// it back) is not lost when a version is saved meanwhile: it comes, and is shown, with the new one.
+const vsPaged = /\/models\/arch-model\/versions(\?[^/]*)?$/;
+let vsHeldMore = null; // while it is set, the request for a page of older versions waits for it
+await anna.route(vsPaged, async (route) => {
+  const url = new URL(route.request().url());
+  url.searchParams.set('limit', '1');
+  if (url.searchParams.has('before') && vsHeldMore) await vsHeldMore;
+  await route.continue({ url: url.toString() });
+});
+const vsShown = (page) => vsRows(page).then((rows) => rows.map((row) => row.seq));
+const vsMore = `${vsDialog} [data-act="stackversionsmore"]`;
+await vsOpenDialog(anna);
+check((await vsShown(anna)).length === 1 && (await anna.locator(vsMore).count()) === 1, 'with a page of one version the dialog shows the newest and offers the older ones');
+await anna.locator(vsMore).click();
+await vsWait(anna, () => document.querySelectorAll('#stack-versions [data-version]').length === 2);
+const vsTwoShown = await vsShown(anna);
+await ben.evaluate(() => window.spare.edit('version.save', { comment: 'Ben marks the spot' }));
+await vsWait(anna, () => document.querySelector('#stack-versions [data-version-title]')?.textContent === 'Ben marks the spot');
+const vsKept = await vsShown(anna);
+const vsServerNow = await vsRead(ben, 'versions');
+check(
+  vsKept.length >= 3 && vsTwoShown.every((seq) => vsKept.includes(seq)) && JSON.stringify(vsKept) === JSON.stringify(vsServerNow.versions.slice(0, vsKept.length).map((v) => v.seq)),
+  `a version saved by Ben is listed at the top of Anna's dialog, and the two older ones she was showing are still listed, in the server's order: ${JSON.stringify(vsKept)}`,
+);
+let vsLetMore;
+vsHeldMore = new Promise((resolve) => {
+  vsLetMore = resolve;
+});
+const vsSavedBefore = await anna.evaluate(() => window.__vsSaved);
+await anna.locator(vsMore).click();
+await ben.evaluate(() => window.spare.edit('version.save', { comment: 'Ben marks it again' }));
+await vsWait(anna, (before) => window.__vsSaved > before, vsSavedBefore);
+await anna.waitForTimeout(800); // her page has been told of the version and has had the time to read the list again (it waits for the page of older versions)
+vsLetMore();
+await vsWait(anna, () => document.querySelector('#stack-versions [data-version-title]')?.textContent === 'Ben marks it again');
+await vsWait(anna, (before) => document.querySelectorAll('#stack-versions [data-version]').length >= before + 2, vsKept.length);
+const vsShownLater = await vsShown(anna);
+const vsServerLater = await vsRead(ben, 'versions');
+const vsHeldRow = vsServerLater.versions.find((v) => v.seq < vsKept.at(-1)).seq;
+check(
+  vsShownLater.includes(vsHeldRow) && vsKept.every((seq) => vsShownLater.includes(seq)) && JSON.stringify(vsShownLater) === JSON.stringify(vsServerLater.versions.slice(0, vsShownLater.length).map((v) => v.seq)),
+  `the page of older versions that was on its way came and is listed (log entry ${vsHeldRow}), with Ben's second version and everything shown before: ${JSON.stringify(vsShownLater)}`,
+);
+await anna.unroute(vsPaged);
+await vsCloseDialog(anna);
+
 // A version being built is not the page's to open late. Anna asks for one while the server is held up (a long log takes minutes
 // to build), asks again, and opens another model. The page says it is building, makes one request, and when the answer comes at
 // last it opens nothing: Anna is in the other model, and Back to the live model never opens the old one.
@@ -10563,7 +10702,7 @@ await vsOpenDialog(anna);
 await anna.locator(`${vsDialog} [data-version="${vsFirst.seq}"] [data-act="stackversionopen"]`).click();
 await anna.waitForSelector(`${vsDialog} [data-version="${vsFirst.seq}"] [data-version-building]`);
 const vsBuilding = await anna.locator(`${vsDialog} [data-version="${vsFirst.seq}"] [data-version-building]`).textContent();
-check(/Building the version/.test(vsBuilding), `while the server builds it the page says so beside the version: ${vsBuilding}`);
+check(vsBuilding === 'Building the version…', `while the server builds it the page says so beside the version: ${vsBuilding}`);
 check((await anna.locator(`${vsDialog} [data-act="stackversionopen"]:not([disabled])`).count()) === 0, 'and no other Open can be pressed meanwhile');
 // Asked again, of the same version and of the other, as a double click or a key would: ignored.
 await anna.evaluate((seqs) => {
@@ -10588,6 +10727,39 @@ await vsWait(anna, () => window.spare.model?.id === 'arch-model' && window.spare
 await anna.click('#browser [data-act="view"][data-a="l1"]');
 await anna.waitForSelector('#pv-canvas g.element');
 
+// What a model that is left forgets of the parameters it was asked for: an answer for the first model is nothing to the second. Anna
+// picks VS-W3 (asked and answered), then VS-W1 with the server holding its answer back, and opens the other model: the page no longer
+// waits for it, holds none of the first model's parameters, and when the answer comes at last it is taken for nothing.
+await vsPick(anna, 'VS-W3');
+await vsWait(anna, () => window.spare.params?.view.element === 'VS-W3');
+let vsLetLive;
+const vsHeldLive = new Promise((resolve) => {
+  vsLetLive = resolve;
+});
+const vsIsLiveW1 = /\/models\/arch-model\/parameters\/VS-W1$/;
+await anna.route(vsIsLiveW1, async (route) => {
+  await vsHeldLive;
+  await route.continue();
+});
+await vsClick(anna, 'VS-W1');
+await vsWait(anna, () => window.spare.paramsLoading?.includes('/VS-W1/') === true);
+await anna.click('#browser [data-act="stackmodel"][data-a="interiors-model"]');
+await vsWait(anna, () => window.spare.model?.id === 'interiors-model');
+check(
+  await anna.evaluate(() => window.spare.paramsLoading === null && window.spare.params === null),
+  'opening the other model leaves the first one\'s parameters, and the ask for them that was still being waited for, behind',
+);
+const vsLiveBefore = await vsCount(anna, 'parameters/VS-W1');
+vsLetLive();
+await vsWait(anna, (before) => window.spare.asking.filter((a) => a.path === 'parameters/VS-W1').length === before + 1, vsLiveBefore);
+await anna.evaluate(() => 0); // the page has handled the answer by now
+check(await anna.evaluate(() => window.spare.params === null && window.spare.paramsLoading === null), "and the first model's answer that came late is taken for nothing in the other");
+await anna.unroute(vsIsLiveW1);
+await anna.click('#browser [data-act="stackmodel"][data-a="arch-model"]');
+await vsWait(anna, () => window.spare.model?.id === 'arch-model' && window.spare.elements.has('VS-W3'));
+await anna.click('#browser [data-act="view"][data-a="l1"]');
+await anna.waitForSelector('#pv-canvas g.element');
+
 // The model as the test found it, and the project's settings back to what they were. Anna lets go of the wall she
 // picked (she claimed it), and Ben waits for the claim to be hers no longer before he deletes it.
 await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
@@ -10603,9 +10775,52 @@ await anna.evaluate(() => window.spare.edit('version.settings', { gap_minutes: 1
 await vsSettled(ben);
 await vsSettled(anna);
 await until(() => vsRead(anna, 'versions'), (list) => list.settings.count === 200 && list.settings.gap_minutes === 15, 'the settings are back to the default');
-// Nothing in this section is meant to fail: no answer of 400 or more, from the server to either page.
-if (vsErrors.length) console.log(`      the pages reported, meanwhile: ${vsErrors.slice(0, 8).join(' | ')}`);
-check(vsFailed.length === 0, `no request of either page was answered with an error in this section: ${vsFailed.join(' | ') || 'none'}`);
+
+// Leaving the project leaves the version. Anna opens a version, asks for another (the server holds that one back), and goes to a project
+// with no model in it (the server's answer for her project is cut down to its teams with none, so that the page has no model to open,
+// and what it forgets is only what leaving the project makes it forget): she is in neither version, the page waits for nothing, and the
+// answer that comes late opens nothing.
+await vsOpenVersion(anna, vsFirst.seq);
+let vsLetFile;
+const vsHeldFile = new Promise((resolve) => {
+  vsLetFile = resolve;
+});
+await anna.route(vsIsFile, async (route) => {
+  await vsHeldFile;
+  await route.continue();
+});
+await vsOpenDialog(anna);
+await anna.locator(`${vsDialog} [data-version="${vsSecond.seq}"] [data-act="stackversionopen"]`).click();
+await anna.waitForSelector(`${vsDialog} [data-version="${vsSecond.seq}"] [data-version-building]`);
+check(await anna.evaluate((seq) => window.spare.version?.seq === seq && window.spare.opening !== null, vsFirst.seq), 'Anna is in one version and the server is building another for her');
+const vsProject = /\/api\/projects\/example-1$/;
+await anna.route(vsProject, async (route) => {
+  const real = await route.fetch();
+  const answer = await real.json();
+  await route.fulfill({ response: real, json: { ...answer, teams: [] } });
+});
+await anna.evaluate(() => ACT.stackproject({ dataset: { a: 'example-1' } }));
+await vsWait(anna, () => window.spare.data?.teams.length === 0);
+check(
+  await anna.evaluate(() => window.spare.version === null && window.spare.opening === null && window.spare.model === null),
+  'in a project with no model Anna is in no version, and the page is waiting for none',
+);
+const vsFilesBefore = await vsCount(anna, `${vsSecond.seq}/file`);
+vsLetFile();
+await vsWait(anna, ([name, before]) => window.spare.asking.filter((a) => a.path === name).length === before, [`${vsSecond.seq}/file`, vsFilesBefore + 1]);
+await anna.evaluate(() => 0); // the page has handled the answer by now
+check(
+  (await anna.evaluate(() => window.spare.version === null && window.spare.opening === null)) && (await anna.locator('#pv-canvas [data-version-banner]').count()) === 0,
+  'the answer that came late opened nothing',
+);
+await anna.unroute(vsIsFile);
+await anna.unroute(vsProject);
+await anna.evaluate(() => ACT.stackproject({ dataset: { a: 'example-1' } }));
+await vsWait(anna, () => window.spare.model !== null && window.spare.version === null);
+
+// Nothing in this section is meant to fail: no answer of 400 or more from the server to either page (but the one it was made to give),
+// no error in either page's console, and no request of either that failed.
+check(vsFailed.length === 0, `no request of either page failed or was answered with an error, and neither page's console held an error, in this section: ${vsFailed.join(' | ') || 'none'}`);
 }
 
 
