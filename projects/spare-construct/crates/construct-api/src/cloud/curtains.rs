@@ -104,11 +104,11 @@ use construct_regen::parameters::{self as records, At, CATEGORY_KEY, Context, TY
 use construct_types::{ElementType, Instance, SYSTEM_KEY_PREFIX, TypeError, Types};
 use kit_core::Id;
 use kit_ops::{Change, Edit};
-use kit_store::{Place, Reader, StoreError, Txn, to_row};
-use kit_sync::{Applied, Context as Ordered, Outcome};
+use kit_store::{Place, Reader, Scope, StoreError, Txn, read_row, to_row};
+use kit_sync::{Applied, Context as Ordered, Outcome, read_log};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Every command here.
 pub const COMMANDS: [&str; 16] = [
@@ -681,11 +681,14 @@ pub(crate) async fn systems_on<T: Txn>(
     Ok(found)
 }
 
-/// [`systems_on`] among the curtains the regenerator lists by kind (`Place::Kind` "curtain"),
-/// each read as it is now by its pointer: what a change to walls or levels checks, so that it
-/// reads the model's curtains and not every record (construct-api's `replay_work` holds drawing
-/// a wall to that). A system made by an entry the regenerator has not reached yet is not listed
-/// there; it is checked when it is built, where a face with no room for it fails by name.
+/// [`systems_on`] among the model's curtains, each read as it is now by its pointer: what a
+/// change to walls or levels checks, so that it reads the curtains and not every record
+/// (construct-api's `replay_work` holds drawing a wall to that). The curtains are the ones the
+/// regenerator lists by kind (`Place::Kind` "curtain"), as far as its cursor, and every element
+/// an entry after the cursor wrote (read from the log, in this transaction with the cursor, so
+/// the two meet exactly): a system made by the entry just before, which the regenerator has not
+/// reached, is checked too. What the entries after the cursor add is as much as the regenerator
+/// lags, which a server's keeper holds to the last few entries.
 async fn listed_systems_on<T: Txn>(
     txn: &mut T,
     project: &Id,
@@ -695,14 +698,29 @@ async fn listed_systems_on<T: Txn>(
     let Ok(kind) = Id::parse(CURTAIN_KIND) else {
         return Ok(Vec::new());
     };
-    let mut found = Vec::new();
+    let mut curtains = BTreeSet::new();
     for (key, _) in txn
         .scan(&keys::list::kind(project, document, &kind))
         .await?
     {
-        let Some(keys::Place::Kind { element, .. }) = keys::Place::parse(&key) else {
-            continue;
-        };
+        if let Some(keys::Place::Kind { element, .. }) = keys::Place::parse(&key) {
+            curtains.insert(element);
+        }
+    }
+    let cursor = keys::Place::Regenerated {
+        project: project.clone(),
+    };
+    let through: u64 = read_row(txn, &cursor.key()).await?.unwrap_or(0);
+    let scope = Scope::Project(project.clone());
+    let head: u64 = read_row(txn, &scope.head()).await?.unwrap_or(0);
+    for entry in read_log(txn, &scope, through, head).await? {
+        if entry.target == *document {
+            let written = entry.changes.into_iter().filter(|c| c.after.is_some());
+            curtains.extend(written.map(|change| change.piece));
+        }
+    }
+    let mut found = Vec::new();
+    for element in curtains {
         let now = records::read_element(txn, project, document, &element).await?;
         if let Some((_, record)) = now.filter(|(_, record)| system_on(record, hosts)) {
             found.push(record);

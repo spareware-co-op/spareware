@@ -1048,9 +1048,6 @@ async fn a_wall_change_that_leaves_a_curtain_system_no_room_is_refused() {
         .edit("level.top", json!({ "element": "W-1", "level": "L-1" }))
         .await
         .unwrap();
-    // A wall edit checks the systems the regenerator lists, as the server's keeper has them
-    // listed after each entry.
-    stack.regen.catch_up(&i("p")).await.unwrap();
     stack
         .edit("level.top", json!({ "element": "W-3", "level": "L-2" }))
         .await
@@ -1085,26 +1082,22 @@ async fn a_wall_change_that_leaves_a_curtain_system_no_room_is_refused() {
     assert_eq!(stack.rows("piece").await, before);
 }
 
-/// A level edit that moves no wall's top asks nothing of the curtain systems (CON-A4-F6-P2). A
-/// system the regenerator has not listed yet is not checked by a wall's edit, only when it is
-/// built: so its wall's top tied to a level 3.02 m up before then leaves it no room; renaming a
-/// level after is not refused for it.
+/// A wall edit in the entry right after a curtain system is made, before the regenerator has
+/// reached that entry, still checks the system (CON-A4-F6-P2): one person puts it on a wall's face
+/// and another draws a wall to meet that wall at its end in the next entry, and the drawing is
+/// refused as it is once the system is listed, leaving the model as it was.
 #[tokio::test]
-async fn a_level_edit_that_moves_no_wall_asks_nothing_of_the_systems() {
-    let (stack, _) = with_system().await;
-    for (level, elevation) in [("L-0", "0"), ("L-2", "3.02 m")] {
-        let args = json!({ "level": level, "name": level, "elevation": elevation });
-        stack.edit("level.create", args).await.unwrap();
-    }
-    for (cmd, level) in [("level.tie", "L-0"), ("level.top", "L-2")] {
-        let args = json!({ "element": "W-1", "level": level });
-        stack.edit(cmd, args).await.unwrap();
-    }
-    stack.regen.catch_up(&i("p")).await.unwrap();
-    stack
-        .edit("level.rename", json!({ "level": "L-2", "name": "Roof" }))
-        .await
-        .unwrap();
+async fn a_wall_edit_in_the_entry_after_a_system_is_made_is_refused() {
+    let (stack, wall_type) = with_system().await;
+    let before = stack.rows("piece").await;
+    let corner = json!({ "element": "W-2", "type": wall_type, "start": ["6 m", "0"],
+                         "end": ["6 m", "4 m"], "height": "3 m" });
+    let refused = stack.edit("wall.draw", corner).await.unwrap_err();
+    assert!(
+        refused.starts_with("Curtain system CS-1: ") && refused.contains("no room"),
+        "{refused}"
+    );
+    assert_eq!(stack.rows("piece").await, before);
 }
 
 /// Sloped glazing follows its roof (CON-A4-F6-P2): the lean-to of 1.5 m bars pitched at 15 in 8

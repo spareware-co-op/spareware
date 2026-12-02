@@ -367,18 +367,22 @@ async fn change<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
         Ok(before) => before,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    let applied = run
+    let applied = match run
         .put_claimed(&level.to_record(run.document), before)
-        .await?;
+        .await?
+    {
+        Ok(applied) => applied,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
     // A level moved up or down changes how high the walls tied to it are, so every curtain
     // system on a wall is asked whether it still builds.
-    if applied.is_ok() && run.edit.cmd == "level.elevation" {
+    if run.edit.cmd == "level.elevation" {
         let still = curtains::systems_still_build(run.txn, run.project, run.document, None).await?;
         if let Err(refusal) = still {
             return Ok(Err(refusal));
         }
     }
-    Ok(applied)
+    Ok(Ok(applied))
 }
 
 async fn delete<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
