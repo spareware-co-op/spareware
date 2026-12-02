@@ -932,6 +932,26 @@ fn sloped_grid(bars: &str) -> Value {
 }
 
 impl Stack {
+    /// Where the server seats curtain wall `id`, as the page is told ([`curtains::read_seat`]).
+    async fn seat_of(&self, id: &str) -> Option<curtains::Seat> {
+        let record = self.record(id).await.unwrap();
+        let mut snapshot = self.store.snapshot().await.unwrap();
+        let filled = construct_regen::levels::recipe_at(
+            &mut snapshot,
+            &i("p"),
+            &i(DOCUMENT),
+            &record,
+            At::Now,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        curtains::read_seat(&mut snapshot, &i("p"), &i(DOCUMENT), &record, &filled)
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
     /// Sloped glazing's read-only quantities, by parameter ID, in stored text.
     async fn glazing_quantities(&self, id: &str) -> BTreeMap<String, String> {
         let record = self.record(id).await.unwrap();
@@ -1125,6 +1145,18 @@ async fn a_curtain_system_covers_a_walls_face() {
     stack.edit("curtain.embed", embed).await.unwrap();
     assert!(stack.bounds("W-1").await.is_ok());
     assert!(stack.bounds("CS-1").await.is_ok());
+    // The page is told where each is seated: the system on the wall's face with no cut, the
+    // embedded one on the wall's line with the opening it cuts, a free one not at all.
+    let system = stack.seat_of("CS-1").await.unwrap();
+    assert!(system.cut.is_none());
+    assert!(system.recipe.args.contains_key("start") && !system.recipe.args.contains_key("system"));
+    let embedded = stack.seat_of("CW-9").await.unwrap();
+    assert_eq!(embedded.cut.unwrap().1.op, "opening.wall");
+    stack
+        .edit("curtain.draw", draw("CW-10", GRID, "2 m"))
+        .await
+        .unwrap();
+    assert!(stack.seat_of("CW-10").await.is_none());
     let refused = stack
         .edit(
             "curtain.face",

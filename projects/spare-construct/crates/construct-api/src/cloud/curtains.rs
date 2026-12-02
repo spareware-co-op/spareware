@@ -1510,6 +1510,7 @@ mod tests {
     #[test]
     fn a_turn_is_typed_as_it_reads_back() {
         let per = Angle::UNITS_PER_DEGREE;
+        assert_eq!(angle_typed(Angle::from_units(0)).unwrap(), "0°");
         for (units, typed) in [
             (30 * per, "30°"),
             (-30 * per, "-30°"),
