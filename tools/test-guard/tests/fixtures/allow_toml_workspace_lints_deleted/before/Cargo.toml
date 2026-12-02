@@ -1,0 +1,6 @@
+[workspace]
+members = ["crates/a"]
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+panic = "deny"

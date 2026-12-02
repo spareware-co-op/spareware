@@ -37,6 +37,20 @@ pub enum Place {
         /// The project.
         project: Id,
     },
+    /// The version of the display index (`Shown`) a project's rows were last written complete
+    /// under, a whole number. A project whose regeneration has begun and which has no such row,
+    /// or an older one, has rows that may name displays the index lacks. Derived.
+    ShownVersion {
+        /// The project.
+        project: Id,
+    },
+    /// A row every chunk of a build of a project's display index writes and a rebuild of the
+    /// project clears (and nothing else touches), so that the two cannot both commit having read
+    /// the same built rows: the store sees two writes of one key. Derived.
+    ShownBuild {
+        /// The project.
+        project: Id,
+    },
     /// Which elements touch a 5 m cell of a level, so a browser loads only what is in view. Derived.
     Area {
         /// The project.
@@ -51,6 +65,19 @@ pub enum Place {
         /// The cell's row, counted in 5 m steps.
         y: i64,
         /// The element that touches it.
+        element: Id,
+    },
+    /// Which elements of a document name a display in their built row, so the display route
+    /// answers a hash from the rows of that display alone and not from a scan of the whole model.
+    /// Derived: written and deleted in the transaction that writes and deletes the built row.
+    Shown {
+        /// The project.
+        project: Id,
+        /// The document the element is in.
+        document: Id,
+        /// The display, by content ID.
+        display: Id,
+        /// The element whose built row names it.
         element: Id,
     },
     /// Which elements of a document are of a kind, whether or not they have a shape, so a page
@@ -202,6 +229,8 @@ impl Place {
                 element,
             } => in_project(project).table("built", &[document.as_str(), element.as_str()]),
             Self::Regenerated { project } => in_project(project).table("regenerated", &[]),
+            Self::ShownVersion { project } => in_project(project).table("shownversion", &[]),
+            Self::ShownBuild { project } => in_project(project).table("shownbuild", &[]),
             Self::Area {
                 project,
                 document,
@@ -213,6 +242,15 @@ impl Place {
                 let (x, y) = (x.to_string(), y.to_string());
                 let parts = [document.as_str(), level.as_str(), &x, &y, element.as_str()];
                 in_project(project).table("area", &parts)
+            }
+            Self::Shown {
+                project,
+                document,
+                display,
+                element,
+            } => {
+                let parts = [document.as_str(), display.as_str(), element.as_str()];
+                in_project(project).table("shown", &parts)
             }
             Self::Kind {
                 project,
@@ -334,12 +372,20 @@ impl Place {
                 element: id(element)?,
             },
             ["regenerated"] => Self::Regenerated { project },
+            ["shownversion"] => Self::ShownVersion { project },
+            ["shownbuild"] => Self::ShownBuild { project },
             ["area", document, level, x, y, element] => Self::Area {
                 project,
                 document: id(document)?,
                 level: id(level)?,
                 x: number(x)?,
                 y: number(y)?,
+                element: id(element)?,
+            },
+            ["shown", document, display, element] => Self::Shown {
+                project,
+                document: id(document)?,
+                display: id(display)?,
                 element: id(element)?,
             },
             ["kind", document, kind, element] => Self::Kind {
@@ -395,10 +441,37 @@ pub mod list {
         let (x, y) = (x.to_string(), y.to_string());
         in_project(project).table_prefix("area", &[document.as_str(), level.as_str(), &x, &y])
     }
+    /// Every 5 m cell of one level of a document that has an element in it (one row for each
+    /// element and cell, so a scan of it names each occupied cell as often as it holds elements).
+    #[must_use]
+    pub fn level_area(project: &Id, document: &Id, level: &Id) -> Prefix {
+        in_project(project).table_prefix("area", &[document.as_str(), level.as_str()])
+    }
     /// What regeneration made of every element of a document.
     #[must_use]
     pub fn built(project: &Id, document: &Id) -> Prefix {
         in_project(project).table_prefix("built", &[document.as_str()])
+    }
+    /// What regeneration made of every element of a project, in every document.
+    #[must_use]
+    pub fn built_all(project: &Id) -> Prefix {
+        in_project(project).table_prefix("built", &[])
+    }
+    /// Every display index row of a project, in every document.
+    #[must_use]
+    pub fn shown_all(project: &Id) -> Prefix {
+        in_project(project).table_prefix("shown", &[])
+    }
+    /// The elements of a document whose built rows name one display.
+    #[must_use]
+    pub fn shown(project: &Id, document: &Id, display: &Id) -> Prefix {
+        in_project(project).table_prefix("shown", &[document.as_str(), display.as_str()])
+    }
+    /// Every display index row of a document: one for each element and display its built row
+    /// names.
+    #[must_use]
+    pub fn shown_in(project: &Id, document: &Id) -> Prefix {
+        in_project(project).table_prefix("shown", &[document.as_str()])
     }
     /// The elements of a document of one kind.
     #[must_use]
@@ -413,8 +486,8 @@ pub mod list {
     }
     /// Every derived table of a project.
     #[must_use]
-    pub fn derived(project: &Id) -> [Prefix; 6] {
-        ["body", "display", "built", "area", "kind", "reads"]
+    pub fn derived(project: &Id) -> [Prefix; 7] {
+        ["body", "display", "built", "area", "shown", "kind", "reads"]
             .map(|name| in_project(project).table_prefix(name, &[]))
     }
     /// Every model of a project.
@@ -506,6 +579,54 @@ mod tests {
         assert_eq!(Place::parse(&key("p:x/area/m/-1/-7/0/e")), None);
         let old = Place::parse(&key("p:x/area/m/1/0/0/e"));
         assert!(matches!(old, Some(Place::Area { level, .. }) if level.as_str() == "1"));
+    }
+
+    #[test]
+    fn a_display_index_row_lists_under_its_display_and_its_document() {
+        let i = |text: &str| Id::parse(text).unwrap();
+        let place = Place::Shown {
+            project: i("p"),
+            document: i("m"),
+            display: i("d1"),
+            element: i("W-1"),
+        };
+        assert_eq!(place.key().as_str(), "p:p/shown/m/d1/W-1");
+        assert_eq!(Place::parse(&place.key()), Some(place.clone()));
+        let within = |(start, end): (Vec<u8>, Vec<u8>)| {
+            place.key().as_bytes() >= &start[..] && place.key().as_bytes() < &end[..]
+        };
+        assert!(within(list::shown(&i("p"), &i("m"), &i("d1")).bounds()));
+        assert!(within(list::shown_in(&i("p"), &i("m")).bounds()));
+        // Another display, even one whose name runs on from this one's, and another document are
+        // other lists.
+        assert!(!within(list::shown(&i("p"), &i("m"), &i("d")).bounds()));
+        assert!(!within(list::shown(&i("p"), &i("m"), &i("d10")).bounds()));
+        assert!(!within(list::shown_in(&i("p"), &i("m2")).bounds()));
+        assert!(within(list::shown_all(&i("p")).bounds()));
+        // The version row is a row of its own, in no list of the index, and a built row is in
+        // the list of every built row.
+        let chunks = Place::ShownBuild { project: i("p") };
+        assert_eq!(chunks.key().as_str(), "p:p/shownbuild");
+        assert_eq!(Place::parse(&chunks.key()), Some(chunks));
+        let version = Place::ShownVersion { project: i("p") };
+        assert_eq!(version.key().as_str(), "p:p/shownversion");
+        assert_eq!(Place::parse(&version.key()), Some(version.clone()));
+        let (start, end) = list::shown_all(&i("p")).bounds();
+        assert!(!(version.key().as_bytes() >= &start[..] && version.key().as_bytes() < &end[..]));
+        let built = Place::Built {
+            project: i("p"),
+            document: i("m"),
+            element: i("W-1"),
+        };
+        let (start, end) = list::built_all(&i("p")).bounds();
+        assert!(built.key().as_bytes() >= &start[..] && built.key().as_bytes() < &end[..]);
+        // The table is one of the derived ones, so a rebuild clears it.
+        let (start, end) = list::derived(&i("p"))
+            .into_iter()
+            .map(|prefix| prefix.bounds())
+            .find(|(start, _)| start.starts_with(b"p:p/shown/"))
+            .expect("shown is derived");
+        assert!(place.key().as_bytes() >= &start[..] && place.key().as_bytes() < &end[..]);
     }
 
     #[test]

@@ -1,0 +1,9 @@
+{
+  "exit": 1,
+  "rules": [
+    "allow-grown"
+  ],
+  "says": [
+    "1 Rust lint allowance(s) added: dead_code"
+  ]
+}

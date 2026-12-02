@@ -39,6 +39,31 @@ env:
   RUST_TOOLCHAIN: "1.99.0"
 
 jobs:
+  # The page's own checks that need no browser: every tests/browser/check_*.mjs is run by Node, so a
+  # new check is a new file and no list changes here. The step fails if there is none (a rename that
+  # stops the glob finding them would otherwise pass for nothing).
+  page-checks:
+    name: The page's own checks, in Node
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: projects/spare-construct/server
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run every tests/browser/check_*.mjs
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(tests/browser/check_*.mjs)
+          test "${#files[@]}" -gt 0
+          for f in "${files[@]}"; do
+            echo "== $f"
+            node "$f"
+          done
+
   crates:
     name: Construct's crates, native and for the browser
     runs-on: ubuntu-latest

@@ -1,0 +1,9 @@
+{
+  "exit": 1,
+  "rules": [
+    "allow-grown"
+  ],
+  "says": [
+    "`lints.rust.dead_code` is newly set to `allow`"
+  ]
+}

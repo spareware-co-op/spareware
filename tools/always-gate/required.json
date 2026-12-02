@@ -1,0 +1,9 @@
+[
+  { "workflow": "Sign-off", "job": "Every commit is signed off" },
+  { "workflow": "Test guard", "job": "Test changes are explained" },
+  { "workflow": "Test guard", "job": "The test guard's own tests" },
+  { "workflow": "Kernel gate", "job": "Merge gate" },
+  { "workflow": "Kernel", "job": "Kernel checks pass" },
+  { "workflow": "Kernel quality", "job": "Kernel quality checks pass" },
+  { "workflow": "Pieces", "job": "Piece is checked out" }
+]

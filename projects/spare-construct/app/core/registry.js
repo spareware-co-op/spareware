@@ -48,12 +48,22 @@ const KINDS = {
   models: { req: { id: 's' }, opt: { order: 'n', open: 'f', forget: 'f' } },
   // An entry of the log for the open model, after the elements have taken it.
   logs: { req: { id: 's', entry: 'f' }, opt: { order: 'n' } },
+  // A checkpoint of the open model: the server's note of what it built again (`entry.args`: `through`,
+  // the log number it covers, and `bodies`, each element it built and the body it built). Told as it
+  // arrives, before this page compares it with its own shapes, so a keeper of what the server built
+  // (the 3D view's whole model, core/view3d/feeders/model.js) can fetch what changed.
+  checkpoints: { req: { id: 's', checkpoint: 'f' }, opt: { order: 'n' } },
   // What puts elements into the 3D view's store (core/view3d/store.js): `feed(store)` is asked, in order,
   // each frame the 3D view is shown and something changed (never while it is hidden), and hands the
-  // store the elements it owns; `forget(store)` when the model closes, to drop them.
-  feeders3d: { req: { id: 's', feed: 'f' }, opt: { order: 'n', forget: 'f' } },
+  // store the elements it owns; `forget(store)` when the model closes, to drop them; `stats()` gives
+  // plain figures for `window.spare.three.stats()` (what it asked for, held, failed), or null; `pause()` when the
+  // 3D view is left (stop what is being fetched) and `resume()` when it is shown again; `notice()` words for
+  // the view when something could not be loaded, or null.
+  feeders3d: { req: { id: 's', feed: 'f' }, opt: { order: 'n', forget: 'f', stats: 'f', pause: 'f', resume: 'f', notice: 'f' } },
   // A dialog of the Manage tab, by the name it is opened with.
-  dialogs: { req: { id: 's', html: 'f' }, opt: { order: 'n' } },
+  // `title` is the dialog's heading and `load(base, get)` (awaited) reads its data from the model's URL `base`
+  // with `get` (the page's api call) into `m.data`: a tool that has both needs nothing in core/dialogs.js.
+  dialogs: { req: { id: 's', html: 'f' }, opt: { order: 'n', title: 's', load: 'f' } },
   // How a tool reads its panel's data again (`reread`, a promise once drawn), for the commands its
   // panel sends (by the `where` they are sent with): a control the person changed keeps their value
   // until the server answers and the tool has read its data again (core/problems.js, held values).

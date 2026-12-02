@@ -27,11 +27,22 @@
 //!   calls; pure changes; and the stored form.
 //! - [`object_default`]: our default object styles for every built-in category, and why.
 //!
+//! Fill patterns (CON-A7-F9-P3, job 8.8) are the third table of a project's styles, in their own
+//! module because a pattern is made of line families and is one of two kinds (see `FORMAT.md`):
+//!
+//! - [`fills`]: [`fills::table::FillPatternTable`], the standard set (one JSON file each in
+//!   `fill-patterns/`, built in by `build.rs`: a new pattern is a new file and nothing else) and the
+//!   project's own; [`fills::pattern::FillPattern`], drafting (fixed to the paper, printed
+//!   micrometres) or model (fixed to the model, real lengths in grid steps);
+//!   [`fills::family::LineFamily`], the exact direction, origin, shift, offset and cycle of dashes,
+//!   gaps and dots; and the stored form.
+//!
 //! Wiring the changes into the edit log, and the per-view graphics rules (CON-A8-F3-P2), are
 //! later jobs.
 
 pub mod default;
 pub mod error;
+pub mod fills;
 pub mod object_default;
 pub mod object_styles;
 pub mod patterns;
@@ -40,6 +51,10 @@ pub mod stored;
 pub mod units;
 
 pub use error::StyleError;
+pub use fills::family::{LineFamily, Mark};
+pub use fills::pattern::{FillBody, FillId, FillKind, FillPattern};
+pub use fills::table::{FIRST_USER_FILL_ID, FillPatternTable};
+pub use fills::unit::{FillLength, ModelLength, PaperLength};
 pub use object_styles::{Colour, Edge, EdgeStyle, ObjectStyle, ObjectStyleError, ObjectStyles};
 pub use patterns::{LinePattern, PatternId, PatternTable, Segment};
 pub use pens::{AnnotationPen, AnnotationPens, Pen, PenTable};

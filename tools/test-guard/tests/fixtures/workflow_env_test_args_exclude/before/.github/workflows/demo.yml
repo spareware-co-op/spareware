@@ -1,0 +1,16 @@
+name: Demo
+on:
+  pull_request:
+    branches: [main]
+env:
+  TEST_ARGS: --workspace
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check it
+        run: |
+          cargo test --workspace

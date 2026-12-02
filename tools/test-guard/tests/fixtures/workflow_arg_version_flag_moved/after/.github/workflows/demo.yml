@@ -1,0 +1,14 @@
+name: Demo
+on:
+  pull_request:
+    branches: [main]
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check it
+        run: |
+          cargo install tool --version 9 && cargo test

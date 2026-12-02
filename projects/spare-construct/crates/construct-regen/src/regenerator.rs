@@ -2,7 +2,8 @@
 //! leaves regeneration to this, as note A05 says, so a slow rebuild never holds up the log.
 //!
 //! Everything written here is derived: bodies and display records under their content IDs, what
-//! each element built to, the area index, each document's elements listed by kind, and which
+//! each element built to, the area index, the display index ([`crate::display_index`]), each
+//! document's elements listed by kind, and which
 //! elements build from parameter values. It isn't in any log, because the log can make it again. [`Regenerator::rebuild`] does exactly that, and
 //! the tests check it gives the same bytes.
 //!
@@ -12,9 +13,14 @@
 //! Note A05's checkpoints start here: each pass returns the bodies it built, and the server appends
 //! them to the log in a checkpoint entry, which every browser compares with what it built itself.
 //! A pass also says where it began and whether another pass regenerated part of the log under it
-//! (a read that caught up for itself, another server): a body is what the log builds only at the
-//! point its own pass reached, and [`Regenerator::catch_up_alone`] keeps a pass to one unbroken
-//! stretch of the log, so a checkpoint can name each body with a point it holds at.
+//! (another server's): a body is what the log builds only at the point its own pass reached, and
+//! [`Regenerator::catch_up_alone`] keeps a pass to one unbroken stretch of the log, so a checkpoint
+//! can name each body with a point it holds at.
+//!
+//! One regenerator runs one pass of a project at a time ([`crate::turns`], piece A114): the
+//! server's shape keeper and a read that catches up for itself share it, and the second to come
+//! waits for the first and begins where it ended, so nothing is built twice. Passes on two servers
+//! still meet only in the store, where the cursor lets one win.
 //!
 //! Types, a document's parameter table and its levels have no shape: they are listed by kind and
 //! never built. A recipe that names a parameter is filled first ([`crate::parameters::filled`]),
@@ -89,12 +95,14 @@
 //! for the next pass, which takes them only where regeneration still stands where this one left
 //! it ([`Kept`]). So the work of an entry follows what it touches, not the size of the model.
 
+use crate::display_index;
 use crate::hosting::{self, Hosting};
 use crate::joins;
 use crate::levels;
 use crate::parameters::{self, At};
 use crate::pass_plan::{Box2, Documents, Kept, Loop, Shape, boxes_meet};
 use crate::rooms;
+use crate::turns::Turns;
 use construct_model::element::{Element, Placement};
 use construct_model::geometry::{Built, Edition, Geometry, GeometryError, Hosted, Recipe};
 use construct_model::keys::{Place, list};
@@ -108,13 +116,17 @@ use kit_store::key::list as kit_list;
 use kit_store::{FileStore, Kv, Reader, Scope, StoreError, Txn, from_row, read_row, to_row};
 use kit_sync::read_log;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// Entries taken in one transaction.
 const BATCH: u64 = 256;
-/// The most tries at reaching the end of a log others keep adding to, and at clearing a project's
-/// derived rows while another writer keeps changing them.
-const CATCH_UP_TRIES: usize = 8;
+/// The most tries at reaching the end of a log others keep adding to, at clearing a project's
+/// derived rows while another writer keeps changing them, and, in a row, at a step that the store
+/// keeps refusing because another writer won the cursor: a pass holds its project's turn
+/// ([`crate::turns`]) and gives it back at this many, so a server that keeps winning cannot hold a
+/// project's reads for ever.
+pub const CATCH_UP_TRIES: usize = 8;
 /// The most cells one element may index under. One request must not be able to ask for millions.
 const MOST_CELLS: i64 = 4096;
 /// Bytes kept in the store itself. Above this, a record goes to file storage.
@@ -150,12 +162,41 @@ pub struct Pass {
     pub from: Option<u64>,
     /// The log number it regenerated through.
     pub through: u64,
-    /// Whether another pass moved regeneration on between two of this one's steps (a read that
-    /// caught up for itself, another server, a rebuild's clear): it found the log regenerated
-    /// somewhere other than where its last step left it.
+    /// Whether another pass moved regeneration on between two of this one's steps (another
+    /// server's, or a rebuild's clear run apart from this regenerator: on one regenerator a
+    /// project's passes take turns): it found the log regenerated somewhere other than where its
+    /// last step left it; or the pass gave up after [`CATCH_UP_TRIES`] steps in a row that the
+    /// store refused because another writer won the cursor.
     pub overtaken: bool,
     /// The body content ID each element built to, by document and then by element.
     pub bodies: BTreeMap<Id, BTreeMap<Id, Id>>,
+}
+
+impl Pass {
+    /// Adds the pass that came after this one: `through` and what it built are the later pass's
+    /// on top of this one's, and `from` stays where this one began. `bodies` only adds up: an
+    /// element a later pass removed stays in the sum, so it says which elements were built, not
+    /// what stands (nothing reads it that way today).
+    fn absorb(&mut self, later: Self) {
+        if self.from.is_none() {
+            self.from = later.from;
+        }
+        self.through = later.through;
+        self.overtaken |= later.overtaken;
+        for (document, bodies) in later.bodies {
+            self.bodies.entry(document).or_default().extend(bodies);
+        }
+    }
+}
+
+/// How one step of a pass ended.
+enum Step {
+    /// Regeneration has reached the end of the log, or (`alone`) another pass overtook this one.
+    Done,
+    /// A batch landed, and the log was longer: its head when the step read it.
+    Moved { head: u64 },
+    /// The store refused the commit because another writer won the cursor; nothing landed.
+    Refused,
 }
 
 /// Keeps one store's derived shapes up to date with its logs.
@@ -167,6 +208,10 @@ pub struct Regenerator<K: Kv, F: FileStore> {
     kept: Mutex<Kept>,
     /// The tools' room bounding defaults rooms are found with ([`Regenerator::with_bounds`]).
     bounds: Bounds,
+    /// Whether this server's one task that builds display indexes has been started.
+    indexer: AtomicBool,
+    /// Each project's turn: one pass of a project at a time ([`crate::turns`]).
+    turns: Turns,
 }
 
 impl<K: Kv, F: FileStore> Regenerator<K, F> {
@@ -180,7 +225,15 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
             geometry,
             kept: Mutex::new(Kept::default()),
             bounds: Bounds::NONE,
+            indexer: AtomicBool::new(false),
+            turns: Turns::default(),
         }
+    }
+
+    /// Takes the right to run this server's one task that builds display indexes
+    /// ([`display_index::Sweeper`]): true the first time, false after.
+    pub fn claim_indexer(&self) -> bool {
+        !self.indexer.swap(true, Ordering::SeqCst)
     }
 
     /// The same regenerator, finding rooms among the elements that bound them by `bounds`: the
@@ -209,16 +262,48 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
 
     /// Brings a project's shapes up to the end of its log. Safe to run on any server, any number
     /// of times: the store lets one pass win and the others start again from where it stopped.
+    /// On one regenerator it first waits for the project's turn ([`crate::turns`]): a pass of the
+    /// project already running ends first, and this one begins where it ended. The pass is
+    /// bounded, so it may end short of the log's end (the private `pass`'s rules): the caller
+    /// then asks again, as [`Regenerator::caught_up`] does a bounded number of times.
     ///
     /// # Errors
     ///
     /// A [`StoreError`] when the store fails or holds a record it can't read.
     pub async fn catch_up(&self, project: &Id) -> Result<Pass, StoreError> {
+        let _turn = self.turns.take(project).await;
+        self.pass(project, false).await
+    }
+
+    /// The steps of one pass, to the end of the log or, `alone`, to where another pass overtook
+    /// it. The caller holds the project's turn, so the pass is bounded, and ends early (the
+    /// caller asks again, as [`Regenerator::caught_up`] does) when
+    /// - [`CATCH_UP_TRIES`] steps in a row were refused by the store because another writer won
+    ///   the cursor: the pass is then marked [`Pass::overtaken`], and what it built before stays
+    ///   built; or
+    /// - it has regenerated through the head of the log as its first step found it: entries added
+    ///   since wait for the next pass, so edits arriving as fast as steps land cannot hold the
+    ///   turn.
+    async fn pass(&self, project: &Id, alone: bool) -> Result<Pass, StoreError> {
         let mut pass = Pass::default();
+        let mut limit = None;
+        let mut refused = 0_usize;
         loop {
-            let done = self.step(project, &mut pass, false).await?;
-            if done {
-                return Ok(pass);
+            match self.step(project, &mut pass, alone).await? {
+                Step::Done => return Ok(pass),
+                Step::Moved { head } => {
+                    refused = 0;
+                    if pass.through >= *limit.get_or_insert(head) {
+                        return Ok(pass);
+                    }
+                }
+                Step::Refused => {
+                    refused = refused.saturating_add(1);
+                    if refused >= CATCH_UP_TRIES {
+                        pass.overtaken = true;
+                        return Ok(pass);
+                    }
+                }
             }
         }
     }
@@ -229,26 +314,24 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
     /// by this pass over one unbroken stretch of the log, from [`Pass::from`] to
     /// [`Pass::through`], and is what the log builds at `through`: what a checkpoint may name
     /// with that point (the server's `shapes`). A pass that ran on across another's work holds
-    /// bodies built before that work, which may have built the same elements again.
+    /// bodies built before that work, which may have built the same elements again. It takes the
+    /// project's turn as [`Regenerator::catch_up`] does, so on one regenerator only another
+    /// server's pass can overtake it.
     ///
     /// # Errors
     ///
     /// As [`Regenerator::catch_up`].
     pub async fn catch_up_alone(&self, project: &Id) -> Result<Pass, StoreError> {
-        let mut pass = Pass::default();
-        loop {
-            let done = self.step(project, &mut pass, true).await?;
-            if done {
-                return Ok(pass);
-            }
-        }
+        let _turn = self.turns.take(project).await;
+        self.pass(project, true).await
     }
 
     /// Throws a project's derived rows away and makes them again from its log, which is only safe
     /// because nothing here is the truth. Files stay: they are named by their hash, so the same
     /// bytes come back to the same place. An operator's tool, for a project nobody is editing;
     /// a server's own regeneration may still run meanwhile (its checkpoints add to the log), and
-    /// the two settle as two servers do.
+    /// the two settle as two servers do. On one regenerator it holds the project's turn from the
+    /// clear to the end of the pass after it, as any pass does ([`crate::turns`]).
     ///
     /// The rows and the cursor go in one transaction that reads what it deletes. A server's pass
     /// writes the same cursor, so the store lets only one of the two win: if the pass wins, the
@@ -259,9 +342,12 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
     ///
     /// # Errors
     ///
-    /// A [`StoreError`] when the store fails or holds a record it can't read, or when another
-    /// writer kept changing the project through every try at clearing it.
+    /// A [`StoreError`] when the store fails or holds a record it can't read, when another
+    /// writer kept changing the project through every try at clearing it, or when regeneration
+    /// after the clear stopped short of the head ([`Regenerator::catch_up_to_head`]: the error says
+    /// where): it never returns success short of the end of the log.
     pub async fn rebuild(&self, project: &Id) -> Result<Pass, StoreError> {
+        let _turn = self.turns.take(project).await;
         for _ in 0..CATCH_UP_TRIES {
             let mut txn = self.kv.begin().await?;
             if let Err(e) = clear(&mut txn, project).await {
@@ -269,7 +355,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
                 return Err(e);
             }
             match txn.commit().await {
-                Ok(()) => return self.catch_up(project).await,
+                Ok(()) => return self.passes_to_head(project, true).await,
                 // Another writer changed a row this was clearing: clear what it left.
                 Err(StoreError::Conflict) => {}
                 Err(e) => return Err(e),
@@ -282,7 +368,8 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
 
     /// Builds each element's recipe again and compares it with what is stored, bytes included.
     /// Returns how many shapes it checked: types and the parameter table have none, and are
-    /// passed over. A mismatch here is the failure checkpoints look for.
+    /// passed over. A mismatch here is the failure checkpoints look for. It also compares the
+    /// display index with the built rows ([`display_index::check`]).
     ///
     /// # Errors
     ///
@@ -361,6 +448,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
             }
             checked = checked.saturating_add(1);
         }
+        display_index::check(&mut snapshot, project).await?;
         Ok(checked)
     }
 
@@ -404,16 +492,9 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
     ///
     /// A [`StoreError`] when the store fails, or when the log kept growing past every try.
     pub async fn caught_up(&self, project: &Id) -> Result<K::Snapshot, StoreError> {
-        let scope = Scope::Project(project.clone());
-        let cursor = Place::Regenerated {
-            project: project.clone(),
-        }
-        .key();
         for _ in 0..CATCH_UP_TRIES {
             self.catch_up(project).await?;
-            let mut snapshot = self.kv.snapshot().await?;
-            let head: u64 = read_row(&mut snapshot, &scope.head()).await?.unwrap_or(0);
-            let through: u64 = read_row(&mut snapshot, &cursor).await?.unwrap_or(0);
+            let (snapshot, through, head) = self.standing(project).await?;
             if through >= head {
                 return Ok(snapshot);
             }
@@ -421,6 +502,58 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
         Err(StoreError::Unavailable(
             "this project is being edited too quickly to stop and look at".to_owned(),
         ))
+    }
+
+    /// A snapshot, with how far regeneration stands in it and how long the log is.
+    async fn standing(&self, project: &Id) -> Result<(K::Snapshot, u64, u64), StoreError> {
+        let scope = Scope::Project(project.clone());
+        let cursor = Place::Regenerated {
+            project: project.clone(),
+        }
+        .key();
+        let mut snapshot = self.kv.snapshot().await?;
+        let head: u64 = read_row(&mut snapshot, &scope.head()).await?.unwrap_or(0);
+        let through: u64 = read_row(&mut snapshot, &cursor).await?.unwrap_or(0);
+        Ok((snapshot, through, head))
+    }
+
+    /// Passes until regeneration has reached the end of the log as it stands when this is called
+    /// (the target, taken once: entries added meanwhile are not chased), for a caller that must
+    /// know it is there, since one pass may end short of the head ([`Regenerator::catch_up`]).
+    /// Fails, saying where it stopped and the target, when [`CATCH_UP_TRIES`] passes do not reach
+    /// it. The passes' results are added up ([`Pass::absorb`]). `has_turn`: the caller already
+    /// holds the project's turn; otherwise each pass takes it.
+    async fn passes_to_head(&self, project: &Id, has_turn: bool) -> Result<Pass, StoreError> {
+        let (_, mut through, target) = self.standing(project).await?;
+        let mut all = Pass::default();
+        for _ in 0..CATCH_UP_TRIES {
+            let pass = if has_turn {
+                self.pass(project, false).await?
+            } else {
+                self.catch_up(project).await?
+            };
+            through = pass.through;
+            all.absorb(pass);
+            if through >= target {
+                return Ok(all);
+            }
+        }
+        Err(StoreError::Unavailable(format!(
+            "regeneration stopped at {through} of {target}: another writer kept winning the cursor"
+        )))
+    }
+
+    /// As [`Regenerator::catch_up`], but never returns short of the head as it stands when this is
+    /// called: it passes again, as [`Regenerator::caught_up`] does, until regeneration stands
+    /// there (entries added meanwhile are not chased), and fails with an error saying where it
+    /// stopped when the tries run out. For what must know the project is regenerated (the seed,
+    /// the operators' tools).
+    ///
+    /// # Errors
+    ///
+    /// A [`StoreError`] when the store fails, or when regeneration stopped short of the head.
+    pub async fn catch_up_to_head(&self, project: &Id) -> Result<Pass, StoreError> {
+        self.passes_to_head(project, false).await
     }
 
     /// Builds an element for a document, with what is hosted on it, and works out where it sits. A
@@ -463,7 +596,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
         Ok((built, cells))
     }
 
-    /// One batch of the log, in one transaction. True when there's nothing more to do.
+    /// One batch of the log, in one transaction: [`Step::Done`] when there's nothing more to do.
     ///
     /// The cursor is read in the transaction that moves it. The store sees a conflict only
     /// between two writers of one key, so a cursor read beforehand, from a snapshot, could be
@@ -473,7 +606,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
     ///
     /// `alone`: stop, doing nothing, where another pass has moved regeneration on since this
     /// pass's last step ([`Regenerator::catch_up_alone`]).
-    async fn step(&self, project: &Id, pass: &mut Pass, alone: bool) -> Result<bool, StoreError> {
+    async fn step(&self, project: &Id, pass: &mut Pass, alone: bool) -> Result<Step, StoreError> {
         let mut txn = self.kv.begin().await?;
         let mut built = Vec::new();
         let mut walls = Documents::new(self.bounds);
@@ -484,7 +617,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
             Ok(Some(moved)) => moved,
             Ok(None) => {
                 let _ = txn.rollback().await;
-                return Ok(true);
+                return Ok(Step::Done);
             }
             Err(e) => {
                 let _ = txn.rollback().await;
@@ -502,10 +635,14 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
                         None => bodies.remove(&element),
                     };
                 }
-                Ok(to >= head)
+                Ok(if to >= head {
+                    Step::Done
+                } else {
+                    Step::Moved { head }
+                })
             }
             // Another server is on the same work, or the store blinked: look again.
-            Err(StoreError::Conflict) => Ok(false),
+            Err(StoreError::Conflict) => Ok(Step::Refused),
             Err(e) => Err(e),
         }
     }
@@ -554,6 +691,9 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
                     .await?;
             }
         }
+        // The display index's marker moves with the cursor, in this transaction, when the index
+        // was complete where the cursor stood: every built row this step wrote has its index rows.
+        display_index::advance(txn, project, through, to).await?;
         txn.put(cursor, to_row(&to)?).await?;
         Ok(Some((to, head)))
     }
@@ -920,6 +1060,11 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
                 txn.delete(cell.key()).await?;
             }
         }
+        // The display index goes with the row it lists: out here, and in again where the row is
+        // written below, so every path out of this function leaves the two in step.
+        if let Some(old) = &old {
+            display_index::clear(txn, project, document, element_id, old).await?;
+        }
         // Records are never deleted, so the old one still says what kind it was. A record with no
         // shape has no built row, so the change's own `before` names it.
         let mut old_host = None;
@@ -1099,6 +1244,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
             result,
         };
         txn.put(place.key(), to_row(&row)?).await?;
+        display_index::write(txn, project, document, element_id, &row).await?;
         let mut hosts: Vec<Id> = old_host.into_iter().chain(new_host).collect();
         hosts.dedup();
         if was_shaft || is_shaft_record(&element) {
@@ -1551,6 +1697,16 @@ fn held_now(
 async fn clear<T: Txn>(txn: &mut T, project: &Id) -> Result<(), StoreError> {
     let mut keys = vec![
         Place::Regenerated {
+            project: project.clone(),
+        }
+        .key(),
+        Place::ShownVersion {
+            project: project.clone(),
+        }
+        .key(),
+        // Written by every chunk of a build of the display index, and by nothing else: a chunk
+        // that read built rows before this transaction cleared them cannot commit after it.
+        Place::ShownBuild {
             project: project.clone(),
         }
         .key(),

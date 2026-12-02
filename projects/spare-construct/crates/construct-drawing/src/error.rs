@@ -30,6 +30,14 @@ pub enum DrawingError {
     NoMaterial(String),
     /// A material's cut fill names no fill pattern in the table given: the name.
     NoFillPattern(String),
+    /// A fill pattern of the wrong kind: a cut or a region is filled with a drafting pattern and a
+    /// surface with a model one.
+    WrongFillKind {
+        /// The pattern's name.
+        name: String,
+        /// The kind wanted.
+        wanted: &'static str,
+    },
     /// A hatch would draw more lines than its budget: the count, made before any line, and the
     /// most allowed (chapter 14.6 of the geometry architecture: no silent caps).
     Budget {
@@ -60,6 +68,9 @@ impl fmt::Display for DrawingError {
             Self::Style(what) => write!(f, "the styles refused: {what}"),
             Self::NoMaterial(id) => write!(f, "no material {id} in the materials given"),
             Self::NoFillPattern(name) => write!(f, "no fill pattern named {name}"),
+            Self::WrongFillKind { name, wanted } => {
+                write!(f, "the fill pattern {name} is not a {wanted} pattern")
+            }
             Self::Budget { lines, most } => {
                 write!(f, "a hatch of {lines} lines, past the most allowed, {most}")
             }

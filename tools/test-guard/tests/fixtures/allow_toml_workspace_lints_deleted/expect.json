@@ -1,0 +1,11 @@
+{
+  "exit": 1,
+  "rules": [
+    "allow-grown",
+    "allow-grown"
+  ],
+  "says": [
+    "`lints.clippy.unwrap_used`",
+    "`lints.clippy.panic`"
+  ]
+}

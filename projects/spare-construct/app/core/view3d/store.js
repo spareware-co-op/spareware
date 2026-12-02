@@ -17,6 +17,13 @@
 // matrix written" as a count, not a time. The picture is the same as the view drew when it built
 // every element again on every change (view3d-check.html compares the pixels).
 //
+// Owners (piece A118). Each element is held for one `owner`, the feeder that put it last: `sync(pieces, owner)`
+// draws exactly an owner's pieces and drops that owner's others, `putMany(pieces, owner)` draws pieces as they
+// arrive and drops nothing, `dropMany(ids)` and `clear(owner)` take elements away, and `ownerOf(id)` says who holds
+// one, so a feeder can leave out what another holds (the level being edited wins over the rest of the model, which
+// puts an element again when the level lets it go). `extent()` is the box the held shapes reach, model mm, z up, for
+// fitting the camera and setting its near and far planes (core/viewport3d.js).
+//
 // What the card is asked for (piece A117). One item per element and paint, not one per part: an
 // element's parts that are painted alike are one shape, so a curtain wall of 90 parts in two materials
 // is two items. What the triangles are sent as (each corner once with an index, no direction on any
@@ -539,6 +546,33 @@ export function createStore(THREE, paints, partPaint = () => null) {
         for (const [id, rec] of held) if (rec.owner === owner && !seen.has(id)) forget(id);
       });
     },
+
+    /**
+     * Draws `pieces` as `owner`'s, writing only what differs, and drops nothing: a feeder that
+     * brings a model in as it arrives (core/view3d/feeders/model.js) puts what has come, where
+     * `sync` is for one that always holds the whole list. A piece of another owner is the caller's
+     * to leave out (`ownerOf`): the store gives an element to whoever put it last.
+     */
+    putMany(pieces, owner = '') {
+      change(() => putAll([...pieces], owner));
+    },
+
+    /** Stops drawing each of `ids`, in one change. */
+    dropMany(ids) {
+      change(() => {
+        for (const id of ids) forget(id);
+      });
+    },
+
+    /** Who holds element `id` (the `owner` it was last put with), or undefined when it is not held. */
+    ownerOf: (id) => held.get(id)?.owner,
+
+    /**
+     * What the held elements reach, in model mm as { min: [x, y, z], max: [x, y, z] } (z up), or null
+     * when nothing is held. A box around the shapes' own boxes, so it may be a little larger than
+     * what is drawn.
+     */
+    extent: () => (held.size === 0 ? null : { min: [...reach.min], max: [...reach.max] }),
 
     /** Drops everything of `owner`, or everything when none is named (a model closing). */
     clear(owner) {

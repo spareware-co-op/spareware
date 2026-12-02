@@ -1,0 +1,3 @@
+[lints.rust]
+unused = "deny"
+dead_code = "allow"

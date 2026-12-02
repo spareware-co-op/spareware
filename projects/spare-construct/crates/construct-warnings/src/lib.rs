@@ -124,17 +124,6 @@ pub struct ReleasedColumn {
     pub grids: String,
 }
 
-/// A joint of a wall at an angle with openings that its builder makes without for now: the wall
-/// is built unjoined there, as if the wall it is joined with were not there (interim, until piece
-/// A91 part 5 makes such joints; construct-regen's `inserts::Unjoined`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct UnjoinedJoint {
-    /// The wall at an angle with openings.
-    pub wall: Id,
-    /// The wall it is joined with at that joint.
-    pub with: Id,
-}
-
 /// A ceiling, as the warnings see it (job A101).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ceiling {
@@ -242,8 +231,6 @@ pub struct Model {
     pub inserts: Vec<Insert>,
     /// Every column let go of its grid lines (construct-columns' `released_from`).
     pub released_columns: Vec<ReleasedColumn>,
-    /// Every joint of a wall at an angle with openings that is built unjoined for now.
-    pub unjoined: Vec<UnjoinedJoint>,
 }
 
 /// One kind of warning.
@@ -334,13 +321,6 @@ pub const WALL_OVERLAP: Rule = Rule {
     severity: Severity::Warning,
     find: overlapping,
 };
-/// A wall at an angle with openings, joined to another: it is built unjoined at that joint for
-/// now ([`UnjoinedJoint`]).
-pub const WALL_UNJOINED_AT_ANGLE: Rule = Rule {
-    kind: "wall.unjoined_at_angle",
-    severity: Severity::Warning,
-    find: unjoined_at_angle,
-};
 /// A door or window whose opening crosses a wall joined to its host.
 pub const INSERT_CROSSES_JOINED_WALL: Rule = Rule {
     kind: "insert.crosses_joined_wall",
@@ -356,7 +336,7 @@ pub const CEILING_NOT_ENCLOSED: Rule = Rule {
 
 /// Every kind this crate finds, in this order. A tool registers the ones of its records (see
 /// the crate's header); a new kind here is one more constant, its function and its entry.
-pub const RULES: [Rule; 14] = [
+pub const RULES: [Rule; 13] = [
     COLUMN_GRID_RELEASED,
     DIMENSION_OUT_OF_RANGE,
     DIMENSION_REFERENCE_MISSING,
@@ -368,7 +348,6 @@ pub const RULES: [Rule; 14] = [
     AREA_NOT_ENCLOSED,
     ROOM_REDUNDANT,
     WALL_OVERLAP,
-    WALL_UNJOINED_AT_ANGLE,
     INSERT_CROSSES_JOINED_WALL,
     CEILING_NOT_ENCLOSED,
 ];
@@ -519,26 +498,6 @@ fn overlapping(rule: &Rule, model: &Model) -> Vec<Warning> {
         }
     }
     found
-}
-
-/// A joint of a wall at an angle with openings that is built unjoined for now. Its elements, in
-/// this order: the wall built unjoined, then the wall it is joined with there.
-fn unjoined_at_angle(rule: &Rule, model: &Model) -> Vec<Warning> {
-    model
-        .unjoined
-        .iter()
-        .map(|joint| {
-            rule.warn(
-                vec![joint.wall.clone(), joint.with.clone()],
-                format!(
-                    "Wall {}, at its joint with wall {}, is joined at an angle with openings: \
-                     built unjoined for now",
-                    joint.wall.as_str(),
-                    joint.with.as_str()
-                ),
-            )
-        })
-        .collect()
 }
 
 /// A door or window whose opening takes a stretch of its host wall that a wall joined to the host

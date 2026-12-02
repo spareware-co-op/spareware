@@ -9,7 +9,8 @@
 //! solid per layer (each sloped layer lofted), a door and a window placed from the family library
 //! cutting a three-layer wall (job 6.4), a stair's run lofted and its landing extruded (job 6.7),
 //! a family the document holds and no library does built and reloaded (job 7.6), doors, windows
-//! and openings in walls at any angle (piece A83), a railing's posts extruded up and its rails
+//! and openings in walls at any angle (piece A83), such a wall joined to the walls it meets with
+//! its openings in it (piece A110), a railing's posts extruded up and its rails
 //! lofted along their pieces (job 14.2), and a document of one edition reported, not rebuilt, by a
 //! server of another. Built and run only with `--features kernel`.
 
@@ -273,9 +274,18 @@ fn a_curved_wall_is_its_facets_and_a_door_cuts_it_square_to_its_arc() {
     kernel_suite::a_curved_wall_is_its_facets_and_a_door_cuts_it_square_to_its_arc(engine);
 }
 
+/// A wall joined at an L and a T at 30, 45 and 60 degrees and at a 3:4:5 slope, with doors and
+/// an opening in it (piece A110), built with its joints made: every cell of every joined piece
+/// extruded and united by solidcore's engine and passed by the kernel's checker.
 #[test]
-fn a_joined_wall_at_an_angle_with_a_door_is_built_unjoined_and_named() {
-    kernel_suite::a_joined_wall_at_an_angle_with_a_door_is_built_unjoined_and_named(engine);
+fn joined_walls_at_any_angle_cut_their_pieces_in_cells() {
+    kernel_suite::joined_walls_at_any_angle_cut_their_pieces_in_cells(engine);
+}
+
+/// A joined wall bare at an angle, and one along an axis with a door, are built joined.
+#[test]
+fn joined_walls_bare_or_along_an_axis_with_a_door_are_built_joined() {
+    kernel_suite::joined_walls_bare_or_along_an_axis_with_a_door_are_built_joined(engine);
 }
 
 #[test]
@@ -1154,6 +1164,126 @@ async fn walls_drawn_to_meet_through_commands_are_joined_on_the_kernel() {
     assert_eq!(fresh.verify(&project).await.unwrap(), 29);
 }
 
+/// Through the server's commands on the kernel (piece A110): two walls of a lined type (20, 100
+/// and 20 mm) drawn at 30 degrees to meet at a corner, square to each other, and a window and a
+/// door of the library placed in the first. The first is built with its joints made, its window
+/// and door cut in it: the server fills it joined with the second, its display has one part for
+/// each joined piece, each holding a volume, and its outline is the joined outline, each corner
+/// the nearest whole millimetre; the server warns of nothing about either wall; and the whole
+/// model rebuilt from empty gives the same bytes.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_wall_at_an_angle_drawn_to_meet_another_is_built_joined_with_its_openings() {
+    const DOOR: &str = "library.doors-windows.single-swing-door";
+    const WINDOW: &str = "library.doors-windows.fixed-window";
+    let (store, files) = (Memory::new(), MemoryFiles::default());
+    let kernel = geometry(Builder::Kernel).unwrap();
+    let s = support::build(&store, &files, kernel.clone());
+    seed(&store, &s).await.unwrap();
+    let (anna, project, model) = (i("anna"), i("example-1"), i("arch-model"));
+    let edit = |cmd: &'static str, args: serde_json::Value| {
+        let (s, anna, project, model) = (&s, &anna, &project, &model);
+        async move { s.edit(anna, project, model, cmd, args).await.unwrap() }
+    };
+    let layer = |function: &str, thickness: &str, material: &str| json!({ "function": function, "thickness": thickness, "material": material });
+    edit(
+        "wall.type.create",
+        json!({ "type": "wall-lined", "name": "Lined", "assembly": {
+            "core": { "exterior": 1, "interior": 2 }, "layers": [
+                layer("finish", "20 mm", "plasterboard-gypsum"),
+                layer("structure", "100 mm", "timber-douglas-fir"),
+                layer("finish", "20 mm", "plasterboard-gypsum"),
+            ] } }),
+    )
+    .await;
+    for (id, start, end) in [
+        ("W-920", ["70 m", "-20 m"], ["74330 mm", "-17500 mm"]),
+        (
+            "W-921",
+            ["74330 mm", "-17500 mm"],
+            ["72830 mm", "-14902 mm"],
+        ),
+    ] {
+        edit(
+            "wall.draw",
+            json!({ "element": id, "type": "wall-lined", "start": start, "end": end,
+                    "level": "1", "height": "2.7 m" }),
+        )
+        .await;
+    }
+    edit(
+        "family.place",
+        json!({ "element": "F-920", "family": WINDOW, "type": "w1200x1200",
+                "host": "W-920", "side": "exterior", "along": "1500 mm" }),
+    )
+    .await;
+    edit(
+        "family.place",
+        json!({ "element": "F-921", "family": DOOR, "type": "d900x2100",
+                "host": "W-920", "side": "interior", "along": "3000 mm" }),
+    )
+    .await;
+    let (shown, _, _) = layered(&s, &project, &model, "W-920").await;
+    let filled = s
+        .filled(&anna, &project, &model, &i("W-920"))
+        .await
+        .unwrap();
+    let joins = filled.recipe.unwrap().args["joins"].clone();
+    assert_eq!(joins["with"], json!(["W-921"]), "joined at the corner");
+    let mm = |v: &serde_json::Value| {
+        let steps: i64 = v
+            .as_str()
+            .unwrap()
+            .rsplit(':')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        construct_regen::wall_plan::nearest_mm(steps).0
+    };
+    let outline: Vec<[i64; 2]> = joins["outline"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| [mm(&p[0]), mm(&p[1])])
+        .collect();
+    let display = shown.display.as_ref().unwrap();
+    assert_eq!(
+        display.outline, outline,
+        "its outline is the joined outline"
+    );
+    let pieces: usize = joins["layers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l.as_array().unwrap().len())
+        .sum();
+    assert_eq!(
+        display.parts.len(),
+        pieces,
+        "one part for each joined piece"
+    );
+    for at in 0..pieces {
+        let six = kernel_suite::pieces_six_volume(&kernel_suite::part_mesh(display, at));
+        assert!(six > 0, "piece {at} holds a volume");
+    }
+    let warned: Vec<_> = s
+        .warnings(&anna, &project, &model)
+        .await
+        .unwrap()
+        .warnings
+        .into_iter()
+        .filter(|w| w.elements.iter().any(|e| e == "W-920" || e == "W-921"))
+        .map(|w| w.identity)
+        .collect();
+    assert!(warned.is_empty(), "no warning names the walls: {warned:?}");
+
+    let before = derived(&store, &project).await;
+    let fresh = Regenerator::new(store.clone(), files.clone(), kernel.clone())
+        .with_bounds(construct_api::cloud::Tools::bounds());
+    fresh.rebuild(&project).await.unwrap();
+    assert_eq!(derived(&store, &project).await, before);
+}
+
 /// A level's plan drawn on solidcore, as the page asks for it: every wall of the level has its
 /// cut edges, each layer's section is hatched in its material, the same model draws the same bytes
 /// twice, and an element the drawer cannot draw is named with its reason and does not blank the
@@ -1338,6 +1468,73 @@ async fn the_server_draws_a_section_and_an_elevation_on_the_kernel() {
         panic!("a slanted section is not drawn yet");
     };
     assert!(why.contains("along a grid axis"), "{why}");
+}
+
+/// A section with its crop on and a solid cut fill (a view's rule names "solid") is drawn. The
+/// section is cut to its own width and then to the crop; the second cut used to be refused for a
+/// solid fill ("a solid fill cropped twice cannot be cut exactly"), so the whole section failed.
+/// Both cuts now apply to the fill, and the same section draws the same bytes twice.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cropped_section_with_a_solid_cut_fill_is_drawn() {
+    let (store, files) = (Memory::new(), MemoryFiles::default());
+    let kernel = geometry(Builder::Kernel).unwrap();
+    let s = support::build(&store, &files, kernel).with_drawer(spare_server::geometry::drawer());
+    seed(&store, &s).await.unwrap();
+    let (anna, project, model) = (i("anna"), i("example-1"), i("arch-model"));
+    let edit = |cmd: &'static str, args: serde_json::Value| {
+        let (s, anna, project, model) = (&s, &anna, &project, &model);
+        async move { s.edit(anna, project, model, cmd, args).await.unwrap() }
+    };
+    edit(
+        "view.create",
+        json!({ "view": "VS-1", "kind": "section", "name": "Section A", "look": "right",
+            "depth": "4 m", "from": { "x": "3 m", "y": "-2 m" }, "to": { "x": "3 m", "y": "10 m" } }),
+    )
+    .await;
+    edit(
+        "view.graphics.set",
+        json!({ "view": "VS-1", "category": 100, "edge": "cut",
+                "style": { "fill": { "pattern": "solid", "colour": [10, 90, 20] } } }),
+    )
+    .await;
+    let draw = || async {
+        s.section(&anna, &project, &model, &i("VS-1"))
+            .await
+            .unwrap()
+            .svg
+    };
+    let whole = draw().await;
+    assert!(
+        whole.contains("fill-rule=\"evenodd\""),
+        "the walls are solid"
+    );
+    assert!(whole.contains("fill=\"#0a5a14\""), "in the rule's colour");
+    assert!(
+        !whole.contains("solid-crop-0-1"),
+        "one cut so far: the section's width"
+    );
+
+    edit(
+        "view.crop.set",
+        json!({ "view": "VS-1", "on": true, "region": { "rectangle": {
+            "min": { "x": "1 m", "y": "0" }, "max": { "x": "6 m", "y": "3 m" } } } }),
+    )
+    .await;
+    let cropped = draw().await;
+    assert!(
+        cropped.contains("fill-rule=\"evenodd\""),
+        "still drawn solid"
+    );
+    assert!(
+        cropped.contains("<clipPath id=\"solid-crop-0-1\">"),
+        "the fill is cut to the width and then to the crop"
+    );
+    assert_ne!(cropped, whole);
+    assert_eq!(
+        cropped,
+        draw().await,
+        "the same section draws the same bytes"
+    );
 }
 
 /// A view's graphics rules reach the drawing on the kernel: with no rule the plan is the bytes it

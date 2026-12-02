@@ -56,8 +56,8 @@
 //! commands to use. Deleting a floor or a roof a spot slope reads is not refused: the listing says
 //! so.
 //!
-//! Interim: fill patterns are construct-drawing's table and the pens and line patterns are the
-//! default metric set, as the plan's drawing uses them, until a project keeps its own.
+//! Interim: the fill patterns, pens and line patterns are the default metric set, as the plan's
+//! drawing uses them, until a project keeps its own.
 
 use crate::cloud::elements::{ElementTool, write_record};
 use crate::cloud::tool::Tool;
@@ -74,7 +74,7 @@ use construct_params::{Angle, Definition, Holder, Kind, Length, Units, Value};
 use construct_regen::parameters::{self as records, TYPE_KIND};
 use construct_roofs::{is_roof, layers_of, roof_of, shape};
 use construct_slabs::{Ring, SlopeArrow, is_floor, shape_of};
-use construct_styles::{LineStyles, PatternId};
+use construct_styles::{FillKind, LineStyles, PatternId};
 use kit_core::Id;
 use kit_ops::{Change, Claim, Edit};
 use kit_store::{Place, Reader, StoreError, Txn, read_row, to_row};
@@ -789,9 +789,9 @@ pub async fn listing<R: Reader>(
             .collect(),
         patterns: world
             .fills
-            .patterns()
-            .iter()
-            .map(|p| p.name.clone())
+            .names(FillKind::Drafting)
+            .into_iter()
+            .map(str::to_owned)
             .collect(),
         lines,
         regions,
@@ -1508,8 +1508,14 @@ fn boundary_of_args(world: &World, value: &serde_json::Value) -> Result<Option<S
 
 fn fill_of(world: &World, pattern: Option<&str>, colour: Option<&str>) -> Result<Fill, String> {
     let pattern = need(pattern, "a pattern")?;
-    if world.fills.get(pattern).is_none() {
-        return Err(words(&DetailError::UnknownPattern(pattern.to_owned())));
+    match world.fills.by_name(pattern) {
+        None => return Err(words(&DetailError::UnknownPattern(pattern.to_owned()))),
+        Some(found) if found.kind() != FillKind::Drafting => {
+            return Err(format!(
+                "The fill pattern {pattern:?} is a model pattern: a region takes a drafting one."
+            ));
+        }
+        Some(_) => {}
     }
     Ok(Fill::Pattern {
         pattern: pattern.to_owned(),
