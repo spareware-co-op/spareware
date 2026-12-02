@@ -1007,40 +1007,104 @@ async fn a_curtain_system_moves_and_is_tied_with_its_wall() {
 
 /// A change to a wall that would leave a curtain system on it no room is refused, naming the
 /// system, and leaves the model as it was (CON-A4-F6-P2): the 1 m rows from the bottom of a wall
-/// raised to 3.02 m leave a top row of 20 mm, narrower than its mullions; and a wall drawn on its
-/// level to meet it at its end, whose joint runs its exterior face on to 6.0575 m, moves the 1.5 m
-/// bars measured from its middle to leave a first bay of 28.75 mm.
+/// raised to 3.02 m leave a top row of 20 mm, narrower than its mullions, its top tied to a level
+/// that high, and to 3.01 m a row of 10 mm, the level its top is tied to moved up (a building
+/// storey, so not to 3.02 m, where another one is); and a wall drawn or
+/// moved on its level to meet it at its end, whose joint runs its exterior face on to 6.0575 m,
+/// moves the 1.5 m bars measured from its middle to leave a first bay of 28.75 mm. A curtain wall
+/// embedded in another wall is no curtain system: tying that wall does not tie it, and that wall
+/// raised as high is not refused.
 #[tokio::test]
 async fn a_wall_change_that_leaves_a_curtain_system_no_room_is_refused() {
     let (stack, wall_type) = with_system().await;
-    for (level, elevation) in [("L-0", "0"), ("L-1", "3.02 m")] {
+    for (level, elevation) in [("L-0", "0"), ("L-1", "3 m"), ("L-2", "3.02 m")] {
         let args = json!({ "level": level, "name": level, "elevation": elevation });
         stack.edit("level.create", args).await.unwrap();
     }
+    let other = json!({ "element": "W-3", "type": wall_type, "start": ["0", "-10 m"],
+                        "end": ["6 m", "-10 m"], "height": "3 m" });
+    stack.edit("wall.draw", other).await.unwrap();
+    let embedded = json!({ "element": "CW-1", "type": GRID, "host": "W-3", "along": "1 m",
+                           "length": "4 m", "height": "2.4 m" });
+    stack.edit("curtain.embed", embedded).await.unwrap();
+    let away = json!({ "element": "W-2", "type": wall_type, "start": ["20 m", "0"],
+                       "end": ["20 m", "4 m"], "height": "3 m" });
+    stack.edit("wall.draw", away).await.unwrap();
+    for wall in ["W-1", "W-2", "W-3"] {
+        let tie = json!({ "element": wall, "level": "L-0" });
+        stack.edit("level.tie", tie).await.unwrap();
+    }
+    // A curtain system is tied with its wall; a curtain wall embedded in one is not.
+    assert_eq!(stack.record("CS-1").await.unwrap().props["@level"], "L-0");
+    assert!(
+        !stack
+            .record("CW-1")
+            .await
+            .unwrap()
+            .props
+            .contains_key("@level")
+    );
     stack
-        .edit("level.tie", json!({ "element": "W-1", "level": "L-0" }))
+        .edit("level.top", json!({ "element": "W-1", "level": "L-1" }))
         .await
         .unwrap();
     // A wall edit checks the systems the regenerator lists, as the server's keeper has them
     // listed after each entry.
     stack.regen.catch_up(&i("p")).await.unwrap();
-    let before = stack.rows("piece").await;
-    let refused = stack
-        .edit("level.top", json!({ "element": "W-1", "level": "L-1" }))
+    stack
+        .edit("level.top", json!({ "element": "W-3", "level": "L-2" }))
         .await
-        .unwrap_err();
-    assert!(
-        refused.starts_with("Curtain system CS-1: ") && refused.contains("no room"),
-        "{refused}"
+        .unwrap();
+    let before = stack.rows("piece").await;
+    let no_room = |refused: String| {
+        assert!(
+            refused.starts_with("Curtain system CS-1: ") && refused.contains("no room"),
+            "{refused}"
+        );
+    };
+    no_room(
+        stack
+            .edit("level.top", json!({ "element": "W-1", "level": "L-2" }))
+            .await
+            .unwrap_err(),
     );
-    let corner = json!({ "element": "W-2", "type": wall_type, "start": ["6 m", "0"],
+    no_room(
+        stack
+            .edit(
+                "level.elevation",
+                json!({ "level": "L-1", "elevation": "3.01 m" }),
+            )
+            .await
+            .unwrap_err(),
+    );
+    let corner = json!({ "element": "W-4", "type": wall_type, "start": ["6 m", "0"],
                          "end": ["6 m", "4 m"], "height": "3 m", "level": "L-0" });
-    let refused = stack.edit("wall.draw", corner).await.unwrap_err();
-    assert!(
-        refused.starts_with("Curtain system CS-1: ") && refused.contains("no room"),
-        "{refused}"
-    );
+    no_room(stack.edit("wall.draw", corner).await.unwrap_err());
+    let moved = json!({ "elements": ["W-2"], "by": ["-14 m", "0"] });
+    no_room(stack.edit("modify.move", moved).await.unwrap_err());
     assert_eq!(stack.rows("piece").await, before);
+}
+
+/// A level edit that moves no wall's top asks nothing of the curtain systems (CON-A4-F6-P2). A
+/// system the regenerator has not listed yet is not checked by a wall's edit, only when it is
+/// built: so its wall's top tied to a level 3.02 m up before then leaves it no room; renaming a
+/// level after is not refused for it.
+#[tokio::test]
+async fn a_level_edit_that_moves_no_wall_asks_nothing_of_the_systems() {
+    let (stack, _) = with_system().await;
+    for (level, elevation) in [("L-0", "0"), ("L-2", "3.02 m")] {
+        let args = json!({ "level": level, "name": level, "elevation": elevation });
+        stack.edit("level.create", args).await.unwrap();
+    }
+    for (cmd, level) in [("level.tie", "L-0"), ("level.top", "L-2")] {
+        let args = json!({ "element": "W-1", "level": level });
+        stack.edit(cmd, args).await.unwrap();
+    }
+    stack.regen.catch_up(&i("p")).await.unwrap();
+    stack
+        .edit("level.rename", json!({ "level": "L-2", "name": "Roof" }))
+        .await
+        .unwrap();
 }
 
 /// Sloped glazing follows its roof (CON-A4-F6-P2): the lean-to of 1.5 m bars pitched at 15 in 8
