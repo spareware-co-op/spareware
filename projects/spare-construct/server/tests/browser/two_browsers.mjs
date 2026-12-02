@@ -11195,6 +11195,14 @@ const vsClick = async (page, id, along = 0.5) => {
   const at = await box(page, id);
   await page.mouse.click(at.x + at.width * along, at.y + at.height / 2);
 };
+// The step that leaves the project: the page opens a project by its own action, which lets go of the model it holds and aborts what it
+// had asked of it. Before it begins this side notes how many requests the page has made (the evaluate first, so that what the page
+// started before is told here before the number is taken); a request numbered above that was made after the step began.
+const vsLeaveProject = async (page, who) => {
+  await page.evaluate(() => 0);
+  vsLeftAt[who] = vsSeen[who];
+  await page.evaluate(() => ACT.stackproject({ dataset: { a: 'example-1' } }));
+};
 const vsCount = (page, path) => page.evaluate((name) => window.spare.asking.filter((a) => a.path === name).length, path);
 for (const page of [anna, ben]) {
   await page.keyboard.press('Escape');
@@ -11206,8 +11214,17 @@ for (const page of [anna, ben]) {
 // built without the geometry kernel), so nothing the sections before this one set going is asked for any more; an answer owed to
 // a request made before this point is theirs, and is not read here (Playwright gives each request its own object).
 const vsOwn = new Set();
+// How many requests of its own each page has made, as this side has been told; the number of each; and how many each had made when the step
+// that leaves the project (vsLeaveProject, below) began: the reads it had in flight then are the only ones allowed to end aborted.
+const vsSeen = { Anna: 0, Ben: 0 };
+const vsNumber = new Map();
+const vsLeftAt = { Anna: null, Ben: null };
 for (const [who, page] of [['Anna', anna], ['Ben', ben]]) {
-  page.on('request', (request) => vsOwn.add(request));
+  page.on('request', (request) => {
+    vsOwn.add(request);
+    vsSeen[who] += 1;
+    vsNumber.set(request, vsSeen[who]);
+  });
   page.on('response', (response) => {
     if (response.status() >= 400 && vsOwn.has(response.request()) && !vsExpected.has(response.request())) vsFailed.push(`${who}: ${response.status()} ${response.request().method()} ${response.url().replace(base, '')}`);
   });
@@ -11217,11 +11234,17 @@ for (const [who, page] of [['Anna', anna], ['Ben', ben]]) {
   page.on('console', (message) => {
     if (message.type() === 'error' && !message.text().startsWith('Failed to load resource')) vsFailed.push(`${who}: console error: ${message.text()}`);
   });
-  // A request the page gave up itself is not one that failed: it aborts its own reads of a model it leaves (core/open.js, core/hub.js), and this
-  // section leaves a project with some in flight (net::ERR_ABORTED). Any other failure of a request of its own fails the section.
+  // A read the page gave up when it left the project is not one that failed: leaving aborts the reads in flight (core/open.js, core/hub.js),
+  // net::ERR_ABORTED. It passes only when it is a read (GET), the step that leaves the project (vsLeaveProject) has begun, and the page had
+  // made the request before that step began. Any other abort (a request that is not a read, one made after the step began, one with no
+  // leaving at all), and any other failure of a request of its own, fails the section.
   page.on('requestfailed', (request) => {
-    if (vsOwn.has(request) && request.failure()?.errorText !== 'net::ERR_ABORTED') {
-      vsFailed.push(`${who}: request failed: ${request.method()} ${request.url().replace(base, '')}: ${request.failure()?.errorText}`);
+    if (!vsOwn.has(request)) return;
+    const aborted = request.failure()?.errorText === 'net::ERR_ABORTED';
+    const leaving = aborted && request.method() === 'GET' && vsLeftAt[who] !== null && vsNumber.get(request) <= vsLeftAt[who];
+    if (!leaving) {
+      const why = aborted ? ' (aborted, and not a read the page had in flight when the step that leaves the project began)' : '';
+      vsFailed.push(`${who}: request failed: ${request.method()} ${request.url().replace(base, '')}: ${request.failure()?.errorText}${why}`);
     }
   });
   // The log's own time of every entry the page is told of: the time a version made by an entry must carry.
@@ -11676,7 +11699,7 @@ await anna.route(vsProject, async (route) => {
   const answer = await real.json();
   await route.fulfill({ response: real, json: { ...answer, teams: [] } });
 });
-await anna.evaluate(() => ACT.stackproject({ dataset: { a: 'example-1' } }));
+await vsLeaveProject(anna, 'Anna');
 await vsWait(anna, () => window.spare.data?.teams.length === 0);
 check(
   await anna.evaluate(() => window.spare.version === null && window.spare.opening === null && window.spare.model === null),
@@ -11692,7 +11715,7 @@ check(
 );
 await anna.unroute(vsIsFile);
 await anna.unroute(vsProject);
-await anna.evaluate(() => ACT.stackproject({ dataset: { a: 'example-1' } }));
+await vsLeaveProject(anna, 'Anna');
 await vsWait(anna, () => window.spare.model !== null && window.spare.version === null);
 
 // A model opened afresh asks again for what it held: the wall tool's palette needs the model's wall types, which the page let go of
