@@ -15,6 +15,10 @@
 //!   found by (the walls a wall meets, and the walls they meet).
 //! - [`meeting`]: how two walls meet, from their lines alone: what a command checks a choice
 //!   against.
+//! - [`exact`]'s [`exact::along_order`] and [`exact::at_along`]: where a point lies along a
+//!   wall's line, and where a side of a joined layer piece crosses the plane square to it there,
+//!   in the same exact arithmetic, for a builder that cuts the pieces of a joined wall at an
+//!   angle at its openings' jambs (piece A110).
 //!
 //! Promises: pure and exact (integers on the kernel's grid steps, every step checked; a corner of
 //! walls along the plan's axes, or on whole ratios, is where two faces cross with no rounding;
@@ -28,7 +32,7 @@
 //! and num-bigint for the exact crossings. Nothing here is interim.
 
 mod corner;
-mod exact;
+pub mod exact;
 mod plan;
 mod shape;
 

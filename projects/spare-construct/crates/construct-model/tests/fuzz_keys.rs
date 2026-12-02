@@ -47,6 +47,14 @@ fn construct_keys_read_back() {
                     y: *y,
                     element: b.clone(),
                 },
+                Place::ShownVersion { project: a.clone() },
+                Place::ShownBuild { project: a.clone() },
+                Place::Shown {
+                    project: a.clone(),
+                    document: b.clone(),
+                    display: a.clone(),
+                    element: b.clone(),
+                },
                 Place::Kind {
                     project: a.clone(),
                     document: b.clone(),

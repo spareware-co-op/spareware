@@ -1089,34 +1089,6 @@ pub fn openings(
         .collect()
 }
 
-/// The walls whose joints with `host`, a filled layered wall with the elements `hosted` in it,
-/// this builder makes without for now: by ID, in the order its `joins` lists them. A wall at an
-/// angle with openings that is joined to others is built unjoined (the layered wall builder's
-/// header; interim, until piece A91 part 5 makes those joints), and the warnings name each joint
-/// from this. None for a wall along an axis, one with nothing hosted, one joined to none, or a
-/// host that is not a layered wall, on every edition alike.
-#[must_use]
-pub fn joints_built_unjoined(host: &Recipe, hosted: &[HostedAt<'_>]) -> Vec<String> {
-    if !wall_plan::is_layered(host) {
-        return Vec::new();
-    }
-    match Layered::of(host) {
-        Ok(wall) if layered::built_unjoined(&wall, hosted) => host
-            .args
-            .get(wall_plan::JOINS)
-            .and_then(|joins| joins.get("with"))
-            .and_then(Value::as_array)
-            .map(|with| {
-                with.iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default(),
-        _ => Vec::new(),
-    }
-}
-
 /// The builder over an engine: every shape is made by `E` through the kernel's engine seam.
 pub struct Kernel<E> {
     engine: Mutex<E>,
