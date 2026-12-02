@@ -252,6 +252,9 @@ function guestsOf(host, into, fill, builder = C.builder) {
   const guests = [];
   for (const [id, piece] of into) {
     if (id === host.id || hostIdOf(piece.el) !== host.id) continue;
+    // A curtain system on its face cuts nothing: its host is handed nothing of it, as the server
+    // hands its builder nothing of it (CON-A4-F6-P2).
+    if (late.isCurtain(piece.el) && piece.el.recipe?.args?.system === 'face') continue;
     // An embedded curtain wall is handed to its host as the opening it cuts, as the server hands it.
     if (late.isCurtain(piece.el) && piece.fill?.cut) {
       guests.push({ key: id, recipe: piece.fill.cut.recipe, placement: piece.fill.cut.placement });

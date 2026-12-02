@@ -328,6 +328,10 @@ async fn opened_in<R: Reader>(
                 Ok(filled) => filled,
                 Err(failed) => return Ok(Err(format!("{}: {}", one.record.id, failed.message))),
             };
+        // A curtain system on the wall's face cuts nothing: the wall is built without it.
+        if construct_regen::hosting::cuts_nothing(&filled) {
+            continue;
+        }
         held.push(Held {
             record: one.record.clone(),
             recipe: filled,
@@ -362,12 +366,16 @@ async fn add_curtain<R: Reader>(
     match cloud::curtains::read_seat(reader, project, model, record, &filled).await? {
         Ok(None) => {}
         Ok(Some(seat)) => {
+            // A curtain system's grid is laid out on its host's face, once it is seated there.
+            if view.curtain.is_none() {
+                view.curtain =
+                    construct_regen::curtains::CurtainView::of(&seat.recipe, &Units::default());
+            }
             view.recipe = Some(seat.recipe);
             view.placement = Some(seat.placement);
-            view.cut = Some(FilledCut {
-                placement: seat.cut.0,
-                recipe: seat.cut.1,
-            });
+            view.cut = seat
+                .cut
+                .map(|(placement, recipe)| FilledCut { placement, recipe });
         }
         Err(message) => {
             view.recipe = None;

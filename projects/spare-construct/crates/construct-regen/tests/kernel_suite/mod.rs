@@ -1568,13 +1568,33 @@ pub fn layered_wall(
     height: i64,
     layers: &[(&str, &str, i64)],
 ) -> Recipe {
+    layered_wall_side(start, end, height, layers, 1)
+}
+
+/// [`layered_wall`] flipped: its exterior on the left of its line, every offset negated.
+pub fn layered_wall_flipped(
+    start: [i64; 2],
+    end: [i64; 2],
+    height: i64,
+    layers: &[(&str, &str, i64)],
+) -> Recipe {
+    layered_wall_side(start, end, height, layers, -1)
+}
+
+fn layered_wall_side(
+    start: [i64; 2],
+    end: [i64; 2],
+    height: i64,
+    layers: &[(&str, &str, i64)],
+    side: i64,
+) -> Recipe {
     let total: i64 = layers.iter().map(|l| l.2).sum();
     let mut face = total / 2;
     let mut listed = Vec::new();
     for &(function, material, thickness) in layers {
         listed.push(json!({
             "function": function, "material": material,
-            "exterior": q0(face), "interior": q0(face - thickness),
+            "exterior": q0(side * face), "interior": q0(side * (face - thickness)),
         }));
         face -= thickness;
     }
@@ -5239,5 +5259,268 @@ pub fn a_curved_wall_is_its_facets_and_a_door_cuts_it_square_to_its_arc<
     assert!(
         (middle.1.atan2(middle.0).to_degrees() - 45.0).abs() < 1.0,
         "{middle:?}"
+    );
+}
+
+/// Sloped glazing (CON-A4-F6-P2, piece A124): the lean-to 6 m by 4 m in plan at 3 in 4 (5 m along
+/// its slope), of a glazing type with bars every 1.5 m and transoms every 1 m along the slope and
+/// 50 by 120 mm mullions on every line and edge, is one solid per panel and per mullion, each
+/// rising upright from its outline on the face. Each holds exactly its outline's area on the face
+/// times its thickness square to it (an upright prism over a slope holds its slanted slab's
+/// volume): the panels 1425, 1450, 1450 and 1425 mm along by 925, 950, 950, 950 and 925 mm up the
+/// slope, 24 mm of glass; the bars up the slope 950, 1000, 1000, 1000 and 950 mm long; the
+/// transoms as long as the columns are wide; the four borders trapezoids mitred at the corners
+/// (the eaves and the high side 6 m outside and 5.9 m inside, the verges 5 m and 4.9 m). Every
+/// point falls on a whole millimetre on this slope, so the meshes are exact.
+pub fn sloped_glazing_is_its_panels_and_mullions<E: Engine + Send + 'static>(make: impl Fn() -> E) {
+    let k = kernel(make());
+    let recipe = glazed_roof(
+        &[[0, 0], [6000, 0], [6000, 4000], [0, 4000]],
+        &json!({ "o0": { "pitch": "slope:3/4" } }),
+    );
+    let b = built(&k, &recipe);
+    let parts = &b.displays[0].parts;
+    assert_eq!(parts.len(), 20 + 35);
+    // Each part is drawn in plan by its own outline, as the stand-in draws it.
+    let stand_in = construct_regen::geometry().build(&recipe).unwrap();
+    assert_eq!(
+        parts[0].outline,
+        [[50, 40], [1475, 40], [1475, 780], [50, 780]]
+    );
+    for (at, part) in parts.iter().enumerate() {
+        assert_eq!(
+            part.outline, stand_in.displays[0].parts[at].outline,
+            "part {at}"
+        );
+    }
+    let (columns, rows) = (
+        [1425_i128, 1450, 1450, 1425],
+        [925_i128, 950, 950, 950, 925],
+    );
+    let expected = glazed_face(&columns, &rows, &[950, 1000, 1000, 1000, 950]);
+    for (at, (function, material, volume)) in expected.iter().enumerate() {
+        assert_eq!(parts[at].function, *function, "part {at}");
+        assert_eq!(parts[at].material, *material, "part {at}");
+        let six = closed_mesh_six_volume(&part_mesh(&b.displays[0], at));
+        assert_eq!(six, 6 * volume, "part {at}");
+    }
+    let mut borders: Vec<i128> = (expected.len()..parts.len())
+        .map(|at| closed_mesh_six_volume(&part_mesh(&b.displays[0], at)))
+        .collect();
+    borders.sort_unstable();
+    assert_eq!(
+        borders,
+        [
+            trapezoid(5000, 4900),
+            trapezoid(5000, 4900),
+            trapezoid(6000, 5900),
+            trapezoid(6000, 5900)
+        ]
+    );
+    // Below the eaves by a mullion's half depth upright (60 mm square to the slope, 75 mm
+    // upright), above the high side by the same.
+    assert_eq!(b.bounds.min, [0, 0, -75]);
+    assert_eq!(b.bounds.max, [6000, 4000, 3075]);
+    assert_eq!(b.displays[0].deviation, 0);
+    let roles: BTreeSet<String> = by_role(&b).into_keys().collect();
+    assert!(roles.contains("top.o0") && !roles.iter().any(|r| r.starts_with("face.")));
+    assert_eq!(construct_regen::kernel::names(&recipe).unwrap(), b.names);
+    assert_eq!(
+        built(&k, &recipe).body,
+        b.body,
+        "the same recipe, the same bytes"
+    );
+}
+
+/// Six times the volume of a border mullion 50 by 120 mm whose outline is a trapezoid `outside`
+/// mm long on its edge and `inside` mm on its inner face, in cubic millimetres.
+fn trapezoid(outside: i128, inside: i128) -> i128 {
+    6 * (outside + inside) * 50 / 2 * 120
+}
+
+/// The panels and grid mullions of a face of [`glazed_roof`]'s type, in the order it lays them,
+/// each with its volume in cubic millimetres: the panels column by column (`columns` wide, `rows`
+/// up the slope, 24 mm of glass), the bars up the slope one by one, each in pieces `bars` long,
+/// then the transoms, one per row line, each as long as the columns are wide (50 by 120 mm).
+fn glazed_face(
+    columns: &[i128],
+    rows: &[i128],
+    bars: &[i128],
+) -> Vec<(&'static str, &'static str, i128)> {
+    let mut expected = Vec::new();
+    for w in columns {
+        for h in rows {
+            expected.push(("panel.glazed", "glass-plate", w * h * 24));
+        }
+    }
+    for _ in 1..columns.len() {
+        for l in bars {
+            expected.push(("mullion", "aluminium-6061", 50 * l * 120));
+        }
+    }
+    for _ in 1..rows.len() {
+        for w in columns {
+            expected.push(("mullion", "aluminium-6061", 50 * w * 120));
+        }
+    }
+    expected
+}
+
+/// Sloped glazing filled on the roof of these footprint `corners` (whole millimetres) and `edges`,
+/// of a glazing type with bars every 1.5 m and transoms every 1 m along the slope, both from the
+/// start, 24 mm glazing, and 50 by 120 mm aluminium mullions on every line and edge.
+pub fn glazed_roof(corners: &[[i64; 2]], edges: &Value) -> Recipe {
+    use construct_curtain::{
+        Crossing, CurtainSpec, Infill, Justify, Layout, Mullions, Panel, Profile, new_glazing_type,
+    };
+    use construct_params::Length;
+    let mm = |v: i64| Length::checked_from_mm(v).unwrap();
+    let material = |id: &str| construct_materials::MaterialId::parse(id).unwrap();
+    let bar = Profile::rectangle(mm(50), mm(120), mm(0), material("aluminium-6061")).unwrap();
+    let every = |spacing: i64| Layout::Spacing {
+        spacing: mm(spacing),
+        justify: Justify::Start,
+    };
+    let spec = CurtainSpec::new(
+        every(1500),
+        every(1000),
+        Panel::Glazed(Infill::new(mm(24), mm(0), material("glass-plate")).unwrap()),
+        Mullions {
+            interior_vertical: Some(bar.clone()),
+            interior_horizontal: Some(bar.clone()),
+            border_vertical: Some(bar.clone()),
+            border_horizontal: Some(bar),
+        },
+        Crossing::Vertical,
+    )
+    .unwrap();
+    let ty = new_glazing_type(
+        kit_core::Id::parse("glazing-a").unwrap(),
+        "Glazing A",
+        &spec,
+        &construct_categories::CategoryTable::new(),
+    )
+    .unwrap();
+    let at = |[x, y]: &[i64; 2]| json!({ "at": [x * 6400, y * 6400] });
+    let outer: Vec<Value> = corners.iter().map(at).collect();
+    let roof = construct_roofs::Roof::from_plain(&json!({
+        "footprint": { "outer": outer },
+        "edges": edges,
+    }))
+    .unwrap();
+    construct_regen::glazing::filled(&construct_roofs::roof_recipe(&roof), &ty).unwrap()
+}
+
+/// Sloped glazing on a gable 8 m by 6 m at 3 in 4 (each slope 3.75 m long, the ridge 2.25 m up)
+/// is the lean-to's grid on each slope, every point on a whole millimetre: on each, 6 columns
+/// 1425, 1450, 1450, 1450, 1450 and 425 mm wide (the last bay 0.5 m) by 4 rows 925, 950, 950 and
+/// 675 mm up the slope, its bars in pieces 950, 1000, 1000 and 700 mm, its transoms across each
+/// column, and its borders the eaves and the ridge 8 m outside and 7.9 m inside, the verges 3.75 m
+/// and 3.65 m; the far slope laid from its own eaves' start, so the same, solid by solid.
+pub fn sloped_glazing_on_a_gable_is_both_slopes<E: Engine + Send + 'static>(make: impl Fn() -> E) {
+    let k = kernel(make());
+    let recipe = glazed_roof(
+        &[[0, 0], [8000, 0], [8000, 6000], [0, 6000]],
+        &json!({ "o0": { "pitch": "slope:3/4" }, "o2": { "pitch": "slope:3/4" } }),
+    );
+    let b = built(&k, &recipe);
+    let parts = &b.displays[0].parts;
+    assert_eq!(parts.len(), 2 * (24 + 42));
+    let face = glazed_face(
+        &[1425, 1450, 1450, 1450, 1450, 425],
+        &[925, 950, 950, 675],
+        &[950, 1000, 1000, 700],
+    );
+    let mut want = [
+        trapezoid(3750, 3650),
+        trapezoid(3750, 3650),
+        trapezoid(8000, 7900),
+        trapezoid(8000, 7900),
+    ];
+    want.sort_unstable();
+    for side in 0..2 {
+        let first = side * (24 + 42);
+        for (k_at, (function, material, volume)) in face.iter().enumerate() {
+            let at = first + k_at;
+            assert_eq!(parts[at].function, *function, "part {at}");
+            assert_eq!(parts[at].material, *material, "part {at}");
+            let six = closed_mesh_six_volume(&part_mesh(&b.displays[0], at));
+            assert_eq!(six, 6 * volume, "part {at}");
+        }
+        let mut borders: Vec<i128> = (first + face.len()..first + 24 + 42)
+            .map(|at| closed_mesh_six_volume(&part_mesh(&b.displays[0], at)))
+            .collect();
+        borders.sort_unstable();
+        assert_eq!(borders, want, "slope {side}");
+    }
+    assert_eq!(b.bounds.min, [0, 0, -75]);
+    assert_eq!(b.bounds.max, [8000, 6000, 2325]);
+    assert_eq!(b.displays[0].deviation, 0);
+    assert_eq!(construct_regen::kernel::names(&recipe).unwrap(), b.names);
+}
+
+/// Sloped glazing on a hip roof 8 m by 6 m at 3 in 4 is each face's panels and mullions, as the
+/// regenerator's tests count them by hand (60 panels, 98 mullions), each a closed solid holding
+/// some volume, listed face by face, panels first, each as the stand-in lists it; the glass in
+/// all is less than the slopes' area times 24 mm and within a fifth of it (the mullions take the
+/// rest); it rises to the ridge's mullions, 2.25 m and 75 mm up.
+pub fn sloped_glazing_on_a_hip_is_its_four_faces<E: Engine + Send + 'static>(make: impl Fn() -> E) {
+    let k = kernel(make());
+    let corners = [[0, 0], [8000, 0], [8000, 6000], [0, 6000]];
+    let edges = json!({
+        "o0": { "pitch": "slope:3/4" }, "o1": { "pitch": "slope:3/4" },
+        "o2": { "pitch": "slope:3/4" }, "o3": { "pitch": "slope:3/4" },
+    });
+    let recipe = glazed_roof(&corners, &edges);
+    let b = built(&k, &recipe);
+    let parts = &b.displays[0].parts;
+    assert_eq!(parts.len(), 60 + 98);
+    let mut glass = 0_i128;
+    let mut in_glass = true;
+    let mut faces = 0;
+    for (at, part) in parts.iter().enumerate() {
+        let six = closed_mesh_six_volume(&part_mesh(&b.displays[0], at));
+        assert!(six > 0, "part {at}");
+        match part.function.as_str() {
+            "panel.glazed" => {
+                assert_eq!(part.material, "glass-plate");
+                if !in_glass {
+                    faces += 1;
+                }
+                in_glass = true;
+                glass += six;
+            }
+            "mullion" => {
+                assert_eq!(part.material, "aluminium-6061");
+                in_glass = false;
+            }
+            other => panic!("part {at} is {other}"),
+        }
+    }
+    assert_eq!(
+        faces + 1,
+        4,
+        "four faces, each its panels then its mullions"
+    );
+    // The roof's slope area is its plan area over 4/5: 48 m2 in plan, 60 m2 on the slopes.
+    let slopes = 6 * 60_000_000_i128 * 24;
+    assert!(
+        glass < slopes && glass * 100 > slopes * 80,
+        "the glass {glass} of {slopes}"
+    );
+    let stand_in = construct_regen::geometry().build(&recipe).unwrap();
+    let listed = |p: &[construct_model::geometry::Part]| -> Vec<(String, String)> {
+        p.iter()
+            .map(|p| (p.function.clone(), p.material.clone()))
+            .collect()
+    };
+    assert_eq!(listed(parts), listed(&stand_in.displays[0].parts));
+    assert_eq!(b.bounds.min, [0, 0, -75]);
+    assert_eq!(b.bounds.max, [8000, 6000, 2325]);
+    assert_eq!(construct_regen::kernel::names(&recipe).unwrap(), b.names);
+    assert_eq!(
+        built(&k, &recipe).body,
+        b.body,
+        "the same recipe, the same bytes"
     );
 }

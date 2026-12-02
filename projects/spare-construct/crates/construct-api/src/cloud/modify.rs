@@ -26,7 +26,8 @@
 //! Refused, as the result and in words, writing nothing: what construct-modify refuses (an
 //! element not in the model or of a kind it does not move, a point past the model's limit, a
 //! hosted element moved off its host or turned alone, an older door hosted by its position, a
-//! copy's ID already taken), another person's claim on an element it rewrites, and anything the
+//! copy's ID already taken), a curtain system without the wall it covers (it moves and is copied
+//! with its wall, never alone), another person's claim on an element it rewrites, and anything the
 //! builders would refuse of what it writes, in their words (a door, a family or an opening is
 //! hosted at any angle, so a wall that hosts one turns off the axes with them): every
 //! record written is filled and read by the builders' own readers as regeneration reads it
@@ -44,6 +45,7 @@
 //! fit is the builder's rules asked without the engine. Nothing reads a clock or a random number:
 //! the claim's time is the orderer's. Not here yet (the second half): the page's tools.
 
+use crate::cloud::curtains;
 use crate::cloud::elements::write_record;
 use crate::cloud::grids;
 use crate::cloud::hosting::{self, Which};
@@ -291,6 +293,21 @@ impl Sense for Answers<'_> {
     }
 }
 
+/// Whether the model is still sound once `written` is: its grids as [`grids::check`] has them, and
+/// every curtain system on a wall still built, since a wall moved, turned or copied meets other
+/// walls anew, which reshapes their faces.
+async fn still_sound<T: Txn>(
+    txn: &mut T,
+    project: &Id,
+    document: &Id,
+    written: &[Element],
+) -> Result<Result<(), String>, StoreError> {
+    if let Err(refusal) = grids::check(txn, project, document, written).await? {
+        return Ok(Err(refusal));
+    }
+    curtains::systems_still_build(txn, project, document, None).await
+}
+
 /// The edition a document records.
 async fn edition_of<T: Txn>(
     txn: &mut T,
@@ -403,7 +420,7 @@ pub async fn apply<T: Txn>(
             return Ok(Err(refusal));
         }
     }
-    if let Err(refusal) = grids::check(txn, project, document, &written).await? {
+    if let Err(refusal) = still_sound(txn, project, document, &written).await? {
         return Ok(Err(refusal));
     }
     // Everything on each host still fits it, and what was written there sits where it fits.
@@ -445,6 +462,9 @@ async fn plan_for<T: Txn>(
         .into_iter()
         .map(|(id, (_, record))| (id, record))
         .collect();
+    if let Some(refusal) = system_alone(&model, selection) {
+        return Ok(Err(refusal));
+    }
     let parameters = match records::read_context(txn, project, document).await? {
         Ok(parameters) => parameters,
         Err(refusal) => return Ok(Err(refusal)),
@@ -468,6 +488,31 @@ async fn plan_for<T: Txn>(
     Ok(plan(&model, selection, request, &answers)
         .map(|planned| (planned, hashes))
         .map_err(why))
+}
+
+/// The refusal of a selection that holds a curtain system without the wall it covers a face of
+/// (CON-A4-F6-P2): a system is as long and as high as its wall's face, so it is moved, turned,
+/// mirrored and copied with its wall, never alone (alone, a move would only write an offset it
+/// does not read, and a copy would lie over it on the same face).
+fn system_alone(model: &BTreeMap<Id, Element>, selection: &[Id]) -> Option<String> {
+    selection.iter().find_map(|id| {
+        let record = model.get(id)?;
+        if !construct_curtain::is_system(&record.recipe) {
+            return None;
+        }
+        let host = seated::host_of(record)?;
+        if selection.contains(&host) {
+            return None;
+        }
+        let wall = model
+            .get(&host)
+            .map_or_else(|| host.to_string(), |w| w.name.clone());
+        Some(format!(
+            "Curtain system {} covers a face of {wall}: it moves and is copied with {wall}, not \
+             alone.",
+            record.name
+        ))
+    })
 }
 
 /// Writes a record and points its piece at it: its content ID.
@@ -531,9 +576,13 @@ async fn seat<T: Txn>(
     rewrote: &BTreeSet<Id>,
 ) -> Result<Result<Vec<(Id, Id)>, String>, StoreError> {
     let all = records::read_document(txn, project, document).await?;
+    // A curtain system on the host's face cuts nothing and is laid on the face wherever it is, so
+    // nothing of it is fitted.
     let on: Vec<(Id, Element)> = all
         .into_iter()
-        .filter(|(_, (_, record))| seated::host_of(record).as_ref() == Some(host))
+        .filter(|(_, (_, record))| {
+            seated::host_of(record).as_ref() == Some(host) && !seated::cuts_nothing(&record.recipe)
+        })
         .map(|(id, (_, record))| (id, record))
         .collect();
     // The host is named by the face the first element hosted by offsets sits on; one hosted by

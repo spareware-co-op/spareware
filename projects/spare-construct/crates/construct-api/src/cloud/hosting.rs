@@ -7,7 +7,7 @@
 //! | Command | Arguments | What it writes |
 //! | --- | --- | --- |
 //! | `hosted.place` | `element`, `kind` (default `door`), `name`, `host`, `face` (the persistent name of one of the host's sides), `along`, `up` (typed lengths; `up` defaults to 0), `recipe` | A new element on the host's level, hosted on that face at those offsets |
-//! | `hosted.move` | `element`, `along`, and `up` (kept when left out) | The element's offsets: it moves along its host |
+//! | `hosted.move` | `element`, `along`, and `up` (kept when left out) | The element's offsets: it moves along its host (a curtain system, which covers its host's whole face, is refused) |
 //!
 //! Each is refused, as its result and in words, when the host is missing (`"There is no element
 //! <host> in this model to host it."`), when it is not a wall (`"<name> is not a wall: only a wall
@@ -340,7 +340,8 @@ pub(crate) async fn fit<T: Txn>(
         let Ok(Some(theirs)) = hosting::read(&other) else {
             continue;
         };
-        if *theirs.host() != host.record.id {
+        // A curtain system on the host's face cuts nothing, so nothing of it is fitted.
+        if *theirs.host() != host.record.id || hosting::cuts_nothing(&other.recipe) {
             continue;
         }
         match frame_at(txn, project, document, host, &other, &theirs).await? {
@@ -484,6 +485,17 @@ async fn place<T: Txn>(txn: &mut T, project: &Id, edit: &Edit, args: Args) -> An
     }))
 }
 
+/// Why `element` does not move along its host, when it is a curtain system: it covers its host's
+/// whole face, so it has no place along it to move to.
+fn whole_face(element: &Element) -> Option<String> {
+    hosting::cuts_nothing(&element.recipe).then(|| {
+        format!(
+            "Curtain system {} covers its wall's whole face: it does not move along it.",
+            element.name
+        )
+    })
+}
+
 /// `hosted.move`: a hosted element's offsets, so it moves along its host. An older record, hosted
 /// by its position, gets its offsets here and moves with its host from then on.
 async fn move_along<T: Txn>(
@@ -506,6 +518,9 @@ async fn move_along<T: Txn>(
     let Some((hash, before)) = records::read_element(txn, project, document, &id).await? else {
         return Ok(Err("That element no longer exists.".to_owned()));
     };
+    if let Some(why) = whole_face(&before) {
+        return Ok(Err(why));
+    }
     let hosting = match hosting::read(&before) {
         Ok(Some(hosting)) => hosting,
         Ok(None) => {

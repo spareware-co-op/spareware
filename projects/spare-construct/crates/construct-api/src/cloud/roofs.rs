@@ -27,7 +27,7 @@
 //! | `roof.pitch` | `element`, `pitch`, `edge` | The roof: the pitch of every edge it rises from, or of `edge` |
 //! | `roof.overhang` | `element`, `overhang`, `edge` | The roof: the overhang of every edge, or of `edge` |
 //! | `roof.level` | `element`, `level`, `offset` | The roof: the level its base is tied to, as `level.tie` |
-//! | `roof.retype` | `element`, `type` | The roof: its type, as `element.type` |
+//! | `roof.retype` | `element`, `type` | The roof: its type, as `element.type`; refused, as `roof.create` is, when the builders would refuse the roof of that type |
 //! | `roof.delete` | `element` | The roof goes, as `element.delete` |
 //! | `roof.shape.*` | see [`shape`] | The flat roof: its top face shape-edited by points, split lines and supports, or reset, for falls to outlets (piece A121) |
 //!
@@ -231,6 +231,25 @@ async fn roof_type<T: Txn>(
         Ok(ty) => ty,
         Err(refusal) => return Ok(Err(refusal)),
     };
+    Ok(layers_of(&ty).map(|_| ty).map_err(why))
+}
+
+/// A roof type a roof may be of: a roof type of layers, or a sloped glazing type (a roof type with
+/// a curtain block, CON-A4-F6-P2, whose faces carry its curtain grid). The inner error is why not.
+async fn any_roof_type<T: Txn>(
+    txn: &mut T,
+    project: &Id,
+    document: &Id,
+    context: &Context,
+    id: &Id,
+) -> Result<Result<ElementType, String>, StoreError> {
+    let ty = match records::read_type(txn, project, document, id, context).await? {
+        Ok(ty) => ty,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    if construct_curtain::is_glazing_type(&ty) {
+        return Ok(Ok(ty));
+    }
     Ok(layers_of(&ty).map(|_| ty).map_err(why))
 }
 
@@ -559,12 +578,23 @@ async fn delegate<T: Txn>(
                 Err(refusal) => return Ok(Err(refusal)),
             };
             if let Err(refusal) =
-                roof_type(run.txn, run.project, run.document, document, &id).await?
+                any_roof_type(run.txn, run.project, run.document, document, &id).await?
             {
                 return Ok(Err(refusal));
             }
             "element.type".clone_into(&mut generic.cmd);
-            return params::apply(run.txn, run.project, context, &generic, run.claim_ms).await;
+            let applied =
+                params::apply(run.txn, run.project, context, &generic, run.claim_ms).await?;
+            // Written in the staged transaction: the roof of its new type is checked as
+            // `roof.create` checks one, and a refusal leaves nothing.
+            if applied.is_ok()
+                && let Some(element) = args.element
+                && let Some((_, after)) = run.current(&element).await?
+                && let Err(refusal) = buildable(run, &after).await?
+            {
+                return Ok(Err(refusal));
+            }
+            return Ok(applied);
         }
         _ => {}
     }
@@ -681,7 +711,9 @@ async fn create<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> 
         Ok(ty) => ty,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    if let Err(e) = layers_of(&ty) {
+    if !construct_curtain::is_glazing_type(&ty)
+        && let Err(e) = layers_of(&ty)
+    {
         return Ok(Err(why(e)));
     }
     let tie = match tie(run, args.level.as_ref(), args.offset.as_deref()).await? {
@@ -998,7 +1030,12 @@ pub async fn generic_rules<T: Txn>(
             match records::read_element(txn, project, document, id).await? {
                 Some((_, record))
                     if record.kind == TYPE_KIND
-                        && records::stored_category(&record) == Some(ROOFS) =>
+                        && records::stored_category(&record) == Some(ROOFS)
+                        && !record.props.contains_key(&format!(
+                            "{}{}",
+                            construct_types::SYSTEM_KEY_PREFIX,
+                            construct_curtain::OWNER
+                        )) =>
                 {
                     let what = match cmd {
                         "type.rename" => "A roof type is renamed",
@@ -1040,12 +1077,18 @@ pub struct RoofTypeView {
     pub name: String,
     /// Its whole thickness, as typed text.
     pub thickness: String,
-    /// Its layers from the outer face down, as [`layers_args`] gives them.
+    /// Its layers from the outer face down, as [`layers_args`] gives them; none for sloped
+    /// glazing.
     pub layers: Json,
+    /// A sloped glazing type's grid and parts, as the curtain commands take them
+    /// ([`crate::cloud::curtains::spec_args`]); none for a roof type of layers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub glazing: Option<Json>,
 }
 
 /// A document's roof types as they are now, and the materials: construct-materials' default
-/// library until a project keeps its own. A type of the roofs category without layers is not
+/// library until a project keeps its own. A sloped glazing type is listed with its grid and parts
+/// (CON-A4-F6-P2). A type of the roofs category without layers or a curtain block is not
 /// listed (no roof can be of it). The inner error is a record the document's rules can't read, in
 /// their words.
 ///
@@ -1074,12 +1117,22 @@ pub async fn read_roof_types<R: Reader>(
         .in_category(ROOFS)
         .into_iter()
         .filter_map(|ty| {
+            if let Ok(spec) = construct_curtain::glazing_spec_of(ty) {
+                return Some(RoofTypeView {
+                    id: ty.id().to_string(),
+                    name: ty.name().to_owned(),
+                    thickness: Length::from_steps(0).to_string(),
+                    layers: Json::Array(Vec::new()),
+                    glazing: Some(crate::cloud::curtains::spec_args(&spec)),
+                });
+            }
             let layers = layers_of(ty).ok()?;
             Some(RoofTypeView {
                 id: ty.id().to_string(),
                 name: ty.name().to_owned(),
                 thickness: layers.total().to_string(),
                 layers: layers_args(&layers),
+                glazing: None,
             })
         })
         .collect();

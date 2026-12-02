@@ -27,7 +27,9 @@
 //! Faces' roles ([`RoofPlan::roles`]): a flat roof's `top`, `bottom`, `face.<k>` between layer
 //! `k - 1` and layer `k`, and `side.<edge ID>` for each edge's eaves or verge; a sloped roof names
 //! each slope by the edge it rises from, `top.<edge>`, `bottom.<edge>` and `face.<k>.<edge>`,
-//! and `side.<edge ID>` for every edge.
+//! and `side.<edge ID>` for every edge. Sloped glazing (its filled recipe holds `glazing`,
+//! CON-A4-F6-P2, [`crate::glazing`]) lists its panels and mullions as its layers, each a `unite`
+//! of flat pieces, and names no face between two of them.
 //!
 //! Depends on construct-model (the recipe) and [`crate::floor_plan`] (a corner of a loop). Nothing
 //! here is interim.
@@ -93,6 +95,34 @@ pub enum PlanSolid {
 }
 
 impl PlanSolid {
+    /// The outline its part is drawn by seen from above, each corner the nearest whole millimetre:
+    /// a united solid's own (sloped glazing's panel or mullion, CON-A4-F6-P2), its pieces' corners
+    /// at their low faces each once, in the order the pieces first reach them, so a piece cut into
+    /// triangles from its first corner is its outline again; any other layer's the roof's, `roof`
+    /// (already in millimetres). Each corner is a corner of the solid's mesh too, so a builder that
+    /// says whether it rounded its mesh has said it of these.
+    #[must_use]
+    pub fn part_outline(&self, roof: &[[i64; 2]]) -> Vec<[i64; 2]> {
+        let Self::Unite { profiles, .. } = self else {
+            return roof.to_vec();
+        };
+        let mut corners: Vec<[i64; 2]> = Vec::new();
+        for p in profiles.iter().flatten() {
+            if !corners.contains(&[p[0], p[1]]) {
+                corners.push([p[0], p[1]]);
+            }
+        }
+        corners
+            .iter()
+            .map(|&[x, y]| {
+                [
+                    crate::floor_plan::nearest_mm(x).0,
+                    crate::floor_plan::nearest_mm(y).0,
+                ]
+            })
+            .collect()
+    }
+
     /// Every point it names.
     #[must_use]
     pub fn points(&self) -> Vec<[i64; 3]> {
@@ -146,8 +176,12 @@ pub struct RoofPlan {
     pub slopes: Vec<String>,
     /// The eaves outline, anticlockwise from above.
     pub outline: Vec<PlanCorner>,
-    /// The layers from the top face down.
+    /// The layers from the top face down; sloped glazing's panels and mullions, each a layer of
+    /// its own.
     pub layers: Vec<RoofLayer>,
+    /// Whether it is sloped glazing (CON-A4-F6-P2: its filled recipe holds `glazing`): its faces
+    /// are named as a roof's, with no face between layers.
+    pub glazed: bool,
 }
 
 impl RoofPlan {
@@ -218,6 +252,7 @@ impl RoofPlan {
             slopes,
             outline,
             layers,
+            glazed: args.contains_key("glazing"),
         })
     }
 
@@ -225,17 +260,19 @@ impl RoofPlan {
     #[must_use]
     pub fn roles(&self) -> Vec<String> {
         let mut roles = Vec::new();
+        // Sloped glazing's layers are its panels and mullions: no face between two is named.
+        let between = if self.glazed { 1 } else { self.layers.len() };
         if self.slopes.is_empty() {
             roles.push("top".to_owned());
             roles.push("bottom".to_owned());
-            for k in 1..self.layers.len() {
+            for k in 1..between {
                 roles.push(format!("face.{k}"));
             }
         }
         for edge in &self.slopes {
             roles.push(format!("top.{edge}"));
             roles.push(format!("bottom.{edge}"));
-            for k in 1..self.layers.len() {
+            for k in 1..between {
                 roles.push(format!("face.{k}.{edge}"));
             }
         }

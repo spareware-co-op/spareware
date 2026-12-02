@@ -15,6 +15,9 @@
 //!   new type's layers. Its level is read as every element's is ([`crate::levels`]): the roof's
 //!   base stands at its level's elevation plus its offset, which its built row holds, so a moved
 //!   level moves it.
+//! - A roof of a sloped glazing type is filled by [`crate::glazing`] instead: its faces carry its
+//!   type's curtain grid, its layers its panels and mullions (CON-A4-F6-P2), and a page is shown
+//!   its read-only parameters by the same module.
 //! - What a page shows of a roof ([`read_only_view`]), after the parameters its category has: its
 //!   plan and slope areas, thickness, volume, mass, pitch and a gable's ridge height, and each
 //!   layer's volume and mass (construct-roofs' `read_only` and `layer_read_only`), worked out each
@@ -69,6 +72,10 @@ pub fn filled(recipe: &Recipe, ty: Option<&ElementType>) -> Result<Recipe, Geome
             "its layers are read from its roof type, and it names none".to_owned(),
         ));
     };
+    // Sloped glazing: its faces carry its type's curtain grid (CON-A4-F6-P2).
+    if crate::glazing::is_glazing(ty) {
+        return crate::glazing::filled(recipe, ty);
+    }
     let layers = layers_of(ty)
         .map_err(|e: RoofError| failure("BadRoofType", format!("its type {}: {e}", ty.id())))?;
     roofs_filled(recipe, &layers).map_err(|e| failure("BadRoof", e.to_string()))
@@ -84,6 +91,9 @@ pub fn read_only_view(
 ) -> Vec<ParameterView> {
     if !is_roof(element) {
         return Vec::new();
+    }
+    if let Some(ty) = ty.filter(|ty| crate::glazing::is_glazing(ty)) {
+        return crate::glazing::read_only_view(&element.recipe, ty, units);
     }
     let rows = (|| {
         let roof = roof_of(&element.recipe)?;
