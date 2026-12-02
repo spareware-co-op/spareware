@@ -535,6 +535,29 @@ fn a_face_refuses_what_it_cannot_lay() {
                 .to_owned()
         ))
     );
+    // An outline that holds no area: along one line, or crossing itself as a bow tie whose two
+    // halves turn opposite ways.
+    let level = || FaceFrame::new(pt(0, 0, 0), plan(1, 0), plan(0, 1), None).unwrap();
+    for outline in [
+        vec![pt(0, 0, 0), pt(4000, 0, 0), pt(2000, 0, 0)],
+        vec![
+            pt(0, 0, 0),
+            pt(4000, 4000, 0),
+            pt(4000, 0, 0),
+            pt(0, 4000, 0),
+        ],
+        vec![pt(0, 0, 0), pt(0, 0, 0)],
+    ] {
+        let flat = Face {
+            name: "n".to_owned(),
+            frame: level(),
+            outline,
+        };
+        assert_eq!(
+            lay(&flat, &bays(Mullions::default())),
+            Err(CurtainError::BadFace("face n: it has no area".to_owned()))
+        );
+    }
     let narrow = Face {
         name: "strip".to_owned(),
         frame: FaceFrame::new(pt(0, 0, 0), plan(1, 0), plan(0, 1), None).unwrap(),

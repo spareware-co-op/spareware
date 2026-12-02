@@ -43,7 +43,8 @@
 //! - **Panels and interior mullions** are the curtain wall's on the box (crossings as its type
 //!   says), each cut to the face inside its border mullions. A piece of a cell or of a mullion
 //!   whose area is less than the model's tolerance (0.01 mm) times its longest side is no panel
-//!   and no mullion. A door panel is refused ([`CurtainError::DoorOnFace`]).
+//!   and no mullion. A door panel is refused ([`CurtainError::DoorOnFace`]), and so is a face
+//!   whose outline holds no area ([`CurtainError::BadFace`]).
 //! - **Solids** ([`FaceGrid::solids`]). Each glazed or solid panel and each mullion is its outline
 //!   on the face, moved upright to its inner face and rising upright to its outer face, its
 //!   thickness or depth square to the face carried upright as a roof's layers are (the nearest step
@@ -51,7 +52,8 @@
 //!   upright plane over their fold and never overlap, and every face of a solid is flat: an
 //!   outline whose corners, each rounded, are not on one plane is cut into triangles from its
 //!   first corner, as a roof's pieces are. A mullion that runs up a slope is square to the glass;
-//!   one that runs across it is cut plumb, its depth square to the glass its profile's.
+//!   one that runs across it is cut plumb, its depth square to the glass its profile's. A piece
+//!   whose corners, each rounded into the model, hold no area in plan is no solid.
 //!
 //! Everything is exact on construct-params' grid but for the roundings named; areas are exact
 //! from the rounded corners. Depends on construct-dimensions (the turn's direction), num-bigint,
@@ -69,6 +71,7 @@ use construct_params::{Angle, Area, Length, Slope};
 use num_bigint::BigInt;
 use num_rational::BigRational;
 use num_traits::Signed;
+use std::cmp::Ordering;
 
 /// How long the whole vector of a turned grid's direction is, in steps: `2^40`.
 const DIRECTION_RADIUS: i64 = 1 << 40;
@@ -435,10 +438,7 @@ fn wide_enough(poly: &[[i64; 2]]) -> Result<bool, CurtainError> {
     for (a, b) in poly.iter().zip(poly.iter().cycle().skip(1)) {
         let dx = big(minus(b[0], a[0])?);
         let dy = big(minus(b[1], a[1])?);
-        let side = &dx * &dx + &dy * &dy;
-        if side > longest {
-            longest = side;
-        }
+        longest = longest.max(&dx * &dx + &dy * &dy);
     }
     let twice = BigInt::from(twice);
     let tol = big(TOLERANCE.steps());
@@ -518,18 +518,8 @@ fn segment_in(a: &Exact, b: &Exact, window: &[[i64; 2]]) -> Option<[BigRational;
         match (sa.is_negative(), sb.is_negative()) {
             (true, true) => return None,
             (false, false) => {}
-            (true, false) => {
-                let t = &sa / (&sa - &sb);
-                if t > low {
-                    low = t;
-                }
-            }
-            (false, true) => {
-                let t = &sa / (&sa - &sb);
-                if t < high {
-                    high = t;
-                }
-            }
+            (true, false) => low = low.max(&sa / (&sa - &sb)),
+            (false, true) => high = high.min(&sa / (&sa - &sb)),
         }
     }
     (low < high).then_some([low, high])
@@ -619,17 +609,21 @@ fn outline_in_grid(face: &Face, map: &Map) -> Result<Vec<Corner>, CurtainError> 
         }
         corners.push((at, *point));
     }
-    if corners.len() > 1 && corners.first().map(|c| c.0) == corners.last().map(|c| c.0) {
+    // A last corner that closes the outline on its first goes (one corner alone has no area
+    // whether it goes or not).
+    if corners.first().map(|c| c.0) == corners.last().map(|c| c.0) {
         corners.pop();
     }
+    let bad = |why: &str| CurtainError::BadFace(format!("face {}: {why}", face.name));
     let flat: Vec<[i64; 2]> = corners.iter().map(|c| c.0).collect();
-    if twice_area(&flat)? < 0 {
-        corners.reverse();
+    match twice_area(&flat)?.cmp(&0) {
+        Ordering::Less => corners.reverse(),
+        Ordering::Equal => return Err(bad("it has no area")),
+        Ordering::Greater => {}
     }
     // Corners on a straight line between their neighbours are not corners of the face.
     let kept = cleaned(corners.iter().map(|c| c.0).collect())?;
     corners.retain(|c| kept.contains(&c.0));
-    let bad = |why: &str| CurtainError::BadFace(format!("face {}: {why}", face.name));
     if corners.len() < 3 {
         return Err(bad("it has no area"));
     }
@@ -1061,7 +1055,8 @@ impl FaceGrid {
         self.map.lift(a)
     }
 
-    /// A solid on the face: `outline` in the grid's frame, between `across` square to the face.
+    /// A solid on the face: `outline` in the grid's frame, between `across` square to the face;
+    /// none when its corners, each rounded into the model, hold no area in plan.
     fn solid(
         &self,
         part: Part,
@@ -1069,7 +1064,7 @@ impl FaceGrid {
         material: &MaterialId,
         outline: &[[i64; 2]],
         across: [Length; 2],
-    ) -> Result<FaceSolid, CurtainError> {
+    ) -> Result<Option<FaceSolid>, CurtainError> {
         let [a0, a1] = across;
         let (z0, z1) = (self.lift(a0)?, self.lift(a1)?);
         let mut points = Vec::with_capacity(outline.len());
@@ -1078,17 +1073,19 @@ impl FaceGrid {
             points.push([x, y, plus(z, z0)?]);
         }
         let plan: Vec<[i64; 2]> = points.iter().map(|&[x, y, _]| [x, y]).collect();
-        if twice_area(&plan)? < 0 {
-            points.reverse();
+        match twice_area(&plan)?.cmp(&0) {
+            Ordering::Less => points.reverse(),
+            Ordering::Equal => return Ok(None),
+            Ordering::Greater => {}
         }
-        Ok(FaceSolid {
+        Ok(Some(FaceSolid {
             part,
             key: key.to_owned(),
             material: material.clone(),
             pieces: pieces(points),
             by: [0, 0, minus(z1, z0)?],
             thickness: length::difference(a1, a0).ok_or(CurtainError::OutOfRange)?,
-        })
+        }))
     }
 
     /// Every solid of the face: each glazed or solid panel, then each mullion, in order. An empty
@@ -1102,7 +1099,7 @@ impl FaceGrid {
             let Some(infill) = panel.panel.infill() else {
                 continue;
             };
-            out.push(self.solid(
+            out.extend(self.solid(
                 Part::Panel(panel.panel.kind()),
                 &panel.key,
                 infill.material(),
@@ -1111,7 +1108,7 @@ impl FaceGrid {
             )?);
         }
         for mullion in &self.mullions {
-            out.push(self.solid(
+            out.extend(self.solid(
                 Part::Mullion,
                 &mullion.key,
                 mullion.profile.material(),
@@ -1456,5 +1453,42 @@ mod tests {
             pieces(vec![[0, 0, 0], [1, 0, 0]]),
             Vec::<Vec<[i64; 3]>>::new()
         );
+    }
+
+    /// A piece whose corners hold no area in plan is no solid; one either way round is a solid
+    /// anticlockwise in plan.
+    #[test]
+    fn a_piece_with_no_area_in_plan_is_no_solid() {
+        let face = Face {
+            name: "f".to_owned(),
+            frame: FaceFrame::new([0, 0, 0], [1, 0], [0, 1], Slope::new(3, 4)).unwrap(),
+            outline: vec![[0, 0, 0], [4000, 0, 0], [4000, 4000, 3000], [0, 4000, 3000]],
+        };
+        let spec = CurtainSpec::new(
+            crate::grid::Layout::None,
+            crate::grid::Layout::None,
+            Panel::Empty,
+            Mullions::default(),
+            crate::spec::Crossing::Vertical,
+        )
+        .unwrap();
+        let grid = lay(&face, &spec).unwrap();
+        let glass = MaterialId::parse("glass-plate").unwrap();
+        let across = [Length::from_steps(-12), Length::from_steps(12)];
+        let solid = |outline: &[[i64; 2]]| grid.solid(Part::Mullion, "m", &glass, outline, across);
+        assert_eq!(solid(&[[0, 0], [1000, 0], [2000, 0]]), Ok(None));
+        assert_eq!(solid(&[[0, 0], [1000, 0]]), Ok(None));
+        assert_eq!(solid(&[]), Ok(None));
+        let square = [[0, 0], [1000, 0], [1000, 1000], [0, 1000]];
+        let mut backwards = square;
+        backwards.reverse();
+        for outline in [square, backwards] {
+            let made = solid(&outline).unwrap().unwrap();
+            assert_eq!(made.by, [0, 0, 30]);
+            assert_eq!(made.pieces.len(), 1);
+            let piece = made.pieces.first().unwrap();
+            let plan: Vec<[i64; 2]> = piece.iter().map(|&[x, y, _]| [x, y]).collect();
+            assert_eq!(twice_area(&plan), Ok(2 * 1000 * 800));
+        }
     }
 }
