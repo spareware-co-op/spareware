@@ -145,6 +145,42 @@ fn a_floors_recipe() {
     assert!(matches!(boundary_of(&wall), Err(SlabError::NotAFloor(_))));
 }
 
+/// A slab's recipe of another owner, another operation, or a version its operation has no such
+/// slab at, is no floor's, whichever it is, and the words name the owner, the operation and the
+/// version. A ceiling's is a floor's of version 1 or 3 under its own operation, never 2.
+#[test]
+fn a_recipe_of_another_owner_operation_or_version_is_no_floors() {
+    let floor = floor_recipe(&l_with_hole());
+    let words = |owner: &str, op: &str, version: u32| {
+        format!("a recipe of {owner}/{op} version {version} is not a floor's")
+    };
+    let refused = |recipe: &Recipe| match construct_slabs::shape_of(recipe) {
+        Err(SlabError::NotAFloor(why)) => why,
+        other => panic!("{other:?}"),
+    };
+    let mut owner = floor.clone();
+    "other".clone_into(&mut owner.owner);
+    assert_eq!(refused(&owner), words("other", "floor", 1));
+    for (op, version) in [("wall", 1), ("wall", 3), ("roof", 2), ("ceiling", 2)] {
+        let mut other = floor.clone();
+        op.clone_into(&mut other.op);
+        other.op_version = version;
+        assert_eq!(refused(&other), words("construct", op, version), "{op}");
+    }
+    for version in [0, 4] {
+        let mut other = floor.clone();
+        other.op_version = version;
+        assert_eq!(refused(&other), words("construct", "floor", version));
+    }
+    // A ceiling's recipe of version 1 reads as the floor it is, and a floor's of version 1 too.
+    let mut ceiling = floor.clone();
+    "ceiling".clone_into(&mut ceiling.op);
+    assert_eq!(
+        construct_slabs::shape_of(&ceiling).unwrap(),
+        construct_slabs::shape_of(&floor).unwrap()
+    );
+}
+
 /// FORMAT.md's example floor record, byte for byte: a 4 m by 3 m right triangle tied 20 mm below
 /// level `L-1`, its edges `a`, `b` and `c`.
 const TRIANGLE_RECORD: &str = r#"{"id":"F-1","document":"DOC-1","kind":"floor","name":"Ground floor","level":0,"placement":{"x":0,"y":0,"z":0},"recipe":{"owner":"construct","schema":1,"op":"floor","op_version":1,"args":{"boundary":{"holes":[],"outer":[{"id":"a","line":0},{"id":"b","line":1},{"id":"c","line":2}],"sketch":{"constraints":[],"lines":[{"end":1,"start":0},{"end":2,"start":1},{"end":0,"start":2}],"points":[{"x":0,"y":0},{"x":25600000,"y":0},{"x":0,"y":19200000}]},"version":1},"layers":{"type":"layers"}}},"props":{"@category":"500","@level":"L-1","@level.offset":"length:q0:-128000","@type":"floor-slab"},"references":[]}"#;
