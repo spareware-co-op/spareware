@@ -27,7 +27,7 @@ use spare_server::service::{Access, Service};
 use std::sync::Arc;
 
 /// A whole server over `store`: the test store, one that wraps it to stage a moment, or the
-/// server's own store (tests/local_store.rs).
+/// server's own store (`tests/local_store.rs`).
 pub fn build<K: Kv, F: FileStore>(
     store: &K,
     files: &F,
