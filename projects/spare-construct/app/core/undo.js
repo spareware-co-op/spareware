@@ -1,7 +1,7 @@
 // Undo and redo: this person's own steps in the open model, from the server.
 
 import { register } from './registry.js';
-import { C, api, modelUrl, say } from './state.js';
+import { C, api, modelUrl, refuse, say } from './state.js';
 import { edit } from './channel.js';
 
 // --- Undo and redo ---
@@ -87,7 +87,7 @@ async function loadSteps() {
 
 function undoOrRedo(cmd, which) {
   if (!C.model || C.readOnly) {
-    say('Open a model in your team’s WIP to undo in it.');
+    refuse('Open a model in your team’s WIP to undo in it.');
     return;
   }
   // An edit still on its way may be the step: the server decides.

@@ -3,7 +3,7 @@
 import { late } from './late.js';
 import { entries, firstAnswer } from './registry.js';
 import {
-  C, NOT_YET, SEND_EVERY_MS, SNAP_MM, levelIdOf, levelOf, named, say, spent,
+  C, NOT_YET, SEND_EVERY_MS, SNAP_MM, levelIdOf, levelOf, named, refuse, say, spent, versionWords,
 } from './state.js';
 import { packaged } from './open.js';
 import {
@@ -32,7 +32,7 @@ function plan() {
 
 function hint() {
   if (C.viewing) return 'This browser can’t build this model, so it shows the server’s stored shapes. You can look, not edit.';
-  if (C.readOnly) return 'A package is a fixed version: look, but it doesn’t change.';
+  if (C.readOnly) return C.version ? esc(versionWords()) : 'A package is a fixed version: look, but it doesn’t change.';
   if (!C.model) return 'Pick a package from a Shared or Consumed folder to view it.';
   // The tool in use says what to do next (register.hints): the first that answers.
   const told = firstAnswer('hints', (entry) => entry.hint());
@@ -270,13 +270,14 @@ function sendMove(piece) {
 function watchThePlan() {
   const canvas = $('#pv-canvas');
   let drag = null;
+  let lookedAt = null; // where a press on an element of a version that is open began, to refuse a drag of it in words
   let lastSent = 0;
 
   canvas.addEventListener('pointerdown', (event) => {
     if (event.button !== 0 || !canvas.querySelector('svg')) return;
     const at = toModel(event);
     if (S.tool !== 'select') {
-      if (C.readOnly || !C.model) say('Open a model in your team’s WIP to add to it.');
+      if (C.readOnly || !C.model) refuse('Open a model in your team’s WIP to add to it.');
       else placeWith(at, event);
       return;
     }
@@ -287,7 +288,10 @@ function watchThePlan() {
     }
     const id = hit.dataset.id;
     if (S.sel !== id) select(id);
-    if (C.readOnly) return;
+    if (C.readOnly) {
+      lookedAt = C.version ? { x: event.clientX, y: event.clientY } : null; // a version is looked at, never dragged
+      return;
+    }
     const claim = claimedByOther(id);
     if (claim) {
       say(`${claim.name} is working on this.`);
@@ -304,6 +308,11 @@ function watchThePlan() {
   });
 
   window.addEventListener('pointermove', (event) => {
+    if (lookedAt && Math.hypot(event.clientX - lookedAt.x, event.clientY - lookedAt.y) >= 4) {
+      lookedAt = null;
+      say(versionWords());
+      return;
+    }
     if (!drag) return;
     const piece = C.elements.get(drag.id);
     if (!piece || !$('#pv-canvas svg')) return;
@@ -337,6 +346,7 @@ function watchThePlan() {
   });
 
   const finish = () => {
+    lookedAt = null;
     if (!drag) return;
     const piece = C.elements.get(drag.id);
     if (piece && drag.hosted) {

@@ -1,7 +1,7 @@
 //! The web layer: pages and the JSON API, nothing else. Each handler turns a request into one
 //! call on [`Service`], which holds every rule. There is no store in reach here.
 
-use crate::service::{Refusal, Service, View};
+use crate::service::{FilledView, Refusal, Service, View};
 use crate::settings::Settings;
 use crate::ws;
 use axum::extract::{FromRequestParts, Path, Query, State};
@@ -16,6 +16,7 @@ use construct_model::rows::LinkKind;
 use include_dir::{Dir, include_dir};
 use kit_accounts::SignInError;
 use kit_core::Id;
+use kit_store::{FileStore, Kv};
 use kit_store_tikv::{Files, Tikv};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -80,13 +81,57 @@ impl FromRequestParts<Shared> for Me {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, app: &Shared) -> Result<Self, ApiError> {
-        let jar = CookieJar::from_headers(&parts.headers);
-        let cookie = jar.get(COOKIE).ok_or(ApiError(Refusal::SignIn))?;
-        let person = app.service.accounts.session(cookie.value()).await?;
-        let me = person.map(Me).ok_or(ApiError(Refusal::SignIn))?;
-        // The request's lines carry the account, so a person's report finds only their own.
-        tracing::Span::current().record("person", me.0.as_str());
-        Ok(me)
+        signed_in(&parts.headers, &app.service).await.map(Me)
+    }
+}
+
+/// Who a request is from, by its session cookie.
+async fn signed_in<K: Kv, F: FileStore>(
+    headers: &axum::http::HeaderMap,
+    service: &Service<K, F>,
+) -> Result<Id, ApiError> {
+    let jar = CookieJar::from_headers(headers);
+    let cookie = jar.get(COOKIE).ok_or(ApiError(Refusal::SignIn))?;
+    let person = service
+        .accounts
+        .session(cookie.value())
+        .await?
+        .ok_or(ApiError(Refusal::SignIn))?;
+    // The request's lines carry the account, so a person's report finds only their own.
+    tracing::Span::current().record("person", person.as_str());
+    Ok(person)
+}
+
+/// What a set of routes needs of the app it is mounted on: the service, whatever store is behind
+/// it. The server's routes are over [`Shared`], which is the TiKV one; a set of routes written
+/// over this runs over a test's in-memory store as well, so its wiring can be tested without TiKV
+/// (`version_routes` is the first).
+pub trait Served: Clone + Send + Sync + 'static {
+    /// The store.
+    type K: Kv;
+    /// The file store.
+    type F: FileStore;
+    /// The service every handler calls.
+    fn service(&self) -> &Service<Self::K, Self::F>;
+}
+
+impl Served for Shared {
+    type K = Tikv;
+    type F = Files;
+
+    fn service(&self) -> &Service<Tikv, Files> {
+        &self.service
+    }
+}
+
+/// The signed-in person, as [`Me`] is, over any app ([`Served`]).
+pub struct Who(pub Id);
+
+impl<S: Served> FromRequestParts<S> for Who {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, app: &S) -> Result<Self, ApiError> {
+        signed_in(&parts.headers, app.service()).await.map(Who)
     }
 }
 
@@ -139,6 +184,7 @@ fn all_routes(app: Shared) -> Router {
         .route("/shapes/construct_shapes_bg.wasm", get(shapes_wasm))
         .merge(kernel_shapes())
         .merge(type_routes())
+        .merge(crate::version_routes::routes())
         .route("/workshop/", get(workshop_page))
         .route("/workshop/js/{file}", get(workshop_script))
         .route(
@@ -1097,16 +1143,30 @@ async fn warnings(
     ))
 }
 
+/// A page asks for the filling of every wall it holds when a wall changes, and an entry that deletes one
+/// may be ordered before its ask is read (a browser queues its asks, and sends some after the entry
+/// that deletes the element has been ordered). That is not a fault of the page or of the server, so
+/// the answer is not an error: `{ "gone": true }`, which the page takes as nothing to build. Anything
+/// else that is refused stays a refusal.
+fn filling(answer: Result<FilledView, Refusal>) -> Result<Value, Refusal> {
+    match answer {
+        Ok(view) => serde_json::to_value(view)
+            .map_err(|e| Refusal::Failed(kit_store::StoreError::Damaged(e.to_string()))),
+        Err(Refusal::NotFound) => Ok(json!({ "gone": true })),
+        Err(other) => Err(other),
+    }
+}
+
 async fn filled(
     State(app): State<Shared>,
     Me(person): Me,
     Path((project, model, element)): Path<(String, String, String)>,
 ) -> Result<impl IntoResponse, ApiError> {
-    Ok(Json(
-        app.service
-            .filled(&person, &id(&project)?, &id(&model)?, &id(&element)?)
-            .await?,
-    ))
+    let answer = app
+        .service
+        .filled(&person, &id(&project)?, &id(&model)?, &id(&element)?)
+        .await;
+    Ok(Json(filling(answer)?))
 }
 
 async fn view(
@@ -1282,4 +1342,52 @@ async fn add_link(
         )
         .await?;
     Ok(Json(json!({ "ok": true })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::filling;
+    use crate::service::{FilledView, Refusal};
+    use serde_json::json;
+
+    fn view() -> FilledView {
+        FilledView {
+            head: 7,
+            recipe: None,
+            failed: None,
+            cut_by: None,
+            room: None,
+            area: None,
+            curtain: None,
+            placement: None,
+            cut: None,
+        }
+    }
+
+    /// An element that is not there is an answer a page can take, not an error.
+    #[test]
+    fn an_element_that_is_not_there_answers_gone_and_not_an_error() {
+        assert_eq!(
+            filling(Err(Refusal::NotFound)).unwrap(),
+            json!({ "gone": true })
+        );
+    }
+
+    /// A filling is told as it was, and every other refusal is still a refusal.
+    #[test]
+    fn a_filling_is_told_as_it_is_and_other_refusals_stay_refusals() {
+        assert_eq!(filling(Ok(view())).unwrap(), json!({ "head": 7 }));
+        assert!(matches!(
+            filling(Err(Refusal::Refused("No.".to_owned()))),
+            Err(Refusal::Refused(_))
+        ));
+        assert!(matches!(
+            filling(Err(Refusal::SignIn)),
+            Err(Refusal::SignIn)
+        ));
+        assert!(matches!(
+            filling(Err(Refusal::Bad("Bad.".to_owned()))),
+            Err(Refusal::Bad(_))
+        ));
+    }
 }

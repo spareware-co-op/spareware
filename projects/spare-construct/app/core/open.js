@@ -42,6 +42,10 @@ function forgetTheOpenModel() {
   C.links = [];
   C.steps = { undo: null, redo: null };
   C.params = C.typeList = C.manage = C.wallTypes = null;
+  // What was being asked for is the old model's: its answer is not wanted (core/parameters.js). And the keys of the lists let go above
+  // are let go with them: a key kept for a list that is no longer held was never asked for again when the model was opened afresh,
+  // and the wall tool's palette waited for its types for good (tools/architecture/wall.js, core/parameters.js).
+  C.paramsLoading = C.wallTypesLoading = C.typeListLoading = null;
   C.views = C.openView = C.drawn = C.templates = null;
   C.schedules = C.sched = C.scheduleCategories = null;
   clearTimeout(C.schedulesTimer);
@@ -49,6 +53,7 @@ function forgetTheOpenModel() {
   C.asked.clear();
   C.holds.clear();
   C.cuts = false;
+  C.version = null; // a version opened read-only is left with the model it was of (tools/project/versions.js)
   C.builder = null;
   for (const entry of entries('models')) if (entry.forget) entry.forget(); // what each tool keeps of the model (register.models)
   S.sel = null;
@@ -96,6 +101,22 @@ async function openPackage(team, folder, id) {
   C.readOnly = true;
   C.viewing = false;
   const file = await api(fileUrl(team, folder, id));
+  showFixed(file);
+  say(`A fixed version: ${file.elements.length} elements.`);
+}
+
+/** Closes the open model and shows a file already in hand read-only, as openPackage does with a package's: a version of the model
+ *  (job 19.1, tools/project/versions.js), which the caller has already asked the server for. */
+function openFixed(file) {
+  forgetTheOpenModel();
+  C.model = null;
+  C.readOnly = true;
+  C.viewing = false;
+  showFixed(file);
+}
+
+/** What shows a fixed file: its elements on the plan's level, and Workshop's parts. */
+function showFixed(file) {
   showPackage(file);
   C.file = file;
   for (const piece of file.elements) {
@@ -103,7 +124,6 @@ async function openPackage(team, folder, id) {
   }
   late.WS.loaded = true;
   late.workshopChanged({});
-  say(`A fixed version: ${file.elements.length} elements.`);
 }
 
 /** A package carries finished shapes, so it is drawn as it came and never rebuilt. */
@@ -115,4 +135,4 @@ function showPackage(file) {
   }
 }
 
-export { openModel, packaged, showPackage };
+export { openFixed, openModel, packaged, showPackage, showPlan };
