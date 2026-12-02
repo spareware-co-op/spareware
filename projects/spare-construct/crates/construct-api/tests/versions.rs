@@ -1,4 +1,4 @@
-//! Versions through the edit log, on the test store: naming one, the project's two settings,
+//! Versions through the edit log, on the test store: naming one, a model's two settings,
 //! the automatic versions the log makes at a quiet gap and at a count of edits, the index that
 //! lists them (a function of the log, never behind it), and that none of it can be undone, moved
 //! or erased by what comes after.
@@ -27,7 +27,7 @@ use construct_versions::{Fold, Kind, Settings, Version, Why};
 use kit_core::Id;
 use kit_ops::{Decider, Edit, Question};
 use kit_store::memory::{Fault, Memory};
-use kit_store::{Kv, Prefix, Reader, Scope, Txn, to_row};
+use kit_store::{Kv, Prefix, Reader, Scope, StoreError, Txn, to_row};
 use kit_sync::{Clock, Orderers, Reply, read_log, verify_log};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -43,12 +43,16 @@ fn i(text: &str) -> Id {
     Id::parse(text).unwrap()
 }
 
-/// Says yes. Access has tests of its own, in the server, against the real rules.
-struct Yes;
+/// Says yes to everyone but Dan, who may work on the model "doc" and on no other: a person of one
+/// team's one model. Access has tests of its own, in the server, against the real rules; this
+/// stands in for what they say of a person whose reach is one model.
+struct Rules;
 
-impl Decider for Yes {
-    fn decide(&self, _: &Question) -> Result<bool, String> {
-        Ok(true)
+impl Decider for Rules {
+    fn decide(&self, question: &Question) -> Result<bool, String> {
+        // The action is Cedar's own spelling: Spare::Action::"model.edit".
+        let confined = question.principal.1 == "dan" && question.action.contains("::\"model.");
+        Ok(!confined || question.resource.1 == format!("p/{MODEL}"))
     }
 }
 
@@ -63,7 +67,7 @@ impl Clock for Fixed {
 
 struct Stack {
     store: Memory,
-    orderers: Orderers<Memory, ProjectCommands<Memory, Yes>>,
+    orderers: Orderers<Memory, ProjectCommands<Memory, Rules>>,
     clock: Arc<Fixed>,
     next: AtomicU64,
 }
@@ -73,7 +77,7 @@ impl Stack {
     async fn new() -> Self {
         let geometry: Arc<dyn Geometry> = Arc::new(Boxes);
         let store = Memory::new();
-        let access = Arc::new(Access::new(store.clone(), Yes));
+        let access = Arc::new(Access::new(store.clone(), Rules));
         let commands = ProjectCommands::new(store.clone(), access, 30_000, geometry.edition());
         let clock = Arc::new(Fixed(AtomicU64::new(1_000_000)));
         let orderers = Orderers::new(store.clone(), Arc::new(commands), clock.clone(), 50);
@@ -155,11 +159,26 @@ impl Stack {
 
     /// An edit that changes the model: a grid line, the nth, 10 ms after the last entry.
     async fn grid(&self, person: &str, n: u64) -> u64 {
+        self.grid_in(MODEL, person, n).await
+    }
+
+    /// As [`Stack::grid`], in the model `model`.
+    async fn grid_in(&self, model: &str, person: &str, n: u64) -> u64 {
         self.later(10);
         let args = json!({ "grid": format!("G-{n}"), "name": format!("N{n}"),
                            "x0": (n * 1000).to_string(), "y0": "0",
                            "x1": (n * 1000).to_string(), "y1": "5000" });
-        self.edit_as(person, "grid.create", args).await.unwrap()
+        self.run_as(person, model, "grid.create", args)
+            .await
+            .unwrap()
+    }
+
+    /// A second model, "other", in the same team.
+    async fn add_other(&self) {
+        let args = json!({ "team": "t", "name": "Other", "package": "Other package" });
+        self.run_as("anna", "other", "model.add", args)
+            .await
+            .unwrap();
     }
 
     async fn save(&self, person: &str, comment: &str) -> Result<u64, String> {
@@ -280,8 +299,9 @@ async fn a_saved_version_is_the_entry_that_saved_it() {
             MODEL,
             "ben",
             at,
-            "Ready for the architect".to_owned()
-        )]
+            "  Ready for the architect  ".to_owned()
+        )],
+        "the comment is the entry's own words, as written"
     );
     assert_eq!(versions[0].kind, Kind::Named);
     // The point is the saving entry's own number, so it is in the log, and the log still follows
@@ -308,28 +328,24 @@ async fn a_saved_version_is_the_entry_that_saved_it() {
             .by,
         "ben"
     );
-    assert!(
+    assert_eq!(
         find(&stack.store, &i("p"), &i(MODEL), seq - 1)
             .await
-            .unwrap()
-            .is_none()
+            .unwrap(),
+        None
     );
-    assert!(
+    assert_eq!(
         find(&stack.store, &i("p"), &i(MODEL), seq + 1)
             .await
-            .unwrap()
-            .is_none()
+            .unwrap(),
+        None
     );
 }
 
 #[tokio::test]
 async fn versions_are_listed_newest_first_and_per_model() {
     let stack = Stack::new().await;
-    let args = json!({ "team": "t", "name": "Other", "package": "Other package" });
-    stack
-        .run_as("anna", "other", "model.add", args)
-        .await
-        .unwrap();
+    stack.add_other().await;
     stack.grid("anna", 1).await;
     let first = stack.save("anna", "First").await.unwrap();
     stack.later(10);
@@ -373,6 +389,7 @@ async fn a_version_that_cannot_be_saved_is_turned_back_in_words_and_leaves_nothi
     refused(stack.save("anna", "two\u{2028}lines").await, HIDDEN);
     refused(stack.save("anna", "gnp.exe\u{202e}fdp").await, HIDDEN);
     refused(stack.save("anna", "a\u{200b}b").await, HIDDEN);
+    refused(stack.save("anna", "a\u{378}b").await, HIDDEN);
     refused(
         stack.save("anna", "\u{200b}\u{200b}").await,
         "Say what this version is for: type a comment.",
@@ -679,6 +696,7 @@ async fn reading_writes_nothing_even_when_no_index_was_ever_written() {
     for n in 1..=6 {
         stack.grid("anna", n).await;
     }
+    let at = stack.now() + 10;
     let saved = stack.save("ben", "Kept").await.unwrap();
     assert!(
         stack.rows().await.is_empty(),
@@ -687,23 +705,21 @@ async fn reading_writes_nothing_even_when_no_index_was_ever_written() {
     let before = stack.everything().await;
     let listed = stack.versions().await;
     assert_eq!(listed.len(), 4, "three by the count and the named one");
-    assert!(
-        find(&stack.store, &i("p"), &i(MODEL), saved)
-            .await
-            .unwrap()
-            .is_some()
+    assert_eq!(
+        find(&stack.store, &i("p"), &i(MODEL), saved).await.unwrap(),
+        Some(Version::named(saved, MODEL, "ben", at, "Kept".to_owned())),
+        "the named one, whole"
     );
-    assert!(
+    assert_eq!(
         find(&stack.store, &i("p"), &i(MODEL), listed[1].seq)
             .await
-            .unwrap()
-            .is_some()
+            .unwrap(),
+        Some(listed[1].clone()),
+        "one the count made, whole"
     );
-    assert!(
-        find(&stack.store, &i("p"), &i(MODEL), 1)
-            .await
-            .unwrap()
-            .is_none()
+    assert_eq!(
+        find(&stack.store, &i("p"), &i(MODEL), 1).await.unwrap(),
+        None
     );
     let elsewhere = list(&stack.store, &i("p"), &i("another"), Page::default())
         .await
@@ -880,19 +896,17 @@ async fn a_row_that_is_not_a_version_is_skipped_and_counted() {
     assert_eq!(listing.versions[0].comment, "Version 5");
     // None of the four is a version to open.
     for (n, seq) in made.iter().take(4).enumerate() {
-        assert!(
-            find(&stack.store, &i("p"), &i(MODEL), *seq)
-                .await
-                .unwrap()
-                .is_none(),
+        assert_eq!(
+            find(&stack.store, &i("p"), &i(MODEL), *seq).await.unwrap(),
+            None,
             "{n}"
         );
     }
-    assert!(
+    assert_eq!(
         find(&stack.store, &i("p"), &i(MODEL), made[4])
             .await
-            .unwrap()
-            .is_some()
+            .unwrap(),
+        Some(listing.versions[0].clone())
     );
 }
 
@@ -928,7 +942,11 @@ async fn a_catch_up_that_fails_leaves_the_project_as_it_was() {
     }
     let before = stack.everything().await;
     stack.store.inject(Fault::Fails);
-    assert!(catch_up(&stack.store, &i("p")).await.is_err());
+    assert_eq!(
+        catch_up(&stack.store, &i("p")).await,
+        Err(StoreError::Unavailable("injected".to_owned())),
+        "the commit that failed is the error told"
+    );
     assert_eq!(
         stack.everything().await,
         before,
@@ -938,7 +956,11 @@ async fn a_catch_up_that_fails_leaves_the_project_as_it_was() {
     for _ in 0..30 {
         stack.store.inject(Fault::Conflict);
     }
-    assert!(catch_up(&stack.store, &i("p")).await.is_err());
+    assert_eq!(
+        catch_up(&stack.store, &i("p")).await,
+        Err(StoreError::Conflict),
+        "after its twenty tries it is the conflict that is told"
+    );
     assert_eq!(stack.everything().await, before);
     // Made again after a commit that landed with its answer lost, the rows are the rows an
     // uninterrupted catch-up writes.
@@ -1007,11 +1029,12 @@ async fn a_read_folds_only_so_much_of_the_log_as_nothing_has_written_down() {
         6,
         "the three written and three made by the five after"
     );
-    assert!(
+    assert_eq!(
         find_within(&stack.store, &project, &model, five.versions[0].seq, reach)
             .await
-            .unwrap()
-            .is_some()
+            .unwrap(),
+        Some(five.versions[0].clone()),
+        "one the five entries after the written ones made, found whole"
     );
     stack.grid("anna", 13).await;
     let six = list_within(&stack.store, &project, &model, asked, reach).await;
@@ -1121,11 +1144,11 @@ async fn a_row_under_a_key_that_is_not_its_own_is_skipped() {
         .unwrap();
     assert_eq!(seqs(&listing.versions), [made[2], made[0]]);
     assert_eq!(listing.skipped, 1);
-    assert!(
+    assert_eq!(
         find(&stack.store, &i("p"), &i(MODEL), made[1])
             .await
-            .unwrap()
-            .is_none()
+            .unwrap(),
+        None
     );
 }
 
@@ -1173,4 +1196,230 @@ async fn versions_not_written_yet_are_paged_with_the_rest() {
     let newest = ask(None, 3).await;
     assert_eq!(seqs(&newest.versions), [made[8], made[7], made[6]]);
     assert_eq!(newest.next, Some(made[6]));
+}
+
+/// A model's settings are its own. A person whose reach is one model may set that model's versions
+/// and is turned back from any other model's, and what a model's entry sets changes no other model's
+/// versions or settings: so one team's editor cannot stop the automatic versions of every team.
+#[tokio::test]
+async fn a_models_settings_are_its_own_and_a_person_of_one_model_reaches_no_other() {
+    let stack = Stack::new().await;
+    stack.add_other().await;
+    let other = i("other");
+    // Dan, who belongs to the doc alone, is turned back from the other model's settings...
+    let off = json!({ "gap_minutes": 0, "count": 0 });
+    assert_eq!(
+        stack
+            .run_as("dan", "other", "version.settings", off)
+            .await
+            .unwrap_err(),
+        "You don't have access to this."
+    );
+    // ...and sets the doc's own.
+    stack
+        .run_as(
+            "dan",
+            MODEL,
+            "version.settings",
+            json!({ "gap_minutes": 0, "count": 2 }),
+        )
+        .await
+        .unwrap();
+    for n in 1..=4 {
+        stack.grid_in(MODEL, "anna", n).await;
+        stack.grid_in("other", "anna", n).await;
+    }
+    let doc = list(&stack.store, &i("p"), &i(MODEL), Page::widest())
+        .await
+        .unwrap();
+    assert_eq!(
+        doc.settings,
+        Settings {
+            gap_minutes: 0,
+            count: 2
+        }
+    );
+    assert_eq!(doc.versions.len(), 2, "the doc's count of 2 made two");
+    let elsewhere = list(&stack.store, &i("p"), &other, Page::widest())
+        .await
+        .unwrap();
+    assert_eq!(
+        elsewhere.settings,
+        Settings::DEFAULT,
+        "the other model's are what they were"
+    );
+    assert_eq!(
+        elsewhere.versions,
+        Vec::new(),
+        "and Dan's count made no version of it"
+    );
+    // The same when the rows are written: the fold state keeps each model's own.
+    catch_up(&stack.store, &i("p")).await.unwrap();
+    assert_eq!(
+        list(&stack.store, &i("p"), &other, Page::widest())
+            .await
+            .unwrap(),
+        elsewhere
+    );
+    assert_eq!(
+        list(&stack.store, &i("p"), &i(MODEL), Page::widest())
+            .await
+            .unwrap(),
+        doc
+    );
+    // A person who may edit the other model sets it, and the doc's are as they were.
+    stack
+        .run_as(
+            "anna",
+            "other",
+            "version.settings",
+            json!({ "gap_minutes": 3, "count": 4 }),
+        )
+        .await
+        .unwrap();
+    let listed = |model: Id| {
+        let store = stack.store.clone();
+        async move {
+            list(&store, &i("p"), &model, Page::widest())
+                .await
+                .unwrap()
+                .settings
+        }
+    };
+    assert_eq!(
+        listed(other).await,
+        Settings {
+            gap_minutes: 3,
+            count: 4
+        }
+    );
+    assert_eq!(
+        listed(i(MODEL)).await,
+        Settings {
+            gap_minutes: 0,
+            count: 2
+        }
+    );
+}
+
+/// An index of an older shape (the fold kept one setting for the project) is an index that has read
+/// nothing, not one read with defaults and a place in the log: the list is still right, from the
+/// log, and the writing side puts it right.
+#[tokio::test]
+async fn an_index_of_an_older_shape_is_an_index_that_has_read_nothing() {
+    let stack = Stack::new().await;
+    stack.settings(0, 3).await.unwrap();
+    for n in 1..=9 {
+        stack.grid("anna", n).await;
+    }
+    catch_up(&stack.store, &i("p")).await.unwrap();
+    let rows = stack.rows().await;
+    let listed = stack.versions().await;
+    assert_eq!(listed.len(), 3);
+    let old = format!(
+        r#"{{"v":1,"row":{{"through":{},"fold":{{"settings":{{"gap_minutes":15,"count":200}},"models":{{}}}}}}}}"#,
+        stack.head().await
+    );
+    stack
+        .store
+        .tamper(&index_key(&i("p")), Some(old.into_bytes()));
+    assert_eq!(
+        stack.versions().await,
+        listed,
+        "read from the log, not from a place in it that the old state claims"
+    );
+    catch_up(&stack.store, &i("p")).await.unwrap();
+    assert_eq!(stack.rows().await, rows, "made again, the same bytes");
+}
+
+/// A page counts the damaged rows of its own range and no others. With the index lost, every
+/// version is made by the log and the rows are only met: a damaged row below the page is met
+/// because the window the page reads reaches past it, and belongs to the page that holds it.
+#[tokio::test]
+async fn a_page_counts_only_the_damaged_rows_of_its_own_range() {
+    let stack = Stack::new().await;
+    let mut made = Vec::new();
+    for n in 1..=6 {
+        made.push(stack.save("anna", &format!("Version {n}")).await.unwrap());
+    }
+    catch_up(&stack.store, &i("p")).await.unwrap();
+    stack
+        .store
+        .tamper(&index_key(&i("p")), Some(b"garbage".to_vec()));
+    let key = |n: usize| point_key(&i("p"), &i(MODEL), made[n]);
+    // Two inside the first page's range (the newest version's, and the page's last), one below it.
+    for n in [5, 4, 3] {
+        stack.store.tamper(&key(n), Some(b"{ not a row".to_vec()));
+    }
+    let page = |before: Option<u64>| {
+        let store = stack.store.clone();
+        async move {
+            list(&store, &i("p"), &i(MODEL), Page { before, limit: 2 })
+                .await
+                .unwrap()
+        }
+    };
+    let first = page(None).await;
+    assert_eq!(seqs(&first.versions), [made[5], made[4]]);
+    assert_eq!(first.next, Some(made[4]));
+    assert_eq!(
+        first.skipped, 2,
+        "the rows at the newest version and at the page's oldest, and not the one below"
+    );
+    let second = page(first.next).await;
+    assert_eq!(seqs(&second.versions), [made[3], made[2]]);
+    assert_eq!(second.next, Some(made[2]));
+    assert_eq!(second.skipped, 1, "the damaged row below the first page");
+    let third = page(second.next).await;
+    assert_eq!(seqs(&third.versions), [made[1], made[0]]);
+    assert_eq!(third.next, None);
+    assert_eq!(third.skipped, 0);
+}
+
+/// The last page's range runs to the start of the log: a damaged row at the oldest end is counted
+/// by it, and not by the page before.
+#[tokio::test]
+async fn the_last_page_counts_the_damaged_rows_down_to_the_start_of_the_log() {
+    let stack = Stack::new().await;
+    let mut made = Vec::new();
+    for n in 1..=6 {
+        made.push(stack.save("anna", &format!("Version {n}")).await.unwrap());
+    }
+    catch_up(&stack.store, &i("p")).await.unwrap();
+    for n in [0, 1] {
+        stack.store.tamper(
+            &point_key(&i("p"), &i(MODEL), made[n]),
+            Some(b"{ not a row".to_vec()),
+        );
+    }
+    let first = list(
+        &stack.store,
+        &i("p"),
+        &i(MODEL),
+        Page {
+            before: None,
+            limit: 3,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(seqs(&first.versions), [made[5], made[4], made[3]]);
+    assert_eq!(
+        first.skipped, 0,
+        "the damaged rows are older than this page"
+    );
+    let last = list(
+        &stack.store,
+        &i("p"),
+        &i(MODEL),
+        Page {
+            before: first.next,
+            limit: 3,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(seqs(&last.versions), [made[2]]);
+    assert_eq!(last.next, None);
+    assert_eq!(last.skipped, 2, "both, down to the start of the log");
 }

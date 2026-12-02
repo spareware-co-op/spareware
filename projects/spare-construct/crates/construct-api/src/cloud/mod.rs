@@ -54,7 +54,7 @@
 //! - [`bounding`]: an element's and a type's Room Bounding, yes or no (job 6.3b), through the
 //!   same log.
 //! - [`versions`]: saving a version of a model (a point in the log with a comment) and setting the
-//!   project's automatic versions, through the same log, and the index that lists a model's
+//!   a model's automatic versions, through the same log, and the index that lists a model's
 //!   versions (job 19.1).
 //! - [`undo`]: undo and redo, as new entries in the same log that reverse a person's own steps.
 //! - [`transaction`]: every command fully applies or fully rolls back.

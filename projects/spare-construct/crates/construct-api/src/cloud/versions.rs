@@ -8,12 +8,15 @@
 //! | Command | Arguments | What it does |
 //! | --- | --- | --- |
 //! | `version.save` | `comment` | Names the model as it stands: the entry is the version, by its author at its time with the comment; the command only checks the comment and writes no row of its own |
-//! | `version.settings` | `gap_minutes`, `count` | Sets the project's two rules for automatic versions (0 turns a rule off); read out of the log in order, so it never moves a version already marked |
+//! | `version.settings` | `gap_minutes`, `count` | Sets the two rules for the automatic versions of the model it targets (0 turns a rule off); read out of the log in order, so it never moves a version already marked |
 //!
 //! Both go through the same log with the same access check as any edit of the model
 //! (`model.edit`), and neither is a step a person can undo: a saved version stays saved, and the
 //! way back from a mistake is a later version, not an undo. Neither changes a record, so neither
-//! changes the model or any shape.
+//! changes the model or any shape. The settings are the targeted model's own, so the access check
+//! is the right one: a person who may edit one model can change when that model's versions are
+//! made and no other's (a rule for the whole project would need a permission of the whole
+//! project, which the access rules do not have).
 //!
 //! Every version, named or automatic, is found by [`construct_versions::Fold`] over the log's
 //! entries in order, so the versions are a function of the log and nothing else: a log replayed
@@ -152,8 +155,8 @@ async fn save<T: Txn>(txn: &mut T, project: &Id, edit: &Edit) -> Result<Outcome,
     Ok(Ok(Applied::default()))
 }
 
-/// `version.settings`: checked here so that a refusal is in the entry; read out of the log by the
-/// fold.
+/// `version.settings`: checked here, against today's ranges, so that a refusal is in the entry;
+/// read out of the log by the fold as it was written, whatever the ranges are later.
 fn settings(args: &serde_json::Value) -> Outcome {
     Settings::from_args(args).map(|_| Applied::default())
 }
@@ -355,13 +358,16 @@ impl std::error::Error for ReadError {}
 /// One answer of a list.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Listing {
-    /// The project's settings for automatic versions, as the log last set them.
+    /// The model's settings for automatic versions, as the log last set them (the defaults until
+    /// it has set them).
     pub settings: Settings,
     /// The versions of the page, newest first.
     pub versions: Vec<Version>,
-    /// Rows this page's reading met that could not be read as a version of this model, and so are
-    /// not in the list: damaged, from a program that writes what this one does not read, another
-    /// model's, or under a key that is not their own number.
+    /// Rows of this page's range that could not be read as a version of this model, and so are not
+    /// in the list: damaged, from a program that writes what this one does not read, another
+    /// model's, or under a key that is not their own number. The range is the log numbers from
+    /// `before` down to the page's oldest version, and to the start of the log when the page is
+    /// the last: a damaged row older than the page is counted by the page it belongs to.
     pub skipped: usize,
     /// When there are older versions than the page holds, the number to ask `before` for the next
     /// page.
@@ -394,8 +400,9 @@ async fn unwritten<R: Reader>(
 /// Reads the rows of a model's versions in windows of log numbers, newest first, each window twice
 /// as wide as the one before, until `fresh` (the versions the log has that no row has) and what
 /// the windows hold between them hold `want` versions below `before` that no unread row can pass.
-/// Gives them by log number, and how many rows were not versions. Reads only what that needs: a
-/// model with many versions is not read whole to list the newest few.
+/// Gives them by log number, and the keys of the rows that were not versions. Reads only what that
+/// needs: a model with many versions is not read whole to list the newest few, so the rows it met
+/// that are older than the page are not the page's to count (the caller keeps those in its range).
 async fn windows<R: Reader>(
     reader: &mut R,
     project: &Id,
@@ -404,13 +411,13 @@ async fn windows<R: Reader>(
     window: u64,
     fresh: &[Version],
     want: usize,
-) -> Result<(BTreeMap<u64, Version>, usize), StoreError> {
+) -> Result<(BTreeMap<u64, Version>, Vec<Key>), StoreError> {
     let mut found: BTreeMap<u64, Version> = fresh
         .iter()
         .filter(|v| v.seq < before)
         .map(|v| (v.seq, v.clone()))
         .collect();
-    let mut skipped = 0_usize;
+    let mut skipped = Vec::new();
     let mut top = before;
     let mut width = window.max(1);
     while top > 0 {
@@ -430,7 +437,7 @@ async fn windows<R: Reader>(
                     // What the log says now stands over what an older row says.
                     found.entry(version.seq).or_insert(version);
                 }
-                _ => skipped = skipped.saturating_add(1),
+                _ => skipped.push(key),
             }
         }
         // Every row from `bottom` up has been read: when the versions from there up already make a
@@ -497,8 +504,16 @@ pub async fn list_within<K: Kv>(
     } else {
         None
     };
+    // The page's range runs down to its oldest version when there are older ones, and to the start
+    // of the log when there are not. A damaged row below that was met only because its window
+    // reached past the page: the page that holds it counts it.
+    let range_ends = next.map(|oldest| point_key(project, model, oldest));
+    let skipped = skipped
+        .into_iter()
+        .filter(|key| range_ends.as_ref().is_none_or(|end| key >= end))
+        .count();
     Ok(Listing {
-        settings: index.fold.settings(),
+        settings: index.fold.settings(model.as_str()),
         versions: older,
         skipped,
         next,
