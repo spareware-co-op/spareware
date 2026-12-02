@@ -9,6 +9,11 @@
 // The answers include every display mesh, so a float that differs between native and WebAssembly,
 // or an order that does, shows here even though a body's name would not show it (the name is made
 // of what the engine was asked, not of what it gave: the interim register's row).
+//
+// The limit of "natively": solidcore's native answers are proven the same only on processors with
+// FMA. Its maths calls go to the C library, whose FMA and plain variants round differently, and six
+// of solidcore's own tests fail without FMA, one with an invalid body (decision 32.111, issue
+// #1481). The native file this compares against must come from a machine with FMA, as CI's does.
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';

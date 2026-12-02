@@ -1,0 +1,129 @@
+Six tests of spareware-co-op/solidcore, goldens profile, compiler rustc 1.99.1 (58cf8f9c3 2026-10-13),
+Ubuntu 24.04.5 LTS, glibc 2.39, upstream/TestFiles at usd-brep 3fd5b9548d19aa8c12c29bc9637a96d42a06f8a5,
+SOLIDCORE_REQUIRE_UPSTREAM=1. Script: six.sh beside this file (these runs were made by an equivalent script). Each block: processor, the
+GLIBC_TUNABLES setting, glibc's dl_hwcaps_subdirs_active for it, the commit, and each test's result.
+
+== Intel(R) Core(TM) Ultra 7 265 (FMA); GLIBC_TUNABLES=''; dl_hwcaps_subdirs_active=0x6; commit 92c615cfadec2241c8b338ca00b2e08c6282785d
+test certify::trim_tolerance::brep_mirror ... ok
+test certify::trim_tolerance::fillet_executive_p3 ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_1 ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_1_mass ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_5 ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_5_mass ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_1 ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_1_mass ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_5 ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_5_mass ... ok
+test controlled_sweep::opposite_axial_twists_cut_a_profile_touching_the_cylinder ... ok
+== Intel(R) Core(TM) Ultra 7 265 (FMA); GLIBC_TUNABLES='glibc.cpu.hwcaps=-AVX2,-FMA'; dl_hwcaps_subdirs_active=0x4; commit 92c615cfadec2241c8b338ca00b2e08c6282785d
+test certify::trim_tolerance::brep_mirror ... FAILED
+test certify::trim_tolerance::fillet_executive_p3 ... FAILED
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_1 ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_1_mass ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_5 ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_5_mass ... FAILED
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_1 ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_1_mass ... FAILED
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_5 ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_5_mass ... FAILED
+test controlled_sweep::opposite_axial_twists_cut_a_profile_touching_the_cylinder ... FAILED
+thread 'controlled_sweep::opposite_axial_twists_cut_a_profile_touching_the_cylinder' (888659) panicked at crates/solidcore-ops/tests/ops/../controlled_sweep.rs:225:13:
+assertion failed: cut.is_manifold_solid().unwrap()
+== Intel(R) Core(TM) Ultra 7 265 (FMA); GLIBC_TUNABLES=''; dl_hwcaps_subdirs_active=0x6; commit d4d20f8c23e6bcbd3869ea03206e2e92a08645ee
+test certify::trim_tolerance::brep_mirror ... ok
+test certify::trim_tolerance::fillet_executive_p3 ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_1 ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_1_mass ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_5 ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_5_mass ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_1 ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_1_mass ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_5 ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_5_mass ... ok
+test controlled_sweep::opposite_axial_twists_cut_a_profile_touching_the_cylinder ... ok
+== Intel(R) Core(TM) Ultra 7 265 (FMA); GLIBC_TUNABLES='glibc.cpu.hwcaps=-AVX2,-FMA'; dl_hwcaps_subdirs_active=0x4; commit d4d20f8c23e6bcbd3869ea03206e2e92a08645ee
+test certify::trim_tolerance::brep_mirror ... FAILED
+test certify::trim_tolerance::fillet_executive_p3 ... FAILED
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_1 ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_1_mass ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_5 ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_5_mass ... FAILED
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_1 ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_1_mass ... FAILED
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_5 ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_5_mass ... FAILED
+test controlled_sweep::opposite_axial_twists_cut_a_profile_touching_the_cylinder ... FAILED
+thread 'controlled_sweep::opposite_axial_twists_cut_a_profile_touching_the_cylinder' (902851) panicked at crates/solidcore-ops/tests/ops/../controlled_sweep.rs:225:13:
+assertion failed: cut.is_manifold_solid().unwrap()
+== Intel(R) Core(TM) i7-3770 (no FMA); GLIBC_TUNABLES=''; dl_hwcaps_subdirs_active=0x4; commit 92c615cfadec2241c8b338ca00b2e08c6282785d
+test certify::trim_tolerance::brep_mirror ... FAILED
+test certify::trim_tolerance::fillet_executive_p3 ... FAILED
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_1 ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_1_mass ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_5 ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_5_mass ... FAILED
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_1 ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_1_mass ... FAILED
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_5 ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_5_mass ... FAILED
+test controlled_sweep::opposite_axial_twists_cut_a_profile_touching_the_cylinder ... FAILED
+thread 'controlled_sweep::opposite_axial_twists_cut_a_profile_touching_the_cylinder' (3632) panicked at crates/solidcore-ops/tests/ops/../controlled_sweep.rs:225:13:
+assertion failed: cut.is_manifold_solid().unwrap()
+== Intel(R) Core(TM) i7-3770 (no FMA); GLIBC_TUNABLES='glibc.cpu.hwcaps=-AVX2,-FMA'; dl_hwcaps_subdirs_active=0x4; commit 92c615cfadec2241c8b338ca00b2e08c6282785d
+test certify::trim_tolerance::brep_mirror ... FAILED
+test certify::trim_tolerance::fillet_executive_p3 ... FAILED
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_1 ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_1_mass ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_5 ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_5_mass ... FAILED
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_1 ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_1_mass ... FAILED
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_5 ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_5_mass ... FAILED
+test controlled_sweep::opposite_axial_twists_cut_a_profile_touching_the_cylinder ... FAILED
+thread 'controlled_sweep::opposite_axial_twists_cut_a_profile_touching_the_cylinder' (3696) panicked at crates/solidcore-ops/tests/ops/../controlled_sweep.rs:225:13:
+assertion failed: cut.is_manifold_solid().unwrap()
+== Intel(R) Core(TM) i7-3770 (no FMA); GLIBC_TUNABLES=''; dl_hwcaps_subdirs_active=0x4; commit d4d20f8c23e6bcbd3869ea03206e2e92a08645ee
+test certify::trim_tolerance::brep_mirror ... FAILED
+test certify::trim_tolerance::fillet_executive_p3 ... FAILED
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_1 ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_1_mass ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_5 ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_5_mass ... FAILED
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_1 ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_1_mass ... FAILED
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_5 ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_5_mass ... FAILED
+test controlled_sweep::opposite_axial_twists_cut_a_profile_touching_the_cylinder ... FAILED
+thread 'controlled_sweep::opposite_axial_twists_cut_a_profile_touching_the_cylinder' (7380) panicked at crates/solidcore-ops/tests/ops/../controlled_sweep.rs:225:13:
+assertion failed: cut.is_manifold_solid().unwrap()
+== Intel(R) Core(TM) i7-3770 (no FMA); GLIBC_TUNABLES='glibc.cpu.hwcaps=-AVX2,-FMA'; dl_hwcaps_subdirs_active=0x4; commit d4d20f8c23e6bcbd3869ea03206e2e92a08645ee
+test certify::trim_tolerance::brep_mirror ... FAILED
+test certify::trim_tolerance::fillet_executive_p3 ... FAILED
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_1 ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_1_mass ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_5 ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_5_mass ... FAILED
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_1 ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_1_mass ... FAILED
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_5 ... ok
+test units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_5_mass ... FAILED
+test controlled_sweep::opposite_axial_twists_cut_a_profile_touching_the_cylinder ... FAILED
+thread 'controlled_sweep::opposite_axial_twists_cut_a_profile_touching_the_cylinder' (13658) panicked at crates/solidcore-ops/tests/ops/../controlled_sweep.rs:225:13:
+assertion failed: cut.is_manifold_solid().unwrap()
+
+Four goldens units (decision 32.111, item 10), at d4d20f8c23e6bcbd3869ea03206e2e92a08645ee, compiler 1.99.1, Intel(R) Core(TM) Ultra 7 265 (FMA):
+== GLIBC_TUNABLES=''
+PASS curve.conic cases=3240 changed=0 added=0 removed=0 broken=0 known_failing=0
+PASS curve.curve_p6 cases=3138 changed=0 added=0 removed=0 broken=0 known_failing=0
+PASS geom.polynomial cases=6038 changed=0 added=0 removed=0 broken=0 known_failing=0
+PASS nlib.spiral cases=2032 changed=0 added=0 removed=0 broken=0 known_failing=0
+goldens: 4 unit(s), 4 passed, 0 failed
+goldens --jobs 4: wall 0.3 s, sum of unit times 0.9 s, longest unit curve.curve_p6 0.3 s
+== GLIBC_TUNABLES='glibc.cpu.hwcaps=-AVX2,-FMA'
+FAIL curve.conic cases=3240 changed=1 added=0 removed=0 broken=0 known_failing=0
+FAIL curve.curve_p6 cases=3138 changed=1 added=0 removed=0 broken=0 known_failing=0
+FAIL geom.polynomial cases=6038 changed=1 added=0 removed=0 broken=0 known_failing=0
+FAIL nlib.spiral cases=2032 changed=1 added=0 removed=0 broken=0 known_failing=0
+goldens: 4 unit(s), 0 passed, 4 failed
+goldens --jobs 4: wall 0.3 s, sum of unit times 0.8 s, longest unit curve.curve_p6 0.3 s
