@@ -12,7 +12,10 @@
     reason = "test code; the rules are for the crate's own code"
 )]
 
-use construct_versions::{Fold, Kind, Settings, Version, Why, counts_as_edit};
+use construct_versions::{
+    Fold, Kind, MAX_COMMENT_CHARS, MAX_COUNT, MAX_GAP_MINUTES, Settings, Version, Why,
+    counts_as_edit,
+};
 use kit_core::Id;
 use kit_ops::{Change, Edit, Entry};
 use serde_json::{Value, json};
@@ -60,11 +63,16 @@ fn edit(seq: u64, at_ms: u64, by: &str, model: &str) -> Entry {
 }
 
 fn settings(seq: u64, at_ms: u64, gap: u32, count: u32) -> Entry {
+    settings_of("arch", seq, at_ms, gap, count)
+}
+
+/// A settings entry for the model it targets.
+fn settings_of(model: &str, seq: u64, at_ms: u64, gap: u32, count: u32) -> Entry {
     entry(
         seq,
         at_ms,
         "anna",
-        "arch",
+        model,
         "version.settings",
         json!({ "gap_minutes": gap, "count": count }),
         false,
@@ -95,7 +103,7 @@ fn marks(versions: &[Version]) -> Vec<(u64, Why)> {
 
 #[test]
 fn a_new_fold_has_the_default_settings() {
-    assert_eq!(Fold::new().settings(), Settings::DEFAULT);
+    assert_eq!(Fold::new().settings("arch"), Settings::DEFAULT);
     assert_eq!(Settings::DEFAULT.gap_minutes, 15);
     assert_eq!(Settings::DEFAULT.count, 200);
 }
@@ -233,13 +241,14 @@ fn a_named_version_starts_the_count_again_and_marks_no_gap() {
 fn models_are_counted_apart() {
     let log = [
         settings(1, 0, 0, 2),
-        edit(2, 10, "anna", "arch"),
-        edit(3, 20, "ben", "site"),
-        edit(4, 30, "anna", "arch"),
-        edit(5, 40, "ben", "site"),
+        settings_of("site", 2, 0, 0, 2),
+        edit(3, 10, "anna", "arch"),
+        edit(4, 20, "ben", "site"),
+        edit(5, 30, "anna", "arch"),
+        edit(6, 40, "ben", "site"),
     ];
     let versions = made(&log);
-    assert_eq!(marks(&versions), [(4, Why::Count), (5, Why::Count)]);
+    assert_eq!(marks(&versions), [(5, Why::Count), (6, Why::Count)]);
     assert_eq!(versions[0].model, "arch");
     assert_eq!(versions[1].model, "site");
 }
@@ -294,13 +303,14 @@ fn what_is_not_an_edit_is_not_counted() {
 }
 
 #[test]
-fn arguments_that_do_not_read_leave_the_settings_alone() {
+fn arguments_that_are_not_whole_numbers_leave_the_settings_alone() {
     let mut fold = Fold::new();
     for args in [
-        json!({ "gap_minutes": 99_999, "count": 1 }),
         json!({ "gap_minutes": -1, "count": 1 }),
         json!({ "gap_minutes": 5 }),
-        json!({ "gap_minutes": 5, "count": 5, "more": 1 }),
+        json!({ "count": 5 }),
+        json!({ "gap_minutes": 1.5, "count": 5 }),
+        json!({ "gap_minutes": "5", "count": 5 }),
         json!("text"),
     ] {
         fold.see(&entry(
@@ -312,16 +322,123 @@ fn arguments_that_do_not_read_leave_the_settings_alone() {
             args,
             false,
         ));
-        assert_eq!(fold.settings(), Settings::DEFAULT);
+        assert_eq!(fold.settings("arch"), Settings::DEFAULT);
     }
     fold.see(&settings(2, 0, 5, 7));
     assert_eq!(
-        fold.settings(),
+        fold.settings("arch"),
         Settings {
             gap_minutes: 5,
             count: 7
         }
     );
+}
+
+/// The command checked the numbers when it was ordered, under the rules of that day. The fold takes
+/// them as written: a range that is tightened later, or a field the command did not mind, does not
+/// change what the entry set, so a refold gives the versions the first fold gave.
+#[test]
+fn settings_are_taken_as_written_whatever_the_ranges_are_now() {
+    let mut fold = Fold::new();
+    fold.see(&entry(
+        1,
+        0,
+        "anna",
+        "arch",
+        "version.settings",
+        json!({ "gap_minutes": MAX_GAP_MINUTES + 560, "count": MAX_COUNT + 10_000 }),
+        false,
+    ));
+    assert_eq!(
+        fold.settings("arch"),
+        Settings {
+            gap_minutes: 2_000,
+            count: 20_000
+        },
+        "numbers past today's ranges are what the entry set"
+    );
+    fold.see(&entry(
+        2,
+        0,
+        "anna",
+        "arch",
+        "version.settings",
+        json!({ "gap_minutes": 5, "count": 5, "more": 1 }),
+        false,
+    ));
+    assert_eq!(
+        fold.settings("arch"),
+        Settings {
+            gap_minutes: 5,
+            count: 5
+        },
+        "a field the command does not read is not a reason to ignore the numbers"
+    );
+    // A refold of a log whose count was 20,000 when it was written: the versions are the ones a
+    // count of 20,000 makes (none within a short log), not those of the defaults or of today's
+    // largest count.
+    let mut log = vec![entry(
+        1,
+        0,
+        "anna",
+        "arch",
+        "version.settings",
+        json!({ "gap_minutes": 0, "count": MAX_COUNT + 1 }),
+        false,
+    )];
+    for n in 0..=MAX_COUNT {
+        log.push(edit(2 + u64::from(n), 10 + u64::from(n), "anna", "arch"));
+    }
+    assert_eq!(
+        marks(&made(&log)),
+        [(u64::from(MAX_COUNT) + 2, Why::Count)],
+        "the version is made at the 10,001st edit, as the entry set"
+    );
+}
+
+/// The settings of a model are its own: an entry targets a model, and another model's versions
+/// come from its own entries (or the defaults), whatever the first one sets.
+#[test]
+fn a_models_settings_are_its_own() {
+    let mut fold = Fold::new();
+    fold.see(&settings(1, 0, 0, 2));
+    assert_eq!(
+        fold.settings("arch"),
+        Settings {
+            gap_minutes: 0,
+            count: 2
+        }
+    );
+    assert_eq!(fold.settings("site"), Settings::DEFAULT);
+    fold.see(&settings_of("site", 2, 0, 7, 0));
+    assert_eq!(
+        fold.settings("arch"),
+        Settings {
+            gap_minutes: 0,
+            count: 2
+        },
+        "the second entry set the site's and left the arch's"
+    );
+    assert_eq!(
+        fold.settings("site"),
+        Settings {
+            gap_minutes: 7,
+            count: 0
+        }
+    );
+    // And what each makes: the arch's count of 2 marks the arch; the site, with its count off
+    // and its quiet gap of 7 minutes, marks nothing for two edits close together.
+    let log = [
+        settings(1, 0, 0, 2),
+        settings_of("site", 2, 0, 7, 0),
+        edit(3, 10, "anna", "arch"),
+        edit(4, 20, "ben", "site"),
+        edit(5, 30, "anna", "arch"),
+        edit(6, 40, "ben", "site"),
+    ];
+    let versions = made(&log);
+    assert_eq!(marks(&versions), [(5, Why::Count)]);
+    assert_eq!(versions[0].model, "arch");
 }
 
 /// The log fed in two halves, with the fold's state carried between them through its stored
@@ -391,7 +508,7 @@ fn a_saved_entry_is_a_named_version_made_of_the_entry_alone() {
     };
     let log = [
         edit(1, 10, "anna", "arch"),
-        save(2, 5 * MINUTE, "ben", "arch", "  For the consent set  "),
+        save(2, 5 * MINUTE, "ben", "arch", "For the consent set"),
         edit(3, 6 * MINUTE, "anna", "arch"),
         save(4, 7 * MINUTE, "anna", "site", "Site as surveyed"),
     ];
@@ -408,8 +525,8 @@ fn a_saved_entry_is_a_named_version_made_of_the_entry_alone() {
             ),
             Version::named(4, "site", "anna", 7 * MINUTE, "Site as surveyed".to_owned()),
         ],
-        "the entry's number, author and time, the comment as the command kept it, and the model \
-         the entry targets"
+        "the entry's number, author and time, the comment as written, and the model the entry \
+         targets"
     );
     assert_eq!(versions[0].kind, Kind::Named);
     assert_eq!(versions[0].why, None);
@@ -447,17 +564,45 @@ fn a_save_that_did_not_apply_names_nothing() {
         json!({ "comment": 7 }),
         false,
     );
-    let blank = entry(
-        5,
-        50,
-        "anna",
-        "arch",
-        "version.save",
-        json!({ "comment": "\u{200b}" }),
-        false,
-    );
-    assert_eq!(
-        made(&[turned_back, no_comment, not_text, blank]),
-        Vec::new()
-    );
+    assert_eq!(made(&[turned_back, no_comment, not_text]), Vec::new());
+}
+
+/// The command checked the comment when it was ordered, under the rules of that day (a Unicode
+/// table of that day, a length, a class of character). The fold takes the comment as written and
+/// checks only that it is text, so a rule that changes later does not change a version the log has
+/// already made, and a refold gives the bytes the first fold gave.
+#[test]
+fn a_saved_comment_is_taken_as_written_whatever_the_rules_are_now() {
+    let long = "x".repeat(MAX_COMMENT_CHARS + 50);
+    let comments = [
+        "  padded  ",
+        "an unassigned code point: a\u{378}b",
+        "a control character:\ttab",
+        "\u{200b}",
+        long.as_str(),
+    ];
+    for (n, comment) in comments.iter().enumerate() {
+        let seq = 2 + n as u64;
+        let save = entry(
+            seq,
+            seq * 10,
+            "ben",
+            "arch",
+            "version.save",
+            json!({ "comment": comment }),
+            false,
+        );
+        let mut fold = Fold::new();
+        assert_eq!(
+            fold.see(&save),
+            [Version::named(
+                seq,
+                "arch",
+                "ben",
+                seq * 10,
+                (*comment).to_owned()
+            )],
+            "{comment:?}: exactly the words the entry holds"
+        );
+    }
 }

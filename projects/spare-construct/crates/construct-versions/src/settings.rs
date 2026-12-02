@@ -1,11 +1,11 @@
-//! The project's two settings for automatic versions, and what a command may set them to.
+//! A model's two settings for its automatic versions, and what a command may set them to.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// The quiet gap a new project starts with, in minutes.
+/// The quiet gap a model starts with, in minutes.
 pub const DEFAULT_GAP_MINUTES: u32 = 15;
-/// The count of edits a new project starts with.
+/// The count of edits a model starts with.
 pub const DEFAULT_COUNT: u32 = 200;
 /// The longest quiet gap that can be set: a day.
 pub const MAX_GAP_MINUTES: u32 = 1_440;
@@ -15,7 +15,7 @@ pub const MAX_COUNT: u32 = 10_000;
 const MS_PER_MINUTE: u64 = 60_000;
 
 /// When a model's edits make an automatic version. Either rule is off at 0; with both off a
-/// project has only the versions people name.
+/// model has only the versions people name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
@@ -28,7 +28,7 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// What a project has until a person sets it.
+    /// What a model has until a person sets it.
     pub const DEFAULT: Self = Self {
         gap_minutes: DEFAULT_GAP_MINUTES,
         count: DEFAULT_COUNT,
@@ -38,6 +38,24 @@ impl Settings {
     #[must_use]
     pub fn gap_ms(&self) -> u64 {
         u64::from(self.gap_minutes).saturating_mul(MS_PER_MINUTE)
+    }
+
+    /// Reads the numbers of a settings entry of the log as they were written: `gap_minutes` and
+    /// `count`, both whole numbers, and nothing checked beyond that. The command checked them
+    /// when it was ordered (`from_args`), under the rules of that day; a rule that changes later
+    /// (a larger [`MAX_COUNT`], say) must not change what an old entry set, so the fold reads
+    /// them with this. A number past what a `u32` holds is read as the largest. `None` when
+    /// either is missing or is not a whole number.
+    #[must_use]
+    pub fn as_written(args: &Value) -> Option<Self> {
+        let whole = |key: &str| -> Option<u32> {
+            let number = args.get(key).and_then(Value::as_u64)?;
+            Some(u32::try_from(number).unwrap_or(u32::MAX))
+        };
+        Some(Self {
+            gap_minutes: whole("gap_minutes")?,
+            count: whole("count")?,
+        })
     }
 
     /// Reads the arguments of a settings command: `gap_minutes` and `count`, both whole numbers

@@ -5,7 +5,7 @@ use unicode_general_category::{GeneralCategory, get_general_category};
 
 /// The command a person sends to name the model as it stands: `{ "comment": "..." }`.
 pub const SAVE_COMMAND: &str = "version.save";
-/// The command that sets the project's automatic versions: `{ "gap_minutes": n, "count": n }`.
+/// The command that sets a model's automatic versions: `{ "gap_minutes": n, "count": n }`.
 pub const SETTINGS_COMMAND: &str = "version.settings";
 /// The longest comment, in characters.
 pub const MAX_COMMENT_CHARS: usize = 200;
@@ -85,9 +85,10 @@ impl Version {
 }
 /// Whether a character is one the comment may not hold: a control character (`Cc`, a line break
 /// among them), a line or paragraph separator (`Zl`, `Zp`: U+2028 and U+2029 break a line as a
-/// newline does), or a format character (`Cf`: a text-direction override, a zero-width space or
-/// joiner, a byte-order mark). The Unicode general categories come from `unicode-general-category`
-/// (Apache-2.0), never from a table written here.
+/// newline does), a format character (`Cf`: a text-direction override, a zero-width space or
+/// joiner, a byte-order mark), or a code point no Unicode version has given a character yet
+/// (`Cn`: it shows nothing now, and what it will show is not ours to say). The Unicode general
+/// categories come from `unicode-general-category` (Apache-2.0), never from a table written here.
 fn is_hidden_control(c: char) -> bool {
     matches!(
         get_general_category(c),
@@ -95,6 +96,7 @@ fn is_hidden_control(c: char) -> bool {
             | GeneralCategory::LineSeparator
             | GeneralCategory::ParagraphSeparator
             | GeneralCategory::Format
+            | GeneralCategory::Unassigned
     )
 }
 
@@ -130,9 +132,13 @@ fn is_visible(c: char) -> bool {
 /// comment of only spaces, or only zero-width characters, says nothing and is empty), at most
 /// [`MAX_COMMENT_CHARS`] characters, and none of the characters that show nothing or move the
 /// text: no control character and no line or paragraph separator (so it cannot hold a line
-/// break), and no format character (so it cannot hold a text-direction override or a zero-width
+/// break), no format character (so it cannot hold a text-direction override or a zero-width
 /// character; the zero-width joiners that glue some emoji and some scripts together are format
-/// characters too, so a comment cannot hold them either).
+/// characters too, so a comment cannot hold them either) and no unassigned code point.
+///
+/// This is what the command checks when a version is saved. The fold does not check an entry again
+/// (it takes a saved comment as written), so a change to these rules never changes a version the
+/// log has already made.
 ///
 /// # Errors
 ///

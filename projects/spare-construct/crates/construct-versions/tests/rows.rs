@@ -208,6 +208,86 @@ fn a_format_character_is_refused_whatever_class_it_is_of() {
     }
 }
 
+/// A code point no Unicode version has given a character yet shows nothing now and may show anything
+/// later, so a comment cannot hold one, in the middle, at either end, or as a noncharacter.
+#[test]
+fn an_unassigned_code_point_is_refused_in_a_comment() {
+    for (what, text) in [
+        ("unassigned U+0378", "a\u{378}b"),
+        ("unassigned U+0378 at the end", "word\u{378}"),
+        ("unassigned U+0378 at the start", "\u{378}word"),
+        ("a noncharacter", "a\u{ffff}b"),
+        ("an unassigned code point of plane 5", "a\u{50000}b"),
+    ] {
+        assert_eq!(clean_comment(text).unwrap_err(), HIDDEN, "{what}");
+    }
+    assert_eq!(
+        clean_comment("a\u{379}b").unwrap_err(),
+        HIDDEN,
+        "the other unassigned code point beside U+0378"
+    );
+}
+
+/// The Unicode tables are the rule a comment is checked by, so their version is pinned with an
+/// equals sign, not left to a caret range that moves them under us (pinned in Cargo.lock too).
+#[test]
+fn the_unicode_tables_are_pinned_to_one_version() {
+    let manifest = include_str!("../Cargo.toml");
+    assert!(
+        manifest.contains("\nunicode-general-category = \"=1.1.0\"\n"),
+        "unicode-general-category is pinned with ="
+    );
+}
+
+/// The numbers of a settings entry as they were written: any whole numbers, with nothing checked
+/// beyond that, because the command checked them when it was ordered.
+#[test]
+fn settings_are_read_as_written() {
+    let read = |args| Settings::as_written(&args);
+    assert_eq!(
+        read(json!({ "gap_minutes": 15, "count": 200 })),
+        Some(Settings {
+            gap_minutes: 15,
+            count: 200
+        })
+    );
+    assert_eq!(
+        read(json!({ "gap_minutes": MAX_GAP_MINUTES + 1, "count": MAX_COUNT + 1 })),
+        Some(Settings {
+            gap_minutes: MAX_GAP_MINUTES + 1,
+            count: MAX_COUNT + 1
+        }),
+        "past today\u{27}s ranges is still what was written"
+    );
+    assert_eq!(
+        read(json!({ "gap_minutes": 5, "count": 5, "more": 1 })),
+        Some(Settings {
+            gap_minutes: 5,
+            count: 5
+        }),
+        "a field that is not read does not stop the two that are"
+    );
+    assert_eq!(
+        read(json!({ "gap_minutes": u64::from(u32::MAX) + 1, "count": u64::MAX })),
+        Some(Settings {
+            gap_minutes: u32::MAX,
+            count: u32::MAX
+        }),
+        "a number past what a u32 holds is the largest"
+    );
+    for args in [
+        json!({}),
+        json!({ "gap_minutes": 5 }),
+        json!({ "count": 5 }),
+        json!({ "gap_minutes": -1, "count": 5 }),
+        json!({ "gap_minutes": 1.5, "count": 5 }),
+        json!({ "gap_minutes": "5", "count": 5 }),
+        json!(null),
+    ] {
+        assert_eq!(read(args.clone()), None, "{args}");
+    }
+}
+
 /// A comment with nothing visible in it says nothing, whatever it is made of: it is empty, and is
 /// turned back with the words for an empty one, not kept to show as a blank line in a list.
 #[test]

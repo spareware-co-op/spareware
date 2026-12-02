@@ -11,8 +11,10 @@ kit-ops = { path = "../../../kit/crates/kit-ops" }
 # The settings, the versions and the fold's state are written as JSON rows. MIT OR Apache-2.0.
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-# The Unicode general category of a character, for what a comment may hold. Apache-2.0.
-unicode-general-category = "1.1.0"
+# The Unicode general category of a character, for what a comment may hold. Apache-2.0. Pinned with
+# `=`: the tables are the rule the command checks a comment by, and a table that changed under a
+# caret range would change what is refused.
+unicode-general-category = "=1.1.0"
 
 [dev-dependencies]
 # IDs, for the entries the tests write.

@@ -16,9 +16,19 @@
 //! their time, their author, their model, their command and whether they applied. So the
 //! automatic versions are a function of the log, the same on every machine, and the fold's state
 //! (which is plain data) can be kept beside the log and picked up where it stopped.
+//!
+//! An entry that applied was checked by the command when it was ordered, under the rules of that
+//! day. The fold does not check it again: a rule that changes later (a longer count, a newer
+//! Unicode table) must not change a version the log has already made, because FORMAT.md promises
+//! that the versions of a log come back the same bytes. So it takes a saved entry's comment and a
+//! settings entry's two numbers as they were written, and checks only their types.
+//!
+//! The settings are a model's own: a `version.settings` entry targets a model, behind the same
+//! access check as any edit of that model, so a person who may edit one model cannot change when
+//! another model's versions are made.
 
 use crate::settings::Settings;
-use crate::version::{SAVE_COMMAND, SETTINGS_COMMAND, Version, Why, clean_comment};
+use crate::version::{SAVE_COMMAND, SETTINGS_COMMAND, Version, Why};
 use kit_ops::Entry;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -48,10 +58,11 @@ struct Tracker {
     since: u32,
 }
 
-/// The fold's whole state: the settings as the log last set them, and each model's tracker.
+/// The fold's whole state: each model's settings as the log last set them (a model the log has set
+/// none for has the defaults), and each model's tracker.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Fold {
-    settings: Settings,
+    model_settings: BTreeMap<String, Settings>,
     models: BTreeMap<String, Tracker>,
 }
 
@@ -62,10 +73,11 @@ impl Fold {
         Self::default()
     }
 
-    /// The settings as the entries seen so far set them.
+    /// The settings of `model` as the entries seen so far set them: the defaults until an entry
+    /// has set them for that model.
     #[must_use]
-    pub fn settings(&self) -> Settings {
-        self.settings
+    pub fn settings(&self, model: &str) -> Settings {
+        self.model_settings.get(model).copied().unwrap_or_default()
     }
 
     /// Takes the next entry of the log, and gives the automatic versions it makes: none, one, or
@@ -76,10 +88,10 @@ impl Fold {
         }
         let model = entry.target.as_str();
         if entry.cmd == SETTINGS_COMMAND {
-            // A command that was refused never reaches the log as applied, so arguments that do
-            // not read are not a setting; they leave the settings as they are.
-            if let Ok(settings) = Settings::from_args(&entry.args) {
-                self.settings = settings;
+            // The command checked the numbers when it was ordered; they are taken as written. An
+            // entry whose numbers are not whole numbers is not a setting: it leaves them as they are.
+            if let Some(settings) = Settings::as_written(&entry.args) {
+                self.model_settings.insert(model.to_owned(), settings);
             }
             return Vec::new();
         }
@@ -90,7 +102,7 @@ impl Fold {
         if !counts_as_edit(entry) {
             return Vec::new();
         }
-        let settings = self.settings;
+        let settings = self.settings(model);
         let tracker = self.models.entry(model.to_owned()).or_default();
         let mut made = Vec::new();
         if let Some(last) = &tracker.last {
@@ -127,16 +139,17 @@ impl Fold {
 }
 
 /// The version a saved entry names: the model as that entry leaves it, by the entry's author at
-/// the entry's time, with the comment the entry carries. The comment is read as the command
-/// checked it, so an entry that applied always reads; one that does not (a rule tightened since)
-/// makes no version rather than one with words the rules no longer allow.
+/// the entry's time, with the comment the entry carries, as it was written. The command checked the
+/// comment when it was ordered, under the rules of that day, and a rule that has changed since is
+/// not applied to it (see the header); only its type is checked, so an entry whose comment is not
+/// text makes no version.
 fn named(entry: &Entry) -> Option<Version> {
-    let comment = clean_comment(entry.args.get("comment").and_then(Value::as_str)?).ok()?;
+    let comment = entry.args.get("comment").and_then(Value::as_str)?;
     Some(Version::named(
         entry.seq,
         entry.target.as_str(),
         entry.author.as_str(),
         entry.orderer_ms,
-        comment,
+        comment.to_owned(),
     ))
 }

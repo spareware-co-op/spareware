@@ -8,10 +8,11 @@
 //! - [`Version`]: one point, with who made it, when (the log's own time, never a clock), its
 //!   comment, and whether a person named it ([`Kind::Named`]) or the log's own rhythm did
 //!   ([`Kind::Automatic`], and [`Why`]: a quiet gap or a count of edits).
-//! - [`Settings`]: the project's two settings for automatic versions: how many minutes of quiet
-//!   in a model's edits end a stretch of work, and how many edits make a stretch long enough;
-//!   either off at 0. They are read out of the log in log order ([`SETTINGS_COMMAND`]), so a
-//!   change of setting never moves or erases an earlier automatic version.
+//! - [`Settings`]: a model's two settings for its automatic versions: how many minutes of quiet
+//!   in its edits end a stretch of work, and how many edits make a stretch long enough; either
+//!   off at 0. They are read out of the log in log order ([`SETTINGS_COMMAND`], which targets the
+//!   model), so a change of setting never moves or erases an earlier automatic version, and a
+//!   person who may edit one model cannot change another's.
 //! - [`Fold`]: the rule that finds every version, named and automatic. It is fed the log's entries in
 //!   order ([`Fold::see`]) and says which versions each one makes: a `version.save` entry is a named
 //!   version (its author, its time and its comment are the entry's own), and the quiet gaps and counts
