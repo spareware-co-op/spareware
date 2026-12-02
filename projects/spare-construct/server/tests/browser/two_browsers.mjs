@@ -1213,32 +1213,100 @@ await anna.waitForFunction(
 );
 pass('an update with nothing changed writes nothing to the 3D view');
 const aFrame = () => anna.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+// A wait on the 3D view that, when it times out, says what the view then held: how often it fed the
+// store and drew, whether it was shown and a change was noted, and the model feeder's own figures.
+const view3dWait = async (what, ok, arg) => {
+  try {
+    await anna.waitForFunction(ok, arg);
+  } catch (error) {
+    const then = await anna.evaluate(() => {
+      const { feeds, frames, shown, noted, feeders } = window.spare.three.stats();
+      return { feeds, frames, shown, noted, model: feeders.model };
+    });
+    throw new Error(`FAILED: ${what}: ${error.message.split('\n')[0]}; waited with ${JSON.stringify(arg)}, the 3D view then ${JSON.stringify(then)}`);
+  }
+};
+// Other parts of the page ask the 3D view for frames too: the view's own IntersectionObserver notes a
+// change again just after the frame that shows it, so the store is fed a second time a frame later, and
+// the model feeder asks at most every 250 ms while the model arrives. A count of feeds waited for after
+// the fact may already have been passed (issue #1480: the observer's feed came between reading the count
+// and the failing frame, so the wait for one more matched it, and the wait for two more never matched).
+// So each frame's feed is read in the page as that frame runs: `watchFeeds(n, fail)` notes the next `n`
+// frames that feed the store, each when its first feeder (the level feeder) hands the store what it
+// holds: the view's counts then (`during`), whether the store took it (`fed`), and the counts once the
+// frame is over (`after`, read in a microtask, which runs before any other task can ask the view for
+// anything). With `fail` the first of them fails: that feeder throws instead.
+const watchFeeds = (count, fail = false) =>
+  anna.evaluate(
+    ({ count, fail }) => {
+      const three = window.spare.three;
+      const { store } = three;
+      const real = store.sync;
+      const counts = () => {
+        const { feeds, frames, noted } = three.stats();
+        return { feeds, frames, noted };
+      };
+      const seen = (window.__feedsSeen = []);
+      store.sync = (...args) => {
+        const frame = { during: counts(), fed: false, after: null };
+        seen.push(frame);
+        queueMicrotask(() => {
+          frame.after = counts();
+        });
+        if (seen.length === count) store.sync = real;
+        if (fail && seen.length === 1) throw new Error('a feeder failing once');
+        const done = real.apply(store, args);
+        frame.fed = true;
+        return done;
+      };
+    },
+    { count, fail },
+  );
+// The frames `watchFeeds` noted, once the `count`th is over.
+const feedsSeen = async (count, what) => {
+  await view3dWait(what, (n) => window.__feedsSeen.length >= n && window.__feedsSeen[n - 1].after !== null, count);
+  return anna.evaluate(() => window.__feedsSeen);
+};
 await anna.click('#browser [data-act="view"][data-a="l1"]');
 await anna.waitForSelector('#pv-canvas');
 const fedBefore = (await anna.evaluate(() => window.spare.three.stats())).feeds;
 await anna.evaluate(() => window.spare.three.update());
 await aFrame();
-check((await anna.evaluate(() => window.spare.three.stats())).feeds === fedBefore, 'while the plan is shown, a change asked of the 3D view is only noted: the store is not fed');
-await anna.click('#browser [data-act="go"][data-a="3d"]');
-await anna.waitForFunction((feeds) => window.spare.three.stats().feeds === feeds + 1, fedBefore);
-pass('and the frame that shows the 3D view again feeds it once');
-// A feeder that fails once does not lose the change: it stays noted, and the next frame (here a turn of
-// the view, which asks for a frame without noting anything new) feeds it.
-const beforeFault = (await anna.evaluate(() => window.spare.three.stats())).feeds;
-await anna.evaluate(() => {
-  const { store } = window.spare.three;
-  const real = store.sync;
-  store.sync = () => {
-    store.sync = real;
-    throw new Error('a feeder failing once');
-  };
-  window.spare.three.update();
+const hidden3d = await anna.evaluate(() => {
+  const { feeds, frames, noted } = window.spare.three.stats();
+  return { feeds, frames, noted };
 });
-await anna.waitForFunction((feeds) => window.spare.three.stats().feeds === feeds + 1, beforeFault);
+check(hidden3d.feeds === fedBefore && hidden3d.noted, 'while the plan is shown, a change asked of the 3D view is only noted: the store is not fed');
+// Nothing feeds while the view is hidden, so the first feed watched is on a frame that shows it: the first
+// frame drawn, it feeds the store and the store takes it, and once that frame is over it has fed once.
+await watchFeeds(1);
+await anna.click('#browser [data-act="go"][data-a="3d"]');
+const [shownAgain] = await feedsSeen(1, 'the frame that shows the 3D view again feeds it');
+check(
+  shownAgain.during.frames === hidden3d.frames &&
+    shownAgain.during.feeds === hidden3d.feeds + 1 &&
+    shownAgain.fed &&
+    shownAgain.after.feeds === hidden3d.feeds + 1,
+  `and the frame that shows the 3D view again feeds it once: the first frame drawn feeds the store, once (${JSON.stringify({ hidden: hidden3d, shown: shownAgain })})`,
+);
+// A feeder that fails once does not lose the change: once that frame is over the change is still noted,
+// and the next frame the view draws feeds it (here a turn of the view asks for that frame without noting
+// anything new, unless another part of the page asks first).
+await watchFeeds(2, true);
+await anna.evaluate(() => window.spare.three.update());
+const [failing] = await feedsSeen(1, 'the frame whose feeder fails');
+check(failing.after.noted, `a feeder that fails once leaves the change noted (${JSON.stringify(failing)})`);
 await anna.locator('#iso-canvas canvas').hover();
 await anna.mouse.wheel(0, 40);
-await anna.waitForFunction((feeds) => window.spare.three.stats().feeds === feeds + 2, beforeFault);
-pass('a feeder that fails once leaves the change noted, and the next frame feeds it');
+const [, nextFeed] = await feedsSeen(2, 'the next frame feeds the change');
+// The very next frame drawn feeds it, the store takes it, and once that frame is over nothing is noted.
+check(
+  nextFeed.during.frames === failing.after.frames &&
+    nextFeed.during.feeds === failing.after.feeds + 1 &&
+    nextFeed.fed &&
+    !nextFeed.after.noted,
+  `and the next frame feeds it (${JSON.stringify({ failing, next: nextFeed })})`,
+);
 // The store's own checks (storeChecks, below: what it writes for a move, a new shape, a dropped
 // element, growing, packing and a far origin), run in Anna's page against its own three.js and view3d.js.
 const storeResults = await anna.evaluate(
@@ -11337,6 +11405,10 @@ const wrEdit = async () => {
   await ben.waitForFunction(() => window.spare.pending.length === 0);
 };
 const wrLimit = (ms) => anna.evaluate((limit) => { window.spare.warnLimitMs = limit; }, ms);
+// Ben's edit reaches Anna's page when her page counts its entry; until then settled says nothing of
+// it, since a page at rest is settled. Counting the entry and setting its read due happen together.
+const wrArrived = (before) =>
+  anna.waitForFunction((n) => window.spare.warnEntries > n, before, { timeout: 15000 });
 await wrSettled();
 
 // A read that never answers: given up at the limit, asked again after about a second.
@@ -11387,7 +11459,9 @@ await anna.waitForTimeout(3000);
 check(wrFailed === 2, 'and the page does not go on asking while the failures last');
 await anna.unroute(wrUrl);
 const wrMid = await wrOk();
+const wrEntries2 = await wrEntries();
 await wrEdit();
+await wrArrived(wrEntries2);
 await wrSettled();
 check((await wrOk()) > wrMid, 'the next entry makes it read again');
 check(await wrAgree(), "and Anna's list is the server's again");
@@ -11404,8 +11478,15 @@ await anna.route(wrUrl, (route) => {
 const wrReads2 = (await wrReads()).length;
 await wrEdit();
 await until(async () => wrHeld, (route) => route !== null, 'the held read reaches the route');
+const wrEntries3 = await wrEntries();
 await wrEdit(); // lands inside the read that is on its way
-await anna.waitForTimeout(800); // long enough for a read started at every pause to have started
+// It reaches Anna's page, and the read it asks for comes due (its timer has run) while the held read
+// is on its way: whatever the page does with it, it has done by then.
+await anna.waitForFunction(
+  (n) => window.spare.warnEntries > n && window.spare.warnTimer === null,
+  wrEntries3,
+  { timeout: 15000 },
+);
 check(wrHeldAsks === 1, 'an entry landing inside a read of the warnings starts no second read');
 const wrOnItsWay = (await wrReads()).slice(wrReads2).filter((read) => read.end === null).length;
 check(wrOnItsWay === 1, 'and the page has just the one read on its way');
