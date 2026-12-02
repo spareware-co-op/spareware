@@ -11956,17 +11956,22 @@ const sgOpenModel = async (id) => {
 await sgOpenModel('interiors-model');
 await anna.click('#ribbon [data-act="dtool"][data-a="architecture:curtain"]');
 await anna.waitForFunction(() => window.spare.curtainTypes?.key.startsWith('interiors-model/'));
-// Each read is held while `holding` is set, and goes on once let go; the hand is taken away only
-// after every held read has gone on (a hand taken away first answers them itself).
+// Each read is held while `holding` is set, and goes on once let go. The hand is taken away only
+// once every read's going on has finished: Playwright answers a read still in the hand itself when
+// the hand is taken away, and the hand's own answer after that is refused ("already handled").
 const sgCurtainReads = [];
+const sgGoing = [];
 let sgHolding = true;
-const sgHoldCurtains = async (route) => {
-  if (sgHolding) await new Promise((done) => sgCurtainReads.push(done));
-  return route.continue();
+const sgHoldCurtains = (route) => {
+  const held = sgHolding ? new Promise((done) => sgCurtainReads.push(done)) : Promise.resolve();
+  const going = held.then(() => route.continue());
+  sgGoing.push(going);
+  return going;
 };
-const sgLetGoCurtains = () => {
+const sgLetGoCurtains = async () => {
   sgHolding = false;
   for (const done of sgCurtainReads.splice(0)) done();
+  await Promise.allSettled(sgGoing);
 };
 const sgCurtainsRead = () => anna.evaluate(() => window.spare.asking.filter((a) => a.path.endsWith('/curtain-types')).length);
 await anna.route('**/curtain-types', sgHoldCurtains);
@@ -11982,14 +11987,14 @@ try {
   await sgOpenModel('interiors-model');
   const sgReadAt = await sgCurtainsRead();
   const sgLetGo = sgCurtainReads.length;
-  sgLetGoCurtains();
+  await sgLetGoCurtains();
   await anna.waitForFunction(([was, more]) => window.spare.asking.filter((a) => a.path.endsWith('/curtain-types')).length >= was + more, [sgReadAt, sgLetGo]);
   check(
     (await anna.evaluate(() => window.spare.counter)) === sgSent,
     'Anna opens the Interiors model before the types come: her click on the Arch model sends nothing to it',
   );
 } finally {
-  sgLetGoCurtains();
+  await sgLetGoCurtains();
   await anna.unroute('**/curtain-types', sgHoldCurtains);
 }
 await sgOpenModel('arch-model');
