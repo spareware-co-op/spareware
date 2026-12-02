@@ -14,6 +14,13 @@
 //! points. A wall along an axis has no rounding at all. Each solid rises straight up between two
 //! heights, exactly; the base is the element's frame's `z = 0`.
 //!
+//! A mullion made from one of the document's profiles other than a rectangle (job 14.1c) keeps its
+//! box's quadrilateral and heights, and carries its cross-section swept along it ([`Swept`]),
+//! which both builders build in its place: a vertical one's outline put into the plan by the same
+//! rule as a box's corners and swept up, a horizontal one's put on the wall's frame at its run's
+//! start and swept along the wall (only in a wall along x or y: elsewhere its outline would not be
+//! flat once rounded, refused by name).
+//!
 //! A door panel ([`PlanDoor`]): its family stands on its panel's foot, its origin at the panel's
 //! middle on the wall's line, turned by quarter turns so that its `+y` points out of the wall's
 //! exterior and its `+x` a quarter turn clockwise from that (a turn, never a mirror), as a family
@@ -25,8 +32,11 @@
 //! and construct-families (a door's turn). Nothing here is interim: the rounding rule is the
 //! kernel's grid's, and an exact kernel takes the same corners.
 
+use crate::stand_in::{dot, newell};
 use crate::wall_plan::Plan;
-use construct_curtain::{DoorPanel, Filled, Grid, Solid};
+use construct_curtain::{
+    CurtainError, Direction, DoorPanel, Filled, FrameBox, Grid, MullionSection, Solid,
+};
 use construct_families::Turn;
 use construct_model::geometry::{GeometryError, Recipe};
 use construct_params::Length;
@@ -67,10 +77,28 @@ pub struct PlanSolid {
     pub function: &'static str,
     /// Its material's ID.
     pub material: String,
-    /// Its plan, anticlockwise from above.
+    /// Its plan, anticlockwise from above: the box round it.
     pub corners: [[i64; 2]; 4],
     /// From and to, up.
     pub z: [i64; 2],
+    /// A mullion made from one of the document's profiles other than a rectangle (job 14.1c): its
+    /// cross-section swept along it, which a builder builds in place of the box.
+    pub swept: Option<Swept>,
+}
+
+/// A mullion's cross-section where it starts, swept along it: every corner a grid point of the
+/// element's frame (grid steps), each ring turning anticlockwise seen from where `by` points (so a
+/// builder makes its caps and sides as it does a box's), the holes the other way round.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Swept {
+    /// The outer ring.
+    pub outer: Vec<[i64; 3]>,
+    /// The holes.
+    pub holes: Vec<Vec<[i64; 3]>>,
+    /// Convex pieces covering it exactly, for a builder that takes convex rings only.
+    pub pieces: Vec<Vec<[i64; 3]>>,
+    /// How far, and which way, it is swept: up a vertical mullion, along a horizontal one.
+    pub by: [i64; 3],
 }
 
 /// One door panel, as its family is placed.
@@ -168,6 +196,130 @@ impl Frame {
     }
 }
 
+/// Where a profiled mullion's cross-section stands, in the wall's frame: the middle of its box
+/// across, and along (a vertical mullion, standing on its foot) or up (a horizontal one, from its
+/// run's start).
+enum Seat {
+    /// A vertical mullion: its middle along and across, and its foot.
+    Standing {
+        along: Length,
+        across: Length,
+        foot: i64,
+    },
+    /// A horizontal mullion: its run's start, and its middle across and up.
+    Lying {
+        start: Length,
+        across: Length,
+        up: Length,
+    },
+}
+
+impl Frame {
+    /// The grid point of the cross-section's point `(u, v)` seated as `seat` says.
+    fn seated(&self, seat: &Seat, [u, v]: [Length; 2]) -> Result<[i64; 3], GeometryError> {
+        let plus = |a: Length, b: Length| a.checked_add(b).ok_or_else(too_big);
+        match *seat {
+            Seat::Standing {
+                along,
+                across,
+                foot,
+            } => {
+                let [x, y] = self.point(plus(along, u)?, plus(across, v)?)?;
+                Ok([x, y, foot])
+            }
+            Seat::Lying { start, across, up } => {
+                let [x, y] = self.point(start, plus(across, v)?)?;
+                Ok([x, y, steps(plus(up, u)?)])
+            }
+        }
+    }
+
+    /// A mullion's cross-section swept along it, as [`Swept`] says: its `u` along the wall for a
+    /// vertical mullion (swept up from its foot), up it for a horizontal one (swept along the
+    /// wall from its run's start), its `v` across, both about the middle of its box. A vertical
+    /// one's corners are each rounded once, as a box's are; a horizontal one is laid out only in
+    /// a wall along x or y, where nothing is rounded.
+    fn swept(&self, frame: &FrameBox, section: &MullionSection) -> Result<Swept, GeometryError> {
+        let middle = |[a, b]: [Length; 2]| {
+            let twice = a.steps().checked_add(b.steps()).ok_or_else(too_big)?;
+            if twice.checked_rem(2) != Some(0) {
+                return Err(fault(
+                    "BadCurtain",
+                    "a mullion's box has no middle on the grid",
+                ));
+            }
+            twice
+                .checked_div(2)
+                .map(Length::from_steps)
+                .ok_or_else(too_big)
+        };
+        let across = middle(frame.across)?;
+        let [z0, z1] = frame.up.map(steps);
+        let (seat, by) = match section.direction {
+            Direction::Vertical => (
+                Seat::Standing {
+                    along: middle(frame.along)?,
+                    across,
+                    foot: z0,
+                },
+                [0, 0, z1.checked_sub(z0).ok_or_else(too_big)?],
+            ),
+            Direction::Horizontal => {
+                if self.line.axis().is_none() {
+                    return Err(fault(
+                        "BadCurtain",
+                        CurtainError::ProfileAtAngle(section.profile.clone()).to_string(),
+                    ));
+                }
+                let [r0, r1] = frame.along;
+                let [ax0, ay0] = self.along(r0)?;
+                let [ax1, ay1] = self.along(r1)?;
+                (
+                    Seat::Lying {
+                        start: r0,
+                        across,
+                        up: middle(frame.up)?,
+                    },
+                    [
+                        ax1.checked_sub(ax0).ok_or_else(too_big)?,
+                        ay1.checked_sub(ay0).ok_or_else(too_big)?,
+                        0,
+                    ],
+                )
+            }
+        };
+        let ring = |points: &[[Length; 2]]| -> Result<Vec<[i64; 3]>, GeometryError> {
+            points.iter().map(|&p| self.seated(&seat, p)).collect()
+        };
+        let outline = &section.outline;
+        let mut outer = ring(outline.outer())?;
+        let mut holes = outline
+            .holes()
+            .iter()
+            .map(|h| ring(h))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut pieces = outline
+            .pieces()
+            .iter()
+            .map(|p| ring(p))
+            .collect::<Result<Vec<_>, _>>()?;
+        // Put into the plan (across is the line's right), a ring may turn the other way seen from
+        // where it is swept: then every ring is turned round.
+        if dot(newell(&outer), by) < 0 {
+            outer.reverse();
+            for r in holes.iter_mut().chain(pieces.iter_mut()) {
+                r.reverse();
+            }
+        }
+        Ok(Swept {
+            outer,
+            holes,
+            pieces,
+            by,
+        })
+    }
+}
+
 /// Four corners in the order that turns anticlockwise seen from above.
 fn anticlockwise(corners: [[i64; 2]; 4]) -> [[i64; 2]; 4] {
     let [p0, p1, _, p3] = corners;
@@ -222,6 +374,11 @@ impl CurtainPlan {
                     material: solid.material.as_str().to_owned(),
                     corners: frame.quad(solid.frame.along, solid.frame.across)?,
                     z: solid.frame.up.map(steps),
+                    swept: solid
+                        .section
+                        .as_ref()
+                        .map(|section| frame.swept(&solid.frame, section))
+                        .transpose()?,
                 })
             })
             .collect::<Result<Vec<_>, GeometryError>>()?;

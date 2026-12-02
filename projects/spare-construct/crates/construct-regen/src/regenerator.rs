@@ -1172,9 +1172,11 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
         // A column reads the grid lines it stands on, from its own recipe, so that it builds
         // again when one is made or moved even if it failed to build before.
         records.extend(crate::columns::grids_read(&element.recipe));
-        // A room reads the walls its loop runs along, as its filled recipe names them.
+        // A room reads the walls its loop runs along, as its filled recipe names them; a member
+        // made from the document's profiles reads them, missing ones too.
         if let Ok(recipe) = &inputs.recipe {
             records.extend(rooms::walls_read(recipe));
+            records.extend(crate::profiles::read(recipe));
         }
         // A railing on a stair reads the stair and the stair's levels.
         records.extend(

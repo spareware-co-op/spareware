@@ -61,10 +61,12 @@
 //! A curtain wall (`wall.curtain`, job 14.1, [`crate::curtain_plan`]) is one box round everything
 //! it holds: its plan's outline, each corner the nearest whole millimetre, from its base to its
 //! top, named as a box is. Its displays draw each glazed or solid panel and each mullion as a part
-//! of its own, the prism on its quadrilateral between its two heights, each point the nearest
-//! millimetre, so a view shows the grid, the glass and the mullions on either edition; each door
-//! panel is its family's boxes (`construct_families::extents`) at its size, turned and moved to
-//! where it stands, each side rounded outward to a whole millimetre. Interim, as every stand-in
+//! of its own, the prism on its quadrilateral between its two heights (a mullion made from one of
+//! the document's profiles, job 14.1c: each convex piece of its cross-section swept along it),
+//! each point the nearest millimetre, so a view shows the grid, the glass and the mullions on
+//! either edition; each door panel is its family's boxes (`construct_families::extents`) at its
+//! size, turned and moved to where it stands, each side rounded outward to a whole millimetre.
+//! Interim, as every stand-in
 //! shape: its solids are the kernel's to build (the interim register's row).
 //!
 //! An opening or a shaft (construct-openings' three operations) is drawn by [`crate::voids`], as on
@@ -505,8 +507,9 @@ fn prism(mesh: &mut Mesh, low: &[[i64; 3]], high: &[[i64; 3]]) -> Result<usize, 
 
 /// The normal of a flat polygon by Newell's sum, its length twice the polygon's area, pointing to
 /// the side it turns anticlockwise seen from. Every coordinate is a whole millimetre within the
-/// kernel's grid (under 2^28), so no sum comes near the range of an `i128`.
-fn newell(ring: &[[i64; 3]]) -> [i128; 3] {
+/// kernel's grid (under 2^28), or a grid step within it (under 2^41, [`crate::curtain_plan`]), so
+/// no sum comes near the range of an `i128`.
+pub(crate) fn newell(ring: &[[i64; 3]]) -> [i128; 3] {
     let mut n = [0_i128; 3];
     for (at, p) in ring.iter().enumerate() {
         let next = at.saturating_add(1).checked_rem(ring.len()).unwrap_or(0);
@@ -526,7 +529,7 @@ fn newell(ring: &[[i64; 3]]) -> [i128; 3] {
 }
 
 /// `n . d`.
-fn dot(n: [i128; 3], d: [i64; 3]) -> i128 {
+pub(crate) fn dot(n: [i128; 3], d: [i64; 3]) -> i128 {
     n.iter().zip(d).fold(0_i128, |sum, (a, b)| {
         sum.saturating_add(a.saturating_mul(i128::from(b)))
     })
@@ -1675,15 +1678,22 @@ fn curtain(recipe: &Recipe) -> Result<Built, GeometryError> {
             part_count(mesh.indices.len() / 3)?,
             part_count(mesh.positions.len() / 3)?,
         );
-        for z in [z0, z1] {
-            for &[x, y] in &shape {
-                mesh.positions.extend([x, y, z]);
+        let count = if let Some(swept) = &solid.swept {
+            // A profiled mullion: each convex piece of its cross-section swept along it.
+            let mut near3 = |p: [i64; 3]| p.map(&mut near);
+            part_count(prisms(&mut mesh, &swept.pieces, swept.by, &mut near3)?)?
+        } else {
+            for z in [z0, z1] {
+                for &[x, y] in &shape {
+                    mesh.positions.extend([x, y, z]);
+                }
             }
-        }
-        for index in TRIANGLES {
-            mesh.indices
-                .push(base.checked_add(index).ok_or_else(too_many)?);
-        }
+            for index in TRIANGLES {
+                mesh.indices
+                    .push(base.checked_add(index).ok_or_else(too_many)?);
+            }
+            part_count(TRIANGLES.len() / 3)?
+        };
         for &[x, y] in &solid.corners {
             let lo = [x, y, solid.z[0]].map(floor_plan::floor_mm);
             let hi = [x, y, solid.z[1]].map(floor_plan::ceil_mm);
@@ -1692,7 +1702,7 @@ fn curtain(recipe: &Recipe) -> Result<Built, GeometryError> {
         parts.push(Part {
             material: solid.material.clone(),
             function: solid.function.to_owned(),
-            triangles: [first, part_count(TRIANGLES.len() / 3)?],
+            triangles: [first, count],
             outline: shape,
         });
     }

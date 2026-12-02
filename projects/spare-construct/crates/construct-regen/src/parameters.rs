@@ -17,7 +17,8 @@
 //! - A recipe argument written `{"wall":"type"}` is filled in the same read with the layers of
 //!   the element's wall type ([`crate::walls`]), so [`recipe_at`] is the one place a recipe that
 //!   reads records is filled.
-//! - Records of kind `type`, [`TABLE_KIND`], `level`, `view` and `schedule` have no shape ([`has_shape`]).
+//! - Records of kind `type`, [`TABLE_KIND`], `level`, `view` and `schedule`, a family's record and
+//!   a profile's (construct-profiles, job 14.1c) have no shape ([`has_shape`]).
 //! - A parameter whose definition carries a formula is worked out whenever it is read, never
 //!   stored: [`Context::worked`] for an element, [`Context::type_worked`] for a type, with
 //!   construct-formulas' `work_out` over the values of the holder's other parameters, in the order
@@ -90,6 +91,7 @@ pub fn has_shape(element: &Element) -> bool {
         && element.kind != construct_levels::LEVEL_KIND
         && element.kind != construct_views::VIEW_KIND
         && !crate::families::is_record(element)
+        && !construct_profiles::is_record(element)
         && element.kind != construct_views::TEMPLATE_KIND
         && element.kind != construct_schedules::SCHEDULE_KIND
         && element.kind != construct_sheets::SHEET_KIND
@@ -888,14 +890,19 @@ pub async fn recipe_at<R: Reader>(
             }
         }
     };
-    Ok(filled(&element.recipe, |id| {
+    let recipe = filled(&element.recipe, |id| {
         context.value_of(element, ty.as_ref(), id)
     })
     .and_then(|recipe| crate::walls::filled(&recipe, &context, element, ty.as_ref()))
     .and_then(|recipe| crate::slabs::filled(&recipe, ty.as_ref()))
     .and_then(|recipe| crate::roofs::filled(&recipe, ty.as_ref()))
     .and_then(|recipe| crate::columns::filled(&recipe, ty.as_ref()))
-    .and_then(|recipe| crate::curtains::filled(&recipe, ty.as_ref())))
+    .and_then(|recipe| crate::curtains::filled(&recipe, ty.as_ref()));
+    // A member made from the document's profiles is handed them as they stand at that state.
+    match recipe {
+        Ok(recipe) => crate::profiles::filled(reader, project, document, recipe, at).await,
+        Err(e) => Ok(Err(e)),
+    }
 }
 
 /// The family `id` of a document as it stands `at` that state: its record read strictly

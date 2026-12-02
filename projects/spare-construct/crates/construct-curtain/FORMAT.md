@@ -1,6 +1,6 @@
-# Curtain walls, version 1 (a grid turned in a face, version 2)
+# Curtain walls, version 1 (a grid turned in a face, version 2; mullions made from profiles, version 3)
 
-A published format under [EXTENDING.md](../../../../EXTENDING.md), section 3, read with the [element types format](../construct-types/FORMAT.md) whose system block it fills, the [parameter values](../construct-params/FORMAT.md) whose length spelling it uses, and [construct-model's FORMAT.md](../construct-model/FORMAT.md) ("Curtain walls") for the element record. **We may stop writing an old version. We never stop reading it.** [`src/stored.rs`](src/stored.rs), [`src/edits.rs`](src/edits.rs) and [`src/record.rs`](src/record.rs) are the reader library; the decisions behind it are in [the curtain walls note](../../notes/CON-A4-F6-P1-curtain-walls.md).
+A published format under [EXTENDING.md](../../../../EXTENDING.md), section 3, read with the [element types format](../construct-types/FORMAT.md) whose system block it fills, the [parameter values](../construct-params/FORMAT.md) whose length spelling it uses, and [construct-model's FORMAT.md](../construct-model/FORMAT.md) ("Curtain walls") for the element record. **We may stop writing an old version. We never stop reading it.** [`src/stored.rs`](src/stored.rs), [`src/edits.rs`](src/edits.rs) and [`src/record.rs`](src/record.rs) are the reader library; the decisions behind it are in [the curtain walls note](../../notes/CON-A4-F6-P1-curtain-walls.md), and those on profiles in [note CON-A4-F6-P1](../../notes/CON-A4-F6-P1-member-profiles.md).
 
 Every length below is in construct-params' stored spelling, `length:q0:<steps>` (steps of the length grid, 6,400 to the millimetre; `length:q0:9600000` is 1.5 m).
 
@@ -21,9 +21,11 @@ A layout is one of `{"layout":"none"}`; `{"layout":"spacing","spacing":<length>,
 
 A panel is one of `{"kind":"glazed","thickness":<length>,"offset":<length>,"material":<id>}`, the same with `"kind":"solid"`, `{"kind":"empty"}`, or `{"kind":"door","family":"sha256:<64 hex>","type":<key>}` (a family recipe of the library by its content id and one of its types by its key). A thickness is above 0, at most 2 m, and an even number of steps (it is centred on its offset); an offset is at most 2 m either way, positive toward the exterior.
 
-A profile is `{"shape":"rectangle","width":<length>,"depth":<length>,"offset":<length>,"material":<id>}`: its width along the face it stands on, its depth across the wall, both above 0, at most 2 m and an even number of steps; its offset as a panel's.
+A profile is `{"shape":"rectangle","width":<length>,"depth":<length>,"offset":<length>,"material":<id>}`: its width along the face it stands on, its depth across the wall, both above 0, at most 2 m and an even number of steps; its offset as a panel's. From version 3 a profile may instead be made from one of the document's profiles: `{"shape":"profile","profile":<id>,"offset":<length>,"material":<id>}`, its width and depth then that profile's box ([construct-profiles' format](../construct-profiles/FORMAT.md)), its offset where the box's middle stands.
 
 **Version 2: a grid turned in a face** (CON-A4-F6-P2). A sloped glazing type's grid may be turned in each face it is laid on: then the text is version 1's with `"version":2` and one more field after `crossing`, `"angle":"angle:<units>"` (construct-params' stored angle, 9,000,000 units to the degree), the turn from the face's own along toward its up, under a right angle either way and not zero. A grid that is not turned is written as version 1, so every type written before is the same bytes; version 1 holds no `angle` and version 2 always one. A curtain wall type's grid is never turned (a curtain wall's grid runs along and up it).
+
+**Version 3: mullions made from the document's profiles** (job 14.1c, note CON-A4-F6-P1). A type with at least one mullion slot made from a profile is written as version 1's or version 2's text with `"version":3`, holding `angle` exactly when its grid is turned. A type whose mullions are all rectangles is written as version 1 or 2, so every type written before is the same bytes; version 3 always names a profile. A corner profile (construct-profiles' `corner-` shapes) stands only in the `border-vertical` slot, where a curtain wall ends, mirrored at its start; a type naming one in another slot is refused. Sloped glazing and a face's curtain system take rectangles only for now, and refuse a type of version 3.
 
 ```json
 {"version":1,"vertical":{"layout":"spacing","spacing":"length:q0:9600000","justify":"centre"},"horizontal":{"layout":"spacing","spacing":"length:q0:6400000","justify":"start"},"panel":{"kind":"glazed","thickness":"length:q0:153600","offset":"length:q0:0","material":"glass-plate"},"mullions":{"interior-vertical":{"shape":"rectangle","width":"length:q0:320000","depth":"length:q0:960000","offset":"length:q0:0","material":"timber-douglas-fir"},"interior-horizontal":null,"border-vertical":null,"border-horizontal":null},"crossing":"vertical"}
@@ -52,12 +54,12 @@ Every list is in order (lengths ascending; segments by line direction, vertical 
 
 ## Rules a reader checks
 
-A text that breaks one is refused, never repaired: it is the JSON above with no other field, spacing or order; the version is one this reader knows; every length is in its one spelling; every value passes its check (a spacing, a count, a size, a door's family and type); a grid with no edits is no argument, not an empty object; lists are in order without repeats. Writing what was read gives the same bytes.
+A text that breaks one is refused, never repaired: it is the JSON above with no other field, spacing or order; the version is one this reader knows, and the lowest that holds what the text says (a turn only from version 2, a profile only from version 3); every length is in its one spelling; every value passes its check (a spacing, a count, a size, a door's family and type); a grid with no edits is no argument, not an empty object; lists are in order without repeats. Writing what was read gives the same bytes.
 
 ## What is not stored
 
-Where each line, panel and mullion stands, every solid, the quantities (length, height, area, panels and their area, glazed area, mullions and their length) and which edits have no place in the grid (a removed line its type no longer lays out, a segment of a line that is gone, a swap of a panel that has merged) are worked out from the text each time and never stored.
+Where each line, panel and mullion stands, every solid (a mullion made from a profile is that profile's outline swept along it, its box where a rectangle's would be), the profiles a type names (handed to each wall's recipe as it is built: construct-profiles' format, "A member's recipe"), the quantities (length, height, area, panels and their area, glazed area, mullions and their length) and which edits have no place in the grid (a removed line its type no longer lays out, a segment of a line that is gone, a swap of a panel that has merged) are worked out from the text each time and never stored.
 
 ## Later versions
 
-A mullion profile other than a rectangle, a grid line's own offset, and curved curtain walls will be new versions here, read beside versions 1 and 2 for ever.
+A grid line's own offset, one corner mullion shared by two curtain walls that meet, profiles on a face's grid, and curved curtain walls will be new versions here, read beside versions 1, 2 and 3 for ever.

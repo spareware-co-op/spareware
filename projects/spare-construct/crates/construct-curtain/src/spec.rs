@@ -17,7 +17,10 @@ use crate::length::{self, ZERO};
 use construct_families::{ContentId, Key};
 use construct_materials::MaterialId;
 use construct_params::{Angle, Length};
+use construct_profiles::{Profile as Section, ProfileError};
+use kit_core::Id;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 /// The largest a mullion's width or depth, a panel's thickness or an offset across may be: 2 m.
 pub const MOST_SIZE: Length = Length::from_mm(2_000);
@@ -72,14 +75,25 @@ fn span(offset: Length, size: Length) -> Result<[Length; 2], CurtainError> {
     ])
 }
 
-/// A mullion's cross-section: a rectangle, its width along the face it stands on and its depth
-/// across the wall, its middle `offset` across from the wall's line, and its material.
+/// A mullion's cross-section: its width along the face it stands on and its depth across the
+/// wall, its middle `offset` across from the wall's line, and its material. A rectangle, or made
+/// from one of the document's profiles (construct-profiles, job 14.1c): then its width and depth
+/// are that profile's box, known once the profile is read in ([`Profile::read_in`]), and its
+/// solid is that profile's outline about the box's middle.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Profile {
     width: Length,
     depth: Length,
     offset: Length,
     material: MaterialId,
+    made_from: Option<MadeFrom>,
+}
+
+/// The document's profile a mullion profile is made from, and the profile once it is read in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MadeFrom {
+    id: Id,
+    section: Option<Section>,
 }
 
 impl Profile {
@@ -103,7 +117,66 @@ impl Profile {
             depth,
             offset,
             material,
+            made_from: None,
         })
+    }
+
+    /// A profile made from the document's profile `id`, its box's middle `offset` across from the
+    /// wall's line, of `material`. Its width and depth are known once the profile is read in
+    /// ([`Profile::read_in`]); a curtain wall is not laid out before.
+    ///
+    /// # Errors
+    /// [`CurtainError::TooLarge`] for an offset beyond [`MOST_SIZE`] either way.
+    pub fn made_from(
+        id: Id,
+        offset: Length,
+        material: MaterialId,
+    ) -> Result<Profile, CurtainError> {
+        across("mullion offset", offset)?;
+        Ok(Profile {
+            width: ZERO,
+            depth: ZERO,
+            offset,
+            material,
+            made_from: Some(MadeFrom { id, section: None }),
+        })
+    }
+
+    /// The same profile with the document's profile it is made from read in as `section`: its
+    /// width and depth that profile's box. A rectangle is returned as it is.
+    ///
+    /// # Errors
+    /// [`CurtainError::NotPositive`], [`CurtainError::TooLarge`] or [`CurtainError::OddSteps`] for
+    /// a box a rectangle's width or depth could not be (construct-profiles keeps every box within
+    /// these).
+    pub fn read_in(&self, section: Section) -> Result<Profile, CurtainError> {
+        let Some(made_from) = &self.made_from else {
+            return Ok(self.clone());
+        };
+        centred("mullion width", section.width())?;
+        centred("mullion depth", section.depth())?;
+        Ok(Profile {
+            width: section.width(),
+            depth: section.depth(),
+            offset: self.offset,
+            material: self.material.clone(),
+            made_from: Some(MadeFrom {
+                id: made_from.id.clone(),
+                section: Some(section),
+            }),
+        })
+    }
+
+    /// The document's profile it is made from; none for a rectangle.
+    #[must_use]
+    pub fn profile_id(&self) -> Option<&Id> {
+        self.made_from.as_ref().map(|m| &m.id)
+    }
+
+    /// The document's profile it is made from, once read in; none for a rectangle or before.
+    #[must_use]
+    pub fn section(&self) -> Option<&Section> {
+        self.made_from.as_ref().and_then(|m| m.section.as_ref())
     }
 
     /// Its width, along the face it stands on.
@@ -332,7 +405,25 @@ pub struct Mullions {
     pub border_horizontal: Option<Profile>,
 }
 
+/// The four kinds of mullion, in words, as a refusal names them.
+const KINDS: [&str; 4] = [
+    "interior vertical",
+    "interior horizontal",
+    "border vertical",
+    "border horizontal",
+];
+
 impl Mullions {
+    /// Each kind's profile, in [`KINDS`]' order.
+    fn each(&self) -> [Option<&Profile>; 4] {
+        [
+            self.interior_vertical.as_ref(),
+            self.interior_horizontal.as_ref(),
+            self.border_vertical.as_ref(),
+            self.border_horizontal.as_ref(),
+        ]
+    }
+
     /// The profile on a line of `direction`, a border or an interior line.
     #[must_use]
     pub fn of(&self, direction: Direction, border: bool) -> Option<&Profile> {
@@ -343,6 +434,23 @@ impl Mullions {
             (Direction::Horizontal, true) => self.border_horizontal.as_ref(),
         }
     }
+}
+
+/// `profile`, on the `kind` of mullion, with the document's profile `id` it is made from read in
+/// as `section`: a corner profile stands only on the vertical borders, where a curtain wall ends.
+fn in_slot(
+    profile: &Profile,
+    kind: &'static str,
+    id: &Id,
+    section: Section,
+) -> Result<Profile, CurtainError> {
+    if section.is_corner() && kind != "border vertical" {
+        return Err(CurtainError::CornerNotAtEnd {
+            id: id.clone(),
+            mullion: kind,
+        });
+    }
+    profile.read_in(section)
 }
 
 /// The most a face's grid may be turned either way: under a right angle, 90 degrees in the
@@ -447,5 +555,81 @@ impl CurtainSpec {
     #[must_use]
     pub fn crossing(&self) -> Crossing {
         self.crossing
+    }
+
+    /// The document's profiles its mullions are made from, each once, in order.
+    #[must_use]
+    pub fn profiles_named(&self) -> BTreeSet<Id> {
+        self.mullions
+            .each()
+            .into_iter()
+            .flatten()
+            .filter_map(Profile::profile_id)
+            .cloned()
+            .collect()
+    }
+
+    /// The first of the document's profiles its mullions are made from that is not read in.
+    #[must_use]
+    pub fn unread(&self) -> Option<&Id> {
+        self.mullions
+            .each()
+            .into_iter()
+            .flatten()
+            .find(|p| p.profile_id().is_some() && p.section().is_none())
+            .and_then(Profile::profile_id)
+    }
+
+    /// The same grid and parts with each profile its mullions are made from read in, as `find`
+    /// gives it ([`Profile::read_in`]). A corner profile stands only on the vertical borders,
+    /// where a curtain wall ends.
+    ///
+    /// # Errors
+    /// [`CurtainError::Profile`] for a profile `find` refuses (one the document does not hold, or
+    /// whose text does not read), naming it; [`CurtainError::CornerNotAtEnd`] for a corner profile
+    /// on any other mullion; [`Profile::read_in`]'s refusals.
+    pub fn read_in(
+        &self,
+        find: impl Fn(&Id) -> Result<Section, ProfileError>,
+    ) -> Result<CurtainSpec, CurtainError> {
+        let read = |profile: Option<&Profile>, kind: &'static str| {
+            profile
+                .map(|p| {
+                    let Some(id) = p.profile_id() else {
+                        return Ok(p.clone());
+                    };
+                    let section = find(id).map_err(|why| CurtainError::Profile {
+                        id: id.clone(),
+                        why,
+                    })?;
+                    in_slot(p, kind, id, section)
+                })
+                .transpose()
+        };
+        let [iv, ih, bv, bh] = self.mullions.each();
+        let [kiv, kih, kbv, kbh] = KINDS;
+        let mullions = Mullions {
+            interior_vertical: read(iv, kiv)?,
+            interior_horizontal: read(ih, kih)?,
+            border_vertical: read(bv, kbv)?,
+            border_horizontal: read(bh, kbh)?,
+        };
+        Ok(self.clone().with_mullions(mullions))
+    }
+
+    /// Whether the document's profile `id` may become `section` where these mullions are made
+    /// from it, as [`CurtainSpec::read_in`] would read it in there; the other profiles are not
+    /// read. For a change to a profile, asked of every type made from it.
+    ///
+    /// # Errors
+    /// [`CurtainError::CornerNotAtEnd`] for a corner profile on a mullion other than the vertical
+    /// borders; [`Profile::read_in`]'s refusals.
+    pub fn takes(&self, id: &Id, section: &Section) -> Result<(), CurtainError> {
+        for (profile, kind) in self.mullions.each().into_iter().zip(KINDS) {
+            if let Some(p) = profile.filter(|p| p.profile_id() == Some(id)) {
+                in_slot(p, kind, id, section.clone())?;
+            }
+        }
+        Ok(())
     }
 }

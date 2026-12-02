@@ -6,6 +6,7 @@
 use crate::grid::Direction;
 use construct_categories::CategoryId;
 use construct_params::{Angle, Length};
+use construct_profiles::ProfileError;
 use construct_types::TypeError;
 use kit_core::Id;
 use std::fmt;
@@ -179,6 +180,30 @@ pub enum CurtainError {
     },
     /// A sum or a product beyond what a length holds.
     OutOfRange,
+    /// A mullion profile made from one of the document's profiles that construct-profiles refuses
+    /// (job 14.1c): the profile, and why.
+    Profile {
+        /// The profile, by id.
+        id: Id,
+        /// construct-profiles' refusal.
+        why: ProfileError,
+    },
+    /// A curtain wall laid out before the profiles its mullions are made from were read in.
+    ProfileNotRead(Id),
+    /// A corner profile on a mullion that does not end a curtain wall: only the vertical border
+    /// mullions take one.
+    CornerNotAtEnd {
+        /// The profile, by id.
+        id: Id,
+        /// The mullion it is on, in words.
+        mullion: &'static str,
+    },
+    /// A mullion profile made from one of the document's profiles on a face's grid (sloped glazing
+    /// or a face's curtain system): a face's mullions are rectangles for now.
+    ProfileOnFace(Id),
+    /// A horizontal mullion of a profile other than a rectangle in a curtain wall that runs off
+    /// the plan's x and y axes: its outline would not be one rounding from exact there.
+    ProfileAtAngle(Id),
 }
 
 impl From<TypeError> for CurtainError {
@@ -356,6 +381,27 @@ impl fmt::Display for CurtainError {
                 "the border mullions of face {face} leave no room inside it"
             ),
             Self::OutOfRange => write!(f, "a length is beyond what a curtain wall holds"),
+            Self::Profile { id, why } => write!(f, "the mullion profile {id}: {why}"),
+            Self::ProfileNotRead(id) => write!(
+                f,
+                "the mullion profile {id} is not read in: a curtain wall is laid out with the \
+                 document's profiles its type names"
+            ),
+            Self::CornerNotAtEnd { id, mullion } => write!(
+                f,
+                "the profile {id} is a corner profile: it stands where a curtain wall ends, on its \
+                 vertical border mullions, not on its {mullion} mullions"
+            ),
+            Self::ProfileOnFace(id) => write!(
+                f,
+                "the mullion profile {id}: sloped glazing and a face's curtain system take \
+                 rectangular mullions for now, not one of the document's profiles"
+            ),
+            Self::ProfileAtAngle(id) => write!(
+                f,
+                "the horizontal mullions of profile {id} run along a curtain wall that runs off \
+                 the plan's x and y axes: there only a rectangle is laid out for now"
+            ),
         }
     }
 }

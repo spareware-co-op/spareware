@@ -39,6 +39,8 @@ use crate::length::{self, TOLERANCE, ZERO};
 use crate::spec::{CurtainSpec, DoorPanel, Panel, PanelKind, Profile};
 use construct_materials::MaterialId;
 use construct_params::Length;
+use construct_profiles::Outline;
+use kit_core::Id;
 
 /// The longest and highest a curtain wall may be: 1 km.
 pub const MOST_EXTENT: Length = Length::from_steps(6_400_000_000);
@@ -195,6 +197,25 @@ pub struct Solid {
     pub material: MaterialId,
     /// Where it is.
     pub frame: FrameBox,
+    /// For a mullion made from one of the document's profiles other than a rectangle (job 14.1c):
+    /// its cross-section, swept the box's length. None for a panel or a box-shaped mullion.
+    pub section: Option<MullionSection>,
+}
+
+/// A mullion's cross-section when it is made from one of the document's profiles other than a
+/// rectangle: the profile, which way the mullion runs, and the profile's outline about the middle
+/// of the box's cross-section, its `u` along the face the mullion stands on (along the wall for a
+/// vertical mullion, up it for a horizontal one) and its `v` across the wall toward the exterior.
+/// A corner profile on the border at the wall's start is mirrored, so its outside corner is at the
+/// wall's end of its box there too.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MullionSection {
+    /// The document's profile it is made from.
+    pub profile: Id,
+    /// Which way the mullion runs.
+    pub direction: Direction,
+    /// The outline, as above.
+    pub outline: Outline,
 }
 
 /// A door panel, as its builder places it: its family and type, the size its family is set to,
@@ -500,6 +521,9 @@ impl Curtain {
     pub fn grid(&self) -> Result<Grid, CurtainError> {
         if self.spec.is_turned() {
             return Err(CurtainError::TurnedOnWall(self.spec.turn()));
+        }
+        if let Some(id) = self.spec.unread() {
+            return Err(CurtainError::ProfileNotRead(id.clone()));
         }
         let (mut vertical, mut unused) = self.lines(Direction::Vertical)?;
         let (mut horizontal, unused_h) = self.lines(Direction::Horizontal)?;
@@ -974,12 +998,35 @@ impl Grid {
                     across: infill.across()?,
                     up,
                 },
+                section: None,
             });
         }
         for mullion in &self.mullions {
             let (along, up, letter) = match mullion.direction {
                 Direction::Vertical => (mullion.band, mullion.run, "v"),
                 Direction::Horizontal => (mullion.run, mullion.band, "h"),
+            };
+            let section = match (mullion.profile.section(), mullion.profile.profile_id()) {
+                (Some(section), Some(id)) if !section.is_rectangle() => {
+                    let at_start = mullion.direction == Direction::Vertical && mullion.at == ZERO;
+                    let outline = if section.is_corner() && at_start {
+                        section
+                            .outline()
+                            .mirrored()
+                            .map_err(|why| CurtainError::Profile {
+                                id: id.clone(),
+                                why,
+                            })?
+                    } else {
+                        section.outline().clone()
+                    };
+                    Some(MullionSection {
+                        profile: id.clone(),
+                        direction: mullion.direction,
+                        outline,
+                    })
+                }
+                _ => None,
             };
             out.push(Solid {
                 part: Part::Mullion,
@@ -994,6 +1041,7 @@ impl Grid {
                     across: mullion.profile.across()?,
                     up,
                 },
+                section,
             });
         }
         Ok(out)

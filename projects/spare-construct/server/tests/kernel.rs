@@ -2125,6 +2125,11 @@ fn a_curtain_wall_is_its_panels_and_mullions() {
 }
 
 #[test]
+fn a_profiled_mullion_is_its_section_swept() {
+    kernel_suite::a_profiled_mullion_is_its_section_swept(engine);
+}
+
+#[test]
 fn sloped_glazing_is_its_panels_and_mullions() {
     kernel_suite::sloped_glazing_is_its_panels_and_mullions(engine);
 }

@@ -34,5 +34,5 @@ A curtain wall is a light frame hung on the building: vertical and horizontal me
 
 ## Not decided here
 
-The profile of a mullion other than a rectangle; a grid line's own angle or offset; curtain systems on faces and sloped glazing (CON-A4-F6-P2); rooms bounded by curtain walls (construct-rooms reads layered walls only); a door panel's family cut in the plan; a full-height embedded curtain wall.
+The profile of a mullion other than a rectangle (since decided in [note CON-A4-F6-P1-member-profiles](CON-A4-F6-P1-member-profiles.md), job 14.1c); a grid line's own angle or offset; curtain systems on faces and sloped glazing (CON-A4-F6-P2); rooms bounded by curtain walls (construct-rooms reads layered walls only); a door panel's family cut in the plan; a full-height embedded curtain wall.
 

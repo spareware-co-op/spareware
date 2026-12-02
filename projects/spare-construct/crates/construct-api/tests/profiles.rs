@@ -1,0 +1,639 @@
+//! Profiles through the edit log, on the test store (job 14.1c, piece A126): made, changed,
+//! renamed and taken out by their own commands, every refusal in words; a curtain wall type made
+//! from them, its walls built from them and built again when one changes; the curtain wall
+//! commands refusing a profile the document lacks or a corner profile off a wall's ends; the
+//! profile commands refused where a type made from the profile would not take the change; the
+//! generic commands refused on a profile's record; and undo and redo of every profile command,
+//! refused where it would leave a type without its profile. The builder is the stand-in.
+
+// The crate denies these outside tests (Cargo.toml); clippy.toml's allow-*-in-tests settings don't
+// reach helpers outside `#[test]` functions, and a broken helper must stop the test loudly.
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    clippy::arithmetic_side_effects,
+    clippy::too_many_lines,
+    clippy::indexing_slicing,
+    reason = "test code; the rules are for the crate's own code"
+)]
+
+use construct_api::cloud::undo::{self, State};
+use construct_api::cloud::{Access, ProjectCommands, curtains};
+use construct_model::element::Element;
+use construct_model::geometry::Geometry;
+use construct_model::keys::Place;
+use construct_model::rows::{BuiltElement, BuiltResult, Project, Team};
+use construct_params::Length;
+use construct_profiles::{KIND, Profile, Shape, read_record};
+use construct_regen::parameters as records;
+use construct_regen::regenerator::Regenerator;
+use construct_regen::stand_in::Boxes;
+use kit_core::Id;
+use kit_ops::{Decider, Edit, Question};
+use kit_store::memory::{Memory, MemoryFiles};
+use kit_store::{Kv, Reader, Scope, Txn, read_row, to_row};
+use kit_sync::{Clock, Orderers, Reply};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+const DOCUMENT: &str = "doc";
+/// How long a claim lasts here, as the server's setting would.
+const CLAIM_MS: u64 = 30_000;
+
+fn i(text: &str) -> Id {
+    Id::parse(text).unwrap()
+}
+
+/// Says yes. Access has tests of its own, in the server, against the real rules.
+struct Yes;
+
+impl Decider for Yes {
+    fn decide(&self, _: &Question) -> Result<bool, String> {
+        Ok(true)
+    }
+}
+
+/// The orderer's time, moved on by each edit.
+struct Fixed(AtomicU64);
+
+impl Clock for Fixed {
+    fn now_ms(&self) -> u64 {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+struct Stack {
+    store: Memory,
+    orderers: Orderers<Memory, ProjectCommands<Memory, Yes>>,
+    regen: Regenerator<Memory, MemoryFiles>,
+    clock: Arc<Fixed>,
+    next: AtomicU64,
+}
+
+impl Stack {
+    /// A store with the rows the directory would have written, and the document `doc`.
+    async fn new() -> Self {
+        let store = Memory::new();
+        let geometry: Arc<dyn Geometry> = Arc::new(Boxes);
+        let access = Arc::new(Access::new(store.clone(), Yes));
+        let commands = ProjectCommands::new(store.clone(), access, CLAIM_MS, geometry.edition());
+        let clock = Arc::new(Fixed(AtomicU64::new(1_000_000)));
+        let orderers = Orderers::new(store.clone(), Arc::new(commands), clock.clone(), 50);
+        let regen = Regenerator::new(store.clone(), MemoryFiles::default(), geometry)
+            .with_bounds(construct_api::cloud::Tools::bounds());
+        let mut txn = store.begin().await.unwrap();
+        let project = Project {
+            id: i("p"),
+            name: "P".to_owned(),
+            hub: i("h"),
+        };
+        txn.put(Place::Project(i("p")).key(), to_row(&project).unwrap())
+            .await
+            .unwrap();
+        let team = Team {
+            id: i("t"),
+            name: "T".to_owned(),
+        };
+        let place = Place::Team {
+            project: i("p"),
+            team: i("t"),
+        };
+        txn.put(place.key(), to_row(&team).unwrap()).await.unwrap();
+        txn.commit().await.unwrap();
+        let stack = Self {
+            store,
+            orderers,
+            regen,
+            clock,
+            next: AtomicU64::new(0),
+        };
+        let args = json!({ "team": "t", "name": "Doc", "package": "Doc package" });
+        stack.edit("model.add", args).await.unwrap();
+        stack
+    }
+
+    async fn edit_as(&self, person: &str, cmd: &str, args: Value) -> Result<u64, String> {
+        let n = self.next.fetch_add(1, Ordering::SeqCst);
+        self.clock.0.fetch_add(10, Ordering::SeqCst);
+        let edit = Edit {
+            person: i(person),
+            client: i(&format!("c{n}")),
+            counter: 1,
+            base: 0,
+            target: i(DOCUMENT),
+            cmd: cmd.to_owned(),
+            args,
+            author_ms: 0,
+        };
+        match self
+            .orderers
+            .run(&Scope::Project(i("p")), edit)
+            .await
+            .unwrap()
+        {
+            Reply::Ack { seq, .. } => Ok(seq),
+            Reply::Rejected { reason, .. } => Err(reason),
+            Reply::Retry { .. } => Err("retry".to_owned()),
+        }
+    }
+
+    async fn edit(&self, cmd: &str, args: Value) -> Result<u64, String> {
+        self.edit_as("anna", cmd, args).await
+    }
+
+    /// A refusal's words; an edit that is taken is a failure.
+    async fn refused(&self, cmd: &str, args: Value) -> String {
+        match self.edit(cmd, args.clone()).await {
+            Ok(_) => panic!("{cmd} {args} was taken"),
+            Err(why) => why,
+        }
+    }
+
+    async fn record(&self, id: &str) -> Option<Element> {
+        let mut snapshot = self.store.snapshot().await.unwrap();
+        records::read_element(&mut snapshot, &i("p"), &i(DOCUMENT), &i(id))
+            .await
+            .unwrap()
+            .map(|(_, record)| record)
+    }
+
+    /// The built row of an element, once the regenerator has caught up; none for a record with
+    /// no shape.
+    async fn built(&self, id: &str) -> Option<BuiltElement> {
+        self.regen.catch_up(&i("p")).await.unwrap();
+        let place = Place::Built {
+            project: i("p"),
+            document: i(DOCUMENT),
+            element: i(id),
+        };
+        let mut snapshot = self.store.snapshot().await.unwrap();
+        read_row(&mut snapshot, &place.key()).await.unwrap()
+    }
+
+    /// An element's built bounds, in whole millimetres, or its failure in words.
+    async fn bounds(&self, id: &str) -> Result<([i64; 3], [i64; 3]), String> {
+        match self.built(id).await.unwrap().result {
+            BuiltResult::Shape { bounds, .. } => Ok((bounds.min, bounds.max)),
+            BuiltResult::Failed { code, message } => Err(format!("{code}: {message}")),
+        }
+    }
+
+    /// Every piece of the project, as bytes.
+    async fn pieces(&self) -> BTreeMap<String, Vec<u8>> {
+        let mut snapshot = self.store.snapshot().await.unwrap();
+        let prefix = Scope::Project(i("p")).table_prefix("piece", &[]);
+        snapshot
+            .scan(&prefix)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|(key, value)| (key.as_str().to_owned(), value))
+            .collect()
+    }
+
+    async fn state(&self, person: &str) -> State {
+        let mut snapshot = self.store.snapshot().await.unwrap();
+        undo::state(&mut snapshot, &i("p"), &i(DOCUMENT), &i(person))
+            .await
+            .unwrap()
+    }
+
+    /// The profile a record holds, read strictly.
+    async fn profile(&self, id: &str) -> Profile {
+        read_record(&self.record(id).await.unwrap()).unwrap()
+    }
+}
+
+fn mm(v: i64) -> Length {
+    Length::checked_from_mm(v).unwrap()
+}
+
+/// `profile.create`'s arguments: a tee `depth` mm deep, 60 mm wide, as a person types it.
+fn tee(id: &str, depth: i64) -> Value {
+    json!({ "profile": id, "name": "Tee", "shape": { "shape": "tee", "width": "60 mm",
+            "depth": format!("{depth} mm"), "flange": "10 mm", "web": "8 mm" } })
+}
+
+/// `profile.create`'s arguments: a corner angle 100 mm each way.
+fn corner(id: &str) -> Value {
+    json!({ "profile": id, "name": "Corner", "shape": { "shape": "corner-angle",
+            "width": "100 mm", "depth": "100 mm", "thickness": "10 mm" } })
+}
+
+/// A mullion slot made from the profile `id`.
+fn from(id: &str) -> Value {
+    json!({ "profile": id, "material": "timber-douglas-fir" })
+}
+
+/// A rectangular mullion slot 50 mm by 150 mm.
+fn rectangle() -> Value {
+    json!({ "width": "50 mm", "depth": "150 mm", "material": "timber-douglas-fir" })
+}
+
+/// A grid of lines every 1.5 m and 1 m with these mullions, as a person sends it.
+fn grid(mullions: &Value) -> Value {
+    json!({ "vertical": { "layout": "spacing", "spacing": "1.5 m" },
+            "horizontal": { "layout": "spacing", "spacing": "1 m" },
+            "panel": { "kind": "glazed", "thickness": "24 mm", "material": "glass-plate" },
+            "mullions": mullions })
+}
+
+/// The curtain wall type `CW-tee`: the tee on its interior vertical lines, the corner angle on its
+/// vertical borders, rectangles on its horizontal lines.
+fn tee_type() -> Value {
+    json!({ "type": "CW-tee", "name": "Tee mullions", "spec": grid(&json!({
+        "interior-vertical": from("tee-60"), "border-vertical": from("corner-100"),
+        "interior-horizontal": rectangle(), "border-horizontal": rectangle() })) })
+}
+
+/// A stack holding the tee and the corner angle, the type `CW-tee` made from them, and the 6 m by
+/// 3 m curtain wall `CW-1` of it.
+async fn with_wall() -> Stack {
+    let stack = Stack::new().await;
+    stack
+        .edit("profile.create", tee("tee-60", 120))
+        .await
+        .unwrap();
+    stack
+        .edit("profile.create", corner("corner-100"))
+        .await
+        .unwrap();
+    stack.edit("curtain.type.create", tee_type()).await.unwrap();
+    let draw = json!({ "element": "CW-1", "type": "CW-tee", "start": ["0", "0"],
+                       "end": ["6 m", "0"], "height": "3 m" });
+    stack.edit("curtain.draw", draw).await.unwrap();
+    stack
+}
+
+/// Each shape a person types is made as construct-profiles checks it, under its id and name (the
+/// id when none is given), as a record of its own kind with no shape of its own; it is changed,
+/// renamed and taken out by its own commands.
+#[tokio::test]
+async fn profiles_are_made_changed_renamed_and_taken_out() {
+    let stack = Stack::new().await;
+    stack
+        .edit("profile.create", tee("tee-60", 120))
+        .await
+        .unwrap();
+    let record = stack.record("tee-60").await.unwrap();
+    assert_eq!(record.kind, KIND);
+    assert_eq!(record.name, "Tee");
+    let made = Profile::new(Shape::Tee {
+        width: mm(60),
+        depth: mm(120),
+        flange: mm(10),
+        web: mm(8),
+    })
+    .unwrap();
+    assert_eq!(stack.profile("tee-60").await, made);
+    assert!(
+        stack.built("tee-60").await.is_none(),
+        "a profile has no shape"
+    );
+
+    let shapes = [
+        json!({ "shape": "rectangle", "width": "50 mm", "depth": "150 mm" }),
+        json!({ "shape": "circle", "diameter": "60 mm" }),
+        json!({ "shape": "angle", "width": "100 mm", "depth": "60 mm", "thickness": "10 mm" }),
+        json!({ "shape": "i", "width": "100 mm", "depth": "200 mm", "flange": "10 mm",
+                "web": "6 mm" }),
+        json!({ "shape": "box", "width": "60 mm", "depth": "120 mm", "wall": "5 mm" }),
+        json!({ "shape": "own", "outline": [["0", "0"], ["20 mm", "0"], ["10 mm", "40 mm"]] }),
+        json!({ "shape": "corner-v", "size": "100 mm", "thickness": "10 mm" }),
+        json!({ "shape": "corner-trapezoid", "size": "80 mm", "cut": "20 mm" }),
+        json!({ "shape": "corner-round", "radius": "100 mm" }),
+    ];
+    for (n, shape) in shapes.iter().enumerate() {
+        let id = format!("p{n}");
+        stack
+            .edit("profile.create", json!({ "profile": id, "shape": shape }))
+            .await
+            .unwrap_or_else(|why| panic!("{shape}: {why}"));
+        let record = stack.record(&id).await.unwrap();
+        assert_eq!(record.name, id, "named by its id");
+        assert_eq!(
+            read_record(&record).unwrap().shape().word(),
+            shape["shape"].as_str().unwrap()
+        );
+    }
+    let own = stack.profile("p5").await;
+    assert_eq!(own.width(), mm(20));
+    assert_eq!(own.depth(), mm(40));
+
+    let deeper = tee("tee-60", 200)["shape"].clone();
+    stack
+        .edit(
+            "profile.change",
+            json!({ "profile": "tee-60", "shape": deeper }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(stack.profile("tee-60").await.depth(), mm(200));
+    assert_eq!(stack.record("tee-60").await.unwrap().name, "Tee");
+    stack
+        .edit(
+            "profile.rename",
+            json!({ "profile": "tee-60", "name": "Tee 60" }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(stack.record("tee-60").await.unwrap().name, "Tee 60");
+    assert_eq!(stack.profile("tee-60").await.depth(), mm(200));
+    stack
+        .edit("profile.delete", json!({ "profile": "tee-60" }))
+        .await
+        .unwrap();
+    assert!(stack.record("tee-60").await.is_none());
+}
+
+/// Every refusal of the profile commands is in words, and changes nothing; the generic commands do
+/// not go behind them.
+#[tokio::test]
+async fn the_profile_commands_refuse_in_words() {
+    let stack = Stack::new().await;
+    stack
+        .edit("profile.create", tee("tee-60", 120))
+        .await
+        .unwrap();
+    let pieces = stack.pieces().await;
+    let wide_web = json!({ "profile": "t2", "shape": { "shape": "tee", "width": "60 mm",
+                           "depth": "120 mm", "flange": "10 mm", "web": "70 mm" } });
+    for (cmd, args, words) in [
+        ("profile.create", tee("tee-60", 120), "already the id"),
+        (
+            "profile.create",
+            json!({ "profile": "t2" }),
+            "needs a shape",
+        ),
+        (
+            "profile.create",
+            json!({ "shape": tee("x", 1)["shape"] }),
+            "needs a profile",
+        ),
+        (
+            "profile.create",
+            json!({ "profile": "t2", "name": " ", "shape": tee("x", 120)["shape"] }),
+            "can't be empty",
+        ),
+        (
+            "profile.create",
+            json!({ "profile": "t2", "shape": { "shape": "oval", "width": "1 m" } }),
+            "isn't valid",
+        ),
+        (
+            "profile.create",
+            json!({ "profile": "t2", "shape": { "shape": "circle", "diameter": "wide" } }),
+            "wide",
+        ),
+        ("profile.create", wide_web, "do not fit"),
+        (
+            "profile.create",
+            json!({ "profile": "t2", "shape": { "shape": "own",
+                    "outline": [["0", "0"], ["20 mm", "0"], ["0", "20 mm"], ["20 mm", "20 mm"]] } }),
+            "not one closed outline",
+        ),
+        (
+            "profile.change",
+            json!({ "profile": "tee-60", "shape": tee("x", 120)["shape"] }),
+            "already so",
+        ),
+        (
+            "profile.change",
+            json!({ "profile": "gone", "shape": tee("x", 120)["shape"] }),
+            "no profile gone",
+        ),
+        (
+            "profile.change",
+            json!({ "profile": "tee-60" }),
+            "needs a shape",
+        ),
+        (
+            "profile.rename",
+            json!({ "profile": "tee-60" }),
+            "needs a name",
+        ),
+        (
+            "profile.rename",
+            json!({ "profile": "tee-60", "name": "" }),
+            "can't be empty",
+        ),
+        (
+            "profile.delete",
+            json!({ "profile": "gone" }),
+            "no profile gone",
+        ),
+        ("profile.delete", json!({}), "needs a profile"),
+        (
+            "element.create",
+            json!({ "element": "t3", "kind": KIND, "recipe": { "owner": "construct",
+                    "schema": 1, "op": "profile", "op_version": 1, "args": {} } }),
+            "profile.create",
+        ),
+        (
+            "element.move",
+            json!({ "element": "tee-60", "by": [1, 0, 0] }),
+            "profile.change",
+        ),
+        (
+            "element.delete",
+            json!({ "element": "tee-60" }),
+            "profile.delete",
+        ),
+    ] {
+        let why = stack.refused(cmd, args).await;
+        assert!(why.contains(words), "{cmd}: {why}");
+    }
+    assert_eq!(stack.pieces().await, pieces, "nothing written");
+    // The claim the person who made it holds refuses another's change, and taking it out.
+    let deeper = tee("tee-60", 200)["shape"].clone();
+    for (cmd, args) in [
+        (
+            "profile.change",
+            json!({ "profile": "tee-60", "shape": deeper }),
+        ),
+        ("profile.delete", json!({ "profile": "tee-60" })),
+    ] {
+        let held = stack.edit_as("ben", cmd, args).await.unwrap_err();
+        assert_eq!(held, "anna is working on this.", "{cmd}");
+    }
+    assert_eq!(stack.pieces().await, pieces, "nothing written");
+}
+
+/// A curtain wall type made from the document's profiles is built from them: its mullions are the
+/// profiles' boxes, and a change to a profile builds every wall of the type again. The type's view
+/// names each profile as the commands take it.
+#[tokio::test]
+async fn a_curtain_wall_is_built_from_its_types_profiles() {
+    let stack = with_wall().await;
+    // The rectangles across, 150 mm deep, are the deepest part.
+    assert_eq!(
+        stack.bounds("CW-1").await,
+        Ok(([0, -75, 0], [6000, 75, 3000]))
+    );
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    let view = curtains::read_curtain_types(&mut snapshot, &i("p"), &i(DOCUMENT))
+        .await
+        .unwrap()
+        .unwrap();
+    let ty = view.types.iter().find(|t| t.id == "CW-tee").unwrap();
+    let slot = &ty.spec["mullions"]["interior-vertical"];
+    assert_eq!(slot["profile"], "tee-60");
+    assert_eq!(slot["material"], "timber-douglas-fir");
+    assert!(slot.get("width").is_none(), "{slot}");
+    assert_eq!(ty.spec["mullions"]["interior-horizontal"]["width"], "50 mm");
+    // A deeper tee: the wall is built again, deeper.
+    let deeper = tee("tee-60", 200)["shape"].clone();
+    stack
+        .edit(
+            "profile.change",
+            json!({ "profile": "tee-60", "shape": deeper }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        stack.bounds("CW-1").await,
+        Ok(([0, -100, 0], [6000, 100, 3000]))
+    );
+    // The type's grid made of rectangles only: the profiles may go.
+    let plain = json!({ "type": "CW-tee", "spec": grid(&json!({
+        "interior-vertical": rectangle(), "border-vertical": rectangle() })) });
+    stack.edit("curtain.type.spec", plain).await.unwrap();
+    stack
+        .edit("profile.delete", json!({ "profile": "tee-60" }))
+        .await
+        .unwrap();
+    stack
+        .edit("profile.delete", json!({ "profile": "corner-100" }))
+        .await
+        .unwrap();
+    assert!(stack.bounds("CW-1").await.is_ok());
+}
+
+/// A curtain wall type is refused a profile the document lacks, a corner profile anywhere but its
+/// vertical borders, a slot both a rectangle and a profile, and a profile on sloped glazing; a
+/// profile is refused a change a type made from it would not take, and taking it out while one is.
+#[tokio::test]
+async fn curtain_types_and_profiles_refuse_each_other_in_words() {
+    let stack = with_wall().await;
+    let pieces = stack.pieces().await;
+    let typed = |mullions: Value| json!({ "type": "CW-2", "name": "Two", "spec": grid(&mullions) });
+    let mut both = from("tee-60");
+    both["width"] = json!("50 mm");
+    both["depth"] = json!("150 mm");
+    let mut sloped = typed(json!({ "interior-vertical": from("tee-60") }));
+    sloped["sloped"] = json!(true);
+    for (cmd, args, words) in [
+        (
+            "curtain.type.create",
+            typed(json!({ "interior-vertical": from("gone") })),
+            "the profile gone is not in this document",
+        ),
+        (
+            "curtain.type.create",
+            typed(json!({ "interior-horizontal": from("corner-100") })),
+            "is a corner profile",
+        ),
+        (
+            "curtain.type.create",
+            typed(json!({ "interior-vertical": both })),
+            "one or the other",
+        ),
+        (
+            "curtain.type.create",
+            typed(json!({ "interior-vertical": { "material": "timber-douglas-fir" } })),
+            "one or the other",
+        ),
+        ("curtain.type.create", sloped, "sloped glazing"),
+        (
+            "curtain.type.spec",
+            json!({ "type": "CW-tee", "spec": grid(&json!({ "border-horizontal": from("gone") })) }),
+            "the profile gone is not in this document",
+        ),
+        (
+            "profile.change",
+            json!({ "profile": "tee-60", "shape": corner("x")["shape"] }),
+            "Tee mullions: the profile tee-60 is a corner profile",
+        ),
+        (
+            "profile.delete",
+            json!({ "profile": "corner-100" }),
+            "The mullions of Tee mullions are made from this profile",
+        ),
+    ] {
+        let why = stack.refused(cmd, args).await;
+        assert!(why.contains(words), "{cmd}: {why}");
+    }
+    assert_eq!(stack.pieces().await, pieces, "nothing written");
+    // A corner profile changed to another corner profile is still taken on the borders.
+    let other_corner = json!({ "shape": "corner-v", "size": "100 mm", "thickness": "10 mm" });
+    stack
+        .edit(
+            "profile.change",
+            json!({ "profile": "corner-100", "shape": other_corner }),
+        )
+        .await
+        .unwrap();
+    assert!(stack.bounds("CW-1").await.is_ok());
+}
+
+async fn undone_and_redone(stack: &Stack, cmd: &str, args: Value) {
+    let before = stack.pieces().await;
+    stack
+        .edit(cmd, args)
+        .await
+        .unwrap_or_else(|why| panic!("{cmd}: {why}"));
+    let after = stack.pieces().await;
+    assert_ne!(before, after, "{cmd} changed something");
+    assert_eq!(
+        stack.state("anna").await.undo.map(|step| step.cmd),
+        Some(cmd.to_owned())
+    );
+    stack.edit("edit.undo", json!({})).await.unwrap();
+    assert_eq!(stack.pieces().await, before, "{cmd} undone");
+    stack.edit("edit.redo", json!({})).await.unwrap();
+    assert_eq!(stack.pieces().await, after, "{cmd} redone");
+}
+
+/// Every profile command is one step: undone, it puts back every piece it wrote; redone, it writes
+/// them again. An undo that would leave a curtain wall type made from a profile the document no
+/// longer holds is turned back.
+#[tokio::test]
+async fn every_profile_command_is_undone_and_redone() {
+    let stack = Stack::new().await;
+    undone_and_redone(&stack, "profile.create", tee("tee-60", 120)).await;
+    let deeper = tee("tee-60", 200)["shape"].clone();
+    undone_and_redone(
+        &stack,
+        "profile.change",
+        json!({ "profile": "tee-60", "shape": deeper }),
+    )
+    .await;
+    undone_and_redone(
+        &stack,
+        "profile.rename",
+        json!({ "profile": "tee-60", "name": "Tee 60" }),
+    )
+    .await;
+    undone_and_redone(&stack, "profile.delete", json!({ "profile": "tee-60" })).await;
+
+    stack
+        .edit("profile.create", corner("corner-100"))
+        .await
+        .unwrap();
+    stack
+        .edit("profile.create", tee("tee-80", 80))
+        .await
+        .unwrap();
+    let ty = json!({ "type": "CW-b", "name": "Ben's", "spec": grid(&json!({
+        "interior-vertical": from("tee-80") })) });
+    stack
+        .edit_as("ben", "curtain.type.create", ty)
+        .await
+        .unwrap();
+    let why = stack.edit("edit.undo", json!({})).await.unwrap_err();
+    assert!(why.contains("Ben's would be left so"), "{why}");
+    assert!(why.contains("tee-80"), "{why}");
+    assert!(stack.record("tee-80").await.is_some());
+}

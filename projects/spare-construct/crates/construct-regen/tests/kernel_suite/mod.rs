@@ -3871,6 +3871,115 @@ pub fn a_curtain_wall_is_its_panels_and_mullions<E: Engine + Send + 'static>(mak
     );
 }
 
+/// Mullions made from the document's profiles are their sections swept along them (job 14.1c):
+/// in a 3 m by 2 m curtain wall of 1.5 m columns and 1 m rows, its interior vertical mullions a
+/// tee 60 by 120 mm (a 10 mm flange, an 8 mm web: 1480 mm2) and its interior horizontal ones a
+/// hollow box 60 by 100 mm with 5 mm walls (1500 mm2), every part is one closed solid holding
+/// exactly its section times its length: the tee in two pieces 1 m long, swept up and running
+/// through; the box in two pieces 1470 mm long between the tee's faces, swept along the wall with
+/// its hole through them; the four panels between, 1470 by 970 mm. Its bounds are the stand-in's,
+/// its faces the wall's six roles, its names as `construct_regen::kernel::names` gives them. Only
+/// an engine that extrudes any polygon, with holes and along any direction, runs this case.
+pub fn a_profiled_mullion_is_its_section_swept<E: Engine + Send + 'static>(make: impl Fn() -> E) {
+    let k = kernel(make());
+    let q0 = |mm: i64| format!("length:q0:{}", mm * 6400);
+    let layout = |mm: i64| {
+        format!(
+            r#"{{"layout":"spacing","spacing":"{}","justify":"start"}}"#,
+            q0(mm)
+        )
+    };
+    let slot = |profile: &str| {
+        format!(
+            r#"{{"shape":"profile","profile":"{profile}","offset":"{}","material":"timber-douglas-fir"}}"#,
+            q0(0)
+        )
+    };
+    let spec = format!(
+        r#"{{"version":3,"vertical":{},"horizontal":{},"panel":{{"kind":"glazed","thickness":"{}","offset":"{}","material":"glass-plate"}},"mullions":{{"interior-vertical":{},"interior-horizontal":{},"border-vertical":null,"border-horizontal":null}},"crossing":"vertical"}}"#,
+        layout(1500),
+        layout(1000),
+        q0(24),
+        q0(0),
+        slot("tee-60"),
+        slot("box-60")
+    );
+    let tee = format!(
+        r#"{{"version":1,"profile":{{"shape":"tee","width":"{}","depth":"{}","flange":"{}","web":"{}"}}}}"#,
+        q0(60),
+        q0(120),
+        q0(10),
+        q0(8)
+    );
+    let hollow = format!(
+        r#"{{"version":1,"profile":{{"shape":"box","width":"{}","depth":"{}","wall":"{}"}}}}"#,
+        q0(60),
+        q0(100),
+        q0(5)
+    );
+    let mut wall = curtain([3000, 0], 2000, &spec, None);
+    wall.args.insert(
+        "profiles".to_owned(),
+        json!({ "box-60": hollow, "tee-60": tee }),
+    );
+    let b = built(&k, &wall);
+    let parts = &b.displays[0].parts;
+    let mut found: Vec<(String, String, i128)> = (0..parts.len())
+        .map(|at| {
+            (
+                parts[at].function.clone(),
+                parts[at].material.clone(),
+                closed_mesh_six_volume(&part_mesh(&b.displays[0], at)),
+            )
+        })
+        .collect();
+    found.sort();
+    let mut expected = Vec::new();
+    for _ in 0..4 {
+        expected.push(("panel.glazed", "glass-plate", 1470 * 970 * 24));
+    }
+    for _ in 0..2 {
+        expected.push(("mullion", "timber-douglas-fir", 1480 * 1000));
+        expected.push(("mullion", "timber-douglas-fir", 1500 * 1470));
+    }
+    let mut expected: Vec<(String, String, i128)> = expected
+        .into_iter()
+        .map(|(f, m, v)| (f.to_owned(), m.to_owned(), 6 * v))
+        .collect();
+    expected.sort();
+    assert_eq!(found, expected);
+    assert_eq!(b.bounds.min, [0, -60, 0]);
+    assert_eq!(b.bounds.max, [3000, 60, 2000]);
+    assert_eq!(
+        b.bounds,
+        construct_regen::geometry().build(&wall).unwrap().bounds
+    );
+    let roles: BTreeSet<String> = by_role(&b).into_keys().collect();
+    let six: BTreeSet<String> = WALL_ROLES.iter().map(|r| (*r).to_owned()).collect();
+    assert_eq!(roles, six);
+    assert_eq!(construct_regen::kernel::names(&wall).unwrap(), b.names);
+    // The body lists what each solid asked of the engine: the box's two pieces with its hole,
+    // swept along the wall; the tee's two swept up; the panels as boxes.
+    let body: Value = serde_json::from_slice(&b.body).unwrap();
+    let solids = body["solids"].as_array().unwrap();
+    assert_eq!(solids.len(), 8);
+    let holed: Vec<&Value> = solids.iter().filter(|s| s.get("holes").is_some()).collect();
+    assert_eq!(holed.len(), 2);
+    for s in &holed {
+        assert_eq!(s["holes"].as_array().unwrap().len(), 1);
+        assert!(s["by"][0].as_i64().unwrap() > 0);
+        assert_eq!(
+            (s["by"][1].as_i64(), s["by"][2].as_i64()),
+            (Some(0), Some(0))
+        );
+    }
+    assert_eq!(
+        built(&k, &wall).body,
+        b.body,
+        "the same recipe, the same bytes"
+    );
+}
+
 /// A door panel is its family's solids, sized to its panel: in a 6 m by 3 m curtain wall of 1 m
 /// columns with a horizontal line added at 2.1 m and no mullions, the library's single-swing door
 /// in the cell from 1 m along stands inside that cell (1 to 2 m along), drawn as parts named for

@@ -47,6 +47,11 @@
 //! a panel `glazed` or `solid` (a `thickness`, an `offset` across, default `0`, and a `material`),
 //! `empty`, or `door` (a `family` of the library by its permanent ID and its `type` by its key); a
 //! mullion slot left out has none; `crossing` defaults to `vertical`. Every length is typed text.
+//! A mullion slot is a rectangle (`width` and `depth`) or made from one of the document's profiles
+//! (`profile`, its ID; job 14.1c, [`crate::cloud::profiles`]: then its width and depth are the
+//! profile's box), with an `offset` across (default `0`) and a `material`. A profile the document
+//! lacks, a corner profile on any slot but `border-vertical`, and a profile on a sloped glazing
+//! type are refused.
 //!
 //! `direction` is `vertical` (a line standing `at` that far along the wall from its start) or
 //! `horizontal` (a line `at` that height above its base). `from` names a segment by the crossing it
@@ -69,7 +74,11 @@
 //! The generic commands do not go behind these ([`generic_rules`]): `element.create` and
 //! `hosted.place` of a curtain wall, `element.set` of a curtain wall's recipe, `type.create` of a
 //! curtain walls type and `type.rename`, `type.duplicate` or `type.delete` of a curtain wall type
-//! are refused, naming the command to use.
+//! are refused, naming the command to use. Nor do the profile commands go behind the types made
+//! from a profile: `profile.change` is refused when a curtain wall type made from it would not
+//! take the new profile (a corner profile off its vertical borders), and `profile.delete` while
+//! one is made from it, naming them. An undo or a redo that would leave a curtain wall type made
+//! from a profile the document does not hold, or would not take, is turned back (`undo_rules`).
 //!
 //! For the page, without the log: [`read_curtain_types`], a document's curtain wall types with
 //! their grid and parts as these commands take them, the materials and the defaults.
@@ -82,6 +91,7 @@ use crate::cloud::floors::{Answer, Run, length, need, units, why};
 use crate::cloud::hosting::HostingTool;
 use crate::cloud::hosting::{self, Which, fit};
 use crate::cloud::params::ParamTool;
+use crate::cloud::profiles::{self, ProfileTool};
 use crate::cloud::tool::Tool;
 use crate::cloud::walls::{MaterialView, materials_view};
 use crate::cloud::{elements, levels, params};
@@ -98,6 +108,7 @@ use construct_model::element::{Element, Placement};
 use construct_model::geometry::Recipe;
 use construct_model::keys;
 use construct_params::{Angle, Definition, Holder, Kind, Value};
+use construct_profiles::ProfileError;
 use construct_regen::hosting as placing;
 use construct_regen::levels as shape_levels;
 use construct_regen::parameters::{self as records, At, CATEGORY_KEY, Context, TYPE_KIND};
@@ -148,8 +159,12 @@ impl Tool for CurtainTool {
         default: true,
     }];
     const COMMANDS: &'static [&'static str] = &COMMANDS;
-    const GUARDS: &'static [&'static str] =
-        &[ElementTool::NAME, ParamTool::NAME, HostingTool::NAME];
+    const GUARDS: &'static [&'static str] = &[
+        ElementTool::NAME,
+        ParamTool::NAME,
+        HostingTool::NAME,
+        ProfileTool::NAME,
+    ];
 
     async fn apply<T: Txn>(
         txn: &mut T,
@@ -167,6 +182,17 @@ impl Tool for CurtainTool {
         edit: &Edit,
     ) -> Result<Result<(), String>, StoreError> {
         generic_rules(txn, project, edit).await
+    }
+
+    async fn undo_rules<T: Txn>(
+        txn: &mut T,
+        project: &Id,
+        document: &Id,
+        written: &[Element],
+        deleted: &[Id],
+        _whole: bool,
+    ) -> Result<Result<(), String>, StoreError> {
+        undo_rules(txn, project, document, written, deleted).await
     }
 }
 
@@ -269,12 +295,15 @@ struct MullionArgs {
     border_horizontal: Option<ProfileArgs>,
 }
 
-/// A rectangular mullion profile as a person sends it.
+/// A mullion profile as a person sends it: a rectangle (`width` and `depth`), or made from one of
+/// the document's profiles (`profile`).
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ProfileArgs {
-    width: String,
-    depth: String,
+    #[serde(default, with = "kit_ops::id::option")]
+    profile: Option<Id>,
+    width: Option<String>,
+    depth: Option<String>,
     offset: Option<String>,
     material: String,
 }
@@ -346,15 +375,49 @@ fn panel_from(sent: PanelArgs) -> Result<Panel, String> {
 
 fn profile_from(sent: Option<ProfileArgs>) -> Result<Option<Profile>, String> {
     sent.map(|p| {
-        Profile::rectangle(
-            length(&p.width)?,
-            length(&p.depth)?,
-            offset_of(p.offset.as_deref())?,
-            material(&p.material)?,
-        )
+        match (p.profile, p.width, p.depth) {
+            (None, Some(width), Some(depth)) => Profile::rectangle(
+                length(&width)?,
+                length(&depth)?,
+                offset_of(p.offset.as_deref())?,
+                material(&p.material)?,
+            ),
+            (Some(id), None, None) => {
+                Profile::made_from(id, offset_of(p.offset.as_deref())?, material(&p.material)?)
+            }
+            _ => {
+                return Err(
+                    "A mullion is a rectangle, with a width and a depth, or made from one \
+                            of the document's profiles, by its ID: one or the other."
+                        .to_owned(),
+                );
+            }
+        }
         .map_err(why)
     })
     .transpose()
+}
+
+/// Whether the document holds every profile `spec`'s mullions are made from, each taken where it
+/// stands (construct-curtain's `read_in`): the refusal, in its words.
+async fn profiles_fit<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    document: &Id,
+    spec: &CurtainSpec,
+) -> Result<Result<(), String>, StoreError> {
+    let mut found = BTreeMap::new();
+    for id in spec.profiles_named() {
+        let section = profiles::section_of(reader, project, document, &id).await?;
+        found.insert(id, section);
+    }
+    let read = spec.read_in(|id| {
+        found
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| Err(ProfileError::Missing(id.clone())))
+    });
+    Ok(read.map(|_| ()).map_err(why))
 }
 
 /// A type's grid and parts from what a person sent, checked by construct-curtain.
@@ -438,9 +501,11 @@ fn panel_json(panel: &Panel) -> Json {
 }
 
 fn profile_json(profile: Option<&Profile>) -> Option<Json> {
-    profile.map(|p| {
-        json!({ "width": typed(p.width()), "depth": typed(p.depth()), "offset": typed(p.offset()),
-                "material": p.material().as_str() })
+    profile.map(|p| match p.profile_id() {
+        Some(id) => json!({ "profile": id.as_str(), "offset": typed(p.offset()),
+                            "material": p.material().as_str() }),
+        None => json!({ "width": typed(p.width()), "depth": typed(p.depth()),
+                        "offset": typed(p.offset()), "material": p.material().as_str() }),
     })
 }
 
@@ -955,6 +1020,9 @@ async fn create_type<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args
         Ok(ty) => ty,
         Err(refusal) => return Ok(Err(refusal)),
     };
+    if let Err(refusal) = profiles_fit(run.txn, run.project, run.document, &spec).await? {
+        return Ok(Err(refusal));
+    }
     let mut types = match run.types(context).await? {
         Ok(types) => types,
         Err(refusal) => return Ok(Err(refusal)),
@@ -987,6 +1055,9 @@ async fn set_spec<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -
         Ok(changed) => changed,
         Err(e) => return Ok(Err(why(e))),
     };
+    if let Err(refusal) = profiles_fit(run.txn, run.project, run.document, &spec).await? {
+        return Ok(Err(refusal));
+    }
     run.put_claimed(&changed.to_record(run.document)).await
 }
 
@@ -1456,6 +1527,9 @@ pub async fn generic_rules<T: Txn>(
     project: &Id,
     edit: &Edit,
 ) -> Result<Result<(), String>, StoreError> {
+    if profiles::is_command(&edit.cmd) {
+        return profile_rules(txn, project, edit).await;
+    }
     let Ok(args) = serde_json::from_value::<GenericArgs>(edit.args.clone()) else {
         return Ok(Ok(()));
     };
@@ -1506,6 +1580,111 @@ pub async fn generic_rules<T: Txn>(
         }
         _ => Ok(()),
     })
+}
+
+/// The curtain wall rules of the profile commands, as the module header says: a profile changed
+/// must still be taken by every curtain wall type made from it (construct-curtain's `takes`), and
+/// a profile is not taken out while one is made from it. The inner error is the refusal.
+async fn profile_rules<T: Txn>(
+    txn: &mut T,
+    project: &Id,
+    edit: &Edit,
+) -> Result<Result<(), String>, StoreError> {
+    let Some(id) = profiles::changed_or_deleted(edit) else {
+        return Ok(Ok(()));
+    };
+    let made_from = match types_made_from(txn, project, &edit.target, Some(&id)).await? {
+        Ok(made_from) => made_from,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    if made_from.is_empty() {
+        return Ok(Ok(()));
+    }
+    if edit.cmd == profiles::DELETE {
+        let names: Vec<&str> = made_from.iter().map(|(name, _)| name.as_str()).collect();
+        return Ok(Err(format!(
+            "The mullions of {} are made from this profile: make them of another first.",
+            names.join(", ")
+        )));
+    }
+    let Some((_, changed)) = profiles::changed_to(edit) else {
+        return Ok(Ok(()));
+    };
+    for (name, spec) in &made_from {
+        if let Err(e) = spec.takes(&id, &changed) {
+            return Ok(Err(format!("{name}: {e}")));
+        }
+    }
+    Ok(Ok(()))
+}
+
+/// What an undo or a redo may not leave: a curtain wall type made from a profile the document no
+/// longer holds, or holds as one the type would not take. Asked when it wrote a type or a
+/// profile's record, or took any piece away; the inner error is the refusal.
+///
+/// # Errors
+///
+/// A [`StoreError`] when the store fails.
+pub(crate) async fn undo_rules<T: Txn>(
+    txn: &mut T,
+    project: &Id,
+    document: &Id,
+    written: &[Element],
+    deleted: &[Id],
+) -> Result<Result<(), String>, StoreError> {
+    let touched = !deleted.is_empty()
+        || written
+            .iter()
+            .any(|r| construct_profiles::is_record(r) || is_curtain_type(r));
+    if !touched {
+        return Ok(Ok(()));
+    }
+    let made_from = match types_made_from(txn, project, document, None).await? {
+        Ok(made_from) => made_from,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    for (name, spec) in &made_from {
+        if let Err(refusal) = profiles_fit(txn, project, document, spec).await? {
+            return Ok(Err(format!("{name} would be left so: {refusal}")));
+        }
+    }
+    Ok(Ok(()))
+}
+
+/// The document's curtain wall types whose mullions are made from the profile `id`, or from any
+/// profile with none, each as its name and its grid and parts, in order of name. The inner error
+/// is a record the document's rules can't read, in their words.
+async fn types_made_from<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    document: &Id,
+    id: Option<&Id>,
+) -> Result<Result<Vec<(String, CurtainSpec)>, String>, StoreError> {
+    let context = match records::read_context(reader, project, document).await? {
+        Ok(context) => context,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let records: Vec<Element> = records::read_document(reader, project, document)
+        .await?
+        .into_values()
+        .map(|(_, record)| record)
+        .filter(|record| record.kind == TYPE_KIND)
+        .collect();
+    let types = match Types::from_records(&records, &context.params, &context.categories) {
+        Ok(types) => types,
+        Err(e) => return Ok(Err(why(e))),
+    };
+    let mut made_from: Vec<(String, CurtainSpec)> = types
+        .in_category(CURTAIN_WALLS)
+        .into_iter()
+        .filter_map(|ty| spec_of(ty).ok().map(|spec| (ty.name().to_owned(), spec)))
+        .filter(|(_, spec)| {
+            let named = spec.profiles_named();
+            id.map_or(!named.is_empty(), |id| named.contains(id))
+        })
+        .collect();
+    made_from.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(Ok(made_from))
 }
 
 /// The `curtain.type.create` arguments that make construct-curtain's default types, in their

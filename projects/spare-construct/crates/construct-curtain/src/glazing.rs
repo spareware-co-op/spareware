@@ -30,7 +30,8 @@ pub fn new_glazing_type(
 ///
 /// # Errors
 /// [`CurtainError::NotAFaceType`] for a type not of the roofs category;
-/// [`CurtainError::DoorOnFace`] for a door panel.
+/// [`CurtainError::DoorOnFace`] for a door panel; [`CurtainError::ProfileOnFace`] for a mullion
+/// made from one of the document's profiles (a face's mullions are rectangles for now).
 pub fn with_glazing_spec(ty: ElementType, spec: &CurtainSpec) -> Result<ElementType, CurtainError> {
     if ty.category() != ROOFS {
         return Err(CurtainError::NotAFaceType {
@@ -39,6 +40,9 @@ pub fn with_glazing_spec(ty: ElementType, spec: &CurtainSpec) -> Result<ElementT
     }
     if spec.panel().kind() == PanelKind::Door {
         return Err(CurtainError::DoorOnFace);
+    }
+    if let Some(id) = spec.profiles_named().into_iter().next() {
+        return Err(CurtainError::ProfileOnFace(id));
     }
     let block = SystemData::new(OWNER, &spec.to_text()?)?;
     Ok(ty.with_system(block))

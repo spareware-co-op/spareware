@@ -165,6 +165,8 @@ Walls, floors, roofs and openings come first, because everything else hangs off 
 | Site | Terrain, pads, property lines | Large terrain meshes (LiDAR) |
 | Free-form | Direct solids (like Revit's DirectShape) | Curved surfaces (kernel v2) |
 
+Profiles, built so far (piece A126, note CON-A4-F6-P1-member-profiles): `crates/construct-profiles`, the cross-sections swept members are made from (a rectangle, a circle, an angle, a tee, an I, a box, a person's own outline, and the corner profiles: an angle, a V, a trapezoid and a quarter round), each a record of its own kind in a document, exact on the grid, made and changed by the profile commands. A curtain wall type's mullions are made from them; beams (job 18.1) will name the same records. Interim: a round profile is a polygon of 48 corners, and a profile that is not convex is cut into triangles here (the interim register's rows).
+
 **Low level**
 
 - Wall joins are solved in 2D plan first (location lines and layer offsets), then extruded. This is faster and gives clean cut patterns in plans.
