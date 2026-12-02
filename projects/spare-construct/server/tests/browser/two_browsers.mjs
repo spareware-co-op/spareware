@@ -10209,7 +10209,8 @@ await wm.context().close();
 console.log('\n   Sloped glazing and curtain systems');
 // Anna has the server make the default sloped glazing types from the roof tool's palette, chooses
 // one as the roof's type and sketches a lean-to 3.6 m by 2.4 m rising at 3 in 4 from its first edge,
-// in a clear part of the plan. Ben sees its grid drawn over it in the plan from the lines the server
+// in a clear part of the plan of a level of her own (the glazing deck, 60 m up, which she makes and
+// both pages show, so its plan is clear ground whatever the sections before drew). Ben sees its grid drawn over it in the plan from the lines the server
 // gave, and its panels and mullions as the parts of his page's own build of it, which the 3D view
 // draws; the server counts them. Ben picks it and changes its type's bars from every 1.2 m to every
 // 2 m: both pages draw the new grid and build the new panels, and the server counts them; his undo
@@ -10226,6 +10227,23 @@ const sgHome = async (page) => {
 };
 await sgHome(anna);
 await sgHome(ben);
+const sgLevel = { level: 'SG-L', name: 'Glazing deck', elevation: '60000 mm' };
+await anna.evaluate((args) => window.spare.edit('level.create', args), sgLevel);
+await until(() => asAnna('levels'), (all) => all.some((l) => l.id === sgLevel.level), 'the glazing deck level is made');
+// A page shows the glazing deck's plan from the levels dialog, then goes back to the Architecture tab.
+const sgShowLevel = async (page) => {
+  await page.locator('#ribbon [role="tab"]', { hasText: 'Manage' }).click();
+  await page.locator('#ribbon [data-act="stacklevels"]').click();
+  await page.locator(`${manager} [data-key="level-show:${sgLevel.level}"]`).click();
+  await page.locator('#dlg .dlg-f [data-act="dgclose"]').click();
+  await page.waitForSelector('#dlg', { state: 'hidden' });
+  await page.waitForFunction((name) => document.getElementById('h-view').textContent === `${name} plan`, sgLevel.name);
+  await page.waitForFunction((want) => window.spare.level === want && window.spare.pending.length === 0, sgLevel.level);
+  await page.waitForSelector('#pv-canvas svg');
+  await page.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
+};
+await sgShowLevel(anna);
+await sgShowLevel(ben);
 await anna.click('#ribbon [data-act="dtool"][data-a="architecture:roof"]');
 const sgTypeField = '#pv-side select[data-key="roof-type"]';
 await anna.waitForSelector(sgTypeField);
@@ -10307,6 +10325,10 @@ check(
   sgRecord.props['@type'] === 'glazing-1200' && sgRecord.recipe.op === 'roof' && sgRecord.recipe.args.edges.filter((e) => e.pitch).length === 1,
   "Anna's sloped glazing is in Ben's browser: a roof of the sloped glazing type, rising from one edge",
 );
+check(
+  (await ben.evaluate(() => window.spare.level)) === sgLevel.level,
+  "and it stands on the glazing deck: Ben's page holds that level's elements",
+);
 // The grid the server laid out on the lean-to 3.6 m by 2.4 m in plan (3 m up its slope): bars every
 // 1.2 m from the middle (three of them) and a transom 1.5 m up the slope: 4 by 2 panels, and 14
 // mullions (6 bars, 4 transoms, the 4 edges).
@@ -10329,8 +10351,7 @@ await ben.waitForSelector('#iso-canvas canvas');
 await ben.waitForFunction((id) => window.spare.three?.store?.has(id), sgId);
 await shot(ben, 'ben-sloped-glazing-3d');
 pass('and Ben opens the 3D view: it holds the sloped glazing, its panels and mullions');
-await ben.click('#browser [data-act="view"][data-a="l1"]');
-await ben.waitForSelector('#pv-canvas svg');
+await sgShowLevel(ben);
 await ben.waitForFunction(sgLines, [sgId, 4]);
 
 // Ben picks it and changes its type's bars to every 2 m: one bar on the middle, 2 by 2 panels.
