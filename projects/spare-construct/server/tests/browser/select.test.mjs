@@ -57,6 +57,12 @@ test('a words-only change runs no section', () => {
   assert.deepEqual(plan({ base: t, head: t, changed: [`${C}README.md`, `${C}notes/CON-A1.md`] }).labels, []);
 });
 
+test("the Rust tests' plan and its tests run no section", () => {
+  const t = testText(five);
+  const changed = [`${C}server/tests/browser/rust_targets.mjs`, `${C}server/tests/browser/rust_targets.test.mjs`];
+  assert.deepEqual(plan({ base: t, head: t, changed }).labels, []);
+});
+
 test("a path outside the workflow's own paths runs no section", () => {
   const t = testText(five);
   const inWorkflow = mod.workflowPaths(fs.readFileSync(path.join(root, '.github/workflows/construct-server.yml'), 'utf8'));
