@@ -83,10 +83,17 @@ pub enum ViewError {
         /// The pattern number given.
         pattern: u32,
     },
-    /// A fill pattern that is not one we have.
-    NoSuchFill(String),
-    /// A fill on a projection rule: only what is cut has one.
+    /// A fill pattern that is not in the project's fill patterns.
+    NoSuchFill {
+        /// The name given.
+        name: String,
+        /// The drafting patterns a cut may name, in order of name.
+        available: Vec<String>,
+    },
+    /// A drafting fill on a projection rule: only what is cut has one.
     FillOnProjection,
+    /// A model pattern as the fill of a cut: a cut takes a drafting pattern, fixed to the paper.
+    ModelFillOnCut(String),
     /// A transparency above 100 percent.
     TransparencyAbove(u8),
     /// A view of this kind draws no model through a window of its own, so it has no crop.
@@ -231,10 +238,14 @@ impl fmt::Display for ViewError {
             ),
             Self::NoSuchPen { pen } => write!(f, "There is no pen {pen} for this category."),
             Self::NoSuchPattern { pattern } => write!(f, "There is no line pattern {pattern}."),
-            Self::NoSuchFill(name) => write!(
+            Self::NoSuchFill { name, available } => write!(
                 f,
                 "There is no fill pattern {name:?}. The fill patterns are {}.",
-                crate::graphics::FILL_PATTERNS.join(", ")
+                available.join(", ")
+            ),
+            Self::ModelFillOnCut(name) => write!(
+                f,
+                "The fill pattern {name:?} is a model pattern: a cut takes a drafting one."
             ),
             Self::FillOnProjection => {
                 write!(f, "Only a cut has a fill: a projection rule has none.")

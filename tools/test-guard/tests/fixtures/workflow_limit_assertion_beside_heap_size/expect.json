@@ -1,0 +1,9 @@
+{
+  "exit": 1,
+  "rules": [
+    "limit-raised"
+  ],
+  "says": [
+    "`0.001` became `0.1`"
+  ]
+}

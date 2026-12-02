@@ -1,0 +1,9 @@
+{
+  "exit": 1,
+  "rules": [
+    "allow-grown"
+  ],
+  "says": [
+    "`[lints] workspace = true` is gone"
+  ]
+}

@@ -16,9 +16,9 @@ const bytesOf = (texture) => texture?.image?.data?.byteLength ?? 0;
  * @param {{ inspect: () => object }} store the 3D view's store.
  * @param {{ info: { render: { calls: number, triangles: number } } }} [renderer] the renderer that
  *   draws it, for the calls and triangles of its last frame.
- * @returns {object} elements held, batches, shapes stored once, slots (instances), corners used and
- *   those with room, bytes held (corners and the tables), the origin, what the last change wrote
- *   (`last`), and `drawn` when a renderer is given.
+ * @returns {object} elements held, batches, shapes stored once, slots (instances: one per element and
+ *   paint), corners and indices used and those with room, bytes held (corners, indices, and the
+ *   tables), the origin, what the last change wrote (`last`), and `drawn` when a renderer is given.
  */
 export function measure(store, renderer) {
   const held = store.inspect();
@@ -30,7 +30,10 @@ export function measure(store, renderer) {
     instance_room: 0,
     vertices: 0,
     vertex_room: 0,
+    indices: 0,
+    index_room: 0,
     vertex_bytes: 0,
+    index_bytes: 0,
     table_bytes: 0,
     origin: held.origin,
     last: held.last,
@@ -41,8 +44,11 @@ export function measure(store, renderer) {
     total.instance_room += batch.instanceRoom;
     total.vertices += batch.vertices;
     total.vertex_room += batch.vertexRoom;
+    total.indices += batch.indices;
+    total.index_room += batch.indexRoom;
     const { mesh } = batch;
     for (const attribute of Object.values(mesh.geometry.attributes)) total.vertex_bytes += attribute.array.byteLength;
+    total.index_bytes += mesh.geometry.index?.array.byteLength ?? 0;
     total.table_bytes += bytesOf(mesh._matricesTexture) + bytesOf(mesh._indirectTexture) + bytesOf(mesh._colorsTexture);
   }
   if (renderer) total.drawn = { calls: renderer.info.render.calls, triangles: renderer.info.render.triangles };

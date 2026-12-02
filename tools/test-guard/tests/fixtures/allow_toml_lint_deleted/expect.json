@@ -1,0 +1,12 @@
+{
+  "exit": 1,
+  "rules": [
+    "allow-grown"
+  ],
+  "says": [
+    "`lints.clippy.unwrap_used` was `deny` and is not set any more"
+  ],
+  "says_not": [
+    "expect_used"
+  ]
+}

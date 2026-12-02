@@ -1,0 +1,9 @@
+{
+  "id": 101,
+  "name": "brick running",
+  "pen": 1,
+  "model": [
+    {"direction": [1,0], "origin": [0,0], "shift": 0, "offset": 480000, "marks": []},
+    {"direction": [0,1], "origin": [0,0], "shift": 480000, "offset": 720000, "marks": [480000, -480000]}
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "exit": 1,
+  "rules": [
+    "workflow-env-loosened"
+  ],
+  "says": [
+    "step `Lint the rest` of job `build`",
+    "no longer sets lint `warnings` to deny"
+  ],
+  "says_not": [
+    "step `Lint it`"
+  ]
+}

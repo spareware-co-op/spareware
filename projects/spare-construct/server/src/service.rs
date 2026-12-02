@@ -1791,10 +1791,7 @@ impl<K: Kv, F: FileStore> Service<K, F> {
             }
             match to_draw(&mut snapshot, project, model, one, &shaped, false).await? {
                 Ok(element) => elements.push(element),
-                Err(why) => left_out.push(Skipped {
-                    element: one.record.id.to_string(),
-                    why,
-                }),
+                Err(why) => left_out.push(Skipped::element(one.record.id.to_string(), why)),
             }
         }
         let drawn_records: Vec<Element> = shaped
@@ -1883,7 +1880,7 @@ impl<K: Kv, F: FileStore> Service<K, F> {
             }
             match to_draw(&mut snapshot, project, model, one, &shaped, true).await? {
                 Ok(element) => elements.push(element),
-                Err(why) => left_out.push(Skipped { element: id, why }),
+                Err(why) => left_out.push(Skipped::element(id, why)),
             }
         }
         let datums = cloud::views::datums_of(&mut snapshot, project, model, &world)
@@ -2349,9 +2346,10 @@ impl<K: Kv, F: FileStore> Service<K, F> {
     ///
     /// # Errors
     ///
-    /// A [`StoreError`] when the store fails.
+    /// A [`StoreError`] when the store fails, or when regeneration stopped short of the end of the
+    /// log (the error says where; never a success short of it).
     pub async fn regenerate(&self, project: &Id) -> Result<(), StoreError> {
-        self.regen.catch_up(project).await.map(|_| ())
+        self.regen.catch_up_to_head(project).await.map(|_| ())
     }
 
     /// How far a project's log has got.

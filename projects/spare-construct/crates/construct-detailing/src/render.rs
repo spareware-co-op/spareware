@@ -32,7 +32,7 @@ use construct_drawing::drawing::{LineKind, Shape, Turn, ViewPoint};
 use construct_drawing::hatch::{FillPatterns, hatch};
 use construct_drawing::over::{Over, OverFill, OverHatch};
 use construct_drawing::picture::Stroke;
-use construct_styles::{Colour, LineStyles, Scale};
+use construct_styles::{Colour, FillKind, LineStyles, Scale};
 use kit_core::Id;
 use num_bigint::BigInt;
 
@@ -130,23 +130,36 @@ impl Pen<'_> {
         )
     }
 
-    /// The pattern lines of `outline` (anticlockwise) in `pattern`'s pen.
+    /// What `outline` (anticlockwise) is filled with by `pattern`, a drafting pattern of the
+    /// project's table: its lines in the pattern's pen, or the whole area for the solid fill.
     fn pattern(
         &self,
         outline: &[[i128; 2]],
         pattern: &str,
         colour: Colour,
         item: &Id,
-    ) -> Result<Option<OverHatch>, String> {
+    ) -> Result<Laid, String> {
         let found = self
             .settings
             .fills
-            .get(pattern)
+            .by_name(pattern)
             .ok_or_else(|| format!("There is no fill pattern {pattern:?}."))?;
+        if found.kind() != FillKind::Drafting {
+            return Err(format!(
+                "The fill pattern {pattern:?} is a model pattern: a region takes a drafting one."
+            ));
+        }
         let ring: Vec<ViewPoint> = outline.iter().map(|p| view_point(*p)).collect();
+        if found.is_solid() {
+            return Ok(Laid::Solid(OverFill {
+                outline: ring,
+                colour,
+                element: item.clone(),
+            }));
+        }
         let lines = hatch(&[ring], found, self.settings.scale).map_err(|e| e.to_string())?;
         if lines.is_empty() {
-            return Ok(None);
+            return Ok(Laid::Nothing);
         }
         let width = self
             .settings
@@ -154,12 +167,33 @@ impl Pen<'_> {
             .model_pens
             .width(found.pen, self.settings.scale)
             .map_err(|e| format!("{e:?}"))?;
-        Ok(Some(OverHatch {
+        Ok(Laid::Hatch(OverHatch {
             lines,
             width,
             colour,
             element: item.clone(),
         }))
+    }
+}
+
+/// What a pattern made of an area.
+enum Laid {
+    /// No line falls inside it.
+    Nothing,
+    /// Its pattern lines.
+    Hatch(OverHatch),
+    /// The whole area, in one colour: the solid fill.
+    Solid(OverFill),
+}
+
+impl Laid {
+    /// Puts it in the layer it belongs to.
+    fn put(self, out: &mut Over) {
+        match self {
+            Self::Nothing => {}
+            Self::Hatch(hatch) => out.hatches.push(hatch),
+            Self::Solid(fill) => out.fills.push(fill),
+        }
     }
 }
 
@@ -189,9 +223,7 @@ fn draw_region(pen: &Pen<'_>, region: &Region, out: &mut Over) -> Result<(), Str
             element: region.id().clone(),
         }),
         Fill::Pattern { pattern, colour } => {
-            if let Some(found) = pen.pattern(&ring, pattern, *colour, region.id())? {
-                out.hatches.push(found);
-            }
+            pen.pattern(&ring, pattern, *colour, region.id())?.put(out);
         }
     }
     Ok(())
@@ -216,9 +248,8 @@ fn draw_placed(pen: &Pen<'_>, placed: &Placed, item: &Id, out: &mut Over) -> Res
         if twice < 0 {
             ring.reverse();
         }
-        if let Some(found) = pen.pattern(&ring, &fill.pattern, fill.colour, item)? {
-            out.hatches.push(found);
-        }
+        pen.pattern(&ring, &fill.pattern, fill.colour, item)?
+            .put(out);
     }
     Ok(())
 }
@@ -368,6 +399,7 @@ impl Acc {
         });
         match drawn {
             Ok(()) => {
+                self.fills.extend(over.fills);
                 self.hatches.extend(over.hatches);
                 self.strokes.extend(strokes);
             }

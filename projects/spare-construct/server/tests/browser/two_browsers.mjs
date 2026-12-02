@@ -335,32 +335,37 @@ async function storeChecks(THREE, elementMeshes) {
     for (const z of [z0, z0 + h]) for (const y of [y0, y0 + d]) for (const x of [x0, x0 + w]) out.push(x, y, z);
     return out;
   };
-  const faces = [0, 1, 3, 0, 3, 2, 4, 6, 7, 4, 7, 5, 0, 4, 5, 0, 5, 1, 2, 3, 7, 2, 7, 6, 0, 2, 6, 0, 6, 4, 1, 5, 7, 1, 7, 3];
+  // Every triangle wound outward as the model's shapes are (the volume they enclose is positive).
+  const faces = [0, 3, 1, 0, 2, 3, 4, 7, 6, 4, 5, 7, 0, 5, 4, 0, 1, 5, 2, 7, 3, 2, 6, 7, 0, 6, 2, 0, 4, 6, 1, 7, 5, 1, 3, 7];
   const solid = (body, x0, y0, z0, w, d, h) => ({
     body,
     bounds: { min: [x0, y0, z0], max: [x0 + w, y0 + d, z0 + h] },
     displays: [{ mesh: { positions: corners(x0, y0, z0, w, d, h), indices: [...faces] }, parts: [] }],
   });
-  // Two boxes side by side drawn as two parts, each of its own material.
-  const twoParts = (body, names) => {
-    const a = corners(0, 0, 0, 500, 100, 2000);
-    const b = corners(500, 0, 0, 500, 100, 2000);
-    const shifted = Array.from(faces, (i) => i + 8);
+  // Boxes side by side drawn as parts, each of its own material (`names`), each 500 mm wide; `lift`
+  // raises the first one's outline, so the same body can be drawn in parts that lie differently.
+  const layered = (body, names, lift = 0) => {
+    const positions = [];
+    const indices = [];
+    names.forEach((_, n) => {
+      positions.push(...corners(n * 500, 0, 0, 500, 100, 2000));
+      indices.push(...Array.from(faces, (i) => i + n * 8));
+    });
     return {
       body,
-      bounds: { min: [0, 0, 0], max: [1000, 100, 2000] },
+      bounds: { min: [0, 0, 0], max: [names.length * 500, 100, 2000] },
       displays: [{
-        mesh: { positions: [...a, ...b], indices: [...faces, ...shifted] },
-        parts: [
-          { material: names[0], outline: [[0, 0], [500, 0]], triangles: [0, 12] },
-          { material: names[1], outline: [[500, 0], [1000, 0]], triangles: [12, 12] },
-        ],
+        mesh: { positions, indices },
+        parts: names.map((material, n) => ({
+          material, outline: [[n * 500, n === 0 ? lift : 0], [n * 500 + 500, 0]], triangles: [n * 12, 12],
+        })),
       }],
     };
   };
+  const twoParts = (body, names) => layered(body, names);
   const piece = (id, kind, at, shape) => ({ el: { id, kind, placement: { x: at[0], y: at[1], z: at[2] } }, shape });
 
-  // Where element `id` is, as the store holds it: its parts' first corners in three.js's axes,
+  // Where element `id` is, as the store holds it: its slots' first corners in three.js's axes,
   // with the group's offset and the slot's matrix put back.
   const matrix = new THREE.Matrix4();
   const held = (view, id, part = 0) => {
@@ -383,13 +388,35 @@ async function storeChecks(THREE, elementMeshes) {
     return [p.el.placement.x + x, p.el.placement.z + z, p.el.placement.y + y];
   };
   const near = (a, b) => a.every((v, k) => Math.abs(v - b[k]) < 0.05);
+  // Every slot of every element (parts painted alike are one slot) has its first corner where the first
+  // of its parts' first corner should be.
   const allWhereTheyAre = (view, pieces) =>
     pieces.every((p) => {
-      const parts = p.shape.displays[0].parts.length || 1;
-      for (let n = 0; n < parts; n += 1) if (!near(held(view, p.el.id, n), wanted(p, parts > 1 ? n : null))) return false;
-      return true;
+      const slots = view.store.slots(p.el.id);
+      const drawnInParts = p.shape.displays[0].parts.length > 0;
+      return slots.length > 0 && slots.every((slot, n) => near(held(view, p.el.id, n), wanted(p, drawnInParts ? slot.parts[0] : null)));
     });
   const wrote = (view) => view.store.inspect().last;
+  // What the card holds for one slot: its corners and indices (as the batch holds them), and the signed
+  // volume its triangles enclose in three.js's axes. The model's shapes are wound outward (a positive
+  // volume in the model's axes); the card's axes are the model's reflected and the triangles keep the order
+  // they were given, so a shape wound outward as the model's are has a NEGATIVE volume here, a shape wound
+  // inward a positive one, and a layer left out or counted twice shows in its size.
+  const solidOf = (view, id, n = 0) => {
+    const slot = view.store.slots(id)[n];
+    const range = slot.mesh.getGeometryRangeAt(slot.geometry);
+    const at = slot.mesh.geometry.getAttribute('position');
+    const index = slot.mesh.geometry.getIndex();
+    const [a, b, c] = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+    let volume = 0;
+    for (let i = range.indexStart; i < range.indexStart + range.indexCount; i += 3) {
+      a.fromBufferAttribute(at, index.getX(i));
+      b.fromBufferAttribute(at, index.getX(i + 1));
+      c.fromBufferAttribute(at, index.getX(i + 2));
+      volume += a.dot(b.clone().cross(c)) / 6;
+    }
+    return { vertices: range.vertexCount, indices: range.indexCount, volume, normals: Boolean(slot.mesh.geometry.getAttribute('normal')) };
+  };
 
   // --- Writing only what differs ---
   {
@@ -453,9 +480,59 @@ async function storeChecks(THREE, elementMeshes) {
     material.glass = 'timber';
     view.update([layered]);
     const now = wrote(view);
-    check(view.store.inspect().batches.length === 1 && now.instancesAdded === 1 && now.instancesRemoved === 1, 'a part whose paint changed moves to its new paint, and only that part');
-    check(allWhereTheyAre(view, [layered]), 'and both parts are where they were');
+    check(view.store.inspect().batches.length === 1 && now.instancesAdded === 1 && now.instancesRemoved === 2, `parts that end up in one paint become one slot: the two old slots go and one comes (added ${now.instancesAdded}, removed ${now.instancesRemoved})`);
+    check(view.store.slots('l1').length === 1 && view.store.slots('l1')[0].parts.join() === '0,1' && allWhereTheyAre(view, [layered]), 'and the one slot has both parts, where they were');
     material.glass = 'glass';
+    view.update([layered]);
+    check(view.store.slots('l1').length === 2 && allWhereTheyAre(view, [layered]), 'and when the paints differ again there are two slots');
+  }
+
+  // --- One slot for an element and a paint: the card is asked for fewer items ---
+  {
+    const view = elementMeshes(THREE, paints, partPaint);
+    // Five layers in two paints: glass, timber, glass, timber, glass. Two elements of one body.
+    const five = ['glass', 'timber', 'glass', 'timber', 'glass'];
+    const a = piece('c1', 'wall', [0, 0, 0], layered('curtain', five));
+    const b = piece('c2', 'wall', [0, 3000, 0], layered('curtain', five));
+    view.update([a, b]);
+    const slots = view.store.slots('c1');
+    const now = wrote(view);
+    check(slots.length === 2 && slots[0].parts.join() === '0,2,4' && slots[1].parts.join() === '1,3', 'an element of five layers in two paints is two slots, each with the layers of its paint');
+    check(now.instancesAdded === 4 && now.shapesAdded === 2, `two such elements are four slots on two shapes (${now.instancesAdded} slots, ${now.shapesAdded} shapes)`);
+    check(allWhereTheyAre(view, [a, b]), 'and each slot is where its first layer is placed');
+    const glass = solidOf(view, 'c1', 0);
+    const timber = solidOf(view, 'c1', 1);
+    check(glass.vertices === 24 && glass.indices === 108 && timber.vertices === 16 && timber.indices === 72, `the layers of a paint are joined: three boxes are ${glass.vertices} corners and ${glass.indices} indices, two are ${timber.vertices} and ${timber.indices}`);
+    const near1 = (v, w) => Math.abs(v - w) < Math.max(1, Math.abs(w)) * 1e-5;
+    check(near1(glass.volume, -3 * 500 * 100 * 2000) && near1(timber.volume, -2 * 500 * 100 * 2000), "and the joined triangles keep the model's winding (outward in the model, so a negative volume in the card's reflected axes), the layers each there once");
+    check(!glass.normals && !timber.normals, 'no direction is held for any corner');
+    // The same body with a layer lying differently: the paint that layer is in gets a shape of its own, the other is shared.
+    const c = piece('c3', 'wall', [0, 6000, 0], layered('curtain', five, 40));
+    view.update([a, b, c]);
+    check(wrote(view).shapesAdded === 1 && wrote(view).instancesAdded === 2, `the same body with one layer lying differently gets its own shape for that layer's paint and shares the other (${wrote(view).shapesAdded} shape, ${wrote(view).instancesAdded} slots added)`);
+    // A layer whose material has no paint of its own is drawn in its element's paint: a slot of its own beside the glass.
+    const other = ['glass', 'concrete', 'glass'];
+    view.update([piece('c4', 'wall', [0, 9000, 0], layered('mixed', other))]);
+    check(view.store.slots('c4').length === 2 && !view.store.has('c1'), "a layer whose material has no paint of its own is drawn in its element's paint, beside the glass layers");
+  }
+
+  // --- A solid is its corners once and its indices ---
+  {
+    const view = elementMeshes(THREE, paints, partPaint);
+    const wall = piece('s1', 'wall', [0, 0, 0], solid('solid', 0, 0, 0, 4000, 200, 3000));
+    view.update([wall]);
+    const one = solidOf(view, 's1');
+    check(one.vertices === 8 && one.indices === 36, `a box is ${one.vertices} corners and ${one.indices} indices, not a corner for every triangle's corner`);
+    check(Math.abs(one.volume + 4000 * 200 * 3000) < 4000 * 200 * 3000 * 1e-5, "and its triangles keep the model's winding and enclose the whole box (a negative volume in the card's reflected axes)");
+    check(!one.normals, 'with no direction held for its corners');
+    check([...view.group.children].every((m) => m.material.flatShading === true && m.material.side === THREE.DoubleSide), "the paints it draws with are set to work out each face's direction and to draw both sides");
+    const first = view.store.inspect().batches[0];
+    check(first.vertices === 8 && first.indices === 36, 'and the batch counts the corners and indices it holds');
+    // A box wound inward gives the opposite sign, so the check above would catch a winding turned over.
+    const inward = Array.from(faces, (_, i) => faces[i - (i % 3) + [0, 2, 1][i % 3]]);
+    const turned = piece('s2', 'wall', [0, 0, 0], { ...solid('inward', 0, 0, 0, 4000, 200, 3000), displays: [{ mesh: { positions: corners(0, 0, 0, 4000, 200, 3000), indices: inward }, parts: [] }] });
+    view.update([wall, turned]);
+    check(solidOf(view, 's2').volume > 0, 'a box wound inward has a positive volume there, so the sign checked is the winding');
   }
 
   // --- Growing, packing and the origin ---
@@ -478,6 +555,19 @@ async function storeChecks(THREE, elementMeshes) {
     const [batch] = view.store.inspect().batches;
     check(packed > 0 && batch.vertexTail - batch.vertices <= batch.vertexRoom / 4, `gaps from changed bodies are packed (packed ${packed} times; ${batch.vertexTail - batch.vertices} corners of gaps in room for ${batch.vertexRoom})`);
     check(allWhereTheyAre(view, current), 'after packing, every element is where it is placed');
+  }
+  {
+    // Past 65,535 corners a batch's indices need 32 bits: the library makes them again as the batch grows,
+    // and what was written before must still draw the same shape.
+    const view = elementMeshes(THREE, paints, partPaint);
+    const many = [];
+    for (let i = 0; i < 9000; i += 1) many.push(piece(`m${i}`, 'wall', [(i % 100) * 1200, Math.floor(i / 100) * 400, 0], solid(`m-body-${i}`, 0, 0, 0, 1000 + (i % 97), 200, 3000)));
+    for (let i = 0; i < many.length; i += 1000) view.update(many.slice(0, i + 1000));
+    const [batch] = view.store.inspect().batches;
+    check(batch.vertices === 72000 && batch.mesh.geometry.getIndex().array instanceof Uint32Array, `a batch of ${batch.vertices} corners holds its indices in 32 bits`);
+    const volume = (id, i) => (1000 + (i % 97)) * 200 * 3000;
+    check([0, 4999, 8999].every((i) => Math.abs(solidOf(view, `m${i}`).volume + volume(`m${i}`, i)) < volume(`m${i}`, i) * 1e-5), 'and the shapes written before and after it grew past 16 bits are the shapes put in');
+    check(allWhereTheyAre(view, many.filter((_, i) => i % 50 === 0)), 'and each of them is where it is placed');
   }
   {
     // A site far from zero: near shapes take the origin off their placement, shapes in the model's own coordinates off their corners.
@@ -518,9 +608,484 @@ async function storeChecks(THREE, elementMeshes) {
     view.store.clear();
     check(view.store.inspect().elements === 0, 'clearing takes everything');
   }
+  {
+    // A feeder that brings its elements in as they arrive (putMany) and takes some away (dropMany); who holds an element
+    // (ownerOf); what the held elements reach (extent).
+    const view = elementMeshes(THREE, paints, partPaint);
+    const { store } = view;
+    check(store.extent() === null && store.ownerOf('x') === undefined, 'a store with nothing held has no extent and no owner for anything');
+    const first = [piece('m1', 'wall', [0, 0, 0], solid('s', 0, 0, 0, 1000, 200, 3000)), piece('m2', 'wall', [4000, 0, 3000], solid('s', 0, 0, 0, 1000, 200, 3000))];
+    store.putMany(first, 'model');
+    check(store.has('m1') && store.has('m2') && store.ownerOf('m1') === 'model', 'putMany puts the pieces it is given for its owner');
+    const reach = store.extent();
+    check(reach.min.join() === '0,0,0' && reach.max.join() === '5000,200,6000', `the extent is the held shapes' box in model mm, z up (${reach.min}, ${reach.max})`);
+    store.putMany([piece('m3', 'door', [9000, 3000, 0], solid('d', 0, 0, 0, 900, 300, 2100))], 'model');
+    check(store.has('m1') && store.has('m3'), 'a later putMany drops nothing');
+    check(store.extent().max.join() === '9900,3300,6000', 'and the extent grows with what is put');
+    // Another owner takes an element over; the first owner's putMany of the rest leaves it where it is.
+    store.sync([piece('m1', 'wall', [0, 100, 0], solid('s', 0, 0, 0, 1000, 200, 3000))], 'level');
+    check(store.ownerOf('m1') === 'level' && store.ownerOf('m2') === 'model', 'an element another owner put belongs to that owner');
+    store.dropMany(['m2', 'm3', 'nothing']);
+    check(!store.has('m2') && !store.has('m3') && store.has('m1'), 'dropMany drops each element named, and one that is not held is no fault');
+    check(store.extent().max.join() === '1000,300,3000', 'and the extent shrinks with what is dropped');
+    store.dropMany(['m1']);
+    check(store.extent() === null && store.inspect().elements === 0, 'with everything dropped the extent is null');
+  }
   return results;
 }
 // --- the 3D store's checks, end ---
+
+// The 3D view's pictures (app/core/view3d/compare.js, piece A117): the elements drawn by the view and by a
+// reference view that holds an item for every part with corners of its own, from the same camera, in a
+// canvas of its own in Anna's page (so in the test's browser, which draws in software). With the library's
+// per-frame sort off every pixel must be equal; with it on, as the page draws, a pixel may differ only
+// where the reference's own picture depends on the draw order. Self-contained, like storeChecks, so that
+// it runs inside the page (`pictureChecks.toString()`).
+async function pictureChecks(THREE, elementMeshes, compare) {
+  const results = [];
+  const check = (ok, label) => results.push({ ok: Boolean(ok), label });
+  // Boxes, wound outward, as plain lists (as the page's shapes come from JSON).
+  const faces = [0, 3, 1, 0, 2, 3, 4, 7, 6, 4, 5, 7, 0, 5, 4, 0, 1, 5, 2, 7, 3, 2, 6, 7, 0, 6, 2, 0, 4, 6, 1, 7, 5, 1, 3, 7];
+  const box = (x, y, z, w, d, h) => {
+    const out = [];
+    for (const zz of [z, z + h]) for (const yy of [y, y + d]) for (const xx of [x, x + w]) out.push(xx, yy, zz);
+    return out;
+  };
+  const solid = (body, w, d, h) => ({ body, bounds: { min: [0, 0, 0], max: [w, d, h] }, displays: [{ mesh: { positions: box(0, 0, 0, w, d, h), indices: [...faces] }, parts: [] }] });
+  // A wall of layers (each [material, thickness]) across its thickness, the layers' faces touching.
+  const layered = (body, length, layers, h) => {
+    const positions = [];
+    const indices = [];
+    const parts = [];
+    let across = 0;
+    layers.forEach(([material, thickness], n) => {
+      positions.push(...box(0, across, 0, length, thickness, h));
+      indices.push(...faces.map((i) => i + n * 8));
+      parts.push({ material, outline: [[0, across], [length, across]], triangles: [n * 12, 12] });
+      across += thickness;
+    });
+    return { body, bounds: { min: [0, 0, 0], max: [length, across, h] }, displays: [{ mesh: { positions, indices }, parts }] };
+  };
+  const piece = (id, kind, x, y, shape) => ({ el: { id, kind, placement: { x, y, z: 0 } }, shape });
+  // Plain walls, and doors that overlap them, in rooms 14 m by 10 m.
+  const rooms = (n) => {
+    const out = [];
+    for (let i = 0; i < n; i += 1) {
+      for (let j = 0; j < n; j += 1) {
+        const [dx, dy, t] = [i * 14000, j * 10000, `${i}.${j}`];
+        out.push(piece(`a${t}`, 'wall', dx, dy, solid('long', 12000, 200, 3000)), piece(`b${t}`, 'wall', dx, dy + 7800, solid('long', 12000, 200, 3000)));
+        out.push(piece(`c${t}`, 'wall', dx, dy + 200, solid('side', 200, 7600, 3000)), piece(`d${t}`, 'wall', dx + 11800, dy + 200, solid('side', 200, 7600, 3000)));
+        out.push(piece(`e${t}`, 'door', dx + 2500, dy - 50, solid('door', 900, 300, 2100)), piece(`f${t}`, 'door', dx + 9000, dy + 7750, solid('door', 900, 300, 2100)));
+      }
+    }
+    return out;
+  };
+  // Walls of layers in three materials; the paints are made in the order gypsum, frame, cladding, so the
+  // default layers first use them in the order of their ids and `backwards` first uses them against it.
+  const walls = (n, backwards = false) => {
+    const out = [];
+    const layers = backwards
+      ? [['cladding', 20], ['frame', 90], ['gypsum', 13], ['gypsum', 6], ['frame', 40]]
+      : [['gypsum', 13], ['frame', 90], ['gypsum', 13], ['cladding', 20], ['gypsum', 6]];
+    for (let i = 0; i < n; i += 1) for (let j = 0; j < n; j += 1) out.push(piece(`l${i}.${j}`, 'wall', i * 5000, j * 1800, layered(`layered-${i % 4}`, 4000 + (i % 4) * 500, layers, 2700)));
+    return out;
+  };
+  const renamed = (pieces, round, every = 1) => pieces.map((p, i) => (i % every === 0 ? { ...p, shape: { ...p.shape, body: `${p.shape.body}~${round}` } } : p));
+  const moved = (pieces) => pieces.map((p, i) => (i === 0 ? { ...p, el: { ...p.el, placement: { ...p.el.placement, x: p.el.placement.x + 50 } } } : p));
+  const rooming = { camera: [-20000, 60000, 90000], look: [35000, 0, 25000] };
+  const walling = { camera: [-8000, 22000, 34000], look: [32000, 0, 10000] };
+  const same = (label, steps, target) => {
+    const r = compare(THREE, elementMeshes, steps, target);
+    check(r.drawn > 1000, `${label}: something is drawn (${r.drawn} pixels)`);
+    check(r.differing === 0, `${label}: every pixel equal (${r.differing} differ, largest ${r.largest} of 255${r.differing ? `, first at ${JSON.stringify(r.where.slice(0, 3))}` : ''})`);
+    const s = r.sorted;
+    check(s.outside === 0, `${label}: with the sort on, no difference outside the reference's own order-dependent pixels (${s.differing} differ, ${s.ties} are ties, ${s.outside} outside${s.outside ? `, first at ${JSON.stringify(s.where.slice(0, 3))}` : ''})`);
+  };
+  const a = rooms(5);
+  same('walls and doors that overlap them', [a], rooming);
+  same('the same, one wall moved after the first picture', [a, moved(a)], rooming);
+  same('the same, put in 20 at a time and its shapes replaced twice', [a.slice(0, 20), a.slice(0, 40), a, renamed(a, 0), renamed(a, 1)], rooming);
+  const b = walls(8);
+  same('walls of five layers in three materials, the layers of a paint joined', [b], walling);
+  same('the same, put in 12 at a time and its shapes replaced twice', [b.slice(0, 12), b.slice(0, 24), b, renamed(b, 0), renamed(b, 1)], walling);
+  same('the same, one wall moved after the first picture', [b, moved(b)], walling);
+  same('the same, every third shape replaced (the slots freed are given out again)', [b, renamed(b, 0, 3), renamed(renamed(b, 0, 3), 1, 2)], walling);
+  same('the same, every third wall put in after the others', [b.filter((_, i) => i % 3 !== 0), b], walling);
+  const c = walls(8, true);
+  same('walls whose layers first use the paints against the order of their ids', [c], walling);
+  same('the same, put in 12 at a time and its shapes replaced twice', [c.slice(0, 12), c.slice(0, 24), c, renamed(c, 0), renamed(c, 1)], walling);
+  return results;
+}
+
+// --- the whole model's checks, begin ---
+// The whole model's keeper (app/core/view3d/whole.js, piece A118): how it reads a model by cell from the
+// server, and keeps itself right, against a server of its own made here (the routes' answers, with every
+// request counted). Self-contained like storeChecks, so that it runs inside the page
+// (`wholeChecks.toString()`) and under Node.
+async function wholeChecks(createWhole, cellGroups, paced) {
+  const results = [];
+  const check = (ok, label) => results.push({ ok: Boolean(ok), label });
+  const BASE = '/api/projects/p/models/m';
+  // A server of 600 cells in a row of 30 by 20, elements in some of them, three of them sharing one display.
+  const cells = [];
+  for (let x = 0; x < 30; x += 1) for (let y = 0; y < 20; y += 1) cells.push([x, y]);
+  const mesh = (n) => ({ positions: [0, 0, 0, n, 0, 0, 0, n, 0], indices: [0, 1, 2] });
+  const listed = (id, cell, display = `d-${id}`, body = `b-${id}`) => ({
+    id, kind: 'wall', level: 'L1', elevation: 'length:q0:6400000', placement: { x: cell[0] * 5000, y: cell[1] * 5000, z: 0 },
+    seated: true, body, bounds: { min: [0, 0, 0], max: [10, 10, 10] }, displays: [{ lod: 0, deviation: 0, id: display }, { lod: 1, deviation: 5, id: `${display}-coarse` }],
+  });
+  const model = new Map(); // id -> { listed, cell }
+  const put = (id, cell, display, body) => model.set(id, { listed: listed(id, cell, display, body), cell });
+  for (let n = 0; n < 40; n += 1) put(`E${n}`, cells[n * 15], n < 3 ? 'shared' : undefined);
+  const asked = [];
+  let running = 0;
+  let most = 0;
+  const lacking = new Set(); // display hashes the server no longer has (a rebuild since the cells answer): they come back as `missing`
+  let onMissing = () => {}; // called with the hashes a displays answer lacked, to change the model as a rebuild would
+  const broken = new Map(); // path -> how many more times it answers 500 before it answers
+  const signals = new Map(); // path -> the abort signals its requests were handed
+  const slow = new Map(); // path -> a promise it waits for
+  // What the server says of `path` now; an answer is worked out when the request arrives and may be held back.
+  const answer = (path) => {
+    if (path === `${BASE}/cells/occupied`) return { through: 7, cells: [...new Set([...model.values()].map(({ cell }) => cell.join(':')))].map((c) => c.split(':').map(Number)) };
+    if (path.startsWith(`${BASE}/cells?cells=`)) {
+    const wanted = new Set(path.split('=')[1].split(','));
+    return { through: 7, elements: [...model.values()].filter(({ cell }) => wanted.has(cell.join(':'))).map(({ listed: l }) => l).sort((a, b) => (a.id < b.id ? -1 : 1)) };
+    }
+    if (path.startsWith(`${BASE}/displays?hashes=`)) {
+      // The batch route: { found: display by hash, missing: the hashes it has not }; a hash it lacks costs only that display.
+      const hashes = path.split('=')[1].split(',');
+      if (hashes.length > 64) throw Object.assign(new Error('too many'), { status: 400 });
+      const missing = hashes.filter((hash) => lacking.has(hash));
+      const found = hashes.filter((hash) => !lacking.has(hash));
+      if (missing.length > 0) onMissing(missing); // after the answer is worked out, as a rebuild that came after it
+      return {
+        found: Object.fromEntries(found.map((hash) => [hash, { mesh: mesh(hash.length), parts: [], outline: [] }])),
+        missing,
+      };
+    }
+    if (path.startsWith(`${BASE}/shape/`)) {
+    const id = path.split('/').pop().split('?')[0];
+    const have = model.get(id);
+    if (!have) throw Object.assign(new Error('not found'), { status: 404 });
+    const l = have.listed;
+    return {
+      built: { input: `h-${id}`, level: l.level, elevation: l.elevation, placement: l.placement, cells: [have.cell], result: { shape: { body: l.body, bounds: l.bounds, displays: l.displays } } },
+      display: { mesh: mesh(l.displays[0].id.length), parts: [], outline: [] },
+    };
+    }
+    if (path.startsWith(`${BASE}/record/`)) return { kind: 'wall', placement: { x: 0, y: 0, z: 0 } };
+    throw new Error(`the test server has no ${path}`);
+  };
+  const server = async (path, options) => {
+    asked.push(path);
+    if (options?.signal) signals.set(path, [...(signals.get(path) ?? []), options.signal]);
+    running += 1;
+    most = Math.max(most, running);
+    try {
+      if (broken.get(path) > 0) {
+        broken.set(path, broken.get(path) - 1);
+        throw Object.assign(new Error('the server failed'), { status: 500 });
+      }
+      const reply = answer(path);
+      await Promise.resolve();
+      if (slow.has(path)) await slow.get(path);
+      return reply;
+    } finally {
+      running -= 1;
+    }
+  };
+  const made = [];
+  const make = (entry) => {
+    made.push(entry.id);
+    return { el: { id: entry.id, kind: entry.kind, placement: entry.placement }, shape: { body: entry.body, bounds: entry.bounds, displays: [entry.display] } };
+  };
+  const wait = async (until) => {
+    for (let n = 0; n < 2000 && !until(); n += 1) await new Promise((done) => setTimeout(done, 0));
+    return until();
+  };
+
+  // The cells in groups, nearest the middle first.
+  const groups = cellGroups(cells);
+  check(groups.length === 3 && groups[0].length === 256 && groups[2].length === 600 - 512, 'the 600 cells come in groups of at most 256');
+  check(new Set(groups.flat().map((c) => c.join(':'))).size === 600, 'every cell is in a group once');
+  const middle = [14.5, 9.5];
+  const away = (c) => Math.hypot(c[0] - middle[0], c[1] - middle[1]);
+  check(Math.max(...groups[0].map(away)) <= Math.min(...groups[2].map(away)), 'the first group is the cells nearest the middle');
+  check(cellGroups([]).length === 0, 'no cells, no groups');
+
+  // Asking for a frame as often as things arrive, but a frame at most every 250 ms (a fake clock and timer).
+  {
+    let clock = 0;
+    const timers = [];
+    let ran = 0;
+    const ask = paced(() => { ran += 1; }, 250, () => clock, (work, ms) => timers.push({ work, at: clock + ms }));
+    ask();
+    ask();
+    ask();
+    check(ran === 1 && timers.length === 1, 'the first ask runs at once, and the ones that follow soon after are one ask held back');
+    clock = 100;
+    ask();
+    check(timers.length === 1, 'and more asks in the same wait add none');
+    clock = 250;
+    timers.shift().work();
+    check(ran === 2, 'the held ask runs when the time is up, so the last one is not lost');
+    clock = 600;
+    ask();
+    check(ran === 3 && timers.length === 0, 'an ask after a quiet spell runs at once');
+    clock = 650;
+    ask(true);
+    check(ran === 4, 'an urgent ask is not held back');
+  }
+
+  // A whole load.
+  let arrivals = 0;
+  const whole = createWhole({ get: server, make, kindOf: () => undefined, changed: () => { arrivals += 1; } });
+  await whole.load(BASE);
+  check(whole.pieces.size === 40 && made.length === 40, `all 40 elements of the model become pieces (${whole.pieces.size}), each made once (${made.length})`);
+  const figures = whole.stats();
+  check(figures.settled && figures.failed === 0 && figures.error === null, 'the load ends settled with nothing failed');
+  check(figures.cells === 40 && figures.groups === 1 && figures.groups_done === 1, `it read the ${figures.cells} occupied cells in ${figures.groups} group`);
+  check(figures.displays_fetched === 38, `a display three elements share is fetched once: 38 of 40 (${figures.displays_fetched})`);
+  const askedFor = asked.filter((path) => path.includes('/displays?')).flatMap((path) => path.split('=')[1].split(','));
+  check(askedFor.length === 38 && new Set(askedFor).size === 38, 'and the server was asked for each display once');
+  check(asked.filter((path) => path.includes('/displays?')).every((path) => path.split('=')[1].split(',').length <= 32), 'at most 32 to a request');
+  check(figures.requests === asked.length && figures.requests === 1 + 1 + 2, `requests counted: ${figures.requests} (occupied, one group, two batches of displays)`);
+  check(most <= 6, `never more than 6 requests at once (${most})`);
+  check(arrivals > 0 && figures.first_piece !== null && figures.first_piece >= 0, 'it said when something arrived and when the first piece did');
+  check(whole.box && whole.box.min[0] === 0 && whole.box.min[1] === 0 && whole.box.max[0] === 0 + (cells[39 * 15][0] + 1) * 5000, 'the occupied cells make a box in plan');
+  let taken = whole.take();
+  check(taken.dirty.length === 40 && taken.gone.length === 0, 'take gives the 40 new pieces');
+  check(whole.take().dirty.length === 0, 'and gives them once');
+  whole.giveBack(taken);
+  check(whole.take().dirty.length === 40, 'a piece given back is given again');
+
+  // The same model read again makes nothing again.
+  made.length = 0;
+  await whole.reload();
+  check(made.length === 0 && whole.take().dirty.length === 0, 'reading every cell again changes nothing when nothing changed');
+  check(whole.stats().reloads === 1 && whole.pieces.size === 40, 'and loses nothing');
+
+  // One element moved: only it is made again; one deleted on the server: a reload drops it.
+  model.set('E5', { ...model.get('E5'), listed: { ...model.get('E5').listed, placement: { x: 1, y: 2, z: 3 }, body: 'b-E5-new' } });
+  made.length = 0;
+  await whole.refresh(['E5']);
+  taken = whole.take();
+  check(made.length === 1 && made[0] === 'E5' && taken.dirty.join() === 'E5', 'a refresh of one element makes that piece and no other');
+  check(whole.pieces.get('E5').el.placement.x === 1 && whole.pieces.get('E5').shape.body === 'b-E5-new', 'with what the server now says');
+  await whole.refresh(['E5']);
+  check(whole.take().dirty.length === 0, 'a refresh that finds the same makes nothing');
+  model.delete('E9');
+  await whole.reload();
+  taken = whole.take();
+  check(taken.gone.join() === 'E9' && !whole.pieces.has('E9') && whole.pieces.size === 39, 'a reload removes an element the server no longer has');
+  await whole.refresh(['E10']);
+  check(whole.take().dirty.length === 0, 'a refresh of an element that did not change makes nothing');
+  await whole.refresh(['NOPE']);
+  check(whole.stats().failed === 0 && whole.pieces.size === 39, 'a refresh of an element the server has none of is not a failure');
+  const before = asked.length;
+  await whole.refresh([...model.keys()].concat(Array.from({ length: 30 }, (_, n) => `X${n}`)));
+  check(asked.slice(before).some((path) => path.includes('/cells?cells=')) && !asked.slice(before).some((path) => path.includes('/shape/')), 'a refresh of more than 24 elements reads the cells again instead');
+
+  // A deletion while its refresh is on its way stays a deletion.
+  let letGo;
+  slow.set(`${BASE}/shape/E11?lod=0`, new Promise((done) => { letGo = done; }));
+  const pending = whole.refresh(['E11']);
+  whole.remove('E11');
+  letGo();
+  await pending;
+  slow.clear();
+  check(!whole.pieces.has('E11'), 'an element deleted while its refresh is on its way is not brought back');
+  whole.take();
+
+  // One display the server no longer has (the model was built again since the cells answer) costs that display only:
+  // the elements of the others in its batch are made, and the ones it belonged to are asked for again, their cells
+  // read once more for their new hashes, so a rebuild between the two answers loses nothing.
+  lacking.add('d-E20');
+  onMissing = () => {
+    onMissing = () => {};
+    lacking.delete('d-E20');
+    model.set('E20', { ...model.get('E20'), listed: { ...model.get('E20').listed, displays: [{ lod: 0, deviation: 0, id: 'd-E20-rebuilt' }], body: 'b-E20-rebuilt' } });
+  };
+  await whole.load(BASE);
+  const rebuilt = whole.stats();
+  check(whole.pieces.size === model.size && whole.pieces.get('E20')?.shape.body === 'b-E20-rebuilt', 'an element whose display hash went stale is asked for again and comes with its new display');
+  check(rebuilt.stale === 1 && rebuilt.failed === 0 && rebuilt.error === null, `and nothing failed: one stale display, none failed (${rebuilt.stale}, ${rebuilt.failed})`);
+  check(asked.filter((path) => path.startsWith(`${BASE}/cells?cells=`)).length >= 2, 'it read the cells once more for the new hash');
+
+  // A hash that stays missing (the element is bad on the server) is asked for a bounded number of times, then counted
+  // failed and named; the others of its batch are held (a missing hash no longer fails its whole batch).
+  lacking.add('d-E21');
+  const before21 = asked.length;
+  await whole.load(BASE);
+  const lost = whole.stats();
+  check(lost.failed === 1 && /E21/.test(lost.error) && lost.stale >= 1, `a display that stays missing is counted failed and named (${lost.failed}: ${lost.error})`);
+  check(whole.pieces.size === model.size - 1 && !whole.pieces.has('E21') && whole.pieces.has('E20') && whole.pieces.has('E22'), 'and every other element of its batch is held');
+  check(asked.slice(before21).filter((path) => path.startsWith(`${BASE}/cells?cells=`)).length <= 1 + 2, 'asked again a bounded number of times (the cells at most three times in all)');
+  lacking.clear();
+  await whole.reload();
+  check(whole.pieces.size === model.size, 'a later reading, the display being there, brings them all');
+
+  // A request that fails in a way that may pass is tried again after waits that double.
+  {
+    const waits = [];
+    const wait = async (ms) => { waits.push(ms); };
+    const patient = createWhole({ get: server, make, changed: () => {}, sleep: wait });
+    broken.set(`${BASE}/cells/occupied`, 3);
+    await patient.load(BASE);
+    check(patient.pieces.size === model.size && patient.stats().error === null, 'a cells list that fails three times and then answers is read');
+    check(waits.join() === '500,1000,2000' && patient.stats().retries === 3, `after waits that double: ${waits.join(', ')} ms`);
+    waits.length = 0;
+    broken.set(`${BASE}/cells/occupied`, 9);
+    await patient.load(BASE);
+    check(patient.pieces.size === 0 && /server failed/.test(patient.stats().error ?? '') && waits.length === 3, 'one that never answers is given up after the fourth try, with the error kept');
+    broken.clear();
+    // A refusal is not tried again.
+    waits.length = 0;
+    await patient.load(BASE);
+    await patient.refresh(['NOPE']);
+    check(waits.length === 0, 'a 404 is not tried again');
+  }
+
+  // A group of cells that fails for good is counted and shown, and the other groups are read all the same.
+  // 260 more elements give the model 300 occupied cells: two groups.
+  for (let n = 0; n < 260; n += 1) put(`G${n}`, cells[n * 2 + 1]);
+  {
+    const waits = [];
+    const sturdy = createWhole({ get: server, make, changed: () => {}, sleep: async (ms) => { waits.push(ms); } });
+    await sturdy.load(BASE);
+    const all = sturdy.pieces.size;
+    const groupsNow = cellGroups([...new Set([...model.values()].map(({ cell }) => cell.join(':')))].map((c) => c.split(':').map(Number)));
+    check(groupsNow.length === 2 && all === model.size, `with ${model.size} elements the model is two groups of cells, all read (${all})`);
+    const second = `${BASE}/cells?cells=${groupsNow[1].map(([x, y]) => `${x}:${y}`).join(',')}`;
+    broken.set(second, 99);
+    await sturdy.load(BASE);
+    const partial = sturdy.stats();
+    check(partial.groups_failed === 1 && partial.groups === 2 && partial.groups_done === 1 && /server failed/.test(partial.error), `a group that fails for good is counted and named, the other read (${partial.groups_failed} failed, ${partial.error})`);
+    check(sturdy.pieces.size > 0 && sturdy.pieces.size < all, `and the elements of the other group are held (${sturdy.pieces.size} of ${all})`);
+    check(waits.join() === '500,1000,2000', 'after the waits that double');
+    check(partial.done !== null, 'and the load still ends');
+    broken.delete(second);
+    await sturdy.reload();
+    check(sturdy.pieces.size === all && sturdy.stats().groups_failed === 0 && sturdy.stats().error === null, 'a reading again, the server answering, brings the group and forgets the failure');
+    // A reading again that cannot read a group removes nothing it holds.
+    broken.set(second, 99);
+    await sturdy.reload();
+    check(sturdy.pieces.size === all && sturdy.stats().groups_failed === 1, 'a reload that could not read a group removes none of the elements it holds');
+    broken.clear();
+  }
+  for (let n = 0; n < 260; n += 1) model.delete(`G${n}`);
+
+  // Letting the model go while it is being read drops what comes after.
+  slow.set(`${BASE}/cells/occupied`, new Promise((done) => { letGo = done; }));
+  const reading = whole.load(BASE);
+  whole.clear();
+  letGo();
+  await reading;
+  slow.clear();
+  check(whole.pieces.size === 0 && !whole.settled, 'a model let go while it is being read stays let go');
+  const dropped = whole.take();
+  check(dropped.dirty.length === 0, 'and gives nothing new');
+
+  // A request still in the queue dies with `clear()`, and one in flight is aborted: nothing more is asked of the server,
+  // and what arrives late is not taken in. (A refresh of 12 elements is 12 requests: 6 in flight, 6 queued.)
+  await whole.load(BASE);
+  whole.take();
+  const ids12 = ['E1', 'E2', 'E3', 'E4', 'E5', 'E6', 'E7', 'E8', 'E10', 'E12', 'E13', 'E14'];
+  const holds = new Map();
+  for (const id of ids12) slow.set(`${BASE}/shape/${id}?lod=0`, new Promise((done) => { holds.set(id, done); }));
+  const shapesAsked = () => asked.filter((path) => path.includes('/shape/')).length;
+  const shapesBefore = shapesAsked();
+  signals.clear();
+  const refreshing = whole.refresh(ids12);
+  await wait(() => shapesAsked() - shapesBefore === 6);
+  await new Promise((done) => setTimeout(done, 5));
+  check(shapesAsked() - shapesBefore === 6, 'of 12 requests only 6 are asked of the server at once, the rest wait in the queue');
+  const inFlight = ids12.map((id) => signals.get(`${BASE}/shape/${id}?lod=0`)?.at(-1)).filter(Boolean);
+  check(inFlight.length === 6 && inFlight.every((signal) => !signal.aborted), 'the 6 in flight were handed an abort signal, not yet aborted');
+  whole.clear();
+  check(inFlight.every((signal) => signal.aborted), 'clear() aborts every request in flight');
+  for (const done of holds.values()) done();
+  await refreshing;
+  await new Promise((done) => setTimeout(done, 5));
+  check(shapesAsked() - shapesBefore === 6, `and the 6 that were queued are never asked of the server (${shapesAsked() - shapesBefore} asked)`);
+  check(whole.pieces.size === 0 && whole.take().dirty.length === 0 && whole.stats().failed === 0, 'what arrives late is not taken in, and is not counted a failure');
+  slow.clear();
+
+  // The same when the model is let go while a load's own requests are queued: a model switch ends the old model's reading.
+  {
+    const groupsHeld = [];
+    await whole.load(BASE);
+    whole.take();
+    for (const [n, id] of ids12.entries()) slow.set(`${BASE}/shape/${id}?lod=0`, new Promise((done) => { groupsHeld[n] = done; }));
+    const before = shapesAsked();
+    const refreshed = whole.refresh(ids12);
+    await wait(() => shapesAsked() - before === 6);
+    whole.load(BASE); // another model opened (here the same route): the old reading's queue is dropped
+    for (const done of groupsHeld) done();
+    await refreshed;
+    await wait(() => whole.settled);
+    check(shapesAsked() - before === 6, 'opening another model drops the old one\'s queued requests too');
+    slow.clear();
+  }
+
+  // Leaving the 3D view stops the loading, and showing it again carries on.
+  {
+    let release;
+    slow.set(`${BASE}/cells/occupied`, new Promise((done) => { release = done; }));
+    const before = asked.length;
+    const loading = whole.load(BASE);
+    await wait(() => asked.length > before);
+    const sent = signals.get(`${BASE}/cells/occupied`).at(-1);
+    whole.pause();
+    check(sent.aborted && whole.stats().paused && !whole.settled, 'pause() aborts the request in flight and says it is not settled');
+    release();
+    await loading;
+    slow.clear();
+    const afterPause = asked.length;
+    await whole.refresh(['E5']);
+    await new Promise((done) => setTimeout(done, 5));
+    check(asked.length === afterPause && whole.pieces.size === 0, 'while paused nothing is asked for and nothing arrives');
+    const resumed = whole.resume();
+    await resumed;
+    check(whole.pieces.size === model.size && whole.settled && !whole.stats().paused, `showing the view again reads the model (${whole.pieces.size} of ${model.size})`);
+    check(whole.stats().error === null && whole.stats().done !== null, 'and the load ends as if it had not been stopped');
+
+    // A pause with nothing in flight stops nothing: what was held stays, and resuming asks only for what was owed.
+    whole.take();
+    whole.pause();
+    const quietAt = asked.length;
+    model.set('E5', { ...model.get('E5'), listed: { ...model.get('E5').listed, body: 'b-E5-paused', placement: { x: 7, y: 8, z: 9 } } });
+    await whole.refresh(['E5']);
+    check(asked.length === quietAt && whole.pieces.size === model.size, 'a refresh asked for while paused waits, and what is held stays held');
+    await whole.resume();
+    check(whole.pieces.get('E5').shape.body === 'b-E5-paused', 'and is made when the view is shown again');
+    // A reading again of a model held whole fetches no display it holds.
+    const displaysBefore = asked.filter((path) => path.includes('/displays?')).length;
+    await whole.reload();
+    check(asked.filter((path) => path.includes('/displays?')).length === displaysBefore, 'a reading again does not fetch the displays of elements it holds unchanged');
+  }
+
+  // A reload that sees elements arrive meanwhile does not drop them: a refresh landed during it.
+  await whole.load(BASE);
+  whole.take();
+  slow.set(`${BASE}/cells/occupied`, new Promise((done) => { letGo = done; }));
+  const again = whole.reload();
+  await new Promise((done) => setTimeout(done, 0)); // the server has been asked, and worked its answer out without N1
+  put('N1', cells[3]);
+  await whole.refresh(['N1']);
+  letGo();
+  await again;
+  slow.clear();
+  check(whole.pieces.has('N1'), 'an element that came by a refresh while every cell was being read again is kept');
+
+  // Elements the page does not draw are left out and not held.
+  const quiet = createWhole({ get: server, make: (entry) => (entry.id === 'E1' ? null : make(entry)), changed: () => {} });
+  await quiet.load(BASE);
+  check(!quiet.pieces.has('E1') && quiet.pieces.size === model.size - 1, 'an element `make` leaves out (null) is not a piece');
+  return results;
+}
+// --- the whole model's checks, end ---
 
 console.log('\n   The 3D view');
 await anna.click('#browser [data-act="go"][data-a="3d"]');
@@ -630,6 +1195,13 @@ const storeResults = await anna.evaluate(
 );
 check(storeResults.length > 20, `the 3D store's own checks ran in the page (${storeResults.length} of them)`);
 for (const { ok, label } of storeResults) check(ok, `the 3D store: ${label}`);
+// The pictures (pictureChecks, above): the view's pixels against a reference view that holds an item for
+// every part, drawn from the same camera in a canvas of its own: none may differ (with the sort on, none outside ties).
+const pictureResults = await anna.evaluate(
+  `(async () => { const THREE = await import('three'); const { elementMeshes } = await import('/view3d.js'); const { compare } = await import('/core/view3d/compare.js'); return (${pictureChecks.toString()})(THREE, elementMeshes, compare); })()`,
+);
+check(pictureResults.length === 30, `the 3D view's picture checks ran in the page (${pictureResults.length} of them)`);
+for (const { ok, label } of pictureResults) check(ok, `the 3D picture: ${label}`);
 
 console.log('\n   Shapes built here and on the server');
 await ben.waitForFunction(() => window.spare.checked > 0, null, { timeout: 15000 });
@@ -2445,7 +3017,10 @@ check(
 await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
 await anna.waitForSelector('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
 await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
+// Each page gets its own wait: Ben's page showing the hip roof gone says nothing yet of Anna's, which
+// takes the undo's result when the server's answer reaches her (#1434).
 await ben.waitForFunction((id) => !document.querySelector(`g.element[data-id="${id}"]`), hipId);
+await anna.waitForFunction((id) => !document.querySelector(`g.element[data-id="${id}"]`), hipId);
 check(
   (await ben.evaluate(roofsOf)).length === 1 && (await anna.evaluate(roofsOf)).length === 1,
   'a last undo leaves the gable roof alone in both browsers',
@@ -8962,6 +9537,674 @@ await until(gridNames, (names) => !names.includes('EA') && names.includes('Ea'),
 await ben.locator('#qat [data-act="stackredo"]:not([aria-disabled="true"])').click();
 await until(gridNames, (names) => names.includes('EA') && names.includes('Ea'), 'the redo puts grid EA back');
 pass('undo and redo of grid EA leave Ea alone');
+
+console.log('\n   A level the page has left answers late');
+// Issue #1436: door D-101 was not drawn on Ben's page, which had been to Level 2 and was back on Level 1.
+// A page that goes to another level, or opens another model, asks the server for the pieces it now
+// shows, and the answers can come in any order. An answer for a level or a model the page has left must
+// change nothing; it once took out every piece it did not list, those the page was showing with them,
+// and nothing asked for them again.
+// Here Ben's page is on Level 1 of the architecture model and holds its pieces. First he goes to
+// Level 2, whose answer is held on its way, and comes back to Level 1; then the held answer is let
+// through, and every piece must still be held and drawn. Then the same with a model: he goes to Level 2
+// (the answer held again), opens the interiors model, which shows Level 2 too, and the held answer for
+// the architecture model is let through; the interiors model's pieces must stay as they are.
+// Each time the test waits for that very answer to arrive, then for the page to have nothing more of
+// the model's to fetch, before it reads the page.
+{
+const leArea = (url) => url.pathname.endsWith('/models/arch-model/area') && url.searchParams.get('level') === '2';
+const leIsArea = (model, level) => (res) => {
+  const url = new URL(res.url());
+  return url.pathname.endsWith(`/models/${model}/area`) && url.searchParams.get('level') === level;
+};
+const leDrawnIds = () => [...document.querySelectorAll('#pv-canvas g.element[data-id] .body')].map((body) => body.closest('g.element').dataset.id).sort();
+const leHeldIds = () => [...window.spare.elements.keys()].sort();
+const leOpen = new Set();
+const leFetches = /\/(area|record\/[^/]+|filled\/[^/]+|shape\/[^/]+)(\?|$)/;
+const leStarted = (request) => {
+  if (leFetches.test(request.url())) leOpen.add(request);
+};
+const leEnded = (request) => leOpen.delete(request);
+// The page has nothing more of the model's to fetch, and has applied what it has: seen three times in a row.
+const leSettled = async () => {
+  let quiet = 0;
+  for (let tries = 0; tries < 400 && quiet < 3; tries += 1) {
+    await ben.evaluate(() => new Promise((done) => requestAnimationFrame(() => setTimeout(done, 20))));
+    quiet = leOpen.size === 0 ? quiet + 1 : 0;
+  }
+  if (quiet < 3) throw new Error('FAILED: the page never stopped fetching pieces');
+  await ben.waitForFunction(() => window.spare.pending.length === 0 && [...window.spare.applying.values()].every((seqs) => seqs.size === 0));
+};
+const leAtLevel = async (level) => {
+  await ben.click(`#browser [data-act="view"][data-a="l${level}"]`);
+  await ben.waitForFunction((want) => window.spare.level === want && window.spare.elements.size > 0 && document.querySelector('#pv-canvas g.element .body'), level);
+  await leSettled();
+};
+// What the page holds and draws, and then, once the held answer has come and the page is still, again.
+const leSame = async (before, words) => {
+  const held = await ben.evaluate(leHeldIds);
+  const drawn = await ben.evaluate(leDrawnIds);
+  const lost = (want, got) => want.filter((id) => !got.includes(id));
+  if (JSON.stringify(held) !== JSON.stringify(before.held) || lost(before.drawn, drawn).length) {
+    console.log(`      gone: ${lost(before.held, held)}; no longer drawn: ${lost(before.drawn, drawn)}; arrived: ${lost(held, before.held)}`);
+  }
+  check(JSON.stringify(held) === JSON.stringify(before.held) && lost(before.drawn, drawn).length === 0, words(before));
+};
+
+ben.on('request', leStarted);
+ben.on('requestfinished', leEnded);
+ben.on('requestfailed', leEnded);
+let leRoute = null;
+let leFirst = true;
+let leLetThrough = null;
+let leHeld = null;
+// The first ask for the architecture model's Level 2 is held on its way; any other goes through.
+const leHold = async () => {
+  leFirst = true;
+  leHeld = new Promise((held) => {
+    leLetThrough = held;
+  });
+  await ben.route(leArea, (route) => {
+    if (!leFirst) return route.continue();
+    leFirst = false;
+    return leLetThrough(route);
+  });
+};
+// Lets the held ask go, waits for its very answer to come to the page, then for the page to be still.
+const leRelease = async () => {
+  const route = leRoute;
+  leRoute = null;
+  const answer = ben.waitForResponse(leIsArea('arch-model', '2'));
+  await route.continue();
+  await answer;
+  await leSettled();
+};
+try {
+  await ben.keyboard.press('Escape');
+  await leAtLevel('2');
+  await leAtLevel('1');
+
+  // A level the page has left.
+  await leHold();
+  await ben.click('#browser [data-act="view"][data-a="l2"]');
+  leRoute = await leHeld;
+  leOpen.delete(leRoute.request()); // held on purpose: the page is not "still fetching" for it
+  await ben.waitForFunction(() => window.spare.level === '2');
+  const leLevelOne = ben.waitForResponse(leIsArea('arch-model', '1'));
+  await ben.click('#browser [data-act="view"][data-a="l1"]');
+  const leLevelOnePieces = Object.keys((await (await leLevelOne).json()).pieces);
+  // Every piece the Level 1 answer lists is held and drawn before the held answer is let through.
+  await ben.waitForFunction((ids) => window.spare.level === '1' && ids.every((id) => window.spare.elements.has(id)), leLevelOnePieces);
+  await leSettled();
+  const leAtOne = { held: await ben.evaluate(leHeldIds), drawn: await ben.evaluate(leDrawnIds) };
+  pass(`Ben's page is back on Level 1 with ${leAtOne.drawn.length} pieces drawn, while the answer for Level 2 is still on its way`);
+  await leRelease();
+  await leSame(leAtOne, (before) => `the answer for Level 2, coming after Ben's page is back on Level 1, takes none of its ${before.held.length} pieces away, and the ${before.drawn.length} drawn are still drawn`);
+  await ben.unroute(leArea);
+
+  // A model the page has left, at a level the page shows still.
+  await leHold();
+  await ben.click('#browser [data-act="view"][data-a="l2"]');
+  leRoute = await leHeld;
+  leOpen.delete(leRoute.request()); // held on purpose: the page is not "still fetching" for it
+  const leInteriors = ben.waitForResponse(leIsArea('interiors-model', '2'));
+  await ben.click('#browser [data-act="stackmodel"][data-a="interiors-model"]');
+  const leInteriorsPieces = Object.keys((await (await leInteriors).json()).pieces);
+  await ben.waitForFunction((ids) => window.spare.model?.id === 'interiors-model' && ids.length > 0 && ids.every((id) => window.spare.elements.has(id)), leInteriorsPieces);
+  await leSettled();
+  const leInInteriors = { held: await ben.evaluate(leHeldIds), drawn: await ben.evaluate(leDrawnIds) };
+  pass(`Ben's page shows the interiors model's ${leInteriorsPieces.length} pieces on Level 2, while the architecture model's answer is still on its way`);
+  await leRelease();
+  await leSame(leInInteriors, (before) => `the answer of the architecture model, coming after Ben's page has opened the interiors model, takes none of its ${before.held.length} pieces away and adds none of its own`);
+  await ben.unroute(leArea);
+  // Ben's page is where it was.
+  await ben.click('#browser [data-act="stackmodel"][data-a="arch-model"]');
+  await ben.waitForFunction(() => window.spare.model?.id === 'arch-model');
+  await leAtLevel('2');
+} finally {
+  // A held ask is never left held, whatever failed.
+  if (leRoute) await leRoute.continue().catch(() => {});
+  await ben.unroute(leArea).catch(() => {});
+  ben.off('request', leStarted);
+  ben.off('requestfinished', leEnded);
+  ben.off('requestfailed', leEnded);
+}
+}
+
+console.log('\n   A wall filled before a wall that meets it comes');
+// A layered wall is built from the server's filling of its recipe, which holds its joints with the
+// walls it meets, and every entry that may change where walls meet has each wall a page holds filled
+// again. A page asks for a new wall's record and filling after the entry that makes it, and holds it
+// only once both have come: an entry applied meanwhile found it not yet held, so a wall that came to
+// meet its end left it as it was filled before (the rooms across levels section, on the kernel
+// engine: Anna's page kept RA-S as filled before RA-E met its end, and its body differed from the
+// server's). Here the server answers Anna's page's first ask for the filling of Ben's new wall SF-A
+// at once, and the answer is held while Ben draws SF-B to meet SF-A's end and her page applies that
+// entry. When the held answer comes, her page must fill SF-A again and build it as the server does,
+// with its joint at SF-B.
+{
+const sfShape = '/api/projects/example-1/models/arch-model/shape/SF-A?lod=0';
+const sfWithin = (promise, ms, label) =>
+  new Promise((done, failed) => {
+    const timer = setTimeout(() => failed(new Error(`FAILED: ${label}`)), ms);
+    promise.finally(() => clearTimeout(timer)).then(done, failed);
+  });
+let sfAsks = 0;
+let sfHeldHead = null;
+let sfSawAsk;
+const sfAsked = new Promise((saw) => {
+  sfSawAsk = saw;
+});
+let sfLetGo;
+const sfHeld = new Promise((go) => {
+  sfLetGo = go;
+});
+// The first ask is answered by the server at once, and the answer held; any later ask goes through.
+const sfHold = async (route) => {
+  sfAsks += 1;
+  if (sfAsks > 1) return route.continue();
+  const response = await route.fetch();
+  sfHeldHead = (await response.json()).head;
+  sfSawAsk();
+  await sfHeld;
+  return route.fulfill({ response });
+};
+for (const page of [anna, ben]) {
+  await page.keyboard.press('Escape');
+  await page.click('#browser [data-act="view"][data-a="l2"]');
+  await page.waitForSelector('#pv-canvas g.element[data-id="W-205"]');
+}
+await anna.route('**/filled/SF-A', sfHold);
+const sfDraw = (element, start, end) =>
+  ben.evaluate(
+    ([id, from, to]) => window.spare.edit('wall.draw', { element: id, type: 'wall-concrete-200', level: '2', start: from, end: to, height: '2700 mm' }),
+    [element, start, end],
+  );
+const sfSeqOnBen = (element) =>
+  ben.waitForFunction((id) => window.spare.elements.get(id)?.seq, element).then((handle) => handle.jsonValue());
+await sfDraw('SF-A', ['30000', '26000'], ['34000', '26000']);
+const sfA = await sfSeqOnBen('SF-A');
+await sfWithin(sfAsked, 30000, "Ben draws SF-A: Anna's page asks for its filling, and the server's answer is held");
+pass(`Ben draws SF-A (entry ${sfA}): the server fills it for Anna's page at entry ${sfHeldHead}, and that answer is held`);
+await sfDraw('SF-B', ['34000', '26000'], ['34000', '29000']);
+const sfB = await sfSeqOnBen('SF-B');
+await anna.waitForFunction((seq) => window.spare.head >= seq, sfB);
+const sfWhile = await anna.evaluate(() => window.spare.elements.has('SF-A'));
+check(
+  sfHeldHead < sfB && !sfWhile,
+  `Ben draws SF-B to meet SF-A's end (entry ${sfB}), and Anna's page applies it while SF-A's filling, from entry ${sfHeldHead}, is held (her page holds SF-A: ${sfWhile})`,
+);
+sfLetGo();
+// Every entry applied, and SF-A built from a filling no ask is still out for.
+await anna.waitForFunction(() => [...window.spare.applying.values()].every((seqs) => seqs.size === 0));
+await anna.waitForFunction(() => {
+  const piece = window.spare.elements.get('SF-A');
+  return piece?.shape && !piece.stale && !piece.filling;
+});
+const sfFilled = await anna.evaluate(() => window.spare.elements.get('SF-A').fill?.head);
+check(
+  sfFilled >= sfB,
+  `when the held answer comes, Anna's page fills SF-A again: it is built from the server's filling at entry ${sfFilled}, SF-B's entry ${sfB} or later (asks for its filling: ${sfAsks})`,
+);
+// The server's body of SF-A, once it has built it with its joint at SF-B, is the one her page built.
+const sfBody = () => anna.evaluate(() => window.spare.elements.get('SF-A')?.shape?.body);
+const sfServer = () => anna.evaluate((url) => fetch(url).then((r) => (r.ok ? r.json() : null)), sfShape);
+let sfSame = null;
+for (let tries = 0; tries < 80 && !sfSame?.same; tries += 1) {
+  const [here, stored] = [await sfBody(), await sfServer()];
+  const server = stored?.built?.result?.shape;
+  sfSame = { same: Boolean(here) && here === server?.body, here, server: server?.body, serverBounds: server?.bounds };
+  if (!sfSame.same) await anna.waitForTimeout(100);
+}
+const sfBounds = await anna.evaluate(() => window.spare.elements.get('SF-A')?.shape?.bounds);
+check(
+  sfSame.same,
+  `Anna's page builds SF-A as the server does, its joint at SF-B included${sfSame.same ? '' : ` (here ${sfSame.here}, ${JSON.stringify(sfBounds)}; server ${sfSame.server}, ${JSON.stringify(sfSame.serverBounds)})`}`,
+);
+await anna.unroute('**/filled/SF-A', sfHold);
+
+// A room is filled again by any entry that changes something other than rooms: the rooms tool's
+// own choice, noted through the same notes. Ben places room SF-R between the two walls, open on
+// two sides; Anna's page's first ask for its filling is answered at once and held while Ben draws
+// two room separation lines, SF-L1 and SF-L2, to close it, and her page applies both entries. A
+// separation line is no wall, no type and no level, so only the rooms tool asks for the room
+// again. When the held answer, the open room, comes, her page must fill the room again and tag it
+// with the server's area.
+const sfRoomUrl = '/api/projects/example-1/models/arch-model/filled/SF-R';
+const sfRoomTag = (part) => `#pv-canvas g.room-tag[data-room-tag="SF-R"] text.${part}`;
+let sfRoomAsks = 0;
+let sfRoomHeld = null;
+let sfRoomSawAsk;
+const sfRoomAsked = new Promise((saw) => {
+  sfRoomSawAsk = saw;
+});
+let sfRoomLetGo;
+const sfRoomHolding = new Promise((go) => {
+  sfRoomLetGo = go;
+});
+const sfRoomHold = async (route) => {
+  sfRoomAsks += 1;
+  if (sfRoomAsks > 1) return route.continue();
+  const response = await route.fetch();
+  sfRoomHeld = await response.json();
+  sfRoomSawAsk();
+  await sfRoomHolding;
+  return route.fulfill({ response });
+};
+await anna.route('**/filled/SF-R', sfRoomHold);
+await ben.evaluate(() =>
+  window.spare.edit('room.place', { element: 'SF-R', name: 'Held room', number: 'H1', level: '2', at: ['32000', '27500'], height: '2700 mm' }),
+);
+const sfR = await sfSeqOnBen('SF-R');
+await sfWithin(sfRoomAsked, 30000, "Ben places room SF-R: Anna's page asks for its filling, and the server's answer is held");
+check(
+  sfRoomHeld?.room?.state === 'not enclosed',
+  `Ben places room SF-R (entry ${sfR}) between SF-A and SF-B: the server fills it for Anna's page at entry ${sfRoomHeld?.head}, ${sfRoomHeld?.room?.state}, and that answer is held`,
+);
+await ben.evaluate(() => {
+  window.spare.edit('roomline.draw', { element: 'SF-L1', from: ['34000 mm', '29000 mm'], to: ['30000 mm', '29000 mm'], level: '2' });
+  window.spare.edit('roomline.draw', { element: 'SF-L2', from: ['30000 mm', '29000 mm'], to: ['30000 mm', '26000 mm'], level: '2' });
+});
+const sfD = await sfSeqOnBen('SF-L2');
+await anna.waitForFunction((seq) => window.spare.head >= seq, sfD);
+const sfRoomWhile = await anna.evaluate(() => window.spare.elements.has('SF-R'));
+check(
+  sfRoomHeld.head < sfD && !sfRoomWhile,
+  `Ben draws separation lines SF-L1 and SF-L2 to close the room (entry ${sfD}), and Anna's page applies them while the room's filling, from entry ${sfRoomHeld.head}, is held (her page holds SF-R: ${sfRoomWhile})`,
+);
+sfRoomLetGo();
+await anna.waitForFunction(() => [...window.spare.applying.values()].every((seqs) => seqs.size === 0));
+await anna.waitForFunction(() => {
+  const piece = window.spare.elements.get('SF-R');
+  return piece?.fill && !piece.stale && !piece.filling;
+});
+const sfRoomFilled = await anna.evaluate(() => window.spare.elements.get('SF-R').fill?.head);
+check(
+  sfRoomFilled >= sfD,
+  `when the held answer comes, Anna's page fills the room again: from the server's filling at entry ${sfRoomFilled}, SF-L2's entry ${sfD} or later (asks for its filling: ${sfRoomAsks})`,
+);
+const sfRoomClosed = await until(
+  () => anna.evaluate((url) => fetch(url).then((r) => r.json()), sfRoomUrl),
+  (view) => view.room?.state === 'enclosed',
+  'the server finds room SF-R enclosed by the walls and the separation lines',
+);
+for (const page of [anna, ben]) {
+  await page.waitForFunction(([selector, want]) => document.querySelector(selector)?.textContent === want, [sfRoomTag('room-area'), sfRoomClosed.room.area]);
+}
+pass(`both browsers tag room SF-R enclosed, with the server's ${sfRoomClosed.room.area}`);
+await anna.unroute('**/filled/SF-R', sfRoomHold);
+await ben.waitForTimeout(1500);
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  const mismatched = await page.evaluate(() => window.spare.mismatches);
+  if (mismatched.length) console.log(`      bodies that differ on ${name}'s page: ${JSON.stringify(mismatched).slice(0, 4000)}`);
+  check(mismatched.length === 0, `every body ${name}'s page built, the walls', the lines' and the room's included, matches the server's`);
+}
+await ben.evaluate(() => {
+  window.spare.edit('room.delete', { element: 'SF-R' });
+  for (const line of ['SF-L2', 'SF-L1']) window.spare.edit('roomline.delete', { element: line });
+  for (const wall of ['SF-B', 'SF-A']) window.spare.edit('element.delete', { element: wall });
+});
+const sfGone = () => ['SF-A', 'SF-B', 'SF-L1', 'SF-L2', 'SF-R'].every((id) => !window.spare.elements.has(id));
+for (const page of [anna, ben]) await page.waitForFunction(sfGone);
+pass('Ben deletes the room, the lines and the walls, and both pages let them go');
+}
+
+console.log('\n   Fill patterns, drafting and model');
+// The project's table of fill patterns, in a dialog and in the tools that name one. Anna opens Manage,
+// Fill patterns: the dialog lists the server's table, drafting and model patterns apart, each with
+// the swatch the server drew; Ben's page lists the same. The Filled Region tool offers the drafting
+// patterns only (the standard set's solid fill, diagonal hatches and crosshatch among them, never a
+// model pattern such as brick courses); Anna draws a region in crosshatch and changes it to the solid
+// fill, and Ben and the server hold each. A model pattern for a region is refused in the server's
+// words and changes nothing, and so is one for a cut in a view's graphics rules, whose controls
+// offer the drafting patterns too. On a server with the geometry kernel both browsers draw the
+// crosshatch as lines and the solid fill as a filled shape.
+const fpKernel = process.env.STACK_GEOMETRY === 'kernel';
+const fpLeaf = (name) => `#browser [data-act="stackview"]:has(span:text-is("${name}"))`;
+for (const page of [anna, ben]) {
+  await page.click('#b-disc');
+  await page.click('#disc-menu [data-a="architecture"]');
+}
+await anna.click(fpLeaf('Level 1 plan'));
+await ben.click(fpLeaf('Level 1 plan'));
+const fpViews = await asAnna('views');
+const fpView = fpViews.find((v) => v.name === 'Level 1 plan').id;
+await anna.waitForFunction((view) => window.spare.openView === view && window.spare.detail?.listing, fpView);
+await ben.waitForFunction((view) => window.spare.openView === view && window.spare.detail?.listing, fpView);
+
+// The table, from the server.
+const fpTable = await asAnna('fill-patterns');
+const fpDrafting = fpTable.filter((p) => p.kind === 'drafting').map((p) => p.name).sort();
+const fpModel = fpTable.filter((p) => p.kind === 'model').map((p) => p.name);
+check(
+  ['solid', 'diagonal', 'crosshatch', 'concrete', 'earth', 'insulation'].every((name) => fpDrafting.includes(name)),
+  `the server's drafting patterns hold the solid fill, the hatches, concrete, earth and insulation (${fpDrafting.length} in all)`,
+);
+check(
+  ['brick running', 'block running', 'tile 300', 'tile 600'].every((name) => fpModel.includes(name)),
+  `and its model patterns hold the brick and block courses and the tiles (${fpModel.length} in all)`,
+);
+check(
+  fpTable.every((p) => p.swatch.startsWith('<svg') && p.swatch.includes('data-role=')),
+  'every pattern comes with a swatch the server drew, with something in it',
+);
+
+// The dialog, in both browsers.
+for (const page of [anna, ben]) {
+  await page.locator('#ribbon [role="tab"]', { hasText: 'Manage' }).click();
+  await page.locator('#ribbon [data-act="stackfills"]').click();
+  await page.waitForSelector(`${manager} [data-fill-table="model"] [data-fill="brick running"]`);
+  const rows = await page.evaluate(() =>
+    [...document.querySelectorAll('#stack-manage tr[data-fill]')].map((row) => ({
+      name: row.dataset.fill,
+      kind: row.dataset.fillKind,
+      swatch: Boolean(row.querySelector('[data-fill-swatch] svg')),
+    })),
+  );
+  check(
+    rows.length === fpTable.length && rows.every((row) => fpTable.some((p) => p.name === row.name && p.kind === row.kind) && row.swatch),
+    `the Fill patterns dialog lists the server's ${fpTable.length} patterns, each in its own kind's table with its swatch`,
+  );
+  check(
+    (await page.locator(`${manager} [data-fill-table="drafting"] [data-fill="brick running"]`).count()) === 0 &&
+      (await page.locator(`${manager} [data-fill-table="model"] [data-fill="concrete"]`).count()) === 0,
+    'a drafting pattern is not in the model table, nor a model pattern in the drafting one',
+  );
+  await page.locator('#dlg .dlg-f [data-act="dgclose"]').click();
+  await page.waitForSelector('#dlg', { state: 'hidden' });
+}
+
+// The Filled Region tool offers the drafting patterns.
+await anna.locator('#ribbon [role="tab"]', { hasText: 'Annotate' }).click();
+await anna.locator('#ribbon [data-act="dtool"][data-a="architecture:detail-region"]').first().click();
+await anna.waitForFunction(() => S.tool === 'detail-region');
+const fpSelect = '#pv-side select[data-key="detail-region-pattern"]';
+await anna.waitForFunction((sel) => document.querySelector(`${sel} option`), fpSelect);
+const fpOffered = await anna.locator(`${fpSelect} option`).evaluateAll((options) => options.map((o) => o.value));
+check(
+  JSON.stringify([...fpOffered].sort()) === JSON.stringify(fpDrafting),
+  `the tool offers exactly the server's drafting patterns: ${fpOffered.length} of them, no brick course or tile`,
+);
+await anna.locator(fpSelect).selectOption('crosshatch');
+for (const [x, y] of [[12000, 9000], [14000, 9000], [14000, 10000], [12000, 10000]]) await clickModel(anna, x, y);
+await anna.waitForSelector('#pv-side [data-detail-corners]:has-text("4 picked")');
+await anna.keyboard.press('Enter');
+const fpDetail = () => asAnna(`views/${fpView}/detail`);
+const fpRegion = await until(
+  async () => (await fpDetail()).regions.find((r) => r.pattern === 'crosshatch'),
+  (found) => found,
+  'the server lists the crosshatch region',
+);
+await ben.waitForFunction(
+  (id) => window.spare.detail?.listing?.regions?.some((r) => r.id === id && r.pattern === 'crosshatch'),
+  fpRegion.id,
+);
+pass(`Anna draws region ${fpRegion.id} in crosshatch: the server lists it and Ben's page holds it`);
+if (fpKernel) {
+  for (const page of [anna, ben]) {
+    await page.waitForSelector(`#pv-canvas g.drawn path[data-element="${fpRegion.id}"][data-role="pattern"]`, { state: 'attached' });
+  }
+  pass('both browsers draw the crosshatch as pattern lines');
+}
+
+// She picks it by its edge and changes it to the solid fill.
+await anna.evaluate(() => ACT.seltool());
+await anna.waitForFunction(() => S.tool === 'select');
+await anna.waitForSelector(`#pv-canvas g.dtl.own[data-detail="${fpRegion.id}"]`, { state: 'attached' });
+const fpAt = await onPlan(anna, 13000, 9000);
+await anna.mouse.click(fpAt.x, fpAt.y);
+await anna.waitForFunction((want) => S.sel === want, fpRegion.id);
+await anna.locator('#pv-side select[data-key="detail-region-own-pattern"]').selectOption('solid');
+await ben.waitForFunction(
+  (id) => window.spare.detail?.listing?.regions?.some((r) => r.id === id && r.pattern === 'solid'),
+  fpRegion.id,
+);
+check(
+  (await fpDetail()).regions.find((r) => r.id === fpRegion.id).pattern === 'solid',
+  "the region is the solid fill: Ben's page and the server hold it",
+);
+if (fpKernel) {
+  for (const page of [anna, ben]) {
+    await page.waitForSelector(`#pv-canvas g.drawn path[data-element="${fpRegion.id}"][data-role="fill"]`, { state: 'attached' });
+    await page.waitForSelector(`#pv-canvas g.drawn path[data-element="${fpRegion.id}"][data-role="pattern"]`, { state: 'detached' });
+  }
+  pass('both browsers draw it as a filled shape, and its pattern lines are gone');
+}
+
+// A model pattern is not a region's: refused in the server's words, the region as it was.
+await anna.evaluate(
+  (id) => window.spare.edit('detail.region.fill', { region: id, pattern: 'brick running', colour: '#000000' }),
+  fpRegion.id,
+);
+await anna.waitForFunction(() => /is a model pattern: a region takes a drafting one/.test(document.getElementById('toast-m').textContent));
+check(
+  (await fpDetail()).regions.find((r) => r.id === fpRegion.id).pattern === 'solid',
+  "a brick pattern for the region is refused in the server's words and the region is still solid",
+);
+
+// And not a cut's, in a view's graphics rules, whose controls offer the drafting patterns.
+await anna.click('#browser [data-act="stackviewgraphics"]');
+await anna.waitForSelector('#stack-manage [data-key="gfx-category"]');
+await anna.locator('#stack-manage [data-key="gfx-category"]').selectOption('100');
+await anna.waitForSelector('#stack-manage [data-key="gfx-fill"]');
+const fpGfx = await anna.locator('#stack-manage [data-key="gfx-fill"] option').evaluateAll((options) => options.map((o) => o.value).filter((v) => v));
+check(
+  JSON.stringify([...fpGfx].sort()) === JSON.stringify(fpDrafting),
+  'the graphics rules offer a cut the same drafting patterns, the solid fill among them',
+);
+await anna.locator('#dlg .dlg-f [data-act="dgclose"]').click();
+await anna.waitForSelector('#dlg', { state: 'hidden' });
+await anna.evaluate(
+  (view) => window.spare.edit('view.graphics.set', { view, category: 100, edge: 'cut', style: { fill: { pattern: 'brick running', colour: [0, 0, 0] } } }),
+  fpView,
+);
+await anna.waitForFunction(() => /is a model pattern: a cut takes a drafting one/.test(document.getElementById('toast-m').textContent));
+const fpRules = await asAnna(`views/${fpView}/graphics`);
+check(
+  !fpRules.rules.some((r) => r.category === 100 && r.cut?.fill),
+  "a brick pattern for the walls' cut is refused in the server's words and no rule is made",
+);
+
+// The region goes, and both pages let it go.
+await anna.evaluate((id) => window.spare.edit('detail.region.delete', { region: id }), fpRegion.id);
+await ben.waitForFunction((id) => !window.spare.detail?.listing?.regions?.some((r) => r.id === id), fpRegion.id);
+pass("Anna deletes the region and Ben's page lets it go");
+
+console.log('\n   The whole model in 3D');
+// The 3D view draws every level of the model, wherever it stands, not only the plan's level inside the
+// plan's box (piece A118, core/view3d/feeders/model.js): the server's rows by cell and its displays by hash,
+// each element at its level's height, fitted to the model, kept right from the log. A page that has never
+// opened 3D opens it here, so the whole model comes as it does for a person; the plan's level stays the
+// level feeder's (built here, ahead of the log) and an element changes hands without moving.
+{
+const wm = await signIn('anna');
+const wmErrors = [];
+wm.on('console', (message) => {
+  if (message.type() === 'error' && /3D view/.test(message.text())) wmErrors.push(message.text());
+});
+const wmBase = await wm.evaluate(() => `/api/projects/${window.spare.project}/models/${window.spare.model.id}`);
+const wmJson = (path) => wm.evaluate((url) => fetch(url).then((r) => r.json()), `${wmBase}/${path}`);
+const wmStats = () => wm.evaluate(() => window.spare.three.stats());
+const wmMine = () => wm.evaluate(() => window.spare.three?.stats().feeders.model ?? null);
+const wmSettled = () =>
+  wm.waitForFunction(() => {
+    const model = window.spare.three?.stats().feeders.model;
+    return model?.settled && model.elements > 0;
+  }, null, { timeout: 90000 });
+// Where element `id` is in the view: the lowest point of its box in the view's axes (y up, in mm), worked
+// out from the batch, the item's matrix and the group's offset; null when the view does not hold it.
+const wmWhere = (id) =>
+  wm.evaluate(async (element) => {
+    const THREE = await import('three');
+    const { store } = window.spare.three;
+    const slot = store.slots(element)[0];
+    if (!slot) return null;
+    const box = new THREE.Box3();
+    slot.mesh.getBoundingBoxAt(slot.geometry, box);
+    const matrix = new THREE.Matrix4();
+    slot.mesh.getMatrixAt(slot.instance, matrix);
+    box.applyMatrix4(matrix);
+    const at = store.group.position;
+    return { x: box.min.x + at.x, y: box.min.y + at.y, z: box.min.z + at.z };
+  }, id);
+const wmOwner = (id) => wm.evaluate((element) => window.spare.three.store.ownerOf(element), id);
+// What the canvas shows that is not its background, as a box in pixels, once the view has stopped drawing.
+const wmShown = async () => {
+  let frames = (await wmStats()).frames;
+  for (let tries = 0; tries < 50; tries += 1) {
+    await wm.waitForTimeout(300);
+    const now = (await wmStats()).frames;
+    if (now === frames) break;
+    frames = now;
+  }
+  await wm.waitForFunction(() => document.getElementById('toast')?.hidden !== false, null, { timeout: 15000 });
+  const png = (await wm.locator('#iso-canvas canvas').screenshot()).toString('base64');
+  return wm.evaluate(async (data) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${data}`;
+    await image.decode();
+    const flat = document.createElement('canvas');
+    flat.width = image.width;
+    flat.height = image.height;
+    const context = flat.getContext('2d');
+    context.drawImage(image, 0, 0);
+    const { data: pixels } = context.getImageData(0, 0, flat.width, flat.height);
+    const edge = 4;
+    const ref = (edge * flat.width + edge) * 4;
+    const apart = (i) => Math.abs(pixels[i] - pixels[ref]) + Math.abs(pixels[i + 1] - pixels[ref + 1]) + Math.abs(pixels[i + 2] - pixels[ref + 2]) > 24;
+    const found = { left: flat.width, right: -1, top: flat.height, bottom: -1, width: flat.width, height: flat.height };
+    for (let y = edge; y < flat.height - edge; y += 1) {
+      for (let x = edge; x < flat.width - edge; x += 1) {
+        if (!apart((y * flat.width + x) * 4)) continue;
+        found.left = Math.min(found.left, x);
+        found.right = Math.max(found.right, x);
+        found.top = Math.min(found.top, y);
+        found.bottom = Math.max(found.bottom, y);
+      }
+    }
+    return found;
+  }, png);
+};
+const wmFramed = (shown) =>
+  shown.right >= 0 && shown.left >= 8 && shown.top >= 8 && shown.right <= shown.width - 8 && shown.bottom <= shown.height - 8 &&
+  Math.max((shown.right - shown.left) / shown.width, (shown.bottom - shown.top) / shown.height) >= 0.3;
+const wmLevels = Object.fromEntries((await wmJson('levels')).map((level) => [level.id, Number(level.elevation.split(':').pop()) / 6400]));
+
+// The whole model opens, from the first frame the view is shown.
+await wm.click('#browser [data-act="go"][data-a="3d"]');
+await wm.waitForSelector('#iso-canvas canvas');
+await wmSettled();
+const wmOpened = await wmMine();
+check(wmOpened.failed === 0 && !wmOpened.error, `the 3D view opens the whole model: ${wmOpened.cells} cells in ${wmOpened.groups} groups, ${wmOpened.elements_listed} elements listed, ${wmOpened.displays_fetched} displays fetched in ${wmOpened.requests} requests, nothing failed`);
+check(wmOpened.first_piece !== null && wmOpened.done !== null && wmOpened.first_piece <= wmOpened.done, `its first element was in ${Math.round(wmOpened.first_piece)} ms and the last in ${Math.round(wmOpened.done)} ms`);
+check(wmOpened.displays_fetched <= wmOpened.elements_listed, 'and a display that elements share is fetched once');
+// Everything the server lists is drawn, except what is not drawn in 3D: a room, a grid or reference plane, a
+// workshop part, and what has no triangles.
+const wmListed = await wm.evaluate(async (base) => {
+  const { cells } = await (await fetch(`${base}/cells/occupied`)).json();
+  const listed = [];
+  for (let at = 0; at < cells.length; at += 256) {
+    const group = cells.slice(at, at + 256).map(([x, y]) => `${x}:${y}`).join(',');
+    listed.push(...(await (await fetch(`${base}/cells?cells=${group}`)).json()).elements);
+  }
+  return listed;
+}, wmBase);
+const wmAbsent = await wm.evaluate(async ({ listed, base }) => {
+  const { late } = await import('/core/late.js');
+  const { store } = window.spare.three;
+  const absent = [];
+  for (const element of listed) {
+    if (store.has(element.id) || late.isRoom(element) || late.isDatum(element) || late.isWorkshop(element)) continue;
+    const display = await (await fetch(`${base}/displays/${element.displays[0].id}`)).json();
+    if (display.mesh?.indices?.length > 0) absent.push(`${element.id} (${element.kind})`);
+  }
+  return absent;
+}, { listed: wmListed, base: wmBase });
+check(wmListed.length >= 20 && wmAbsent.length === 0, `every one of the ${wmListed.length} elements the server lists is drawn, bar those that are not drawn in 3D${wmAbsent.length ? `; missing: ${wmAbsent.slice(0, 8).join(', ')}` : ''}`);
+check(new Set(wmListed.map((element) => element.level)).size >= 2, 'on two levels or more');
+check(wmErrors.length === 0, `and the view reported nothing wrong (${wmErrors.join('; ')})`);
+
+// Each at its level's height; the plan's level is the level feeder's and the rest the model feeder's, and a
+// level that is left changes hands without a wall moving.
+const wmLow = (await wmWhere('W-101'))?.y;
+const wmHigh = (await wmWhere('W-201'))?.y;
+check(Math.abs(wmLow - wmLevels['1']) < 1 && Math.abs(wmHigh - wmLevels['2']) < 1 && wmHigh > wmLow, `W-101 stands at Level 1's height, ${wmLow} mm, and W-201 at Level 2's, ${wmHigh} mm`);
+const wmHeld = [await wmOwner('W-101'), await wmOwner('W-201')];
+check(wmHeld[0] === 'level' && wmHeld[1] === 'model', `with the plan on Level 1, its wall W-101 is held by the level (${wmHeld[0]}) and the wall above it, W-201, by the model (${wmHeld[1]})`);
+const wmBefore = [await wmWhere('W-101'), await wmWhere('W-201')];
+await wm.click('#browser [data-act="view"][data-a="l2"]');
+await wm.waitForSelector('#pv-canvas g.element[data-id="W-201"]');
+await wm.click('#browser [data-act="go"][data-a="3d"]');
+await wm.waitForFunction(() => window.spare.three.store.ownerOf('W-201') === 'level' && window.spare.three.store.ownerOf('W-101') === 'model');
+const wmAfter = [await wmWhere('W-101'), await wmWhere('W-201')];
+check(JSON.stringify(wmBefore) === JSON.stringify(wmAfter), 'with the plan on Level 2 the two have changed hands, and neither has moved');
+
+// The view is fitted to the model: all of it in view, none cut off at an edge. Turned by the person it stays
+// theirs; the button puts it back.
+const wmFirst = await wmShown();
+check(wmFramed(wmFirst), `the view is fitted to the whole model: it spans x ${wmFirst.left} to ${wmFirst.right} of ${wmFirst.width}, y ${wmFirst.top} to ${wmFirst.bottom} of ${wmFirst.height}, clear of the edges`);
+await wm.locator('#iso-canvas canvas').hover();
+await wm.mouse.wheel(0, -600);
+const wmZoomed = await wmShown();
+check(wmZoomed.right - wmZoomed.left > wmFirst.right - wmFirst.left + 40, 'a person who zooms in is not fitted again by what arrives');
+await wm.click('#iso-fit');
+const wmFitted = await wmShown();
+check(wmFramed(wmFitted) && Math.abs(wmFitted.left - wmFirst.left) <= 12 && Math.abs(wmFitted.right - wmFirst.right) <= 12 && Math.abs(wmFitted.top - wmFirst.top) <= 12 && Math.abs(wmFitted.bottom - wmFirst.bottom) <= 12, '"Fit the model" puts it back as it was fitted');
+
+// Another person's changes, on a level the plan does not show, arrive from the server's builds.
+const wmCount = (await wmMine()).elements;
+await ben.evaluate(() => window.spare.edit('wall.draw', { element: 'WM-1', type: 'wall-concrete-200', level: '2', start: ['41000', '41000'], end: ['45000', '41000'], height: '2700 mm' }));
+await wm.waitForFunction(() => window.spare.three.store.has('WM-1') && window.spare.three.stats().feeders.model.settled, null, { timeout: 30000 });
+const wmNew = await wmWhere('WM-1');
+check(Math.abs(wmNew.y - wmLevels['2']) < 1 && Math.abs(wmNew.x - 41000) < 150, `Ben draws a wall on Level 2 at 41 m, and it is in Anna's 3D view at Level 2's height, ${wmNew.y} mm`);
+check((await wmMine()).elements === wmCount + 1, 'the model feeder holds one element more');
+await ben.evaluate(() => window.spare.edit('element.delete', { element: 'WM-1' }));
+await wm.waitForFunction(() => !window.spare.three.store.has('WM-1'), null, { timeout: 30000 });
+check((await wmMine()).elements === wmCount, 'Ben deletes it, and it leaves the view and the model feeder');
+
+// A level moved moves what stands on it.
+await ben.evaluate(() => {
+  window.spare.edit('level.create', { level: 'WM-L', name: 'Mezzanine', elevation: '9000 mm' });
+  window.spare.edit('wall.draw', { element: 'WM-2', type: 'wall-concrete-200', level: 'WM-L', start: ['41000', '45000'], end: ['45000', '45000'], height: '2700 mm' });
+});
+await wm.waitForFunction(() => window.spare.three.store.has('WM-2'), null, { timeout: 30000 });
+check(Math.abs((await wmWhere('WM-2')).y - 9000) < 1, 'a wall on a new level stands at its height, 9000 mm');
+await ben.evaluate(() => window.spare.edit('level.elevation', { level: 'WM-L', elevation: '9500 mm' }));
+await wm.waitForFunction(async () => {
+  const slot = window.spare.three.store.slots('WM-2')[0];
+  const THREE = await import('three');
+  const box = new THREE.Box3();
+  slot.mesh.getBoundingBoxAt(slot.geometry, box);
+  const matrix = new THREE.Matrix4();
+  slot.mesh.getMatrixAt(slot.instance, matrix);
+  box.applyMatrix4(matrix);
+  return Math.abs(box.min.y + window.spare.three.store.group.position.y - 9500) < 1;
+}, null, { timeout: 30000 });
+pass('Ben moves that level to 9500 mm, and the wall on it follows');
+
+// A model wider than the view used to see (500 m) is fitted whole and not cut off at its far end.
+await ben.evaluate(() => window.spare.edit('wall.draw', { element: 'WM-FAR', type: 'wall-concrete-200', level: '2', start: ['600000', '0'], end: ['604000', '0'], height: '2700 mm' }));
+await wm.waitForFunction(() => window.spare.three.store.has('WM-FAR'), null, { timeout: 30000 });
+await wm.click('#iso-fit');
+const wmWide = await wmShown();
+const wmReach = await wm.evaluate(() => ({ far: window.spare.three.camera.far, near: window.spare.three.camera.near }));
+check(wmFramed(wmWide) && (wmWide.right - wmWide.left) / wmWide.width > 0.5 && wmReach.far > 600000, `a model 600 m wide is fitted whole, its far wall in view (the far plane is ${Math.round(wmReach.far / 1000)} m, the near ${Math.round(wmReach.near / 1000)} m, it spans x ${wmWide.left} to ${wmWide.right} of ${wmWide.width})`);
+
+await ben.evaluate(() => {
+  window.spare.edit('element.delete', { element: 'WM-FAR' });
+  window.spare.edit('element.delete', { element: 'WM-2' });
+  window.spare.edit('level.delete', { level: 'WM-L' });
+});
+await wm.waitForFunction(() => !window.spare.three.store.has('WM-FAR') && !window.spare.three.store.has('WM-2'), null, { timeout: 30000 });
+// The keeper's own checks, in the page against its own server.
+const wmChecks = await wm.evaluate(
+  `(async () => { const { createWhole, cellGroups, paced } = await import('/core/view3d/whole.js'); return (${wholeChecks.toString()})(createWhole, cellGroups, paced); })()`,
+);
+check(wmChecks.length > 25, `the whole model's own checks ran in the page (${wmChecks.length} of them)`);
+for (const { ok, label } of wmChecks) check(ok, `the whole model: ${label}`);
+check(wmErrors.length === 0, 'and nothing went wrong in the 3D view meanwhile');
+await wm.context().close();
+}
 
 
 console.log('\n   Walls joined at an angle with doors and windows');

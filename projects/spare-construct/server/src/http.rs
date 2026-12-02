@@ -241,6 +241,8 @@ fn all_routes(app: Shared) -> Router {
         .merge(crate::report::routes())
         .merge(crate::scene_cells::routes())
         .merge(crate::scene_display::routes())
+        .merge(crate::scene_displays::routes())
+        .merge(crate::scene_occupied::routes())
         .with_state(app)
 }
 
@@ -264,6 +266,10 @@ fn view_routes() -> Router<Shared> {
         .route(
             "/api/projects/{project}/models/{model}/views/{view}/graphics",
             get(graphics),
+        )
+        .route(
+            "/api/projects/{project}/models/{model}/fill-patterns",
+            get(fill_patterns),
         )
         .route(
             "/api/projects/{project}/models/{model}/views/{view}/text",
@@ -809,6 +815,18 @@ async fn views(
     Ok(Json(
         app.service
             .views(&person, &id(&project)?, &id(&model)?)
+            .await?,
+    ))
+}
+
+async fn fill_patterns(
+    State(app): State<Shared>,
+    Me(person): Me,
+    Path((project, model)): Path<(String, String)>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(
+        app.service
+            .fill_patterns(&person, &id(&project)?, &id(&model)?)
             .await?,
     ))
 }

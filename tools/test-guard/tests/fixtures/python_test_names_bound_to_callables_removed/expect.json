@@ -1,0 +1,17 @@
+{
+  "exit": 1,
+  "rules": [
+    "test-removed",
+    "test-removed",
+    "test-removed",
+    "test-removed",
+    "test-removed"
+  ],
+  "says": [
+    "`test_b` is gone",
+    "`test_c` is gone",
+    "`test_d` is gone",
+    "`test_e` is gone",
+    "`test_f` is gone"
+  ]
+}

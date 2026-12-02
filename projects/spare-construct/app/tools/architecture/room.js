@@ -3,7 +3,7 @@
 import { provide } from '../../core/late.js';
 import { register } from '../../core/registry.js';
 import { C, api, levelIdOf, levelOf, modelUrl, say } from '../../core/state.js';
-import { nearestMm, refill, storedMm } from '../../core/shapes.js';
+import { fillAgain, nearestMm, storedMm } from '../../core/shapes.js';
 import { WORDS } from '../../core/channel.js';
 import { STEP_WORDS, UNDOING } from '../../core/undo.js';
 import { paramsFor, refreshSide } from '../../core/parameters.js';
@@ -230,13 +230,15 @@ ACT.stackdelete = () => {
   refresh();
 };
 
-/** Every room of `into` filled and built again when an entry changed something other than rooms: the walls round them may have moved. */
+/**
+ * Every room of `into` filled and built again when an entry changed something other than rooms:
+ * the walls round them may have moved. Noted even with no room held, so a room whose load is
+ * still on its way asks again when it comes (`fillAgain`).
+ */
 function roomsAgain(model, into, entry) {
-  const rooms = [...into].filter(([, piece]) => isRoom(piece.el));
-  if (!rooms.length) return;
-  const own = new Set(rooms.map(([id]) => id));
+  const own = new Set([...into].filter(([, piece]) => isRoom(piece.el)).map(([id]) => id));
   if (!UNDOING.has(entry.cmd) && !entry.changes.some((change) => !own.has(change.piece))) return;
-  for (const [id, piece] of rooms) refill(model, into, id, piece);
+  fillAgain(model, into, entry.seq, isRoom);
 }
 
 // What this tool plugs into the core with (core/registry.js; note A96-tool-architecture.md).

@@ -1,0 +1,3 @@
+[package]
+name = "a"
+# pragma: no cover

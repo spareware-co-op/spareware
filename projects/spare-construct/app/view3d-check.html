@@ -1,13 +1,24 @@
 <!doctype html>
 <!--
-  A check of the 3D view, not part of the app: it draws the same elements with the view as it was
-  before piece A20 (one mesh per element, written out below) and with view3d.js, and prints the
-  draw calls the GPU was asked for, the triangles, the time to build the meshes and how many pixels
-  differ. Then it moves one wall 50 mm, draws both again, and prints the same for that change: the
-  time each took to update, how many matrices the scene store wrote (one), and how many pixels differ
-  (none). A last case puts the block 50 km from zero and compares both views with the block at zero.
-  The shapes are real: built by app/pkg from the seed's recipes. Serve this folder with any
-  static server (for example `python -m http.server` in app/) and open view3d-check.html.
+  A check of the 3D view, not part of the app: it draws the same elements with the reference view
+  (core/view3d/compare.js: the view as the scene store first drew it, an item for every part with
+  corners of its own, nothing shared or joined) and with view3d.js, and prints the draw calls the
+  GPU was asked for, the triangles, the time to build the meshes, what each view holds (`held`: items,
+  corners, indices, bytes) and how many pixels differ. Then it moves one wall 50 mm, draws both again, and
+  prints the same for that change: the time each took to update, how many matrices the scene store wrote,
+  and how many pixels differ. A last case puts the block 50 km from zero and compares both views with the
+  block at zero. The layered cases draw walls of five layers in three materials, which the reference
+  draws part by part and the view joins into one item for each paint. The shapes of the first cases are
+  real: built by app/pkg from the seed's recipes. Serve the repository's root with any static server (for
+  example `python -m http.server` there) and open projects/spare-construct/app/view3d-check.html.
+  The last cases (piece A118) read the same elements as the whole model by cell, from a server of this page's own
+  (core/view3d/whole.js: the cells, then the elements' displays by their hashes, each level at its height), put them in the
+  store as they arrive, and compare the pixels with the same elements put in at once; the store must hold the same items,
+  corners and bytes.
+  The page ends with PASS or FAIL (`window.passed`, `window.failures`, and the page's title): it fails on
+  any pixel that differs, with the library's per-frame sort off in both views (why, in compare.js); each
+  case is also drawn with the sort on, as the page draws: a pixel may then differ from the reference's only where
+  the reference's own picture depends on the order (`sorted.ties`), and the page fails on any other (`sorted.outside`).
 -->
 <html lang="en">
 <head>
@@ -33,6 +44,9 @@
 import * as THREE from 'three';
 import init, { build } from './pkg/construct_shapes.js';
 import { elementMeshes } from './view3d.js';
+import { measure } from './core/view3d/measure.js';
+import { referenceView as before, storeOrder, outsideTies } from './core/view3d/compare.js';
+import { createWhole, pieceFor } from './core/view3d/whole.js';
 
 await init();
 
@@ -94,31 +108,36 @@ function block(n) {
   return all;
 }
 
-// The view before piece A20, as connect.js had it: one mesh per element, placement baked in.
-function before(_three, paints) {
-  const group = new THREE.Group();
-  return { group, update(pieces) {
-    for (const child of group.children) child.geometry.dispose();
-    group.clear();
-    for (const piece of pieces) {
-      if (!piece.shape) continue;
-      const { positions, indices } = piece.shape.displays[0].mesh;
-      const { x, y, z } = piece.el.placement;
-      const points = new Float32Array(positions.length);
-      for (let i = 0; i < positions.length; i += 3) {
-        points[i] = positions[i] + x;
-        points[i + 1] = positions[i + 2] + z;
-        points[i + 2] = positions[i + 1] + y;
-      }
-      const shape = new THREE.BufferGeometry();
-      shape.setAttribute('position', new THREE.BufferAttribute(points, 3));
-      shape.setIndex(indices);
-      const faces = shape.toNonIndexed();
-      faces.computeVertexNormals();
-      shape.dispose();
-      group.add(new THREE.Mesh(faces, paints[piece.el.kind] || paints.other));
+// Walls of several layers, as the server draws layered walls and floors: one box in the shape's
+// bounds, and a display whose parts are the layers, each of a material, side by side across the wall.
+// Corners and faces as a box has them (every triangle wound outward). Plain lists, as the shapes come in JSON.
+const FACES = [0, 3, 1, 0, 2, 3, 4, 7, 6, 4, 5, 7, 0, 5, 4, 0, 1, 5, 2, 7, 3, 2, 6, 7, 0, 6, 2, 0, 4, 6, 1, 7, 5, 1, 3, 7];
+function layeredShape(body, length, layers, height) {
+  const positions = [];
+  const indices = [];
+  const parts = [];
+  let across = 0;
+  layers.forEach(([material, thickness], n) => {
+    for (const z of [0, height]) for (const y of [across, across + thickness]) for (const x of [0, length]) positions.push(x, y, z);
+    indices.push(...FACES.map((i) => i + n * 8));
+    parts.push({ material, outline: [[0, across], [length, across]], triangles: [n * 12, 12] });
+    across += thickness;
+  });
+  return { body, bounds: { min: [0, 0, 0], max: [length, across, height] }, displays: [{ mesh: { positions, indices }, parts }] };
+}
+function layeredBlock(n, backwards = false) {
+  // n by n walls of five layers (two gypsum, a frame, a cavity, a cladding) in three materials: four
+  // shapes (walls of equal length share one), each drawn in two or three paints.
+  const all = [];
+  for (let i = 0; i < n; i += 1) {
+    for (let j = 0; j < n; j += 1) {
+      const length = 4000 + (i % 4) * 500;
+      // The paints are made in the order gypsum, frame, cladding: `backwards` first uses them against the order of their ids.
+      const layers = backwards ? [['cladding', 20], ['frame', 90], ['gypsum', 13], ['gypsum', 6], ['frame', 40]] : [['gypsum', 13], ['frame', 90], ['gypsum', 13], ['cladding', 20], ['gypsum', 6]];
+      all.push({ el: { id: `L-${i}.${j}`, kind: 'wall', level: 1, placement: { x: i * 5000, y: j * 1800, z: 0 } }, shape: layeredShape(`layered-${i % 4}`, length, layers, 2700) });
     }
-  } };
+  }
+  return all;
 }
 
 const W = 480, H = 320;
@@ -138,9 +157,13 @@ function stage(make, label, target) {
   renderer.setSize(W, H);
   renderer.domElement.title = label;
   document.getElementById('views').append(renderer.domElement);
-  const paint = (c) => new THREE.MeshLambertMaterial({ color: new THREE.Color(c), side: THREE.DoubleSide });
+  // As the page makes them (single sided): each view sets what it draws with, so a view that forgot a side shows.
+  const paint = (c) => new THREE.MeshLambertMaterial({ color: new THREE.Color(c) });
   const paints = { wall: paint('#6b6b66'), door: paint('#2f6fb3'), other: paint('#c9c6bd') };
-  const view = make(THREE, paints);
+  // A material's paint for a part of a shape (a layer of a wall); a material with none takes its element's.
+  const layerPaints = { gypsum: paint('#e8e4d8'), frame: paint('#a8855a'), cladding: paint('#4f6b5c') };
+  const partPaint = (material) => layerPaints[material] || null;
+  const view = make(THREE, paints, partPaint);
   scene.add(view.group);
   // Count every draw the GPU is asked for, below three.js.
   const gl = renderer.getContext();
@@ -156,33 +179,57 @@ function stage(make, label, target) {
       multi[name] = (...args) => { draws += 1; return real(...args); };
     }
   }
-  return { renderer, scene, camera, view, multi: !!multi,
-    frame(pieces) {
+  return { renderer, scene, camera, view, multi: !!multi, gl,
+    frame(pieces, sorted = false) {
       const t0 = performance.now();
       view.update(pieces);
       const t1 = performance.now();
+      // The library's per-frame sort is off for the comparison (see core/view3d/compare.js): the order of items
+      // at the same depth is what differs between one item a part and one item a paint.
+      for (const batch of view.group.children) if (batch.isBatchedMesh) batch.sortObjects = sorted;
       draws = 0;
       renderer.render(scene, camera);
       const calls = renderer.info.render.calls;
       const pixels = new Uint8Array(W * H * 4);
       gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-      return { draws, calls, triangles: renderer.info.render.triangles, update_ms: +(t1 - t0).toFixed(2), pixels };
+      return { draws, calls, triangles: renderer.info.render.triangles, update_ms: +(t1 - t0).toFixed(2), pixels, held: held(view, renderer) };
     } };
+}
+// What a view holds for the card: items drawn, and the bytes of every corner and index it sent. The
+// reference view (core/view3d/compare.js) is an item for every part with corners of its own (a position
+// and a direction on each, as the store held them); the store's own counts are read through core/view3d/measure.js.
+function held(view, renderer) {
+  if (view.store) {
+    const m = measure(view.store, renderer);
+    return { items: m.instances, corners: m.vertices, indices: m.indices, bytes: m.vertex_bytes + m.index_bytes };
+  }
+  return view.held();
 }
 function diff(a, b) {
   let differ = 0, most = 0;
+  const where = []; // the first few differing pixels: x, y, and the colour in each (rows count from the bottom, as readPixels gives them)
   for (let i = 0; i < a.length; i += 4) {
     const d = Math.max(Math.abs(a[i] - b[i]), Math.abs(a[i + 1] - b[i + 1]), Math.abs(a[i + 2] - b[i + 2]));
-    if (d > 0) differ += 1;
+    if (d > 0) {
+      differ += 1;
+      if (where.length < 40) where.push([(i / 4) % W, Math.floor(i / 4 / W), [...a.slice(i, i + 3)].join(), [...b.slice(i, i + 3)].join()]);
+    }
     if (d > most) most = d;
   }
-  return { differ, most };
+  return { differ, most, where };
 }
 
 const cases = [
   ['Seeded arch model, level 1 (what the app opens)', archFloor(1), { camera: [-6000, 14000, 20000], look: [6000, 0, 4000] }],
   ['All of Example model 1, both levels, four models', wholeExample(), { camera: [-6000, 14000, 20000], look: [6000, 0, 4000] }],
   ['A block of 10 by 10 floors (800 elements)', block(10), { camera: [-40000, 120000, 200000], look: [70000, 0, 50000] }],
+  // Walls of five layers in three paints (piece A117: the layers of a paint are one item): the view before
+  // the store draws them part by part, the view now draws three items a wall, and the picture must be the same.
+  ['A block of 12 by 12 walls of five layers in three materials (144 walls)', layeredBlock(12), { camera: [-8000, 22000, 34000], look: [32000, 0, 10000] }],
+  ['The same walls put in 20 at a time and their shapes replaced twice', layeredBlock(12), { camera: [-8000, 22000, 34000], look: [32000, 0, 10000] }, { chunk: 20, churn: 2 }],
+  // Walls whose layers first use the paints against the order of their ids: the store holds a batch for each in the order used,
+  // the library draws them by id, and the reference by id: the picture must be the same.
+  ['Walls whose layers first use the paints against the order of their ids', layeredBlock(12, true), { camera: [-8000, 22000, 34000], look: [32000, 0, 10000] }, { chunk: 20, churn: 2 }],
   // The scene store grows its batches and packs their gaps: the same block put in 50 at a time, and every
   // shape replaced three times (a body renamed, so each is stored again and the old one deleted), must
   // still draw as the block does.
@@ -191,28 +238,39 @@ const cases = [
 const lines = [];
 const results = [];
 for (const [label, pieces, target, how = {}] of cases) {
-  const old = stage(before, `${label}: before`, target);
+  // The reference draws its items in the order the store holds the same parts (compare.js), set before each of its frames.
+  const order = { at: () => 0 };
+  const old = stage((three, paints, partPaint) => before(three, paints, partPaint, (id, n) => order.at(id, n)), `${label}: before`, target);
   const now = stage(elementMeshes, `${label}: after`, target);
   for (let n = how.chunk ?? pieces.length; n < pieces.length; n += how.chunk) now.view.update(pieces.slice(0, n));
   for (let round = 0; round < (how.churn ?? 0); round += 1) {
     now.view.update(pieces.map((piece) => ({ ...piece, shape: { ...piece.shape, body: `${piece.shape.body}~${round}` } })));
   }
-  const a = old.frame(pieces);
   const b = now.frame(pieces);
+  order.at = storeOrder(now.view.store);
+  const a = old.frame(pieces);
   const d = diff(a.pixels, b.pixels);
+  const tied = (moving) => {
+    // With the sort on, as the page draws: a pixel may differ only where the reference's own picture depends on the order.
+    const j = outsideTies(moving.off, moving.referenceOn, moving.viewOn, W);
+    return { ties: j.ties, differing: j.differing, outside: j.outside, where: j.where };
+  };
   const r = { label, elements: pieces.length, multi_draw: now.multi,
-    before: { draws: a.draws, calls: a.calls, triangles: a.triangles, update_ms: a.update_ms },
-    after: { draws: b.draws, calls: b.calls, triangles: b.triangles, update_ms: b.update_ms },
-    pixels_differing: d.differ, largest_difference: d.most, pixels: W * H };
+    before: { draws: a.draws, calls: a.calls, triangles: a.triangles, update_ms: a.update_ms, held: a.held },
+    after: { draws: b.draws, calls: b.calls, triangles: b.triangles, update_ms: b.update_ms, held: b.held },
+    pixels_differing: d.differ, largest_difference: d.most, differing_at: d.where, pixels: W * H,
+    sorted: tied({ off: a.pixels, referenceOn: old.frame(pieces, true).pixels, viewOn: now.frame(pieces, true).pixels }) };
   // One wall moved 50 mm: the view before the store builds everything again, the store writes one matrix.
   const first = pieces.findIndex((piece) => piece.el.kind === 'wall');
   const moved = pieces.map((piece, i) => (i === first ? { ...piece, el: { ...piece.el, placement: { ...piece.el.placement, x: piece.el.placement.x + 50 } } } : piece));
-  const a2 = old.frame(moved);
   const b2 = now.frame(moved);
-  const d2 = diff(a2.pixels, b2.pixels);
   const wrote = now.view.store.inspect().last;
+  order.at = storeOrder(now.view.store);
+  const a2 = old.frame(moved);
+  const d2 = diff(a2.pixels, b2.pixels);
   r.moved = { before_update_ms: a2.update_ms, after_update_ms: b2.update_ms, matrices_written: wrote.matrices, elements_written: wrote.elements,
-    slots_added: wrote.instancesAdded, shapes_added: wrote.shapesAdded, pixels_differing: d2.differ, largest_difference: d2.most };
+    slots_added: wrote.instancesAdded, shapes_added: wrote.shapesAdded, pixels_differing: d2.differ, largest_difference: d2.most,
+    sorted: tied({ off: a2.pixels, referenceOn: old.frame(moved, true).pixels, viewOn: now.frame(moved, true).pixels }) };
   results.push(r);
   lines.push(JSON.stringify(r));
 }
@@ -236,8 +294,118 @@ for (const [label, pieces, target, how = {}] of cases) {
   results.push(r);
   lines.push(JSON.stringify(r));
 }
+// The whole model as the model feeder brings it (piece A118): the same elements read by cell from a server of
+// this page's own (the cells route's and the displays route's answers, worked out from the pieces and sent
+// through JSON as the real ones are), standing at their levels' heights, put in the store as they arrive, and
+// drawn; against the same elements put in at once with each one's height added by hand. Every pixel must be
+// equal, and the store must hold the same items, corners and bytes.
+{
+  const CELL = 5000;
+  const stored = (mm) => `length:q0:${Math.round(mm * 6400)}`;
+  const mmOf = (text) => Number(text.split(':').pop()) / 6400;
+  const heights = { 1: 0, 2: 3000 };
+  const model = async (label, elements, target) => {
+    // What the server would hold: each element's row (kind, level, height, seat, body, display by hash), its cells.
+    const rows = new Map();
+    const displays = new Map();
+    for (const { el, shape } of elements) {
+      const hash = `d-${shape.body}`;
+      displays.set(hash, JSON.stringify(shape.displays[0]));
+      const { min, max } = shape.bounds;
+      const cells = [];
+      for (let x = Math.floor((el.placement.x + min[0]) / CELL); x <= Math.floor((el.placement.x + max[0]) / CELL); x += 1) {
+        for (let y = Math.floor((el.placement.y + min[1]) / CELL); y <= Math.floor((el.placement.y + max[1]) / CELL); y += 1) cells.push([x, y]);
+      }
+      rows.set(el.id, { cells, listed: { id: el.id, kind: el.kind, level: String(el.level), elevation: stored(heights[el.level]), placement: el.placement,
+        seated: true, body: shape.body, bounds: shape.bounds, displays: [{ lod: 0, deviation: 0, id: hash }] } });
+    }
+    const base = '/api/projects/p/models/m';
+    const answers = { occupied: 0, cells: 0, displays: 0, groups: [] };
+    const get = async (path) => {
+      await Promise.resolve();
+      if (path === `${base}/cells/occupied`) {
+        answers.occupied += 1;
+        const seen = new Set([...rows.values()].flatMap((row) => row.cells.map((cell) => cell.join(':'))));
+        return JSON.parse(JSON.stringify({ through: 1, cells: [...seen].map((cell) => cell.split(':').map(Number)) }));
+      }
+      if (path.startsWith(`${base}/cells?cells=`)) {
+        const wanted = path.split('=')[1].split(',');
+        answers.cells += 1;
+        answers.groups.push(wanted.length);
+        const asked = new Set(wanted);
+        const found = [...rows.values()].filter((row) => row.cells.some((cell) => asked.has(cell.join(':')))).map((row) => row.listed).sort((a, b) => (a.id < b.id ? -1 : 1));
+        return JSON.parse(JSON.stringify({ through: 1, elements: found }));
+      }
+      if (path.startsWith(`${base}/displays?hashes=`)) {
+        // The batch route: one object, each display under its hash.
+        const hashes = path.split('=')[1].split(',');
+        answers.displays += hashes.length;
+        return { found: Object.fromEntries(hashes.map((hash) => [hash, JSON.parse(displays.get(hash))])), missing: [] };
+      }
+      throw new Error(`the page's own server has no ${path}`);
+    };
+    const whole = createWhole({ get, make: (entry) => pieceFor(entry, mmOf), changed: () => {} });
+    const direct = stage(elementMeshes, `${label}: put in at once`, target);
+    const fed = stage(elementMeshes, `${label}: read by cell`, target);
+    const lifted = elements.map((piece) => ({ ...piece, el: { ...piece.el, placement: { ...piece.el.placement, z: piece.el.placement.z + heights[piece.el.level] } } }));
+    direct.view.update(lifted);
+    const t0 = performance.now();
+    // As the feeder does: what has come is put in as it comes (here, once the cells and their displays are all in).
+    await whole.load(base);
+    const readMs = performance.now() - t0;
+    fed.view.store.putMany([...whole.pieces.values()], 'model');
+    const shoot = (view) => {
+      for (const batch of view.view.group.children) if (batch.isBatchedMesh) batch.sortObjects = false;
+      view.renderer.render(view.scene, view.camera);
+      const pixels = new Uint8Array(W * H * 4);
+      view.gl.readPixels(0, 0, W, H, view.gl.RGBA, view.gl.UNSIGNED_BYTE, pixels);
+      return { pixels, held: held(view.view, view.renderer) };
+    };
+    const a = shoot(direct);
+    const b = shoot(fed);
+    const d = diff(a.pixels, b.pixels);
+    // Something is drawn: the pixels that are not the view's background (its first pixel).
+    let drawn = 0;
+    for (let i = 0; i < a.pixels.length; i += 4) if (a.pixels[i] !== a.pixels[0] || a.pixels[i + 1] !== a.pixels[1] || a.pixels[i + 2] !== a.pixels[2]) drawn += 1;
+    return { label, drawn_pixels: drawn, elements: elements.length, pieces: whole.pieces.size, requests: whole.stats().requests, groups: answers.groups, displays_fetched: answers.displays,
+      read_ms: +readMs.toFixed(1), failed: whole.stats().failed, pixels_differing: d.differ, largest_difference: d.most, differing_at: d.where,
+      direct_held: a.held, fed_held: b.held, pixels: W * H };
+  };
+  for (const r of [
+    await model('The whole model by cell: both levels of Example model 1 (each level at its height)', wholeExample(), { camera: [-6000, 14000, 20000], look: [6000, 1500, 4000] }),
+    await model('The whole model by cell: a block of 800 elements (more cells than one request takes)', block(10), { camera: [-40000, 120000, 200000], look: [70000, 0, 50000] }),
+  ]) {
+    results.push(r);
+    lines.push(JSON.stringify(r));
+  }
+}
+// The verdict: every pixel of every case equal to the view before the store (with the sort off, see
+// core/view3d/compare.js), also after one wall moved; and at 50 km the store's picture closer to the block
+// at zero than the view before the store's. Any other difference fails the page.
+const failures = [];
+for (const r of results) {
+  if (r.pixels_differing !== undefined && r.moved && (r.pixels_differing > 0 || r.moved.pixels_differing > 0)) {
+    failures.push(`${r.label}: ${r.pixels_differing} pixels differ, ${r.moved.pixels_differing} after one wall moved`);
+  }
+  for (const [what, sorted] of r.sorted ? [['', r.sorted], [' after one wall moved', r.moved.sorted]] : []) {
+    if (sorted.outside > 0) failures.push(`${r.label}: with the sort on, ${sorted.outside} pixels${what} differ outside the reference's order-dependent ones (${sorted.ties} ties)`);
+  }
+  if (r.store_pixels_differing !== undefined && r.store_pixels_differing >= r.before_pixels_differing) {
+    failures.push(`${r.label}: the store differs in ${r.store_pixels_differing} pixels, the view before the store in ${r.before_pixels_differing}`);
+  }
+}
+for (const r of results) {
+  if (r.fed_held === undefined) continue;
+  if (r.pieces !== r.elements || r.failed > 0) failures.push(`${r.label}: ${r.pieces} of ${r.elements} elements came, ${r.failed} failed`);
+  if (r.pixels_differing > 0) failures.push(`${r.label}: ${r.pixels_differing} pixels differ from the same elements put in at once`);
+  if (r.drawn_pixels < 1000) failures.push(`${r.label}: only ${r.drawn_pixels} pixels are drawn at all, so equal pictures prove nothing`);
+  if (JSON.stringify(r.fed_held) !== JSON.stringify(r.direct_held)) failures.push(`${r.label}: the store holds ${JSON.stringify(r.fed_held)} where the same elements put in at once hold ${JSON.stringify(r.direct_held)}`);
+}
 window.results = results;
-document.getElementById('out').textContent = lines.join('\n');
+window.passed = failures.length === 0;
+window.failures = failures;
+document.title = window.passed ? 'View check: PASS' : 'View check: FAIL';
+document.getElementById('out').textContent = `${window.passed ? 'PASS' : `FAIL: ${failures.join('; ')}`}\n${lines.join('\n')}`;
 </script>
 </body>
 </html>

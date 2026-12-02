@@ -131,11 +131,41 @@ function seatNote(id, fill) {
   else late.SEATED.delete(id);
 }
 
-/** Every element of `into` whose recipe reads records, filled and built again. */
-function fillAgain(model, into) {
+/** Whether a record's recipe reads records: which elements `fillAgain` asks for by default. */
+const readsOwnRecords = (record) => readsRecords(record?.recipe);
+
+// An entry has the pieces a page holds filled again, but a piece whose record or filling is still
+// on its way is not held yet: the server may have filled it before that entry, and nothing would
+// ask again (Anna's page kept a wall as filled before a wall that met its end, and built it without
+// that joint). So each call notes the newest log number that asked again for the elements `which`
+// picks, by project and model, and a load that comes with a filling from before it asks again.
+const askedAgainAt = new Map();
+
+/**
+ * Every element of `into` that `which` picks (by default, each whose recipe reads records), filled
+ * and built again, for entry `seq`; a load of one still on its way asks again when it comes (`loadPiece`).
+ */
+function fillAgain(model, into, seq, which = readsOwnRecords) {
+  const key = changesOf(model);
+  if (!askedAgainAt.has(key)) askedAgainAt.set(key, new Map());
+  const asked = askedAgainAt.get(key);
+  asked.set(which, Math.max(asked.get(which) ?? 0, seq));
   for (const [id, piece] of into) {
-    if (readsRecords(piece.el.recipe)) refill(model, into, id, piece);
+    if (which(piece.el)) refill(model, into, id, piece);
   }
+}
+
+/**
+ * Whether an entry after the point `record` was built from asked again for it (`fillAgain`): the
+ * point the server filled it at, or, with no filling (a recipe that reads no records, which a tool
+ * may still ask for again), entry `seq`, the one its load was asked for after.
+ */
+function askedSince(model, record, fill, seq) {
+  const at = fill ? (fill.head ?? 0) : seq;
+  for (const [which, asked] of askedAgainAt.get(changesOf(model)) ?? []) {
+    if (asked > at && which(record)) return true;
+  }
+  return false;
 }
 
 /**
@@ -543,13 +573,24 @@ function compareCheckpoint(entry) {
   queueDraw();
 }
 
-/** Fetches what is on this level. Records are named by hash, so a repeat comes from the cache. */
+/**
+ * Fetches what is on this level. Records are named by hash, so a repeat comes from the cache. A page
+ * that goes to another level and back asks for each level in turn, and the answers can come in any
+ * order: the answer for a level the page has left changes nothing. It once took away every piece it
+ * did not list, those of the level the page was back on with them, and nothing asked for them again
+ * (door D-101 was not drawn on a page that had been to Level 2 and back, issue #1436). The same holds
+ * for an answer for a model the page has closed: it holds nothing of the model that is open now.
+ */
 async function loadPieces(model = C.model?.id, into = C.elements) {
   if (!model) return;
-  C.level = levelOf();
+  const level = levelOf();
+  C.level = level;
+  // Whether this ask is still the page's: the level and the model (or the linked model's map) it was made for.
+  const wanted = () => C.level === level && (into === C.elements ? C.model?.id === model : C.linked.get(model) === into);
   const [x, y, w, h] = VB[S.view];
-  const area = `level=${encodeURIComponent(C.level)}&x0=${x}&y0=${y}&x1=${x + w}&y1=${y + h}`;
+  const area = `level=${encodeURIComponent(level)}&x0=${x}&y0=${y}&x1=${x + w}&y1=${y + h}`;
   const seen = await api(`${modelUrl(model)}/area?${area}`);
+  if (!wanted()) return;
   // Regeneration can be behind the log, so ask for what came after what this shows.
   if (seen.through < C.head) watchSince(model, seen.through);
   const ids = new Set(Object.keys(seen.pieces));
@@ -560,6 +601,7 @@ async function loadPieces(model = C.model?.id, into = C.elements) {
       await loadPiece(model, id, seen.pieces[id], seen.through, into);
     }),
   );
+  if (!wanted()) return;
   for (const [id, piece] of into) {
     if (!ids.has(id) && piece.seq <= seen.through) into.delete(id);
   }
@@ -610,7 +652,13 @@ async function loadPiece(model, id, hash, seq, into, mine = false) {
   // A hosted element is built as its wall seats it once the wall is here (`seatFamilies`): a
   // placed family turned to stand in it, anything in a wall at an angle with its seat.
   const unseated = into === C.elements && (late.isFamily(record) || hostIdOf(record) !== null);
-  if (levelIdOf(record) === levelOf()) into.set(id, { el: record, ...answer, hash, seq, fill, ...(unseated ? { stale: true } : {}) });
+  if (levelIdOf(record) === levelOf()) {
+    const piece = { el: record, ...answer, hash, seq, fill, ...(unseated ? { stale: true } : {}) };
+    into.set(id, piece);
+    // An entry applied while this load was on its way asked again for what this piece is filled
+    // with, and found it not yet held: it asks now, and is not compared until that answer is in.
+    if (askedSince(model, record, fill, seq)) refill(model, into, id, piece);
+  }
   // What it is hosted in is built again with it, as the server builds a host with its guests.
   if (cutsIn(model, into)) await buildHostAgain(model, into, hostIdOf(record));
 }

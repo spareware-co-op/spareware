@@ -1,0 +1,9 @@
+{
+  "exit": 1,
+  "rules": [
+    "allow-grown"
+  ],
+  "says": [
+    "`lints.rust.unused` went from `deny` to `allow`"
+  ]
+}

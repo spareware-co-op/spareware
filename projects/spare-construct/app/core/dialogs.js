@@ -32,7 +32,7 @@ function openManage(which, extra = {}) {
     templates: 'View templates',
     filters: C.manage.template ? 'View template filters' : 'View filters',
     overrides: 'Element overrides',
-  }[which];
+  }[which] ?? registered('dialogs', which)?.title; // a tool's own dialog names itself (register.dialogs)
   openDlg(title, `<div id="stack-manage" class="stack-manage" data-which="${which}"><p class="small faint">Loading.</p></div>`, '<button class="btn" data-act="dgclose">Close</button>');
   loadManage();
 }
@@ -56,7 +56,10 @@ async function loadManage() {
   const seq = m.seq;
   try {
     if (m.which !== 'families' && C.catalog?.model !== model) C.catalog = { model, ...(await api(`${modelUrl(model)}/catalog`)) };
-    if (m.which === 'families') {
+    const own = registered('dialogs', m.which);
+    if (own?.load) {
+      m.data = await own.load(modelUrl(model), api); // a tool's dialog reads its own data (register.dialogs)
+    } else if (m.which === 'families') {
       m.data = { families: await api(`${modelUrl(model)}/families`) };
     } else if (m.which === 'types') {
       if (m.category === null) m.category = topLevel(C.catalog)[0]?.id ?? null;
