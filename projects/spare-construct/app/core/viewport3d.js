@@ -196,11 +196,14 @@ async function startThree() {
       if (force || !handled) lookAt(box);
     },
     // What is held and what the last change wrote (core/view3d/measure.js), how often the store was
-    // fed and the view drawn, and what each feeder says of itself: the two-browser test reads it.
+    // fed and the view drawn, whether the view is on screen (`shown`) and a change waits for a frame
+    // to feed it (`noted`), and what each feeder says of itself: the two-browser test reads it.
     stats: () => ({
       ...measure(meshes.store, renderer),
       feeds,
       frames,
+      shown: shown(),
+      noted: stale,
       feeders: Object.fromEntries(entries('feeders3d').map((feeder) => [feeder.id, feeder.stats?.() ?? null])),
     }),
   };
