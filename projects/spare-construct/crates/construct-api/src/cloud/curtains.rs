@@ -1485,9 +1485,8 @@ pub async fn read_seat<R: Reader>(
         Err(e) => return Ok(Err(e.message)),
     };
     let cut = match placing::cut_of(&edition, &host, &host_recipe, record, filled, &hosting) {
-        Ok(Some(cut)) => Some(cut),
-        Ok(None) if construct_curtain::is_system(filled) => None,
-        Ok(None) => return Ok(Err("it cuts no opening".to_owned())),
+        // An embedded curtain wall cuts its opening; a curtain system on a face cuts nothing.
+        Ok(cut) => cut,
         Err(e) => return Ok(Err(e.message)),
     };
     Ok(Ok(Some(Seat {
