@@ -13,7 +13,8 @@
 //!   edges, the stored and the plain (command) forms.
 //! - [`shape`]: [`shape`] gives a roof's [`Shape`] for its layers: the eaves outline, each face's
 //!   height, each layer's [`Solid`] ([`LayerSolid`]), a gable's [`Ridge`], its [`Plane`]s and
-//!   [`Line`]s ([`LineKind`]: ridge, hip, valley, eave, verge), the exact areas.
+//!   [`Line`]s ([`LineKind`]: ridge, hip, valley, eave, verge), the exact areas; [`bottom_shape`]
+//!   the same of its bottom face with no layers, which sloped glazing is laid on (CON-A4-F6-P2).
 //! - [`solve`]: roof solving (job 6.2): where the planes of a roof with a slope per edge meet,
 //!   worked in exact fractions after the straight skeleton of a polygon, then put on the grid.
 //! - `edited` (piece A121): a flat roof's top face shape-edited by construct-slabs' points and
@@ -76,5 +77,5 @@ pub use record::{
 };
 pub use roof::{EdgeSpec, Form, Roof};
 pub use roof_type::{OWNER, layers_of, new_roof_type, with_layers};
-pub use shape::{LayerSolid, Plane, Ridge, Shape, Solid, shape};
+pub use shape::{LayerSolid, Plane, Ridge, Shape, Solid, bottom_shape, shape};
 pub use solve::{Line, LineKind};

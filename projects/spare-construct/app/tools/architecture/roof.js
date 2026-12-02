@@ -366,7 +366,7 @@ register.drawOrders({ id: 'roof', order: 10, drawOrder: (el) => (el.kind === 'ro
 // What files loaded before this one use from it, bound once it has loaded.
 provide({
   get makeRoof() { return makeRoof; }, get roofHint() { return roofHint; },
-  get typedPitch() { return typedPitch; },
+  get typedPitch() { return typedPitch; }, get roofPalette() { return roofPalette; },
 });
 
 export { isRoof };

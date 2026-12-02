@@ -31,7 +31,11 @@ import { boundingRows } from './room-bounding.js';
 // the exact text the server gave, and a refusal is the server's words under the controls. In the
 // plan and in 3D a curtain wall is the panels and mullions its display lists, each in its
 // material's colour; one embedded in a wall stands where the server seats it (the filled recipe
-// and `placement` it answers with), and the wall is built with the opening it cuts.
+// and `placement` it answers with), and the wall is built with the opening it cuts. A curtain system
+// on a wall's face (CON-A4-F6-P2) is made by picking that wall in the tool's "On a wall's face"
+// mode (`curtain.face`: the side clicked is the face it covers); it covers the whole face, stands
+// where the server seats it, as an embedded one does, cuts nothing, and its grid is edited as any
+// curtain wall's.
 
 const CURTAIN_OP = 'wall.curtain';
 const isCurtain = (record) => record?.kind === 'curtain' && record?.recipe?.op === CURTAIN_OP && record?.recipe?.owner === 'construct';
@@ -45,6 +49,7 @@ TOOLNAME.curtain = 'curtain wall';
 Object.assign(WORDS, {
   'curtain.draw': 'drew a curtain wall',
   'curtain.embed': 'embedded a curtain wall in a wall:',
+  'curtain.face': 'put a curtain system on a wall:',
   'curtain.retype': 'changed the type of',
   'curtain.grid.add': 'added a grid line to',
   'curtain.grid.remove': 'removed a grid line from',
@@ -62,6 +67,7 @@ Object.assign(WORDS, {
 Object.assign(STEP_WORDS, {
   'curtain.draw': 'drawing a curtain wall',
   'curtain.embed': 'embedding a curtain wall',
+  'curtain.face': 'a curtain system on a wall',
   'curtain.retype': 'a change of a curtain wall’s type',
   'curtain.grid.add': 'adding a grid line',
   'curtain.grid.remove': 'removing a grid line',
@@ -142,7 +148,8 @@ function curtainToolHtml() {
   const levels = modelLevels() || [];
   const here = levelOf();
   const embed = C.curtainTool.mode === 'embed';
-  const modes = [['draw', 'Draw on a line'], ['embed', 'Embed in a wall']]
+  const face = C.curtainTool.mode === 'face';
+  const modes = [['draw', 'Draw on a line'], ['embed', 'Embed in a wall'], ['face', 'On a wall’s face']]
     .map(([id, name]) => `<option value="${id}"${id === C.curtainTool.mode ? ' selected' : ''}>${name}</option>`);
   const types = view.types.map((t) => `<option value="${esc(t.id)}"${t.id === chosen.id ? ' selected' : ''}>${esc(t.name)}</option>`);
   const field = (key, label, value) => `<input class="inp" data-chg="stackcurtaintool" data-a="${key}" data-key="curtain-${key}" value="${esc(value)}" aria-label="${esc(label)}">`;
@@ -152,7 +159,9 @@ function curtainToolHtml() {
   html += prow('Vertical lines', esc(layoutWords(chosen.spec.vertical)));
   html += prow('Horizontal lines', esc(layoutWords(chosen.spec.horizontal)));
   html += prow('Panel', esc(`${capital(chosen.spec.panel.kind)}${chosen.spec.panel.thickness ? `, ${chosen.spec.panel.thickness}` : ''}`));
-  if (embed) {
+  if (face) {
+    html += prow('Covers', 'The whole face of the wall picked');
+  } else if (embed) {
     html += prow('Length (mm)', field('length', 'Length of the curtain wall in mm', C.curtainTool.length));
     html += prow('Height', field('embedHeight', 'Height of the curtain wall', C.curtainTool.embedHeight));
     html += prow('Up from its wall’s base', field('up', 'How far up its wall the curtain wall starts', C.curtainTool.up));
@@ -167,7 +176,8 @@ function curtainToolHtml() {
     if (top === '') html += prow('Height', field('height', 'Height of the curtain wall', C.curtainTool.height));
   }
   html += '</table>';
-  html += embed
+  if (face) html += '<p class="pad small muted" data-curtain-tool="face">Click on a wall. The side you click is the face the curtain system covers, along the wall and up its height.</p>';
+  else html += embed
     ? '<p class="pad small muted">Click on a wall. The side you click is the side it goes on, and the click is the middle of the curtain wall.</p>'
     : '<p class="pad small muted">Pick two points in the plan. Walking from the first to the second, the exterior is on the right.</p>';
   return html + problem('curtain-draw');
@@ -189,6 +199,7 @@ CHG.stackcurtaintool = (input) => {
 
 function curtainHint() {
   if (C.curtainTool.mode === 'embed') return '<b>Curtain wall:</b> click on a wall to embed one in it. Esc to stop.';
+  if (C.curtainTool.mode === 'face') return '<b>Curtain system:</b> click on a side of a wall to cover that face. Esc to stop.';
   return S.pend ? '<b>Curtain wall:</b> pick the end point. Esc to stop.' : '<b>Curtain wall:</b> pick a start point. Choose its type in the properties palette.';
 }
 
@@ -196,6 +207,10 @@ function curtainHint() {
 async function placeCurtain(at) {
   if (C.curtainTool.mode === 'embed') {
     await embedCurtain(at);
+    return;
+  }
+  if (C.curtainTool.mode === 'face') {
+    await faceCurtain(at);
     return;
   }
   const point = [snap(at.x), snap(at.y)];
@@ -225,11 +240,12 @@ async function placeCurtain(at) {
   manage('curtain.draw', args, 'curtain-draw');
 }
 
-/** Embeds a curtain wall in the layered wall under the click: the side clicked, its middle at the click. */
-async function embedCurtain(at) {
-  // The layered wall nearest the click among those it is on (within the margin the door tool
-  // gives): a wall is its line and its thickness, at any angle (piece A83), not the box round it,
-  // so a neighbour's box or margin never takes the click.
+/**
+ * The layered wall nearest the click among those it is on (within the margin the door tool gives):
+ * a wall is its line and its thickness, at any angle (piece A83), not the box round it, so a
+ * neighbour's box or margin never takes the click. Null where there is none.
+ */
+function wallUnder(at) {
   let wall = null;
   let nearest = Infinity;
   for (const piece of C.elements.values()) {
@@ -245,6 +261,12 @@ async function embedCurtain(at) {
     const away = Math.abs(right - (low + high) / 2);
     if (away < nearest) [wall, nearest] = [piece, away];
   }
+  return wall;
+}
+
+/** Embeds a curtain wall in the layered wall under the click: the side clicked, its middle at the click. */
+async function embedCurtain(at) {
+  const wall = wallUnder(at);
   if (!wall) {
     say('Click on a wall to embed a curtain wall in it.');
     return;
@@ -278,6 +300,30 @@ async function embedCurtain(at) {
   const type = chosenCurtainType(view);
   if (type) args.type = type.id;
   manage('curtain.embed', args, 'curtain-draw');
+}
+
+/** Puts a curtain system on the face of the layered wall under the click: the side clicked. */
+async function faceCurtain(at) {
+  const wall = wallUnder(at);
+  const spot = wall && onWall(wall, at, 0);
+  if (!spot) {
+    say('Click on a side of a wall to cover that face with a curtain system.');
+    return;
+  }
+  // The click was on the model open now: another opened while its types are read leaves it behind.
+  const model = C.model;
+  let view;
+  try {
+    view = await curtainTypesNow();
+  } catch (error) {
+    if (C.model === model) say(error.message);
+    return;
+  }
+  if (C.model !== model) return;
+  const args = { element: newId('CS'), host: wall.el.id, side: spot.exterior ? 'exterior' : 'interior' };
+  const type = chosenCurtainType(view);
+  if (type) args.type = type.id;
+  manage('curtain.face', args, 'curtain-draw');
 }
 
 /** The door families of the library, with their types: what a panel can be swapped to. */
@@ -381,7 +427,8 @@ function curtainProperties(piece) {
     html += prow('Type', esc(view.type?.name || 'None'));
   }
   html += prow('Level', esc(levelName(e)));
-  for (const host of e.references) html += prow('Embedded in', esc(host.element));
+  const onFace = e.recipe?.args?.system === 'face';
+  for (const host of e.references) html += prow(onFace ? 'On the face of' : 'Embedded in', esc(host.element));
   if (!shape) html += prow('Shape', esc(failed?.message || 'Not built yet'));
   html += `${prow('Claimed by', claim ? esc(claim.name) : 'Nobody')}</table>`;
   html += problem('curtain-edit');
