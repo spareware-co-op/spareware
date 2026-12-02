@@ -616,4 +616,67 @@ mod tests {
         other.op_version = 3;
         assert_eq!(RoofPlan::of(&other).unwrap_err().code, "NotARoof");
     }
+
+    /// A layer of lofts (a shape-edited flat roof's, one loft per triangle) is read whole and refused
+    /// by name for each way it can be wrong: no lofts, a loft that is not two sections, a section
+    /// of fewer than three corners, sections of different counts.
+    #[test]
+    fn a_layer_of_lofts_is_read_whole_or_refused_by_name() {
+        let layer = |lofts: Value| {
+            json!({ "function": "structure", "material": "m", "thickness": 10,
+                    "solid": { "lofts": lofts } })
+        };
+        let plan = |lofts: Value| {
+            RoofPlan::of(&roof(json!({
+                "form": "flat", "slopes": [], "outline": outline(), "layers": [layer(lofts)],
+            })))
+        };
+        let refused = |lofts: Value| {
+            let error = plan(lofts).unwrap_err();
+            (error.code, error.message)
+        };
+        let triangle = |z: i64| json!([[0, 0, z], [6400, 0, z], [0, 6400, z]]);
+        let kept = plan(json!([
+            [triangle(0), triangle(10)],
+            [triangle(5), triangle(15)]
+        ]))
+        .unwrap();
+        assert_eq!(kept.extent(), ([0, 0, 0], [6400, 6400, 15]));
+        assert_eq!(
+            refused(json!([])),
+            (
+                "MissingArgument".to_owned(),
+                "layer 0's solid is a list of lofts to unite".to_owned()
+            )
+        );
+        for bad in [
+            json!([[triangle(0)]]),
+            json!([[triangle(0), triangle(1), triangle(2)]]),
+            json!([5]),
+        ] {
+            assert_eq!(
+                refused(bad),
+                (
+                    "MissingArgument".to_owned(),
+                    "layer 0's solid's every loft has two sections".to_owned()
+                )
+            );
+        }
+        let pair = json!([[0, 0, 0], [6400, 0, 0]]);
+        let four = json!([[0, 0, 0], [6400, 0, 0], [6400, 6400, 0], [0, 6400, 0]]);
+        for bad in [
+            json!([[pair.clone(), pair]]),
+            json!([[triangle(0), four.clone()]]),
+            json!([[four, triangle(0)]]),
+        ] {
+            assert_eq!(
+                refused(bad),
+                (
+                    "EmptyShape".to_owned(),
+                    "layer 0's solid's lofts are of sections of one count of three corners or more"
+                        .to_owned()
+                )
+            );
+        }
+    }
 }

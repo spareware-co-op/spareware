@@ -383,7 +383,12 @@ fn moved_boundary(
 /// A slab's or a roof's shape edits with every point moved by `motion` as the plan point it is, each
 /// keeping its ID and its height, and the split lines as they were (they name their points):
 /// checked again by construct-slabs, so two points the rounding brings to one place are refused.
-fn moved_edits(record: &Element, edits: &Edits, motion: &Motion) -> Result<Edits, ModifyError> {
+fn moved_edits(
+    record: &Element,
+    edits: &Edits,
+    motion: &Motion,
+    what: &str,
+) -> Result<Edits, ModifyError> {
     let frame = origin(record)?;
     let points = edits
         .points()
@@ -397,7 +402,7 @@ fn moved_edits(record: &Element, edits: &Edits, motion: &Motion) -> Result<Edits
             })
         })
         .collect::<Result<Vec<_>, ModifyError>>()?;
-    Edits::new(points, edits.splits().to_vec()).map_err(|e| refused(record)(&e))
+    Edits::new(points, edits.splits().to_vec()).map_err(|e| refused(record)(&e.in_words(what)))
 }
 
 fn floor(record: &Element, motion: &Motion) -> Result<Element, ModifyError> {
@@ -409,7 +414,7 @@ fn floor(record: &Element, motion: &Motion) -> Result<Element, ModifyError> {
     };
     // The edits go with the floor: taken off while its boundary moves, and put back at their moved
     // points, so each is checked on the new boundary.
-    let edits = moved_edits(record, edits, motion)?;
+    let edits = moved_edits(record, edits, motion, "floor")?;
     let bare = construct_slabs::with_top(record.clone(), None).map_err(|e| refused(record)(&e))?;
     let placed = construct_slabs::with_boundary(bare, &moved).map_err(|e| refused(record)(&e))?;
     construct_slabs::with_top(placed, Some(edits)).map_err(|e| refused(record)(&e))
@@ -458,9 +463,9 @@ fn ceiling(record: &Element, motion: &Motion) -> Result<Element, ModifyError> {
         .transpose()?;
     let edits = shape
         .edits()
-        .map(|edits| moved_edits(record, edits, motion))
+        .map(|edits| moved_edits(record, edits, motion, "ceiling"))
         .transpose()?;
-    let fail = |e: construct_slabs::SlabError| refused(record)(&e);
+    let fail = |e: construct_slabs::SlabError| refused(record)(&e.in_words("ceiling"));
     let bare = construct_slabs::with_ceiling_top(record.clone(), None).map_err(fail)?;
     let placed = construct_slabs::with_ceiling_boundary(bare, &moved).map_err(fail)?;
     let gridded = construct_slabs::with_grid(placed, grid.as_ref()).map_err(fail)?;
@@ -478,7 +483,7 @@ fn roof(record: &Element, motion: &Motion) -> Result<Element, ModifyError> {
     // The edits go with the roof (piece A121), at their moved points on its moved eaves outline.
     let edits = roof
         .edits()
-        .map(|edits| moved_edits(record, edits, motion))
+        .map(|edits| moved_edits(record, edits, motion, "roof"))
         .transpose()?;
     let moved = moved.with_edits(edits).map_err(|e| refused(record)(&e))?;
     construct_roofs::with_roof(record.clone(), &moved).map_err(|e| refused(record)(&e))

@@ -1244,15 +1244,12 @@ async fn a_room_under_an_edited_ceiling_is_refused_by_name_and_capped_again_when
         .unwrap();
     let refusal = refusal_of(&stack, "R-1").await.unwrap();
     assert_eq!(refusal.code, "SlopedCeiling");
-    assert!(
-        refusal
-            .message
-            .starts_with("Ceiling C-1 over the room has its shape edited"),
-        "{}",
-        refusal.message
+    let words = "Ceiling C-1 over the room has its shape edited, so its underside is not flat, and a room is not capped by a sloped ceiling yet: reset the ceiling's shape, or set the ceiling not to bound rooms.";
+    assert_eq!(refusal.message, words);
+    assert_eq!(
+        stack.bounds("R-1").await.unwrap_err(),
+        format!("SlopedCeiling: {words}")
     );
-    let built = stack.bounds("R-1").await.unwrap_err();
-    assert!(built.starts_with("SlopedCeiling: Ceiling C-1"), "{built}");
     // The warnings read the edited ceiling by its outline: enclosed, so no warning for C-1.
     let store = stack.store.clone();
     let mut snapshot = store.snapshot().await.unwrap();
@@ -1943,4 +1940,36 @@ async fn a_room_under_a_plain_ceiling_that_does_not_read_is_built_without_it() {
         volume_of(&stack, "R-1").await,
         Volume::from_mm3(area * 3000)
     );
+}
+
+/// A plain ceiling caps a room only where its exposed face is above the room's base and below its
+/// own top (3000 mm): at the base, or below it, it is not over the room (a height of nothing caps
+/// nothing), one millimetre above the base it caps the room at that millimetre, and at the room's
+/// own height or above it caps nothing.
+#[tokio::test]
+async fn a_plain_ceiling_caps_a_room_only_between_its_base_and_its_top() {
+    let area = 3885 * 2885_i64;
+    for (offset, height) in [
+        ("-100 mm", 3000),
+        ("0 mm", 3000),
+        ("1 mm", 1),
+        ("2999 mm", 2999),
+        ("3000 mm", 3000),
+        ("3001 mm", 3000),
+    ] {
+        let stack = with_defaults(true).await;
+        stack
+            .edit("room.place", place("R-1", 2000, 1500))
+            .await
+            .unwrap();
+        stack
+            .edit("ceiling.create", clicked("C-1", offset, 2000, 1500))
+            .await
+            .unwrap();
+        assert_eq!(
+            volume_of(&stack, "R-1").await,
+            Volume::from_mm3(area * height),
+            "a ceiling at {offset}"
+        );
+    }
 }

@@ -435,12 +435,12 @@ async fn a_wall_is_picked_as_a_support() {
         (Point::mm(2000, 0), Point::mm(2000, 3000))
     );
     let not_a_wall = json!({ "element": "C-1", "wall": "C-1" });
-    assert!(
+    assert_eq!(
         stack
             .edit("ceiling.shape.support", not_a_wall)
             .await
-            .unwrap_err()
-            .contains("only a wall is picked as a support (beams are not in the model yet)")
+            .unwrap_err(),
+        "C-1's shape: C-1 is not a layered wall: only a wall is picked as a support (beams are not in the model yet)"
     );
 }
 
@@ -565,7 +565,7 @@ async fn two_people_edit_one_ceiling() {
         .edit_as("ben", "ceiling.shape.point", bens.clone())
         .await
         .unwrap_err();
-    assert!(refused.contains("is working on this"), "{refused}");
+    assert_eq!(refused, "anna is working on this.");
     assert_eq!(stack.pieces().await, before);
     stack.later();
     stack

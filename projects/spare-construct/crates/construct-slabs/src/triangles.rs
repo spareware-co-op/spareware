@@ -125,12 +125,10 @@ fn other_is_lower(
     // Heights at the crossing: on_uv / den on the first, on_cd / -den on the second.
     let on_uv = big(zu) * &den + &n1 * (big(zv) - big(zu));
     let on_cd = big(zc) * (-&den) + &n2 * (big(zd) - big(zc));
-    let second = -on_cd;
-    if den > BigInt::from(0) {
-        second < on_uv
-    } else {
-        second > on_uv
-    }
+    // `second` is the first's rival's height times `den` (the sign of `-den` taken out), so the
+    // difference times `den` is negative exactly when `c`-`d` is the lower, whichever way round
+    // the four are named.
+    (-on_cd - on_uv) * den < BigInt::from(0)
 }
 
 /// Whether the segments `a`-`b` and `c`-`d` cross at one point inside both.
@@ -485,5 +483,131 @@ mod tests {
         let level =
             triangulate(&corners, &[0; 4], &[(0, 1), (1, 2), (2, 3), (3, 0)], inside).unwrap();
         assert_eq!(level.len(), 2);
+    }
+
+    /// Where a point lies against the circle through three, anticlockwise, in exact values: the
+    /// circle of radius 5 round the origin through (5, 0), (3, 4) and (-4, 3), and the same moved
+    /// by (100, -37), for points inside, on it and outside.
+    #[test]
+    fn a_point_is_inside_on_or_outside_a_circle() {
+        for (dx, dy) in [(0, 0), (100, -37)] {
+            let at = |x: i64, y: i64| p(x + dx, y + dy);
+            let (a, b, c) = (at(5, 0), at(3, 4), at(-4, 3));
+            for (x, y, side) in [
+                (0, 0, 1),
+                (2, 2, 1),
+                (-3, -3, 1),
+                (4, 2, 1),
+                (0, 5, 0),
+                (-5, 0, 0),
+                (3, -4, 0),
+                (0, -5, 0),
+                (4, 4, -1),
+                (6, 0, -1),
+                (-6, -1, -1),
+                (0, -6, -1),
+            ] {
+                assert_eq!(
+                    circle_side(a, b, c, at(x, y)),
+                    side,
+                    "({x}, {y}) at ({dx}, {dy})"
+                );
+            }
+        }
+    }
+
+    /// Whether `c`-`d` lifted is strictly lower than `u`-`v` lifted where they cross, against heights
+    /// worked out by hand: `u` (0, 0) and `v` (8, 2) cross `c` (3, -3) and `d` (5, 9) at
+    /// 15/46 of the way along `c`-`d` and 21/46 of the way along `u`-`v`, so with `u`, `v`, `c`
+    /// and `d` at heights zu, zv, zc and zd the two are at zu + 21/46 (zv - zu) and zc + 15/46
+    /// (zd - zc). Each case with its two pairs named both ways round, and again with every height
+    /// raised by 7.
+    #[test]
+    fn the_lifted_segment_lower_where_they_cross_is_the_one_kept() {
+        let (u, v, c, d) = (p(0, 0), p(8, 2), p(3, -3), p(5, 9));
+        // (zu, zv, zc, zd, c-d lower): the heights there, times 46, in the comments.
+        let cases = [
+            (0, 46, 0, 46, true),   // 21 against 15
+            (0, 46, 46, 0, false),  // 21 against 31
+            (0, 46, 21, 21, false), // 21 against 21: the same point, not lower
+            (0, 46, 20, 20, true),  // 21 against 20
+            (0, 46, 22, 22, false), // 21 against 22
+            (46, 0, 0, 46, true),   // 25 against 15
+            (46, 0, 46, 0, false),  // 25 against 31
+            (0, 0, 5, 5, false),    // 0 against 5
+            (0, 0, -5, -5, true),   // 0 against -5
+        ];
+        for (zu, zv, zc, zd, lower) in cases {
+            for shift in [0, 7] {
+                let (zu, zv, zc, zd) = (zu + shift, zv + shift, zc + shift, zd + shift);
+                let named = [
+                    ((u, zu), (v, zv), (c, zc), (d, zd)),
+                    ((v, zv), (u, zu), (c, zc), (d, zd)),
+                    ((u, zu), (v, zv), (d, zd), (c, zc)),
+                    ((v, zv), (u, zu), (d, zd), (c, zc)),
+                ];
+                for (one, two, three, four) in named {
+                    assert_eq!(
+                        other_is_lower(one, two, three, four),
+                        lower,
+                        "{zu} {zv} {zc} {zd}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The same rule on many crossing pairs, each worked out again another way: the height of each
+    /// segment where they cross as a fraction, from the two parameters of the crossing, the two
+    /// fractions compared by cross-multiplying. Points in a 41 by 41 square, heights in 41 steps.
+    #[test]
+    fn the_lifted_segment_lower_agrees_with_the_crossing_worked_out_as_fractions() {
+        let mut state = 0x2545_f491_4f6c_dd1d_u64;
+        let mut next = move |range: i64| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            i64::try_from(state >> 33).unwrap() % range - range / 2
+        };
+        let mut tried = 0;
+        let (mut lower, mut higher, mut level) = (0, 0, 0);
+        while tried < 4000 {
+            let mut q = || p(next(41), next(41));
+            let (u, v, c, d) = (q(), q(), q(), q());
+            if !cross_properly(u, v, c, d) {
+                continue;
+            }
+            tried += 1;
+            let (zu, zv, zc, zd) = (next(41), next(41), next(41), next(41));
+            // u + t (v - u) = c + s (d - c): by Cramer's rule, t = tn / det and s = sn / det.
+            let (ux, uy) = (v.x - u.x, v.y - u.y);
+            let (wx, wy) = (d.x - c.x, d.y - c.y);
+            let det = ux * wy - uy * wx;
+            let tn = (c.x - u.x) * wy - (c.y - u.y) * wx;
+            let sn = (c.x - u.x) * uy - (c.y - u.y) * ux;
+            // Heights over det: zu + tn / det (zv - zu) and zc + sn / det (zd - zc).
+            let (on_uv, on_cd) = (zu * det + tn * (zv - zu), zc * det + sn * (zd - zc));
+            // det's sign decides which way the fractions compare.
+            let expected = if det > 0 {
+                on_cd < on_uv
+            } else {
+                on_cd > on_uv
+            };
+            match on_cd.cmp(&on_uv) {
+                std::cmp::Ordering::Equal => level += 1,
+                _ if expected => lower += 1,
+                _ => higher += 1,
+            }
+            assert_eq!(
+                other_is_lower((u, zu), (v, zv), (c, zc), (d, zd)),
+                expected,
+                "{u:?} {v:?} {c:?} {d:?} {zu} {zv} {zc} {zd}"
+            );
+        }
+        // Every kind came up.
+        assert!(
+            lower > 100 && higher > 100 && level > 0,
+            "{lower} {higher} {level}"
+        );
     }
 }

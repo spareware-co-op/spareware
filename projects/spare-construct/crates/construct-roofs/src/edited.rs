@@ -125,12 +125,9 @@ pub(crate) fn edited_shape(
         }
         for (a, b) in lifted.iter().zip(lifted.iter().cycle().skip(1)) {
             let key = {
-                let ends = [(a[0], a[1]), (b[0], b[1])];
-                if ends[0] <= ends[1] {
-                    ends
-                } else {
-                    [ends[1], ends[0]]
-                }
+                let mut ends = [(a[0], a[1]), (b[0], b[1])];
+                ends.sort_unstable();
+                ends
             };
             let entry = sides.entry(key).or_insert((0, *a, *b));
             entry.0 = entry.0.saturating_add(1);

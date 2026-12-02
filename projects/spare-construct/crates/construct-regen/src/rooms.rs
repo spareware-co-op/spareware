@@ -1194,6 +1194,7 @@ pub async fn ceiling_height<R: Reader>(
                     }));
                 }
             };
+            // (The sum saturates only past what a length holds, where it still stands above `lowest`.)
             if lowest >= base.steps().saturating_add(top.steps()) || highest <= base.steps() {
                 continue;
             }
@@ -1202,7 +1203,10 @@ pub async fn ceiling_height<R: Reader>(
                     ceiling: ceiling.name.clone(),
                 }));
             }
-            lowest.checked_sub(base.steps()).filter(|h| *h > 0)
+            // Flat, and above the room's base and below its top here (a ceiling at or above the top,
+            // or at or below the base, was passed over above): the height to it is between the two,
+            // so the difference cannot be saturated, and it is above nothing.
+            Some(lowest.saturating_sub(base.steps()))
         } else {
             let Some(under) = placed.ok().and_then(|placed| placed.underside()) else {
                 continue;

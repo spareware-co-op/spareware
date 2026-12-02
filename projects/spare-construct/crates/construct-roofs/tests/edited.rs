@@ -191,6 +191,34 @@ fn the_stored_form_and_a_reset() {
     assert!(matches!(roof_of(&stray), Err(RoofError::NotARoof(_))));
 }
 
+/// A recipe of another owner, another operation or a version that is neither the plain roof's nor
+/// the shape-edited roof's is not a roof's, whichever of the three it is, and says so in words that
+/// name it.
+#[test]
+fn a_recipe_of_another_owner_operation_or_version_is_not_a_roofs() {
+    let plain = roof_recipe(&flat());
+    let words = |owner: &str, op: &str, version: u32| {
+        format!("a recipe of {owner}/{op} version {version} is not a roof's")
+    };
+    let refused = |recipe: &construct_model::geometry::Recipe| match roof_of(recipe) {
+        Err(RoofError::NotARoof(why)) => why,
+        other => panic!("{other:?}"),
+    };
+    let mut owner = plain.clone();
+    "other".clone_into(&mut owner.owner);
+    assert_eq!(refused(&owner), words("other", &plain.op, plain.op_version));
+    let mut op = plain.clone();
+    "floor".clone_into(&mut op.op);
+    assert_eq!(refused(&op), words("construct", "floor", plain.op_version));
+    let mut version = plain.clone();
+    version.op_version = 3;
+    assert_eq!(refused(&version), words("construct", &plain.op, 3));
+    version.op_version = 0;
+    assert_eq!(refused(&version), words("construct", &plain.op, 0));
+    // The plain recipe itself reads.
+    assert_eq!(roof_of(&plain).unwrap(), flat());
+}
+
 /// The filled recipe a builder takes: the triangles (`faces`), and each layer's solid as one
 /// loft per triangle; a plain roof's holds neither and is as it was.
 #[test]

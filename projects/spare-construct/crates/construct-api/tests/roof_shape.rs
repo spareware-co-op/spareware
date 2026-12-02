@@ -576,7 +576,7 @@ async fn two_people_edit_one_roof() {
         .edit_as("ben", "roof.shape.point", bens.clone())
         .await
         .unwrap_err();
-    assert!(refused.contains("is working on this"), "{refused}");
+    assert_eq!(refused, "anna is working on this.");
     assert_eq!(stack.pieces().await, before);
     stack.later();
     stack

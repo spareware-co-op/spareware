@@ -290,15 +290,22 @@ fn a_turn_by_any_angle_takes_the_points_to_the_nearest_step() {
         let out = moved(&record, &turn, &NOT_FLIPPED).unwrap_or_else(|why| panic!("{name}: {why}"));
         assert_eq!(points_of(&out), inside_points(&turn), "{name}");
     }
-    for (name, record) in [
-        ("floor", edited_floor()),
-        ("ceiling", edited_ceiling(false)),
-        ("roof", bare_roof(edits())),
+    for (name, id, record) in [
+        ("floor", "F-1", edited_floor()),
+        ("ceiling", "C-1", edited_ceiling(false)),
+        ("roof", "R-2", bare_roof(edits())),
     ] {
         let refused = moved(&record, &turn, &NOT_FLIPPED).unwrap_err();
-        assert!(
-            matches!(&refused, ModifyError::Refused { why, .. } if why.contains("point a is not on the")),
-            "{name}: {refused}"
+        let ModifyError::Refused { element, why } = &refused else {
+            panic!("{name}: {refused}");
+        };
+        assert_eq!(
+            (element.as_str(), why.as_str()),
+            (
+                id,
+                format!("point a is not on the {name}: it is outside it or in a hole").as_str()
+            ),
+            "{name}"
         );
     }
 }
@@ -331,9 +338,15 @@ fn a_ceilings_grid_goes_with_it_or_the_motion_is_refused_by_name() {
         (-100 * MM, 200 * MM, 0)
     );
     let refused = moved(&record, &turn_375(), &NOT_FLIPPED).unwrap_err();
-    assert!(
-        matches!(&refused, ModifyError::Refused { element, why } if element == "C-1" && why.contains("take the grid off first")),
-        "{refused}"
+    let ModifyError::Refused { element, why } = &refused else {
+        panic!("{refused}");
+    };
+    assert_eq!(
+        (element.as_str(), why.as_str()),
+        (
+            "C-1",
+            "its tile grid would be turned to an angle that is not whole degrees: take the grid off first"
+        )
     );
     assert!(moved(&ceiling_with(false, inside()), &turn_375(), &NOT_FLIPPED).is_ok());
 }
