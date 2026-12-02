@@ -10333,12 +10333,30 @@ check(
 // 1.2 m from the middle (three of them) and a transom 1.5 m up the slope: 4 by 2 panels, and 14
 // mullions (6 bars, 4 transoms, the 4 edges).
 const sgPanels = async () => Number.parseInt((await asAnna(`parameters/${sgId}`)).parameters.find((p) => p.id === 'curtain.panels')?.shown, 10);
+// The server's count once it has regenerated the roof, read every 200 ms for up to a minute (a
+// roof of panels is rebuilt on a loaded machine too); a count that never comes says what the
+// pages said.
+const sgCount = async (want, label) => {
+  for (let tries = 0; tries < 300; tries += 1) {
+    if ((await sgPanels()) === want) return;
+    await ben.waitForTimeout(200);
+  }
+  for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+    const said = await page.evaluate(() => [document.getElementById('toast-m')?.textContent, document.querySelector('#pv-side [data-problem="glazing-edit"]')?.textContent]);
+    console.log(`      ${name}'s page said: ${JSON.stringify(said)}`);
+  }
+  throw new Error(`FAILED: ${label}`);
+};
+// A page sends a change of the grid only from the types as the server listed them since the last
+// change to any type (glazing.js); Ben changes it once his page holds that listing.
+const sgListed = (page) =>
+  page.waitForFunction(() => window.spare.glazingTypes?.key === `${window.spare.model?.id}/${window.spare.paramsEpoch}`);
 const sgLines = ([id, count]) => document.querySelectorAll(`g.glazing-grid[data-glazing="${id}"] line.glazing-line`).length === count;
 const sgParts = ([id, panels, mullions]) => {
   const parts = window.spare.elements.get(id)?.shape?.displays?.[0]?.parts ?? [];
   return parts.filter((p) => p.function === 'panel.glazed').length === panels && parts.filter((p) => p.function === 'mullion').length === mullions;
 };
-await until(sgPanels, (count) => count === 8, 'the server counts eight panels in the sloped glazing');
+await sgCount(8, 'the server counts eight panels in the sloped glazing');
 for (const page of [anna, ben]) {
   await page.waitForFunction(sgLines, [sgId, 4]);
   await page.waitForFunction(sgParts, [sgId, 8, 14]);
@@ -10367,9 +10385,10 @@ check(
     (await ben.locator('#pv-side [data-glazing-lines]').textContent()) === '4',
   "Ben's palette shows the type's grid, bars every 1200 mm, and the four lines the server laid out",
 );
+await sgListed(ben);
 await ben.locator('#pv-side input[data-key="glazing-vertical"]').fill('2000 mm');
 await ben.locator('#pv-side input[data-key="glazing-vertical"]').press('Enter');
-await until(sgPanels, (count) => count === 4, 'the server counts four panels once Ben has changed the bars to every 2 m');
+await sgCount(4, 'the server counts four panels once Ben has changed the bars to every 2 m');
 for (const page of [anna, ben]) {
   await page.waitForFunction(sgLines, [sgId, 2]);
   await page.waitForFunction(sgParts, [sgId, 4, 8]);
@@ -10378,7 +10397,7 @@ pass('Ben changes the bars to every 2 m: both browsers draw two grid lines and b
 await shot(anna, 'anna-sloped-glazing-2m');
 await ben.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
 await ben.click('#qat [data-act="stackundo"]');
-await until(sgPanels, (count) => count === 8, "the server counts eight panels again once Ben's undo has put the 1.2 m bars back");
+await sgCount(8, "the server counts eight panels again once Ben's undo has put the 1.2 m bars back");
 for (const page of [anna, ben]) {
   await page.waitForFunction(sgLines, [sgId, 4]);
   await page.waitForFunction(sgParts, [sgId, 8, 14]);
