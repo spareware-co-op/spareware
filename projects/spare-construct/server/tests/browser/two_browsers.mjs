@@ -11956,10 +11956,17 @@ const sgOpenModel = async (id) => {
 await sgOpenModel('interiors-model');
 await anna.click('#ribbon [data-act="dtool"][data-a="architecture:curtain"]');
 await anna.waitForFunction(() => window.spare.curtainTypes?.key.startsWith('interiors-model/'));
+// Each read is held while `holding` is set, and goes on once let go; the hand is taken away only
+// after every held read has gone on (a hand taken away first answers them itself).
 const sgCurtainReads = [];
+let sgHolding = true;
 const sgHoldCurtains = async (route) => {
-  await new Promise((done) => sgCurtainReads.push(done));
+  if (sgHolding) await new Promise((done) => sgCurtainReads.push(done));
   return route.continue();
+};
+const sgLetGoCurtains = () => {
+  sgHolding = false;
+  for (const done of sgCurtainReads.splice(0)) done();
 };
 const sgCurtainsRead = () => anna.evaluate(() => window.spare.asking.filter((a) => a.path.endsWith('/curtain-types')).length);
 await anna.route('**/curtain-types', sgHoldCurtains);
@@ -11973,17 +11980,16 @@ try {
   await anna.mouse.click(at.x + at.width / 2, at.y + at.height / 4);
   await until(async () => sgCurtainReads.length, (n) => n > sgAsked, "Anna's click on the wall's face asks for the curtain types, and the read is held");
   await sgOpenModel('interiors-model');
-  await anna.unroute('**/curtain-types', sgHoldCurtains);
   const sgReadAt = await sgCurtainsRead();
   const sgLetGo = sgCurtainReads.length;
-  for (const done of sgCurtainReads.splice(0)) done();
+  sgLetGoCurtains();
   await anna.waitForFunction(([was, more]) => window.spare.asking.filter((a) => a.path.endsWith('/curtain-types')).length >= was + more, [sgReadAt, sgLetGo]);
   check(
     (await anna.evaluate(() => window.spare.counter)) === sgSent,
     'Anna opens the Interiors model before the types come: her click on the Arch model sends nothing to it',
   );
 } finally {
-  for (const done of sgCurtainReads.splice(0)) done();
+  sgLetGoCurtains();
   await anna.unroute('**/curtain-types', sgHoldCurtains);
 }
 await sgOpenModel('arch-model');
