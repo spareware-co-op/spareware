@@ -11217,8 +11217,12 @@ for (const [who, page] of [['Anna', anna], ['Ben', ben]]) {
   page.on('console', (message) => {
     if (message.type() === 'error' && !message.text().startsWith('Failed to load resource')) vsFailed.push(`${who}: console error: ${message.text()}`);
   });
+  // A request the page gave up itself is not one that failed: it aborts its own reads of a model it leaves (core/open.js, core/hub.js), and this
+  // section leaves a project with some in flight (net::ERR_ABORTED). Any other failure of a request of its own fails the section.
   page.on('requestfailed', (request) => {
-    if (vsOwn.has(request)) vsFailed.push(`${who}: request failed: ${request.method()} ${request.url().replace(base, '')}: ${request.failure()?.errorText}`);
+    if (vsOwn.has(request) && request.failure()?.errorText !== 'net::ERR_ABORTED') {
+      vsFailed.push(`${who}: request failed: ${request.method()} ${request.url().replace(base, '')}: ${request.failure()?.errorText}`);
+    }
   });
   // The log's own time of every entry the page is told of: the time a version made by an entry must carry.
   await page.evaluate(() => {
