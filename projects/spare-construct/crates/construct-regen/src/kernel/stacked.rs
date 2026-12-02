@@ -29,7 +29,7 @@ use super::{LayerSolid, NamedFace, Opened, Units, carrier, fault, name, op_id};
 use crate::families::FamilySource;
 use crate::stack::Stacked;
 use crate::wall_plan;
-use construct_model::geometry::{Bounds, Built, Display, FaceName, GeometryError, Mesh, Recipe};
+use construct_model::geometry::{Bounds, Built, Display, FaceName, GeometryError, Recipe};
 use engine_geometry::value::engine::{
     Cut as EngineCut, DisplayMesh, Edition as EngineEdition, Engine, EngineError, GridPlane,
     Profile, Section, Volume,

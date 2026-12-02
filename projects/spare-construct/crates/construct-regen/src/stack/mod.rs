@@ -90,7 +90,7 @@ pub fn reads_stack(recipe: &Recipe) -> bool {
 }
 
 /// One part of a stacked wall, as its filled recipe gives it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct StackedPart {
     /// Its wall type's permanent ID.
     pub wall_type: String,
@@ -113,7 +113,7 @@ impl StackedPart {
 }
 
 /// A stacked wall, as its filled recipe gives it: its line, its height and its parts.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Stacked {
     /// Its reference line.
     pub plan: Plan,
