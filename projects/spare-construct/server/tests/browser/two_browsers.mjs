@@ -11787,10 +11787,12 @@ const laHoldFirst = async (page, url, answer) => {
     if (asked > 1) return route.fallback();
     try {
       const response = await route.fetch();
+      // A changed answer is sent without the server's headers: its length is not theirs.
       const json = answer.json ? answer.json(await response.json()) : undefined;
       await gate;
       if (answer.status) await route.fulfill({ status: answer.status, json: { error: 'Held, then failed.' } });
-      else await route.fulfill({ response, json });
+      else if (answer.json) await route.fulfill({ status: response.status(), json });
+      else await route.fulfill({ response });
     } catch {
       // the page was closed while it was held
     }
@@ -12564,7 +12566,7 @@ const laPending = await laHold(dan, '**/api/projects/example-1');
 const laNoProjects = async (route) => {
   const response = await route.fetch();
   const hub = await response.json();
-  await route.fulfill({ response, json: { ...hub, projects: [] } });
+  await route.fulfill({ status: response.status(), json: { ...hub, projects: [] } }); // not the server's headers: its length is not theirs
 };
 try {
   await dan.locator('#stack-hub').selectOption('company-1');
