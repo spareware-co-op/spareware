@@ -475,14 +475,15 @@ jobs:
   #
   # A run starts on the state saved after the section before its start. The states are saved by this
   # workflow's own runs on a push (and by hand), each engine's as the artifact browser-states-<engine>,
-  # and a run takes the newest saved on the branch its change lands on whose commit is in its history
-  # (browser-sections-plan.sh says which runs it trusts). The change is measured from the commit
-  # those states were made at; with none, from where it left the branch, and the run starts on the
-  # seed. A pull request is tested as its merge with that branch. A run on a push saves the states it
-  # leaves over the ones it started from; a red run saves none, so the next push's run measures from
-  # the older states and runs that change again. Run by hand (workflow_dispatch), every state is made
-  # anew: every section in order from the seed. A job's name says the section it starts at, and a red
-  # names the section it failed in, as an error on the job.
+  # and a run takes those saved on the branch its change lands on at the commit nearest its own in its
+  # history (browser-sections-plan.sh says which runs it trusts). The change is measured from the
+  # commit those states were made at; with none, from where it left the branch, and the run starts on
+  # the seed. A pull request is tested as its merge with that branch. A run on a push saves the states
+  # it leaves over the ones it started from. A red run keeps those of the sections it passed and
+  # leaves out the rest, from the section it failed in on, so any later run starts there or earlier
+  # and runs that section again. Run by hand (workflow_dispatch), every state is made anew: every
+  # section in order from the seed. A job's name says the section it starts at, and a red names the
+  # section it failed in, as an error on the job.
   sections-plan:
     name: Browser sections, the ones this change reaches
     runs-on: ubuntu-latest
@@ -644,6 +645,7 @@ jobs:
       # (SECTION_STATES_CARRIED, PLAN_BASE and STATES_COMMIT; sections.mjs says what that changes).
       # On a push, each section's state is saved as it ends (SAVE_SECTIONS).
       - name: Run it
+        id: run
         env:
           ENGINE: ${{ matrix.engine }}
           START_AT: ${{ matrix.start }}
@@ -665,29 +667,43 @@ jobs:
           trap "bash $PWD/scripts/store-sync-times.sh" EXIT
           if [ "$SAVE" = true ]; then export SAVE_SECTIONS=1 STACK_SAVE="bash $PWD/scripts/browser-state.sh save"; fi
           cd tests/browser
+          touch "$RUNNER_TEMP/started"
           SECTIONS_RESTORED=1 STACK_KILL='pkill -9 -x spare-server' \
             STACK_START='bash ../../scripts/start-server.sh' node two_browsers.mjs
-      # On a push and by hand, once the run passed: the states it left, laid over the ones it started
-      # from, less those of sections no longer in the test, as this commit's browser-states-<engine>.
-      # Each engine saves its own, whatever the other engine's run did.
-      - name: The states, less those of sections no longer in the test
-        if: needs.sections-plan.outputs.save == 'true'
+      # On a push and by hand, once the run passed or failed: as this commit's
+      # browser-states-<engine>, the states before the run's start (the one it started on and those
+      # before it) and the states the run saved itself as its sections passed (a state's meta.json is
+      # written last), less those of sections no longer in the test. Every other state is left out:
+      # on a red, those from the section it failed in on, which were saved at an older commit. Each
+      # engine saves its own, whatever the other engine's run did.
+      - name: The states, less those of sections not passed or no longer in the test
+        id: keep
+        if: ${{ !cancelled() && needs.sections-plan.outputs.save == 'true' && (steps.run.outcome == 'success' || steps.run.outcome == 'failure') }}
         working-directory: projects/spare-construct/server/tests/browser
+        env:
+          STATE: ${{ matrix.state }}
         run: |
           names="$(node select.mjs --state-names)"
+          fresh=""
+          if [ -f "$RUNNER_TEMP/started" ]; then
+            fresh="$(find "$RUNNER_TEMP/states" -mindepth 2 -maxdepth 2 -name meta.json -newer "$RUNNER_TEMP/started" -printf '%h\n' | xargs -rn1 basename)"
+          fi
+          before=""
+          if [ -n "$STATE" ]; then before="$(sed "/^$STATE\$/q" <<<"$names")"; fi
           for folder in "$RUNNER_TEMP"/states/*/; do
+            [ -d "$folder" ] || continue
             name="$(basename "$folder")"
-            if ! grep -qxF "$name" <<<"$names"; then
-              echo "left out: $name, $(jq -r .label "$folder/meta.json" || true)"
+            if ! grep -qxF "$name" <<<"$names" || ! grep -qxF "$name" <<<"$before"$'\n'"$fresh"; then
+              echo "left out: $name, $(jq -r .label "$folder/meta.json" 2>/dev/null || echo 'not saved whole')"
               rm -rf "$folder"
             fi
           done
-          echo "$(find "$RUNNER_TEMP/states" -name meta.json | wc -l) states in all"
-      - if: needs.sections-plan.outputs.save == 'true'
+          echo "$(grep -c . <<<"$fresh") states saved by this run; $(find "$RUNNER_TEMP/states" -mindepth 2 -maxdepth 2 -name meta.json | wc -l) of $(grep -c . <<<"$names") kept"
+      - if: ${{ !cancelled() && steps.keep.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: browser-states-${{ matrix.engine }}
           path: ${{ runner.temp }}/states/
-          if-no-files-found: error
+          if-no-files-found: warn
           overwrite: true
           retention-days: 90

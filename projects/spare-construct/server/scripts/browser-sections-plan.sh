@@ -10,8 +10,8 @@
 #
 # Saved states are taken only from this workflow's own runs on a push or by hand, on the branch the
 # change lands on (main, for a pull request into main), in this repository, and only from a commit in
-# the history of the commit tested. A call to GitHub that fails fails the plan: it never runs from
-# the seed for want of an answer.
+# the history of the commit tested, the nearest such commit. A call to GitHub that fails fails the
+# plan: it never runs from the seed for want of an answer.
 #
 # Reads EVENT (the event's name), LANDS_ON (the branch the change lands on: a pull request's base, or
 # the branch pushed to), REPO and GH_TOKEN. The commit tested is the one checked out: on a pull
@@ -39,15 +39,24 @@ done
 
 all='[]'
 for engine in default kernel; do
-  # This engine's saved states, newest first, the first that may be used taken.
+  # This engine's saved states on the branch, at commits in this commit's history, the nearest commit
+  # first (fewest commits from it to this one; a run re-run later saves later than a newer commit's),
+  # the newest first at one commit. This run's own are left out: re-run whole, it measures its
+  # change again rather than from what an earlier try of it saved.
   artifacts="$(gh api "repos/$REPO/actions/artifacts?name=browser-states-$engine&per_page=100" \
     --jq '.artifacts | sort_by(.created_at) | reverse | .[] | select(.expired | not)
       | "\(.workflow_run.id) \(.workflow_run.head_sha) \(.workflow_run.head_branch)"')"
+  near=""
+  while read -r id sha branch; do
+    if [ -z "$id" ] || [ "$branch" != "$LANDS_ON" ] || [ "$id" = "${GITHUB_RUN_ID:-}" ]; then continue; fi
+    if ! git merge-base --is-ancestor "$sha" "$head" 2>/dev/null; then continue; fi
+    near+="$(git rev-list --count "$sha..$head") $id $sha"$'\n'
+  done <<<"$artifacts"
+  # The first of them made by this workflow on a push or by hand, in this repository.
   run=none
   commit=none
-  while read -r id sha branch; do
-    if [ -z "$id" ] || [ "$branch" != "$LANDS_ON" ]; then continue; fi
-    if ! git merge-base --is-ancestor "$sha" "$head" 2>/dev/null; then continue; fi
+  while read -r _ id sha; do
+    if [ -z "$id" ]; then continue; fi
     made="$(gh api "repos/$REPO/actions/runs/$id" --jq '"\(.path) \(.event) \(.head_repository.full_name)"')"
     if [ "$made" = "$workflow push $REPO" ] || [ "$made" = "$workflow workflow_dispatch $REPO" ]; then
       run=$id
@@ -55,7 +64,7 @@ for engine in default kernel; do
       break
     fi
     echo "Not taken: the states of run $id ($made)."
-  done <<<"$artifacts"
+  done <<<"$(sort -s -n -k1,1 <<<"$near")"
   states="$work/states-$engine"
   mkdir -p "$states"
   if [ "$run" != none ]; then
