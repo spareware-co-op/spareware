@@ -156,7 +156,7 @@ jobs:
         with:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           # The pinned commit of solidcore (geom-solidcore's Cargo.toml).
-          key: server-kernel-d4d20f8c23e6bcbd3869ea03206e2e92a08645ee
+          key: server-kernel-3d0121e9b7226b4e21c155d9d5d75572168618d9
           workspaces: projects/spare-construct/server -> target
           add-rust-environment-hash-key: false
       - name: Build with the kernel feature
@@ -190,7 +190,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-          key: solidcore-browser-d4d20f8c23e6bcbd3869ea03206e2e92a08645ee
+          key: solidcore-browser-3d0121e9b7226b4e21c155d9d5d75572168618d9
           workspaces: projects/engines/geometry/geom-solidcore -> target
           add-rust-environment-hash-key: false
       - name: Check geom-solidcore for wasm32-unknown-unknown
@@ -293,7 +293,7 @@ jobs:
         with:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           # The pinned commit of solidcore (geom-solidcore's Cargo.toml).
-          key: checklist-kernel-d4d20f8c23e6bcbd3869ea03206e2e92a08645ee
+          key: checklist-kernel-3d0121e9b7226b4e21c155d9d5d75572168618d9
           workspaces: |
             projects/spare-construct/server
             projects/spare-construct/server/shapes-kernel

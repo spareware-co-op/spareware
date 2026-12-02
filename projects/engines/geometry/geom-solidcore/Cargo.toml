@@ -15,20 +15,24 @@ description = "Spare Kit geometry kernel: solidcore, taken whole at one commit, 
 
 [dependencies]
 # solidcore (Apache-2.0), the Rust port of SMLib, from the project's own fork of
-# tangency-labs/solidcore, pinned to one commit (decision 32.70). Its normal dependency tree is
-# 11 crates, every one MIT OR Apache-2.0 (unicode-ident adds Unicode-3.0), and none has unsafe code.
+# tangency-labs/solidcore, pinned to one commit (decision 32.70). Its normal dependency tree at the
+# pin is 18 crates with solidcore itself (`cargo tree -p solidcore -e normal`), through spade among
+# them: every one MIT OR Apache-2.0 but foldhash (Zlib) and unicode-ident (which adds Unicode-3.0),
+# all allowed by the kernel's deny.toml (cargo-deny checks them in kernel.yml's job `solidcore`).
+# They are not free of unsafe code: hashbrown, smallvec, allocator-api2 and foldhash (all through
+# spade) use it, among others.
 # The pin moves only through every case in tests/cases.rs passing first.
-solidcore = { git = "https://github.com/spareware-co-op/solidcore", rev = "d4d20f8c23e6bcbd3869ea03206e2e92a08645ee" }
+solidcore = { git = "https://github.com/spareware-co-op/solidcore", rev = "3d0121e9b7226b4e21c155d9d5d75572168618d9" }
 # solidcore's own record of a body (solidcore-record, Apache-2.0) and its writer
 # (solidcore-convert, Apache-2.0), from the same repository at the same commit: the plain B-rep
 # this crate converts into the kernel's body. They add serde, serde_json and thiserror (each MIT
 # OR Apache-2.0), already in the tree.
-solidcore-convert = { git = "https://github.com/spareware-co-op/solidcore", rev = "d4d20f8c23e6bcbd3869ea03206e2e92a08645ee" }
-solidcore-record = { git = "https://github.com/spareware-co-op/solidcore", rev = "d4d20f8c23e6bcbd3869ea03206e2e92a08645ee" }
+solidcore-convert = { git = "https://github.com/spareware-co-op/solidcore", rev = "3d0121e9b7226b4e21c155d9d5d75572168618d9" }
+solidcore-record = { git = "https://github.com/spareware-co-op/solidcore", rev = "3d0121e9b7226b4e21c155d9d5d75572168618d9" }
 # solidcore's mesher (solidcore-tess, Apache-2.0), from the same repository at the same commit: its
 # planar triangulation fills each flat face of a display mesh (`engine`). It adds spade (MIT OR
 # Apache-2.0), its constrained Delaunay triangulation, and rayon (MIT OR Apache-2.0) off wasm32.
-solidcore-tess = { git = "https://github.com/spareware-co-op/solidcore", rev = "d4d20f8c23e6bcbd3869ea03206e2e92a08645ee" }
+solidcore-tess = { git = "https://github.com/spareware-co-op/solidcore", rev = "3d0121e9b7226b4e21c155d9d5d75572168618d9" }
 # The kernel's own crates the converted body is made of and checked by (Apache-2.0, this
 # repository).
 geom-check = { path = "../crates/geom-check" }
@@ -78,4 +82,4 @@ geom-op = { path = "../crates/geom-op" }
 # solidcore's operations (solidcore-ops, Apache-2.0), from the same repository at the same commit:
 # SC-9's seam cut runs through them exactly as solidcore's own test runs it. It adds no crate to
 # the tree (solidcore, solidcore-record, solidcore-convert and serde, all there already).
-solidcore-ops = { git = "https://github.com/spareware-co-op/solidcore", rev = "d4d20f8c23e6bcbd3869ea03206e2e92a08645ee" }
+solidcore-ops = { git = "https://github.com/spareware-co-op/solidcore", rev = "3d0121e9b7226b4e21c155d9d5d75572168618d9" }
