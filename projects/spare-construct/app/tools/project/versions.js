@@ -24,16 +24,22 @@
 // one version at a time (a second Open while one is being built is the same wait, not another
 // rebuild), and draws the answer only if the page is still where it asked: an answer that comes
 // after another model was opened is ignored.
+//
+// The dialog lists the newest versions and shows older ones a page at a time ("Show older versions"). A list read again because
+// somebody saved a version or made an edit keeps every page it showed: it reads the newest page and then the older ones as far as
+// the oldest row shown, and a page of older versions that is on its way is read before it. The reads go one after another, so each
+// starts from what the one before it left shown.
 
 import { register } from '../../core/registry.js';
 import { C, api, modelUrl, say, versionName, versionWords } from '../../core/state.js';
 import { edit } from '../../core/channel.js';
 import { openFixed, openModel, showPlan } from '../../core/open.js';
 
-C.versionList = null; // { model, settings, versions, next, skipped }: a page of the live model's versions as the server lists them
+C.versionList = null; // { model, settings, versions, next, skipped }: the live model's versions as the server lists them, as many pages as are shown
 C.opening = null; // { seq }: the version this page has asked the server to build and is waiting for
 const asked = { save: '', settings: '' }; // the server's reason a save or a setting was turned back
-let loading = 0; // goes up with each read, so an old answer is not drawn
+let session = 0; // goes up each time the dialog is opened afresh or its model is forgotten, so a read of the last one is not drawn
+let queue = Promise.resolve(); // the reads of the list, one after another: a read starts from what the one before it left shown
 let timer = null;
 let guarded = false;
 let saving = false; // a save has been sent and not answered: pressing Save again meanwhile would save the version twice
@@ -111,45 +117,75 @@ function showProblems() {
   }
 }
 
-/** Reads the live model's versions and draws the list (and the form, the first time). */
-async function loadVersions(first = false) {
-  const model = liveModel();
-  if (!model || !dialogOpen()) return;
-  loading += 1;
-  const mine = loading;
-  let list;
-  try {
-    list = await api(`${modelUrl(model.id)}/versions`);
-  } catch (error) {
-    if (dialogOpen()) $('#stack-versions').innerHTML = `<p class="note bad small" role="alert">${esc(error.message)}</p>`;
-    return;
-  }
-  if (mine !== loading || liveModel()?.id !== model.id || !dialogOpen()) return;
-  C.versionList = { model: model.id, ...list };
-  if (first || !$('#stack-versions [data-versions-list]')) {
-    $('#stack-versions').innerHTML = formHtml();
-    showProblems();
-  }
-  showList();
+/** Runs a read of the list after the ones asked for before it: each starts from the rows the one before it left shown, so a page
+ *  of older versions that is on its way and a list read again for a new version both end up in what is shown. */
+function inOrder(work) {
+  const run = queue.then(work);
+  queue = run.catch(() => {});
+  return run;
 }
 
-/** The next page of older versions, added under the ones shown. */
-ACT.stackversionsmore = async (button) => {
-  const model = liveModel();
-  const shown = C.versionList;
-  if (!model || shown?.model !== model.id) return;
-  loading += 1;
-  const mine = loading;
-  let older;
-  try {
-    older = await api(`${modelUrl(model.id)}/versions?before=${Number(button.dataset.a)}`);
-  } catch (error) {
-    if (dialogOpen()) say(error.message);
-    return;
+/** The newest page of the model's versions, and as many older pages as it takes to reach the version `reach` (the oldest one shown),
+ *  so that a list read again shows every row it showed and the new ones. Each page is the server's own, so `skipped` is their sum. */
+async function readVersions(model, reach, alive) {
+  let list = await api(`${modelUrl(model.id)}/versions`);
+  while (alive() && list.next && reach !== undefined && list.versions.at(-1).seq > reach) {
+    const older = await api(`${modelUrl(model.id)}/versions?before=${list.next}`);
+    list = { ...list, versions: [...list.versions, ...older.versions], next: older.next, skipped: list.skipped + older.skipped };
   }
-  if (mine !== loading || liveModel()?.id !== model.id || !dialogOpen()) return;
-  C.versionList = { ...shown, versions: [...shown.versions, ...older.versions], next: older.next, skipped: older.skipped };
-  showList();
+  return list;
+}
+
+/** Reads the live model's versions and draws the list (and the form, the first time). A list that is read again keeps the older pages
+ *  it showed; one read for a dialog that has just been opened starts with the newest page. */
+function loadVersions(first = false) {
+  const model = liveModel();
+  if (!model || !dialogOpen()) return Promise.resolve();
+  if (first) session += 1;
+  const mine = session;
+  return inOrder(async () => {
+    const alive = () => session === mine && liveModel()?.id === model.id && dialogOpen();
+    if (!alive()) return;
+    const shown = first || C.versionList?.model !== model.id ? null : C.versionList;
+    let list;
+    try {
+      list = await readVersions(model, shown?.versions.at(-1)?.seq, alive);
+    } catch (error) {
+      if (alive()) $('#stack-versions').innerHTML = `<p class="note bad small" role="alert">${esc(error.message)}</p>`;
+      return;
+    }
+    if (!alive()) return;
+    C.versionList = { model: model.id, ...list };
+    if (first || !$('#stack-versions [data-versions-list]')) {
+      $('#stack-versions').innerHTML = formHtml();
+      showProblems();
+    }
+    showList();
+  });
+}
+
+/** The next page of older versions, added under the ones shown. The number on the button is the one this page began at: a press
+ *  of a button that has been answered since (a second press, or a list read again that went on past it) is ignored. */
+ACT.stackversionsmore = (button) => {
+  const model = liveModel();
+  if (!model || C.versionList?.model !== model.id) return undefined;
+  const mine = session;
+  const asking = Number(button.dataset.a);
+  return inOrder(async () => {
+    const alive = () => session === mine && liveModel()?.id === model.id && dialogOpen();
+    const shown = C.versionList;
+    if (!alive() || shown?.model !== model.id || shown.next !== asking) return;
+    let older;
+    try {
+      older = await api(`${modelUrl(model.id)}/versions?before=${asking}`);
+    } catch (error) {
+      if (alive()) say(error.message);
+      return;
+    }
+    if (!alive()) return;
+    C.versionList = { ...shown, versions: [...shown.versions, ...older.versions], next: older.next, skipped: shown.skipped + older.skipped };
+    showList();
+  });
 };
 
 function openVersions() {
@@ -317,4 +353,4 @@ register.layers({ id: 'versions', order: 15, note: () => banner() });
 register.logs({ id: 'versions', order: 85, entry: (entry) => logged(entry) });
 register.failures({ id: 'versions', order: 30, failure: (failure) => turnedBack(failure) });
 // What a model forgotten leaves: the list, and any version still being built for it (its answer is not wanted any more).
-register.models({ id: 'versions', order: 95, forget: () => { C.versionList = null; C.opening = null; saving = false; } });
+register.models({ id: 'versions', order: 95, forget: () => { C.versionList = null; C.opening = null; saving = false; session += 1; } });
