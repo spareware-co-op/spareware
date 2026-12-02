@@ -39,6 +39,7 @@ A parameter can be given by a formula of others, such as `Width - 2 * Frame` ([c
 | [`kit-sync`](../../kit/crates/kit-sync) | The orderer, claims, replay, the live channel's rules | [Failure tests](../../kit/crates/kit-sync/tests/failures.rs), fuzzing under random faults |
 | [accounts](../../kit/services/accounts) | People, Cedar, sign-in, sessions | [People tests](../../kit/services/accounts/tests/people.rs) |
 | [store](../../kit/services/store) | The traits on TiKV and `object_store` | [Promises](../../kit/services/store/tests/promises.rs) and [load](../../kit/services/store/tests/load.rs), on real TiKV |
+| [store-local](../../kit/services/store-local) | The traits in one file on one computer, with no store cluster, chosen by `STACK_LOCAL_STORE` ([FORMAT.md](../../kit/services/store-local/FORMAT.md)) | [Promises](../../kit/services/store-local/tests/promises.rs), [a writer killed mid-commit](../../kit/services/store-local/tests/crash.rs), [the server on it](tests/local_store.rs) |
 | [`construct-model`](../crates/construct-model) | The geometry interface, elements, rows and Construct's tables ([FORMAT.md](../crates/construct-model/FORMAT.md)) | Unit tests, fuzzing |
 | [`construct-levels`](../crates/construct-levels) | Levels as elements, ties to them, and how the old integer level reads ([FORMAT.md](../crates/construct-levels/FORMAT.md)) | Unit tests, and [levels.rs](../crates/construct-api/tests/levels.rs) |
 | [`construct-regen`](../crates/construct-regen) | The stand-in, the display shape of grids and reference planes, which both builders use (`datum`), the regenerator that keeps derived shapes up to date, and how records hold categories, types and parameter values, which the commands read the same way | Unit tests, and [shapes.rs](../crates/construct-api/tests/shapes.rs) and [parameters.rs](../crates/construct-api/tests/parameters.rs), on two generators |
@@ -79,6 +80,8 @@ bash scripts/run-checklist.sh       # wipes local test data, then promises, load
 `STACK_NODES=3 STACK_PD=127.0.0.1:2379,127.0.0.1:2389,127.0.0.1:2399 bash scripts/run-checklist.sh` runs the same on three copies of PD and TiKV, and kills one TiKV mid-edit.
 
 To use the page, run `bash scripts/run-browser-test.sh`, open <http://localhost:8080/auth/login> and pick a person. To be two people at once, use two browser profiles.
+
+On one computer, or in an office with no internet, the server needs no store cluster and runs anywhere Rust does: `STACK_LOCAL_STORE=<file>` keeps everything, files included, in that one file ([the local store](../../kit/services/store-local)), and `pd` and `files_url` go unused. `spare-server seed`, then `spare-server serve`, each with that setting. One server has the file open at a time. Backups still go where `STACK_BACKUP_URL` says, best a `file:///` folder on another disk. Without the setting nothing changes: the shared store is the default.
 
 The real-browser test runs from any machine with Node and Edge or Chrome:
 

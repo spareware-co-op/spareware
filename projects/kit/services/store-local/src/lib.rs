@@ -8,17 +8,18 @@
 //! and no part of one that did not (`tests/crash.rs` kills one and looks). FORMAT.md describes
 //! what the file holds.
 //!
-//! What it depends on: redb, an embedded database in one file, for the file's pages, transactions,
-//! lock and crash safety; tokio, to run redb's reads and writes on the threads meant for blocking
-//! work, so a slow disk never holds up the server's other work.
+//! What it depends on: an embedded database in one file (Cargo.toml names it), for the file's
+//! pages, transactions, lock and crash safety; and the async runtime, to run the database's reads
+//! and writes on the threads meant for blocking work, so a slow disk never holds up the server's
+//! other work.
 //!
 //! How a transaction works here. `Kv` promises transactions that run side by side and are told at
-//! commit that another writer got there first, as TiKV's are. redb has one writer at a time, and its
-//! write transactions wait for one another. So a transaction here is a redb read transaction (its
-//! snapshot) and the writes it holds itself ([`txn`]), and its commit is one short redb write
-//! transaction that first looks at every key it writes: if a commit after this transaction's
-//! snapshot wrote one of them, nothing lands and the answer is [`StoreError::Conflict`], as on
-//! TiKV. To know that, every key carries a stamp, the number of the last commit that wrote it, and a
+//! commit that another writer got there first, as the shared store's are. The database has one
+//! writer at a time, and its write transactions wait for one another. So a transaction here is one
+//! of the database's read transactions (its snapshot) and the writes it holds itself ([`txn`]),
+//! and its commit is one short write transaction of the database that first looks at every key it
+//! writes: if a commit after this transaction's snapshot wrote one of them, nothing lands and the
+//! answer is [`StoreError::Conflict`], as on the shared store. To know that, every key carries a stamp, the number of the last commit that wrote it, and a
 //! deleted key keeps its stamp until no open transaction began before the delete.
 
 mod files;
@@ -78,7 +79,7 @@ fn failed(error: impl Into<redb::Error>) -> StoreError {
 }
 
 /// Runs `work` on the runtime's threads for blocking work: everything that reads or writes the file
-/// goes through here. Needs a Tokio runtime, as the server and every test have.
+/// goes through here. Needs the async runtime, as the server and every test have.
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, StoreError> + Send + 'static,
 ) -> Result<T, StoreError> {

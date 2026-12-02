@@ -1,5 +1,5 @@
 //! What every store promises, as one suite of tests that every store runs on itself: kit-store's
-//! own tests run it on [`Memory`](crate::memory::Memory), the shared store's on TiKV, and the local
+//! own tests run it on [`Memory`](crate::memory::Memory), the shared store's on a running one, and the local
 //! store's on its single file. A store that passes it keeps the promises [`Kv`] and [`FileStore`]
 //! ask of it, and nothing above can tell which store it is on.
 //!
@@ -113,8 +113,8 @@ pub async fn a_dropped_transaction_leaves_nothing_and_does_no_harm<K: Kv>(store:
 }
 
 /// A commit that loses a write conflict on one key leaves nothing of itself on any other key it
-/// wrote. On TiKV the loser's first key is written big enough (over `tikv-client`'s 16 KiB batch) to
-/// go alone, so its other key is locked in a batch of its own: two servers regenerating one project
+/// wrote. On the shared store the loser's first key is written big enough (over its client's 16 KiB
+/// batch) to go alone, so its other key is locked in a batch of its own: two servers regenerating one project
 /// met exactly this, a lock left behind on a key no one else wrote.
 pub async fn a_commit_that_loses_a_conflict_leaves_no_locks<K: Kv>(store: &K, fresh: Fresh) {
     let scope = fresh("lost-conflict");
@@ -136,8 +136,8 @@ pub async fn a_commit_that_loses_a_conflict_leaves_no_locks<K: Kv>(store: &K, fr
 
 /// Two writers of the same rows at once, each naming the same first row, as two passes of one
 /// project's regeneration are: each commit lands or is told another writer got there first, at
-/// most one lands, a read made meanwhile reads, and the rows are the winner's or nobody's. On TiKV
-/// each row goes in a prewrite batch of its own, so the batches cross in about half of such pairs
+/// most one lands, a read made meanwhile reads, and the rows are the winner's or nobody's. On the shared
+/// store each row goes in a prewrite batch of its own, so the batches cross in about half of such pairs
 /// (the shared store's lessons, in its `src/lib.rs`, say what that did before).
 pub async fn two_writers_of_the_same_rows_at_once_end_in_one_win_or_conflicts<K: Kv>(
     store: &K,
@@ -327,8 +327,8 @@ async fn page_edges<R: Reader>(reader: &mut R, scope: &Scope, other: &Scope) {
 
 /// What `scan_page` promises at its edges, on a snapshot and on a transaction: it stops at the
 /// limit, and returns an empty page, a full last page, a range that ends before the limit does,
-/// and the page that follows a last key. A store that stops reading at the limit (TiKV's and the
-/// local store's do) is held to the same as the default, which reads the range and cuts it.
+/// and the page that follows a last key. A store that stops reading at the limit (the shared store's
+/// and the local store's do) is held to the same as the default, which reads the range and cuts it.
 pub async fn a_page_of_a_range_has_the_right_edges<K: Kv>(store: &K, fresh: Fresh) {
     let (scope, other) = (fresh("page-edges"), fresh("page-next"));
     let mut txn = store.begin().await.unwrap();
@@ -371,8 +371,8 @@ pub async fn delete_rows<K: Kv>(store: &K, scope: &Scope, count: u64) {
     }
 }
 
-/// A page is cut at its limit where the limit is not a multiple of a store's own page (TiKV is
-/// asked for 2,048 pairs at a time: one asked for 2,100 of 2,500 rows reads two pages and keeps
+/// A page is cut at its limit where the limit is not a multiple of a store's own page (the shared
+/// store is asked for 2,048 pairs at a time: one asked for 2,100 of 2,500 rows reads two pages and keeps
 /// 2,100), where it is that size exactly (the next page then has the one row left), and a range of
 /// exactly that many rows is read to its end and no further.
 pub async fn a_page_is_cut_at_its_limit_across_a_stores_own_pages<K: Kv>(store: &K, fresh: Fresh) {
@@ -482,7 +482,7 @@ pub async fn a_missing_file_is_an_error<F: FileStore>(files: &F) {
 /// `store` is an expression, run in each test (it may `.await`), giving the store and anything that
 /// must live as long as the test does (a folder that holds it, or `()`); `fresh` is a
 /// [`Fresh`](crate::promises::Fresh). Attributes written before `store` go on every test, such as
-/// `#[ignore = "needs a running TiKV"]`. The calling crate needs `tokio` with its `macros`, `rt` and
+/// `#[ignore = "needs a running store"]`. The calling crate needs `tokio` with its `macros`, `rt` and
 /// `rt-multi-thread` features among its dev-dependencies.
 #[macro_export]
 macro_rules! store_promises {

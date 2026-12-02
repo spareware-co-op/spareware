@@ -47,6 +47,9 @@ kit-core = { path = "../../kit/crates/kit-core" }
 kit-ops = { path = "../../kit/crates/kit-ops" }
 kit-store = { path = "../../kit/crates/kit-store" }
 kit-store-tikv = { path = "../../kit/services/store" }
+# The local store, one file, chosen by the `local_store` setting in place of the shared store
+# (src/store.rs). This repository's own, Apache-2.0.
+kit-store-local = { path = "../../kit/services/store-local" }
 kit-sync = { path = "../../kit/crates/kit-sync" }
 # solidcore behind the kernel's engine seam, from its own workspace (decision 32.70): the engine the
 # `kernel` feature links. Its Cargo.lock's pins are this one's for the crates it adds. Apache-2.0.
@@ -79,7 +82,10 @@ tracing = "=0.1.41"                # MIT
 tracing-subscriber = { version = "=0.3.20", features = ["env-filter"] }  # MIT
 
 [dev-dependencies]
-kit-store = { path = "../../kit/crates/kit-store", features = ["memory"] }
+# The promises every store keeps, run on the server's own store (tests/local_store.rs).
+kit-store = { path = "../../kit/crates/kit-store", features = ["memory", "promises"] }
+# A folder of its own for each test's local store, removed when the test ends.
+tempfile = "=3.27.0"               # MIT OR Apache-2.0
 # The kernel's facade, for the kernel builder's suite (construct-regen's tests/kernel_suite), which
 # tests/kernel.rs runs on solidcore's engine. This repository's own, Apache-2.0.
 engine-geometry = { path = "../../engines/crates/engine-geometry" }

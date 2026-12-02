@@ -12,8 +12,8 @@ kit-store = { path = "../../crates/kit-store" }
 # The one file: its pages, its transactions, its lock and its crash safety. An embedded database
 # in pure Rust with no dependencies of its own but libc. MIT OR Apache-2.0.
 redb = "=5.0.0"
-# redb reads and writes the disk as it is asked, so each call runs on the runtime's threads for
-# blocking work, as tokio's own file calls do. MIT.
+# The database reads and writes the disk as it is asked, so each call runs on the runtime's threads
+# for blocking work, as the runtime's own file calls do. MIT.
 tokio = { version = "=1.54.1", features = ["rt"] }
 
 [dev-dependencies]

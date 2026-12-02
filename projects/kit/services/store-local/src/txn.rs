@@ -1,5 +1,5 @@
-//! Writing: a transaction holds its own writes over its snapshot, and commits them in one redb
-//! write transaction once it has found that no commit since its snapshot wrote any of its keys.
+//! Writing: a transaction holds its own writes over its snapshot, and commits them in one of the
+//! database's write transactions once it has found that no commit since its snapshot wrote any of its keys.
 //!
 //! Every key carries a stamp in the file: the number of the last commit that wrote it. A commit
 //! whose key has a stamp newer than its snapshot is a conflict, and nothing of it lands. A deleted
@@ -158,8 +158,8 @@ impl Txn for LocalTxn {
     }
 
     /// Lands every write or none. A transaction that wrote nothing has nothing to land and leaves
-    /// the file alone. A commit that fails after it began to write may have landed, as redb says of
-    /// its own: [`StoreError::Undetermined`].
+    /// the file alone. A commit that fails after it began to write may have landed, as the database
+    /// says of its own: [`StoreError::Undetermined`].
     async fn commit(self) -> Result<(), StoreError> {
         let Self {
             shared,
@@ -195,11 +195,11 @@ fn oldest_open(shared: &Shared, held: u64) -> u64 {
         .map_or(held, |oldest| (*oldest).min(held))
 }
 
-/// Writes `writes` in one redb write transaction, unless a commit after `start` wrote one of
+/// Writes `writes` in one write transaction of the database, unless a commit after `start` wrote one of
 /// their keys.
 fn land(shared: &Shared, start: u64, writes: &BTreeMap<Vec<u8>, Write>) -> Result<(), StoreError> {
     let mut write = shared.db.begin_write().map_err(failed)?;
-    // Each commit records what redb would otherwise rebuild by reading the whole file when it is
+    // Each commit records what the database would otherwise rebuild by reading the whole file when it is
     // opened after a crash: a commit costs a little more, and opening after a crash is quick
     // however large the file has grown.
     write.set_quick_repair(true);
@@ -270,8 +270,8 @@ fn drop_stamps(
     Ok(())
 }
 
-/// redb's commit failed. Poisoned, it was rolled back and nothing landed; any other failure came
-/// after it began to write, and redb says its writes may already be on disk.
+/// The database's commit failed. Poisoned, it was rolled back and nothing landed; any other failure
+/// came after it began to write, and the database says its writes may already be on disk.
 pub(crate) fn undetermined(error: CommitError) -> StoreError {
     match error {
         CommitError::TransactionPoisoned => StoreError::Unavailable(error.to_string()),

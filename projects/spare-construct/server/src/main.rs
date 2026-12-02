@@ -12,13 +12,14 @@ use construct_regen::regenerator::Regenerator;
 use kit_accounts::{Accounts, Cedar, SignInSettings};
 use kit_core::Id;
 use kit_store::{Kv, Scope, StoreError, scan_rows};
-use kit_store_tikv::{Files, Tikv};
+use kit_store_tikv::Files;
 use kit_sync::{Clock, Orderers, SystemClock, verify_log};
 use spare_server::directory::DirectoryCommands;
 use spare_server::http::{self, App, Shared};
 use spare_server::report::Reports;
 use spare_server::service::{Access, Service};
 use spare_server::settings::Settings;
+use spare_server::store::{Store, StoreFiles};
 use spare_server::{backup, seed};
 use std::sync::Arc;
 use std::time::Duration;
@@ -26,7 +27,7 @@ use tracing_subscriber::Layer as _;
 use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::util::SubscriberInitExt as _;
 
-/// How long TiKV keeps old versions of a key, and how often it is told so.
+/// How long the shared store keeps old versions of a key, and how often it is told so.
 const KEEP_VERSIONS_MS: u64 = 15 * 60 * 1000;
 const COLLECT_EVERY: Duration = Duration::from_mins(5);
 
@@ -55,7 +56,8 @@ enum Command {
     Restore { name: String },
     /// Prints one hash over every key and file.
     Digest,
-    /// Clears old versions of rewritten keys out of TiKV now, as a running server does by itself.
+    /// Clears old versions of rewritten keys out of the shared store now, as a running server does
+    /// by itself. The local store keeps none, so there it does nothing.
     Collect,
     /// The co-op's side of the reports people send (piece A100): read, replay, mark and group them.
     Report {
@@ -88,12 +90,12 @@ fn plain(error: impl std::fmt::Display) -> String {
 
 fn build(
     settings: Settings,
-    kv: Tikv,
-    files: Files,
+    kv: Store,
+    files: StoreFiles,
     geometry: Arc<dyn Geometry>,
 ) -> Result<Shared, StoreError> {
     let cedar = Cedar::new(POLICY, SCHEMA).map_err(StoreError::Damaged)?;
-    let access: Arc<Access<Tikv>> = Arc::new(Access::new(kv.clone(), cedar));
+    let access: Arc<Access<Store>> = Arc::new(Access::new(kv.clone(), cedar));
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let directory = Orderers::new(
         kv.clone(),
@@ -128,7 +130,7 @@ fn build(
     Ok(Arc::new(App { service, settings }))
 }
 
-async fn serve(app: Shared, kv: Tikv) -> Result<(), String> {
+async fn serve(app: Shared, kv: Store) -> Result<(), String> {
     app.service
         .accounts
         .apply_people(&app.settings.people)
@@ -156,7 +158,7 @@ async fn serve(app: Shared, kv: Tikv) -> Result<(), String> {
 }
 
 /// Checks the directory's log and every project's, and rebuilds every shape to compare it.
-async fn verify(kv: &Tikv, files: Files, geometry: Arc<dyn Geometry>) -> Result<(), String> {
+async fn verify(kv: &Store, files: StoreFiles, geometry: Arc<dyn Geometry>) -> Result<(), String> {
     let regen = Regenerator::new(kv.clone(), files, geometry)
         .with_bounds(construct_api::cloud::Tools::bounds());
     let mut snapshot = kv.snapshot().await.map_err(plain)?;
@@ -199,8 +201,7 @@ async fn run(cli: Cli) -> Result<(), String> {
     // Refuse to start on a set of standard fill patterns that was not read whole.
     spare_server::fills::check_standard()?;
     let settings = cli.settings;
-    let kv = Tikv::connect(&settings.pd).await.map_err(plain)?;
-    let files = Files::open(&settings.files_url).map_err(plain)?;
+    let (kv, files) = Store::open(&settings).await.map_err(plain)?;
     let backups = Files::open(&settings.backup_url).map_err(plain)?;
     let geometry = spare_server::geometry::geometry(settings.geometry)?;
     match cli.command {
@@ -240,7 +241,7 @@ async fn run(cli: Cli) -> Result<(), String> {
 }
 
 /// The operators' report commands. They read and write the reports store only.
-async fn report(reports: &Reports<Tikv>, action: ReportAction) -> Result<(), String> {
+async fn report(reports: &Reports<Store>, action: ReportAction) -> Result<(), String> {
     match action {
         ReportAction::Line { number } => {
             let stored = reports

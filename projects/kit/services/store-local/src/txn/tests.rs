@@ -157,8 +157,8 @@ async fn the_oldest_open_snapshot_is_held_until_its_last_transaction_ends() {
     assert!(store.shared.open().is_empty());
 }
 
-/// A commit redb rolled back (poisoned) landed nothing; any other failure of a commit may have
-/// landed, as redb says of its own.
+/// A commit the database rolled back (poisoned) landed nothing; any other failure of a commit may
+/// have landed, as the database says of its own.
 #[test]
 fn a_failed_commit_may_have_landed_unless_it_was_rolled_back() {
     assert!(matches!(

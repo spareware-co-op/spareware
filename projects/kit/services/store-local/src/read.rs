@@ -1,5 +1,5 @@
-//! Reading: a snapshot is a redb read transaction's view of the rows, which stays at its moment
-//! however many commits follow, as redb's read transactions do.
+//! Reading: a snapshot is the view of the rows one of the database's read transactions has, which
+//! stays at its moment however many commits follow, as the database's read transactions do.
 
 use crate::{ROWS, blocking, failed};
 use kit_store::{Key, Pair, Prefix, Reader, StoreError};

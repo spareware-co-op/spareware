@@ -1,5 +1,6 @@
 //! Settings. Moving from one free server to three paid ones changes these and no code:
-//! `STACK_PD` lists three addresses, and `STACK_FILES_URL` names S3 or Google Cloud Storage.
+//! `STACK_PD` lists three addresses, and `STACK_FILES_URL` names S3 or Google Cloud Storage. Moving
+//! to one computer with no store cluster is `STACK_LOCAL_STORE`, a file to keep everything in.
 
 use crate::geometry::Builder;
 use clap::Args;
@@ -26,6 +27,12 @@ pub struct Settings {
         value_delimiter = ','
     )]
     pub pd: Vec<String>,
+    /// A file on this computer to keep everything in, files included, in place of the shared
+    /// store: for one person on one computer, or an office with no internet (`crate::store`).
+    /// Unset, as it is unless named, the server uses the shared store at `pd` with its files at
+    /// `files_url`; set, those two are not used.
+    #[arg(long, env = "STACK_LOCAL_STORE")]
+    pub local_store: Option<PathBuf>,
     /// Where files go: `s3://bucket`, `gs://bucket` or `file:///path`.
     #[arg(long, env = "STACK_FILES_URL", default_value = "s3://spare-files")]
     pub files_url: String,

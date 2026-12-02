@@ -1,6 +1,6 @@
 //! What the local store does beyond the promises every store keeps: it is one file that keeps
 //! everything when it is closed and opened again, it refuses a file it cannot or must not open,
-//! and its transactions meet deletes and their own writes as TiKV's do.
+//! and its transactions meet deletes and their own writes as the shared store's do.
 #![allow(clippy::unwrap_used, clippy::panic, clippy::arithmetic_side_effects)]
 
 use kit_core::Id;
@@ -46,7 +46,7 @@ async fn names<R: Reader>(reader: &mut R) -> Vec<String> {
         .collect()
 }
 
-/// Writes straight into the file with redb, as a damaged file or a newer program would have.
+/// Writes straight into the file with the database, as a damaged file or a newer program would have.
 fn tamper(path: &Path, change: impl FnOnce(&redb::WriteTransaction)) {
     let db = Database::create(path).unwrap();
     let write = db.begin_write().unwrap();
