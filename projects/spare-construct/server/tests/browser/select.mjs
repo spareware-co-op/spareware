@@ -4,15 +4,17 @@
 //   node select.mjs --base <commit> --changed <file> --metadata <file> [--states <folder>]
 //   node select.mjs --every
 //   node select.mjs --state-names
-//     --base         the commit the change is measured from: the one the saved states were made at
-//     --changed      a file of the paths the change touches, from the repository's root, one a line
-//     --metadata     `cargo metadata --no-deps --format-version 1` of each Rust workspace, one a
-//                    line, the repository's root workspace first (browser-sections-plan.sh writes
-//                    it): the crates, and the crates each depends on
-//     --states       the folder of saved states the run starts from (sections.mjs names them)
-//     --every        every section, from the seed (the states made anew)
-//     --state-names  the names of every state the test can start from now, one a line (the states
-//                    of sections no longer in the test are pruned by these)
+//   node select.mjs --write-metadata <file>
+//     --base            the commit the change is measured from: the one the saved states were made at
+//     --changed         a file of the paths the change touches, from the repository's root, one a line
+//     --metadata        `cargo metadata --no-deps --format-version 1` of each Rust workspace the
+//                       server is built from (MANIFESTS), one a line: the crates, and what each
+//                       depends on (--write-metadata writes it)
+//     --states          the folder of saved states the run starts from (sections.mjs names them)
+//     --every           every section, from the seed (the states made anew)
+//     --state-names     the names of every state the test can start from now, one a line (the
+//                       states of sections no longer in the test are pruned by these)
+//     --write-metadata  run cargo metadata on each of MANIFESTS, into that file
 // It prints the jobs as JSON, at most one: [{ start, first, sections, state }], a run from the
 // section `start` (on the state saved after the section before it, named `state`, or on the seed,
 // null) to the end of the test, where `first` is the first section the change reaches. On stderr it
@@ -25,33 +27,53 @@
 //     before or after the change, or a helper that calls one, at any depth), or
 //   - touches a path its "// Covers:" lines name, or a Rust crate that path is in, or a crate that
 //     depends on that one (from cargo metadata), or a file a crate compiles in (include_str! or
-//     include_bytes!), counted as a change to that crate.
+//     include_bytes!), counted as a change to that crate, or
+//   - touches a page module that a module its Covers lines name imports, at any depth (moduleImports
+//     says which imports count).
 // Every section is chosen when the change touches the stack, STACK below, which every section runs
 // on (the test's prelude and runners, what starts the server and makes its first data, the
 // workflow, the server, and the page's core), or a crate that reaches a crate any STACK path is in
-// (as the server's own crate is, every crate built into the server reaches it), or a path the
-// workflow runs for that nothing here names: code no section claims runs every section, never none.
-// Words and tests (NO_SECTION) run none.
+// (as the server's own crate is, every crate built into the server reaches it), or a page module a
+// STACK module imports (as the frame imports the 3D view), or a path the workflow runs for that
+// nothing here names: code no section claims runs every section, never none. Words and tests
+// (NO_SECTION) run none.
 //
 // The chosen sections run in one process, from the first of them to the end of the test, so what a
 // section changes reaches every section after it. A run could stop early once a section hands on
 // the same state as the saved one; that needs the server's rows compared with ids and times made
 // alike, which is not done, so a run always goes on to the end.
 //
-// Packages: acorn (MIT) reads the test; yaml (ISC) reads the workflow's paths; picomatch (MIT)
-// matches them. All pinned in package.json.
+// Packages: acorn (MIT) reads the test; es-module-lexer (MIT) reads the page modules' imports; yaml
+// (ISC) reads the workflow's paths; picomatch (MIT) matches them. All pinned in package.json.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'acorn';
+import { init as lexerReady, parse as parseModule } from 'es-module-lexer';
 import picomatch from 'picomatch';
 import YAML from 'yaml';
 import { heading, stateName } from './sections.mjs';
 
+await lexerReady();
+
 export const CONSTRUCT = 'projects/spare-construct/';
 export const TEST = `${CONSTRUCT}server/tests/browser/two_browsers.mjs`;
-const WORKFLOW = '.github/workflows/construct-server.yml';
+export const WORKFLOW = '.github/workflows/construct-server.yml';
+// The Rust workspaces the server, its examples and the kernel's browser package are built from, the
+// repository's root workspace first (cratesFromMetadata takes its folder as the repository's).
+export const MANIFESTS = [
+  'Cargo.toml',
+  `${CONSTRUCT}server/Cargo.toml`,
+  'projects/kit/services/Cargo.toml',
+  `${CONSTRUCT}server/shapes-kernel/Cargo.toml`,
+  'projects/engines/geometry/geom-solidcore/Cargo.toml',
+];
+// The crates the sections' programs are built from: the server (and its examples), the kernel's
+// package for the browser, and the page's own package.
+export const BUILT = [`${CONSTRUCT}server/`, `${CONSTRUCT}server/shapes-kernel/`, `${CONSTRUCT}crates/construct-wasm/`];
+// Where the page's modules are, from the repository's root: the page, the demo, the shared ribbon.
+export const MODULE_ROOTS = [`${CONSTRUCT}app/`, `${CONSTRUCT}demo/`, 'design/'];
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '../../../../..');
 
@@ -103,11 +125,8 @@ export const STACK = [
   '/projects/kit/services/',
   '/Cargo.lock',
 ];
-// Parts of the page's core that only some sections use (the 3D view): those name them in their
-// Covers lines, and a change to them is not a change to the stack.
-export const SERVER_OWN = ['app/core/view3d/', 'app/core/viewport3d.js'];
 // Words for people, and tests that build nothing the server or the page runs: a change to these
-// alone runs no section. Globs from the repository's root. The test's own tests (select.test.mjs)
+// alone runs no section. Globs from the repository's root. The plan's own tests (*.test.mjs here)
 // are here: a change to them is run by the plan job, which runs them first.
 export const NO_SECTION = [
   '**/*.md',
@@ -115,7 +134,7 @@ export const NO_SECTION = [
   'projects/**/tests/*.rs',
   'projects/**/tests/**/*.rs',
   'projects/**/benches/**',
-  `${CONSTRUCT}server/tests/browser/select.test.mjs`,
+  `${CONSTRUCT}server/tests/browser/*.test.mjs`,
 ];
 
 const fromRoot = (p) => (p.startsWith('/') ? p.slice(1) : `${CONSTRUCT}${p}`);
@@ -255,6 +274,90 @@ export function cratesReached(file, crates, included = {}) {
   return [...reached];
 }
 
+// The crates the sections' programs are built from (BUILT, and what they build with, at any depth),
+// and any such crate the metadata does not hold (a path dependency outside MANIFESTS' workspaces),
+// as { dirs, unknown }.
+export function builtCrates(crates) {
+  const byDir = new Map(crates.map((c) => [c.dir, c]));
+  const dirs = new Set();
+  const unknown = new Set();
+  const visit = (dir) => {
+    if (dirs.has(dir) || unknown.has(dir)) return;
+    const crate = byDir.get(dir);
+    if (!crate) return void unknown.add(dir);
+    dirs.add(dir);
+    for (const d of crate.deps) visit(d);
+  };
+  for (const dir of BUILT) visit(dir);
+  return { dirs: [...dirs].sort(), unknown: [...unknown].sort() };
+}
+
+// cargo metadata of each of MANIFESTS, one a line, as cratesFromMetadata reads it.
+export function writeMetadata(file) {
+  const lines = MANIFESTS.map((m) =>
+    execFileSync('cargo', ['metadata', '--format-version', '1', '--no-deps', '--manifest-path', path.join(root, m)], {
+      encoding: 'utf8',
+      maxBuffer: 256 << 20,
+    }).trim(),
+  );
+  fs.writeFileSync(file, `${lines.join('\n')}\n`);
+}
+
+// The page modules each module brings in, as { file: [module] }, from the repository's root: a
+// module whose names it imports, or re-exports, or that it loads at run time (import()), so its code
+// runs when the importer's does. A bare `import './x.js'` is not followed: it only loads a module
+// that registers itself (as tools/index.js loads every tool), and runs none of its code for the
+// importer; the module's own sections name it. Only relative specifiers are followed (a package or a
+// URL is no page module here). es-module-lexer reads the imports.
+export function moduleImports(files, readText) {
+  const found = {};
+  for (const file of files) {
+    const text = readText(file);
+    let imports;
+    try {
+      [imports] = parseModule(text, file);
+    } catch (error) {
+      throw new Error(`FAILED: the imports of ${file} could not be read (${error.message})`);
+    }
+    const brings = new Set();
+    for (const im of imports) {
+      const spec = im.specifier;
+      if (typeof spec !== 'string' || !/^\.\.?\//.test(spec)) continue;
+      if (im.type === 'static' && !/\bfrom\s*['"]$/.test(text.slice(im.importStart, im.start))) continue;
+      brings.add(path.posix.normalize(path.posix.join(path.posix.dirname(file), spec.replace(/[?#].*$/, ''))));
+    }
+    found[file] = [...brings];
+  }
+  return found;
+}
+
+// The page modules that bring in `file` (moduleImports), at any depth.
+export function importersOf(file, imports) {
+  const by = new Map();
+  for (const [importer, list] of Object.entries(imports)) {
+    for (const m of list) {
+      if (!by.has(m)) by.set(m, []);
+      by.get(m).push(importer);
+    }
+  }
+  const reached = new Set();
+  const queue = [file];
+  while (queue.length) {
+    for (const importer of by.get(queue.shift()) ?? []) {
+      if (importer !== file && !reached.has(importer)) {
+        reached.add(importer);
+        queue.push(importer);
+      }
+    }
+  }
+  return [...reached].sort();
+}
+
+// The page modules under MODULE_ROOTS, from the repository's root (packages' own folders left out).
+export function pageModules(list) {
+  return MODULE_ROOTS.flatMap((dir) => list(dir)).filter((f) => /\.m?js$/.test(f) && !f.includes('/node_modules/'));
+}
+
 // The workflow's own paths (on: pull_request: paths), as one matcher: a path outside them is not
 // this workflow's, and chooses nothing here.
 export function workflowPaths(text) {
@@ -264,10 +367,11 @@ export function workflowPaths(text) {
 }
 
 // The chosen sections, each with the reasons, as a Map from its index. `context` holds the crates
-// ([{ dir, deps }]), the files crates compile in ({ file: [dir] }) and the workflow's paths (a
-// matcher): see the header for the rules.
+// ([{ dir, deps }]), the files crates compile in ({ file: [dir] }), the page modules' imports
+// ({ file: [module] }, moduleImports) and the workflow's paths (a matcher): see the header for the
+// rules.
 export function choose(base, head, changed, context = {}) {
-  const { crates = [], included = {}, inWorkflow = () => true } = context;
+  const { crates = [], included = {}, imports = {}, inWorkflow = () => true } = context;
   const why = new Map();
   const add = (s, words) => {
     if (!why.has(s.index)) why.set(s.index, []);
@@ -280,7 +384,7 @@ export function choose(base, head, changed, context = {}) {
   const byPath = new Map();
   for (const file of changed) {
     if (file === TEST || !inWorkflow(file) || noSection(file)) continue;
-    if (STACK.some((p) => touches(file, p)) && !SERVER_OWN.some((p) => touches(file, p))) {
+    if (STACK.some((p) => touches(file, p))) {
       all.push(file);
       continue;
     }
@@ -290,8 +394,17 @@ export function choose(base, head, changed, context = {}) {
       all.push(`${file} (in ${stackHit} or a crate it is built into)`);
       continue;
     }
+    const importers = importersOf(file, imports);
+    const stackImporter = importers.find((m) => STACK.some((p) => touches(m, p)));
+    if (stackImporter) {
+      all.push(`${file} (brought in by ${stackImporter}, which every section runs on)`);
+      continue;
+    }
     const claimed = head.sections.filter(
-      (s) => s.covers.some((p) => touches(file, p)) || s.covers.some((p) => reached.some((dir) => reaches(p, dir))),
+      (s) =>
+        s.covers.some((p) => touches(file, p)) ||
+        s.covers.some((p) => reached.some((dir) => reaches(p, dir))) ||
+        s.covers.some((p) => importers.some((m) => touches(m, p))),
     );
     if (!claimed.length) all.push(`${file} (no section's Covers names it)`);
     else byPath.set(file, claimed);
@@ -365,6 +478,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const at = process.argv.indexOf(name);
     return at > 0 ? process.argv[at + 1] : undefined;
   };
+  if (process.argv.includes('--write-metadata')) {
+    writeMetadata(arg('--write-metadata'));
+    process.exit(0);
+  }
   const head = read(fs.readFileSync(path.join(root, TEST), 'utf8'));
   if (process.argv.includes('--state-names')) {
     console.log(stateNames(head.sections).join('\n'));
@@ -399,10 +516,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     }
     const crates = cratesFromMetadata(fs.readFileSync(metadataFile, 'utf8').split('\n'));
     const list = (dir) => fs.readdirSync(path.join(root, dir), { recursive: true }).map((f) => `${dir}${f.split(path.sep).join('/')}`);
-    const included = includedFiles(crates, list, (f) => fs.readFileSync(path.join(root, f), 'utf8'));
-    const inWorkflow = workflowPaths(fs.readFileSync(path.join(root, WORKFLOW), 'utf8'));
+    const readText = (f) => fs.readFileSync(path.join(root, f), 'utf8');
+    const included = includedFiles(crates, list, readText);
+    const imports = moduleImports(pageModules(list), readText);
+    const inWorkflow = workflowPaths(readText(WORKFLOW));
     const changed = fs.readFileSync(changedFile, 'utf8').split('\n').map((l) => l.trim()).filter(Boolean);
-    chosen = choose(baseText === null ? null : read(baseText), head, changed, { crates, included, inWorkflow });
+    chosen = choose(baseText === null ? null : read(baseText), head, changed, { crates, included, imports, inWorkflow });
     console.error(`${changed.length} paths changed since ${baseCommit}`);
   }
   for (const [i, words] of [...chosen].sort((a, b) => a[0] - b[0])) console.error(`  ${head.sections[i].label}: ${words.join('; ')}`);

@@ -5,9 +5,11 @@
 // test fails there); by default they test the select.mjs beside this file.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import YAML from 'yaml';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const mod = await import(pathToFileURL(path.resolve(here, process.env.SELECT_UNDER_TEST ?? './select.mjs')).href);
@@ -233,6 +235,82 @@ test('a change to the seed runs the whole test from the seed, in one run', () =>
   const { labels, runs, last } = plan({ base: t, head: t, changed: [`${C}server/src/seed.rs`] });
   assert.equal(labels.length, 5);
   assert.deepEqual(runs, [['S0', last]]);
+});
+
+// The page modules: a change to one runs the sections that cover it or a module that brings it in.
+
+test('a module is followed through the modules that import its names, never through a bare import', () => {
+  const files = {
+    'p/a.js': "import { x } from './b.js';\nimport './c.js';\nexport { y } from './d.js';\nexport * from './e.js';\nconst f = await import('./f.js');\nimport z from 'pkg';",
+    'p/b.js': '',
+  };
+  assert.deepEqual(mod.moduleImports(Object.keys(files), (f) => files[f]), { 'p/a.js': ['p/b.js', 'p/d.js', 'p/e.js', 'p/f.js'], 'p/b.js': [] });
+  assert.deepEqual(mod.importersOf('p/z.js', { 'p/a.js': ['p/b.js'], 'p/b.js': ['p/z.js'], 'p/c.js': [] }), ['p/a.js', 'p/b.js']);
+});
+
+// The real page modules and the real test.
+const realModules = () => {
+  const list = (dir) => fs.readdirSync(path.join(root, dir), { recursive: true }).map((f) => `${dir}${f.split(path.sep).join('/')}`);
+  return mod.moduleImports(mod.pageModules(list), (f) => fs.readFileSync(path.join(root, f), 'utf8'));
+};
+
+test('a page module reaches the sections of the modules that import it, at any depth', async (t) => {
+  const real = fs.readFileSync(path.join(here, 'two_browsers.mjs'), 'utf8');
+  const imports = realModules();
+  const cases = [
+    ['app/tools/project/levels.js', 'app/tools/architecture/wall.js', 'Drawing and deleting'],
+    ['app/tools/architecture/room-bounding.js', 'app/tools/architecture/floor.js', 'Floors, from a boundary'],
+    ['app/tools/annotate/detail.js', 'app/tools/annotate/slope.js', 'Floors, sloped and with slab edges'],
+  ];
+  for (const [file, importer, label] of cases) {
+    await t.test(file, () => {
+      assert.ok(fs.existsSync(path.join(root, C, file)), `${file} is where this test expects it`);
+      assert.ok(mod.importersOf(`${C}${file}`, imports).includes(`${C}${importer}`), `${importer} imports ${file}`);
+      const { labels } = plan({ base: real, head: real, changed: [`${C}${file}`], context: { imports } });
+      assert.ok(labels.includes(label), `${file} chose ${labels.join('; ')}, not "${label}"`);
+    });
+  }
+  for (const file of ['app/core/viewport3d.js', ...fs.readdirSync(path.join(root, C, 'app/core/view3d'), { recursive: true }).filter((f) => f.endsWith('.js')).map((f) => `app/core/view3d/${f.split(path.sep).join('/')}`)]) {
+    await t.test(file, () => {
+      const { labels } = plan({ base: real, head: real, changed: [`${C}${file}`], context: { imports } });
+      assert.equal(labels.length, mod.read(real).sections.length, `${file} chose ${labels.length} sections, not every one`);
+    });
+  }
+});
+
+// The crates: every crate the server is built from is in the workflow's paths, and a change to one
+// runs the sections through the crates built with it.
+
+// The real crates, from SECTIONS_METADATA (the plan job writes it) or from cargo metadata now.
+const realCrates = () => {
+  let file = process.env.SECTIONS_METADATA;
+  if (!file) {
+    file = path.join(os.tmpdir(), `sections-metadata-${process.pid}.jsonl`);
+    mod.writeMetadata(file);
+  }
+  return mod.cratesFromMetadata(fs.readFileSync(file, 'utf8').split('\n'));
+};
+
+test("every crate the sections' programs are built from is in the workflow's paths, on pull requests and on pushes", () => {
+  const text = fs.readFileSync(path.join(root, mod.WORKFLOW), 'utf8');
+  const inWorkflow = mod.workflowPaths(text);
+  const on = YAML.parse(text).on;
+  assert.deepEqual(on.push.paths, on.pull_request.paths, 'a push and a pull request run on the same paths');
+  const { dirs, unknown } = mod.builtCrates(realCrates());
+  assert.deepEqual(unknown, [], 'every crate built with is in the metadata read');
+  assert.ok(dirs.length > 20, `the crates were found (${dirs.length})`);
+  const outside = dirs.filter((dir) => !inWorkflow(`${dir}Cargo.toml`) || !inWorkflow(`${dir}src/lib.rs`));
+  assert.deepEqual(outside, [], 'crates the server is built from that the workflow does not run for');
+});
+
+test('a change to a crate outside the Construct folder that the server is built from runs every section', () => {
+  const real = fs.readFileSync(path.join(here, 'two_browsers.mjs'), 'utf8');
+  const inWorkflow = mod.workflowPaths(fs.readFileSync(path.join(root, mod.WORKFLOW), 'utf8'));
+  const crates = realCrates();
+  for (const file of ['projects/engines/crates/engine-text/src/family.rs', 'projects/kit/crates/kit-plugin/src/lib.rs']) {
+    const { labels } = plan({ base: real, head: real, changed: [file], context: { crates, inWorkflow } });
+    assert.equal(labels.length, mod.read(real).sections.length, `${file} chose ${labels.length} sections`);
+  }
 });
 
 // 7. The states kept: only those a run can start from now (the others are pruned).

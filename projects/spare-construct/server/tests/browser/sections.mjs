@@ -113,6 +113,25 @@ function plain(value, depth = 0) {
   return null;
 }
 
+// Why a saved state may not be started from, in words, or null when it may (the top of this file
+// says why): `meta` is the state's stamp, `want` what this run needs of it (the label of the section
+// before the start, the hash of the test up to its end, this run's SECTION_CODE, and with carried
+// states the plan's base and the commit the states were saved at).
+export function stateRefusal(meta, want) {
+  if (meta.label !== want.label) return `the state there was saved after "${meta.label}"`;
+  if (want.carried) {
+    if (!want.statesCommit || want.planBase !== want.statesCommit) {
+      return `the plan did not measure the change from the commit the states were saved at (${want.planBase} against ${want.statesCommit})`;
+    }
+    const engine = (words) => String(words).split(' ').slice(1).join(' ');
+    if (engine(meta.code) !== engine(want.code)) return `it was saved on another engine (${meta.code}; this run is ${want.code})`;
+  } else if (meta.code !== want.code) {
+    return `it was saved from other code (${meta.code}; this run is ${want.code})`;
+  }
+  if (meta.testHash !== want.testHash) return 'the test up to and including that section has changed since it was saved';
+  return null;
+}
+
 function listSections(sections) {
   return sections.map((s, i) => `   ${String(i).padStart(2)}  ${s.label}`).join('\n');
 }
@@ -184,18 +203,15 @@ export async function runSections(testUrl) {
       );
     if (!fs.existsSync(metaFile)) say(`and there is none in ${saveTo}`);
     const meta = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
-    if (meta.label !== before.label) say(`but the state there was saved after "${meta.label}"`);
-    if (process.env.SECTION_STATES_CARRIED) {
-      const { PLAN_BASE: from, STATES_COMMIT: at } = process.env;
-      if (!at || from !== at) say(`but the plan did not measure the change from the commit the states were saved at (${from} against ${at})`);
-      const engine = (words) => String(words).split(' ').slice(1).join(' ');
-      if (engine(meta.code) !== engine(code)) say(`but it was saved on another engine (${meta.code}; this run is ${code})`);
-    } else if (meta.code !== code) {
-      say(`but it was saved from other code (${meta.code}; this run is ${code})`);
-    }
-    if (meta.testHash !== sha(source.slice(0, before.end))) {
-      say('but the test up to and including that section has changed since it was saved');
-    }
+    const why = stateRefusal(meta, {
+      label: before.label,
+      testHash: sha(source.slice(0, before.end)),
+      code,
+      carried: Boolean(process.env.SECTION_STATES_CARRIED),
+      planBase: process.env.PLAN_BASE,
+      statesCommit: process.env.STATES_COMMIT,
+    });
+    if (why) say(`but ${why}`);
     kept = JSON.parse(fs.readFileSync(path.join(folder, 'vars.json'), 'utf8'));
     const pagesFile = path.join(folder, 'pages.json');
     if (!fs.existsSync(pagesFile)) say("but it was saved before the pages' open views were kept with it");

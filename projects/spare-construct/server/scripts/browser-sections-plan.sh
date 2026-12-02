@@ -13,14 +13,15 @@
 # the history of the commit tested, the nearest such commit. A call to GitHub that fails fails the
 # plan: it never runs from the seed for want of an answer.
 #
+# tests/browser/states.mjs chooses the states (its chooseStates says how; states.test.mjs tests it).
 # Reads EVENT (the event's name), LANDS_ON (the branch the change lands on: a pull request's base, or
-# the branch pushed to), REPO and GH_TOKEN. The commit tested is the one checked out: on a pull
-# request, its merge with the branch it lands on.
+# the branch pushed to), REPO, GH_TOKEN, GITHUB_RUN_ID, and METADATA (the crates' cargo metadata,
+# which the job writes with select.mjs --write-metadata). The commit tested is the one checked out:
+# on a pull request, its merge with the branch it lands on.
 set -euo pipefail
 
 root="$(git rev-parse --show-toplevel)"
 browser="$root/projects/spare-construct/server/tests/browser"
-workflow=.github/workflows/construct-server.yml
 work="${RUNNER_TEMP:-/tmp}/sections-plan"
 rm -rf "$work"
 mkdir -p "$work"
@@ -29,42 +30,15 @@ echo "The commit tested: $head ($EVENT, landing on $LANDS_ON)."
 save=false
 if [ "$EVENT" = push ] || [ "$EVENT" = workflow_dispatch ]; then save=true; fi
 
-# The crates and what each builds with, from each Rust workspace the server is built from, the
-# repository's root workspace first, one a line (select.mjs reads them).
-for manifest in Cargo.toml projects/spare-construct/server/Cargo.toml projects/kit/services/Cargo.toml \
-  projects/spare-construct/server/shapes-kernel/Cargo.toml projects/engines/geometry/geom-solidcore/Cargo.toml; do
-  cargo metadata --format-version 1 --no-deps --manifest-path "$root/$manifest" >>"$work/metadata.jsonl"
-  echo >>"$work/metadata.jsonl"
-done
+test -s "${METADATA:-}" || { echo "FAILED: no cargo metadata in METADATA (${METADATA:-unset})" >&2; exit 1; }
 
 all='[]'
 for engine in default kernel; do
-  # This engine's saved states on the branch, at commits in this commit's history, the nearest commit
-  # first (fewest commits from it to this one; a run re-run later saves later than a newer commit's),
-  # the newest first at one commit. This run's own are left out: re-run whole, it measures its
-  # change again rather than from what an earlier try of it saved.
-  artifacts="$(gh api "repos/$REPO/actions/artifacts?name=browser-states-$engine&per_page=100" \
-    --jq '.artifacts | sort_by(.created_at) | reverse | .[] | select(.expired | not)
-      | "\(.workflow_run.id) \(.workflow_run.head_sha) \(.workflow_run.head_branch)"')"
-  near=""
-  while read -r id sha branch; do
-    if [ -z "$id" ] || [ "$branch" != "$LANDS_ON" ] || [ "$id" = "${GITHUB_RUN_ID:-}" ]; then continue; fi
-    if ! git merge-base --is-ancestor "$sha" "$head" 2>/dev/null; then continue; fi
-    near+="$(git rev-list --count "$sha..$head") $id $sha"$'\n'
-  done <<<"$artifacts"
-  # The first of them made by this workflow on a push or by hand, in this repository.
+  # The saved states this engine's run starts from: "<run> <commit>", or "none".
+  found="$(node "$browser/states.mjs" --choose --engine "$engine" --repo "$REPO" --lands-on "$LANDS_ON" --run "${GITHUB_RUN_ID:-}")"
   run=none
   commit=none
-  while read -r _ id sha; do
-    if [ -z "$id" ]; then continue; fi
-    made="$(gh api "repos/$REPO/actions/runs/$id" --jq '"\(.path) \(.event) \(.head_repository.full_name)"')"
-    if [ "$made" = "$workflow push $REPO" ] || [ "$made" = "$workflow workflow_dispatch $REPO" ]; then
-      run=$id
-      commit=$sha
-      break
-    fi
-    echo "Not taken: the states of run $id ($made)."
-  done <<<"$(sort -s -n -k1,1 <<<"$near")"
+  if [ "$found" != none ]; then read -r run commit <<<"$found"; fi
   states="$work/states-$engine"
   mkdir -p "$states"
   if [ "$run" != none ]; then
@@ -84,7 +58,7 @@ for engine in default kernel; do
     if [ "$run" != none ]; then base=$commit; else base="$(git merge-base "origin/$LANDS_ON" "$head")"; fi
     git diff --name-only --no-renames "$base" "$head" >"$work/changed-$engine.txt"
     list="$(node "$browser/select.mjs" --base "$base" --changed "$work/changed-$engine.txt" \
-      --metadata "$work/metadata.jsonl" --states "$states")"
+      --metadata "$METADATA" --states "$states")"
   fi
 
   # What the run starts from, for its job: nothing on the seed; else its start state, or, when it
