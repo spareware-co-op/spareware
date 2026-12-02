@@ -100,7 +100,7 @@ use construct_categories::{CategoryId, WALLS};
 use construct_levels::{Length, Tie, parse_length, write_base, write_top};
 use construct_materials::{MaterialId, Materials};
 use construct_model::element::{Element, Placement};
-use construct_model::geometry::Recipe;
+use construct_model::geometry::{GeometryError, Recipe};
 use construct_params::{ProjectParams, Units, Value};
 use construct_regen::arc;
 use construct_regen::joins::meeting_of;
@@ -113,8 +113,8 @@ use construct_types::{ElementType, Instance, SYSTEM_KEY_PREFIX, TypeError, Types
 use construct_walls::{
     Assembly, AtEnds, AtInserts, Choice, FLIPPED, Function, JOINING, JoinKind, Joining,
     LOCATION_LINE, Layer, LocationLine, Meeting, OwnWrap, Side, WRAPPING, WallEnd, WallError,
-    Wrapping, assembly_of, default_walls, is_stacked_type, keeper, location_line_value,
-    new_wall_type, parameter_definitions, stack_of, with_assembly,
+    Wrapping, assembly_of, default_walls, keeper, location_line_value, new_wall_type,
+    parameter_definitions, with_assembly,
 };
 use kit_core::Id;
 use kit_ops::{Change, Claim, ClaimChange, Edit};
@@ -581,16 +581,16 @@ async fn create_type<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args
     .await
 }
 
-/// A new wall type `id`, made by `make` against the document's context once its parameter table
-/// defines and binds the wall parameters, written as `wall.type.create` writes one: listing every
-/// parameter bound to walls, the table too when it grew, and every other wall type then listing
-/// the wall parameters. The stacked wall type's command ([`stacked`]) writes its type the same
-/// way.
+/// A new wall type `id`, made by `build_type` against the document's context once its parameter
+/// table defines and binds the wall parameters, written as `wall.type.create` writes one: listing
+/// every parameter bound to walls, the table too when it grew, and every other wall type then
+/// listing the wall parameters. The stacked wall type's command ([`stacked`]) writes its type the
+/// same way.
 async fn add_type<T: Txn>(
     run: &mut Run<'_, T>,
     context: &Context,
     id: &Id,
-    make: impl FnOnce(&Context) -> Result<ElementType, String>,
+    build_type: impl FnOnce(&Context) -> Result<ElementType, String>,
 ) -> Answer {
     if run.current(id).await?.is_some() {
         return Ok(Err("That element already exists.".to_owned()));
@@ -608,7 +608,7 @@ async fn add_type<T: Txn>(
     };
     // A new wall type lists every parameter bound to walls, as `type.create` does.
     let made = (|| {
-        let mut ty = make(&after)?;
+        let mut ty = build_type(&after)?;
         for applicable in after.table.parameters_of(&after.categories, WALLS) {
             let parameter = applicable.definition.id();
             if !ty.has(parameter) {
@@ -932,7 +932,11 @@ fn drawn_recipe(
     (start, end): ([Length; 2], [Length; 2]),
     arc: Option<&arc::ArcLine>,
     height: serde_json::Value,
+    is_stack: bool,
 ) -> Recipe {
+    if is_stack {
+        return stacked::drawn_recipe((start, end), height);
+    }
     let mut recipe_args = BTreeMap::new();
     recipe_args.insert("start".to_owned(), stored_point(start));
     recipe_args.insert("end".to_owned(), stored_point(end));
@@ -984,6 +988,20 @@ fn arc_of(
     made.map(Some).map_err(|e| format!("{name}: {}", e.message))
 }
 
+/// Whether the builders take a drawn wall's filled recipe, read the way they read it: the build
+/// failure, in their words, if not.
+fn builds(filled: &Recipe) -> Result<(), GeometryError> {
+    if arc::is_arc(filled) {
+        return arc::ArcWall::of(filled)
+            .and_then(|wall| wall.facetted())
+            .map(|_| ());
+    }
+    if stack::is_stacked(filled) {
+        return stack::Stacked::of(filled).map(|_| ());
+    }
+    Layered::of(filled).map(|_| ())
+}
+
 async fn draw<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> Answer {
     let id = match need(args.element.clone(), "an element") {
         Ok(id) => id,
@@ -1009,15 +1027,10 @@ async fn draw<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> An
         Ok(ty) => ty,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    let is_stack = is_stacked_type(&ty);
-    let readable = if is_stack {
-        stack_of(&ty).map(|_| ())
-    } else {
-        assembly_of(&ty).map(|_| ())
+    let is_stack = match stacked::readable(&ty) {
+        Ok(is_stack) => is_stack,
+        Err(refusal) => return Ok(Err(refusal)),
     };
-    if let Err(e) = readable {
-        return Ok(Err(why(e)));
-    }
     let shaped = (|| {
         let start = point(args.start.clone(), "a start")?;
         let end = point(args.end.clone(), "an end")?;
@@ -1051,11 +1064,7 @@ async fn draw<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> An
         level: 0,
         // Its line is in the model's plan, so its frame is the model's.
         placement: Placement { x: 0, y: 0, z: 0 },
-        recipe: if is_stack {
-            stacked::drawn_recipe((start, end), height)
-        } else {
-            drawn_recipe((start, end), arc.as_ref(), height)
-        },
+        recipe: drawn_recipe((start, end), arc.as_ref(), height, is_stack),
         props,
         references: Vec::new(),
     };
@@ -1067,11 +1076,7 @@ async fn draw<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> An
     // What the builders would make of it, read the way they read it.
     let built =
         match placing::recipe_at(run.txn, run.project, run.document, &record, At::Now).await? {
-            Ok(filled) if arc::is_arc(&filled) => arc::ArcWall::of(&filled)
-                .and_then(|wall| wall.facetted())
-                .map(|_| ()),
-            Ok(filled) if stack::is_stacked(&filled) => stack::Stacked::of(&filled).map(|_| ()),
-            Ok(filled) => Layered::of(&filled).map(|_| ()),
+            Ok(filled) => builds(&filled),
             Err(failed) => Err(failed),
         };
     if let Err(failed) = built {

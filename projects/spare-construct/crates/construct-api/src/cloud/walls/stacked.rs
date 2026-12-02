@@ -24,8 +24,10 @@ use construct_levels::Length;
 use construct_model::geometry::Recipe;
 use construct_regen::parameters::{self as records, Context};
 use construct_regen::stack::{OP, PARTS, stack_arg};
+use construct_types::ElementType;
 use construct_walls::{
     LocationLine, PartHeight, Stack, StackPart, assembly_of, is_stacked_type, new_stacked_type,
+    stack_of,
 };
 use kit_core::Id;
 use kit_store::Txn;
@@ -82,6 +84,16 @@ fn stack(sent: serde_json::Value) -> Result<Stack, String> {
         });
     }
     Stack::new(parts, align).map_err(why)
+}
+
+/// Whether `ty`, a wall type `wall.draw` was given, is a stacked one; or why its layers or its
+/// stack cannot be read, in construct-walls' words.
+pub(super) fn readable(ty: &ElementType) -> Result<bool, String> {
+    if is_stacked_type(ty) {
+        stack_of(ty).map(|_| true).map_err(why)
+    } else {
+        assembly_of(ty).map(|_| false).map_err(why)
+    }
 }
 
 /// `wall.type.stack`, as the module header says.

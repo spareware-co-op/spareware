@@ -4,10 +4,10 @@
 //! parts cuts each part it reaches. Every number is worked out by hand in the comments.
 
 use super::{
-    PARTITION, at, built, closed_mesh_six_volume, door_of, heights, hosted, hosting, kernel,
-    layered_wall, part_mesh, recipe,
+    PARTITION, at, built, closed_mesh_six_volume, door_of, hosted, hosting, kernel, layered_wall,
+    part_mesh, recipe,
 };
-use construct_model::geometry::{Built, Geometry, Recipe};
+use construct_model::geometry::{Built, Geometry, Mesh, Recipe};
 use engine_geometry::value::engine::Engine;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -40,6 +40,14 @@ pub fn stacked_wall(height: i64, base: i64) -> Recipe {
     )
 }
 
+/// The heights of the points a mesh's triangles use.
+fn used(mesh: &Mesh) -> BTreeSet<i64> {
+    mesh.indices
+        .iter()
+        .map(|&i| mesh.positions[i as usize * 3 + 2])
+        .collect()
+}
+
 fn roles(b: &Built) -> BTreeSet<String> {
     b.names.iter().map(|n| n.role.clone()).collect()
 }
@@ -58,7 +66,7 @@ pub fn a_stacked_wall_is_its_parts_each_in_its_band<E: Engine + Send + 'static>(
     assert_eq!(b.bounds.min, [0, -150, 0]);
     assert_eq!(b.bounds.max, [4000, 150, 3000]);
     let fine = &b.displays[0];
-    assert_eq!(heights(&fine.mesh), BTreeSet::from([0, 900, 3000]));
+    assert_eq!(used(&fine.mesh), BTreeSet::from([0, 900, 3000]));
     let materials: Vec<&str> = fine.parts.iter().map(|p| p.material.as_str()).collect();
     assert_eq!(
         materials,
@@ -71,10 +79,10 @@ pub fn a_stacked_wall_is_its_parts_each_in_its_band<E: Engine + Send + 'static>(
     );
     // The block: 4000 x 300 x 900 mm, every corner on a millimetre, so exactly.
     let block = part_mesh(fine, 0);
-    assert_eq!(heights(&block), BTreeSet::from([0, 900]));
+    assert_eq!(used(&block), BTreeSet::from([0, 900]));
     assert_eq!(closed_mesh_six_volume(&block), 6 * 4000 * 300 * 900);
     for at in 1..4 {
-        assert_eq!(heights(&part_mesh(fine, at)), BTreeSet::from([900, 3000]));
+        assert_eq!(used(&part_mesh(fine, at)), BTreeSet::from([900, 3000]));
     }
     // Its outline holds every part: the block's 300 mm.
     let ys: BTreeSet<i64> = fine.outline.iter().map(|p| p[1]).collect();
@@ -101,7 +109,7 @@ pub fn a_stacked_wall_is_its_parts_each_in_its_band<E: Engine + Send + 'static>(
     // A taller base moves the partition up.
     let other = built(&k, &stacked_wall(3000, 1200));
     assert_eq!(
-        heights(&other.displays[0].mesh),
+        used(&other.displays[0].mesh),
         BTreeSet::from([0, 1200, 3000])
     );
     // A wall no taller than its fixed part is refused, as the reader refuses it.
@@ -127,10 +135,10 @@ pub fn a_door_spanning_parts_cuts_each_part_it_reaches<E: Engine + Send + 'stati
     // The block less the door's 900 mm the block's whole height: two blocks of 1000 and 2100 mm.
     let block = part_mesh(fine, 0);
     assert_eq!(closed_mesh_six_volume(&block), 6 * (4000 - 900) * 300 * 900);
-    assert_eq!(heights(&block), BTreeSet::from([0, 900]));
+    assert_eq!(used(&block), BTreeSet::from([0, 900]));
     // The partition keeps a head over the opening at 2100 mm.
     let structure = part_mesh(fine, 2);
-    assert_eq!(heights(&structure), BTreeSet::from([900, 2100, 3000]));
+    assert_eq!(used(&structure), BTreeSet::from([900, 2100, 3000]));
     let named = roles(&cut);
     assert!(named.contains("tool(D-1).jamb.start"));
     assert!(named.contains("tool(D-1).jamb.end"));
@@ -147,10 +155,7 @@ pub fn a_door_spanning_parts_cuts_each_part_it_reaches<E: Engine + Send + 'stati
     );
     let fine = &cut.displays[0];
     assert_eq!(part_mesh(fine, 0), part_mesh(&plain.displays[0], 0));
-    assert_eq!(
-        heights(&part_mesh(fine, 2)),
-        BTreeSet::from([900, 1900, 3000])
-    );
+    assert_eq!(used(&part_mesh(fine, 2)), BTreeSet::from([900, 1900, 3000]));
     let named = roles(&cut);
     assert!(!named.iter().any(|role| role.starts_with("tool(W-1)")));
     assert!(named.contains("part.1.tool(W-1).head"));

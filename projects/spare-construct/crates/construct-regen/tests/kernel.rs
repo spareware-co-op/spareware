@@ -1490,11 +1490,11 @@ fn a_stacked_walls_layers_stand_in_their_bands() {
     kernel_suite::stacked::a_stacked_walls_layers_stand_in_their_bands(|| Cuboids);
 }
 
-/// A door from the floor 2100 mm high in a stacked wall whose base part is 900 mm high is cut from
-/// the base's one layer and from each of the partition's three above it, the base's cutter running
-/// past the wall's base and the partition's past its own at 900 mm; a window from 1500 mm up is
-/// cut from the partition alone, its sill where it is. Read without the engine, the door's opening
-/// is one, from the floor to 2100 mm; one wholly over the wall is refused, by its door.
+/// A door 2100 mm high from 300 mm up in a stacked wall whose base part is 900 mm high is cut from
+/// the base's one layer, its sill where it is, and from each of the partition's three above it,
+/// the partition's cutter running past its base at 900 mm; a window from 1500 mm up is cut from the
+/// partition alone. Read without the engine, the door's opening is one, from 300 to 2400 mm; one
+/// wholly over the wall is refused, by its door.
 #[test]
 fn a_door_spanning_a_stacked_walls_parts_is_cut_from_each_part_it_reaches() {
     use construct_model::element::Placement;
@@ -1514,7 +1514,8 @@ fn a_door_spanning_a_stacked_walls_parts_is_cut_from_each_part_it_reaches() {
         recipe,
         at: at(z),
     };
-    k.build_hosting(&wall, &[hosted("D-1", &door, 0)]).unwrap();
+    k.build_hosting(&wall, &[hosted("D-1", &door, 300)])
+        .unwrap();
     let asked = tools.lock().unwrap().clone();
     assert_eq!(
         asked.len(),
@@ -1522,7 +1523,7 @@ fn a_door_spanning_a_stacked_walls_parts_is_cut_from_each_part_it_reaches() {
         "the base's layer and the partition's three: {asked:?}"
     );
     assert!(asked.iter().all(|lo| lo[0] == 1000 * MM), "{asked:?}");
-    assert!(asked[0][2] < 0, "{asked:?}");
+    assert_eq!(asked[0][2], 300 * MM, "{asked:?}");
     assert!(
         asked[1..].iter().all(|lo| lo[2] > 0 && lo[2] < 900 * MM),
         "{asked:?}"
@@ -1544,16 +1545,16 @@ fn a_door_spanning_a_stacked_walls_parts_is_cut_from_each_part_it_reaches() {
     let opened = kernel::openings(
         &edition,
         &wall,
-        &[placed("D-1", &door, 1000, 0)],
+        &[placed("D-1", &door, 1000, 300)],
         &*families,
     )
     .unwrap();
     assert_eq!(opened.len(), 1);
     assert_eq!(opened[0].key, "D-1");
-    assert_eq!((opened[0].foot, opened[0].head), (0, 2100 * MM));
+    assert_eq!((opened[0].foot, opened[0].head), (300 * MM, 2400 * MM));
     assert_eq!((opened[0].low, opened[0].high), (1000 * MM, 1900 * MM));
     let both = [
-        placed("D-1", &door, 1000, 0),
+        placed("D-1", &door, 1000, 300),
         placed("W-1", &window, 2500, 1500),
     ];
     let opened = kernel::openings(&edition, &wall, &both, &*families).unwrap();

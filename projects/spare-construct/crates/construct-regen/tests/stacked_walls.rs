@@ -49,20 +49,22 @@ fn framed() -> Json {
 }
 
 fn parts(base: Json) -> Json {
-    json!([
-        { "type": "block-300", "height": base, "layers": block() },
+    let mut listed = json!([
+        { "type": "block-300", "layers": block() },
         { "type": "framed-115", "height": "rest", "layers": framed() },
-    ])
+    ]);
+    listed[0]["height"] = base;
+    listed
 }
 
 /// The stacked wall, `height` high, its parts `parts`.
 fn stacked(height: i64, parts: Json) -> Recipe {
-    let args = json!({
+    let mut args = json!({
         "start": point(0, 0),
         "end": point(4000, 0),
         "height": q0(height),
-        "parts": parts,
     });
+    args["parts"] = parts;
     Recipe::construct(stack::OP, serde_json::from_value(args).unwrap())
 }
 
