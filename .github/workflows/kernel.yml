@@ -26,7 +26,8 @@ name: Kernel
 #   once, optimised with overflow checks and debug assertions on, on Linux x86-64 (`linux`, in
 #   sixteen parts: nine of tests, seven of goldens), with the goldens there, the toolchain
 #   guard's proof (`guard`), and solidcore's stored cases through geom-solidcore, natively
-#   (`solidcore`) and under WebAssembly (`solidcore-wasm`), decision 32.70.
+#   (`solidcore`) and under WebAssembly (`solidcore-wasm`), decision 32.70, and natively with the
+#   C library's FMA variants masked and on Linux arm64 (`solidcore-processors`), decision 32.112.
 # - In GitHub's merge queue for main (`merge_group`), once per change just before it lands: the
 #   same tests on the other platforms (the job `suite` on Linux arm64, Windows on both chips and
 #   macOS on both chips; `wasm-build` and `wasm-suite` on wasm32; `big-endian` on s390x), the
@@ -1516,6 +1517,98 @@ jobs:
           fi
           test "$ran" -ge 182
 
+  solidcore-processors:
+    # The same tests of geom-solidcore as the job `solidcore`, on the other processors solidcore's
+    # native answers must not depend on (decision 32.112): Linux x86-64 with the C library's FMA
+    # variants masked, and Linux arm64. solidcore's maths go through the pinned libm crate
+    # (solidcore's `math::det`), so no answer may depend on which variants the C library picks
+    # or on the chip, and each leg passes only when the tests that fail are exactly the named
+    # faults of tests/named-faults.json, the same list the job `solidcore` holds to: the cases'
+    # expected answers are IEEE bit patterns, so a last-bit move on one leg fails it. The masked
+    # leg runs the tests, and only the tests, with GLIBC_TUNABLES set (the build is the ordinary
+    # one), and fails unless the setting takes the processor's FMA level out of the variants the C
+    # library picks. Its build cache is the native job's rule with a key of its own; the owner's
+    # rule of 15 minutes a job holds with an empty cache (32.112 records the minutes).
+    name: solidcore's cases through geom-solidcore (${{ matrix.target.name }})
+    needs: changes
+    if: github.event_name != 'merge_group' && needs.changes.outputs.kernel == 'true' && needs.changes.outputs.tested != 'true'
+    runs-on: ${{ matrix.target.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - name: Linux x86-64, FMA masked
+            os: ubuntu-latest
+            key: fma-masked
+            tunables: glibc.cpu.hwcaps=-AVX2,-FMA
+          - name: Linux arm64
+            os: ubuntu-24.04-arm
+            key: arm64
+            tunables: ""
+    env:
+      # solidcore's README asks for an 8 MiB stack; geom-solidcore's .cargo/config.toml sets it too.
+      RUST_MIN_STACK: "8388608"
+      CARGO_INCREMENTAL: "0"
+    defaults:
+      run:
+        shell: bash
+        working-directory: projects/engines/geometry/geom-solidcore
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Only a push to main saves the cache; a pull request restores main's (a pull request's own
+          # caches filled the repository's cache limit and evicted what main saved).
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          # The leg and the pinned commit of solidcore (geom-solidcore's Cargo.toml); the cache adds
+          # the hash of the lock files and rust-toolchain.toml, which names the toolchain.
+          key: solidcore-${{ matrix.target.key }}-3d0121e9b7226b4e21c155d9d5d75572168618d9
+          workspaces: projects/engines/geometry/geom-solidcore -> target
+          # Named without the runner image's own compilers (decision 32.90).
+          add-rust-environment-hash-key: false
+      - name: Build geom-solidcore and its tests
+        run: cargo test --locked --no-run
+      - name: The C library's FMA variants are masked on the masked leg
+        if: matrix.target.tunables != ''
+        env:
+          TUNABLES: ${{ matrix.target.tunables }}
+        run: |
+          set -euo pipefail
+          grep -m1 'model name' /proc/cpuinfo || true
+          plain=$(/lib64/ld-linux-x86-64.so.2 --list-diagnostics | grep '^dl_hwcaps_subdirs_active=')
+          masked=$(GLIBC_TUNABLES="$TUNABLES" /lib64/ld-linux-x86-64.so.2 --list-diagnostics | grep '^dl_hwcaps_subdirs_active=')
+          echo "Without the setting: $plain; with it: $masked"
+          if grep -qw fma /proc/cpuinfo && [ "$plain" = "$masked" ]; then
+            echo "::error::GLIBC_TUNABLES=$TUNABLES leaves the C library's variants as they were on a processor with FMA."
+            exit 1
+          fi
+      - name: The stored cases fail exactly at the named faults
+        env:
+          GLIBC_TUNABLES: ${{ matrix.target.tunables }}
+        run: |
+          # The shell stops at the first failure (-e), and the named faults fail by design, so the
+          # tests run with it off and their outcome is read from the log below.
+          set +e -uo pipefail
+          cargo test --locked --no-fail-fast -- --test-threads 4 2>&1 | tee "$RUNNER_TEMP/cases.log"
+          set -e
+          failed=$(sed -n 's/^test \(.*\) \.\.\. FAILED$/\1/p' "$RUNNER_TEMP/cases.log" | sort)
+          named=$(jq -r '.faults[].test' tests/named-faults.json | sort)
+          echo "Failed: $(echo $failed)"
+          echo "Named faults: $(echo $named)"
+          ran=$(grep -c '^test .* \.\.\. \(ok\|FAILED\)$' "$RUNNER_TEMP/cases.log")
+          echo "Tests run: $ran"
+          if [ "$failed" != "$named" ]; then
+            echo "::error::The tests that fail are not exactly the named faults of tests/named-faults.json."
+            exit 1
+          fi
+          test "$ran" -ge 182
+
   solidcore-wasm:
     # The same tests of geom-solidcore as the job `solidcore`, built for wasm32-wasip1 and run under
     # wasmtime (decision 32.70: an operation counts as done by solidcore only when every one of the
@@ -2221,7 +2314,7 @@ jobs:
   # the merge queue it leaves the mark that lets the push to main skip the same tree.
   done:
     name: Kernel checks pass
-    needs: [changes, lint, scope, linux, guard, solidcore, solidcore-wasm, golden-runner, test, suite, suite-cross-build, suite-cross, suite-cross-doc, wasm, wasm-build, wasm-suite, big-endian, large-models]
+    needs: [changes, lint, scope, linux, guard, solidcore, solidcore-wasm, solidcore-processors, golden-runner, test, suite, suite-cross-build, suite-cross, suite-cross-doc, wasm, wasm-build, wasm-suite, big-endian, large-models]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -2247,9 +2340,9 @@ jobs:
             # What each event runs (the paragraph at the top; tests/queue_wiring.rs holds these
             # lists to each job's condition). A run by hand must run what a push runs.
             case "$EVENT" in
-              pull_request) must="lint scope linux guard solidcore solidcore-wasm" ;;
+              pull_request) must="lint scope linux guard solidcore solidcore-wasm solidcore-processors" ;;
               merge_group) must="lint scope golden-runner test suite suite-cross-build suite-cross suite-cross-doc wasm wasm-build wasm-suite big-endian large-models" ;;
-              *) must="lint scope linux guard solidcore solidcore-wasm golden-runner test suite suite-cross-build suite-cross suite-cross-doc wasm wasm-build wasm-suite big-endian large-models" ;;
+              *) must="lint scope linux guard solidcore solidcore-wasm solidcore-processors golden-runner test suite suite-cross-build suite-cross suite-cross-doc wasm wasm-build wasm-suite big-endian large-models" ;;
             esac
             for job in $must; do
               result=$(jq -r --arg j "$job" '.[$j].result' <<< "$NEEDS")
