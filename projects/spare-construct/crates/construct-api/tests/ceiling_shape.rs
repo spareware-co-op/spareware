@@ -517,16 +517,8 @@ async fn a_point_or_a_split_line_is_removed_by_its_id() {
     assert!(splits.is_empty(), "a line ending there goes with it");
 }
 
-/// A wall across the ceiling, from (2 m, -1 m) to (2 m, 4 m), picked as a support: a split line
-/// along its location line over the ceiling, from (2 m, 0) to (2 m, 3 m), its ends new points at
-/// the top's height there. A beam is not in the model: a ceiling is no wall.
-#[tokio::test]
-async fn a_wall_is_picked_as_a_support() {
-    let stack = Stack::new().await;
-    stack
-        .edit("ceiling.create", create("C-1", &rectangle(4000, 3000)))
-        .await
-        .unwrap();
+/// Adds the default wall type to the model, and returns its ID as a command takes it.
+async fn add_wall_type(stack: &Stack) -> Value {
     let walls = default_walls().unwrap();
     let wall = &walls[0];
     let layers: Vec<Value> = wall
@@ -552,7 +544,49 @@ async fn a_wall_is_picked_as_a_support() {
         )
         .await
         .unwrap();
-    let draw = json!({ "element": "W-1", "type": wall.id, "start": ["2 m", "-1 m"],
+    json!(wall.id)
+}
+
+/// A wall across the ceiling at a slant, from (1 m, -1 m) to (3 m, 4 m): its line meets the
+/// outline's left and right sides' lines out beyond the ceiling, which count for nothing; the
+/// split line runs between where it crosses the bottom and the top edges, (1.4 m, 0) and
+/// (2.6 m, 3 m).
+#[tokio::test]
+async fn a_slanted_wall_is_a_support_between_the_edges_it_crosses() {
+    let stack = Stack::new().await;
+    stack
+        .edit("ceiling.create", create("C-1", &rectangle(4000, 3000)))
+        .await
+        .unwrap();
+    let wall_type = add_wall_type(&stack).await;
+    let draw = json!({ "element": "W-1", "type": wall_type, "start": ["1 m", "-1 m"],
+                       "end": ["3 m", "4 m"], "level": "L-g", "top": "L-1" });
+    stack.edit("wall.draw", draw).await.unwrap();
+    let support = json!({ "element": "C-1", "wall": "W-1" });
+    stack.edit("ceiling.shape.support", support).await.unwrap();
+    let shape = ceiling_shape_of(&stack.record("C-1").await.recipe).unwrap();
+    let edits = shape.edits().unwrap();
+    let held = edits.splits().last().unwrap();
+    let at = |id: &Id| edits.point(id).unwrap().at;
+    assert_eq!(
+        (at(&held.from), at(&held.to)),
+        (Point::mm(1400, 0), Point::mm(2600, 3000))
+    );
+    assert_eq!(edits.splits().len(), 1);
+}
+
+/// A wall across the ceiling, from (2 m, -1 m) to (2 m, 4 m), picked as a support: a split line
+/// along its location line over the ceiling, from (2 m, 0) to (2 m, 3 m), its ends new points at
+/// the top's height there. A beam is not in the model: a ceiling is no wall.
+#[tokio::test]
+async fn a_wall_is_picked_as_a_support() {
+    let stack = Stack::new().await;
+    stack
+        .edit("ceiling.create", create("C-1", &rectangle(4000, 3000)))
+        .await
+        .unwrap();
+    let wall_type = add_wall_type(&stack).await;
+    let draw = json!({ "element": "W-1", "type": wall_type, "start": ["2 m", "-1 m"],
                        "end": ["2 m", "4 m"], "level": "L-g", "top": "L-1" });
     stack.edit("wall.draw", draw).await.unwrap();
     let support = json!({ "element": "C-1", "wall": "W-1" });

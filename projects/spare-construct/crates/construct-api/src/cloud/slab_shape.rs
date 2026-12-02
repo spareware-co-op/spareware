@@ -343,11 +343,9 @@ fn crossing(a: Point, b: Point, p: Point, q: Point) -> Option<(i128, i128)> {
         return None;
     }
     let num = cross(span(a, p), other);
-    Some(if den < 0 {
-        (num.saturating_neg(), den.saturating_neg())
-    } else {
-        (num, den)
-    })
+    // The sign of `den` moves to the numerator, so the denominator is above zero.
+    let sign = den.signum();
+    Some((num.saturating_mul(sign), den.saturating_mul(sign)))
 }
 
 /// `a + (b - a) * t` for `t = num / den` in `[0, 1]`, to the nearest grid step.
