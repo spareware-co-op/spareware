@@ -12,8 +12,8 @@
 )]
 
 use construct_warnings::{
-    Ceiling, Insert, InsertError, Model, RULES, Room, RoomState, Severity, UnjoinedJoint, Wall,
-    WallError, Warning, overlap_along_length, warnings,
+    Ceiling, Insert, InsertError, Model, RULES, Room, RoomState, Severity, Wall, WallError,
+    Warning, overlap_along_length, warnings,
 };
 use kit_core::Id;
 
@@ -295,35 +295,12 @@ fn every_kind_is_one_entry_with_its_own_name() {
             "area.not_enclosed",
             "room.redundant",
             "wall.overlap",
-            "wall.unjoined_at_angle",
             "insert.crosses_joined_wall",
             "ceiling.not_enclosed"
         ]
     );
     assert_eq!(Severity::Warning.word(), "warning");
     assert!(Severity::Notice < Severity::Warning && Severity::Warning < Severity::Error);
-}
-
-/// A joint of a wall at an angle with openings that is built unjoined for now is a warning naming
-/// the wall, then the wall it is joined with, in the words a person reads.
-#[test]
-fn a_joint_built_unjoined_is_a_warning_naming_the_wall_and_the_joint() {
-    let m = Model {
-        unjoined: vec![UnjoinedJoint {
-            wall: i("W-2"),
-            with: i("W-1"),
-        }],
-        ..Model::default()
-    };
-    let list = warnings(&m);
-    assert_eq!(list.len(), 1);
-    assert_eq!(list[0].identity(), "wall.unjoined_at_angle|W-2|W-1");
-    assert_eq!(list[0].severity, Severity::Warning);
-    assert_eq!(
-        list[0].words,
-        "Wall W-2, at its joint with wall W-1, is joined at an angle with openings: built \
-         unjoined for now"
-    );
 }
 
 #[test]
