@@ -575,6 +575,46 @@ async fn a_slanted_wall_is_a_support_between_the_edges_it_crosses() {
     assert_eq!(edits.splits().len(), 1);
 }
 
+/// A wall that starts inside the ceiling and leaves it by the top edge, from (2 m, 1 m) to (2 m,
+/// 4 m): the split line is the part inside, from where the wall starts to the top edge; and a wall
+/// wholly outside it is refused in words.
+#[tokio::test]
+async fn a_wall_that_ends_inside_is_a_support_as_far_as_the_edge() {
+    let stack = Stack::new().await;
+    stack
+        .edit("ceiling.create", create("C-1", &rectangle(4000, 3000)))
+        .await
+        .unwrap();
+    let wall_type = add_wall_type(&stack).await;
+    for (id, start, end) in [
+        ("W-1", ["2 m", "1 m"], ["2 m", "4 m"]),
+        ("W-2", ["6 m", "-1 m"], ["6 m", "4 m"]),
+    ] {
+        let draw = json!({ "element": id, "type": wall_type, "start": start, "end": end,
+                           "level": "L-g", "top": "L-1" });
+        stack.edit("wall.draw", draw).await.unwrap();
+    }
+    let outside = json!({ "element": "C-1", "wall": "W-2" });
+    assert_eq!(
+        stack
+            .edit("ceiling.shape.support", outside)
+            .await
+            .unwrap_err(),
+        "C-1's shape: point p0 is not on the ceiling: it is outside it or in a hole"
+    );
+    let support = json!({ "element": "C-1", "wall": "W-1" });
+    stack.edit("ceiling.shape.support", support).await.unwrap();
+    let shape = ceiling_shape_of(&stack.record("C-1").await.recipe).unwrap();
+    let edits = shape.edits().unwrap();
+    let held = edits.splits().last().unwrap();
+    let at = |id: &Id| edits.point(id).unwrap().at;
+    assert_eq!(
+        (at(&held.from), at(&held.to)),
+        (Point::mm(2000, 1000), Point::mm(2000, 3000))
+    );
+    assert_eq!(edits.splits().len(), 1);
+}
+
 /// A wall across the ceiling, from (2 m, -1 m) to (2 m, 4 m), picked as a support: a split line
 /// along its location line over the ceiling, from (2 m, 0) to (2 m, 3 m), its ends new points at
 /// the top's height there. A beam is not in the model: a ceiling is no wall.
