@@ -34,6 +34,7 @@
     "geom-analysis": "Checks how smooth a surface is",
     "geom-blend": "Rounds and bevels edges",
     "geom-combine": "One join or cut for every kind of shape",
+    "geom-solidcore": "Hands curved work to solidcore, the outside engine",
     "geom-convert": "Turns one kind of shape into another",
     "geom-draw": "Sections, plans and hidden lines for drawings",
     "geom-offset": "Thickens, hollows and moves faces",
