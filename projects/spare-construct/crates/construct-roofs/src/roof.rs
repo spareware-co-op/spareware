@@ -22,13 +22,18 @@
 //!   ([`RoofError::UnevenPitches`]); its footprint has a right angle at every corner
 //!   ([`RoofError::NotRightAngled`]); [`crate::solve`]'s header lists the rest it refuses.
 //!
+//! A flat roof's top face can be shape-edited ([`Roof::with_edits`], piece A121): points with
+//! heights and split lines on its eaves outline, held as a floor's are (construct-slabs' `Edits`),
+//! for falls to outlets, a point raised or lowered, a point added on an edge to split it; the
+//! roof then is not flat but "low-slope", its form still [`Form::Flat`] (no edge has a pitch).
+//!
 //! Every corner a roof makes is on the kernel's grid; [`crate::shape`] says where each is.
 
 use crate::error::RoofError;
 use crate::pitch::Pitch;
 use crate::shape::Plan;
 use construct_params::{Length, Value};
-use construct_slabs::{Boundary, Segment};
+use construct_slabs::{Boundary, Edits, Segment};
 use construct_solver::Point;
 use kit_core::Id;
 use serde::{Deserialize, Serialize};
@@ -105,13 +110,15 @@ impl Form {
     }
 }
 
-/// A roof: its footprint and its edges. Every value of this type has passed every check, so its
-/// shape can be worked out for any layers ([`crate::shape`]).
+/// A roof: its footprint and its edges, and, on a flat roof, its top face's shape edits (piece
+/// A121). Every value of this type has passed every check, so its shape can be worked out for any
+/// layers ([`crate::shape`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Roof {
     footprint: Boundary,
     edges: Vec<(Id, EdgeSpec)>,
     form: Form,
+    edits: Option<Edits>,
 }
 
 impl Roof {
@@ -156,9 +163,39 @@ impl Roof {
             footprint,
             edges: listed,
             form,
+            edits: None,
         };
         Plan::of(&roof)?;
         Ok(roof)
+    }
+
+    /// The same roof with its top face shape-edited by `edits` (piece A121), or its edits taken
+    /// away with `None` or edits with nothing in them (a reset shape). Only a flat roof is
+    /// edited: its points and split lines are put on its eaves outline and checked by
+    /// construct-slabs' own rules ([`crate::edited`]), so a roof that rises from an edge at a
+    /// pitch is refused (one or the other: a pitch is one plane, edits are many).
+    ///
+    /// # Errors
+    /// [`RoofError::EditedPitched`] for a roof that rises from an edge; any refusal of the edits
+    /// on its eaves outline, as [`RoofError::Slab`] (each in construct-slabs' words, saying
+    /// `roof`).
+    pub fn with_edits(mut self, edits: Option<Edits>) -> Result<Self, RoofError> {
+        let Some(edits) = edits.filter(|e| !e.is_empty()) else {
+            self.edits = None;
+            return Ok(self);
+        };
+        if *self.form() != Form::Flat {
+            return Err(RoofError::EditedPitched);
+        }
+        crate::edited::slab_of(&self, Some(&edits))?;
+        self.edits = Some(edits);
+        Ok(self)
+    }
+
+    /// Its top face's shape edits, if it has any.
+    #[must_use]
+    pub fn edits(&self) -> Option<&Edits> {
+        self.edits.as_ref()
     }
 
     /// The footprint.

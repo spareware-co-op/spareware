@@ -13,7 +13,9 @@
 //!   ([`Engine::loft`]: the engine's extrusion of a sloped profile is not yet flat-faced, its
 //!   loft of a section to the same section moved is) and united in the order the recipe gives
 //!   ([`Engine::unite`]), each piece sharing a side with one before it, so the union stays one
-//!   solid. A layer of no thickness (a membrane) is a face between
+//!   solid; a shape-edited flat roof's layer (piece A121) is each triangle of its top face lofted
+//!   from the layer's lower face to its upper and the lofts united in order, as a shape-edited
+//!   floor's layers are. A layer of no thickness (a membrane) is a face between
 //!   its neighbours and has no solid. Each solid is the engine's, so the kernel's checker has
 //!   passed it, as the seam's contract says.
 //! - Names (chapter 20.2), under the recipe's operation as every shape's are, so a rebuilt or
@@ -64,6 +66,9 @@ struct AskedLayer {
     loft: Vec<Vec<[i64; 3]>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     unite: Vec<Vec<[i64; 3]>>,
+    /// A shape-edited roof's lofts: each piece its lower and its upper section (piece A121).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    lofts: Vec<Vec<Vec<[i64; 3]>>>,
 }
 
 /// The names of a roof's faces, sorted by name.
@@ -144,6 +149,7 @@ impl<E: Engine> Kernel<E> {
                     by: None,
                     loft: Vec::new(),
                     unite: Vec::new(),
+                    lofts: Vec::new(),
                 };
                 let made = match solid {
                     PlanSolid::Extrude { profile, by } => {
@@ -168,6 +174,26 @@ impl<E: Engine> Kernel<E> {
                             .collect::<Result<Vec<_>, _>>()?;
                         entry.loft = sections.iter().map(|s| as_steps(&s.corners)).collect();
                         engine.loft(&sections).map_err(from_engine)?
+                    }
+                    PlanSolid::Lofts { pieces } => {
+                        let mut united = None;
+                        for [lower, upper] in pieces {
+                            let sections = [lower, upper]
+                                .map(|s| on_engine(s, units).map(|corners| Section { corners }));
+                            let [lower, upper] = sections;
+                            let (lower, upper) = (lower?, upper?);
+                            entry
+                                .lofts
+                                .push(vec![as_steps(&lower.corners), as_steps(&upper.corners)]);
+                            let piece = engine.loft(&[lower, upper]).map_err(from_engine)?;
+                            united = Some(match united {
+                                None => piece,
+                                Some(so_far) => {
+                                    engine.unite(&so_far, &piece).map_err(from_engine)?
+                                }
+                            });
+                        }
+                        united.ok_or_else(|| fault("EmptyShape", "an edited layer has no piece"))?
                     }
                     PlanSolid::Unite { profiles, by } => {
                         let solid_by = *by;

@@ -8,9 +8,12 @@
 //! and [`TILES_CUT`] (those the outline cuts). A ceiling's area is the one a schedule lists.
 
 use crate::error::SlabError;
+use crate::layers::Layers;
 use crate::measure::Quantities;
+use crate::shape::Shape;
+use crate::square::Depths;
 use crate::tiles::Tiles;
-use construct_params::{Decimal, Definition, Holder, Kind, Value};
+use construct_params::{Decimal, Definition, Holder, Kind, Length, Value};
 use kit_core::Id;
 
 /// The read-only parameter of a ceiling's area.
@@ -27,6 +30,70 @@ pub const MASS: &str = "ceiling.mass";
 pub const TILES: &str = "ceiling.tiles";
 /// The read-only parameter of the number of those tiles that are cut.
 pub const TILES_CUT: &str = "ceiling.tiles-cut";
+/// The read-only parameter of the highest point of a shape-edited ceiling's exposed face (piece
+/// A121), from where its tie puts it.
+pub const HIGHEST: &str = "ceiling.highest";
+/// The read-only parameter of the lowest point of a shape-edited ceiling's exposed face, from
+/// where its tie puts it.
+pub const LOWEST: &str = "ceiling.lowest";
+
+/// The lowest and highest points of the exposed face of a ceiling of `layers` with this `shape`,
+/// from where its tie puts it: the top face's height at each corner of each triangle less the
+/// depth of the last layer face under that corner (measured square to the top, piece A113) and
+/// plus the type's total thickness, which the plain exposed face lies under the top face by.
+/// `None` for a ceiling whose top is not shape-edited, whose exposed face is flat at its tie.
+///
+/// # Errors
+/// [`SlabError::OutOfRange`] when a depth does not fit a length; any refusal of
+/// [`Shape::depths`].
+pub fn underside_range(
+    shape: &Shape,
+    layers: &Layers,
+) -> Result<Option<(Length, Length)>, SlabError> {
+    let (Some(top), Depths::Edited(under)) = (shape.top(), shape.depths(layers)?) else {
+        return Ok(None);
+    };
+    let total = layers.total().steps();
+    let mut range: Option<(i64, i64)> = None;
+    for (face, corners) in top.faces().iter().zip(&under) {
+        for (corner, depths) in face.corners.iter().zip(corners) {
+            let depth = depths.last().map_or(total, |d| d.steps());
+            let z = corner[2]
+                .checked_add(total)
+                .and_then(|z| z.checked_sub(depth))
+                .ok_or(SlabError::OutOfRange)?;
+            range = Some(range.map_or((z, z), |(low, high)| (low.min(z), high.max(z))));
+        }
+    }
+    Ok(range.map(|(low, high)| (Length::from_steps(low), Length::from_steps(high))))
+}
+
+/// A shape-edited ceiling's read-only parameters beyond [`ceiling_read_only`] (piece A121):
+/// [`HIGHEST`] and [`LOWEST`], the exposed face's, from where its tie puts it ([`underside_range`]).
+/// None for a ceiling whose top is not shape-edited.
+///
+/// # Errors
+/// Those of [`underside_range`]; [`SlabError::Malformed`] never, for these fixed definitions.
+pub fn ceiling_shape_read_only(
+    shape: &Shape,
+    layers: &Layers,
+) -> Result<Vec<(Definition, Option<Value>)>, SlabError> {
+    let Some((lowest, highest)) = underside_range(shape, layers)? else {
+        return Ok(Vec::new());
+    };
+    let define = |id: &str, name: &str| {
+        let id = Id::parse(id).map_err(|_| SlabError::Malformed(format!("{id:?} is not an ID")))?;
+        Definition::new(id, name, Kind::Length, Holder::Instance)
+            .map_err(|e| SlabError::Malformed(e.to_string()))
+    };
+    Ok(vec![
+        (
+            define(HIGHEST, "Highest point")?,
+            Some(Value::Length(highest)),
+        ),
+        (define(LOWEST, "Lowest point")?, Some(Value::Length(lowest))),
+    ])
+}
 
 fn count(n: u64) -> Result<Value, SlabError> {
     Ok(Value::number(Decimal::new(
