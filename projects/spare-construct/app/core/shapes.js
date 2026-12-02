@@ -115,7 +115,11 @@ const readsRecords = (recipe) =>
   (recipe?.op === 'family.instance' && recipe?.owner === 'construct') ||
   Object.values(recipe?.args || {}).some((arg) => arg !== null && typeof arg === 'object' && !Array.isArray(arg));
 
-/** The server's filling of `record`'s recipe in `model`: `{head, recipe}` or `{head, failed}`; null when it reads nothing. */
+/**
+ * The server's filling of `record`'s recipe in `model`: `{head, recipe}` or `{head, failed}`; null when it reads nothing; `{gone: true}`
+ * when the element is not in the model any more (an entry that deleted it was ordered before the ask was read, which a browser's
+ * queue of asks makes ordinary: the server answers that as a fact and not as an error, and the entry is on its way here).
+ */
 async function fillOf(model, record) {
   if (!readsRecords(record.recipe)) return null;
   try {
@@ -187,6 +191,7 @@ async function refill(model, into, id, piece) {
     while (into.get(id) === piece) {
       const asked = piece.asked;
       const fill = await fillOf(model, piece.el);
+      if (fill?.gone) return; // deleted: the entry that did it takes the piece off the page
       if (into.get(id) !== piece || piece.asked !== asked) continue;
       let answer;
       try {
@@ -646,6 +651,7 @@ async function loadPiece(model, id, hash, seq, into, mine = false) {
   const host = cutsIn(model, into) && into.get(hostIdOf(record));
   if (host) Object.assign(host, { stale: true, touched: Math.max(host.touched ?? 0, seq) });
   const fill = await fillOf(model, record);
+  if (fill?.gone) return; // deleted since: nothing to build
   const answer = await shapeFor(model, record, into, fill);
   if (overtaken(model, id, seq)) return;
   seatNote(id, fill);

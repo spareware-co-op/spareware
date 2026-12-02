@@ -9,6 +9,7 @@ import './project/templates.js';
 import './project/schedules.js';
 import './project/crop.js';
 import './project/fills.js';
+import './project/versions.js';
 import './architecture/wall.js';
 import './architecture/floor.js';
 import './architecture/ceiling.js';

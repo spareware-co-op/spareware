@@ -1,7 +1,7 @@
 // The side panel host's own rows: an element's parameters and its type, in the properties palette.
 
 import { late } from './late.js';
-import { C, api, modelUrl } from './state.js';
+import { C, api, modelUrl, say } from './state.js';
 import { edit } from './channel.js';
 import { canEdit, manage, problem } from './problems.js';
 import { redraw } from './dialogs.js';
@@ -32,16 +32,27 @@ C.paramsEpoch = 0; // goes up when a type or a parameter changes
 C.edit = edit; // the browser test defines parameters through the page's own edit path
 
 function paramsFor(piece) {
-  if (!C.model) return null;
-  const key = `${piece.el.id}/${piece.hash}/${C.paramsEpoch}/${late.isRoom(piece.el) || late.isArea(piece.el) ? (piece.fill?.head ?? 0) : ''}`;
+  // The open model, or the version of it that is open (job 19.1): its elements' parameters as they were then.
+  const base = C.model ? modelUrl(C.model.id) : C.version ? `${modelUrl(C.version.model.id)}/versions/${C.version.seq}` : null;
+  if (!base) return null;
+  const key = `${C.version ? `v${C.version.seq}/` : ''}${C.version?.model.id ?? C.model.id}/${piece.el.id}/${piece.hash}/${C.paramsEpoch}/${late.isRoom(piece.el) || late.isArea(piece.el) ? (piece.fill?.head ?? 0) : ''}`;
   if (C.params?.key !== key && C.paramsLoading !== key) {
     C.paramsLoading = key;
-    api(`${modelUrl(C.model.id)}/parameters/${piece.el.id}`)
+    api(`${base}/parameters/${piece.el.id}`)
       .then((view) => {
+        // An answer that comes after the page asked for another element's, or another version's or model's, is not wanted: it would
+        // stand over the answer the page is waiting for, and that one would never be asked for again.
+        if (C.paramsLoading !== key) return;
         C.params = { key, view };
         refreshSide();
       })
-      .catch(() => {});
+      .catch((error) => {
+        // The server turned the ask back (a version being built, say): its words are said, and the element is asked for again the
+        // next time the palette is drawn. Left as it was, the key stayed "loading" and the element was never asked for again.
+        if (C.paramsLoading !== key) return;
+        C.paramsLoading = null;
+        say(error.message);
+      });
   }
   return C.params?.view.element === piece.el.id ? C.params.view : null;
 }

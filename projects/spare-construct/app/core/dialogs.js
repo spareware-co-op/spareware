@@ -2,7 +2,7 @@
 
 import { late } from './late.js';
 import { registered } from './registry.js';
-import { C, api, modelUrl, say } from './state.js';
+import { C, api, modelUrl, refuse } from './state.js';
 import { FROM, worked } from './parameters.js';
 import {
   canEdit, capital, keepHeld, manage, newId, plural, problem, topLevel,
@@ -16,7 +16,7 @@ function selectedCategory() {
 
 function openManage(which, extra = {}) {
   if (!C.model) {
-    say('Open a model in your team’s WIP first.');
+    refuse('Open a model in your team’s WIP first.');
     return;
   }
   const category = which === 'types' ? (selectedCategory() ?? C.manage?.category ?? null) : null;

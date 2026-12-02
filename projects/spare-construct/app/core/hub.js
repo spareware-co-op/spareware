@@ -47,7 +47,7 @@ function closeProject() {
     C.socket.close();
   }
   Object.assign(C, { socket: null, connected: false, project: null, data: null, model: null });
-  Object.assign(C, { pending: [], links: [], log: [], readOnly: false, owedFrom: undefined, waitingCheckpoints: [] });
+  Object.assign(C, { pending: [], links: [], log: [], readOnly: false, version: null, opening: null, owedFrom: undefined, waitingCheckpoints: [] });
   for (const map of [C.elements, C.claims, C.linked, C.fixed, C.applying]) map.clear();
   C.watching.clear();
   S.sel = null;
