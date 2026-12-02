@@ -145,9 +145,11 @@ pub fn shaped_recipe(shape: &Shape) -> Recipe {
 /// their one spelling; any refusal of [`Boundary::from_value`] and [`Shape::new`].
 pub fn shape_of(recipe: &Recipe) -> Result<Shape, SlabError> {
     let version = recipe.op_version;
-    // A ceiling is the same flat slab (job A101): its recipe is a floor's of version 1 under its own
-    // operation, so a builder reads both alike.
-    let slab = recipe.op == FLOOR_OP || (recipe.op == CEILING_OP && version == OP_VERSION);
+    // A ceiling is the same flat slab (job A101): its recipe is a floor's of version 1, or of version
+    // 3 when its top is shape-edited (job A121), under its own operation, so a builder reads both
+    // alike. It never slopes by an arrow nor has slab edges, so it is never version 2.
+    let slab = recipe.op == FLOOR_OP
+        || (recipe.op == CEILING_OP && (version == OP_VERSION || version == EDITED_VERSION));
     if recipe.owner != "construct"
         || !slab
         || !(version == OP_VERSION || version == SHAPED_VERSION || version == EDITED_VERSION)
@@ -385,14 +387,23 @@ pub fn with_boundary(mut record: Element, boundary: &Boundary) -> Result<Element
 /// refusal of the edits on this boundary).
 pub fn with_top(mut record: Element, edits: Option<Edits>) -> Result<Element, SlabError> {
     let old = floor_shape(&record)?;
-    let shape = Shape::new(
+    record.recipe = shaped_recipe(&edited(&old, edits)?);
+    Ok(record)
+}
+
+/// `old` with its top shape-edited by `edits`, or reset with `None`: the one place a slab's edits
+/// are put on its shape, so a floor's ([`with_top`]) and a ceiling's
+/// ([`crate::ceiling::with_ceiling_top`], piece A121) are checked alike.
+///
+/// # Errors
+/// Any refusal of [`Shape::new`] of `old`'s parts and of [`Shape::with_edits`].
+pub(crate) fn edited(old: &Shape, edits: Option<Edits>) -> Result<Shape, SlabError> {
+    Shape::new(
         old.boundary().clone(),
         old.slope().copied(),
         old.edges().to_vec(),
     )?
-    .with_edits(edits)?;
-    record.recipe = shaped_recipe(&shape);
-    Ok(record)
+    .with_edits(edits)
 }
 
 /// A floor's record with its slope set, or taken away with `None`: its recipe changes, nothing

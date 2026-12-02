@@ -215,6 +215,76 @@ pub async fn placed<R: Reader>(
     Ok(Ok(placed))
 }
 
+/// The layers of the type a ceiling names, `at` that state: `None` when it names no type, or the
+/// type or its layers do not read (building says why).
+///
+/// # Errors
+/// A [`StoreError`] when the store fails.
+pub async fn ceiling_layers<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    document: &Id,
+    element: &Element,
+    at: At,
+) -> Result<Option<construct_slabs::Layers>, StoreError> {
+    let Some(type_id) = crate::parameters::type_of(element) else {
+        return Ok(None);
+    };
+    let Ok(context) = crate::parameters::read_context_at(reader, project, document, at).await?
+    else {
+        return Ok(None);
+    };
+    let Ok(ty) =
+        crate::parameters::read_type_at(reader, project, document, &type_id, &context, at).await?
+    else {
+        return Ok(None);
+    };
+    Ok(construct_slabs::slab_layers_of(&ty).ok())
+}
+
+/// A shape-edited ceiling's underside, `at` that state, as `placed` has it: its lowest and its
+/// highest point, in steps above the project's zero (its tie's exposed face and the range its edits
+/// give, [`construct_slabs::underside_range`]) of `shape`, which `element`'s recipe gave. The inner
+/// error says what did not read: "its type's layers"; "its height" when the ceiling's exposed face,
+/// or a height its underside runs between, is not a length (a tie at the end of what a length
+/// holds); "its underside" when the range does not come out, as it does not where a layer measured
+/// square to a face that falls very steeply (a sliver of a triangle with a point 10 m off) is deeper
+/// than a length holds.
+///
+/// # Errors
+/// A [`StoreError`] when the store fails.
+pub async fn ceiling_underside<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    document: &Id,
+    element: &Element,
+    shape: &construct_slabs::Shape,
+    placed: &Placed,
+    at: At,
+) -> Result<Result<(i64, i64), &'static str>, StoreError> {
+    let Some(layers) = ceiling_layers(reader, project, document, element, at).await? else {
+        return Ok(Err("its type's layers"));
+    };
+    let Some(under) = placed.underside() else {
+        return Ok(Err("its height"));
+    };
+    let Some((low, high)) = construct_slabs::underside_range(shape, &layers)
+        .ok()
+        .flatten()
+    else {
+        return Ok(Err("its underside"));
+    };
+    Ok(
+        match (
+            under.steps().checked_add(low.steps()),
+            under.steps().checked_add(high.steps()),
+        ) {
+            (Some(lowest), Some(highest)) => Ok((lowest, highest)),
+            _ => Err("its height"),
+        },
+    )
+}
+
 /// A ceiling's tie is its exposed face, and the builders put a slab's upper face at its element's
 /// elevation: lift `placed.elevation` by the total thickness of the ceiling's type, kept in
 /// `placed.rise`. A type that does not read leaves it where it is; building says why.
@@ -226,19 +296,7 @@ async fn lift_ceiling<R: Reader>(
     at: At,
     placed: &mut Placed,
 ) -> Result<(), StoreError> {
-    let Some(type_id) = crate::parameters::type_of(element) else {
-        return Ok(());
-    };
-    let Ok(context) = crate::parameters::read_context_at(reader, project, document, at).await?
-    else {
-        return Ok(());
-    };
-    let Ok(ty) =
-        crate::parameters::read_type_at(reader, project, document, &type_id, &context, at).await?
-    else {
-        return Ok(());
-    };
-    let Ok(layers) = construct_slabs::slab_layers_of(&ty) else {
+    let Some(layers) = ceiling_layers(reader, project, document, element, at).await? else {
         return Ok(());
     };
     let rise = layers.total();
