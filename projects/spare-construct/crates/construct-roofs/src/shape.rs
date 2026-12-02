@@ -93,6 +93,14 @@ pub enum Solid {
         /// The vector each is extruded along.
         by: [i64; 3],
     },
+    /// A shape-edited flat roof's layer (piece A121, [`crate::edited`]): for each triangle of the
+    /// top face, its section on the layer's lower face and the same triangle on its upper face,
+    /// each loft joining corner `i` of one to corner `i` of the other, and the lofts united in
+    /// their order, each sharing a whole upright side with one before it.
+    Lofts {
+        /// The pieces: each its lower and its upper section.
+        pieces: Vec<[Vec<[i64; 3]>; 2]>,
+    },
 }
 
 /// One layer with a thickness, as built.
@@ -157,6 +165,10 @@ pub struct Shape {
     pub lines: Vec<Line>,
     /// The height of its top face's highest point above its base.
     pub height: Length,
+    /// A shape-edited flat roof's top face as triangles (piece A121), each `[[x, y, z] x3]`
+    /// anticlockwise from above, each sharing an edge with one before it, `z` above the base; none
+    /// for any other roof.
+    pub triangles: Vec<[[i64; 3]; 3]>,
 }
 
 /// A mono-pitch roof or gable in the frame of its first eaves edge.
@@ -184,10 +196,10 @@ struct Sloped {
 /// solved bottom face. Making one is every check the shape needs, so [`Roof::new`] makes one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Plan {
-    outline: Vec<(Id, [i64; 2])>,
+    pub(crate) outline: Vec<(Id, [i64; 2])>,
     sloped: Option<Sloped>,
     solved: Option<Solution>,
-    area: Area,
+    pub(crate) area: Area,
 }
 
 fn add(a: i64, b: i64) -> Result<i64, RoofError> {
@@ -563,20 +575,20 @@ fn twice_area_across(points: &[(i64, i64)]) -> i128 {
 }
 
 /// A line with its ends, the lower first.
-fn line(kind: LineKind, a: [i64; 3], b: [i64; 3]) -> Line {
+pub(crate) fn line(kind: LineKind, a: [i64; 3], b: [i64; 3]) -> Line {
     let (from, to) = if a <= b { (a, b) } else { (b, a) };
     Line { kind, from, to }
 }
 
 /// Lines by kind, then by their ends.
-fn sorted(mut lines: Vec<Line>) -> Vec<Line> {
+pub(crate) fn sorted(mut lines: Vec<Line>) -> Vec<Line> {
     lines.sort_by_key(|line| (line.kind, line.from, line.to));
     lines.dedup();
     lines
 }
 
 /// The eaves outline as a construct-slabs boundary, so its own checks judge it.
-fn outline_boundary(outline: &[(Id, [i64; 2])]) -> Result<Boundary, SlabError> {
+pub(crate) fn outline_boundary(outline: &[(Id, [i64; 2])]) -> Result<Boundary, SlabError> {
     let corners: Vec<Corner> = outline
         .iter()
         .map(|(id, [x, y])| Corner {
@@ -588,7 +600,7 @@ fn outline_boundary(outline: &[(Id, [i64; 2])]) -> Result<Boundary, SlabError> {
 }
 
 /// Each face's upright height above the bottom face on `slope` (`None`: flat), from `layers`.
-fn uprights(layers: &Layers, slope: Option<Slope>) -> Result<Vec<Length>, RoofError> {
+pub(crate) fn uprights(layers: &Layers, slope: Option<Slope>) -> Result<Vec<Length>, RoofError> {
     let total = layers.total();
     let mut faces = Vec::with_capacity(layers.depths().len());
     for depth in layers.depths() {
@@ -637,6 +649,10 @@ pub fn bottom_shape(roof: &Roof) -> Result<Shape, RoofError> {
 )]
 fn shape_of(roof: &Roof, layers: Option<&Layers>) -> Result<Shape, RoofError> {
     let plan = Plan::of(roof)?;
+    // A flat roof whose top face is shape-edited (piece A121) has its own working-out.
+    if let Some(edits) = roof.edits() {
+        return crate::edited::edited_shape(roof, plan, layers, edits);
+    }
     let slope = match (&plan.sloped, &plan.solved) {
         (Some(sloped), _) => Some(sloped.slope),
         (_, Some(solved)) => Some(solved.slope),
@@ -790,6 +806,7 @@ fn shape_of(roof: &Roof, layers: Option<&Layers>) -> Result<Shape, RoofError> {
         planes,
         lines,
         height: Length::from_steps(peak),
+        triangles: Vec::new(),
     })
 }
 

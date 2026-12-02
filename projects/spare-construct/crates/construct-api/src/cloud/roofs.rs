@@ -29,6 +29,7 @@
 //! | `roof.level` | `element`, `level`, `offset` | The roof: the level its base is tied to, as `level.tie` |
 //! | `roof.retype` | `element`, `type` | The roof: its type, as `element.type`; refused, as `roof.create` is, when the builders would refuse the roof of that type |
 //! | `roof.delete` | `element` | The roof goes, as `element.delete` |
+//! | `roof.shape.*` | see [`shape`] | The flat roof: its top face shape-edited by points, split lines and supports, or reset, for falls to outlets (piece A121) |
 //!
 //! `layers` is as the floor commands take it (`[{"function":"structure","thickness":"200 mm",
 //! "material":"concrete-regular"}, ...]`, from the outer face down, each thickness typed text,
@@ -82,6 +83,8 @@
 //! Typed text is read with construct-params' metric display settings until a project keeps its
 //! own.
 
+mod shape;
+
 use crate::cloud::elements::ElementTool;
 use crate::cloud::floors::{
     Answer, BoundaryArgs, LayerArgs, Run, layers, length, need, plain_boundary, units, why,
@@ -132,7 +135,27 @@ pub const COMMANDS: [&str; 14] = [
 /// Whether a command is one of these.
 #[must_use]
 pub fn is_command(cmd: &str) -> bool {
-    COMMANDS.contains(&cmd)
+    COMMANDS.contains(&cmd) || shape::COMMANDS.contains(&cmd)
+}
+
+/// The roof shape tool ([`Tool`]): editing a flat roof's top by its points, heights, split lines
+/// and supports (`roof.shape.*`, piece A121). Its commands run with the roof tool's ([`apply`]
+/// hands them on to its shape module).
+pub struct RoofShapeTool;
+
+impl Tool for RoofShapeTool {
+    const NAME: &'static str = "roof-shape";
+    const COMMANDS: &'static [&'static str] = &shape::COMMANDS;
+
+    async fn apply<T: Txn>(
+        txn: &mut T,
+        project: &Id,
+        context: &kit_sync::Context<'_>,
+        edit: &Edit,
+        claim_ms: u64,
+    ) -> Result<Outcome, StoreError> {
+        apply(txn, project, context, edit, claim_ms).await
+    }
 }
 
 /// The roof tool ([`Tool`]): roof types and roofs on a rectangle.
@@ -519,6 +542,7 @@ pub async fn apply<T: Txn>(
         "roof.form" => set_form(&mut run, args).await,
         "roof.pitch" => set_pitch(&mut run, args).await,
         "roof.overhang" => set_overhang(&mut run, args).await,
+        cmd if shape::COMMANDS.contains(&cmd) => shape::apply(&mut run).await,
         "roof.level" | "roof.retype" | "roof.delete" => {
             delegate(&mut run, &document, context, args).await
         }

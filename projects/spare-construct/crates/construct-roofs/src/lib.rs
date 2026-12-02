@@ -17,6 +17,9 @@
 //!   the same of its bottom face with no layers, which sloped glazing is laid on (CON-A4-F6-P2).
 //! - [`solve`]: roof solving (job 6.2): where the planes of a roof with a slope per edge meet,
 //!   worked in exact fractions after the straight skeleton of a polygon, then put on the grid.
+//! - `edited` (piece A121): a flat roof's top face shape-edited by construct-slabs' points and
+//!   split lines on its eaves outline, for falls to outlets ([`Roof::with_edits`],
+//!   [`slab_shape`], [`with_top`]); each layer is [`Solid::Lofts`], one loft per triangle.
 //! - [`measure`]: [`quantities`], [`read_only`], [`layer_read_only`].
 //! - [`roof_type`]: [`new_roof_type`], [`with_layers`], [`layers_of`], under the owner tag
 //!   [`OWNER`].
@@ -47,6 +50,7 @@
 //! interim.
 
 pub mod defaults;
+mod edited;
 pub mod error;
 mod exact;
 pub mod measure;
@@ -58,16 +62,18 @@ pub mod shape;
 pub mod solve;
 
 pub use defaults::{DefaultRoof, default_roof_types, default_roofs};
+pub use edited::slab_shape;
 pub use error::RoofError;
 pub use exact::GRID_LIMIT;
 pub use measure::{
-    AREA, LayerQuantity, MASS, PITCH, Quantities, RIDGE_HEIGHT, SLOPE_AREA, THICKNESS, VOLUME,
-    layer_read_only, quantities, read_only,
+    AREA, HIGHEST, LOWEST, LayerQuantity, MASS, PITCH, Quantities, RIDGE_HEIGHT, SLOPE_AREA,
+    THICKNESS, VOLUME, layer_read_only, quantities, read_only,
 };
 pub use pitch::{ANGLE_RUN, MOST_SLOPE, Pitch};
 pub use record::{
-    EDGES_ARG, FOOTPRINT_ARG, FORM_ARG, LAYERS_ARG, LINES_ARG, OP_VERSION, OUTLINE_ARG, ROOF_KIND,
-    ROOF_OP, SLOPES_ARG, filled, is_roof, roof_of, roof_recipe, roof_record, with_roof,
+    EDGES_ARG, EDITED_VERSION, FACES_ARG, FOOTPRINT_ARG, FORM_ARG, LAYERS_ARG, LINES_ARG,
+    OP_VERSION, OUTLINE_ARG, ROOF_KIND, ROOF_OP, SLOPES_ARG, TOP_ARG, filled, is_roof, roof_of,
+    roof_recipe, roof_record, with_roof, with_top,
 };
 pub use roof::{EdgeSpec, Form, Roof};
 pub use roof_type::{OWNER, layers_of, new_roof_type, with_layers};
