@@ -405,6 +405,11 @@ async fn who_may_list_open_and_save() {
         stack.versions("ben", ARCH).await["settings"],
         json!({ "gap_minutes": 20, "count": 100 })
     );
+    // The settings are the model's own: another model of the project keeps the defaults.
+    assert_eq!(
+        stack.versions("anna", "interiors-model").await["settings"],
+        json!({ "gap_minutes": 15, "count": 200 })
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

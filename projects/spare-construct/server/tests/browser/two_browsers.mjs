@@ -10340,10 +10340,12 @@ const vsRefused = async (page, label, said, act) => {
   check(told === said, `${label}: ${told === said ? said : `the page said "${told}", not "${said}"`}`);
 };
 // Points at an element in the plan and does not wait for its palette: the palette may be waiting for the server.
-const vsClick = async (page, id) => {
+// `along` is how far along the element's box to click (0 to 1): VS-W3's middle is under a window an earlier section put on a wall
+// there, so it is picked near its end.
+const vsClick = async (page, id, along = 0.5) => {
   await page.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
   const at = await box(page, id);
-  await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+  await page.mouse.click(at.x + at.width * along, at.y + at.height / 2);
 };
 const vsCount = (page, path) => page.evaluate((name) => window.spare.asking.filter((a) => a.path === name).length, path);
 for (const page of [anna, ben]) {
@@ -10588,7 +10590,7 @@ await anna.route(vsIsW3, async (route) => {
   await vsHeldParams;
   await route.continue();
 });
-await vsClick(anna, 'VS-W3');
+await vsClick(anna, 'VS-W3', 0.1);
 await vsWait(anna, () => window.spare.paramsLoading?.includes('/VS-W3/') === true);
 await vsClick(anna, 'VS-W4');
 await vsWait(anna, () => window.spare.params?.view.element === 'VS-W4' && [...document.querySelectorAll('#pv-side table.props th')].some((th) => th.textContent === 'Version note'));
@@ -10614,13 +10616,13 @@ await anna.evaluate(() => {
   document.getElementById('toast').hidden = true;
   document.getElementById('toast-m').textContent = '';
 });
-await vsClick(anna, 'VS-W3');
+await vsClick(anna, 'VS-W3', 0.1);
 await anna.waitForFunction(() => document.getElementById('toast-m').textContent !== '', null, { timeout: 15000 });
 const vsTold = await anna.locator('#toast-m').textContent();
 check(vsTold === vsBuildingWords, `the server turned the parameters ask back, and the page says its words: ${vsTold}`);
 check(await anna.evaluate(() => window.spare.paramsLoading === null), 'and the page is no longer waiting for that answer');
 await anna.unroute(vsIsW3);
-await vsPick(anna, 'VS-W3');
+await vsClick(anna, 'VS-W3', 0.1);
 await vsWait(anna, () => window.spare.params?.view.element === 'VS-W3' && [...document.querySelectorAll('#pv-side table.props th')].some((th) => th.textContent === 'Version note'));
 check((await vsValue(anna, 'Version note')) !== null, `picked again, VS-W3 is asked for again and shows its parameters (its note reads "${await vsValue(anna, 'Version note')}")`);
 
@@ -10753,7 +10755,7 @@ await anna.waitForSelector('#pv-canvas g.element');
 // What a model that is left forgets of the parameters it was asked for: an answer for the first model is nothing to the second. Anna
 // picks VS-W3 (asked and answered), then VS-W1 with the server holding its answer back, and opens the other model: the page no longer
 // waits for it, holds none of the first model's parameters, and when the answer comes at last it is taken for nothing.
-await vsPick(anna, 'VS-W3');
+await vsClick(anna, 'VS-W3', 0.1);
 await vsWait(anna, () => window.spare.params?.view.element === 'VS-W3');
 let vsLetLive;
 const vsHeldLive = new Promise((resolve) => {
