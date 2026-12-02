@@ -19,8 +19,9 @@ import { chromium } from 'playwright-core';
 // Each section's heading is followed by a "// Covers:" comment: the paths of the program the section
 // tests, from projects/spare-construct/ ('app/...', 'crates/...', 'server/src/...'; a path that ends
 // in '/' is a folder; one that starts with '/' is from the repository's root), on one line or more
-// (a line after the first starts with "//  "). A push that changes one of them runs the section in
-// the workflow (select.mjs says how sections are chosen). A new section needs its own Covers line.
+// (a line after the first starts with "//  "). A change to one of them runs the test in the workflow
+// from that section to its end (select.mjs says how sections are chosen). A new section needs its own
+// Covers line, and a Covers path must name something in the repository, or the workflow fails.
 if (!globalThis.__sectionsChild && (process.env.SAVE_SECTIONS || process.env.START_AT)) {
   await (await import('./sections.mjs')).runSections(import.meta.url);
   process.exit(0);
