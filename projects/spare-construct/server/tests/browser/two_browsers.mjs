@@ -12005,16 +12005,28 @@ await ben.waitForFunction(() => window.spare.pending.length === 0);
 // 5. Dan between his two hubs. A hub's read held while he goes back to the other; then a project's
 // read held the same way; then his model's opening held at its claims while he leaves for the other
 // hub: each answer, when it comes, changes nothing of where he is (core/hub.js, core/open.js).
-const laDanOn = (project, model) =>
-  dan.waitForFunction(
-    ([p, m]) => {
-      const c = window.spare;
-      if (c.project !== p || !c.data || !c.connected) return false;
-      return m === null || (c.model?.id === m && c.warnings !== null && c.warningsSettled());
-    },
-    [project, model],
-    { timeout: 25000 },
-  );
+const laDanOn = async (project, model) => {
+  const on = await dan
+    .waitForFunction(
+      ([p, m]) => {
+        const c = window.spare;
+        if (c.project !== p || !c.data || !c.connected) return false;
+        return m === null || (c.model?.id === m && c.warnings !== null && c.warningsSettled());
+      },
+      [project, model],
+      { timeout: 25000 },
+    )
+    .then(() => true, () => false);
+  if (on) return;
+  const held = await dan.evaluate(() => ({
+    hub: window.spare.hub?.id,
+    project: window.spare.project,
+    data: Boolean(window.spare.data),
+    connected: window.spare.connected,
+    model: window.spare.model?.id ?? null,
+  }));
+  throw new Error(`Dan's page is not on ${project}${model ? `, ${model} open to the end` : ''}: ${JSON.stringify(held)}`);
+};
 const laDanTo = async (hub) => {
   const before = await laAnswers(dan, `hubs/${hub}`);
   await dan.locator('#stack-hub').selectOption(hub);
@@ -12031,6 +12043,8 @@ const laDanNow = () =>
     connection: window.spare.socket === window.spare.laSocket,
   }));
 const laKeepSocket = () => dan.evaluate(() => { window.spare.laSocket = window.spare.socket; });
+// Section 4 left Dan on the package he took: his own model first.
+await dan.locator('[data-act="stackmodel"][data-model="structure-model"]').click();
 await laDanOn('example-1-bridged', 'structure-model');
 
 const laHub = await laHold(dan, '**/api/hubs/company-1');
