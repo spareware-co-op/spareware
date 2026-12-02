@@ -1,0 +1,360 @@
+//! Stacked walls (piece A127, note CON-A4-F2-P3-stacked-walls): a wall 4000 mm long along x and
+//! 3000 mm high, of two parts: a 300 mm block base 900 mm high (one layer about the line) and a
+//! 115 mm framed wall above it taking the rest, 2100 mm (12.5 mm, 90 mm and 12.5 mm about the
+//! line). Every number is worked out by hand in the comments. Read as the builders read it and
+//! drawn on the stand-in; the kernel suite (`kernel_suite::stacked`) builds it on an engine.
+
+#![allow(
+    clippy::arithmetic_side_effects,
+    clippy::unwrap_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "tests; the rules are for the crate's own code"
+)]
+
+use construct_model::geometry::{Geometry, Recipe};
+use construct_params::{Length, Value};
+use construct_regen::stack::{self, Stacked};
+use construct_regen::stand_in::Boxes;
+use construct_regen::wall_plan;
+use serde_json::{Value as Json, json};
+use std::collections::BTreeSet;
+
+const MM: i64 = 6_400;
+
+fn q0(steps: i64) -> String {
+    Value::Length(Length::from_steps(steps)).stored()
+}
+
+fn point(x: i64, y: i64) -> Json {
+    json!([q0(x * MM), q0(y * MM)])
+}
+
+fn layer(function: &str, material: &str, exterior: i64, interior: i64) -> Json {
+    json!({ "function": function, "material": material, "exterior": q0(exterior), "interior": q0(interior) })
+}
+
+/// The block base: 300 mm about the line.
+fn block() -> Json {
+    json!([layer("structure", "block", 150 * MM, -150 * MM)])
+}
+
+/// The framed wall: 12.5 mm, 90 mm and 12.5 mm about the line (57.5 mm each side).
+fn framed() -> Json {
+    json!([
+        layer("finish", "board", 368_000, 288_000),
+        layer("structure", "timber", 288_000, -288_000),
+        layer("finish", "board", -288_000, -368_000),
+    ])
+}
+
+fn parts(base: Json) -> Json {
+    json!([
+        { "type": "block-300", "height": base, "layers": block() },
+        { "type": "framed-115", "height": "rest", "layers": framed() },
+    ])
+}
+
+/// The stacked wall, `height` high, its parts `parts`.
+fn stacked(height: i64, parts: Json) -> Recipe {
+    let args = json!({
+        "start": point(0, 0),
+        "end": point(4000, 0),
+        "height": q0(height),
+        "parts": parts,
+    });
+    Recipe::construct(stack::OP, serde_json::from_value(args).unwrap())
+}
+
+fn wall() -> Recipe {
+    stacked(3000 * MM, parts(json!(q0(900 * MM))))
+}
+
+fn refusal(recipe: &Recipe) -> (String, String) {
+    let e = Stacked::of(recipe).unwrap_err();
+    (e.code, e.message)
+}
+
+#[test]
+fn each_part_stands_in_its_band_as_the_layered_wall_it_is() {
+    let wall = Stacked::of(&wall()).unwrap();
+    assert_eq!(wall.height, 3000 * MM);
+    assert_eq!(wall.parts.len(), 2);
+    let (base, above) = (&wall.parts[0], &wall.parts[1]);
+    assert_eq!((base.wall_type.as_str(), base.base), ("block-300", 0));
+    assert_eq!((base.wall.height, base.top()), (900 * MM, 900 * MM));
+    // The rest: 3000 - 900 = 2100 mm, from 900 mm up.
+    assert_eq!(
+        (above.wall_type.as_str(), above.base),
+        ("framed-115", 900 * MM)
+    );
+    assert_eq!((above.wall.height, above.top()), (2100 * MM, 3000 * MM));
+    // Each part is a layered wall on the stacked wall's line, with its own layers.
+    for part in &wall.parts {
+        assert!(wall_plan::is_layered(&part.recipe));
+        assert_eq!(part.wall.plan, wall.plan);
+        assert_eq!(part.recipe.args["start"], point(0, 0));
+        assert_eq!(part.recipe.args["end"], point(4000, 0));
+    }
+    assert_eq!(base.wall.layers.len(), 1);
+    assert_eq!(above.wall.layers.len(), 3);
+    assert_eq!(above.recipe.args["height"], json!(q0(2100 * MM)));
+    // Its layers, every part's from the base up.
+    let strips: Vec<(usize, &str)> = wall
+        .strips()
+        .into_iter()
+        .map(|(at, strip)| (at, strip.material.as_str()))
+        .collect();
+    assert_eq!(
+        strips,
+        [(0, "block"), (1, "board"), (1, "timber"), (1, "board")]
+    );
+    // The faces that bound every part: the block's, the thicker.
+    assert_eq!(wall.outer(), (150 * MM, -150 * MM));
+}
+
+#[test]
+fn the_outer_faces_are_the_farthest_of_any_part_on_either_side() {
+    // A framed part standing 100 mm proud outside and a block part 100 mm in: the strip that
+    // holds both runs from the framed part's exterior to the block's interior.
+    let parts = json!([
+        { "type": "block-300", "height": q0(900 * MM),
+          "layers": [layer("structure", "block", 50 * MM, -250 * MM)] },
+        { "type": "framed-115", "height": "rest",
+          "layers": [layer("structure", "timber", 160 * MM, 45 * MM)] },
+    ]);
+    let wall = Stacked::of(&stacked(3000 * MM, parts)).unwrap();
+    assert_eq!(wall.outer(), (160 * MM, -250 * MM));
+    // Flipped, every offset negated: still the farthest each way.
+    let flipped = json!([
+        { "type": "block-300", "height": q0(900 * MM),
+          "layers": [layer("structure", "block", -50 * MM, 250 * MM)] },
+        { "type": "framed-115", "height": "rest",
+          "layers": [layer("structure", "timber", -160 * MM, -45 * MM)] },
+    ]);
+    let wall = Stacked::of(&stacked(3000 * MM, flipped)).unwrap();
+    assert_eq!(wall.outer(), (-160 * MM, 250 * MM));
+}
+
+#[test]
+fn an_element_is_seated_in_the_part_its_height_falls_in() {
+    let wall = Stacked::of(&wall()).unwrap();
+    assert_eq!(wall.part_at(-1), 0);
+    assert_eq!(wall.part_at(0), 0);
+    assert_eq!(wall.part_at(900 * MM - 1), 0);
+    assert_eq!(wall.part_at(900 * MM), 1);
+    assert_eq!(wall.part_at(3000 * MM), 1);
+    assert_eq!(wall.part_at(i64::MAX), 1);
+    // The part it is seated in, standing the whole wall's height.
+    let low = wall.host(0).unwrap();
+    assert_eq!((low.height, low.layers.len()), (3000 * MM, 1));
+    let high = wall.host(1200 * MM).unwrap();
+    assert_eq!((high.height, high.layers.len()), (3000 * MM, 3));
+    assert_eq!(high.layers, wall.parts[1].wall.layers);
+}
+
+#[test]
+fn the_middle_part_takes_the_rest_between_fixed_parts() {
+    let parts = json!([
+        { "type": "block-300", "height": q0(600 * MM), "layers": block() },
+        { "type": "framed-115", "height": "rest", "layers": framed() },
+        { "type": "block-300", "height": q0(300 * MM), "layers": block() },
+    ]);
+    let wall = Stacked::of(&stacked(2700 * MM, parts)).unwrap();
+    let bands: Vec<(i64, i64)> = wall.parts.iter().map(|p| (p.base, p.top())).collect();
+    // 600 mm, then 2700 - 900 = 1800 mm, then 300 mm on top.
+    assert_eq!(
+        bands,
+        [(0, 600 * MM), (600 * MM, 2400 * MM), (2400 * MM, 2700 * MM)]
+    );
+}
+
+#[test]
+fn a_wall_no_taller_than_its_fixed_parts_is_refused() {
+    let (code, message) = refusal(&stacked(900 * MM, parts(json!(q0(900 * MM)))));
+    assert_eq!(code, "StackTooLow");
+    assert_eq!(
+        message,
+        "the wall is 900 mm tall and its fixed parts add up to 900 mm: it must be taller, so that \
+         the part that takes the rest has a height"
+    );
+    // One step taller is enough.
+    let wall = Stacked::of(&stacked(900 * MM + 1, parts(json!(q0(900 * MM))))).unwrap();
+    assert_eq!(wall.parts[1].wall.height, 1);
+}
+
+#[test]
+fn parts_not_read_or_not_a_stack_say_why() {
+    let (code, _) = refusal(&stacked(3000 * MM, stack::stack_arg()));
+    assert_eq!(code, "Unfilled");
+    let mut missing = wall();
+    missing.args.remove(stack::PARTS);
+    assert_eq!(refusal(&missing).0, "MissingArgument");
+    let (code, message) = refusal(&stacked(3000 * MM, json!("parts")));
+    assert_eq!(
+        (code.as_str(), message.as_str()),
+        (
+            "MissingArgument",
+            "parts must list the stacked wall's parts"
+        )
+    );
+    let no_type = json!([
+        { "type": "block-300", "height": q0(900 * MM), "layers": block() },
+        { "height": "rest", "layers": framed() },
+    ]);
+    assert_eq!(
+        refusal(&stacked(3000 * MM, no_type)),
+        (
+            "MissingArgument".to_owned(),
+            "part 1 names no type".to_owned()
+        )
+    );
+    let bad_id = json!([
+        { "type": "Block 300", "height": q0(900 * MM), "layers": block() },
+        { "type": "framed-115", "height": "rest", "layers": framed() },
+    ]);
+    assert_eq!(
+        refusal(&stacked(3000 * MM, bad_id)).1,
+        "part 0 names no type"
+    );
+    let bad_height = json!([
+        { "type": "block-300", "height": "900", "layers": block() },
+        { "type": "framed-115", "height": "rest", "layers": framed() },
+    ]);
+    let (code, message) = refusal(&stacked(3000 * MM, bad_height));
+    assert_eq!(code, "MissingArgument");
+    assert!(message.contains("part 0's height"), "{message}");
+    // construct-walls' own refusals, in its words.
+    let one = json!([{ "type": "block-300", "height": "rest", "layers": block() }]);
+    assert_eq!(
+        refusal(&stacked(3000 * MM, one)),
+        (
+            "BadStack".to_owned(),
+            "a stacked wall type needs at least two parts, and it has 1".to_owned()
+        )
+    );
+    let (code, message) = refusal(&stacked(3000 * MM, parts(json!("rest"))));
+    assert_eq!(code, "BadStack");
+    assert_eq!(
+        message,
+        "parts 0 and 1 both take the rest of the wall's height: one part may"
+    );
+    // A part's layered wall's own refusal, the part named in front.
+    let flat = json!([
+        { "type": "block-300", "height": q0(900 * MM), "layers": block() },
+        { "type": "framed-115", "height": "rest", "layers": [] },
+    ]);
+    assert_eq!(
+        refusal(&stacked(3000 * MM, flat)),
+        (
+            "BadLayers".to_owned(),
+            "part 1: a wall has at least one layer".to_owned()
+        )
+    );
+}
+
+#[test]
+fn a_stacked_recipe_is_told_by_its_operation_and_its_parts_argument() {
+    assert!(stack::is_stacked(&wall()));
+    let mut other = wall();
+    other.op = "wall.layered".to_owned();
+    assert!(!stack::is_stacked(&other));
+    let mut foreign = wall();
+    foreign.owner = "someone".to_owned();
+    assert!(!stack::is_stacked(&foreign));
+    assert_eq!(stack::stack_arg(), json!({ "wall": "stack" }));
+    assert!(stack::reads_stack(&stacked(3000 * MM, stack::stack_arg())));
+    assert!(!stack::reads_stack(&wall()));
+    assert!(!stack::reads_stack(&stacked(
+        3000 * MM,
+        json!({ "wall": "stack", "also": 1 })
+    )));
+    assert!(!stack::reads_stack(&stacked(
+        3000 * MM,
+        json!({ "wall": "type" })
+    )));
+    assert_eq!(stack::line_of(&wall()), Some(([0, 0], [4000 * MM, 0])));
+    assert_eq!(stack::line_of(&other), None);
+}
+
+#[test]
+fn the_stand_in_draws_each_part_in_its_band() {
+    let built = Boxes.build(&wall()).unwrap();
+    assert_eq!(built.bounds.min, [0, -150, 0]);
+    assert_eq!(built.bounds.max, [4000, 150, 3000]);
+    assert_eq!(built.displays.len(), 2);
+    for display in &built.displays {
+        assert_eq!(display.deviation, 0);
+        // The outline holds every part: the block's 300 mm.
+        let xs: BTreeSet<i64> = display.outline.iter().map(|p| p[0]).collect();
+        let ys: BTreeSet<i64> = display.outline.iter().map(|p| p[1]).collect();
+        assert_eq!(xs, BTreeSet::from([0, 4000]));
+        assert_eq!(ys, BTreeSet::from([-150, 150]));
+        let materials: Vec<&str> = display.parts.iter().map(|p| p.material.as_str()).collect();
+        assert_eq!(materials, ["block", "board", "timber", "board"]);
+        // Each layer's prism stands in its part's band: the block from 0 to 900 mm, the framed
+        // layers from 900 to 3000 mm.
+        let positions = &display.mesh.positions;
+        let mut first = 0;
+        for (part, (foot, head)) in
+            display
+                .parts
+                .iter()
+                .zip([(0, 900), (900, 3000), (900, 3000), (900, 3000)])
+        {
+            assert_eq!(part.triangles[0], first);
+            first += part.triangles[1];
+            let from = part.triangles[0] as usize * 3;
+            let to = from + part.triangles[1] as usize * 3;
+            let heights: BTreeSet<i64> = display.mesh.indices[from..to]
+                .iter()
+                .map(|&i| positions[i as usize * 3 + 2])
+                .collect();
+            assert_eq!(heights, BTreeSet::from([foot, head]), "{}", part.material);
+        }
+    }
+    // The same wall gives the same bytes; another band gives others.
+    assert_eq!(Boxes.build(&wall()).unwrap(), built);
+    let other = Boxes
+        .build(&stacked(3000 * MM, parts(json!(q0(1200 * MM)))))
+        .unwrap();
+    assert_ne!(other.body, built.body);
+    assert_eq!(
+        construct_regen::stand_in::names(&wall()).unwrap(),
+        built.names,
+        "named as a box is"
+    );
+}
+
+#[test]
+fn a_band_off_the_millimetre_is_drawn_to_the_nearest_and_says_so() {
+    // A base 900.5 mm high: its top and the framed part's foot are drawn at 901 mm (half up).
+    let built = Boxes
+        .build(&stacked(3000 * MM, parts(json!(q0(900 * MM + MM / 2)))))
+        .unwrap();
+    let heights: BTreeSet<i64> = built.displays[0]
+        .mesh
+        .positions
+        .chunks(3)
+        .map(|p| p[2])
+        .collect();
+    assert_eq!(heights, BTreeSet::from([0, 901, 3000]));
+    assert_eq!(built.displays[0].deviation, 1);
+    assert_eq!(built.displays[1].deviation, 1);
+    // A wall whose top is off the millimetre is bounded at the millimetre above it.
+    let built = Boxes
+        .build(&stacked(3000 * MM + 1, parts(json!(q0(900 * MM)))))
+        .unwrap();
+    assert_eq!(built.bounds.max[2], 3001);
+    // A refused wall builds nothing, with the reader's reason.
+    let e = Boxes
+        .build(&stacked(900 * MM, parts(json!(q0(900 * MM)))))
+        .unwrap_err();
+    assert_eq!(e.code, "StackTooLow");
+    assert_eq!(
+        construct_regen::stand_in::names(&stacked(900 * MM, parts(json!(q0(900 * MM)))))
+            .unwrap_err()
+            .code,
+        "StackTooLow"
+    );
+}

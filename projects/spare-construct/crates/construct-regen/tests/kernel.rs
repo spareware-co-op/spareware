@@ -1477,3 +1477,90 @@ fn joined_walls_at_any_angle_cut_their_pieces_in_cells() {
 fn joined_walls_bare_or_along_an_axis_with_a_door_are_built_joined() {
     kernel_suite::joined_walls_bare_or_along_an_axis_with_a_door_are_built_joined(|| Seated);
 }
+
+/// A stacked wall on the test engine (piece A127): each part the layered wall it is, standing in
+/// its band, and its layers for a drawing raised there.
+#[test]
+fn a_stacked_wall_is_its_parts_each_in_its_band() {
+    kernel_suite::stacked::a_stacked_wall_is_its_parts_each_in_its_band(|| Cuboids);
+}
+
+#[test]
+fn a_stacked_walls_layers_stand_in_their_bands() {
+    kernel_suite::stacked::a_stacked_walls_layers_stand_in_their_bands(|| Cuboids);
+}
+
+/// A door from the floor 2100 mm high in a stacked wall whose base part is 900 mm high is cut from
+/// the base's one layer and from each of the partition's three above it, the base's cutter running
+/// past the wall's base and the partition's past its own at 900 mm; a window from 1500 mm up is
+/// cut from the partition alone, its sill where it is. Read without the engine, the door's opening
+/// is one, from the floor to 2100 mm; one wholly over the wall is refused, by its door.
+#[test]
+fn a_door_spanning_a_stacked_walls_parts_is_cut_from_each_part_it_reaches() {
+    use construct_model::element::Placement;
+    use construct_model::geometry::{Geometry, Hosted as HostedAt};
+    use construct_regen::kernel::{self, Hosted, Kernel};
+    use engine_geometry::value::grid::P3;
+    const MM: i64 = 6_400;
+    let engine = Recording::default();
+    let tools = engine.tools.clone();
+    let k = Kernel::new(engine).unwrap();
+    let wall = kernel_suite::stacked::stacked_wall(3000, 900);
+    let door = kernel_suite::door_of(900, 2100, "x");
+    let window = kernel_suite::door_of(800, 1000, "x");
+    let at = |z: i64| P3::new(1000 * MM, -200 * MM, z * MM).unwrap();
+    let hosted = |key, recipe, z| Hosted {
+        key,
+        recipe,
+        at: at(z),
+    };
+    k.build_hosting(&wall, &[hosted("D-1", &door, 0)]).unwrap();
+    let asked = tools.lock().unwrap().clone();
+    assert_eq!(
+        asked.len(),
+        4,
+        "the base's layer and the partition's three: {asked:?}"
+    );
+    assert!(asked.iter().all(|lo| lo[0] == 1000 * MM), "{asked:?}");
+    assert!(asked[0][2] < 0, "{asked:?}");
+    assert!(
+        asked[1..].iter().all(|lo| lo[2] > 0 && lo[2] < 900 * MM),
+        "{asked:?}"
+    );
+    tools.lock().unwrap().clear();
+    k.build_hosting(&wall, &[hosted("W-1", &window, 1500)])
+        .unwrap();
+    let asked = tools.lock().unwrap().clone();
+    assert_eq!(asked.len(), 3, "the partition's layers alone: {asked:?}");
+    assert!(asked.iter().all(|lo| lo[2] == 1500 * MM), "{asked:?}");
+
+    let edition = k.edition();
+    let families = construct_regen::families::baked();
+    let placed = |key, recipe, x, z| HostedAt {
+        key,
+        recipe,
+        at: Placement { x, y: -200, z },
+    };
+    let opened = kernel::openings(
+        &edition,
+        &wall,
+        &[placed("D-1", &door, 1000, 0)],
+        &*families,
+    )
+    .unwrap();
+    assert_eq!(opened.len(), 1);
+    assert_eq!(opened[0].key, "D-1");
+    assert_eq!((opened[0].foot, opened[0].head), (0, 2100 * MM));
+    assert_eq!((opened[0].low, opened[0].high), (1000 * MM, 1900 * MM));
+    let both = [
+        placed("D-1", &door, 1000, 0),
+        placed("W-1", &window, 2500, 1500),
+    ];
+    let opened = kernel::openings(&edition, &wall, &both, &*families).unwrap();
+    let keys: Vec<&str> = opened.iter().map(|o| o.key.as_str()).collect();
+    assert_eq!(keys, ["D-1", "W-1"]);
+    assert_eq!((opened[1].foot, opened[1].head), (1500 * MM, 2500 * MM));
+    kernel::fits(&edition, &wall, &both).unwrap();
+    let over = kernel::fits(&edition, &wall, &[placed("W-2", &window, 2500, 3200)]).unwrap_err();
+    assert_eq!(over.code, "OpeningOutsideHost");
+}

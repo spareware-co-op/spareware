@@ -1523,6 +1523,33 @@ fn add_layers<E: Engine>(
     Ok(())
 }
 
+/// Where each opening of the elements `hosted` stands up `wall`, by key: its foot and its head in
+/// the building grid's steps from the wall's base, asked by the rules [`build`] cuts it by. How a
+/// stacked wall ([`super::stacked`]) finds the parts each opening cuts.
+///
+/// # Errors
+///
+/// The openings' refusals, each naming the hosted element and why.
+pub(super) fn spans(
+    wall: &Layered,
+    hosted: &[Hosted<'_>],
+    units: Units,
+    band: i64,
+    families: &dyn FamilySource,
+) -> Result<Vec<(String, i64, i64)>, GeometryError> {
+    Ok(cuts(wall, hosted, units, band, families)?
+        .map(|(_, cut_list)| {
+            cut_list
+                .iter()
+                .map(|cut| {
+                    let span = cut.span();
+                    (cut.key().to_owned(), span.foot, span.head)
+                })
+                .collect()
+        })
+        .unwrap_or_default())
+}
+
 /// Builds a layered wall with the doors `hosted` in it, on `engine`: each piece of each layer
 /// extruded, every opening cut from each piece its cutter reaches.
 ///

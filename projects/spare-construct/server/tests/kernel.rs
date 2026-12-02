@@ -279,6 +279,23 @@ fn a_curved_wall_is_its_facets_and_a_door_cuts_it_square_to_its_arc() {
     kernel_suite::a_curved_wall_is_its_facets_and_a_door_cuts_it_square_to_its_arc(engine);
 }
 
+/// A stacked wall on solidcore: each part a layered wall in its band, a door spanning parts cut
+/// from each part it reaches, its layers raised for a drawing (piece A127).
+#[test]
+fn a_stacked_wall_is_its_parts_each_in_its_band() {
+    kernel_suite::stacked::a_stacked_wall_is_its_parts_each_in_its_band(engine);
+}
+
+#[test]
+fn a_door_spanning_a_stacked_walls_parts_cuts_each_part_it_reaches() {
+    kernel_suite::stacked::a_door_spanning_parts_cuts_each_part_it_reaches(engine);
+}
+
+#[test]
+fn a_stacked_walls_layers_stand_in_their_bands() {
+    kernel_suite::stacked::a_stacked_walls_layers_stand_in_their_bands(engine);
+}
+
 /// A wall joined at an L and a T at 30, 45 and 60 degrees and at a 3:4:5 slope, with doors and
 /// an opening in it (piece A110), built with its joints made: every cell of every joined piece
 /// extruded and united by solidcore's engine and passed by the kernel's checker.
