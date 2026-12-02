@@ -384,6 +384,42 @@ async fn a_ridge_a_split_edge_and_a_regrid() {
     assert_eq!(edits.points().len(), 4);
 }
 
+/// A split line's ends on a raised and on a lowered dome's falls are new points at the top's height
+/// there, to the nearest grid step: halfway from a corner to the dome the top is 50 mm up (or down),
+/// and an end that lands where it already is takes the point's own ID.
+#[tokio::test]
+async fn a_split_lines_ends_take_the_tops_height() {
+    for (sign, id) in [(1_i64, "C-1"), (-1, "C-2")] {
+        let stack = Stack::new().await;
+        stack
+            .edit("ceiling.create", create(id, &rectangle(4000, 3000)))
+            .await
+            .unwrap();
+        let up = json!({ "element": id, "point": "w", "at": ["2 m", "1500"],
+                         "height": format!("{} mm", 100 * sign) });
+        stack.edit("ceiling.shape.point", up).await.unwrap();
+        let split = json!({ "element": id, "from": ["1 m", "750"], "to": ["3 m", "2250"] });
+        stack.edit("ceiling.shape.split", split).await.unwrap();
+        let shape = ceiling_shape_of(&stack.record(id).await.recipe).unwrap();
+        let points = shape.edits().unwrap().points();
+        let height_at = |x: i32, y: i32| {
+            points
+                .iter()
+                .find(|p| p.at == Point::mm(x, y))
+                .map(|p| p.height.steps())
+        };
+        assert_eq!(height_at(1000, 750), Some(50 * sign * 6400), "{id}");
+        assert_eq!(height_at(3000, 2250), Some(50 * sign * 6400), "{id}");
+        assert_eq!(height_at(2000, 1500), Some(100 * sign * 6400), "{id}");
+        let ids: Vec<_> = points.iter().map(|p| p.id.to_string()).collect();
+        assert_eq!(
+            ids,
+            ["w", "p0", "p1"],
+            "each new point took the first free ID"
+        );
+    }
+}
+
 /// A wall across the ceiling, from (2 m, -1 m) to (2 m, 4 m), picked as a support: a split line
 /// along its location line over the ceiling, from (2 m, 0) to (2 m, 3 m), its ends new points at
 /// the top's height there. A beam is not in the model: a ceiling is no wall.
@@ -604,7 +640,12 @@ fn the_ceiling_tool_knows_its_commands() {
     ] {
         assert!(ceilings::is_command(cmd), "{cmd}");
     }
-    for cmd in ["floor.shape.point", "floor.create", "ceiling.shape.bogus", ""] {
+    for cmd in [
+        "floor.shape.point",
+        "floor.create",
+        "ceiling.shape.bogus",
+        "",
+    ] {
         assert!(!ceilings::is_command(cmd), "{cmd}");
     }
 }

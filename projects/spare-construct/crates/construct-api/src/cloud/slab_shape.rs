@@ -149,7 +149,8 @@ fn edits_of(shape: &Shape) -> (Vec<TopPoint>, Vec<SplitLine>) {
 /// The first free ID `<tag><n>` among the points' and split lines' IDs.
 fn free_id(tag: &str, points: &[TopPoint], splits: &[SplitLine]) -> Result<Id, String> {
     let taken = |id: &Id| points.iter().any(|p| p.id == *id) || splits.iter().any(|s| s.id == *id);
-    for n in 0_u32.. {
+    // One more try than there are IDs taken always finds a free one.
+    for n in 0..=points.len().saturating_add(splits.len()) {
         let id = id_of(&format!("{tag}{n}"))?;
         if !taken(&id) {
             return Ok(id);
