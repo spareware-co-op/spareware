@@ -36,6 +36,7 @@ function pass(label) {
 }
 
 function check(ok, label) {
+  // Timing only (#1485): a shared helper changed.
   if (!ok) throw new Error(`FAILED: ${label}`);
   pass(label);
 }
