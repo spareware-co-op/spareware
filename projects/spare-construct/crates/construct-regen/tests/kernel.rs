@@ -1455,6 +1455,12 @@ fn elements_at_any_angle_cut_their_wall_and_stand_in_it() {
 }
 
 #[test]
-fn a_joined_wall_at_an_angle_with_a_door_is_built_unjoined_and_named() {
-    kernel_suite::a_joined_wall_at_an_angle_with_a_door_is_built_unjoined_and_named(|| Seated);
+fn joined_walls_at_any_angle_cut_their_pieces_in_cells() {
+    kernel_suite::joined_walls_at_any_angle_cut_their_pieces_in_cells(|| Seated);
+}
+
+/// A joined wall bare at an angle, and one along an axis with a door, are built joined.
+#[test]
+fn joined_walls_bare_or_along_an_axis_with_a_door_are_built_joined() {
+    kernel_suite::joined_walls_bare_or_along_an_axis_with_a_door_are_built_joined(|| Seated);
 }

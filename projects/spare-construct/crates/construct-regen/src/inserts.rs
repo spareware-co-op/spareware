@@ -14,15 +14,9 @@
 //!   foot and the head up from the host's base. Nothing is rounded here.
 //! - It reads the document as it stands now ([`crate::parameters::read_document`]), so the same
 //!   call after an edit gives the new inserts.
-//! - In the same pass ([`found_in_document`]), each joint of a wall at an angle with openings
-//!   that the wall's builder makes without for now ([`Unjoined`],
-//!   [`crate::kernel::joints_built_unjoined`]): what the warnings name, so a person sees which
-//!   joints of such a wall are not made yet. A wall whose inserts the builder would refuse has
-//!   none, as it does not build.
 //!
 //! Depends on this crate's [`crate::hosting`], [`crate::joins`], [`crate::kernel`] and
-//! [`crate::rooms`], and on construct-model's records. Interim: the joints built unjoined are the
-//! layered builder's interim, until piece A91 part 5 makes them; nothing else here is.
+//! [`crate::rooms`], and on construct-model's records. Nothing here is interim.
 
 use crate::families;
 use crate::hosting::{self, Hosting};
@@ -106,42 +100,8 @@ pub async fn in_document<R: Reader>(
     project: &Id,
     document: &Id,
 ) -> Result<Vec<Insert>, StoreError> {
-    Ok(found_in_document(reader, project, document).await?.inserts)
-}
-
-/// A joint of a wall at an angle with openings that its builder makes without for now: the wall
-/// is built unjoined there ([`crate::kernel::joints_built_unjoined`]; interim, until piece A91
-/// part 5 makes such joints).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Unjoined {
-    /// The wall at an angle with openings.
-    pub wall: Id,
-    /// The wall it is joined with at that joint.
-    pub with: Id,
-}
-
-/// What [`found_in_document`] reads of a document's walls in one pass.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Found {
-    /// Every insert hosted on a wall, as [`in_document`] gives them.
-    pub inserts: Vec<Insert>,
-    /// Every joint built unjoined for now, sorted by wall then by the wall it is joined with.
-    pub unjoined: Vec<Unjoined>,
-}
-
-/// [`in_document`], and every joint of a wall at an angle with openings that is built unjoined
-/// for now ([`Unjoined`]), read in one pass: what the warnings read. A wall that does not build,
-/// or whose inserts the builder would refuse, has neither.
-///
-/// # Errors
-/// A [`StoreError`] when the store fails.
-pub async fn found_in_document<R: Reader>(
-    reader: &mut R,
-    project: &Id,
-    document: &Id,
-) -> Result<Found, StoreError> {
     let Some(edition) = edition_of(reader, project, document).await? else {
-        return Ok(Found::default());
+        return Ok(Vec::new());
     };
     let records = parameters::read_document(reader, project, document).await?;
     // The document's walls as they are now, read once for every wall's joints.
@@ -150,14 +110,12 @@ pub async fn found_in_document<R: Reader>(
         walls.put(record.clone());
     }
     let mut fills = Fills::default();
-    let mut found = Found::default();
+    let mut found = Vec::new();
     for (_, wall) in records.values() {
         if wall.kind == WALL_KIND {
             let among = (&walls, &mut fills);
-            let (inserts, unjoined) =
-                on_wall(reader, project, document, &edition, &records, wall, among).await?;
-            found.inserts.extend(inserts);
-            found.unjoined.extend(unjoined);
+            found
+                .extend(on_wall(reader, project, document, &edition, &records, wall, among).await?);
         }
     }
     Ok(found)
@@ -182,11 +140,7 @@ pub async fn of_wall<R: Reader>(
         walls.put(record.clone());
     }
     let among = (&walls, &mut Fills::default());
-    Ok(
-        on_wall(reader, project, document, &edition, &records, wall, among)
-            .await?
-            .0,
-    )
+    on_wall(reader, project, document, &edition, &records, wall, among).await
 }
 
 async fn on_wall<R: Reader>(
@@ -197,12 +151,12 @@ async fn on_wall<R: Reader>(
     records: &BTreeMap<Id, (Id, Element)>,
     wall: &Element,
     (walls, fills): (&WallIndex, &mut Fills),
-) -> Result<(Vec<Insert>, Vec<Unjoined>), StoreError> {
+) -> Result<Vec<Insert>, StoreError> {
     let at = At::Now;
     let Ok(host_recipe) =
         joins::recipe_among(reader, project, document, wall, at, walls, fills).await?
     else {
-        return Ok((Vec::new(), Vec::new()));
+        return Ok(Vec::new());
     };
     let seated = hosted_on(
         reader,
@@ -215,7 +169,7 @@ async fn on_wall<R: Reader>(
     )
     .await?;
     if seated.is_empty() {
-        return Ok((Vec::new(), Vec::new()));
+        return Ok(Vec::new());
     }
     let list: Vec<HostedAt<'_>> = seated
         .iter()
@@ -307,32 +261,16 @@ pub async fn arc_cells_of<R: Reader>(
     Ok(kernel::arc_cells(&edition, &host_recipe, &list, &*families::baked()).ok())
 }
 
-/// The inserts and the joints built unjoined of what is `seated` on `wall` (`list`, as its
-/// builder is handed them).
+/// The inserts of what is `seated` on `wall` (`list`, as its builder is handed them).
 fn on_wall_seated(
     edition: &Edition,
     wall: &Element,
     host_recipe: &Recipe,
     seated: &[(String, Recipe, Placement, Element)],
     list: &[HostedAt<'_>],
-) -> (Vec<Insert>, Vec<Unjoined>) {
-    // The joints it is built without for now, when it builds with what it hosts.
-    let mut unjoined: Vec<Unjoined> = kernel::joints_built_unjoined(host_recipe, list)
-        .iter()
-        .filter_map(|with| Id::parse(with).ok())
-        .map(|with| Unjoined {
-            wall: wall.id.clone(),
-            with,
-        })
-        .collect();
-    if !unjoined.is_empty()
-        && kernel::fits_with(edition, host_recipe, list, &*families::baked()).is_err()
-    {
-        unjoined.clear();
-    }
-    unjoined.sort_by(|a, b| a.with.cmp(&b.with));
+) -> Vec<Insert> {
     let Ok(opened) = kernel::openings(edition, host_recipe, list, &*families::baked()) else {
-        return (Vec::new(), unjoined);
+        return Vec::new();
     };
     let level = level_of(wall);
     let mut out = Vec::with_capacity(opened.len());
@@ -372,5 +310,5 @@ fn on_wall_seated(
         });
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
-    (out, unjoined)
+    out
 }
