@@ -8,6 +8,13 @@
 //!   wall, no horizontal lines, 24 mm glazing, 50 by 100 mm mullions on the vertical lines and
 //!   every border, the vertical mullions running through.
 //! - `curtain-glazing`, "Glazing": one pane with no grid and no mullions, 12 mm.
+//!
+//! And one sloped glazing type, a roof type ([`default_glazing`], CON-A4-F6-P2):
+//!
+//! - `glazing-1200`, "Sloped glazing 1200": glazing bars every 1.2 m up the slope from the middle
+//!   of each face, so they meet across a ridge; transoms every 1.5 m from the eaves; 24 mm
+//!   glazing; 50 by 100 mm aluminium mullions on every line and border; the bars up the slope
+//!   running through.
 
 use crate::error::CurtainError;
 use crate::grid::{Justify, Layout};
@@ -39,11 +46,16 @@ fn id(text: &str) -> Result<Id, CurtainError> {
 
 /// A mullion of `width` by `depth` whole millimetres, centred on the wall's line.
 fn mullion(width: i32, depth: i32) -> Result<Profile, CurtainError> {
+    mullion_of(width, depth, "timber-douglas-fir")
+}
+
+/// A mullion of `width` by `depth` whole millimetres of `of`, centred on its line.
+fn mullion_of(width: i32, depth: i32, of: &str) -> Result<Profile, CurtainError> {
     Profile::rectangle(
         Length::from_mm(width),
         Length::from_mm(depth),
         Length::from_mm(0),
-        material("timber-douglas-fir")?,
+        material(of)?,
     )
 }
 
@@ -116,4 +128,36 @@ pub fn default_curtains() -> Result<Vec<DefaultCurtain>, CurtainError> {
             )?,
         },
     ])
+}
+
+/// The default sloped glazing types, as the module header lists them: roof types of the roofs
+/// category ([`crate::new_glazing_type`]).
+///
+/// # Errors
+/// None for this fixed data; the type is a `Result` because each value is checked.
+pub fn default_glazing() -> Result<Vec<DefaultCurtain>, CurtainError> {
+    let bar = mullion_of(50, 100, "aluminium-6061")?;
+    let every = Mullions {
+        interior_vertical: Some(bar.clone()),
+        interior_horizontal: Some(bar.clone()),
+        border_vertical: Some(bar.clone()),
+        border_horizontal: Some(bar),
+    };
+    Ok(vec![DefaultCurtain {
+        id: id("glazing-1200")?,
+        name: "Sloped glazing 1200",
+        spec: CurtainSpec::new(
+            Layout::Spacing {
+                spacing: Length::from_mm(1_200),
+                justify: Justify::Centre,
+            },
+            Layout::Spacing {
+                spacing: Length::from_mm(1_500),
+                justify: Justify::Start,
+            },
+            glazing(24)?,
+            every,
+            Crossing::Vertical,
+        )?,
+    }])
 }

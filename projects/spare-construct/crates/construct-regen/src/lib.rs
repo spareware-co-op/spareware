@@ -129,6 +129,8 @@ pub mod families;
 pub mod flat;
 pub mod floor_plan;
 #[cfg(feature = "server")]
+pub mod glazing;
+#[cfg(feature = "server")]
 pub mod hosting;
 #[cfg(feature = "server")]
 pub mod inserts;

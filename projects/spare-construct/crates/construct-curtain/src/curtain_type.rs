@@ -28,12 +28,17 @@ pub fn new_curtain_type(
 /// The same curtain wall type with `spec` as its grid and parts: how a changed type is kept.
 ///
 /// # Errors
-/// [`CurtainError::NotACurtainType`] if `ty` is not of the curtain walls category.
+/// [`CurtainError::NotACurtainType`] if `ty` is not of the curtain walls category;
+/// [`CurtainError::TurnedOnWall`] for a turned grid (a face's, a sloped glazing type's:
+/// [`crate::glazing`]).
 pub fn with_spec(ty: ElementType, spec: &CurtainSpec) -> Result<ElementType, CurtainError> {
     if ty.category() != CURTAIN_WALLS {
         return Err(CurtainError::NotACurtainType {
             category: ty.category(),
         });
+    }
+    if spec.is_turned() {
+        return Err(CurtainError::TurnedOnWall(spec.turn()));
     }
     let block = SystemData::new(OWNER, &spec.to_text()?)?;
     Ok(ty.with_system(block))

@@ -8,14 +8,20 @@ use crate::grid::{Justify, Layout};
 use crate::length;
 use crate::spec::{Crossing, CurtainSpec, DoorPanel, Infill, Mullions, Panel, Profile};
 use construct_materials::MaterialId;
+use construct_params::Value;
 use serde::{Deserialize, Serialize};
 
 /// The owner tag of a curtain wall type's system block: its props key is `@system.curtain`.
 pub const OWNER: &str = "curtain";
 
-/// The version of the text this crate writes. We may stop writing an old version; we never stop
-/// reading it.
+/// The version of the text this crate writes for a grid that is not turned. We may stop writing
+/// an old version; we never stop reading it.
 pub const FORMAT_VERSION: u32 = 1;
+
+/// The version of the text this crate writes for a grid turned in its face (sloped glazing and
+/// curtain systems, CON-A4-F6-P2): version 1's fields and the turn after them. A grid that is not
+/// turned is written as version 1, so every type written before is the same bytes.
+pub const TURNED_VERSION: u32 = 2;
 
 /// The text, field for field, in the order it is written.
 #[derive(Serialize, Deserialize)]
@@ -27,6 +33,8 @@ struct Stored {
     panel: StoredPanel,
     mullions: StoredMullions,
     crossing: Crossing,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    angle: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -214,6 +222,16 @@ impl CurtainSpec {
                 border_horizontal: profile_to_stored(mullions.border_horizontal.as_ref()),
             },
             crossing: self.crossing(),
+            angle: None,
+        };
+        let stored = if self.is_turned() {
+            Stored {
+                version: TURNED_VERSION,
+                angle: Some(Value::Angle(self.turn()).stored()),
+                ..stored
+            }
+        } else {
+            stored
         };
         serde_json::to_string(&stored).map_err(|e| CurtainError::Malformed(e.to_string()))
     }
@@ -228,12 +246,33 @@ impl CurtainSpec {
     pub fn from_text(text: &str) -> Result<CurtainSpec, CurtainError> {
         let stored: Stored =
             serde_json::from_str(text).map_err(|e| CurtainError::Malformed(e.to_string()))?;
-        if stored.version != FORMAT_VERSION {
-            return Err(CurtainError::Malformed(format!(
-                "version {} is not one this crate reads",
-                stored.version
-            )));
-        }
+        let turn = match (stored.version, stored.angle.as_deref()) {
+            (FORMAT_VERSION, None) => None,
+            (TURNED_VERSION, Some(text)) => match Value::from_stored(text) {
+                Some(Value::Angle(turn)) => Some(turn),
+                _ => {
+                    return Err(CurtainError::Malformed(format!(
+                        "the turn {text:?} is not a stored angle"
+                    )));
+                }
+            },
+            (FORMAT_VERSION | TURNED_VERSION, _) => {
+                return Err(CurtainError::Malformed(format!(
+                    "version {} holds {} turn",
+                    stored.version,
+                    if stored.version == FORMAT_VERSION {
+                        "no"
+                    } else {
+                        "a"
+                    }
+                )));
+            }
+            (version, _) => {
+                return Err(CurtainError::Malformed(format!(
+                    "version {version} is not one this crate reads"
+                )));
+            }
+        };
         let mullions = Mullions {
             interior_vertical: profile_from_stored(stored.mullions.interior_vertical.as_ref())?,
             interior_horizontal: profile_from_stored(stored.mullions.interior_horizontal.as_ref())?,
@@ -247,6 +286,10 @@ impl CurtainSpec {
             mullions,
             stored.crossing,
         )?;
+        let spec = match turn {
+            Some(turn) => spec.with_turn(turn)?,
+            None => spec,
+        };
         if spec.to_text()? != text {
             return Err(CurtainError::Malformed(
                 "the text is not in its one spelling".to_owned(),

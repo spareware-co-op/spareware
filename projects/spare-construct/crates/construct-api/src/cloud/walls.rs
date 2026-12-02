@@ -63,6 +63,10 @@
 //! whatever is chosen). Refused: walls that do not meet, a kind the joint does not take, a first
 //! wall that is neither, a mitre with one. Each command is one entry, so one undo takes it back.
 //!
+//! `wall.draw` (a new wall joins the walls it meets), `wall.type.layers`, `wall.join` and
+//! `wall.join.end` change walls' faces, so each is refused, naming the curtain system, when a
+//! curtain system on a wall would no longer build (CON-A4-F6-P2).
+//!
 //! Typed text is read with construct-params' metric display settings until a project keeps its
 //! own. Later, with its place: changing a drawn wall's ends, its location line and its side (a
 //! command beside `wall.draw`).
@@ -85,7 +89,7 @@ use crate::cloud::elements::ElementTool;
 use crate::cloud::elements::write_record;
 use crate::cloud::params::ParamTool;
 use crate::cloud::tool::Tool;
-use crate::cloud::{levels, params};
+use crate::cloud::{curtains, levels, params};
 use construct_categories::{CategoryId, WALLS};
 use construct_levels::{Length, Tie, parse_length, write_base, write_top};
 use construct_materials::{MaterialId, Materials};
@@ -442,6 +446,20 @@ impl<T: Txn> Run<'_, T> {
         }))
     }
 
+    /// [`Run::put_claimed`], refused when it leaves a curtain system on a wall that no longer
+    /// builds, naming the system (CON-A4-F6-P2): a wall's layers and joints shape its faces.
+    async fn put_checked(&mut self, record: &Element) -> Answer {
+        let applied = self.put_claimed(record).await?;
+        if applied.is_ok() {
+            let still =
+                curtains::systems_still_build(self.txn, self.project, self.document, None).await?;
+            if let Err(refusal) = still {
+                return Ok(Err(refusal));
+            }
+        }
+        Ok(applied)
+    }
+
     /// Every type of the document, read against `context`, as construct-types keeps them.
     async fn types(&mut self, context: &Context) -> Result<Result<Types, String>, StoreError> {
         let all = records::read_document(self.txn, self.project, self.document).await?;
@@ -651,7 +669,7 @@ async fn set_layers<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args)
         Ok(changed) => changed,
         Err(e) => return Ok(Err(why(e))),
     };
-    run.put_claimed(&changed.to_record(run.document)).await
+    run.put_checked(&changed.to_record(run.document)).await
 }
 
 async fn type_wrap<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> Answer {
@@ -793,7 +811,7 @@ async fn join<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
         }
     }
     let record = with_arg(&kept, JOINING, joining.to_json());
-    run.put_claimed(&record).await
+    run.put_checked(&record).await
 }
 
 async fn join_end<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
@@ -821,7 +839,7 @@ async fn join_end<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
         *slot = allow;
     }
     let record = with_arg(&wall, JOINING, joining.to_json());
-    run.put_claimed(&record).await
+    run.put_checked(&record).await
 }
 
 async fn wall_wrap<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
@@ -1017,6 +1035,12 @@ async fn draw<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> An
         piece: id.clone(),
     };
     run.txn.put(pointer.key(), to_row(&hash.as_str())?).await?;
+    // A new wall that meets another is joined to it, which reshapes that wall's faces.
+    if let Err(refusal) =
+        curtains::systems_still_build(run.txn, run.project, run.document, None).await?
+    {
+        return Ok(Err(refusal));
+    }
     Ok(Ok(Applied {
         changes: vec![Change {
             piece: id,
