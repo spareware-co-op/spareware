@@ -6019,6 +6019,7 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   check(mismatched.length === 0, `every body ${name}'s page built, the curtain walls' and the wall cut for one included, matches the server's`);
 }
 
+// Timing only (#1485): one section's text changed.
 console.log('\n   View templates, element overrides and view filters');
 // Covers: app/tools/project/templates.js crates/construct-api/src/cloud/view_templates.rs
 //   app/tools/project/graphics.js app/tools/project/views.js crates/construct-views/
