@@ -47,6 +47,11 @@
 //! by its height through the wall's whole thickness ([`cut_of`]), so the opening's rules are the
 //! ones it is cut by.
 //!
+//! A curtain system on a face of a layered wall (construct-curtain's system recipe, CON-A4-F6-P2)
+//! is hosted on that side: it covers the face, its line the face's and its height its host's
+//! ([`seat`] writes both into the recipe its own builder is handed), and its host is handed
+//! nothing of it ([`cuts_nothing`]).
+//!
 //! A placed family (`family.instance`, [`crate::families`], job 6.4) is hosted the same way, on a
 //! layered wall, and is seated in it by [`seat`]: its insertion point (the middle of its opening)
 //! `along` the wall's line from its start, on the wall's centre plane (the frames of the library's
@@ -394,6 +399,9 @@ pub fn seat(
         ));
     }
     let role = side(edition, host_recipe, face).map_err(|why| refuse("NotASide", why))?;
+    if construct_curtain::is_system(hosted_recipe) {
+        return system_on_layered(host, host_recipe, hosted_recipe, &role.role, &refuse);
+    }
     if construct_curtain::is_embedded(hosted_recipe) {
         return curtain_on_layered(host, host_recipe, hosted_recipe, along, up, &refuse);
     }
@@ -559,6 +567,71 @@ fn curtain_on_layered(
     let seated = construct_curtain::with_line(hosted_recipe, at(along.steps())?, at(end.steps())?)
         .map_err(|e| refuse("BadCurtain", e.to_string()))?;
     Ok((Placement { x: 0, y: 0, z }, seated))
+}
+
+/// Where a curtain system on a face of a layered wall (its filled recipe) stands (CON-A4-F6-P2,
+/// piece A124): at its host's base, its recipe with the line it stands on and its height. Its line
+/// is the face of the side `role` as the wall's joints shape it ([`Layered::joined_face`], the
+/// faces the wall's own body has), run so that walking along it the side away from the wall is
+/// on its right, as a curtain wall's exterior is: from the host's start to its end where that
+/// face is right of the other (an exterior face, the wall not flipped), else from its end to its
+/// start. Its height is its host's. It cuts nothing. A wall at an angle has its face's ends
+/// rounded once to the grid, as its own layers' are.
+fn system_on_layered(
+    host: &Element,
+    host_recipe: &Recipe,
+    hosted_recipe: &Recipe,
+    role: &str,
+    refuse: &impl Fn(&str, String) -> GeometryError,
+) -> Result<(Placement, Recipe), GeometryError> {
+    if !wall_plan::is_layered(host_recipe) {
+        return Err(refuse(
+            "NotAHost",
+            format!(
+                "{} is a {}: a curtain system stands on the face of a {}",
+                host.name,
+                host_recipe.op,
+                wall_plan::OP
+            ),
+        ));
+    }
+    let wall = Layered::of(host_recipe).map_err(|e| refuse(&e.code, e.message))?;
+    let (exterior, interior) = wall.outer();
+    let (offset, other) = match role {
+        "exterior" => (exterior, interior),
+        "interior" => (interior, exterior),
+        other => {
+            return Err(refuse(
+                "NotASide",
+                format!(
+                    "{other} is not a side of {}: exterior or interior",
+                    host.name
+                ),
+            ));
+        }
+    };
+    let [start, end] = wall.joined_face(offset)?;
+    let (start, end) = if offset < other {
+        (end, start)
+    } else {
+        (start, end)
+    };
+    let at = |[x, y]: [i64; 2]| [Length::from_steps(x), Length::from_steps(y)];
+    let seated = construct_curtain::with_face(
+        hosted_recipe,
+        at(start),
+        at(end),
+        Length::from_steps(wall.height),
+    )
+    .map_err(|e| refuse("BadCurtain", e.to_string()))?;
+    Ok((Placement { x: 0, y: 0, z: 0 }, seated))
+}
+
+/// Whether `recipe` is one its host is handed nothing of: a curtain system on its face cuts
+/// nothing and asks nothing of it (CON-A4-F6-P2).
+#[must_use]
+pub fn cuts_nothing(recipe: &Recipe) -> bool {
+    construct_curtain::is_system(recipe)
 }
 
 /// What an embedded curtain wall cuts in its host, as its host's builder is handed it: the plain

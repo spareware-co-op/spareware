@@ -318,13 +318,17 @@ impl Curtain {
     ///
     /// # Errors
     /// [`CurtainError::NotPositive`] for a length or height at or below the model's tolerance;
-    /// [`CurtainError::TooLarge`] for one beyond [`MOST_EXTENT`].
+    /// [`CurtainError::TooLarge`] for one beyond [`MOST_EXTENT`]; [`CurtainError::TurnedOnWall`]
+    /// for a type whose grid is turned (a face's, [`crate::face`]).
     pub fn new(
         length: Length,
         height: Length,
         spec: CurtainSpec,
         edits: Edits,
     ) -> Result<Curtain, CurtainError> {
+        if spec.is_turned() {
+            return Err(CurtainError::TurnedOnWall(spec.turn()));
+        }
         for (what, value) in [
             ("curtain wall's length", length),
             ("curtain wall's height", height),
@@ -482,7 +486,9 @@ impl Curtain {
     /// The wall laid out, as the module header says.
     ///
     /// # Errors
-    /// Its type's layouts' refusals; [`CurtainError::TooMany`] for more than [`MOST_CELLS`] cells;
+    /// [`CurtainError::TurnedOnWall`] for a type whose grid is turned (a wall given one by
+    /// [`Curtain::with_spec`]); its type's layouts' refusals; [`CurtainError::TooMany`] for more
+    /// than [`MOST_CELLS`] cells;
     /// [`CurtainError::PanelNotRectangle`] where left-out segments make a panel that is not a
     /// rectangle of cells; [`CurtainError::NoRoomForPanel`] and
     /// [`CurtainError::NoRoomForMullion`] where the mullions leave a panel or a mullion no room;
@@ -492,6 +498,9 @@ impl Curtain {
         reason = "the lines, the cells, the panels and the mullions, in the order they depend on each other"
     )]
     pub fn grid(&self) -> Result<Grid, CurtainError> {
+        if self.spec.is_turned() {
+            return Err(CurtainError::TurnedOnWall(self.spec.turn()));
+        }
         let (mut vertical, mut unused) = self.lines(Direction::Vertical)?;
         let (mut horizontal, unused_h) = self.lines(Direction::Horizontal)?;
         unused.extend(unused_h);

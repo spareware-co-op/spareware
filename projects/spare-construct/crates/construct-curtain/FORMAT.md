@@ -1,4 +1,4 @@
-# Curtain walls, version 1
+# Curtain walls, version 1 (a grid turned in a face, version 2)
 
 A published format under [EXTENDING.md](../../../../EXTENDING.md), section 3, read with the [element types format](../construct-types/FORMAT.md) whose system block it fills, the [parameter values](../construct-params/FORMAT.md) whose length spelling it uses, and [construct-model's FORMAT.md](../construct-model/FORMAT.md) ("Curtain walls") for the element record. **We may stop writing an old version. We never stop reading it.** [`src/stored.rs`](src/stored.rs), [`src/edits.rs`](src/edits.rs) and [`src/record.rs`](src/record.rs) are the reader library; the decisions behind it are in [the curtain walls note](../../notes/CON-A4-F6-P1-curtain-walls.md).
 
@@ -23,9 +23,19 @@ A panel is one of `{"kind":"glazed","thickness":<length>,"offset":<length>,"mate
 
 A profile is `{"shape":"rectangle","width":<length>,"depth":<length>,"offset":<length>,"material":<id>}`: its width along the face it stands on, its depth across the wall, both above 0, at most 2 m and an even number of steps; its offset as a panel's.
 
+**Version 2: a grid turned in a face** (CON-A4-F6-P2). A sloped glazing type's grid may be turned in each face it is laid on: then the text is version 1's with `"version":2` and one more field after `crossing`, `"angle":"angle:<units>"` (construct-params' stored angle, 9,000,000 units to the degree), the turn from the face's own along toward its up, under a right angle either way and not zero. A grid that is not turned is written as version 1, so every type written before is the same bytes; version 1 holds no `angle` and version 2 always one. A curtain wall type's grid is never turned (a curtain wall's grid runs along and up it).
+
 ```json
 {"version":1,"vertical":{"layout":"spacing","spacing":"length:q0:9600000","justify":"centre"},"horizontal":{"layout":"spacing","spacing":"length:q0:6400000","justify":"start"},"panel":{"kind":"glazed","thickness":"length:q0:153600","offset":"length:q0:0","material":"glass-plate"},"mullions":{"interior-vertical":{"shape":"rectangle","width":"length:q0:320000","depth":"length:q0:960000","offset":"length:q0:0","material":"timber-douglas-fir"},"interior-horizontal":null,"border-vertical":null,"border-horizontal":null},"crossing":"vertical"}
 ```
+
+## A sloped glazing type
+
+A type record of category `600` (roofs) whose system block has the same owner tag, `curtain`, and the same text as above: a roof of such a type is sloped glazing, each face of its bottom face carrying the grid ([`src/face.rs`](src/face.rs); construct-roofs' format, "What a builder takes"). Its panel is glazed, solid or empty, never a door.
+
+## A curtain system on a face
+
+A curtain wall record (construct-model's FORMAT.md, "Curtain walls") whose recipe holds `"system":"face"` in place of `start`, `end` or `length`, and of `height`: it covers the face of the layered wall it is hosted on, and is laid out as a curtain wall on that face's line, its height its host's.
 
 ## A curtain wall's own edits
 
@@ -50,4 +60,4 @@ Where each line, panel and mullion stands, every solid, the quantities (length, 
 
 ## Later versions
 
-A mullion profile other than a rectangle, a grid line's own offset or angle, and curved curtain walls will be new versions here, read beside version 1 for ever.
+A mullion profile other than a rectangle, a grid line's own offset, and curved curtain walls will be new versions here, read beside versions 1 and 2 for ever.

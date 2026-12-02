@@ -17,6 +17,10 @@ pub enum RoofError {
     /// The roof rises from an edge at a pitch and its top face is shape-edited (piece A121): one
     /// or the other, a pitch is one plane and edits are many.
     EditedPitched,
+    /// The bottom face of a roof whose top face is shape-edited (piece A121) is asked for, as
+    /// sloped glazing lays its grid on it (CON-A4-F6-P2): every layer follows the edited top, so
+    /// the face is many planes, and a grid is laid on plane faces.
+    EditedBottom,
     /// The footprint has holes: an opening through a roof is cut by job 4.2's openings.
     Holes {
         /// How many it has.
@@ -163,6 +167,11 @@ impl fmt::Display for RoofError {
                 f,
                 "a roof either rises from an edge at a pitch or has its shape edited, not both: \
                  take the pitch off, or reset the shape"
+            ),
+            Self::EditedBottom => write!(
+                f,
+                "sloped glazing lays its grid on plane faces, and a roof whose shape is edited \
+                 has none: reset the shape"
             ),
             Self::Holes { count } => write!(
                 f,

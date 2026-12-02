@@ -270,6 +270,23 @@ fn a_ridge_and_a_split_edge() {
     );
 }
 
+/// An edited roof's bottom face bends with its top, so sloped glazing, which lays its grid on the
+/// bottom face's planes, is refused on it in words; the plain roof's bottom face is one plane.
+#[test]
+fn an_edited_roofs_bottom_face_is_refused_for_a_grid() {
+    let refused = construct_roofs::bottom_shape(&outlet()).unwrap_err();
+    assert_eq!(refused, RoofError::EditedBottom);
+    assert_eq!(
+        refused.to_string(),
+        "sloped glazing lays its grid on plane faces, and a roof whose shape is edited has none: \
+         reset the shape"
+    );
+    assert_eq!(
+        construct_roofs::bottom_shape(&flat()).unwrap().planes.len(),
+        1
+    );
+}
+
 /// A pitched roof is not edited (one or the other), in words; the pitch is refused on an edited
 /// roof and the edits kept through every other change; a point off the roof, an overhang taking a
 /// point off the eaves outline, are refused in the roof's words.

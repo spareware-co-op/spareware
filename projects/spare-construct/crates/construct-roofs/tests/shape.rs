@@ -236,3 +236,38 @@ fn layers_share_their_faces_bit_for_bit() {
         assert_eq!(high[2] - low[2], 993_174 - 989_545);
     }
 }
+
+/// The bottom face alone (sloped glazing is laid on it, CON-A4-F6-P2): the 1 in 4 gable with no
+/// layers has its ridge 500 mm above the base at y = 2 m, its eaves 125 mm below, no solid, and
+/// the same outline, planes in plan and areas as with layers; its planes' corners are the bottom
+/// face's.
+#[test]
+fn the_bottom_face_alone() {
+    let roof = gable(slope(1, 4));
+    let bare = construct_roofs::bottom_shape(&roof).unwrap();
+    let layered = shape(&roof, &rafters()).unwrap();
+    assert_eq!(bare.solids.len(), 0, "no layer, no solid");
+    assert_eq!(bare.faces, [Length::from_steps(0)]);
+    assert_eq!(bare.outline, layered.outline);
+    assert_eq!(bare.plan_area, layered.plan_area);
+    assert_eq!(bare.slope_area, layered.slope_area);
+    assert_eq!(
+        bare.ridge.clone().unwrap().height,
+        Length::from_steps(3_200_000)
+    );
+    assert_eq!(bare.planes.len(), 2);
+    for (plane, lifted) in bare.planes.iter().zip(&layered.planes) {
+        assert_eq!(plane.edge, lifted.edge);
+        for (piece, high) in plane.pieces.iter().zip(&lifted.pieces) {
+            for (p, q) in piece.iter().zip(high) {
+                assert_eq!([p[0], p[1]], [q[0], q[1]]);
+                assert_eq!(p[2] + 989_545, q[2]);
+            }
+        }
+    }
+    let heights: Vec<i64> = bare.planes[0].pieces[0].iter().map(|p| p[2]).collect();
+    assert!(
+        heights.contains(&(-125 * MM)) && heights.contains(&(500 * MM)),
+        "{heights:?}"
+    );
+}

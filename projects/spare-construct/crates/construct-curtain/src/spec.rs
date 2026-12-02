@@ -16,7 +16,7 @@ use crate::grid::{Direction, Layout};
 use crate::length::{self, ZERO};
 use construct_families::{ContentId, Key};
 use construct_materials::MaterialId;
-use construct_params::Length;
+use construct_params::{Angle, Length};
 use serde::{Deserialize, Serialize};
 
 /// The largest a mullion's width or depth, a panel's thickness or an offset across may be: 2 m.
@@ -345,6 +345,11 @@ impl Mullions {
     }
 }
 
+/// The most a face's grid may be turned either way: under a right angle, 90 degrees in the
+/// kernel's angle units (a grid turned a right angle is the same grid with its directions
+/// swapped).
+pub const MOST_TURN: Angle = Angle::from_units(90 * Angle::UNITS_PER_DEGREE);
+
 /// A curtain wall type's grid and parts, every one checked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CurtainSpec {
@@ -353,6 +358,7 @@ pub struct CurtainSpec {
     panel: Panel,
     mullions: Mullions,
     crossing: Crossing,
+    turn: Angle,
 }
 
 impl CurtainSpec {
@@ -375,7 +381,45 @@ impl CurtainSpec {
             panel,
             mullions,
             crossing,
+            turn: Angle::from_units(0),
         })
+    }
+
+    /// The same grid and parts with the grid turned by `turn` in the face it is laid on,
+    /// anticlockwise seen from the face's outer side (sloped glazing and curtain systems on faces,
+    /// CON-A4-F6-P2): its vertical lines then run `turn` off the face's up, its horizontal lines
+    /// `turn` off its along. A curtain wall's grid runs along and up it and is never turned
+    /// ([`crate::Curtain::new`] refuses one).
+    ///
+    /// # Errors
+    /// [`CurtainError::BadTurn`] for a turn of a right angle or more either way ([`MOST_TURN`]).
+    pub fn with_turn(self, turn: Angle) -> Result<CurtainSpec, CurtainError> {
+        let size = turn
+            .units()
+            .checked_abs()
+            .ok_or(CurtainError::BadTurn(turn))?;
+        if size >= MOST_TURN.units() {
+            return Err(CurtainError::BadTurn(turn));
+        }
+        Ok(CurtainSpec { turn, ..self })
+    }
+
+    /// How far its grid is turned in a face; none for a type that is not turned.
+    #[must_use]
+    pub fn turn(&self) -> Angle {
+        self.turn
+    }
+
+    /// Whether its grid is turned in a face.
+    #[must_use]
+    pub fn is_turned(&self) -> bool {
+        self.turn.units() != 0
+    }
+
+    /// The same grid and parts with `mullions` in place of its own.
+    #[must_use]
+    pub fn with_mullions(self, mullions: Mullions) -> CurtainSpec {
+        CurtainSpec { mullions, ..self }
     }
 
     /// The layout of its lines of `direction`.
