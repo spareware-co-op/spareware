@@ -39,7 +39,8 @@ on:
   # On main only the browser sections the landing touched run, to save the states they leave; every
   # other job runs on pull requests only (each has `if: github.event_name == 'pull_request'`).
   push:
-    branches: [main]
+    # fix/browser-sections: for this branch's first states only; taken out before it lands.
+    branches: [main, fix/browser-sections]
     paths:
       - "projects/spare-construct/server/**"
       - "projects/spare-construct/app/**"
