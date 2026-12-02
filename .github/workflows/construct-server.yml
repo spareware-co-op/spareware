@@ -5,6 +5,11 @@ name: Construct server
 # three, real browsers, and the install script as deploy.sh runs it on a server. Construct's crates
 # (Transport's core in a job of its own) and the kit's services are tested here too. The kit's own
 # crates, which need no database, are tested in kit.yml.
+#
+# The two-browser test runs from the first section a change reaches to its end: the jobs
+# `sections-plan` and `sections` at the foot of this file say how. On a pull request every job
+# runs; on main, after a landing, only the browser sections the landing reaches run (and save the
+# states they leave), as they would on a pull request.
 
 on:
   pull_request:
@@ -19,17 +24,87 @@ on:
       - "projects/spare-construct/clippy.toml"
       - "projects/engines/geometry/geom-solidcore/**"
       - "projects/engines/crates/engine-geometry/**"
+      - "projects/engines/crates/engine-sim/**"
+      - "projects/engines/crates/engine-text/**"
       - "projects/engines/geometry/crates/geom-op/**"
+      - "projects/engines/geometry/crates/geom-bool/**"
+      - "projects/engines/geometry/crates/geom-bvh/**"
+      - "projects/engines/geometry/crates/geom-check/**"
+      - "projects/engines/geometry/crates/geom-curve/**"
+      - "projects/engines/geometry/crates/geom-intersect/**"
+      - "projects/engines/geometry/crates/geom-linalg/**"
+      - "projects/engines/geometry/crates/geom-make/**"
+      - "projects/engines/geometry/crates/geom-math/**"
+      - "projects/engines/geometry/crates/geom-name/**"
+      - "projects/engines/geometry/crates/geom-num/**"
+      - "projects/engines/geometry/crates/geom-nurbs/**"
+      - "projects/engines/geometry/crates/geom-poly/**"
+      - "projects/engines/geometry/crates/geom-pool/**"
+      - "projects/engines/geometry/crates/geom-run/**"
+      - "projects/engines/geometry/crates/geom-surface/**"
+      - "projects/engines/geometry/crates/geom-topo/**"
       - "tools/transport-truth/**"
       - "projects/kit/crates/kit-core/**"
       - "projects/kit/crates/kit-ops/**"
       - "projects/kit/crates/kit-store/**"
       - "projects/kit/crates/kit-sync/**"
+      - "projects/kit/crates/kit-mcp/**"
+      - "projects/kit/crates/kit-plugin/**"
       - "projects/kit/services/**"
       - "Cargo.lock"
       - "design/ribbon/**"
       - "design/vendor/**"
       - ".github/workflows/construct-server.yml"
+
+  # On main only the browser sections the landing reaches run, to save the states they leave; every
+  # other job runs on pull requests only (each has `if: github.event_name == 'pull_request'`).
+  push:
+    branches: [main]
+    paths:
+      - "projects/spare-construct/server/**"
+      - "projects/spare-construct/app/**"
+      - "projects/spare-construct/crates/**"
+      - "projects/spare-construct/library/**"
+      - "projects/spare-construct/demo/index.html"
+      - "projects/spare-construct/demo/workshop/**"
+      - "projects/spare-construct/demo/transport/**"
+      - "projects/spare-construct/clippy.toml"
+      - "projects/engines/geometry/geom-solidcore/**"
+      - "projects/engines/crates/engine-geometry/**"
+      - "projects/engines/crates/engine-sim/**"
+      - "projects/engines/crates/engine-text/**"
+      - "projects/engines/geometry/crates/geom-op/**"
+      - "projects/engines/geometry/crates/geom-bool/**"
+      - "projects/engines/geometry/crates/geom-bvh/**"
+      - "projects/engines/geometry/crates/geom-check/**"
+      - "projects/engines/geometry/crates/geom-curve/**"
+      - "projects/engines/geometry/crates/geom-intersect/**"
+      - "projects/engines/geometry/crates/geom-linalg/**"
+      - "projects/engines/geometry/crates/geom-make/**"
+      - "projects/engines/geometry/crates/geom-math/**"
+      - "projects/engines/geometry/crates/geom-name/**"
+      - "projects/engines/geometry/crates/geom-num/**"
+      - "projects/engines/geometry/crates/geom-nurbs/**"
+      - "projects/engines/geometry/crates/geom-poly/**"
+      - "projects/engines/geometry/crates/geom-pool/**"
+      - "projects/engines/geometry/crates/geom-run/**"
+      - "projects/engines/geometry/crates/geom-surface/**"
+      - "projects/engines/geometry/crates/geom-topo/**"
+      - "tools/transport-truth/**"
+      - "projects/kit/crates/kit-core/**"
+      - "projects/kit/crates/kit-ops/**"
+      - "projects/kit/crates/kit-store/**"
+      - "projects/kit/crates/kit-sync/**"
+      - "projects/kit/crates/kit-mcp/**"
+      - "projects/kit/crates/kit-plugin/**"
+      - "projects/kit/services/**"
+      - "Cargo.lock"
+      - "design/ribbon/**"
+      - "design/vendor/**"
+      - ".github/workflows/construct-server.yml"
+
+  # By hand: every browser section's state made anew, every section in order from the seed.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -44,6 +119,7 @@ jobs:
   # stops the glob finding them would otherwise pass for nothing).
   page-checks:
     name: The page's own checks, in Node
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
@@ -66,6 +142,7 @@ jobs:
 
   crates:
     name: Construct's crates, native and for the browser
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -137,6 +214,7 @@ jobs:
 
   transport:
     name: Transport's core against the prototype's answers
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     # Its truth tests take about 40 minutes of test time in a debug build on a 3-thread machine;
     # they run in their own job so the crates job keeps its limit.
@@ -154,6 +232,7 @@ jobs:
 
   kernel:
     name: The server built and tested with the kernel engine
+    if: github.event_name == 'pull_request'
     # The server's Cargo feature `kernel` links the geometry kernel's builder with solidcore's
     # engine behind it (src/geometry.rs), chosen at run time by STACK_GEOMETRY=kernel. No other job
     # builds it, so these are its checks: the build, clippy, and every test that needs no database
@@ -193,6 +272,7 @@ jobs:
 
   kernel-browser:
     name: The kernel engine builds for the browser's target
+    if: github.event_name == 'pull_request'
     # The browser's page builds shapes with construct-regen, whose kernel builder (src/kernel.rs)
     # sees only the engine seam; the crates job's check of construct-shapes and construct-wasm
     # covers that. This checks the engine that answers behind it, geom-solidcore (its own
@@ -223,6 +303,7 @@ jobs:
 
   checklist:
     name: The checklist on ARM Linux
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 120
     defaults:
@@ -273,20 +354,12 @@ jobs:
         run: |
           sudo prlimit --pid $$ --nofile=1000000:1000000
           bash scripts/run-checklist.sh
-      - name: In real browsers
-        run: |
-          sudo prlimit --pid $$ --nofile=1000000:1000000
-          bash scripts/run-browser-test.sh
-          trap "bash $PWD/scripts/store-sync-times.sh" EXIT
-          cd tests/browser
-          npm ci
-          npx playwright-core install --with-deps chromium
-          BROWSER=bundled STACK_KILL='pkill -9 -x spare-server' \
-            STACK_START='bash ../../scripts/start-server.sh' node two_browsers.mjs
+      # The real browsers: the jobs `sections`, from the first section a change reaches.
 
   checklist-kernel:
     name: The checklist on ARM Linux, on the kernel engine in the server and the browser
-    # The job `checklist`'s run on one node and its real browsers, with the server built with its
+    if: github.event_name == 'pull_request'
+    # The job `checklist`'s run on one node, with the server built with its
     # `kernel` feature and run with STACK_GEOMETRY=kernel: every document is seeded on the kernel's
     # edition, and the page builds its shapes with the kernel's own package for the browser
     # (server/shapes-kernel), which this job builds, since it isn't committed (note
@@ -350,19 +423,11 @@ jobs:
         run: |
           sudo prlimit --pid $$ --nofile=1000000:1000000
           bash scripts/run-checklist.sh
-      - name: In real browsers, on the kernel
-        run: |
-          sudo prlimit --pid $$ --nofile=1000000:1000000
-          bash scripts/run-browser-test.sh
-          trap "bash $PWD/scripts/store-sync-times.sh" EXIT
-          cd tests/browser
-          npm ci
-          npx playwright-core install --with-deps chromium
-          BROWSER=bundled STACK_KILL='pkill -9 -x spare-server' \
-            STACK_START='bash ../../scripts/start-server.sh' node two_browsers.mjs
+      # The real browsers on the kernel: the jobs `sections`, from the first section a change reaches.
 
   licences:
     name: Every dependency's licence
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -386,6 +451,7 @@ jobs:
 
   install:
     name: The install script on a fresh ARM server
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     steps:
@@ -435,3 +501,211 @@ jobs:
         if: failure()
         run: |
           sudo journalctl -n 80 --no-pager -u spare-pd -u spare-tikv -u spare-rustfs -u spare-server -u caddy
+
+  # The two-browser test (tests/browser/two_browsers.mjs), from the first section a change reaches to
+  # the end of the test, on each engine. tests/browser/select.mjs chooses where a run starts (its top
+  # says how): at the first section whose own text changed, or that uses a helper that changed, or
+  # whose "// Covers:" lines name a path the change touches (or the Rust crate the path is in, or a
+  # crate built with that one); at the first section of all when the change touches the stack every
+  # section runs on (select.mjs's STACK: the test's prelude and runners, what starts the server and
+  # makes its first data, this workflow, the server, the page's core), or a path this workflow runs
+  # for that nothing names. A change that touches none of them runs no browser. A run goes on to the
+  # end of the test, so what a section changes reaches every section after it.
+  #
+  # A run starts on the state saved after the section before its start. The states are saved by this
+  # workflow's own runs on a push (and by hand), each engine's as the artifact browser-states-<engine>,
+  # and a run takes those saved on the branch its change lands on at the commit nearest its own in its
+  # history (browser-sections-plan.sh says which runs it trusts). The change is measured from the
+  # commit those states were made at; with none, from where it left the branch, and the run starts on
+  # the seed. A pull request is tested as its merge with that branch. A run on a push saves the states
+  # it leaves over the ones it started from. A red run keeps those of the sections it passed and
+  # leaves out the rest, from the section it failed in on, so any later run starts there or earlier
+  # and runs that section again. Run by hand (workflow_dispatch), every state is made anew: every
+  # section in order from the seed. A job's name says the section it starts at, and a red names the
+  # section it failed in, as an error on the job.
+  sections-plan:
+    name: Browser sections, the ones this change reaches
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      jobs: ${{ steps.plan.outputs.jobs }}
+      count: ${{ steps.plan.outputs.count }}
+      states-commit-default: ${{ steps.plan.outputs.states-commit-default }}
+      states-commit-kernel: ${{ steps.plan.outputs.states-commit-kernel }}
+      save: ${{ steps.plan.outputs.save }}
+    steps:
+      # The whole history (trees only; a file's text is fetched when it is read), for the change
+      # since the states and for which saved states are in this commit's history. On a pull request
+      # the commit is its merge with the branch it lands on, as in every job here.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - name: Install the test's packages
+        working-directory: projects/spare-construct/server/tests/browser
+        run: npm ci
+      # The crates the server is built from and what each builds with. Only the crates' manifests are
+      # read (cargo metadata --no-deps), which the runner's own compiler does as well as the pinned
+      # one, without installing it.
+      - name: The crates, from cargo metadata
+        working-directory: projects/spare-construct/server/tests/browser
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: node select.mjs --write-metadata "$RUNNER_TEMP/metadata.jsonl"
+      - name: The tests of the plan (select.test.mjs, states.test.mjs)
+        working-directory: projects/spare-construct/server/tests/browser
+        env:
+          SECTIONS_METADATA: ${{ runner.temp }}/metadata.jsonl
+        run: node --test select.test.mjs states.test.mjs
+      - name: Choose the sections, and the states they start from
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          LANDS_ON: ${{ github.base_ref || github.ref_name }}
+          METADATA: ${{ runner.temp }}/metadata.jsonl
+        run: bash projects/spare-construct/server/scripts/browser-sections-plan.sh
+      # What each engine's run starts from (none when it starts on the seed).
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sections-start-default
+          path: ${{ runner.temp }}/start-default/
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sections-start-kernel
+          path: ${{ runner.temp }}/start-kernel/
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 1
+
+  # One job an engine (the plan makes at most one run of each): the server built for that engine,
+  # then the run, so neither engine waits for the other's build.
+  sections:
+    name: ${{ matrix.name }}
+    needs: sections-plan
+    if: needs.sections-plan.outputs.count != '0'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.sections-plan.outputs.jobs) }}
+    env:
+      CARGO_INCREMENTAL: "0"
+    defaults:
+      run:
+        working-directory: projects/spare-construct/server
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          targets: wasm32-unknown-unknown
+      # As the checklist jobs: the kernel's build (solidcore's) is saved only from main, for its size.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ matrix.engine == 'default' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+          # The pinned commit of solidcore (geom-solidcore's Cargo.toml), as the other kernel jobs.
+          key: sections-${{ matrix.engine }}-3d0121e9b7226b4e21c155d9d5d75572168618d9
+          workspaces: |
+            projects/spare-construct/server -> target
+            projects/spare-construct/server/shapes-kernel -> target
+      # The version construct-shapes and shapes-kernel pin wasm-bindgen to, as the CLI must match.
+      - name: Install wasm-bindgen-cli
+        if: matrix.engine == 'kernel'
+        run: cargo install wasm-bindgen-cli --version 0.2.118 --locked
+      # solidcore's README asks for an 8 MiB stack (the run sets it for the kernel only).
+      - name: Build the kernel's package for the browser
+        if: matrix.engine == 'kernel'
+        env:
+          RUST_MIN_STACK: "8388608"
+        run: bash scripts/build-shapes-kernel.sh
+      - name: Build the server
+        env:
+          ENGINE: ${{ matrix.engine }}
+          RUST_MIN_STACK: "8388608"
+        run: |
+          features=()
+          if [ "$ENGINE" = kernel ]; then features=(--features kernel); fi
+          cargo build --locked --release -p spare-server --bins --examples "${features[@]}"
+      - name: The saved state the run starts on
+        if: matrix.state
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sections-start-${{ matrix.engine }}
+          path: ${{ runner.temp }}/states
+      - name: Install TiKV, PD and RustFS
+        run: bash scripts/install-binaries.sh
+      # As in the job `checklist` (issue #886).
+      - name: TiKV's data on a RAM disk
+        run: |
+          sudo mkdir -p /mnt/tikv-ram
+          sudo mount -t tmpfs -o size=4G,mode=0700,uid="$(id -u)",gid="$(id -g)" tmpfs /mnt/tikv-ram
+          echo "STACK_TIKV_RAMDISK=/mnt/tikv-ram" >>"$GITHUB_ENV"
+      - name: Install the test's packages and its browser
+        working-directory: projects/spare-construct/server/tests/browser
+        run: |
+          npm ci
+          npx playwright-core install --with-deps chromium
+      # From START_AT to the end of the test, on the state saved after the section before it: the
+      # test names it and checks its stamp (SECTIONS_PLAN), and the server starts on it
+      # (scripts/browser-state.sh). The states are carried from one commit of the branch to the next
+      # (SECTION_STATES_CARRIED, PLAN_BASE and STATES_COMMIT; sections.mjs says what that changes).
+      # On a push, each section's state is saved as it ends (SAVE_SECTIONS).
+      - name: Run it
+        id: run
+        env:
+          ENGINE: ${{ matrix.engine }}
+          START_AT: ${{ matrix.start }}
+          STATE: ${{ matrix.state }}
+          PLAN_BASE: ${{ matrix.base }}
+          STATES_COMMIT: ${{ needs.sections-plan.outputs[format('states-commit-{0}', matrix.engine)] }}
+          SAVE: ${{ needs.sections-plan.outputs.save }}
+        run: |
+          sudo prlimit --pid $$ --nofile=1000000:1000000
+          mkdir -p "$RUNNER_TEMP/states"
+          export SECTION_STATES="$RUNNER_TEMP/states" SECTION_STATES_CARRIED=1 BROWSER=bundled
+          export SECTION_CODE="$GITHUB_SHA $ENGINE"
+          if [ "$ENGINE" = kernel ]; then export STACK_GEOMETRY=kernel RUST_MIN_STACK=8388608; fi
+          plan="$(cd tests/browser && SECTIONS_PLAN=1 node two_browsers.mjs)"
+          echo "$plan"
+          state="$(sed -n 's/^STATE \([^ ]*\).*/\1/p' <<<"$plan" | head -1)"
+          test "$state" = "${STATE:-none}"
+          bash scripts/browser-state.sh start "$state"
+          trap "bash $PWD/scripts/store-sync-times.sh" EXIT
+          if [ "$SAVE" = true ]; then export SAVE_SECTIONS=1 STACK_SAVE="bash $PWD/scripts/browser-state.sh save"; fi
+          cd tests/browser
+          touch "$RUNNER_TEMP/started"
+          SECTIONS_RESTORED=1 STACK_KILL='pkill -9 -x spare-server' \
+            STACK_START='bash ../../scripts/start-server.sh' node two_browsers.mjs
+      # On a push and by hand, once the run passed or failed: as this commit's
+      # browser-states-<engine>, the states before the run's start (the one it started on and those
+      # before it) and the states the run saved itself as its sections passed (a state's meta.json is
+      # written last), less those of sections no longer in the test. Every other state is left out:
+      # on a red, those from the section it failed in on, which were saved at an older commit
+      # (tests/browser/states.mjs, keepStates). Each engine saves its own, whatever the other's run did.
+      - name: The states, less those of sections not passed or no longer in the test
+        id: keep
+        if: ${{ !cancelled() && needs.sections-plan.outputs.save == 'true' && (steps.run.outcome == 'success' || steps.run.outcome == 'failure') }}
+        working-directory: projects/spare-construct/server/tests/browser
+        env:
+          STATE: ${{ matrix.state }}
+        run: node states.mjs --keep --states "$RUNNER_TEMP/states" --started "$RUNNER_TEMP/started" --state "$STATE"
+      - if: ${{ !cancelled() && steps.keep.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: browser-states-${{ matrix.engine }}
+          path: ${{ runner.temp }}/states/
+          if-no-files-found: warn
+          overwrite: true
+          retention-days: 90

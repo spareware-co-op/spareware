@@ -5,6 +5,7 @@
 //   SAVE_SECTIONS=<folder>  after each section, save what is needed to rebuild the state it leaves
 //   START_AT=<label>        run from that section, on the state saved after the section before it
 //   ONLY=1                  with START_AT: run that section alone, then stop
+//   STOP_AT=<label>         with START_AT: run from it through that section, then stop
 //   START_AT=?              list the section labels and stop
 //
 // A section is what follows a heading line, console.log('\n<label>'), at the top level of the
@@ -30,6 +31,17 @@
 // A saved state carries a stamp: the text of the test up to the end of its section, and the code
 // it was made from (SECTION_CODE, which the runner sets: the commit the branch last took from main,
 // and the engine). A state whose stamp is not the current one is refused, in words.
+//
+// A state is named after its section's label (a hash of it), so a section added in the middle of
+// the test leaves the others' states where they were. In the workflow the states are carried from
+// one main commit to the next (SECTION_STATES_CARRIED=1): a run goes from the first section a change
+// reaches to the end of the test and saves every state from there on anew, and the states before it
+// stay as they were saved, from older code. There a state's code is not checked against this run's
+// commit; in its place, the workflow's plan (select.mjs) has measured the change from the commit
+// those states were saved at (PLAN_BASE, which must be STATES_COMMIT) and found no change that
+// reaches a section before the start. The rest of the stamp is still checked: the state was saved
+// after the section before the start (its label), from the same text of the test up to there, on
+// the same engine.
 import { execSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -43,7 +55,7 @@ const fail = (words) => {
   throw new Error(`FAILED: ${words}`);
 };
 const sha = (text) => createHash('sha256').update(text).digest('hex').slice(0, 16);
-const stateName = (index) => `s${String(index).padStart(2, '0')}`;
+export const stateName = (label) => `s-${sha(label).slice(0, 12)}`;
 const lines = (text) => (text.match(/\n/g) || []).length;
 const keepLines = (text, count = lines(text)) => '\n'.repeat(count);
 
@@ -55,7 +67,7 @@ const isLog = (node) =>
   node.expression.callee.property.name === 'log';
 
 // The heading's words when this statement is a heading, else null.
-function heading(node) {
+export function heading(node) {
   if (!isLog(node)) return null;
   const first = node.expression.arguments[0];
   let text = null;
@@ -98,6 +110,25 @@ function plain(value, depth = 0) {
     }
     return { value: out };
   }
+  return null;
+}
+
+// Why a saved state may not be started from, in words, or null when it may (the top of this file
+// says why): `meta` is the state's stamp, `want` what this run needs of it (the label of the section
+// before the start, the hash of the test up to its end, this run's SECTION_CODE, and with carried
+// states the plan's base and the commit the states were saved at).
+export function stateRefusal(meta, want) {
+  if (meta.label !== want.label) return `the state there was saved after "${meta.label}"`;
+  if (want.carried) {
+    if (!want.statesCommit || want.planBase !== want.statesCommit) {
+      return `the plan did not measure the change from the commit the states were saved at (${want.planBase} against ${want.statesCommit})`;
+    }
+    const engine = (words) => String(words).split(' ').slice(1).join(' ');
+    if (engine(meta.code) !== engine(want.code)) return `it was saved on another engine (${meta.code}; this run is ${want.code})`;
+  } else if (meta.code !== want.code) {
+    return `it was saved from other code (${meta.code}; this run is ${want.code})`;
+  }
+  if (meta.testHash !== want.testHash) return 'the test up to and including that section has changed since it was saved';
   return null;
 }
 
@@ -146,7 +177,9 @@ export async function runSections(testUrl) {
     return;
   }
   const first = wanted ? choose(sections, wanted) : 0;
-  const last = wanted && process.env.ONLY ? first : sections.length - 1;
+  const stop = wanted && !process.env.ONLY && process.env.STOP_AT ? choose(sections, process.env.STOP_AT) : null;
+  if (stop !== null && stop < first) fail(`STOP_AT "${process.env.STOP_AT}" comes before START_AT "${wanted}"`);
+  const last = wanted && process.env.ONLY ? first : (stop ?? sections.length - 1);
   const saveTo = process.env.SECTION_STATES;
   const saving = Boolean(process.env.SAVE_SECTIONS);
   if ((saving || wanted) && !saveTo) fail('the runner did not say where the states are kept (SECTION_STATES)');
@@ -161,7 +194,7 @@ export async function runSections(testUrl) {
   let pageViews = {};
   if (first > 0) {
     const before = sections[first - 1];
-    const folder = path.join(saveTo, stateName(before.index));
+    const folder = path.join(saveTo, stateName(before.label));
     const metaFile = path.join(folder, 'meta.json');
     const say = (why) =>
       fail(
@@ -170,10 +203,15 @@ export async function runSections(testUrl) {
       );
     if (!fs.existsSync(metaFile)) say(`and there is none in ${saveTo}`);
     const meta = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
-    if (meta.code !== code) say(`but it was saved from other code (${meta.code}; this run is ${code})`);
-    if (meta.testHash !== sha(source.slice(0, before.end))) {
-      say('but the test up to and including that section has changed since it was saved');
-    }
+    const why = stateRefusal(meta, {
+      label: before.label,
+      testHash: sha(source.slice(0, before.end)),
+      code,
+      carried: Boolean(process.env.SECTION_STATES_CARRIED),
+      planBase: process.env.PLAN_BASE,
+      statesCommit: process.env.STATES_COMMIT,
+    });
+    if (why) say(`but ${why}`);
     kept = JSON.parse(fs.readFileSync(path.join(folder, 'vars.json'), 'utf8'));
     const pagesFile = path.join(folder, 'pages.json');
     if (!fs.existsSync(pagesFile)) say("but it was saved before the pages' open views were kept with it");
@@ -181,13 +219,13 @@ export async function runSections(testUrl) {
     // The runner restores the state into the empty stores and starts the server (it asks here
     // first, with SECTIONS_PLAN, so a refusal comes before anything is built or started).
     if (process.env.SECTIONS_PLAN) {
-      note(`STATE ${stateName(before.index)} ${before.label}`);
+      note(`STATE ${stateName(before.label)} ${before.label}`);
       return;
     }
     if (!process.env.SECTIONS_RESTORED) fail('the runner did not restore the state first (SECTIONS_RESTORED)');
   } else if (saving) {
     fs.mkdirSync(saveTo, { recursive: true });
-    for (const old of fs.readdirSync(saveTo)) if (/^s\d\d$/.test(old)) fs.rmSync(path.join(saveTo, old), { recursive: true });
+    for (const old of fs.readdirSync(saveTo)) if (/^s(\d\d|-[0-9a-f]{12})$/.test(old)) fs.rmSync(path.join(saveTo, old), { recursive: true });
   }
   if (saving && !process.env.STACK_SAVE) fail('STACK_SAVE is not set');
 
@@ -260,6 +298,8 @@ export async function runSections(testUrl) {
   text += source.slice(closing.start);
 
   let clock = Date.now();
+  // The section running now, named when the run fails (in the workflow, as an error on the job).
+  let running = sections[first].label;
   globalThis.__sectionsChild = true;
   globalThis.__sections = {
     kept,
@@ -285,7 +325,7 @@ export async function runSections(testUrl) {
       const took = ((Date.now() - clock) / 1000).toFixed(1);
       console.log(`      -- section "${label}" took ${took} s`);
       if (saving) {
-        const name = stateName(index);
+        const name = stateName(label);
         const folder = path.join(saveTo, name);
         fs.rmSync(folder, { recursive: true, force: true });
         fs.mkdirSync(folder, { recursive: true });
@@ -306,13 +346,19 @@ export async function runSections(testUrl) {
         fs.writeFileSync(path.join(folder, 'meta.json'), JSON.stringify(meta, null, 1));
       }
       clock = Date.now();
+      running = sections[index + 1]?.label ?? 'the closing line';
     },
   };
   // Beside the test, so Node finds the same modules; the same name with ".sections" keeps the
   // line numbers of a failure the same as the test's.
   const copy = testFile.replace(/\.mjs$/, '.sections.mjs');
   fs.writeFileSync(copy, text);
-  process.on('exit', (code) => note(`-- the test ended with code ${code}`));
+  process.on('exit', (code) => {
+    note(`-- the test ended with code ${code}`);
+    if (code === 0) return;
+    note(`-- it failed in the section "${running}"`);
+    if (process.env.GITHUB_ACTIONS) note(`::error title=Browser section failed::The run failed in the section "${running}"`);
+  });
   try {
     await import(pathToFileURL(copy).href);
   } finally {
