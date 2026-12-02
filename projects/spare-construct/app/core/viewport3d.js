@@ -162,13 +162,15 @@ async function startThree() {
   };
   controls.addEventListener('change', draw);
   // Leaving the 3D view (its screen is hidden, so the canvas no longer shows) stops what the feeders
-  // are fetching; showing it again lets them carry on, and draws.
+  // are fetching; showing it again lets them carry on, and asks only for a draw: it notes no change.
+  // A change noted while the view was hidden is fed by the frame that shows it (as is the one the
+  // screen notes as it opens, `threeD()`); noting one here fed the whole store again a frame later.
   if (typeof IntersectionObserver === 'function') {
     new IntersectionObserver((seen) => {
       if (seen.length === 0) return;
       const here = shown(); // the same test the frame makes: the screen is on show or it is not
       for (const feeder of entries('feeders3d')) feeder[here ? 'resume' : 'pause']?.();
-      if (here) C.three?.update();
+      if (here) draw();
     }).observe(renderer.domElement);
   }
   C.three = {
