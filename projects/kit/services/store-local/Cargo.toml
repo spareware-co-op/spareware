@@ -1,0 +1,45 @@
+[package]
+name = "kit-store-local"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "Apache-2.0"
+
+# Every version is pinned here and by the services workspace's Cargo.lock. deny.toml there checks
+# licences.
+[dependencies]
+kit-store = { path = "../../crates/kit-store" }
+# The one file: its pages, its transactions, its lock and its crash safety. An embedded database
+# in pure Rust with no dependencies of its own but libc. MIT OR Apache-2.0.
+redb = "=5.0.0"
+# redb reads and writes the disk as it is asked, so each call runs on the runtime's threads for
+# blocking work, as tokio's own file calls do. MIT.
+tokio = { version = "=1.54.1", features = ["rt"] }
+
+[dev-dependencies]
+kit-core = { path = "../../crates/kit-core" }
+# What every store promises, as the one suite each store runs on itself (tests/promises.rs).
+kit-store = { path = "../../crates/kit-store", features = ["promises"] }
+# A folder of its own for each test's file. MIT OR Apache-2.0.
+tempfile = "=3.27.0"
+tokio = { version = "=1.54.1", features = ["macros", "rt-multi-thread", "time"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+# Spare Construct's server's posture (its Cargo.toml): nothing here crashes. Tests may use what is
+# denied here; each test file allows it.
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+arithmetic_side_effects = "deny"
+cast_possible_truncation = "deny"
+cast_possible_wrap = "deny"
+cast_sign_loss = "deny"
