@@ -16,6 +16,11 @@
 //! than one edge, [`RIDGE_HEIGHT`] (a solved roof's: its top face's highest point); per layer ([`layer_read_only`]), layer
 //! `k` from 1 at the top, `roof.layer-<k>.volume` and `roof.layer-<k>.mass`, named with the
 //! layer's function and material, as a floor's are.
+//!
+//! A flat roof whose top face is shape-edited (piece A121, [`crate::edited`]) reads back [`HIGHEST`]
+//! and [`LOWEST`], its top face's highest and lowest points above its base, in place of
+//! [`SLOPE_AREA`]: its triangles' true areas are not summed, so no slope area is claimed. Each
+//! layer's volume is the sum over its triangles' lofts, exactly.
 
 use crate::error::RoofError;
 use crate::roof::Roof;
@@ -40,6 +45,11 @@ pub const PITCH: &str = "roof.pitch";
 /// The read-only parameter of a gable's ridge height: its top face along the ridge above its base.
 pub const RIDGE_HEIGHT: &str = "roof.ridge-height";
 
+/// The read-only parameter of a shape-edited roof's top face's highest point above its base.
+pub const HIGHEST: &str = "roof.highest";
+/// The read-only parameter of a shape-edited roof's top face's lowest point above its base.
+pub const LOWEST: &str = "roof.lowest";
+
 /// One layer's share of a roof.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LayerQuantity {
@@ -62,6 +72,9 @@ pub struct Quantities {
     pub pitch: Option<Value>,
     /// A gable's ridge height above its base.
     pub ridge_height: Option<Length>,
+    /// A shape-edited flat roof's top face's lowest and highest points above its base (piece
+    /// A121); none for any other roof.
+    pub edited: Option<(Length, Length)>,
     /// Its volume.
     pub volume: Volume,
     /// Each layer's share, top first.
@@ -116,12 +129,22 @@ pub fn quantities(
         crate::Form::Solved { eaves } if eaves.len() > 1 => Some(built.height),
         _ => built.ridge.map(|ridge| ridge.height),
     };
+    let edited = built
+        .triangles
+        .iter()
+        .flatten()
+        .map(|corner| corner[2])
+        .fold(None, |range: Option<(i64, i64)>, z| {
+            Some(range.map_or((z, z), |(low, high)| (low.min(z), high.max(z))))
+        })
+        .map(|(low, high)| (Length::from_steps(low), Length::from_steps(high)));
     Ok(Quantities {
         area: built.plan_area,
         slope_area: built.slope_area,
         thickness: layers.total(),
         pitch,
         ridge_height,
+        edited,
         volume,
         layers: each,
         mass_grams: mass,
@@ -154,25 +177,37 @@ fn define(id: &str, name: &str, kind: Kind) -> Result<Definition, RoofError> {
 /// [`RoofError::OutOfRange`] for a mass beyond a decimal; [`RoofError::Malformed`] never, for
 /// these fixed definitions.
 pub fn read_only(q: &Quantities) -> Result<Vec<(Definition, Option<Value>)>, RoofError> {
-    let mut rows = vec![
-        (define(AREA, "Area", Kind::Area)?, Some(Value::Area(q.area))),
-        (
+    let mut rows = vec![(define(AREA, "Area", Kind::Area)?, Some(Value::Area(q.area)))];
+    // A shape-edited roof's slope area is not worked out: its highest and lowest points are read
+    // instead, below.
+    if q.edited.is_none() {
+        rows.push((
             define(SLOPE_AREA, "Slope area", Kind::Area)?,
             Some(Value::Area(q.slope_area)),
-        ),
-        (
-            define(THICKNESS, "Thickness", Kind::Length)?,
-            Some(Value::Length(q.thickness)),
-        ),
-        (
-            define(VOLUME, "Volume", Kind::Volume)?,
-            Some(Value::Volume(q.volume)),
-        ),
-        (
-            define(MASS, "Mass (kg)", Kind::Number)?,
-            kilograms(q.mass_grams)?,
-        ),
-    ];
+        ));
+    }
+    rows.push((
+        define(THICKNESS, "Thickness", Kind::Length)?,
+        Some(Value::Length(q.thickness)),
+    ));
+    rows.push((
+        define(VOLUME, "Volume", Kind::Volume)?,
+        Some(Value::Volume(q.volume)),
+    ));
+    rows.push((
+        define(MASS, "Mass (kg)", Kind::Number)?,
+        kilograms(q.mass_grams)?,
+    ));
+    if let Some((lowest, highest)) = q.edited {
+        rows.push((
+            define(HIGHEST, "Highest point", Kind::Length)?,
+            Some(Value::Length(highest)),
+        ));
+        rows.push((
+            define(LOWEST, "Lowest point", Kind::Length)?,
+            Some(Value::Length(lowest)),
+        ));
+    }
     if let Some(pitch) = &q.pitch {
         rows.push((define(PITCH, "Pitch", pitch.kind())?, Some(pitch.clone())));
     }

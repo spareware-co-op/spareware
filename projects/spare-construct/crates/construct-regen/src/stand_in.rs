@@ -534,12 +534,23 @@ fn flat_layers(
     };
     let mut parts = Vec::new();
     for layer in &plan.layers {
-        let Some(PlanSolid::Extrude { profile, by }) = &layer.solid else {
-            continue;
+        // A flat layer is its outline extruded, so its two faces are level; a shape-edited roof's
+        // (piece A121) reaches from its lower face's lowest corner to its upper face's highest, as
+        // a sloped floor's layer does.
+        let (z, up) = match &layer.solid {
+            Some(PlanSolid::Extrude { profile, by }) => {
+                let z = profile.first().map_or(0, |p| p[2]);
+                (z, z.saturating_add(by[2]))
+            }
+            Some(PlanSolid::Lofts { pieces }) => {
+                let low = pieces.iter().flat_map(|[lower, _]| lower).map(|p| p[2]);
+                let high = pieces.iter().flat_map(|[_, upper]| upper).map(|p| p[2]);
+                (low.min().unwrap_or(0), high.max().unwrap_or(0))
+            }
+            _ => continue,
         };
-        let z = profile.first().map_or(0, |p| p[2]);
         let (low, a) = floor_plan::nearest_mm(z);
-        let (high, b) = floor_plan::nearest_mm(z.saturating_add(by[2]));
+        let (high, b) = floor_plan::nearest_mm(up);
         *rounded |= !(a && b);
         let (first, base) = (
             part_count(mesh.indices.len().checked_div(3).unwrap_or(0))?,
@@ -591,7 +602,17 @@ fn roof(recipe: &Recipe) -> Result<Built, GeometryError> {
                 .iter()
                 .zip(plan.outline.iter().cycle().skip(1))
                 .all(|(a, b)| a.at[0] == b.at[0] || a.at[1] == b.at[1]);
-        (mesh, parts, straying(min, max, upright, rounded))
+        // A shape-edited top (piece A121) strays from its box upright too, as a sloped floor's does.
+        let edited = plan
+            .layers
+            .iter()
+            .any(|layer| matches!(layer.solid, Some(PlanSolid::Lofts { .. })));
+        let deviation = if edited {
+            straying_by(min, max, false, rounded, true)
+        } else {
+            straying(min, max, upright, rounded)
+        };
+        (mesh, parts, deviation)
     } else {
         let (mesh, parts) = sloped_layers(&plan, &outline, &mut rounded)?;
         (mesh, parts, i64::from(rounded))
