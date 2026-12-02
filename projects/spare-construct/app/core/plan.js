@@ -226,6 +226,7 @@ function drawPlanNow() {
     const now = Date.now();
     C.latencies.push(now - entry.author_ms);
     C.journeys.push({
+      nth: C.journeys.length + 1, // which edit of this page it was, so a slow first one shows
       cmd: entry.cmd,
       to_server: entry.orderer_ms - entry.author_ms,
       to_page: entry.arrived_ms - entry.orderer_ms,

@@ -44,9 +44,6 @@ function forgetTheOpenModel() {
   C.params = C.typeList = C.manage = C.wallTypes = null;
   C.paramsLoading = null; // what was being asked for is the old model's: its answer is not wanted (core/parameters.js)
   C.views = C.openView = C.drawn = C.templates = null;
-  C.warnings = null;
-  C.warnSeq += 1;
-  clearTimeout(C.warnTimer);
   C.schedules = C.sched = C.scheduleCategories = null;
   clearTimeout(C.schedulesTimer);
   C.problems.clear();
@@ -62,8 +59,12 @@ function forgetTheOpenModel() {
   late.workshopChanged({});
 }
 
+let opening = 0; // which opening is the latest: an earlier one still loading stops where it is
+
 async function openModel(team, model) {
+  const mine = (opening += 1);
   const builder = await builderFor(model);
+  if (mine !== opening) return;
   forgetTheOpenModel();
   C.model = model;
   C.team = team;
@@ -73,13 +74,25 @@ async function openModel(team, model) {
   C.readOnly = C.viewing;
   C.watching.add(model.id);
   send({ t: 'watch', document: model.id, since: C.head });
+  // A person who opens another model while this one is still loading leaves it behind: what it
+  // went on to load and run (its tools' opening, reading whichever model is open by then) would be
+  // done for the model that is open now, a second time.
   await loadPieces();
-  await loadClaims();
-  await loadLinks();
-  for (const entry of entries('models')) if (entry.open) await entry.open(model); // in order, each awaited (register.models)
+  if (mine !== opening) return;
+  const still = () => mine === opening;
+  await loadClaims(still);
+  if (!still()) return;
+  await loadLinks(still);
+  if (!still()) return;
+  for (const entry of entries('models')) {
+    if (!entry.open) continue;
+    await entry.open(model); // in order, each awaited (register.models)
+    if (mine !== opening) return;
+  }
 }
 
 async function openPackage(team, folder, id) {
+  opening += 1;
   forgetTheOpenModel();
   C.model = null;
   C.readOnly = true;
