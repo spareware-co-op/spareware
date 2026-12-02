@@ -69,7 +69,7 @@ use core::fmt;
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use crate::map::{CrateKind, crate_kind, repo};
+use crate::map::{CrateKind, SOLIDCORE_DIR, crate_kind, repo};
 use crate::recursion::graph::{Cycle, TypeCycle};
 use crate::recursion::index::Index;
 use crate::recursion::model::{CrateSource, Role};
@@ -292,7 +292,10 @@ pub fn analyse_here(
 }
 
 /// The crates the check reads in the workspace at `root`: every crate that ships, and each one's
-/// `tests/recursion.rs` when it has one.
+/// `tests/recursion.rs` when it has one. geom-solidcore, which the map also reads (for its
+/// headers and provenance), is left out: it is its own workspace over solidcore, an outside
+/// engine whose source is not in this one, so no call into it could be read; the check covers
+/// the kernel crates and the facade, as before the map read it (decision 32.111).
 ///
 /// # Errors
 ///
@@ -302,7 +305,7 @@ pub fn sources(root: &Path) -> Result<Vec<CrateSource>, String> {
     let mut out = Vec::new();
     let mut tests = Vec::new();
     for c in &input.crates {
-        if crate_kind(&c.name, &c.folder) == CrateKind::Development {
+        if crate_kind(&c.name, &c.folder) == CrateKind::Development || c.folder == SOLIDCORE_DIR {
             continue;
         }
         let lib = format!("{}/src/lib.rs", c.folder);

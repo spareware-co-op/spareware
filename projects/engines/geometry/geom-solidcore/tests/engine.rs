@@ -286,7 +286,8 @@ fn the_engine_names_solidcore_and_its_pin() {
         .lines()
         .filter(|l| l.starts_with("solidcore"))
         .collect();
-    assert_eq!(lines.len(), 4, "{lines:?}");
+    // solidcore's four crates, and solidcore-ops for SC-9's seam cut (tests/cases.rs)
+    assert_eq!(lines.len(), 5, "{lines:?}");
     assert!(lines.iter().all(|l| l.contains(&rev)), "{lines:?}");
     let zone = ed
         .tolerances

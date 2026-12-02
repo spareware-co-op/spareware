@@ -1,0 +1,197 @@
+// The tests of the saved states' rules: which a run may start from (sections.mjs's stateRefusal),
+// which the plan takes from GitHub (states.mjs's chooseStates, on made-up answers: no test calls
+// GitHub), and which a run that saves hands on (states.mjs's keepStates, on made-up folders).
+// `node --test states.test.mjs`; the workflow's plan job runs them before it plans.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { stateRefusal } from './sections.mjs';
+import { chooseStates, cli, keepStates } from './states.mjs';
+
+// 4. A carried state is taken only when the plan measured from the commit it was saved at.
+
+const meta = { label: 'S1', testHash: 'h1', code: 'c0ffee default' };
+const want = { label: 'S1', testHash: 'h1', code: 'abc123 default', carried: true, planBase: 'aaaa', statesCommit: 'aaaa' };
+
+test('a carried state is taken when the plan measured from its commit, on the same engine and test', () => {
+  assert.equal(stateRefusal(meta, want), null);
+});
+
+test("a carried state is refused when the plan's base is not the commit the states were saved at", () => {
+  assert.match(stateRefusal(meta, { ...want, planBase: 'bbbb' }), /did not measure the change from the commit the states were saved at \(bbbb against aaaa\)/);
+  assert.match(stateRefusal(meta, { ...want, statesCommit: undefined }), /did not measure the change/);
+  assert.match(stateRefusal(meta, { ...want, planBase: undefined, statesCommit: undefined }), /did not measure the change/);
+});
+
+test('a carried state is refused on another engine, after another section, or from other test text', () => {
+  assert.match(stateRefusal(meta, { ...want, code: 'abc123 kernel' }), /another engine/);
+  assert.match(stateRefusal(meta, { ...want, label: 'S2' }), /saved after "S1"/);
+  assert.match(stateRefusal(meta, { ...want, testHash: 'h2' }), /test up to and including that section has changed/);
+});
+
+test('without carried states, a state from other code is refused, as when run by hand', () => {
+  assert.match(stateRefusal(meta, { ...want, carried: false }), /saved from other code/);
+  assert.equal(stateRefusal(meta, { ...want, carried: false, code: meta.code }), null);
+});
+
+// 5 to 7. The states the plan takes: this workflow's push or hand runs, on the branch the change
+// lands on, in this repository, at an ancestor, nearest first, never the run's own.
+
+const REPO = 'co-op/repo';
+const WORKFLOW = '.github/workflows/construct-server.yml';
+// A made-up GitHub: artifacts as [run, commit, branch, created, extra], runs by id.
+function github(artifacts, runs) {
+  const calls = [];
+  const gh = (endpoint) => {
+    calls.push(endpoint);
+    if (endpoint.startsWith(`repos/${REPO}/actions/artifacts?name=browser-states-default`)) {
+      return {
+        artifacts: artifacts.map(([run, sha, branch, created, extra = {}]) => ({
+          name: 'browser-states-default',
+          expired: false,
+          created_at: created,
+          workflow_run: { id: run, head_sha: sha, head_branch: branch },
+          ...extra,
+        })),
+      };
+    }
+    const id = Number(endpoint.split('/').at(-1));
+    if (runs[id]) return runs[id];
+    throw new Error(`unexpected call: ${endpoint}`);
+  };
+  return { gh, calls };
+}
+const made = (event, extra = {}) => ({ path: WORKFLOW, event, head_repository: { full_name: REPO }, ...extra });
+// Commits: how many commits each is behind the one tested, or absent when not in its history.
+const history = { c1: 1, c2: 2, c3: 3, c4: 4, c5: 5 };
+const choose = (gh, extra = {}) =>
+  chooseStates({
+    engine: 'default',
+    repo: REPO,
+    landsOn: 'main',
+    runId: '900',
+    gh,
+    isAncestor: (sha) => sha in history,
+    distance: (sha) => history[sha],
+    ...extra,
+  });
+
+test("the plan takes only this workflow's push or hand runs on the branch, in this repository, at an ancestor, nearest first", () => {
+  const { gh } = github(
+    [
+      [101, 'c1', 'main', '2026-12-02T09:00:00Z'], // nearest, but a pull request's run
+      [102, 'c1', 'main', '2026-12-02T08:00:00Z'], // nearest, another workflow's
+      [103, 'c2', 'main', '2026-12-02T07:00:00Z'], // a fork's
+      [104, 'cX', 'main', '2026-12-02T10:00:00Z'], // not in the tested commit's history
+      [105, 'c1', 'other', '2026-12-02T10:00:00Z'], // another branch
+      [106, 'c1', 'main', '2026-12-02T11:00:00Z', { expired: true }], // expired
+      [107, 'c4', 'main', '2026-12-02T12:00:00Z'], // the newest of all, but further back
+      [108, 'c3', 'main', '2026-12-01T00:00:00Z'], // the oldest, but the nearest taken
+    ],
+    {
+      101: made('pull_request'),
+      102: made('push', { path: '.github/workflows/other.yml' }),
+      103: made('push', { head_repository: { full_name: 'fork/repo' } }),
+      107: made('push'),
+      108: made('workflow_dispatch'),
+    },
+  );
+  assert.deepEqual(choose(gh), { run: 108, commit: 'c3' });
+});
+
+test("the plan never takes the run's own states", () => {
+  const { gh, calls } = github([[900, 'c1', 'main', '2026-12-02T09:00:00Z']], { 900: made('push') });
+  assert.equal(choose(gh), null);
+  assert.ok(!calls.some((c) => c.endsWith('/runs/900')), 'its own run is not even asked about');
+});
+
+test('the plan takes the newest of the states saved at one commit', () => {
+  const { gh } = github(
+    [
+      [201, 'c2', 'main', '2026-12-02T08:00:00Z'],
+      [202, 'c2', 'main', '2026-12-02T09:00:00Z'],
+    ],
+    { 201: made('push'), 202: made('push') },
+  );
+  assert.deepEqual(choose(gh), { run: 202, commit: 'c2' });
+});
+
+test('with no states saved, the plan takes none', () => {
+  const { gh } = github([], {});
+  assert.equal(choose(gh), null);
+});
+
+test('a failed call to GitHub fails the plan, never a run from the seed', () => {
+  const down = () => {
+    throw new Error('HTTP 502: Bad Gateway');
+  };
+  assert.throws(() => choose(down), /HTTP 502/);
+  const { gh } = github([[301, 'c1', 'main', '2026-12-02T08:00:00Z']], {});
+  assert.throws(() => choose(gh), /unexpected call/, 'a run that cannot be asked about fails it too');
+  const out = [];
+  const code = cli(['--choose', '--engine', 'default', '--repo', REPO, '--lands-on', 'main'], {
+    gh: down,
+    head: 'h',
+    isAncestor: () => true,
+    distance: () => 0,
+    print: (l) => out.push(l),
+    warn: (l) => out.push(l),
+  });
+  assert.equal(code, 1, 'the command fails, so the plan script stops');
+  assert.ok(!out.includes('none'), 'and it never says "none"');
+});
+
+// 7. What a run that saves hands on: the states before its start and those it saved, no others.
+
+function folder(states) {
+  const at = fs.mkdtempSync(path.join(os.tmpdir(), 'states-'));
+  for (const [name, when, whole = true] of states) {
+    fs.mkdirSync(path.join(at, name, 'backup'), { recursive: true });
+    if (whole) {
+      const file = path.join(at, name, 'meta.json');
+      fs.writeFileSync(file, '{}');
+      fs.utimesSync(file, when, when);
+    }
+  }
+  return at;
+}
+const names = ['s0', 's1', 's2', 's3', 's4', 's5'];
+const OLD = new Date('2026-12-01T00:00:00Z');
+const NEW = new Date('2026-12-02T12:00:00Z');
+const started = (at) => {
+  const file = path.join(at, '..', `${path.basename(at)}.started`);
+  fs.writeFileSync(file, '');
+  fs.utimesSync(file, new Date('2026-12-02T00:00:00Z'), new Date('2026-12-02T00:00:00Z'));
+  return file;
+};
+
+test('a red run from a saved state keeps the states before the section it failed in, and no others', () => {
+  // Started on s1 (after section 1); sections 2 and 3 passed and saved; section 4 failed mid-save.
+  const at = folder([...names.map((n) => [n, OLD]), ['s2', NEW], ['s3', NEW], ['s-removed', OLD], ['s-last', NEW]]);
+  fs.rmSync(path.join(at, 's4', 'meta.json'));
+  const { kept, left } = keepStates({ folder: at, names, state: 's1', started: started(at) });
+  assert.deepEqual(kept, ['s0', 's1', 's2', 's3']);
+  assert.deepEqual(left.sort(), ['s-last', 's-removed', 's4', 's5']);
+  assert.deepEqual(fs.readdirSync(at).sort(), ['s0', 's1', 's2', 's3']);
+});
+
+test('a red run from the seed keeps only the states it saved', () => {
+  const at = folder([
+    ['s0', NEW],
+    ['s1', NEW],
+    ['s2', OLD, false],
+  ]);
+  assert.deepEqual(keepStates({ folder: at, names, state: null, started: started(at) }).kept, ['s0', 's1']);
+});
+
+test('a run that passed hands on every state the test can start from', () => {
+  const at = folder([...names.map((n, i) => [n, i < 2 ? OLD : NEW]), ['s-last', NEW]]);
+  assert.deepEqual(keepStates({ folder: at, names, state: 's1', started: started(at) }).kept, names);
+});
+
+test('a run that never began keeps only the states before its start', () => {
+  const at = folder(names.map((n) => [n, OLD]));
+  assert.deepEqual(keepStates({ folder: at, names, state: 's2', started: path.join(at, 'never') }).kept, ['s0', 's1', 's2']);
+});

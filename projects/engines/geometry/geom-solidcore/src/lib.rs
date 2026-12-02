@@ -4,7 +4,8 @@
 //! One job: Run solidcore's curved operations for the kernel, through an interface of the
 //! kernel's own, so that no solidcore type reaches a caller.
 //!
-//! Layer: outside the kernel's layers and its no_std gate, in its own workspace (decision 32.70).
+//! Layer: 10, Operations (chapter 27's proposed layer table), outside the kernel's workspace and its
+//! no_std gate, in a workspace of its own (decision 32.70).
 //!
 //! Invariants this crate keeps:
 //!
@@ -46,19 +47,28 @@
 //! prism does not, lofting flat walls as rows of its own, and subtracting and uniting flat-faced
 //! solids by the kernel's own `geom-bool`.
 //!
-//! Method: solidcore at commit 1d8e14b46dedccbb03572956e7c708782fef1b8f of the project's fork of
-//! tangency-labs/solidcore (Apache-2.0); its methods are SMLib's. Its record of a body is written
-//! by its own `solidcore-convert` and read here.
+//! Method: solidcore at commit 3d0121e9b7226b4e21c155d9d5d75572168618d9 of the project's fork of
+//! tangency-labs/solidcore (Apache-2.0), taken whole behind the kernel's interface as decision
+//! 32.70 sets out (`projects/engines/geometry/architecture/32-decisions.md`); its methods are
+//! SMLib's. Its record of a body is written by its own `solidcore-convert` and read here.
 //!
 //! Cost: solidcore's, for each operation, plus one copy of each operand, one validity check, one
 //! record, one conversion and one full check of each result. Recursion: solidcore's own, bounded
 //! by its README's 8 MiB stack (the workspace's `.cargo/config.toml`).
+//!
+//! Licences of the published crates this crate depends on (DEPEND, chapter 29.1), as each one's
+//! manifest at the version in `Cargo.lock` states it:
+//!
+//! - Apache-2.0: `solidcore`, `solidcore-convert`, `solidcore-record`, `solidcore-tess`.
+//! - MIT OR Apache-2.0: `num-bigint`, `num-rational`, `num-traits`.
 //!
 //! SPDX-License-Identifier: Apache-2.0
 
 pub mod convert;
 mod cut;
 pub mod engine;
+#[cfg(test)]
+mod seam_cut;
 
 use std::fmt;
 
@@ -407,8 +417,8 @@ impl Modeller {
             return Err(Error::CheckFailed {
                 operation,
                 report: format!(
-                    "solidcore's own check: pointers {} assert_valid {:?}",
-                    report.pointers_status, report.assert_valid
+                    "solidcore's own check: pointers {:?} assert_valid {:?}",
+                    report.pointers, report.assert_valid
                 ),
             });
         }
