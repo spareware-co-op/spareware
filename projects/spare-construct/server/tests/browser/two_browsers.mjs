@@ -10219,15 +10219,12 @@ const vsPath = '/api/projects/example-1/models/arch-model';
 // Level 1's plan shows x from -2500 to 14500 mm and y from -2500 to 10500 mm: the walls stand in it, south of the building
 // and above it, clear of what the other sections left.
 const vsErrors = [];
-// Every answer of 400 or more that either page got in this section, with the request and its address. Nothing here is meant to
-// fail, so any that is listed at the end is a fault of the page or the server, traced to its one cause.
+// Every answer of 400 or more that either page got to a request of its own in this section, with the request and its address (see
+// vsOwn below). Nothing here is meant to fail, so any that is listed at the end is a fault of the page or the server.
 const vsFailed = [];
-for (const [who, page] of [['Anna', anna], ['Ben', ben]]) {
+for (const page of [anna, ben]) {
   page.on('console', (message) => {
     if (message.type() === 'error') vsErrors.push(message.text());
-  });
-  page.on('response', (response) => {
-    if (response.status() >= 400) vsFailed.push(`${who}: ${response.status()} ${response.request().method()} ${response.url().replace(base, '')}`);
   });
 }
 const vsRead = (page, path) => page.evaluate((url) => fetch(url).then((r) => r.json()), `${vsPath}/${path}`);
@@ -10321,6 +10318,17 @@ for (const page of [anna, ben]) {
   await page.keyboard.press('Escape');
   await page.click('#browser [data-act="view"][data-a="l1"]');
   await page.waitForSelector('#pv-canvas g.element');
+}
+// What counts as this section's: a request either page makes from here on. The plan above has been left for the floor plan (the view
+// click ends the open model view of the sections before, whose plan is asked for again at every entry and is refused by a server
+// built without the geometry kernel), so nothing the sections before this one set going is asked for any more; an answer owed to
+// a request made before this point is theirs, and is not read here (Playwright gives each request its own object).
+const vsOwn = new Set();
+for (const [who, page] of [['Anna', anna], ['Ben', ben]]) {
+  page.on('request', (request) => vsOwn.add(request));
+  page.on('response', (response) => {
+    if (response.status() >= 400 && vsOwn.has(response.request())) vsFailed.push(`${who}: ${response.status()} ${response.request().method()} ${response.url().replace(base, '')}`);
+  });
 }
 
 // Anna defines a text parameter on walls, so that an element has a value to read as it was.
