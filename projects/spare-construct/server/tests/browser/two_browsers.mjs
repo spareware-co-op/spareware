@@ -1277,12 +1277,16 @@ const hidden3d = await anna.evaluate(() => {
   return { feeds, frames, noted };
 });
 check(hidden3d.feeds === fedBefore && hidden3d.noted, 'while the plan is shown, a change asked of the 3D view is only noted: the store is not fed');
-// Nothing feeds while the view is hidden, so the first feed watched is on a frame that shows it.
+// Nothing feeds while the view is hidden, so the first feed watched is on a frame that shows it: the first
+// frame drawn, it feeds the store and the store takes it, and once that frame is over it has fed once.
 await watchFeeds(1);
 await anna.click('#browser [data-act="go"][data-a="3d"]');
 const [shownAgain] = await feedsSeen(1, 'the frame that shows the 3D view again feeds it');
 check(
-  shownAgain.during.frames === hidden3d.frames && shownAgain.during.feeds === hidden3d.feeds + 1 && shownAgain.fed,
+  shownAgain.during.frames === hidden3d.frames &&
+    shownAgain.during.feeds === hidden3d.feeds + 1 &&
+    shownAgain.fed &&
+    shownAgain.after.feeds === hidden3d.feeds + 1,
   `and the frame that shows the 3D view again feeds it once: the first frame drawn feeds the store, once (${JSON.stringify({ hidden: hidden3d, shown: shownAgain })})`,
 );
 // A feeder that fails once does not lose the change: once that frame is over the change is still noted,
@@ -1295,8 +1299,12 @@ check(failing.after.noted, `a feeder that fails once leaves the change noted (${
 await anna.locator('#iso-canvas canvas').hover();
 await anna.mouse.wheel(0, 40);
 const [, nextFeed] = await feedsSeen(2, 'the next frame feeds the change');
+// The very next frame drawn feeds it, the store takes it, and once that frame is over nothing is noted.
 check(
-  nextFeed.during.frames === failing.after.frames && nextFeed.during.feeds === failing.after.feeds + 1 && nextFeed.fed,
+  nextFeed.during.frames === failing.after.frames &&
+    nextFeed.during.feeds === failing.after.feeds + 1 &&
+    nextFeed.fed &&
+    !nextFeed.after.noted,
   `and the next frame feeds it (${JSON.stringify({ failing, next: nextFeed })})`,
 );
 // The store's own checks (storeChecks, below: what it writes for a move, a new shape, a dropped
