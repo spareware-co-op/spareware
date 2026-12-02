@@ -1226,16 +1226,15 @@ const view3dWait = async (what, ok, arg) => {
     throw new Error(`FAILED: ${what}: ${error.message.split('\n')[0]}; waited with ${JSON.stringify(arg)}, the 3D view then ${JSON.stringify(then)}`);
   }
 };
-// Other parts of the page ask the 3D view for frames too: the view's own IntersectionObserver notes a
-// change again just after the frame that shows it, so the store is fed a second time a frame later, and
-// the model feeder asks at most every 250 ms while the model arrives. A count of feeds waited for after
-// the fact may already have been passed (issue #1480: the observer's feed came between reading the count
-// and the failing frame, so the wait for one more matched it, and the wait for two more never matched).
-// So each frame's feed is read in the page as that frame runs: `watchFeeds(n, fail)` notes the next `n`
-// frames that feed the store, each when its first feeder (the level feeder) hands the store what it
-// holds: the view's counts then (`during`), whether the store took it (`fed`), and the counts once the
-// frame is over (`after`, read in a microtask, which runs before any other task can ask the view for
-// anything). With `fail` the first of them fails: that feeder throws instead.
+// Other parts of the page ask the 3D view for frames too (the model feeder asks at most every 250 ms
+// while the model arrives), and a count of feeds waited for after the fact may already have been passed
+// (issue #1480: a second feed came between reading the count and the failing frame, so the wait for one
+// more matched it, and the wait for two more never matched). So each frame's feed is read in the page as
+// that frame runs: `watchFeeds(n, fail)` notes the next `n` frames that feed the store, each when its
+// first feeder (the level feeder) hands the store what it holds: the view's counts then (`during`),
+// whether the store took it (`fed`), and the counts once the frame is over (`after`, read in a microtask,
+// which runs before any other task can ask the view for anything). With `fail` the first of them fails:
+// that feeder throws instead. `window.__feedsStop()` stops the watch before `n` frames have fed.
 const watchFeeds = (count, fail = false) =>
   anna.evaluate(
     ({ count, fail }) => {
@@ -1247,7 +1246,7 @@ const watchFeeds = (count, fail = false) =>
         return { feeds, frames, noted };
       };
       const seen = (window.__feedsSeen = []);
-      store.sync = (...args) => {
+      const watching = (...args) => {
         const frame = { during: counts(), fed: false, after: null };
         seen.push(frame);
         queueMicrotask(() => {
@@ -1259,6 +1258,10 @@ const watchFeeds = (count, fail = false) =>
         frame.fed = true;
         return done;
       };
+      store.sync = watching;
+      window.__feedsStop = () => {
+        if (store.sync === watching) store.sync = real;
+      };
     },
     { count, fail },
   );
@@ -1267,6 +1270,10 @@ const feedsSeen = async (count, what) => {
   await view3dWait(what, (n) => window.__feedsSeen.length >= n && window.__feedsSeen[n - 1].after !== null, count);
   return anna.evaluate(() => window.__feedsSeen);
 };
+// The model has all come before the view is left, so the model feeder asks nothing more of it: its
+// last ask comes at most 250 ms after the model's last answer, and the plan is shown and a frame waited
+// for before the view is shown again.
+await view3dWait('the model has all come before the 3D view is left', () => window.spare.three.stats().feeders.model?.settled !== false);
 await anna.click('#browser [data-act="view"][data-a="l1"]');
 await anna.waitForSelector('#pv-canvas');
 const fedBefore = (await anna.evaluate(() => window.spare.three.stats())).feeds;
@@ -1279,7 +1286,8 @@ const hidden3d = await anna.evaluate(() => {
 check(hidden3d.feeds === fedBefore && hidden3d.noted, 'while the plan is shown, a change asked of the 3D view is only noted: the store is not fed');
 // Nothing feeds while the view is hidden, so the first feed watched is on a frame that shows it: the first
 // frame drawn, it feeds the store and the store takes it, and once that frame is over it has fed once.
-await watchFeeds(1);
+// A second feed is watched for too: the frames drawn after it must not feed again.
+await watchFeeds(2);
 await anna.click('#browser [data-act="go"][data-a="3d"]');
 const [shownAgain] = await feedsSeen(1, 'the frame that shows the 3D view again feeds it');
 check(
@@ -1288,6 +1296,26 @@ check(
     shownAgain.fed &&
     shownAgain.after.feeds === hidden3d.feeds + 1,
   `and the frame that shows the 3D view again feeds it once: the first frame drawn feeds the store, once (${JSON.stringify({ hidden: hidden3d, shown: shownAgain })})`,
+);
+// Showing the view noted nothing more than the change made while it was hidden, so the frames drawn after
+// the showing one feed nothing (issue #1496: the view's own observer of the canvas noted a change when the
+// view came on screen, and the next frame fed the whole store again). A few frames go by, then the view is
+// turned three times, each turn a frame drawn, and the store has still been fed once.
+await aFrame();
+await anna.locator('#iso-canvas canvas').hover();
+for (let turn = 0; turn < 3; turn += 1) {
+  const drawn = (await anna.evaluate(() => window.spare.three.stats())).frames;
+  await anna.mouse.wheel(0, 40);
+  await view3dWait('a turn of the 3D view draws a frame', (before) => window.spare.three.stats().frames > before, drawn);
+}
+const afterShown = await anna.evaluate(() => {
+  window.__feedsStop();
+  const { feeds, frames, noted } = window.spare.three.stats();
+  return { feeds, frames, noted, fedOn: window.__feedsSeen.map((frame) => frame.during.frames) };
+});
+check(
+  afterShown.fedOn.length === 1 && afterShown.feeds === hidden3d.feeds + 1 && afterShown.frames >= shownAgain.after.frames + 3 && !afterShown.noted,
+  `and no frame after it feeds again: ${afterShown.frames - shownAgain.after.frames} frames drawn since, the store fed on ${afterShown.fedOn.length} frame(s) in all (${JSON.stringify({ hidden: hidden3d, shown: shownAgain, since: afterShown })})`,
 );
 // A feeder that fails once does not lose the change: once that frame is over the change is still noted,
 // and the next frame the view draws feeds it (here a turn of the view asks for that frame without noting
