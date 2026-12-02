@@ -468,7 +468,7 @@ async fn a_point_or_a_split_line_is_removed_by_its_id() {
     let state = async || {
         let shape = ceiling_shape_of(&stack.record("C-1").await.recipe).unwrap();
         let edits = shape.edits().unwrap();
-        let ids = |ids: Vec<&Id>| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        let ids = |ids: Vec<&Id>| ids.iter().map(ToString::to_string).collect::<Vec<_>>();
         (
             ids(edits.points().iter().map(|p| &p.id).collect()),
             ids(edits.splits().iter().map(|s| &s.id).collect()),
