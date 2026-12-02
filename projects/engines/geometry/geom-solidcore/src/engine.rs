@@ -48,6 +48,22 @@
 //! Interim: this whole module answers the seam until the kernel's own engine does; the loft's
 //! rows until geom-sweep's ruled loft (chapter 13.6) writes them (`tests/interim.json`).
 //!
+//! Guarantees:
+//!
+//! - **The kernel's where the kernel answers.** Every operation the kernel's own exact parts can
+//!   answer (the prism, the flat-faced booleans, the volume, the section) goes to them; solidcore
+//!   answers only the rest (decision 32.70).
+//! - **Every answer is the kernel's body, checked.** A solid comes back as `geom-topo`'s rows,
+//!   passed by `geom-check` at its full level, or as an error; no solidcore type leaves.
+//! - **Unsupported is a value.** What no part answers yet is an error naming it, never a guess.
+//!
+//! Method: the engine seam of chapter 25 (`projects/engines/geometry/architecture/25-public-interface.md`)
+//! answered as decisions 32.70 and 32.91 assign each operation
+//! (`projects/engines/geometry/architecture/32-decisions.md`).
+//!
+//! Cost: each operation's part's own (solidcore's, `make.prism`'s, `geom-bool`'s), plus one
+//! conversion and one full check of each solid it returns.
+//!
 //! Not yet: a loft wall that is not flat is not made, a curved face is not meshed (solidcore-tess's planner works on solidcore's record of a
 //! body, and a body `geom-bool` made has none), and `subtract` returns a cut that leaves several
 //! pieces as one solid of as many shells (`subtract_pieces` returns each piece).
@@ -85,7 +101,7 @@ use crate::{Corner, Hole, Modeller, Solid};
 pub const ENGINE: &str = "geom-solidcore";
 
 /// solidcore's repository and the commit this crate pins (its Cargo.toml's `rev`).
-pub const SOLIDCORE: &str = "solidcore https://github.com/spareware-co-op/solidcore 1d8e14b46dedccbb03572956e7c708782fef1b8f";
+pub const SOLIDCORE: &str = "solidcore https://github.com/spareware-co-op/solidcore 3d0121e9b7226b4e21c155d9d5d75572168618d9";
 
 /// The operation path the engine's kernel calls run under.
 const PATH: [u8; 16] = *b"geom-solidcore-e";

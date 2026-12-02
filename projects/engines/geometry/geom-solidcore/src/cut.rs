@@ -34,6 +34,10 @@
 //! sections of every body kind (piece G389, chapter 18.4) take the operation over; the interim
 //! register (`tests/interim.json`) holds its row.
 //!
+//! Method: the exact sections of chapter 18.4 (`projects/engines/geometry/architecture/18-drawings.md`)
+//! over chapter 11's convex pieces (`projects/engines/geometry/architecture/11-booleans.md`), the
+//! kernel's own parts named above doing the cutting.
+//!
 //! Cost: `local_cuts` is O(n²) pairs of the solid's n convex pieces and the plane's one, and the
 //! join O(e log e) for the e edges of the cut.
 //!

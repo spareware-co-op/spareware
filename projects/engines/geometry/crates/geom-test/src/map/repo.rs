@@ -1,8 +1,9 @@
 //! The map on disk: reading a workspace's crates, and writing or checking the committed map.
 //!
 //! What it does: [`read`] lists the crate folders under `projects/engines/geometry/crates` of a
-//! workspace root, and the facade `engine-geometry` and its binding crates `engine-geometry-*`
-//! under `projects/engines/crates`, and reads each one's `Cargo.toml` and every `.rs` file under
+//! workspace root, the facade `engine-geometry` and its binding crates `engine-geometry-*`
+//! under `projects/engines/crates`, and geom-solidcore (`projects/engines/geometry/geom-solidcore`,
+//! its own workspace), and reads each one's `Cargo.toml` and every `.rs` file under
 //! its `src/` into an [`Input`], with every repository path the headers link to that exists.
 //! [`check`] builds the map and compares it with the committed `MAP.json`; [`write()`] builds it
 //! and writes `MAP.json` when its bytes differ. Both return every problem.
@@ -43,7 +44,7 @@ use crate::map::header::Header;
 use crate::map::links::{self, LinkKind};
 use crate::map::{
     CRATES_DIR, CrateInput, FACADE_DIR, Gap, Generated, Input, MAP_FILE, PENDING, Pending, Problem,
-    Registry, Rule, SourceFile, build, compare, is_facade,
+    Registry, Rule, SOLIDCORE_DIR, SourceFile, build, compare, is_facade,
 };
 
 /// The deepest folder under `src/` that is read.
@@ -259,6 +260,11 @@ pub fn read_with(root: &Path, pending: &[Pending]) -> Result<Input, MapError> {
     let mut crates = crates_in(root, CRATES_DIR, |_| true, &mut unreadable)?;
     if root.join(FACADE_DIR).is_dir() {
         crates.extend(crates_in(root, FACADE_DIR, is_facade, &mut unreadable)?);
+    }
+    if let Some((parent, name)) = SOLIDCORE_DIR.rsplit_once('/')
+        && root.join(SOLIDCORE_DIR).is_dir()
+    {
+        crates.extend(crates_in(root, parent, |n| n == name, &mut unreadable)?);
     }
     let mut linked: BTreeSet<String> = BTreeSet::new();
     for file in crates.iter().flat_map(|c| &c.files) {

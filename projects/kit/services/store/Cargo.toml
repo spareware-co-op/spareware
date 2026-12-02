@@ -14,6 +14,9 @@ object_store = { version = "=0.14.2", features = ["aws", "gcp"] }  # MIT OR Apac
 # Apache-2.0. Pinned to a commit because 0.4.0, the latest release, can't get past a dead TiKV: see
 # the lessons in src/lib.rs. Move back to a released version once one holds tikv/client-rust#562.
 tikv-client = { git = "https://github.com/tikv/client-rust", rev = "1b883bf144a8557938f6069682c61b4d39cf6bf2", default-features = false }
+# MIT. The version tikv-client uses, for the code of the error it gives a reply too large: see
+# `too_large` in src/lib.rs.
+tonic = { version = "=0.12.3", default-features = false }
 url = "=2.5.8"                     # MIT OR Apache-2.0
 
 [dev-dependencies]

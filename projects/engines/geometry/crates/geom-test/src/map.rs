@@ -96,6 +96,11 @@ pub const CRATES_DIR: &str = "projects/engines/geometry/crates";
 /// The folder holding the facade and its binding crates, beside the other shared engines.
 pub const FACADE_DIR: &str = "projects/engines/crates";
 
+/// geom-solidcore, the kernel's crate that runs solidcore behind its interface, in a workspace of
+/// its own outside [`CRATES_DIR`] (decision 32.70): mapped as a crate of the kernel's, so its
+/// headers and its provenance records reach `MAP.json`, `PROVENANCE.md` and `NOTICE`.
+pub const SOLIDCORE_DIR: &str = "projects/engines/geometry/geom-solidcore";
+
 /// The facade's name; its binding crates are named `engine-geometry-<binding>` (chapter 27).
 pub const FACADE: &str = "engine-geometry";
 
@@ -456,6 +461,10 @@ struct Dependency {
     name: String,
     /// The version requirement, if the manifest gives one.
     version: Option<String>,
+    /// For a crate taken from a git repository, the repository at the revision the manifest pins
+    /// (`<git>/tree/<rev>`), or the repository alone when it pins none; `None` for a crate from a
+    /// registry.
+    git: Option<String>,
 }
 
 /// What the map reads from a manifest besides its problems.
@@ -477,8 +486,8 @@ fn published(table: &toml::Table) -> Vec<Dependency> {
     let mut found: Vec<Dependency> = table
         .iter()
         .filter_map(|(key, entry)| {
-            let (name, version) = match entry {
-                toml::Value::String(version) => (key.clone(), Some(version.clone())),
+            let (name, version, git) = match entry {
+                toml::Value::String(version) => (key.clone(), Some(version.clone()), None),
                 toml::Value::Table(fields) => {
                     if fields.contains_key("path") {
                         return None;
@@ -491,11 +500,18 @@ fn published(table: &toml::Table) -> Vec<Dependency> {
                         .get("version")
                         .and_then(toml::Value::as_str)
                         .map(str::to_owned);
-                    (name, version)
+                    let git =
+                        fields.get("git").and_then(toml::Value::as_str).map(|url| {
+                            match fields.get("rev").and_then(toml::Value::as_str) {
+                                Some(rev) => format!("{}/tree/{rev}", url.trim_end_matches('/')),
+                                None => url.to_owned(),
+                            }
+                        });
+                    (name, version, git)
                 }
-                _ => (key.clone(), None),
+                _ => (key.clone(), None, None),
             };
-            Some(Dependency { name, version })
+            Some(Dependency { name, version, git })
         })
         .collect();
     found.sort_by(|a, b| a.name.cmp(&b.name));
@@ -904,9 +920,10 @@ fn depend_values(
             let exact = dep.version.as_deref().filter(|v| {
                 v.split('.').count() == 3 && v.chars().all(|c| c.is_ascii_digit() || c == '.')
             });
-            let link = match exact {
-                Some(v) => format!("https://crates.io/crates/{}/{v}", dep.name),
-                None => format!("https://crates.io/crates/{}", dep.name),
+            let link = match (&dep.git, exact) {
+                (Some(git), _) => git.clone(),
+                (None, Some(v)) => format!("https://crates.io/crates/{}/{v}", dep.name),
+                (None, None) => format!("https://crates.io/crates/{}", dep.name),
             };
             object([
                 ("licence", Value::from(licence.unwrap_or_default())),
@@ -1462,8 +1479,32 @@ mod tests {
             manifest.dependencies,
             [Dependency {
                 name: "libm".into(),
-                version: Some("0.2.16".into())
+                version: Some("0.2.16".into()),
+                git: None,
             }]
+        );
+        // A crate taken from git is linked to its repository at the revision pinned, or to the
+        // repository alone when no revision is pinned.
+        let (manifest, problems) = read(
+            "[package]\nname = 'geom-x'\nlicense = 'Apache-2.0'\n[dependencies]\n\
+             a = { git = \"https://example.org/a/\", rev = \"0123abc\" }\n\
+             b = { git = \"https://example.org/b\" }\n",
+        );
+        assert_eq!(problems, []);
+        assert_eq!(
+            manifest.dependencies,
+            [
+                Dependency {
+                    name: "a".into(),
+                    version: None,
+                    git: Some("https://example.org/a/tree/0123abc".into()),
+                },
+                Dependency {
+                    name: "b".into(),
+                    version: None,
+                    git: Some("https://example.org/b".into()),
+                }
+            ]
         );
         // A manifest cargo could not read is a problem, not a partial reading.
         let (manifest, problems) = read("[package]\nname = \"geom-x\n");
