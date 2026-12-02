@@ -571,3 +571,80 @@ async fn a_page_is_cut_at_its_limit_across_tikvs_own_pages() {
         .unwrap();
     assert_eq!(rest.len(), 452);
 }
+
+/// Puts `count` copies of `value` at the log rows 1 to `count` of `scope`, 500 a transaction.
+async fn put_rows(store: &Tikv, scope: &Scope, count: u64, value: &[u8]) {
+    for chunk in (1..=count).collect::<Vec<_>>().chunks(500) {
+        let mut txn = store.begin().await.unwrap();
+        for n in chunk {
+            txn.put(scope.log(*n), value.to_vec()).await.unwrap();
+        }
+        txn.commit().await.unwrap();
+    }
+}
+
+/// Takes the log rows 1 to `count` of `scope` out again, 500 a transaction, so the backup that the
+/// acceptance checklist makes of the whole store after these tests stays small.
+async fn delete_rows(store: &Tikv, scope: &Scope, count: u64) {
+    for chunk in (1..=count).collect::<Vec<_>>().chunks(500) {
+        let mut txn = store.begin().await.unwrap();
+        for n in chunk {
+            txn.delete(scope.log(*n)).await.unwrap();
+        }
+        txn.commit().await.unwrap();
+    }
+}
+
+/// A page of 2,048 pairs of 4 KiB each is 8 MiB, twice the client's limit on one reply of TiKV's.
+/// Such a range is read whole, in order, by a snapshot and by a transaction alike, a page of it is
+/// cut at its limit, and a backup's scan of every key reads it (issue #1473: a backup met a page of
+/// 4.6 MB and failed).
+#[tokio::test]
+#[ignore = "needs a running TiKV"]
+async fn a_range_of_rows_too_large_for_one_reply_is_read_whole() {
+    const ROWS: u64 = 3000;
+    let store = tikv().await;
+    let scope = fresh("large-rows");
+    let value: Vec<u8> = (0..4096_u32).map(|n| (n % 251) as u8).collect();
+    put_rows(&store, &scope, ROWS, &value).await;
+    let (from, to) = (scope.log(1), scope.log(ROWS + 1));
+
+    let mut snapshot = store.snapshot().await.unwrap();
+    let rows = snapshot.scan(&list::log(&scope)).await.unwrap();
+    assert_eq!(rows.len() as u64, ROWS);
+    assert!(
+        rows.windows(2).all(|pair| pair[0].0 < pair[1].0),
+        "in order"
+    );
+    assert!(rows.iter().all(|pair| pair.1 == value), "each value whole");
+    assert_eq!(rows.last().unwrap().0, scope.log(ROWS));
+    let page = snapshot.scan_page(&from, &to, 2100).await.unwrap();
+    assert_eq!(page.len(), 2100);
+    assert_eq!(page.last().unwrap().0, scope.log(2100));
+
+    let mut txn = store.begin().await.unwrap();
+    let rows = txn.scan_between(&from, &to).await.unwrap();
+    assert_eq!(rows.len() as u64, ROWS);
+    assert_eq!(rows.last().unwrap().0, scope.log(ROWS));
+    txn.rollback().await.unwrap();
+
+    delete_rows(&store, &scope, ROWS).await;
+}
+
+/// One pair over the client's limit on a reply cannot be read in any page: its scan is an error,
+/// not a page with that pair left out.
+#[tokio::test]
+#[ignore = "needs a running TiKV"]
+async fn a_pair_too_large_for_one_reply_is_an_error_not_a_short_page() {
+    let store = tikv().await;
+    let scope = fresh("one-large-row");
+    put_rows(&store, &scope, 1, &vec![7_u8; 4_300_000]).await;
+    let mut snapshot = store.snapshot().await.unwrap();
+    let read = snapshot.scan(&list::log(&scope)).await;
+    delete_rows(&store, &scope, 1).await;
+    assert!(
+        matches!(read, Err(StoreError::Unavailable(_))),
+        "{:?}",
+        read.map(|rows| rows.len())
+    );
+}

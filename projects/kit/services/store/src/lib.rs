@@ -44,6 +44,8 @@ use tikv_client::{
 };
 use url::Url;
 
+/// The most pairs a page of a range asks TiKV for. A page too large for one reply is asked for
+/// again in halves: see [`too_large`].
 const PAGE: u32 = 2048;
 
 /// How long a snapshot's read waits for TiKV to answer, for a region with no leader and for a
@@ -111,6 +113,21 @@ fn stopped_at_a_lock(error: &Error) -> bool {
     }
 }
 
+/// TiKV's reply was over the client's limit on one message, 4 MiB
+/// (`DEFAULT_GRPC_MAX_DECODING_MESSAGE_SIZE` in `tikv-client`), which gRPC reports as
+/// `OutOfRange` ("decoded message length too large"). A page of [`PAGE`] pairs passes it when
+/// they average over 2 KiB. A backup's scan of every key passed it after the two-browser test's
+/// last section on the kernel engine, whose rows are larger: a page of 4.29 MB, where the default
+/// engine's largest page was 2.34 MB (issue #1473). Any scan of a large range of large rows would
+/// have. `range` then asks for that page again in halves.
+///
+/// The limit stays as it is: whatever it were raised to, a page of large enough rows would pass
+/// it again, and smaller pages read the same pairs in a few more round trips. A single pair over
+/// it is still an error, as TiKV cannot send it in one reply.
+fn too_large(error: &Error) -> bool {
+    matches!(error, Error::GrpcAPI(status) if status.code() == tonic::Code::OutOfRange)
+}
+
 /// Sorts TiKV's errors into the three cases that call for different handling.
 fn classify(error: Error) -> StoreError {
     match &error {
@@ -148,7 +165,8 @@ macro_rules! reader {
         impl $name {
             /// Every pair in a range, or the first `limit` of them, a page at a time. A page given
             /// up at another writer's lock is read again, for [`LOCK_WAIT`] in all for the whole
-            /// range.
+            /// range. A page too large for one reply (see [`too_large`]) is read again as half as
+            /// many pairs, down to one, and the rest of the range in pages of that size.
             async fn range(
                 &mut self,
                 mut from: Vec<u8>,
@@ -156,17 +174,22 @@ macro_rules! reader {
                 limit: usize,
             ) -> Result<Vec<Pair>, StoreError> {
                 let mut pairs = Vec::new();
+                let mut page = PAGE;
                 let began = Instant::now();
                 loop {
                     let want = u32::try_from(limit.saturating_sub(pairs.len()))
-                        .unwrap_or(PAGE)
-                        .min(PAGE);
+                        .unwrap_or(page)
+                        .min(page);
                     if want == 0 {
                         return Ok(pairs);
                     }
                     let rows = match self.0.scan(from.clone()..to.clone(), want).await {
                         Ok(rows) => rows,
                         Err(error) if stopped_at_a_lock(&error) && began.elapsed() < LOCK_WAIT => {
+                            continue;
+                        }
+                        Err(error) if too_large(&error) && want > 1 => {
+                            page = want / 2;
                             continue;
                         }
                         Err(error) => return Err(classify(error)),
@@ -361,5 +384,25 @@ impl FileStore for Files {
             .into_iter()
             .map(|object| object.location.to_string())
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Error, too_large};
+    use tonic::Status;
+
+    /// Only a reply over the client's limit is asked for again in smaller pages: a smaller page
+    /// fares no better against a TiKV that is down or a request it refuses.
+    #[test]
+    fn only_a_reply_over_the_limit_is_too_large() {
+        let over = "Error, decoded message length too large: found 4823449 bytes, the limit is: \
+                    4194304 bytes";
+        assert!(too_large(&Error::GrpcAPI(Status::out_of_range(over))));
+        assert!(!too_large(&Error::GrpcAPI(Status::unavailable("down"))));
+        assert!(!too_large(&Error::GrpcAPI(Status::resource_exhausted(
+            "limit"
+        ))));
+        assert!(!too_large(&Error::StringError(over.to_owned())));
     }
 }
