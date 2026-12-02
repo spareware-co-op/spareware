@@ -161,6 +161,15 @@ fn sloped_glazing_is_filled_as_a_roof_of_panels_and_mullions() {
         parts[20].outline,
         [[1475, 40], [1525, 40], [1525, 800], [1475, 800]]
     );
+    // Each part is its pieces' prisms, in order, and together they are the whole mesh: a panel is
+    // one box, 12 triangles.
+    let mut next = 0;
+    for part in parts {
+        assert_eq!(part.triangles[0], next);
+        next += part.triangles[1];
+    }
+    assert_eq!(parts[0].triangles[1], 12);
+    assert_eq!(next as usize, built.displays[0].mesh.indices.len() / 3);
     // The same recipe, the same bytes.
     assert_eq!(glazing::filled(&recipe, &ty).unwrap(), filled);
 }

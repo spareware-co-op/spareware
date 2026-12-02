@@ -96,6 +96,7 @@ use construct_levels::{Length, Tie, base_of, write_base, write_top};
 use construct_materials::MaterialId;
 use construct_model::element::{Element, Placement};
 use construct_model::geometry::Recipe;
+use construct_model::keys;
 use construct_params::{Angle, Definition, Holder, Kind, Value};
 use construct_regen::hosting as placing;
 use construct_regen::levels as shape_levels;
@@ -663,7 +664,8 @@ async fn buildable_in<T: Txn>(
 }
 
 /// The curtain systems of `document` hosted on a wall of `hosts` (on any wall for `None`), each
-/// with its record's content ID, in the order of their IDs.
+/// with its record's content ID, in the order of their IDs: every current record read, so none
+/// is missed (what a tie writes to).
 pub(crate) async fn systems_on<T: Txn>(
     txn: &mut T,
     project: &Id,
@@ -672,22 +674,54 @@ pub(crate) async fn systems_on<T: Txn>(
 ) -> Result<Vec<(Element, Id)>, StoreError> {
     let mut found = Vec::new();
     for (_, (hash, record)) in records::read_document(txn, project, document).await? {
-        if !construct_curtain::is_system(&record.recipe) {
-            continue;
-        }
-        let Ok(Some(hosting)) = placing::read(&record) else {
-            continue;
-        };
-        if hosts.is_none_or(|hosts| hosts.contains(hosting.host())) {
+        if system_on(&record, hosts) {
             found.push((record, hash));
         }
     }
     Ok(found)
 }
 
+/// [`systems_on`] among the curtains the regenerator lists by kind (`Place::Kind` "curtain"),
+/// each read as it is now by its pointer: what a change to walls or levels checks, so that it
+/// reads the model's curtains and not every record (construct-api's `replay_work` holds drawing
+/// a wall to that). A system made by an entry the regenerator has not reached yet is not listed
+/// there; it is checked when it is built, where a face with no room for it fails by name.
+async fn listed_systems_on<T: Txn>(
+    txn: &mut T,
+    project: &Id,
+    document: &Id,
+    hosts: Option<&[Id]>,
+) -> Result<Vec<Element>, StoreError> {
+    let Ok(kind) = Id::parse(CURTAIN_KIND) else {
+        return Ok(Vec::new());
+    };
+    let mut found = Vec::new();
+    for (key, _) in txn
+        .scan(&keys::list::kind(project, document, &kind))
+        .await?
+    {
+        let Some(keys::Place::Kind { element, .. }) = keys::Place::parse(&key) else {
+            continue;
+        };
+        let now = records::read_element(txn, project, document, &element).await?;
+        if let Some((_, record)) = now.filter(|(_, record)| system_on(record, hosts)) {
+            found.push(record);
+        }
+    }
+    Ok(found)
+}
+
+/// Whether `record` is a curtain system hosted on a wall of `hosts` (on any wall for `None`).
+fn system_on(record: &Element, hosts: Option<&[Id]>) -> bool {
+    construct_curtain::is_system(&record.recipe)
+        && matches!(placing::read(record), Ok(Some(hosting))
+            if hosts.is_none_or(|hosts| hosts.contains(hosting.host())))
+}
+
 /// Refuses a change to walls, written in the staged transaction, that would leave a curtain system
 /// on one of `hosts` (on any wall for `None`) that does not build, naming the system: each is
-/// seated and built as the builders take it now (CON-A4-F6-P2). The inner error is the refusal.
+/// seated and built as the builders take it now (CON-A4-F6-P2), found among the curtains the
+/// regenerator lists ([`listed_systems_on`]). The inner error is the refusal.
 ///
 /// # Errors
 /// A store error.
@@ -697,7 +731,7 @@ pub(crate) async fn systems_still_build<T: Txn>(
     document: &Id,
     hosts: Option<&[Id]>,
 ) -> Result<Result<(), String>, StoreError> {
-    for (system, _) in systems_on(txn, project, document, hosts).await? {
+    for system in listed_systems_on(txn, project, document, hosts).await? {
         if let Err(refusal) = buildable_in(txn, project, document, &system).await? {
             return Ok(Err(format!("Curtain system {refusal}")));
         }

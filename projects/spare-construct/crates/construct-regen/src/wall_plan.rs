@@ -832,6 +832,48 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// A joined face runs from the first to the last corner of the joined outline within a step
+    /// of the face's line, along it: the corners in any order, the first listed of two level
+    /// along it kept, a corner a step off counted, and the bare face where one corner or none
+    /// lies on it.
+    #[test]
+    fn a_joined_face_runs_between_the_outlines_corners_on_it() {
+        let face = |outline: Vec<[i64; 2]>| {
+            let wall = Layered {
+                plan: Plan::new([0, 0], [1000, 0]).unwrap(),
+                height: 10,
+                layers: Vec::new(),
+                joined: Some(Joints {
+                    layers: Vec::new(),
+                    outline,
+                }),
+                wrap: None,
+            };
+            // 100 steps right of a line along +x: y = -100.
+            wall.joined_face(100).unwrap()
+        };
+        let (start, end) = ([-50, -100], [1100, -100]);
+        // The last corner along it listed first.
+        assert_eq!(
+            face(vec![end, [1100, 100], [-50, 100], start]),
+            [start, end]
+        );
+        // Two corners level along it at each end: the first listed of each.
+        assert_eq!(
+            face(vec![start, [-50, -101], end, [1100, -99]]),
+            [start, end]
+        );
+        // A corner a step off the line is on it.
+        assert_eq!(
+            face(vec![start, [1100, -99], [1100, 100]]),
+            [start, [1100, -99]]
+        );
+        // One corner on it, or none: the bare face.
+        let bare = [[0, -100], [1000, -100]];
+        assert_eq!(face(vec![[500, -100], [1000, 100], [0, 100]]), bare);
+        assert_eq!(face(vec![[0, 100], [1000, 100]]), bare);
+    }
+
     /// A 3-4-5 wall's faces are exact: the offsets are whole steps.
     #[test]
     fn a_face_of_a_wall_on_whole_ratios_is_exact() {

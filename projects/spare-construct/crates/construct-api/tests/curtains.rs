@@ -663,6 +663,8 @@ async fn curtain_walls_refuse_in_words() {
             "top tied to a level or a height",
         ),
         ("curtain.draw", draw("CW-1", GRID, "6 m"), "already exists"),
+        // 30 mm long: its 50 mm border mullions leave no room, as the builders lay it out.
+        ("curtain.draw", draw("CW-2", GRID, "30 mm"), "no room"),
         (
             "curtain.grid.add",
             on(json!({ "direction": "vertical", "at": "6 m" })),
@@ -1019,6 +1021,9 @@ async fn a_wall_change_that_leaves_a_curtain_system_no_room_is_refused() {
         .edit("level.tie", json!({ "element": "W-1", "level": "L-0" }))
         .await
         .unwrap();
+    // A wall edit checks the systems the regenerator lists, as the server's keeper has them
+    // listed after each entry.
+    stack.regen.catch_up(&i("p")).await.unwrap();
     let before = stack.rows("piece").await;
     let refused = stack
         .edit("level.top", json!({ "element": "W-1", "level": "L-1" }))
