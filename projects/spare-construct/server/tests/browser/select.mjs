@@ -1,37 +1,57 @@
-// Which sections of the two-browser test a change runs, and in which jobs, for the workflow
-// (construct-server.yml's job `sections-plan`).
+// Which sections of the two-browser test a change runs, for the workflow (construct-server.yml's
+// job `sections-plan`).
 //
-//   node select.mjs --base <commit> --changed <file> [--states <folder>] [--every]
-//     --base     the commit the change is measured from: where a pull request left main, or on main
-//                the commit whose saved states the run starts from
-//     --changed  a file of the paths the change touches, from the repository's root, one a line
-//     --states   the folder of saved states the jobs start from (sections.mjs names them)
-//     --every    every section, in one run from the seed (the states made anew)
-// It prints the jobs as JSON, [{ start, stop, sections }], each a run from the section `start`
-// through the section `stop` (START_AT and STOP_AT), and on stderr why each section was chosen.
+//   node select.mjs --base <commit> --changed <file> --metadata <file> [--states <folder>]
+//   node select.mjs --every
+//   node select.mjs --state-names
+//     --base         the commit the change is measured from: the one the saved states were made at
+//     --changed      a file of the paths the change touches, from the repository's root, one a line
+//     --metadata     `cargo metadata --no-deps --format-version 1` of each Rust workspace, one a
+//                    line, the repository's root workspace first (browser-sections-plan.sh writes
+//                    it): the crates, and the crates each depends on
+//     --states       the folder of saved states the run starts from (sections.mjs names them)
+//     --every        every section, from the seed (the states made anew)
+//     --state-names  the names of every state the test can start from now, one a line (the states
+//                    of sections no longer in the test are pruned by these)
+// It prints the jobs as JSON, at most one: [{ start, first, sections, state }], a run from the
+// section `start` (on the state saved after the section before it, named `state`, or on the seed,
+// null) to the end of the test, where `first` is the first section the change reaches. On stderr it
+// says why each section was chosen.
 //
 // A section is chosen when the change
-//   - changes its own text in two_browsers.mjs (from its heading to the next), or a top-level name
-//     it uses that another section declares (a helper written in an earlier section), or
-//   - touches a path its "// Covers:" lines name (two_browsers.mjs says how), or
-//   - touches the stack, STACK below, which every section runs on: the test's prelude (its text
-//     before the first section) and its runners, the scripts and settings that start the server, the
-//     workflow, and the server's and the page's core. A change to the stack chooses every section.
-// A change that touches none of these chooses no section, and no browser runs.
+//   - changes its own text in two_browsers.mjs (from its heading to the next), or it is new, or the
+//     section before it is another than it was (one was added, removed or moved), or
+//   - changes a top-level name the section uses (a helper declared in another section, in the test
+//     before or after the change, or a helper that calls one, at any depth), or
+//   - touches a path its "// Covers:" lines name, or a Rust crate that path is in, or a crate that
+//     depends on that one (from cargo metadata), or a file a crate compiles in (include_str! or
+//     include_bytes!), counted as a change to that crate.
+// Every section is chosen when the change touches the stack, STACK below, which every section runs
+// on (the test's prelude and runners, what starts the server and makes its first data, the
+// workflow, the server, and the page's core), or a crate that reaches a crate any STACK path is in
+// (as the server's own crate is, every crate built into the server reaches it), or a path the
+// workflow runs for that nothing here names: code no section claims runs every section, never none.
+// Words and tests (NO_SECTION) run none.
 //
-// A chosen section runs alone (START_AT and ONLY) on the state saved after the section before it.
-// When that state is not among the saved ones (a section added before it, or no states saved yet)
-// its job starts at the nearest section before it whose state before it is saved, or at the first
-// section, on the seed, and runs through it.
+// The chosen sections run in one process, from the first of them to the end of the test, so what a
+// section changes reaches every section after it. A run could stop early once a section hands on
+// the same state as the saved one; that needs the server's rows compared with ids and times made
+// alike, which is not done, so a run always goes on to the end.
+//
+// Packages: acorn (MIT) reads the test; yaml (ISC) reads the workflow's paths; picomatch (MIT)
+// matches them. All pinned in package.json.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'acorn';
+import picomatch from 'picomatch';
+import YAML from 'yaml';
 import { heading, stateName } from './sections.mjs';
 
-const CONSTRUCT = 'projects/spare-construct/';
-const TEST = `${CONSTRUCT}server/tests/browser/two_browsers.mjs`;
+export const CONSTRUCT = 'projects/spare-construct/';
+export const TEST = `${CONSTRUCT}server/tests/browser/two_browsers.mjs`;
+const WORKFLOW = '.github/workflows/construct-server.yml';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '../../../../..');
 
@@ -39,15 +59,15 @@ const root = path.resolve(here, '../../../../..');
 // leading '/' is from the repository's root; a trailing '/' is a folder).
 export const STACK = [
   // the test's runners and packages (its prelude is read from the test itself)
-  'server/tests/browser/sections.mjs',
-  'server/tests/browser/select.mjs',
-  'server/tests/browser/package.json',
-  'server/tests/browser/package-lock.json',
-  // what starts the stack for it, and the workflow that runs it
+  'server/tests/browser/',
+  // what starts the stack for it, the data it starts from, and the workflow that runs it
   'server/scripts/',
   'server/config/',
+  'server/src/seed.rs',
+  'server/examples/',
+  'server/build.rs',
   '/.github/workflows/construct-server.yml',
-  // the server, one program every section talks to (the parts only some sections use: SERVER_OWN)
+  // the server, one program every section talks to
   'server/src/',
   'server/Cargo.toml',
   'server/Cargo.lock',
@@ -73,63 +93,38 @@ export const STACK = [
   'crates/construct-transport/',
   'crates/construct-shapes/',
   'crates/construct-wasm/',
-  'crates/construct-api/Cargo.toml',
-  'crates/construct-api/src/lib.rs',
-  'crates/construct-api/src/error.rs',
-  'crates/construct-api/src/schema.rs',
-  'crates/construct-api/src/transport/',
-  'crates/construct-api/src/cloud/mod.rs',
-  'crates/construct-api/src/cloud/commands.rs',
-  'crates/construct-api/src/cloud/transaction.rs',
-  'crates/construct-api/src/cloud/elements.rs',
-  'crates/construct-api/src/cloud/tool.rs',
-  'crates/construct-api/src/cloud/access.rs',
-  'crates/construct-api/src/cloud/undo.rs',
-  'crates/construct-api/src/cloud/loading.rs',
-  'crates/construct-api/src/cloud/directory.rs',
-  'crates/construct-regen/Cargo.toml',
-  'crates/construct-regen/src/lib.rs',
-  'crates/construct-regen/src/regenerator.rs',
-  'crates/construct-regen/src/read_memo.rs',
-  'crates/construct-regen/src/display_index.rs',
-  'crates/construct-regen/src/flat.rs',
-  'crates/construct-regen/src/turns.rs',
-  'crates/construct-regen/src/stand_in.rs',
-  'crates/construct-regen/src/kernel.rs',
-  'crates/construct-regen/src/kernel/',
+  'crates/construct-api/',
+  'crates/construct-regen/',
   '/projects/engines/',
   '/projects/kit/crates/kit-core/',
   '/projects/kit/crates/kit-ops/',
   '/projects/kit/crates/kit-store/',
   '/projects/kit/crates/kit-sync/',
-  '/projects/kit/services/store/',
-  '/projects/kit/services/accounts/',
-  '/projects/kit/services/Cargo.toml',
-  '/projects/kit/services/Cargo.lock',
+  '/projects/kit/services/',
   '/Cargo.lock',
 ];
-// Parts of the server and the page's core that only some sections use: those name them in their
+// Parts of the page's core that only some sections use (the 3D view): those name them in their
 // Covers lines, and a change to them is not a change to the stack.
-export const SERVER_OWN = [
-  'server/src/plan.rs',
-  'server/src/section.rs',
-  'server/src/fills.rs',
-  'server/src/fonts.rs',
-  'server/src/report.rs',
-  'server/src/replay.rs',
-  'server/src/ifc_export.rs',
-  'server/src/scene_cells.rs',
-  'server/src/scene_display.rs',
-  'server/src/scene_displays.rs',
-  'server/src/scene_occupied.rs',
-  'app/core/view3d/',
-  'app/core/viewport3d.js',
+export const SERVER_OWN = ['app/core/view3d/', 'app/core/viewport3d.js'];
+// Words for people, and tests that build nothing the server or the page runs: a change to these
+// alone runs no section. Globs from the repository's root. The test's own tests (select.test.mjs)
+// are here: a change to them is run by the plan job, which runs them first.
+export const NO_SECTION = [
+  '**/*.md',
+  'projects/spare-construct/notes/**',
+  'projects/**/tests/*.rs',
+  'projects/**/tests/**/*.rs',
+  'projects/**/benches/**',
+  `${CONSTRUCT}server/tests/browser/select.test.mjs`,
 ];
 
 const fromRoot = (p) => (p.startsWith('/') ? p.slice(1) : `${CONSTRUCT}${p}`);
-const touches = (changed, p) => {
+const under = (file, at) => (at.endsWith('/') ? file.startsWith(at) : file === at);
+const touches = (changed, p) => under(changed, fromRoot(p));
+// Whether a path written as a Covers or STACK line holds anything of a crate's folder.
+const reaches = (p, crateDir) => {
   const at = fromRoot(p);
-  return at.endsWith('/') ? changed.startsWith(at) : changed === at;
+  return at.endsWith('/') ? crateDir.startsWith(at) || at.startsWith(crateDir) : at.startsWith(crateDir);
 };
 
 function names(pattern, into = []) {
@@ -192,56 +187,178 @@ export function read(source) {
 
 const mentions = (text, name) => new RegExp(`(?<![\\w$.])${name.replace(/\$/g, '\\$')}(?![\\w$])`).test(text);
 
-export function choose(base, head, changed) {
+// The Covers paths that name nothing in the repository (a file moved or renamed since).
+export function missingCovers(sections, exists) {
+  const missing = [];
+  for (const s of sections) for (const p of s.covers) if (!exists(fromRoot(p))) missing.push(`${s.label}: ${p}`);
+  return missing;
+}
+
+// The crates of `cargo metadata --no-deps` (one workspace's a line, the repository's root workspace
+// first), as [{ name, dir, deps: [dir] }] with folders from the repository's root: the crates a crate
+// builds with (its dependencies with a path, its build-dependencies too, not its dev-dependencies).
+export function cratesFromMetadata(lines) {
+  const metas = lines.filter((l) => l.trim()).map((l) => JSON.parse(l));
+  if (!metas.length) throw new Error('FAILED: no cargo metadata');
+  const base = metas[0].workspace_root.split(path.sep).join('/').replace(/\/?$/, '/');
+  const rel = (p) => {
+    const at = p.split(path.sep).join('/');
+    if (!at.startsWith(base)) throw new Error(`FAILED: ${at} is outside the repository (${base})`);
+    return at.slice(base.length).replace(/\/?$/, '/');
+  };
+  const crates = new Map();
+  for (const meta of metas) {
+    for (const p of meta.packages) {
+      const dir = rel(path.posix.dirname(p.manifest_path.split(path.sep).join('/')));
+      const deps = [...new Set(p.dependencies.filter((d) => d.path && d.kind !== 'dev').map((d) => rel(d.path)))];
+      crates.set(dir, { name: p.name, dir, deps });
+    }
+  }
+  return [...crates.values()];
+}
+
+// The files each crate compiles in from outside its own .rs files (include_str! and include_bytes!
+// with a path written out), as { file: [crate folder] }, from the repository's root. Tests and
+// benches are left out, as they build nothing the server runs.
+export function includedFiles(crates, list, readText) {
+  const found = {};
+  const macro = /include_(?:str|bytes)!\(\s*"([^"]+)"\s*\)/g;
+  for (const c of crates) {
+    for (const file of list(c.dir)) {
+      if (!file.endsWith('.rs') || /\/(tests|benches)\//.test(file.slice(c.dir.length - 1))) continue;
+      for (const m of readText(file).matchAll(macro)) {
+        const target = path.posix.normalize(path.posix.join(path.posix.dirname(file), m[1]));
+        (found[target] ??= []).includes(c.dir) || found[target].push(c.dir);
+      }
+    }
+  }
+  return found;
+}
+
+// The crates a change to `file` reaches: the crate it is in (the deepest crate folder holding it),
+// the crates that compile it in, and every crate that depends on any of those, at any depth.
+export function cratesReached(file, crates, included = {}) {
+  const start = new Set(included[file] ?? []);
+  const holding = crates.filter((c) => file.startsWith(c.dir)).sort((a, b) => b.dir.length - a.dir.length)[0];
+  if (holding) start.add(holding.dir);
+  const reached = new Set(start);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const c of crates) {
+      if (!reached.has(c.dir) && c.deps.some((d) => reached.has(d))) {
+        reached.add(c.dir);
+        grew = true;
+      }
+    }
+  }
+  return [...reached];
+}
+
+// The workflow's own paths (on: pull_request: paths), as one matcher: a path outside them is not
+// this workflow's, and chooses nothing here.
+export function workflowPaths(text) {
+  const paths = YAML.parse(text)?.on?.pull_request?.paths;
+  if (!Array.isArray(paths) || !paths.length) throw new Error(`FAILED: ${WORKFLOW} names no paths under on.pull_request`);
+  return picomatch(paths, { dot: true });
+}
+
+// The chosen sections, each with the reasons, as a Map from its index. `context` holds the crates
+// ([{ dir, deps }]), the files crates compile in ({ file: [dir] }) and the workflow's paths (a
+// matcher): see the header for the rules.
+export function choose(base, head, changed, context = {}) {
+  const { crates = [], included = {}, inWorkflow = () => true } = context;
   const why = new Map();
   const add = (s, words) => {
     if (!why.has(s.index)) why.set(s.index, []);
-    why.get(s.index).push(words);
+    if (!why.get(s.index).includes(words)) why.get(s.index).push(words);
   };
-  const stackHit = changed.filter((c) => STACK.some((p) => touches(c, p)) && !SERVER_OWN.some((p) => touches(c, p)));
-  if (base && base.prelude !== head.prelude) stackHit.push(`${TEST} (its prelude)`);
+  const all = [];
+  const noSection = picomatch(NO_SECTION, { dot: true });
+  const stackCrates = new Set();
+  for (const c of crates) if (STACK.some((p) => reaches(p, c.dir))) stackCrates.add(c.dir);
+  const byPath = new Map();
+  for (const file of changed) {
+    if (file === TEST || !inWorkflow(file) || noSection(file)) continue;
+    if (STACK.some((p) => touches(file, p)) && !SERVER_OWN.some((p) => touches(file, p))) {
+      all.push(file);
+      continue;
+    }
+    const reached = cratesReached(file, crates, included);
+    const stackHit = reached.find((dir) => stackCrates.has(dir));
+    if (stackHit) {
+      all.push(`${file} (in ${stackHit} or a crate it is built into)`);
+      continue;
+    }
+    const claimed = head.sections.filter(
+      (s) => s.covers.some((p) => touches(file, p)) || s.covers.some((p) => reached.some((dir) => reaches(p, dir))),
+    );
+    if (!claimed.length) all.push(`${file} (no section's Covers names it)`);
+    else byPath.set(file, claimed);
+  }
+  if (base && base.prelude !== head.prelude) all.push(`${TEST} (its prelude)`);
+  if (all.length) {
+    for (const s of head.sections) add(s, `every section: ${all.slice(0, 3).join(', ')}${all.length > 3 ? ', ...' : ''}`);
+  }
+  for (const [file, claimed] of byPath) for (const s of claimed) add(s, `it covers ${file}`);
+
   const was = new Map((base?.sections ?? []).map((s) => [s.label, s]));
-  // Top-level names whose declaration is new or changed, by the section that declares them now.
-  const baseNames = new Map();
-  for (const s of base?.sections ?? []) for (const [n, t] of s.declares) baseNames.set(n, t);
-  const changedNames = [];
-  for (const s of head.sections) for (const [n, t] of s.declares) if (baseNames.get(n) !== t) changedNames.push({ name: n, in: s.index });
+  const before = (sections, s) => sections[sections.indexOf(s) - 1]?.label ?? null;
+  // Top-level names whose declaration is new, removed or changed, in the test before or after the
+  // change, and every name whose declaration uses one of those, at any depth.
+  const declared = (sections) => {
+    const found = new Map();
+    for (const s of sections) for (const [n, t] of s.declares) found.set(n, t);
+    return found;
+  };
+  const baseNames = declared(base?.sections ?? []);
+  const headNames = declared(head.sections);
+  const changedNames = new Set();
+  for (const n of new Set([...baseNames.keys(), ...headNames.keys()])) if (baseNames.get(n) !== headNames.get(n)) changedNames.add(n);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const [n, t] of [...headNames, ...baseNames]) {
+      if (!changedNames.has(n) && [...changedNames].some((m) => mentions(t, m))) {
+        changedNames.add(n);
+        grew = true;
+      }
+    }
+  }
   for (const s of head.sections) {
-    if (stackHit.length) add(s, `the stack (${stackHit.slice(0, 3).join(', ')}${stackHit.length > 3 ? ', ...' : ''})`);
-    const before = was.get(s.label);
-    if (!before) add(s, 'it is new, or its label is');
-    else if (before.text !== s.text) add(s, 'its text changed');
-    const used = changedNames.filter((n) => n.in !== s.index && mentions(s.text, n.name)).map((n) => n.name);
+    const old = was.get(s.label);
+    if (!old) add(s, 'it is new, or its label is');
+    else {
+      if (old.text !== s.text) add(s, 'its text changed');
+      if (before(base.sections, old) !== before(head.sections, s)) add(s, 'the section before it is another (one was added, removed or moved)');
+    }
+    const used = [...changedNames].filter((n) => !s.declares.has(n) && mentions(s.text, n));
     if (used.length) add(s, `it uses ${used.slice(0, 4).join(', ')}${used.length > 4 ? ', ...' : ''}, which changed`);
-    const covered = changed.filter((c) => s.covers.some((p) => touches(c, p)));
-    if (covered.length) add(s, `it covers ${covered.slice(0, 3).join(', ')}${covered.length > 3 ? ', ...' : ''}`);
   }
   return why;
 }
 
-// The jobs that run the chosen sections: each alone on its saved state, or from the nearest section
-// whose state before it is saved, through it.
+// The one job that runs the chosen sections: from the first of them to the end of the test, started
+// on the state saved after the section before it, or, when that state is not saved (a section
+// added before it, or no states saved yet), from the nearest section before it whose state before
+// it is saved, or from the first section, on the seed.
 export function jobs(sections, chosen, saved) {
+  const picked = [...chosen].sort((a, b) => a - b);
+  if (!picked.length) return [];
   const hasState = (i) => i === 0 || saved(stateName(sections[i - 1].label));
-  const ranges = [];
-  for (const i of [...chosen].sort((a, b) => a - b)) {
-    let start = i;
-    while (!hasState(start)) start -= 1;
-    ranges.push([start, i]);
-  }
-  // Ranges that overlap run as one, so no section runs twice.
-  const merged = [];
-  for (const [a, b] of ranges.sort((x, y) => x[0] - y[0] || x[1] - y[1])) {
-    const last = merged.at(-1);
-    if (last && a <= last[1]) last[1] = Math.max(last[1], b);
-    else merged.push([a, b]);
-  }
-  return merged.map(([a, b]) => ({
-    start: sections[a].label,
-    stop: sections[b].label,
-    sections: b - a + 1,
-  }));
+  let start = picked[0];
+  while (!hasState(start)) start -= 1;
+  return [
+    {
+      start: sections[start].label,
+      first: sections[picked[0]].label,
+      sections: sections.length - start,
+      state: start === 0 ? null : stateName(sections[start - 1].label),
+    },
+  ];
 }
+
+// The names of the states a run can start from now: the state saved after each section but the last.
+export const stateNames = (sections) => sections.slice(0, -1).map((s) => stateName(s.label));
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const arg = (name) => {
@@ -249,9 +366,18 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     return at > 0 ? process.argv[at + 1] : undefined;
   };
   const head = read(fs.readFileSync(path.join(root, TEST), 'utf8'));
-  const missing = head.sections.filter((s) => s.covers.length === 0).map((s) => s.label);
+  if (process.argv.includes('--state-names')) {
+    console.log(stateNames(head.sections).join('\n'));
+    process.exit(0);
+  }
+  const noCovers = head.sections.filter((s) => s.covers.length === 0).map((s) => s.label);
+  if (noCovers.length) {
+    console.error(`FAILED: these sections have no "// Covers:" line under their heading: ${noCovers.join('; ')}`);
+    process.exit(1);
+  }
+  const missing = missingCovers(head.sections, (p) => fs.existsSync(path.join(root, p)));
   if (missing.length) {
-    console.error(`FAILED: these sections have no "// Covers:" line under their heading: ${missing.join('; ')}`);
+    console.error(`FAILED: these Covers paths name nothing in the repository (moved or renamed?):\n  ${missing.join('\n  ')}`);
     process.exit(1);
   }
   let chosen;
@@ -260,8 +386,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   } else {
     const baseCommit = arg('--base');
     const changedFile = arg('--changed');
-    if (!baseCommit || !changedFile) {
-      console.error('usage: node select.mjs --base <commit> --changed <file> [--states <folder>] | --every');
+    const metadataFile = arg('--metadata');
+    if (!baseCommit || !changedFile || !metadataFile) {
+      console.error('usage: node select.mjs --base <commit> --changed <file> --metadata <file> [--states <folder>] | --every | --state-names');
       process.exit(2);
     }
     let baseText = null;
@@ -270,16 +397,20 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     } catch {
       console.error(`(the test is not at ${baseCommit}: every section is new)`);
     }
+    const crates = cratesFromMetadata(fs.readFileSync(metadataFile, 'utf8').split('\n'));
+    const list = (dir) => fs.readdirSync(path.join(root, dir), { recursive: true }).map((f) => `${dir}${f.split(path.sep).join('/')}`);
+    const included = includedFiles(crates, list, (f) => fs.readFileSync(path.join(root, f), 'utf8'));
+    const inWorkflow = workflowPaths(fs.readFileSync(path.join(root, WORKFLOW), 'utf8'));
     const changed = fs.readFileSync(changedFile, 'utf8').split('\n').map((l) => l.trim()).filter(Boolean);
-    chosen = choose(baseText === null ? null : read(baseText), head, changed);
+    chosen = choose(baseText === null ? null : read(baseText), head, changed, { crates, included, inWorkflow });
     console.error(`${changed.length} paths changed since ${baseCommit}`);
   }
   for (const [i, words] of [...chosen].sort((a, b) => a[0] - b[0])) console.error(`  ${head.sections[i].label}: ${words.join('; ')}`);
   const states = arg('--states');
   const saved = (name) => Boolean(states) && fs.existsSync(path.join(states, name, 'meta.json'));
   const list = process.argv.includes('--every')
-    ? [{ start: head.sections[0].label, stop: head.sections.at(-1).label, sections: head.sections.length }]
+    ? [{ start: head.sections[0].label, first: head.sections[0].label, sections: head.sections.length, state: null }]
     : jobs(head.sections, chosen.keys(), saved);
-  console.error(`${chosen.size} of ${head.sections.length} sections chosen, in ${list.length} jobs`);
+  console.error(`${chosen.size} of ${head.sections.length} sections chosen${list.length ? `; the run starts at "${list[0].start}" and goes on to the end` : ''}`);
   console.log(JSON.stringify(list));
 }
