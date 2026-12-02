@@ -451,6 +451,72 @@ async fn a_split_line_with_a_taken_id_replaces_that_line_only() {
     assert_eq!(at(&s0.to), Point::mm(4000, 1500));
 }
 
+/// A point or a split line is removed by its ID: a point with the lines that end at it and no
+/// others, a line alone with its ends left; an ID nobody has, or neither or both asked for, is
+/// refused in words and changes nothing.
+#[tokio::test]
+async fn a_point_or_a_split_line_is_removed_by_its_id() {
+    let stack = Stack::new().await;
+    stack
+        .edit("ceiling.create", create("C-1", &rectangle(4000, 3000)))
+        .await
+        .unwrap();
+    for (id, y) in [("s0", "1 m"), ("s1", "2 m")] {
+        let line = json!({ "element": "C-1", "split": id, "from": ["0", y], "to": ["4 m", y] });
+        stack.edit("ceiling.shape.split", line).await.unwrap();
+    }
+    let state = async || {
+        let shape = ceiling_shape_of(&stack.record("C-1").await.recipe).unwrap();
+        let edits = shape.edits().unwrap();
+        let ids = |ids: Vec<&Id>| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        (
+            ids(edits.points().iter().map(|p| &p.id).collect()),
+            ids(edits.splits().iter().map(|s| &s.id).collect()),
+        )
+    };
+    let (points, splits) = state().await;
+    assert_eq!(points, ["p0", "p1", "p2", "p3"]);
+    assert_eq!(splits, ["s0", "s1"]);
+    let before = stack.pieces().await;
+    for (args, why) in [
+        (
+            json!({ "element": "C-1", "point": "nope" }),
+            "there is no point nope",
+        ),
+        (
+            json!({ "element": "C-1", "split": "nope" }),
+            "there is no split line nope",
+        ),
+        (
+            json!({ "element": "C-1" }),
+            "This command needs a point or a split line.",
+        ),
+        (
+            json!({ "element": "C-1", "point": "p0", "split": "s0" }),
+            "This command needs a point or a split line.",
+        ),
+    ] {
+        let refused = stack.edit("ceiling.shape.remove", args).await.unwrap_err();
+        assert!(refused.ends_with(why), "{refused}");
+    }
+    assert_eq!(stack.pieces().await, before, "refusals change nothing");
+    let line = json!({ "element": "C-1", "split": "s0" });
+    stack.edit("ceiling.shape.remove", line).await.unwrap();
+    let (points, splits) = state().await;
+    assert_eq!(points, ["p0", "p1", "p2", "p3"], "a line's ends stay");
+    assert_eq!(splits, ["s1"]);
+    let apart = json!({ "element": "C-1", "point": "p0" });
+    stack.edit("ceiling.shape.remove", apart).await.unwrap();
+    let (points, splits) = state().await;
+    assert_eq!(points, ["p1", "p2", "p3"]);
+    assert_eq!(splits, ["s1"], "a line not ending there stays");
+    let end = json!({ "element": "C-1", "point": "p2" });
+    stack.edit("ceiling.shape.remove", end).await.unwrap();
+    let (points, splits) = state().await;
+    assert_eq!(points, ["p1", "p3"]);
+    assert!(splits.is_empty(), "a line ending there goes with it");
+}
+
 /// A wall across the ceiling, from (2 m, -1 m) to (2 m, 4 m), picked as a support: a split line
 /// along its location line over the ceiling, from (2 m, 0) to (2 m, 3 m), its ends new points at
 /// the top's height there. A beam is not in the model: a ceiling is no wall.
