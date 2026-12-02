@@ -10476,6 +10476,10 @@ const wrEdit = async () => {
   await ben.waitForFunction(() => window.spare.pending.length === 0);
 };
 const wrLimit = (ms) => anna.evaluate((limit) => { window.spare.warnLimitMs = limit; }, ms);
+// Ben's edit reaches Anna's page when her page counts its entry; until then settled says nothing of
+// it, since a page at rest is settled. Counting the entry and setting its read due happen together.
+const wrArrived = (before) =>
+  anna.waitForFunction((n) => window.spare.warnEntries > n, before, { timeout: 15000 });
 await wrSettled();
 
 // A read that never answers: given up at the limit, asked again after about a second.
@@ -10526,7 +10530,9 @@ await anna.waitForTimeout(3000);
 check(wrFailed === 2, 'and the page does not go on asking while the failures last');
 await anna.unroute(wrUrl);
 const wrMid = await wrOk();
+const wrEntries2 = await wrEntries();
 await wrEdit();
+await wrArrived(wrEntries2);
 await wrSettled();
 check((await wrOk()) > wrMid, 'the next entry makes it read again');
 check(await wrAgree(), "and Anna's list is the server's again");
@@ -10543,8 +10549,15 @@ await anna.route(wrUrl, (route) => {
 const wrReads2 = (await wrReads()).length;
 await wrEdit();
 await until(async () => wrHeld, (route) => route !== null, 'the held read reaches the route');
+const wrEntries3 = await wrEntries();
 await wrEdit(); // lands inside the read that is on its way
-await anna.waitForTimeout(800); // long enough for a read started at every pause to have started
+// It reaches Anna's page, and the read it asks for comes due (its timer has run) while the held read
+// is on its way: whatever the page does with it, it has done by then.
+await anna.waitForFunction(
+  (n) => window.spare.warnEntries > n && window.spare.warnTimer === null,
+  wrEntries3,
+  { timeout: 15000 },
+);
 check(wrHeldAsks === 1, 'an entry landing inside a read of the warnings starts no second read');
 const wrOnItsWay = (await wrReads()).slice(wrReads2).filter((read) => read.end === null).length;
 check(wrOnItsWay === 1, 'and the page has just the one read on its way');
