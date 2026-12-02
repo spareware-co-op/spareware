@@ -1,6 +1,7 @@
 //! The example data: three hubs, five people, and the projects in the owner's sketch. It goes in
 //! through the same doors as everything else: directory commands, the edit log, and the real
 //! publish, bridge and consume steps, each with Cedar's yes. So the seed is itself a first test.
+// Timing only (#1485): the seed changed.
 
 use crate::service::{Refusal, Service};
 use construct_model::geometry::Recipe;
