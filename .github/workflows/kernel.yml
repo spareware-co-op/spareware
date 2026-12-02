@@ -1479,7 +1479,7 @@ jobs:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           # The pinned commit of solidcore (geom-solidcore's Cargo.toml); the cache adds the
           # hash of the lock files and rust-toolchain.toml, which names the toolchain.
-          key: solidcore-1d8e14b46dedccbb03572956e7c708782fef1b8f
+          key: solidcore-3d0121e9b7226b4e21c155d9d5d75572168618d9
           workspaces: projects/engines/geometry/geom-solidcore -> target
           # Named without the runner image's own compilers (decision 32.90).
           add-rust-environment-hash-key: false
@@ -1514,7 +1514,7 @@ jobs:
             echo "::error::The tests that fail are not exactly the named faults of tests/named-faults.json."
             exit 1
           fi
-          test "$ran" -ge 180
+          test "$ran" -ge 182
 
   solidcore-wasm:
     # The same tests of geom-solidcore as the job `solidcore`, built for wasm32-wasip1 and run under
@@ -1556,7 +1556,7 @@ jobs:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           # The pinned commit of solidcore (geom-solidcore's Cargo.toml); the cache adds the
           # hash of the lock files and rust-toolchain.toml, which names the toolchain.
-          key: solidcore-wasm-1d8e14b46dedccbb03572956e7c708782fef1b8f
+          key: solidcore-wasm-3d0121e9b7226b4e21c155d9d5d75572168618d9
           workspaces: projects/engines/geometry/geom-solidcore -> target
           # Named without the runner image's own compilers (decision 32.90).
           add-rust-environment-hash-key: false
@@ -1607,7 +1607,7 @@ jobs:
             echo "::error::The tests that fail under wasmtime are not exactly the named faults of tests/named-faults.json."
             exit 1
           fi
-          test "$ran" -ge 180
+          test "$ran" -ge 182
 
   # The goldens on wasm32 and the proof of the guard through them, eight parts to a runtime, a
   # build each (the owner's rule of 15 minutes a job). On main's run 43953631233 the leg under
