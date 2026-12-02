@@ -127,7 +127,8 @@ export const STACK = [
 ];
 // Words for people, and tests that build nothing the server or the page runs: a change to these
 // alone runs no section. Globs from the repository's root. The plan's own tests (*.test.mjs here)
-// are here: a change to them is run by the plan job, which runs them first.
+// are here: a change to them is run by the plan job, which runs them first. So is the plan of the
+// Rust tests (rust_targets.mjs), which no section runs: the job `rust-plan` runs its tests.
 export const NO_SECTION = [
   '**/*.md',
   'projects/spare-construct/notes/**',
@@ -135,6 +136,7 @@ export const NO_SECTION = [
   'projects/**/tests/**/*.rs',
   'projects/**/benches/**',
   `${CONSTRUCT}server/tests/browser/*.test.mjs`,
+  `${CONSTRUCT}server/tests/browser/rust_targets.mjs`,
 ];
 
 const fromRoot = (p) => (p.startsWith('/') ? p.slice(1) : `${CONSTRUCT}${p}`);
@@ -216,21 +218,31 @@ export function missingCovers(sections, exists) {
 // The crates of `cargo metadata --no-deps` (one workspace's a line, the repository's root workspace
 // first), as [{ name, dir, deps: [dir] }] with folders from the repository's root: the crates a crate
 // builds with (its dependencies with a path, its build-dependencies too, not its dev-dependencies).
-export function cratesFromMetadata(lines) {
+// With `dev` (for the Rust tests' plan, rust_targets.mjs), each also has devDeps (the crates its
+// tests build with: its dev-dependencies with a path) and buildScript (its build script's file, or
+// null).
+export function cratesFromMetadata(lines, { dev = false } = {}) {
   const metas = lines.filter((l) => l.trim()).map((l) => JSON.parse(l));
   if (!metas.length) throw new Error('FAILED: no cargo metadata');
   const base = metas[0].workspace_root.split(path.sep).join('/').replace(/\/?$/, '/');
-  const rel = (p) => {
+  const relFile = (p) => {
     const at = p.split(path.sep).join('/');
     if (!at.startsWith(base)) throw new Error(`FAILED: ${at} is outside the repository (${base})`);
-    return at.slice(base.length).replace(/\/?$/, '/');
+    return at.slice(base.length);
   };
+  const rel = (p) => relFile(p).replace(/\/?$/, '/');
   const crates = new Map();
   for (const meta of metas) {
     for (const p of meta.packages) {
       const dir = rel(path.posix.dirname(p.manifest_path.split(path.sep).join('/')));
       const deps = [...new Set(p.dependencies.filter((d) => d.path && d.kind !== 'dev').map((d) => rel(d.path)))];
-      crates.set(dir, { name: p.name, dir, deps });
+      const crate = { name: p.name, dir, deps };
+      if (dev) {
+        crate.devDeps = [...new Set(p.dependencies.filter((d) => d.path && d.kind === 'dev').map((d) => rel(d.path)))];
+        const build = (p.targets ?? []).find((t) => t.kind.includes('custom-build'));
+        crate.buildScript = build ? relFile(build.src_path) : null;
+      }
+      crates.set(dir, crate);
     }
   }
   return [...crates.values()];
@@ -238,13 +250,14 @@ export function cratesFromMetadata(lines) {
 
 // The files each crate compiles in from outside its own .rs files (include_str! and include_bytes!
 // with a path written out), as { file: [crate folder] }, from the repository's root. Tests and
-// benches are left out, as they build nothing the server runs.
-export function includedFiles(crates, list, readText) {
+// benches are left out, as they build nothing the server runs; with `tests` (for the Rust tests'
+// plan, rust_targets.mjs) they are read too.
+export function includedFiles(crates, list, readText, { tests = false } = {}) {
   const found = {};
   const macro = /include_(?:str|bytes)!\(\s*"([^"]+)"\s*\)/g;
   for (const c of crates) {
     for (const file of list(c.dir)) {
-      if (!file.endsWith('.rs') || /\/(tests|benches)\//.test(file.slice(c.dir.length - 1))) continue;
+      if (!file.endsWith('.rs') || (!tests && /\/(tests|benches)\//.test(file.slice(c.dir.length - 1)))) continue;
       for (const m of readText(file).matchAll(macro)) {
         const target = path.posix.normalize(path.posix.join(path.posix.dirname(file), m[1]));
         (found[target] ??= []).includes(c.dir) || found[target].push(c.dir);
@@ -260,6 +273,12 @@ export function cratesReached(file, crates, included = {}) {
   const start = new Set(included[file] ?? []);
   const holding = crates.filter((c) => file.startsWith(c.dir)).sort((a, b) => b.dir.length - a.dir.length)[0];
   if (holding) start.add(holding.dir);
+  return dependents(start, crates);
+}
+
+// The crate folders `start` and every crate that depends on one of them (a dependency or a
+// build-dependency), at any depth, in the order reached: a crate comes after one it depends on.
+export function dependents(start, crates) {
   const reached = new Set(start);
   let grew = true;
   while (grew) {

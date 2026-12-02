@@ -7,9 +7,10 @@ name: Construct server
 # crates, which need no database, are tested in kit.yml.
 #
 # The two-browser test runs from the first section a change reaches to its end: the jobs
-# `sections-plan` and `sections` at the foot of this file say how. On a pull request every job
-# runs; on main, after a landing, only the browser sections the landing reaches run (and save the
-# states they leave), as they would on a pull request.
+# `sections-plan` and `sections` at the foot of this file say how. The Rust jobs run the clippy and
+# tests of the crates a change reaches, and only those: the job `rust-plan` says how. On a pull
+# request every job runs on what its change reaches; on main, after a landing, only the browser
+# sections the landing reaches run (and save the states they leave), as they would on a pull request.
 
 on:
   pull_request:
@@ -114,6 +115,62 @@ env:
   RUST_TOOLCHAIN: "1.99.0"
 
 jobs:
+  # Which crates' clippy and tests a pull request runs: those its change reaches, chosen by
+  # tests/browser/rust_targets.mjs (its top says how; the job's summary says why each crate was
+  # chosen). A change reaches the crate whose folder holds the file, or that compiles it in or reads
+  # it as it runs, and every crate that depends on that one (cargo metadata), at any depth; a crate
+  # whose tests use a reached crate runs its tests too. What every crate is built with (a workspace's
+  # manifest or lock, the toolchain, a cargo or shared clippy setting, a build script, this workflow,
+  # the plan's own code), or a path this workflow runs for that no crate claims, runs every step on all
+  # its crates. The change is what the pull request's merge commit adds to the commit of the branch it
+  # lands on. Each Rust job below waits for this one and runs only the steps, and crates, it chose; a
+  # job it chose nothing for is skipped, which the gate counts as passing. The plan's own tests run
+  # first, on the real crates and sources.
+  rust-plan:
+    name: Rust tests, the crates this change reaches
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      everything: ${{ steps.plan.outputs.everything }}
+      construct: ${{ steps.plan.outputs.construct }}
+      transport: ${{ steps.plan.outputs.transport }}
+      server: ${{ steps.plan.outputs.server }}
+      services: ${{ steps.plan.outputs.services }}
+      store: ${{ steps.plan.outputs.store }}
+      shapes-kernel: ${{ steps.plan.outputs.shapes-kernel }}
+      solidcore: ${{ steps.plan.outputs.solidcore }}
+    defaults:
+      run:
+        working-directory: projects/spare-construct/server/tests/browser
+    steps:
+      # The merge commit and its first parent, the commit of the branch the change lands on.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Install the plan's packages
+        run: npm ci
+      # As in sections-plan: only the crates' manifests are read, which the runner's own compiler does.
+      - name: The crates, from cargo metadata
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: node select.mjs --write-metadata "$RUNNER_TEMP/metadata.jsonl"
+      - name: The tests of the plan (rust_targets.test.mjs)
+        env:
+          RUST_TARGETS_METADATA: ${{ runner.temp }}/metadata.jsonl
+        run: node --test rust_targets.test.mjs
+      - name: Choose the crates
+        id: plan
+        run: |
+          set -euo pipefail
+          test "$(git rev-list --parents -n 1 HEAD | wc -w)" = 3
+          git diff --name-only --no-renames HEAD^1 HEAD >"$RUNNER_TEMP/changed.txt"
+          node rust_targets.mjs --changed "$RUNNER_TEMP/changed.txt" --metadata "$RUNNER_TEMP/metadata.jsonl" \
+            --summary "$GITHUB_STEP_SUMMARY" >"$RUNNER_TEMP/plan.txt"
+          cat "$RUNNER_TEMP/plan.txt"
+          cat "$RUNNER_TEMP/plan.txt" >>"$GITHUB_OUTPUT"
+
   # The page's own checks that need no browser: every tests/browser/check_*.mjs is run by Node, so a
   # new check is a new file and no list changes here. The step fails if there is none (a rename that
   # stops the glob finding them would otherwise pass for nothing).
@@ -142,7 +199,8 @@ jobs:
 
   crates:
     name: Construct's crates, native and for the browser
-    if: github.event_name == 'pull_request'
+    needs: rust-plan
+    if: github.event_name == 'pull_request' && needs.rust-plan.outputs.construct != ''
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -158,13 +216,15 @@ jobs:
       # The crates are found by a rule, not named one by one, so a crate added under
       # projects/spare-construct/crates is linted and tested the day it lands. The step fails if a
       # crate folder is not a workspace member (nothing would check it) or if an exclusion below
-      # names a crate that is gone.
+      # names a crate that is gone. Of those, the steps run on the ones the change reaches (the job
+      # `rust-plan`, CHOSEN); the step fails if the plan chose a crate that is not among them.
       - name: List the crates under projects/spare-construct/crates
         id: crates
         env:
           # Tested in the job `transport`, whose truth tests take far longer than this job allows.
           # It is still linted here.
           NOT_TESTED_HERE: construct-transport
+          CHOSEN: ${{ needs.rust-plan.outputs.construct }}
         run: |
           set -euo pipefail
           meta=$(cargo metadata --locked --no-deps --format-version 1)
@@ -190,31 +250,50 @@ jobs:
             fi
             tests=$(echo "$tests" | grep -vx "$n")
           done
-          echo "all=$(echo "$names" | sed 's/^/-p /' | paste -sd' ')" >>"$GITHUB_OUTPUT"
-          echo "tests=$(echo "$tests" | sed 's/^/-p /' | paste -sd' ')" >>"$GITHUB_OUTPUT"
+          for n in $CHOSEN; do
+            if ! echo "$names" | grep -qx "$n"; then
+              echo "::error::The plan chose $n, which is not a crate under projects/spare-construct/crates"
+              exit 1
+            fi
+          done
+          chosen=" $(echo $CHOSEN) "
+          only_chosen() { for n in $1; do case "$chosen" in *" $n "*) echo "$n" ;; esac; done; }
+          flags() { for n in $1; do printf -- '-p %s ' "$n"; done; }
+          names=$(only_chosen "$names")
+          tests=$(only_chosen "$tests")
+          browser=$(only_chosen "construct-shapes construct-wasm construct-workshop")
+          echo "all=$(flags "$names")" >>"$GITHUB_OUTPUT"
+          echo "tests=$(flags "$tests")" >>"$GITHUB_OUTPUT"
+          echo "browser=$(flags "$browser")" >>"$GITHUB_OUTPUT"
           echo "Linted: $(echo $names)"
           echo "Tested here: $(echo $tests)"
+          echo "Built for the browser: $(echo $browser)"
       # Every crate linted here carries the geometry kernel's lint tables (piece A19).
       - name: Clippy
+        if: steps.crates.outputs.all != ''
         env:
           CRATES: ${{ steps.crates.outputs.all }}
         run: cargo clippy --locked --no-deps $CRATES --all-features --all-targets -- -D warnings
       - name: Tests, with the shapes run on two generators
+        if: steps.crates.outputs.tests != ''
         env:
           CRATES: ${{ steps.crates.outputs.tests }}
         run: cargo test --locked $CRATES --all-features
       # A release build runs only the kernel's cheap checker groups after each operation, as the
       # browser's does, so Workshop's assembly is held to the same answers there too.
       - name: Workshop's assembly, posed as the browser's release build poses it
+        if: contains(format(' {0} ', needs.rust-plan.outputs.construct), ' construct-workshop ')
         run: cargo test --locked --release -p construct-workshop --test assembly
       - name: The browser's builds stay free of the store
-        run: >-
-          cargo check --locked --target wasm32-unknown-unknown -p construct-shapes -p construct-wasm
-          -p construct-workshop
+        if: steps.crates.outputs.browser != ''
+        env:
+          CRATES: ${{ steps.crates.outputs.browser }}
+        run: cargo check --locked --target wasm32-unknown-unknown $CRATES
 
   transport:
     name: Transport's core against the prototype's answers
-    if: github.event_name == 'pull_request'
+    needs: rust-plan
+    if: github.event_name == 'pull_request' && needs.rust-plan.outputs.transport != ''
     runs-on: ubuntu-latest
     # Its truth tests take about 40 minutes of test time in a debug build on a 3-thread machine;
     # they run in their own job so the crates job keeps its limit.
@@ -232,7 +311,8 @@ jobs:
 
   kernel:
     name: The server built and tested with the kernel engine
-    if: github.event_name == 'pull_request'
+    needs: rust-plan
+    if: github.event_name == 'pull_request' && needs.rust-plan.outputs.server != ''
     # The server's Cargo feature `kernel` links the geometry kernel's builder with solidcore's
     # engine behind it (src/geometry.rs), chosen at run time by STACK_GEOMETRY=kernel. No other job
     # builds it, so these are its checks: the build, clippy, and every test that needs no database
@@ -272,7 +352,8 @@ jobs:
 
   kernel-browser:
     name: The kernel engine builds for the browser's target
-    if: github.event_name == 'pull_request'
+    needs: rust-plan
+    if: github.event_name == 'pull_request' && needs.rust-plan.outputs.solidcore != ''
     # The browser's page builds shapes with construct-regen, whose kernel builder (src/kernel.rs)
     # sees only the engine seam; the crates job's check of construct-shapes and construct-wasm
     # covers that. This checks the engine that answers behind it, geom-solidcore (its own
@@ -301,11 +382,21 @@ jobs:
       - name: Check geom-solidcore for wasm32-unknown-unknown
         run: cargo check --locked --target wasm32-unknown-unknown
 
+  # The server's and the kit services' clippy and tests that need no database, each on what the
+  # change reaches (the job `rust-plan`: the server, `server`; the services, `services`), then the
+  # checklist against the database when it reaches the server or the store (`store`), with the
+  # store's own promises and load test only when it reaches the store (STORE_TESTS,
+  # scripts/run-checklist.sh).
   checklist:
     name: The checklist on ARM Linux
-    if: github.event_name == 'pull_request'
+    needs: rust-plan
+    if: github.event_name == 'pull_request' && (needs.rust-plan.outputs.server != '' || needs.rust-plan.outputs.services != '' || needs.rust-plan.outputs.store != '')
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 120
+    env:
+      PLAN_SERVER: ${{ needs.rust-plan.outputs.server }}
+      PLAN_SERVICES: ${{ needs.rust-plan.outputs.services }}
+      STORE_TESTS: ${{ needs.rust-plan.outputs.store != '' && '1' || '0' }}
     defaults:
       run:
         working-directory: projects/spare-construct/server
@@ -324,13 +415,20 @@ jobs:
             projects/kit/services
       - name: Clippy
         run: |
-          cargo clippy --locked --all-targets -- -D warnings
-          cargo clippy --locked --manifest-path ../../kit/services/Cargo.toml --workspace --all-targets -- -D warnings
+          if [ -n "$PLAN_SERVER" ]; then cargo clippy --locked --all-targets -- -D warnings; fi
+          if [ -n "$PLAN_SERVICES" ]; then
+            cargo clippy --locked --manifest-path ../../kit/services/Cargo.toml \
+              $(for n in $PLAN_SERVICES; do printf -- '-p %s ' "$n"; done) --all-targets -- -D warnings
+          fi
       - name: Tests that need no database
         run: |
-          cargo test --locked
-          cargo test --locked --manifest-path ../../kit/services/Cargo.toml --workspace
+          if [ -n "$PLAN_SERVER" ]; then cargo test --locked; fi
+          if [ -n "$PLAN_SERVICES" ]; then
+            cargo test --locked --manifest-path ../../kit/services/Cargo.toml \
+              $(for n in $PLAN_SERVICES; do printf -- '-p %s ' "$n"; done)
+          fi
       - name: Install TiKV, PD and RustFS
+        if: env.PLAN_SERVER != '' || env.STORE_TESTS == '1'
         run: bash scripts/install-binaries.sh
       # The checklist's limits (200 ms an edit, 300 ms between browsers) are the server's and the
       # store's. A shared runner's disk sometimes takes most of a second to sync TiKV's Raft log,
@@ -338,16 +436,19 @@ jobs:
       # server and the store without the disk's sync time (issue #886). Each run ends by printing
       # TiKV's own sync times (scripts/store-sync-times.sh). The install job keeps TiKV on disk.
       - name: TiKV's data on a RAM disk
+        if: env.PLAN_SERVER != '' || env.STORE_TESTS == '1'
         run: |
           sudo mkdir -p /mnt/tikv-ram
           sudo mount -t tmpfs -o size=4G,mode=0700,uid="$(id -u)",gid="$(id -g)" tmpfs /mnt/tikv-ram
           echo "STACK_TIKV_RAMDISK=/mnt/tikv-ram" >>"$GITHUB_ENV"
       # TiKV refuses to start below 123,880 open files, and a runner allows 65,536.
       - name: On one node
+        if: env.PLAN_SERVER != '' || env.STORE_TESTS == '1'
         run: |
           sudo prlimit --pid $$ --nofile=1000000:1000000
           bash scripts/run-checklist.sh
       - name: On three nodes, by settings alone, with one killed mid-edit
+        if: env.PLAN_SERVER != '' || env.STORE_TESTS == '1'
         env:
           STACK_NODES: "3"
           STACK_PD: 127.0.0.1:2379,127.0.0.1:2389,127.0.0.1:2399
@@ -358,7 +459,8 @@ jobs:
 
   checklist-kernel:
     name: The checklist on ARM Linux, on the kernel engine in the server and the browser
-    if: github.event_name == 'pull_request'
+    needs: rust-plan
+    if: github.event_name == 'pull_request' && (needs.rust-plan.outputs.server != '' || needs.rust-plan.outputs.store != '' || needs.rust-plan.outputs.shapes-kernel != '')
     # The job `checklist`'s run on one node, with the server built with its
     # `kernel` feature and run with STACK_GEOMETRY=kernel: every document is seeded on the kernel's
     # edition, and the page builds its shapes with the kernel's own package for the browser
@@ -368,6 +470,9 @@ jobs:
     # and in the browser's build. The server's default stays the stand-in until this job is green on
     # main. solidcore is compiled three times here (the package for the browser, the package
     # natively, the server), so only a push to main saves the cache, as in kernel.yml.
+    # The package's steps run when the change reaches it (the job `rust-plan`, `shapes-kernel`); the
+    # checklist when it reaches the server or the store, as in the job `checklist`. The checklist
+    # asks nothing of the package (the server serves it to the page only).
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 150
     env:
@@ -375,6 +480,9 @@ jobs:
       # solidcore's README asks for an 8 MiB stack.
       RUST_MIN_STACK: "8388608"
       CARGO_INCREMENTAL: "0"
+      PLAN_SERVER: ${{ needs.rust-plan.outputs.server }}
+      PLAN_SHAPES_KERNEL: ${{ needs.rust-plan.outputs.shapes-kernel }}
+      STORE_TESTS: ${{ needs.rust-plan.outputs.store != '' && '1' || '0' }}
     defaults:
       run:
         working-directory: projects/spare-construct/server
@@ -398,28 +506,35 @@ jobs:
             projects/kit/services
       # The version construct-shapes and shapes-kernel pin wasm-bindgen to, as the CLI must match.
       - name: Install wasm-bindgen-cli
+        if: env.PLAN_SHAPES_KERNEL != ''
         run: cargo install wasm-bindgen-cli --version 0.2.118 --locked
       - name: Build the kernel's package for the browser
+        if: env.PLAN_SHAPES_KERNEL != ''
         run: bash scripts/build-shapes-kernel.sh
       - name: The package natively, its clippy and its tests
+        if: env.PLAN_SHAPES_KERNEL != ''
         working-directory: projects/spare-construct/server/shapes-kernel
         run: |
           cargo clippy --locked --release --all-targets -- -D warnings
           cargo test --locked --release
       - name: The browser's build gives the same bytes as the native build
+        if: env.PLAN_SHAPES_KERNEL != ''
         run: |
           (cd shapes-kernel && cargo run --locked --release --example answers -- tests/cases.json) \
             >"$RUNNER_TEMP/native-answers.txt"
           node tests/browser/same_bytes.mjs "$RUNNER_TEMP/native-answers.txt"
       - name: Install TiKV, PD and RustFS
+        if: env.PLAN_SERVER != '' || env.STORE_TESTS == '1'
         run: bash scripts/install-binaries.sh
       # As in the job `checklist` (issue #886).
       - name: TiKV's data on a RAM disk
+        if: env.PLAN_SERVER != '' || env.STORE_TESTS == '1'
         run: |
           sudo mkdir -p /mnt/tikv-ram
           sudo mount -t tmpfs -o size=4G,mode=0700,uid="$(id -u)",gid="$(id -g)" tmpfs /mnt/tikv-ram
           echo "STACK_TIKV_RAMDISK=/mnt/tikv-ram" >>"$GITHUB_ENV"
       - name: On one node, on the kernel
+        if: env.PLAN_SERVER != '' || env.STORE_TESTS == '1'
         run: |
           sudo prlimit --pid $$ --nofile=1000000:1000000
           bash scripts/run-checklist.sh
