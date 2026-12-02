@@ -181,8 +181,11 @@ ACT.stacklink = () => {
     choices.push({
       label,
       run: async () => {
-        await post(`${modelUrl(C.model.id)}/links`, body);
-        await loadLinks();
+        // The model the link is added to: if another is opened before the answer, nothing of this one is kept.
+        const model = C.model;
+        await post(`${modelUrl(model.id)}/links`, body);
+        if (C.model !== model) return;
+        await loadLinks(() => C.model === model);
         refresh();
       },
     });
