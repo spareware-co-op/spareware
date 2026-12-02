@@ -301,8 +301,9 @@ pub async fn apply<T: Txn>(
         "ceiling.boundary" => set_boundary(&mut run, args).await,
         "ceiling.grid" => set_grid(&mut run, args, false).await,
         "ceiling.grid.clear" => set_grid(&mut run, args, true).await,
-        cmd if shape::COMMANDS.contains(&cmd) => shape::apply(&mut run).await,
-        other => Ok(Err(format!("Unknown command {other}."))),
+        // Every other command routed here is one of the shape commands ([`is_command`]), and the
+        // shape module refuses what it does not know.
+        _ => shape::apply(&mut run).await,
     }
 }
 

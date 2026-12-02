@@ -18,7 +18,7 @@
 )]
 
 use construct_api::cloud::undo::{self, State};
-use construct_api::cloud::{Access, ProjectCommands};
+use construct_api::cloud::{Access, ProjectCommands, roofs};
 use construct_model::element::Element;
 use construct_model::geometry::Geometry;
 use construct_model::keys::Place;
@@ -595,4 +595,26 @@ async fn two_people_edit_one_roof() {
     stack.edit_as("ben", "edit.undo", json!({})).await.unwrap();
     let shape = slab_shape(&roof_of(&stack.record("R-1").await.recipe).unwrap()).unwrap();
     assert_eq!(shape.edits().unwrap().points().len(), 1);
+}
+
+/// What the roof tool takes as its own: its shape commands and its plain ones, and nothing of
+/// another kind's.
+#[test]
+fn the_roof_tool_knows_its_commands() {
+    for cmd in [
+        "roof.shape.point",
+        "roof.shape.height",
+        "roof.shape.edge",
+        "roof.shape.split",
+        "roof.shape.support",
+        "roof.shape.remove",
+        "roof.shape.reset",
+        "roof.create",
+        "roof.type.layers",
+    ] {
+        assert!(roofs::is_command(cmd), "{cmd}");
+    }
+    for cmd in ["floor.shape.point", "floor.create", "roof.shape.bogus", ""] {
+        assert!(!roofs::is_command(cmd), "{cmd}");
+    }
 }

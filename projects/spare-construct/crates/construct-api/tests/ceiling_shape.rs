@@ -18,7 +18,7 @@
 )]
 
 use construct_api::cloud::undo::{self, State};
-use construct_api::cloud::{Access, ProjectCommands};
+use construct_api::cloud::{Access, ProjectCommands, ceilings};
 use construct_model::element::Element;
 use construct_model::geometry::Geometry;
 use construct_model::keys::Place;
@@ -585,4 +585,26 @@ async fn two_people_edit_one_ceiling() {
     stack.edit_as("ben", "edit.undo", json!({})).await.unwrap();
     let shape = ceiling_shape_of(&stack.record("C-1").await.recipe).unwrap();
     assert_eq!(shape.edits().unwrap().points().len(), 1);
+}
+
+/// What the ceiling tool takes as its own: its shape commands and its plain ones, and nothing of
+/// another kind's.
+#[test]
+fn the_ceiling_tool_knows_its_commands() {
+    for cmd in [
+        "ceiling.shape.point",
+        "ceiling.shape.height",
+        "ceiling.shape.edge",
+        "ceiling.shape.split",
+        "ceiling.shape.support",
+        "ceiling.shape.remove",
+        "ceiling.shape.reset",
+        "ceiling.create",
+        "ceiling.type.layers",
+    ] {
+        assert!(ceilings::is_command(cmd), "{cmd}");
+    }
+    for cmd in ["floor.shape.point", "floor.create", "ceiling.shape.bogus", ""] {
+        assert!(!ceilings::is_command(cmd), "{cmd}");
+    }
 }
