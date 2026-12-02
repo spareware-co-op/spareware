@@ -420,6 +420,37 @@ async fn a_split_lines_ends_take_the_tops_height() {
     }
 }
 
+/// A split line given an ID that is taken replaces the line that had it, and no other.
+#[tokio::test]
+async fn a_split_line_with_a_taken_id_replaces_that_line_only() {
+    let stack = Stack::new().await;
+    stack
+        .edit("ceiling.create", create("C-1", &rectangle(4000, 3000)))
+        .await
+        .unwrap();
+    let line = |id: &str, y: &str| json!({ "element": "C-1", "split": id, "from": ["0", y], "to": ["4 m", y] });
+    stack
+        .edit("ceiling.shape.split", line("s0", "1 m"))
+        .await
+        .unwrap();
+    stack
+        .edit("ceiling.shape.split", line("s1", "2 m"))
+        .await
+        .unwrap();
+    stack
+        .edit("ceiling.shape.split", line("s0", "1500"))
+        .await
+        .unwrap();
+    let shape = ceiling_shape_of(&stack.record("C-1").await.recipe).unwrap();
+    let edits = shape.edits().unwrap();
+    let ids: Vec<_> = edits.splits().iter().map(|s| s.id.to_string()).collect();
+    assert_eq!(ids, ["s1", "s0"], "s1 kept, s0 replaced and now last");
+    let at = |id: &Id| edits.points().iter().find(|p| p.id == *id).unwrap().at;
+    let s0 = edits.splits().iter().find(|s| s.id == i("s0")).unwrap();
+    assert_eq!(at(&s0.from), Point::mm(0, 1500));
+    assert_eq!(at(&s0.to), Point::mm(4000, 1500));
+}
+
 /// A wall across the ceiling, from (2 m, -1 m) to (2 m, 4 m), picked as a support: a split line
 /// along its location line over the ceiling, from (2 m, 0) to (2 m, 3 m), its ends new points at
 /// the top's height there. A beam is not in the model: a ceiling is no wall.
