@@ -11978,7 +11978,10 @@ await anna.route('**/curtain-types', sgHoldCurtains);
 try {
   await sgOpenModel('arch-model');
   await sgShowLevel(anna);
-  await anna.click('#ribbon [data-act="dtool"][data-a="architecture:curtain"]');
+  // The tool stays picked when a model is opened, and its ribbon button puts a picked tool down.
+  const sgFacing = () => document.querySelector('#hint')?.textContent.startsWith('Curtain system:');
+  if (!(await anna.evaluate(sgFacing))) await anna.click('#ribbon [data-act="dtool"][data-a="architecture:curtain"]');
+  await anna.waitForFunction(sgFacing);
   const sgSent = await anna.evaluate(() => window.spare.counter);
   const sgAsked = sgCurtainReads.length;
   const at = await box(anna, sgWall);
