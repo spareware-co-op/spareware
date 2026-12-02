@@ -34,10 +34,14 @@
 //
 // A state is named after its section's label (a hash of it), so a section added in the middle of
 // the test leaves the others' states where they were. In the workflow the states are carried from
-// one main commit to the next (SECTION_STATES_CARRIED=1): a section that changed is run again and
-// its state saved anew, and the others' states stay as they were saved, from older code and older
-// text of the test. There a state is taken for the section it was saved after (its label), whatever
-// it was made from, and a section passes or fails by what it finds in it.
+// one main commit to the next (SECTION_STATES_CARRIED=1): a run goes from the first section a change
+// reaches to the end of the test and saves every state from there on anew, and the states before it
+// stay as they were saved, from older code. There a state's code is not checked against this run's
+// commit; in its place, the workflow's plan (select.mjs) has measured the change from the commit
+// those states were saved at (PLAN_BASE, which must be STATES_COMMIT) and found no change that
+// reaches a section before the start. The rest of the stamp is still checked: the state was saved
+// after the section before the start (its label), from the same text of the test up to there, on
+// the same engine.
 import { execSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -181,11 +185,16 @@ export async function runSections(testUrl) {
     if (!fs.existsSync(metaFile)) say(`and there is none in ${saveTo}`);
     const meta = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
     if (meta.label !== before.label) say(`but the state there was saved after "${meta.label}"`);
-    if (!process.env.SECTION_STATES_CARRIED) {
-      if (meta.code !== code) say(`but it was saved from other code (${meta.code}; this run is ${code})`);
-      if (meta.testHash !== sha(source.slice(0, before.end))) {
-        say('but the test up to and including that section has changed since it was saved');
-      }
+    if (process.env.SECTION_STATES_CARRIED) {
+      const { PLAN_BASE: from, STATES_COMMIT: at } = process.env;
+      if (!at || from !== at) say(`but the plan did not measure the change from the commit the states were saved at (${from} against ${at})`);
+      const engine = (words) => String(words).split(' ').slice(1).join(' ');
+      if (engine(meta.code) !== engine(code)) say(`but it was saved on another engine (${meta.code}; this run is ${code})`);
+    } else if (meta.code !== code) {
+      say(`but it was saved from other code (${meta.code}; this run is ${code})`);
+    }
+    if (meta.testHash !== sha(source.slice(0, before.end))) {
+      say('but the test up to and including that section has changed since it was saved');
     }
     kept = JSON.parse(fs.readFileSync(path.join(folder, 'vars.json'), 'utf8'));
     const pagesFile = path.join(folder, 'pages.json');
@@ -273,6 +282,8 @@ export async function runSections(testUrl) {
   text += source.slice(closing.start);
 
   let clock = Date.now();
+  // The section running now, named when the run fails (in the workflow, as an error on the job).
+  let running = sections[first].label;
   globalThis.__sectionsChild = true;
   globalThis.__sections = {
     kept,
@@ -319,13 +330,19 @@ export async function runSections(testUrl) {
         fs.writeFileSync(path.join(folder, 'meta.json'), JSON.stringify(meta, null, 1));
       }
       clock = Date.now();
+      running = sections[index + 1]?.label ?? 'the closing line';
     },
   };
   // Beside the test, so Node finds the same modules; the same name with ".sections" keeps the
   // line numbers of a failure the same as the test's.
   const copy = testFile.replace(/\.mjs$/, '.sections.mjs');
   fs.writeFileSync(copy, text);
-  process.on('exit', (code) => note(`-- the test ended with code ${code}`));
+  process.on('exit', (code) => {
+    note(`-- the test ended with code ${code}`);
+    if (code === 0) return;
+    note(`-- it failed in the section "${running}"`);
+    if (process.env.GITHUB_ACTIONS) note(`::error title=Browser section failed::The run failed in the section "${running}"`);
+  });
   try {
     await import(pathToFileURL(copy).href);
   } finally {
