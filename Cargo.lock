@@ -1122,9 +1122,11 @@ dependencies = [
 name = "construct-versions"
 version = "0.0.0"
 dependencies = [
- "construct-model",
- "construct-views",
- "kit-sync",
+ "kit-core",
+ "kit-ops",
+ "serde",
+ "serde_json",
+ "unicode-general-category",
 ]
 
 [[package]]

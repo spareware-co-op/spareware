@@ -53,6 +53,9 @@
 //!   with their hosts, through the same log.
 //! - [`bounding`]: an element's and a type's Room Bounding, yes or no (job 6.3b), through the
 //!   same log.
+//! - [`versions`]: saving a version of a model (a point in the log with a comment) and setting the
+//!   a model's automatic versions, through the same log, and the index that lists a model's
+//!   versions (job 19.1).
 //! - [`undo`]: undo and redo, as new entries in the same log that reverse a person's own steps.
 //! - [`transaction`]: every command fully applies or fully rolls back.
 //! - [`spaces`]: models, packages, bridges and links.
@@ -92,6 +95,7 @@ pub mod text;
 pub mod tool;
 pub mod transaction;
 pub mod undo;
+pub mod versions;
 pub mod view_templates;
 pub mod views;
 pub mod walls;
@@ -132,4 +136,5 @@ tool::tools! {
     areas::AreaTool,
     modify::ModifyTool,
     bounding::BoundingTool,
+    versions::VersionTool,
 }
