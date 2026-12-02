@@ -637,3 +637,33 @@ async fn every_profile_command_is_undone_and_redone() {
     assert!(why.contains("tee-80"), "{why}");
     assert!(stack.record("tee-80").await.is_some());
 }
+
+/// An undo that writes a profile back as it was, where a curtain wall type made from it since
+/// would not take it (a corner profile on its interior lines), is turned back too, naming the
+/// type; the profile stays as it is.
+#[tokio::test]
+async fn an_undo_writing_back_a_profile_a_type_would_not_take_is_turned_back() {
+    let stack = Stack::new().await;
+    stack
+        .edit("profile.create", corner("corner-1"))
+        .await
+        .unwrap();
+    let shape = tee("corner-1", 120)["shape"].clone();
+    stack
+        .edit(
+            "profile.change",
+            json!({ "profile": "corner-1", "shape": shape }),
+        )
+        .await
+        .unwrap();
+    let ty = json!({ "type": "CW-b", "name": "Ben's", "spec": grid(&json!({
+        "interior-vertical": from("corner-1") })) });
+    stack
+        .edit_as("ben", "curtain.type.create", ty)
+        .await
+        .unwrap();
+    let why = stack.edit("edit.undo", json!({})).await.unwrap_err();
+    assert!(why.contains("Ben's would be left so"), "{why}");
+    assert!(why.contains("corner profile"), "{why}");
+    assert_eq!(stack.profile("corner-1").await.shape().word(), "tee");
+}
