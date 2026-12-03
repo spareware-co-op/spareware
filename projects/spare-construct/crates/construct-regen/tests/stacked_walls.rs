@@ -286,7 +286,9 @@ fn the_stand_in_draws_each_part_in_its_band() {
     assert_eq!(built.bounds.max, [4000, 150, 3000]);
     assert_eq!(built.displays.len(), 2);
     for display in &built.displays {
-        assert_eq!(display.deviation, 0);
+        // Every band is on a millimetre, but the framed part's faces, 57.5 mm from the line, are
+        // drawn at 58 mm: its layered wall strays by 1 mm, and so the stack does.
+        assert_eq!(display.deviation, 1);
         // The outline holds every part: the block's 300 mm.
         let xs: BTreeSet<i64> = display.outline.iter().map(|p| p[0]).collect();
         let ys: BTreeSet<i64> = display.outline.iter().map(|p| p[1]).collect();
@@ -328,12 +330,29 @@ fn the_stand_in_draws_each_part_in_its_band() {
     );
 }
 
+/// Two block parts, 300 mm and 200 mm about the line, every face on a millimetre, the lower one
+/// `base` steps high: only a band can be off a millimetre.
+fn blocks(base: i64) -> Json {
+    json!([
+        { "type": "block-300", "height": q0(base), "layers": block() },
+        { "type": "block-200", "height": "rest",
+          "layers": [layer("structure", "block", 100 * MM, -100 * MM)] },
+    ])
+}
+
+fn deviations(recipe: &Recipe) -> Vec<i64> {
+    let built = Boxes.build(recipe).unwrap();
+    built.displays.iter().map(|d| d.deviation).collect()
+}
+
 #[test]
 fn a_band_off_the_millimetre_is_drawn_to_the_nearest_and_says_so() {
-    // A base 900.5 mm high: its top and the framed part's foot are drawn at 901 mm (half up).
-    let built = Boxes
-        .build(&stacked(3000 * MM, parts(json!(q0(900 * MM + MM / 2)))))
-        .unwrap();
+    // Every face and band on a millimetre: the displays are the wall exactly.
+    assert_eq!(deviations(&stacked(3000 * MM, blocks(900 * MM))), [0, 0]);
+    // A base 900.5 mm high: its top and the part above's foot are drawn at 901 mm (half up),
+    // and the displays stray by 1 mm.
+    let off = stacked(3000 * MM, blocks(900 * MM + MM / 2));
+    let built = Boxes.build(&off).unwrap();
     let heights: BTreeSet<i64> = built.displays[0]
         .mesh
         .positions
@@ -341,8 +360,7 @@ fn a_band_off_the_millimetre_is_drawn_to_the_nearest_and_says_so() {
         .map(|p| p[2])
         .collect();
     assert_eq!(heights, BTreeSet::from([0, 901, 3000]));
-    assert_eq!(built.displays[0].deviation, 1);
-    assert_eq!(built.displays[1].deviation, 1);
+    assert_eq!(deviations(&off), [1, 1]);
     // A wall whose top is off the millimetre is bounded at the millimetre above it.
     let built = Boxes
         .build(&stacked(3000 * MM + 1, parts(json!(q0(900 * MM)))))

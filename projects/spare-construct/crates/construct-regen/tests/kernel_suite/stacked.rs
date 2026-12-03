@@ -48,6 +48,26 @@ fn used(mesh: &Mesh) -> BTreeSet<i64> {
         .collect()
 }
 
+/// A mesh's triangles, each as its three corners' points. A part's mesh ([`part_mesh`]) keeps
+/// the whole display's points, every other part's too, so two parts drawn alike compare equal by
+/// their triangles, not by their meshes.
+fn triangles(mesh: &Mesh) -> Vec<[[i64; 3]; 3]> {
+    let point = |i: u32| {
+        let at = i as usize * 3;
+        [
+            mesh.positions[at],
+            mesh.positions[at + 1],
+            mesh.positions[at + 2],
+        ]
+    };
+    mesh.indices
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|&[a, b, c]| [point(a), point(b), point(c)])
+        .collect()
+}
+
 fn roles(b: &Built) -> BTreeSet<String> {
     b.names.iter().map(|n| n.role.clone()).collect()
 }
@@ -154,7 +174,14 @@ pub fn a_door_spanning_parts_cuts_each_part_it_reaches<E: Engine + Send + 'stati
         &[hosted("W-1", &window, at(&k, [1000, -200, 900]))],
     );
     let fine = &cut.displays[0];
-    assert_eq!(part_mesh(fine, 0), part_mesh(&plain.displays[0], 0));
+    // The block is not reached: its triangles are the plain wall's, point for point (the points
+    // listed after its own are the cut partition's, so the meshes differ).
+    let block = part_mesh(fine, 0);
+    assert_eq!(
+        triangles(&block),
+        triangles(&part_mesh(&plain.displays[0], 0))
+    );
+    assert_eq!(closed_mesh_six_volume(&block), 6 * 4000 * 300 * 900);
     assert_eq!(used(&part_mesh(fine, 2)), BTreeSet::from([900, 1900, 3000]));
     let named = roles(&cut);
     assert!(!named.iter().any(|role| role.starts_with("tool(W-1)")));
