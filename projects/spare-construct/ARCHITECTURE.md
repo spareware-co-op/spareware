@@ -598,6 +598,7 @@ The interface is HTML; the 3D and 2D views come from a GPU renderer fed straight
 
 - Instancing: one draw call for every copy of a type, so 2,000 doors cost one call.
 - Detail and culling: frustum and occlusion culling on the GPU, simplified meshes in the distance, and meshlet clusters for very dense models.
+  Built so far (piece A128, note [CON-A8-F4-P1-cells](notes/CON-A8-F4-P1-cells.md)): the browser's 3D view leaves out, before each frame and in script, every 40 m block of the model wholly outside what the camera sees, with the same picture. Occlusion culling, culling on the GPU, simplified meshes and meshlets are not built.
 - Precision: positions relative to the camera, so city coordinates never jitter.
 - 2D views: lines at true weights at any zoom, with patterns as GPU fills, all from the drawing engine's output.
 - Picking and snapping: a GPU ID buffer for picking; snapping against exact kernel geometry, not triangles.
