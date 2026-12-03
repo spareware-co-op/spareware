@@ -100,7 +100,11 @@ async function turnBack(counter, reason) {
   }
   const piece = edit && C.elements.get(edit.args.element);
   if (piece?.hash && C.model) {
-    piece.el = await api(`${modelUrl(C.model.id)}/record/${piece.hash}`);
+    const { hash } = piece;
+    const record = await api(`${modelUrl(C.model.id)}/record/${hash}`);
+    // Another person's move applied while the record came changes the piece where it is, to a newer
+    // record than the one asked for: that stays.
+    if (piece.hash === hash) piece.el = record;
     piece.ahead = false;
     drawPlan();
   }

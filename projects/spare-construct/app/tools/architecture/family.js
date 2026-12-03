@@ -2,7 +2,7 @@
 
 import { late, provide } from '../../core/late.js';
 import { register } from '../../core/registry.js';
-import { C, api, modelUrl, say } from '../../core/state.js';
+import { C, ofOpen, openKey, readInBackground, say } from '../../core/state.js';
 import {
   ARC, LAYERED, arcOf, buildOn, builderFor, hostIdOf, hostOf, lineOf, nearestMm, seatAtAngle, steps, storedMm,
 } from '../../core/shapes.js';
@@ -27,7 +27,7 @@ import { onWall } from './wall.js';
 
 const FAMILY_OP = 'family.instance';
 const isFamily = (record) => record?.recipe?.op === FAMILY_OP && record?.recipe?.owner === 'construct';
-C.library = null; // { model, list } of the open model
+C.library = null; // { key, list } of the open model: the key names its opening (core/state.js)
 C.familyTool = { family: null, type: null, values: {}, up: '0 mm' }; // the tool's choices: a family's permanent ID, a type's key, its height above the wall's base
 
 DTOOLS.architecture.push(['family', 'Family', 'family', 'Choose a family and a type in the properties palette, then click on a wall to place it.']);
@@ -44,17 +44,18 @@ function familyRibbon(config) {
 /** The library's families, with their types and the values each placed one holds; null until they have come. */
 function library() {
   if (!C.model) return null;
-  const model = C.model.id;
-  if (C.library?.model !== model && C.libraryLoading !== model) {
-    C.libraryLoading = model;
-    api(`${modelUrl(model)}/families`)
-      .then((list) => {
-        C.library = { model, list };
-        refreshSide();
-      })
-      .catch(() => {});
-  }
-  return C.library?.model === model ? C.library.list : null;
+  if (!ofOpen(C.library?.key) && !ofOpen(C.libraryLoading)) readLibrary();
+  return ofOpen(C.library?.key) ? C.library.list : null;
+}
+
+/** Reads the families: only the latest read is kept, and only while the opening it was asked in is open. */
+function readLibrary() {
+  C.libraryAsked = (C.libraryAsked ?? 0) + 1;
+  const key = `${openKey()}/${C.libraryAsked}`;
+  readInBackground('families', 'libraryLoading', key, (list) => {
+    C.library = { key, list };
+    refreshSide();
+  });
 }
 
 function chosenFamily(list) {
@@ -123,17 +124,7 @@ CHG.stackfamilytype = (select) => {
 
 /** Reads the families again: what the document holds, placed or made has changed, or may have. */
 function reloadLibrary() {
-  const model = C.model?.id;
-  if (!model) return;
-  C.libraryAsked = (C.libraryAsked ?? 0) + 1;
-  const asked = C.libraryAsked;
-  api(`${modelUrl(model)}/families`)
-    .then((list) => {
-      if (C.libraryAsked !== asked || C.model?.id !== model) return;
-      C.library = { model, list };
-      refreshSide();
-    })
-    .catch(() => {});
+  if (C.model) readLibrary();
 }
 
 /** The family a placed one's record names: by the permanent id it carries, else by its recipe's content id. */

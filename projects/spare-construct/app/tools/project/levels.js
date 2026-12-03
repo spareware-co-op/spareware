@@ -2,7 +2,7 @@
 
 import { late, provide } from '../../core/late.js';
 import { register } from '../../core/registry.js';
-import { C, api, levelIdOf, levelOf, modelUrl } from '../../core/state.js';
+import { C, levelIdOf, levelOf, ofOpen, openKey, readInBackground } from '../../core/state.js';
 import { drawBrowser } from '../../core/browser.js';
 import { followTheLevel } from '../../core/shapes.js';
 import { refreshSide } from '../../core/parameters.js';
@@ -35,17 +35,14 @@ function knowLevels(key, levels) {
 /** The open model's levels, lowest first, as the server lists them; null until they have come. */
 function modelLevels() {
   if (!C.model) return null;
-  const key = `${C.model.id}/${C.paramsEpoch}`;
+  const key = `${openKey()}/${C.paramsEpoch}`;
   if (C.levelList?.key !== key && C.levelListLoading !== key) {
-    C.levelListLoading = key;
-    api(`${modelUrl(C.model.id)}/levels`)
-      .then((levels) => {
-        knowLevels(key, levels);
-        refreshSide();
-      })
-      .catch(() => {});
+    readInBackground('levels', 'levelListLoading', key, (levels) => {
+      knowLevels(key, levels);
+      refreshSide();
+    });
   }
-  return C.levelList?.key.startsWith(`${C.model.id}/`) ? C.levelList.levels : null;
+  return ofOpen(C.levelList?.key) ? C.levelList.levels : null;
 }
 
 /** The name of the level a record stands on, from the server's list once it has come. */

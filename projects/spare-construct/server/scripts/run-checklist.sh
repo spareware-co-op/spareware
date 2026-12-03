@@ -2,6 +2,8 @@
 # Runs everything that needs a real TiKV, from a clean start: wipes the local test data, seeds it,
 # holds TiKV to the store's promises, runs the load test, then the acceptance checklist.
 # Set CARGO_TARGET_DIR to build outside this folder, and LOAD_EDITS to change the load test's size.
+# STORE_TESTS=0 leaves out the store's promises and load test, for a change that doesn't reach the
+# store (the workflow's job `rust-plan` says which); by default they run.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -25,6 +27,8 @@ if ! pgrep -u "$(id -u)" -x mock_oidc >/dev/null; then
 fi
 sleep 1
 "$target/release/spare-server" seed
-cargo test --release --manifest-path "$services" -p kit-store-tikv --test promises -- --ignored --test-threads=1
-cargo test --release --manifest-path "$services" -p kit-store-tikv --test load -- --ignored --nocapture
+if [ "${STORE_TESTS:-1}" != 0 ]; then
+  cargo test --release --manifest-path "$services" -p kit-store-tikv --test promises -- --ignored --test-threads=1
+  cargo test --release --manifest-path "$services" -p kit-store-tikv --test load -- --ignored --nocapture
+fi
 cargo test --release -p spare-server --test checklist "${features[@]}" -- --ignored --nocapture --test-threads=1
