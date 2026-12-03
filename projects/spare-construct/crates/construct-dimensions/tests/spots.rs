@@ -147,7 +147,7 @@ fn a_spot_on_a_sloped_roof_reads_its_height_there_exactly() {
     let survey = SurveyPoint::origin();
     // At y = 2 m the roof has risen 2000 / 4 = 500 mm above its base at 3 m: 3500 mm, exactly.
     let reading = elevation("R-1", 5000, 2000, Base::Datum).read(&table, &survey);
-    assert!(reading.warnings.is_empty(), "{:?}", reading.warnings);
+    assert_eq!(reading.warnings, Vec::new());
     assert_eq!(
         shown_height(&reading),
         Height {
@@ -362,7 +362,7 @@ fn what_cannot_be_read_is_a_warning_by_name_never_a_wrong_number() {
         gone.warnings[0].words,
         "Spot elevation SE-1: There is no floor, roof or stair F-gone here."
     );
-    assert!(gone.text(&units()).unwrap().is_empty());
+    assert_eq!(gone.text(&units()).unwrap(), Vec::<String>::new());
     assert!(!gone.exact());
     // A host that cannot be read.
     let bad = elevation("F-bad", 1000, 1000, Base::Datum).read(&table, &survey);

@@ -355,7 +355,7 @@ async fn a_spot_elevation_reads_a_sloped_roof_from_the_datum_and_from_a_level() 
     assert_eq!(datum.at.y, stored(mm(2000)));
     // In a plan it is drawn at its point.
     assert_eq!(datum.place, Some(datum.at.clone()));
-    assert!(datum.warnings.is_empty());
+    assert_eq!(datum.warnings, Vec::new());
     let level = stack.spot("V-1", "SE-2").await;
     assert_eq!(level.text, one("+1875 mm"));
     assert_eq!(level.level.as_deref(), Some("L-1"));
@@ -584,7 +584,10 @@ async fn a_spot_coordinate_reads_from_the_survey_point_and_follows_it() {
     );
     let set = stack.listing("V-g").await.survey;
     assert!(set.set);
-    assert_eq!(set.north, stored(Length::from_mm(5_000_000_000)));
+    assert_eq!(
+        set.north,
+        stored(Length::checked_from_mm(5_000_000_000).unwrap())
+    );
     assert_eq!(set.east, stored(Length::from_mm(2_000_000_000)));
     stack.edit("spot.survey", survey("1 m", "0")).await.unwrap();
     assert_eq!(
@@ -672,7 +675,7 @@ async fn a_spot_in_a_section_stands_on_the_first_point_behind_its_place() {
     assert_eq!(place.y, stored(mm(180)));
     // A section lists its own spots only; a plan does not list them.
     assert_eq!(stack.listing("V-s").await.spots.len(), 1);
-    assert!(stack.listing("V-g").await.spots.is_empty());
+    assert_eq!(stack.listing("V-g").await.spots, Vec::new());
     assert_eq!(stack.listing("V-s").await.view_kind, "section");
     assert_eq!(stack.listing("V-s").await.refusal, None);
 
@@ -977,7 +980,7 @@ async fn what_a_spot_cannot_read_is_listed_as_a_warning_by_name() {
         drafting.refusal.as_deref(),
         Some("The view V-d is a drafting: a spot is placed in a plan, a section or an elevation.")
     );
-    assert!(drafting.spots.is_empty());
+    assert_eq!(drafting.spots, Vec::new());
     assert_eq!(drafting.view_name, "V-d");
     stack
         .edit(
@@ -1002,7 +1005,7 @@ async fn what_a_spot_cannot_read_is_listed_as_a_warning_by_name() {
         .await
         .unwrap();
     let off = stack.spot("V-g", "SE-1").await;
-    assert!(off.text.is_empty());
+    assert_eq!(off.text, Vec::<String>::new());
     assert!(!off.exact);
     assert_eq!(off.height, None);
     assert_eq!(off.warnings.len(), 1);
@@ -1232,7 +1235,7 @@ async fn spots_have_no_shape_and_add_no_derived_row() {
         .keys()
         .filter(|key| !before.contains_key(*key))
         .collect();
-    assert!(!added.is_empty());
+    assert_ne!(added, Vec::<&String>::new());
     assert!(added.iter().all(|key| key.contains("kind")), "{added:?}");
     assert_eq!(stack.regen.verify(&i("p")).await, checked);
     for id in ["SE-1", "survey-point"] {
