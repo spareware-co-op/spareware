@@ -6403,9 +6403,10 @@ await anna.keyboard.press('Escape');
 const roomView = (id) => asAnna(`filled/${id}`);
 // The two rooms are two reads, each its own request: a picture of them is judged only when both
 // were read at one point of the log (`head`), so an edit landing between the two reads never gives
-// a picture the model never had.
+// a picture the model never had. Both reads must say their head: two error replies carry none, and
+// two missing heads are not one point of the log.
 const bothRooms = () => Promise.all([roomView(kitchenId), roomView(roomId)]);
-const oneState = (views) => views[0].head === views[1].head;
+const oneState = (views) => views.every((view) => Number.isInteger(view.head)) && views[0].head === views[1].head;
 const loopStates = await until(
   bothRooms,
   (views) => oneState(views) && views.every((view) => view.room),
@@ -8842,9 +8843,10 @@ const rbRoom = (id) => rbAsAnna(`filled/${id}`);
 // The two rooms are two reads, each its own request, and the server works each out from one
 // snapshot of the model: a picture of both is judged only when the two were read at one point of
 // the log (`head`). An edit landing between the two reads gives a picture the model never had: the
-// west room as it was beside the east room as it is now.
+// west room as it was beside the east room as it is now. Both reads must say their head: two error
+// replies carry none, and two missing heads are not one point of the log.
 const rbBoth = () => Promise.all([rbRoom('RB-1'), rbRoom('RB-2')]);
-const rbOneState = (views) => views[0].head === views[1].head;
+const rbOneState = (views) => views.every((view) => Number.isInteger(view.head)) && views[0].head === views[1].head;
 const rbArea = (view) => Number.parseFloat(view.room.area);
 const rbTick = '#pv-side input[data-key="room-bounding"]';
 for (const page of [anna, ben]) {
@@ -8886,9 +8888,12 @@ const rbOneRoom = (views) =>
   views[0].room.area !== rbWest &&
   views[1].room?.state === 'redundant';
 const rbOne = await rbUntil(rbBoth, rbOneRoom, 'the server finds one room once the partition does not bound');
+// A picture that meets every condition but the head: the two reads after the change, the east one
+// given the head it had before it. It ends that wait only if the wait does not ask for one head.
+const rbAcrossHeads = [rbOne[0], { ...rbOne[1], head: rbTwo[1].head }];
 check(
-  !rbOneRoom([rbTwo[0], rbOne[1]]),
-  'a picture of two states does not end that wait: the west room as it was before the change, beside the east room after it',
+  rbAcrossHeads[0].head !== rbAcrossHeads[1].head && !rbOneRoom(rbAcrossHeads),
+  'a picture of two points of the log does not end that wait: the west and east rooms as they are after the change, the east one at the head it had before it',
 );
 check(
   rbArea(rbOne[0]) > rbArea(rbTwo[0]) + rbArea(rbTwo[1]),
