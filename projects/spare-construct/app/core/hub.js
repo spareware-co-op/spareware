@@ -3,7 +3,7 @@
 import { C, api, initials } from './state.js';
 import { reloadEarlyFrame, takeOverTheFrame } from './frame.js';
 import { drawBrowser } from './browser.js';
-import { openModel } from './open.js';
+import { openModel, stopOpening } from './open.js';
 import { loadGeometry } from './shapes.js';
 import { connect } from './channel.js';
 
@@ -30,9 +30,16 @@ async function boot() {
   document.documentElement.dataset.stack = 'ready';
 }
 
+// Which opening of a hub, and of a project, is the latest: one still waiting for an answer when a
+// later one has begun, or the project was closed, stops where it is and changes nothing.
+let hubOpening = 0;
+let projectOpening = 0;
+
 async function openHub(id) {
+  const mine = (hubOpening += 1);
   $('#stack-hub').value = id;
   const data = await api(`/api/hubs/${id}`);
+  if (mine !== hubOpening) return;
   C.hub = data.hub;
   C.people = data;
   C.projects = data.projects;
@@ -42,6 +49,8 @@ async function openHub(id) {
 }
 
 function closeProject() {
+  stopOpening();
+  projectOpening += 1; // an opening of a project, or a read of one, still on its way stops where it is
   if (C.socket) {
     C.socket.onclose = null;
     C.socket.close();
@@ -58,20 +67,26 @@ function closeProject() {
 
 async function openProject(id) {
   closeProject();
+  const mine = projectOpening;
   C.project = id;
   await refreshProject();
+  if (mine !== projectOpening) return;
   C.head = C.data.head;
   connect();
   const models = C.data.teams.flatMap((team) =>
     team.folders.flatMap((f) => (f.models || []).map((model) => ({ team: team.id, model }))),
   );
   if (models.length) await openModel(models[0].team, models[0].model);
+  if (mine !== projectOpening) return; // another project was opened, or this one closed, while its model opened
   if (S.screen !== 'plan' && S.screen !== '3d') go(`plan:${S.view}`);
   else refresh();
 }
 
 async function refreshProject() {
-  C.data = await api(`/api/projects/${C.project}`);
+  const mine = projectOpening;
+  const data = await api(`/api/projects/${C.project}`);
+  if (mine !== projectOpening) return; // another project was opened, or this one closed, while this came (even the same one again)
+  C.data = data;
   C.models.clear();
   for (const team of C.data.teams) {
     for (const folder of team.folders) {
