@@ -1,7 +1,8 @@
 //! The server on the local store, which needs no store cluster: the `local_store` setting chooses
-//! it, the server's store keeps every promise of a store on it (`kit_store::promises`, the suite
-//! the shared store runs too), a whole server seeds it and finds it all again when the file is
-//! opened anew, and the program itself seeds, verifies and collects on it.
+//! it, a whole server seeds it and finds it all again when the file is opened anew, the program
+//! itself seeds, verifies and collects on it, and its commands are refused, in words that say why,
+//! while a running server holds the file. That the server's store keeps every promise of a store on
+//! it is `tests/store.rs`.
 
 // The server denies these outside tests (Cargo.toml). Tests may use them, as the geometry kernel's
 // do: clippy.toml's allow-*-in-tests settings don't reach helpers outside `#[test]` functions, and
@@ -46,33 +47,10 @@ fn local_settings(path: &Path) -> Settings {
     settings(&["--local-store", path.to_str().unwrap()])
 }
 
-/// The server's store and files on a local store in a folder of its own, which goes when the
-/// test ends.
-async fn local() -> (Store, StoreFiles, tempfile::TempDir) {
-    let dir = tempfile::tempdir().unwrap();
-    let (store, files) = Store::open(&local_settings(&dir.path().join("store")))
-        .await
-        .unwrap();
-    (store, files, dir)
-}
-
 /// A store made new for each test, so every test may name the same scope.
 fn fresh(name: &str) -> Scope {
     Scope::Project(Id::parse(name).unwrap())
 }
-
-kit_store::store_promises!(
-    store: {
-        let (store, _files, dir) = local().await;
-        (store, dir)
-    },
-    fresh: fresh,
-);
-
-kit_store::file_promises!(files: {
-    let (store, files, dir) = local().await;
-    (files, (store, dir))
-});
 
 /// The setting chooses the local store, with its files in its own file, and leaves the shared
 /// store's settings unread; unset, as it is unless named, the shared store is the server's.
@@ -186,6 +164,49 @@ fn the_program_runs_on_a_local_store() {
     run(&second, &["restore", "one"]);
     assert_eq!(run(&second, &["digest"]), digest);
     assert_eq!(run(&first, &["digest"]), digest);
+}
+
+/// While a server holds a local store's file, every command of the program, each of which opens
+/// the file itself, is refused, saying the file is open in another program; once the server stops,
+/// they run. The server README says so: with a local store, stop the server first.
+#[tokio::test]
+async fn the_commands_are_refused_while_a_server_holds_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("store");
+    let backups = url_of(&dir.path().join("backups"));
+    let run = |command: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_spare-server"))
+            .args(["--local-store", path.to_str().unwrap()])
+            .args(["--pd", "no.such.host:1", "--backup-url", &backups])
+            .args(command)
+            .output()
+            .unwrap()
+    };
+    let server = Store::open(&local_settings(&path)).await.unwrap();
+    let commands: [&[&str]; 8] = [
+        &["seed"],
+        &["verify"],
+        &["regenerate", "example-1"],
+        &["backup", "one"],
+        &["restore", "one"],
+        &["digest"],
+        &["collect"],
+        &["report", "feedback"],
+    ];
+    for command in commands {
+        let output = run(command);
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{command:?} ran beside the server");
+        assert!(said.contains("is open in another program"), "{command:?}: {said}");
+        assert!(said.contains(path.to_str().unwrap()), "{command:?}: {said}");
+    }
+    drop(server);
+    let output = run(&["digest"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
 
 fn url_of(folder: &Path) -> String {

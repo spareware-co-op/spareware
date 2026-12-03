@@ -1,7 +1,7 @@
 //! Files, in the same file as the rows: package files and anything else a program keeps whole. A
 //! file is put in a commit of its own, so it is there whole or not at all.
 
-use crate::{FILES, Shared, blocking, failed, txn::undetermined};
+use crate::{FILES, Shared, begin_write, blocking, failed, txn::undetermined};
 use kit_store::{FileStore, StoreError};
 use redb::{ReadableDatabase, ReadableTable};
 use std::sync::Arc;
@@ -22,8 +22,7 @@ impl FileStore for LocalFiles {
     async fn put(&self, path: &str, bytes: Vec<u8>) -> Result<(), StoreError> {
         let (shared, path) = (self.shared.clone(), path.to_owned());
         blocking(move || {
-            let mut write = shared.db.begin_write().map_err(failed)?;
-            write.set_quick_repair(true);
+            let write = begin_write(&shared.db)?;
             write
                 .open_table(FILES)
                 .map_err(failed)?

@@ -32,7 +32,10 @@ pub use read::LocalSnapshot;
 pub use txn::LocalTxn;
 
 use kit_store::{Kv, StoreError};
-use redb::{Database, MultimapTableDefinition, ReadableDatabase, ReadableTable, TableDefinition};
+use redb::{
+    Database, DatabaseError, Durability, MultimapTableDefinition, ReadTransaction,
+    ReadableDatabase, ReadableTable, TableDefinition, TableError, WriteTransaction,
+};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -79,6 +82,56 @@ fn failed(error: impl Into<redb::Error>) -> StoreError {
     StoreError::Unavailable(error.into().to_string())
 }
 
+/// Begins one of the database's write transactions as every write to the file begins: the layout
+/// of a new file, each commit that writes, and each file put.
+///
+/// Its commit returns only once the file is on the disk, not just handed to the computer's cache
+/// (the database's immediate durability, set here rather than left to its default): a commit that
+/// returned survives the computer stopping, not only the program.
+///
+/// And it records what the database would otherwise rebuild by reading the whole file when it is
+/// opened after a crash (where its free pages are): a commit costs a little more, and opening after
+/// a crash is quick however large the file has grown. The database can use that record only if the
+/// last commit before the crash made it, so every write here makes it, and opening a file that is
+/// already laid out writes nothing.
+fn begin_write(db: &Database) -> Result<WriteTransaction, StoreError> {
+    let mut write = db.begin_write().map_err(failed)?;
+    write
+        .set_durability(Durability::Immediate)
+        .map_err(|e| StoreError::Unavailable(e.to_string()))?;
+    write.set_quick_repair(true);
+    Ok(write)
+}
+
+/// The file at `path` could not be opened as the database's: held by another program, or no
+/// file of the database's at all.
+fn refused(path: &Path, error: &DatabaseError) -> StoreError {
+    match error {
+        DatabaseError::DatabaseAlreadyOpen => StoreError::Unavailable(format!(
+            "{} is open in another program, such as a server running on it: a local store's \
+             file opens in one program at a time",
+            path.display()
+        )),
+        other => StoreError::Unavailable(format!("{}: {other}", path.display())),
+    }
+}
+
+/// A table this layout keeps is missing from a file that holds others: it is damaged, or it is
+/// some other program's file of the same database.
+fn missing(table: &str) -> StoreError {
+    StoreError::Damaged(format!(
+        "the file has no `{table}` table: it is damaged, or not a local store"
+    ))
+}
+
+/// Opens `table` as `read` sees the file, naming it if it is missing.
+fn existing<T>(table: &str, opened: Result<T, TableError>) -> Result<T, StoreError> {
+    opened.map_err(|e| match e {
+        TableError::TableDoesNotExist(_) => missing(table),
+        other => failed(other),
+    })
+}
+
 /// Runs `work` on the runtime's threads for blocking work: everything that reads or writes the file
 /// goes through here. Needs the async runtime, as the server and every test have.
 async fn blocking<T: Send + 'static>(
@@ -91,43 +144,36 @@ async fn blocking<T: Send + 'static>(
 
 impl Local {
     /// Opens the store in the file at `path`, making the file if there is none. A file another
-    /// program has open, or one that is no store, is refused; a file a newer version of this layout
-    /// wrote is [`StoreError::TooNew`]. After a crash, opening puts the file back as its last
-    /// commit left it.
+    /// program has open, or one that is no file of the database's, is refused and left as it is;
+    /// so is one that holds tables but is not laid out as FORMAT.md says, and one a newer version
+    /// of that layout wrote. After a crash, opening puts the file back as its last commit left it.
     ///
     /// # Errors
-    /// [`StoreError::Unavailable`] with the file's path and the reason, or [`StoreError::TooNew`].
+    /// [`StoreError::Unavailable`] with the file's path and the reason, [`StoreError::Damaged`]
+    /// naming what the file lacks, or [`StoreError::LayoutTooNew`].
     pub async fn open(path: impl Into<PathBuf>) -> Result<Self, StoreError> {
         let path = path.into();
         blocking(move || Self::open_now(&path)).await
     }
 
     fn open_now(path: &Path) -> Result<Self, StoreError> {
-        let db = Database::create(path)
-            .map_err(|e| StoreError::Unavailable(format!("{}: {e}", path.display())))?;
-        let write = db.begin_write().map_err(failed)?;
-        {
-            let mut meta = write.open_table(META).map_err(failed)?;
-            let format = meta.get(FORMAT_ROW).map_err(failed)?.map(|v| v.value());
-            match format {
-                Some(found) if found > u64::from(FORMAT) => {
-                    return Err(StoreError::TooNew {
-                        found: u32::try_from(found).unwrap_or(u32::MAX),
-                        known: FORMAT,
-                    });
-                }
-                Some(_) => {}
-                None => {
-                    meta.insert(FORMAT_ROW, u64::from(FORMAT)).map_err(failed)?;
-                    meta.insert(COMMIT_ROW, 0).map_err(failed)?;
-                }
-            }
-            write.open_table(ROWS).map_err(failed)?;
-            write.open_table(STAMPS).map_err(failed)?;
-            write.open_table(FILES).map_err(failed)?;
-            write.open_multimap_table(DEAD).map_err(failed)?;
+        let db = Database::create(path).map_err(|e| refused(path, &e))?;
+        Self::on(db)
+    }
+
+    /// The store in `db`. A file with no tables at all is new (the database makes an empty file
+    /// so), and is laid out in one write. Any other must already be laid out as FORMAT.md says, and
+    /// is only read: nothing is written to a file until a commit or a file put asks.
+    fn on(db: Database) -> Result<Self, StoreError> {
+        let read = db.begin_read().map_err(failed)?;
+        let new = read.list_tables().map_err(failed)?.next().is_none()
+            && read.list_multimap_tables().map_err(failed)?.next().is_none();
+        if new {
+            drop(read);
+            lay_out(&db)?;
+        } else {
+            laid_out(&read)?;
         }
-        write.commit().map_err(failed)?;
         Ok(Self {
             shared: Arc::new(Shared {
                 db,
@@ -143,8 +189,53 @@ impl Local {
     }
 }
 
+/// Lays a new file out: its layout's version, commit number 0, and every table, empty.
+fn lay_out(db: &Database) -> Result<(), StoreError> {
+    let write = begin_write(db)?;
+    {
+        let mut meta = write.open_table(META).map_err(failed)?;
+        meta.insert(FORMAT_ROW, u64::from(FORMAT)).map_err(failed)?;
+        meta.insert(COMMIT_ROW, 0).map_err(failed)?;
+        write.open_table(ROWS).map_err(failed)?;
+        write.open_table(STAMPS).map_err(failed)?;
+        write.open_table(FILES).map_err(failed)?;
+        write.open_multimap_table(DEAD).map_err(failed)?;
+    }
+    write.commit().map_err(failed)
+}
+
+/// Checks that a file is laid out as this version of FORMAT.md says: its version, its commit
+/// number and every table. A version newer than this program's is refused by name, and the file is
+/// left as it is; a file with a version that never was, or with any of the rest missing, is
+/// damaged.
+fn laid_out(read: &ReadTransaction) -> Result<(), StoreError> {
+    let meta = existing("meta", read.open_table(META))?;
+    let format = meta
+        .get(FORMAT_ROW)
+        .map_err(failed)?
+        .map(|v| v.value())
+        .ok_or_else(|| StoreError::Damaged("the file has no layout version".to_owned()))?;
+    if format > u64::from(FORMAT) {
+        return Err(StoreError::LayoutTooNew {
+            found: u32::try_from(format).unwrap_or(u32::MAX),
+            known: FORMAT,
+        });
+    }
+    if format != u64::from(FORMAT) {
+        return Err(StoreError::Damaged(format!(
+            "the file's layout version is {format}, which no version of this program wrote"
+        )));
+    }
+    last_commit(read)?;
+    existing("rows", read.open_table(ROWS))?;
+    existing("stamps", read.open_table(STAMPS))?;
+    existing("files", read.open_table(FILES))?;
+    existing("dead", read.open_multimap_table(DEAD))?;
+    Ok(())
+}
+
 /// The number of the last commit, as `read` sees the file.
-fn last_commit(read: &redb::ReadTransaction) -> Result<u64, StoreError> {
+fn last_commit(read: &ReadTransaction) -> Result<u64, StoreError> {
     read.open_table(META)
         .map_err(failed)?
         .get(COMMIT_ROW)
@@ -171,3 +262,6 @@ impl Kv for Local {
         blocking(move || LocalTxn::begin(shared)).await
     }
 }
+
+#[cfg(test)]
+mod tests;

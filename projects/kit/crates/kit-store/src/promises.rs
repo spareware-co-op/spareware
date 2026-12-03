@@ -71,6 +71,169 @@ pub async fn a_transaction_sees_its_own_writes<K: Kv>(store: &K, fresh: Fresh) {
     );
 }
 
+/// Commits one transaction that puts each of `puts` at the row of that name in the table `t` of
+/// `scope`, with its name as its value, and deletes each of `deletes`.
+async fn write_names<K: Kv>(store: &K, scope: &Scope, puts: &[&str], deletes: &[&str]) {
+    let mut txn = store.begin().await.unwrap();
+    for name in puts {
+        txn.put(scope.table("t", &[name]), name.as_bytes().to_vec())
+            .await
+            .unwrap();
+    }
+    for name in deletes {
+        txn.delete(scope.table("t", &[name])).await.unwrap();
+    }
+    txn.commit().await.unwrap();
+}
+
+/// The names in the table `t` of `scope`, as `reader` reads them, in order, each one's value
+/// checked against its key.
+async fn names<R: Reader>(reader: &mut R, scope: &Scope) -> Vec<String> {
+    reader
+        .scan(&scope.table_prefix("t", &[]))
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|(key, value)| {
+            let name = String::from_utf8(value).unwrap();
+            assert_eq!(key, scope.table("t", &[name.as_str()]), "{name}");
+            name
+        })
+        .collect()
+}
+
+/// A delete is a write like any other: a transaction that began before another's delete of a key,
+/// and writes that key, is in conflict, as one that writes a key another put is; and so is one that
+/// began before a key was put and deleted again, commits ago. One begun after the delete lands.
+pub async fn a_delete_since_the_snapshot_is_a_conflict<K: Kv>(store: &K, fresh: Fresh) {
+    let scope = fresh("deleted");
+    write_names(store, &scope, &["a"], &[]).await;
+    let mut older = store.begin().await.unwrap();
+    write_names(store, &scope, &[], &["a"]).await;
+    older
+        .put(scope.table("t", &["a"]), b"a".to_vec())
+        .await
+        .unwrap();
+    assert_eq!(older.commit().await, Err(StoreError::Conflict));
+
+    let mut older = store.begin().await.unwrap();
+    write_names(store, &scope, &["n"], &[]).await;
+    write_names(store, &scope, &[], &["n"]).await;
+    for _ in 0..3 {
+        write_names(store, &scope, &["x"], &[]).await;
+    }
+    older
+        .put(scope.table("t", &["n"]), b"n".to_vec())
+        .await
+        .unwrap();
+    assert_eq!(older.commit().await, Err(StoreError::Conflict));
+
+    write_names(store, &scope, &["n"], &[]).await;
+    let mut snapshot = store.snapshot().await.unwrap();
+    assert_eq!(names(&mut snapshot, &scope).await, ["n", "x"]);
+}
+
+/// Transactions that write different keys both land, whichever commits first.
+pub async fn writers_of_different_keys_both_land<K: Kv>(store: &K, fresh: Fresh) {
+    let scope = fresh("different-keys");
+    let mut first = store.begin().await.unwrap();
+    let mut second = store.begin().await.unwrap();
+    first
+        .put(scope.table("t", &["a"]), b"a".to_vec())
+        .await
+        .unwrap();
+    second
+        .put(scope.table("t", &["b"]), b"b".to_vec())
+        .await
+        .unwrap();
+    second.commit().await.unwrap();
+    first.commit().await.unwrap();
+    let mut snapshot = store.snapshot().await.unwrap();
+    assert_eq!(names(&mut snapshot, &scope).await, ["a", "b"]);
+}
+
+/// A page read in a transaction is its snapshot's rows with its own puts and deletes over them,
+/// cut at the limit after they are, however many stored rows its deletes hide; the snapshot under
+/// it, and the store, are as they were until it commits.
+pub async fn a_transactions_page_has_its_own_writes_over_the_stored_rows<K: Kv>(
+    store: &K,
+    fresh: Fresh,
+) {
+    let scope = fresh("own-page");
+    let key = |name: &str| scope.table("t", &[name]);
+    write_names(store, &scope, &["a", "b", "c", "d", "e", "f"], &[]).await;
+    let mut txn = store.begin().await.unwrap();
+    for name in ["b", "c", "d"] {
+        txn.delete(key(name)).await.unwrap();
+    }
+    txn.put(key("bb"), b"bb".to_vec()).await.unwrap();
+    txn.put(key("g"), b"g".to_vec()).await.unwrap();
+    let (from, to) = (key("a"), key("z"));
+    let page = |pairs: Vec<(Key, Vec<u8>)>| {
+        pairs
+            .into_iter()
+            .map(|(_, value)| String::from_utf8(value).unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        page(txn.scan_page(&from, &to, 3).await.unwrap()),
+        ["a", "bb", "e"]
+    );
+    assert_eq!(
+        page(txn.scan_page(&from, &to, 2).await.unwrap()),
+        ["a", "bb"]
+    );
+    assert_eq!(
+        page(txn.scan_page(&from, &to, 10).await.unwrap()),
+        ["a", "bb", "e", "f", "g"]
+    );
+    assert_eq!(names(&mut txn, &scope).await, ["a", "bb", "e", "f", "g"]);
+    assert_eq!(txn.get(&key("b")).await.unwrap(), None);
+    assert_eq!(txn.get(&key("bb")).await.unwrap(), Some(b"bb".to_vec()));
+    assert_eq!(txn.get(&key("e")).await.unwrap(), Some(b"e".to_vec()));
+    let mut snapshot = store.snapshot().await.unwrap();
+    assert_eq!(
+        names(&mut snapshot, &scope).await,
+        ["a", "b", "c", "d", "e", "f"]
+    );
+    txn.commit().await.unwrap();
+    let mut snapshot = store.snapshot().await.unwrap();
+    assert_eq!(
+        names(&mut snapshot, &scope).await,
+        ["a", "bb", "e", "f", "g"]
+    );
+}
+
+/// Keys of the log read back in log order, whatever order they were written in: every store holds
+/// keys as their bytes, and byte order is the order the kit's keys are made to sort in.
+pub async fn keys_are_read_in_byte_order<K: Kv>(store: &K, fresh: Fresh) {
+    let scope = fresh("byte-order");
+    let mut txn = store.begin().await.unwrap();
+    for n in [10_u64, 9, 100, 1] {
+        txn.put(scope.log(n), n.to_string().into_bytes())
+            .await
+            .unwrap();
+    }
+    txn.commit().await.unwrap();
+    let rows = store
+        .snapshot()
+        .await
+        .unwrap()
+        .scan(&list::log(&scope))
+        .await
+        .unwrap();
+    let values: Vec<_> = rows.into_iter().map(|(_, value)| value).collect();
+    assert_eq!(
+        values,
+        [
+            b"1".to_vec(),
+            b"9".to_vec(),
+            b"10".to_vec(),
+            b"100".to_vec()
+        ]
+    );
+}
+
 /// A scan reads a range of thousands of rows whole and in order, written by several commits, and
 /// a range stops short of its end key.
 pub async fn a_scan_reads_past_a_full_page<K: Kv>(store: &K, fresh: Fresh) {
@@ -493,6 +656,14 @@ macro_rules! store_promises {
             two_writers_of_one_key_cant_both_win, $store, $fresh);
         $crate::store_promises!(@one [$(#[$attr])*] [::tokio::test]
             a_transaction_sees_its_own_writes, $store, $fresh);
+        $crate::store_promises!(@one [$(#[$attr])*] [::tokio::test]
+            a_delete_since_the_snapshot_is_a_conflict, $store, $fresh);
+        $crate::store_promises!(@one [$(#[$attr])*] [::tokio::test]
+            writers_of_different_keys_both_land, $store, $fresh);
+        $crate::store_promises!(@one [$(#[$attr])*] [::tokio::test]
+            a_transactions_page_has_its_own_writes_over_the_stored_rows, $store, $fresh);
+        $crate::store_promises!(@one [$(#[$attr])*] [::tokio::test]
+            keys_are_read_in_byte_order, $store, $fresh);
         $crate::store_promises!(@one [$(#[$attr])*] [::tokio::test]
             a_scan_reads_past_a_full_page, $store, $fresh);
         $crate::store_promises!(@one [$(#[$attr])*] [::tokio::test]

@@ -24,12 +24,16 @@ pub enum StoreError {
     /// The store can't be reached, or failed.
     #[error("the store failed: {0}")]
     Unavailable(String),
-    /// A stored row can't be read.
-    #[error("a stored row is damaged: {0}")]
+    /// A stored row, or a store's own file (the local store's), can't be read; the text says which.
+    #[error("the stored data is damaged: {0}")]
     Damaged(String),
     /// The row is from a newer version of the format than this program knows.
     #[error("this row is format version {found}; this program reads up to {known}")]
     TooNew { found: u32, known: u32 },
+    /// The store's own file is laid out by a newer version than this program knows (the local
+    /// store's, its FORMAT.md): not one row, but the whole file, which is left as it is.
+    #[error("the store's file is layout version {found}; this program reads up to {known}")]
+    LayoutTooNew { found: u32, known: u32 },
 }
 
 /// Reading: a snapshot at one moment, or a transaction's view of the store.

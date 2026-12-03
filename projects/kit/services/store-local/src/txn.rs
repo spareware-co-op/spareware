@@ -10,7 +10,7 @@
 //! need, so the file does not keep a stamp for every key ever deleted.
 
 use crate::{
-    COMMIT_ROW, DEAD, META, ROWS, STAMPS, Shared, blocking, failed, last_commit,
+    COMMIT_ROW, DEAD, META, ROWS, STAMPS, Shared, begin_write, blocking, failed, last_commit,
     read::LocalSnapshot,
 };
 use kit_store::{Key, Pair, Prefix, Reader, StoreError, Txn};
@@ -214,11 +214,7 @@ fn oldest_open(shared: &Shared, held: u64) -> u64 {
 /// Writes `writes` in one write transaction of the database, unless a commit after `start` wrote
 /// one of their keys.
 fn land(shared: &Shared, start: u64, writes: &BTreeMap<Vec<u8>, Write>) -> Result<(), StoreError> {
-    let mut write = shared.db.begin_write().map_err(failed)?;
-    // Each commit records what the database would otherwise rebuild by reading the whole file when
-    // it is opened after a crash: a commit costs a little more, and opening after a crash is quick
-    // however large the file has grown.
-    write.set_quick_repair(true);
+    let write = begin_write(&shared.db)?;
     {
         let mut stamps = write.open_table(STAMPS).map_err(failed)?;
         for key in writes.keys() {
