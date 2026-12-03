@@ -172,7 +172,10 @@ fn kill(path: &Path, at: At) -> Said {
         }
     }
     let status = writer.wait().unwrap();
-    assert!(killed, "the writer stopped by itself before {at:?}: {status}");
+    assert!(
+        killed,
+        "the writer stopped by itself before {at:?}: {status}"
+    );
     said
 }
 
@@ -269,7 +272,11 @@ async fn a_writer_killed_mid_write_loses_nothing_committed() {
         kills += 1;
         let said = kill(&path, at);
         let found = check(&path, &said).await;
-        assert!(found.head >= head, "the head went back from {head} to {}", found.head);
+        assert!(
+            found.head >= head,
+            "the head went back from {head} to {}",
+            found.head
+        );
         match at {
             // Begun, and not landed: the kill came while the commit was in flight.
             At::Commit(_) if found.head < said.begun => in_commits += 1,

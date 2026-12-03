@@ -196,8 +196,14 @@ async fn the_commands_are_refused_while_a_server_holds_the_file() {
     for command in commands {
         let output = run(command);
         let said = String::from_utf8_lossy(&output.stderr);
-        assert!(!output.status.success(), "{command:?} ran beside the server");
-        assert!(said.contains("is open in another program"), "{command:?}: {said}");
+        assert!(
+            !output.status.success(),
+            "{command:?} ran beside the server"
+        );
+        assert!(
+            said.contains("is open in another program"),
+            "{command:?}: {said}"
+        );
         assert!(said.contains(path.to_str().unwrap()), "{command:?}: {said}");
     }
     drop(server);

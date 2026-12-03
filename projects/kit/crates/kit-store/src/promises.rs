@@ -76,12 +76,12 @@ pub async fn a_transaction_sees_its_own_writes<K: Kv>(store: &K, fresh: Fresh) {
 async fn write_names<K: Kv>(store: &K, scope: &Scope, puts: &[&str], deletes: &[&str]) {
     let mut txn = store.begin().await.unwrap();
     for name in puts {
-        txn.put(scope.table("t", &[name]), name.as_bytes().to_vec())
+        txn.put(scope.table("t", &[*name]), name.as_bytes().to_vec())
             .await
             .unwrap();
     }
     for name in deletes {
-        txn.delete(scope.table("t", &[name])).await.unwrap();
+        txn.delete(scope.table("t", &[*name])).await.unwrap();
     }
     txn.commit().await.unwrap();
 }

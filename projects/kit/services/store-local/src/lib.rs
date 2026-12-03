@@ -167,7 +167,11 @@ impl Local {
     fn on(db: Database) -> Result<Self, StoreError> {
         let read = db.begin_read().map_err(failed)?;
         let new = read.list_tables().map_err(failed)?.next().is_none()
-            && read.list_multimap_tables().map_err(failed)?.next().is_none();
+            && read
+                .list_multimap_tables()
+                .map_err(failed)?
+                .next()
+                .is_none();
         if new {
             drop(read);
             lay_out(&db)?;
