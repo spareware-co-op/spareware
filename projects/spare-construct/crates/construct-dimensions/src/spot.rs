@@ -277,9 +277,9 @@ impl Spot {
         };
         let p = [self.at.x.steps(), self.at.y.steps()];
         let top = match heights.top(&self.host) {
-            Ok(top) => match top.height_at(p) {
-                Some(height) => Some(height),
-                None => {
+            Ok(top) => {
+                let height = top.height_at(p);
+                if height.is_none() {
                     reading.warn(
                         OFF_HOST,
                         self,
@@ -291,9 +291,9 @@ impl Spot {
                             self.host
                         ),
                     );
-                    None
                 }
-            },
+                height
+            }
             Err(why) => {
                 reading.warn(
                     HOST_MISSING,

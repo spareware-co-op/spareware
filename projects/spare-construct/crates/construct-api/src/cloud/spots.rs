@@ -1347,12 +1347,6 @@ pub async fn undo_rules<T: Txn>(
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::unwrap_used,
-    clippy::panic,
-    clippy::arithmetic_side_effects,
-    reason = "test code; the rules are for the crate's own code"
-)]
 mod tests {
     use super::*;
     use construct_drawing::section::{Look, SectionView};
@@ -1447,12 +1441,15 @@ mod tests {
                 .unwrap();
                 for t in [0, 3, 10] {
                     let [ux, uy] = along.step();
-                    let q = [from[0] + ux * mm(t).steps(), from[1] + uy * mm(t).steps()];
+                    let ahead = |start: i64, way: i64| {
+                        start.checked_add(way.checked_mul(mm(t).steps()).unwrap())
+                    };
+                    let q = [ahead(from[0], ux).unwrap(), ahead(from[1], uy).unwrap()];
                     let drawn = view.point(mm(t), mm(1)).unwrap();
                     let x = dot(r, q).unwrap();
                     assert_eq!(i128::from(x), drawn.x, "{a:?} {b:?} {side:?} {t}");
                     let args: Args = serde_json::from_value(serde_json::json!({
-                        "across": format!("{} mm", x / 6400)
+                        "across": format!("{} mm", x.checked_div(6400).unwrap())
                     }))
                     .unwrap();
                     let at = placed_at(frame, &args, &top, &host).unwrap();

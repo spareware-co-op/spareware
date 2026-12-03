@@ -335,37 +335,40 @@ impl Top {
     }
 }
 
-/// Where the ray from `from` toward `heading` meets the edge from `a` to `b`, as the whole steps
-/// along it at or just past each meeting: both ends of an edge that lies along the ray's line, the
-/// one crossing of an edge that crosses it, none of one that misses it.
-fn crossings(from: [i64; 2], heading: Heading, a: [i64; 2], b: [i64; 2]) -> Vec<i64> {
-    // Along the ray: `u` is the coordinate it runs along, `v` the one it keeps.
-    let (u, v) = match heading {
+/// Where the ray from `from` toward `heading` meets the edge from `start` to `end`, as the whole
+/// steps along it at or just past each meeting: both ends of an edge that lies along the ray's
+/// line, the one crossing of an edge that crosses it, none of one that misses it.
+fn crossings(from: [i64; 2], heading: Heading, start: [i64; 2], end: [i64; 2]) -> Vec<i64> {
+    // Along the ray: `run` is the coordinate it runs along, `keep` the one it keeps.
+    let (run, keep) = match heading {
         Heading::PlusX | Heading::MinusX => (0, 1),
         Heading::PlusY | Heading::MinusY => (1, 0),
     };
     // One part of the step is zero and the other is the way along the ray.
     let [sx, sy] = heading.step();
     let sign = big(sx) + big(sy);
-    let at = |p: [i64; 2], k: usize| big(p.get(k).copied().unwrap_or(0));
-    let line = at(from, v);
-    let (av, bv) = (at(a, v) - &line, at(b, v) - &line);
+    let at = |point: [i64; 2], k: usize| big(point.get(k).copied().unwrap_or(0));
+    let line = at(from, keep);
+    let (start_off, end_off) = (at(start, keep) - &line, at(end, keep) - &line);
     let along = |coordinate: Frac| -> Option<i64> {
-        let d = (coordinate - Frac::from_integer(at(from, u))) * Frac::from_integer(sign.clone());
-        i64::try_from(&d.ceil().to_integer()).ok()
+        let ahead =
+            (coordinate - Frac::from_integer(at(from, run))) * Frac::from_integer(sign.clone());
+        i64::try_from(&ahead.ceil().to_integer()).ok()
     };
     let zero = big(0);
-    if av == zero && bv == zero {
-        return [a, b]
+    if start_off == zero && end_off == zero {
+        return [start, end]
             .into_iter()
-            .filter_map(|p| along(Frac::from_integer(at(p, u))))
+            .filter_map(|point| along(Frac::from_integer(at(point, run))))
             .collect();
     }
-    if (av > zero && bv > zero) || (av < zero && bv < zero) {
+    if (start_off > zero && end_off > zero) || (start_off < zero && end_off < zero) {
         return Vec::new();
     }
-    // The edge meets the line where its `v` is the line's: a fraction along it of `-av / (bv - av)`.
-    let t = Frac::new(-av.clone(), &bv - &av);
-    let meets = Frac::from_integer(at(a, u)) + t * Frac::from_integer(at(b, u) - at(a, u));
+    // The edge meets the line where its `keep` is the line's: a fraction along it of
+    // `-start_off / (end_off - start_off)`.
+    let share = Frac::new(-start_off.clone(), &end_off - &start_off);
+    let meets = Frac::from_integer(at(start, run))
+        + share * Frac::from_integer(at(end, run) - at(start, run));
     along(meets).into_iter().collect()
 }
