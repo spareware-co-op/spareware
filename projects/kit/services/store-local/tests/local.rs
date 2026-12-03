@@ -68,7 +68,7 @@ fn meta(path: &Path) -> Vec<(String, u64)> {
     let db = Database::create(path).unwrap();
     let read = db.begin_read().unwrap();
     let meta = read.open_table(META).unwrap();
-    meta.range::<&str>(..)
+    meta.range(..)
         .unwrap()
         .map(|row| {
             let (key, value) = row.unwrap();
