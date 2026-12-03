@@ -12680,12 +12680,25 @@ await vc.waitForFunction(() => {
   const model = window.spare.three?.stats().feeders.model;
   return model?.settled && model.done !== null && model.elements > 0;
 }, null, { timeout: 90000 });
+// She turns the wheel over the view: it is hers now, so the view never fits the model by itself again and
+// the camera stays where this section puts it.
+await vc.locator('#iso-canvas canvas').hover();
+await vc.mouse.wheel(0, -100);
 await ben.evaluate((walls) => {
   for (const [element, [start, end]] of Object.entries(walls)) {
     window.spare.edit('wall.draw', { element, type: 'wall-concrete-200', level: '1', start, end, height: '2700 mm' });
   }
 }, vcWalls);
 await vc.waitForFunction((ids) => ids.every((id) => window.spare.three.store.has(id)), vcIds, { timeout: 30000 });
+await ben.waitForFunction(() => window.spare.pending.length === 0);
+// Nothing more comes for her view (the server's builds of the walls included): no feed for two seconds.
+let vcFeeds = -1;
+for (let tries = 0; tries < 30; tries += 1) {
+  const now = await vc.evaluate(() => window.spare.three.stats().feeds);
+  if (now === vcFeeds) break;
+  vcFeeds = now;
+  await vc.waitForTimeout(2000);
+}
 
 // A frame drawn after `act(arg)` (in Anna's page), once the view has stopped drawing, and what it drew:
 // which walls are drawn (and W-101, of the rest of the model), what the view says of its blocks, the
