@@ -91,6 +91,7 @@ pub mod schedules;
 pub mod sheets;
 mod slab_shape;
 pub mod spaces;
+pub mod spots;
 pub mod stairs;
 pub mod text;
 pub mod tool;
@@ -138,4 +139,5 @@ tool::tools! {
     areas::AreaTool,
     modify::ModifyTool,
     bounding::BoundingTool,
+    spots::SpotTool,
 }

@@ -115,15 +115,15 @@ pub use spot::{
     SpotKind, is_spot_record, spot_recipe,
 };
 pub use spots::Spots;
-pub use surface::{Heading, Patch, Top, nearest};
-pub use survey::{
-    ANGLE_KEY, Coordinates, EAST_KEY, NORTH_KEY, SURVEY_ID, SURVEY_KIND, SURVEY_NAME,
-    SURVEY_X_KEY, SURVEY_Y_KEY, SurveyPoint, survey_id, survey_recipe,
-};
 pub use style::{
     ANGLE_PLACES_KEY, ARROWS_ID, CENTRE_KEY, DimensionStyle, EXTENSION_KEY, GAP_KEY, HEIGHT_KEY,
     LENGTH_PLACES_KEY, LENGTH_UNIT_KEY, Look, MARKER_KEY, MAX_NAME, MOST_SIZE, Marker, STYLE_KIND,
     Styles, TEXT_PLACE_KEY, TICKS_ID, TextPlace, is_builtin, style_recipe,
+};
+pub use surface::{Heading, Patch, Top, nearest};
+pub use survey::{
+    ANGLE_KEY, Coordinates, EAST_KEY, NORTH_KEY, SURVEY_ID, SURVEY_KIND, SURVEY_NAME, SURVEY_X_KEY,
+    SURVEY_Y_KEY, SurveyPoint, survey_id, survey_recipe,
 };
 pub use text::{Label, PlainText, TextSize, Unmeasured, display, display_angle, labels};
 pub use warning::{OUT_OF_RANGE, REFERENCE_MISSING, REFERENCE_PARALLEL, Severity, Warning};

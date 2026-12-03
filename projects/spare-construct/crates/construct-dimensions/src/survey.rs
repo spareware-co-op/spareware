@@ -106,7 +106,12 @@ impl SurveyPoint {
     /// # Errors
     /// [`DimensionError::OutOfRange`] for a place beyond the kernel's grid. North and east may be
     /// as large as a [`Length`] holds: a country's coordinates are millions of metres.
-    pub fn new(at: Point, north: Length, east: Length, angle: Angle) -> Result<Self, DimensionError> {
+    pub fn new(
+        at: Point,
+        north: Length,
+        east: Length,
+        angle: Angle,
+    ) -> Result<Self, DimensionError> {
         if !within(at.x) || !within(at.y) {
             return Err(DimensionError::OutOfRange(
                 "the survey point's place is beyond the kernel's grid".to_owned(),
@@ -161,8 +166,12 @@ impl SurveyPoint {
             ));
         }
         let offset = [
-            p.x.steps().checked_sub(self.at.x.steps()).ok_or_else(too_far)?,
-            p.y.steps().checked_sub(self.at.y.steps()).ok_or_else(too_far)?,
+            p.x.steps()
+                .checked_sub(self.at.x.steps())
+                .ok_or_else(too_far)?,
+            p.y.steps()
+                .checked_sub(self.at.y.steps())
+                .ok_or_else(too_far)?,
         ];
         // True north is the plan's `+y` turned anticlockwise by the angle, so the offset in true
         // north's frame is the offset turned clockwise by it.
@@ -171,9 +180,7 @@ impl SurveyPoint {
             .ok_or_else(too_far)?;
         let ([east, north], exact) = rotated(offset, back).ok_or_else(too_far)?;
         Ok(Coordinates {
-            north: Length::from_steps(
-                self.north.steps().checked_add(north).ok_or_else(too_far)?,
-            ),
+            north: Length::from_steps(self.north.steps().checked_add(north).ok_or_else(too_far)?),
             east: Length::from_steps(self.east.steps().checked_add(east).ok_or_else(too_far)?),
             exact,
         })
@@ -232,7 +239,9 @@ impl SurveyPoint {
             }
         };
         let Value::Angle(angle) = value(ANGLE_KEY)? else {
-            return Err(malformed(&format!("holds {ANGLE_KEY} that is not an angle")));
+            return Err(malformed(&format!(
+                "holds {ANGLE_KEY} that is not an angle"
+            )));
         };
         let survey = Self::new(
             Point::new(length(SURVEY_X_KEY)?, length(SURVEY_Y_KEY)?),

@@ -1504,6 +1504,12 @@ async fn delete<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
     {
         return Ok(Err(refusal));
     }
+    // Nor one that holds spots.
+    if let Some(refusal) =
+        crate::cloud::spots::held_refusal(run.txn, run.project, run.document, &id).await?
+    {
+        return Ok(Err(refusal));
+    }
     // Nor from under the text notes it holds.
     if let Some(refusal) =
         crate::cloud::text::notes_refusal(run.txn, run.project, run.document, &id).await?

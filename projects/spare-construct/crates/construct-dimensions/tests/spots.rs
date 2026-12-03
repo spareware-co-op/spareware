@@ -114,7 +114,9 @@ fn table() -> Table {
         0,
     )
     .unwrap();
-    table.tops.insert(id("F-1"), Ok(Top::new(mm(2825), vec![floor])));
+    table
+        .tops
+        .insert(id("F-1"), Ok(Top::new(mm(2825), vec![floor])));
     table.tops.insert(
         id("F-bad"),
         Err("F-bad: its boundary is too far from the origin".to_owned()),
@@ -159,7 +161,9 @@ fn a_spot_on_a_sloped_roof_reads_its_height_there_exactly() {
     // At y = 1 step the roof has risen a quarter of a step: 3000 mm and 1/4 step, which is not a
     // whole step. The nearest step is 3000 mm, and it is said not to be exact.
     let one_step = Point::new(mm(5000), Length::from_steps(1));
-    let spot = elevation("R-1", 0, 0, Base::Datum).with_point(one_step).unwrap();
+    let spot = elevation("R-1", 0, 0, Base::Datum)
+        .with_point(one_step)
+        .unwrap();
     let reading = spot.read(&table, &survey);
     assert_eq!(
         shown_height(&reading),
@@ -208,7 +212,10 @@ fn an_elevation_reads_from_a_level_or_from_the_project_datum() {
     // Where it sits in a section is the same either way: 2825 mm.
     assert_eq!(above.height.unwrap().length, mm(2825));
     // From L-1 at 0: the same as the datum.
-    assert_eq!(shown_height(&floor(Base::Level(id("L-1")))).length, mm(2825));
+    assert_eq!(
+        shown_height(&floor(Base::Level(id("L-1")))).length,
+        mm(2825)
+    );
     // The level moves up to 3 m: the spot, untouched, reads 175 mm below it.
     table.levels.insert(id("L-2"), mm(3000));
     let below = elevation("F-1", 1000, 1000, Base::Level(id("L-2"))).read(&table, &survey);
@@ -242,8 +249,13 @@ fn a_spot_coordinate_reads_north_and_east_from_the_survey_point_as_it_moves() {
     assert_eq!(reading.height.unwrap().length, mm(2825));
     // The survey point is put at (500, 200) in the plan, where the land is N 5 km, E 2 km: the
     // spot, 1000 east and 800 north of it, reads N 5000.8 m, E 2001 m.
-    let moved = SurveyPoint::new(at(500, 200), mm(5_000_000), mm(2_000_000), Angle::from_units(0))
-        .unwrap();
+    let moved = SurveyPoint::new(
+        at(500, 200),
+        mm(5_000_000),
+        mm(2_000_000),
+        Angle::from_units(0),
+    )
+    .unwrap();
     let reading = spot.read(&table, &moved);
     assert_eq!(
         reading.value,
@@ -271,7 +283,13 @@ fn a_spot_coordinate_reads_north_and_east_from_the_survey_point_as_it_moves() {
         }))
     );
     // A half turn: (1000, 800) becomes (-1000, -800).
-    let half = SurveyPoint::new(at(500, 200), mm(0), mm(0), Angle::from_units(180 * Angle::UNITS_PER_DEGREE)).unwrap();
+    let half = SurveyPoint::new(
+        at(500, 200),
+        mm(0),
+        mm(0),
+        Angle::from_units(180 * Angle::UNITS_PER_DEGREE),
+    )
+    .unwrap();
     assert_eq!(
         spot.read(&table, &half).value,
         Some(Shown::Coordinates(Coordinates {
@@ -281,8 +299,17 @@ fn a_spot_coordinate_reads_north_and_east_from_the_survey_point_as_it_moves() {
         }))
     );
     // Three quarters (the same as a quarter the other way): (1000, 800) becomes (-800, 1000).
-    let three = SurveyPoint::new(at(500, 200), mm(0), mm(0), Angle::from_units(-90 * Angle::UNITS_PER_DEGREE)).unwrap();
-    assert_eq!(three.angle(), Angle::from_units(270 * Angle::UNITS_PER_DEGREE));
+    let three = SurveyPoint::new(
+        at(500, 200),
+        mm(0),
+        mm(0),
+        Angle::from_units(-90 * Angle::UNITS_PER_DEGREE),
+    )
+    .unwrap();
+    assert_eq!(
+        three.angle(),
+        Angle::from_units(270 * Angle::UNITS_PER_DEGREE)
+    );
     assert_eq!(
         spot.read(&table, &three).value,
         Some(Shown::Coordinates(Coordinates {
@@ -300,7 +327,13 @@ fn a_spot_coordinate_with_true_north_at_thirty_degrees_is_the_nearest_step() {
     // +y, so the offset in true north's frame is (1000 cos 30, -1000 sin 30) = (866.0254..., -500):
     // east 866.0254037844386 mm (5542562.584220407 steps, the nearest 5542563), north -500 mm.
     let spot = Spot::coordinate(id("SC-1"), id("V-1"), id("F-1"), at(1000, 0)).unwrap();
-    let survey = SurveyPoint::new(at(0, 0), mm(0), mm(0), Angle::from_units(30 * Angle::UNITS_PER_DEGREE)).unwrap();
+    let survey = SurveyPoint::new(
+        at(0, 0),
+        mm(0),
+        mm(0),
+        Angle::from_units(30 * Angle::UNITS_PER_DEGREE),
+    )
+    .unwrap();
     assert_eq!(
         spot.read(&table, &survey).value,
         Some(Shown::Coordinates(Coordinates {
@@ -324,7 +357,7 @@ fn what_cannot_be_read_is_a_warning_by_name_never_a_wrong_number() {
     assert_eq!(gone.height, None);
     assert_eq!(gone.warnings.len(), 1);
     assert_eq!(gone.warnings[0].kind, HOST_MISSING);
-    assert_eq!(gone.warnings[0].elements, vec![id("F-gone")]);
+    assert_eq!(gone.warnings[0].elements, vec![id("SE-1"), id("F-gone")]);
     assert_eq!(
         gone.warnings[0].words,
         "Spot elevation SE-1: There is no floor, roof or stair F-gone here."
@@ -353,7 +386,7 @@ fn what_cannot_be_read_is_a_warning_by_name_never_a_wrong_number() {
     assert_eq!(level.value, None);
     assert_eq!(level.height.unwrap().length, mm(2825));
     assert_eq!(level.warnings[0].kind, LEVEL_MISSING);
-    assert_eq!(level.warnings[0].elements, vec![id("L-gone")]);
+    assert_eq!(level.warnings[0].elements, vec![id("SE-1"), id("L-gone")]);
     // A gone level and an off point: both said.
     let both = elevation("F-1", 7000, 1000, Base::Level(id("L-gone"))).read(&table, &survey);
     let kinds: Vec<&str> = both.warnings.iter().map(|w| w.kind).collect();
@@ -368,7 +401,13 @@ fn what_cannot_be_read_is_a_warning_by_name_never_a_wrong_number() {
         vec!["N 20 mm".to_owned(), "E 10 mm".to_owned()]
     );
     // Coordinates past what a length holds.
-    let far = SurveyPoint::new(at(0, 0), Length::from_steps(i64::MAX), mm(0), Angle::from_units(0)).unwrap();
+    let far = SurveyPoint::new(
+        at(0, 0),
+        Length::from_steps(i64::MAX),
+        mm(0),
+        Angle::from_units(0),
+    )
+    .unwrap();
     let past = coordinate.read(&table, &far);
     assert_eq!(past.value, None);
     assert_eq!(past.warnings.last().unwrap().kind, OUT_OF_RANGE);
@@ -413,10 +452,19 @@ fn the_first_point_over_a_host_along_a_section_is_found_exactly() {
         mm(0),
         vec![Patch::level(vec![[0, 0], [3, 0], [0, 1]], Vec::new(), 0).unwrap()],
     );
-    assert_eq!(slanted.first_along([-5, 0], Heading::PlusX, 100), Some([0, 0]));
-    assert_eq!(slanted.first_along([-5, 1], Heading::PlusX, 100), Some([0, 1]));
+    assert_eq!(
+        slanted.first_along([-5, 0], Heading::PlusX, 100),
+        Some([0, 0])
+    );
+    assert_eq!(
+        slanted.first_along([-5, 1], Heading::PlusX, 100),
+        Some([0, 1])
+    );
     // Looking -x from x = 10 along y = 0: the edge from (3, 0) to (0, 1) meets y = 0 at x = 3.
-    assert_eq!(slanted.first_along([10, 0], Heading::MinusX, 100), Some([3, 0]));
+    assert_eq!(
+        slanted.first_along([10, 0], Heading::MinusX, 100),
+        Some([3, 0])
+    );
     // A triangle whose slanted edge meets the line between steps: from (0, 0) to (10, 0) to
     // (0, 3); along y = 1 looking -x from x = 20 the edge is met at x = 20/3, and the first whole
     // step over the triangle is x = 6.
@@ -424,7 +472,10 @@ fn the_first_point_over_a_host_along_a_section_is_found_exactly() {
         mm(0),
         vec![Patch::level(vec![[0, 0], [10, 0], [0, 3]], Vec::new(), 0).unwrap()],
     );
-    assert_eq!(thin.first_along([20, 1], Heading::MinusX, 100), Some([6, 1]));
+    assert_eq!(
+        thin.first_along([20, 1], Heading::MinusX, 100),
+        Some([6, 1])
+    );
     // Looking +x from x = -4 along y = 1: the edge x = 0 at x = 0.
     assert_eq!(thin.first_along([-4, 1], Heading::PlusX, 100), Some([0, 1]));
     assert_eq!(Heading::of([0, -7]), Some(Heading::MinusY));
@@ -449,7 +500,9 @@ fn a_face_through_its_corners_is_its_plane_and_an_upright_one_is_none() {
     let top = Top::new(mm(3000), vec![patch]);
     assert_eq!(
         top.height_at([steps(5000), steps(2000)]),
-        Some(construct_params::Ratio::from_integer(BigInt::from(steps(3500))))
+        Some(construct_params::Ratio::from_integer(BigInt::from(steps(
+            3500
+        ))))
     );
     // Three corners on one line first: the next one makes the plane.
     let first_on_a_line = [[0, 0, 0], [5, 0, 0], [10, 0, 0], [0, 10, 10]];
@@ -464,7 +517,10 @@ fn a_face_through_its_corners_is_its_plane_and_an_upright_one_is_none() {
         None
     );
     // All on one line, or none: no patch.
-    assert_eq!(Patch::of_corners(&[[0, 0, 0], [1, 1, 1], [2, 2, 2]]).unwrap(), None);
+    assert_eq!(
+        Patch::of_corners(&[[0, 0, 0], [1, 1, 1], [2, 2, 2]]).unwrap(),
+        None
+    );
     assert_eq!(Patch::of_corners(&[]).unwrap(), None);
     // Past the grid: refused.
     let far = construct_grids::LIMIT.steps() + 1;
@@ -481,11 +537,21 @@ fn a_face_through_its_corners_is_its_plane_and_an_upright_one_is_none() {
         Err(DimensionError::OutOfRange(_))
     ));
     assert!(matches!(
-        Patch::plane(vec![[0, 0], [1, 0], [0, 1]], Vec::new(), [0, 0, far], [0, 0, 1]),
+        Patch::plane(
+            vec![[0, 0], [1, 0], [0, 1]],
+            Vec::new(),
+            [0, 0, far],
+            [0, 0, 1]
+        ),
         Err(DimensionError::OutOfRange(_))
     ));
     assert!(matches!(
-        Patch::plane(vec![[0, 0], [1, 0], [0, 1]], Vec::new(), [0, 0, 0], [1, 0, 0]),
+        Patch::plane(
+            vec![[0, 0], [1, 0], [0, 1]],
+            Vec::new(),
+            [0, 0, 0],
+            [1, 0, 0]
+        ),
         Err(DimensionError::OutOfRange(_))
     ));
     // Off every patch: none.
@@ -507,7 +573,10 @@ fn the_nearest_step_rounds_a_half_up() {
     assert_eq!(nearest(&r(-3, 2)), Some(-1));
     assert_eq!(nearest(&r(7, 3)), Some(2));
     assert_eq!(nearest(&r(-7, 3)), Some(-2));
-    assert_eq!(nearest(&Ratio::from_integer(BigInt::from(i64::MAX) * 2)), None);
+    assert_eq!(
+        nearest(&Ratio::from_integer(BigInt::from(i64::MAX) * 2)),
+        None
+    );
     // A height of the top over its own zero, plus its base.
     assert_eq!(
         top_of_one().height_at([5, 5]),
@@ -566,7 +635,13 @@ fn spots_and_the_survey_point_are_written_in_one_spelling_and_read_back_strictly
     assert_eq!(coordinate.at(), at(1, 2));
     assert_eq!(coordinate.id(), &id("SC-1"));
     // A survey point, its angle a quarter turn less than none (kept as three quarters).
-    let survey = SurveyPoint::new(at(0, 10), mm(-1), mm(2), Angle::from_units(-90 * Angle::UNITS_PER_DEGREE)).unwrap();
+    let survey = SurveyPoint::new(
+        at(0, 10),
+        mm(-1),
+        mm(2),
+        Angle::from_units(-90 * Angle::UNITS_PER_DEGREE),
+    )
+    .unwrap();
     let record = survey.to_record(&survey_id().unwrap(), &doc);
     assert_eq!(row(&record), SURVEY_ROW);
     assert!(is_spot_record(&record));
@@ -584,32 +659,67 @@ fn spots_and_the_survey_point_are_written_in_one_spelling_and_read_back_strictly
     let base = spot.to_record(&doc);
     let mut wrong = base.clone();
     wrong.kind = "spot.other".to_owned();
-    assert_eq!(refused(&wrong), "The spot record SE-1 is not of a spot's kind.");
-    let mut wrong = base.clone();
-    wrong.props.insert("@spot.x".to_owned(), "length:2400".to_owned());
-    assert_eq!(refused(&wrong), "The spot record SE-1 is not as a spot record is written.");
-    let mut wrong = base.clone();
-    wrong.props.remove("@spot.host");
-    assert_eq!(refused(&wrong), "The spot record SE-1 holds no @spot.host ID.");
-    let mut wrong = base.clone();
-    wrong.props.insert("@spot.level".to_owned(), "not an id!".to_owned());
-    assert_eq!(refused(&wrong), "The spot record SE-1 holds no @spot.level ID.");
-    let mut wrong = base.clone();
-    wrong.props.insert("@spot.y".to_owned(), "text:2".to_owned());
-    assert_eq!(refused(&wrong), "The spot record SE-1 holds no @spot.y length.");
-    let mut wrong = base.clone();
-    wrong.props.insert("@spot.extra".to_owned(), "text:2".to_owned());
-    assert_eq!(refused(&wrong), "The spot record SE-1 is not as a spot record is written.");
-    let mut wrong = base.clone();
-    wrong.placement.x = 1;
-    assert_eq!(refused(&wrong), "The spot record SE-1 is not as a spot record is written.");
-    let mut wrong = coordinate.to_record(&doc);
-    wrong.props.insert("@spot.level".to_owned(), "L-1".to_owned());
-    assert_eq!(refused(&wrong), "The spot record SC-1 is not as a spot record is written.");
+    assert_eq!(
+        refused(&wrong),
+        "The spot record SE-1 is not of a spot's kind."
+    );
     let mut wrong = base.clone();
     wrong
         .props
-        .insert("@spot.x".to_owned(), format!("length:q0:{}", construct_grids::LIMIT.steps() + 1));
+        .insert("@spot.x".to_owned(), "length:2400".to_owned());
+    assert_eq!(
+        refused(&wrong),
+        "The spot record SE-1 is not as a spot record is written."
+    );
+    let mut wrong = base.clone();
+    wrong.props.remove("@spot.host");
+    assert_eq!(
+        refused(&wrong),
+        "The spot record SE-1 holds no @spot.host ID."
+    );
+    let mut wrong = base.clone();
+    wrong
+        .props
+        .insert("@spot.level".to_owned(), "not an id!".to_owned());
+    assert_eq!(
+        refused(&wrong),
+        "The spot record SE-1 holds no @spot.level ID."
+    );
+    let mut wrong = base.clone();
+    wrong
+        .props
+        .insert("@spot.y".to_owned(), "text:2".to_owned());
+    assert_eq!(
+        refused(&wrong),
+        "The spot record SE-1 holds no @spot.y length."
+    );
+    let mut wrong = base.clone();
+    wrong
+        .props
+        .insert("@spot.extra".to_owned(), "text:2".to_owned());
+    assert_eq!(
+        refused(&wrong),
+        "The spot record SE-1 is not as a spot record is written."
+    );
+    let mut wrong = base.clone();
+    wrong.placement.x = 1;
+    assert_eq!(
+        refused(&wrong),
+        "The spot record SE-1 is not as a spot record is written."
+    );
+    let mut wrong = coordinate.to_record(&doc);
+    wrong
+        .props
+        .insert("@spot.level".to_owned(), "L-1".to_owned());
+    assert_eq!(
+        refused(&wrong),
+        "The spot record SC-1 is not as a spot record is written."
+    );
+    let mut wrong = base.clone();
+    wrong.props.insert(
+        "@spot.x".to_owned(),
+        format!("length:q0:{}", construct_grids::LIMIT.steps() + 1),
+    );
     assert_eq!(
         refused(&wrong),
         "The spot record SE-1 Out of range: a spot's point is beyond the kernel's grid.."
@@ -627,19 +737,25 @@ fn spots_and_the_survey_point_are_written_in_one_spelling_and_read_back_strictly
         "The survey point record survey-2 is not the document's one survey point."
     );
     let mut wrong = base.clone();
-    wrong.props.insert("@survey.angle".to_owned(), "angle:3240000000".to_owned());
+    wrong
+        .props
+        .insert("@survey.angle".to_owned(), "angle:3240000000".to_owned());
     assert_eq!(
         survey_refused(&wrong),
         "The survey point record survey-point is not as a survey point record is written."
     );
     let mut wrong = base.clone();
-    wrong.props.insert("@survey.angle".to_owned(), "length:q0:1".to_owned());
+    wrong
+        .props
+        .insert("@survey.angle".to_owned(), "length:q0:1".to_owned());
     assert_eq!(
         survey_refused(&wrong),
         "The survey point record survey-point holds @survey.angle that is not an angle."
     );
     let mut wrong = base.clone();
-    wrong.props.insert("@survey.north".to_owned(), "angle:1".to_owned());
+    wrong
+        .props
+        .insert("@survey.north".to_owned(), "angle:1".to_owned());
     assert_eq!(
         survey_refused(&wrong),
         "The survey point record survey-point holds @survey.north that is not a length."
@@ -673,12 +789,21 @@ fn a_document_lists_its_spots_by_view_and_its_one_survey_point() {
     let mut other = one.to_record(&doc);
     other.id = id("X-1");
     other.kind = "dimension.style".to_owned();
-    let records = [one.to_record(&doc), two.to_record(&doc), three.to_record(&doc), other];
+    let records = [
+        one.to_record(&doc),
+        two.to_record(&doc),
+        three.to_record(&doc),
+        other,
+    ];
     let spots = Spots::from_records(records.iter()).unwrap();
     assert_eq!(spots.all().len(), 3);
     assert_eq!(spots.get(&id("SC-2")), Some(&two));
     assert_eq!(spots.get(&id("X-1")), None);
-    let in_one: Vec<&Id> = spots.of_view(&id("V-1")).into_iter().map(Spot::id).collect();
+    let in_one: Vec<&Id> = spots
+        .of_view(&id("V-1"))
+        .into_iter()
+        .map(Spot::id)
+        .collect();
     assert_eq!(in_one, vec![&id("SE-1"), &id("SE-3")]);
     assert!(!spots.has_survey());
     assert_eq!(spots.survey(), SurveyPoint::origin());
@@ -705,7 +830,10 @@ fn a_document_lists_its_spots_by_view_and_its_one_survey_point() {
 #[test]
 fn a_spot_moves_and_changes_its_base_and_refuses_what_it_cannot_be() {
     let spot = elevation("F-1", 0, 0, Base::Datum);
-    let far = Point::new(Length::from_steps(construct_grids::LIMIT.steps() + 1), mm(0));
+    let far = Point::new(
+        Length::from_steps(construct_grids::LIMIT.steps() + 1),
+        mm(0),
+    );
     assert!(matches!(
         spot.clone().with_point(far),
         Err(DimensionError::OutOfRange(_))
@@ -741,6 +869,9 @@ fn a_spot_moves_and_changes_its_base_and_refuses_what_it_cannot_be() {
     ));
     assert_eq!(SpotKind::Elevation.key(), "elevation");
     assert_eq!(SpotKind::Coordinate.key(), "coordinate");
-    assert_eq!(SpotKind::of_record_kind("spot.elevation"), Some(SpotKind::Elevation));
+    assert_eq!(
+        SpotKind::of_record_kind("spot.elevation"),
+        Some(SpotKind::Elevation)
+    );
     assert_eq!(SpotKind::of_record_kind("spot.survey"), None);
 }

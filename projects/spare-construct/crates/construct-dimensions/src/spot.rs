@@ -282,6 +282,7 @@ impl Spot {
                 None => {
                     reading.warn(
                         OFF_HOST,
+                        self,
                         &self.host,
                         format!(
                             "{} {}: its point is over no part of {}.",
@@ -296,6 +297,7 @@ impl Spot {
             Err(why) => {
                 reading.warn(
                     HOST_MISSING,
+                    self,
                     &self.host,
                     format!("{} {}: {why}", self.kind.name(), self.id),
                 );
@@ -326,6 +328,7 @@ impl Spot {
                 Err(why) => {
                     reading.warn(
                         LEVEL_MISSING,
+                        self,
                         level,
                         format!("{} {}: {why}", self.kind.name(), self.id),
                     );
@@ -385,7 +388,11 @@ impl Spot {
                 .ok_or_else(|| malformed(&format!("holds no {key} ID")))
         };
         let length = |key: &str| -> Result<Length, DimensionError> {
-            match record.props.get(key).and_then(|text| Value::from_stored(text)) {
+            match record
+                .props
+                .get(key)
+                .and_then(|text| Value::from_stored(text))
+            {
                 Some(Value::Length(length)) => Ok(length),
                 _ => Err(malformed(&format!("holds no {key} length"))),
             }
@@ -445,16 +452,17 @@ pub struct Reading {
     pub height: Option<Height>,
     /// What it shows; `None` when something it needs is not there (the warnings say what).
     pub value: Option<Shown>,
-    /// Why something has no value, each naming the spot and what is missing.
+    /// Why something has no value, each naming the spot and what is missing (its elements: the
+    /// spot, then the host or the level).
     pub warnings: Vec<Warning>,
 }
 
 impl Reading {
-    fn warn(&mut self, kind: &'static str, about: &Id, words: String) {
+    fn warn(&mut self, kind: &'static str, spot: &Spot, about: &Id, words: String) {
         self.warnings.push(Warning {
             kind,
             severity: Severity::Warning,
-            elements: vec![about.clone()],
+            elements: vec![spot.id.clone(), about.clone()],
             words,
         });
     }
@@ -479,7 +487,11 @@ impl Reading {
             Some(Shown::Elevation(height)) => {
                 let steps = height.length.steps();
                 let shown = display(height.length, units)?;
-                vec![if steps > 0 { format!("+{shown}") } else { shown }]
+                vec![if steps > 0 {
+                    format!("+{shown}")
+                } else {
+                    shown
+                }]
             }
             Some(Shown::Coordinates(found)) => vec![
                 format!("N {}", display(found.north, units)?),
