@@ -351,7 +351,7 @@ jobs:
         with:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           # The pinned commit of solidcore (geom-solidcore's Cargo.toml).
-          key: server-kernel-3d0121e9b7226b4e21c155d9d5d75572168618d9
+          key: server-kernel-191b3f44c0df46dd0caa225c17d0f09ae6376228
           workspaces: projects/spare-construct/server -> target
           add-rust-environment-hash-key: false
       - name: Build with the kernel feature
@@ -387,7 +387,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-          key: solidcore-browser-3d0121e9b7226b4e21c155d9d5d75572168618d9
+          key: solidcore-browser-191b3f44c0df46dd0caa225c17d0f09ae6376228
           workspaces: projects/engines/geometry/geom-solidcore -> target
           add-rust-environment-hash-key: false
       - name: Check geom-solidcore for wasm32-unknown-unknown
@@ -510,7 +510,7 @@ jobs:
         with:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           # The pinned commit of solidcore (geom-solidcore's Cargo.toml).
-          key: checklist-kernel-3d0121e9b7226b4e21c155d9d5d75572168618d9
+          key: checklist-kernel-191b3f44c0df46dd0caa225c17d0f09ae6376228
           workspaces: |
             projects/spare-construct/server
             projects/spare-construct/server/shapes-kernel
@@ -742,7 +742,7 @@ jobs:
         with:
           save-if: ${{ matrix.engine == 'default' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
           # The pinned commit of solidcore (geom-solidcore's Cargo.toml), as the other kernel jobs.
-          key: sections-${{ matrix.engine }}-3d0121e9b7226b4e21c155d9d5d75572168618d9
+          key: sections-${{ matrix.engine }}-191b3f44c0df46dd0caa225c17d0f09ae6376228
           workspaces: |
             projects/spare-construct/server -> target
             projects/spare-construct/server/shapes-kernel -> target

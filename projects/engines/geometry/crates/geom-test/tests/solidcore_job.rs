@@ -17,10 +17,19 @@
 //!   for as many tests as the native job; geom-solidcore's `.cargo/config.toml` links the module
 //!   with the 8 MiB stack solidcore asks for.
 //!
+//! - `the_processor_job_runs_the_same_cases_with_fma_masked_and_on_arm` (decision 32.112): the job
+//!   `solidcore-processors` runs whenever `solidcore` runs, within the 15 minutes, in
+//!   geom-solidcore's folder, on two legs, Linux x86-64 with the C library's FMA variants masked
+//!   (`GLIBC_TUNABLES=glibc.cpu.hwcaps=-AVX2,-FMA`) and Linux arm64; its cache is keyed on the leg
+//!   and the pinned commit and saved only by a push to main; it builds the tests without the
+//!   setting and runs them with it, fails the masked leg when the setting changes nothing on a
+//!   processor with FMA, and compares the failed tests with the same named faults, asking for as
+//!   many tests as the native job.
+//!
 //! - `the_jobs_ask_for_every_test_of_geom_solidcore`: the least number of tests the job
-//!   `solidcore` asks to have run (and with it `solidcore-wasm`, which asks for as many) is the
-//!   number of tests geom-solidcore has, counted from its sources: the true count, so a test lost
-//!   from a build fails the job.
+//!   `solidcore` asks to have run (and with it `solidcore-wasm` and `solidcore-processors`, which
+//!   ask for as many) is the number of tests geom-solidcore has, counted from its sources: the
+//!   true count, so a test lost from a build fails the job.
 //!
 //! Each check is also shown to fail on a seeded violation.
 
@@ -463,6 +472,228 @@ fn the_webassembly_job_runs_the_same_cases_against_the_same_named_faults() {
     );
 }
 
+/// The masked leg's setting: the C library picks the variants of its own functions (the maths
+/// library's among them) for a processor without AVX2 and FMA.
+const MASKED: &str = "glibc.cpu.hwcaps=-AVX2,-FMA";
+
+/// Everything wrong with the job that runs geom-solidcore's tests on the other processors, given
+/// the workflow's text and geom-solidcore's manifest.
+fn processor_problems(kernel: &str, manifest: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let docs = YamlLoader::load_from_str(kernel).unwrap();
+    let job = &docs[0]["jobs"]["solidcore-processors"];
+    if job.is_badvalue() {
+        return vec!["kernel.yml has no job solidcore-processors".to_owned()];
+    }
+    let native = &docs[0]["jobs"]["solidcore"];
+    if job["if"].as_str().is_none() || job["if"].as_str() != native["if"].as_str() {
+        found.push("solidcore-processors does not run when solidcore runs".to_owned());
+    }
+    if job["runs-on"].as_str() != Some("${{ matrix.target.os }}") {
+        found.push("solidcore-processors does not run on its leg's processor".to_owned());
+    }
+    if job["timeout-minutes"].as_i64().is_none_or(|m| m > 15) {
+        found.push("solidcore-processors may run over 15 minutes".to_owned());
+    }
+    if job["defaults"]["run"]["working-directory"].as_str()
+        != Some("projects/engines/geometry/geom-solidcore")
+    {
+        found.push("solidcore-processors does not run in geom-solidcore's folder".to_owned());
+    }
+    // Exactly the two legs: x86-64 with the variants masked, and arm64 as it is.
+    let legs: Vec<(Option<&str>, Option<&str>)> = job["strategy"]["matrix"]["target"]
+        .as_vec()
+        .map(|v| {
+            v.iter()
+                .map(|t| (t["os"].as_str(), t["tunables"].as_str()))
+                .collect()
+        })
+        .unwrap_or_default();
+    if legs != [
+        (Some("ubuntu-latest"), Some(MASKED)),
+        (Some("ubuntu-24.04-arm"), Some("")),
+    ] {
+        found.push(format!(
+            "solidcore-processors's legs are not x86-64 with {MASKED} and arm64: {legs:?}"
+        ));
+    }
+    let Some(rev) = pin(manifest) else {
+        return vec!["geom-solidcore's Cargo.toml pins no rev of solidcore".to_owned()];
+    };
+    let steps = job["steps"].as_vec().cloned().unwrap_or_default();
+    match steps.iter().find(|s| {
+        s["uses"]
+            .as_str()
+            .is_some_and(|u| u.starts_with("Swatinem/rust-cache@"))
+    }) {
+        None => found.push("solidcore-processors has no build cache".to_owned()),
+        Some(c) => {
+            if c["with"]["key"].as_str()
+                != Some(&format!("solidcore-${{{{ matrix.target.key }}}}-{rev}"))
+            {
+                found.push(
+                    "solidcore-processors's cache is not keyed on its leg and the pinned commit"
+                        .to_owned(),
+                );
+            }
+            if c["with"]["save-if"].as_str()
+                != Some("${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}")
+            {
+                found.push(
+                    "solidcore-processors's cache is saved by more than a push to main".to_owned(),
+                );
+            }
+        }
+    }
+    let run_of = |needle: &str| {
+        steps
+            .iter()
+            .find(|s| s["run"].as_str().is_some_and(|r| r.contains(needle)))
+    };
+    match run_of("cargo test --locked --no-run") {
+        Some(s) if s["env"].is_badvalue() => {}
+        Some(_) => found.push("solidcore-processors builds the tests with a setting".to_owned()),
+        None => found.push("solidcore-processors does not build the tests first".to_owned()),
+    }
+    match run_of("--list-diagnostics") {
+        Some(s)
+            if s["if"].as_str() == Some("matrix.target.tunables != ''")
+                && s["run"].as_str().is_some_and(|r| {
+                    r.contains("if grep -qw fma /proc/cpuinfo && [ \"$plain\" = \"$masked\" ]; then")
+                        && r.contains("exit 1\n")
+                }) => {}
+        _ => found.push(
+            "solidcore-processors does not fail when the setting masks nothing".to_owned(),
+        ),
+    }
+    let native_ran = native["steps"]
+        .as_vec()
+        .and_then(|v| v.iter().filter_map(|s| s["run"].as_str()).find_map(ran));
+    match run_of("jq -r '.faults[].test' tests/named-faults.json") {
+        None => found.push(
+            "solidcore-processors does not compare the failed tests with the named faults"
+                .to_owned(),
+        ),
+        Some(s) => {
+            let r = s["run"].as_str().unwrap_or_default();
+            if s["env"]["GLIBC_TUNABLES"].as_str() != Some("${{ matrix.target.tunables }}") {
+                found.push("solidcore-processors runs the tests without its leg's setting".to_owned());
+            }
+            if !r.contains("cargo test --locked --no-fail-fast")
+                || !r.contains("if [ \"$failed\" != \"$named\" ]; then")
+            {
+                found.push(
+                    "solidcore-processors's comparison does not fail on a difference".to_owned(),
+                );
+            }
+            if ran(r).is_none() || ran(r) != native_ran {
+                found.push(
+                    "solidcore-processors does not ask for as many tests as solidcore".to_owned(),
+                );
+            }
+        }
+    }
+    found
+}
+
+#[cfg_attr(
+    target_family = "wasm",
+    ignore = "reads the repository's files, which a WebAssembly test run cannot"
+)]
+#[test]
+fn the_processor_job_runs_the_same_cases_with_fma_masked_and_on_arm() {
+    let kernel = read(".github/workflows/kernel.yml");
+    let manifest = read("projects/engines/geometry/geom-solidcore/Cargo.toml");
+    assert_eq!(processor_problems(&kernel, &manifest), Vec::<String>::new());
+    let rev = pin(&manifest).unwrap();
+    for (from, to, said) in [
+        (
+            "\n  solidcore-processors:\n",
+            "\n  solidcore-processors-gone:\n",
+            "no job solidcore-processors",
+        ),
+        (
+            "(${{ matrix.target.name }})\n    needs: changes\n    if: github.event_name != 'merge_group' && ",
+            "(${{ matrix.target.name }})\n    needs: changes\n    if: github.event_name == 'push' && ",
+            "does not run when solidcore runs",
+        ),
+        (
+            "    runs-on: ${{ matrix.target.os }}\n    timeout-minutes: 15\n    strategy:",
+            "    runs-on: ubuntu-latest\n    timeout-minutes: 15\n    strategy:",
+            "its leg's processor",
+        ),
+        (
+            "    timeout-minutes: 15\n    strategy:",
+            "    timeout-minutes: 20\n    strategy:",
+            "over 15 minutes",
+        ),
+        (
+            "            tunables: glibc.cpu.hwcaps=-AVX2,-FMA\n",
+            "            tunables: glibc.cpu.hwcaps=-AVX2\n",
+            "legs are not",
+        ),
+        (
+            "            os: ubuntu-24.04-arm\n            key: arm64\n",
+            "            os: ubuntu-latest\n            key: arm64\n",
+            "legs are not",
+        ),
+        (
+            &format!("key: solidcore-${{{{ matrix.target.key }}}}-{rev}"),
+            &format!("key: solidcore-{rev}"),
+            "keyed on its leg and the pinned commit",
+        ),
+        (
+            "save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}\n          # The leg and the pinned commit",
+            "save-if: ${{ github.ref == 'refs/heads/main' }}\n          # The leg and the pinned commit",
+            "saved by more than a push to main",
+        ),
+        (
+            "        run: cargo test --locked --no-run\n      - name: The C library's",
+            "        env:\n          GLIBC_TUNABLES: ${{ matrix.target.tunables }}\n        run: cargo test --locked --no-run\n      - name: The C library's",
+            "builds the tests with a setting",
+        ),
+        (
+            "if grep -qw fma /proc/cpuinfo && [ \"$plain\" = \"$masked\" ]; then",
+            "if false; then",
+            "masks nothing",
+        ),
+        (
+            "        if: matrix.target.tunables != ''\n",
+            "        if: false\n",
+            "masks nothing",
+        ),
+        (
+            "          GLIBC_TUNABLES: ${{ matrix.target.tunables }}\n        run: |\n          # The shell",
+            "          TUNABLES: ${{ matrix.target.tunables }}\n        run: |\n          # The shell",
+            "without its leg's setting",
+        ),
+        (
+            &format!(
+                "if [ \"$failed\" != \"$named\" ]; then\n            echo \"::error::The tests that fail are not exactly the named faults of tests/named-faults.json.\"\n            exit 1\n          fi\n          test \"$ran\" -ge {}\n\n  solidcore-wasm:",
+                tests_of_geom_solidcore()
+            ),
+            &format!(
+                "if false; then\n            echo \"::error::The tests that fail are not exactly the named faults of tests/named-faults.json.\"\n            exit 1\n          fi\n          test \"$ran\" -ge {}\n\n  solidcore-wasm:",
+                tests_of_geom_solidcore()
+            ),
+            "does not fail on a difference",
+        ),
+        (
+            &format!(
+                "          test \"$ran\" -ge {}\n\n  solidcore-wasm:",
+                tests_of_geom_solidcore()
+            ),
+            "          test \"$ran\" -ge 3\n\n  solidcore-wasm:",
+            "as many tests as solidcore",
+        ),
+    ] {
+        let k = kernel.replacen(from, to, 1);
+        assert_ne!(k, kernel, "the planted edit {from:?} applies");
+        let found = processor_problems(&k, &manifest);
+        assert!(found.iter().any(|p| p.contains(said)), "{said}: {found:#?}");
+    }
+}
+
 /// A job removed from the workflow is reported, not passed.
 #[test]
 fn a_workflow_with_no_such_job_is_reported() {
@@ -472,5 +703,10 @@ fn a_workflow_with_no_such_job_is_reported() {
     assert_eq!(
         found,
         vec!["kernel.yml has no job solidcore-wasm".to_owned()]
+    );
+    let found = processor_problems("jobs:\n  lint:\n    runs-on: ubuntu-latest\n", "");
+    assert_eq!(
+        found,
+        vec!["kernel.yml has no job solidcore-processors".to_owned()]
     );
 }

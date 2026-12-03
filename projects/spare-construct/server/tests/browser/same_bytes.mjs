@@ -10,10 +10,10 @@
 // or an order that does, shows here even though a body's name would not show it (the name is made
 // of what the engine was asked, not of what it gave: the interim register's row).
 //
-// The limit of "natively": solidcore's native answers are proven the same only on processors with
-// FMA. Its maths calls go to the C library, whose FMA and plain variants round differently, and six
-// of solidcore's own tests fail without FMA, one with an invalid body (decision 32.111, issue
-// #1481). The native file this compares against must come from a machine with FMA, as CI's does.
+// "Natively" means on any processor: solidcore's maths functions are the pinned libm crate's, which
+// gives the same bits with fused multiply-add and without it, on x86-64 and on arm64, natively and
+// in WebAssembly (decision 32.112, issue #1481). Before 32.112 they were the C library's, whose
+// variants with and without fused multiply-add round differently (decision 32.111).
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
