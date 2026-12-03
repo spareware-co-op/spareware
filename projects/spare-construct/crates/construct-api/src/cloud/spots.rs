@@ -311,7 +311,7 @@ fn placed_at(frame: Frame, args: &Args, top: &Top, host: &Id) -> Result<Point, S
             kind,
             from,
             along,
-            length,
+            length: run,
             right,
             look,
             far,
@@ -336,7 +336,7 @@ fn placed_at(frame: Frame, args: &Args, top: &Top, host: &Id) -> Result<Point, S
                 .checked_sub(start)
                 .and_then(|a| a.checked_mul(sense))
                 .ok_or_else(too_far)?;
-            if t < 0 || t > length {
+            if t < 0 || t > run {
                 return Err(format!(
                     "The place is beyond the ends of the {kind}'s line."
                 ));
