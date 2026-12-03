@@ -281,6 +281,42 @@ pub fn point_at_radians(centre: [i64; 2], radius: i64, theta: &BigInt) -> Option
     Some([cx.checked_add(x)?, cy.checked_add(y)?])
 }
 
+/// The vector `v` (whole steps, each part under 2^42 in size) turned anticlockwise by `units`
+/// angle units, and whether the answer is the true one.
+///
+/// A whole number of quarter turns is exact: the parts are swapped and their signs changed, and
+/// nothing is rounded; so is the zero vector at any angle. Any other angle, a whole number of
+/// angle units and so a rational number of degrees, has an irrational sine or cosine (Niven's
+/// theorem, as in the module header), and then a vector that is not zero cannot turn to two
+/// rational parts: if it did, the sine and cosine would be rational, each being a ratio of the
+/// whole-number dot and cross products of the vector and its turned self. Each part is then
+/// `x cos - y sin` and `x sin + y cos` with the sine and cosine of the module header, each within
+/// 2^13 of the last of [`WORK`] bits, so the sum is within `2^43 x 2^-115 = 2^-72` of a step of
+/// the true one before it is rounded once to the nearest step, a half up: within half a step and
+/// 2^-70 of one. `None` past 64 bits.
+#[must_use]
+pub fn rotated(v: [i64; 2], units: i64) -> Option<([i64; 2], bool)> {
+    let [x, y] = v;
+    let turned = units.rem_euclid(FULL_TURN);
+    let quarter = HALF_TURN / 2;
+    if v == [0, 0] {
+        return Some((v, true));
+    }
+    if turned % quarter == 0 {
+        let exact = match turned / quarter {
+            0 => [x, y],
+            1 => [y.checked_neg()?, x],
+            2 => [x.checked_neg()?, y.checked_neg()?],
+            _ => [y, x.checked_neg()?],
+        };
+        return Some((exact, true));
+    }
+    let (sin, cos) = sin_cos(&radians_of(turned)?);
+    let along = nearest(&(big(x) * &cos - big(y) * &sin))?;
+    let across = nearest(&(big(x) * &sin + big(y) * &cos))?;
+    Some(([along, across], false))
+}
+
 /// The length of an arc of `radius` steps sweeping `units` angle units, both not below zero, the
 /// nearest step; `None` below zero or past 64 bits.
 #[must_use]
