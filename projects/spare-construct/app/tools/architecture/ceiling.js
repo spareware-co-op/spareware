@@ -2,7 +2,7 @@
 
 import { late } from '../../core/late.js';
 import { register } from '../../core/registry.js';
-import { C, api, levelIdOf, levelOf, modelUrl, say } from '../../core/state.js';
+import { C, api, levelIdOf, levelOf, modelUrl, ofOpen, openKey, readInBackground, say } from '../../core/state.js';
 import { around, nearestMm, storedMm } from '../../core/shapes.js';
 import { WORDS } from '../../core/channel.js';
 import { STEP_WORDS } from '../../core/undo.js';
@@ -70,27 +70,24 @@ const CEIL = { loops: [], current: [], at: null, sent: null };
 /** The open model's ceiling types and materials; null until they have come. */
 function ceilingTypes() {
   if (!C.model) return null;
-  const model = C.model.id;
-  const key = `${model}/${C.paramsEpoch}`;
+  const key = `${openKey()}/${C.paramsEpoch}`;
   if (C.ceilingTypes?.key !== key && C.ceilingTypesLoading !== key) {
-    C.ceilingTypesLoading = key;
-    api(`${modelUrl(model)}/ceiling-types`)
-      .then((view) => {
-        C.ceilingTypes = { key, view };
-        refreshSide();
-      })
-      .catch(() => {});
+    readInBackground('ceiling-types', 'ceilingTypesLoading', key, (view) => {
+      C.ceilingTypes = { key, view };
+      refreshSide();
+    });
   }
-  return C.ceilingTypes?.key.startsWith(`${model}/`) ? C.ceilingTypes.view : null;
+  return ofOpen(C.ceilingTypes?.key) ? C.ceilingTypes.view : null;
 }
 
-/** The open model's ceiling types, read now if they have not come yet. */
+/** The open model's ceiling types, read now if they have not come yet; null if the model was left before they came. */
 async function ceilingTypesNow() {
   const view = ceilingTypes();
   if (view) return view;
-  const model = C.model.id;
-  const fresh = await api(`${modelUrl(model)}/ceiling-types`);
-  C.ceilingTypes = { key: `${model}/${C.paramsEpoch}`, view: fresh };
+  const open = openKey();
+  const fresh = await api(`${modelUrl(C.model.id)}/ceiling-types`);
+  if (openKey() !== open) return null; // what was open when they were asked was left, even if opened again since: neither kept nor drawn with
+  C.ceilingTypes = { key: `${open}/${C.paramsEpoch}`, view: fresh };
   return fresh;
 }
 
@@ -193,6 +190,7 @@ async function newCeiling() {
     say(error.message);
     return null;
   }
+  if (!view) return null; // the model was left while its types came: nothing is drawn in the one open now
   const tool = C.ceilingTool;
   const args = { element: newId('C'), level: levelOf() };
   const type = chosenCeilingType(view);

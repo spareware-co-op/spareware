@@ -71,6 +71,9 @@ async function loadDatums() {
     for (const model of models.filter(Boolean)) {
       for (const kind of DATUM_KINDS) {
         const seen = await api(`${modelUrl(model)}/kind/${kind}`);
+        // The model was left (another model or a package opened) while this came, as `keepDatum` asks:
+        // the opening that left it reads its own, and nothing is watched or kept for this one.
+        if (model !== C.model?.id && !C.watching.has(model)) return;
         if (seen.through < C.head) watchSince(model, seen.through);
         await Promise.all(
           Object.entries(seen.pieces).map(async ([id, hash]) =>

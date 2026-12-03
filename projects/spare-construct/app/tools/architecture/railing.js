@@ -1,7 +1,7 @@
 // Tool: the railing tool, a railing in the plan and the properties palette.
 
 import { register } from '../../core/registry.js';
-import { C, api, levelOf, modelUrl } from '../../core/state.js';
+import { C, levelOf, ofOpen, openKey, readInBackground } from '../../core/state.js';
 import { STEPS_PER_MM, around, fillAgain, nearestMm, placementOf, storedMm } from '../../core/shapes.js';
 import { WORDS } from '../../core/channel.js';
 import { STEP_WORDS } from '../../core/undo.js';
@@ -65,19 +65,15 @@ const SKETCH = { points: [], at: null };
 /** The open model's railings as the server reads them (its categories and each railing's quantities and warnings); null until they have come. */
 function railingsView() {
   if (!C.model) return null;
-  const model = C.model.id;
-  const key = `${model}/${C.paramsEpoch}/${C.railingsEpoch}`;
+  const key = `${openKey()}/${C.paramsEpoch}/${C.railingsEpoch}`;
   if (C.railingsView?.key !== key && C.railingsLoading !== key) {
-    C.railingsLoading = key;
-    api(`${modelUrl(model)}/railings`)
-      .then((view) => {
-        C.railingsView = { key, view };
-        refreshSide();
-        queueDraw();
-      })
-      .catch(() => {});
+    readInBackground('railings', 'railingsLoading', key, (view) => {
+      C.railingsView = { key, view };
+      refreshSide();
+      queueDraw();
+    });
   }
-  return C.railingsView?.key.startsWith(`${model}/`) ? C.railingsView.view : null;
+  return ofOpen(C.railingsView?.key) ? C.railingsView.view : null;
 }
 
 /**
