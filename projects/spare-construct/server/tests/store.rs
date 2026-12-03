@@ -1,6 +1,6 @@
 //! The server's own store type keeps every promise of a store (`kit_store::promises`, the suite
 //! each store runs on itself) on both its arms: on a local store, which needs nothing running, and
-//! on the shared store, which needs a running TiKV at STACK_PD (`scripts/run-checklist.sh` runs
+//! on the shared store, which needs a running TiKV at `STACK_PD` (`scripts/run-checklist.sh` runs
 //! those, beside the shared store's own). Each arm goes through `Store::open`, as the program does.
 
 // The server denies these outside tests (Cargo.toml). Tests may use them, as the geometry kernel's
@@ -70,7 +70,7 @@ mod local {
     });
 }
 
-/// The shared arm: the shared store the settings name (STACK_PD, as the program reads it), with
+/// The shared arm: the shared store the settings name (`STACK_PD`, as the program reads it), with
 /// its files in a folder of their own for each test, and a scope no earlier run has used.
 mod shared {
     use super::{Store, StoreFiles, settings, url_of};
