@@ -388,7 +388,13 @@ fn a_stacked_type_is_a_wall_type_with_a_stack_block() {
     // A wall type of layers is no stack.
     let layered = new_wall_type(id("w"), "Framed", &three(), &params, &categories).unwrap();
     assert!(!is_stacked_type(&layered));
-    assert!(matches!(stack_of(&layered), Err(WallError::Malformed(_))));
+    // Refused for its block's owner, never read as a stack's text.
+    assert_eq!(
+        stack_of(&layered),
+        Err(WallError::Malformed(
+            "a stacked wall type carries a \"stack\" system block".to_owned()
+        ))
+    );
     // A stack kept on a changed type.
     let other = Stack::new(
         vec![part("x", None, 0), part("y", Some(50), 0)],
