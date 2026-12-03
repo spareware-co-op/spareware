@@ -1,7 +1,7 @@
 // Tool: the column tool, architectural columns in the plan and the properties palette.
 
 import { register } from '../../core/registry.js';
-import { C, api, levelOf, modelUrl, say } from '../../core/state.js';
+import { C, levelOf, ofOpen, openKey, readInBackground, say } from '../../core/state.js';
 import { around, outlineOf, steps } from '../../core/shapes.js';
 import { WORDS } from '../../core/channel.js';
 import { STEP_WORDS } from '../../core/undo.js';
@@ -69,19 +69,15 @@ C.columnsEpoch = 0; // goes up when an entry may change what `/columns` says
 /** The open model's column types, columns, grid crossings and plan cuts as the server reads them; null until they have come. */
 function columnsView() {
   if (!C.model) return null;
-  const model = C.model.id;
-  const key = `${model}/${C.paramsEpoch}/${C.columnsEpoch}`;
+  const key = `${openKey()}/${C.paramsEpoch}/${C.columnsEpoch}`;
   if (C.columnsView?.key !== key && C.columnsLoading !== key) {
-    C.columnsLoading = key;
-    api(`${modelUrl(model)}/columns`)
-      .then((view) => {
-        C.columnsView = { key, view };
-        refreshSide();
-        queueDraw();
-      })
-      .catch(() => {});
+    readInBackground('columns', 'columnsLoading', key, (view) => {
+      C.columnsView = { key, view };
+      refreshSide();
+      queueDraw();
+    });
   }
-  return C.columnsView?.key.startsWith(`${model}/`) ? C.columnsView.view : null;
+  return ofOpen(C.columnsView?.key) ? C.columnsView.view : null;
 }
 
 /** An entry arrived for the open model: what a column's place, type or height, or a grid's crossings, may now be. */

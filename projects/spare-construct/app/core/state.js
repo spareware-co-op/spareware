@@ -143,7 +143,42 @@ const modelUrl = (model) => `/api/projects/${C.project}/models/${model}`;
 const fileUrl = (team, folder, id) =>
   `/api/projects/${C.project}/teams/${team}/folders/${folder}/packages/${id}/file`;
 
+// Which opening of a model or a package is the latest (core/open.js moves it on at each, and when a
+// project is closed): an opening still loading when a later one began stops where it is.
+C.opening = 0;
+
+/**
+ * What is open: the project, the model and which opening of it. What the page reads of the open model
+ * is kept under a key that begins with this, and an answer is kept only while it is still what is
+ * open: one that comes after the model was left is dropped, even if the same model was opened again
+ * since (its key is the earlier opening's).
+ */
+const openKey = () => `${C.project}/${C.model?.id ?? ''}/${C.opening}`;
+/** Whether `key` (a kept read's, or a mark) is of what is open now. */
+const ofOpen = (key) => typeof key === 'string' && key.startsWith(`${openKey()}/`);
+
+/**
+ * A read of the open model that the page keeps in the background (a tool's types, the model's levels,
+ * the selected element's parameters). `key` begins with `openKey()`, and `C[mark] = key` says the read
+ * is on its way, so a second read of the same key does not start; `path` is read under the model's
+ * URL. `keep` is given the answer only if the mark still names this read (a later read in its place,
+ * for another element say, is the one kept) and what was open when it was asked still is. A read that
+ * fails frees its mark, so the next use asks again.
+ */
+function readInBackground(path, mark, key, keep) {
+  const open = openKey();
+  C[mark] = key;
+  api(`${modelUrl(C.model.id)}/${path}`).then(
+    (answer) => {
+      if (C[mark] === key && openKey() === open) keep(answer);
+    },
+    () => {
+      if (C[mark] === key) C[mark] = null;
+    },
+  );
+}
+
 export {
   C, NOT_YET, SEND_EVERY_MS, SNAP_MM, WORKS, api, fileUrl, initials, levelIdOf, levelOf, modelUrl,
-  named, planName, post, say, spent,
+  named, ofOpen, openKey, planName, post, readInBackground, say, spent,
 };
