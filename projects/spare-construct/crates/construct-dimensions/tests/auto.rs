@@ -488,6 +488,44 @@ fn a_grid_crosses_a_wall_line_anywhere_along_it_ends_included() {
 }
 
 #[test]
+fn a_slanted_line_crosses_only_a_stretch_with_an_end_on_each_side_of_it() {
+    let slant = [1, 1];
+    // The line y = x, with both ends of each stretch on one side of it: below, then above.
+    assert!(!crosses(
+        Point::mm(0, 0),
+        slant,
+        Point::mm(3, 1),
+        Point::mm(5, 2)
+    ));
+    assert!(!crosses(
+        Point::mm(0, 0),
+        slant,
+        Point::mm(2, 3),
+        Point::mm(1, 5)
+    ));
+    // The same stretches across it, one end moved over the line.
+    assert!(crosses(
+        Point::mm(0, 0),
+        slant,
+        Point::mm(1, 3),
+        Point::mm(5, 2)
+    ));
+    assert!(crosses(
+        Point::mm(0, 0),
+        slant,
+        Point::mm(2, 3),
+        Point::mm(5, 1)
+    ));
+    // A slanted stretch along the line, away from the origin, has no one place on it.
+    assert!(!crosses(
+        Point::mm(2, 2),
+        slant,
+        Point::mm(2, 2),
+        Point::mm(12, 12)
+    ));
+}
+
+#[test]
 fn a_meeting_wall_covers_the_end_between_its_faces() {
     // The run wall from (0, 0) to (6000, 0); a wall across it whose faces are at x 5900 and 6100.
     let start = Point::mm(0, 0);
