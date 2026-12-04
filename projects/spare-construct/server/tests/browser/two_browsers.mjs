@@ -6401,9 +6401,15 @@ await ben.waitForFunction(kitchenOf);
 const kitchenId = await ben.evaluate(kitchenOf);
 await anna.keyboard.press('Escape');
 const roomView = (id) => asAnna(`filled/${id}`);
+// The two rooms are two reads, each its own request: a picture of them is judged only when both
+// were read at one point of the log (`head`), so an edit landing between the two reads never gives
+// a picture the model never had. Both reads must say their head: two error replies carry none, and
+// two missing heads are not one point of the log.
+const bothRooms = () => Promise.all([roomView(kitchenId), roomView(roomId)]);
+const oneState = (views) => views.every((view) => Number.isInteger(view.head)) && views[0].head === views[1].head;
 const loopStates = await until(
-  () => Promise.all([roomView(kitchenId), roomView(roomId)]),
-  (views) => views.every((view) => view.room),
+  bothRooms,
+  (views) => oneState(views) && views.every((view) => view.room),
   'the server tells both rooms',
 );
 const holder = loopStates.find((view) => view.room.state === 'enclosed');
@@ -6428,8 +6434,8 @@ const sepLine = (id) => `#pv-canvas g.element[data-id="${id}"] line.room-line`;
 await ben.waitForSelector(sepLine(sepLineId), { state: 'attached' });
 await anna.keyboard.press('Escape');
 const bothEnclosed = await until(
-  () => Promise.all([roomView(kitchenId), roomView(roomId)]),
-  (views) => views.every((view) => view.room?.state === 'enclosed'),
+  bothRooms,
+  (views) => oneState(views) && views.every((view) => view.room?.state === 'enclosed'),
   'the server finds both rooms enclosed once the line is drawn',
 );
 const [kitchenArea, studioArea] = bothEnclosed.map((view) => view.room.area);
@@ -6462,8 +6468,8 @@ await ben.waitForSelector('#pv-side [data-flat-element]');
 await ben.locator('#pv-side [data-key="flat-delete"]').click();
 for (const page of [anna, ben]) await page.waitForSelector(sepLine(sepLineId), { state: 'detached' });
 const oneLoop = await until(
-  () => Promise.all([roomView(kitchenId), roomView(roomId)]),
-  (views) => views.some((view) => view.room?.state === 'redundant'),
+  bothRooms,
+  (views) => oneState(views) && views.some((view) => view.room?.state === 'redundant'),
   'the server finds one of the rooms redundant again once the line is deleted',
 );
 check(
@@ -8834,7 +8840,13 @@ const rbTag = (id, part) => `#pv-canvas g.room-tag[data-room-tag="${id}"] text.$
 const rbTagIs = (page, id, part, text) =>
   page.waitForFunction(([selector, want]) => document.querySelector(selector)?.textContent === want, [rbTag(id, part), text]);
 const rbRoom = (id) => rbAsAnna(`filled/${id}`);
+// The two rooms are two reads, each its own request, and the server works each out from one
+// snapshot of the model: a picture of both is judged only when the two were read at one point of
+// the log (`head`). An edit landing between the two reads gives a picture the model never had: the
+// west room as it was beside the east room as it is now. Both reads must say their head: two error
+// replies carry none, and two missing heads are not one point of the log.
 const rbBoth = () => Promise.all([rbRoom('RB-1'), rbRoom('RB-2')]);
+const rbOneState = (views) => views.every((view) => Number.isInteger(view.head)) && views[0].head === views[1].head;
 const rbArea = (view) => Number.parseFloat(view.room.area);
 const rbTick = '#pv-side input[data-key="room-bounding"]';
 for (const page of [anna, ben]) {
@@ -8846,7 +8858,11 @@ await anna.evaluate(() => {
   window.spare.edit('room.place', { element: 'RB-1', name: 'West', number: 'B1', level: '2', at: ['3000', '4000'], height: '2700 mm' });
   window.spare.edit('room.place', { element: 'RB-2', name: 'East', number: 'B2', level: '2', at: ['9000', '4000'], height: '2700 mm' });
 });
-const rbTwo = await rbUntil(rbBoth, (views) => views.every((view) => view.room?.state === 'enclosed'), 'the server finds both rooms enclosed');
+const rbTwo = await rbUntil(
+  rbBoth,
+  (views) => rbOneState(views) && views.every((view) => view.room?.state === 'enclosed'),
+  'the server finds both rooms enclosed',
+);
 const [rbWest, rbEast] = rbTwo.map((view) => view.room.area);
 for (const page of [anna, ben]) {
   await rbTagIs(page, 'RB-1', 'room-area', rbWest);
@@ -8864,10 +8880,20 @@ check(
   'and says it comes from its category, as the wall tool declares it',
 );
 await ben.locator(rbTick).uncheck();
-const rbOne = await rbUntil(
-  rbBoth,
-  (views) => views[0].room?.state === 'enclosed' && views[1].room?.state === 'redundant',
-  'the server finds one room once the partition does not bound',
+// One room: in one state of the model, the west room enclosed with an area of its own now (it was
+// already enclosed before, with the area it had), and the east room redundant.
+const rbOneRoom = (views) =>
+  rbOneState(views) &&
+  views[0].room?.state === 'enclosed' &&
+  views[0].room.area !== rbWest &&
+  views[1].room?.state === 'redundant';
+const rbOne = await rbUntil(rbBoth, rbOneRoom, 'the server finds one room once the partition does not bound');
+// A picture that meets every condition but the head: the two reads after the change, the east one
+// given the head it had before it. It ends that wait only if the wait does not ask for one head.
+const rbAcrossHeads = [rbOne[0], { ...rbOne[1], head: rbTwo[1].head }];
+check(
+  rbAcrossHeads[0].head !== rbAcrossHeads[1].head && !rbOneRoom(rbAcrossHeads),
+  'a picture of two points of the log does not end that wait: the west and east rooms as they are after the change, the east one at the head it had before it',
 );
 check(
   rbArea(rbOne[0]) > rbArea(rbTwo[0]) + rbArea(rbTwo[1]),
