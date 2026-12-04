@@ -258,19 +258,18 @@ impl Stacked {
 
     /// The offsets of the faces that bound every part across: the farthest exterior finish face
     /// and the farthest interior finish face of any part, so the strip between them holds every
-    /// part in plan.
+    /// part in plan. Every part runs one way across, its exterior on the wall's side; a part with
+    /// no thickness between its faces (which [`Stacked::of`] never reads: a layered wall refuses
+    /// it) bounds the strip where it stands and does not turn it.
     #[must_use]
     pub fn outer(&self) -> (i64, i64) {
-        let mut exterior: Option<i64> = None;
-        let mut interior: Option<i64> = None;
-        for part in &self.parts {
-            let (e, i) = part.wall.outer();
-            // Every part runs one way across: its exterior on the same side of its interior.
-            let outward = e > i;
-            let farther = |a: i64, b: i64, out: bool| if (a > b) == out { a } else { b };
-            exterior = Some(exterior.map_or(e, |x| farther(e, x, outward)));
-            interior = Some(interior.map_or(i, |x| farther(i, x, !outward)));
+        let faces: Vec<(i64, i64)> = self.parts.iter().map(|part| part.wall.outer()).collect();
+        let low = faces.iter().map(|&(e, i)| e.min(i)).min().unwrap_or(0);
+        let high = faces.iter().map(|&(e, i)| e.max(i)).max().unwrap_or(0);
+        if faces.iter().any(|&(e, i)| e > i) {
+            (high, low)
+        } else {
+            (low, high)
         }
-        (exterior.unwrap_or(0), interior.unwrap_or(0))
     }
 }

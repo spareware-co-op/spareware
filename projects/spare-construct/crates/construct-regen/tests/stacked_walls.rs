@@ -134,8 +134,24 @@ fn the_outer_faces_are_the_farthest_of_any_part_on_either_side() {
         { "type": "framed-115", "height": "rest",
           "layers": [layer("structure", "timber", -160 * MM, -45 * MM)] },
     ]);
-    let wall = Stacked::of(&stacked(3000 * MM, flipped)).unwrap();
-    assert_eq!(wall.outer(), (-160 * MM, 250 * MM));
+    let flipped = Stacked::of(&stacked(3000 * MM, flipped)).unwrap();
+    assert_eq!(flipped.outer(), (-160 * MM, 250 * MM));
+    // A part with no thickness between its faces, 300 mm out on the exterior side (the reader
+    // never gives one: a layered wall refuses it, so it is set by hand): it bounds the strip where
+    // it stands and does not turn it, whichever way the wall runs.
+    let with_flat = |wall: &Stacked, at: i64| {
+        let mut flat = wall.parts[1].clone();
+        flat.wall.layers[0].exterior = at;
+        flat.wall.layers[0].interior = at;
+        let mut out = wall.clone();
+        out.parts.push(flat);
+        out
+    };
+    assert_eq!(with_flat(&wall, 300 * MM).outer(), (300 * MM, -250 * MM));
+    assert_eq!(
+        with_flat(&flipped, -300 * MM).outer(),
+        (-300 * MM, 250 * MM)
+    );
 }
 
 #[test]
