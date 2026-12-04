@@ -204,8 +204,8 @@ struct Found {
 }
 
 /// Opens the file and checks everything the head of this file says, as the top of this file sets
-/// out; `filed` is every transaction whose file the writer said it put, in any run.
-async fn check(path: &Path, said: &Said, filed: &[u64]) -> Found {
+/// out; `put` is every transaction whose file the writer said it put, in any run.
+async fn check(path: &Path, said: &Said, put: &[u64]) -> Found {
     assert!(!needs_full_repair(path), "the file needs a full repair");
     let store = Local::open(path).await.unwrap();
     let mut snapshot = store.snapshot().await.unwrap();
@@ -241,7 +241,7 @@ async fn check(path: &Path, said: &Said, filed: &[u64]) -> Found {
 
     let files = store.files();
     let listed = files.list().await.unwrap();
-    for n in filed {
+    for n in put {
         assert!(listed.contains(&format!("files/{n}")), "file {n} is gone");
     }
     for path in &listed {
