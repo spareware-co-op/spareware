@@ -1,6 +1,6 @@
 # Dimensions, version 1
 
-A published format under [EXTENDING.md](../../../../EXTENDING.md), section 3, read with the [cloud format](../construct-model/FORMAT.md) whose element record and reference it uses unchanged, the [parameter values](../construct-params/FORMAT.md) it stores and the [views](../construct-views/FORMAT.md) it sits in. **We may stop writing an old version. We never stop reading it.** [`src/dimension.rs`](src/dimension.rs) and [`src/style.rs`](src/style.rs) are the reader library. A document made before dimensions existed has no record of these kinds and reads as having none.
+A published format under [EXTENDING.md](../../../../EXTENDING.md), section 3, read with the [cloud format](../construct-model/FORMAT.md) whose element record and reference it uses unchanged, the [parameter values](../construct-params/FORMAT.md) it stores and the [views](../construct-views/FORMAT.md) it sits in. **We may stop writing an old version. We never stop reading it.** [`src/dimension.rs`](src/dimension.rs), [`src/style.rs`](src/style.rs), [`src/spot.rs`](src/spot.rs) and [`src/survey.rs`](src/survey.rs) are the reader library. A document made before dimensions existed has no record of these kinds and reads as having none.
 
 ## A dimension
 
@@ -115,6 +115,63 @@ No other key is allowed, and a record not written as the writer writes it is ref
 {"id":"S-1","document":"DOC-1","kind":"dimension.style","name":"Site, metres","level":0,"placement":{"x":0,"y":0,"z":0},"recipe":{"owner":"construct","schema":1,"op":"dimension.style","op_version":1,"args":{}},"props":{"@category":"5000","@dimension.style.angle.places":"whole:0","@dimension.style.centre":"yesno:no","@dimension.style.extension":"length:q0:19200","@dimension.style.gap":"length:q0:6400","@dimension.style.height":"length:q0:19200","@dimension.style.length.places":"whole:3","@dimension.style.length.unit":"choice:m","@dimension.style.marker":"choice:dot","@dimension.style.text":"choice:inline"},"references":[]}
 ```
 
+## A spot
+
+A spot elevation or a spot coordinate is an element record of the spot dimensions category in one view (a plan, a section or an elevation), standing on a floor, a roof or a stair (its host) at a point of the plan. It has no shape and holds no value: an elevation's height and a coordinate's north and east are worked out from the host's top face, the level and the survey point each time they are asked, so a spot follows them. A host or a level that is gone, or a point over no part of the host, gives a warning naming it (`spot.host_missing`, `spot.level_missing`, `spot.off_host`) and no value.
+
+| Field | On a spot record |
+| --- | --- |
+| `id` | The spot's permanent ID |
+| `document` | The document it belongs to |
+| `kind` | `spot.elevation` or `spot.coordinate` |
+| `name` | `Spot elevation` or `Spot coordinate`, always |
+| `level`, `placement` | `0`, `{"x":0,"y":0,"z":0}` |
+| `recipe` | `{"owner":"construct","schema":1,"op":"<its kind>","op_version":1,"args":{}}`: builds nothing; its `op_version` is this format's version |
+| `references` | None |
+
+| `props` key | Value |
+| --- | --- |
+| `@category` | `5400` |
+| `@spot.view` | The ID of the view it is in |
+| `@spot.host` | The ID of the floor, roof or stair it stands on |
+| `@spot.x`, `@spot.y` | Stored length text: its point in plan, within the kernel's grid |
+| `@spot.level` | On an elevation only, and only when it is read from a level: the level's ID. Left out: read from the project datum (the zero every level's elevation is measured from) |
+
+No other key is allowed, and a record not written as the writer writes it is refused.
+
+```json
+{"id":"SE-1","document":"DOC-1","kind":"spot.elevation","name":"Spot elevation","level":0,"placement":{"x":0,"y":0,"z":0},"recipe":{"owner":"construct","schema":1,"op":"spot.elevation","op_version":1,"args":{}},"props":{"@category":"5400","@spot.host":"F-1","@spot.level":"L-1","@spot.view":"VP-1","@spot.x":"length:q0:25600000","@spot.y":"length:q0:19200000"},"references":[]}
+```
+
+## The survey point
+
+A document's spot coordinates read from its one survey point: a point of the model in plan, the north and east coordinates that point has on the land, and the angle from the plan's `+y` to true north, anticlockwise. A point's north and east are its offset from the place, turned clockwise by the angle, added to the place's coordinates. A document with no survey point record reads as having one at the model's origin with north and east zero and true north along `+y`, so a spot coordinate reads the plan's own `y` as north and `x` as east until a person sets it.
+
+| Field | On the survey point record |
+| --- | --- |
+| `id` | `survey-point`, always: a document has at most one |
+| `document` | The document it belongs to |
+| `kind` | `spot.survey` |
+| `name` | `Survey point`, always |
+| `level`, `placement` | `0`, `{"x":0,"y":0,"z":0}` |
+| `recipe` | `{"owner":"construct","schema":1,"op":"spot.survey","op_version":1,"args":{}}` |
+| `references` | None |
+
+| `props` key | Value |
+| --- | --- |
+| `@category` | `5400` |
+| `@survey.x`, `@survey.y` | Stored length text: its place in plan, within the kernel's grid |
+| `@survey.north`, `@survey.east` | Stored length text: the coordinates of the land at its place, as large as a length holds |
+| `@survey.angle` | Stored angle text, within one turn: true north, anticlockwise from the plan's `+y` |
+
+No other key is allowed, and a record not written as the writer writes it is refused.
+
+```json
+{"id":"survey-point","document":"DOC-1","kind":"spot.survey","name":"Survey point","level":0,"placement":{"x":0,"y":0,"z":0},"recipe":{"owner":"construct","schema":1,"op":"spot.survey","op_version":1,"args":{}},"props":{"@category":"5400","@survey.angle":"angle:0","@survey.east":"length:q0:3200000000","@survey.north":"length:q0:6400000000","@survey.x":"length:q0:0","@survey.y":"length:q0:0"},"references":[]}
+```
+
 ## Commands and the read-only view
 
 The dimension commands are construct-api's `cloud::dimensions` ([construct-model's FORMAT.md](../construct-model/FORMAT.md) lists them): `dimension.create`, `dimension.reference.add`, `dimension.reference.remove`, `dimension.move`, `dimension.equal`, `dimension.equalize`, `dimension.style`, `dimension.override`, `dimension.delete`, `dimension.style.create`, `dimension.style.change` and `dimension.style.delete`, each one undo step. The server lists a view's dimensions with their values worked out, and the document's styles, at `GET /api/projects/{project}/models/{model}/views/{view}/dimensions`: read-only, as of the log's head.
+
+The spot commands are construct-api's `cloud::spots`: `spot.create`, `spot.move`, `spot.level`, `spot.delete` and `spot.survey`, each one undo step. The server lists a view's spots with what each reads worked out, their warnings and the survey point at `GET /api/projects/{project}/models/{model}/views/{view}/spots`: read-only, as of the log's head.
