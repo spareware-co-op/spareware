@@ -2057,8 +2057,8 @@ fn a_run_by_hand_writes_nothing_later_runs_read() {
         ),
         // A run by hand let in beside the terms.
         (
-            "save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}\n          key: wasm-build-",
-            "save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' }}\n          key: wasm-build-",
+            "save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.list.outputs.built == 'true' }}\n          key: wasm-build-",
+            "save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.list.outputs.built == 'true' || github.event_name == 'workflow_dispatch' }}\n          key: wasm-build-",
             "wasm-build's step 3",
         ),
         // A cache that only restores made to save on any run of main.
