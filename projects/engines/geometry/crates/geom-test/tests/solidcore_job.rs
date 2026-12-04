@@ -49,6 +49,28 @@ fn read(rel: &str) -> String {
         .replace("\r\n", "\n")
 }
 
+/// What ends the name of the caches built from geom-solidcore's workspace (decision 32.90): its lock
+/// file and manifest, and the `rust-toolchain.toml` and `.cargo/config.toml` of its folder and of
+/// each folder above it, which rustup and cargo read when a build runs there. (Written out in the
+/// workflow too, which `hashFiles` takes as it is: no brace, so no shorter way.)
+const SOLIDCORE_GLOBS: &str = concat!(
+    "'projects/engines/geometry/geom-solidcore/Cargo.lock', ",
+    "'projects/engines/geometry/geom-solidcore/Cargo.toml', ",
+    "'projects/engines/geometry/geom-solidcore/rust-toolchain.toml', ",
+    "'projects/engines/geometry/geom-solidcore/.cargo/config.toml', ",
+    "'projects/engines/geometry/rust-toolchain.toml', 'projects/engines/geometry/.cargo/config.toml', ",
+    "'projects/engines/rust-toolchain.toml', 'projects/engines/.cargo/config.toml', ",
+    "'projects/rust-toolchain.toml', 'projects/.cargo/config.toml', ",
+    "'rust-toolchain.toml', '.cargo/config.toml'"
+);
+
+/// The whole key of a solidcore cache named `name`: the pinned commit, the toolchain, and the hash of
+/// the globs, and nothing else (a run's id, the runner's name or a job's index in the key would
+/// give every run a name of its own, which no later run restores).
+fn solidcore_key(name: &str, rev: &str) -> String {
+    format!("{name}-{rev}-${{{{ env.RUST_TOOLCHAIN }}}}-${{{{ hashFiles({SOLIDCORE_GLOBS}) }}}}")
+}
+
 /// The pinned commit, from geom-solidcore's Cargo.toml.
 fn pin(manifest: &str) -> Option<String> {
     let line = manifest.lines().find(|l| l.starts_with("solidcore = "))?;
@@ -88,11 +110,10 @@ fn problems(kernel: &str, manifest: &str, root_manifest: &str) -> Vec<String> {
     match cache {
         None => found.push("solidcore has no build cache".to_owned()),
         Some(c) => {
-            // The name ends with the toolchain and a hash of the lock files (decision 32.90).
+            // The name is the pinned commit, the toolchain and a hash of the lock files, manifests
+            // and toolchain files, whole (decision 32.90).
             let key = c["with"]["key"].as_str().unwrap_or_default();
-            if !key.starts_with(&format!(
-                "solidcore-{rev}-${{{{ env.RUST_TOOLCHAIN }}}}-${{{{ hashFiles("
-            )) {
+            if key != solidcore_key("solidcore", &rev) {
                 found.push("solidcore's cache is not keyed on the pinned commit".to_owned());
             }
             if c["with"]["save-if"].as_str()
@@ -155,6 +176,27 @@ fn the_solidcore_job_runs_the_cases_against_the_named_faults() {
         (
             &format!("key: solidcore-{rev}"),
             "key: solidcore",
+            "keyed on the pinned commit",
+        ),
+        // A run's id at the end of the whole key, which the start of it would let pass.
+        (
+            &format!("key: {}\n", solidcore_key("solidcore", &rev)),
+            &format!(
+                "key: {}-${{{{ github.run_id }}}}\n",
+                solidcore_key("solidcore", &rev)
+            ),
+            "keyed on the pinned commit",
+        ),
+        // The toolchain and settings files of every folder, as the name was before it was narrowed.
+        (
+            &format!("key: {}\n", solidcore_key("solidcore", &rev)),
+            &format!(
+                "key: {}\n",
+                solidcore_key("solidcore", &rev).replace(
+                    "'rust-toolchain.toml', '.cargo/config.toml'",
+                    "'**/rust-toolchain.toml', '**/.cargo/config.toml'"
+                )
+            ),
             "keyed on the pinned commit",
         ),
         (
@@ -334,9 +376,7 @@ fn wasm_problems(kernel: &str, manifest: &str, cargo_config: &str) -> Vec<String
         None => found.push("solidcore-wasm has no build cache".to_owned()),
         Some(c) => {
             let key = c["with"]["key"].as_str().unwrap_or_default();
-            if !key.starts_with(&format!(
-                "solidcore-wasm-{rev}-${{{{ env.RUST_TOOLCHAIN }}}}-${{{{ hashFiles("
-            )) {
+            if key != solidcore_key("solidcore-wasm", &rev) {
                 found.push("solidcore-wasm's cache is not keyed on the pinned commit".to_owned());
             }
             if c["with"]["save-if"].as_str()
@@ -420,6 +460,27 @@ fn the_webassembly_job_runs_the_same_cases_against_the_same_named_faults() {
         (
             &format!("key: solidcore-wasm-{rev}"),
             "key: solidcore-wasm",
+            "keyed on the pinned commit",
+        ),
+        // A run's id at the end of the whole key, which the start of it would let pass.
+        (
+            &format!("key: {}\n", solidcore_key("solidcore-wasm", &rev)),
+            &format!(
+                "key: {}-${{{{ github.run_id }}}}\n",
+                solidcore_key("solidcore-wasm", &rev)
+            ),
+            "keyed on the pinned commit",
+        ),
+        // The toolchain and settings files of every folder, as the name was before it was narrowed.
+        (
+            &format!("key: {}\n", solidcore_key("solidcore-wasm", &rev)),
+            &format!(
+                "key: {}\n",
+                solidcore_key("solidcore-wasm", &rev).replace(
+                    "'rust-toolchain.toml', '.cargo/config.toml'",
+                    "'**/rust-toolchain.toml', '**/.cargo/config.toml'"
+                )
+            ),
             "keyed on the pinned commit",
         ),
         (

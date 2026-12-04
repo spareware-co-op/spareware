@@ -63,20 +63,6 @@ test("the Rust tests' plan and its tests run no section", () => {
   assert.deepEqual(plan({ base: t, head: t, changed }).labels, []);
 });
 
-test("a change to another workflow whose caches the caches test reads runs no section, and one to this workflow's own file runs every one", () => {
-  const t = testText(five);
-  const text = fs.readFileSync(path.join(root, '.github/workflows/construct-server.yml'), 'utf8');
-  const inWorkflow = mod.workflowPaths(text);
-  const self = '.github/workflows/construct-server.yml';
-  const others = YAML.parse(text).on.pull_request.paths.filter((p) => p.startsWith('.github/workflows/') && p !== self);
-  assert.ok(others.length >= 11, 'the workflow runs on a change to each workflow whose caches it holds');
-  for (const file of others) {
-    assert.equal(inWorkflow(file), true, `${file} is in the workflow's paths`);
-    assert.deepEqual(plan({ base: t, head: t, changed: [file], context: { inWorkflow } }).labels, [], file);
-  }
-  assert.deepEqual(plan({ base: t, head: t, changed: [self], context: { inWorkflow } }).labels, ['S0', 'S1', 'S2', 'S3', 'S4']);
-});
-
 test("a path outside the workflow's own paths runs no section", () => {
   const t = testText(five);
   const inWorkflow = mod.workflowPaths(fs.readFileSync(path.join(root, '.github/workflows/construct-server.yml'), 'utf8'));

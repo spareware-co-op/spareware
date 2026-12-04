@@ -220,7 +220,7 @@ jobs:
         with:
           # Only a push to main saves the cache; a pull request restores main's.
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-          key: dev-cross-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml') }}
+          key: dev-cross-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
           # The key ends with the toolchain and the hash of the lock files, manifests and
           # toolchain files: with no environment hash rust-cache leaves them out (decision 32.90).
           # Named without the runner image's own compilers (decision 32.90).
@@ -351,10 +351,11 @@ jobs:
           targets: wasm32-wasip1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          # Only main saves the cache; a pull request restores main's (a pull request's own
-          # caches filled the repository's cache limit and evicted what main saved).
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-          key: ${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml') }}
+          # Only main saves the cache, and one of the five parts (they name one cache); a pull
+          # request restores main's (a pull request's own caches filled the repository's cache limit
+          # and evicted what main saved).
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.part.k == 1 }}
+          key: ${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
           # The key ends with the toolchain and the hash of the lock files, manifests and
           # toolchain files: with no environment hash rust-cache leaves them out (decision 32.90).
           # Named without the runner image's own compilers (decision 32.90).

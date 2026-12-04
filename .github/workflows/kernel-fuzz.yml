@@ -212,7 +212,7 @@ jobs:
           # kernel-gate.yml's job rules saves, and saves none: this job builds the same
           # dependencies (decision 32.90).
           save-if: false
-          shared-key: geom-test-dev-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml') }}
+          shared-key: geom-test-dev-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
           add-rust-environment-hash-key: false
       # A pull request's checkout is its merge commit, whose first parent is the base: the diff
       # between them is the change, renames as a removed and an added file.

@@ -237,21 +237,6 @@ test("words, the notes and the browser test's own files reach no crate", () => {
   }
 });
 
-test("a change to another workflow whose caches the caches test reads reaches no crate, and one to this workflow's own file runs every step", () => {
-  const inWorkflow = realWorkflowPaths();
-  const text = fs.readFileSync(path.join(root, '.github/workflows/construct-server.yml'), 'utf8');
-  const self = '.github/workflows/construct-server.yml';
-  const others = YAML.parse(text).on.pull_request.paths.filter((p) => p.startsWith('.github/workflows/') && p !== self);
-  assert.ok(others.length >= 11, 'the workflow runs on a change to each workflow whose caches it holds');
-  for (const file of others) {
-    assert.equal(inWorkflow(file), true, `${file} is in the workflow's paths`);
-    const r = planOf([file], { inWorkflow });
-    assert.equal(r.everything, false, file);
-    assert.deepEqual(r.reached, [], file);
-  }
-  assert.equal(planOf([self], { inWorkflow }).everything, true);
-});
-
 test('a Rust file in the browser test folder is Rust: it reaches the server', () => {
   const r = planOf([`${B}fixtures/helper.rs`], { inWorkflow: () => true });
   assert.equal(r.everything, false);

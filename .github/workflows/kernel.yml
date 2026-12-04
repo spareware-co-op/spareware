@@ -338,7 +338,7 @@ jobs:
           # Debug, release with overflow checks on (parts 1 to 11) and release as shipped
           # (parts 12 to 29) are cached apart, so no part restores another
           # build's. Parts 30 to 46 build in their own folder, `target-native`, cached below.
-          key: ${{ matrix.mode == 'release' && (matrix.k <= 11 && 'release-checked' || 'release-shipped') || 'debug' }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml') }}
+          key: ${{ matrix.mode == 'release' && (matrix.k <= 11 && 'release-checked' || 'release-shipped') || 'debug' }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
           # The key ends with the toolchain and the hash of the lock files, manifests and
           # toolchain files: with no environment hash rust-cache leaves them out (decision 32.90).
           # Named without the runner image's own compilers (decision 32.90).
@@ -365,7 +365,7 @@ jobs:
         with:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && (matrix.k == 30 || matrix.k == 41) }}
           workspaces: ". -> target-native"
-          key: ${{ format('native-{0}-{1}', matrix.k <= 40 && 'goldens' || 'num', steps.cpu.outputs.digest) }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml') }}
+          key: ${{ format('native-{0}-{1}', matrix.k <= 40 && 'goldens' || 'num', steps.cpu.outputs.digest) }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
           # The key ends with the toolchain and the hash of the lock files, manifests and
           # toolchain files: with no environment hash rust-cache leaves them out (decision 32.90).
           # Named without the runner image's own compilers (decision 32.90).
@@ -754,7 +754,7 @@ jobs:
           # kernel-gate.yml's job rules saves, and saves none: this job builds the same
           # dependencies (decision 32.90).
           save-if: false
-          shared-key: geom-test-dev-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml') }}
+          shared-key: geom-test-dev-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
           add-rust-environment-hash-key: false
       # The diff between the base and this commit is the change, renames as a removed and an added
       # file.
@@ -820,7 +820,7 @@ jobs:
         with:
           # Only a push to main saves the cache; a pull request restores main's. One part saves it.
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.k == 1 }}
-          key: linux-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml') }}
+          key: linux-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
           # The key ends with the toolchain and the hash of the lock files, manifests and
           # toolchain files: with no environment hash rust-cache leaves them out (decision 32.90).
           # Named without the runner image's own compilers (decision 32.90).
@@ -1061,7 +1061,7 @@ jobs:
           # One part per leg saves it: all of a leg's parts restore and would save the same cache.
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.part.k == 1 }}
           # Release and debug builds are cached apart, so neither leg restores the other's.
-          key: suite-${{ matrix.part.mode }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml') }}
+          key: suite-${{ matrix.part.mode }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
           # The key ends with the toolchain and the hash of the lock files, manifests and
           # toolchain files: with no environment hash rust-cache leaves them out (decision 32.90).
           # Named without the runner image's own compilers (decision 32.90).
@@ -1174,9 +1174,10 @@ jobs:
           targets: x86_64-apple-darwin
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          # Only a push to main saves the cache; a pull request restores main's.
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-          key: suite-cross-release-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml') }}
+          # Only a push to main saves the cache, and one of the parts (they name one cache); a pull
+          # request restores main's.
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.part.k == 1 }}
+          key: suite-cross-release-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
           # The key ends with the toolchain and the hash of the lock files, manifests and
           # toolchain files: with no environment hash rust-cache leaves them out (decision 32.90).
           # Named without the runner image's own compilers (decision 32.90).
@@ -1349,7 +1350,7 @@ jobs:
           # Only a push to main saves the cache; a pull request restores main's, so on main it
           # compiles the workspace crates alone.
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-          key: suite-cross-doc-${{ matrix.doc.k }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml') }}
+          key: suite-cross-doc-${{ matrix.doc.k }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
           # The key ends with the toolchain and the hash of the lock files, manifests and
           # toolchain files: with no environment hash rust-cache leaves them out (decision 32.90).
           # Named without the runner image's own compilers (decision 32.90).
@@ -1444,7 +1445,7 @@ jobs:
           # Only a push to main saves the cache; a pull request restores main's (a pull request's own
           # caches filled the repository's cache limit and evicted what main saved).
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-          key: guard-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml') }}
+          key: guard-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
           # The key ends with the toolchain and the hash of the lock files, manifests and
           # toolchain files: with no environment hash rust-cache leaves them out (decision 32.90).
           # Named without the runner image's own compilers (decision 32.90).
@@ -1493,7 +1494,7 @@ jobs:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           # The pinned commit of solidcore (geom-solidcore's Cargo.toml); the cache adds the
           # hash of the lock files and rust-toolchain.toml, which names the toolchain.
-          key: solidcore-92e610edfa458e7cf63e9cb9609c3a459607f461-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('projects/engines/geometry/geom-solidcore/Cargo.lock', 'projects/engines/geometry/geom-solidcore/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml') }}
+          key: solidcore-92e610edfa458e7cf63e9cb9609c3a459607f461-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('projects/engines/geometry/geom-solidcore/Cargo.lock', 'projects/engines/geometry/geom-solidcore/Cargo.toml', 'projects/engines/geometry/geom-solidcore/rust-toolchain.toml', 'projects/engines/geometry/geom-solidcore/.cargo/config.toml', 'projects/engines/geometry/rust-toolchain.toml', 'projects/engines/geometry/.cargo/config.toml', 'projects/engines/rust-toolchain.toml', 'projects/engines/.cargo/config.toml', 'projects/rust-toolchain.toml', 'projects/.cargo/config.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
           # The key ends with the toolchain and the hash of the lock files, manifests and
           # toolchain files: with no environment hash rust-cache leaves them out (decision 32.90).
           workspaces: projects/engines/geometry/geom-solidcore -> target
@@ -1572,7 +1573,7 @@ jobs:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           # The pinned commit of solidcore (geom-solidcore's Cargo.toml); the cache adds the
           # hash of the lock files and rust-toolchain.toml, which names the toolchain.
-          key: solidcore-wasm-92e610edfa458e7cf63e9cb9609c3a459607f461-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('projects/engines/geometry/geom-solidcore/Cargo.lock', 'projects/engines/geometry/geom-solidcore/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml') }}
+          key: solidcore-wasm-92e610edfa458e7cf63e9cb9609c3a459607f461-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('projects/engines/geometry/geom-solidcore/Cargo.lock', 'projects/engines/geometry/geom-solidcore/Cargo.toml', 'projects/engines/geometry/geom-solidcore/rust-toolchain.toml', 'projects/engines/geometry/geom-solidcore/.cargo/config.toml', 'projects/engines/geometry/rust-toolchain.toml', 'projects/engines/geometry/.cargo/config.toml', 'projects/engines/rust-toolchain.toml', 'projects/engines/.cargo/config.toml', 'projects/rust-toolchain.toml', 'projects/.cargo/config.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
           # The key ends with the toolchain and the hash of the lock files, manifests and
           # toolchain files: with no environment hash rust-cache leaves them out (decision 32.90).
           workspaces: projects/engines/geometry/geom-solidcore -> target
@@ -1672,7 +1673,7 @@ jobs:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.runtime == 'wasmtime' && (matrix.k == 1 || matrix.k == 2 || matrix.k == 4 || matrix.k == 6) }}
           # The guard's build (part 1), with overflow checks on (2, 3), as shipped (4, 5) and in
           # debug (6 to 8) are cached apart, so no part restores another build's.
-          key: wasm-${{ matrix.k == 1 && 'guard' || matrix.k <= 3 && 'checked' || matrix.k <= 5 && 'shipped' || 'debug' }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml') }}
+          key: wasm-${{ matrix.k == 1 && 'guard' || matrix.k <= 3 && 'checked' || matrix.k <= 5 && 'shipped' || 'debug' }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
           # The key ends with the toolchain and the hash of the lock files, manifests and
           # toolchain files: with no environment hash rust-cache leaves them out (decision 32.90).
           # Named without the runner image's own compilers (decision 32.90).
@@ -1834,7 +1835,7 @@ jobs:
           # Only a push to main saves the cache; a pull request restores main's (a pull request's own
           # caches filled the repository's cache limit and evicted what main saved).
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-          key: wasm-build-${{ matrix.build }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml') }}
+          key: wasm-build-${{ matrix.build }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
           # The key ends with the toolchain and the hash of the lock files, manifests and
           # toolchain files: with no environment hash rust-cache leaves them out (decision 32.90).
           # Named without the runner image's own compilers (decision 32.90).
@@ -2187,7 +2188,7 @@ jobs:
           # kernel-oracles.yml's job ember-build saves, and saves none: this job builds the same
           # dependencies (decision 32.90).
           save-if: false
-          shared-key: geom-test-release-tests-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml') }}
+          shared-key: geom-test-release-tests-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
           add-rust-environment-hash-key: false
       - name: The models of more than 1,500 faces named here, united alone and with a moved copy
         if: ${{ contains(format(' {0} ', needs.scope.outputs.crates), ' geom-poly ') || contains(format(' {0} ', needs.scope.outputs.crates), ' geom-bool ') || contains(format(' {0} ', needs.scope.outputs.crates), ' geom-mesh ') }}
@@ -2219,7 +2220,7 @@ jobs:
           # Only a push to main saves the cache; a pull request restores main's (a pull request's own
           # caches filled the repository's cache limit and evicted what main saved).
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-          key: ${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml') }}
+          key: ${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
           # The key ends with the toolchain and the hash of the lock files, manifests and
           # toolchain files: with no environment hash rust-cache leaves them out (decision 32.90).
           # Named without the runner image's own compilers (decision 32.90).

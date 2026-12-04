@@ -1,9 +1,11 @@
 // The build caches of every workflow (issues #1501 and #1529); the job rust-plan of construct-server.yml
-// runs these tests. GitHub keeps 10 GB of caches for the whole repository and evicts the least recently
-// used beyond that, so a cache step is saved by a push to main alone (a pull request restores main's), and
-// each engine's browser sections (the job `sections` of construct-server.yml) restore the cache their
-// checklist job saves, which builds the same release server on the same ARM machine, and save none of
-// their own.
+// runs these tests on a change to the server, and caches-test.yml on a change to any workflow they read
+// (so a change to a kernel workflow starts no Construct server job). GitHub keeps 10 GB of caches for
+// the whole repository and evicts the least recently used beyond that, so a cache step is saved by a
+// push to main alone (a pull request restores main's), by one part where the parts of a matrix name one
+// cache, and each engine's browser sections (the job `sections` of construct-server.yml) restore the
+// cache their checklist job saves, which builds the same release server on the same ARM machine, and
+// save none of their own.
 //
 // rust-cache restores a cache only when its name, its paths and the runner are the saver's. Its name
 // is `prefix-key`, then `shared-key` (or else `key` and the job's name), then the runner's system and
@@ -18,10 +20,13 @@
 // for the caches several jobs share) has no lock-file hash in its name either: left alone, the name
 // never changes, the job that saves it restores it whole and writes nothing again. So the name carries
 // the pinned toolchain and the hash of the lock files, manifests and toolchain files itself (`hashFiles`
-// in its key, the same text in every job that shares the cache). The test of the rename is the proof,
-// for every such cache of every workflow: a change to any of those files renames it, one to a source
-// file renames none. The test of the prune holds that main's old copy of a renamed cache is deleted, and
-// the one used last kept (cache-prune.yml). The test of the settings holds the settings each build sees
+// in its key, the same text in every job that shares the cache; the toolchain and settings files are
+// those of the folders a build runs in and above it, which rustup and cargo read, and no others). The
+// test of the rename is the proof, for every such cache of every workflow: a change to any of those
+// files renames it, one to a source file or to a file no build of the cache reads renames none. A name
+// reads the workflow's own values alone, never a run's (its id, its runner). The test of the prune
+// holds that main's old copy of a renamed cache is deleted, and the newest copy and the copies used in
+// the last 24 hours kept (cache-prune.yml). The test of the settings holds the settings each build sees
 // equal, as the environment hash would have.
 //
 // Packages (pinned in package.json, with the ones they need in package-lock.json): @actions/expressions
@@ -120,6 +125,10 @@ function identity(cache) {
 // `${{ expression }}` in it; the expression is read, and `hashFiles` (which the package leaves to its
 // user, since it reads files) is answered by @actions/glob.
 const CONTEXTS = ['github', 'env', 'vars', 'job', 'jobs', 'steps', 'runner', 'secrets', 'strategy', 'matrix', 'needs', 'inputs'];
+// What a cache's name may read: what the workflow holds (`env`, the matrix's values) or has computed
+// before the cache (`steps`, `needs`). Anything of the run itself (`github.run_id`, `runner`,
+// `strategy.job-index`) would give every run a name of its own, which no later run restores.
+const NAME_CONTEXTS = ['env', 'matrix', 'steps', 'needs'];
 const HASH_FILES = { name: 'hashFiles', minArgs: 1, maxArgs: 255 };
 
 // A template cut into its plain text and its expressions. An expression ends at the first `}}` that is
@@ -147,19 +156,36 @@ function pieces(template) {
   return out;
 }
 
-// What the contexts hold, for a name or a condition: only what the caller gives, so anything else is
-// empty, as it is in a run before its steps have run.
+// What the contexts hold, for a name or a condition: only what the caller gives (a context given as
+// `{}` is empty, as `steps` is in a run before its steps have run), and a template that reads a
+// context the caller does not give is refused, as `github` is where a name is made.
 function contexts(given) {
   const dictionary = new data.Dictionary();
   for (const name of CONTEXTS) dictionary.add(name, JSON.parse(JSON.stringify(given[name] ?? {}), data.reviver));
   return dictionary;
 }
 
-function read(expression) {
+function lex(expression) {
   const lexed = new Lexer(expression).lex();
   assert.equal(lexed.err, undefined, `${expression} is lexed`);
-  return new Parser(lexed.tokens, CONTEXTS, [HASH_FILES]).parse();
+  return lexed.tokens;
 }
+
+function read(expression) {
+  return new Parser(lex(expression), CONTEXTS, [HASH_FILES]).parse();
+}
+
+// The contexts an expression reads: each name that starts a reference (not a property after a dot,
+// not a function's name, not a word inside a string, which the lexer keeps with its quotes).
+function contextsRead(expression) {
+  const tokens = lex(expression);
+  return tokens
+    .filter((t, i) => CONTEXTS.includes(t.lexeme.toLowerCase()) && tokens[i - 1]?.lexeme !== '.' && tokens[i + 1]?.lexeme !== '(')
+    .map((t) => t.lexeme.toLowerCase());
+}
+
+// The contexts that a cache's name, as the workflow writes it, reads of the run itself.
+const ownToTheRun = (text) => pieces(text).flatMap((p) => (p.expression === undefined ? [] : contextsRead(p.expression))).filter((c) => !NAME_CONTEXTS.includes(c));
 
 // The template as GitHub renders it, with `hashFiles` answered by `digest(patterns)`.
 function render(template, given, digest = () => assert.fail('this template names no hashFiles')) {
@@ -167,6 +193,7 @@ function render(template, given, digest = () => assert.fail('this template names
   const dictionary = contexts(given);
   return pieces(template).map((p) => {
     if (p.text !== undefined) return p.text;
+    for (const context of contextsRead(p.expression)) assert.ok(context in given, `${context} is not given where ${template} is made`);
     for (const m of p.expression.matchAll(/\benv\.(\w+)/g)) assert.ok(m[1] in (given.env ?? {}), `env.${m[1]} is set where the name is made`);
     return new Evaluator(read(p.expression), dictionary, functions).evaluate().coerceString();
   }).join('');
@@ -260,11 +287,12 @@ async function matched(glob) {
 }
 
 // What GitHub gives a cache's name: the template rendered with the workflow's `env` (and the matrix's
-// and the steps' values, empty unless given), and `hashFiles` answered over the checkout, whose
+// values; the steps' and the jobs' it needs are empty) and nothing of the run itself, so a name that
+// reads `github`, `runner` or `strategy` is refused. `hashFiles` is answered over the checkout, whose
 // `edited` files are changed and `added` files new.
 async function evaluate(template, { env = {}, matrix = {}, edited = [], added = [], globs = [] } = {}) {
   const wanted = new Map();
-  const given = { env, matrix };
+  const given = { env, matrix, steps: {}, needs: {} };
   render(template, given, (patterns) => {
     wanted.set(patterns.join('\0'), patterns);
     return '';
@@ -316,20 +344,29 @@ function builtFrom(dir) {
   return [...files].sort();
 }
 
-// The values a job's matrix takes: its axes crossed, and each `include` alone (a matrix that a
-// `fromJSON` gives is not known here: one run with nothing in it).
+// Whether a leg has everything an `exclude` entry names (GitHub excludes a leg that matches an entry in
+// part, an object by the keys it names).
+const matchesPart = (leg, entry) => Object.entries(entry).every(([key, value]) => (value !== null && typeof value === 'object' ? matchesPart(leg[key] ?? {}, value) : leg[key] === value));
+
+// The values a job's matrix takes: its axes crossed less the `exclude` entries' legs, and each
+// `include` alone (a matrix that a `fromJSON` gives is not known here: one run with nothing in it).
 function matrixCombos(job) {
   const matrix = job.strategy?.matrix;
   if (!matrix || typeof matrix !== 'object') return [{}];
-  const { include = [], exclude: _exclude, ...axes } = matrix;
-  let combos = [{}];
+  const { include = [], exclude = [], ...axes } = matrix;
+  // With no axis a matrix is its `include` entries alone, as GitHub runs it.
+  let combos = Object.values(axes).some(Array.isArray) ? [{}] : [];
   for (const [axis, values] of Object.entries(axes)) {
     if (Array.isArray(values)) combos = combos.flatMap((c) => values.map((v) => ({ ...c, [axis]: v })));
   }
+  if (Array.isArray(exclude)) combos = combos.filter((leg) => !exclude.some((entry) => matchesPart(leg, entry)));
   if (Array.isArray(include)) combos.push(...include);
   assert.ok(combos.length <= 2000, 'a matrix this test can cross');
-  return combos;
+  return combos.length ? combos : [{}];
 }
+
+// The `strategy` context of the part at `index` of `total` parts (in the order the matrix lists them).
+const strategyOf = (index, total) => ({ 'job-index': index, 'job-total': total });
 
 test('every build cache of this workflow is saved by a push to main alone; the browser sections save none', () => {
   assert.ok(caches.some((c) => c.name !== 'sections'), 'the workflow has caches');
@@ -350,8 +387,9 @@ test('no workflow saves a build cache for a pull request, and each one that save
     // rust-cache saves when the input reads `true`, and by default (no input) always.
     assert.notEqual(saveIf, undefined, `${label}: its cache has a save-if`);
     for (const github of [pull, queue]) {
-      for (const matrix of matrixCombos(job)) {
-        const saves = render(String(saveIf), { github, matrix, env: doc.env }).toLowerCase() === 'true';
+      const parts = matrixCombos(job);
+      for (const [index, matrix] of parts.entries()) {
+        const saves = render(String(saveIf), { github, matrix, env: doc.env, strategy: strategyOf(index, parts.length) }).toLowerCase() === 'true';
         assert.equal(saves, false, `${label}: its cache is not saved for a ${github.event_name} (matrix ${JSON.stringify(matrix)})`);
       }
     }
@@ -361,6 +399,33 @@ test('no workflow saves a build cache for a pull request, and each one that save
       assert.ok(push && (!push.branches || push.branches.includes('main')), `${label}: ${file} runs on a push to main, which is what saves its cache`);
     }
   }
+});
+
+test('the parts of a matrix that name one cache save it once on a push to main, not each of them', () => {
+  const push = { event_name: 'push', ref: 'refs/heads/main', ref_name: 'main' };
+  let checked = 0;
+  const found = [];
+  for (const { file, doc, name, job, step } of allCaches) {
+    const saveIf = step.with?.['save-if'];
+    if (saveIf === false) continue;
+    const parts = matrixCombos(job);
+    const env = { ...doc.env, ...job.env, ...step.env };
+    // Each part's cache as GitHub names it: the key (a hash of files as its globs, which fix the
+    // files) and the runner it runs on, which rust-cache puts in the name.
+    const saving = new Map();
+    for (const [index, matrix] of parts.entries()) {
+      const named = render(nameText({ name, step }), { env, matrix, steps: {}, needs: {} }, (patterns) => patterns.join(','));
+      const runner = render(String(job['runs-on']), { matrix, github: push, needs: {}, vars: {}, inputs: {} });
+      const saves = render(String(saveIf), { github: push, matrix, env: doc.env, strategy: strategyOf(index, parts.length) }).toLowerCase() === 'true';
+      if (saves) saving.set(`${named} on ${runner}`, [...(saving.get(`${named} on ${runner}`) ?? []), index]);
+    }
+    for (const [cache, indexes] of saving) {
+      if (indexes.length !== 1) found.push(`the ${file}'s job ${name}: ${indexes.length} parts save ${cache}, where one is enough`);
+    }
+    if (parts.length > 1) checked++;
+  }
+  assert.deepEqual(found, []);
+  assert.ok(checked >= 10, `the workflows have their matrices of caches (${checked})`);
 });
 
 test("each engine's browser sections restore the cache its checklist job saves, and that one alone", () => {
@@ -389,8 +454,17 @@ function renamed() {
 test('the names are read by the packages: a choice, a format with braces in its text, and a hash of several globs', async () => {
   const env = { RUST_TOOLCHAIN: '1.99.0' };
   assert.equal(render("k-${{ matrix.mode == 'release' && (matrix.k <= 11 && 'checked' || 'shipped') || 'debug' }}", { matrix: { mode: 'release', k: 12 } }), 'k-shipped');
-  assert.equal(render("${{ format('native-{0}-{1}', matrix.k <= 40 && 'goldens' || 'num', steps.cpu.outputs.digest) }}-x", { matrix: { k: 41 } }), 'native-num--x');
+  assert.equal(render("${{ format('native-{0}-{1}', matrix.k <= 40 && 'goldens' || 'num', steps.cpu.outputs.digest) }}-x", { matrix: { k: 41 }, steps: {} }), 'native-num--x');
   assert.equal(render('${{ env.RUST_TOOLCHAIN }}', { env }), '1.99.0');
+  // A name reads only what the workflow holds, not a value of the run: a run's id at its end, or the
+  // runner or the part's place in the matrix, would be a name no later run restores. The package reads
+  // the reference wherever it is (in a function's argument, an index, a condition).
+  for (const own of ['github.run_id', "format('{0}', github.run_id)", "github['run_id']", 'runner.os', 'strategy.job-index', "matrix.k == 1 && github.sha || 'x'"]) {
+    assert.throws(() => render(`k-\${{ ${own} }}`, { env, matrix: { k: 1 } }), /is not given where/, `${own} in a name is refused`);
+    await assert.rejects(evaluate(`k-\${{ env.RUST_TOOLCHAIN }}-\${{ ${own} }}`, { env }), /is not given where/, `${own} at the end of a name is refused`);
+  }
+  assert.deepEqual(ownToTheRun("k-${{ env.RUST_TOOLCHAIN }}-${{ matrix.github }}-${{ format('github {0}', steps.x.outputs.y) }}-${{ needs.scope.outputs.z }}"), []);
+  assert.deepEqual(ownToTheRun("k-${{ github.run_id }}-${{ hashFiles('a') }}-${{ runner.arch }}"), ['github', 'runner']);
   // A name that holds a hash of files holds the hash GitHub's own hashFiles gives.
   const one = await evaluate("${{ hashFiles('Cargo.lock', '**/rust-toolchain.toml') }}");
   assert.match(one, /^[0-9a-f]{64}$/);
@@ -400,8 +474,21 @@ test('the names are read by the packages: a choice, a format with braces in its 
   assert.throws(() => render('${{ env.NOT_SET }}', { env }), /env\.NOT_SET is set/);
 });
 
+test("no cache's name reads a value of the run itself: its id, its runner, or its place in the matrix", () => {
+  assert.ok(allCaches.length > 40, 'the workflows have their caches');
+  for (const cache of allCaches) {
+    assert.deepEqual(ownToTheRun(nameText(cache)), [], `the ${cache.file}'s job ${cache.name} names its cache from the workflow's own values alone`);
+  }
+  // A run's id added to a real cache's key is seen, whichever input holds the name.
+  for (const cache of renamed().slice(0, 3)) {
+    const field = cache.step.with['shared-key'] ? 'shared-key' : 'key';
+    const planted = { ...cache, step: { ...cache.step, with: { ...cache.step.with, [field]: `${cache.step.with[field]}-\${{ github.run_id }}` } } };
+    assert.deepEqual(ownToTheRun(nameText(planted)), ['github'], `a run's id at the end of the ${field} of ${cache.file}'s job ${cache.name} is seen`);
+  }
+});
+
 // The lock file of a cache's first workspace.
-const lockOf = (cache) => path.posix.join(workspaceDirs(cache.step)[0], 'Cargo.lock');
+const lockOf =(cache) => path.posix.join(workspaceDirs(cache.step)[0], 'Cargo.lock');
 
 test('a change to a lock file, a manifest or a toolchain file renames every cache that leaves out the environment hash, and a change to a source file does not', async () => {
   const all = renamed();
@@ -419,12 +506,13 @@ test('a change to a lock file, a manifest or a toolchain file renames every cach
     const base = await named();
     assert.ok(globs.length > 0, `${label} hashes files in its name`);
     // The files its globs take (hashFiles hashes each file a glob takes, so a file a glob takes is a
-    // file whose change renames the name). Every glob takes some file the checkout has, so none is a
-    // typing slip that drops out of the hash.
+    // file whose change renames the name). Every glob takes some file of the checkout that holds each
+    // file a build may read (so one that names a file not there yet, in a folder above a workspace,
+    // takes the empty file this test puts there), and none is a typing slip that drops out of the hash.
     const taken = new Set();
     for (const glob of new Set(globs)) {
       const files = await matched(glob);
-      assert.ok(files.some(isTracked), `${label}: the glob ${glob} matches a tracked file`);
+      assert.ok(files.length > 0, `${label}: the glob ${glob} matches a file a build may read`);
       files.forEach((f) => taken.add(f));
     }
     // Each file the cache's workspaces are built from is taken: a lock file, a manifest, each member's
@@ -433,6 +521,10 @@ test('a change to a lock file, a manifest or a toolchain file renames every cach
     const built = [...new Set(workspaceDirs(cache.step).flatMap(builtFrom))];
     assert.ok(built.length >= 3, `${label}: has files to hash`);
     for (const file of built) assert.ok(taken.has(file), `${label}: its globs take ${file}, so a change to it renames the cache`);
+    // And of those kinds of file no other: a lock file, a manifest, a toolchain or a cargo settings
+    // file that no build of the workspaces reads (geom-solidcore's `.cargo/config.toml` is read by the
+    // builds that run in that folder, not by one that runs in the root) renames the cache for nothing.
+    for (const file of taken) if (isInput(file)) assert.ok(built.includes(file), `${label}: its globs take ${file}, which no build of its workspaces reads, so a change to it renames the cache for nothing`);
     // And nothing else: a source file, a note, a script, a setting no build hashes changes no name, or no
     // cache would be reused.
     for (const other of others) assert.ok(!taken.has(other), `${label}: its globs leave ${other}, so a change to it leaves the name`);
@@ -465,21 +557,37 @@ test('decision 32.90 records what the workflows do: no workflow that renames cac
     const word = key.replace(/-(default|[0-9a-f]{40}|\$\{\{).*$/, '');
     assert.ok(old.includes(word), `32.90's old names include ${word}, the cache of the job ${cache.name}`);
   }
-  // The prune's own words: what it keeps is what a run restored last, and a key's hashes are 8 digits.
-  assert.match(old, /last_accessed_at/, '32.90 says the prune keeps the copy used last');
+  // The prune's own words: it keeps the newest copy and the ones a run restored in the last 24 hours,
+  // and a key's hashes are 8 digits.
+  assert.match(old, /newest copy of each name by `created_at`/, '32.90 says the prune keeps the newest copy');
+  assert.match(old, /last 24 hours \(`last_accessed_at`/, '32.90 says the prune keeps the copies used in the last 24 hours');
   assert.doesNotMatch(record, /40-digit/, '32.90 has no 40-digit hash');
+  // And what runs these tests: the workflow of their own, which starts no server job.
+  assert.match(record, /`caches-test\.yml` runs the test on a change to any workflow it reads/, '32.90 names the workflow that runs the tests');
 });
 
-test('the job rust-plan runs these tests on every run of the workflow, and a change to a workflow they read runs it', () => {
+test('these tests run in the job rust-plan on a change to the server, and in caches-test.yml on a change to any workflow they read, which starts no server job', () => {
+  const runsThis = (job) => (job.steps ?? []).some((s) => /^node --test (\S+ )*caches\.test\.mjs( |$)/m.test(s.run ?? ''));
   const plan = workflow.jobs['rust-plan'];
   assert.equal(plan.if, undefined);
-  assert.ok(plan.steps.some((s) => /^node --test (\S+ )*caches\.test\.mjs( |$)/m.test(s.run ?? '')), 'a step of rust-plan runs caches.test.mjs');
-  // The workflows this file reads: each has to be in the paths that start this one, or a change to
-  // it alone skips the tests of it (cache-prune.yml is read by the test of the prune).
-  const read = ['cache-prune.yml', ...new Set(allCaches.map((c) => c.file))].sort();
+  assert.ok(runsThis(plan), 'a step of rust-plan runs caches.test.mjs');
+  // The workflows this file reads: each has to be in the paths that start caches-test.yml, or a change
+  // to it alone skips the tests of it (cache-prune.yml is read by the test of the prune).
+  const own = parsed('caches-test.yml');
+  assert.ok(Object.values(own.jobs).some(runsThis), 'caches-test.yml runs caches.test.mjs');
+  const read = ['cache-prune.yml', 'caches-test.yml', ...new Set(allCaches.map((c) => c.file))].sort();
+  const elsewhere = read.filter((file) => file !== 'construct-server.yml' && file !== 'caches-test.yml');
   for (const event of ['pull_request', 'push']) {
-    const paths = workflow.on[event].paths;
-    for (const file of read) assert.ok(paths.includes(`.github/workflows/${file}`), `a change to ${file} runs this workflow on a ${event}`);
+    const paths = (own.on ?? own[true])[event].paths;
+    for (const file of read) assert.ok(paths.includes(`.github/workflows/${file}`), `a change to ${file} runs caches-test.yml on a ${event}`);
+    for (const watched of ['projects/engines/geometry/architecture/32-decisions.md', 'projects/spare-construct/server/tests/browser/**']) {
+      assert.ok(paths.includes(watched), `a change to ${watched} runs caches-test.yml on a ${event}`);
+    }
+    // And none of them starts the Construct server's own jobs: with such a path, a change to a kernel
+    // workflow reaches no crate and no section, so the plan runs everything (the release build on an
+    // ARM machine, the licences, the page checks).
+    const serverPaths = workflow.on[event].paths;
+    for (const file of elsewhere) assert.ok(!serverPaths.includes(`.github/workflows/${file}`), `a change to ${file} does not start the jobs of construct-server.yml on a ${event}`);
   }
 });
 
@@ -520,10 +628,12 @@ test("the sections build the server as the checklist does, so the cache they sha
   }
 });
 
-// cache-prune.yml's script, run as the workflow runs it, on a table of caches and the numbers of the
-// pull requests that are open: a `gh` that answers from the table (its fields in the order the script's
-// own jq asks for them) and writes down each cache the script deletes. Returns the ids deleted.
-function prune(t, rows, open = []) {
+// cache-prune.yml's script, run as the workflow runs it, on a table of caches, the numbers of the
+// pull requests that are open and the time it is: a `gh` that answers from the table (its fields in
+// the order the script's own jq asks for them), a `date` that counts from `now` (the script's own
+// `24 hours ago`, worked out by the real one) and a record of each cache the script deletes. Returns
+// the ids deleted.
+function prune(t, rows, { open = [], now = '2026-12-06T03:17:00Z' } = {}) {
   const script = Object.values(parsed('cache-prune.yml').jobs).flatMap((job) => job.steps).map((s) => s.run ?? '').join('\n');
   assert.match(script, /gh api -X DELETE/, 'cache-prune.yml deletes with gh api');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'caches-prune-'));
@@ -550,42 +660,86 @@ function prune(t, rows, open = []) {
     'esac',
     '',
   ].join('\n'), { mode: 0o755 });
+  fs.writeFileSync(path.join(dir, 'bin/date'), [
+    '#!/usr/bin/env bash',
+    'args=()',
+    'while [ $# -gt 0 ]; do if [ "$1" = "-d" ]; then args+=(-d "$NOW $2"); shift; else args+=("$1"); fi; shift; done',
+    'exec /usr/bin/date "${args[@]}"',
+    '',
+  ].join('\n'), { mode: 0o755 });
   fs.writeFileSync(path.join(dir, 'prune.sh'), script);
   const slashed = dir.replaceAll('\\', '/');
   const r = spawnSync('bash', [`${slashed}/prune.sh`], {
     encoding: 'utf8',
-    env: { ...process.env, PATH: `${slashed}/bin${path.delimiter}${process.env.PATH}`, STUB: slashed, GH_TOKEN: 'none', REPO: 'owner/repo' },
+    env: { ...process.env, PATH: `${slashed}/bin${path.delimiter}${process.env.PATH}`, STUB: slashed, NOW: now, GH_TOKEN: 'none', REPO: 'owner/repo' },
   });
   assert.equal(r.status, 0, `the prune ran: ${r.stderr}\n${r.stdout}`);
   return fs.readFileSync(path.join(dir, 'deleted'), 'utf8').split('\n').filter(Boolean).map(Number).sort((a, b) => a - b);
 }
 
-test('the cache prune keeps the copy of a cache that was used last, so main keeps what its runs restore', (t) => {
-  const main = 'refs/heads/main';
-  const day = (d, h = 0) => `2026-12-${String(d).padStart(2, '0')}T${String(h).padStart(2, '0')}:00:00Z`;
-  const lockA = 'a'.repeat(64);
-  const lockB = 'b'.repeat(64);
+// Times for the prune's tests: the prune runs at 03:17 on the 6th (`NOW`), so its 24 hours reach back to
+// 03:17 on the 5th.
+const NOW = '2026-12-06T03:17:00Z';
+const day = (d, h = 0, m = 0) => `2026-12-${String(d).padStart(2, '0')}T${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00Z`;
+const lockA = 'a'.repeat(64);
+const lockB = 'b'.repeat(64);
+const MAIN = 'refs/heads/main';
+
+test('the cache prune keeps the newest copy of a cache and the copies used in the last 24 hours, and deletes the rest of main', (t) => {
   const rows = [
     // A lock file reverted: the old key is restored again after the change that renamed it (used on
-    // the 5th), the newer copy, from the change, is stale (never used since the 3rd).
-    { id: 11, ref: main, key: `v0-rust-geom-test-dev-1.99.0-${lockA}-Linux-x64`, created_at: day(1), last_accessed_at: day(5, 10) },
-    { id: 12, ref: main, key: `v0-rust-geom-test-dev-1.99.0-${lockB}-Linux-x64`, created_at: day(3), last_accessed_at: day(3) },
-    // Two main runs that overlap, each saving its own: the later one was never restored.
-    { id: 21, ref: main, key: `v0-rust-suite-debug-Linux-x64-6b718e30-446aa2a5`, created_at: day(4, 1), last_accessed_at: day(4, 5) },
-    { id: 22, ref: main, key: `v0-rust-suite-debug-Linux-x64-6b718e30-0bf65734`, created_at: day(4, 2), last_accessed_at: day(4, 2) },
-    // The ordinary case: a lock file changed, the new copy is the newer and the one restored since.
-    { id: 61, ref: main, key: `v0-rust-wasm-1.99.0-${lockA}-Linux-x64`, created_at: day(1), last_accessed_at: day(2) },
-    { id: 62, ref: main, key: `v0-rust-wasm-1.99.0-${lockB}-Linux-x64`, created_at: day(3), last_accessed_at: day(6) },
+    // the 5th, within the 24 hours), the newer copy, from the change, is stale (not used since the 3rd):
+    // both stay, the old for the runs that restore it and the newest as the newest.
+    { id: 11, ref: MAIN, key: `v0-rust-geom-test-dev-1.99.0-${lockA}-Linux-x64`, created_at: day(1), last_accessed_at: day(5, 10) },
+    { id: 12, ref: MAIN, key: `v0-rust-geom-test-dev-1.99.0-${lockB}-Linux-x64`, created_at: day(3), last_accessed_at: day(3) },
+    // Two main runs that overlap, each saving its own: the later one is the newest, and the earlier,
+    // used on the 4th, is not used since.
+    { id: 21, ref: MAIN, key: 'v0-rust-suite-debug-Linux-x64-6b718e30-446aa2a5', created_at: day(4, 1), last_accessed_at: day(4, 5) },
+    { id: 22, ref: MAIN, key: 'v0-rust-suite-debug-Linux-x64-6b718e30-0bf65734', created_at: day(4, 2), last_accessed_at: day(4, 2) },
+    // The ordinary case: a lock file changed, the new copy is the newer and the one restored since, the
+    // old one is not used within the 24 hours.
+    { id: 61, ref: MAIN, key: `v0-rust-wasm-1.99.0-${lockA}-Linux-x64`, created_at: day(1), last_accessed_at: day(2) },
+    { id: 62, ref: MAIN, key: `v0-rust-wasm-1.99.0-${lockB}-Linux-x64`, created_at: day(3), last_accessed_at: day(6) },
     // A cache that stays alone, and one with the same words in another cache's name.
-    { id: 31, ref: main, key: 'v0-rust-checklist-kernel-92e610edf-1.99.0-Linux-arm64', created_at: day(2), last_accessed_at: day(2) },
-    { id: 32, ref: main, key: 'v0-rust-checklist-1.99.0-Linux-arm64', created_at: day(2), last_accessed_at: day(2) },
+    { id: 31, ref: MAIN, key: 'v0-rust-checklist-kernel-92e610edf-1.99.0-Linux-arm64', created_at: day(2), last_accessed_at: day(2) },
+    { id: 32, ref: MAIN, key: 'v0-rust-checklist-1.99.0-Linux-arm64', created_at: day(2), last_accessed_at: day(2) },
     // Pull requests: one open (7), one closed (9).
     { id: 41, ref: 'refs/pull/7/merge', key: 'v0-rust-test-Linux-x64-7ab00156-c840ecbf', created_at: day(4), last_accessed_at: day(4) },
     { id: 42, ref: 'refs/pull/9/merge', key: 'v0-rust-test-Linux-x64-7ab00156-c840ecbf', created_at: day(4), last_accessed_at: day(4) },
     // Another branch's copy is not main's to prune.
     { id: 51, ref: 'refs/heads/other', key: `v0-rust-geom-test-dev-1.99.0-${lockA}-Linux-x64`, created_at: day(1), last_accessed_at: day(1) },
   ];
-  assert.deepEqual(prune(t, rows, [7]), [12, 22, 42, 61]);
+  assert.deepEqual(prune(t, rows, { open: [7] }), [21, 42, 61]);
+});
+
+test("the cache prune does not delete main's new copy when a pull request has kept the old copy fresh", (t) => {
+  // A lock file changed on the 3rd: main saved the new copy, which no run has restored since (main's
+  // next run restores it and updates it). A pull request still on the old lock file restores the old
+  // copy, so its `last_accessed_at` is the latest of the two: the prune that went by it deleted the new.
+  const rows = [
+    { id: 71, ref: MAIN, key: `v0-rust-wasm-1.99.0-${lockA}-Linux-x64`, created_at: day(1), last_accessed_at: day(6, 1) },
+    { id: 72, ref: MAIN, key: `v0-rust-wasm-1.99.0-${lockB}-Linux-x64`, created_at: day(3), last_accessed_at: day(3) },
+  ];
+  assert.deepEqual(prune(t, rows, { now: NOW }), [], 'both stay, the old since it was used the same night and the new as the newest');
+  // The pull request moves on: nothing restores the old copy for a day, and it goes, the new one stays.
+  assert.deepEqual(prune(t, rows, { now: day(7, 3, 17) }), [71]);
+  // The old copy used 23 hours 59 minutes before the prune stays, and one used 24 hours 1 minute before
+  // goes, with the API's fractions of a second on the time.
+  const pair = (cache, id, accessed) => [
+    { id, ref: MAIN, key: `v0-rust-${cache}-1.99.0-${lockA}-Linux-x64`, created_at: day(1), last_accessed_at: accessed },
+    { id: id + 1, ref: MAIN, key: `v0-rust-${cache}-1.99.0-${lockB}-Linux-x64`, created_at: day(3), last_accessed_at: day(3) },
+  ];
+  const edges = [...pair('inside', 81, '2026-12-05T03:18:00.123456700Z'), ...pair('outside', 91, '2026-12-05T03:16:00.987654300Z')];
+  assert.deepEqual(prune(t, edges, { now: NOW }), [91]);
+});
+
+test('the cache prune keeps, of copies created in the same second, the one with the highest id', (t) => {
+  const rows = [
+    { id: 5, ref: MAIN, key: 'v0-rust-suite-debug-Linux-x64-6b718e30-446aa2a5', created_at: day(4, 1), last_accessed_at: day(4, 1) },
+    { id: 9, ref: MAIN, key: 'v0-rust-suite-debug-Linux-x64-6b718e30-0bf65734', created_at: day(4, 1), last_accessed_at: day(4, 1) },
+    { id: 7, ref: MAIN, key: 'v0-rust-suite-debug-Linux-x64-6b718e30-d1a2b3c4', created_at: day(4, 1), last_accessed_at: day(4, 1) },
+  ];
+  assert.deepEqual(prune(t, rows), [5, 7]);
 });
 
 test("the cache prune deletes main's old copy of each cache that a change to a lock file renames, and keeps the new", async (t) => {
@@ -632,6 +786,10 @@ test("the cache prune deletes main's old copy of each cache that a change to a l
   const nameOf = new Map(rows.map((r, i) => [r.id, names[i]]));
   const distinct = new Set(nameOf.values());
   assert.ok(distinct.size >= 20 && distinct.size < rows.length / 2, 'the caches have their names');
+  // Caches that differ have names that differ, and ones that are the same cache (the shared ones: one
+  // text in every job that shares it) are one name: two caches under one name would have the prune
+  // delete one's copy as the old copy of the other.
+  assert.equal(distinct.size, new Set(caches.map(nameText)).size, 'each cache the workflows name differently has a name of its own to the prune');
   for (const name of distinct) {
     const kept = rows.filter((r) => nameOf.get(r.id) === name && !deleted.has(r.id));
     assert.equal(kept.length, 1, `one copy of ${name} stays`);
