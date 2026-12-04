@@ -279,6 +279,46 @@ fn a_curved_wall_is_its_facets_and_a_door_cuts_it_square_to_its_arc() {
     kernel_suite::a_curved_wall_is_its_facets_and_a_door_cuts_it_square_to_its_arc(engine);
 }
 
+/// A stacked wall on solidcore: each part a layered wall in its band, a door spanning parts cut
+/// from each part it reaches, its layers raised for a drawing (piece A127).
+#[test]
+fn a_stacked_wall_is_its_parts_each_in_its_band() {
+    kernel_suite::stacked::a_stacked_wall_is_its_parts_each_in_its_band(engine);
+}
+
+#[test]
+fn a_door_spanning_a_stacked_walls_parts_cuts_each_part_it_reaches() {
+    kernel_suite::stacked::a_door_spanning_parts_cuts_each_part_it_reaches(engine);
+}
+
+#[test]
+fn a_stacked_walls_layers_stand_in_their_bands() {
+    kernel_suite::stacked::a_stacked_walls_layers_stand_in_their_bands(engine);
+}
+
+/// A raised part cut clean through its whole height on solidcore: left in two closed pieces in
+/// its band, the part under it untouched.
+#[test]
+fn an_opening_through_a_raised_parts_whole_height_cuts_it_in_two() {
+    kernel_suite::stacked::an_opening_through_a_raised_parts_whole_height_cuts_it_in_two(engine);
+}
+
+/// A part set back from the one under it on solidcore: each opening cut from the parts that hold
+/// it across the wall, and no other.
+#[test]
+fn openings_in_a_set_back_part_are_cut_where_they_stand() {
+    kernel_suite::stacked::openings_in_a_set_back_part_are_cut_where_they_stand(engine);
+}
+
+/// A door seated in a stacked wall's base on solidcore, its box flush with the base's interior
+/// face: cut from the part over the base too, though its box misses that part's plan.
+#[test]
+fn a_door_seated_in_a_stacked_walls_base_cuts_the_part_over_it_wherever_it_stands_across() {
+    kernel_suite::stacked::a_door_seated_in_a_base_cuts_the_part_over_it_wherever_it_stands_across(
+        engine,
+    );
+}
+
 /// A wall joined at an L and a T at 30, 45 and 60 degrees and at a 3:4:5 slope, with doors and
 /// an opening in it (piece A110), built with its joints made: every cell of every joined piece
 /// extruded and united by solidcore's engine and passed by the kernel's checker.

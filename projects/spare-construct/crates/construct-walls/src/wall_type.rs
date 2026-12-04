@@ -25,7 +25,7 @@ pub const LOCATION_LINE: &str = "wall.location-line";
 pub const FLIPPED: &str = "wall.flipped";
 
 /// One of this crate's fixed parameter IDs.
-fn fixed_id(text: &str) -> Result<Id, WallError> {
+pub(crate) fn fixed_id(text: &str) -> Result<Id, WallError> {
     Id::parse(text).map_err(|_| WallError::Malformed(format!("{text:?} is not an id")))
 }
 

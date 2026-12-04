@@ -280,8 +280,9 @@ fn a_column_is_its_ring_extruded() {
 }
 
 /// A test engine that answers as [`Cuboids`] does, and records every subtraction it is asked for
-/// by the tool's lowest corner, answering it with the target unchanged: it judges what the builder
-/// asks and names, not the shape a cut gives.
+/// by the tool's lowest corner, answering it with the target unchanged (a cut that may part the
+/// target, with the target as the one piece left): it judges what the builder asks and names, not
+/// the shape a cut gives.
 #[derive(Clone, Default)]
 struct Recording {
     tools: Arc<Mutex<Vec<[i64; 3]>>>,
@@ -308,7 +309,8 @@ impl Engine for Recording {
         target: &Cuboid,
         tool: &Cuboid,
     ) -> Result<Vec<Cuboid>, EngineError> {
-        Cuboids.subtract_pieces(target, tool)
+        self.tools.lock().unwrap().push(tool.lo);
+        Ok(vec![target.clone()])
     }
 
     fn loft(&mut self, sections: &[Section]) -> Result<Cuboid, EngineError> {
@@ -1476,4 +1478,527 @@ fn joined_walls_at_any_angle_cut_their_pieces_in_cells() {
 #[test]
 fn joined_walls_bare_or_along_an_axis_with_a_door_are_built_joined() {
     kernel_suite::joined_walls_bare_or_along_an_axis_with_a_door_are_built_joined(|| Seated);
+}
+
+/// A stacked wall on the test engine (piece A127): each part the layered wall it is, standing in
+/// its band, and its layers for a drawing raised there.
+#[test]
+fn a_stacked_wall_is_its_parts_each_in_its_band() {
+    kernel_suite::stacked::a_stacked_wall_is_its_parts_each_in_its_band(|| Cuboids);
+}
+
+#[test]
+fn a_stacked_walls_layers_stand_in_their_bands() {
+    kernel_suite::stacked::a_stacked_walls_layers_stand_in_their_bands(|| Cuboids);
+}
+
+/// A door 2100 mm high from 300 mm up in a stacked wall whose base part is 900 mm high is cut from
+/// the base's one layer, its sill where it is, and from each of the partition's three above it,
+/// the partition's cutter running past its base at 900 mm; a window from 1500 mm up is cut from the
+/// partition alone, and one from 900 mm up to the wall's top is cut from the partition's three
+/// layers in pieces, through its whole height. Read without the engine, the door's opening is one,
+/// from 300 to 2400 mm; one wholly over the wall is refused, by its door.
+#[test]
+fn a_door_spanning_a_stacked_walls_parts_is_cut_from_each_part_it_reaches() {
+    use construct_model::element::Placement;
+    use construct_model::geometry::{Geometry, Hosted as HostedAt};
+    use construct_regen::kernel::{self, Hosted, Kernel};
+    use engine_geometry::value::grid::P3;
+    const MM: i64 = 6_400;
+    let engine = Recording::default();
+    let tools = engine.tools.clone();
+    let k = Kernel::new(engine).unwrap();
+    let wall = kernel_suite::stacked::stacked_wall(3000, 900);
+    let door = kernel_suite::door_of(900, 2100, "x");
+    let window = kernel_suite::door_of(800, 1000, "x");
+    let at = |z: i64| P3::new(1000 * MM, -200 * MM, z * MM).unwrap();
+    let hosted = |key, recipe, z| Hosted {
+        key,
+        recipe,
+        at: at(z),
+    };
+    k.build_hosting(&wall, &[hosted("D-1", &door, 300)])
+        .unwrap();
+    let asked = tools.lock().unwrap().clone();
+    assert_eq!(
+        asked.len(),
+        4,
+        "the base's layer and the partition's three: {asked:?}"
+    );
+    assert!(asked.iter().all(|lo| lo[0] == 1000 * MM), "{asked:?}");
+    assert_eq!(asked[0][2], 300 * MM, "{asked:?}");
+    assert!(
+        asked[1..].iter().all(|lo| lo[2] > 0 && lo[2] < 900 * MM),
+        "{asked:?}"
+    );
+    tools.lock().unwrap().clear();
+    k.build_hosting(&wall, &[hosted("W-1", &window, 1500)])
+        .unwrap();
+    let asked = tools.lock().unwrap().clone();
+    assert_eq!(asked.len(), 3, "the partition's layers alone: {asked:?}");
+    assert!(asked.iter().all(|lo| lo[2] == 1500 * MM), "{asked:?}");
+    // A window 2100 mm high from the partition's base runs through its whole height: each of its
+    // three layers is asked for the pieces the cut leaves, on the engine standing in the
+    // partition's band, the cutter running past its base (the recording engine keeps each layer
+    // as its one piece).
+    tools.lock().unwrap().clear();
+    let tall = kernel_suite::door_of(800, 2100, "x");
+    k.build_hosting(&wall, &[hosted("W-3", &tall, 900)])
+        .unwrap();
+    let asked = tools.lock().unwrap().clone();
+    assert_eq!(
+        asked.len(),
+        3,
+        "the partition's layers in pieces: {asked:?}"
+    );
+    assert!(
+        asked
+            .iter()
+            .all(|lo| lo[0] == 1000 * MM && lo[2] > 0 && lo[2] < 900 * MM),
+        "{asked:?}"
+    );
+
+    let edition = k.edition();
+    let families = construct_regen::families::baked();
+    let placed = |key, recipe, x, z| HostedAt {
+        key,
+        recipe,
+        at: Placement { x, y: -200, z },
+    };
+    let opened = kernel::openings(
+        &edition,
+        &wall,
+        &[placed("D-1", &door, 1000, 300)],
+        &*families,
+    )
+    .unwrap();
+    assert_eq!(opened.len(), 1);
+    assert_eq!(opened[0].key, "D-1");
+    assert_eq!((opened[0].foot, opened[0].head), (300 * MM, 2400 * MM));
+    assert_eq!((opened[0].low, opened[0].high), (1000 * MM, 1900 * MM));
+    let both = [
+        placed("D-1", &door, 1000, 300),
+        placed("W-1", &window, 2500, 1500),
+    ];
+    let opened = kernel::openings(&edition, &wall, &both, &*families).unwrap();
+    let keys: Vec<&str> = opened.iter().map(|o| o.key.as_str()).collect();
+    assert_eq!(keys, ["D-1", "W-1"]);
+    assert_eq!((opened[1].foot, opened[1].head), (1500 * MM, 2500 * MM));
+    kernel::fits(&edition, &wall, &both).unwrap();
+    let over = kernel::fits(&edition, &wall, &[placed("W-2", &window, 2500, 3200)]).unwrap_err();
+    assert_eq!(over.code, "OpeningOutsideHost");
+}
+
+/// A stacked wall whose partition is set back behind its block, the two sharing no point in plan
+/// (`kernel_suite::stacked::set_back_wall`): an opening is cut from each part its foot and head
+/// overlap whose plan meets the plan of the part it is seated in. A window from 1500 mm up, its box within the partition's
+/// plan and past the block's, is cut from the partition's three layers alone, where the block's
+/// plan once judged it for the whole wall and refused it; a door from 300 mm up, its box within
+/// the block's plan and past the partition's, is cut from the block's one layer though its head
+/// runs up into the partition's band, where the partition once refused it. Read without the
+/// engine, the door opens the block from 300 to 900 mm and the window the partition from 1500 to
+/// 2500 mm. A box in the partition's band over the block's plan, or in the gap between the two
+/// plans across both bands, opens nothing of the wall and is refused as the lowest part it reaches
+/// refuses it. On the plain stacked wall an opening whose head is the partition's base, or whose
+/// foot is the block's top, opens only the part it stands in.
+#[test]
+fn an_opening_is_cut_from_the_parts_of_a_stacked_wall_that_hold_it() {
+    use construct_model::element::Placement;
+    use construct_model::geometry::{Geometry, Hosted as HostedAt};
+    use construct_regen::kernel::{self, Hosted, Kernel};
+    use engine_geometry::value::grid::P3;
+    const MM: i64 = 6_400;
+    let engine = Recording::default();
+    let tools = engine.tools.clone();
+    let k = Kernel::new(engine).unwrap();
+    let wall = kernel_suite::stacked::set_back_wall();
+    let plain = kernel_suite::stacked::stacked_wall(3000, 900);
+    let door = kernel_suite::door_of(900, 2100, "x");
+    let window = kernel_suite::door_of(800, 1000, "x");
+    let low = kernel_suite::door_of(800, 600, "x");
+    // A door 100 mm thick, to stand between the block's 150 mm and the partition's 287.5 mm.
+    let thin = kernel_suite::recipe(
+        "door.single",
+        serde_json::json!({ "width": 900, "thickness": 100, "height": 2100, "axis": "x" }),
+    );
+    let hosted = |key, recipe, [x, y, z]: [i64; 3]| Hosted {
+        key,
+        recipe,
+        at: P3::new(x * MM, y * MM, z * MM).unwrap(),
+    };
+    k.build_hosting(&wall, &[hosted("W-1", &window, [1000, 300, 1500])])
+        .unwrap();
+    let asked = tools.lock().unwrap().clone();
+    assert_eq!(asked.len(), 3, "the partition's three layers: {asked:?}");
+    assert!(
+        asked
+            .iter()
+            .all(|lo| lo[0] == 1000 * MM && lo[2] == 1500 * MM),
+        "{asked:?}"
+    );
+    tools.lock().unwrap().clear();
+    k.build_hosting(&wall, &[hosted("D-1", &door, [2500, -200, 300])])
+        .unwrap();
+    let asked = tools.lock().unwrap().clone();
+    assert_eq!(asked.len(), 1, "the block's one layer: {asked:?}");
+    assert_eq!((asked[0][0], asked[0][2]), (2500 * MM, 300 * MM));
+    tools.lock().unwrap().clear();
+    k.build_hosting(
+        &wall,
+        &[
+            hosted("D-1", &door, [2500, -200, 300]),
+            hosted("W-1", &window, [1000, 300, 1500]),
+        ],
+    )
+    .unwrap();
+    assert_eq!(tools.lock().unwrap().len(), 4);
+
+    let edition = k.edition();
+    let families = construct_regen::families::baked();
+    let placed = |key, recipe, [x, y, z]: [i64; 3]| HostedAt {
+        key,
+        recipe,
+        at: Placement { x, y, z },
+    };
+    let both = [
+        placed("D-1", &door, [2500, -200, 300]),
+        placed("W-1", &window, [1000, 300, 1500]),
+    ];
+    kernel::fits(&edition, &wall, &both).unwrap();
+    let opened = kernel::openings(&edition, &wall, &both, &*families).unwrap();
+    let spans: Vec<(&str, i64, i64)> = opened
+        .iter()
+        .map(|o| (o.key.as_str(), o.foot, o.head))
+        .collect();
+    assert_eq!(
+        spans,
+        [("D-1", 300 * MM, 900 * MM), ("W-1", 1500 * MM, 2500 * MM)]
+    );
+    let over = kernel::fits(
+        &edition,
+        &wall,
+        &[placed("W-2", &window, [1000, -200, 1500])],
+    )
+    .unwrap_err();
+    assert_eq!(
+        (over.code.as_str(), over.message.as_str()),
+        (
+            "OpeningNotInWall",
+            "part 1: door W-2: its plan misses the wall's thickness"
+        )
+    );
+    // From y = 170 to 270 mm, in the gap, from 300 mm up through both bands.
+    let gap = kernel::fits(&edition, &wall, &[placed("D-9", &thin, [2500, 170, 300])]).unwrap_err();
+    assert_eq!(
+        (gap.code.as_str(), gap.message.as_str()),
+        (
+            "OpeningNotInWall",
+            "part 0: door D-9: its plan misses the wall's thickness"
+        )
+    );
+
+    for (key, recipe, z, foot, head) in [
+        ("W-3", &low, 300, 300, 900),
+        ("W-4", &window, 900, 900, 1900),
+    ] {
+        let one = [placed(key, recipe, [1000, -200, z])];
+        kernel::fits(&edition, &plain, &one).unwrap();
+        let opened = kernel::openings(&edition, &plain, &one, &*families).unwrap();
+        assert_eq!(opened.len(), 1, "{key}");
+        assert_eq!((opened[0].foot, opened[0].head), (foot * MM, head * MM));
+    }
+}
+
+/// The keys of the openings each part of a built stacked wall's body cut, from its first part up.
+fn cut_by_part(built: &construct_model::geometry::Built) -> Vec<Vec<String>> {
+    let body: serde_json::Value = serde_json::from_slice(&built.body).unwrap();
+    body["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|part| {
+            // Along an axis a part's body lists what it subtracts; at an angle, its openings.
+            let cuts = part["body"]["subtract"]
+                .as_array()
+                .or_else(|| part["body"]["openings"].as_array());
+            cuts.map(|cuts| {
+                cuts.iter()
+                    .map(|cut| cut["key"].as_str().unwrap().to_owned())
+                    .collect()
+            })
+            .unwrap_or_default()
+        })
+        .collect()
+}
+
+/// A door seated in the block base of a stacked wall cuts the partition over it wherever it stands
+/// across the block (`kernel_suite::stacked::flush_wall`: the block from y = 0 to 300 mm, the
+/// partition over its exterior side alone, from 0 to 115 mm): its opening goes through the
+/// block's whole thickness, so it is cut from every part over the block's plan. A door 50 mm
+/// thick flush with the block's interior face (y = 250 to 300 mm) and the library's single-swing
+/// door on the block's centre plane (y = 150 mm), each from the floor to 2100 mm, are each cut
+/// from the block's one layer and the partition's three; read without the engine, each opens the
+/// wall from 0 to 2100 mm. (Each part was once asked whether it held the element itself, so the
+/// partition, missed by both, was left whole across the doorway from 900 to 2100 mm.) A door as
+/// thick as the block, handed to the partition on its centre plane, and a plain opening through
+/// the block from 300 to 1500 mm are cut from both parts too; so is the thin door in the wall
+/// drawn along y.
+#[test]
+fn a_door_seated_in_a_stacked_walls_base_cuts_the_part_over_it_wherever_it_stands_across() {
+    use construct_families::Turn;
+    use construct_model::element::Placement;
+    use construct_model::geometry::{Geometry, Hosted as HostedAt};
+    use construct_regen::kernel::{self, Hosted, Kernel};
+    use engine_geometry::value::grid::P3;
+    const MM: i64 = 6_400;
+    let engine = Recording::default();
+    let tools = engine.tools.clone();
+    let k = Kernel::new(engine).unwrap();
+    let wall = kernel_suite::stacked::flush_wall();
+    let thin = kernel_suite::recipe(
+        "door.single",
+        serde_json::json!({ "width": 900, "thickness": 50, "height": 2100, "axis": "x" }),
+    );
+    let family = kernel_suite::placed(kernel_suite::DOOR_FAMILY, "d900x2100", Turn::Half);
+    // 300 mm thick, as the block is.
+    let full = kernel_suite::door_of(900, 2100, "x");
+    let plain = kernel_suite::plain_opening(800, 1200, "x");
+    let edition = k.edition();
+    let families = construct_regen::families::baked();
+    for (door, [x, y, z], [low, high], [foot, head]) in [
+        (&thin, [1000, 250, 0], [1000, 1900], [0, 2100]),
+        (&family, [1500, 150, 0], [1050, 1950], [0, 2100]),
+        (&full, [1000, 0, 0], [1000, 1900], [0, 2100]),
+        (&plain, [1000, 0, 300], [1000, 1800], [300, 1500]),
+    ] {
+        tools.lock().unwrap().clear();
+        let hosted = Hosted {
+            key: "D-1",
+            recipe: door,
+            at: P3::new(x * MM, y * MM, z * MM).unwrap(),
+        };
+        let built = k.build_hosting(&wall, &[hosted]).unwrap();
+        let asked = tools.lock().unwrap().clone();
+        assert_eq!(
+            asked.len(),
+            4,
+            "the block's layer and the partition's three: {asked:?}"
+        );
+        assert!(asked.iter().all(|lo| lo[0] == low * MM), "{asked:?}");
+        assert_eq!(cut_by_part(&built), [["D-1"], ["D-1"]]);
+        let placed = [HostedAt {
+            key: "D-1",
+            recipe: door,
+            at: Placement { x, y, z },
+        }];
+        kernel::fits(&edition, &wall, &placed).unwrap();
+        let opened = kernel::openings(&edition, &wall, &placed, &*families).unwrap();
+        assert_eq!(opened.len(), 1);
+        assert_eq!((opened[0].foot, opened[0].head), (foot * MM, head * MM));
+        assert_eq!((opened[0].low, opened[0].high), (low * MM, high * MM));
+    }
+    // Along y from (1000, 0) mm the block stands from x = 700 to 1000 mm and the partition from
+    // 885 to 1000 mm; the thin door flush with the block's interior face, from x = 700 to 750 mm.
+    tools.lock().unwrap().clear();
+    let along_y = kernel_suite::stacked::flush_wall_from([1000, 0], [1000, 4000]);
+    let thin_y = kernel_suite::recipe(
+        "door.single",
+        serde_json::json!({ "width": 900, "thickness": 50, "height": 2100, "axis": "y" }),
+    );
+    let hosted = Hosted {
+        key: "D-1",
+        recipe: &thin_y,
+        at: P3::new(700 * MM, 1000 * MM, 0).unwrap(),
+    };
+    let built = k.build_hosting(&along_y, &[hosted]).unwrap();
+    let asked = tools.lock().unwrap().clone();
+    assert_eq!(asked.len(), 4, "{asked:?}");
+    assert!(asked.iter().all(|lo| lo[1] == 1000 * MM), "{asked:?}");
+    assert_eq!(cut_by_part(&built), [["D-1"], ["D-1"]]);
+}
+
+/// A part whose plan only touches the plan of the part a door is seated in shares no more than a
+/// face with it, so the door's opening through the block leaves it whole: a partition set back to
+/// stand on the block's interior face (from y = 300 to 415 mm), or proud of its exterior face
+/// (from y = -115 to 0 mm), over a door 300 mm thick through the block from the floor.
+#[test]
+fn a_part_that_only_touches_the_seated_parts_plan_is_left_whole() {
+    use construct_regen::kernel::{Hosted, Kernel};
+    use engine_geometry::value::grid::P3;
+    const MM: i64 = 6_400;
+    let engine = Recording::default();
+    let tools = engine.tools.clone();
+    let k = Kernel::new(engine).unwrap();
+    let door = kernel_suite::door_of(900, 2100, "x");
+    for exterior in [-300 * MM, 115 * MM] {
+        tools.lock().unwrap().clear();
+        let wall = kernel_suite::stacked::partition_from(exterior);
+        let hosted = Hosted {
+            key: "D-1",
+            recipe: &door,
+            at: P3::new(1000 * MM, 0, 0).unwrap(),
+        };
+        let built = k.build_hosting(&wall, &[hosted]).unwrap();
+        assert_eq!(tools.lock().unwrap().len(), 1, "{exterior}");
+        assert_eq!(cut_by_part(&built), [vec!["D-1"], vec![]], "{exterior}");
+    }
+}
+
+/// The same doors seated in the block of a stacked wall at an angle, from the origin toward
+/// (3000, 4000) mm, as hosting seats them (in the part their foot stands in: the thin door flush
+/// with the block's interior face, a door as thick as the block, the family on its centre plane
+/// from either side): each is cut
+/// from the block and from the partition over the block's exterior side, which its own seat
+/// misses, the seat handed to the partition moved onto the partition's centre plane; read without
+/// the engine, each opens the wall from 0 to 2100 mm.
+#[test]
+fn a_door_seated_in_the_base_of_a_stacked_wall_at_an_angle_cuts_the_part_over_it() {
+    use construct_families::Turn;
+    use construct_model::geometry::{Geometry, Hosted as HostedAt};
+    use construct_regen::kernel::{self, Kernel};
+    const MM: i64 = 6_400;
+    let k = Kernel::new(Seated).unwrap();
+    let wall = kernel_suite::stacked::flush_wall_from([0, 0], [3000, 4000]);
+    let thin = kernel_suite::recipe(
+        "door.single",
+        serde_json::json!({ "width": 900, "thickness": 50, "height": 2100, "axis": "x" }),
+    );
+    let family = kernel_suite::placed(kernel_suite::DOOR_FAMILY, "d900x2100", Turn::Half);
+    let edition = k.edition();
+    let families = construct_regen::families::baked();
+    // 300 mm thick, as the block is: handed to the partition centred on its plane.
+    let full = kernel_suite::door_of(900, 2100, "x");
+    for (door, role) in [
+        (&thin, "interior"),
+        (&full, "exterior"),
+        (&family, "exterior"),
+        (&family, "interior"),
+    ] {
+        let (at, seated) = kernel_suite::seat_on(&edition, &wall, ("D-1", door), (role, 1000, 0));
+        let placed = [HostedAt {
+            key: "D-1",
+            recipe: &seated,
+            at,
+        }];
+        let built = Geometry::build_hosting(&k, &wall, &placed).unwrap();
+        assert_eq!(cut_by_part(&built), [["D-1"], ["D-1"]], "{role}");
+        kernel::fits(&edition, &wall, &placed).unwrap();
+        let opened = kernel::openings(&edition, &wall, &placed, &*families).unwrap();
+        assert_eq!((opened[0].foot, opened[0].head), (0, 2100 * MM), "{role}");
+    }
+}
+
+/// Two openings set apart in plan by a stacked wall's set-back partition
+/// (`kernel_suite::stacked::set_back_wall`) may stand at one height: a door 900 by 2100 mm from
+/// 300 mm up in the block (its head running up beside the partition, which it leaves whole) and a
+/// window 800 by 1000 mm from 1500 mm up in the partition, both from x = 1000 mm, would overlap in
+/// one wall from 1500 to 2400 mm up; each is cut only from the part it is seated in, so they are
+/// built, and read without the engine. On the plain stacked wall a window from 1500 mm up over
+/// that door is cut from the partition with the door's top, and the two are refused there, the
+/// part named; one hosted twice is refused for the whole wall though its two stand in two parts.
+/// (The whole wall once judged every pair, and refused the first pair too.)
+#[test]
+fn openings_apart_in_plan_in_a_stacked_wall_may_stand_at_one_height() {
+    use construct_model::element::Placement;
+    use construct_model::geometry::{Geometry, Hosted as HostedAt};
+    use construct_regen::kernel::{self, Hosted, Kernel};
+    use engine_geometry::value::grid::P3;
+    const MM: i64 = 6_400;
+    let engine = Recording::default();
+    let tools = engine.tools.clone();
+    let k = Kernel::new(engine).unwrap();
+    let wall = kernel_suite::stacked::set_back_wall();
+    let plain = kernel_suite::stacked::stacked_wall(3000, 900);
+    let door = kernel_suite::door_of(900, 2100, "x");
+    let window = kernel_suite::door_of(800, 1000, "x");
+    let hosted = |key, recipe, [x, y, z]: [i64; 3]| Hosted {
+        key,
+        recipe,
+        at: P3::new(x * MM, y * MM, z * MM).unwrap(),
+    };
+    let built = k
+        .build_hosting(
+            &wall,
+            &[
+                hosted("D-1", &door, [1000, -200, 300]),
+                hosted("W-1", &window, [1000, 300, 1500]),
+            ],
+        )
+        .unwrap();
+    assert_eq!(cut_by_part(&built), [["D-1"], ["W-1"]]);
+    assert_eq!(tools.lock().unwrap().len(), 4);
+    let edition = k.edition();
+    let families = construct_regen::families::baked();
+    let placed = |key, recipe, [x, y, z]: [i64; 3]| HostedAt {
+        key,
+        recipe,
+        at: Placement { x, y, z },
+    };
+    let both = [
+        placed("D-1", &door, [1000, -200, 300]),
+        placed("W-1", &window, [1000, 300, 1500]),
+    ];
+    kernel::fits(&edition, &wall, &both).unwrap();
+    let opened = kernel::openings(&edition, &wall, &both, &*families).unwrap();
+    let spans: Vec<(&str, i64, i64)> = opened
+        .iter()
+        .map(|o| (o.key.as_str(), o.foot, o.head))
+        .collect();
+    assert_eq!(
+        spans,
+        [("D-1", 300 * MM, 900 * MM), ("W-1", 1500 * MM, 2500 * MM)]
+    );
+
+    let over = [
+        placed("D-1", &door, [1000, -200, 300]),
+        placed("W-1", &window, [1500, -200, 1500]),
+    ];
+    let refused = kernel::fits(&edition, &plain, &over).unwrap_err();
+    assert_eq!(
+        (refused.code.as_str(), refused.message.as_str()),
+        (
+            "OpeningsOverlap",
+            "part 1: door D-1 and door W-1: their openings overlap"
+        )
+    );
+    let twice = [
+        placed("D-1", &door, [1000, -200, 300]),
+        placed("D-1", &window, [1000, 300, 1500]),
+    ];
+    let refused = kernel::fits(&edition, &wall, &twice).unwrap_err();
+    assert_eq!(
+        (refused.code.as_str(), refused.message.as_str()),
+        ("DuplicateOpening", "door D-1: hosted twice in one wall")
+    );
+}
+
+/// A stacked wall's part no taller than the engine's tolerance is refused by name: the reader
+/// takes a rest part one grid step tall, but on the engine its base and its top would be one face.
+/// One step over the tolerance builds; at it, building, fitting a door and reading openings are
+/// each refused, the part named.
+#[test]
+fn a_stacked_walls_part_within_the_engines_tolerance_is_refused() {
+    use construct_model::geometry::Geometry;
+    use construct_regen::kernel::Kernel;
+    const MM: i64 = 6_400;
+    let k = Kernel::new(Cuboids).unwrap();
+    let band = k.band();
+    assert!(band > 1, "the model's tolerance is many steps: {band}");
+    let wall = |rest: i64| kernel_suite::stacked::stacked_steps(900 * MM + rest, 900 * MM);
+    k.build(&wall(band + 1)).unwrap();
+    let edition = k.edition();
+    for rest in [1, band] {
+        let refused = k.build(&wall(rest)).unwrap_err();
+        assert_eq!(refused.code, "PartTooThin", "{rest}");
+        assert_eq!(
+            refused.message,
+            format!(
+                "part 1: it is {rest} steps tall, within the engine's tolerance ({band} steps), \
+                 so its base and its top would be one face: make the wall taller or its fixed \
+                 parts lower"
+            )
+        );
+        let fits = construct_regen::kernel::fits(&edition, &wall(rest), &[]).unwrap_err();
+        assert_eq!(fits.code, "PartTooThin");
+    }
 }

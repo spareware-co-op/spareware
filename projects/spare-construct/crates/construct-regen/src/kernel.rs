@@ -129,6 +129,7 @@ mod railing;
 mod roof;
 mod room;
 mod seated;
+mod stacked;
 mod stair;
 
 pub use opening::Hosted;
@@ -136,6 +137,7 @@ pub use opening::Hosted;
 use crate::arc::{self, ArcWall};
 use crate::families::{self, FamilySource};
 use crate::seating;
+use crate::stack::{self, Stacked};
 use crate::wall_plan::{self, Layered};
 use construct_families::CacheKey;
 
@@ -856,6 +858,9 @@ pub fn names(recipe: &Recipe) -> Result<Vec<FaceName>, GeometryError> {
     if wall_plan::is_layered(recipe) {
         return layered::names(recipe, &Layered::of(recipe)?);
     }
+    if stack::is_stacked(recipe) {
+        return stacked::names(recipe, &Stacked::of(recipe)?);
+    }
     if crate::curtain_plan::is_curtain(recipe) {
         crate::curtain_plan::CurtainPlan::of(recipe)?;
         return curtain::names(recipe);
@@ -944,6 +949,15 @@ pub fn fits_with(
     if wall_plan::is_layered(host) {
         return layered::fits(
             &Layered::of(host)?,
+            &on_grid(units, hosted)?,
+            units,
+            band,
+            families,
+        );
+    }
+    if stack::is_stacked(host) {
+        return stacked::fits(
+            &Stacked::of(host)?,
             &on_grid(units, hosted)?,
             units,
             band,
@@ -1064,6 +1078,15 @@ pub fn openings(
     if wall_plan::is_layered(host) {
         return layered::opened(
             &Layered::of(host)?,
+            &on_grid(units, hosted)?,
+            units,
+            band,
+            families,
+        );
+    }
+    if stack::is_stacked(host) {
+        return stacked::opened(
+            &Stacked::of(host)?,
             &on_grid(units, hosted)?,
             units,
             band,
@@ -1227,6 +1250,9 @@ impl<E: Engine> Kernel<E> {
         if arc::is_arc(host) {
             return Some(self.build_arc(host, hosted));
         }
+        if stack::is_stacked(host) {
+            return Some(self.build_stacked(host, hosted));
+        }
         if host.args.contains_key(seating::SEAT_ARG) {
             return Some(self.build_seated(host, hosted));
         }
@@ -1242,6 +1268,25 @@ impl<E: Engine> Kernel<E> {
             .map_err(|_| fault("EngineUnavailable", "an earlier build stopped part way"))?;
         let (units, band) = (self.units, self.band);
         arc_wall::build(
+            &mut *engine,
+            host,
+            &wall,
+            hosted,
+            units,
+            band,
+            &*self.families,
+        )
+    }
+
+    /// A stacked wall with what is hosted in it ([`stacked::build`]).
+    fn build_stacked(&self, host: &Recipe, hosted: &[Hosted<'_>]) -> Result<Built, GeometryError> {
+        let wall = Stacked::of(host)?;
+        let mut engine = self
+            .engine
+            .lock()
+            .map_err(|_| fault("EngineUnavailable", "an earlier build stopped part way"))?;
+        let (units, band) = (self.units, self.band);
+        stacked::build(
             &mut *engine,
             host,
             &wall,
@@ -1523,6 +1568,23 @@ impl<E: Engine> Kernel<E> {
                 .lock()
                 .map_err(|_| fault("EngineUnavailable", "an earlier build stopped part way"))?;
             return layered::solids_hosting(
+                &mut *engine,
+                recipe,
+                &wall,
+                &hosted,
+                self.units,
+                self.band,
+                &*self.families,
+            );
+        }
+        if stack::is_stacked(recipe) {
+            let hosted = on_grid(self.units, hosted)?;
+            let wall = Stacked::of(recipe)?;
+            let mut engine = self
+                .engine
+                .lock()
+                .map_err(|_| fault("EngineUnavailable", "an earlier build stopped part way"))?;
+            return stacked::solids_hosting(
                 &mut *engine,
                 recipe,
                 &wall,
