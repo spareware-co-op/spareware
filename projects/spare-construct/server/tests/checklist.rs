@@ -1177,10 +1177,12 @@ async fn six_backup_restores(server: &mut Server) {
         stack(&["digest"]) == digest_before,
         "every key and file came back, byte for byte",
     );
-    let refused = Command::new(BIN).args(["restore", &name]).output().unwrap();
+    // A restore stopped part way is run again to finish it (src/backup.rs), so one run again over
+    // its own finished work finds everything there, and writes nothing.
+    print!("      {}", stack(&["restore", &name]));
     check(
-        !refused.status.success(),
-        "a restore won't overwrite a store with data in it",
+        stack(&["digest"]) == digest_before,
+        "a restore run again over a finished one changes nothing",
     );
     stack(&["verify"]);
     pass("the restored logs replay to the restored model");
@@ -1202,6 +1204,25 @@ async fn six_backup_restores(server: &mut Server) {
         .op("arch-model", "element.move", at("D-202", 6000, 3000))
         .await;
     check(live.reply_to(c).await["t"] == "ack", "and work carries on");
+    // Refused in words that say why, and nothing written: the server is stopped first, so the
+    // store holds still between the two digests.
+    server.kill();
+    let worked = stack(&["digest"]);
+    let refused = Command::new(BIN).args(["restore", &name]).output().unwrap();
+    let said = String::from_utf8_lossy(&refused.stderr);
+    check(
+        !refused.status.success()
+            && said.contains("the store holds ")
+            && said.contains(&format!(
+                "; restoring backup {name} needs a store that holds nothing, or only what an \
+                 earlier restore of it put there"
+            )),
+        "a restore won't overwrite a store with work in it, and says why",
+    );
+    check(
+        stack(&["digest"]) == worked,
+        "the refused restore wrote nothing",
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
