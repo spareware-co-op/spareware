@@ -158,7 +158,8 @@ async fn moved_record<T: Txn>(
         Feature::Level => Ok(Err("a level does not move in a plan".to_owned())),
         // Moving the whole wall would move its other end and all it hosts with it.
         Feature::WallEnd(_) => Ok(Err(
-            "the end of a wall does not move to make segments equal: change the wall's length              instead"
+            "the end of a wall does not move to make segments equal: change the wall's length \
+             instead"
                 .to_owned(),
         )),
     }

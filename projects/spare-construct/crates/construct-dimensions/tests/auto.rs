@@ -9,6 +9,7 @@
     clippy::panic,
     clippy::arithmetic_side_effects,
     clippy::too_many_lines,
+    clippy::assert_is_empty,
     reason = "test code; the rules are for the crate's own code"
 )]
 

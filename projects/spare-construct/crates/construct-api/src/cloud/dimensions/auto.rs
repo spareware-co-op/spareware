@@ -429,7 +429,7 @@ async fn lines_of<T: Txn>(
         WallShape::Curved => wall_index::lines_in_model(record),
         WallShape::Stacked => match filled(run.txn, run.project, run.document, record).await? {
             Ok(recipe) => match stack::Stacked::of(&recipe) {
-                Ok(stacked) => line(stacked.start(), stacked.end()),
+                Ok(stacked) => line(stacked.plan.start(), stacked.plan.end()),
                 Err(_) => Vec::new(),
             },
             Err(_) => Vec::new(),

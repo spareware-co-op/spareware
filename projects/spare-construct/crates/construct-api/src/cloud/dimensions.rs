@@ -483,7 +483,8 @@ impl WallFrame {
             Ok(sum.div_euclid(2))
         } else {
             Err(Missing::no_such_part(
-                "its centre line falls halfway between two steps of the kernel's grid, so it has                  no exact place: dimension to its faces or its reference line",
+                "its centre line falls halfway between two steps of the kernel's grid, so it has \
+                 no exact place: dimension to its faces or its reference line",
             ))
         }
     }
