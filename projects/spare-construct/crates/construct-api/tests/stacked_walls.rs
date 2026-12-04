@@ -477,3 +477,27 @@ async fn a_change_to_a_parts_wall_type_builds_the_stacked_wall_again() {
         Ok(([0, 0, 0], [4000, 115, 3000]))
     );
 }
+
+/// A plain opening placed by `opening.place` in a stacked wall drawn along y runs along y, as its
+/// wall's line does: its record says so, and the partition it stands in, from 1200 to 2200 mm up,
+/// takes it (one running along x would be refused as running across the wall).
+#[tokio::test]
+async fn an_opening_in_a_stacked_wall_along_y_runs_along_y() {
+    let model = Model::new().await;
+    model
+        .edit("wall.type.stack", stack_type(STACKED, "900 mm", "0"))
+        .await
+        .unwrap();
+    let along_y = drawn("W-1", STACKED, &json!({ "end": ["0", "4 m"] }));
+    model.edit("wall.draw", along_y).await.unwrap();
+    let place = json!({ "element": "O-1", "host": "W-1", "side": "exterior", "along": "1 m",
+                        "sill": "1200 mm", "width": "800 mm", "height": "1000 mm" });
+    model.edit("opening.place", place).await.unwrap();
+    let mut snapshot = model.store.snapshot().await.unwrap();
+    let (_, opening) = records::read_element(&mut snapshot, &i("p"), &i(DOCUMENT), &i("O-1"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(opening.recipe.op, "opening.wall");
+    assert_eq!(opening.recipe.args["axis"], "y");
+}
