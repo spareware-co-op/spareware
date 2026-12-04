@@ -544,8 +544,10 @@ async fn a_person_changes_their_own_password_with_the_current_one() {
     assert_eq!(here.who(&office).await, Ok("Anna".to_owned()));
     assert_eq!(there.who(&office).await, Err(StatusCode::UNAUTHORIZED));
     Browser::signed_in(&office, ANNA, "a new one!").await;
-    // The tries at one's own password are rationed too.
-    for _ in 0..TRIES.get() - 2 {
+    // The tries at one's own password are rationed too: three are taken above (a wrong one, one
+    // too short, the change), so two more wrong ones use the rest, and the next is refused even
+    // with the right password.
+    for _ in 0..TRIES.get() - 3 {
         let reply = here
             .post(
                 change.clone(),
@@ -639,12 +641,10 @@ fn program(path: &Path, sign_in: &str, command: &[&str], input: &str) -> (bool, 
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
+    // A command refused before it reads may be gone before the input is written.
+    if let Err(e) = child.stdin.take().unwrap().write_all(input.as_bytes()) {
+        assert_eq!(e.kind(), std::io::ErrorKind::BrokenPipe, "{e}");
+    }
     let output = child.wait_with_output().unwrap();
     (
         output.status.success(),

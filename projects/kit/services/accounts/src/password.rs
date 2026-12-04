@@ -29,6 +29,7 @@ use crate::sign_in::{Accounts, email_hash};
 use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use argon2::{Algorithm, Argon2, Params, Version};
 use governor::clock::Clock as GovernorClock;
+use governor::middleware::NoOpMiddleware;
 use governor::nanos::Nanos;
 use governor::state::keyed::HashMapStateStore;
 use governor::{Quota, RateLimiter};
@@ -148,7 +149,7 @@ impl GovernorClock for Ticks {
 /// What guards the checking of passwords: each address's ration of tries, and the turns at
 /// working a hash out.
 pub(crate) struct Guard {
-    tries: RateLimiter<String, HashMapStateStore<String>, Ticks>,
+    tries: RateLimiter<String, HashMapStateStore<String>, Ticks, NoOpMiddleware<Nanos>>,
     turns: Semaphore,
 }
 
