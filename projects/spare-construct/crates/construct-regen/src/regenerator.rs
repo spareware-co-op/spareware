@@ -1811,6 +1811,25 @@ async fn inputs<R: Reader>(
             .await?;
             (Ok(recipe), read)
         }
+        // A curtain wall's corners with the curtain walls of its level that meet it.
+        Ok(recipe) if construct_curtain::is_curtain(&recipe) => {
+            let elevation = stored_length(placed.elevation.as_ref());
+            let plan = walls.plan(reader, project, document).await?;
+            let level: Vec<Element> = plan
+                .curtains
+                .on_level(placed.level.as_ref())
+                .cloned()
+                .collect();
+            let reading = crate::curtain_corners::Reading {
+                project,
+                document,
+                at: At::Regenerated,
+            };
+            let (recipe, read) =
+                crate::curtain_corners::fill(reader, reading, element, recipe, elevation, &level)
+                    .await?;
+            (Ok(recipe), read)
+        }
         other => (other, BTreeSet::new()),
     };
     let (placement, hosted) = match &recipe {

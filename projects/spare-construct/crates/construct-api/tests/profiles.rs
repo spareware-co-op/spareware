@@ -555,6 +555,59 @@ async fn a_curtain_wall_is_built_from_its_types_profiles() {
     assert!(stack.bounds("CW-1").await.is_ok());
 }
 
+/// Two curtain walls drawn to meet square at a corner build one corner member between them (job
+/// 14.1c, round 1): drawing the second builds the first again with the member past its end (the
+/// first's end meets the second's start, so it owns the corner, its box out to 6050 mm), the
+/// second leaving its own border there out, so nothing of it stands nearer the first's line than
+/// its 24 mm glass, which starts on the mitre at its inner face, 12 mm along; what a page is
+/// handed to build (`joins::recipe_at`) holds the same corners; taking the second away builds the
+/// first as it was.
+#[tokio::test]
+async fn two_curtain_walls_at_a_corner_build_one_member() {
+    let stack = with_wall().await;
+    assert_eq!(
+        stack.bounds("CW-1").await,
+        Ok(([0, -75, 0], [6000, 75, 3000]))
+    );
+    let draw = json!({ "element": "CW-2", "type": "CW-tee", "start": ["6 m", "0"],
+                       "end": ["6 m", "4 m"], "height": "3 m" });
+    stack.edit("curtain.draw", draw).await.unwrap();
+    assert_eq!(
+        stack.bounds("CW-1").await,
+        Ok(([0, -75, 0], [6050, 75, 3000]))
+    );
+    assert_eq!(
+        stack.bounds("CW-2").await,
+        Ok(([5925, 12, 0], [6075, 4000, 3000]))
+    );
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    for (id, end, owner) in [("CW-1", "end", true), ("CW-2", "start", false)] {
+        let record = stack.record(id).await.unwrap();
+        let filled = construct_regen::joins::recipe_at(
+            &mut snapshot,
+            &i("p"),
+            &i(DOCUMENT),
+            &record,
+            records::At::Now,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let corner = &filled.args[construct_curtain::CORNERS_ARG][end];
+        assert_eq!(corner["owner"], owner, "{id}");
+        assert_eq!(corner["member"]["profile"], "corner-100", "{id}");
+        assert!(filled.args["profiles"]["corner-100"].is_string(), "{id}");
+    }
+    stack
+        .edit("element.delete", json!({ "element": "CW-2" }))
+        .await
+        .unwrap();
+    assert_eq!(
+        stack.bounds("CW-1").await,
+        Ok(([0, -75, 0], [6000, 75, 3000]))
+    );
+}
+
 /// A curtain wall type is refused a profile the document lacks, a corner profile anywhere but its
 /// vertical borders, a slot both a rectangle and a profile, and a profile on sloped glazing; a
 /// profile is refused a change a type made from it would not take, and taking it out while one is.

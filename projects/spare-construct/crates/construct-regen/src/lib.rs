@@ -84,6 +84,9 @@
 //!   its family stands, read from its filled recipe. The kernel builds one solid per panel and
 //!   mullion, the stand-in one box with each drawn as a part. A mullion made from one of the
 //!   document's profiles (job 14.1c) carries that profile's outline swept along it.
+//! - [`curtain_corners`]: a curtain wall's corners with the curtain walls that meet it (piece
+//!   A126): their recipes filled as they are built and handed to construct-curtain's rule, so one
+//!   corner member stands where two meet; the walls met are listed as joined.
 //! - [`curtains`]: how a curtain wall's recipe reads its grid and parts from its curtain wall
 //!   type, filled with the parameters by [`parameters::recipe_at`], its read-only quantities, and
 //!   [`curtains::CurtainView`], the grid a page edits by (every line and panel as laid out).
@@ -122,6 +125,8 @@ pub mod catalog;
 pub mod column_plan;
 #[cfg(feature = "server")]
 pub mod columns;
+#[cfg(feature = "server")]
+pub mod curtain_corners;
 pub mod curtain_plan;
 #[cfg(feature = "server")]
 pub mod curtains;

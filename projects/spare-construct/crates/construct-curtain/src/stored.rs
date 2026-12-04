@@ -233,6 +233,20 @@ fn profile_from_stored(stored: Option<&StoredProfile>) -> Result<Option<Profile>
         .transpose()
 }
 
+/// A mullion profile as it is stored in a type, as JSON: what a corner carries of the member its
+/// owner's type gives it (`crate::corner`).
+pub(crate) fn profile_json(profile: &Profile) -> Result<serde_json::Value, CurtainError> {
+    serde_json::to_value(profile_to_stored(Some(profile)))
+        .map_err(|e| CurtainError::Malformed(e.to_string()))
+}
+
+/// A mullion profile read from the JSON [`profile_json`] writes, checked; not yet read in.
+pub(crate) fn profile_of_json(json: &serde_json::Value) -> Result<Profile, CurtainError> {
+    let stored: StoredProfile = serde_json::from_value(json.clone())
+        .map_err(|e| CurtainError::Malformed(format!("a corner's member: {e}")))?;
+    profile_from_stored(Some(&stored))?.ok_or(CurtainError::OutOfRange)
+}
+
 impl CurtainSpec {
     /// Its text: compact JSON with the fields in a fixed order, so the same grid and parts always
     /// give the same bytes.

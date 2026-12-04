@@ -408,18 +408,21 @@ impl CurtainPlan {
                 });
             }
         }
-        // The box round every solid and door across, for the whole length.
+        // The box round every solid and door across, for the whole length and past it where a
+        // corner member stands beyond the wall's end (construct-curtain's corners).
         let mut low = Length::from_steps(0);
         let mut high = Length::from_steps(0);
+        let mut first = Length::from_steps(0);
+        let mut last = filled.curtain.length();
         for solid in grid.solids().map_err(bad)? {
             let [a, b] = solid.frame.across;
             low = low.min(a);
             high = high.max(b);
+            let [s, e] = solid.frame.along;
+            first = first.min(s);
+            last = last.max(e);
         }
-        let outline = frame.quad(
-            [Length::from_steps(0), filled.curtain.length()],
-            [low, high],
-        )?;
+        let outline = frame.quad([first, last], [low, high])?;
         Ok(CurtainPlan {
             line,
             grid,

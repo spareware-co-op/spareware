@@ -195,14 +195,31 @@ impl Outline {
     /// # Errors
     /// [`ProfileError::OutOfRange`] never, for an outline within [`crate::MOST_SIZE`].
     pub fn mirrored(&self) -> Result<Outline, ProfileError> {
+        self.reflected(0)
+    }
+
+    /// The same outline mirrored across `u` (each `v` the other way), every ring kept the way it
+    /// turns: a corner profile where the corner turns toward high `v`.
+    ///
+    /// # Errors
+    /// [`ProfileError::OutOfRange`] never, for an outline within [`crate::MOST_SIZE`].
+    pub fn flipped(&self) -> Result<Outline, ProfileError> {
+        self.reflected(1)
+    }
+
+    /// The same outline with each point's coordinate `axis` (0 for `u`, 1 for `v`) the other way,
+    /// every ring reversed so it turns as before.
+    fn reflected(&self, axis: usize) -> Result<Outline, ProfileError> {
         let flip = |ring: &[[Length; 2]]| -> Result<Vec<[Length; 2]>, ProfileError> {
             let mut out = ring
                 .iter()
-                .map(|&[u, v]| {
-                    Length::from_steps(0)
-                        .checked_sub(u)
-                        .map(|u| [u, v])
-                        .ok_or(ProfileError::OutOfRange)
+                .map(|&point| {
+                    let mut point = point;
+                    let slot = point.get_mut(axis).ok_or(ProfileError::OutOfRange)?;
+                    *slot = Length::from_steps(0)
+                        .checked_sub(*slot)
+                        .ok_or(ProfileError::OutOfRange)?;
+                    Ok(point)
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             out.reverse();
@@ -370,6 +387,43 @@ mod tests {
         assert!(mirrored.outer().contains(&[mm(-40), mm(20)]));
         assert!(corner.outline().outer().contains(&[mm(40), mm(20)]));
         assert_eq!(mirrored.area().unwrap(), corner.outline().area().unwrap());
+    }
+
+    /// The flip keeps every ring's turn and moves the corner to the low `v` side: a corner angle
+    /// flipped is the one drawn mirrored, turned half a turn.
+    #[test]
+    fn a_flip_keeps_the_turn() {
+        let sizes = [("width", mm(100)), ("depth", mm(60)), ("thickness", mm(10))];
+        let corner = Profile::new(Shape::of_lengths("corner-angle", &sizes).unwrap()).unwrap();
+        let flipped = corner.outline().flipped().unwrap();
+        let twice = |r: &[[Length; 2]]| ring::twice_area(&steps_of(r)).unwrap();
+        assert_eq!(twice(flipped.outer()), twice(corner.outline().outer()));
+        assert!(twice(flipped.outer()) > 0);
+        assert!(flipped.outer().contains(&[mm(-50), mm(-30)]));
+        assert!(!flipped.outer().contains(&[mm(-50), mm(30)]));
+        assert!(corner.outline().outer().contains(&[mm(-50), mm(30)]));
+        let mut turned: Vec<[Length; 2]> = corner
+            .outline()
+            .mirrored()
+            .unwrap()
+            .outer()
+            .iter()
+            .map(|&[u, v]| {
+                [
+                    Length::from_steps(-u.steps()),
+                    Length::from_steps(-v.steps()),
+                ]
+            })
+            .collect();
+        let mut kept = flipped.outer().to_vec();
+        turned.sort();
+        kept.sort();
+        assert_eq!(turned, kept);
+        assert_eq!(flipped.area().unwrap(), corner.outline().area().unwrap());
+        assert_eq!(flipped.pieces().len(), corner.outline().pieces().len());
+        for piece in flipped.pieces() {
+            assert!(twice(piece) > 0);
+        }
     }
 
     /// A shape is its kind's word and sizes: two of different kinds with the same sizes differ,

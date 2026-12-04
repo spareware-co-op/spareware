@@ -52,14 +52,36 @@ The recipe argument `grid` of a curtain wall (construct-model's FORMAT.md, "Curt
 
 Every list is in order (lengths ascending; segments by line direction, vertical first, then place, then start; panels by along, then up) without repeats.
 
+## Corners
+
+Where two free curtain walls (each with its own line: not embedded, not a curtain system) end at one point, one corner member stands there, built by one of them ([`src/corner.rs`](src/corner.rs); note CON-A4-F6-P1-member-profiles, "Corners"). The rule, fixed:
+
+- **Where.** A corner member stands only where exactly two curtain walls end at the point, square to each other (the dot product of their lines' directions exactly zero), standing at the same base and of the same height. Otherwise each keeps its own border mullion and the corner is refused in words, listed with the edits that have no place in the grid.
+- **The owner.** The member is a border-vertical mullion, so it stands only where at least one of the two walls' types has one; where neither has, there is no member and nothing is written. Where one has, that wall owns the corner. Where both have, the wall whose end meets the other's start owns it; where both end there, or both start there, the wall whose ID is lower (compared as text) owns it.
+- **The member.** It is the owner's border-vertical mullion profile, the owner builds it the whole height, and the other wall leaves its own border mullion at that end out. In the owner's frame its box lies across where the owner's border mullion would (its offset and depth), and along from the far face of the other wall's band (as the owner's offset and depth put it on the other wall) back by the profile's width: a 100 by 100 mm corner profile on the line of two walls fills the square their bands share. A corner profile is turned to the corner, mirrored along at the owner's start and across where the other wall runs toward the owner's exterior, so its outside corner is the corner's outside; any other profile stands as it is drawn.
+- **Meeting it.** Each wall's panels and mullions that end at the corner end at the nearer of the member's material (as at any mullion, within the member's box across) and the mitre, the line through the member's box from the inside corner of the two walls' bands to the outside corner, taken at the part's own faces, each end to the grid step on the part's side. A part that is not a slab (a door or an empty panel) ends at the nearer of the member's box and the mitre's ends. The two walls' parts lie on either side of the mitre, so none overlaps another or the member.
+
+Each wall's corners are written into its recipe as the argument `corners`, worked out from the walls that meet it each time it is built and never stored. A JSON object with the fields `start` and `end` (each only where that end has a corner) and `refused` (only where a corner is refused):
+
+| Field | Value |
+| --- | --- |
+| `start`, `end` | `{"with":<id>,"at":"start"\|"end","toward":"exterior"\|"interior","owner":true\|false,"member":<profile>}`: the other wall, which of its ends meets this one, which side of this wall it runs to, whether this wall builds the member, and the member's profile as a type's text holds one |
+| `refused` | `[<text>...]`: each corner refused, in words |
+
+A member made from one of the document's profiles has that profile's text copied into the other wall's `profiles` argument from the owner's, so each wall reads it in itself (construct-profiles' format, "A member's recipe"). A reader refuses a `corners` it cannot read, and a member whose profile it was not handed.
+
+```json
+{"end":{"with":"CW-B","at":"start","toward":"interior","owner":true,"member":{"shape":"profile","profile":"corner-100","offset":"length:q0:0","material":"timber-douglas-fir"}}}
+```
+
 ## Rules a reader checks
 
 A text that breaks one is refused, never repaired: it is the JSON above with no other field, spacing or order; the version is one this reader knows, and the lowest that holds what the text says (a turn only from version 2, a profile only from version 3); every length is in its one spelling; every value passes its check (a spacing, a count, a size, a door's family and type); a grid with no edits is no argument, not an empty object; lists are in order without repeats. Writing what was read gives the same bytes.
 
 ## What is not stored
 
-Where each line, panel and mullion stands, every solid (a mullion made from a profile is that profile's outline swept along it, its box where a rectangle's would be; a panel, or a mullion stopped at it, ends at its material: the plane across the part through the outline's point nearest the part within the part's own depth, to the grid step on the part's side, and a mullion running through with nothing after it on its line ends where the panel beyond does), the profiles a type names (handed to each wall's recipe as it is built: construct-profiles' format, "A member's recipe"), the quantities (length, height, area, panels and their area, glazed area, mullions and their length) and which edits have no place in the grid (a removed line its type no longer lays out, a segment of a line that is gone, a swap of a panel that has merged) are worked out from the text each time and never stored.
+Where each line, panel and mullion stands, every solid (a mullion made from a profile is that profile's outline swept along it, its box where a rectangle's would be; a panel, or a mullion stopped at it, ends at its material: the plane across the part through the outline's point nearest the part within the part's own depth, to the grid step on the part's side, and a mullion running through with nothing after it on its line ends where the panel beyond does), the profiles a type names (handed to each wall's recipe as it is built: construct-profiles' format, "A member's recipe"), the quantities (length, height, area, panels and their area, glazed area, mullions and their length) and which edits have no place in the grid (a removed line its type no longer lays out, a segment of a line that is gone, a swap of a panel that has merged) and the corners (above) are worked out from the text each time and never stored.
 
 ## Later versions
 
-A grid line's own offset, one corner mullion shared by two curtain walls that meet, profiles on a face's grid, and curved curtain walls will be new versions here, read beside versions 1, 2 and 3 for ever.
+A grid line's own offset, profiles on a face's grid, and curved curtain walls will be new versions here, read beside versions 1, 2 and 3 for ever. A corner member where curtain walls meet at another angle, or where three meet, needs no new text (corners are never stored): it is the corner rule's to grow.

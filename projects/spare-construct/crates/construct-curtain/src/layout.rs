@@ -37,6 +37,7 @@
 //! Everything is exact on construct-params' grid; the only rounding is a layout's equal divisions
 //! ([`crate::Layout`]). Nothing here reads a clock or panics.
 
+use crate::corner::{self, CornerLine, Corners, End};
 use crate::edits::{Edits, Segment};
 use crate::error::CurtainError;
 use crate::grid::{Direction, MOST_LINES};
@@ -62,6 +63,7 @@ pub struct Curtain {
     height: Length,
     spec: CurtainSpec,
     edits: Edits,
+    corners: Corners,
 }
 
 /// One segment of a grid line, between two neighbouring crossings.
@@ -94,6 +96,9 @@ pub struct GridLine {
     pub band: [Length; 2],
     /// Its segments, in order.
     pub segments: Vec<SegmentState>,
+    /// On a vertical border where another curtain wall meets this one at a corner
+    /// ([`crate::corner`]): the corner member, whose profile and band the line then carries.
+    pub corner: Option<CornerLine>,
 }
 
 /// One panel, as laid out.
@@ -259,7 +264,7 @@ pub struct Grid {
     /// Its mullions: the vertical lines' in order, each line's from its base, then the horizontal
     /// lines' from the start.
     pub mullions: Vec<MullionPlace>,
-    /// The edits that have no place in this grid, in words.
+    /// The edits that have no place in this grid, and the corners refused, in words.
     pub unused: Vec<String>,
 }
 
@@ -385,6 +390,9 @@ fn meets(
         Side::Before => low,
         Side::After => high,
     };
+    if let Some(corner) = lines.get(i).and_then(|l| l.corner.as_ref()) {
+        return corner::meets(corner, side, across);
+    }
     let (Some(line), Some([from, to])) = (lines.get(i), across) else {
         return Ok(edge);
     };
@@ -405,7 +413,7 @@ fn meets(
     let middle = length::sum(low, high)
         .and_then(length::half)
         .ok_or(CurtainError::OutOfRange)?;
-    match meet::touch(&outline, strip, side)? {
+    match meet::touch(outline.outer(), strip, side)? {
         Some(u) => length::sum(middle, u).ok_or(CurtainError::OutOfRange),
         None => Ok(edge),
     }
@@ -451,6 +459,7 @@ impl Curtain {
             height,
             spec,
             edits,
+            corners: Corners::default(),
         })
     }
 
@@ -476,6 +485,21 @@ impl Curtain {
     #[must_use]
     pub fn edits(&self) -> &Edits {
         &self.edits
+    }
+
+    /// Its corners with the curtain walls that meet it ([`crate::corner`]).
+    #[must_use]
+    pub fn corners(&self) -> &Corners {
+        &self.corners
+    }
+
+    /// The same wall with the corners `corners`.
+    #[must_use]
+    pub fn with_corners(&self, corners: Corners) -> Curtain {
+        Curtain {
+            corners,
+            ..self.clone()
+        }
     }
 
     /// The same wall of another type's grid and parts; its edits stay.
@@ -553,9 +577,21 @@ impl Curtain {
         let count = kept.len().saturating_add(2);
         for (n, (at, added)) in ends.iter().chain(&kept).chain(&last).enumerate() {
             let border = n == 0 || n.saturating_add(1) == count;
-            let profile = self.spec.mullions().of(direction, border).cloned();
+            let end = if n == 0 { End::Start } else { End::End };
+            let corner = match self.corners.at(end) {
+                Some(c) if border && direction == Direction::Vertical => {
+                    Some((c.member.clone(), corner::view(c, end, *at)?))
+                }
+                _ => None,
+            };
+            let profile = match &corner {
+                Some((member, _)) => Some(member.clone()),
+                None => self.spec.mullions().of(direction, border).cloned(),
+            };
             let width = profile.as_ref().map_or(ZERO, Profile::width);
-            let band = if n == 0 {
+            let band = if let Some((_, view)) = &corner {
+                view.along
+            } else if n == 0 {
                 [ZERO, width]
             } else if border {
                 [
@@ -577,6 +613,7 @@ impl Curtain {
                 profile,
                 band,
                 segments: Vec::new(),
+                corner: corner.map(|(_, view)| view),
             });
         }
         Ok((lines, unused))
@@ -600,12 +637,20 @@ impl Curtain {
         if self.spec.is_turned() {
             return Err(CurtainError::TurnedOnWall(self.spec.turn()));
         }
-        if let Some(id) = self.spec.unread() {
+        if let Some(id) = self.spec.unread().or_else(|| self.corners.unread()) {
             return Err(CurtainError::ProfileNotRead(id.clone()));
         }
         let (mut vertical, mut unused) = self.lines(Direction::Vertical)?;
         let (mut horizontal, unused_h) = self.lines(Direction::Horizontal)?;
         unused.extend(unused_h);
+        unused.extend(self.corners.refused.iter().cloned());
+        // A corner member stands the wall's whole height, on every segment of its line; it is
+        // built by its owner only.
+        let at_corner: Vec<Option<bool>> = vertical
+            .iter()
+            .map(|l| l.corner.as_ref().map(|c| c.owner))
+            .collect();
+        let corner_of = |i: usize| at_corner.get(i).copied().flatten();
         let columns = vertical.len().saturating_sub(1);
         let rows = horizontal.len().saturating_sub(1);
         let cells = columns.checked_mul(rows).ok_or(CurtainError::OutOfRange)?;
@@ -631,6 +676,13 @@ impl Curtain {
                 .take(crossings.len().saturating_sub(1))
                 .position(|l| l.at == segment.from);
             match (line, from, segment.direction) {
+                (Some(i), Some(_), Direction::Vertical) if corner_of(i).is_some() => {
+                    unused.push(format!(
+                        "the left-out segment of the vertical grid line at {} from {} is at a \
+                         corner, whose member stands the whole height",
+                        segment.at, segment.from
+                    ));
+                }
                 (Some(i), Some(j), Direction::Vertical) => v_out.set(i, j, true),
                 (Some(j), Some(i), Direction::Horizontal) => h_out.set(i, j, true),
                 _ => unused.push(format!(
@@ -760,6 +812,9 @@ impl Curtain {
         // Which direction runs through the crossing of vertical line i and horizontal line j.
         let through = self.spec.crossing().direction();
         let winner = |i: usize, j: usize| {
+            if corner_of(i).is_some() {
+                return Some(Direction::Vertical);
+            }
             let below = j.checked_sub(1).is_some_and(|b| v_has(i, b));
             let vertical_here = below || v_has(i, j);
             let left = i.checked_sub(1).is_some_and(|l| h_has(l, j));
@@ -779,6 +834,9 @@ impl Curtain {
             let Some(profile) = &line.profile else {
                 continue;
             };
+            if corner_of(i) == Some(false) {
+                continue;
+            }
             let across = Some(profile.across()?);
             // The column of the panels either side of the line at a crossing it runs through
             // with nothing after it: one panel there, or the one inside a border.
@@ -893,7 +951,7 @@ impl Curtain {
                     from: v_places.get(j).copied().unwrap_or(ZERO),
                     to: v_places.get(j.saturating_add(1)).copied().unwrap_or(ZERO),
                     omitted: v_out.get(i, j).copied().unwrap_or(false),
-                    mullion: v_has(i, j),
+                    mullion: v_has(i, j) && corner_of(i) != Some(false),
                 })
                 .collect();
         }
@@ -1117,13 +1175,25 @@ impl Grid {
                 Direction::Vertical => (mullion.band, mullion.run, "v"),
                 Direction::Horizontal => (mullion.run, mullion.band, "h"),
             };
-            let section = section_outline(&mullion.profile, mullion.direction, mullion.at)?.map(
-                |(id, outline)| MullionSection {
-                    profile: id.clone(),
-                    direction: mullion.direction,
-                    outline,
-                },
-            );
+            let corner = self
+                .vertical
+                .iter()
+                .filter(|_| mullion.direction == Direction::Vertical)
+                .find(|l| l.at == mullion.at)
+                .and_then(|l| l.corner.as_ref());
+            let section = match corner {
+                Some(corner) => corner
+                    .section
+                    .clone()
+                    .zip(mullion.profile.profile_id())
+                    .map(|(outline, id)| (id, outline)),
+                None => section_outline(&mullion.profile, mullion.direction, mullion.at)?,
+            }
+            .map(|(id, outline)| MullionSection {
+                profile: id.clone(),
+                direction: mullion.direction,
+                outline,
+            });
             out.push(Solid {
                 part: Part::Mullion,
                 key: format!(

@@ -23,7 +23,6 @@
 use crate::error::CurtainError;
 use crate::length;
 use construct_params::Length;
-use construct_profiles::Outline;
 
 /// Which side of a mullion a part lies on, along the mullion's `u`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,18 +33,18 @@ pub(crate) enum Side {
     After,
 }
 
-/// The `u` where a part lying `side` of `outline`, filling the open strip `low < v < high`, ends,
-/// as the module header says; none when none of the outline's material lies inside the strip. The
-/// outer ring holds every point nearest the part (a hole lies inside it).
+/// The `u` where a part lying `side` of an outline whose outer ring is `ring`, filling the open
+/// strip `low < v < high`, ends, as the module header says; none when none of the outline's
+/// material lies inside the strip. The outer ring holds every point nearest the part (a hole lies
+/// inside it).
 ///
 /// # Errors
 /// [`CurtainError::OutOfRange`] never, for an outline within construct-profiles' sizes.
 pub(crate) fn touch(
-    outline: &Outline,
+    ring: &[[Length; 2]],
     strip: [Length; 2],
     side: Side,
 ) -> Result<Option<Length>, CurtainError> {
-    let ring = outline.outer();
     let mut nearest: Option<Length> = None;
     for (p, q) in ring
         .iter()
@@ -98,7 +97,7 @@ fn reach(
 )]
 mod tests {
     use super::*;
-    use construct_profiles::{Profile, Shape, Size};
+    use construct_profiles::{Outline, Profile, Shape, Size};
 
     fn mm(v: i64) -> Length {
         Length::from_steps(v * 6_400)
@@ -117,7 +116,7 @@ mod tests {
     }
 
     fn touches(outline: &Outline, low: i64, high: i64, side: Side) -> Option<Length> {
-        touch(outline, [mm(low), mm(high)], side).unwrap()
+        touch(outline.outer(), [mm(low), mm(high)], side).unwrap()
     }
 
     /// A tee's web is the face a pane meets on either side; its flange, met only at the strip's
@@ -344,17 +343,17 @@ mod tests {
         // its slanted side at u = 4500 - (v + 13500) / 3.
         let strip = [Length::from_steps(-13_500), one];
         assert_eq!(
-            touch(own.outline(), strip, Side::After).unwrap(),
+            touch(own.outline().outer(), strip, Side::After).unwrap(),
             Some(Length::from_steps(4_500))
         );
         // At v = 1 step the slanted side is at u = -1/3 of a step: a part after it starts at 0.
         let high = [one, Length::from_steps(2)];
         assert_eq!(
-            touch(own.outline(), high, Side::After).unwrap(),
+            touch(own.outline().outer(), high, Side::After).unwrap(),
             Some(Length::from_steps(0))
         );
         assert_eq!(
-            touch(own.outline(), high, Side::Before).unwrap(),
+            touch(own.outline().outer(), high, Side::Before).unwrap(),
             Some(Length::from_steps(-4_500))
         );
     }

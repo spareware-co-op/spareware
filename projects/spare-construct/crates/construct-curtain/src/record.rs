@@ -13,6 +13,8 @@
 //! - [`SPEC_ARG`]: `{"type":"curtain"}` ([`type_arg`]), filled with its type's grid and parts (the
 //!   type's block text, [`filled`]) before it is built.
 //! - [`GRID_ARG`]: its own edits ([`Edits::to_json`]); left out when it has none.
+//! - [`crate::CORNERS_ARG`] (job 14.1c): its corners with the curtain walls that meet it
+//!   ([`crate::with_corners`]), derived and never stored.
 //! - construct-profiles' `PROFILES_ARG` (job 14.1c): when its type's mullions are made from the
 //!   document's profiles, [`filled`] names each of them there with no text yet (construct-profiles'
 //!   `with_profiles`, each `null`); the regenerator then hands the filled recipe each profile it
@@ -24,6 +26,7 @@
 //! host's face, so its line is that face's and its height its host's, written into the recipe its
 //! builder is handed ([`with_face`]), derived and never stored.
 
+use crate::corner::Corners;
 use crate::edits::Edits;
 use crate::error::CurtainError;
 use crate::layout::Curtain;
@@ -392,7 +395,7 @@ impl Filled {
     /// [`CurtainError::NotACurtainWall`] for another operation's recipe;
     /// [`CurtainError::Malformed`] for an argument that does not read, a type's grid and parts not
     /// read in yet, or an embedded wall not yet seated on its host's line; and the refusals of
-    /// [`line_length`], [`Curtain::new`], [`spec_in`] and [`Edits::from_json`].
+    /// [`line_length`], [`Curtain::new`], [`spec_in`], [`Edits::from_json`] and [`Corners::of`].
     pub fn of(recipe: &Recipe) -> Result<Filled, CurtainError> {
         if !is_curtain(recipe) {
             return Err(CurtainError::NotACurtainWall(recipe.op.clone()));
@@ -414,7 +417,9 @@ impl Filled {
         let height = height_of(recipe)?;
         let spec = spec_in(recipe)?;
         let edits = edits_of(recipe)?;
-        let curtain = Curtain::new(line_length(start, end)?, height, spec, edits)?;
+        let corners = Corners::of(recipe)?;
+        let curtain =
+            Curtain::new(line_length(start, end)?, height, spec, edits)?.with_corners(corners);
         Ok(Filled {
             start,
             end,

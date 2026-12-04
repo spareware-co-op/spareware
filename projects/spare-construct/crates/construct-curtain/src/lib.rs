@@ -29,6 +29,10 @@
 //! - [`curtain_type`]: [`new_curtain_type`], [`with_spec`], [`spec_of`].
 //! - [`record`]: the recipe ([`curtain_recipe`], [`embedded_recipe`], [`filled`], [`with_line`],
 //!   [`with_edits`], [`edits_of`], [`Filled`]).
+//! - [`corner`]: where two curtain walls meet square at their ends, one corner member built by
+//!   one of them ([`with_corners`] among a level's curtain walls, [`Corners`] read from a filled
+//!   recipe, each wall's [`CornerLine`] on its border), the other's border mullion there left
+//!   out.
 //! - [`defaults`]: the default set of types, [`default_curtains`], and of sloped glazing types,
 //!   [`default_glazing`].
 //! - [`error`]: [`CurtainError`], every refusal as a value.
@@ -69,14 +73,16 @@
 //! each of its solids carries the profile's outline ([`Solid::section`]), a corner profile (only on
 //! the vertical borders) mirrored at the wall's start. A face's grid takes rectangles only.
 //!
-//! Not here, each with its place: curved curtain walls (job 14.4, with curved walls); one corner
-//! mullion shared by two curtain walls that meet (their join), a corner mullion across a fold of
-//! sloped glazing, and profiles on a face's grid (later parts of job 14.1c); sloped glazing on a
+//! Not here, each with its place: curved curtain walls (job 14.4, with curved walls); a corner
+//! member where two curtain walls meet other than square or where three meet (each keeps its own
+//! border, in words), a corner mullion across a fold of sloped glazing, and profiles on a face's
+//! grid (later parts of job 14.1c); sloped glazing on a
 //! face that runs off the plan's axes or is not convex, and curtain systems on faces other than a
 //! wall's along x or y (no masses are in the model yet). The page's curtain wall tool and its drawing are in
 //! `app/tools/architecture/curtain.js`; sloped glazing's and curtain systems' in their own files
 //! beside it.
 
+pub mod corner;
 pub mod curtain_type;
 pub mod defaults;
 pub mod edits;
@@ -93,6 +99,7 @@ pub mod record;
 pub mod spec;
 pub mod stored;
 
+pub use corner::{CORNERS_ARG, Corner, CornerLine, Corners, End, Meeting, Toward, with_corners};
 pub use curtain_type::{new_curtain_type, spec_of, with_spec};
 pub use defaults::{DefaultCurtain, default_curtains, default_glazing};
 pub use edits::{Edits, Segment};
