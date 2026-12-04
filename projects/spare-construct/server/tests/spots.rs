@@ -1,6 +1,6 @@
 //! The spots of a view as the service lists them (job 14.12, `src/spots.rs`): each spot with what
 //! it reads worked out from its host as it is now, read behind the same access as the model; a
-//! view that is not there is not found.
+//! view that is not there is not found; and the route the page asks, served behind sign-in.
 // The server denies these outside tests (Cargo.toml); tests may use them, as service.rs does.
 #![allow(
     clippy::unwrap_used,
@@ -13,11 +13,17 @@
 
 mod support;
 
+use clap::Parser;
 use kit_core::Id;
 use kit_store::memory::{Memory, MemoryFiles};
+use reqwest::StatusCode;
 use serde_json::{Value, json};
+use spare_server::http::{App, routes};
 use spare_server::seed::seed;
 use spare_server::service::{Refusal, Service};
+use spare_server::settings::Settings;
+use spare_server::store::Store;
+use std::sync::Arc;
 
 fn i(text: &str) -> Id {
     Id::parse(text).unwrap()
@@ -123,4 +129,34 @@ async fn a_views_spots_are_listed_with_what_each_reads_now() {
         s.spots(&anna, &project, &model, &i("VP-9")).await,
         Err(Refusal::NotFound)
     ));
+}
+
+/// The server's settings, read from a command line as the program reads its own.
+#[derive(Parser)]
+struct Cli {
+    #[command(flatten)]
+    settings: Settings,
+}
+
+/// The route is the server's own and behind sign-in, as every API route is: asked with no session
+/// it answers 401, where a path the server does not serve answers 404. On the local store, which
+/// needs no store cluster.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_spots_route_is_served_behind_sign_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("store");
+    let settings = Cli::try_parse_from(["spare-server", "--local-store", file.to_str().unwrap()])
+        .unwrap()
+        .settings;
+    let (store, files) = Store::open(&settings).await.unwrap();
+    let service = support::build(&store, &files, construct_regen::geometry());
+    let app = Arc::new(App { service, settings });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, routes(app)).await });
+    let view = format!("http://{at}/api/projects/example-1/models/arch-model/views/VP-1");
+    let spots = reqwest::get(format!("{view}/spots")).await.unwrap();
+    assert_eq!(spots.status(), StatusCode::UNAUTHORIZED);
+    let other = reqwest::get(format!("{view}/nothing")).await.unwrap();
+    assert_eq!(other.status(), StatusCode::NOT_FOUND);
 }
