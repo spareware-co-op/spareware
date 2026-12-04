@@ -521,6 +521,27 @@ mod tests {
         assert!(share(&other, &sill).unwrap());
     }
 
+    /// Where the two cuts reach each other only between where one's edges cross the other's run's
+    /// ends, those crossings are places asked: a thin bar rising across and up meets a block swept
+    /// up from 40 to 45 mm only from 39 to 45 mm across, where no middle of two corners' places
+    /// falls (the corners are at 0 and 100 mm across, their middle at 50, where the bar is 50 mm
+    /// up).
+    #[test]
+    fn prisms_swept_two_ways_are_asked_where_an_edge_crosses_a_runs_end() {
+        // Swept along, its outline across and up: rising 100 mm over 100 mm across, 1 mm thick.
+        let bar = prism(
+            Axis::Along,
+            [0, 1000],
+            &[[0, 0], [100, 100], [100, 101], [0, 1]],
+        );
+        // Swept up over `up`, its outline along 400 to 600 and across 0 to 100.
+        let block =
+            |up: [i64; 2]| prism(Axis::Up, up, &[[400, 0], [600, 0], [600, 100], [400, 100]]);
+        assert!(share(&bar, &block([40, 45])).unwrap());
+        assert!(share(&block([40, 45]), &bar).unwrap());
+        assert!(!share(&bar, &block([102, 110])).unwrap());
+    }
+
     /// A prism moved a quarter turn onto another frame keeps its room: a box moved by the turn
     /// that takes along to across meets what its image meets.
     #[test]

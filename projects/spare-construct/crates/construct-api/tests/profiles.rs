@@ -18,7 +18,7 @@
 )]
 
 use construct_api::cloud::undo::{self, State};
-use construct_api::cloud::{Access, ProjectCommands, curtains};
+use construct_api::cloud::{Access, ProjectCommands, curtains, walls};
 use construct_model::element::Element;
 use construct_model::geometry::Geometry;
 use construct_model::keys::Place;
@@ -1078,6 +1078,27 @@ async fn element_type_making_a_corner_that_does_not_build_is_refused() {
     let retype = json!({ "element": "CW-2", "type": "CW-closed" });
     breaks_the_first(&stack.refused("element.type", retype).await);
     assert_eq!(stack.record("CW-2").await, before);
+}
+
+/// Only a curtain wall type's corners are asked before `element.type` (job 14.1c, review 3): a
+/// curtain wall at a corner given a wall type is refused in the command's own words, the other
+/// category, never built as a curtain wall of a wall type first.
+#[tokio::test]
+async fn element_type_of_another_category_at_a_corner_is_refused_in_its_own_words() {
+    let stack = with_plain_wall().await;
+    stack
+        .edit("curtain.draw", square_to_the_first("CW-open"))
+        .await
+        .unwrap();
+    let partition = walls::default_type_args().unwrap().remove(0);
+    let wall_type = partition["type"].as_str().unwrap().to_owned();
+    stack.edit("wall.type.create", partition).await.unwrap();
+    let retype = json!({ "element": "CW-2", "type": wall_type });
+    let refused = stack.refused("element.type", retype).await;
+    assert!(
+        refused.contains("cannot take a type of category"),
+        "{refused}"
+    );
 }
 
 /// An undo is asked the corners of what it takes away (job 14.1c, review 3): Ben's undo of his
