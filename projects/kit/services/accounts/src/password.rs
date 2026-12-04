@@ -11,11 +11,14 @@
 //!   password kept before it.
 //! - **One answer for a wrong password and for an address nobody has,** after the same work: an
 //!   address with no password is checked against a stand-in of the same settings.
-//! - **Tries are rationed** per address: [`TRIES`] at once, then one more each [`TRY_EVERY`]; and
-//!   per client, the computer the tries come from, at any addresses: [`CLIENT_TRIES`] at once, then
-//!   one more each [`CLIENT_TRY_EVERY`]. Both on the accounts' own clock, and neither waits longer
-//!   for more tries, which would keep a person locked out longer by whoever tries their address.
-//!   A try over a ration checks nothing.
+//! - **Tries are rationed** per client, the computer the tries come from (an IPv6 one by its /64),
+//!   at any addresses: [`CLIENT_TRIES`] at once, then one more each [`CLIENT_TRY_EVERY`]; per
+//!   client at each address: [`TRIES`] at once, then one more each [`TRY_EVERY`]; and at each
+//!   address from every client together: [`ADDRESS_TRIES`] at once, then one more each
+//!   [`ADDRESS_TRY_EVERY`], more than any one client can reach there, so no one computer can lock a
+//!   person out. All on the accounts' own clock, and none waits longer for more tries, which would
+//!   keep a person locked out longer by whoever tries their address. A try over a ration checks
+//!   nothing.
 //! - **The work is bounded.** At most [`CHECKS_AT_ONCE`] hashes are worked out at once, each off the
 //!   async threads and holding its turn until it is done, even when the request is given up on; at
 //!   most [`WAITING_AT_MOST`] more wait, and past them a try is told to come back later. A password
@@ -49,6 +52,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::BTreeSet;
 use std::fmt;
+use std::net::{IpAddr, Ipv6Addr};
 use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -59,14 +63,38 @@ use tokio::sync::Semaphore;
 pub const SHORTEST: usize = 8;
 /// The most characters a password may have.
 pub const LONGEST: usize = 256;
-/// How many tries at one address may come at once.
+/// How many tries one client may make at one address at once, and a person at their own current
+/// password.
 pub const TRIES: NonZeroU32 = match NonZeroU32::new(5) {
     Some(tries) => tries,
     None => NonZeroU32::MIN,
 };
-/// How long until one more try at an address comes back, once its tries are used: a minute, as
-/// [`quota`] says.
+/// How long until one more of those tries comes back, once they are used: a minute, as [`quota`]
+/// says.
 pub const TRY_EVERY: Duration = Duration::from_secs(60);
+/// How many tries at one address every client together may make at once. One client reaches at
+/// most [`TRIES`] there, then one a minute, and never more than its own six a minute anywhere; so
+/// ten at once, then ten a minute, is beyond any one computer, and a person is locked out only
+/// while two or more computers spend all their tries at their address, ten of them to keep it so.
+/// It is kept per address and its current password, so a new password, from an administrator or
+/// the operator's command, lifts it.
+pub const ADDRESS_TRIES: NonZeroU32 = match NonZeroU32::new(10) {
+    Some(tries) => tries,
+    None => NonZeroU32::MIN,
+};
+/// How many more tries an address gets each minute, once its tries are used.
+const ADDRESS_TRIES_A_MINUTE: NonZeroU32 = match NonZeroU32::new(10) {
+    Some(tries) => tries,
+    None => NonZeroU32::MIN,
+};
+/// How long until one more try at an address comes back, once its tries are used: ten a minute,
+/// as [`address_quota`] says.
+pub const ADDRESS_TRY_EVERY: Duration = Duration::from_secs(6);
+// An address's ration stays beyond any one client's: more at once than a client has at it, and
+// back sooner than a client's own tries come back anywhere.
+const _: () = assert!(
+    ADDRESS_TRIES.get() > TRIES.get() && ADDRESS_TRY_EVERY.as_secs() < CLIENT_TRY_EVERY.as_secs()
+);
 /// How many tries one client may make at once, at any addresses: enough for a few people signing
 /// in at one computer, too few to try a password on every account.
 pub const CLIENT_TRIES: NonZeroU32 = match NonZeroU32::new(10) {
@@ -179,9 +207,16 @@ impl GovernorClock for Ticks {
     }
 }
 
-/// Each address's ration: [`TRIES`] at once, then one more each minute ([`TRY_EVERY`]).
+/// Each client's ration at each address, and each person's at their own password: [`TRIES`] at
+/// once, then one more each minute ([`TRY_EVERY`]).
 fn quota() -> Quota {
     Quota::per_minute(NonZeroU32::MIN).allow_burst(TRIES)
+}
+
+/// Each address's ration from every client together: [`ADDRESS_TRIES`] at once, then ten a minute
+/// ([`ADDRESS_TRY_EVERY`]).
+fn address_quota() -> Quota {
+    Quota::per_minute(ADDRESS_TRIES_A_MINUTE).allow_burst(ADDRESS_TRIES)
 }
 
 /// Each client's ration: [`CLIENT_TRIES`] at once, then six a minute ([`CLIENT_TRY_EVERY`]).
@@ -213,11 +248,23 @@ impl Ration {
     }
 }
 
-/// What guards the checking of passwords: each address's and each client's ration of tries, the
-/// turns at working a hash out, and the places in line for one.
+/// The key a client's tries are kept under: an IPv4 address whole, an IPv6 one by its first 64
+/// bits, the block a home or an office is given, so a computer can't take a fresh ration by moving
+/// within it. An IPv4 address written as IPv6 is the IPv4 address.
+fn client_key(client: IpAddr) -> String {
+    match client.to_canonical() {
+        IpAddr::V4(v4) => v4.to_string(),
+        IpAddr::V6(v6) => format!("{}/64", Ipv6Addr::from(u128::from(v6) >> 64 << 64)),
+    }
+}
+
+/// What guards the checking of passwords: the rations of tries (each client's, each client's at
+/// each address, and each address's), the turns at working a hash out, and the places in line for
+/// one.
 pub(crate) struct Guard {
     tries: Ration,
     clients: Ration,
+    addresses: Ration,
     turns: Arc<Semaphore>,
     places: Arc<Semaphore>,
 }
@@ -226,17 +273,25 @@ impl Guard {
     pub(crate) fn new(clock: Arc<dyn Clock>) -> Self {
         Self {
             tries: Ration::new(quota(), Ticks(clock.clone())),
-            clients: Ration::new(client_quota(), Ticks(clock)),
+            clients: Ration::new(client_quota(), Ticks(clock.clone())),
+            addresses: Ration::new(address_quota(), Ticks(clock)),
             turns: Arc::new(Semaphore::new(CHECKS_AT_ONCE)),
             places: Arc::new(Semaphore::new(CHECKS_AT_ONCE + WAITING_AT_MOST)),
         }
     }
 
-    /// Takes one try from `client` at `what` (an address's hash, or a person), or says there are
-    /// none left. The client's ration comes first, so a client turned away uses up nobody's tries.
-    fn take_try(&self, client: &str, what: &str) -> Result<(), PasswordError> {
+    /// Takes one try from `client` (its key) at `address` (its hash), or says there are none left.
+    /// The client's own ration comes first, so a client turned away uses up nobody's tries.
+    fn take_try(&self, client: &str, address: &str) -> Result<(), PasswordError> {
         self.clients.take(client)?;
-        self.tries.take(what)
+        self.tries.take(&format!("{address} {client}"))
+    }
+
+    /// Takes one of the tries every client together has at `address` (its hash) while `kept` is
+    /// its password's hash, or says there are none left.
+    fn take_address_try(&self, address: &str, kept: Option<&str>) -> Result<(), PasswordError> {
+        self.addresses
+            .take(&format!("{address} {}", kept.unwrap_or_default()))
     }
 
     /// Takes one of `person`'s own tries at their current password.
@@ -411,29 +466,35 @@ impl<K: Kv, C: Commands<K>> Accounts<K, C> {
         Ok(self.kept(person).await?.is_some())
     }
 
-    /// Signs in from `client`, the computer the try comes from (its network address, say), with an
+    /// Signs in from `client`, the network address of the computer the try comes from, with an
     /// address and a password, and returns the new session's cookie value.
     ///
     /// # Errors
     ///
     /// [`PasswordError::Mismatch`] when they don't make an account here, [`PasswordError::TooMany`]
-    /// when the client's or the address's tries are used up just now or too many tries wait for a
-    /// turn, and the store's.
+    /// when a ration of tries is used up just now or too many tries wait for a turn, and the
+    /// store's.
     pub async fn sign_in_with_password(
         &self,
-        client: &str,
+        client: IpAddr,
         address: &str,
         password: &str,
     ) -> Result<String, PasswordError> {
-        self.passwords.take_try(client, &email_hash(address))?;
+        let hashed = email_hash(address);
+        self.passwords.take_try(&client_key(client), &hashed)?;
         if password.chars().count() > LONGEST {
             return Err(PasswordError::Mismatch);
         }
-        let Some(person) = self.person_of(address).await? else {
+        let person = self.person_of(address).await?;
+        let kept = match &person {
+            Some(person) => self.kept(person).await?,
+            None => None,
+        };
+        self.passwords.take_address_try(&hashed, kept.as_deref())?;
+        let Some(person) = person else {
             self.passwords.fits(password, None).await?;
             return Err(PasswordError::Mismatch);
         };
-        let kept = self.kept(&person).await?;
         if !self.passwords.fits(password, kept.clone()).await? {
             return Err(PasswordError::Mismatch);
         }
@@ -448,7 +509,10 @@ impl<K: Kv, C: Commands<K>> Accounts<K, C> {
     }
 
     /// Gives `person` this password in place of any they had, and ends their sessions but the one
-    /// `keep` names: whoever had the old one is signed out.
+    /// `keep` names: whoever had the old one is signed out. The new password is judged beside the
+    /// person's name, and beside `address`, the one they sign in with, when the caller has it (the
+    /// operator's command does; an administrator's reset names the person, whose address is kept
+    /// only as a hash).
     ///
     /// # Errors
     ///
@@ -458,30 +522,58 @@ impl<K: Kv, C: Commands<K>> Accounts<K, C> {
         &self,
         person: &Id,
         password: &str,
+        address: Option<&str>,
         keep: Option<&str>,
     ) -> Result<(), PasswordError> {
+        self.write_password(person, password, address, keep, None)
+            .await
+    }
+
+    /// Writes `person`'s new password, as [`Self::set_password`] says. With `over`, only over that
+    /// hash: a password checked and then changed or taken away by someone else (an administrator
+    /// turning the account off, or giving it a new password) before this is written is
+    /// [`PasswordError::Mismatch`], and nothing changes. A write between this read and the commit
+    /// is refused by the store ([`StoreError::Conflict`]).
+    async fn write_password(
+        &self,
+        person: &Id,
+        password: &str,
+        address: Option<&str>,
+        keep: Option<&str>,
+        over: Option<&str>,
+    ) -> Result<(), PasswordError> {
         let found = self.in_directory(person).await?;
-        if let Some(why) = password_problem(password, &known_words(&found.name, None)) {
+        if let Some(why) = password_problem(password, &known_words(&found.name, address)) {
             return Err(PasswordError::Refused(why));
         }
         let kept = Kept {
             hash: self.passwords.hash(password).await?,
         };
+        let place = Place::Password(person.clone()).key();
         let mut txn = self.kv.begin().await?;
-        txn.put(Place::Password(person.clone()).key(), to_row(&kept)?)
-            .await?;
+        if let Some(over) = over {
+            let now: Option<Kept> = read_row(&mut txn, &place).await?;
+            if now.map(|now| now.hash).as_deref() != Some(over) {
+                txn.rollback().await?;
+                return Err(PasswordError::Mismatch);
+            }
+        }
+        txn.put(place, to_row(&kept)?).await?;
         txn.commit().await?;
         self.end_sessions(person, keep).await?;
         Ok(())
     }
 
-    /// Changes one's own password: `current` must be the one kept now. Tries count against the
-    /// person as sign-in tries count against an address. The session `keep` names stays.
+    /// Changes one's own password: `current` must be the one kept now, and still be when the new
+    /// one is written. Tries count against the person as sign-in tries count against an address.
+    /// The session `keep` names stays. Only a hash of the person's address is kept, so the new
+    /// password is judged beside their name.
     ///
     /// # Errors
     ///
-    /// [`PasswordError::Mismatch`] when `current` isn't the person's password, `TooMany`, `Refused`
-    /// as [`Self::set_password`], and the store's.
+    /// [`PasswordError::Mismatch`] when `current` isn't the person's password, or stops being it
+    /// before the new one is written; `TooMany`, `Refused` as [`Self::set_password`], and the
+    /// store's.
     pub async fn change_password(
         &self,
         person: &Id,
@@ -493,11 +585,15 @@ impl<K: Kv, C: Commands<K>> Accounts<K, C> {
         if current.chars().count() > LONGEST {
             return Err(PasswordError::Mismatch);
         }
-        let kept = self.kept(person).await?;
-        if !self.passwords.fits(current, kept).await? {
+        let Some(kept) = self.kept(person).await? else {
+            self.passwords.fits(current, None).await?;
+            return Err(PasswordError::Mismatch);
+        };
+        if !self.passwords.fits(current, Some(kept.clone())).await? {
             return Err(PasswordError::Mismatch);
         }
-        self.set_password(person, password, keep).await
+        self.write_password(person, password, None, keep, Some(&kept))
+            .await
     }
 
     /// Turns an account off: its password goes and every session of it ends, so it can't sign in
@@ -552,7 +648,8 @@ impl<K: Kv, C: Commands<K>> Accounts<K, C> {
         self.try_directory(author, "person.add", args)
             .await?
             .map_err(PasswordError::Refused)?;
-        self.set_password(&person, password, None).await?;
+        self.set_password(&person, password, Some(address), None)
+            .await?;
         Ok(person)
     }
 
@@ -723,17 +820,8 @@ mod tests {
             guard.take_try("sprayer", "last address"),
             Err(PasswordError::TooMany)
         );
-        // Another client is apart, and the address's own tries weren't touched by the try turned
-        // away: all five are there.
-        for n in 0..5 {
-            guard
-                .take_try(&format!("client {n}"), "last address")
-                .unwrap();
-        }
-        assert_eq!(
-            guard.take_try("client 5", "last address"),
-            Err(PasswordError::TooMany)
-        );
+        // Another client is apart.
+        guard.take_try("another", "last address").unwrap();
         // One more try comes back to the client each ten seconds, and not a moment before.
         later(&clock, CLIENT_TRY_EVERY - Duration::from_millis(1));
         assert_eq!(
@@ -746,6 +834,68 @@ mod tests {
             guard.take_try("sprayer", "a third address"),
             Err(PasswordError::TooMany)
         );
+    }
+
+    #[test]
+    fn a_client_has_five_tries_at_each_address() {
+        let guard = Guard::new(hand());
+        for _ in 0..5 {
+            guard.take_try("one", "anna").unwrap();
+        }
+        assert_eq!(guard.take_try("one", "anna"), Err(PasswordError::TooMany));
+        // At another address, and from another client, there are tries still.
+        guard.take_try("one", "dan").unwrap();
+        for _ in 0..5 {
+            guard.take_try("two", "anna").unwrap();
+        }
+    }
+
+    #[test]
+    fn an_address_has_ten_tries_from_every_client_then_ten_a_minute_until_its_password_changes() {
+        assert_eq!(address_quota().burst_size().get(), 10);
+        assert_eq!(address_quota().burst_size(), ADDRESS_TRIES);
+        assert_eq!(address_quota().replenish_interval(), ADDRESS_TRY_EVERY);
+        let clock = hand();
+        let guard = Guard::new(clock.clone());
+        for _ in 0..10 {
+            guard.take_address_try("anna", Some("old hash")).unwrap();
+        }
+        let used = guard.take_address_try("anna", Some("old hash"));
+        assert_eq!(used, Err(PasswordError::TooMany));
+        // Another address, and the same one with a new password, are apart.
+        guard.take_address_try("dan", Some("old hash")).unwrap();
+        guard.take_address_try("anna", None).unwrap();
+        guard.take_address_try("anna", Some("new hash")).unwrap();
+        // One more comes back each six seconds.
+        later(&clock, ADDRESS_TRY_EVERY - Duration::from_millis(1));
+        let used = guard.take_address_try("anna", Some("old hash"));
+        assert_eq!(used, Err(PasswordError::TooMany));
+        later(&clock, Duration::from_millis(1));
+        guard.take_address_try("anna", Some("old hash")).unwrap();
+    }
+
+    #[test]
+    fn a_client_is_its_ipv4_address_or_its_ipv6_addresss_64() {
+        let ip = |text: &str| -> IpAddr { text.parse().unwrap() };
+        assert_eq!(client_key(ip("192.0.2.7")), "192.0.2.7");
+        assert_eq!(client_key(ip("::ffff:192.0.2.7")), "192.0.2.7");
+        assert_eq!(client_key(ip("2001:db8:1:2:3:4:5:6")), "2001:db8:1:2::/64");
+        assert_eq!(client_key(ip("2001:db8:1:2:ffff::1")), "2001:db8:1:2::/64");
+        assert_eq!(client_key(ip("2001:db8:1:3::1")), "2001:db8:1:3::/64");
+        // Two computers in one /64 share a ration.
+        let guard = Guard::new(hand());
+        for n in 0..10 {
+            let client = format!("2001:db8:1:2::{n:x}");
+            let key = client_key(ip(&client));
+            guard.take_try(&key, &format!("address {n}")).unwrap();
+        }
+        let same_64 = client_key(ip("2001:db8:1:2:aaaa::1"));
+        assert_eq!(
+            guard.take_try(&same_64, "last address"),
+            Err(PasswordError::TooMany)
+        );
+        let next_64 = client_key(ip("2001:db8:1:3::1"));
+        guard.take_try(&next_64, "last address").unwrap();
     }
 
     #[test]
@@ -914,7 +1064,7 @@ mod tests {
 
     const ANNA: &str = "anna@office.test";
     const GOOD: &str = "correct horse";
-    const CLIENT: &str = "10.0.0.1";
+    const CLIENT: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(10, 0, 0, 1));
 
     /// Accounts over `store`, as one server keeps them, with turns and rations of their own.
     fn accounts_over(store: &Memory) -> Accounts<Memory, Everyone> {
@@ -941,7 +1091,10 @@ mod tests {
             .await
             .unwrap();
         let anna = Id::parse("anna").unwrap();
-        accounts.set_password(&anna, GOOD, None).await.unwrap();
+        accounts
+            .set_password(&anna, GOOD, None, None)
+            .await
+            .unwrap();
         (store, accounts)
     }
 
@@ -965,7 +1118,10 @@ mod tests {
                 if turned_off {
                     other.turn_off(&anna).await.unwrap();
                 } else {
-                    other.set_password(&anna, "a new one!", None).await.unwrap();
+                    other
+                        .set_password(&anna, "a new one!", None, None)
+                        .await
+                        .unwrap();
                 }
                 drop(held);
             };
@@ -973,6 +1129,44 @@ mod tests {
                 tokio::join!(accounts.sign_in_with_password(CLIENT, ANNA, GOOD), change);
             assert_eq!(said, Err(PasswordError::Mismatch), "{turned_off}");
             assert_eq!(sessions(&store).await, 0, "{turned_off}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_change_checked_as_its_account_is_turned_off_or_given_a_new_password_changes_nothing()
+    {
+        for turned_off in [true, false] {
+            let (store, accounts) = office().await;
+            // Another server over the same store, with turns of its own, makes the change.
+            let other = accounts_over(&store);
+            let anna = Id::parse("anna").unwrap();
+            let held = every_turn(&accounts.passwords).await;
+            let change = async {
+                // Once Anna's change has read her password's hash and waits for a turn to check
+                // it, an administrator changes the account, and only then is it checked.
+                until(|| accounts.passwords.places.available_permits() < PLACES).await;
+                if turned_off {
+                    other.turn_off(&anna).await.unwrap();
+                } else {
+                    other
+                        .set_password(&anna, "second password", None, None)
+                        .await
+                        .unwrap();
+                }
+                drop(held);
+            };
+            let changing = accounts.change_password(&anna, GOOD, "a new one!", None);
+            let (said, ()) = tokio::join!(changing, change);
+            assert_eq!(said, Err(PasswordError::Mismatch), "{turned_off}");
+            // The administrator's change stands.
+            if turned_off {
+                assert!(!accounts.has_password(&anna).await.unwrap());
+            } else {
+                let mine = accounts.sign_in_with_password(CLIENT, ANNA, "a new one!");
+                assert_eq!(mine.await, Err(PasswordError::Mismatch));
+                let theirs = accounts.sign_in_with_password(CLIENT, ANNA, "second password");
+                assert!(theirs.await.is_ok());
+            }
         }
     }
 

@@ -115,7 +115,7 @@ fn build(
         issuer: settings.oidc_issuer.clone(),
         client_id: settings.oidc_client_id.clone(),
         client_secret: settings.oidc_client_secret.clone(),
-        public_url: settings.public_url.clone(),
+        public_url: settings.public_url().to_owned(),
     };
     let accounts = Accounts::new(kv.clone(), clock.clone(), sign_in, directory);
     let commands = ProjectCommands::new(

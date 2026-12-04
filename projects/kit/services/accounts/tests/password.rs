@@ -5,7 +5,7 @@
 //! in; the administrator role comes and goes through the directory's log. The program's
 //! `permit` is a yes to everyone here, as in `people.rs`: the accounts' own checks are under test.
 
-use kit_accounts::password::{LONGEST, SHORTEST, TRIES, TRY_EVERY};
+use kit_accounts::password::{ADDRESS_TRIES, LONGEST, SHORTEST, TRIES, TRY_EVERY};
 use kit_accounts::sign_in::email_hash;
 use kit_accounts::{Account, Accounts, PasswordError, SignInSettings, people};
 use kit_core::Id;
@@ -15,6 +15,7 @@ use kit_store::memory::Memory;
 use kit_store::{Kv, Place, Reader, Scope, StoreError, Txn};
 use kit_sync::{Clock, Commands, Context, Orderers, Outcome, verify_log};
 use serde_json::json;
+use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -62,8 +63,13 @@ struct Office {
 const ANNA: &str = "anna@office.test";
 const DAN: &str = "dan@office.test";
 const GOOD: &str = "correct horse";
-/// The computer the tries come from, as a server names it.
-const CLIENT: &str = "10.0.0.1";
+/// The computer the tries come from.
+const CLIENT: IpAddr = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1));
+
+/// Another computer.
+fn client(n: u8) -> IpAddr {
+    IpAddr::V4(Ipv4Addr::new(10, 0, 1, n))
+}
 
 impl Office {
     /// A started directory with Anna and Dan, neither with a password yet.
@@ -123,7 +129,7 @@ async fn a_password_signs_its_owner_in_and_is_kept_only_as_a_hash() {
     assert!(!office.accounts.has_password(&anna).await.unwrap());
     office
         .accounts
-        .set_password(&anna, GOOD, None)
+        .set_password(&anna, GOOD, None, None)
         .await
         .unwrap();
     assert!(office.accounts.has_password(&anna).await.unwrap());
@@ -158,7 +164,7 @@ async fn one_password_kept_twice_is_two_hashes() {
     for person in ["anna", "dan"] {
         office
             .accounts
-            .set_password(&i(person), GOOD, None)
+            .set_password(&i(person), GOOD, None, None)
             .await
             .unwrap();
     }
@@ -172,7 +178,7 @@ async fn a_wrong_password_and_an_unknown_address_get_one_answer_and_no_session()
     let office = Office::new().await;
     office
         .accounts
-        .set_password(&i("anna"), GOOD, None)
+        .set_password(&i("anna"), GOOD, None, None)
         .await
         .unwrap();
     for (address, password) in [
@@ -197,56 +203,101 @@ async fn a_wrong_password_and_an_unknown_address_get_one_answer_and_no_session()
 }
 
 #[tokio::test]
-async fn tries_are_rationed_per_address_from_any_computers_on_the_accounts_clock() {
+async fn tries_are_rationed_per_computer_at_each_address_on_the_accounts_clock() {
     let office = Office::new().await;
     for person in ["anna", "dan"] {
         office
             .accounts
-            .set_password(&i(person), GOOD, None)
+            .set_password(&i(person), GOOD, None, None)
             .await
             .unwrap();
     }
-    // Every try from another computer: an address's ration holds whoever tries it.
-    let client = |n: u32| format!("10.0.1.{n}");
-    for n in 0..TRIES.get() {
+    let (theirs, annas) = (client(1), client(2));
+    for _ in 0..TRIES.get() {
         let said = office
             .accounts
-            .sign_in_with_password(&client(n), ANNA, "wrong")
+            .sign_in_with_password(theirs, ANNA, "wrong")
             .await;
         assert_eq!(said, Err(PasswordError::Mismatch));
     }
-    // The ration is used: even the right password is turned away, unchecked.
+    // That computer's tries at the address are used: even the right password is turned away,
+    // unchecked.
     let said = office
         .accounts
-        .sign_in_with_password(&client(10), ANNA, GOOD)
+        .sign_in_with_password(theirs, ANNA, GOOD)
         .await;
     assert_eq!(said, Err(PasswordError::TooMany));
     assert!(said.unwrap_err().to_string().contains("Too many tries"));
-    // Another address has its own ration.
+    // One computer can't lock a person out: Anna, at hers, signs in.
     office
         .accounts
-        .sign_in_with_password(&client(11), DAN, GOOD)
+        .sign_in_with_password(annas, ANNA, GOOD)
+        .await
+        .unwrap();
+    // Another address has its own tries.
+    office
+        .accounts
+        .sign_in_with_password(theirs, DAN, GOOD)
         .await
         .unwrap();
     // One more try comes back after a minute, and not a moment before.
     office.later(TRY_EVERY.as_millis() as u64 - 1);
     let said = office
         .accounts
-        .sign_in_with_password(&client(12), ANNA, GOOD)
+        .sign_in_with_password(theirs, ANNA, GOOD)
         .await;
     assert_eq!(said, Err(PasswordError::TooMany));
     office.later(1);
     office
         .accounts
-        .sign_in_with_password(&client(13), ANNA, GOOD)
+        .sign_in_with_password(theirs, ANNA, GOOD)
         .await
         .unwrap();
     // That was the one try back: the next waits another minute.
     let said = office
         .accounts
-        .sign_in_with_password(&client(14), ANNA, GOOD)
+        .sign_in_with_password(theirs, ANNA, GOOD)
         .await;
     assert_eq!(said, Err(PasswordError::TooMany));
+}
+
+#[tokio::test]
+async fn computers_past_an_addresss_cap_lock_it_until_the_operator_gives_a_new_password() {
+    let office = Office::new().await;
+    let anna = i("anna");
+    office
+        .accounts
+        .set_password(&anna, GOOD, None, None)
+        .await
+        .unwrap();
+    // Two computers spend all their tries at Anna's address, and reach its cap.
+    let per_computer = u8::try_from(TRIES.get()).unwrap();
+    assert_eq!(ADDRESS_TRIES.get(), 2 * TRIES.get());
+    for computer in [client(1), client(2)] {
+        for _ in 0..per_computer {
+            let said = office
+                .accounts
+                .sign_in_with_password(computer, ANNA, "wrong")
+                .await;
+            assert_eq!(said, Err(PasswordError::Mismatch));
+        }
+    }
+    let said = office
+        .accounts
+        .sign_in_with_password(client(3), ANNA, GOOD)
+        .await;
+    assert_eq!(said, Err(PasswordError::TooMany));
+    // The operator's command gives her a new password, which lifts the cap.
+    office
+        .accounts
+        .set_password(&anna, "a new one!", Some(ANNA), None)
+        .await
+        .unwrap();
+    office
+        .accounts
+        .sign_in_with_password(client(3), ANNA, "a new one!")
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -255,14 +306,14 @@ async fn a_new_password_is_eight_to_256_characters() {
     let anna = i("anna");
     let random = |length: usize| -> String { "x7#Qp2!k".chars().cycle().take(length).collect() };
     for bad in [random(SHORTEST - 1), random(LONGEST + 1)] {
-        let said = office.accounts.set_password(&anna, &bad, None).await;
+        let said = office.accounts.set_password(&anna, &bad, None, None).await;
         assert!(matches!(said, Err(PasswordError::Refused(_))), "{said:?}");
     }
     assert!(office.get(Place::Password(anna.clone())).await.is_none());
     for good in [random(SHORTEST), random(LONGEST)] {
         office
             .accounts
-            .set_password(&anna, &good, None)
+            .set_password(&anna, &good, None, None)
             .await
             .unwrap();
         office
@@ -292,11 +343,22 @@ async fn a_common_password_is_refused_wherever_one_is_set() {
     let office = Office::new().await;
     let (system, anna) = (i("system"), i("anna"));
     assert!(too_easy(
-        office.accounts.set_password(&anna, "Password1", None).await
+        office
+            .accounts
+            .set_password(&anna, "Password1", None, None)
+            .await
+    ));
+    // Nor one made of the person's address, when the caller has it to give.
+    let address = Some("xavrelquintasz@office.test");
+    assert!(too_easy(
+        office
+            .accounts
+            .set_password(&anna, "xavrelquintasz", address, None)
+            .await
     ));
     office
         .accounts
-        .set_password(&anna, GOOD, None)
+        .set_password(&anna, GOOD, None, None)
         .await
         .unwrap();
     assert!(too_easy(
@@ -325,7 +387,10 @@ async fn a_common_password_is_refused_wherever_one_is_set() {
 async fn only_someone_in_the_directory_gets_a_password_and_never_the_servers_own_account() {
     let office = Office::new().await;
     for person in ["nobody", "system"] {
-        let said = office.accounts.set_password(&i(person), GOOD, None).await;
+        let said = office
+            .accounts
+            .set_password(&i(person), GOOD, None, None)
+            .await;
         assert_eq!(
             said,
             Err(PasswordError::Refused("There's no such person.".to_owned()))
@@ -341,7 +406,7 @@ async fn setting_a_password_signs_out_everyone_with_the_old_one_but_the_session_
     for person in [&anna, &dan] {
         office
             .accounts
-            .set_password(person, GOOD, None)
+            .set_password(person, GOOD, None, None)
             .await
             .unwrap();
     }
@@ -362,7 +427,7 @@ async fn setting_a_password_signs_out_everyone_with_the_old_one_but_the_session_
         .unwrap();
     office
         .accounts
-        .set_password(&anna, "a new one!", Some(&here))
+        .set_password(&anna, "a new one!", None, Some(&here))
         .await
         .unwrap();
     assert_eq!(
@@ -374,7 +439,7 @@ async fn setting_a_password_signs_out_everyone_with_the_old_one_but_the_session_
     // Another person's session named as the one to keep keeps nothing of Anna's.
     office
         .accounts
-        .set_password(&anna, "another one", Some(&dans))
+        .set_password(&anna, "another one", None, Some(&dans))
         .await
         .unwrap();
     assert_eq!(office.accounts.session(&here).await.unwrap(), None);
@@ -396,7 +461,7 @@ async fn ones_own_password_changes_only_with_the_current_one() {
     let anna = i("anna");
     office
         .accounts
-        .set_password(&anna, GOOD, None)
+        .set_password(&anna, GOOD, None, None)
         .await
         .unwrap();
     let here = office
@@ -455,7 +520,7 @@ async fn tries_at_ones_own_password_are_rationed_too() {
     let anna = i("anna");
     office
         .accounts
-        .set_password(&anna, GOOD, None)
+        .set_password(&anna, GOOD, None, None)
         .await
         .unwrap();
     for _ in 0..TRIES.get() {
@@ -485,7 +550,7 @@ async fn an_account_turned_off_cant_sign_in_until_it_gets_a_password_again() {
     for person in [&anna, &dan] {
         office
             .accounts
-            .set_password(person, GOOD, None)
+            .set_password(person, GOOD, None, None)
             .await
             .unwrap();
     }
@@ -512,7 +577,7 @@ async fn an_account_turned_off_cant_sign_in_until_it_gets_a_password_again() {
     assert!(office.get(Place::Person(anna.clone())).await.is_some());
     office
         .accounts
-        .set_password(&anna, "back again", None)
+        .set_password(&anna, "back again", None, None)
         .await
         .unwrap();
     office
@@ -698,7 +763,7 @@ async fn the_list_holds_everyone_but_the_servers_own_account_by_name() {
         .unwrap();
     office
         .accounts
-        .set_password(&i("dan"), GOOD, None)
+        .set_password(&i("dan"), GOOD, None, None)
         .await
         .unwrap();
     office

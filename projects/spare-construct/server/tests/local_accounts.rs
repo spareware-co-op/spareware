@@ -1,7 +1,7 @@
 //! The accounts an office's server keeps itself (piece A130, plan job 22.2), through the real web
 //! server on the local store: its own sign-in page, which asks nobody outside; one answer for a
-//! wrong password and an unknown address; tries rationed per address and per computer; nothing
-//! taken from another site's page, or bigger than a few KiB; administrators, and only they,
+//! wrong password and an unknown address; tries rationed per computer, through the proxy in front
+//! too, and per address; nothing taken from another site's page, or bigger than a few KiB; administrators, and only they,
 //! managing others' accounts; a person changing their own password; common passwords refused; and
 //! the operator's `account` command, which makes the first administrator of a new server. A server
 //! signing people in through its provider keeps no passwords.
@@ -25,13 +25,17 @@ use clap::Parser;
 use kit_accounts::SYSTEM;
 use kit_accounts::password::{CLIENT_TRIES, LONGEST, MISMATCH, TOO_MANY, TRIES};
 use kit_core::Id;
-use reqwest::header::{CONTENT_SECURITY_POLICY, CONTENT_TYPE, LOCATION, ORIGIN, SET_COOKIE};
+use reqwest::header::{
+    CONNECTION, CONTENT_SECURITY_POLICY, CONTENT_TYPE, HeaderName, LOCATION, ORIGIN,
+    SEC_WEBSOCKET_KEY, SEC_WEBSOCKET_VERSION, SET_COOKIE, UPGRADE,
+};
 use reqwest::{Client, StatusCode, redirect};
 use serde_json::{Value, json};
 use spare_server::http::{self, App, Shared};
-use spare_server::settings::Settings;
+use spare_server::settings::{LOCAL_URL, Settings};
 use spare_server::store::Store;
 use std::io::Write as _;
+use std::net::{IpAddr, Ipv4Addr};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -52,7 +56,12 @@ const BOSS: &str = "boss@office.test";
 const ANNA: &str = "anna@office.test";
 const GOOD: &str = "correct horse";
 /// Where every request of these tests comes from, as the server sees it.
-const HERE: &str = "127.0.0.1";
+const HERE: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
+
+/// The header in which a proxy names the computer it passes a request on for.
+fn forwarded_for() -> HeaderName {
+    HeaderName::from_static("x-forwarded-for")
+}
 
 /// A whole server, listening, on a local store in a folder of its own. Its sign-in provider is an
 /// address nothing answers at, so anything that asked it would fail.
@@ -63,7 +72,8 @@ struct Office {
 }
 
 impl Office {
-    async fn new(sign_in: &str) -> Self {
+    /// An office whose server has the `more` settings besides.
+    async fn with(sign_in: &str, more: &[&str]) -> Self {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("store");
         let args = [
@@ -75,7 +85,9 @@ impl Office {
             "--oidc-issuer",
             "http://127.0.0.1:9",
         ];
-        let settings = Cli::try_parse_from(args).unwrap().settings;
+        let settings = Cli::try_parse_from(args.iter().chain(more))
+            .unwrap()
+            .settings;
         let (kv, files) = Store::open(&settings).await.unwrap();
         let service = support::build(&kv, &files, construct_regen::geometry());
         service.accounts.start_directory().await.unwrap();
@@ -92,7 +104,12 @@ impl Office {
 
     /// An office with Boss, an administrator, and Anna, a member, each with a password.
     async fn staffed(sign_in: &str) -> Self {
-        let office = Self::new(sign_in).await;
+        Self::staffed_with(sign_in, &[]).await
+    }
+
+    /// A staffed office whose server has the `more` settings besides.
+    async fn staffed_with(sign_in: &str, more: &[&str]) -> Self {
+        let office = Self::with(sign_in, more).await;
         let accounts = &office.app.service.accounts;
         let system = i(SYSTEM);
         let boss = accounts
@@ -187,6 +204,31 @@ impl Browser {
         address: &str,
         password: &str,
     ) -> Reply {
+        let origin = origin.map(|origin| (ORIGIN, origin));
+        self.sign_in_with(office, origin.as_slice(), address, password)
+            .await
+    }
+
+    /// Sends the sign-in form through a proxy that names `client` as the computer it came from.
+    async fn sign_in_for(
+        &self,
+        office: &Office,
+        client: &str,
+        address: &str,
+        password: &str,
+    ) -> Reply {
+        self.sign_in_with(office, &[(forwarded_for(), client)], address, password)
+            .await
+    }
+
+    /// Sends the sign-in form with `headers` besides.
+    async fn sign_in_with(
+        &self,
+        office: &Office,
+        headers: &[(HeaderName, &str)],
+        address: &str,
+        password: &str,
+    ) -> Reply {
         let form = url::form_urlencoded::Serializer::new(String::new())
             .append_pair("address", address)
             .append_pair("password", password)
@@ -196,8 +238,8 @@ impl Browser {
             .post(office.url("/auth/password"))
             .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
             .body(form);
-        if let Some(origin) = origin {
-            request = request.header(ORIGIN, origin);
+        for (name, value) in headers {
+            request = request.header(name, *value);
         }
         Self::reply(request.send().await.unwrap()).await
     }
@@ -206,6 +248,19 @@ impl Browser {
     async fn post_from(&self, office: &Office, origin: &str, path: &str, body: Value) -> Reply {
         let request = self.http.post(office.url(path)).header(ORIGIN, origin);
         Self::reply(request.json(&body).send().await.unwrap()).await
+    }
+
+    /// Asks to open a project's socket from a page of `origin`.
+    async fn socket_from(&self, office: &Office, origin: &str) -> Reply {
+        let request = self
+            .http
+            .get(office.url("/ws/nowhere"))
+            .header(ORIGIN, origin)
+            .header(CONNECTION, "upgrade")
+            .header(UPGRADE, "websocket")
+            .header(SEC_WEBSOCKET_VERSION, "13")
+            .header(SEC_WEBSOCKET_KEY, "dGhlIHNhbXBsZSBub25jZQ==");
+        Self::reply(request.send().await.unwrap()).await
     }
 
     /// A browser signed in as the owner of `address`.
@@ -304,8 +359,13 @@ async fn tries_at_one_address_are_rationed_on_the_page() {
     assert_eq!(said.status, StatusCode::TOO_MANY_REQUESTS);
     assert!(said.text.contains(TOO_MANY), "{}", said.text);
     assert!(said.headers.get(SET_COOKIE).is_none());
-    // Boss's own address is untouched.
+    // Boss's own address is untouched, and one computer can't lock Anna out: from another,
+    // through the proxy in front, she signs in.
     Browser::signed_in(&office, BOSS, GOOD).await;
+    let elsewhere = Browser::new();
+    let said = elsewhere.sign_in_for(&office, "10.0.0.2", ANNA, GOOD).await;
+    assert_eq!(said.status, StatusCode::SEE_OTHER, "{}", said.text);
+    assert_eq!(elsewhere.who(&office).await, Ok("Anna".to_owned()));
 }
 
 #[tokio::test]
@@ -337,6 +397,90 @@ async fn one_computer_trying_many_addresses_is_turned_away() {
         turned_away[0].text
     );
     assert!(turned_away[0].headers.get(SET_COOKIE).is_none());
+}
+
+/// Sends one more than a computer's tries at once, each at an address of its own, with `client` of
+/// each naming the computer the proxy says it came from; answers how many were turned away.
+async fn turned_away(office: &Office, client: impl Fn(u32) -> String) -> usize {
+    let browser = Browser::new();
+    let tries = (0..=CLIENT_TRIES.get()).map(|n| {
+        let address = format!("someone{n}@office.test");
+        let client = client(n);
+        let browser = &browser;
+        async move {
+            browser
+                .sign_in_for(office, &client, &address, GOOD)
+                .await
+                .status
+        }
+    });
+    let said = futures::future::join_all(tries).await;
+    for status in &said {
+        assert!(
+            [StatusCode::UNAUTHORIZED, StatusCode::TOO_MANY_REQUESTS].contains(status),
+            "{status}"
+        );
+    }
+    said.iter()
+        .filter(|status| **status == StatusCode::TOO_MANY_REQUESTS)
+        .count()
+}
+
+#[tokio::test]
+async fn behind_the_trusted_proxy_each_computer_it_names_has_tries_of_its_own() {
+    // The shipped layout's own proxy, on this computer, is trusted unless others are named: every
+    // computer it names has its tries, and the office doesn't share one computer's.
+    let office = Office::staffed("password").await;
+    assert_eq!(turned_away(&office, |n| format!("10.0.2.{n}")).await, 0);
+    // An IPv6 computer is its /64, which one computer has to itself: those are one computer.
+    let one_64 = |n: u32| format!("2001:db8:0:1::{n:x}");
+    assert_eq!(turned_away(&office, one_64).await, 1);
+    // Named otherwise, this computer is not a proxy, and what it says is not believed.
+    let office = Office::staffed_with("password", &["--trusted-proxies", "10.9.9.9"]).await;
+    assert_eq!(turned_away(&office, |n| format!("10.0.2.{n}")).await, 1);
+}
+
+#[tokio::test]
+async fn with_the_address_people_type_named_only_its_pages_may_sign_in() {
+    // The office's name, which a proxy in front answers at, whatever Host it passes on.
+    let named = "http://construct.office.test";
+    let office = Office::staffed_with("password", &["--public-url", named]).await;
+    let browser = Browser::new();
+    // A page on another name made to lead here names this server as reached, and is refused.
+    let said = browser
+        .sign_in_from(&office, Some(&office.base), ANNA, GOOD)
+        .await;
+    assert_eq!(said.status, StatusCode::FORBIDDEN, "{}", said.text);
+    let said = browser.sign_in_from(&office, Some(named), ANNA, GOOD).await;
+    assert_eq!(said.status, StatusCode::SEE_OTHER, "{}", said.text);
+    assert_eq!(browser.who(&office).await, Ok("Anna".to_owned()));
+    let out = browser
+        .post_from(&office, &office.base, "/auth/logout", json!({}))
+        .await;
+    assert_eq!(out.status, StatusCode::FORBIDDEN, "{}", out.text);
+    let out = browser
+        .post_from(&office, named, "/auth/logout", json!({}))
+        .await;
+    assert_eq!(out.status, StatusCode::SEE_OTHER, "{}", out.text);
+    assert_eq!(browser.who(&office).await, Err(StatusCode::UNAUTHORIZED));
+}
+
+#[tokio::test]
+async fn a_socket_opens_only_from_a_page_of_the_address_people_type() {
+    let office = Office::staffed("password").await;
+    let anna = Browser::signed_in(&office, ANNA, GOOD).await;
+    let elsewhere = anna.socket_from(&office, "http://elsewhere.test").await;
+    assert_eq!(
+        elsewhere.status,
+        StatusCode::FORBIDDEN,
+        "{}",
+        elsewhere.text
+    );
+    assert_eq!(elsewhere.error(), "Wrong site.");
+    // From the address people type, unnamed here, it goes on, and finds no such project.
+    let here = anna.socket_from(&office, LOCAL_URL).await;
+    assert!(here.status.is_client_error(), "{}", here.text);
+    assert_ne!(here.error(), "Wrong site.");
 }
 
 #[tokio::test]
@@ -924,6 +1068,19 @@ fn the_account_command_refuses_in_words() {
         "password",
         &["account", "add", BOSS, "--name", "Boss"],
         "Password1\n",
+    );
+    assert!(!ok);
+    assert!(said.contains("too easy to guess"), "{said}");
+    // A new password made of the account's address, which the command has in hand.
+    let made_up = "xavrelquintasz@office.test";
+    let add = ["account", "add", made_up, "--name", "Xan"];
+    let (ok, _, said) = program(&path, "password", &add, "first password\n");
+    assert!(ok, "{said}");
+    let (ok, _, said) = program(
+        &path,
+        "password",
+        &["account", "password", made_up],
+        "xavrelquintasz\n",
     );
     assert!(!ok);
     assert!(said.contains("too easy to guess"), "{said}");

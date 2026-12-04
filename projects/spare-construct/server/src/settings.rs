@@ -6,7 +6,11 @@
 use crate::geometry::Builder;
 use crate::local_accounts::SignIn;
 use clap::Args;
+use std::net::IpAddr;
 use std::path::PathBuf;
+
+/// The address people type when [`Settings::public_url`] isn't named: this computer's own server.
+pub const LOCAL_URL: &str = "http://localhost:8080";
 
 /// The server's settings, from its command line or its environment.
 #[derive(Args, Clone, Debug)]
@@ -14,13 +18,22 @@ pub struct Settings {
     /// Where this server listens.
     #[arg(long, env = "STACK_BIND", default_value = "127.0.0.1:8080")]
     pub bind: String,
-    /// The address people type, used for the sign-in return and the https-only cookie.
+    /// The address people type, used for the sign-in return and the https-only cookie, and the one
+    /// site whose pages may sign in, sign out or change an account here (`crate::http::from_here`).
+    /// Unset, the first two are [`LOCAL_URL`], and such a request is let through when its page is
+    /// this server as the browser reached it. Read it through [`Settings::public_url`].
+    #[arg(long, env = "STACK_PUBLIC_URL")]
+    pub public_url: Option<String>,
+    /// The proxies in front of this server whose `X-Forwarded-For` says which computer a sign-in
+    /// came from: the shipped layout's own Caddy, on this computer, unless named. A request from any
+    /// other address is that address's, whatever it says (`crate::local_accounts::client_of`).
     #[arg(
         long,
-        env = "STACK_PUBLIC_URL",
-        default_value = "http://localhost:8080"
+        env = "STACK_TRUSTED_PROXIES",
+        default_value = "127.0.0.1",
+        value_delimiter = ','
     )]
-    pub public_url: String,
+    pub trusted_proxies: Vec<IpAddr>,
     /// PD addresses, comma separated. One on the free server, three in production.
     #[arg(
         long,
@@ -82,4 +95,12 @@ pub struct Settings {
         default_value = concat!(env!("CARGO_MANIFEST_DIR"), "/../app/pkg-kernel")
     )]
     pub shapes_kernel: PathBuf,
+}
+
+impl Settings {
+    /// The address people type: the one named, or [`LOCAL_URL`].
+    #[must_use]
+    pub fn public_url(&self) -> &str {
+        self.public_url.as_deref().unwrap_or(LOCAL_URL)
+    }
 }

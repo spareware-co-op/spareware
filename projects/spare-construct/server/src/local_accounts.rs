@@ -7,8 +7,9 @@
 //! which administrators manage accounts and a person changes their own password, and the
 //! operator's `account` command, which makes the first administrator when the server is installed.
 //! The rules are the kit's (`kit_accounts::password`): only a hash of a password is kept, tries
-//! are rationed per address and per computer (the address a request comes from), one answer for a
-//! wrong password and an unknown address. Who may manage accounts is Cedar's `directory.edit`: the
+//! are rationed per computer, per computer at each address and per address ([`client_of`] says
+//! which computer, through the shipped layout's own proxy too), one answer for a wrong password
+//! and an unknown address. Who may manage accounts is Cedar's `directory.edit`: the
 //! administrators, a role given and taken through the directory's log (`person.admin`). Every
 //! route here refuses a request another site's page sent (`crate::http::from_here_only`) and one
 //! bigger than a few KiB.
@@ -21,7 +22,7 @@
 use crate::http::{ApiError, COOKIE, Me, Shared, from_here_only, id, session_cookie};
 use crate::service::Refusal;
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, State};
-use axum::http::{StatusCode, header};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Form, Json, Router, middleware};
@@ -35,7 +36,7 @@ use kit_store::StoreError;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::io::{BufRead, IsTerminal};
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 
 /// How people sign in to this server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
@@ -63,7 +64,7 @@ const LARGEST_ASK: usize = 8 * 1024;
 
 /// This part's routes. Each refuses a request another site's page sent, and one bigger than
 /// [`LARGEST_ASK`], unread.
-pub fn routes() -> Router<Shared> {
+pub fn routes(app: &Shared) -> Router<Shared> {
     Router::new()
         .route("/auth/password", post(sign_in))
         .route("/api/me/password", post(change_own))
@@ -71,7 +72,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/accounts/{person}/password", post(reset))
         .route("/api/accounts/{person}/role", post(role))
         .route("/api/accounts/{person}/off", post(turn_off))
-        .route_layer(middleware::from_fn(from_here_only))
+        .route_layer(middleware::from_fn_with_state(app.clone(), from_here_only))
         .layer(DefaultBodyLimit::max(LARGEST_ASK))
 }
 
@@ -151,20 +152,22 @@ struct SignInForm {
 }
 
 /// The sign-in form: a session and back to the page, or the form again saying why not. Tries are
-/// rationed per address and per computer, the address the request came from.
+/// rationed per computer ([`client_of`]) and per address.
 async fn sign_in(
     State(app): State<Shared>,
-    ConnectInfo(from): ConnectInfo<SocketAddr>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     jar: CookieJar,
     Form(form): Form<SignInForm>,
 ) -> Result<Response, ApiError> {
     if app.settings.sign_in != SignIn::Password {
         return Err(ApiError(Refusal::NotFound));
     }
+    let client = client_of(peer.ip(), &headers, &app.settings.trusted_proxies);
     let said = app
         .service
         .accounts
-        .sign_in_with_password(&from.ip().to_string(), &form.address, &form.password)
+        .sign_in_with_password(client, &form.address, &form.password)
         .await;
     let (status, note) = match said {
         Ok(token) => {
@@ -178,6 +181,20 @@ async fn sign_in(
         }
     };
     Ok((status, sign_in_page(Some(note))).into_response())
+}
+
+/// The computer a sign-in came from, whose tries are rationed together: the address the request
+/// came from, or, when that is a proxy the server trusts (`trusted_proxies`: the shipped layout's
+/// own Caddy, on this computer, unless named), the computer the proxy says it passed the request
+/// on for, the last address in its `X-Forwarded-For`, the one it added itself. Another address's
+/// header is not believed, or a computer could name itself many to get more tries.
+fn client_of(peer: IpAddr, headers: &HeaderMap, trusted: &[IpAddr]) -> IpAddr {
+    if trusted.contains(&peer.to_canonical())
+        && let Ok(client) = client_ip::rightmost_x_forwarded_for(headers)
+    {
+        return client;
+    }
+    peer
 }
 
 /// Why a request about accounts was refused: the server's own refusals, or the accounts'.
@@ -333,9 +350,10 @@ async fn reset(
         );
         return Err(ApiError(refused).into());
     }
+    // The person's address is kept only as a hash, so the password is judged beside their name.
     app.service
         .accounts
-        .set_password(&who, &asked.password, None)
+        .set_password(&who, &asked.password, None, None)
         .await?;
     Ok(Json(json!({ "changed": true })))
 }
@@ -505,7 +523,7 @@ pub async fn command(
             let person = found(app, &address).await?;
             let password = password()?;
             accounts
-                .set_password(&person, &password, None)
+                .set_password(&person, &password, Some(&address), None)
                 .await
                 .map_err(says)?;
             println!("{person} has a new password");
@@ -560,6 +578,44 @@ mod tests {
         assert_eq!(read("\n"), "");
         assert_eq!(read(""), "");
         assert_eq!(read("lone\rcarriage\n"), "lone\rcarriage");
+    }
+
+    #[test]
+    fn a_sign_in_is_its_proxys_last_forwarded_address_only_when_the_proxy_is_trusted() {
+        let ip = |text: &str| text.parse::<IpAddr>().unwrap();
+        let forwarded = |values: &[&str]| {
+            let mut headers = HeaderMap::new();
+            for value in values {
+                headers.append("x-forwarded-for", value.parse().unwrap());
+            }
+            headers
+        };
+        let trusted = [ip("127.0.0.1")];
+        let said = forwarded(&["10.0.0.9, 10.0.0.7"]);
+        assert_eq!(client_of(ip("127.0.0.1"), &said, &trusted), ip("10.0.0.7"));
+        assert_eq!(
+            client_of(ip("::ffff:127.0.0.1"), &said, &trusted),
+            ip("10.0.0.7")
+        );
+        let later = forwarded(&["10.0.0.9", "2001:db8::5"]);
+        assert_eq!(
+            client_of(ip("127.0.0.1"), &later, &trusted),
+            ip("2001:db8::5")
+        );
+        // Anyone else's header is not believed, and a proxy's that names no address leaves the proxy.
+        assert_eq!(client_of(ip("10.0.0.3"), &said, &trusted), ip("10.0.0.3"));
+        assert_eq!(client_of(ip("10.0.0.3"), &said, &[]), ip("10.0.0.3"));
+        assert_eq!(client_of(ip("127.0.0.1"), &said, &[]), ip("127.0.0.1"));
+        for unsaid in [
+            forwarded(&[]),
+            forwarded(&["unknown"]),
+            forwarded(&["10.0.0.9, "]),
+        ] {
+            assert_eq!(
+                client_of(ip("127.0.0.1"), &unsaid, &trusted),
+                ip("127.0.0.1")
+            );
+        }
     }
 
     #[test]

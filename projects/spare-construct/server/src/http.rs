@@ -24,6 +24,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::net::SocketAddr;
 use std::sync::{Arc, LazyLock};
+use url::Url;
 
 /// What every handler reaches: the service and the settings.
 pub struct App {
@@ -47,7 +48,7 @@ pub(crate) fn session_cookie(settings: &Settings, token: String) -> Cookie<'stat
         .path("/")
         .http_only(true)
         .same_site(SameSite::Lax)
-        .secure(settings.public_url.starts_with("https://"))
+        .secure(settings.public_url().starts_with("https://"))
         .max_age(time::Duration::days(SESSION_DAYS))
         .build()
 }
@@ -82,23 +83,44 @@ impl IntoResponse for ApiError {
 }
 
 /// Refuses a request a page from another site sent: one whose `Origin` names somewhere other than
-/// this server as the request reached it (its `Host`), so another site can't sign a browser in or
-/// out, or change an account, in its person's name. A browser names the origin of every post; a
-/// request without one is no browser's page's, and goes on.
-pub(crate) async fn from_here_only(request: Request, next: Next) -> Response {
-    if from_here(request.headers(), request.uri()) {
+/// this server ([`from_here`]), so another site can't sign a browser in or out, or change an
+/// account, in its person's name. A browser names the origin of every post; a request without one
+/// is no browser's page's, and goes on.
+pub(crate) async fn from_here_only(
+    State(app): State<Shared>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if from_here(
+        request.headers(),
+        request.uri(),
+        app.settings.public_url.as_deref(),
+    ) {
         return next.run(request).await;
     }
     let refused = Refusal::Refused("This came from another site, so it was refused.".to_owned());
     ApiError(refused).into_response()
 }
 
-/// Whether a request's `Origin`, when it has one, is the server as the request reached it: the
-/// same host and port. The `Host` header names that, or under HTTP/2 the request's own address.
-fn from_here(headers: &HeaderMap, uri: &Uri) -> bool {
+/// Whether a request's `Origin`, when it has one, is this server. With the address people type
+/// named (`public_url`), it must be that address's origin: the same scheme, host and port, whatever
+/// the request's `Host` says, so it holds behind a proxy that rewrites `Host`, and a page on another
+/// name made to lead here (DNS rebinding), whose `Host` is its own name, is refused. Unnamed, it
+/// must be the server as the request reached it: the same host and port, which the `Host` header
+/// names, or under HTTP/2 the request's own address.
+fn from_here(headers: &HeaderMap, uri: &Uri, public_url: Option<&str>) -> bool {
     let Some(origin) = headers.get(header::ORIGIN) else {
         return true;
     };
+    if let Some(public_url) = public_url {
+        let origin_of = |url: &str| Url::parse(url).ok().map(|url| url.origin());
+        return origin
+            .to_str()
+            .ok()
+            .and_then(origin_of)
+            .zip(origin_of(public_url))
+            .is_some_and(|(there, here)| there == here);
+    }
     let here = headers
         .get(header::HOST)
         .and_then(|host| host.to_str().ok())
@@ -222,7 +244,7 @@ fn all_routes(app: Shared) -> Router {
         .route("/auth/callback", get(callback))
         .route(
             "/auth/logout",
-            post(logout).layer(middleware::from_fn(from_here_only)),
+            post(logout).layer(middleware::from_fn_with_state(app.clone(), from_here_only)),
         )
         .route("/api/me", get(me))
         .route("/api/hubs/{hub}", get(hub))
@@ -307,7 +329,7 @@ fn all_routes(app: Shared) -> Router {
         )
         .route("/ws/{project}", get(ws::upgrade))
         .merge(crate::report::routes())
-        .merge(crate::local_accounts::routes())
+        .merge(crate::local_accounts::routes(&app))
         .merge(crate::scene_cells::routes())
         .merge(crate::scene_display::routes())
         .merge(crate::scene_displays::routes())
@@ -1394,7 +1416,8 @@ mod tests {
     #[test]
     fn a_request_is_from_here_when_its_origin_is_this_server_as_reached_or_it_has_none() {
         let path = Uri::from_static("/auth/password");
-        let here = |host: &str, origin: Option<&str>| from_here(&asked(Some(host), origin), &path);
+        let here =
+            |host: &str, origin: Option<&str>| from_here(&asked(Some(host), origin), &path, None);
         assert!(here("office:8080", None));
         assert!(here("office:8080", Some("http://office:8080")));
         assert!(here("Office:8080", Some("http://OFFICE:8080")));
@@ -1415,13 +1438,67 @@ mod tests {
         let reached = Uri::from_static("http://office:8080/auth/password");
         assert!(from_here(
             &asked(None, Some("http://office:8080")),
-            &reached
+            &reached,
+            None
         ));
         assert!(!from_here(
             &asked(None, Some("http://elsewhere.test")),
-            &reached
+            &reached,
+            None
         ));
         // With neither, nothing says where the request reached, so an origin can't be here.
-        assert!(!from_here(&asked(None, Some("http://office:8080")), &path));
+        assert!(!from_here(
+            &asked(None, Some("http://office:8080")),
+            &path,
+            None
+        ));
+    }
+
+    #[test]
+    fn with_the_address_people_type_named_a_request_is_from_here_when_its_origin_is_that_address() {
+        let path = Uri::from_static("/auth/password");
+        let named = |host: Option<&str>, origin: Option<&str>, public_url: &str| {
+            from_here(&asked(host, origin), &path, Some(public_url))
+        };
+        let office = "https://construct.office.test";
+        assert!(named(Some("anything"), None, office));
+        for same in [
+            "https://construct.office.test",
+            "https://CONSTRUCT.office.test",
+            "https://construct.office.test:443",
+        ] {
+            // Whatever the Host, as a proxy that rewrites it sends, or none.
+            for host in [Some("127.0.0.1:8080"), Some("construct.office.test"), None] {
+                assert!(named(host, Some(same), office), "{same} {host:?}");
+            }
+        }
+        assert!(named(
+            None,
+            Some("http://office:8080"),
+            "http://office:8080/start"
+        ));
+        assert!(named(None, Some("http://office"), "http://office:80"));
+        // A page on another name made to lead here names itself as both Origin and Host.
+        let rebound = "http://rebound.test:8080";
+        assert!(!named(
+            Some("rebound.test:8080"),
+            Some(rebound),
+            "http://office:8080"
+        ));
+        for elsewhere in [
+            "http://construct.office.test",
+            "https://construct.office.test:8443",
+            "https://office.test",
+            "null",
+            "construct.office.test",
+            "",
+        ] {
+            assert!(
+                !named(Some("construct.office.test"), Some(elsewhere), office),
+                "{elsewhere}"
+            );
+        }
+        // A named address that isn't one is no page's origin.
+        assert!(!named(None, Some(office), "construct.office.test"));
     }
 }
