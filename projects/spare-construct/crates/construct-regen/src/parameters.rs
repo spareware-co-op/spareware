@@ -102,6 +102,8 @@ pub fn has_shape(element: &Element) -> bool {
         && element.kind != construct_text::NOTE_KIND
         && element.kind != construct_dimensions::DIMENSION_KIND
         && element.kind != construct_dimensions::STYLE_KIND
+        // A spot and the survey point (job 14.12) are annotations with no shape.
+        && !construct_dimensions::is_spot_record(element)
         // A detail item (a line, a region, a component, a spot slope or a line style) belongs to one
         // view and is no shape. Its kinds all begin `detail.` (construct-detailing's `KIND_PREFIX`): the
         // crate cannot be named here, because construct-detailing depends on construct-modify, which
