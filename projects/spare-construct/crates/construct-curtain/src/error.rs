@@ -3,9 +3,13 @@
 //! distance along the wall from its start, a horizontal one by its height above the wall's base);
 //! one about a panel names the corner its cell starts at.
 
+use crate::corner::End;
 use crate::grid::Direction;
+use crate::layout::Piece;
+use crate::spec::Slot;
 use construct_categories::CategoryId;
 use construct_params::{Angle, Length};
+use construct_profiles::ProfileError;
 use construct_types::TypeError;
 use kit_core::Id;
 use std::fmt;
@@ -150,6 +154,62 @@ pub enum CurtainError {
         /// The crossing its segment starts at.
         from: Length,
     },
+    /// Two mullions side by side whose material overlaps (job 14.1c): their profiles' outlines,
+    /// not only their boxes, reach into each other.
+    MullionsOverlap {
+        /// Their lines' direction.
+        direction: Direction,
+        /// Their lines, the one nearer the wall's start or base first.
+        at: [Length; 2],
+    },
+    /// A corner member whose material overlaps a mullion beside it ([`crate::corner`]).
+    CornerOverlaps {
+        /// The other curtain wall at the corner.
+        with: Id,
+        /// This wall's end at the corner.
+        end: End,
+        /// The vertical grid line of the mullion it overlaps.
+        at: Length,
+    },
+    /// A corner member that does not close its corner ([`crate::corner`]): narrower along the
+    /// owner than the other wall's band is deep, so it leaves the corner open at the sill and head.
+    CornerOpen {
+        /// The other curtain wall at the corner.
+        with: Id,
+        /// This wall's end at the corner.
+        end: End,
+        /// Whether this wall owns the corner (its type's border mullion is the member).
+        owner: bool,
+        /// The member's width.
+        width: Length,
+        /// The member's depth: how deep each wall's band is at the corner.
+        depth: Length,
+    },
+    /// A panel or a mullion between a corner member and the vertical grid line nearest it that
+    /// has no room there ([`crate::corner`]): the refusal, said at the corner.
+    AtCorner {
+        /// The other curtain wall at the corner.
+        with: Id,
+        /// This wall's end at the corner.
+        end: End,
+        /// The vertical grid line on the part's other side.
+        line: Length,
+        /// The refusal.
+        why: Box<CurtainError>,
+    },
+    /// A part of this wall and a part of the other curtain wall at a corner that share some room
+    /// ([`crate::corner`]): one reaching across the corner into the other wall's parts, as a sill
+    /// or head deeper than the corner member can.
+    MeetsAtCorner {
+        /// The other curtain wall at the corner.
+        with: Id,
+        /// This wall's end at the corner.
+        end: End,
+        /// This wall's part.
+        part: Piece,
+        /// The other wall's part.
+        other: Piece,
+    },
     /// A door panel's middle falls between two grid steps.
     DoorOffGrid {
         /// The corner its cell starts at.
@@ -179,6 +239,30 @@ pub enum CurtainError {
     },
     /// A sum or a product beyond what a length holds.
     OutOfRange,
+    /// A mullion profile made from one of the document's profiles that construct-profiles refuses
+    /// (job 14.1c): the profile, and why.
+    Profile {
+        /// The profile, by id.
+        id: Id,
+        /// construct-profiles' refusal.
+        why: ProfileError,
+    },
+    /// A curtain wall laid out before the profiles its mullions are made from were read in.
+    ProfileNotRead(Id),
+    /// A corner profile on a mullion that does not end a curtain wall: only the vertical border
+    /// mullions take one.
+    CornerNotAtEnd {
+        /// The profile, by id.
+        id: Id,
+        /// The mullion slot it is on.
+        mullion: Slot,
+    },
+    /// A mullion profile made from one of the document's profiles on a face's grid (sloped glazing
+    /// or a face's curtain system): a face's mullions are rectangles for now.
+    ProfileOnFace(Id),
+    /// A horizontal mullion of a profile other than a rectangle in a curtain wall that runs off
+    /// the plan's x and y axes: its outline would not be one rounding from exact there.
+    ProfileAtAngle(Id),
 }
 
 impl From<TypeError> for CurtainError {
@@ -318,6 +402,60 @@ impl fmt::Display for CurtainError {
                 "the mullion on the {direction} grid line at {at} from {from} has no room \
                  between the mullions that cross it"
             ),
+            Self::MullionsOverlap {
+                direction,
+                at: [first, second],
+            } => write!(
+                f,
+                "the mullions on the {direction} grid lines at {first} and {second} overlap: \
+                 their profiles leave no room between them"
+            ),
+            Self::CornerOverlaps { with, end, at } => write!(
+                f,
+                "at its {end}, where it meets {with} at a corner, the corner member overlaps the \
+                 mullion on the vertical grid line at {at}: their profiles leave no room between \
+                 them"
+            ),
+            Self::CornerOpen {
+                with,
+                end,
+                owner,
+                width,
+                depth,
+            } => {
+                let ty = if *owner {
+                    "its type".to_owned()
+                } else {
+                    format!("the type of {with}, which owns the corner,")
+                };
+                write!(
+                    f,
+                    "at its {end}, where it meets {with} at a corner, the corner member is {width} \
+                     wide and {depth} deep: it does not reach both walls' outer faces and leaves \
+                     the corner open at the sill and head, so {ty} needs a corner mullion at \
+                     least as deep as both bands ({depth} each way)"
+                )
+            }
+            Self::AtCorner {
+                with,
+                end,
+                line,
+                why,
+            } => write!(
+                f,
+                "at its {end}, where it meets {with} at a corner, between the corner member and \
+                 the vertical grid line at {line}: {why}"
+            ),
+            Self::MeetsAtCorner {
+                with,
+                end,
+                part,
+                other,
+            } => write!(
+                f,
+                "at its {end}, where it meets {with} at a corner, its {part} overlaps {with}'s \
+                 {other}: the two walls' parts reach into each other across the corner"
+            ),
             Self::DoorOffGrid { at } => write!(
                 f,
                 "the door panel at {} has its middle between two steps of the length grid",
@@ -356,6 +494,27 @@ impl fmt::Display for CurtainError {
                 "the border mullions of face {face} leave no room inside it"
             ),
             Self::OutOfRange => write!(f, "a length is beyond what a curtain wall holds"),
+            Self::Profile { id, why } => write!(f, "the mullion profile {id}: {why}"),
+            Self::ProfileNotRead(id) => write!(
+                f,
+                "the mullion profile {id} is not read in: a curtain wall is laid out with the \
+                 document's profiles its type names"
+            ),
+            Self::CornerNotAtEnd { id, mullion } => write!(
+                f,
+                "the profile {id} is a corner profile: it stands where a curtain wall ends, on its \
+                 vertical border mullions, not on its {mullion} mullions"
+            ),
+            Self::ProfileOnFace(id) => write!(
+                f,
+                "the mullion profile {id}: sloped glazing and a face's curtain system take \
+                 rectangular mullions for now, not one of the document's profiles"
+            ),
+            Self::ProfileAtAngle(id) => write!(
+                f,
+                "the horizontal mullions of profile {id} run along a curtain wall that runs off \
+                 the plan's x and y axes: there only a rectangle is laid out for now"
+            ),
         }
     }
 }
