@@ -357,6 +357,25 @@ fn tee_mullions_whose_flanges_overlap_are_refused() {
     assert_eq!(panel(&touching, 1500, 0).extent[0], [mm(1504), mm(1556)]);
 }
 
+/// A tee 120 mm deep on a line 60 mm from the wall's start, beside the 50 mm square border: their
+/// boxes overlap by 20 mm, but where both reach across the wall the tee is its web, 6 mm clear of
+/// the border, and its flange passes beyond the border's face, so the wall builds, the glass
+/// between them 6 mm wide.
+#[test]
+fn a_tee_whose_box_overlaps_a_shallower_border_but_not_its_material_builds() {
+    let grid = wall(
+        mullions(made_from("tee-60"), mullion(50, 50)),
+        Crossing::Vertical,
+        glazed(24),
+        Edits::new(),
+    )
+    .with_line(Direction::Vertical, mm(60))
+    .unwrap()
+    .grid()
+    .unwrap();
+    assert_eq!(panel(&grid, 0, 0).extent[0], [mm(50), mm(56)]);
+}
+
 /// Two tees on lines 40 mm apart, one standing below a crossing with no mullion across it and the
 /// other above it, meet end to end and do not overlap: the wall builds.
 #[test]
