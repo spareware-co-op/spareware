@@ -1409,8 +1409,14 @@ mod tests {
                 (Side::Right, Look::Right, right),
             ] {
                 let line = CutLine::new(
-                    Point::new(mm(a.0), mm(a.1)),
-                    Point::new(mm(b.0), mm(b.1)),
+                    construct_views::Point {
+                        x: mm(a.0),
+                        y: mm(a.1),
+                    },
+                    construct_views::Point {
+                        x: mm(b.0),
+                        y: mm(b.1),
+                    },
                     side,
                     mm(4),
                 )
@@ -1465,8 +1471,14 @@ mod tests {
             }
         }
         let slanted = CutLine::new(
-            Point::new(mm(0), mm(0)),
-            Point::new(mm(10), mm(10)),
+            construct_views::Point {
+                x: mm(0),
+                y: mm(0),
+            },
+            construct_views::Point {
+                x: mm(10),
+                y: mm(10),
+            },
             Side::Left,
             mm(4),
         )

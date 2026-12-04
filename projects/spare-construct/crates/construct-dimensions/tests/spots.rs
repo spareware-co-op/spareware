@@ -7,6 +7,8 @@
 #![allow(
     clippy::unwrap_used,
     clippy::too_many_lines,
+    clippy::arithmetic_side_effects,
+    clippy::panic,
     reason = "test code; the rules are for the crate's own code"
 )]
 
