@@ -1356,6 +1356,11 @@ mod tests {
         Length::from_mm(v)
     }
 
+    /// A point of a view's line, in whole millimetres.
+    fn cut_point(x: i32, y: i32) -> construct_views::Point {
+        construct_views::Point { x: mm(x), y: mm(y) }
+    }
+
     /// A record's placement moves its frame: whole millimetres, as grid steps.
     #[test]
     fn a_placement_shifts_a_record_s_frame() {
@@ -1408,19 +1413,8 @@ mod tests {
                 (Side::Left, Look::Left, left),
                 (Side::Right, Look::Right, right),
             ] {
-                let line = CutLine::new(
-                    construct_views::Point {
-                        x: mm(a.0),
-                        y: mm(a.1),
-                    },
-                    construct_views::Point {
-                        x: mm(b.0),
-                        y: mm(b.1),
-                    },
-                    side,
-                    mm(4),
-                )
-                .unwrap();
+                let line =
+                    CutLine::new(cut_point(a.0, a.1), cut_point(b.0, b.1), side, mm(4)).unwrap();
                 let frame = cut_frame("section", &line).unwrap();
                 let Frame::Cut {
                     from,
@@ -1470,19 +1464,7 @@ mod tests {
                 }
             }
         }
-        let slanted = CutLine::new(
-            construct_views::Point {
-                x: mm(0),
-                y: mm(0),
-            },
-            construct_views::Point {
-                x: mm(10),
-                y: mm(10),
-            },
-            Side::Left,
-            mm(4),
-        )
-        .unwrap();
+        let slanted = CutLine::new(cut_point(0, 0), cut_point(10, 10), Side::Left, mm(4)).unwrap();
         assert_eq!(
             cut_frame("elevation", &slanted).err(),
             Some(
