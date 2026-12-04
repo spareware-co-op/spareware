@@ -1,0 +1,67 @@
+# Scratch, never merged: #1530's proof. Runs the two-browser test from the seed through "Dimensions,
+# between two walls" with main's test and the fixed one, each with the notice of the Floors
+# section's refusal shown again just before Anna's walls (the variant), and main's with only logs.
+name: Dims walls (scratch, #1530)
+on:
+  push:
+    branches: [scratch/flakes-1530]
+permissions:
+  contents: read
+env:
+  RUST_TOOLCHAIN: "1.99.0"
+jobs:
+  dims:
+    name: Dimensions walls, variants
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 150
+    env:
+      CARGO_INCREMENTAL: "0"
+    defaults:
+      run:
+        working-directory: projects/spare-construct/server
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+          shared-key: checklist-default-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('projects/spare-construct/server/Cargo.lock', 'projects/spare-construct/server/Cargo.toml', 'projects/kit/services/Cargo.lock', 'projects/kit/services/Cargo.toml', 'projects/kit/services/*/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml') }}
+          add-rust-environment-hash-key: false
+          workspaces: |
+            projects/spare-construct/server
+            projects/kit/services
+      - name: Build the server
+        run: cargo build --locked --release -p spare-server --bins --examples
+      - name: Install TiKV, PD and RustFS
+        run: bash scripts/install-binaries.sh
+      - name: TiKV's data on a RAM disk
+        run: |
+          sudo mkdir -p /mnt/tikv-ram
+          sudo mount -t tmpfs -o size=4G,mode=0700,uid="$(id -u)",gid="$(id -g)" tmpfs /mnt/tikv-ram
+          echo "STACK_TIKV_RAMDISK=/mnt/tikv-ram" >>"$GITHUB_ENV"
+      - name: Install the test's packages and its browser
+        working-directory: projects/spare-construct/server/tests/browser
+        run: |
+          npm ci
+          npx playwright-core install --with-deps chromium
+      - name: Run each copy from the seed through the Dimensions section
+        run: |
+          sudo prlimit --pid $$ --nofile=1000000:1000000
+          export SECTION_STATES="$RUNNER_TEMP/states" BROWSER=bundled SECTION_CODE="$GITHUB_SHA default"
+          mkdir -p "$SECTION_STATES"
+          for copy in old-variant fixed-variant old-probe old-probe old-probe fixed fixed; do
+            cp "tests/browser/scratch-1530/$copy.mjs" tests/browser/two_browsers.mjs
+            bash scripts/browser-state.sh start none
+            set +e
+            (cd tests/browser && SECTIONS_RESTORED=1 STACK_KILL='pkill -9 -x spare-server' \
+              STACK_START='bash ../../scripts/start-server.sh' START_AT='Before signing in' \
+              STOP_AT='Dimensions, between two walls' timeout 900 node two_browsers.mjs) > "$RUNNER_TEMP/$copy.log" 2>&1
+            rc=$?
+            set -e
+            echo "=================== $copy: exit $rc"
+            sed -n '/Floors, from a boundary/,$p' "$RUNNER_TEMP/$copy.log" | grep -E "turned back in the server|Views, in|Dimensions, between|VARIANT|FAILED|took|Error|PASS  Anna draws|PASS  both" | cut -c1-600
+          done
