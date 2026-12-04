@@ -1,0 +1,118 @@
+# Scratch, never merged (#1538): each of the goldens crate's 26 longest tests (over 200 s in run
+# 47437497723's parts) alone on a runner, one thread, and the rest in 4 count parts of 4 threads,
+# from that run's archive (solidcore at the commit main pins).
+name: zz goldens timing 2 (scratch)
+on:
+  push:
+    branches: ['scratch/flakes-goldens-time2*']
+permissions:
+  contents: read
+  actions: read
+env:
+  RUST_TOOLCHAIN: "1.99.0"
+  RUSTUP_TOOLCHAIN: "1.99.0"
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: never
+  SOLIDCORE_REQUIRE_UPSTREAM: "1"
+  RUST_MIN_STACK: "8388608"
+  REV: 92e610edfa458e7cf63e9cb9609c3a459607f461
+  CARGO_NEXTEST_VERSION: "0.9.146"
+  HEAVY: "test(=operand_trim_rows::local_operation::local_operation_bodies_are_certified) | test(=wr495_rows::local_operation_rows_keep_mains_facts) | test(=units::blend_fillet_executive_p3::end_to_end::wr458_certificates::source_file_box_with_large_fillet_edge4) | test(=certify::trim_tolerance::fillet_executive_p3) | test(=certify::trim_tolerance::brep_mirror) | test(=units::blend_fillet_executive_p3::end_to_end::wr646_certificates::law_cube20_e0_deg3_asymmetric) | test(=units::blend_fillet_executive_p3::end_to_end::wr646_certificates::law_cube20_e7_deg3_asymmetric) | test(=units::blend_fillet_executive_p3::end_to_end::wr646_certificates::law_cube20_e0_deg2_smooth_4_2_4) | test(=certify::trim_tolerance::api_primitives) | test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::stubs4_delete_edge_bottle_e8_r0_1) | test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::stubs4_delete_edge_sphere_diff_3cylinders_e1_r0_1) | test(=units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_1_mass) | test(=units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_5_mass) | test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::stubs4_heart_all_edges_r0_1) | test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::stubs4_delete_edge_sphere_diff_3cylinders_e1_r0_5) | test(=units::blend_fillet_executive_p3::end_to_end::wr646_certificates::law_cube20_e0_deg2_smooth_g2) | test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::stubs4_delete_edge_sphere_diff_3cylinders_e4_r0_1) | test(=units::blend_fillet_executive_p3::end_to_end::wr458_certificates::stubs4_heart_all_edges_r0_1) | test(=units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_1_mass) | test(=units::primitive_api_primitives::revolve_analytic_rows::every_moved_body_is_the_exact_solid_and_covers_its_gaps) | test(=units::blend_fillet_executive_p3::end_to_end::wr458_certificates::source_file_nurb_box_all_edges) | test(=units::blend_fillet_executive_p3::two_offset_chamfer::round_definition_rows::moved_chamfer_rows_are_certified_definitions) | test(=units::surface_surface_p7::tests::wr57_moved_degen_answers_are_not_less_aligned) | test(=operand_trim_rows::fillet_p3::fillet_p3_rows_are_certified) | test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::source_file_nurb_box_all_edges) | test(=units::blend_fillet_executive_p3::end_to_end::wr646_certificates::law_box10x20x30_e0_deg2_edge_map_reversed)"
+jobs:
+  solo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        test:
+          - "operand_trim_rows::local_operation::local_operation_bodies_are_certified"
+          - "wr495_rows::local_operation_rows_keep_mains_facts"
+          - "units::blend_fillet_executive_p3::end_to_end::wr458_certificates::source_file_box_with_large_fillet_edge4"
+          - "certify::trim_tolerance::fillet_executive_p3"
+          - "certify::trim_tolerance::brep_mirror"
+          - "units::blend_fillet_executive_p3::end_to_end::wr646_certificates::law_cube20_e0_deg3_asymmetric"
+          - "units::blend_fillet_executive_p3::end_to_end::wr646_certificates::law_cube20_e7_deg3_asymmetric"
+          - "units::blend_fillet_executive_p3::end_to_end::wr646_certificates::law_cube20_e0_deg2_smooth_4_2_4"
+          - "certify::trim_tolerance::api_primitives"
+          - "units::blend_fillet_executive_p3::end_to_end::round_definition_rows::stubs4_delete_edge_bottle_e8_r0_1"
+          - "units::blend_fillet_executive_p3::end_to_end::round_definition_rows::stubs4_delete_edge_sphere_diff_3cylinders_e1_r0_1"
+          - "units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_1_mass"
+          - "units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_5_mass"
+          - "units::blend_fillet_executive_p3::end_to_end::round_definition_rows::stubs4_heart_all_edges_r0_1"
+          - "units::blend_fillet_executive_p3::end_to_end::round_definition_rows::stubs4_delete_edge_sphere_diff_3cylinders_e1_r0_5"
+          - "units::blend_fillet_executive_p3::end_to_end::wr646_certificates::law_cube20_e0_deg2_smooth_g2"
+          - "units::blend_fillet_executive_p3::end_to_end::round_definition_rows::stubs4_delete_edge_sphere_diff_3cylinders_e4_r0_1"
+          - "units::blend_fillet_executive_p3::end_to_end::wr458_certificates::stubs4_heart_all_edges_r0_1"
+          - "units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_1_mass"
+          - "units::primitive_api_primitives::revolve_analytic_rows::every_moved_body_is_the_exact_solid_and_covers_its_gaps"
+          - "units::blend_fillet_executive_p3::end_to_end::wr458_certificates::source_file_nurb_box_all_edges"
+          - "units::blend_fillet_executive_p3::two_offset_chamfer::round_definition_rows::moved_chamfer_rows_are_certified_definitions"
+          - "units::surface_surface_p7::tests::wr57_moved_degen_answers_are_not_less_aligned"
+          - "operand_trim_rows::fillet_p3::fillet_p3_rows_are_certified"
+          - "units::blend_fillet_executive_p3::end_to_end::round_definition_rows::source_file_nurb_box_all_edges"
+          - "units::blend_fillet_executive_p3::end_to_end::wr646_certificates::law_box10x20x30_e0_deg2_edge_map_reversed"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: spareware-co-op/solidcore
+          ref: ${{ env.REV }}
+          persist-credentials: false
+      - uses: ./.github/actions/upstream
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: taiki-e/install-action@c509219cf42fba86913069efd0ade2458c59337b # v2.90.1
+        with:
+          tool: nextest@${{ env.CARGO_NEXTEST_VERSION }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: goldens-archive
+          path: ${{ runner.temp }}
+          run-id: 47437497723
+          github-token: ${{ github.token }}
+      - name: Alone
+        env:
+          T: ${{ matrix.test }}
+        run: |
+          start=$(date +%s)
+          cargo nextest run --archive-file "$RUNNER_TEMP/goldens.tar.zst" --workspace-remap . --no-fail-fast --test-threads 1 -E "test(=$T)"
+          echo "Solo seconds: $(( $(date +%s) - start )) $T"
+  rest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        k: [1, 2, 3, 4]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: spareware-co-op/solidcore
+          ref: ${{ env.REV }}
+          persist-credentials: false
+      - uses: ./.github/actions/upstream
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: taiki-e/install-action@c509219cf42fba86913069efd0ade2458c59337b # v2.90.1
+        with:
+          tool: nextest@${{ env.CARGO_NEXTEST_VERSION }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: goldens-archive
+          path: ${{ runner.temp }}
+          run-id: 47437497723
+          github-token: ${{ github.token }}
+      - name: The rest, part ${{ matrix.k }} of 4
+        run: |
+          start=$(date +%s)
+          cargo nextest run --archive-file "$RUNNER_TEMP/goldens.tar.zst" --workspace-remap . --no-fail-fast --partition count:${{ matrix.k }}/4 -E "not ($HEAVY)" 2>&1 | tee "$RUNNER_TEMP/run.log"
+          echo "Rest seconds: $(( $(date +%s) - start ))"
+          grep -E '^ +(PASS|FAIL)' "$RUNNER_TEMP/run.log" | sed 's/^ *//' | sort -t'[' -k2 -rn | head -15
