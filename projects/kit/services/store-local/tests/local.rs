@@ -63,6 +63,9 @@ fn tamper(path: &Path, change: impl FnOnce(&WriteTransaction)) {
     write.commit().unwrap();
 }
 
+/// A change written straight into the file, as `tamper` makes it.
+type Change = fn(&WriteTransaction);
+
 /// The rows of the file's `meta` table, read straight from the database.
 fn meta(path: &Path) -> Vec<(String, u64)> {
     let db = Database::create(path).unwrap();
@@ -206,7 +209,7 @@ async fn a_file_that_has_lost_its_layout_version_is_damaged() {
 /// which part: its commit number, its version (one that never was), or any of its tables.
 #[tokio::test]
 async fn a_file_missing_part_of_its_layout_is_damaged() {
-    let cases: [(&str, fn(&WriteTransaction)); 6] = [
+    let cases: [(&str, Change); 6] = [
         ("no commit number", |write| {
             write.open_table(META).unwrap().remove("commit").unwrap();
         }),
