@@ -50,6 +50,7 @@
     reason = "whole numbers of any size cannot overflow, and every divisor here is above zero"
 )]
 
+use crate::exact::Frac;
 use num_bigint::BigInt;
 use std::sync::OnceLock;
 
@@ -279,6 +280,46 @@ pub fn point_at_radians(centre: [i64; 2], radius: i64, theta: &BigInt) -> Option
     let x = nearest(&(big(radius) * cos))?;
     let y = nearest(&(big(radius) * sin))?;
     Some([cx.checked_add(x)?, cy.checked_add(y)?])
+}
+
+/// The point `from` (whole steps) plus the vector `v` (whole steps, each part under 2^42 in size)
+/// turned anticlockwise by `units` angle units, each part a fraction of steps, not rounded (a
+/// caller rounds it once, to what it shows), and whether that is the true point.
+///
+/// A whole number of quarter turns is exact: the parts are swapped and their signs changed; so is
+/// the zero vector at any angle. Any other angle, a whole number of angle units and so a rational
+/// number of degrees, has an irrational sine or cosine (Niven's theorem, as in the module header),
+/// and then a vector that is not zero cannot turn to two rational parts: if it did, the sine and
+/// cosine would be rational, each being a ratio of the whole-number dot and cross products of the
+/// vector and its turned self. Each part of the turn is then `x cos - y sin` and `x sin + y cos`
+/// with the sine and cosine of the module header, each within 2^13 of the last of [`WORK`] bits,
+/// so the sum is within `2^43 x 2^-115 = 2^-72` of a step of the true one, and so is the point.
+/// `None` in fact never: the turn is taken within one full turn and not below zero, which
+/// [`radians_of`] always answers.
+#[must_use]
+pub fn turned(from: [i64; 2], v: [i64; 2], units: i64) -> Option<([Frac; 2], bool)> {
+    let [x, y] = v.map(big);
+    let [fx, fy] = from.map(big);
+    let turned = units.rem_euclid(FULL_TURN);
+    let quarter = HALF_TURN / 2;
+    let whole = |value: BigInt| Frac::from_integer(value);
+    if v == [0, 0] {
+        return Some(([whole(fx), whole(fy)], true));
+    }
+    if turned % quarter == 0 {
+        let [along, across] = match turned / quarter {
+            0 => [x, y],
+            1 => [-y, x],
+            2 => [-x, -y],
+            _ => [y, -x],
+        };
+        return Some(([whole(fx + along), whole(fy + across)], true));
+    }
+    let (sin, cos) = sin_cos(&radians_of(turned)?);
+    let fixed = |part: BigInt| Frac::new(part, one());
+    let along = fixed(&x * &cos - &y * &sin) + whole(fx);
+    let across = fixed(x * sin + y * cos) + whole(fy);
+    Some(([along, across], false))
 }
 
 /// The length of an arc of `radius` steps sweeping `units` angle units, both not below zero, the
