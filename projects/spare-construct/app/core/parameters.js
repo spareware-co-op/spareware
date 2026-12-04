@@ -24,8 +24,9 @@ function hasShape(record) {
   // A schedule, its placement on a sheet, a sheet, a viewport, a dimension, a dimension style, an
   // area scheme, a text note and a text style are records with no shape too: the plan draws none of
   // them as an element (a dimension and a note are drawn by their own blocks), nor a detail item
-  // (every kind of it begins `detail.`: the server draws it over its view).
-  return !['type', 'parameters', 'level', 'view', 'family.recipe', 'schedule', 'schedule-placement', 'sheet', 'viewport', 'dimension', 'dimension.style', 'area_scheme', 'text-note', 'text-style'].includes(record.kind) && !record.kind.startsWith('detail.');
+  // (every kind of it begins `detail.`: the server draws it over its view), nor a spot or the
+  // survey point (every kind of them begins `spot.`: tools/annotate/spot.js draws a spot).
+  return !['type', 'parameters', 'level', 'view', 'family.recipe', 'schedule', 'schedule-placement', 'sheet', 'viewport', 'dimension', 'dimension.style', 'area_scheme', 'text-note', 'text-style'].includes(record.kind) && !record.kind.startsWith('detail.') && !record.kind.startsWith('spot.');
 }
 C.params = null; // { key, view } of the selected element
 C.paramsEpoch = 0; // goes up when a type or a parameter changes

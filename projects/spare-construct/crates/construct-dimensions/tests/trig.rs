@@ -12,7 +12,10 @@
     reason = "test code; the rules are for the crate's own code"
 )]
 
-use construct_dimensions::trig::{FULL_TURN, HALF_TURN, arc_length, between, point_at};
+use construct_dimensions::nearest;
+use construct_dimensions::trig::{FULL_TURN, HALF_TURN, arc_length, between, point_at, turned};
+use construct_params::Ratio;
+use num_bigint::BigInt;
 
 const STEPS_PER_MM: i64 = 6_400;
 const UNITS_PER_DEGREE: i64 = 9_000_000;
@@ -142,5 +145,73 @@ fn a_point_on_a_circle_is_the_nearest_step() {
     assert_eq!(
         point_at([0, 0], r(7_000), 478_170_921),
         Some([26_880_000, 35_840_000])
+    );
+}
+
+/// A fraction of whole numbers of any size, as the crate's exact values are.
+type Frac = Ratio<BigInt>;
+
+fn whole(value: i64) -> Frac {
+    Frac::from_integer(BigInt::from(value))
+}
+
+/// A value given to 30 decimal places, as a fraction.
+fn decimal(digits: &str) -> Frac {
+    Frac::new(digits.parse().unwrap(), BigInt::from(10).pow(30))
+}
+
+/// Whether `worked` is within 2^-72 of a step of `true_value`: the bound `turned` gives.
+fn within_bound(worked: &Frac, true_value: &Frac) -> bool {
+    let bound = Frac::new(BigInt::from(1), BigInt::from(1) << 72);
+    worked > &(true_value - &bound) && worked < &(true_value + &bound)
+}
+
+#[test]
+fn a_turned_point_is_worked_to_its_bound_and_says_whether_it_is_true() {
+    // (3000, 4000) steps turned 30 degrees: (3000 cos 30 - 4000 sin 30, 3000 sin 30 + 4000 cos 30)
+    // = (598.0762..., 4964.1016...), 0.08 and 0.10 of a step past a whole one: far from a half.
+    // The true values to 30 places (what is beyond them is under one of the last): within 2^-72
+    // of each, and the nearest steps 598 and 4964.
+    let (along, across) = (
+        decimal("598076211353315940291169512258809"),
+        decimal("4964101615137754587054892683011745"),
+    );
+    let ([x, y], exact) = turned([0, 0], [3000, 4000], 30 * UNITS_PER_DEGREE).unwrap();
+    assert!(!exact);
+    assert!(within_bound(&x, &along), "{x}");
+    assert!(within_bound(&y, &across), "{y}");
+    assert_eq!((nearest(&x), nearest(&y)), (Some(598), Some(4964)));
+    // From (100, -100): the same turn, added there.
+    let ([x, y], _) = turned([100, -100], [3000, 4000], 30 * UNITS_PER_DEGREE).unwrap();
+    assert!(within_bound(&x, &(along + whole(100))), "{x}");
+    assert!(within_bound(&y, &(across - whole(100))), "{y}");
+    // (-3000, 4000): (-4598.0762..., 1964.1016...).
+    let ([x, y], exact) = turned([0, 0], [-3000, 4000], 30 * UNITS_PER_DEGREE).unwrap();
+    assert!(!exact);
+    let (along, across) = (
+        decimal("-4598076211353315940291169512258809"),
+        decimal("1964101615137754587054892683011745"),
+    );
+    assert!(within_bound(&x, &along), "{x}");
+    assert!(within_bound(&y, &across), "{y}");
+    // No turn, a half turn, a quarter turn back, and a whole turn and a quarter: exact, from
+    // (10, -20).
+    let exactly = |to: [i64; 2]| Some(([whole(to[0]), whole(to[1])], true));
+    for (units, to) in [
+        (0, [3010, 3980]),
+        (HALF_TURN, [-2990, -4020]),
+        (-90 * UNITS_PER_DEGREE, [4010, -3020]),
+        (FULL_TURN + 90 * UNITS_PER_DEGREE, [-3990, 2980]),
+    ] {
+        assert_eq!(
+            turned([10, -20], [3000, 4000], units),
+            exactly(to),
+            "{units}"
+        );
+    }
+    // The zero vector at any angle: the point it starts from.
+    assert_eq!(
+        turned([7, 8], [0, 0], 30 * UNITS_PER_DEGREE),
+        exactly([7, 8])
     );
 }
