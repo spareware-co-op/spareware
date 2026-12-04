@@ -914,7 +914,7 @@ async fn every_spot_command_refuses_what_it_cannot_do_by_name() {
         (
             "spot.survey",
             json!({ "at": p("0", "0"), "north": "0", "east": "0", "angle": "1 m" }),
-            "Survey angle takes an angle",
+            "Survey angle takes an angle, and \"m\" is a unit of a length",
         ),
     ];
     let before = stack.rows("piece").await;

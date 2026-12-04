@@ -602,7 +602,7 @@ const SURVEY_ROW: &str = concat!(
     r#"{"id":"survey-point","document":"DOC-1","kind":"spot.survey","name":"Survey point","level":0,"#,
     r#""placement":{"x":0,"y":0,"z":0},"#,
     r#""recipe":{"owner":"construct","schema":1,"op":"spot.survey","op_version":1,"args":{}},"#,
-    r#""props":{"@category":"5400","@survey.angle":"angle:270000000","@survey.east":"length:q0:12800","#,
+    r#""props":{"@category":"5400","@survey.angle":"angle:2430000000","@survey.east":"length:q0:12800","#,
     r#""@survey.north":"length:q0:-6400","@survey.x":"length:q0:0","@survey.y":"length:q0:64000"},"#,
     r#""references":[]}"#
 );
