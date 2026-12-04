@@ -10,10 +10,13 @@
 //! plan and, for an elevation, the level it is read from. What it reads is never stored:
 //! [`listing`] works it out from the host's top face, the level and the survey point at the log's
 //! head, every time it is asked. The host's top stands where the drawing puts its body: its base's
-//! height and its placement's own lift. A host or a level that was deleted, or a point no longer
-//! over the host, is reported by name as a warning: an elevation then shows no value; a coordinate
-//! keeps its north and east, which its point in plan still gives truly, and carries the warning. A
-//! view that hides the spot dimensions category lists none, as it draws no spot slope.
+//! height and its placement's own lift. A floor's openings and the shafts through it are holes in
+//! its top; sloped glazing is read on the face it is laid on. A host or a level that was deleted,
+//! or a point no longer over the host, is reported by name as a warning: an elevation then shows no
+//! value; a coordinate keeps its north and east, which its point in plan still gives truly, and
+//! carries the warning. In a section or an elevation a spot with no height there is still listed
+//! at its place across the drawing. A view that hides the spot dimensions category lists none, as
+//! it draws no spot slope.
 //!
 //! | Command | Arguments | What it writes |
 //! | --- | --- | --- |
@@ -31,38 +34,43 @@
 //! plan's `+y`. Typed lengths and angles are read with construct-params' metric display settings
 //! (`5000`, `1.2 m`, `30°`).
 //!
-//! Refused by name: a view that is not there, or is not a plan, a section or an elevation; a
-//! section or elevation whose line is not along a grid axis (as its drawing is); an ID that is
-//! taken; a kind that is neither; a host that is not there or is not a floor, a roof or a stair, or
-//! cannot be read now (with the reason); a point over no part of the host, or no part of it along
-//! the view's way from `across`, or `across` beyond the ends of the view's line; an `at` in a
-//! section or an `across` in a plan; a level that is not there; a level for a spot coordinate;
-//! deleting a view that holds spots ([`held_refusal`]), and a `view.set` that would leave a view
-//! unable to hold the spots it holds, naming them. An undo that would leave a spot it touched (one
-//! it wrote, or one in a view it wrote or took away) in a view that is not there or cannot hold one
-//! is turned back ([`undo_rules`]).
+//! Refused by name: an argument the command does not read; a view that is not there, or is not a
+//! plan, a section or an elevation; a section or elevation whose line is not along a grid axis (as
+//! its drawing is); an ID that is taken, or is the survey point's; a kind that is neither; a host
+//! that is not there or is not a floor, a roof or a stair, or cannot be read now (with the reason);
+//! a point over no part of the host, or no part of it along the view's way from `across`, or
+//! `across` beyond the ends of the view's line; an `at` in a section or an `across` in a plan; a
+//! level that is not there; a level for a spot coordinate; a survey point over a record of another
+//! kind that holds its ID; deleting a view that holds spots ([`held_refusal`]), and a `view.set`,
+//! `view.line.move` or `view.line.flip` that would leave a view unable to hold the spots it holds,
+//! or not seeing them (behind its line, past an end of it or beyond its depth), naming them. An
+//! undo that would leave a spot it touched (one it wrote, or one in a view it wrote or took away)
+//! in a view that is not there, cannot hold one or does not see it is turned back
+//! ([`undo_rules`]).
 //!
 //! The generic commands do not go behind these ([`generic_rules`]): `element.create` of a spot or
-//! the survey point and `element.set`, `element.move` or `element.delete` of one are refused,
-//! naming the command to use. Deleting a host or a level a spot reads is not refused: the spot
-//! says so.
+//! the survey point, or of anything with the survey point's ID, and `element.set`, `element.move`
+//! or `element.delete` of one are refused, naming the command to use. Deleting a host or a level a
+//! spot reads is not refused: the spot says so.
 //!
 //! Not here, with their places kept: a spot on the site (job 14.16, when the site has a host to
 //! stand on: one more arm of [`top_of`]); the project base point (a coordinate reads from the
 //! survey point only); the vertical datum NZVD2016 a spot elevation will also read from
 //! (CON-A2-F3-P4: the survey point's height on it); a spot that moves with its host (a spot keeps
-//! its point in plan; a host moved from under it is reported); spot dimension styles (the value is
+//! its point in plan; a host moved from under it is reported); the tops of sloped glazing's panels
+//! and mullions (a spot reads the face they stand on); spot dimension styles (the value is
 //! shown in the project's units); schedule fields for spots; the spots' warnings in the project's
 //! warnings view (they are in the listing); and, in a section, the mark checked against the cut of
 //! its floor (a section's drawing does not draw floors yet).
 
 use crate::cloud::elements::{ElementTool, write_record};
 use crate::cloud::tool::Tool;
-use crate::cloud::views::{self, ViewTool, as_set, look_in};
+use crate::cloud::views::{self, ViewTool, as_changed, look_in};
 use construct_categories::SPOT_DIMENSIONS;
+use construct_curtain::is_glazing_type;
 use construct_dimensions::{
-    Base, DimensionError, Heading, Heights, Patch, Reading, SURVEY_KIND, Spot, SpotKind, Spots,
-    SurveyPoint, Top, is_spot_record, survey_id,
+    Base, DimensionError, Heading, Heights, Patch, Reading, SURVEY_ID, SURVEY_KIND, Spot, SpotKind,
+    Spots, SurveyPoint, Top, is_spot_record, survey_id,
 };
 use construct_grids::Point;
 use construct_model::element::Element;
@@ -70,7 +78,7 @@ use construct_model::geometry::Recipe;
 use construct_params::{Angle, Definition, Holder, Kind, Length, Units, Value};
 use construct_regen::levels::{level_at, placed};
 use construct_regen::parameters::{self as records, At};
-use construct_roofs::{is_roof, layers_of, roof_of, shape as roof_shape};
+use construct_roofs::{bottom_shape, is_roof, layers_of, roof_of, shape as roof_shape};
 use construct_slabs::{Ring, is_floor, shape_of};
 use construct_stairs::{Solid, is_stair, shape as stair_shape};
 use construct_views::{CutLine, Edge, Side, View, Views};
@@ -376,20 +384,71 @@ fn placed_at(frame: Frame, args: &Args, top: &Top, host: &Id) -> Result<Point, S
     }
 }
 
+/// The place of the point `at` across a section's or an elevation's drawing, its x; `None` in a
+/// plan.
+fn across_in(frame: Frame, at: Point) -> Option<Length> {
+    match frame {
+        Frame::Plan => None,
+        Frame::Cut { right, .. } => {
+            dot(right, [at.x.steps(), at.y.steps()]).map(Length::from_steps)
+        }
+    }
+}
+
 /// Where the spot is drawn in the view: its point in a plan; its place across a section's or an
 /// elevation's drawing and its height there (none when it has no height to stand at).
 fn place_in(frame: Frame, at: Point, height: Option<Length>) -> Option<PointView> {
     match frame {
         Frame::Plan => Some(point_view(at)),
-        Frame::Cut { right, .. } => {
-            let x = dot(right, [at.x.steps(), at.y.steps()])?;
-            Some(PointView {
-                x: stored(Length::from_steps(x)),
-                y: stored(height?),
-            })
-        }
+        Frame::Cut { .. } => Some(PointView {
+            x: stored(across_in(frame, at)?),
+            y: stored(height?),
+        }),
     }
 }
+
+/// Whether the view sees the point `at`: in a plan, anywhere; in a section or an elevation, between
+/// the ends of its line and on it or beyond it the way it looks, as far as it sees (where
+/// [`placed_at`] stands a spot).
+fn in_sight(frame: Frame, at: Point) -> bool {
+    let Frame::Cut {
+        from,
+        along,
+        length: run,
+        look,
+        far,
+        ..
+    } = frame
+    else {
+        return true;
+    };
+    let gap = [
+        at.x.steps().checked_sub(from[0]),
+        at.y.steps().checked_sub(from[1]),
+    ];
+    let [Some(gx), Some(gy)] = gap else {
+        return false;
+    };
+    let (Some(t), Some(d)) = (dot(along.step(), [gx, gy]), dot(look.step(), [gx, gy])) else {
+        return false;
+    };
+    (0..=run).contains(&t) && (0..=far).contains(&d)
+}
+
+/// What a section or an elevation would not see of the spots it holds, in words, after its line
+/// or its depth is changed to `frame`: they would stand behind its line, past an end of it or
+/// beyond its depth. `None` when it would see them all.
+fn unseen(frame: Frame, held: &[&Spot]) -> Option<String> {
+    let out: Vec<String> = held
+        .iter()
+        .filter(|spot| !in_sight(frame, spot.at()))
+        .map(|spot| spot.id().to_string())
+        .collect();
+    (!out.is_empty()).then(|| out.join(", "))
+}
+
+/// Where a spot is out of a view's sight, in words.
+const OUT_OF_SIGHT: &str = "behind its line, past an end of it or beyond its depth";
 
 // ---------------------------------------------------------------------------------------------
 // The top faces spots stand on, as the records hold them.
@@ -433,27 +492,47 @@ fn pieces_patches<'a>(
     Ok(found)
 }
 
-/// A floor's top face, from its tied height: level, sloped by its arrow, or shape-edited.
-fn floor_patches(record: &Element) -> Result<Vec<Patch>, String> {
+/// `corners` moved by `shift`; `None` past 64 bits.
+fn moved(corners: &[[i64; 2]], shift: [i64; 2]) -> Option<Vec<[i64; 2]>> {
+    corners
+        .iter()
+        .map(|p| Some([p[0].checked_add(shift[0])?, p[1].checked_add(shift[1])?]))
+        .collect()
+}
+
+/// A floor's top face, from its tied height: level, sloped by its arrow, or shape-edited; with
+/// `cuts`, the outlines that cut it in its own frame (its openings and the shafts through it,
+/// [`crate::cloud::openings::floor_cuts`]), as holes in every piece.
+fn floor_patches(record: &Element, cuts: &[Vec<[i64; 2]>]) -> Result<Vec<Patch>, String> {
     let shift = shift_of(record)?;
     let shape = shape_of(&record.recipe).map_err(|e| e.to_string())?;
+    let cuts: Vec<Vec<[i64; 2]>> = cuts
+        .iter()
+        .map(|cut| moved(cut, shift))
+        .collect::<Option<_>>()
+        .ok_or_else(|| "an opening or a shaft through it is too far from the origin".to_owned())?;
     if let Some(top) = shape.top() {
-        return pieces_patches(top.faces().iter().map(|f| f.corners.as_slice()), shift);
+        return pieces_patches(top.faces().iter().map(|f| f.corners.as_slice()), shift)?
+            .into_iter()
+            .map(|patch| patch.cut_by(&cuts).map_err(|e| words(&e)))
+            .collect();
     }
     let boundary = shape.boundary();
     let far = || "its boundary is too far from the origin".to_owned();
     let ring = |ring: Ring| -> Option<Vec<[i64; 2]>> {
-        boundary
+        let corners: Vec<[i64; 2]> = boundary
             .corners(ring)?
             .into_iter()
-            .map(|(_, p)| Some([p.x.checked_add(shift[0])?, p.y.checked_add(shift[1])?]))
-            .collect()
+            .map(|(_, p)| [p.x, p.y])
+            .collect();
+        moved(&corners, shift)
     };
     let outer = ring(Ring::Outer).ok_or_else(far)?;
-    let holes: Vec<Vec<[i64; 2]>> = (0..boundary.holes().len())
+    let mut holes: Vec<Vec<[i64; 2]>> = (0..boundary.holes().len())
         .map(|i| ring(Ring::Hole(i)))
         .collect::<Option<_>>()
         .ok_or_else(far)?;
+    holes.extend(cuts);
     let patch = match shape.slope() {
         None => Patch::level(outer, holes, 0),
         Some(arrow) => {
@@ -486,7 +565,9 @@ fn floor_patches(record: &Element) -> Result<Vec<Patch>, String> {
 }
 
 /// A roof's top face, from its base: a shape-edited flat roof's triangles, or every flat piece of
-/// every plane.
+/// every plane. Sloped glazing (a roof of a sloped glazing type, which has no layers) is read on
+/// the face its grid is laid on (construct-roofs' bottom face, which its panels and mullions stand
+/// on).
 async fn roof_patches<R: Reader>(
     reader: &mut R,
     project: &Id,
@@ -510,8 +591,12 @@ async fn roof_patches<R: Reader>(
         Ok(ty) => ty,
         Err(why) => return Ok(Err(why)),
     };
-    let built = layers_of(&ty)
-        .and_then(|layers| roof_of(&record.recipe).and_then(|roof| roof_shape(&roof, &layers)));
+    let built = if is_glazing_type(&ty) {
+        roof_of(&record.recipe).and_then(|roof| bottom_shape(&roof))
+    } else {
+        layers_of(&ty)
+            .and_then(|layers| roof_of(&record.recipe).and_then(|roof| roof_shape(&roof, &layers)))
+    };
     let shape = match built {
         Ok(shape) => shape,
         Err(e) => return Ok(Err(e.to_string())),
@@ -607,7 +692,8 @@ pub async fn top_of<R: Reader>(
         )));
     };
     let patches = if is_floor(&record) {
-        floor_patches(&record)
+        let cuts = crate::cloud::openings::floor_cuts(reader, project, document, &record).await?;
+        floor_patches(&record, &cuts)
     } else if is_roof(&record) {
         roof_patches(reader, project, document, &record).await?
     } else if is_stair(&record) {
@@ -843,12 +929,21 @@ pub struct SpotView {
     /// across the drawing (x) and its height (y). `None` in a section or an elevation when its
     /// host has no height there.
     pub place: Option<PointView>,
+    /// In a section or an elevation, its place across the drawing, a stored length, whether its
+    /// host has a height there or not (a page draws a spot with no height there, on the project's
+    /// zero, so it can be picked and deleted); `None` in a plan.
+    pub across: Option<String>,
     /// The height of its host's top there, above the project's zero, a stored length.
     pub height: Option<String>,
-    /// What it shows, in the person's units: `+3150 mm`, or `N 1000 mm` and `E 2000 mm`. Empty
-    /// when it has no value (the warnings say why).
+    /// What it shows, in the person's units: `+3150 mm`, or `N 1000 mm` and `E 2000 mm`, the value
+    /// rounded once to the places the units show. Empty when it has no value (the warnings say
+    /// why).
     pub text: Vec<String>,
-    /// Whether what it shows is the true value (else the nearest step to it).
+    /// Whether the value it shows is a whole number of steps: an elevation's height, or a
+    /// coordinate's north and east (true north a whole number of quarter turns from the plan's
+    /// `+y`). When it is not, an elevation's `height` is the nearest step to it, and a coordinate's
+    /// north and east are worked out to within 2^-72 of a step. Either way `text` is the value
+    /// rounded once to the units' places.
     pub exact: bool,
     /// What it cannot read, each by name: an elevation then has no value; a coordinate keeps its
     /// north and east and carries these. A page shows them whenever there are any.
@@ -893,6 +988,7 @@ fn spot_view(
         },
         at: point_view(spot.at()),
         place: place_in(frame, spot.at(), height),
+        across: across_in(frame, spot.at()).map(stored),
         height: height.map(stored),
         text: reading.text(units).map_err(|e| words(&e))?,
         exact: reading.exact(),
@@ -1067,6 +1163,9 @@ pub async fn apply<T: Txn>(
         Ok(args) => args,
         Err(e) => return Ok(Err(format!("That edit isn't valid: {e}"))),
     };
+    if let Err(refusal) = alone(&args, &edit.cmd) {
+        return Ok(Err(refusal));
+    }
     let mut run = Run {
         txn,
         project,
@@ -1087,6 +1186,37 @@ pub async fn apply<T: Txn>(
         "spot.survey" => survey(&mut run, &world, &args).await,
         other => Ok(Err(format!("Unknown command {other}."))),
     }
+}
+
+/// Refuses every argument of `args` the command `cmd` does not read, naming it (as the view
+/// commands do): one it would drop would leave a person believing it was made.
+fn alone(args: &Args, cmd: &str) -> Result<(), String> {
+    let read: &[&str] = match cmd {
+        "spot.create" => &["spot", "kind", "view", "host", "at", "across", "level"],
+        "spot.move" => &["spot", "at", "across"],
+        "spot.level" => &["spot", "level"],
+        "spot.delete" => &["spot"],
+        "spot.survey" => &["at", "north", "east", "angle"],
+        _ => return Ok(()),
+    };
+    let given = [
+        ("spot", args.spot.is_some()),
+        ("kind", args.kind.is_some()),
+        ("view", args.view.is_some()),
+        ("host", args.host.is_some()),
+        ("at", args.at.is_some()),
+        ("across", args.across.is_some()),
+        ("level", args.level.is_some()),
+        ("north", args.north.is_some()),
+        ("east", args.east.is_some()),
+        ("angle", args.angle.is_some()),
+    ];
+    for (key, there) in given {
+        if there && !read.contains(&key) {
+            return Err(format!("{cmd} takes no {key}."));
+        }
+    }
+    Ok(())
 }
 
 fn found<'a>(world: &'a World, args: &Args) -> Result<&'a Spot, String> {
@@ -1125,6 +1255,7 @@ async fn base_of<T: Txn>(
 async fn create<T: Txn>(run: &mut Run<'_, T>, world: &World, args: &Args) -> Answer {
     let asked = (|| {
         let id = need(args.spot.clone(), "a spot (the new ID)")?;
+        kept_for_survey(&id)?;
         if world.record(&id).is_some() {
             return Err("That element already exists.".to_owned());
         }
@@ -1254,6 +1385,10 @@ async fn survey<T: Txn>(run: &mut Run<'_, T>, world: &World, args: &Args) -> Ans
         Err(refusal) => return Ok(Err(refusal)),
     };
     match world.record(&record.id) {
+        Some((_, before)) if before.kind != SURVEY_KIND => Ok(Err(format!(
+            "The ID {} is the survey point's, but a {} holds it: delete that first.",
+            record.id, before.kind
+        ))),
         Some((hash, before)) => {
             if *before == record {
                 return Ok(Ok(Applied::default()));
@@ -1263,6 +1398,17 @@ async fn survey<T: Txn>(run: &mut Run<'_, T>, world: &World, args: &Args) -> Ans
         }
         None => run.write(Write::Put(Box::new(record), None)).await,
     }
+}
+
+/// Refuses `id` when it is the survey point's: no other piece may take it, or the survey point
+/// could not be set ([`survey`] refuses to write over one that has).
+fn kept_for_survey(id: &Id) -> Result<(), String> {
+    if id.as_str() == SURVEY_ID {
+        return Err(format!(
+            "The ID {SURVEY_ID} is kept for the survey point (spot.survey)."
+        ));
+    }
+    Ok(())
 }
 
 /// Why a view cannot be deleted: it holds spots. `None` when it holds none (or no spot record
@@ -1298,14 +1444,15 @@ struct GenericArgs {
     recipe: Option<Recipe>,
 }
 
-/// Why a `view.set` cannot be made: the view holds spots, and as the command would leave it, it
-/// could not hold them (a section's or an elevation's line turned off the grid's axes), naming
-/// them. `None` when it holds none, when it could still hold them, or when the command is the view
-/// command's own to refuse.
+/// Why a `view.set`, `view.line.move` or `view.line.flip` cannot be made: the view holds spots,
+/// and as the command would leave it, it could not hold them (a section's or an elevation's line
+/// turned off the grid's axes) or would not see some of them (they would stand behind its line,
+/// past an end of it or beyond its depth), naming them. `None` when it holds none, when it could
+/// still hold and see them, or when the command is the view command's own to refuse.
 ///
 /// # Errors
 /// A [`StoreError`] when the store fails.
-async fn set_refusal<R: Reader>(
+async fn changed_refusal<R: Reader>(
     reader: &mut R,
     project: &Id,
     edit: &Edit,
@@ -1320,18 +1467,26 @@ async fn set_refusal<R: Reader>(
     let Some(view) = world.views.get(&id).filter(|_| !held.is_empty()) else {
         return Ok(None);
     };
-    let Ok(after) = as_set(&edit.args, view.clone()) else {
+    let Some(Ok(after)) = as_changed(&edit.cmd, &edit.args, view.clone()) else {
         return Ok(None);
     };
-    let Err(why) = frame_in(&after) else {
-        return Ok(None);
+    let frame = match frame_in(&after) {
+        Ok(frame) => frame,
+        Err(why) => {
+            let names: Vec<String> = held.iter().map(|spot| spot.id().to_string()).collect();
+            return Ok(Some(format!(
+                "The view {id} holds the spots {}, which it could not hold after this: {why} \
+                 Delete them with spot.delete first.",
+                names.join(", ")
+            )));
+        }
     };
-    let names: Vec<String> = held.iter().map(|spot| spot.id().to_string()).collect();
-    Ok(Some(format!(
-        "The view {id} holds the spots {}, which it could not hold after this: {why} Delete them \
-         with spot.delete first.",
-        names.join(", ")
-    )))
+    Ok(unseen(frame, &held).map(|names| {
+        format!(
+            "The view {id} holds the spots {names}, which it would not see after this: they \
+             would stand {OUT_OF_SIGHT}. Delete them with spot.delete first."
+        )
+    }))
 }
 
 /// The part of `view.delete` and `view.set` the rules below read.
@@ -1346,10 +1501,11 @@ fn is_spot_kind(kind: &str) -> bool {
 }
 
 /// The generic commands do not go behind the spot commands: `element.create` of a spot or the
-/// survey point and `element.set`, `element.move` or `element.delete` of one are refused, naming
-/// the commands to use; `view.delete` of a view that holds spots is refused ([`held_refusal`]), and
-/// so is a `view.set` that would leave a view unable to hold the spots it holds, naming them.
-/// Anything else is left to the command.
+/// survey point, or of anything with the survey point's ID, and `element.set`, `element.move` or
+/// `element.delete` of one are refused, naming the commands to use; `view.delete` of a view that
+/// holds spots is refused ([`held_refusal`]), and so is a `view.set`, `view.line.move` or
+/// `view.line.flip` that would leave a view unable to hold the spots it holds, or not seeing them,
+/// naming them. Anything else is left to the command.
 ///
 /// # Errors
 ///
@@ -1359,8 +1515,11 @@ pub async fn generic_rules<T: Txn>(
     project: &Id,
     edit: &Edit,
 ) -> Result<Result<(), String>, StoreError> {
-    if edit.cmd == "view.set" {
-        let refused = set_refusal(txn, project, edit).await?;
+    if matches!(
+        edit.cmd.as_str(),
+        "view.set" | "view.line.move" | "view.line.flip"
+    ) {
+        let refused = changed_refusal(txn, project, edit).await?;
         return Ok(refused.map_or(Ok(()), Err));
     }
     if edit.cmd == "view.delete" {
@@ -1382,6 +1541,7 @@ pub async fn generic_rules<T: Txn>(
     let made = || format!("A spot is made: use spot.create or spot.survey. {BY_SPOT_COMMANDS}");
     Ok(match edit.cmd.as_str() {
         "element.create" if by_recipe || by_kind => Err(made()),
+        "element.create" => args.element.as_ref().map_or(Ok(()), kept_for_survey),
         "element.set" | "element.move" | "element.delete" => {
             let Some(id) = &args.element else {
                 return Ok(Ok(()));
@@ -1402,9 +1562,9 @@ pub async fn generic_rules<T: Txn>(
 }
 
 /// Whether the spots an undo touched still stand: every record reads, and each spot it wrote and
-/// each spot in a view it wrote or took away is in a view that is there and can hold it. Spots the
-/// undo did not touch are not its to answer for, so an undo of anything else is never turned back
-/// by them.
+/// each spot in a view it wrote or took away is in a view that is there, can hold it and sees it.
+/// Spots the undo did not touch are not its to answer for, so an undo of anything else is never
+/// turned back by them.
 ///
 /// # Errors
 /// A store error; the inner error names what would not stand.
@@ -1435,11 +1595,20 @@ pub async fn undo_rules<T: Txn>(
         .into_iter()
         .filter(|spot| touched.contains(spot.id()) || touched.contains(spot.view()));
     for spot in checked {
-        if let Err(why) = frame_of(&world.views, spot.view()) {
-            return Ok(Err(format!(
-                "the spot {} would be left in a view that cannot hold it: {why}",
-                spot.id()
-            )));
+        match frame_of(&world.views, spot.view()) {
+            Err(why) => {
+                return Ok(Err(format!(
+                    "the spot {} would be left in a view that cannot hold it: {why}",
+                    spot.id()
+                )));
+            }
+            Ok(frame) if !in_sight(frame, spot.at()) => {
+                return Ok(Err(format!(
+                    "the spot {} would be left where its view does not see it: {OUT_OF_SIGHT}",
+                    spot.id()
+                )));
+            }
+            Ok(_) => {}
         }
     }
     Ok(Ok(()))
@@ -1560,9 +1729,16 @@ mod tests {
                             y: stored(mm(7)),
                         })
                     );
+                    // With no height there, it has no place, but its place across is known.
+                    assert_eq!(place_in(frame, at, None), None);
+                    assert_eq!(across_in(frame, at), Some(Length::from_steps(x)));
+                    assert!(in_sight(frame, at));
                 }
             }
         }
+        let point = Point::new(mm(1), mm(2));
+        assert_eq!(place_in(Frame::Plan, point, None), Some(point_view(point)));
+        assert_eq!(across_in(Frame::Plan, point), None);
         let slanted = CutLine::new(cut_point(0, 0), cut_point(10, 10), Side::Left, mm(4)).unwrap();
         assert_eq!(
             cut_frame("elevation", &slanted).err(),
@@ -1571,5 +1747,43 @@ mod tests {
                     .to_owned()
             )
         );
+    }
+
+    /// What a section sees: from one end of its line to the other, on the line and beyond it the
+    /// way it looks, as far as it sees; not behind it, past an end or beyond its depth, nor a
+    /// point too far from it to work out. A plan sees everything.
+    #[test]
+    fn a_section_sees_between_its_ends_from_its_line_to_its_depth() {
+        let at = |x: i64, y: i64| Point::new(Length::from_steps(x), Length::from_steps(y));
+        // Along +x from (1 mm, 0) to (11 mm, 0), looking left of it: toward +y.
+        let line = CutLine::new(cut_point(1, 0), cut_point(11, 0), Side::Left, mm(4)).unwrap();
+        let frame = cut_frame("section", &line).unwrap();
+        // In steps: the line runs from 6400 to 70 400, and sees 25 600 on.
+        let cases = [
+            (6400, 0, true),
+            (70_400, 0, true),
+            (6400, 25_600, true),
+            (70_400, 25_600, true),
+            (6405, 3, true),
+            (6399, 0, false),
+            (70_401, 0, false),
+            (6400, -1, false),
+            (6400, 25_601, false),
+            // Its gap from the line's start does not fit 64 bits.
+            (i64::MIN, 0, false),
+        ];
+        for (x, y, seen) in cases {
+            assert_eq!(in_sight(frame, at(x, y)), seen, "{x} {y}");
+        }
+        // Along -x from (11 mm, 0), looking toward -y: a point whose gap fits 64 bits but whose
+        // distance along the line does not.
+        let back = CutLine::new(cut_point(11, 0), cut_point(1, 0), Side::Left, mm(4)).unwrap();
+        let back = cut_frame("section", &back).unwrap();
+        assert!(!in_sight(
+            back,
+            at(i64::MIN.checked_add(70_400).unwrap(), 0)
+        ));
+        assert!(in_sight(back, at(70_400, -25_600)));
+        assert!(in_sight(Frame::Plan, at(i64::MIN, -1)));
     }
 }

@@ -19,7 +19,9 @@
 //!   `0 mm` from either side. Where it stands in a section is the nearest step to the height, a
 //!   half up ([`Height`]), and the reading says whether that step is the true height.
 //! - A coordinate is the point's north and east from the survey point (`N 1000 mm`, `E 2000 mm`),
-//!   and the height of the host's top there, which places it in a section or an elevation.
+//!   and the height of the host's top there, which places it in a section or an elevation. Its
+//!   words are each rounded once, as an elevation's, from the value as the survey point works it
+//!   out (exactly, or within 2^-72 of a step, [`crate::trig::turned`]).
 
 #![allow(
     clippy::arithmetic_side_effects,
@@ -443,41 +445,41 @@ impl Height {
             value: value.clone(),
         })
     }
+}
 
-    /// The length its words show in `units`: the true height rounded once, from its exact value,
-    /// to the places the units show a length to, a half to the even one (construct-params' rule
-    /// for every shown value). Every value a unit shows at its places is a whole number of steps
-    /// (construct-params' `Unit::max_places`), so [`display`] shows this length as it is and
-    /// rounds nothing again, and its sign is the sign of the words.
-    ///
-    /// # Errors
-    /// [`DimensionError::Unshowable`] for units that show no length, or a value that does not fit.
-    fn shown_in(&self, units: &Units) -> Result<Length, DimensionError> {
-        let unshowable =
-            |why: &str| DimensionError::Unshowable(format!("A height cannot be shown: {why}."));
-        let format = units
-            .format(Kind::Length)
-            .ok_or_else(|| unshowable("the units show no length"))?;
-        let (per, over) = format
-            .unit
-            .factor()
-            .ok_or_else(|| unshowable("its unit is not a length's"))?;
-        // One unit is `per / over` steps, neither of them zero for a length's unit (a zero is
-        // refused here, never divided by; a sign would not change the rounding, which is the same
-        // either way from zero); one place of the number shown is a tenth of that for each place.
-        let (Some(per), Some(over)) = (NonZeroI128::new(per), NonZeroI128::new(over)) else {
-            return Err(unshowable("its unit is not a length's"));
-        };
-        let (per, over) = (BigInt::from(per.get()), BigInt::from(over.get()));
-        let place = Frac::new(per, over * BigInt::from(10).pow(u32::from(format.places)));
-        let steps = Frac::from_integer(nearest_even(&(&self.value / &place))) * place;
-        if !steps.is_integer() {
-            return Err(unshowable("its unit's places are finer than a step"));
-        }
-        i64::try_from(&steps.to_integer())
-            .map(Length::from_steps)
-            .map_err(|_| unshowable("it does not fit a length"))
+/// The length the words of `value` (in steps) show in `units`: the value rounded once, from itself,
+/// to the places the units show a length to, a half to the even one (construct-params' rule for
+/// every shown value). Every value a unit shows at its places is a whole number of steps
+/// (construct-params' `Unit::max_places`), so [`display`] shows this length as it is and rounds
+/// nothing again, and its sign is the sign of the words. `what` names the value in a refusal.
+///
+/// # Errors
+/// [`DimensionError::Unshowable`] for units that show no length, or a value that does not fit.
+fn shown_in(value: &Frac, units: &Units, what: &str) -> Result<Length, DimensionError> {
+    let unshowable =
+        |why: &str| DimensionError::Unshowable(format!("{what} cannot be shown: {why}."));
+    let format = units
+        .format(Kind::Length)
+        .ok_or_else(|| unshowable("the units show no length"))?;
+    let (per, over) = format
+        .unit
+        .factor()
+        .ok_or_else(|| unshowable("its unit is not a length's"))?;
+    // One unit is `per / over` steps, neither of them zero for a length's unit (a zero is refused
+    // here, never divided by; a sign would not change the rounding, which is the same either way
+    // from zero); one place of the number shown is a tenth of that for each place.
+    let (Some(per), Some(over)) = (NonZeroI128::new(per), NonZeroI128::new(over)) else {
+        return Err(unshowable("its unit is not a length's"));
+    };
+    let (per, over) = (BigInt::from(per.get()), BigInt::from(over.get()));
+    let place = Frac::new(per, over * BigInt::from(10).pow(u32::from(format.places)));
+    let steps = Frac::from_integer(nearest_even(&(value / &place))) * place;
+    if !steps.is_integer() {
+        return Err(unshowable("its unit's places are finer than a step"));
     }
+    i64::try_from(&steps.to_integer())
+        .map(Length::from_steps)
+        .map_err(|_| unshowable("it does not fit a length"))
 }
 
 /// `value` to the nearest whole number, a half to the even one.
@@ -536,8 +538,8 @@ impl Reading {
         });
     }
 
-    /// The words it shows, in the person's units: an elevation as `+3150 mm`, its true height
-    /// rounded once to the units' places, with a sign before every number shown but zero (so a
+    /// The words it shows, in the person's units, each its value rounded once to the units'
+    /// places: an elevation as `+3150 mm`, with a sign before every number shown but zero (so a
     /// height that rounds to nothing shows `0 mm` from either side); a coordinate as `N 1000 mm`
     /// and `E 2000 mm`. Empty when it has no value.
     ///
@@ -547,7 +549,7 @@ impl Reading {
         Ok(match &self.value {
             None => Vec::new(),
             Some(Shown::Elevation(height)) => {
-                let shown = height.shown_in(units)?;
+                let shown = shown_in(&height.value, units, "A height")?;
                 let words = display(shown, units)?;
                 vec![if shown.steps() > 0 {
                     format!("+{words}")
@@ -555,14 +557,18 @@ impl Reading {
                     words
                 }]
             }
-            Some(Shown::Coordinates(found)) => vec![
-                format!("N {}", display(found.north, units)?),
-                format!("E {}", display(found.east, units)?),
-            ],
+            Some(Shown::Coordinates(found)) => {
+                let [north, east] = &found.worked;
+                let part = |value: &Frac| display(shown_in(value, units, "A coordinate")?, units);
+                vec![format!("N {}", part(north)?), format!("E {}", part(east)?)]
+            }
         })
     }
 
-    /// Whether what it shows is the true value (else each part is the nearest step to it).
+    /// Whether the value it shows is a whole number of steps, so an elevation's height, or a
+    /// coordinate's north and east, are that value; else they are the nearest step to it (a
+    /// coordinate's, to it as worked out, within 2^-72 of a step). Its words are rounded once from
+    /// the value either way.
     #[must_use]
     pub fn exact(&self) -> bool {
         match &self.value {

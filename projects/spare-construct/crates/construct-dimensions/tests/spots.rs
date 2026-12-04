@@ -13,9 +13,9 @@
 )]
 
 use construct_dimensions::{
-    Base, Coordinates, DimensionError, HOST_MISSING, Heading, Height, Heights, LEVEL_MISSING,
-    OFF_HOST, OUT_OF_RANGE, Patch, Reading, SURVEY_ID, Shown, Spot, SpotKind, Spots, SurveyPoint,
-    Top, is_spot_record, nearest, survey_id,
+    Base, DimensionError, HOST_MISSING, Heading, Height, Heights, LEVEL_MISSING, OFF_HOST,
+    OUT_OF_RANGE, Patch, Reading, SURVEY_ID, Shown, Spot, SpotKind, Spots, SurveyPoint, Top,
+    is_spot_record, nearest, survey_id,
 };
 use construct_grids::Point;
 use construct_model::element::Element;
@@ -136,6 +136,14 @@ fn shown_height(reading: &Reading) -> Height {
     match &reading.value {
         Some(Shown::Elevation(height)) => height.clone(),
         other => panic!("not an elevation: {other:?}"),
+    }
+}
+
+/// A coordinate's north and east, each the nearest step, and whether they are the true values.
+fn north_east(reading: &Reading) -> (Length, Length, bool) {
+    match &reading.value {
+        Some(Shown::Coordinates(found)) => (found.north, found.east, found.exact),
+        other => panic!("not a coordinate: {other:?}"),
     }
 }
 
@@ -307,14 +315,7 @@ fn a_spot_coordinate_reads_north_and_east_from_the_survey_point_as_it_moves() {
     let spot = Spot::coordinate(id("SC-1"), id("V-1"), id("F-1"), at(1500, 1000)).unwrap();
     // Before a person sets one, the survey point is the origin: north is y, east is x.
     let reading = spot.read(&table, &Spots::default().survey());
-    assert_eq!(
-        reading.value,
-        Some(Shown::Coordinates(Coordinates {
-            north: mm(1000),
-            east: mm(1500),
-            exact: true
-        }))
-    );
+    assert_eq!(north_east(&reading), (mm(1000), mm(1500), true));
     assert_eq!(
         reading.text(&units()).unwrap(),
         vec!["N 1000 mm".to_owned(), "E 1500 mm".to_owned()]
@@ -331,14 +332,7 @@ fn a_spot_coordinate_reads_north_and_east_from_the_survey_point_as_it_moves() {
     )
     .unwrap();
     let reading = spot.read(&table, &moved);
-    assert_eq!(
-        reading.value,
-        Some(Shown::Coordinates(Coordinates {
-            north: mm(5_000_800),
-            east: mm(2_001_000),
-            exact: true
-        }))
-    );
+    assert_eq!(north_east(&reading), (mm(5_000_800), mm(2_001_000), true));
     // True north a quarter turn anticlockwise of the plan's +y (toward -x): the offset (1000, 800)
     // turned a quarter clockwise is (800, -1000): 800 east, 1000 south.
     let turned = SurveyPoint::new(
@@ -349,12 +343,8 @@ fn a_spot_coordinate_reads_north_and_east_from_the_survey_point_as_it_moves() {
     )
     .unwrap();
     assert_eq!(
-        spot.read(&table, &turned).value,
-        Some(Shown::Coordinates(Coordinates {
-            north: mm(4_999_000),
-            east: mm(2_000_800),
-            exact: true
-        }))
+        north_east(&spot.read(&table, &turned)),
+        (mm(4_999_000), mm(2_000_800), true)
     );
     // A half turn: (1000, 800) becomes (-1000, -800).
     let half = SurveyPoint::new(
@@ -365,12 +355,8 @@ fn a_spot_coordinate_reads_north_and_east_from_the_survey_point_as_it_moves() {
     )
     .unwrap();
     assert_eq!(
-        spot.read(&table, &half).value,
-        Some(Shown::Coordinates(Coordinates {
-            north: mm(-800),
-            east: mm(-1000),
-            exact: true
-        }))
+        north_east(&spot.read(&table, &half)),
+        (mm(-800), mm(-1000), true)
     );
     // Three quarters (the same as a quarter the other way): (1000, 800) becomes (-800, 1000).
     let three = SurveyPoint::new(
@@ -385,12 +371,8 @@ fn a_spot_coordinate_reads_north_and_east_from_the_survey_point_as_it_moves() {
         Angle::from_units(270 * Angle::UNITS_PER_DEGREE)
     );
     assert_eq!(
-        spot.read(&table, &three).value,
-        Some(Shown::Coordinates(Coordinates {
-            north: mm(1000),
-            east: mm(-800),
-            exact: true
-        }))
+        north_east(&spot.read(&table, &three)),
+        (mm(1000), mm(-800), true)
     );
 }
 
@@ -409,16 +391,41 @@ fn a_spot_coordinate_with_true_north_at_thirty_degrees_is_the_nearest_step() {
     )
     .unwrap();
     assert_eq!(
-        spot.read(&table, &survey).value,
-        Some(Shown::Coordinates(Coordinates {
-            north: mm(-500),
-            east: Length::from_steps(5_542_563),
-            exact: false
-        }))
+        north_east(&spot.read(&table, &survey)),
+        (mm(-500), Length::from_steps(5_542_563), false)
     );
     // At the survey point itself the coordinates are its own, exactly, at any angle.
     let there = Spot::coordinate(id("SC-2"), id("V-1"), id("F-1"), at(0, 0)).unwrap();
     assert!(there.read(&table, &survey).exact());
+}
+
+/// A coordinate's words are rounded once, from the value as worked out, never from the nearest
+/// step to it. With true north at 30 degrees, a spot 2 steps along `+x` and 6397 along `+y` of the
+/// survey point is `2 cos 30 + 6397 sin 30` = 3200.2320508... steps east, 0.5000362... mm, which
+/// shows as 1 mm; the nearest step, 3200, is 0.5 mm exactly, which would show as 0 mm (a half to
+/// the even one). North is `-2 sin 30 + 6397 cos 30` = 5538.9645080... steps, 0.8654632... mm: 1 mm.
+#[test]
+fn a_spot_coordinate_s_words_are_rounded_once_from_its_value() {
+    let table = table();
+    let survey = SurveyPoint::new(
+        at(0, 0),
+        mm(0),
+        mm(0),
+        Angle::from_units(30 * Angle::UNITS_PER_DEGREE),
+    )
+    .unwrap();
+    let point = Point::new(Length::from_steps(2), Length::from_steps(6397));
+    let reading = Spot::coordinate(id("SC-1"), id("V-1"), id("F-1"), point)
+        .unwrap()
+        .read(&table, &survey);
+    assert_eq!(
+        north_east(&reading),
+        (Length::from_steps(5539), Length::from_steps(3200), false)
+    );
+    assert_eq!(
+        reading.text(&units()).unwrap(),
+        vec!["N 1 mm".to_owned(), "E 1 mm".to_owned()]
+    );
 }
 
 #[test]

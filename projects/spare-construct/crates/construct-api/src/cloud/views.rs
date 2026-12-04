@@ -1395,13 +1395,26 @@ fn changed_by(args: &Args, view: View) -> Result<View, String> {
     Ok(view)
 }
 
-/// The view `view` as a `view.set` with the arguments `args` would leave it, or the command's own
-/// refusal: what another tool's guard reads to see a view before this command changes it (the spot
-/// tool's, which keeps a view that holds spots able to hold them).
-pub(crate) fn as_set(args: &serde_json::Value, view: View) -> Result<View, String> {
-    let args: Args =
-        serde_json::from_value(args.clone()).map_err(|e| format!("That edit isn't valid: {e}"))?;
-    changed_by(&args, view)
+/// The view `view` as the command `cmd` with the arguments `args` would leave it (`view.set`,
+/// `view.line.move` or `view.line.flip`), or the command's own refusal; `None` for any other
+/// command. What another tool's guard reads to see a view before one of these changes it (the spot
+/// tool's, which keeps a view able to hold the spots it holds, and seeing them).
+pub(crate) fn as_changed(
+    cmd: &str,
+    args: &serde_json::Value,
+    view: View,
+) -> Option<Result<View, String>> {
+    let change: fn(&Args, View) -> Result<View, String> = match cmd {
+        "view.set" => changed_by,
+        "view.line.move" => moved_by,
+        "view.line.flip" => |_: &Args, view: View| flipped(view),
+        _ => return None,
+    };
+    Some(
+        serde_json::from_value(args.clone())
+            .map_err(|e| format!("That edit isn't valid: {e}"))
+            .and_then(|args: Args| change(&args, view)),
+    )
 }
 
 async fn set<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {

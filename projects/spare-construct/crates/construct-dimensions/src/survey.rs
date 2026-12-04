@@ -11,8 +11,10 @@
 //!
 //! [`SurveyPoint::coordinates`] works a point's north and east out: the point's offset from the
 //! place, turned clockwise by the angle (true north's frame), added to the place's coordinates. A
-//! whole number of quarter turns is exact; any other angle is the nearest step to the true value,
-//! within half a step and 2^-70 of one ([`crate::trig::rotated`]).
+//! whole number of quarter turns is exact; at any other angle they are worked out to within 2^-72
+//! of a step of the true values ([`crate::trig::turned`]) and kept so, unrounded: a spot's words
+//! round them once, to the places the person's units show, and [`Coordinates`] also gives the
+//! nearest step to each.
 //!
 //! Not here, with its place kept: the project base point, the coordinate systems of a country
 //! (NZTM2000 and others, CON-A2-F3-P3) and the vertical datum (NZVD2016, CON-A2-F3-P4). They are
@@ -20,7 +22,9 @@
 //! piece that ties a spot elevation's project datum to NZVD2016.
 
 use crate::error::DimensionError;
-use crate::trig::{FULL_TURN, rotated};
+use crate::exact::Frac;
+use crate::surface::nearest;
+use crate::trig::{FULL_TURN, turned};
 use construct_categories::SPOT_DIMENSIONS;
 use construct_grids::{LIMIT, Point};
 use construct_model::element::{Element, Placement};
@@ -68,14 +72,17 @@ fn within(length: Length) -> bool {
 }
 
 /// A point's coordinates on the land.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Coordinates {
-    /// How far north of the land's origin it is.
+    /// How far north of the land's origin it is, the nearest step to it (a half up).
     pub north: Length,
-    /// How far east.
+    /// How far east, the nearest step to it (a half up).
     pub east: Length,
-    /// Whether both are the true values (else each is the nearest step to it).
+    /// Whether both are whole steps, so `north` and `east` are the true values.
     pub exact: bool,
+    /// North and east in steps as worked out, before any rounding: exactly, or within 2^-72 of a
+    /// step ([`crate::trig::turned`]). What a spot's words are rounded from, once.
+    pub(crate) worked: [Frac; 2],
 }
 
 /// Where the model meets the land's coordinates.
@@ -178,11 +185,14 @@ impl SurveyPoint {
         let back = FULL_TURN
             .checked_sub(self.angle.units())
             .ok_or_else(too_far)?;
-        let ([east, north], exact) = rotated(offset, back).ok_or_else(too_far)?;
+        let base = [self.east.steps(), self.north.steps()];
+        let ([east, north], exact) = turned(base, offset, back).ok_or_else(too_far)?;
+        let step = |value: &Frac| nearest(value).map(Length::from_steps).ok_or_else(too_far);
         Ok(Coordinates {
-            north: Length::from_steps(self.north.steps().checked_add(north).ok_or_else(too_far)?),
-            east: Length::from_steps(self.east.steps().checked_add(east).ok_or_else(too_far)?),
+            north: step(&north)?,
+            east: step(&east)?,
             exact,
+            worked: [north, east],
         })
     }
 

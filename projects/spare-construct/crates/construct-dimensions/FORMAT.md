@@ -117,7 +117,7 @@ No other key is allowed, and a record not written as the writer writes it is ref
 
 ## A spot
 
-A spot elevation or a spot coordinate is an element record of the spot dimensions category in one view (a plan, a section or an elevation), standing on a floor, a roof or a stair (its host) at a point of the plan. It has no shape and holds no value: an elevation's height and a coordinate's north and east are worked out from the host's top face, the level and the survey point each time they are asked, so a spot follows them. A host or a level that is gone, or a point over no part of the host, gives a warning naming it (`spot.host_missing`, `spot.level_missing`, `spot.off_host`). An elevation then has no value, never a wrong number. A coordinate keeps its north and east, which its point in plan still gives truly, and carries the warning; a page shows a spot's warnings whenever it has any, beside its value or in its place. An elevation's words are its exact height rounded once, to the places the person's units show, a half to the even one, with the sign of the number shown (`0 mm` for a height that rounds to nothing, from either side).
+A spot elevation or a spot coordinate is an element record of the spot dimensions category in one view (a plan, a section or an elevation), standing on a floor, a roof or a stair (its host) at a point of the plan. It has no shape and holds no value: an elevation's height and a coordinate's north and east are worked out from the host's top face, the level and the survey point each time they are asked, so a spot follows them. A floor's openings and the shafts through it are not part of its top. A host or a level that is gone, or a point over no part of the host, gives a warning naming it (`spot.host_missing`, `spot.level_missing`, `spot.off_host`). An elevation then has no value, never a wrong number. A coordinate keeps its north and east, which its point in plan still gives truly, and carries the warning; a page shows a spot's warnings whenever it has any, beside its value or in its place. An elevation's words are its exact height rounded once, to the places the person's units show, a half to the even one, with the sign of the number shown (`0 mm` for a height that rounds to nothing, from either side). A coordinate's north and east are rounded once in the same way, from their values as worked out (below).
 
 | Field | On a spot record |
 | --- | --- |
@@ -145,11 +145,11 @@ No other key is allowed, and a record not written as the writer writes it is ref
 
 ## The survey point
 
-A document's spot coordinates read from its one survey point: a point of the model in plan, the north and east coordinates that point has on the land, and the angle from the plan's `+y` to true north, anticlockwise. A point's north and east are its offset from the place, turned clockwise by the angle, added to the place's coordinates. A document with no survey point record reads as having one at the model's origin with north and east zero and true north along `+y`, so a spot coordinate reads the plan's own `y` as north and `x` as east until a person sets it.
+A document's spot coordinates read from its one survey point: a point of the model in plan, the north and east coordinates that point has on the land, and the angle from the plan's `+y` to true north, anticlockwise. A point's north and east are its offset from the place, turned clockwise by the angle, added to the place's coordinates: exact at whole quarter turns, else worked out to within 2^-72 of a step. A document with no survey point record reads as having one at the model's origin with north and east zero and true north along `+y`, so a spot coordinate reads the plan's own `y` as north and `x` as east until a person sets it.
 
 | Field | On the survey point record |
 | --- | --- |
-| `id` | `survey-point`, always: a document has at most one |
+| `id` | `survey-point`, always: a document has at most one. `spot.create` and `element.create` give that ID to nothing else, and `spot.survey` writes over no other record that has it |
 | `document` | The document it belongs to |
 | `kind` | `spot.survey` |
 | `name` | `Survey point`, always |

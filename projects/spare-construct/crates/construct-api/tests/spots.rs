@@ -1,10 +1,12 @@
 //! Spot elevations and spot coordinates through the edit log, on the test store (CON-A9-F1-P2, job
-//! 14.12): a spot on a sloped roof, a shape-edited roof, a flat, sloped and shape-edited floor and a
-//! stair's treads and landing, read from the project datum and from a level; a spot coordinate read
-//! from the survey point as it moves and turns; a spot put in a section where the view looks; every
-//! command and its refusals by name; what a spot reads worked out each time it is asked, its record
-//! never written by a change of what it reads; the generic commands refused; a view that holds
-//! spots kept; spots with no shape; undo and redo of every command; and the log replayed from empty.
+//! 14.12): a spot on a sloped roof, a shape-edited roof, sloped glazing, a flat, sloped and
+//! shape-edited floor, a floor's openings and shafts, and a stair's treads and landing, read from
+//! the project datum and from a level; a spot coordinate read from the survey point as it moves
+//! and turns, and the survey point's ID kept for it; a spot put in a section where the view looks;
+//! every command and its refusals by name; what a spot reads worked out each time it is asked, its
+//! record never written by a change of what it reads; the generic commands refused; a view that
+//! holds spots kept, able to hold them and seeing them; spots with no shape; undo and redo of every
+//! command; and the log replayed from empty.
 //! Every expected value is worked by hand in the comment beside it.
 
 // The crate denies these outside tests (Cargo.toml); clippy.toml's allow-*-in-tests settings don't
@@ -310,6 +312,18 @@ fn rectangle(x: i64, y: i64) -> Value {
     json!({ "outer": [corner("r0", 0, 0), corner("r1", x, 0), corner("r2", x, y), corner("r3", 0, y)] })
 }
 
+/// An outline from `(x0, y0)` to `(x1, y1)` in whole millimetres, as `opening.draw` and
+/// `shaft.create` take one.
+fn outline(x0: i64, y0: i64, x1: i64, y1: i64) -> Value {
+    let (x0, y0, x1, y1) = (
+        x0.to_string(),
+        y0.to_string(),
+        x1.to_string(),
+        y1.to_string(),
+    );
+    json!([[x0, y0], [x1, y0], [x1, y1], [x0, y1]])
+}
+
 fn one(text: &str) -> Vec<String> {
     vec![text.to_owned()]
 }
@@ -386,8 +400,9 @@ async fn a_spot_elevation_reads_a_sloped_roof_from_the_datum_and_from_a_level() 
     assert_eq!(datum.host, "R-1");
     assert_eq!(datum.at.x, stored(mm(4000)));
     assert_eq!(datum.at.y, stored(mm(2000)));
-    // In a plan it is drawn at its point.
+    // In a plan it is drawn at its point, and has no place across a drawing.
     assert_eq!(datum.place, Some(datum.at.clone()));
+    assert_eq!(datum.across, None);
     assert_eq!(datum.warnings, Vec::new());
     let level = stack.spot("V-1", "SE-2").await;
     assert_eq!(level.text, one("+1875 mm"));
@@ -458,6 +473,33 @@ async fn a_spot_elevation_reads_a_shape_edited_roof() {
     assert_eq!(stack.text("V-1", "SE-2").await, one("+2970 mm"));
 }
 
+/// Sloped glazing, a roof of a sloped glazing type (which has no layers), is read on the face its
+/// grid is laid on: the lean-to on First (2700 mm), 6 m by 4 m, rising 3 in 4 from its eaves along
+/// `y = 0`. At (3 m, 2 m) that face has risen 1500 mm: +4200 mm from the datum, +1500 mm from
+/// First.
+#[tokio::test]
+async fn a_spot_elevation_reads_sloped_glazing_on_the_face_it_is_laid_on() {
+    let stack = Stack::new().await;
+    stack
+        .edit("curtain.defaults", json!({ "sloped": true }))
+        .await
+        .unwrap();
+    let roof = json!({ "element": "R-g", "type": "glazing-1200", "level": "L-1",
+        "footprint": rectangle(6000, 4000), "form": "mono", "pitch": "3:4", "eaves": ["r0"] });
+    stack.edit("roof.create", roof).await.unwrap();
+    for (id, level) in [("SE-1", None), ("SE-2", Some("L-1"))] {
+        stack
+            .edit(
+                "spot.create",
+                elevation(id, "V-1", "R-g", "3 m", "2 m", level),
+            )
+            .await
+            .unwrap();
+    }
+    assert_eq!(stack.text("V-1", "SE-1").await, one("+4200 mm"));
+    assert_eq!(stack.text("V-1", "SE-2").await, one("+1500 mm"));
+}
+
 /// A floor of First (2700 mm), 4 m by 3 m: flat, its top at First; sloped by an arrow falling 40 mm
 /// along `x` over 4 m, 30 mm lower at `x = 3 m`; then flat again with a waste 20 mm down at its
 /// middle, 10 mm down halfway to it from the left edge.
@@ -505,6 +547,82 @@ async fn a_spot_elevation_reads_a_flat_a_sloped_and_a_shape_edited_floor() {
         .await
         .unwrap();
     assert_eq!(stack.text("V-1", "SE-2").await, one("+2685 mm"));
+}
+
+/// A floor's openings and the shafts through it are holes in its top, as in its area and its
+/// drawing: the flat floor on First (2700 mm), 4 m by 3 m. A spot at (3 m, 2 m) reads +2700 mm
+/// until an opening is drawn under it, from (2500, 1500) to (3500, 2500): then it shows nothing
+/// and says it is over no part of the floor. A new spot there is refused; one on the opening's
+/// edge stands. A shaft from Ground to 500 mm over First, from (500, 500) to (1500, 1500), cuts it
+/// the same way until it is deleted. The floor moved 1 m along `x` takes its opening with it, to
+/// (3500, 1500) .. (4500, 2500): the first spot reads again, and the opening's new place is
+/// refused.
+#[tokio::test]
+async fn a_floor_s_openings_and_the_shafts_through_it_are_holes_in_its_top() {
+    let stack = Stack::new().await;
+    stack.edit("floor.defaults", json!({})).await.unwrap();
+    let floor = json!({ "element": "F-1", "type": SCREED, "level": "L-1",
+        "boundary": rectangle(4000, 3000) });
+    stack.edit("floor.create", floor).await.unwrap();
+    let on_floor = |id: &str, x: &str, y: &str| elevation(id, "V-1", "F-1", x, y, None);
+    let over_none = "The point is over no part of F-1.";
+    stack
+        .edit("spot.create", on_floor("SE-1", "3 m", "2 m"))
+        .await
+        .unwrap();
+    assert_eq!(stack.text("V-1", "SE-1").await, one("+2700 mm"));
+    let opening = json!({ "element": "H-1", "host": "F-1",
+        "outline": outline(2500, 1500, 3500, 2500) });
+    stack.edit("opening.draw", opening).await.unwrap();
+    let cut = stack.spot("V-1", "SE-1").await;
+    assert_eq!(cut.text, Vec::<String>::new());
+    assert_eq!(cut.height, None);
+    assert_eq!(cut.warnings.len(), 1);
+    assert_eq!(cut.warnings[0].kind, "spot.off_host");
+    assert_eq!(
+        stack
+            .edit("spot.create", on_floor("SE-2", "3 m", "2 m"))
+            .await
+            .unwrap_err(),
+        over_none
+    );
+    stack
+        .edit("spot.create", on_floor("SE-2", "2500", "2 m"))
+        .await
+        .unwrap();
+    assert_eq!(stack.text("V-1", "SE-2").await, one("+2700 mm"));
+
+    let shaft = json!({ "element": "K-1", "outline": outline(500, 500, 1500, 1500),
+        "level": "L-g", "top": "L-1", "top_offset": "500 mm" });
+    stack.edit("shaft.create", shaft).await.unwrap();
+    assert_eq!(
+        stack
+            .edit("spot.create", on_floor("SE-3", "1 m", "1 m"))
+            .await
+            .unwrap_err(),
+        over_none
+    );
+    stack
+        .edit("shaft.delete", json!({ "element": "K-1" }))
+        .await
+        .unwrap();
+    stack
+        .edit("spot.create", on_floor("SE-3", "1 m", "1 m"))
+        .await
+        .unwrap();
+
+    let at = stack.record("F-1").await.placement;
+    let moved = json!({ "element": "F-1",
+        "placement": { "x": at.x + 1000, "y": at.y, "z": at.z } });
+    stack.edit("element.move", moved).await.unwrap();
+    assert_eq!(stack.text("V-1", "SE-1").await, one("+2700 mm"));
+    assert_eq!(
+        stack
+            .edit("spot.create", on_floor("SE-4", "4 m", "2 m"))
+            .await
+            .unwrap_err(),
+        over_none
+    );
 }
 
 /// A floor lifted by its placement (`element.move` with a z) is drawn that much higher (its body
@@ -689,6 +807,43 @@ async fn a_spot_coordinate_reads_from_the_survey_point_and_follows_it() {
     assert_eq!(stack.record("survey-point").await.kind, "spot.survey");
 }
 
+/// The survey point's ID is its own. A level made with it first is not written over by
+/// `spot.survey`, which says what holds the ID; with the level gone, neither `spot.create` nor
+/// `element.create` may take it, and the survey point is set.
+#[tokio::test]
+async fn the_survey_point_s_id_is_kept_for_it() {
+    let stack = Stack::new().await;
+    with_stair(&stack).await;
+    let odd = json!({ "level": "survey-point", "name": "Odd", "elevation": "5 m" });
+    stack.edit("level.create", odd).await.unwrap();
+    let level = stack.record("survey-point").await;
+    let survey = json!({ "at": p("0", "0"), "north": "0", "east": "0", "angle": "0" });
+    assert_eq!(
+        stack.edit("spot.survey", survey.clone()).await.unwrap_err(),
+        format!(
+            "The ID survey-point is the survey point's, but a {} holds it: delete that first.",
+            level.kind
+        )
+    );
+    assert_eq!(stack.record("survey-point").await, level);
+    stack
+        .edit("level.delete", json!({ "level": "survey-point" }))
+        .await
+        .unwrap();
+    let kept = "The ID survey-point is kept for the survey point (spot.survey).";
+    let spot = elevation("survey-point", "V-g", "S-1", "140", "500", None);
+    assert_eq!(stack.edit("spot.create", spot).await.unwrap_err(), kept);
+    let block = json!({ "element": "survey-point", "kind": "block", "level": 0,
+                        "placement": { "x": 0, "y": 0, "z": 0 },
+                        "recipe": { "owner": "construct", "schema": 1, "op": "block",
+                                    "op_version": 1,
+                                    "args": { "width": 900, "depth": 900, "height": 900 } } });
+    assert_eq!(stack.edit("element.create", block).await.unwrap_err(), kept);
+    assert!(!stack.exists("survey-point").await);
+    stack.edit("spot.survey", survey).await.unwrap();
+    assert_eq!(stack.record("survey-point").await.kind, "spot.survey");
+}
+
 // ---------------------------------------------------------------------------------------------
 // A spot in a section or an elevation
 
@@ -732,6 +887,7 @@ async fn a_spot_in_a_section_stands_on_the_first_point_behind_its_place() {
     let place = back.place.unwrap();
     assert_eq!(place.x, stored(mm(-2500)));
     assert_eq!(place.y, stored(mm(1440)));
+    assert_eq!(back.across, Some(place.x));
     stack
         .edit(
             "spot.create",
@@ -782,8 +938,19 @@ async fn a_spot_in_a_section_stands_on_the_first_point_behind_its_place() {
         .await
         .unwrap();
     assert_eq!(stack.text("V-s", "SE-s").await, one("+2520 mm"));
-    // A section that sees only 900 mm from y = 3 m does not reach the stair.
+    // A section that would see only 1900 mm from y = 3 m would no longer see SE-n, 2000 mm from
+    // it: refused, naming it. With SE-n deleted it may, and then does not reach the stair.
     let near = json!({ "view": "V-n", "depth": "1900 mm" });
+    assert_eq!(
+        stack.edit("view.set", near.clone()).await.unwrap_err(),
+        "The view V-n holds the spots SE-n, which it would not see after this: they would stand \
+         behind its line, past an end of it or beyond its depth. Delete them with spot.delete \
+         first."
+    );
+    stack
+        .edit("spot.delete", json!({ "spot": "SE-n" }))
+        .await
+        .unwrap();
     stack.edit("view.set", near).await.unwrap();
     assert_eq!(
         stack
@@ -989,6 +1156,38 @@ async fn every_spot_command_refuses_what_it_cannot_do_by_name() {
             json!({ "at": p("0", "0"), "north": "0", "east": "0", "angle": "1 m" }),
             "Survey angle takes an angle, and \"m\" is a unit of a length",
         ),
+        // An argument a command does not read is refused by name, never dropped.
+        (
+            "spot.create",
+            json!({ "spot": "SC-2", "kind": "coordinate", "view": "V-g", "host": "S-1",
+                    "at": p("140", "500"), "north": "0" }),
+            "spot.create takes no north.",
+        ),
+        (
+            "spot.move",
+            json!({ "spot": "SE-1", "at": p("400", "500"), "level": "L-1" }),
+            "spot.move takes no level.",
+        ),
+        (
+            "spot.move",
+            json!({ "spot": "SE-1", "at": p("400", "500"), "host": "S-1" }),
+            "spot.move takes no host.",
+        ),
+        (
+            "spot.level",
+            json!({ "spot": "SE-1", "level": "L-1", "at": p("400", "500") }),
+            "spot.level takes no at.",
+        ),
+        (
+            "spot.delete",
+            json!({ "spot": "SE-1", "view": "V-g" }),
+            "spot.delete takes no view.",
+        ),
+        (
+            "spot.survey",
+            json!({ "at": p("0", "0"), "north": "0", "east": "0", "angle": "0", "kind": "elevation" }),
+            "spot.survey takes no kind.",
+        ),
     ];
     let before = stack.rows("piece").await;
     for (cmd, args, words) in refused {
@@ -1090,8 +1289,11 @@ async fn what_a_spot_cannot_read_is_listed_as_a_warning_by_name() {
         off.warnings[0].words,
         "Spot elevation SE-1: its point is over no part of S-1."
     );
-    // In a section, a spot with no height has no place either.
-    assert_eq!(stack.spot("V-s", "SE-s").await.place, None);
+    // In a section, a spot with no height has no place either, but its place across the drawing
+    // is still given, for a page to draw it by and a person to pick and delete it.
+    let section = stack.spot("V-s", "SE-s").await;
+    assert_eq!(section.place, None);
+    assert_eq!(section.across, Some(stored(mm(2500))));
     stack
         .edit("level.delete", json!({ "level": "L-m" }))
         .await
@@ -1366,8 +1568,7 @@ async fn an_undo_may_not_turn_a_view_back_to_one_that_cannot_hold_its_spot() {
 
 /// A `view.set` that would turn a section holding spots off the grid's axes, where it could not
 /// hold them, is refused naming them, and the section keeps its line; one that keeps it along an
-/// axis is made, and so is any turn of a section with no spots. An undo of something else after it
-/// is not turned back.
+/// axis is made, and so is any turn of a section with no spots.
 #[tokio::test]
 async fn a_view_set_may_not_leave_a_view_unable_to_hold_its_spots() {
     let stack = Stack::new().await;
@@ -1403,12 +1604,87 @@ async fn a_view_set_may_not_leave_a_view_unable_to_hold_its_spots() {
     // V-n holds no spot: it may turn.
     let turned = json!({ "view": "V-n", "to": { "x": "8 m", "y": "4 m" } });
     stack.edit("view.set", turned).await.unwrap();
-    // A level made and undone: nothing of the spots stands in its way.
-    let level = json!({ "level": "L-z", "name": "Roof", "elevation": "6 m" });
-    stack.edit("level.create", level).await.unwrap();
-    assert!(stack.exists("L-z").await);
-    stack.edit("edit.undo", json!({})).await.unwrap();
-    assert!(!stack.exists("L-z").await);
+}
+
+/// A section keeps the spots it holds in its sight. `V-s` runs along `y = -1 m` from `x = 0`,
+/// looking to `+y` 10 m deep, and holds a spot at (140 mm, 0), 1 m in front of its line. Flipped,
+/// it would look away from it; moved 1.5 m on, its line would pass it; moved 200 mm along `x`, its
+/// first end would; seeing only 900 mm, it would not reach it: each is refused naming it, and the
+/// section stays as it was. Moved 500 mm on, or seeing exactly as far as the spot, it still sees
+/// it: made.
+#[tokio::test]
+async fn a_section_keeps_the_spots_it_holds_in_its_sight() {
+    let stack = Stack::new().await;
+    with_stair(&stack).await;
+    stack
+        .edit(
+            "spot.create",
+            across("SE-s", "elevation", "V-s", "S-1", "140 mm"),
+        )
+        .await
+        .unwrap();
+    let unseen = "The view V-s holds the spots SE-s, which it would not see after this: they \
+                  would stand behind its line, past an end of it or beyond its depth. Delete \
+                  them with spot.delete first.";
+    let by = |x: &str, y: &str| json!({ "view": "V-s", "by": { "x": x, "y": y } });
+    let refused = [
+        ("view.line.flip", json!({ "view": "V-s" })),
+        ("view.line.move", by("0", "1500 mm")),
+        ("view.line.move", by("200 mm", "0")),
+        ("view.set", json!({ "view": "V-s", "depth": "900 mm" })),
+    ];
+    let line = stack.record("V-s").await;
+    for (cmd, args) in refused {
+        assert_eq!(
+            stack.edit(cmd, args.clone()).await.unwrap_err(),
+            unseen,
+            "{cmd} {args}"
+        );
+        assert_eq!(stack.record("V-s").await, line, "{cmd} {args}");
+    }
+    stack
+        .edit("view.line.move", by("0", "500 mm"))
+        .await
+        .unwrap();
+    let edge = json!({ "view": "V-s", "depth": "500 mm" });
+    stack.edit("view.set", edge).await.unwrap();
+    assert_eq!(stack.text("V-s", "SE-s").await, one("+180 mm"));
+}
+
+/// An undo may not turn a section away from a spot in it: Anna's section looks to `-y`, then she
+/// flips it to look to `+y`; Ben puts a spot in front of it; her undo of the flip would leave the
+/// spot behind its line, so it is turned back.
+#[tokio::test]
+async fn an_undo_may_not_turn_a_view_away_from_its_spot() {
+    let stack = Stack::new().await;
+    with_stair(&stack).await;
+    let made = json!({ "view": "V-f", "kind": "section", "name": "V-f", "look": "right",
+        "depth": "10 m", "from": { "x": "0", "y": "-1 m" }, "to": { "x": "8 m", "y": "-1 m" } });
+    stack.edit("view.create", made).await.unwrap();
+    stack
+        .edit("view.line.flip", json!({ "view": "V-f" }))
+        .await
+        .unwrap();
+    stack.later();
+    stack
+        .edit_as(
+            "ben",
+            "spot.create",
+            across("SE-f", "elevation", "V-f", "S-1", "140 mm"),
+        )
+        .await
+        .unwrap();
+    let flipped = stack.record("V-f").await;
+    let refused = stack.edit("edit.undo", json!({})).await.unwrap_err();
+    assert!(refused.starts_with(CANNOT), "{refused}");
+    assert!(
+        refused.contains(
+            "the spot SE-f would be left where its view does not see it: behind its line, past \
+             an end of it or beyond its depth"
+        ),
+        "{refused}"
+    );
+    assert_eq!(stack.record("V-f").await, flipped);
 }
 
 /// An undo answers for the spots it touches only. A spot left in a view that cannot hold it (its

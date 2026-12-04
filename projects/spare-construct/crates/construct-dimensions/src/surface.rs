@@ -174,6 +174,19 @@ impl Patch {
         Ok(None)
     }
 
+    /// The patch with `cuts` taken out of it too, each one more hole: what cuts the host through,
+    /// such as a floor's openings and the shafts through it. A cut need not lie inside the
+    /// outline; a point is over the patch where it is over no cut either.
+    ///
+    /// # Errors
+    /// As [`Patch::plane`]: a cut of fewer than three corners, or a corner beyond the kernel's
+    /// grid.
+    pub fn cut_by(self, cuts: &[Vec<[i64; 2]>]) -> Result<Self, DimensionError> {
+        let mut holes = self.holes;
+        holes.extend(cuts.iter().cloned());
+        Self::plane(self.outer, holes, self.through, self.normal)
+    }
+
     /// Its outline in plan.
     #[must_use]
     pub fn outer(&self) -> &[[i64; 2]] {

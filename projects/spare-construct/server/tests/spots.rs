@@ -1,6 +1,7 @@
 //! The spots of a view as the service lists them (job 14.12, `src/spots.rs`): each spot with what
 //! it reads worked out from its host as it is now, read behind the same access as the model; a
-//! view that is not there is not found; and the route the page asks, served behind sign-in.
+//! view that is not there is not found; and the route the page asks, served behind sign-in and
+//! answering a signed-in person the listing.
 // The server denies these outside tests (Cargo.toml); tests may use them, as service.rs does.
 #![allow(
     clippy::unwrap_used,
@@ -16,6 +17,7 @@ mod support;
 use clap::Parser;
 use kit_core::Id;
 use kit_store::memory::{Memory, MemoryFiles};
+use kit_store::{Kv, Place, Txn, to_row};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 use spare_server::http::{App, routes};
@@ -139,8 +141,11 @@ struct Cli {
 }
 
 /// The route is the server's own and behind sign-in, as every API route is: asked with no session
-/// it answers 401, where a path the server does not serve answers 404. On the local store, which
-/// needs no store cluster.
+/// it answers 401, where a path the server does not serve answers 404; asked with Anna's session
+/// cookie it answers her view's spots as the service lists them, a spot elevation on the spot
+/// deck's floor reading +30000 mm. On the local store, which needs no store cluster; her session
+/// is the row a sign-in leaves (the accounts service's: who and until when, under the hash of the
+/// cookie), written here because signing in itself needs an identity provider.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_spots_route_is_served_behind_sign_in() {
     let dir = tempfile::tempdir().unwrap();
@@ -150,13 +155,70 @@ async fn the_spots_route_is_served_behind_sign_in() {
         .settings;
     let (store, files) = Store::open(&settings).await.unwrap();
     let service = support::build(&store, &files, construct_regen::geometry());
+    seed(&store, &service).await.unwrap();
+    let (anna, project, model) = (i("anna"), i("example-1"), i("arch-model"));
+    let outer = [
+        corner("a", 2000, 2000),
+        corner("b", 6000, 2000),
+        corner("c", 6000, 5000),
+        corner("d", 2000, 5000),
+    ];
+    let edits = [
+        (
+            "level.create",
+            json!({ "level": "SL-L", "name": "Spot deck", "elevation": "30000 mm" }),
+        ),
+        (
+            "view.create",
+            json!({ "view": "VP-sl", "kind": "floor_plan", "name": "Spot deck plan",
+                    "level": "SL-L" }),
+        ),
+        ("floor.defaults", json!({})),
+        (
+            "floor.create",
+            json!({ "element": "F-sl", "type": "floor-concrete-200", "level": "SL-L",
+                    "boundary": { "outer": outer } }),
+        ),
+        (
+            "spot.create",
+            json!({ "spot": "SE-1", "kind": "elevation", "view": "VP-sl", "host": "F-sl",
+                    "at": { "x": "4000", "y": "3500" } }),
+        ),
+    ];
+    for (cmd, args) in edits {
+        service
+            .edit(&anna, &project, &model, cmd, args)
+            .await
+            .unwrap();
+    }
+    let token = "a-session-of-annas";
+    let session = Place::Session(i(&kit_ops::sha256_hex(token.as_bytes())));
+    let row = json!({ "person": "anna", "until_ms": u64::MAX });
+    let mut txn = store.begin().await.unwrap();
+    txn.put(session.key(), to_row(&row).unwrap()).await.unwrap();
+    txn.commit().await.unwrap();
+
     let app = Arc::new(App { service, settings });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let at = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, routes(app)).await });
-    let view = format!("http://{at}/api/projects/example-1/models/arch-model/views/VP-1");
+    let view = format!("http://{at}/api/projects/example-1/models/arch-model/views/VP-sl");
     let spots = reqwest::get(format!("{view}/spots")).await.unwrap();
     assert_eq!(spots.status(), StatusCode::UNAUTHORIZED);
     let other = reqwest::get(format!("{view}/nothing")).await.unwrap();
     assert_eq!(other.status(), StatusCode::NOT_FOUND);
+    let signed_in = reqwest::Client::new()
+        .get(format!("{view}/spots"))
+        .header("cookie", format!("spare_session={token}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(signed_in.status(), StatusCode::OK);
+    let listed: Value = serde_json::from_str(&signed_in.text().await.unwrap()).unwrap();
+    assert_eq!(listed["view"], "VP-sl");
+    assert_eq!(listed["view_name"], "Spot deck plan");
+    assert_eq!(listed["spots"].as_array().map(Vec::len), Some(1));
+    assert_eq!(listed["spots"][0]["id"], "SE-1");
+    assert_eq!(listed["spots"][0]["text"], json!(["+30000 mm"]));
+    assert_eq!(listed["spots"][0]["height"], "length:q0:192000000");
 }

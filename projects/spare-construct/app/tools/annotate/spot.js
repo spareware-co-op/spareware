@@ -23,7 +23,9 @@ import { mmOf, typedPoint } from './detail.js';
 // (the host or the level was deleted, the point is no longer over the host) the server says so, by
 // name, and this page writes every warning a spot has beside its mark and in its palette: a spot
 // elevation then has no value, and a spot coordinate keeps its north and east, which its point still
-// gives. A view that hides the spot dimensions category is listed with no spots, so none is drawn.
+// gives. In a section or an elevation a spot with no height there is drawn at its place across, on
+// the project's zero, so it can still be picked and deleted. A view that hides the spot dimensions
+// category is listed with no spots, so none is drawn.
 //
 // In a plan, the tool in hand places a spot where a floor, a roof or a stair is clicked. In a section
 // or an elevation opened in the plan pane, the Annotate tab's buttons arm a spot instead (choosing a
@@ -86,11 +88,13 @@ function angleText(stored) {
 /**
  * An entry of the log arrived. The view's spots are asked for again when it can have changed them: a
  * spot or view command, an undo or a redo, or anything at all while the view holds a spot (a spot
- * reads a host and a level, which any edit may change). Nothing else asks the server.
+ * reads a host and a level, which any edit may change) or before its first listing has come (that
+ * answer may have been worked out before this entry). Only a listing held with no spot lets the
+ * rest pass. Nothing else asks the server.
  */
 function spotsChanged(entry) {
   if (!spotKey() || /^element[.](claim|release)$/.test(entry.cmd)) return;
-  if (!/^(spot|view)[.]|^edit[.](undo|redo)$/.test(entry.cmd) && !SP.listing?.spots.length) return;
+  if (!/^(spot|view)[.]|^edit[.](undo|redo)$/.test(entry.cmd) && SP.listing && !SP.listing.spots.length) return;
   clearTimeout(SP.timer);
   SP.timer = setTimeout(loadSpots, 120);
 }
@@ -128,11 +132,18 @@ async function loadSpots() {
 
 // --- Drawing ---
 
-/** Where a spot is drawn on the pane: a plan's point as it is; in a section or an elevation its place across, with its height up the sheet (the server's drawing writes y negated). */
+/**
+ * Where a spot is drawn on the pane: a plan's point as it is; in a section or an elevation its place
+ * across, with its height up the sheet (the server's drawing writes y negated). One with no height
+ * there (its host deleted or moved from under it) is drawn at its place across on the project's zero,
+ * with its warnings, so it can still be picked and deleted.
+ */
 function drawnAt(spot) {
-  if (!spot.place) return null;
-  const [x, y] = [mmOf(spot.place.x), mmOf(spot.place.y)];
-  return viewing() ? [x, -y] : [x, y];
+  if (spot.place) {
+    const [x, y] = [mmOf(spot.place.x), mmOf(spot.place.y)];
+    return viewing() ? [x, -y] : [x, y];
+  }
+  return viewing() && spot.across ? [mmOf(spot.across), 0] : null;
 }
 
 /** One spot: its mark, the server's words beside it and every warning under them, a disc to pick it by, a halo when picked. */
@@ -328,7 +339,7 @@ function propertiesHtml(spot) {
   html += `<table class="props" data-spot="${esc(spot.id)}">${prow('Stands on', esc(spot.host))}`;
   if (spot.kind === 'elevation') html += prow('Reads from', levelSelect('spotlevel', `spot-level:${spot.id}`, spot.level, 'Level the spot reads from'));
   if (viewing()) {
-    const across = spot.place ? typedLength(spot.place.x) : '';
+    const across = spot.across ? typedLength(spot.across) : '';
     html += prow('Across', `<input class="inp" size="9" data-chg="spotacross" data-key="spot-across:${esc(spot.id)}" value="${esc(across)}" aria-label="Place across the drawing"${off}>`);
   } else {
     const input = (axis) => `<input class="inp" size="9" data-chg="spotat" data-key="spot-at:${axis}" value="${esc(typedLength(spot.at[axis]))}" aria-label="Point ${axis}"${off}>`;
@@ -336,7 +347,7 @@ function propertiesHtml(spot) {
   }
   const why = `<ul class="pad" data-spot-warnings>${spot.warnings.map((w) => `<li class="note bad small" data-warning="${esc(w.kind)}">${esc(w.words)}</li>`).join('')}</ul>`;
   if (spot.text.length) {
-    html += prow('Shows', spot.text.map((line) => `<div data-spot-text>${esc(line)}</div>`).join(''), spot.exact ? '' : 'The nearest step to the true value.');
+    html += prow('Shows', spot.text.map((line) => `<div data-spot-text>${esc(line)}</div>`).join(''), spot.exact ? '' : 'Rounded once from the true value, which falls between two of the model’s grid steps.');
     if (spot.warnings.length) html += prow('Warnings', why);
   } else {
     html += prow('Shows', why);

@@ -13377,8 +13377,12 @@ console.log('\n   Spot levels and coordinates');
 // section across the floor and both pages open it: with the spot elevation armed from the Annotate
 // tab she places one by the floor and a place across the drawing, the server stands it on the
 // floor's top behind that place, and both pages draw it (on a server with the geometry kernel, on
-// the floor the server's drawing cuts). Her undo takes it away in both. Delete removes the plan's
-// spot elevation, and her undo puts it back. Ben only watches, so no claim of his is in her way.
+// the floor the server's drawing cuts). With the floor deleted under it, both pages still draw it at
+// its place across with the server's warning, and a press picks it for Delete; her undos put it and
+// the floor back, and one more takes it away in both. Delete removes the plan's spot elevation, and
+// her undo puts it back. A first listing answered before an edit reaches the page is asked again
+// (Ben's first ask is held while Anna lifts the floor). Ben only watches, so no claim of his is in
+// her way.
 const slLevel = { level: 'SL-L', name: 'Spot deck', elevation: '30000 mm' };
 const slPlan = 'VP-sl';
 const slSection = 'VS-sl';
@@ -13498,6 +13502,59 @@ check(
 check(slSteps((await slListed(slPlan)).spots[0].at.x) === slTo[0] * 6400, 'and the spot stays where it was');
 await anna.evaluate(() => select(null));
 
+// A first listing worked out before an edit lands: Ben opens a second plan of the spot deck and comes
+// back, and his page's first ask for the plan's spots is answered as the server has them then, but
+// handed to his page only after Anna's move of the floor 300 mm up has reached it. An entry that comes
+// before the first listing has the page ask again, so it shows the spot on the moved floor
+// (+300 mm from the spot deck), not the answer from before. Her undo lowers the floor again.
+await anna.evaluate(
+  ([view, level]) => window.spare.edit('view.create', { view, kind: 'floor_plan', name: 'Spot deck plan two', level }),
+  ['VP-sl2', slLevel.level],
+);
+await until(() => asAnna('views'), (all) => all.some((v) => v.id === 'VP-sl2'), 'a second plan of the spot deck is made');
+await ben.click(slLeaf('Spot deck plan two'));
+await ben.waitForFunction((view) => window.spare.openView === view && window.spare.spots?.listing && window.spare.spots.wanted.endsWith(`/${view}`), 'VP-sl2');
+let slLetGo = () => {};
+const slGate = new Promise((resolve) => {
+  slLetGo = resolve;
+});
+let slAnswered = () => {};
+const slFirstAnswer = new Promise((resolve) => {
+  slAnswered = resolve;
+});
+let slAsked = false;
+const slHoldFirst = async (route) => {
+  if (slAsked) {
+    await route.continue();
+    return;
+  }
+  slAsked = true;
+  const response = await route.fetch();
+  slAnswered();
+  await slGate;
+  await route.fulfill({ response });
+};
+await ben.route(`**/views/${slPlan}/spots`, slHoldFirst);
+try {
+  await ben.click(slLeaf('Spot deck plan'));
+  await slFirstAnswer;
+  check(await ben.evaluate((view) => window.spare.openView === view && window.spare.spots.listing === null, slPlan), "Ben's page waits for its first listing of the plan, which the server has answered");
+  const slLow = await anna.evaluate(() => window.spare.elements.get('F-sl').el.placement);
+  await anna.evaluate((p) => window.spare.edit('element.move', { element: 'F-sl', placement: { x: p.x, y: p.y, z: p.z + 300 } }), slLow);
+  await ben.waitForFunction((z) => window.spare.elements.get('F-sl')?.el.placement.z === z, slLow.z + 300);
+  slLetGo();
+  await slHeld(ben, '(l) => l.spots[0].text.join() === "+300 mm"');
+  check((await slListed(slPlan)).spots[0].text.join() === '+300 mm', 'the server reads the spot on the floor moved 300 mm up: +300 mm');
+  await ben.waitForFunction(([at, text]) => [...document.querySelectorAll(at)].map((t) => t.textContent).join() === text, [`#pv-canvas g.spot-mark[data-spot="${slFirst.id}"] text[data-spot-words="value"]`, '+300 mm']);
+  pass("Ben's page asks again for an entry that came before its first listing, and writes the moved floor's +300 mm");
+} finally {
+  slLetGo();
+  await ben.unroute(`**/views/${slPlan}/spots`, slHoldFirst);
+}
+await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
+await slHeld(ben, '(l) => l.spots[0].text.join() === "0 mm"');
+pass("Anna's undo lowers the floor, and Ben's page shows 0 mm again");
+
 // The floor deleted: no number, the server's words; Anna's undo brings the value back.
 await anna.evaluate(() => window.spare.edit('element.delete', { element: 'F-sl' }));
 await slHeld(ben, '(l) => l.spots[0].text.length === 0');
@@ -13607,6 +13664,46 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
 await shot(anna, 'anna-spot-in-section');
 await anna.keyboard.press('Escape');
 await anna.waitForFunction(() => !window.spare.spots.armed);
+
+// The floor deleted under the section's spot: it has no height there, so no place up the drawing, but
+// the server still gives its place across (4500 mm), and both pages draw its mark there on the
+// project's zero, with the server's warning beside it. A press on the mark picks it, its palette writes
+// the warning and its place across, and Delete removes it. Two undos put the spot and then the floor
+// back, and it stands on the floor again.
+const slTipIs = ([markAt, x, y]) => {
+  const tip = document.querySelector(markAt)?.getAttribute('d')?.match(/^M(-?[\d.]+) (-?[\d.]+)/)?.slice(1).map(Number);
+  return Boolean(tip) && tip[0] === x && tip[1] === y;
+};
+await anna.evaluate(() => window.spare.edit('element.delete', { element: 'F-sl' }));
+await slHeld(ben, '(l) => l.spots.length === 1 && l.spots[0].place === null && l.spots[0].warnings.length === 1');
+const slAdrift = (await slListed(slSection)).spots[0];
+check(
+  slAdrift.id === slCut.id && slAdrift.place === null && slSteps(slAdrift.across) === 4500 * 6400 && slAdrift.text.length === 0 && slAdrift.warnings[0].kind === 'spot.host_missing',
+  `with its floor deleted, the server lists the section's spot with no place up the drawing, its place across (4500 mm) and the warning: ${slAdrift.warnings[0].words}`,
+);
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  await page.waitForFunction(slTipIs, [`#pv-canvas g.spot-mark[data-spot="${slCut.id}"] path`, 4500, 0]);
+  await page.waitForSelector(`#pv-canvas g.spot-mark[data-spot="${slCut.id}"] text[data-spot-words="warning"]`, { state: 'attached' });
+  check((await slWords(page, slCut.id)).join() === `! ${slAdrift.warnings[0].words}`, `${name}'s page draws the spot 4500 mm across on the project's zero, with the server's warning`);
+}
+await anna.locator(`#pv-canvas g.spot-mark[data-spot="${slCut.id}"] circle[fill="transparent"]`).dispatchEvent('pointerdown', { button: 0 });
+await anna.waitForFunction((id) => S.sel === id, slCut.id);
+await anna.waitForSelector(`#pv-side [data-spot="${slCut.id}"] [data-spot-warnings] [data-warning="spot.host_missing"]`);
+check(
+  (await anna.locator(`#pv-side input[data-key="spot-across:${slCut.id}"]`).inputValue()).includes('4500'),
+  "a press on the mark picks it: Anna's palette writes the warning and its place across, 4500 mm",
+);
+// The key goes to the page, not to a palette input the place across was typed in.
+await anna.evaluate(() => document.activeElement?.blur());
+await anna.keyboard.press('Delete');
+await slHeld(ben, '(l) => l.spots.length === 0');
+check((await slListed(slSection)).spots.length === 0, 'Delete removes the spot with no floor under it, in the server and both pages');
+await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
+await slHeld(ben, '(l) => l.spots.length === 1 && l.spots[0].warnings.length === 1');
+await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
+await slHeld(ben, '(l) => l.spots.length === 1 && l.spots[0].place !== null && l.spots[0].text.join() === "+30000 mm"');
+pass("Anna's two undos put the spot back and then its floor: it stands on the floor again, in both pages");
+
 await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
 await slHeld(ben, '(l) => l.spots.length === 0');
 check((await slListed(slSection)).spots.length === 0, "Anna's undo takes the section's spot away, in both pages and the server");
