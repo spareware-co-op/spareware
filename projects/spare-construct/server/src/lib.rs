@@ -22,4 +22,5 @@ pub mod seed;
 pub mod service;
 pub mod settings;
 pub mod shapes;
+pub mod store;
 mod ws;
