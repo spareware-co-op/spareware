@@ -15869,7 +15869,7 @@
         },
         {
           "licence": "Apache-2.0",
-          "link": "https://github.com/spareware-co-op/solidcore/tree/3d0121e9b7226b4e21c155d9d5d75572168618d9",
+          "link": "https://github.com/spareware-co-op/solidcore/tree/92e610edfa458e7cf63e9cb9609c3a459607f461",
           "manifest": "projects/engines/geometry/geom-solidcore/Cargo.toml",
           "method_note": null,
           "name": "solidcore",
@@ -15879,7 +15879,7 @@
         },
         {
           "licence": "Apache-2.0",
-          "link": "https://github.com/spareware-co-op/solidcore/tree/3d0121e9b7226b4e21c155d9d5d75572168618d9",
+          "link": "https://github.com/spareware-co-op/solidcore/tree/92e610edfa458e7cf63e9cb9609c3a459607f461",
           "manifest": "projects/engines/geometry/geom-solidcore/Cargo.toml",
           "method_note": null,
           "name": "solidcore-convert",
@@ -15889,7 +15889,7 @@
         },
         {
           "licence": "Apache-2.0",
-          "link": "https://github.com/spareware-co-op/solidcore/tree/3d0121e9b7226b4e21c155d9d5d75572168618d9",
+          "link": "https://github.com/spareware-co-op/solidcore/tree/92e610edfa458e7cf63e9cb9609c3a459607f461",
           "manifest": "projects/engines/geometry/geom-solidcore/Cargo.toml",
           "method_note": null,
           "name": "solidcore-record",
@@ -15899,7 +15899,7 @@
         },
         {
           "licence": "Apache-2.0",
-          "link": "https://github.com/spareware-co-op/solidcore/tree/3d0121e9b7226b4e21c155d9d5d75572168618d9",
+          "link": "https://github.com/spareware-co-op/solidcore/tree/92e610edfa458e7cf63e9cb9609c3a459607f461",
           "manifest": "projects/engines/geometry/geom-solidcore/Cargo.toml",
           "method_note": null,
           "name": "solidcore-tess",
@@ -16056,7 +16056,7 @@
             "links": [
               "projects/engines/geometry/architecture/32-decisions.md"
             ],
-            "text": "solidcore at commit 3d0121e9b7226b4e21c155d9d5d75572168618d9 of the project's fork of tangency-labs/solidcore (Apache-2.0), taken whole behind the kernel's interface as decision 32.70 sets out (`projects/engines/geometry/architecture/32-decisions.md`); its methods are SMLib's. Its record of a body is written by its own `solidcore-convert` and read here."
+            "text": "solidcore at commit 92e610edfa458e7cf63e9cb9609c3a459607f461 of the project's fork of tangency-labs/solidcore (Apache-2.0), taken whole behind the kernel's interface as decision 32.70 sets out (`projects/engines/geometry/architecture/32-decisions.md`); its methods are SMLib's. Its record of a body is written by its own `solidcore-convert` and read here."
           },
           "path": "geom_solidcore",
           "provenance": [],
@@ -16064,21 +16064,20 @@
           "target": "lib"
         },
         {
-          "cost": "one bar, one swept circle and one boolean per distance, about a second each unoptimised.",
-          "does": "[`seam_cut`] builds solidcore-ops' test case `a_cut_whose_seam_edge_ends_within_tolerance_across_the_seam_is_valid`: a bar of L section, 100 long, less the circle of radius 4.717 on the plane at 45 degrees through the step's top edge, its centre `d` off that edge, swept 60 against its normal into the bar, with every one of solidcore's fixes on. [`gives`] reads what a cut gives: one valid solid, the boolean's refusal of a result whose every region is void (its classification stage's defect, read in the kernel's own words, `session::take_failure_detail`), or an empty result an operand's vertex refutes. The named fault SC-9 (`tests/named-faults.json`) lists the window's distances and what each gives, natively (`window`) and in WebAssembly (`window_wasm32`), as the sweep measured them. `seam_cut_window_is_one_valid_solid` expects one valid solid at every listed distance and so fails, by design, while the fault stands; `seam_cut_window_gives_what_the_named_fault_lists` holds every distance to the list.",
+          "cost": "one bar, one swept circle and one boolean per distance, about a second each unoptimised: 86 distances, and in each test the cuts at 0, 1.9e-5 and 3e-5 off, 98 cuts in all.",
+          "does": "[`seam_cut`] builds solidcore-ops' test case `a_cut_whose_seam_edge_ends_within_tolerance_across_the_seam_is_valid`: a bar of L section, 100 long, less the circle of radius 4.717 on the plane at 45 degrees through the step's top edge, its centre `d` off that edge, swept 60 against its normal into the bar, with every one of solidcore's fixes on. [`window_holds`] cuts it `i` 1e-7 off for every `i` from 199 to 284: the range the boolean refused at the old pin (2.01e-5 to 2.82e-5, the named fault SC-9 of decision 32.111, now gone) and two distances on either side. The four tests `the_seam_cut_is_one_valid_solid_across_the_window_0` to `_3` take a quarter of the distances each, so they run side by side.",
           "family": [],
           "file": "projects/engines/geometry/geom-solidcore/src/seam_cut.rs",
           "guarantees": [
-            "**The fault cannot move unseen.** A listed distance that starts to give anything other than what SC-9 lists fails `seam_cut_window_gives_what_the_named_fault_lists`; a fault fixed at every distance makes `seam_cut_window_is_one_valid_solid` pass, which `kernel.yml`'s job `solidcore` refuses until SC-9 leaves the named list.",
-            "**A refusal is the one named.** A void result counts only when the kernel's words are exactly [`VOID`]; an empty result only when the vertex that refutes it is the bar's far corner on the step's edge. Any other error fails the test.",
-            "**A valid cut is checked,** at solidcore's full level, as one solid, its volume within the wall's swept area times `d` of the cut's at 0 (as solidcore's test holds it)."
+            "**One valid solid throughout.** At every distance the cut is one solid, valid at solidcore's full level, its volume within the wall's swept area times `d` of the cut's at 0 (as solidcore's test holds it), with as many faces, edges and vertices as a cut outside the window on the same side of [`SUM`]: the cut 3e-5 off past it; the cut 1.9e-5 off at 1.99e-5 and 2e-5, where the seam's end lies within that sum of the bar's edge too and the cut has one edge and one vertex fewer. A refusal fails the test with the kernel's own words for it (`session::take_failure_detail`).",
+            "**On every target the cases run on.** `kernel.yml`'s jobs `solidcore` (natively) and `solidcore-wasm` (under wasmtime) run these tests with the rest of the crate's."
           ],
-          "job": "SC-9's seam cut: solidcore's own cut of a bar by a circle whose wall's seam ends near the bar's edge, run through solidcore-ops as solidcore's test runs it, held to the named fault's list.",
+          "job": "The seam cut of issue #1478: solidcore's own cut of a bar by a circle whose wall's seam ends near the bar's edge, run through solidcore-ops as solidcore's test runs it, one valid solid at every distance of the window where the boolean refused it until the fork's fix (decision 32.113).",
           "method": {
             "links": [
               "projects/engines/geometry/architecture/32-decisions.md"
             ],
-            "text": "solidcore's own test of the cut, at the commit linked below (solidcore-ops, `tests/boolean.rs`), and its operations at the pin (decision 32.111, `projects/engines/geometry/architecture/32-decisions.md`, with its sweep of every distance from 1.9e-5 to 3.1e-5 in steps of 1e-7, natively and, run inside this crate, under wasmtime)."
+            "text": "solidcore's own test of the cut, at the commit linked below (solidcore-ops, `tests/boolean.rs`), and its operations at the pin, where the fork's `the_seam_cut_is_one_valid_solid_across_the_window_0` to `_3` hold the same distances for this sweep and for the circle with its normal reversed (decision 32.113, `projects/engines/geometry/architecture/32-decisions.md`)."
           },
           "path": "geom_solidcore::seam_cut",
           "provenance": [
@@ -16091,7 +16090,7 @@
                 "Copyright (c) 2026 The solidcore contributors"
               ],
               "pinned": true,
-              "purpose": "its cut (the bar's profile, the circle, the two sweeps and the boolean, through solidcore-ops) is taken as written there, in [`seam_cut`]; the distances, the reading of what each gives, the check against the named fault's list and the window of distances are ours.",
+              "purpose": "its cut (the bar's profile, the circle, the two sweeps and the boolean, through solidcore-ops) is taken as written there, in [`seam_cut`]; the distances and what each must give are ours.",
               "take": "port"
             }
           ],
@@ -21288,7 +21287,7 @@
     },
     {
       "licence": "Apache-2.0",
-      "link": "https://github.com/spareware-co-op/solidcore/tree/3d0121e9b7226b4e21c155d9d5d75572168618d9",
+      "link": "https://github.com/spareware-co-op/solidcore/tree/92e610edfa458e7cf63e9cb9609c3a459607f461",
       "method_note": null,
       "name": "solidcore",
       "pinned": false,
