@@ -117,8 +117,9 @@ pub(crate) async fn write_record<T: Txn>(
 /// filtered or shown by category. [`ProjectCommands`](crate::cloud::ProjectCommands) asks it of
 /// every command's changes before they are kept, so whichever tool draws a new kind is turned back
 /// until the kind has its line there. An element already in a model whose kind has no category,
-/// changed without its kind changing, is kept as it was (as `element.set` keeps it); none is made
-/// anew, by an undo or a copy either.
+/// changed without its kind changing, is kept as it was; none is made anew, by an undo or a copy
+/// either. (`element.set` is stricter: it refuses any new recipe for such an element, even one of
+/// the same kind.)
 ///
 /// # Errors
 /// A store error, or a record a change names missing.
