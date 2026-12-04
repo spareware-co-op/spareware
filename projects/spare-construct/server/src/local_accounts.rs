@@ -168,60 +168,74 @@ async fn sign_in(
     Ok((status, sign_in_page(Some(note))).into_response())
 }
 
-/// A refusal of the accounts, as an answer: too many tries is its own status, so a page can wait.
-fn answer(error: PasswordError) -> Response {
-    match error {
-        PasswordError::TooMany => (
-            StatusCode::TOO_MANY_REQUESTS,
-            Json(json!({ "error": TOO_MANY })),
-        )
-            .into_response(),
-        PasswordError::Mismatch => ApiError(Refusal::Refused(
-            "That isn't your current password.".to_owned(),
-        ))
-        .into_response(),
-        PasswordError::Refused(why) => ApiError(Refusal::Bad(why)).into_response(),
-        PasswordError::Store(e) => ApiError(Refusal::Failed(e)).into_response(),
+/// Why a request about accounts was refused: the server's own refusals, or the accounts'.
+enum Answer {
+    Api(ApiError),
+    Accounts(PasswordError),
+}
+
+impl From<ApiError> for Answer {
+    fn from(e: ApiError) -> Self {
+        Self::Api(e)
     }
 }
 
-fn failed(e: StoreError) -> Response {
-    ApiError(Refusal::Failed(e)).into_response()
+impl From<PasswordError> for Answer {
+    fn from(e: PasswordError) -> Self {
+        Self::Accounts(e)
+    }
+}
+
+impl From<StoreError> for Answer {
+    fn from(e: StoreError) -> Self {
+        Self::Api(ApiError(Refusal::Failed(e)))
+    }
+}
+
+/// A refusal of the accounts, as an answer: too many tries is its own status, so a page can wait.
+impl IntoResponse for Answer {
+    fn into_response(self) -> Response {
+        let refusal = match self {
+            Self::Api(e) => return e.into_response(),
+            Self::Accounts(PasswordError::TooMany) => {
+                let said = Json(json!({ "error": TOO_MANY }));
+                return (StatusCode::TOO_MANY_REQUESTS, said).into_response();
+            }
+            Self::Accounts(PasswordError::Mismatch) => {
+                Refusal::Refused("That isn't your current password.".to_owned())
+            }
+            Self::Accounts(PasswordError::Refused(why)) => Refusal::Bad(why),
+            Self::Accounts(PasswordError::Store(e)) => Refusal::Failed(e),
+        };
+        ApiError(refusal).into_response()
+    }
 }
 
 /// Refuses, on a server that signs people in through a provider, what only a server keeping
 /// passwords does.
-fn keeps_passwords(app: &Shared) -> Result<(), Response> {
+fn keeps_passwords(app: &Shared) -> Result<(), ApiError> {
     if app.settings.sign_in == SignIn::Password {
         return Ok(());
     }
     Err(ApiError(Refusal::Bad(
         "This server signs people in through its sign-in provider and keeps no passwords."
             .to_owned(),
-    ))
-    .into_response())
+    )))
 }
 
 /// Refuses anyone but an administrator: Cedar's `directory.edit`.
-async fn administrator(app: &Shared, person: &Id) -> Result<(), Response> {
+async fn administrator(app: &Shared, person: &Id) -> Result<(), ApiError> {
     let allowed = app
         .service
         .access
         .allowed(person, "directory.edit", Target::Directory, None)
-        .await
-        .map_err(failed)?;
+        .await?;
     if allowed {
         return Ok(());
     }
     Err(ApiError(Refusal::Refused(
         "Only an administrator can manage accounts.".to_owned(),
-    ))
-    .into_response())
-}
-
-/// A person, from a web address.
-fn person(text: &str) -> Result<Id, Response> {
-    id(text).map_err(IntoResponse::into_response)
+    )))
 }
 
 /// The session the request came with, which a password change keeps.
@@ -241,21 +255,20 @@ async fn change_own(
     Me(me): Me,
     jar: CookieJar,
     Json(asked): Json<OwnPassword>,
-) -> Result<Json<Value>, Response> {
+) -> Result<Json<Value>, Answer> {
     keeps_passwords(&app)?;
     let keep = this_session(&jar);
     app.service
         .accounts
         .change_password(&me, &asked.current, &asked.password, keep.as_deref())
-        .await
-        .map_err(answer)?;
+        .await?;
     Ok(Json(json!({ "changed": true })))
 }
 
 /// Everyone, with their role and whether they have a password here.
-async fn list(State(app): State<Shared>, Me(me): Me) -> Result<Json<Value>, Response> {
+async fn list(State(app): State<Shared>, Me(me): Me) -> Result<Json<Value>, Answer> {
     administrator(&app, &me).await?;
-    let accounts = app.service.accounts.accounts().await.map_err(failed)?;
+    let accounts = app.service.accounts.accounts().await?;
     Ok(Json(json!({ "accounts": accounts })))
 }
 
@@ -272,19 +285,15 @@ async fn add(
     State(app): State<Shared>,
     Me(me): Me,
     Json(asked): Json<NewAccount>,
-) -> Result<Json<Value>, Response> {
+) -> Result<Json<Value>, Answer> {
     keeps_passwords(&app)?;
     administrator(&app, &me).await?;
     let accounts = &app.service.accounts;
     let person = accounts
         .add_account(&me, &asked.address, &asked.name, &asked.password)
-        .await
-        .map_err(answer)?;
+        .await?;
     if asked.role == Role::Administrator {
-        accounts
-            .set_administrator(&me, &person, true)
-            .await
-            .map_err(answer)?;
+        accounts.set_administrator(&me, &person, true).await?;
     }
     Ok(Json(json!({ "id": person.as_str() })))
 }
@@ -302,16 +311,15 @@ async fn reset(
     jar: CookieJar,
     Path(who): Path<String>,
     Json(asked): Json<NewPassword>,
-) -> Result<Json<Value>, Response> {
+) -> Result<Json<Value>, Answer> {
     keeps_passwords(&app)?;
     administrator(&app, &me).await?;
-    let who = person(&who)?;
+    let who = id(&who)?;
     let keep = this_session(&jar);
     app.service
         .accounts
         .set_password(&who, &asked.password, keep.as_deref())
-        .await
-        .map_err(answer)?;
+        .await?;
     Ok(Json(json!({ "changed": true })))
 }
 
@@ -326,14 +334,13 @@ async fn role(
     Me(me): Me,
     Path(who): Path<String>,
     Json(asked): Json<NewRole>,
-) -> Result<Json<Value>, Response> {
+) -> Result<Json<Value>, Answer> {
     administrator(&app, &me).await?;
-    let who = person(&who)?;
+    let who = id(&who)?;
     app.service
         .accounts
         .set_administrator(&me, &who, asked.role == Role::Administrator)
-        .await
-        .map_err(answer)?;
+        .await?;
     Ok(Json(json!({ "changed": true })))
 }
 
@@ -342,17 +349,15 @@ async fn turn_off(
     State(app): State<Shared>,
     Me(me): Me,
     Path(who): Path<String>,
-) -> Result<Json<Value>, Response> {
+) -> Result<Json<Value>, Answer> {
     keeps_passwords(&app)?;
     administrator(&app, &me).await?;
-    let who = person(&who)?;
+    let who = id(&who)?;
     if who == me {
-        return Err(ApiError(Refusal::Refused(
-            "You can't turn off your own account.".to_owned(),
-        ))
-        .into_response());
+        let refused = Refusal::Refused("You can't turn off your own account.".to_owned());
+        return Err(ApiError(refused).into());
     }
-    app.service.accounts.turn_off(&who).await.map_err(answer)?;
+    app.service.accounts.turn_off(&who).await?;
     Ok(Json(json!({ "changed": true })))
 }
 
