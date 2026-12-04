@@ -44,6 +44,14 @@
 //!   asked behind [`TextSize`], and [`PlainText`] answers until then (interim; the piece that
 //!   adds the text engine replaces it).
 //! - [`Dimensions`]: a document's dimensions, with the lookups a command needs.
+//! - Spot levels and coordinates (CON-A9-F1-P2, job 14.12): [`Spot`], [`SpotKind`], [`Base`]: a
+//!   spot elevation or a spot coordinate in a view, standing on a floor, a roof or a stair at a
+//!   point of the plan. Its value is never stored: [`Spot::read`] works it out from its host's
+//!   top face as [`Heights`] gives it ([`Top`], [`Patch`]: exact heights over a point; the first
+//!   point over the host along the way a section looks, [`Top::first_along`]), from a level or the
+//!   project datum, or from the [`SurveyPoint`] for north and east, into a [`Reading`]
+//!   ([`Height`], [`Shown`], [`Coordinates`]). [`Spots`]: a document's spots and survey point.
+//!   construct-api's `cloud::spots` answers [`Heights`] from the records and runs the commands.
 //!
 //! Promises: records are the truth (main's ruling 7), and this crate is the types and pure
 //! functions over them; wiring into the edit log and the server is construct-api's
@@ -55,9 +63,11 @@
 //! `num-bigint` (MIT OR Apache-2.0, version pinned) for exact whole numbers of any size.
 //!
 //! Not built here, with their places kept:
-//! - Spot levels, coordinates and slopes (CON-A9-F1-P2, job 14.12) and auto dimensions (P3, job
-//!   14.13): their references are [`Reference`]s and their styles [`DimensionStyle`]s, so each
-//!   adds a [`Layout`] or a [`Kind`] and nothing else changes.
+//! - Auto dimensions (P3, job 14.13): their references are [`Reference`]s and their styles
+//!   [`DimensionStyle`]s, so they add a [`Layout`] or a [`Kind`] and nothing else changes. Spot
+//!   slopes are construct-detailing's (piece A86); spot levels and coordinates are above.
+//! - A spot on the site (job 14.16) and on other elements' tops (a wall's, a beam's): each is one
+//!   more host answered by [`Heights`] in construct-api; nothing here changes.
 //! - Equality kept while a reference moves later: setting it moves the references once; after,
 //!   [`EqualState`] reports whether it still holds. Keeping it on every move needs the solver on
 //!   elements, a later piece.
@@ -75,7 +85,11 @@ mod measure;
 mod overrides;
 mod place;
 mod reference;
+mod spot;
+mod spots;
 mod style;
+mod surface;
+mod survey;
 mod text;
 pub mod trig;
 mod warning;
@@ -95,10 +109,21 @@ pub use measure::{EqualState, Figure, Measured, Segment, Witness, measure};
 pub use overrides::{MAX_OVERRIDE, Overrides};
 pub use place::{Placing, placed};
 pub use reference::{Edge, Feature, REFERENCE_KIND, Reference, Side};
+pub use spot::{
+    Base, COORDINATE_KIND, ELEVATION_KIND, HOST_KEY, HOST_MISSING, Height, Heights, LEVEL_MISSING,
+    OFF_HOST, Reading, SPOT_LEVEL_KEY, SPOT_VIEW_KEY, SPOT_X_KEY, SPOT_Y_KEY, Shown, Spot,
+    SpotKind, is_spot_record, spot_recipe,
+};
+pub use spots::Spots;
 pub use style::{
     ANGLE_PLACES_KEY, ARROWS_ID, CENTRE_KEY, DimensionStyle, EXTENSION_KEY, GAP_KEY, HEIGHT_KEY,
     LENGTH_PLACES_KEY, LENGTH_UNIT_KEY, Look, MARKER_KEY, MAX_NAME, MOST_SIZE, Marker, STYLE_KIND,
     Styles, TEXT_PLACE_KEY, TICKS_ID, TextPlace, is_builtin, style_recipe,
+};
+pub use surface::{Heading, Patch, Top, nearest};
+pub use survey::{
+    ANGLE_KEY, Coordinates, EAST_KEY, NORTH_KEY, SURVEY_ID, SURVEY_KIND, SURVEY_NAME, SURVEY_X_KEY,
+    SURVEY_Y_KEY, SurveyPoint, survey_id, survey_recipe,
 };
 pub use text::{Label, PlainText, TextSize, Unmeasured, display, display_angle, labels};
 pub use warning::{OUT_OF_RANGE, REFERENCE_MISSING, REFERENCE_PARALLEL, Severity, Warning};
