@@ -28,7 +28,7 @@
 //!   are what the regenerator's `reads` table already rebuilds an element on.
 //!
 //! Depends on construct-model (records), construct-categories, construct-params,
-//! construct-formulas and construct-types. Interim: [`recipe_number`] turns a length into the stand-in's whole-millimetre
+//! construct-formulas and construct-types. Interim: `recipe_number` turns a length into the stand-in's whole-millimetre
 //! recipe number; it changes with the kernel's recipes (piece A39 makes lengths the kernel's grid
 //! unit, job 1.1 the kernel seam), and nothing else here knows the stand-in's units.
 //!

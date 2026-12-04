@@ -23,8 +23,8 @@
 //!
 //! Method: EMBER's case list and its transforms as Manifold's `extras/ember_tests/man_bench.cpp`
 //! reads them (<https://github.com/elalish/manifold/blob/d056b8fb70de8c8e6d6bee2e639b71c20aa08d01/extras/ember_tests/man_bench.cpp>), through
-//! [`crate::stl`] and [`crate::polyhedral::mesh_polygons`]; SHA-256 by [`crate::golden::sha256`].
-//! Consulted: Manifold, Apache-2.0,
+//! [`crate::stl`] and [`crate::polyhedral::mesh_polygons`]; SHA-256 by
+//! [`fn@crate::golden::sha256`]. Consulted: Manifold, Apache-2.0,
 //!   <https://github.com/elalish/manifold/blob/d056b8fb70de8c8e6d6bee2e639b71c20aa08d01/extras/ember_tests/man_bench.cpp>,
 //!   for how EMBER moves and combines a pair. No code copied.
 //!

@@ -22,7 +22,7 @@
 //! (with a turn, its `v` first, so within a step and a quarter); every point the grid makes is a
 //! whole step in that frame (a line's place exactly, where it crosses an edge the nearest step);
 //! and each is put into the model once, each coordinate the nearest step to its exact place,
-//! worked as `± sqrt(num / den)` of whole numbers ([`crate::exact`]), a half away from zero, as a
+//! worked as `± sqrt(num / den)` of whole numbers (`crate::exact`), a half away from zero, as a
 //! point at an angle is (note CON-A4-F3-P1-any-angle, decision 2). A face's own corner goes back
 //! to the very grid point it came from.
 //!

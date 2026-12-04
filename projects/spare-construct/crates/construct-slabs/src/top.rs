@@ -13,7 +13,7 @@
 //! **The surface** ([`Top::of`]): the top face is divided into triangles whose corners are the
 //! boundary's corners and the points, whose edges include every edge of the boundary and every
 //! split line, and which are otherwise as near equal-sided as those allow (the constrained
-//! Delaunay triangulation, [`crate::triangles`]). Each triangle is flat, through its three corners
+//! Delaunay triangulation, `crate::triangles`). Each triangle is flat, through its three corners
 //! at their heights: every corner is a grid point at a whole grid step of height, so each triangle
 //! is an exact plane and nothing is rounded. [`Face`] is one triangle; [`Top::height_at`] the
 //! exact height at any point of the floor, a ratio of whole numbers, and [`Face::gradient`] its
@@ -37,7 +37,7 @@
 //! whole number of cubic steps, held exactly when it is a whole number of half cubic steps, which
 //! a volume holds (piece A103), and otherwise rounded once to the nearest cubic step).
 //!
-//! Depends on [`crate::boundary`] (the loops), [`crate::triangles`] (the division into triangles,
+//! Depends on [`crate::boundary`] (the loops), `crate::triangles` (the division into triangles,
 //! interim: its header says why and what replaces it), construct-params' lengths and
 //! construct-solver's points.
 

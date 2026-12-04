@@ -52,6 +52,16 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Clippy
         run: cargo clippy --locked $KIT_CRATES --all-targets -- -D warnings
+      # The kit's documentation builds, and a link in it to nothing, or to a private item a reader of
+      # the documentation cannot open, fails the step (#1535: kit-store linked two modules only its
+      # features build). With the default features and with all of them, once, on Linux.
+      - name: Documentation, with no broken or private links
+        if: matrix.os == 'ubuntu-latest'
+        env:
+          RUSTDOCFLAGS: -D rustdoc::broken_intra_doc_links -D rustdoc::private_intra_doc_links
+        run: |
+          cargo doc --locked --no-deps $KIT_CRATES
+          cargo doc --locked --no-deps $KIT_CRATES --all-features
       - name: Tests, with the fuzz targets as property tests
         run: cargo test --locked $KIT_CRATES
 

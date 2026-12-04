@@ -2,7 +2,7 @@
 //!
 //! The effects of a scenario are found from the difference between the do-minimum and the option; each measure of the register addresses one
 //! of them; each condition parameter row needs a modelled effect (s108AA(1)(b)) or the applicant's agreement (s108AA(1)(a)). Spare Construct
-//! never writes condition wording, only parameters. The trigger finder ([`trigger`]) steps the build-out and finds where the criteria first fail.
+//! never writes condition wording, only parameters. The trigger finder (`trigger`) steps the build-out and finds where the criteria first fail.
 
 use super::ctx::{self, esc, num, stamped};
 use super::shared::network_diff;

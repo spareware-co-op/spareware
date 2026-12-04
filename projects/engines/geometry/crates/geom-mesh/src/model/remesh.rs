@@ -69,7 +69,7 @@ pub struct Remesh {
 ///
 /// # Errors
 ///
-/// As for [`super::decimate`].
+/// As for [`fn@super::decimate`].
 pub fn remesh(
     points: &[P3],
     triangles: &[[u32; 3]],

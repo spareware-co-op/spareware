@@ -1228,7 +1228,7 @@ pub struct Scenario {
     pub extra: Map<String, Value>,
 }
 
-/// A manual OD matrix for one period: zone ids and trips m[origin][destination] (veh/h).
+/// A manual OD matrix for one period: zone ids and trips m\[origin\]\[destination\] (veh/h).
 #[derive(Clone, Debug, PartialEq, DeriveSerialize, DeriveDeserialize)]
 pub struct OdMatrix {
     /// Zone ids, the order of the rows and columns.

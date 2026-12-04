@@ -7,7 +7,7 @@
 //! diff normal.txt reference.txt
 //! ```
 //!
-//! What it does: draws [`LOGS`] byte strings from a fixed seed, decodes each as a `sequence` case,
+//! What it does: draws `LOGS` byte strings from a fixed seed, decodes each as a `sequence` case,
 //! runs it, replays its log and prints the log's hash and the result's measures. The hash covers
 //! every operation's bodies, names, history, exactness and diagnostics (28.13), so two builds that
 //! print the same lines gave the same answers. Golden work counts join with G98.

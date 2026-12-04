@@ -5,7 +5,7 @@
 //! separates them and, for a box of more than [`LEAF_POLYGONS`], pays: its two halves must hold
 //! no more pairs of polygons than the box, the pairs a leaf's local cuts compare. Polygons across
 //! the split are clipped exactly, and the upper box's reference point is walked up from the
-//! lower's, adding up the polygons it crosses, so each leaf can be solved on its own: [`local_cuts`], then
+//! lower's, adding up the polygons it crosses, so each leaf can be solved on its own: [`local_cuts`](crate::cut::local_cuts), then
 //! [`classify`]. A box whose every test is settled by its reference vector alone, whatever the
 //! polygons in it do, is dropped (step 4). [`arrange_with`] is also told which entries are solids:
 //! no two of their faces cross, and their winding is 1 just behind every face and 0 just in front,
@@ -84,7 +84,7 @@
 //!
 //! Cost: O(n) clips per level for n polygons across the level's boxes, and at most 126 levels:
 //! a box of the frame halves at most 42 times along each axis (the recursion statement above).
-//! Each leaf costs what [`local_cuts`] and [`classify`] cost on its polygons, and a solid's leaf one
+//! Each leaf costs what [`local_cuts`](crate::cut::local_cuts) and [`classify`] cost on its polygons, and a solid's leaf one
 //! copy of each; as no split of a box of more than [`LEAF_POLYGONS`] adds pairs, with leaves of
 //! that size the leaves' local cuts together compare at most n² pairs of the n polygons given. A polygon's corner points are made once and carried into every box it enters
 //! whole; only a split's two parts make theirs. Charges the meter one unit per polygon a split

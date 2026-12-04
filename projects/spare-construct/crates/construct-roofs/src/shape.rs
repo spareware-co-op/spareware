@@ -11,7 +11,7 @@
 //! rafter's depth, a board's or a tile's is given and as a section through a sloped roof draws
 //! it. So on a slope a face `h` square to the bottom face stands `h * sqrt(1 + s^2)` above it
 //! measured upright, `s` the slope; that height is rounded to the grid once for each face, the
-//! nearest step, a half up ([`crate::exact`]), and every corner of the face moves up by that one
+//! nearest step, a half up (`crate::exact`), and every corner of the face moves up by that one
 //! whole number of steps, so two layers that meet share their face bit for bit and every face is
 //! exactly parallel to the bottom face, as a layered wall's faces are (construct-regen's
 //! `wall_plan`). On a flat roof `h` is the height itself and nothing is rounded.
@@ -53,7 +53,7 @@
 //! for a mono-pitch roof or a gable as a whole (as version 1 gives it) and for a solved roof plane
 //! by plane, its whole their sum; each plane's own is its plan area's. Each is exact when it is a
 //! whole number of half square steps and otherwise the nearest square step
-//! ([`crate::exact::laid`]). A flat roof's is its plan area. Each layer's volume is the solid's
+//! (`crate::exact::laid`). A flat roof's is its plan area. Each layer's volume is the solid's
 //! exactly, from its grid corners: a flat or solved layer's plan area times its upright height, a
 //! sloped layer's section area times its length between the verges. Areas and volumes count half
 //! steps (construct-params), so every one of these is held exactly and none is refused (piece
@@ -93,7 +93,7 @@ pub enum Solid {
         /// The vector each is extruded along.
         by: [i64; 3],
     },
-    /// A shape-edited flat roof's layer (piece A121, [`crate::edited`]): for each triangle of the
+    /// A shape-edited flat roof's layer (piece A121, `crate::edited`): for each triangle of the
     /// top face, its section on the layer's lower face and the same triangle on its upper face,
     /// each loft joining corner `i` of one to corner `i` of the other, and the lofts united in
     /// their order, each sharing a whole upright side with one before it.
