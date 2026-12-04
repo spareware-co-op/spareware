@@ -78,6 +78,7 @@ jobs:
           # Read-only: branches, the merge trains' MAP.json and open pull requests.
           GH_TOKEN: ${{ github.token }}
         run: |
+          python3 tools/contributor-map/test_build.py
           python3 tools/kernel-progress/test_build.py
           python3 tools/kernel-progress/test_map.py
           python3 tools/kernel-progress/build.py _site/kernel-progress.html
