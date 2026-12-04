@@ -1445,6 +1445,8 @@ pub fn names(recipe: &Recipe) -> Result<Vec<FaceName>, GeometryError> {
     }
     if wall_plan::is_layered(recipe) {
         Layered::of(recipe)?;
+    } else if crate::stack::is_stacked(recipe) {
+        crate::stack::Stacked::of(recipe)?;
     } else if crate::arc::is_arc(recipe) {
         crate::arc::ArcWall::of(recipe)?;
     } else if curtain_plan::is_curtain(recipe) {
@@ -1841,6 +1843,9 @@ impl Geometry for Boxes {
         }
         if crate::arc::is_arc(recipe) {
             return crate::arc::stand_in::build(recipe);
+        }
+        if crate::stack::is_stacked(recipe) {
+            return crate::stack::stand_in::build(recipe);
         }
         if curtain_plan::is_curtain(recipe) {
             return curtain(recipe);

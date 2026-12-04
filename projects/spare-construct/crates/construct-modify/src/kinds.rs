@@ -38,7 +38,7 @@ use construct_params::{Angle, Holder, Kind as ParamKind, Length, Value};
 use construct_regen::families::{self, Instance};
 use construct_regen::hosting::{self, Hosting};
 use construct_regen::parameters::has_shape;
-use construct_regen::wall_plan;
+use construct_regen::{arc, stack, wall_plan};
 use construct_slabs::{Boundary, Corner, Edits, Grid as TileGrid, Ring, TopPoint};
 use construct_solver::Point;
 use serde_json::Value as Json;
@@ -767,14 +767,18 @@ pub fn align_axis(
 }
 
 /// The direction a host runs from its start, as a unit step along the plan's x or y axis: a
-/// layered wall's from its line, an older box wall's from its axis. `None` for a layered wall at an
-/// angle.
+/// layered wall's or a stacked wall's from its line (a stacked wall's parts all stand on it), an
+/// older box wall's from its axis. `None` for a wall at an angle, and for a curved wall, which runs
+/// no one way.
 ///
 /// # Errors
 /// A host whose line does not read, in words.
 pub(crate) fn host_direction(host: &Element) -> Result<Option<Steps>, ModifyError> {
     let recipe = &host.recipe;
-    if wall_plan::is_layered(recipe) {
+    if arc::is_arc(recipe) {
+        return Ok(None);
+    }
+    if wall_plan::is_layered(recipe) || stack::is_stacked(recipe) {
         let ends = (
             stored_point(recipe.args.get("start")),
             stored_point(recipe.args.get("end")),

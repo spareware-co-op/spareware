@@ -62,6 +62,9 @@
 //! - [`arc`]: a curved wall (`wall.arc`, piece A102): a layered wall on an arc, its layers
 //!   concentric arcs held exactly and built as facets (interim), its doors and windows seated on
 //!   the tangent at their middles; both builders, hosting, rooms and quantities read it there.
+//! - [`stack`]: a stacked wall (`wall.stacked`, piece A127): wall types one above another on a
+//!   line, each part the layered wall it is, standing in its band of the wall's height; its parts
+//!   filled from their types, both builders and hosting read it there.
 //! - [`wall_plan`]: a layered wall (`wall.layered`) in plan: where each layer face lies on the
 //!   kernel's grid, rounded once per face, read from its filled recipe (job 4.1). Both builders
 //!   build it: the kernel one solid per layer, the stand-in one box of its whole thickness.
@@ -169,6 +172,7 @@ pub mod rooms;
 pub mod seating;
 #[cfg(feature = "server")]
 pub mod slabs;
+pub mod stack;
 pub mod stair_plan;
 #[cfg(feature = "server")]
 pub mod stairs;

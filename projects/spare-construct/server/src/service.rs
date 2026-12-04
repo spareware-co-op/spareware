@@ -314,7 +314,9 @@ async fn opened_in<R: Reader>(
     recipe: &construct_model::geometry::Recipe,
     shaped: &[cloud::views::Shaped],
 ) -> Result<Result<Option<Opened>, String>, StoreError> {
-    if !construct_regen::wall_plan::is_layered(recipe) {
+    if !construct_regen::wall_plan::is_layered(recipe)
+        && !construct_regen::stack::is_stacked(recipe)
+    {
         return Ok(Ok(None));
     }
     let mut held = Vec::new();
