@@ -139,6 +139,7 @@ Only what changed is rebuilt, spread across every CPU core. Revit's regeneration
 
 - Graph: incremental computation in the style of Salsa (the engine inside rust-analyzer): cached queries, revision numbers, and early cut-off when a recomputed value comes out unchanged.
 - Solver: Newton or Levenberg-Marquardt on the constraint equations, with graph decomposition so independent clusters solve separately. Method to follow: FreeCAD's planegcs, studied and re-implemented, not copied, because it is LGPL.
+- One pass at a time: on a server, a regeneration pass of a project (the shape keeper's after each edit, a read that catches up before it reads, a rebuild) takes the project's turn first and holds it to its end, so a second pass waits and then begins where the first ended, and nothing is built twice. Turns go in the order asked, passes of different projects never wait for each other, and a pass dropped part way gives its turn back. The store's retry stays as the guard. Not covered yet: an operator's verify or regenerate command, and two servers on one store, which meet only in the store (plan job 13.7). Note A114.
 - Determinism: the solver starts from the current geometry with a fixed iteration order, so every machine reaches the same answer.
 - Budget: a local edit (move a door) re-solves and redraws within one frame (16 ms). A global edit (level height) shows progress and can be cancelled.
 
@@ -598,6 +599,7 @@ The interface is HTML; the 3D and 2D views come from a GPU renderer fed straight
 
 - Instancing: one draw call for every copy of a type, so 2,000 doors cost one call.
 - Detail and culling: frustum and occlusion culling on the GPU, simplified meshes in the distance, and meshlet clusters for very dense models.
+  Built so far (piece A128, note [CON-A8-F4-P1-cells](notes/CON-A8-F4-P1-cells.md)): the browser's 3D view leaves out, before each frame and in script, every 40 m block of the model wholly outside what the camera sees, with the same picture. Occlusion culling, culling on the GPU, simplified meshes and meshlets are not built.
 - Precision: positions relative to the camera, so city coordinates never jitter.
 - 2D views: lines at true weights at any zoom, with patterns as GPU fills, all from the drawing engine's output.
 - Picking and snapping: a GPU ID buffer for picking; snapping against exact kernel geometry, not triangles.
@@ -808,7 +810,7 @@ Phases run in order and are not drawn to scale. Dates wait until we know who joi
 
 ## Open decisions
 
-Twenty-one choices to settle, each with my lean; change the status as they are agreed. The first six shape the code most and are worth settling before any repo work.
+Twenty-two choices to settle, each with my lean; change the status as they are agreed. The first six shape the code most and are worth settling before any repo work.
 
 | Decision | Options | My lean | Status |
 | --- | --- | --- | --- |
@@ -830,6 +832,7 @@ Twenty-one choices to settle, each with my lean; change the status as they are a
 | Revit import depth | Editable elements; reference geometry | Reference first, then editable walls, floors and doors | Open |
 | DWG | ODA licence; our own writer; DXF only | DXF first, DWG decided later | Open |
 | Hosting | One co-op cloud holds every firm's hub and project | One co-op cloud | Decided (K08) |
+| With no internet | The same server on an office's network or one computer, its store one file there | One file behind the same store traits, chosen by a setting; the cloud stays the default | Decided ([CON-A23-F2-P1](notes/CON-A23-F2-P1-local-store.md)) |
 | Python bindings | At launch; later | Later (the C interface makes it cheap) | Open |
 | Licence | MPL-2.0 core with Apache-2.0 SDK; Apache-2.0 for all; MIT | Apache-2.0 for all (2026-11-05) | Decided |
 | Visibility and ownership | Public now; private until firm sign-off and the first spike | Private until the firm signs off, then public | Open |
