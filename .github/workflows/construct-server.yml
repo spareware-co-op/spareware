@@ -370,7 +370,7 @@ jobs:
         with:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           # The pinned commit of solidcore (geom-solidcore's Cargo.toml).
-          key: server-kernel-3d0121e9b7226b4e21c155d9d5d75572168618d9-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('projects/spare-construct/server/Cargo.lock', 'projects/spare-construct/server/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml') }}
+          key: server-kernel-92e610edfa458e7cf63e9cb9609c3a459607f461-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('projects/spare-construct/server/Cargo.lock', 'projects/spare-construct/server/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml') }}
           workspaces: projects/spare-construct/server -> target
           add-rust-environment-hash-key: false
       - name: Build with the kernel feature
@@ -406,7 +406,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-          key: solidcore-browser-3d0121e9b7226b4e21c155d9d5d75572168618d9-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('projects/engines/geometry/geom-solidcore/Cargo.lock', 'projects/engines/geometry/geom-solidcore/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml') }}
+          key: solidcore-browser-92e610edfa458e7cf63e9cb9609c3a459607f461-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('projects/engines/geometry/geom-solidcore/Cargo.lock', 'projects/engines/geometry/geom-solidcore/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml') }}
           workspaces: projects/engines/geometry/geom-solidcore -> target
           add-rust-environment-hash-key: false
       - name: Check geom-solidcore for wasm32-unknown-unknown
@@ -539,7 +539,7 @@ jobs:
         with:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           # The pinned commit of solidcore (geom-solidcore's Cargo.toml).
-          shared-key: checklist-kernel-3d0121e9b7226b4e21c155d9d5d75572168618d9-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('projects/spare-construct/server/Cargo.lock', 'projects/spare-construct/server/Cargo.toml', 'projects/spare-construct/server/shapes-kernel/Cargo.lock', 'projects/spare-construct/server/shapes-kernel/Cargo.toml', 'projects/kit/services/Cargo.lock', 'projects/kit/services/Cargo.toml', 'projects/kit/services/*/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml') }}
+          shared-key: checklist-kernel-92e610edfa458e7cf63e9cb9609c3a459607f461-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('projects/spare-construct/server/Cargo.lock', 'projects/spare-construct/server/Cargo.toml', 'projects/spare-construct/server/shapes-kernel/Cargo.lock', 'projects/spare-construct/server/shapes-kernel/Cargo.toml', 'projects/kit/services/Cargo.lock', 'projects/kit/services/Cargo.toml', 'projects/kit/services/*/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml') }}
           add-rust-environment-hash-key: false
           workspaces: |
             projects/spare-construct/server
@@ -786,7 +786,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: false
-          shared-key: checklist-kernel-3d0121e9b7226b4e21c155d9d5d75572168618d9-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('projects/spare-construct/server/Cargo.lock', 'projects/spare-construct/server/Cargo.toml', 'projects/spare-construct/server/shapes-kernel/Cargo.lock', 'projects/spare-construct/server/shapes-kernel/Cargo.toml', 'projects/kit/services/Cargo.lock', 'projects/kit/services/Cargo.toml', 'projects/kit/services/*/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml') }}
+          shared-key: checklist-kernel-92e610edfa458e7cf63e9cb9609c3a459607f461-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('projects/spare-construct/server/Cargo.lock', 'projects/spare-construct/server/Cargo.toml', 'projects/spare-construct/server/shapes-kernel/Cargo.lock', 'projects/spare-construct/server/shapes-kernel/Cargo.toml', 'projects/kit/services/Cargo.lock', 'projects/kit/services/Cargo.toml', 'projects/kit/services/*/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml') }}
           add-rust-environment-hash-key: false
           workspaces: |
             projects/spare-construct/server
