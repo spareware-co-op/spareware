@@ -271,6 +271,12 @@ async fn a_new_password_is_eight_to_256_characters() {
             .await
             .unwrap();
     }
+    // The longest is checked when given as the current one, too.
+    office
+        .accounts
+        .change_password(&anna, &random(LONGEST), GOOD, None)
+        .await
+        .unwrap();
 }
 
 /// Whether `said` is a password refused for being too easy to guess.

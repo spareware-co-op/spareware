@@ -944,3 +944,72 @@ async fn the_account_command_is_refused_while_a_server_holds_the_file() {
     let (ok, _, said) = program(&path, "password", &["account", "list"], "");
     assert!(ok, "{said}");
 }
+
+/// A server the test started, stopped when the test ends however it ends.
+struct Running(std::process::Child);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[tokio::test]
+async fn the_program_serves_an_offices_own_sign_in() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("store");
+    let (ok, printed, said) = program(
+        &path,
+        "password",
+        &["account", "add", ANNA, "--name", "Anna"],
+        &format!("{GOOD}\n"),
+    );
+    assert!(ok, "{printed}{said}");
+    // A port the system has just found free.
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let bind = free.local_addr().unwrap().to_string();
+    drop(free);
+    let _server = Running(
+        Command::new(env!("CARGO_BIN_EXE_spare-server"))
+            .args(["--local-store", path.to_str().unwrap()])
+            .args(["--pd", "no.such.host:1", "--sign-in", "password"])
+            .args(["--bind", &bind, "serve"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let base = format!("http://{bind}");
+    let browser = Browser::new();
+    let mut started = false;
+    for _ in 0..1200 {
+        if let Ok(reply) = browser.http.get(format!("{base}/health")).send().await {
+            started = reply.status().is_success();
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(started, "the server did not start");
+    // The program's own server signs Anna in on its page, knowing the computer she is at.
+    let form = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("address", ANNA)
+        .append_pair("password", GOOD)
+        .finish();
+    let signed = browser
+        .http
+        .post(format!("{base}/auth/password"))
+        .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(form)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(signed.status(), StatusCode::SEE_OTHER);
+    let me = browser
+        .http
+        .get(format!("{base}/api/me"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(me.status(), StatusCode::OK);
+}
