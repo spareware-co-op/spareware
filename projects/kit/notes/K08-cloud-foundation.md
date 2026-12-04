@@ -79,7 +79,7 @@ Three things are deliberately outside the logs:
 - **Sign-in state** (`auth/`): sessions are secrets and expire. A log kept forever is the wrong home for them.
 - **Claims' expiry:** a claim ends by the clock, with no entry. Taking and releasing claims are entries.
 - **Derived shapes:** bodies, displays, built rows and the area index are rebuilt from the log, so they aren't in it. Deleting them loses nothing.
-- **Operator tools:** `backup`, `restore`, `digest`, `verify`, `regenerate` and `collect` run on the server with the database's own credentials. They are maintenance of the store, not a path for users; `restore` refuses a store that holds anything.
+- **Operator tools:** `backup`, `restore`, `digest`, `verify`, `regenerate` and `collect` run on the server with the database's own credentials. They are maintenance of the store, not a path for users; `restore` takes a store that holds nothing, or only what an earlier restore of the same backup put there, and finishes that restore; it refuses a store holding anything else, and never overwrites a write made beside it ([backup.rs](../../spare-construct/server/src/backup.rs) says how).
 
 ### The store format is published
 

@@ -28,7 +28,7 @@ use construct_params::Length;
 use construct_styles::Scale;
 use kit_core::Id;
 use kit_store::memory::{Memory, MemoryFiles};
-use kit_store::{FileStore, Kv, Scope};
+use kit_store::{FileStore, Kv, Scope, StoreError};
 use kit_sync::{read_log, verify_log};
 use serde_json::{Value, json};
 use spare_server::backup;
@@ -983,11 +983,13 @@ async fn a_backup_restores_every_key_and_file_into_an_empty_store() {
         service,
     })
     .await;
+    // Never over live work: refused in words that say why, and nothing written.
+    let refused = backup::restore(&fresh, &fresh_files, &target, "b").await;
     assert!(
-        backup::restore(&fresh, &fresh_files, &target, "b")
-            .await
-            .is_err(),
-        "never over live work"
+        matches!(&refused, Err(StoreError::Damaged(said)) if said.starts_with("the store holds ")
+            && said.ends_with("; restoring backup b needs a store that holds nothing, or only \
+                               what an earlier restore of it put there")),
+        "{refused:?}"
     );
     assert_eq!(
         backup::digest(&fresh, &fresh_files).await.unwrap(),

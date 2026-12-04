@@ -39,6 +39,7 @@
 use clap::Parser;
 use flate2::Compression;
 use flate2::write::GzEncoder;
+use futures::future::BoxFuture;
 use kit_core::Id;
 use kit_ops::sha256_hex;
 use kit_store::memory::{Fault, Memory, MemoryFiles};
@@ -51,9 +52,9 @@ use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::Notify;
 
@@ -154,6 +155,8 @@ struct Writes {
     begun: AtomicU64,
     stop: u64,
     stopped: Notify,
+    /// A write by someone else, done just before the restore's write of this number starts.
+    beside: Mutex<Option<(u64, BoxFuture<'static, ()>)>>,
 }
 
 impl Writes {
@@ -162,12 +165,27 @@ impl Writes {
             begun: AtomicU64::new(0),
             stop,
             stopped: Notify::new(),
+            beside: Mutex::new(None),
+        })
+    }
+
+    /// Writes that never stop, with `beside` done just before the write numbered `at`.
+    fn with_beside(at: u64, beside: BoxFuture<'static, ()>) -> Arc<Self> {
+        Arc::new(Self {
+            begun: AtomicU64::new(0),
+            stop: u64::MAX,
+            stopped: Notify::new(),
+            beside: Mutex::new(Some((at, beside))),
         })
     }
 
     /// Lets the next write start, or, if it is the one to stop at, says so and never returns.
     async fn next(&self) {
         let n = self.begun.fetch_add(1, Ordering::SeqCst);
+        let beside = self.beside.lock().unwrap().take_if(|(at, _)| *at == n);
+        if let Some((_, beside)) = beside {
+            beside.await;
+        }
         if n == self.stop {
             println!("stopped before write {n}");
             self.stopped.notify_one();
@@ -539,20 +557,28 @@ async fn a_store_that_holds_a_file_of_the_backup_with_other_bytes_is_refused() {
     .await;
 }
 
+/// A key file of these lines, gzip'd as a backup writes it.
+fn key_file(lines: &[&str]) -> Vec<u8> {
+    let mut gz = GzEncoder::new(Vec::new(), Compression::default());
+    for line in lines {
+        writeln!(gz, "{line}").unwrap();
+    }
+    gz.finish().unwrap()
+}
+
+/// A line of a key file: the key `p:restore/<key>` and its value in base64.
+fn line(key: &str, value: &str) -> String {
+    format!("{{\"k\":\"p:restore/{key}\",\"v\":\"{value}\"}}")
+}
+
 /// A backup whose own files don't add up is refused before anything is written: a key file that
-/// doesn't match the manifest, one with fewer keys than the manifest says, and one with a line
-/// that can't be read.
+/// doesn't match the manifest, and one with fewer keys than the manifest says.
 #[tokio::test]
 async fn a_backup_that_does_not_match_its_manifest_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let backups = Files::open(&url_of(dir.path())).unwrap();
-    let key_file = |value: &str| {
-        let mut gz = GzEncoder::new(Vec::new(), Compression::default());
-        writeln!(gz, "{{\"k\":\"p:restore/head\",\"v\":\"{value}\"}}").unwrap();
-        gz.finish().unwrap()
-    };
-    // "Nw==" is "7" in base64; "!" is no base64 at all.
-    let (whole, unreadable) = (key_file("Nw=="), key_file("!"));
+    // "Nw==" is "7" in base64.
+    let whole = key_file(&[&line("head", "Nw==")]);
     let cases = [
         (
             &whole,
@@ -561,7 +587,6 @@ async fn a_backup_that_does_not_match_its_manifest_is_refused() {
             "its key file doesn't match the manifest",
         ),
         (&whole, sha256_hex(&whole), 2, "1 keys, manifest says 2"),
-        (&unreadable, sha256_hex(&unreadable), 1, "Invalid"),
     ];
     for (lines, kv_sha256, pairs, why) in cases {
         let manifest = format!("{{\"pairs\":{pairs},\"kv_sha256\":\"{kv_sha256}\",\"files\":[]}}");
@@ -594,6 +619,252 @@ async fn a_backup_that_does_not_match_its_manifest_is_refused() {
         .unwrap();
     let mut snapshot = kv.snapshot().await.unwrap();
     assert_eq!(snapshot.get(&scope().head()).await, Ok(Some(b"7".to_vec())));
+}
+
+/// A line of the key file that can't be read is refused, naming the backup and the line, before
+/// anything is written: a value that is no base64 ("!"), and a line that is no JSON.
+#[tokio::test]
+async fn a_key_file_line_that_cannot_be_read_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let backups = Files::open(&url_of(dir.path())).unwrap();
+    let cases = [
+        (line("tail", "!"), "Invalid symbol"),
+        ("not a line of a backup".to_owned(), "expected"),
+    ];
+    for (second, why) in cases {
+        let lines = key_file(&[&line("head", "Nw=="), &second, &line("z", "Nw==")]);
+        let manifest = format!(
+            "{{\"pairs\":3,\"kv_sha256\":\"{}\",\"files\":[]}}",
+            sha256_hex(&lines)
+        );
+        backups
+            .put("bad/manifest.json", manifest.into_bytes())
+            .await
+            .unwrap();
+        backups.put("bad/kv.jsonl.gz", lines).await.unwrap();
+        let (kv, files) = (Memory::new(), MemoryFiles::default());
+        let restored = backup::restore(&kv, &files, &backups, "bad").await;
+        let named = "backup bad: line 2 of its key file can't be read: ";
+        assert!(
+            matches!(&restored, Err(StoreError::Damaged(said))
+                if said.starts_with(named) && said.contains(why)),
+            "{restored:?}"
+        );
+        assert!(kv.keys().is_empty(), "{why}");
+    }
+}
+
+/// A write by someone else, as a server beside the restore makes one: `key` set to `value`, or
+/// taken away when there is none.
+fn row_beside<K: Kv>(kv: &K, key: Key, value: Option<&[u8]>) -> BoxFuture<'static, ()> {
+    let (kv, value) = (kv.clone(), value.map(<[u8]>::to_vec));
+    Box::pin(async move {
+        let mut txn = kv.begin().await.unwrap();
+        match value {
+            Some(value) => txn.put(key, value).await.unwrap(),
+            None => txn.delete(key).await.unwrap(),
+        }
+        txn.commit().await.unwrap();
+    })
+}
+
+/// A file put by someone else beside the restore.
+fn file_beside<F: FileStore>(files: &F, path: &str, bytes: &[u8]) -> BoxFuture<'static, ()> {
+    let (files, path, bytes) = (files.clone(), path.to_owned(), bytes.to_vec());
+    Box::pin(async move { files.put(&path, bytes).await.unwrap() })
+}
+
+/// Files that lose one, once told to: a file taken away from the store by someone else.
+#[derive(Clone)]
+struct Losing<F> {
+    inner: F,
+    lost: Arc<Mutex<Option<String>>>,
+}
+
+impl<F: FileStore> FileStore for Losing<F> {
+    async fn put(&self, path: &str, bytes: Vec<u8>) -> Result<(), StoreError> {
+        self.inner.put(path, bytes).await
+    }
+
+    async fn get(&self, path: &str) -> Result<Vec<u8>, StoreError> {
+        if self.lost.lock().unwrap().as_deref() == Some(path) {
+            return Err(StoreError::Unavailable(format!("no file {path}")));
+        }
+        self.inner.get(path).await
+    }
+
+    async fn list(&self) -> Result<Vec<String>, StoreError> {
+        let lost = self.lost.lock().unwrap().clone();
+        let mut listed = self.inner.list().await?;
+        listed.retain(|path| Some(path) != lost.as_ref());
+        Ok(listed)
+    }
+}
+
+/// Restores with `beside` done just before the restore's write numbered `at` starts.
+async fn restore_beside<K: Kv, F: FileStore>(
+    kv: &K,
+    files: &F,
+    made: &Made,
+    at: u64,
+    beside: BoxFuture<'static, ()>,
+) -> Result<(), StoreError> {
+    let writes = Writes::with_beside(at, beside);
+    let kv = Counted {
+        inner: kv.clone(),
+        writes: writes.clone(),
+    };
+    let files = CountedFiles {
+        inner: files.clone(),
+        writes,
+    };
+    backup::restore(&kv, &files, &made.backups, NAME).await
+}
+
+async fn value_of<K: Kv>(kv: &K, key: &Key) -> Option<Vec<u8>> {
+    kv.snapshot().await.unwrap().get(key).await.unwrap()
+}
+
+/// Whether `result` is the failure of a restore whose store was written beside it, saying `what`.
+fn changed(result: &Result<(), StoreError>, what: &str) -> bool {
+    let said = format!(
+        "the store changed while backup {NAME} was restored, so the restore is not done: the \
+         store {what}"
+    );
+    matches!(result, Err(StoreError::Damaged(text)) if *text == said)
+}
+
+/// Writes landing beside a restore, after it first read the store and before it is done, forced
+/// by its count of writes, each on a new store from `fresh`. None is overwritten, and the restore
+/// says it is done only when the store is the backup. The restore's writes into a store that holds
+/// nothing are its files, numbered from 0, then its commits of rows.
+async fn writes_beside_a_restore<K, F, Fresh>(mut fresh: impl FnMut(&'static str) -> Fresh)
+where
+    K: Kv,
+    F: FileStore,
+    Fresh: std::future::Future<Output = (K, F)>,
+{
+    let made = made().await;
+    let (last_file, first_commit) = (FILES - 1, FILES);
+
+    // A row the restore is still to write, written with other bytes: its batch stops the restore,
+    // having written nothing, and no later batch lands. Run again, the restore refuses the store.
+    let (kv, files) = fresh("other-bytes").await;
+    let beside = row_beside(&kv, naming(2), Some(b"live work"));
+    let done = restore_beside(&kv, &files, &made, last_file, beside).await;
+    assert!(
+        changed(
+            &done,
+            "holds the key p:restore/r/02/file with other bytes than the backup's, written after \
+             the restore first read the store"
+        ),
+        "{done:?}"
+    );
+    assert_eq!(
+        value_of(&kv, &naming(2)).await,
+        Some(b"live work".to_vec()),
+        "the write beside the restore was overwritten"
+    );
+    assert_eq!(value_of(&kv, &part(0, 0)).await, Some(bytes(0, 0, 64)));
+    assert_eq!(value_of(&kv, &part(1, 140)).await, None, "its batch landed");
+    assert_eq!(
+        value_of(&kv, &part(4, 0)).await,
+        None,
+        "a later batch landed"
+    );
+    let before = backup::digest(&kv, &files).await.unwrap();
+    let again = backup::restore(&kv, &files, &made.backups, NAME).await;
+    assert!(
+        matches!(&again, Err(StoreError::Damaged(said)) if said.starts_with(
+            "the store holds the key p:restore/r/02/file with other bytes than the backup's; \
+             restoring backup kept needs"
+        )),
+        "{again:?}"
+    );
+    assert_eq!(backup::digest(&kv, &files).await.unwrap(), before);
+
+    // One written with the backup's own bytes is left as it is, and the restore finishes.
+    let (kv, files) = fresh("same-bytes").await;
+    let beside = row_beside(&kv, naming(2), Some(b"files/02"));
+    restore_beside(&kv, &files, &made, last_file, beside)
+        .await
+        .unwrap();
+    check_whole(&kv, &files, &made).await;
+
+    // One written after its batch read the store makes that batch's commit conflict: nothing of
+    // the batch lands.
+    let (kv, files) = fresh("under-a-batch").await;
+    let beside = row_beside(&kv, part(0, 7), Some(b"live work"));
+    let done = restore_beside(&kv, &files, &made, first_commit, beside).await;
+    assert_eq!(done, Err(StoreError::Conflict));
+    assert_eq!(
+        value_of(&kv, &part(0, 7)).await,
+        Some(b"live work".to_vec())
+    );
+    assert_eq!(value_of(&kv, &part(0, 0)).await, None, "the batch landed");
+
+    // A row the backup does not hold, added: kept, and the restore is not done.
+    let (kv, files) = fresh("added").await;
+    let beside = row_beside(&kv, scope().head(), Some(b"7"));
+    let done = restore_beside(&kv, &files, &made, last_file, beside).await;
+    assert!(
+        changed(
+            &done,
+            "holds 1 keys the backup does not, p:restore/head the first"
+        ),
+        "{done:?}"
+    );
+    assert_eq!(value_of(&kv, &scope().head()).await, Some(b"7".to_vec()));
+
+    // A row taken away after its batch landed: the restore is not done.
+    let (kv, files) = fresh("taken").await;
+    let beside = row_beside(&kv, part(0, 7), None);
+    let done = restore_beside(&kv, &files, &made, first_commit + 1, beside).await;
+    assert!(
+        changed(&done, "lacks the key p:restore/r/00/007"),
+        "{done:?}"
+    );
+
+    // A file put with other bytes after the restore put it: kept, and the restore is not done.
+    let (kv, files) = fresh("file").await;
+    let beside = file_beside(&files, "files/03", b"live work");
+    let done = restore_beside(&kv, &files, &made, first_commit, beside).await;
+    assert!(
+        changed(
+            &done,
+            "holds the file files/03 with other bytes than the backup's"
+        ),
+        "{done:?}"
+    );
+    assert_eq!(files.get("files/03").await.unwrap(), b"live work".to_vec());
+
+    // A file taken away after the restore put it: the restore is not done.
+    let (kv, files) = fresh("file-taken").await;
+    let lost = Arc::new(Mutex::new(None));
+    let losing = Losing {
+        inner: files,
+        lost: lost.clone(),
+    };
+    let beside: BoxFuture<'static, ()> = Box::pin(async move {
+        *lost.lock().unwrap() = Some("files/03".to_owned());
+    });
+    let done = restore_beside(&kv, &losing, &made, first_commit, beside).await;
+    assert!(changed(&done, "lacks the file files/03"), "{done:?}");
+}
+
+#[tokio::test]
+async fn writes_beside_a_restore_in_memory_are_never_overwritten() {
+    writes_beside_a_restore(|_| async { (Memory::new(), MemoryFiles::default()) }).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn writes_beside_a_restore_on_the_local_store_are_never_overwritten() {
+    let dir = tempfile::tempdir().unwrap();
+    writes_beside_a_restore(|case| {
+        let target = Target::Local(dir.path().join(case));
+        async move { target.open().await }
+    })
+    .await;
 }
 
 /// Where the restorer restores: the local store's file, or the shared store with its files in a

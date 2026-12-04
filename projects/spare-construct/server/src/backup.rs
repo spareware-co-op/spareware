@@ -12,8 +12,21 @@
 //! it stopped part way put there. Run again, it puts what is missing, files first, and leaves what
 //! is there; run again after it finished, it changes nothing. A store that holds anything else, a
 //! key or a file the backup does not hold, or one it holds with other bytes, is refused before
-//! anything is written, so a restore never overwrites work. `tests/restore.rs` kills one after each
-//! write, on the shared store and on the local store, and runs it again.
+//! anything is written. `tests/restore.rs` kills one after each write, on the shared store and on
+//! the local store, and runs it again.
+//!
+//! A restore never overwrites work, even with a server running beside it (the shared store's
+//! commands run beside one), though reading the store and writing it are not one transaction:
+//! - Each commit of rows first reads, in its own transaction, the keys it writes, and writes only
+//!   those the store lacks. A key written meanwhile with other bytes than the backup's stops the
+//!   restore, and one written after that read makes the commit conflict, so neither is overwritten.
+//! - Files are named by their content (`place_bytes`, `publish`), so a file put meanwhile at one
+//!   of the backup's paths holds the backup's bytes.
+//! - Before it says it is done, it reads the whole store again, every file's bytes included, and
+//!   fails unless the store is the backup, byte for byte: a row or file added, changed or taken
+//!   away meanwhile is kept, and named. Such a store is then refused if the restore is run again.
+//! `tests/restore.rs` lands a write between the restore's first read and its commits, forced by its
+//! count of the restore's writes, on the test store and on the local store.
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -99,13 +112,16 @@ pub async fn backup<K: Kv, F: FileStore, T: FileStore>(
 /// Restores a backup into a store that holds nothing, or only part of the same backup (what a
 /// restore of it stopped part way put there): every file first, then the rows, so the store never
 /// holds a row naming a file it does not have. Run again after it was stopped, it finishes what the
-/// first began; run again after it finished, it changes nothing. It never overwrites work.
+/// first began; run again after it finished, it changes nothing. It never overwrites work, even
+/// with a server writing beside it: the top of this file says how.
 ///
 /// # Errors
 ///
 /// A [`StoreError`] when the store holds a key or a file the backup does not, or one of the
-/// backup's with other bytes; when the backup doesn't match its manifest; or when either store
-/// fails. The backup's key file and the store are read through before anything is written.
+/// backup's with other bytes, before anything is written; when a key the restore is to write was
+/// written with other bytes meanwhile, or a commit conflicts with a write beside it; when the store
+/// is not the backup at the end; when the backup doesn't match its manifest; or when either store
+/// fails.
 pub async fn restore<K: Kv, F: FileStore, S: FileStore>(
     kv: &K,
     files: &F,
@@ -120,23 +136,14 @@ pub async fn restore<K: Kv, F: FileStore, S: FileStore>(
             "backup {name}: its key file doesn't match the manifest"
         )));
     }
-    let mut pairs = Vec::new();
-    for line in BufReader::new(GzDecoder::new(&bytes[..])).lines() {
-        let line: Line = serde_json::from_str(&line.map_err(damaged)?).map_err(damaged)?;
-        let value = STANDARD.decode(&line.v).map_err(damaged)?;
-        pairs.push((Key::from_stored(line.k), value));
-    }
-    if pairs.len() != manifest.pairs {
-        return Err(damaged(format!(
-            "backup {name}: {} keys, manifest says {}",
-            pairs.len(),
-            manifest.pairs
-        )));
-    }
+    let backup = read_rows(name, manifest.pairs, &bytes)?;
 
+    let refuse = |what: &str| not_only_the_backup(name, what);
     let held = kv.snapshot().await?.scan(&Prefix::everything()).await?;
-    let (rows, rows_held) = rows_to_write(name, pairs, held)?;
-    let (to_put, files_held) = files_to_put(name, &manifest.files, files).await?;
+    let rows = rows_lacking(&backup, held, &refuse)?;
+    let to_put = files_lacking(&manifest.files, files, &refuse).await?;
+    let rows_held = backup.len().saturating_sub(rows.len());
+    let files_held = manifest.files.len().saturating_sub(to_put.len());
 
     // Every file before any row: any row may name any file.
     for (path, sha256) in to_put {
@@ -148,14 +155,10 @@ pub async fn restore<K: Kv, F: FileStore, S: FileStore>(
         }
         files.put(path, bytes).await?;
     }
-    let mut rows = rows.into_iter().peekable();
-    while rows.peek().is_some() {
-        let mut txn = kv.begin().await?;
-        for (key, value) in rows.by_ref().take(RESTORE_BATCH) {
-            txn.put(key, value).await?;
-        }
-        txn.commit().await?;
+    for batch in rows.chunks(RESTORE_BATCH) {
+        write_batch(kv, name, batch).await?;
     }
+    finished(kv, files, name, &backup, &manifest.files).await?;
     println!(
         "restored {name}: {} keys, {} files ({rows_held} keys and {files_held} files were \
          there already)",
@@ -165,53 +168,84 @@ pub async fn restore<K: Kv, F: FileStore, S: FileStore>(
     Ok(())
 }
 
-/// The refusal of a store that holds something other than part of backup `name`.
-fn not_only_the_backup(name: &str, held: &str) -> StoreError {
+/// The backup's rows, from its key file, which must hold as many lines as its manifest says.
+fn read_rows(name: &str, pairs: usize, bytes: &[u8]) -> Result<BTreeMap<Key, Vec<u8>>, StoreError> {
+    let mut rows = BTreeMap::new();
+    let mut read = 0;
+    for (number, line) in (1_usize..).zip(BufReader::new(GzDecoder::new(bytes)).lines()) {
+        let unreadable = |error: &dyn std::fmt::Display| {
+            damaged(format!(
+                "backup {name}: line {number} of its key file can't be read: {error}"
+            ))
+        };
+        let line = line.map_err(|e| unreadable(&e))?;
+        let line: Line = serde_json::from_str(&line).map_err(|e| unreadable(&e))?;
+        let value = STANDARD.decode(&line.v).map_err(|e| unreadable(&e))?;
+        rows.insert(Key::from_stored(line.k), value);
+        read = number;
+    }
+    if read != pairs {
+        return Err(damaged(format!(
+            "backup {name}: {read} keys, manifest says {pairs}"
+        )));
+    }
+    Ok(rows)
+}
+
+/// The refusal of a store that, before the restore writes anything, holds something other than
+/// part of backup `name`: `what` the store holds.
+fn not_only_the_backup(name: &str, what: &str) -> StoreError {
     StoreError::Damaged(format!(
-        "the store holds {held}; restoring backup {name} needs a store that holds nothing, or \
-         only what an earlier restore of it put there"
+        "the store {what}; restoring backup {name} needs a store that holds nothing, or only what \
+         an earlier restore of it put there"
     ))
 }
 
-/// The backup's rows the store does not hold, in the backup's order, and how many it holds.
-/// Refuses a store that holds a key the backup does not, or one of the backup's with other bytes.
-fn rows_to_write(
-    name: &str,
-    pairs: Vec<Pair>,
+/// The failure of a restore whose store was written beside it: what the store holds or lacks.
+fn changed_meanwhile(name: &str, what: &str) -> StoreError {
+    StoreError::Damaged(format!(
+        "the store changed while backup {name} was restored, so the restore is not done: the \
+         store {what}"
+    ))
+}
+
+/// The backup's rows the store lacks, in key order. `differs` is the error when the store holds a
+/// key the backup does not, or one of the backup's with other bytes.
+fn rows_lacking<'a>(
+    backup: &'a BTreeMap<Key, Vec<u8>>,
     held: Vec<Pair>,
-) -> Result<(Vec<Pair>, usize), StoreError> {
+    differs: impl Fn(&str) -> StoreError,
+) -> Result<Vec<(&'a Key, &'a Vec<u8>)>, StoreError> {
     let mut held: BTreeMap<Key, Vec<u8>> = held.into_iter().collect();
-    let count = held.len();
-    let mut missing = Vec::new();
-    for (key, value) in pairs {
-        match held.remove(&key) {
-            None => missing.push((key, value)),
-            Some(there) if there == value => {}
+    let mut lacking = Vec::new();
+    for (key, value) in backup {
+        match held.remove(key) {
+            None => lacking.push((key, value)),
+            Some(there) if there == *value => {}
             Some(_) => {
-                return Err(not_only_the_backup(
-                    name,
-                    &format!("the key {key} with other bytes than the backup's"),
-                ));
+                return Err(differs(&format!(
+                    "holds the key {key} with other bytes than the backup's"
+                )));
             }
         }
     }
     if let Some(key) = held.keys().next() {
-        return Err(not_only_the_backup(
-            name,
-            &format!("{} keys the backup does not, {key} the first", held.len()),
-        ));
+        return Err(differs(&format!(
+            "holds {} keys the backup does not, {key} the first",
+            held.len()
+        )));
     }
-    Ok((missing, count))
+    Ok(lacking)
 }
 
-/// The backup's files the store does not hold, in the manifest's order, and how many it holds.
-/// Refuses a store that holds a file the backup does not, or one of the backup's with other bytes:
-/// each file the store holds is read and checked against the manifest's hash.
-async fn files_to_put<'a, F: FileStore>(
-    name: &str,
+/// The backup's files the store lacks, in the manifest's order. `differs` is the error when the
+/// store holds a file the backup does not, or one of the backup's with other bytes: each file the
+/// store holds is read and checked against the manifest's hash.
+async fn files_lacking<'a, F: FileStore>(
     manifest: &'a [(String, String)],
     files: &F,
-) -> Result<(Vec<&'a (String, String)>, usize), StoreError> {
+    differs: impl Fn(&str) -> StoreError + Sync,
+) -> Result<Vec<&'a (String, String)>, StoreError> {
     let wanted: BTreeMap<&str, &str> = manifest
         .iter()
         .map(|(path, sha256)| (path.as_str(), sha256.as_str()))
@@ -219,24 +253,78 @@ async fn files_to_put<'a, F: FileStore>(
     let mut held = BTreeSet::new();
     for path in files.list().await? {
         let Some(sha256) = wanted.get(path.as_str()) else {
-            return Err(not_only_the_backup(
-                name,
-                &format!("the file {path}, which the backup does not"),
-            ));
+            return Err(differs(&format!(
+                "holds the file {path}, which the backup does not"
+            )));
         };
         if sha256_hex(&files.get(&path).await?) != *sha256 {
-            return Err(not_only_the_backup(
-                name,
-                &format!("the file {path} with other bytes than the backup's"),
-            ));
+            return Err(differs(&format!(
+                "holds the file {path} with other bytes than the backup's"
+            )));
         }
         held.insert(path);
     }
-    let missing = manifest
+    Ok(manifest
         .iter()
         .filter(|(path, _)| !held.contains(path))
+        .collect())
+}
+
+/// Commits one batch of the backup's rows, in key order. Its transaction first reads the keys it
+/// writes and writes only those the store lacks: a key written with other bytes since the restore
+/// first read the store stops the restore, and one written after this read makes the commit
+/// conflict, so a write beside the restore is never overwritten.
+async fn write_batch<K: Kv>(
+    kv: &K,
+    name: &str,
+    batch: &[(&Key, &Vec<u8>)],
+) -> Result<(), StoreError> {
+    let (Some((first, _)), Some((last, _))) = (batch.first(), batch.last()) else {
+        return Ok(());
+    };
+    let mut txn = kv.begin().await?;
+    let after_last = Key::from_stored(format!("{last}\0"));
+    let there: BTreeMap<Key, Vec<u8>> = txn
+        .scan_between(first, &after_last)
+        .await?
+        .into_iter()
         .collect();
-    Ok((missing, held.len()))
+    for (key, value) in batch {
+        match there.get(*key) {
+            None => txn.put((*key).clone(), (*value).clone()).await?,
+            Some(held) if held == *value => {}
+            Some(_) => {
+                return Err(changed_meanwhile(
+                    name,
+                    &format!(
+                        "holds the key {key} with other bytes than the backup's, written after \
+                         the restore first read the store"
+                    ),
+                ));
+            }
+        }
+    }
+    txn.commit().await
+}
+
+/// Reads the whole store again, every file's bytes included, and fails unless it is the backup,
+/// byte for byte, naming a row or file added, changed or taken away while the restore ran.
+async fn finished<K: Kv, F: FileStore>(
+    kv: &K,
+    files: &F,
+    name: &str,
+    backup: &BTreeMap<Key, Vec<u8>>,
+    manifest: &[(String, String)],
+) -> Result<(), StoreError> {
+    let changed = |what: &str| changed_meanwhile(name, what);
+    let held = kv.snapshot().await?.scan(&Prefix::everything()).await?;
+    if let Some((key, _)) = rows_lacking(backup, held, &changed)?.first() {
+        return Err(changed(&format!("lacks the key {key}")));
+    }
+    if let Some((path, _)) = files_lacking(manifest, files, &changed).await?.first() {
+        return Err(changed(&format!("lacks the file {path}")));
+    }
+    Ok(())
 }
 
 /// One hash over every key, value and file, to compare two stores.

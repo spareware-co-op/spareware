@@ -1204,10 +1204,24 @@ async fn six_backup_restores(server: &mut Server) {
         .op("arch-model", "element.move", at("D-202", 6000, 3000))
         .await;
     check(live.reply_to(c).await["t"] == "ack", "and work carries on");
+    // Refused in words that say why, and nothing written: the server is stopped first, so the
+    // store holds still between the two digests.
+    server.kill();
+    let worked = stack(&["digest"]);
     let refused = Command::new(BIN).args(["restore", &name]).output().unwrap();
+    let said = String::from_utf8_lossy(&refused.stderr);
     check(
-        !refused.status.success(),
-        "a restore won't overwrite a store with work in it",
+        !refused.status.success()
+            && said.contains("the store holds ")
+            && said.contains(&format!(
+                "; restoring backup {name} needs a store that holds nothing, or only what an \
+                 earlier restore of it put there"
+            )),
+        "a restore won't overwrite a store with work in it, and says why",
+    );
+    check(
+        stack(&["digest"]) == worked,
+        "the refused restore wrote nothing",
     );
 }
 
