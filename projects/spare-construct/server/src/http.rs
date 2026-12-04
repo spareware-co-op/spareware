@@ -3,6 +3,7 @@
 
 use crate::service::{Refusal, Service, View};
 use crate::settings::Settings;
+use crate::store::{Store, StoreFiles};
 use crate::ws;
 use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::request::Parts;
@@ -16,7 +17,6 @@ use construct_model::rows::LinkKind;
 use include_dir::{Dir, include_dir};
 use kit_accounts::SignInError;
 use kit_core::Id;
-use kit_store_tikv::{Files, Tikv};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::{Arc, LazyLock};
@@ -24,7 +24,7 @@ use std::sync::{Arc, LazyLock};
 /// What every handler reaches: the service and the settings.
 pub struct App {
     /// Every rule, and the only way to the store.
-    pub service: Service<Tikv, Files>,
+    pub service: Service<Store, StoreFiles>,
     /// The server's settings.
     pub settings: Settings,
 }
