@@ -9279,8 +9279,13 @@ while (await anna.evaluate((id) => window.spare.elements.has(id), oeAtEnd)) {
   check(oeUndone.length < 2 && !oeUndone.includes(cmd), `one undo for each of the door's steps: ${[...oeUndone, cmd].join(', ')}`);
   await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
   oeUndone.push(cmd);
-  if (cmd === 'family.place') await ben.waitForFunction((id) => !window.spare.elements.has(id), oeAtEnd);
-  else await mdUntil(() => oeStep(anna, 'undo'), (c) => c === 'family.place', 'the move is undone');
+  // Her page drops the door, and reads her steps again, only when the undo's entry reaches it; the
+  // server's acknowledgement may come first and empty her pending edits, and Ben's page may have
+  // the entry before hers. Without the wait on her own page the loop read her old steps (#1546).
+  if (cmd === 'family.place') {
+    await ben.waitForFunction((id) => !window.spare.elements.has(id), oeAtEnd);
+    await anna.waitForFunction((id) => !window.spare.elements.has(id), oeAtEnd);
+  } else await mdUntil(() => oeStep(anna, 'undo'), (c) => c === 'family.place', 'the move is undone');
 }
 await mdUntil(() => oeArea(oeStrip), (shown) => shown === '0.42 m²', 'without the second door the strip is 0.42 m² again');
 pass(`Anna's undos (${oeUndone.join(', ')}) take the door over the end away, in Ben's page too`);
