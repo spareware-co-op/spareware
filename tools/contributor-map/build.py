@@ -12,6 +12,9 @@ import os
 import re
 import subprocess
 import sys
+import time
+import urllib.error
+import urllib.request
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "spareware-co-op/spareware")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -19,6 +22,13 @@ QUERY = """query($owner:String!,$name:String!,$cursor:String){ repository(owner:
  pullRequests(states:MERGED,first:40,after:$cursor,orderBy:{field:CREATED_AT,direction:ASC}){
   pageInfo{hasNextPage endCursor}
   nodes{ number title mergedAt author{login} files(first:100){nodes{path additions deletions}} } } } }"""
+GRAPHQL_URL = os.environ.get("GITHUB_GRAPHQL_URL", "https://api.github.com/graphql")
+# GitHub's gateway answers 502, 503 or 504 now and then for a moment; one 502 failed a pull
+# request's checks (#1541). Those three are asked again after each of these waits in turn, in
+# seconds; any other answer that is not a success fails at once with its words.
+AGAIN_ON = (502, 503, 504)
+WAITS = (5, 10, 20, 40)
+sleep = time.sleep  # the tests wait for nothing
 
 
 def run(*args):
@@ -32,14 +42,39 @@ def run(*args):
     return done.stdout
 
 
+def token():
+    """The token the site workflow passes (GH_TOKEN), or the GitHub CLI's own sign-in."""
+    return os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or run("gh", "auth", "token").strip()
+
+
+def graphql(variables, auth):
+    """The data of one answer to QUERY, asked with Python's own HTTP client so that the answer's
+    HTTP status decides whether to ask again (AGAIN_ON, WAITS)."""
+    body = json.dumps({"query": QUERY, "variables": variables}).encode("utf-8")
+    for wait in (*WAITS, None):
+        ask = urllib.request.Request(GRAPHQL_URL, data=body, method="POST",
+                                     headers={"Authorization": "bearer " + auth, "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(ask, timeout=120) as answer:
+                got = json.load(answer)
+        except urllib.error.HTTPError as error:
+            words = error.read().decode("utf-8", "replace").strip()
+            if error.code in AGAIN_ON and wait is not None:
+                sys.stderr.write(f"GitHub's GraphQL API answered HTTP {error.code}; asking again in {wait} s\n")
+                sleep(wait)
+                continue
+            raise SystemExit(f"GitHub's GraphQL API answered HTTP {error.code} {error.reason}: {words}") from None
+        if got.get("errors"):
+            raise SystemExit(f"GitHub's GraphQL API answered with errors: {json.dumps(got['errors'])}")
+        return got["data"]
+
+
 def merged_prs():
     owner, name = REPO.split("/")
+    auth = token()
     out, cursor = [], None
     while True:
-        args = ["gh", "api", "graphql", "-f", "query=" + QUERY, "-f", "owner=" + owner, "-f", "name=" + name]
-        if cursor:
-            args += ["-f", "cursor=" + cursor]
-        page = json.loads(run(*args))["data"]["repository"]["pullRequests"]
+        page = graphql({"owner": owner, "name": name, "cursor": cursor}, auth)["repository"]["pullRequests"]
         for n in page["nodes"]:
             out.append({"n": n["number"], "t": n["title"], "at": n["mergedAt"],
                         "by": (n["author"] or {}).get("login", "ghost"),
