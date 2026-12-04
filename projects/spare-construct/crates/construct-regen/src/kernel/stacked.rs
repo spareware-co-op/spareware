@@ -141,7 +141,7 @@ impl<E: Engine> Engine for Lifted<'_, E> {
 fn whole(wall: &Stacked) -> Layered {
     let (exterior, interior) = wall.outer();
     Layered {
-        plan: wall.plan.clone(),
+        plan: wall.plan,
         height: wall.height,
         layers: vec![Strip {
             function: String::new(),
@@ -197,7 +197,7 @@ fn per_part<'a>(
         let Some((_, foot, head)) = spans.iter().find(|(key, ..)| key == h.key) else {
             continue;
         };
-        let mut held = false;
+        let mut cut_somewhere = false;
         let mut refused = None;
         for (at, (part, (base, own))) in wall.parts.iter().zip(&mut out).enumerate() {
             let top = units.from_q0(part.top())?;
@@ -212,10 +212,10 @@ fn per_part<'a>(
                 }
                 continue;
             }
-            held = true;
+            cut_somewhere = true;
             own.push(lowered(h, *base)?);
         }
-        if let (false, Some(refusal)) = (held, refused) {
+        if let (false, Some(refusal)) = (cut_somewhere, refused) {
             return Err(refusal);
         }
     }
