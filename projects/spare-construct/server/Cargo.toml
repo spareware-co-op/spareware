@@ -86,6 +86,9 @@ tracing-subscriber = { version = "=0.3.20", features = ["env-filter"] }  # MIT
 kit-store = { path = "../../kit/crates/kit-store", features = ["memory", "promises"] }
 # A folder of its own for each test's local store, removed when the test ends.
 tempfile = "=3.27.0"               # MIT OR Apache-2.0
+# The shared store's client's own version, with its fail points on, so a test can make the store
+# fail a rollback (tests/store.rs). Apache-2.0.
+fail = { version = "=0.4.0", features = ["failpoints"] }
 # The kernel's facade, for the kernel builder's suite (construct-regen's tests/kernel_suite), which
 # tests/kernel.rs runs on solidcore's engine. This repository's own, Apache-2.0.
 engine-geometry = { path = "../../engines/crates/engine-geometry" }

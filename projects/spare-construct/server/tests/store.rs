@@ -2,6 +2,8 @@
 //! each store runs on itself) on both its arms: on a local store, which needs nothing running, and
 //! on the shared store, which needs a running TiKV at `STACK_PD` (`scripts/run-checklist.sh` runs
 //! those, beside the shared store's own). Each arm goes through `Store::open`, as the program does.
+//! The shared arm also shows the two calls only that store can tell apart reach it: collecting
+//! garbage, and a rollback.
 
 // The server denies these outside tests (Cargo.toml). Tests may use them, as the geometry kernel's
 // do: clippy.toml's allow-*-in-tests settings don't reach helpers outside `#[test]` functions, and
@@ -75,7 +77,7 @@ mod local {
 mod shared {
     use super::{Store, StoreFiles, settings, url_of};
     use kit_core::Id;
-    use kit_store::Scope;
+    use kit_store::{Kv, Reader, Scope, StoreError, Txn};
 
     async fn shared() -> (Store, StoreFiles, tempfile::TempDir) {
         let dir = tempfile::tempdir().unwrap();
@@ -112,4 +114,73 @@ mod shared {
             (files, (store, dir))
         }
     );
+
+    /// The moment before which the shared store may drop old versions of keys, as its placement
+    /// service holds it (TiKV's garbage collection safe point, read from PD's own interface).
+    async fn kept_from(pd: &str) -> u64 {
+        let reply: serde_json::Value = reqwest::get(format!("http://{pd}/pd/api/v1/gc/safepoint"))
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        reply
+            .get("gc_safe_point")
+            .and_then(serde_json::Value::as_u64)
+            .ok_or_else(|| format!("no safe point in {reply}"))
+            .unwrap()
+    }
+
+    /// Collecting garbage reaches the shared store: the moment before which it may drop old
+    /// versions moves up to the time asked, here the call's own (nothing kept), where before it
+    /// was earlier. A moment's high bits are its milliseconds since 1970; a second is allowed for
+    /// the store's clock.
+    #[tokio::test]
+    #[ignore = "needs a running TiKV"]
+    async fn collecting_garbage_moves_the_oldest_kept_moment_up_to_the_time_asked() {
+        let (store, _files, dir) = shared().await;
+        let pd = settings(&["--files-url", &url_of(dir.path())])
+            .pd
+            .first()
+            .cloned()
+            .unwrap();
+        let before = kept_from(&pd).await;
+        let asked = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis();
+        store.collect_garbage(0).await.unwrap();
+        let after = kept_from(&pd).await;
+        assert!(
+            after > before,
+            "kept from {after}, and before the call {before}"
+        );
+        let after_ms = u128::from(after.checked_shr(18).unwrap());
+        assert!(
+            after_ms >= asked.saturating_sub(1000),
+            "kept from {after_ms} ms, asked at {asked} ms"
+        );
+    }
+
+    /// A rollback reaches the shared store, and one the store fails comes back failed: the store's
+    /// client is made to fail it at its own fail point, and nothing of the transaction landed.
+    #[tokio::test]
+    #[ignore = "needs a running TiKV"]
+    async fn a_rollback_the_store_fails_comes_back_failed() {
+        let (store, _files, _dir) = shared().await;
+        let scope = fresh("rollback");
+        let scenario = fail::FailScenario::setup();
+        let mut txn = store.begin().await.unwrap();
+        txn.put(scope.head(), b"1".to_vec()).await.unwrap();
+        fail::cfg("before-rollback", "return").unwrap();
+        let rolled = txn.rollback().await;
+        fail::remove("before-rollback");
+        scenario.teardown();
+        assert!(
+            matches!(rolled, Err(StoreError::Unavailable(_))),
+            "{rolled:?}"
+        );
+        let mut snapshot = store.snapshot().await.unwrap();
+        assert_eq!(snapshot.get(&scope.head()).await, Ok(None));
+    }
 }

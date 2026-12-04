@@ -4677,6 +4677,7 @@ dependencies = [
  "construct-views",
  "engine-geometry",
  "engine-text",
+ "fail",
  "flate2",
  "futures",
  "geom-solidcore",
