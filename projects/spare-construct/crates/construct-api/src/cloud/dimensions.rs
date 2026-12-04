@@ -473,7 +473,10 @@ impl WallFrame {
     }
 
     /// How far its centre line is to the right of the reference line, halfway between its finish
-    /// faces: refused when that falls between two steps, so no reference is a rounded place.
+    /// faces: refused when that falls between two steps. On a wall along x or y the line is then
+    /// exactly halfway, never rounded; on a slanted wall it goes through the point its plan's
+    /// `face` gives for that offset, which rounds a slanted face's points to the grid, so it is
+    /// as near halfway as the faces are to their true places, and no nearer.
     fn centre(&self) -> Result<i64, Missing> {
         let sum = self
             .exterior
@@ -1208,6 +1211,9 @@ pub struct DimensionView {
     pub equalities: Vec<EqualView>,
     /// Its warnings: what keeps a value from being worked out.
     pub warnings: Vec<WarningView>,
+    /// What the server said of it when it made it (an auto dimension's: what the step left out,
+    /// and why), in words; none for most.
+    pub note: Option<String>,
 }
 
 /// One view's dimensions with their values, as of the log's head, and the document's dimension
@@ -1276,6 +1282,7 @@ fn view_of_dimension(
             prefix: overrides.prefix().map(str::to_owned),
             suffix: overrides.suffix().map(str::to_owned),
         },
+        note: dimension.note().map(str::to_owned),
         figure: figure_view(&measured.figure),
         layout: layout_view(dimension.layout()),
         references: dimension

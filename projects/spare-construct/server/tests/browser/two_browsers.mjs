@@ -13857,7 +13857,10 @@ console.log('\n   Auto dimensions');
 // from its start through the door's centre to its end (3000 mm and 3000 mm, exactly), and both
 // pages draw it with the server's values. With the door's edges asked for in the tool's options,
 // the next string runs from the wall's start to each edge of the door and on to the wall's end.
-// Her two undos take the strings away in both pages.
+// Her two undos take the strings away in both pages. With a second wall beside the first and two
+// grid lines across both: a press on the door picks its wall; one wall by its reference line is
+// refused, the server's words shown beside the tool and the pick kept; the two walls side by side,
+// the openings with the grid lines ticked, and the grid lines alone each make their string.
 const adLevel = { level: 'AD-L', name: 'Auto deck', elevation: '40000 mm' };
 const adPlan = 'VP-ad';
 const adListed = async () => (await asAnna(`views/${adPlan}/dimensions`)).dimensions;
@@ -13987,6 +13990,150 @@ await adHeld(anna, '(l) => l.length === 0');
 check((await adListed()).length === 0, "Anna's two undos take both strings away, in the server and both pages");
 for (const page of [anna, ben]) await page.waitForFunction(() => !document.querySelector('#pv-canvas g.dim[data-kind="dimension"]'));
 pass('neither page draws a string any more');
+
+// A second wall 3 m beside the first, and two grid lines across both, at x 3170 and 6230, where no
+// grid of the sections before lies.
+await anna.evaluate((level) => {
+  window.spare.edit('wall.draw', { element: 'W-ad2', type: 'wall-concrete-200', level, start: ['2000', '7000'], end: ['8000', '7000'], height: '2700 mm' });
+  window.spare.edit('grid.create', { grid: 'G-ad1', name: 'AD1', x0: '3170', y0: '1000', x1: '3170', y1: '9000' });
+  window.spare.edit('grid.create', { grid: 'G-ad2', name: 'AD2', x0: '6230', y0: '1000', x1: '6230', y1: '9000' });
+}, adLevel.level);
+for (const page of [anna, ben]) {
+  await page.waitForSelector('#pv-canvas g.element[data-id="W-ad2"]', { state: 'attached' });
+  await page.waitForSelector('#pv-canvas g.datum.own[data-datum="G-ad2"]', { state: 'attached' });
+}
+await anna.waitForFunction(() => window.spare.pending.length === 0);
+// The first of `points` where a press in Anna's plan reaches the grid line `id`.
+const adOnGrid = (id, points) =>
+  anna.evaluate(
+    ([grid, tries]) => {
+      const svg = document.querySelector('#pv-canvas svg');
+      for (const [x, y] of tries) {
+        const point = svg.createSVGPoint();
+        point.x = x;
+        point.y = y;
+        const at = point.matrixTransform(svg.getScreenCTM());
+        const hit = document.elementFromPoint(at.x, at.y);
+        if (hit && svg.contains(hit) && hit.closest('g.datum.own')?.dataset.datum === grid) return [x, y];
+      }
+      return null;
+    },
+    [id, points],
+  );
+// An empty place in Anna's plan as it is now: the strings made below are drawn where they go.
+const adFree = () => adWhere(anna, null, [[4000, 5500], [5800, 5500], [4000, 2500], [5800, 2500], [4000, 8500], [5800, 8500], [7000, 5500], [2600, 5500]]);
+const adOnWallNow = await adWhere(anna, 'W-ad', [[3600, 4000], [4000, 4000], [7000, 4000], [2500, 4000], [6800, 4000], [7500, 4000]]);
+const adOnDoor = await adWhere(anna, 'D-ad', [[5000, 4000], [4800, 4000], [5200, 4000], [5000, 3950], [5000, 4050], [4700, 4000], [5300, 4000]]);
+const adOnSecond = await adWhere(anna, 'W-ad2', [[4000, 7000], [5000, 7000], [7000, 7000], [2500, 7000], [7500, 7000], [3600, 7000]]);
+check(
+  adOnWallNow !== null && adOnDoor !== null && adOnSecond !== null && (await adFree()) !== null,
+  `presses at ${JSON.stringify([adOnWallNow, adOnDoor, adOnSecond])} reach the first wall, the door and the second wall, and ${JSON.stringify(await adFree())} nothing drawn`,
+);
+
+// The tool again. A press on the door picks the wall it is in, as the tool picks walls.
+await anna.evaluate(() => ACT.seltool());
+await anna.waitForFunction(() => S.tool === 'select');
+await anna.locator('#ribbon [role="tab"]', { hasText: 'Annotate' }).click();
+await anna.locator('#ribbon [data-act="dtool"][data-a="architecture:auto-dim"]').first().click();
+await anna.waitForFunction(() => S.tool === 'auto-dim');
+await anna.waitForSelector('#pv-side select[data-key="auto-dim-what"]');
+await clickModel(anna, ...adOnDoor);
+await anna.waitForSelector('#pv-canvas g.auto-dim-pick[data-pick="0"][data-element="W-ad"]');
+check(
+  (await anna.locator('#pv-side [data-auto-dim-picks] li').allTextContents()).join() === 'W-ad' &&
+    (await anna.locator('#pv-side [data-problem="auto-dim"]').count()) === 0,
+  'a press on the door picks the wall it is in, and nothing is refused',
+);
+
+// Walls side by side, by their reference lines, with the one wall picked: there is one place to
+// measure to. The server refuses the string, the tool's palette says why in the server's words,
+// and the pick stays, to add to and try again.
+await anna.locator('#pv-side select[data-key="auto-dim-what"]').selectOption('walls');
+await anna.waitForSelector('#pv-side select[data-key="auto-dim-measure"]');
+await anna.locator('#pv-side select[data-key="auto-dim-measure"]').selectOption('lines');
+await anna.waitForFunction(() => window.spare.autoDimensions.what === 'walls' && window.spare.autoDimensions.measure === 'lines');
+await clickModel(anna, ...(await adFree()));
+await anna.waitForSelector('#pv-side [data-problem="auto-dim"]');
+const adRefusal = await anna.locator('#pv-side [data-problem="auto-dim"]').textContent();
+check(
+  adRefusal === 'There is only one place there to measure to, and a dimension measures between two at least.',
+  `the refusal shows beside the tool in the server's words (${adRefusal})`,
+);
+check(
+  (await anna.locator('#pv-canvas g.auto-dim-pick[data-element="W-ad"]').count()) === 1 &&
+    (await anna.locator('#pv-side [data-auto-dim-picks] li').allTextContents()).join() === 'W-ad' &&
+    (await adListed()).length === 0,
+  'the pick stays after the refusal, and the server holds no string',
+);
+
+// By their faces, with the second wall picked too: the string runs across both, 200 mm, 2800 mm
+// and 200 mm, and the picks go once the server takes it.
+await anna.locator('#pv-side select[data-key="auto-dim-measure"]').selectOption('faces');
+await anna.waitForFunction(() => window.spare.autoDimensions.measure === 'faces');
+await clickModel(anna, ...adOnSecond);
+await anna.waitForSelector('#pv-canvas g.auto-dim-pick[data-pick="1"][data-element="W-ad2"]');
+await clickModel(anna, ...(await adFree()));
+await adHeld(ben, '(l) => l.length === 1');
+const [adAcross] = await adListed();
+check(
+  adAcross.layout.kind === 'vertical' &&
+    adAcross.references.map((r) => r.element).join() === 'W-ad,W-ad,W-ad2,W-ad2' &&
+    adAcross.references.every((r) => r.feature.startsWith('wall.face.')) &&
+    adAcross.segments.map((s) => s.text).join(', ') === '200 mm, 2800 mm, 200 mm',
+  `walls side by side: the string runs across both walls' faces (${adAcross.segments.map((s) => s.text).join(', ')})`,
+);
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  await page.waitForFunction((at) => document.querySelectorAll(at).length === 3, `#pv-canvas g.dim[data-dim="${adAcross.id}"] text.dimt[data-segment]`);
+  check((await adTexts(page, adAcross.id)).join() === adAcross.segments.map((s) => s.text).join(), `${name}'s plan draws the string across the walls with the server's values`);
+}
+await anna.waitForFunction(() => !document.querySelector('#pv-canvas g.auto-dim-pick'));
+pass('the picks go once the server takes the string');
+
+// A wall's openings with the grid lines across it, ticked in the tool's options: the string takes
+// both grid lines as well as the wall's ends and the door's centre.
+await anna.locator('#pv-side select[data-key="auto-dim-what"]').selectOption('openings');
+await anna.waitForSelector('#pv-side select[data-key="auto-dim-openings"]');
+await anna.locator('#pv-side select[data-key="auto-dim-openings"]').selectOption('centres');
+await anna.locator('#pv-side input[data-key="auto-dim-grids"]').check();
+await anna.waitForFunction(() => {
+  const ad = window.spare.autoDimensions;
+  return ad.what === 'openings' && ad.openings === 'centres' && ad.grids === true;
+});
+await clickModel(anna, ...adOnWallNow);
+await anna.waitForSelector('#pv-canvas g.auto-dim-pick[data-pick="0"][data-element="W-ad"]');
+await clickModel(anna, ...(await adFree()));
+await adHeld(ben, '(l) => l.length === 2');
+const adWithGrids = (await adListed()).find((d) => d.id !== adAcross.id);
+const adWithGridsRefs = adWithGrids.references.map((r) => `${r.feature} ${r.element}`);
+check(
+  ['wall.end.start W-ad', 'grid.line G-ad1', 'centre D-ad', 'grid.line G-ad2', 'wall.end.end W-ad'].every((r) => adWithGridsRefs.includes(r)),
+  `with the grids box ticked, the string takes the grid lines across the wall (${adWithGridsRefs.join(', ')})`,
+);
+
+// Grid lines: Anna picks AD1, and the string runs across it and every straight grid line that runs
+// with it, AD2 among them; both pages draw it with the server's values.
+await anna.locator('#pv-side select[data-key="auto-dim-what"]').selectOption('grid');
+await anna.waitForFunction(() => window.spare.autoDimensions.what === 'grid' && window.spare.autoDimensions.picks.length === 0);
+const adOnFirstGrid = await adOnGrid('G-ad1', [[3170, 5000], [3170, 6000], [3170, 3000], [3170, 8000], [3170, 2000], [3170, 8800], [3170, 1200], [3170, 4500]]);
+check(adOnFirstGrid !== null, `a press at ${JSON.stringify(adOnFirstGrid)} reaches grid AD1`);
+await clickModel(anna, ...adOnFirstGrid);
+await anna.waitForSelector('#pv-canvas g.auto-dim-pick[data-pick="0"][data-element="G-ad1"]');
+check((await anna.locator('#pv-side [data-auto-dim-picks] li').allTextContents()).join() === 'AD1', "Anna picks grid AD1, and the tool's palette lists it by its name");
+await clickModel(anna, ...(await adFree()));
+await adHeld(ben, '(l) => l.length === 3');
+const adAlongGrids = (await adListed()).find((d) => d.id !== adAcross.id && d.id !== adWithGrids.id);
+const adAlongGridsRefs = adAlongGrids.references.map((r) => `${r.feature} ${r.element}`);
+check(
+  adAlongGrids.references.every((r) => r.feature === 'grid.line') && adAlongGridsRefs.includes('grid.line G-ad1') && adAlongGridsRefs.includes('grid.line G-ad2'),
+  `the string of grid lines runs across AD1 and AD2 (${adAlongGridsRefs.join(', ')})`,
+);
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  await page.waitForFunction(
+    ([at, count]) => document.querySelectorAll(at).length === count,
+    [`#pv-canvas g.dim[data-dim="${adAlongGrids.id}"] text.dimt[data-segment]`, adAlongGrids.segments.length],
+  );
+  check((await adTexts(page, adAlongGrids.id)).join() === adAlongGrids.segments.map((s) => s.text).join(), `${name}'s plan draws the string of grid lines with the server's values`);
+}
 await anna.evaluate(() => ACT.seltool());
 for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   const mismatched = await page.evaluate(() => window.spare.mismatches);

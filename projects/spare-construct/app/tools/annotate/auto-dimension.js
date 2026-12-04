@@ -24,8 +24,9 @@ import { typedPoint } from './detail.js';
 // lines between. Across a grid line (`grid`): it and every straight grid line that runs with it.
 
 // what: what the string measures; openings, meeting, measure, grids: the options the command takes
-// for it; picks: the walls (or the one grid line) picked so far, each with where it was clicked.
-const AD = { what: 'openings', openings: 'centres', meeting: 'faces', measure: 'faces', grids: false, picks: [] };
+// for it; picks: the walls (or the one grid line) picked so far, each with where it was clicked;
+// made: the last string the server took, whose note the palette shows.
+const AD = { what: 'openings', openings: 'centres', meeting: 'faces', measure: 'faces', grids: false, picks: [], made: null };
 C.autoDimensions = AD; // the browser test reads this
 
 const WHAT = { openings: 'Openings along walls', walls: 'Walls side by side', grid: 'Grid lines' };
@@ -56,7 +57,8 @@ function autoClick(at, event) {
   }
   const datum = event.target.closest?.('g.datum.own');
   const element = event.target.closest?.('g.element[data-id]');
-  const hit = grids() ? (datum?.dataset.kind === 'grid' ? { id: datum.dataset.datum, name: datum.dataset.name || datum.dataset.datum } : null) : element ? { id: element.dataset.id, name: C.elements.get(element.dataset.id)?.el.name || element.dataset.id } : null;
+  const wall = element ? hostWall(element.dataset.id) : null;
+  const hit = grids() ? (datum?.dataset.kind === 'grid' ? { id: datum.dataset.datum, name: datum.dataset.name || datum.dataset.datum } : null) : wall ? { id: wall, name: C.elements.get(wall)?.el.name || wall } : null;
   if (hit) {
     const known = AD.picks.findIndex((pick) => pick.id === hit.id);
     if (known >= 0) AD.picks.splice(known, 1);
@@ -74,12 +76,25 @@ function autoClick(at, event) {
     else Object.assign(args, { walls: AD.picks.map((pick) => pick.id), grids: AD.grids });
     if (AD.what === 'openings') Object.assign(args, { openings: AD.openings, meeting: AD.meeting });
     if (AD.what === 'walls') args.measure = AD.measure;
-    AD.picks = [];
-    manage('dimension.auto', args, 'auto-dim');
+    // The picks stay until the server takes the step: a refusal leaves them, to change one and try again.
+    manage('dimension.auto', args, 'auto-dim', () => {
+      AD.picks = [];
+      AD.made = args.dimension;
+      $('#hint').innerHTML = hint();
+      refreshSide();
+      queueDraw();
+    });
   }
   $('#hint').innerHTML = hint();
   refreshSide();
   queueDraw();
+}
+
+/** The wall a click on `id` picks: the element itself, or the wall a door, window or opening in it is hosted on. */
+function hostWall(id) {
+  const el = C.elements.get(id)?.el;
+  if (!el || el.kind === 'wall') return id;
+  return (el.references || []).find((ref) => C.elements.get(ref.element)?.el.kind === 'wall')?.element ?? id;
 }
 
 /** What the tool has picked, numbered where each was clicked; the plan's drawing calls this. */
@@ -137,7 +152,10 @@ function autoPalette() {
     : AD.what === 'walls'
       ? 'Pick walls that run one way, then click where the string goes, across them.'
       : 'Pick walls that run one way, then click where the string goes, along them.';
-  return `${html}<p class="pad small muted">${how}</p>${problem('auto-dim')}`;
+  // What the last string made left out, in the server's words (`@dimension.note`, FORMAT.md).
+  const note = C.dimensions?.list?.find((d) => d.id === AD.made)?.note;
+  const left = note ? `<p class="pad small" data-auto-dim-note>${esc(note)}</p>` : '';
+  return `${html}<p class="pad small muted">${how}</p>${left}${problem('auto-dim')}`;
 }
 
 CHG.autodimoption = (select) => {

@@ -35,6 +35,7 @@ A dimension is an element record of the dimensions category in one view: a linea
 | `@dimension.style` | A dimension in a style other than the first built-in one | The style's ID (below). None: the first built-in style, `dimension-style.ticks`, which is never written |
 | `@dimension.text` | A dimension with a text in place of its values | `text:` and the text (below) |
 | `@dimension.prefix`, `@dimension.suffix` | A dimension with words before or after its values | `text:` and the words |
+| `@dimension.note` | A dimension the server said something of when it made it (an auto dimension that left something out) | `text:` and the words: shown with it, never read for a value |
 
 No other key is allowed, and a record that is not written exactly as the writer would write it is refused on reading. A dimension holds no parameter values. A linear dimension writes none of the keys an ordinate, angular, radial, diameter or arc length one has, nor any of the style and override keys when it has none, so a linear dimension's record is the same bytes as before they existed.
 
@@ -48,7 +49,7 @@ Each entry of `references` is construct-model's own reference, written as `{"doc
 | --- | --- |
 | `wall.face.exterior`, `wall.face.interior` | A finish face of a wall (a layered wall's outermost layers; the old box wall's sides). The exterior is the side on the right walking the wall from start to end |
 | `wall.line` | The wall's reference line (its location line, as drawn) |
-| `wall.centre` | The wall's centre line: halfway between its two finish faces. Where that falls between two of the kernel's grid steps (faces an odd number of steps apart) it has no exact place, and it is refused by name rather than rounded |
+| `wall.centre` | The wall's centre line: halfway between its two finish faces. Where that falls between two of the kernel's grid steps (faces an odd number of steps apart) it has no exact place, and it is refused by name rather than rounded. On a wall along x or y it is then exactly halfway; on a slanted wall it goes through the grid point the wall's plan gives for that offset, as its faces do, so it is as near halfway as they are to their true places |
 | `wall.end.start`, `wall.end.end` | An end of the wall's reference line, as the line square to the wall through it: where a string along the wall measures to that end |
 | `grid.line` | A grid line: a straight one for a linear, ordinate or angular dimension; a curved one (its arc) for a radial, diameter or arc length one |
 | `level` | A level: a horizontal plane at its elevation. It has a place in a section or an elevation only, so a plan refuses it today |
@@ -174,15 +175,15 @@ No other key is allowed, and a record not written as the writer writes it is ref
 
 ## Auto dimensions
 
-One step (`dimension.auto`, construct-api's `cloud::dimensions`, piece A131) writes one linear dimension as above, chosen and put in order from the model: nothing else is stored, and the record is the same as one made reference by reference. What it takes:
+One step (`dimension.auto`, construct-api's `cloud::dimensions`, piece A131) writes one linear dimension as above, chosen and put in order from the model, with a note (`@dimension.note`) when it left something out: nothing else is stored, and the record is the same as one made reference by reference. What it takes:
 
 | `what` | The string's line | Its references |
 | --- | --- | --- |
-| `openings` | Along the walls picked (straight, running one way), through the place clicked | Each wall's doors, windows and openings hosted on it (`centre`, or `edge.start` and `edge.end`; a curtain wall embedded in it is one of them), the ends of its reference line (`wall.end.*`), the walls that meet it on its own base level and run another way (`wall.face.*`, `wall.centre` or `wall.line`), and on request every straight grid line that crosses its reference line. Where a wall that meets it covers an end (the end lies between that wall's finish faces, measured on the run's own line, or within 0.01 mm of one), the end is left out |
+| `openings` | Along the walls picked (straight, running one way), through the place clicked | Each wall's doors, windows and openings hosted on it (`centre`, or `edge.start` and `edge.end`; a curtain wall embedded in it is one of them), the ends of its reference line (`wall.end.*`), the walls that meet it square on its own base level (`wall.face.*`, `wall.centre` or `wall.line`), and on request every straight grid line that crosses its reference line square to it. A wall that carries the run on (it runs the same way) is not one that meets it, whatever kind of wall it is. Where a wall that meets it covers an end (the end lies between that wall's finish faces, or within 0.01 mm of one), the end is left out |
 | `walls` | Across the walls picked (straight, running one way) | Each wall's two faces, its centre line or its reference line; on request every straight grid line that runs with them between the first and the last |
 | `grid` | Across the grid line picked | It and every straight grid line that runs with it |
 
-The references are put in order along the line by where they meet it, exactly. Two within 0.01 mm of the first of a run of them are one place, where one is kept: a grid line before a wall, a wall before a wall's own end, an end before an opening, then the first by name. So the same model always gives the same string. A curved grid line is never in a linear string. Curved, stacked and curtain walls picked, and curved, stacked and free curtain walls that meet the run when the walls that meet are asked for, are refused in words, as are walls that do not run one way, a reference that cannot be found now, fewer than two places and more than 64.
+The references are put in order along the line by where they meet it, exactly. Two within 0.01 mm of the first of a run of them are one place, where one is kept: a grid line before a wall, a wall before a wall's own end, an end before an opening, then the first by name. So the same model always gives the same string. A string of linear dimensions measures only to lines square to it: a wall that meets the run, or a grid line that crosses it, at an angle would be measured where it crosses the string's line, which moves with the place clicked, so it is left out, and the note says how many were left out and names each (`2 left out, as a string of linear dimensions measures only to lines square to it: W-2 meets W-1 at an angle; grid G-B crosses W-1 at an angle.`). A command answers with what it wrote and no words, so the note on what it wrote is the step's answer. A curved grid line is never in a linear string. Curved, stacked and curtain walls picked, and curved, stacked and free curtain walls that meet the run square to it when the walls that meet are asked for, are refused in words, as are walls that do not run one way, a reference that cannot be found now, fewer than two places and more than 64.
 
 ## Commands and the read-only view
 

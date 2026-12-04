@@ -342,6 +342,20 @@ pub fn parallel(a: [i64; 2], b: [i64; 2]) -> bool {
     ax * by == ay * bx
 }
 
+/// Whether two directions are square to each other, exactly (their dot product is nought): the
+/// walls that meet a run and the grid lines across it that a string along it measures to, since a
+/// string of linear dimensions measures only to lines square to it. `false` when either has no
+/// length.
+#[must_use]
+pub fn square(a: [i64; 2], b: [i64; 2]) -> bool {
+    if a == [0, 0] || b == [0, 0] {
+        return false;
+    }
+    let [ax, ay] = a.map(big);
+    let [bx, by] = b.map(big);
+    ax * bx + ay * by == big(0)
+}
+
 /// Whether the straight line through `through` running `direction` crosses the stretch from
 /// `from` to `to`, its ends included, exactly. Never for a line that runs the stretch's way (it has
 /// no one place on it), a direction with no length or a stretch with none: a grid is a plane, so a

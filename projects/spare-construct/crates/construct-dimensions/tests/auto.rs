@@ -16,7 +16,8 @@
 use construct_dimensions::{
     Candidate, Curve, Dimension, DimensionError, Direction, Edge, Feature, Layout, Located, Locus,
     MAX_REFERENCES, NONE_KEY, OpeningPart, Rank, Reference, SAME_PLACE, Side, Sweep, WallPart,
-    What, auto_string, between, covers, crosses, layout_along, measure, parallel, square_to,
+    What, auto_string, between, covers, crosses, layout_along, measure, parallel, square,
+    square_to,
 };
 use construct_grids::Point;
 use construct_params::Length;
@@ -644,4 +645,22 @@ fn walls_and_grids_run_one_way_when_their_directions_are_parallel_exactly() {
     assert!(parallel([i64::MAX, i64::MIN + 1], [-1, 1]));
     // No length: no one way, so it runs any way.
     assert!(parallel([0, 0], [7, 3]));
+}
+
+#[test]
+fn a_line_is_square_to_another_only_when_their_dot_product_is_exactly_nought() {
+    assert!(square([3, 4], [-4, 3]));
+    assert!(square([0, 5], [7, 0]));
+    assert!(square([1, 1], [-1, 1]));
+    // 45 degrees, and a step off square.
+    assert!(!square([1, 0], [1, 1]));
+    assert!(!square([3, 4], [-4, 4]));
+    assert!(!square([3, 4], [6, 8]));
+    // Exact past 64 bits: the products each overflow, their sum is nought only for the first.
+    let big = i64::MAX;
+    assert!(square([big, big], [big, -big]));
+    assert!(!square([big, big], [big, 1 - big]));
+    // No length: no one way, so square to none.
+    assert!(!square([0, 0], [7, 3]));
+    assert!(!square([7, 3], [0, 0]));
 }

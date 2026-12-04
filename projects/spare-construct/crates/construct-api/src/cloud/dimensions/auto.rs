@@ -11,21 +11,28 @@
 //! What each takes, chosen exactly ([`construct_dimensions::auto_string`] orders them):
 //! - `openings`: along the walls, each one's doors, windows and openings hosted on it (their
 //!   centres or both edges; a curtain wall embedded in it is one of them), each end of its
-//!   reference line, and the walls that meet it on its own base level (their faces, centre lines
-//!   or reference lines; a wall that runs the same way is not one). Where a wall that meets it
-//!   covers an end (the end lies between that wall's faces, on the run's own line), the string
+//!   reference line, and the walls that meet it square on its own base level (their faces, centre
+//!   lines or reference lines; a wall that runs the same way carries the run on and is not one).
+//!   Where a wall that meets it covers an end (the end lies between that wall's faces), the string
 //!   measures to that wall and not to the end. With `grids`, every straight grid line that crosses
-//!   a wall's reference line.
+//!   a wall's reference line square to it.
 //! - `walls`: across the walls picked, each one's faces, centre line or reference line; with
 //!   `grids`, every straight grid line that runs with them between the first and the last.
 //! - `grid`: across the grid line picked, it and every straight grid line that runs with it.
+//!
+//! A string of linear dimensions measures only to lines square to it, so a wall that meets the run
+//! or a grid line that crosses it at an angle is left out (it would be measured where it crosses
+//! the string's line, which moves with the place clicked): the dimension's note
+//! ([`construct_dimensions::NOTE_KEY`]) says how many were left out and names each, in words. A
+//! command answers with what it wrote and no words, so the note on what it wrote is its answer.
 //!
 //! References at one place are one: a grid line is kept before a wall, a wall before a wall's own
 //! end, an end before an opening. A curved grid line is never in a linear string.
 //!
 //! Refused by name, in words, and nothing is written: an argument the kind does not read; a wall
 //! that is not there or not a wall; a curved wall, a stacked wall or a curtain wall picked, and one
-//! that meets the run when the walls that meet are asked for (leave them out with `meeting` none);
+//! that meets the run square to it when the walls that meet are asked for (leave them out with
+//! `meeting` none);
 //! walls that do not run one way; a curved grid picked; a reference that cannot be found now (a
 //! door on a wall at an angle, a centre line that falls between two steps); a reference that runs
 //! along the string; fewer than two places or more than a string holds; and as `dimension.create`
@@ -39,7 +46,8 @@ use crate::cloud::tool::Tool;
 use construct_categories::{DOORS, OPENINGS, WINDOWS};
 use construct_dimensions::{
     Candidate, Dimension, Feature, Locus, MAX_REFERENCES, NONE_KEY, OpeningPart, Rank, Reference,
-    Side, WallPart, What, auto_string, between, covers, crosses, layout_along, parallel, square_to,
+    Side, WallPart, What, auto_string, between, covers, crosses, layout_along, parallel, square,
+    square_to,
 };
 use construct_grids::{Datum, Point, Shape, datum_of_recipe};
 use construct_model::element::Element;
@@ -442,15 +450,16 @@ async fn lines_of<T: Txn>(
     })
 }
 
-/// The walls that meet `wall` on its base level and run another way, by ID; or the refusal for one
-/// a string does not measure.
+/// The walls that meet `wall` on its base level square to it, by ID, and those that meet it at an
+/// angle, which are left out; or the refusal for one square to it that a string does not measure.
 async fn meeting_walls<T: Txn>(
     run: &mut Run<'_, T>,
     world: &World,
     wall: &Picked,
     picked: &BTreeSet<Id>,
-) -> Result<Result<Vec<Id>, String>, StoreError> {
+) -> Result<Result<(Vec<Id>, Vec<Id>), String>, StoreError> {
     let mut met = Vec::new();
+    let mut angled = Vec::new();
     for (id, (_, record)) in &world.all {
         if picked.contains(id) {
             continue;
@@ -468,6 +477,18 @@ async fn meeting_walls<T: Txn>(
         else {
             continue;
         };
+        // A wall that runs the same way (one that carries the run on) has no place along it,
+        // whatever it is.
+        let Some(direction) = direction_of(line).filter(|d| !parallel(*d, wall.direction)) else {
+            continue;
+        };
+        // A string of linear dimensions measures only to lines square to it: one that meets the
+        // run at an angle would be measured where it crosses the string's line, which moves with
+        // the place clicked.
+        if !square(direction, wall.direction) {
+            angled.push(id.clone());
+            continue;
+        }
         if let Some(why) = not_measured(shape) {
             return Ok(Err(format!(
                 "{id} meets {} and is {why}. Leave the walls that meet out (`meeting` none) to \
@@ -475,13 +496,9 @@ async fn meeting_walls<T: Txn>(
                 wall.id
             )));
         }
-        // A wall that runs the same way (one that carries the run on) has no place along it.
-        if direction_of(line).is_none_or(|d| parallel(d, wall.direction)) {
-            continue;
-        }
         met.push(id.clone());
     }
-    Ok(Ok(met))
+    Ok(Ok((met, angled)))
 }
 
 /// Whether a hosted element is one of the openings a string measures: a door, a window or an
@@ -517,9 +534,17 @@ fn ends_of(line: &Line) -> [Point; 2] {
     line.map(|[x, y]| Point::new(x, y))
 }
 
-/// The walls that meet each run wall (one list per run wall, in order), with the two faces of each,
-/// which say which of a run wall's ends it covers.
-type Meeting = (BTreeMap<Id, [Locus; 2]>, Vec<Vec<Id>>);
+/// The walls that meet the run walls.
+#[derive(Default)]
+struct Meeting {
+    /// The two faces of each wall that meets a run wall square to it, which say which of that run
+    /// wall's ends it covers.
+    faces: BTreeMap<Id, [Locus; 2]>,
+    /// Those walls, one list for each run wall, in order.
+    met_by: Vec<Vec<Id>>,
+    /// The walls that meet a run wall at an angle, each with the first run wall it meets: left out.
+    angled: BTreeMap<Id, Id>,
+}
 
 /// The walls that meet the run walls, as [`Meeting`] says.
 async fn meeting_faces<T: Txn>(
@@ -530,11 +555,15 @@ async fn meeting_faces<T: Txn>(
     let ids: BTreeSet<Id> = walls.iter().map(|wall| wall.id.clone()).collect();
     let mut faces: BTreeMap<Id, [Locus; 2]> = BTreeMap::new();
     let mut met_by: Vec<Vec<Id>> = Vec::with_capacity(walls.len());
+    let mut angled: BTreeMap<Id, Id> = BTreeMap::new();
     for wall in walls {
-        let met = match meeting_walls(run, world, wall, &ids).await? {
-            Ok(met) => met,
+        let (met, at_an_angle) = match meeting_walls(run, world, wall, &ids).await? {
+            Ok(found) => found,
             Err(refusal) => return Ok(Err(refusal)),
         };
+        for id in at_an_angle {
+            angled.entry(id).or_insert_with(|| wall.id.clone());
+        }
         for id in &met {
             if faces.contains_key(id) {
                 continue;
@@ -552,16 +581,37 @@ async fn meeting_faces<T: Txn>(
         }
         met_by.push(met);
     }
-    Ok(Ok((faces, met_by)))
+    Ok(Ok(Meeting {
+        faces,
+        met_by,
+        angled,
+    }))
 }
 
-/// The references along walls that run one way, as the module header says.
+/// What a string takes, and in words each thing it leaves out, as a string of linear dimensions
+/// measures only to lines square to it.
+type Found = (Vec<Candidate>, Vec<String>);
+
+/// The note a string carries when it left things out: how many, and why.
+fn left_out_note(left: &[String]) -> Option<String> {
+    if left.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "{} left out, as a string of linear dimensions measures only to lines square to it: {}.",
+        left.len(),
+        left.join("; ")
+    ))
+}
+
+/// The references along walls that run one way, as the module header says, and what is left out:
+/// the walls that meet the run and the grid lines that cross it at an angle.
 async fn along_walls<T: Txn>(
     run: &mut Run<'_, T>,
     world: &World,
     args: &Args,
     walls: &[Picked],
-) -> Result<Result<Vec<Candidate>, String>, StoreError> {
+) -> Result<Result<Found, String>, StoreError> {
     let parts = (|| {
         Ok::<_, String>((
             openings_of(args.openings.as_deref())?,
@@ -572,14 +622,25 @@ async fn along_walls<T: Txn>(
         Ok(parts) => parts,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    let (faces, met_by) = if meeting.is_some() {
+    let Meeting {
+        faces,
+        met_by,
+        angled,
+    } = if meeting.is_some() {
         match meeting_faces(run, world, walls).await? {
             Ok(found) => found,
             Err(refusal) => return Ok(Err(refusal)),
         }
     } else {
-        (BTreeMap::new(), vec![Vec::new(); walls.len()])
+        Meeting {
+            met_by: vec![Vec::new(); walls.len()],
+            ..Meeting::default()
+        }
     };
+    let mut left: Vec<String> = angled
+        .iter()
+        .map(|(id, run_wall)| format!("{id} meets {run_wall} at an angle"))
+        .collect();
     let mut candidates = Vec::new();
     for (wall, met) in walls.iter().zip(&met_by) {
         let [start, end] = ends_of(&wall.line);
@@ -630,19 +691,24 @@ async fn along_walls<T: Txn>(
     }
     if args.grids == Some(true) {
         for (id, from, direction) in straight_grids(world) {
-            let crossed = walls.iter().any(|wall| {
+            let crossed = walls.iter().find(|wall| {
                 let [start, end] = ends_of(&wall.line);
                 crosses(from, direction, start, end)
             });
-            if crossed {
-                let reference = Reference::new(id, Feature::GridLine);
-                if let Err(refusal) = take(run, reference, Rank::Grid, &mut candidates).await? {
-                    return Ok(Err(refusal));
-                }
+            let Some(wall) = crossed else {
+                continue;
+            };
+            if !square(direction, wall.direction) {
+                left.push(format!("grid {id} crosses {} at an angle", wall.id));
+                continue;
+            }
+            let reference = Reference::new(id, Feature::GridLine);
+            if let Err(refusal) = take(run, reference, Rank::Grid, &mut candidates).await? {
+                return Ok(Err(refusal));
             }
         }
     }
-    Ok(Ok(candidates))
+    Ok(Ok((candidates, left)))
 }
 
 /// The references across walls side by side, as the module header says.
@@ -772,12 +838,14 @@ async fn auto<T: Txn>(run: &mut Run<'_, T>, world: &World, args: Args) -> Answer
                 Ok(layout) => layout,
                 Err(refusal) => return Ok(Err(refusal)),
             };
-            let candidates = if across {
-                across_walls(run, world, &args, &walls, &layout).await?
+            let found = if across {
+                across_walls(run, world, &args, &walls, &layout)
+                    .await?
+                    .map(|candidates| (candidates, Vec::new()))
             } else {
                 along_walls(run, world, &args, &walls).await?
             };
-            candidates.map(|candidates| (layout, candidates))
+            found.map(|found| (layout, found))
         }
         What::Grid => {
             let grid = match need(args.grid.as_ref(), "a grid line (`grid`)")
@@ -795,13 +863,17 @@ async fn auto<T: Txn>(run: &mut Run<'_, T>, world: &World, args: Args) -> Answer
             };
             across_grids(run, world, grid)
                 .await?
-                .map(|candidates| (layout, candidates))
+                .map(|candidates| (layout, (candidates, Vec::new())))
         }
     };
-    let made = found.and_then(|(layout, candidates)| {
+    let made = found.and_then(|(layout, (candidates, left))| {
         let references = auto_string(&layout, &candidates).map_err(|e| words(&e))?;
         Dimension::new(id, view, layout, references)
-            .map(|dimension| dimension.with_style(args.style.clone()))
+            .map(|dimension| {
+                dimension
+                    .with_style(args.style.clone())
+                    .with_note(left_out_note(&left))
+            })
             .map_err(|e| words(&e))
     });
     let dimension = match made {

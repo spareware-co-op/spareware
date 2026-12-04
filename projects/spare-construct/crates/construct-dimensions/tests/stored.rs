@@ -10,7 +10,8 @@
 )]
 
 use construct_dimensions::{
-    Dimension, DimensionError, Dimensions, Direction, Edge, Feature, Layout, Reference, Side,
+    Dimension, DimensionError, Dimensions, Direction, Edge, Feature, Layout, NOTE_KEY, Reference,
+    Side,
 };
 use construct_grids::Point;
 use construct_model::element::{Element, Want};
@@ -98,6 +99,34 @@ fn every_layout_and_an_equality_round_trip() {
         let text = row(&record);
         let again: Element = serde_json::from_str(&text).unwrap();
         assert_eq!(Dimension::from_record(&again).unwrap(), dimension);
+    }
+}
+
+#[test]
+fn a_note_is_stored_as_text_and_read_back_and_an_empty_one_is_none() {
+    let words = "1 left out: W-2 meets W-1 at an angle.";
+    let noted = plain().with_note(Some(words.to_owned()));
+    assert_eq!(noted.note(), Some(words));
+    let record = noted.to_record(&id("DOC-1"));
+    assert_eq!(
+        record.props.get(NOTE_KEY).map(String::as_str),
+        Some("text:1 left out: W-2 meets W-1 at an angle.")
+    );
+    assert_eq!(Dimension::from_record(&record).unwrap(), noted);
+    // No note, or an empty one, writes nothing.
+    assert_eq!(plain().note(), None);
+    let empty = plain().with_note(Some(String::new()));
+    assert_eq!(empty.note(), None);
+    assert_eq!(row(&empty.to_record(&id("DOC-1"))), PLAIN_ROW);
+    // A note that is not text, or an empty one writing would not give, is refused.
+    for stored in ["length:5000", "text:"] {
+        let mut bad = record.clone();
+        bad.props.insert(NOTE_KEY.to_owned(), stored.to_owned());
+        let error = Dimension::from_record(&bad).unwrap_err();
+        assert!(
+            matches!(error, DimensionError::Malformed(_)),
+            "{stored}: {error}"
+        );
     }
 }
 

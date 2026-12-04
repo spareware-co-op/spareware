@@ -108,13 +108,14 @@ mod warning;
 
 pub use auto::{
     Candidate, NONE_KEY, OpeningPart, Rank, SAME_PLACE, WallPart, What, between, covers, crosses,
-    layout_along, parallel, square_to, string as auto_string,
+    layout_along, parallel, square, square_to, string as auto_string,
 };
 pub use dimension::{
     CATEGORY_KEY, DIMENSION_KIND, DIMENSION_NAME, DIRECTION_X_KEY, DIRECTION_Y_KEY, Dimension,
-    EQUAL_KEY, Equality, FIRST_KEY, Kind, LAYOUT_KEY, MAX_REFERENCES, OFFSET_KEY, ORDINATE_KEY,
-    PREFIX_KEY, RADIUS_KEY, SECOND_KEY, STYLE_KEY, SUFFIX_KEY, TEXT_KEY, THROUGH_X_KEY,
-    THROUGH_Y_KEY, TOWARD_X_KEY, TOWARD_Y_KEY, VIEW_KEY, X_KEY, Y_KEY, dimension_recipe,
+    EQUAL_KEY, Equality, FIRST_KEY, Kind, LAYOUT_KEY, MAX_REFERENCES, NOTE_KEY, OFFSET_KEY,
+    ORDINATE_KEY, PREFIX_KEY, RADIUS_KEY, SECOND_KEY, STYLE_KEY, SUFFIX_KEY, TEXT_KEY,
+    THROUGH_X_KEY, THROUGH_Y_KEY, TOWARD_X_KEY, TOWARD_Y_KEY, VIEW_KEY, X_KEY, Y_KEY,
+    dimension_recipe,
 };
 pub use dimensions::Dimensions;
 pub use equal::{Move, equalize};

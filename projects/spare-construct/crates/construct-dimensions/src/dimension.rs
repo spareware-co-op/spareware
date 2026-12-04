@@ -64,6 +64,9 @@ pub const TEXT_KEY: &str = "@dimension.text";
 pub const PREFIX_KEY: &str = "@dimension.prefix";
 /// A text shown after its values.
 pub const SUFFIX_KEY: &str = "@dimension.suffix";
+/// What the server said of the dimension when it made it (an auto dimension's: what the step left
+/// out, and why), as text: shown with it, never read for a value.
+pub const NOTE_KEY: &str = "@dimension.note";
 /// The most references a dimension string holds.
 pub const MAX_REFERENCES: usize = 64;
 
@@ -136,6 +139,7 @@ pub struct Dimension {
     ordinate: bool,
     style: Option<Id>,
     overrides: Overrides,
+    note: Option<String>,
 }
 
 fn kind_of(layout: &Layout, ordinate: bool) -> Kind {
@@ -215,6 +219,7 @@ impl Dimension {
             ordinate: false,
             style: None,
             overrides: Overrides::none(),
+            note: None,
         })
     }
 
@@ -240,6 +245,7 @@ impl Dimension {
             ordinate: true,
             style: None,
             overrides: Overrides::none(),
+            note: None,
         })
     }
 
@@ -273,6 +279,19 @@ impl Dimension {
     #[must_use]
     pub fn with_style(mut self, style: Option<Id>) -> Self {
         self.style = style.filter(|id| id.as_str() != crate::style::TICKS_ID);
+        self
+    }
+
+    /// What the server said of it when it made it ([`NOTE_KEY`]).
+    #[must_use]
+    pub fn note(&self) -> Option<&str> {
+        self.note.as_deref()
+    }
+
+    /// The dimension with this note (`None` or empty: none).
+    #[must_use]
+    pub fn with_note(mut self, note: Option<String>) -> Self {
+        self.note = note.filter(|text| !text.is_empty());
         self
     }
 
@@ -508,6 +527,9 @@ impl Dimension {
                 props.insert(key.to_owned(), Value::Text(part.to_owned()).stored());
             }
         }
+        if let Some(note) = &self.note {
+            props.insert(NOTE_KEY.to_owned(), Value::Text(note.clone()).stored());
+        }
         Element {
             id: self.id.clone(),
             document: document.clone(),
@@ -567,6 +589,12 @@ impl Dimension {
             dimension = dimension.with_style(Some(style));
         }
         dimension = dimension.with_overrides(overrides_of_record(record, &malformed)?);
+        if let Some(text) = record.props.get(NOTE_KEY) {
+            let Some(Value::Text(note)) = Value::from_stored(text) else {
+                return Err(malformed("holds a note that is not text"));
+            };
+            dimension = dimension.with_note(Some(note));
+        }
         if let Some(text) = record.props.get(EQUAL_KEY) {
             let Some(Value::Text(spelled)) = Value::from_stored(text) else {
                 return Err(malformed("holds equalities that are not text"));

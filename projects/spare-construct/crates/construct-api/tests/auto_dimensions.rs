@@ -299,6 +299,7 @@ async fn one_step_dimensions_a_walls_openings_and_ends_and_follows_them() {
     assert_eq!(values(&first), [mm(1650), mm(2350)]);
     assert!(first.segments.iter().all(|s| s.exact));
     assert!(first.warnings.is_empty());
+    assert_eq!(first.note, None, "nothing is left out");
     assert_eq!(first.layout.kind, "horizontal");
     let record = stack.record("DA-1").await;
     assert_eq!(record.kind, "dimension");
@@ -345,6 +346,26 @@ async fn one_step_dimensions_a_walls_openings_and_ends_and_follows_them() {
         values(&stack.shown("DA-2").await),
         [mm(2000), mm(900), mm(1100)]
     );
+    // The wall moves 500 along x and 300 along y, its door with it: the witness lines of its ends
+    // follow it, the record untouched and the values the same.
+    let placed = stack.record("W-1").await.placement;
+    let moved = json!({ "element": "W-1",
+        "placement": { "x": placed.x + 500, "y": placed.y + 300, "z": placed.z } });
+    stack.edit("element.move", moved).await.unwrap();
+    assert_eq!(stack.record("DA-1").await, record);
+    let followed = stack.shown("DA-1").await;
+    assert_eq!(values(&followed), [mm(2450), mm(1550)]);
+    let witness = |reference: usize| {
+        followed
+            .witnesses
+            .iter()
+            .find(|w| w.reference == reference)
+            .map(|w| (w.from.x.clone(), w.to.x.clone(), w.to.y.clone()))
+    };
+    let (from_x, to_y) = (mm(1500).unwrap(), mm(1000).unwrap());
+    assert_eq!(witness(0), Some((from_x.clone(), from_x, to_y.clone())));
+    let end_x = mm(5500).unwrap();
+    assert_eq!(witness(2), Some((end_x.clone(), end_x, to_y)));
     // Without openings, the wall's ends alone.
     stack
         .edit(
@@ -774,9 +795,9 @@ async fn only_the_openings_hosted_on_a_run_wall_are_measured() {
 async fn curved_stacked_and_curtain_walls_are_refused_in_words() {
     let stack = Stack::new().await;
     stack.wall("W-1", (1000, 2000), (5000, 2000)).await;
-    // A curved wall from W-1's end, about (5000, 5000), 3 m round.
+    // A curved wall from W-1's end, about (8000, 2000), 3 m round: it leaves W-1 square to it.
     let curved = json!({ "element": "W-c", "type": partition(), "start": at((5000, 2000)),
-                         "through": at((8000, 5000)), "end": at((5000, 8000)), "level": "L-g",
+                         "through": at((8000, 5000)), "end": at((11_000, 2000)), "level": "L-g",
                          "height": "2700 mm" });
     stack.edit("wall.draw", curved).await.unwrap();
     let along = |id: &str, walls: &[&str], more: &Value| {
@@ -883,6 +904,60 @@ async fn curved_stacked_and_curtain_walls_are_refused_in_words() {
             .await
             .unwrap();
         assert_eq!(values(&stack.shown(id).await), [mm(4000)]);
+    }
+
+    // A curtain wall that carries W-8 straight on, 60 m from the others, has no place along it:
+    // it is passed over, not refused, and leaves nothing out.
+    stack.wall("W-8", (1000, 60_000), (5000, 60_000)).await;
+    let on = json!({ "element": "CW-2", "type": CURTAIN, "start": at((5000, 60_000)),
+                     "end": at((8000, 60_000)), "level": "L-g", "height": "3 m" });
+    stack.edit("curtain.draw", on).await.unwrap();
+    stack
+        .edit("dimension.auto", along("DA-4", &["W-8"], &json!({})))
+        .await
+        .unwrap();
+    let carried = stack.shown("DA-4").await;
+    assert_eq!(
+        references(&carried),
+        ["wall.end.start W-8", "wall.end.end W-8"]
+    );
+    assert_eq!(values(&carried), [mm(4000)]);
+    assert_eq!(carried.note, None);
+}
+
+#[tokio::test]
+async fn walls_and_grids_at_an_angle_to_the_run_are_left_out_wherever_it_is_put() {
+    let stack = Stack::new().await;
+    stack.wall("W-1", (1000, 2000), (5000, 2000)).await;
+    // W-2 meets W-1's middle at 45 degrees; G-B crosses W-1 at x 4000 at 45 degrees; G-A crosses
+    // it square at x 2000.
+    stack.wall("W-2", (3000, 2000), (6000, 5000)).await;
+    stack.grid("G-A", (2000, -1000), (2000, 7000)).await;
+    stack.grid("G-B", (1000, -1000), (6000, 4000)).await;
+    let note = "2 left out, as a string of linear dimensions measures only to lines square to it: \
+                W-2 meets W-1 at an angle; grid G-B crosses W-1 at an angle.";
+    // The same string whichever place it is put through.
+    for (id, through) in [("DA-1", (0, 1000)), ("DA-2", (2500, -500))] {
+        stack
+            .edit(
+                "dimension.auto",
+                auto(
+                    id,
+                    "openings",
+                    through,
+                    &json!({ "walls": ["W-1"], "grids": true }),
+                ),
+            )
+            .await
+            .unwrap();
+        let string = stack.shown(id).await;
+        assert_eq!(
+            references(&string),
+            ["wall.end.start W-1", "grid.line G-A", "wall.end.end W-1"],
+            "{id}"
+        );
+        assert_eq!(values(&string), [mm(1000), mm(3000)], "{id}");
+        assert_eq!(string.note.as_deref(), Some(note), "{id}");
     }
 }
 
