@@ -41,19 +41,26 @@
 // built at its own zero has it taken off its placement. Which is which is read from the shape's box:
 // over 100 m from its own zero is "in the model's own coordinates".
 //
-// Depends on: mesh.js (the triangles). Nothing of the page. The three.js module, the paints and the
-// part-to-paint rule are handed in (as view3d.js hands them), and the elements are handed in by a
-// feeder. Nothing here is rebuilt while the 3D view is hidden: the viewport only asks a feeder to feed
-// while it is shown.
+// What the camera cannot see (piece A128). Every slot written is placed in its cell block (blocks.js),
+// and `cull(camera)` leaves out of the draw the blocks wholly outside what the camera sees; the view
+// asks for it before each frame (steps/cells.js). It changes nothing but which items the library
+// looks at: the picture is the same.
+//
+// Depends on: mesh.js (the triangles), blocks.js (the cell blocks). Nothing of the page. The three.js
+// module, the paints and the part-to-paint rule are handed in (as view3d.js hands them), and the
+// elements are handed in by a feeder. Nothing here is rebuilt while the 3D view is hidden: the
+// viewport only asks a feeder to feed while it is shown.
 //
 // The batches are drawn by the library in the order of their paints' ids, not the order they were made in
 // (it sorts opaque objects by material id); items in a batch by their distance from the camera, or, with its
 // per-frame sort off, in the order of their instance numbers (a freed number is given out again, smallest
 // first). Nothing here depends on either order: a face drawn first wins a tie, and which one is arbitrary.
 //
-// While the library's per-frame sort and per-item test are on (its default, which piece A120
-// switches off), it rebuilds the list of what to draw every frame, so slots may change at any time.
+// The library's per-frame sort and per-item test are left on (its default): it makes the list of
+// what to draw again every frame, so slots may change at any time. Turning the sort off would save
+// script each frame but changes which of two faces at one depth shows (piece A128's note says how much).
 
+import { createBlocks } from './blocks.js';
 import { cardMesh, prepare } from './mesh.js';
 
 const FAR = 100000; // mm: a shape reaching further than this from its own zero is in the model's own coordinates
@@ -83,6 +90,7 @@ export function createStore(THREE, paints, partPaint = () => null) {
   // element id -> { owner, piece, list, partPaints, x, y, z, low, high, groups: [{ batch, shape, key, paint, parts, instance }] }
   const held = new Map();
   const unused = new Set(); // shapes whose count reached zero in this change, deleted when it ends
+  const blocks = createBlocks(THREE); // every slot's cell block, and which blocks the camera cannot see
   const reach = { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] }; // model mm
   const spot = new THREE.Matrix4();
   const scratch = new THREE.Box3();
@@ -240,6 +248,7 @@ export function createStore(THREE, paints, partPaint = () => null) {
 
   function disposeBatch(batch) {
     if (batch.mesh) {
+      blocks.forget(batch.mesh);
       group.remove(batch.mesh);
       batch.mesh.dispose();
       batch.mesh = null;
@@ -289,11 +298,13 @@ export function createStore(THREE, paints, partPaint = () => null) {
   function write(batch, instance, shape, to) {
     batch.mesh.setMatrixAt(instance, spot.makeTranslation(to[0], to[1], to[2]));
     batch.box.union(scratch.copy(shape.box).translate(shift.set(to[0], to[1], to[2])));
+    blocks.place(batch.mesh, instance, scratch, group.position);
     batch.touched = true;
     last.matrices += 1;
   }
 
   function release(slot) {
+    blocks.leave(slot.batch.mesh, slot.instance);
     slot.batch.mesh.deleteInstance(slot.instance);
     slot.batch.live -= 1;
     slot.shape.users -= 1;
@@ -585,11 +596,23 @@ export function createStore(THREE, paints, partPaint = () => null) {
 
     /**
      * Where element `id` is held, one entry per slot (its parts painted alike are one): the batch's
-     * mesh, the instance, the geometry in it and which of the display's parts it joins (`parts`).
+     * mesh, the instance, the geometry in it, which of the display's parts it joins (`parts`) and the
+     * cell block it lies in (`block`, blocks.js).
      */
     slots: (id) => (held.get(id)?.groups ?? []).map((slot) => ({
       mesh: slot.batch.mesh, instance: slot.instance, geometry: slot.shape.id, parts: [...slot.parts],
+      block: blocks.blockOf(slot.batch.mesh, slot.instance),
     })),
+
+    /**
+     * Leaves out of the draw every cell block wholly outside what `camera` sees and draws the others
+     * (blocks.js); with no camera, draws every block. The view asks for it before each frame
+     * (steps/cells.js); a slot written since is drawn until it is asked again.
+     *
+     * @returns {{ tested: number, hidden: number, changed: number, walked: number, reshaped: number }}
+     *   (blocks.js's `cull`)
+     */
+    cull: (camera) => blocks.cull(camera, group),
 
     /** What the store holds and what its last change wrote, as plain numbers (measure.js reads it). */
     inspect() {
@@ -597,6 +620,7 @@ export function createStore(THREE, paints, partPaint = () => null) {
         elements: held.size,
         origin: origin && { ...origin },
         last: { ...last },
+        cells: blocks.inspect(),
         batches: [...batches.values()].map((batch) => ({
           mesh: batch.mesh,
           shapes: batch.shapes.size,
