@@ -2,8 +2,9 @@
 //! ([`super::StackedPart::recipe`]) by the stand-in's own layered wall, then stood in its band,
 //! every height the nearest whole millimetre, so a view shows each part's layers and materials
 //! one above another as the kernel's displays do. Its body is the parts' outlines and bands; its
-//! faces are named as a box's are. Interim, as every stand-in shape: its solids are the kernel's
-//! to build (the interim register's row for the stand-in).
+//! faces are named as a box's are; its displays' deviation is the largest of its parts' (see
+//! `near` below). Interim, as every stand-in shape: its solids are the kernel's to build (the
+//! interim register's row for the stand-in).
 
 use super::Stacked;
 use crate::stand_in::{Boxes, box_names};
