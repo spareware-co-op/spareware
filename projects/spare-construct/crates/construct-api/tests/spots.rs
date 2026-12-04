@@ -30,7 +30,7 @@ use construct_params::{Length, Value as Param};
 use construct_regen::regenerator::Regenerator;
 use construct_regen::stand_in::Boxes;
 use kit_core::Id;
-use kit_ops::{Decider, Edit, Question};
+use kit_ops::{Decider, Edit, Entry, Question};
 use kit_store::memory::{Memory, MemoryFiles};
 use kit_store::{Kv, Reader, Scope, Txn, read_row, to_row};
 use kit_sync::{Clock, Orderers, Reply, read_log};
@@ -179,6 +179,17 @@ impl Stack {
 
     async fn edit(&self, cmd: &str, args: Value) -> Result<u64, String> {
         self.edit_as("anna", cmd, args).await
+    }
+
+    /// The log's entry `seq`.
+    async fn entry(&self, seq: u64) -> Entry {
+        let mut snapshot = self.store.snapshot().await.unwrap();
+        read_log(&mut snapshot, &Scope::Project(i("p")), 0, seq)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|entry| entry.seq == seq)
+            .unwrap()
     }
 
     /// Lets every claim run out.
@@ -1097,6 +1108,25 @@ async fn the_generic_commands_do_not_go_behind_a_spot() {
             .unwrap_err()
             .starts_with("A spot is made")
     );
+    // Anything else is the generic commands' own: a block is made, renamed and deleted as ever, but
+    // not turned into a spot by its recipe.
+    let block = json!({ "element": "B-1", "kind": "block", "level": 0,
+                        "placement": { "x": 0, "y": 0, "z": 0 },
+                        "recipe": { "owner": "construct", "schema": 1, "op": "block",
+                                    "op_version": 1,
+                                    "args": { "width": 900, "depth": 900, "height": 900 } } });
+    stack.edit("element.create", block).await.unwrap();
+    let renamed = json!({ "element": "B-1", "name": "Block" });
+    stack.edit("element.set", renamed).await.unwrap();
+    let turned = json!({ "element": "B-1", "recipe": record.recipe });
+    assert_eq!(
+        stack.edit("element.set", turned).await.unwrap_err(),
+        "A spot is made: use spot.create or spot.survey. Spots and the survey point are made and changed by the spot commands."
+    );
+    stack
+        .edit("element.delete", json!({ "element": "B-1" }))
+        .await
+        .unwrap();
     let moved = json!({ "elements": ["SE-1"], "by": ["1 m", "0"] });
     assert!(stack.edit("modify.move", moved).await.is_err());
     assert_eq!(stack.record("SE-1").await, record);
@@ -1195,6 +1225,37 @@ async fn an_undo_may_not_leave_a_spot_in_a_view_that_is_not_there() {
     assert!(stack.exists("V-2").await);
 }
 
+/// An undo that writes a view back as it was may not leave a spot in it that the view, as it was,
+/// cannot hold: Anna's section first runs at an angle to the grid, then along x; Ben puts a spot
+/// in it; her undo would turn it back to the angle, where no spot stands.
+#[tokio::test]
+async fn an_undo_may_not_turn_a_view_back_to_one_that_cannot_hold_its_spot() {
+    let stack = Stack::new().await;
+    with_stair(&stack).await;
+    let made = json!({ "view": "V-x", "kind": "section", "name": "V-x", "look": "left",
+        "depth": "10 m", "from": { "x": "0", "y": "-1 m" }, "to": { "x": "8 m", "y": "1 m" } });
+    stack.edit("view.create", made).await.unwrap();
+    let along = json!({ "view": "V-x", "look": "left", "depth": "10 m",
+        "from": { "x": "0", "y": "-1 m" }, "to": { "x": "8 m", "y": "-1 m" } });
+    stack.edit("view.set", along).await.unwrap();
+    stack.later();
+    stack
+        .edit_as(
+            "ben",
+            "spot.create",
+            across("SE-x", "elevation", "V-x", "S-1", "140 mm"),
+        )
+        .await
+        .unwrap();
+    let refused = stack.edit("edit.undo", json!({})).await.unwrap_err();
+    assert!(refused.starts_with(CANNOT), "{refused}");
+    assert!(
+        refused.contains("the spot SE-x would be left in a view that cannot hold it"),
+        "{refused}"
+    );
+    assert!(stack.exists("SE-x").await);
+}
+
 #[tokio::test]
 async fn another_persons_claim_turns_a_change_back() {
     let stack = Stack::new().await;
@@ -1216,6 +1277,36 @@ async fn another_persons_claim_turns_a_change_back() {
     );
     stack.later();
     stack.edit_as("ben", "spot.level", change).await.unwrap();
+}
+
+/// A spot command holds the spot it writes for the person who sent it, for as long as a claim
+/// lasts, and a delete lets it go: the log's entry says so, for every page to show who is at work
+/// on what.
+#[tokio::test]
+async fn a_spot_command_claims_what_it_writes_and_a_delete_lets_it_go() {
+    let stack = Stack::new().await;
+    with_stair(&stack).await;
+    let made = stack
+        .edit(
+            "spot.create",
+            elevation("SE-1", "V-g", "S-1", "140", "500", None),
+        )
+        .await
+        .unwrap();
+    let entry = stack.entry(made).await;
+    assert_eq!(entry.claims.len(), 1);
+    assert_eq!(entry.claims[0].piece, i("SE-1"));
+    let claim = entry.claims[0].claim.clone().unwrap();
+    assert_eq!(claim.person, i("anna"));
+    assert_eq!(claim.until_ms, entry.orderer_ms + CLAIM_MS);
+    let gone = stack
+        .edit("spot.delete", json!({ "spot": "SE-1" }))
+        .await
+        .unwrap();
+    let entry = stack.entry(gone).await;
+    assert_eq!(entry.claims.len(), 1);
+    assert_eq!(entry.claims[0].piece, i("SE-1"));
+    assert_eq!(entry.claims[0].claim, None);
 }
 
 #[tokio::test]

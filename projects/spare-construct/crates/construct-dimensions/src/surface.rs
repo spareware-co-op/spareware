@@ -237,7 +237,8 @@ fn covers(corners: &[[i64; 2]], p: [i64; 2], edge: bool) -> bool {
             // The edge crosses the line across the point, so it rises or falls, and the point is
             // off it (a point on it was answered above): `side` is how far the crossing is to the
             // point's right times the rise, so the crossing is to its right when the two have one
-            // sign.
+            // sign. (Counting those to its left instead gives the same answer: a closed outline
+            // crosses the line an even number of times.)
             if by.saturating_sub(ay).signum() == side.signum() {
                 inside = !inside;
             }

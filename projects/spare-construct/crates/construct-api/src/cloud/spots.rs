@@ -709,12 +709,6 @@ pub struct World {
 }
 
 impl World {
-    /// The document's spots and survey point.
-    #[must_use]
-    pub fn spots(&self) -> &Spots {
-        &self.spots
-    }
-
     fn record(&self, id: &Id) -> Option<&(Id, Element)> {
         self.all.get(id)
     }
