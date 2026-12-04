@@ -573,6 +573,9 @@ test('the cache prune keeps the copy of a cache that was used last, so main keep
     // Two main runs that overlap, each saving its own: the later one was never restored.
     { id: 21, ref: main, key: `v0-rust-suite-debug-Linux-x64-6b718e30-446aa2a5`, created_at: day(4, 1), last_accessed_at: day(4, 5) },
     { id: 22, ref: main, key: `v0-rust-suite-debug-Linux-x64-6b718e30-0bf65734`, created_at: day(4, 2), last_accessed_at: day(4, 2) },
+    // The ordinary case: a lock file changed, the new copy is the newer and the one restored since.
+    { id: 61, ref: main, key: `v0-rust-wasm-1.99.0-${lockA}-Linux-x64`, created_at: day(1), last_accessed_at: day(2) },
+    { id: 62, ref: main, key: `v0-rust-wasm-1.99.0-${lockB}-Linux-x64`, created_at: day(3), last_accessed_at: day(6) },
     // A cache that stays alone, and one with the same words in another cache's name.
     { id: 31, ref: main, key: 'v0-rust-checklist-kernel-92e610edf-1.99.0-Linux-arm64', created_at: day(2), last_accessed_at: day(2) },
     { id: 32, ref: main, key: 'v0-rust-checklist-1.99.0-Linux-arm64', created_at: day(2), last_accessed_at: day(2) },
@@ -582,7 +585,7 @@ test('the cache prune keeps the copy of a cache that was used last, so main keep
     // Another branch's copy is not main's to prune.
     { id: 51, ref: 'refs/heads/other', key: `v0-rust-geom-test-dev-1.99.0-${lockA}-Linux-x64`, created_at: day(1), last_accessed_at: day(1) },
   ];
-  assert.deepEqual(prune(t, rows, [7]), [12, 22, 42]);
+  assert.deepEqual(prune(t, rows, [7]), [12, 22, 42, 61]);
 });
 
 test("the cache prune deletes main's old copy of each cache that a change to a lock file renames, and keeps the new", async (t) => {
