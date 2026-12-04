@@ -169,7 +169,6 @@ impl Tool for RoofTool {
         default: true,
     }];
     const COMMANDS: &'static [&'static str] = &COMMANDS;
-    const KINDS: &'static [&'static str] = &[construct_roofs::ROOF_OP];
     const GUARDS: &'static [&'static str] = &[ElementTool::NAME, ParamTool::NAME];
     const FIELDS: &'static [construct_schedules::Quantity] = &[
         construct_schedules::ROOF_AREA,

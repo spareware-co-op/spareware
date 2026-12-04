@@ -129,7 +129,6 @@ impl Tool for CeilingTool {
         default: true,
     }];
     const COMMANDS: &'static [&'static str] = &COMMANDS;
-    const KINDS: &'static [&'static str] = &[construct_slabs::CEILING_OP];
     const GUARDS: &'static [&'static str] = &[ElementTool::NAME, ParamTool::NAME];
     const RULES: &'static [construct_warnings::Rule] = &[construct_warnings::CEILING_NOT_ENCLOSED];
     const FIELDS: &'static [construct_schedules::Quantity] = &[

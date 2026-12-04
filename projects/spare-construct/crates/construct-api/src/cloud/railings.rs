@@ -81,7 +81,6 @@ pub struct RailingTool;
 impl Tool for RailingTool {
     const NAME: &'static str = "railing";
     const COMMANDS: &'static [&'static str] = &COMMANDS;
-    const KINDS: &'static [&'static str] = &[construct_railings::RAILING_OP];
     const GUARDS: &'static [&'static str] = &[ElementTool::NAME];
     const RULES: &'static [construct_warnings::Rule] = &[
         construct_warnings::RAILING_HANDRAIL,

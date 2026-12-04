@@ -308,7 +308,11 @@ async fn name_of<R: Reader>(reader: &mut R, person: &Id) -> Result<String, Store
     Ok(row.map_or_else(|| person.to_string(), |row| row.name))
 }
 
-async fn record_of<R: Reader>(
+/// The record `hash` names, `None` for no hash.
+///
+/// # Errors
+/// A store error, or the record missing.
+pub(crate) async fn record_of<R: Reader>(
     reader: &mut R,
     project: &Id,
     hash: Option<&Id>,

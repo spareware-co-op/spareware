@@ -9,14 +9,16 @@
 //! integer `level` is written 0, on no level by number.
 //!
 //! Every record written here carries its category under `@category`, from its kind
-//! (construct-categories): a new kind with no category is refused. A new element may name its
-//! type (`type`); a parameter's value and the reserved `@` keys are never set through `props`
-//! here, only by the parameter commands ([`crate::cloud::params`]), which check them. Types and
-//! the parameter table are records with no shape and their own commands, so these refuse them.
+//! (construct-categories): a new kind with no category is refused, here and, for every command,
+//! before what it did is kept (`categorized`). A new element may name its type (`type`); a
+//! parameter's value and the reserved `@` keys are never set through `props` here, only by the
+//! parameter commands ([`crate::cloud::params`]), which check them. Types and the parameter table
+//! are records with no shape and their own commands, so these refuse them.
 
 use crate::cloud::grids;
 use crate::cloud::levels;
 use crate::cloud::tool::Tool;
+use crate::cloud::undo::record_of;
 use construct_model::element::{Element, Placement, Reference};
 use construct_model::geometry::Recipe;
 use construct_model::rows::Checkpoint;
@@ -24,7 +26,7 @@ use construct_regen::parameters::{self as records, CATEGORY_KEY, TYPE_KEY};
 use construct_types::TypeError;
 use kit_core::Id;
 use kit_ops::{Change, Claim, Edit, sha256_hex};
-use kit_store::{Place, StoreError, Txn, read_row, to_row};
+use kit_store::{Place, Reader, StoreError, Txn, read_row, to_row};
 use kit_sync::{Applied, Context, Outcome, claims};
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -53,9 +55,6 @@ pub struct ElementTool;
 impl Tool for ElementTool {
     const NAME: &'static str = "element";
     const COMMANDS: &'static [&'static str] = &COMMANDS;
-    // The boxes `element.create` draws, which the stand-in and the kernel build as they are. Any
-    // other kind it is sent is refused unless construct-categories has it.
-    const KINDS: &'static [&'static str] = &["block", "door.single", "wall.straight"];
     const STEPS: &'static [&'static str] = &STEPS;
 
     async fn apply<T: Txn>(
@@ -110,6 +109,42 @@ pub(crate) async fn write_record<T: Txn>(
     };
     txn.put(place.key(), bytes).await?;
     Ok(hash)
+}
+
+/// Turns back what a command did when it makes an element with a shape whose kind no category
+/// holds (construct-categories), in words naming the kind. An element's category is read from its
+/// kind, so one of a kind with none could not have its top tied to a level, nor be scheduled,
+/// filtered or shown by category. [`ProjectCommands`](crate::cloud::ProjectCommands) asks it of
+/// every command's changes before they are kept, so whichever tool draws a new kind is turned back
+/// until the kind has its line there. An element already in a model whose kind has no category,
+/// changed without its kind changing, is kept as it was (as `element.set` keeps it); none is made
+/// anew, by an undo or a copy either.
+///
+/// # Errors
+/// A store error, or a record a change names missing.
+pub(crate) async fn categorized<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    changes: &[Change],
+) -> Result<Result<(), String>, StoreError> {
+    for change in changes {
+        let Some(after) = record_of(reader, project, change.after.as_ref()).await? else {
+            continue;
+        };
+        if !records::has_shape(&after) || records::category_of(&after.recipe).is_ok() {
+            continue;
+        }
+        let kind = records::kind_name(&after.recipe);
+        let before = record_of(reader, project, change.before.as_ref()).await?;
+        if before.is_some_and(|before| records::kind_name(&before.recipe) == kind) {
+            continue;
+        }
+        return Ok(Err(format!(
+            "{} can't be made: its kind, {kind}, is in no category.",
+            after.name
+        )));
+    }
+    Ok(Ok(()))
 }
 
 async fn create<T: Txn>(

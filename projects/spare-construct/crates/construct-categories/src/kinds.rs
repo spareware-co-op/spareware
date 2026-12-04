@@ -3,9 +3,9 @@
 //! An element kind is the operation name in its recipe (`wall.straight`), as construct-model's
 //! FORMAT.md names it; an operation whose owner is not Spare Construct itself is named with its
 //! owner in front (`workshop.part`). This crate does not depend on the crates that define the
-//! kinds; the table below lists them by name, and the job that adds a kind adds its line here. A
-//! kind drawn by a construct-api tool is in that tool's `KINDS` too, and a test there checks that
-//! every tool's kind has its line here.
+//! kinds; the table below lists them by name, and the job that adds a kind adds its line here.
+//! construct-api turns back any command that makes an element with a shape of a kind with no line
+//! here, so a new kind cannot be drawn without it.
 
 use crate::{
     AREAS, CEILINGS, COLUMNS, CURTAIN_WALLS, CategoryError, CategoryId, DETAIL_COMPONENTS,

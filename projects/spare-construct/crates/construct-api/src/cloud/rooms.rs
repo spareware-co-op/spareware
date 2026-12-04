@@ -108,8 +108,6 @@ pub struct RoomTool;
 impl Tool for RoomTool {
     const NAME: &'static str = "room";
     const COMMANDS: &'static [&'static str] = &COMMANDS;
-    const KINDS: &'static [&'static str] =
-        &[construct_rooms::ROOM_OP, construct_rooms::ROOM_LINE_OP];
     const GUARDS: &'static [&'static str] = &[ElementTool::NAME];
     const RULES: &'static [construct_warnings::Rule] = &[
         construct_warnings::ROOM_NOT_ENCLOSED,
