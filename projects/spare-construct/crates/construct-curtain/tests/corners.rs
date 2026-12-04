@@ -14,9 +14,9 @@ mod common;
 
 use common::{every, material, mm, mullion, spec};
 use construct_curtain::{
-    CORNERS_ARG, Corners, Crossing, CurtainError, CurtainSpec, Direction, Edits, End, Filled,
-    Layout, Meeting, Mullions, Part, Profile, Segment, Solid, Toward, curtain_recipe, filled,
-    with_corners,
+    CORNERS_ARG, Corner, Corners, Crossing, CurtainError, CurtainSpec, Direction, Edits, End,
+    Filled, Layout, Meeting, Mullions, Part, Profile, Segment, Solid, Toward, curtain_recipe,
+    filled, with_corners,
 };
 use construct_model::geometry::Recipe;
 use construct_params::Value;
@@ -39,7 +39,8 @@ fn made_from(name: &str) -> Profile {
     Profile::made_from(id(name), mm(0), material("timber-douglas-fir")).unwrap()
 }
 
-/// The document's profiles these tests name: a corner angle 100 mm each way with 10 mm legs.
+/// The document's profiles these tests name: a corner angle 100 mm each way with 10 mm legs, and
+/// a rectangle 100 by 100 mm.
 fn find(named: &Id) -> Result<Section, ProfileError> {
     let sizes = [
         ("width", mm(100)),
@@ -49,6 +50,9 @@ fn find(named: &Id) -> Result<Section, ProfileError> {
     match named.as_str() {
         "corner-100" => {
             Ok(Section::new(Shape::of_lengths("corner-angle", &sizes).unwrap()).unwrap())
+        }
+        "rect-100" => {
+            Ok(Section::new(Shape::of_lengths("rectangle", &sizes[..2]).unwrap()).unwrap())
         }
         _ => Err(ProfileError::Missing(named.clone())),
     }
@@ -468,7 +472,12 @@ fn a_corner_not_square_or_of_three_walls_is_refused_by_name() {
             grid.unused
         );
     }
-    assert!(filled[0].curtain.grid().unwrap().unused[0].contains("CW-S"));
+    let refused = &filled[0].curtain.corners().refused;
+    assert_eq!(refused.len(), 1);
+    assert!(refused[0].starts_with(
+        "it meets CW-S at its end at an angle other than a right angle: a corner member stands"
+    ));
+    assert!(filled[1].curtain.corners().refused[0].starts_with("it meets CW-A at its start "));
     let b = recipe([6000, 0], [6000, 4000], 3000, &spec);
     let c = recipe([6000, 0], [6000, -4000], 3000, &spec);
     let three = cornered(&[("CW-A", &a), ("CW-B", &b), ("CW-C", &c)]);
@@ -486,6 +495,16 @@ fn a_corner_not_square_or_of_three_walls_is_refused_by_name() {
             "{:?}",
             corners.refused
         );
+    }
+    // A curtain wall of no length at the point meets nothing: the two others still meet.
+    let mut zero = b.clone();
+    let start = zero.args["start"].clone();
+    zero.args.insert("end".to_owned(), start);
+    let with_zero = cornered(&[("CW-A", &a), ("CW-B", &b), ("CW-Z", &zero)]);
+    for r in &with_zero[..2] {
+        let corners = Filled::of(r).unwrap().curtain.corners().clone();
+        assert!(corners.refused.is_empty(), "{:?}", corners.refused);
+        assert!(corners.start.is_some() || corners.end.is_some());
     }
     let low = recipe([6000, 0], [6000, 4000], 2700, &spec);
     let pair = cornered(&[("CW-A", &a), ("CW-L", &low)]);
@@ -623,5 +642,50 @@ fn a_corner_member_stands_the_whole_height() {
         grid.mullions
             .iter()
             .any(|m| m.direction == Direction::Vertical && m.at == mm(6000))
+    );
+}
+
+/// A corner member made from one of the document's rectangles is its box, as a border made from
+/// one is anywhere else: its solid carries no outline, and the walls stay clear of each other.
+#[test]
+fn a_corner_member_made_from_a_rectangle_is_its_box() {
+    let spec = corner_spec(Some(made_from("rect-100")));
+    let a = recipe([0, 0], [6000, 0], 3000, &spec);
+    let b = recipe([6000, 0], [6000, 4000], 3000, &spec);
+    let walls = cornered(&[("CW-A", &a), ("CW-B", &b)]);
+    let filled: Vec<Filled> = walls.iter().map(|r| Filled::of(r).unwrap()).collect();
+    assert_eq!(overlap(&filled), None);
+    let solids = filled[0].curtain.grid().unwrap().solids().unwrap();
+    let member: Vec<&Solid> = solids
+        .iter()
+        .filter(|s| s.frame.along == [mm(5950), mm(6050)])
+        .collect();
+    assert_eq!(member.len(), 1);
+    assert_eq!(member[0].frame.across, [mm(-50), mm(50)]);
+    assert!(member[0].section.is_none());
+}
+
+/// A corner whose member's profile was not read in is refused by name before the wall is laid
+/// out, as a type's own profile not read in is.
+#[test]
+fn a_corner_member_not_read_in_is_refused_by_name() {
+    let spec = corner_spec(Some(mullion(50, 150)));
+    let a = recipe([0, 0], [6000, 0], 3000, &spec);
+    let laid = Filled::of(&a).unwrap().curtain;
+    assert!(laid.grid().is_ok());
+    let corners = Corners {
+        start: None,
+        end: Some(Corner {
+            with: id("CW-B"),
+            at: End::Start,
+            toward: Toward::Interior,
+            owner: true,
+            member: made_from("corner-200"),
+        }),
+        refused: Vec::new(),
+    };
+    assert_eq!(
+        laid.with_corners(corners).grid().err(),
+        Some(CurtainError::ProfileNotRead(id("corner-200")))
     );
 }

@@ -20,7 +20,7 @@
 
 use crate::levels;
 use crate::parameters::At;
-use construct_curtain::{Meeting, is_embedded, is_system, line_of, with_corners};
+use construct_curtain::{Meeting, line_of, with_corners};
 use construct_model::element::Element;
 use construct_model::geometry::Recipe;
 use construct_params::Length;
@@ -28,11 +28,9 @@ use kit_core::Id;
 use kit_store::{Reader, StoreError};
 use std::collections::BTreeSet;
 
-/// A free curtain wall's line as its record holds it; none for any other record.
+/// A free curtain wall's line as its record holds it; none for any other record (an embedded
+/// curtain wall's line and a curtain system's are their host's).
 fn ends_of(recipe: &Recipe) -> Option<[[Length; 2]; 2]> {
-    if is_embedded(recipe) || is_system(recipe) {
-        return None;
-    }
     line_of(recipe).ok()
 }
 

@@ -4,8 +4,8 @@
 //!
 //! The rule ([`with_corners`], pure: the regenerator hands it the curtain walls of a level):
 //!
-//! - **Meeting.** Two free curtain walls (each with its own line: not embedded, not a curtain
-//!   system) meet at a corner where an end of one is exactly an end of the other. A corner member
+//! - **Meeting.** Two free curtain walls (each with its own line of some length: not embedded,
+//!   not a curtain system) meet at a corner where an end of one is exactly an end of the other. A corner member
 //!   stands there only when exactly two curtain walls end at the point, square to each other (the
 //!   two lines' directions' dot product exactly zero), standing at the same base and of the same
 //!   height; otherwise each keeps its own border and the corner is refused in words, listed with
@@ -39,7 +39,7 @@
 
 use crate::error::CurtainError;
 use crate::length;
-use crate::record::{SPEC_ARG, height_of, is_embedded, is_system, line_of};
+use crate::record::{SPEC_ARG, height_of, line_of};
 use crate::spec::{CurtainSpec, Profile};
 use crate::stored::{profile_json, profile_of_json};
 use construct_model::geometry::Recipe;
@@ -78,11 +78,38 @@ impl End {
             .find(|e| e.word() == word)
     }
 
-    /// Which way along the wall it lies from the wall's body: -1 at the start, 1 at the end.
-    fn sign(self) -> i8 {
+    /// Which way along the wall it lies from the wall's body: minus at the start, plus at the end.
+    fn sign(self) -> Sign {
         match self {
-            End::Start => -1,
-            End::End => 1,
+            End::Start => Sign::Minus,
+            End::End => Sign::Plus,
+        }
+    }
+}
+
+/// One way or the other, along a wall or across it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sign {
+    /// Toward a wall's end, or its exterior.
+    Plus,
+    /// Toward its start, or its interior.
+    Minus,
+}
+
+impl Sign {
+    /// The other way.
+    fn opposite(self) -> Sign {
+        match self {
+            Sign::Plus => Sign::Minus,
+            Sign::Minus => Sign::Plus,
+        }
+    }
+
+    /// This way, turned the other way where `by` is minus.
+    fn times(self, by: Sign) -> Sign {
+        match by {
+            Sign::Plus => self,
+            Sign::Minus => self.opposite(),
         }
     }
 }
@@ -118,11 +145,11 @@ impl Toward {
             .find(|t| t.word() == word)
     }
 
-    /// Which way across the wall it lies: 1 toward the exterior, -1 toward the interior.
-    fn sign(self) -> i8 {
+    /// Which way across the wall it lies: plus toward the exterior, minus toward the interior.
+    fn sign(self) -> Sign {
         match self {
-            Toward::Exterior => 1,
-            Toward::Interior => -1,
+            Toward::Exterior => Sign::Plus,
+            Toward::Interior => Sign::Minus,
         }
     }
 }
@@ -294,12 +321,14 @@ struct Read<'a> {
 }
 
 impl<'a> Read<'a> {
+    /// None for a recipe with no line of its own (not a curtain wall, embedded, a curtain system)
+    /// or a line of no length, which meets nothing.
     fn of(meeting: Meeting<'a>) -> Option<Read<'a>> {
         let recipe = meeting.recipe;
-        if is_embedded(recipe) || is_system(recipe) {
+        let line = line_of(recipe).ok()?;
+        if line[0] == line[1] {
             return None;
         }
-        let line = line_of(recipe).ok()?;
         let border = recipe
             .args
             .get(SPEC_ARG)
@@ -365,7 +394,7 @@ pub fn with_corners(
             .collect();
         read.extend(met.iter().map(|(o, _)| o.meeting.id.to_owned()));
         let [(other, at)] = met.as_slice() else {
-            if met.len() > 1 {
+            if !met.is_empty() {
                 let ids: Vec<&str> = met.iter().map(|(o, _)| o.meeting.id).collect();
                 corners.refused.push(format!(
                     "{} curtain walls meet its {end} ({}): a corner member stands only where two \
@@ -416,7 +445,7 @@ pub fn with_corners(
             continue;
         };
         // Which side of this wall the other runs to: its direction away from the point, across
-        // this wall's right (dy, -dx).
+        // this wall's right (dy, -dx); never zero, the two being square and of some length.
         let away = match at {
             End::Start => [ox, oy],
             End::End => [ox.saturating_neg(), oy.saturating_neg()],
@@ -424,7 +453,7 @@ pub fn with_corners(
         let right = dy
             .saturating_mul(away[0])
             .saturating_sub(dx.saturating_mul(away[1]));
-        let toward = if right > 0 {
+        let toward = if right.is_positive() {
             Toward::Exterior
         } else {
             Toward::Interior
@@ -500,17 +529,16 @@ fn difference(a: Length, b: Length) -> Result<Length, CurtainError> {
     length::difference(a, b).ok_or(CurtainError::OutOfRange)
 }
 
-/// `l` one way (`sign` above zero) or the other.
-fn signed(sign: i8, l: Length) -> Result<Length, CurtainError> {
-    if sign > 0 {
-        Ok(l)
-    } else {
-        length::negated(l).ok_or(CurtainError::OutOfRange)
+/// `l` one way (`sign` plus) or the other.
+fn signed(sign: Sign, l: Length) -> Result<Length, CurtainError> {
+    match sign {
+        Sign::Plus => Ok(l),
+        Sign::Minus => length::negated(l).ok_or(CurtainError::OutOfRange),
     }
 }
 
 /// `[a, b]` one way or the other, low then high.
-fn span(sign: i8, [a, b]: [Length; 2]) -> Result<[Length; 2], CurtainError> {
+fn span(sign: Sign, [a, b]: [Length; 2]) -> Result<[Length; 2], CurtainError> {
     let (a, b) = (signed(sign, a)?, signed(sign, b)?);
     Ok([a.min(b), a.max(b)])
 }
@@ -523,24 +551,21 @@ fn span(sign: i8, [a, b]: [Length; 2]) -> Result<[Length; 2], CurtainError> {
 /// construct-profiles' sizes); [`CurtainError::OutOfRange`] for arithmetic beyond a length.
 pub(crate) fn view(corner: &Corner, end: End, at: Length) -> Result<CornerLine, CurtainError> {
     // The other wall's direction is `turn` times the owner's right; the owner's corner is at its
-    // `way` end (1 its end, -1 its start), the other wall running to its `side` (1 its exterior).
+    // `way` end (plus its end, minus its start), the other wall running to its `side` (plus its
+    // exterior).
     let mine = end.sign();
-    let turn_mine = corner
-        .toward
-        .sign()
-        .saturating_neg()
-        .saturating_mul(corner.at.sign());
+    let turn_mine = corner.toward.sign().opposite().times(corner.at.sign());
     let (turn, way, side) = if corner.owner {
         (turn_mine, mine, corner.toward.sign())
     } else {
         (
-            turn_mine.saturating_neg(),
+            turn_mine.opposite(),
             corner.at.sign(),
-            mine.saturating_mul(turn_mine),
+            mine.times(turn_mine),
         )
     };
     // In the owner's frame, from the corner's point along it: the other's right is -turn along it.
-    let back = turn.saturating_neg();
+    let back = turn.opposite();
     let member = &corner.member;
     let half = |l: Length| length::half(l).ok_or(CurtainError::OutOfRange);
     let (offset, half_depth, half_width) = (
@@ -551,10 +576,9 @@ pub(crate) fn view(corner: &Corner, end: End, at: Length) -> Result<CornerLine, 
     let across = [difference(offset, half_depth)?, sum(offset, half_depth)?];
     let line = signed(back, offset)?;
     let outer = sum(line, signed(way, half_depth)?)?;
-    let along = if way > 0 {
-        [difference(outer, member.width())?, outer]
-    } else {
-        [outer, sum(outer, member.width())?]
+    let along = match way {
+        Sign::Plus => [difference(outer, member.width())?, outer],
+        Sign::Minus => [outer, sum(outer, member.width())?],
     };
     let mitre = [
         [
@@ -573,10 +597,10 @@ pub(crate) fn view(corner: &Corner, end: End, at: Length) -> Result<CornerLine, 
                 })
             };
             let mut outline = section.outline().clone();
-            if section.is_corner() && way < 0 {
+            if section.is_corner() && way == Sign::Minus {
                 outline = turned(outline.mirrored())?;
             }
-            if section.is_corner() && side > 0 {
+            if section.is_corner() && side == Sign::Plus {
                 outline = turned(outline.flipped())?;
             }
             Some(outline)

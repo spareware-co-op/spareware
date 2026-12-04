@@ -54,7 +54,7 @@ Every list is in order (lengths ascending; segments by line direction, vertical 
 
 ## Corners
 
-Where two free curtain walls (each with its own line: not embedded, not a curtain system) end at one point, one corner member stands there, built by one of them ([`src/corner.rs`](src/corner.rs); note CON-A4-F6-P1-member-profiles, "Corners"). The rule, fixed:
+Where two free curtain walls (each with its own line of some length: not embedded, not a curtain system) end at one point, one corner member stands there, built by one of them ([`src/corner.rs`](src/corner.rs); note CON-A4-F6-P1-member-profiles, "Corners"). The rule, fixed:
 
 - **Where.** A corner member stands only where exactly two curtain walls end at the point, square to each other (the dot product of their lines' directions exactly zero), standing at the same base and of the same height. Otherwise each keeps its own border mullion and the corner is refused in words, listed with the edits that have no place in the grid.
 - **The owner.** The member is a border-vertical mullion, so it stands only where at least one of the two walls' types has one; where neither has, there is no member and nothing is written. Where one has, that wall owns the corner. Where both have, the wall whose end meets the other's start owns it; where both end there, or both start there, the wall whose ID is lower (compared as text) owns it.
