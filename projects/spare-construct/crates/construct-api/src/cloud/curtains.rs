@@ -1013,18 +1013,17 @@ async fn taken_curtains<T: Txn>(
     }
     let mut found = Vec::new();
     for id in ids {
-        let hash = match last.remove(id) {
-            Some(after) => after,
-            None => {
-                let listed = keys::Place::Kind {
-                    project: project.clone(),
-                    document: document.clone(),
-                    kind: kind.clone(),
-                    element: id.clone(),
-                };
-                let hash: Option<String> = read_row(txn, &listed.key()).await?;
-                hash.and_then(|hash| Id::parse(&hash).ok())
-            }
+        let hash = if let Some(after) = last.remove(id) {
+            after
+        } else {
+            let listed = keys::Place::Kind {
+                project: project.clone(),
+                document: document.clone(),
+                kind: kind.clone(),
+                element: id.clone(),
+            };
+            let hash: Option<String> = read_row(txn, &listed.key()).await?;
+            hash.and_then(|hash| Id::parse(&hash).ok())
         };
         let Some(hash) = hash else {
             continue;

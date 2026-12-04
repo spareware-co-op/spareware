@@ -1096,8 +1096,10 @@ fn a_corners_overlap_is_derived_and_read_strictly() {
         json!({ "part": { "panel": { "at": ["x", zero] } }, "other": "member" }),
         json!({ "part": { "panel": { "at": [zero, "1 m"] } }, "other": "member" }),
         json!({ "part": "member", "other": { "panel": { "at": [zero, "x"] } } }),
-        json!({ "part": { "mullion": { "line": "vertical", "at": "x", "from": zero } }, "other": "member" }),
-        json!({ "part": { "mullion": { "line": "vertical", "at": zero, "from": "x" } }, "other": "member" }),
+        json!({ "part": { "mullion": { "line": "vertical", "at": "x", "from": zero } },
+                "other": "member" }),
+        json!({ "part": { "mullion": { "line": "vertical", "at": zero, "from": "x" } },
+                "other": "member" }),
     ] {
         let mut wrong = arg.clone();
         wrong["end"]["overlap"] = bad;

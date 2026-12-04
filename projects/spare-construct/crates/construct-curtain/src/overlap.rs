@@ -150,17 +150,17 @@ impl Prism {
         Ok(Prism::new(axis, run, ring))
     }
 
-    /// The same solid in another frame, by `to`, which takes each axis to the axis `axes` says
+    /// The same solid in another frame, by `to`, which takes each axis to the axis `onto` says
     /// and each place on it to a place on that one.
     ///
     /// # Errors
     /// `to`'s.
     pub(crate) fn moved(
         &self,
-        axes: impl Fn(Axis) -> Axis,
+        onto: impl Fn(Axis) -> Axis,
         to: impl Fn(Point) -> Result<Point, CurtainError>,
     ) -> Result<Prism, CurtainError> {
-        let axis = axes(self.axis);
+        let axis = onto(self.axis);
         let [low, high] = self.run.map(|l| to([l, l, l]).map(|p| on(p, axis)));
         let (low, high) = (low?, high?);
         let ring = self
@@ -247,9 +247,9 @@ fn outlines_share(a: &Prism, b: &Prism) -> Result<bool, CurtainError> {
     let mut places: Vec<BigRational> = corners(&a.ring, walk)
         .chain(corners(&b.ring, walk))
         .collect();
-    for (p, q) in edges(&a.ring) {
-        for (r, s) in edges(&b.ring) {
-            places.extend(meeting([p, q], [r, s], walk, along)?);
+    for first in edges(&a.ring) {
+        for second in edges(&b.ring) {
+            places.extend(meeting(first, second, walk, along)?);
         }
     }
     for at in middles(places)? {
@@ -257,9 +257,10 @@ fn outlines_share(a: &Prism, b: &Prism) -> Result<bool, CurtainError> {
             cut(&a.ring, walk, &at, along)?,
             cut(&b.ring, walk, &at, along)?,
         );
+        let (first, second) = (first.as_chunks::<2>().0, second.as_chunks::<2>().0);
         if first
-            .chunks_exact(2)
-            .any(|i| second.chunks_exact(2).any(|j| overlaps(i, j)))
+            .iter()
+            .any(|stretch| second.iter().any(|other| overlaps(stretch, other)))
         {
             return Ok(true);
         }
@@ -289,10 +290,11 @@ fn over(a: &BigRational, b: &BigRational) -> Result<BigRational, CurtainError> {
 }
 
 /// An outline's edges, each from one corner to the next, the last back to the first.
-fn edges(ring: &[Point]) -> impl Iterator<Item = (Point, Point)> + '_ {
+fn edges(ring: &[Point]) -> impl Iterator<Item = [Point; 2]> + '_ {
     ring.iter()
         .copied()
         .zip(ring.iter().copied().cycle().skip(1))
+        .map(|(from, to)| [from, to])
 }
 
 /// Where an outline's corners are on `axis`.
@@ -325,38 +327,38 @@ fn crossings(
     run: [Length; 2],
 ) -> Result<Vec<BigRational>, CurtainError> {
     let mut out = Vec::new();
-    for (p, q) in edges(ring) {
+    for edge in edges(ring) {
         for end in run {
-            out.extend(crossing([p, q], axis, other, &fraction(end))?);
+            out.extend(crossing(edge, axis, other, &fraction(end))?);
         }
     }
     Ok(out)
 }
 
-/// Where on `walk` two edges cross (in the plane of `walk` and `along`), the lines through them
-/// taken whole; none for two that run the same way.
+/// Where on `walk` the lines through two edges cross (in the plane of `walk` and `along`); none
+/// for two that run the same way.
 fn meeting(
-    [p, q]: [Point; 2],
-    [r, s]: [Point; 2],
+    first: [Point; 2],
+    second: [Point; 2],
     walk: Axis,
     along: Axis,
 ) -> Result<Option<BigRational>, CurtainError> {
     let at = |point: Point| (fraction(on(point, walk)), fraction(on(point, along)));
-    let ((px, py), (qx, qy), (rx, ry), (sx, sy)) = (at(p), at(q), at(r), at(s));
-    let (dx, dy, ex, ey) = (
-        minus(&qx, &px)?,
-        minus(&qy, &py)?,
-        minus(&sx, &rx)?,
-        minus(&sy, &ry)?,
-    );
+    // An edge as where it starts and how far it goes.
+    let step = |[from, to]: [Point; 2]| -> Result<_, CurtainError> {
+        let ((x0, y0), (x1, y1)) = (at(from), at(to));
+        Ok(((minus(&x1, &x0)?, minus(&y1, &y0)?), (x0, y0)))
+    };
+    let (((dx, dy), (px, py)), ((ex, ey), (rx, ry))) = (step(first)?, step(second)?);
     let turn = minus(&times(&dx, &ey)?, &times(&dy, &ex)?)?;
     if turn == fraction(ZERO) {
         return Ok(None);
     }
-    // p + t (q - p) on the line through r and s: t = ((r - p) x (s - r)) / ((q - p) x (s - r)).
-    let (fx, fy) = (minus(&rx, &px)?, minus(&ry, &py)?);
-    let t = over(&minus(&times(&fx, &ey)?, &times(&fy, &ex)?)?, &turn)?;
-    plus(&px, &times(&t, &dx)?).map(Some)
+    // The first's start plus `share` of its step lies on the second's line, where
+    // share = ((second's start - first's start) x second's step) / (first's step x second's step).
+    let (gx, gy) = (minus(&rx, &px)?, minus(&ry, &py)?);
+    let share = over(&minus(&times(&gx, &ey)?, &times(&gy, &ex)?)?, &turn)?;
+    plus(&px, &times(&share, &dx)?).map(Some)
 }
 
 /// The places between each two neighbouring `places`, in order.
@@ -380,8 +382,8 @@ fn cut(
     axis: Axis,
 ) -> Result<Vec<BigRational>, CurtainError> {
     let mut out = Vec::new();
-    for (p, q) in edges(ring) {
-        out.extend(crossing([p, q], axis, walk, at)?);
+    for edge in edges(ring) {
+        out.extend(crossing(edge, axis, walk, at)?);
     }
     out.sort();
     Ok(out)
@@ -390,15 +392,15 @@ fn cut(
 /// Whether some stretch of a cut reaches inside `run`.
 fn reaches(cut: &[BigRational], [low, high]: [Length; 2]) -> bool {
     let run = [fraction(low), fraction(high)];
-    cut.chunks_exact(2).any(|stretch| overlaps(stretch, &run))
+    cut.as_chunks::<2>()
+        .0
+        .iter()
+        .any(|stretch| overlaps(stretch, &run))
 }
 
 /// Whether two stretches, each low then high, share some length.
-fn overlaps(a: &[BigRational], b: &[BigRational]) -> bool {
-    match (a, b) {
-        ([a0, a1], [b0, b1]) => a0.max(b0) < a1.min(b1),
-        _ => false,
-    }
+fn overlaps([a0, a1]: &[BigRational; 2], [b0, b1]: &[BigRational; 2]) -> bool {
+    a0.max(b0) < a1.min(b1)
 }
 
 #[cfg(test)]

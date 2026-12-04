@@ -41,10 +41,10 @@
 //!   sill or head, a deep mullion beside the corner), can still reach into the other wall's parts
 //!   past the mitre. So each of the two is laid out with this corner alone (what stands at
 //!   either's other end is that end's to say), and every part of the one is asked exactly against
-//!   every part of the other ([`crate::overlap`]); where two share some room, the first of this
-//!   wall's in its grid's order and the first of the other's it meets are written into the corner
-//!   ([`Corner::overlap`]), and the wall is refused in words naming the corner and both parts
-//!   ([`CurtainError::MeetsAtCorner`]).
+//!   every part of the other (the private `overlap` module); where two share some room, the first
+//!   of this wall's in its grid's order and the first of the other's it meets are written into
+//!   the corner ([`Corner::overlap`]), and the wall is refused in words naming the corner and both
+//!   parts ([`CurtainError::MeetsAtCorner`]).
 //!
 //! The corners are written into each wall's recipe as [`CORNERS_ARG`], derived and never stored;
 //! a member made from one of the document's profiles has that profile's text copied into the
@@ -658,12 +658,11 @@ fn corners_of(
     Ok((recipe, read, corners))
 }
 
-/// `wall` laid out with its corner with `with` alone: its length and its parts, each a prism in
-/// its frame; none where it does not lay out.
-fn laid_alone(
-    wall: &Meeting<'_>,
-    with: &Meeting<'_>,
-) -> Result<Option<(Length, Vec<(Piece, Prism)>)>, CurtainError> {
+/// A wall laid out: its length, and its parts, each a prism in its frame.
+type Laid = (Length, Vec<(Piece, Prism)>);
+
+/// `wall` laid out with its corner with `with` alone; none where it does not lay out.
+fn laid_alone(wall: &Meeting<'_>, with: &Meeting<'_>) -> Result<Option<Laid>, CurtainError> {
     let (mut recipe, _, corners) = corners_of(wall, std::slice::from_ref(with))?;
     write(&mut recipe, &corners)?;
     let Ok(filled) = Filled::of(&recipe) else {
