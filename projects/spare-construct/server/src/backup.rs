@@ -25,6 +25,7 @@
 //! - Before it says it is done, it reads the whole store again, every file's bytes included, and
 //!   fails unless the store is the backup, byte for byte: a row or file added, changed or taken
 //!   away meanwhile is kept, and named. Such a store is then refused if the restore is run again.
+//!
 //! `tests/restore.rs` lands a write between the restore's first read and its commits, forced by its
 //! count of the restore's writes, on the test store and on the local store.
 
@@ -140,7 +141,7 @@ pub async fn restore<K: Kv, F: FileStore, S: FileStore>(
 
     let refuse = |what: &str| not_only_the_backup(name, what);
     let held = kv.snapshot().await?.scan(&Prefix::everything()).await?;
-    let rows = rows_lacking(&backup, held, &refuse)?;
+    let rows = rows_lacking(&backup, held, refuse)?;
     let to_put = files_lacking(&manifest.files, files, &refuse).await?;
     let rows_held = backup.len().saturating_sub(rows.len());
     let files_held = manifest.files.len().saturating_sub(to_put.len());
@@ -211,11 +212,11 @@ fn changed_meanwhile(name: &str, what: &str) -> StoreError {
 
 /// The backup's rows the store lacks, in key order. `differs` is the error when the store holds a
 /// key the backup does not, or one of the backup's with other bytes.
-fn rows_lacking<'a>(
-    backup: &'a BTreeMap<Key, Vec<u8>>,
+fn rows_lacking(
+    backup: &BTreeMap<Key, Vec<u8>>,
     held: Vec<Pair>,
     differs: impl Fn(&str) -> StoreError,
-) -> Result<Vec<(&'a Key, &'a Vec<u8>)>, StoreError> {
+) -> Result<Vec<(&Key, &Vec<u8>)>, StoreError> {
     let mut held: BTreeMap<Key, Vec<u8>> = held.into_iter().collect();
     let mut lacking = Vec::new();
     for (key, value) in backup {
@@ -318,7 +319,7 @@ async fn finished<K: Kv, F: FileStore>(
 ) -> Result<(), StoreError> {
     let changed = |what: &str| changed_meanwhile(name, what);
     let held = kv.snapshot().await?.scan(&Prefix::everything()).await?;
-    if let Some((key, _)) = rows_lacking(backup, held, &changed)?.first() {
+    if let Some((key, _)) = rows_lacking(backup, held, changed)?.first() {
         return Err(changed(&format!("lacks the key {key}")));
     }
     if let Some((path, _)) = files_lacking(manifest, files, &changed).await?.first() {
