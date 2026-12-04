@@ -35,6 +35,7 @@ jobs:
         working-directory: ${{ matrix.dir }}
         env:
           RUSTDOCFLAGS: -W rustdoc::private_intra_doc_links -W rustdoc::broken_intra_doc_links
+          CARGO_TERM_COLOR: never
           FLAGS: ${{ matrix.flags }}
         run: |
           set +e
@@ -44,4 +45,6 @@ jobs:
           awk '/^(warning|error)/{w=$0} /^ *--> /{print w " @ " $2}' "$RUNNER_TEMP/doc.log" | sort -u
           echo "== failed crates"
           grep -E '^error: could not document' "$RUNNER_TEMP/doc.log"
+          echo "== the log, without progress lines"
+          grep -vE '^ +(Compiling|Checking|Documenting|Downloaded|Downloading|Generated|Finished|Updating|Locking|Blocking|Adding|Fresh)' "$RUNNER_TEMP/doc.log"
           exit 0
