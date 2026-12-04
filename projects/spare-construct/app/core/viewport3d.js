@@ -70,6 +70,8 @@ async function startThree() {
   };
   const meshes = elementMeshes(THREE, paints, partPaint);
   scene.add(meshes.group);
+  // What each step before a frame is handed (the registry's `steps3d`).
+  const frame = { camera, store: meshes.store };
   // Drawn when something changed (the model, or the view turned), at most once a frame, and only
   // while the view is on screen: never in a loop. A loop drew every frame for as long as the page
   // was open, the 3D view shown or not, and a frame opened in this page (Workshop) shares its
@@ -156,6 +158,14 @@ async function startThree() {
         showNotice();
       }
       clip();
+      // The steps (core/view3d/steps/), in order: what the camera cannot see is left out of the draw.
+      // One that fails leaves nothing out, so the frame is still drawn whole.
+      try {
+        for (const step of entries('steps3d')) step.step(frame);
+      } catch (error) {
+        meshes.store.cull(null);
+        console.error(`The 3D view could not leave out what the camera cannot see: ${error}`);
+      }
       renderer.render(scene, camera);
       frames += 1;
     });

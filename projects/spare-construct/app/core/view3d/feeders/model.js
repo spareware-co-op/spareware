@@ -19,8 +19,8 @@
 // shapes once they have all come, unless the person has already turned the view (core/viewport3d.js).
 //
 // Interim: every element is drawn at its finest display; the coarser one the server also stores is
-// for the detail step (A122). Everything is held until the model closes; the memory step (A123) lets
-// far cells go. Each frame this feeder asks the store about every element it holds (a map lookup
+// for the detail step (plan job 15.6). Everything is held until the model closes; the memory step (plan
+// job 15.7) lets far cells go. Each frame this feeder asks the store about every element it holds (a map lookup
 // each), which is under a millisecond for a few thousand and is the first thing to replace with a
 // list of what the other feeder let go when models are in the hundreds of thousands.
 //
