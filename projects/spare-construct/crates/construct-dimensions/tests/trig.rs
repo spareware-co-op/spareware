@@ -12,7 +12,7 @@
     reason = "test code; the rules are for the crate's own code"
 )]
 
-use construct_dimensions::trig::{FULL_TURN, HALF_TURN, arc_length, between, point_at};
+use construct_dimensions::trig::{FULL_TURN, HALF_TURN, arc_length, between, point_at, rotated};
 
 const STEPS_PER_MM: i64 = 6_400;
 const UNITS_PER_DEGREE: i64 = 9_000_000;
@@ -143,4 +143,29 @@ fn a_point_on_a_circle_is_the_nearest_step() {
         point_at([0, 0], r(7_000), 478_170_921),
         Some([26_880_000, 35_840_000])
     );
+}
+
+#[test]
+fn a_turned_vector_is_the_nearest_step_and_says_so() {
+    // (3000, 4000) steps turned 30 degrees: (3000 cos 30 - 4000 sin 30, 3000 sin 30 + 4000 cos 30)
+    // = (598.0762..., 4964.1016...), 0.08 and 0.10 of a step past a whole one: far from a half.
+    assert_eq!(
+        rotated([3000, 4000], 30 * UNITS_PER_DEGREE),
+        Some(([598, 4964], false))
+    );
+    // (-3000, 4000): (-4598.0762..., 1964.1016...).
+    assert_eq!(
+        rotated([-3000, 4000], 30 * UNITS_PER_DEGREE),
+        Some(([-4598, 1964], false))
+    );
+    // A quarter turn back, and a whole turn and a quarter: exact.
+    assert_eq!(
+        rotated([3000, 4000], -90 * UNITS_PER_DEGREE),
+        Some(([4000, -3000], true))
+    );
+    assert_eq!(
+        rotated([3000, 4000], FULL_TURN + 90 * UNITS_PER_DEGREE),
+        Some(([-4000, 3000], true))
+    );
+    assert_eq!(rotated([0, 0], 30 * UNITS_PER_DEGREE), Some(([0, 0], true)));
 }

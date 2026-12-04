@@ -513,6 +513,34 @@ fn a_face_through_its_corners_is_its_plane_and_an_upright_one_is_none() {
         patch.height_at([0, 5]),
         Ratio::from_integer(BigInt::from(5))
     );
+    // A plane tilted both ways, through (10, 20, 30) square to (1, 2, 4): z = 30 - ((x - 10) +
+    // 2 (y - 20)) / 4, so over (30, 50) it is 30 - (20 + 60) / 4 = 10, and over (31, 50)
+    // 30 - (21 + 60) / 4 = 39/4.
+    let tilted = Patch::plane(
+        vec![[0, 0], [100, 0], [0, 100]],
+        Vec::new(),
+        [10, 20, 30],
+        [1, 2, 4],
+    )
+    .unwrap();
+    assert_eq!(
+        tilted.height_at([30, 50]),
+        Ratio::from_integer(BigInt::from(10))
+    );
+    assert_eq!(
+        tilted.height_at([31, 50]),
+        Ratio::new(BigInt::from(39), BigInt::from(4))
+    );
+    // A hole of three corners is enough: a point inside it is not over the patch, its corner is.
+    let holed = Patch::level(
+        vec![[0, 0], [10, 0], [10, 10], [0, 10]],
+        vec![vec![[2, 2], [8, 2], [5, 8]]],
+        0,
+    )
+    .unwrap();
+    assert!(!holed.covers([5, 4]));
+    assert!(holed.covers([2, 2]));
+    assert!(holed.covers([1, 5]));
     // A riser: upright, so no patch.
     assert_eq!(
         Patch::of_corners(&[[0, 0, 0], [0, 10, 0], [0, 10, 5], [0, 0, 5]]).unwrap(),
@@ -530,6 +558,13 @@ fn a_face_through_its_corners_is_its_plane_and_an_upright_one_is_none() {
         Patch::of_corners(&[[0, 0, 0], [far, 0, 0], [0, 1, 0]]),
         Err(DimensionError::OutOfRange(_))
     ));
+    // A corner past the grid on either axis alone.
+    for corner in [[far, 0], [0, far]] {
+        assert!(matches!(
+            Patch::level(vec![[0, 0], corner, [1, 1]], Vec::new(), 0),
+            Err(DimensionError::OutOfRange(_))
+        ));
+    }
     assert!(matches!(
         Patch::level(vec![[0, 0], [1, 0]], Vec::new(), 0),
         Err(DimensionError::OutOfRange(_))
@@ -618,6 +653,10 @@ fn spots_and_the_survey_point_are_written_in_one_spelling_and_read_back_strictly
     let record = spot.to_record(&doc);
     assert_eq!(row(&record), ELEVATION_ROW);
     assert!(is_spot_record(&record));
+    // A record of another kind is not a spot's.
+    let mut floor = record.clone();
+    floor.kind = "floor".to_owned();
+    assert!(!is_spot_record(&floor));
     assert_eq!(Spot::from_record(&record).unwrap(), spot);
     // From the datum: no level key.
     let datum = elevation("R-1", 5000, -1, Base::Datum);

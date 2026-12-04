@@ -234,11 +234,11 @@ fn covers(corners: &[[i64; 2]], p: [i64; 2], edge: bool) -> bool {
             return edge;
         }
         if (ay > py) != (by > py) {
-            // The edge crosses the line across the point: is the crossing to its right?
-            let rise = by.saturating_sub(ay);
-            let left = px.saturating_sub(ax).saturating_mul(rise);
-            let right = bx.saturating_sub(ax).saturating_mul(py.saturating_sub(ay));
-            if (rise > 0 && left < right) || (rise < 0 && left > right) {
+            // The edge crosses the line across the point, so it rises or falls, and the point is
+            // off it (a point on it was answered above): `side` is how far the crossing is to the
+            // point's right times the rise, so the crossing is to its right when the two have one
+            // sign.
+            if by.saturating_sub(ay).signum() == side.signum() {
                 inside = !inside;
             }
         }
@@ -339,20 +339,20 @@ impl Top {
 /// steps along it at or just past each meeting: both ends of an edge that lies along the ray's
 /// line, the one crossing of an edge that crosses it, none of one that misses it.
 fn crossings(from: [i64; 2], heading: Heading, start: [i64; 2], end: [i64; 2]) -> Vec<i64> {
-    // Along the ray: `run` is the coordinate it runs along, `keep` the one it keeps.
-    let (run, keep) = match heading {
-        Heading::PlusX | Heading::MinusX => (0, 1),
-        Heading::PlusY | Heading::MinusY => (1, 0),
+    // Along the ray: `run` is the coordinate it runs along, `keep` the one it keeps, and `back`
+    // whether it runs toward less.
+    let (run, keep, back) = match heading {
+        Heading::PlusX => (0, 1, false),
+        Heading::MinusX => (0, 1, true),
+        Heading::PlusY => (1, 0, false),
+        Heading::MinusY => (1, 0, true),
     };
-    // One part of the step is zero and the other is the way along the ray.
-    let [sx, sy] = heading.step();
-    let sign = big(sx) + big(sy);
     let at = |point: [i64; 2], k: usize| big(point.get(k).copied().unwrap_or(0));
     let line = at(from, keep);
     let (start_off, end_off) = (at(start, keep) - &line, at(end, keep) - &line);
     let along = |coordinate: Frac| -> Option<i64> {
-        let ahead =
-            (coordinate - Frac::from_integer(at(from, run))) * Frac::from_integer(sign.clone());
+        let ahead = coordinate - Frac::from_integer(at(from, run));
+        let ahead = if back { -ahead } else { ahead };
         i64::try_from(&ahead.ceil().to_integer()).ok()
     };
     let zero = big(0);
@@ -371,4 +371,33 @@ fn crossings(from: [i64; 2], heading: Heading, start: [i64; 2], end: [i64; 2]) -
     let meets = Frac::from_integer(at(start, run))
         + share * Frac::from_integer(at(end, run) - at(start, run));
     along(meets).into_iter().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An edge with one end on the ray's line meets it at that end, once, whichever side its other
+    /// end is on and whichever way round it runs: the ray from (0, 0) toward `+x`, and the one from
+    /// (10, 0) toward `-x`, meet each of these edges at their end (5, 0), 5 steps along.
+    #[test]
+    fn an_edge_with_one_end_on_the_line_meets_it_there_once() {
+        for (start, end) in [
+            ([5, 0], [8, 3]),
+            ([8, 3], [5, 0]),
+            ([5, 0], [8, -3]),
+            ([8, -3], [5, 0]),
+        ] {
+            assert_eq!(
+                crossings([0, 0], Heading::PlusX, start, end),
+                vec![5],
+                "{start:?} to {end:?}"
+            );
+            assert_eq!(
+                crossings([10, 0], Heading::MinusX, start, end),
+                vec![5],
+                "{start:?} to {end:?}, back"
+            );
+        }
+    }
 }

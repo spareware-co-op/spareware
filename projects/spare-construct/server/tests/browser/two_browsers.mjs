@@ -13470,15 +13470,31 @@ check(
 for (const page of [anna, ben]) await page.waitForSelector(`#pv-canvas g.spot-mark[data-spot="${slCut.id}"]`, { state: 'attached' });
 pass('both pages draw it in the section');
 if (withKernel) {
-  // Drawn where the server's drawing cuts the floor: across within the floor's cut, on its top.
+  // Drawn where the server's drawing cuts the floor: across within the floor's cut, on its top. The
+  // cut's edges are lines, which have no area and so no box to wait for: both are read from the
+  // drawing's own numbers (model millimetres, up the sheet negated), in one look at the page, so a
+  // redraw cannot come between them.
+  const slOnTop = ([floorAt, markAt]) => {
+    const edges = [...document.querySelectorAll(floorAt)];
+    const tip = document.querySelector(markAt)?.getAttribute('d')?.match(/^M(-?[\d.]+) (-?[\d.]+)/);
+    if (!edges.length || !tip) return null;
+    const xs = edges.flatMap((line) => ['x1', 'x2'].map((k) => Number(line.getAttribute(k))));
+    const ys = edges.flatMap((line) => ['y1', 'y2'].map((k) => Number(line.getAttribute(k))));
+    return { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), tip: [Number(tip[1]), Number(tip[2])] };
+  };
   for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
-    const floor = await boxOf(page.locator(`#pv-canvas g.drawn [data-element="F-sl"]`).first(), "the floor's cut");
-    const mark = await boxOf(page.locator(`#pv-canvas g.spot-mark[data-spot="${slCut.id}"] path`).first(), "the spot's mark");
-    const tip = { x: mark.x + mark.width / 2, y: mark.y + mark.height };
-    if (!(tip.x >= floor.x && tip.x <= floor.x + floor.width && Math.abs(tip.y - floor.y) <= 3)) {
-      console.log(`      the floor's cut and the mark's tip on ${name}'s page: ${JSON.stringify({ floor, tip })}`);
-    }
-    check(tip.x >= floor.x && tip.x <= floor.x + floor.width && Math.abs(tip.y - floor.y) <= 3, `${name}'s page draws the spot on the top of the floor the server's drawing cuts`);
+    const found = await page
+      .waitForFunction(slOnTop, [`#pv-canvas g.drawn line[data-element="F-sl"]`, `#pv-canvas g.spot-mark[data-spot="${slCut.id}"] path`])
+      .catch(async (error) => {
+        const named = await page.evaluate(() => [...new Set([...document.querySelectorAll('#pv-canvas g.drawn [data-element]')].map((n) => `${n.tagName} ${n.dataset.element}`))]);
+        console.log(`      what ${name}'s section drawing names: ${JSON.stringify(named).slice(0, 1500)}`);
+        throw error;
+      });
+    const seen = await found.jsonValue();
+    check(
+      seen.tip[0] >= seen.left && seen.tip[0] <= seen.right && Math.abs(seen.tip[1] - seen.top) <= 1,
+      `${name}'s page draws the spot on the top of the floor the server's drawing cuts (${JSON.stringify(seen)})`,
+    );
   }
 }
 await shot(anna, 'anna-spot-in-section');
