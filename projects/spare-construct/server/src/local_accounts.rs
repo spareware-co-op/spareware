@@ -407,6 +407,16 @@ fn first_line(input: &mut impl BufRead) -> Result<String, String> {
     Ok(line.strip_suffix('\r').unwrap_or(line).to_owned())
 }
 
+/// The person whose account signs in with `address`, or why there's none.
+async fn found(app: &Shared, address: &str) -> Result<Id, String> {
+    app.service
+        .accounts
+        .person_of(address)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("No account has the address {}.", address.trim()))
+}
+
 /// Runs one account command, reading a password from `input` when it needs one.
 ///
 /// # Errors
@@ -420,13 +430,6 @@ pub async fn command(
     let accounts = &app.service.accounts;
     let system = Id::parse(SYSTEM).map_err(|e| e.to_string())?;
     let says = |e: PasswordError| e.to_string();
-    let found = |address: &str| async move {
-        accounts
-            .person_of(address)
-            .await
-            .map_err(|e| e.to_string())?
-            .ok_or_else(|| format!("No account has the address {}.", address.trim()))
-    };
     let keeps = || {
         keeps_passwords(app).map_err(|_| {
             "This server signs people in through its sign-in provider (the sign_in setting) and \
@@ -460,7 +463,7 @@ pub async fn command(
         }
         AccountAction::Password { address } => {
             keeps()?;
-            let person = found(&address).await?;
+            let person = found(app, &address).await?;
             let password = first_line(&mut input)?;
             accounts
                 .set_password(&person, &password, None)
@@ -469,7 +472,7 @@ pub async fn command(
             println!("{person} has a new password");
         }
         AccountAction::Role { address, role } => {
-            let person = found(&address).await?;
+            let person = found(app, &address).await?;
             accounts
                 .set_administrator(&system, &person, role == Role::Administrator)
                 .await
@@ -482,7 +485,7 @@ pub async fn command(
         }
         AccountAction::Off { address } => {
             keeps()?;
-            let person = found(&address).await?;
+            let person = found(app, &address).await?;
             accounts.turn_off(&person).await.map_err(says)?;
             println!("{person} is turned off");
         }
