@@ -12,22 +12,35 @@
 //! it stopped part way put there. Run again, it puts what is missing, files first, and leaves what
 //! is there; run again after it finished, it changes nothing. A store that holds anything else, a
 //! key or a file the backup does not hold, or one it holds with other bytes, is refused before
-//! anything is written. `tests/restore.rs` kills one after each write, on the shared store and on
-//! the local store, and runs it again.
+//! anything is written. So is a backup that doesn't match itself: its manifest, its key file and
+//! every file the store lacks are read and checked before the first write. `tests/restore.rs`
+//! kills one after each write, on the shared store and on the local store, and runs it again.
 //!
-//! A restore never overwrites work, even with a server running beside it (the shared store's
-//! commands run beside one), though reading the store and writing it are not one transaction:
+//! Part of the same backup is all a restore can tell from the store, so a store that lost some of
+//! the backup's keys or files to work done since a restore finished, and gained or changed
+//! nothing, is taken for part of the backup: run again, the restore puts them back.
+//!
+//! A restore never overwrites a key or a file written beside it with other bytes, even with a
+//! server running beside it (the shared store's commands run beside one), though reading the store
+//! and writing it are not one transaction:
 //! - Each commit of rows first reads, in its own transaction, the keys it writes, and writes only
 //!   those the store lacks. A key written meanwhile with other bytes than the backup's stops the
-//!   restore, and one written after that read makes the commit conflict, so neither is overwritten.
-//! - Files are named by their content (`place_bytes`, `publish`), so a file put meanwhile at one
-//!   of the backup's paths holds the backup's bytes.
+//!   restore, and one written after that read makes the commit conflict. A key the store lacked at
+//!   the restore's first read, written meanwhile and taken away again before its commit, is lacked
+//!   once more, and put back.
+//! - Each file is read just before it is put, and put only if the store lacks it: one written
+//!   meanwhile with other bytes stops the restore. Files have no transactions, so one written
+//!   between that read and the put would be overwritten, but the server names its files by their
+//!   content (`place_bytes`, `publish`), so such a file holds the backup's bytes. The stores answer
+//!   a file they lack and a read that failed alike, so a file that can't be read is put.
 //! - Before it says it is done, it reads the whole store again, every file's bytes included, and
 //!   fails unless the store is the backup, byte for byte: a row or file added, changed or taken
-//!   away meanwhile is kept, and named. Such a store is then refused if the restore is run again.
+//!   away meanwhile is kept, and named, a file the backup lacks as "the store holds the file
+//!   `<path>`, which the backup does not". Run again, the restore refuses such a store, unless all
+//!   that changed was taken away, which it puts back.
 //!
-//! `tests/restore.rs` lands a write between the restore's first read and its commits, forced by its
-//! count of the restore's writes, on the test store and on the local store.
+//! `tests/restore.rs` lands a write between the restore's first read and its writes, forced by its
+//! count of the restore's writes, on the test store and on the local store; not on the shared one.
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -113,16 +126,17 @@ pub async fn backup<K: Kv, F: FileStore, T: FileStore>(
 /// Restores a backup into a store that holds nothing, or only part of the same backup (what a
 /// restore of it stopped part way put there): every file first, then the rows, so the store never
 /// holds a row naming a file it does not have. Run again after it was stopped, it finishes what the
-/// first began; run again after it finished, it changes nothing. It never overwrites work, even
-/// with a server writing beside it: the top of this file says how.
+/// first began; run again after it finished, it changes nothing. It never overwrites a key or a
+/// file written beside it with other bytes, even with a server writing beside it; the top of this
+/// file says how, and what it puts back.
 ///
 /// # Errors
 ///
 /// A [`StoreError`] when the store holds a key or a file the backup does not, or one of the
-/// backup's with other bytes, before anything is written; when a key the restore is to write was
-/// written with other bytes meanwhile, or a commit conflicts with a write beside it; when the store
-/// is not the backup at the end; when the backup doesn't match its manifest; or when either store
-/// fails.
+/// backup's with other bytes, or the backup doesn't match its manifest, before anything is
+/// written; when a key or a file the restore is to write was written with other bytes meanwhile,
+/// or a commit conflicts with a write beside it; when the store is not the backup at the end; or
+/// when either store fails.
 pub async fn restore<K: Kv, F: FileStore, S: FileStore>(
     kv: &K,
     files: &F,
@@ -130,7 +144,8 @@ pub async fn restore<K: Kv, F: FileStore, S: FileStore>(
     name: &str,
 ) -> Result<(), StoreError> {
     let manifest = source.get(&format!("{name}/manifest.json")).await?;
-    let manifest: Manifest = serde_json::from_slice(&manifest).map_err(damaged)?;
+    let manifest: Manifest = serde_json::from_slice(&manifest)
+        .map_err(|e| damaged(format!("backup {name}: its manifest can't be read: {e}")))?;
     let bytes = source.get(&format!("{name}/kv.jsonl.gz")).await?;
     if sha256_hex(&bytes) != manifest.kv_sha256 {
         return Err(damaged(format!(
@@ -146,18 +161,22 @@ pub async fn restore<K: Kv, F: FileStore, S: FileStore>(
     let rows_held = backup.len().saturating_sub(rows.len());
     let files_held = manifest.files.len().saturating_sub(to_put.len());
 
+    // Every file the store lacks is read from the backup and checked before the first is put, so
+    // a damaged or missing one writes nothing. They are read again to be put, one at a time, so no
+    // more than one is held at once.
+    for (path, sha256) in &to_put {
+        backup_file(source, name, path, sha256).await?;
+    }
     // Every file before any row: any row may name any file.
     for (path, sha256) in to_put {
-        let bytes = source.get(&format!("{name}/files/{path}")).await?;
-        if sha256_hex(&bytes) != *sha256 {
-            return Err(damaged(format!(
-                "backup {name}: {path} doesn't match the manifest"
-            )));
-        }
-        files.put(path, bytes).await?;
+        let bytes = backup_file(source, name, path, sha256).await?;
+        put_lacking(files, name, path, bytes).await?;
     }
-    for batch in rows.chunks(RESTORE_BATCH) {
-        write_batch(kv, name, batch).await?;
+    let mut rest = rows.as_slice();
+    while let [(first, _), ..] = rest {
+        let (batch, after) = rest.split_at(RESTORE_BATCH.min(rest.len()));
+        write_batch(kv, name, first, batch).await?;
+        rest = after;
     }
     finished(kv, files, name, &backup, &manifest.files).await?;
     println!(
@@ -271,19 +290,57 @@ async fn files_lacking<'a, F: FileStore>(
         .collect())
 }
 
-/// Commits one batch of the backup's rows, in key order. Its transaction first reads the keys it
-/// writes and writes only those the store lacks: a key written with other bytes since the restore
-/// first read the store stops the restore, and one written after this read makes the commit
-/// conflict, so a write beside the restore is never overwritten.
+/// The file at `path` in backup `name`, checked against the manifest's hash.
+async fn backup_file<S: FileStore>(
+    source: &S,
+    name: &str,
+    path: &str,
+    sha256: &str,
+) -> Result<Vec<u8>, StoreError> {
+    let bytes = source.get(&format!("{name}/files/{path}")).await?;
+    if sha256_hex(&bytes) != sha256 {
+        return Err(damaged(format!(
+            "backup {name}: {path} doesn't match the manifest"
+        )));
+    }
+    Ok(bytes)
+}
+
+/// Puts one of the backup's files, read just before: left as it is when the store holds it with
+/// the backup's bytes, and the restore stopped when it holds other bytes, put since the restore
+/// first read the store. A file that can't be read is put, as the stores answer a file they lack
+/// that way.
+async fn put_lacking<F: FileStore>(
+    files: &F,
+    name: &str,
+    path: &str,
+    bytes: Vec<u8>,
+) -> Result<(), StoreError> {
+    match files.get(path).await {
+        Ok(there) if there == bytes => Ok(()),
+        Ok(_) => Err(changed_meanwhile(
+            name,
+            &format!(
+                "holds the file {path} with other bytes than the backup's, written after the \
+                 restore first read the store"
+            ),
+        )),
+        Err(_) => files.put(path, bytes).await,
+    }
+}
+
+/// Commits one batch of the backup's rows, in key order from `first`. Its transaction first reads
+/// the keys it writes and writes only those the store lacks: a key written with other bytes since
+/// the restore first read the store stops the restore, and one written after this read makes the
+/// commit conflict, so a write beside the restore is never overwritten.
 async fn write_batch<K: Kv>(
     kv: &K,
     name: &str,
+    first: &Key,
     batch: &[(&Key, &Vec<u8>)],
 ) -> Result<(), StoreError> {
-    let (Some((first, _)), Some((last, _))) = (batch.first(), batch.last()) else {
-        return Ok(());
-    };
     let mut txn = kv.begin().await?;
+    let last = batch.iter().fold(first, |_, &(key, _)| key);
     let after_last = Key::from_stored(format!("{last}\0"));
     let there: BTreeMap<Key, Vec<u8>> = txn
         .scan_between(first, &after_last)
