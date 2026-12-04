@@ -958,12 +958,12 @@ async fn a_backup_restores_every_key_and_file_into_an_empty_store() {
         .await
         .unwrap();
     assert_eq!(backup::digest(&fresh, &fresh_files).await.unwrap(), before);
-    assert!(
-        backup::restore(&fresh, &fresh_files, &target, "b")
-            .await
-            .is_err(),
-        "never over live work"
-    );
+    // Run again over its own finished work, a restore finds it all there and changes nothing
+    // (tests/restore.rs: one stopped part way finishes the same way).
+    backup::restore(&fresh, &fresh_files, &target, "b")
+        .await
+        .unwrap();
+    assert_eq!(backup::digest(&fresh, &fresh_files).await.unwrap(), before);
 
     // The restored store is a working one.
     let service = build(&fresh, &fresh_files);
@@ -977,6 +977,23 @@ async fn a_backup_restores_every_key_and_file_into_an_empty_store() {
         )
         .await
         .unwrap();
+    let worked = quiet(&Stack {
+        store: fresh.clone(),
+        files: fresh_files.clone(),
+        service,
+    })
+    .await;
+    assert!(
+        backup::restore(&fresh, &fresh_files, &target, "b")
+            .await
+            .is_err(),
+        "never over live work"
+    );
+    assert_eq!(
+        backup::digest(&fresh, &fresh_files).await.unwrap(),
+        worked,
+        "the refused restore wrote nothing"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

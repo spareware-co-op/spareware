@@ -74,7 +74,7 @@ TiKV needs Linux: use WSL or any Linux machine, with Rust and a C compiler. Noth
 cd projects/spare-construct/server
 cargo test                          # everything that needs no database
 bash scripts/install-binaries.sh    # TiKV, PD and RustFS into ~/spare-stack
-bash scripts/run-checklist.sh       # wipes local test data, then promises, load, checklist
+bash scripts/run-checklist.sh       # wipes local test data, then promises, load, checklist, restore
 ```
 
 `STACK_NODES=3 STACK_PD=127.0.0.1:2379,127.0.0.1:2389,127.0.0.1:2399 bash scripts/run-checklist.sh` runs the same on three copies of PD and TiKV, and kills one TiKV mid-edit.
@@ -82,6 +82,8 @@ bash scripts/run-checklist.sh       # wipes local test data, then promises, load
 To use the page, run `bash scripts/run-browser-test.sh`, open <http://localhost:8080/auth/login> and pick a person. To be two people at once, use two browser profiles.
 
 On one computer, or in an office with no internet, the server needs no store cluster and runs anywhere Rust does: `STACK_LOCAL_STORE=<file>` keeps everything, files included, in that one file ([the local store](../../kit/services/store-local)), and `pd` and `files_url` go unused. Keep that file on the server's own disk, never on a network drive: the file's lock and the wait for the disk that keep it whole are only as good as the drive keeps them. `spare-server seed`, then `spare-server serve`, each with that setting. One program has the file open at a time, so with a local store every other command (`backup`, `restore`, `digest`, `verify`, `regenerate`, `collect`, `report` and `seed`) needs the server stopped first: while it runs they are refused with "... is open in another program" ([the test](tests/local_store.rs)). Backups still go where `STACK_BACKUP_URL` says, best a `file:///` folder on another disk. Without the setting nothing changes: the shared store is the default, and its commands run beside a running server.
+
+`spare-server backup <name>` writes every key and file to `STACK_BACKUP_URL`, and `spare-server restore <name>` reads them back: every file first, then the rows, the order the server keeps everywhere (a file, then the row naming it). So a restore stopped at any point, killed or failed, leaves no row naming a file the store does not have: run it again and it finishes what the first began, putting only what is missing. It restores into a store that holds nothing, or only part of that same backup; a store holding anything else, even one key or file the backup does not hold or holds with other bytes, is refused before anything is written, so a restore never overwrites work ([the test](tests/restore.rs), which kills one after every write on both stores).
 
 The real-browser test runs from any machine with Node and Edge or Chrome:
 

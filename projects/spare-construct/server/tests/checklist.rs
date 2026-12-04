@@ -1177,10 +1177,12 @@ async fn six_backup_restores(server: &mut Server) {
         stack(&["digest"]) == digest_before,
         "every key and file came back, byte for byte",
     );
-    let refused = Command::new(BIN).args(["restore", &name]).output().unwrap();
+    // A restore stopped part way is run again to finish it (src/backup.rs), so one run again over
+    // its own finished work finds everything there, and writes nothing.
+    print!("      {}", stack(&["restore", &name]));
     check(
-        !refused.status.success(),
-        "a restore won't overwrite a store with data in it",
+        stack(&["digest"]) == digest_before,
+        "a restore run again over a finished one changes nothing",
     );
     stack(&["verify"]);
     pass("the restored logs replay to the restored model");
@@ -1202,6 +1204,11 @@ async fn six_backup_restores(server: &mut Server) {
         .op("arch-model", "element.move", at("D-202", 6000, 3000))
         .await;
     check(live.reply_to(c).await["t"] == "ack", "and work carries on");
+    let refused = Command::new(BIN).args(["restore", &name]).output().unwrap();
+    check(
+        !refused.status.success(),
+        "a restore won't overwrite a store with work in it",
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
