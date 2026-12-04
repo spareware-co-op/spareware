@@ -19,6 +19,12 @@ name: Construct server
 # `sections` build the same release server on the same ARM machine as the checklist jobs
 # (scripts/run-checklist.sh), so each engine's run restores its checklist job's cache and saves none
 # of its own. tests/browser/caches.test.mjs holds every cache step to this.
+#
+# A cache whose name leaves out rust-cache's environment hash (`add-rust-environment-hash-key: false`,
+# so that jobs on runners with different compilers installed meet under one name, the geometry
+# engine's decision 32.90) must put the hash of its lock files, manifests and toolchain files into its
+# own name, with `hashFiles` in its key: rust-cache hashes them only together with the environment, so
+# without this the name never changes, the saver restores it whole and writes nothing again.
 
 on:
   pull_request:
@@ -364,7 +370,7 @@ jobs:
         with:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           # The pinned commit of solidcore (geom-solidcore's Cargo.toml).
-          key: server-kernel-3d0121e9b7226b4e21c155d9d5d75572168618d9
+          key: server-kernel-3d0121e9b7226b4e21c155d9d5d75572168618d9-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('projects/spare-construct/server/Cargo.lock', 'projects/spare-construct/server/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml') }}
           workspaces: projects/spare-construct/server -> target
           add-rust-environment-hash-key: false
       - name: Build with the kernel feature
@@ -400,7 +406,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-          key: solidcore-browser-3d0121e9b7226b4e21c155d9d5d75572168618d9
+          key: solidcore-browser-3d0121e9b7226b4e21c155d9d5d75572168618d9-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('projects/engines/geometry/geom-solidcore/Cargo.lock', 'projects/engines/geometry/geom-solidcore/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml') }}
           workspaces: projects/engines/geometry/geom-solidcore -> target
           add-rust-environment-hash-key: false
       - name: Check geom-solidcore for wasm32-unknown-unknown
@@ -434,11 +440,12 @@ jobs:
           components: clippy, rustfmt
       # Saved by a push to main alone, as every cache here (the top of this file). The default
       # engine's browser sections restore it (the job `sections`), so it is named by the pinned
-      # toolchain with no environment hash (the geometry engine's decision 32.90).
+      # toolchain and the hash of the lock files and manifests of its workspaces, with no
+      # environment hash (the top of this file; the geometry engine's decision 32.90).
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-          shared-key: checklist-default-${{ env.RUST_TOOLCHAIN }}
+          shared-key: checklist-default-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('projects/spare-construct/server/Cargo.lock', 'projects/spare-construct/server/Cargo.toml', 'projects/kit/services/Cargo.lock', 'projects/kit/services/Cargo.toml', 'projects/kit/services/*/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml') }}
           add-rust-environment-hash-key: false
           workspaces: |
             projects/spare-construct/server
@@ -526,12 +533,13 @@ jobs:
           targets: wasm32-unknown-unknown
           components: clippy
       # The kernel engine's browser sections restore it (the job `sections`), so it is named by the
-      # pinned toolchain with no environment hash (the geometry engine's decision 32.90).
+      # pinned toolchain and the hash of the lock files and manifests of its workspaces, with no
+      # environment hash (the top of this file; the geometry engine's decision 32.90).
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           # The pinned commit of solidcore (geom-solidcore's Cargo.toml).
-          shared-key: checklist-kernel-3d0121e9b7226b4e21c155d9d5d75572168618d9-${{ env.RUST_TOOLCHAIN }}
+          shared-key: checklist-kernel-3d0121e9b7226b4e21c155d9d5d75572168618d9-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('projects/spare-construct/server/Cargo.lock', 'projects/spare-construct/server/Cargo.toml', 'projects/spare-construct/server/shapes-kernel/Cargo.lock', 'projects/spare-construct/server/shapes-kernel/Cargo.toml', 'projects/kit/services/Cargo.lock', 'projects/kit/services/Cargo.toml', 'projects/kit/services/*/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml') }}
           add-rust-environment-hash-key: false
           workspaces: |
             projects/spare-construct/server
@@ -761,14 +769,15 @@ jobs:
           targets: wasm32-unknown-unknown
       # Each engine's run builds what its checklist job builds (the server in release, the kernel's
       # package for the browser), so it restores that job's cache, saved by a push to main, and saves
-      # none (the top of this file). rust-cache finds a cache by its name (its shared-key) and its
-      # paths, each the checklist job's (tests/browser/caches.test.mjs), with no environment hash
-      # (the geometry engine's decision 32.90; its geom-test queue_wiring.rs holds the groups).
+      # none (the top of this file). rust-cache finds a cache by its name (its shared-key, which
+      # carries the toolchain and the hash of the lock files and manifests) and its paths, each the
+      # checklist job's (tests/browser/caches.test.mjs); the name leaves out rust-cache's environment
+      # hash (the geometry engine's decision 32.90; its geom-test queue_wiring.rs holds the groups).
       - if: matrix.engine == 'default'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: false
-          shared-key: checklist-default-${{ env.RUST_TOOLCHAIN }}
+          shared-key: checklist-default-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('projects/spare-construct/server/Cargo.lock', 'projects/spare-construct/server/Cargo.toml', 'projects/kit/services/Cargo.lock', 'projects/kit/services/Cargo.toml', 'projects/kit/services/*/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml') }}
           add-rust-environment-hash-key: false
           workspaces: |
             projects/spare-construct/server
@@ -777,7 +786,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: false
-          shared-key: checklist-kernel-3d0121e9b7226b4e21c155d9d5d75572168618d9-${{ env.RUST_TOOLCHAIN }}
+          shared-key: checklist-kernel-3d0121e9b7226b4e21c155d9d5d75572168618d9-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('projects/spare-construct/server/Cargo.lock', 'projects/spare-construct/server/Cargo.toml', 'projects/spare-construct/server/shapes-kernel/Cargo.lock', 'projects/spare-construct/server/shapes-kernel/Cargo.toml', 'projects/kit/services/Cargo.lock', 'projects/kit/services/Cargo.toml', 'projects/kit/services/*/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml') }}
           add-rust-environment-hash-key: false
           workspaces: |
             projects/spare-construct/server
@@ -793,10 +802,12 @@ jobs:
         env:
           RUST_MIN_STACK: "8388608"
         run: bash scripts/build-shapes-kernel.sh
+      # The checklist job of the default engine builds with no RUST_MIN_STACK and the kernel's with
+      # one, so this build sees the same (tests/browser/caches.test.mjs holds the builds' settings equal).
       - name: Build the server
         env:
           ENGINE: ${{ matrix.engine }}
-          RUST_MIN_STACK: "8388608"
+          RUST_MIN_STACK: ${{ matrix.engine == 'kernel' && '8388608' || '' }}
         run: |
           features=()
           if [ "$ENGINE" = kernel ]; then features=(--features kernel); fi

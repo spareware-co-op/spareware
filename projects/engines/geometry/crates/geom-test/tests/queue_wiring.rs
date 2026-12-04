@@ -2115,15 +2115,44 @@ fn a_run_by_hand_writes_nothing_later_runs_read() {
     }
 }
 
-/// A build cache several jobs share (decision 32.90): the start of its `shared-key`, the one job
-/// that saves it and the jobs that only restore it, each as (workflow, job). Every job of a group
-/// builds the same dependencies (the same units of cargo's unit graph outside the workspace), so
-/// one copy serves them all.
+/// A build cache several jobs share (decision 32.90): the start of its `shared-key`, the arguments
+/// of the `hashFiles` call that ends its name, the one job that saves it and the jobs that only
+/// restore it, each as (workflow, job). Every job of a group builds the same dependencies (the same
+/// units of cargo's unit graph outside the workspace), so one copy serves them all.
 struct SharedCache {
     key: &'static str,
+    locks: &'static str,
     saver: (&'static str, &'static str),
     readers: &'static [(&'static str, &'static str)],
 }
+
+/// What ends the name of the caches built from the root workspace: its lock file and its manifest,
+/// the manifests of its members (the folders its `members` name), and every `rust-toolchain.toml`
+/// and `.cargo/config.toml`, which rustup and cargo read from any folder above a build.
+const ROOT_LOCKS: &str = concat!(
+    "'Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', ",
+    "'projects/engines/geometry/crates/*/Cargo.toml', ",
+    "'**/rust-toolchain.toml', '**/.cargo/config.toml'"
+);
+
+/// The same for the Construct server's workspaces on the default engine: the server's and the kit
+/// services' (a workspace of two members).
+const SERVER_LOCKS: &str = concat!(
+    "'projects/spare-construct/server/Cargo.lock', 'projects/spare-construct/server/Cargo.toml', ",
+    "'projects/kit/services/Cargo.lock', 'projects/kit/services/Cargo.toml', ",
+    "'projects/kit/services/*/Cargo.toml', ",
+    "'**/rust-toolchain.toml', '**/.cargo/config.toml'"
+);
+
+/// The same on the kernel engine, which adds the workspace of the kernel's package for the browser.
+const SERVER_KERNEL_LOCKS: &str = concat!(
+    "'projects/spare-construct/server/Cargo.lock', 'projects/spare-construct/server/Cargo.toml', ",
+    "'projects/spare-construct/server/shapes-kernel/Cargo.lock', ",
+    "'projects/spare-construct/server/shapes-kernel/Cargo.toml', ",
+    "'projects/kit/services/Cargo.lock', 'projects/kit/services/Cargo.toml', ",
+    "'projects/kit/services/*/Cargo.toml', ",
+    "'**/rust-toolchain.toml', '**/.cargo/config.toml'"
+);
 
 /// The shared build caches: geom-test's development build on Linux x86-64, and its release test
 /// build there; and the Construct server's release build on Linux arm64 on each engine, which its
@@ -2131,6 +2160,7 @@ struct SharedCache {
 const SHARED_CACHES: [SharedCache; 4] = [
     SharedCache {
         key: "geom-test-dev-",
+        locks: ROOT_LOCKS,
         saver: ("kernel-gate.yml", "rules"),
         readers: &[
             ("kernel-fuzz.yml", "select"),
@@ -2143,16 +2173,19 @@ const SHARED_CACHES: [SharedCache; 4] = [
     },
     SharedCache {
         key: "geom-test-release-tests-",
+        locks: ROOT_LOCKS,
         saver: ("kernel-oracles.yml", "ember-build"),
         readers: &[("kernel.yml", "large-models")],
     },
     SharedCache {
         key: "checklist-default-",
+        locks: SERVER_LOCKS,
         saver: ("construct-server.yml", "checklist"),
         readers: &[("construct-server.yml", "sections")],
     },
     SharedCache {
         key: "checklist-kernel-",
+        locks: SERVER_KERNEL_LOCKS,
         saver: ("construct-server.yml", "checklist-kernel"),
         readers: &[("construct-server.yml", "sections")],
     },
@@ -2177,7 +2210,12 @@ fn all_workflows() -> BTreeMap<String, String> {
 /// the environment hash out of the name (rust-cache's hash counts the runner image's own
 /// compilers and each workflow's own variables, so with it the jobs' names never meet) and gives
 /// no `key` beside the shared one; all of them run on the same runner; and no other cache uses a
-/// shared key.
+/// shared key. rust-cache hashes the lock files and manifests only together with the environment,
+/// so a name without that hash holds no lock file at all, never changes, and the saver restores it
+/// whole and writes nothing again (the Construct server's run 47254000815 showed "Lockfiles
+/// considered:" empty and the cache key equal to the restore key). So each name ends with the
+/// toolchain and a `hashFiles` of the lock files, manifests and toolchain files of the workspaces
+/// its group builds, written the same way in every member of the group (the group's `locks`).
 fn shared_cache_problems(workflows: &BTreeMap<String, String>) -> Vec<String> {
     let mut found = Vec::new();
     // Each step with a shared key: (shared key, workflow, job, saves, runner).
@@ -2219,6 +2257,18 @@ fn shared_cache_problems(workflows: &BTreeMap<String, String>) -> Vec<String> {
         let named: BTreeSet<&str> = of.iter().map(|m| m.0.as_str()).collect();
         if named.len() != 1 {
             found.push(format!("{} is named {named:?}, not one way", cache.key));
+        }
+        let tail = format!(
+            "-${{{{ env.RUST_TOOLCHAIN }}}}-${{{{ hashFiles({}) }}}}",
+            cache.locks
+        );
+        for m in &of {
+            if !m.0.ends_with(&tail) {
+                found.push(format!(
+                    "{}'s {} names its cache {} without the toolchain and the hash of the group's lock files, manifests and toolchain files at its end, {tail}",
+                    m.1, m.2, m.0
+                ));
+            }
         }
         let savers: Vec<(&str, &str)> = of
             .iter()
@@ -2264,73 +2314,132 @@ fn shared_cache_problems(workflows: &BTreeMap<String, String>) -> Vec<String> {
     ignore = "reads the repository's files, which a WebAssembly test run cannot"
 )]
 #[test]
+#[allow(clippy::too_many_lines, reason = "the cases are written out in full")]
 fn jobs_that_build_the_same_dependencies_share_one_cache_one_saves() {
     let workflows = all_workflows();
     assert_eq!(shared_cache_problems(&workflows), Vec::<String>::new());
 
     // Seeded violations: each must be reported.
     let dev_reader = "          save-if: false\n          shared-key: geom-test-dev-";
-    for (file, from, to, said) in [
+    let dev_name =
+        format!("geom-test-dev-${{{{ env.RUST_TOOLCHAIN }}}}-${{{{ hashFiles({ROOT_LOCKS}) }}}}");
+    let release_hash = format!("-${{{{ hashFiles({ROOT_LOCKS}) }}}}");
+    let cases: Vec<(&str, String, String, String)> = vec![
         // A second job saving the shared cache.
         (
             "kernel-gate.yml",
-            dev_reader,
-            "          save-if: ${{ github.ref == 'refs/heads/main' }}\n          shared-key: geom-test-dev-",
-            "is saved by [(\"kernel-gate.yml\", \"rules\"), (\"kernel-gate.yml\", \"deny\")]",
+            dev_reader.into(),
+            "          save-if: ${{ github.ref == 'refs/heads/main' }}\n          shared-key: geom-test-dev-".into(),
+            "is saved by [(\"kernel-gate.yml\", \"rules\"), (\"kernel-gate.yml\", \"deny\")]".into(),
         ),
         // The saver made to restore only, so nothing saves it.
         (
             "kernel-gate.yml",
-            "          save-if: ${{ github.ref == 'refs/heads/main' }}\n          # The one cache",
-            "          save-if: false\n          # The one cache",
-            "geom-test-dev- is saved by []",
+            "          save-if: ${{ github.ref == 'refs/heads/main' }}\n          # The one cache".into(),
+            "          save-if: false\n          # The one cache".into(),
+            "geom-test-dev- is saved by []".into(),
         ),
         // A reader that keeps the environment hash, so its name never meets the saver's.
         (
             "kernel.yml",
-            "          shared-key: geom-test-dev-${{ env.RUST_TOOLCHAIN }}\n          add-rust-environment-hash-key: false\n",
-            "          shared-key: geom-test-dev-${{ env.RUST_TOOLCHAIN }}\n",
-            "kernel.yml's scope names geom-test-dev-${{ env.RUST_TOOLCHAIN }} with the environment hash",
+            format!("          shared-key: {dev_name}\n          add-rust-environment-hash-key: false\n"),
+            format!("          shared-key: {dev_name}\n"),
+            format!("kernel.yml's scope names {dev_name} with the environment hash"),
         ),
         // A reader under a name of its own.
         (
             "kernel-fuzz.yml",
-            "shared-key: geom-test-dev-${{ env.RUST_TOOLCHAIN }}",
-            "shared-key: geom-test-dev-fuzz-${{ env.RUST_TOOLCHAIN }}",
-            "geom-test-dev- is named",
+            "shared-key: geom-test-dev-${{ env.RUST_TOOLCHAIN }}".into(),
+            "shared-key: geom-test-dev-fuzz-${{ env.RUST_TOOLCHAIN }}".into(),
+            "geom-test-dev- is named".into(),
+        ),
+        // A reader whose hash leaves out the manifests, so its name never meets the saver's and a
+        // manifest it does not hash changes nothing.
+        (
+            "kernel-fuzz.yml",
+            "'Cargo.lock', 'Cargo.toml', ".into(),
+            "'Cargo.lock', ".into(),
+            "kernel-fuzz.yml's select names its cache".into(),
+        ),
+        // A saver whose name holds no hash of the lock files at all (rust-cache leaves it out with
+        // the environment hash), so the name never changes and nothing is saved again.
+        (
+            "kernel-oracles.yml",
+            release_hash.clone(),
+            String::new(),
+            "kernel-oracles.yml's ember-build names its cache".into(),
         ),
         // A reader that goes back to a cache of its own.
         (
             "kernel-golden.yml",
-            dev_reader,
-            "          save-if: false\n          key: store\n          shared-key: geom-test-dev-",
-            "kernel-golden.yml's store gives a key beside the shared key",
+            dev_reader.into(),
+            "          save-if: false\n          key: store\n          shared-key: geom-test-dev-".into(),
+            "kernel-golden.yml's store gives a key beside the shared key".into(),
+        ),
+        // A reader that leaves the group for a cache of its own, so the group has one reader short.
+        (
+            "kernel-quality.yml",
+            "shared-key: geom-test-dev-".into(),
+            "key: when-geom-test-dev-".into(),
+            "geom-test-dev- is restored only by".into(),
+        ),
+        // A new shared key that no group names.
+        (
+            "kernel-fuzz.yml",
+            "shared-key: geom-test-dev-".into(),
+            "shared-key: geom-fuzz-dev-".into(),
+            "kernel-fuzz.yml's select uses the shared key geom-fuzz-dev-".into(),
         ),
         // A reader on another runner, whose build the saver's cannot hold.
         (
             "kernel-oracles.yml",
-            "    name: EMBER's pairs' test, built once\n    needs: scope\n    if: contains(format(' {0} ', needs.scope.outputs.crates), ' geom-test ')\n    runs-on: ubuntu-latest\n",
-            "    name: EMBER's pairs' test, built once\n    needs: scope\n    if: contains(format(' {0} ', needs.scope.outputs.crates), ' geom-test ')\n    runs-on: ubuntu-24.04-arm\n",
-            "geom-test-release-tests- is used on runners",
+            "    name: EMBER's pairs' test, built once\n    needs: scope\n    if: contains(format(' {0} ', needs.scope.outputs.crates), ' geom-test ')\n    runs-on: ubuntu-latest\n".into(),
+            "    name: EMBER's pairs' test, built once\n    needs: scope\n    if: contains(format(' {0} ', needs.scope.outputs.crates), ' geom-test ')\n    runs-on: ubuntu-24.04-arm\n".into(),
+            "geom-test-release-tests- is used on runners".into(),
         ),
-        // The Construct server's browser sections made to save the checklist's cache too.
+        // The Construct server's browser sections made to save the checklist's cache too, on each
+        // engine.
         (
             "construct-server.yml",
-            "          save-if: false\n          shared-key: checklist-default-",
-            "          save-if: true\n          shared-key: checklist-default-",
-            "checklist-default- is saved by [(\"construct-server.yml\", \"checklist\"), (\"construct-server.yml\", \"sections\")]",
+            "          save-if: false\n          shared-key: checklist-default-".into(),
+            "          save-if: true\n          shared-key: checklist-default-".into(),
+            "checklist-default- is saved by [(\"construct-server.yml\", \"checklist\"), (\"construct-server.yml\", \"sections\")]".into(),
         ),
-    ] {
+        (
+            "construct-server.yml",
+            "          save-if: false\n          shared-key: checklist-kernel-".into(),
+            "          save-if: true\n          shared-key: checklist-kernel-".into(),
+            "checklist-kernel- is saved by [(\"construct-server.yml\", \"checklist-kernel\"), (\"construct-server.yml\", \"sections\")]".into(),
+        ),
+        // The kernel engine's name made to leave out the workspace of the kernel's package, and the
+        // default engine's to leave out the toolchain.
+        (
+            "construct-server.yml",
+            "'projects/spare-construct/server/shapes-kernel/Cargo.lock', ".into(),
+            String::new(),
+            "construct-server.yml's checklist-kernel names its cache".into(),
+        ),
+        (
+            "construct-server.yml",
+            "shared-key: checklist-default-${{ env.RUST_TOOLCHAIN }}-".into(),
+            "shared-key: checklist-default-".into(),
+            "construct-server.yml's checklist names its cache".into(),
+        ),
+    ];
+    for (file, from, to, said) in cases {
         let mut changed = workflows.clone();
         let source = changed.get_mut(file).unwrap();
-        let edited = source.replacen(from, to, 1);
+        let edited = source.replacen(&from, &to, 1);
         assert_ne!(
             &edited, source,
             "the planted edit {from:?} applies in {file}"
         );
         *source = edited;
         let found = shared_cache_problems(&changed);
-        assert!(found.iter().any(|p| p.contains(said)), "{said}: {found:#?}");
+        assert!(
+            found.iter().any(|p| p.contains(&said)),
+            "{said}: {found:#?}"
+        );
     }
 }
 
