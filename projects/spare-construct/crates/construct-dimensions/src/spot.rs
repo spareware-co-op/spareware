@@ -38,9 +38,10 @@ use construct_model::element::{Element, Placement};
 use construct_model::geometry::Recipe;
 use construct_params::{Kind, Length, Units, Value};
 use kit_core::Id;
-use num_bigint::{BigInt, Sign};
+use num_bigint::BigInt;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::num::NonZeroI128;
 
 /// The `kind` of a spot elevation's record, and its recipe's operation.
 pub const ELEVATION_KIND: &str = "spot.elevation";
@@ -461,13 +462,13 @@ impl Height {
             .unit
             .factor()
             .ok_or_else(|| unshowable("its unit is not a length's"))?;
-        let (per, over) = (BigInt::from(per), BigInt::from(over));
-        // One unit is `per / over` steps, neither of them zero for a length's unit (anything else
-        // is refused here, not divided by); one place of the number shown is a tenth of that for
-        // each place.
-        if (&per * &over).sign() != Sign::Plus {
+        // One unit is `per / over` steps, neither of them zero for a length's unit (a zero is
+        // refused here, never divided by; a sign would not change the rounding, which is the same
+        // either way from zero); one place of the number shown is a tenth of that for each place.
+        let (Some(per), Some(over)) = (NonZeroI128::new(per), NonZeroI128::new(over)) else {
             return Err(unshowable("its unit is not a length's"));
-        }
+        };
+        let (per, over) = (BigInt::from(per.get()), BigInt::from(over.get()));
         let place = Frac::new(per, over * BigInt::from(10).pow(u32::from(format.places)));
         let steps = Frac::from_integer(nearest_even(&(&self.value / &place))) * place;
         if !steps.is_integer() {
