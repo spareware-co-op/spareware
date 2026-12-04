@@ -1,0 +1,53 @@
+# Scratch, never merged: regenerates MAP.json on #1535's fix branch and prints its change, and shows
+# the new docs check failing on main's code.
+name: Docs verify (scratch, #1535)
+on:
+  push:
+    branches: [scratch/flakes-docs-verify2]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+jobs:
+  map:
+    name: MAP.json and the generated-file checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        with:
+          toolchain: "1.99.0"
+      - name: Regenerate MAP.json and print the change
+        run: |
+          set +e
+          cargo run --locked -q -p geom-test --bin map -- write; echo "map write exit $?"
+          git status --porcelain
+          git diff --stat
+          echo "== MAP.json patch, gzip and base64"
+          git diff -- projects/engines/geometry/MAP.json | gzip -9 | base64 -w0; echo
+          echo "== end"
+          cargo run --locked -q -p geom-test --bin map -- check; echo "map check exit $?"
+          cargo run --locked -q -p geom-test --bin provenance -- check; echo "provenance check exit $?"
+  main-fails:
+    name: The new docs check on main's code
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: d8ced0b426609406e2b53c34afa2ece85dc70550
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        with:
+          toolchain: "1.99.0"
+      - name: cargo doc on construct-curtain and construct-api, broken and private links denied
+        env:
+          RUSTDOCFLAGS: -D rustdoc::broken_intra_doc_links -D rustdoc::private_intra_doc_links
+        run: |
+          set +e
+          git log -1 --format='%H %s'
+          cargo doc --locked --no-deps --keep-going -p construct-curtain -p construct-api --all-features 2>&1 | grep -vE '^ +(Compiling|Checking|Documenting|Downloaded|Downloading)'
+          echo "cargo doc exit ${PIPESTATUS[0]}"
