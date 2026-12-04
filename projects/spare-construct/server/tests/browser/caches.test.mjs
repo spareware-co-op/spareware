@@ -1,9 +1,9 @@
 // The build caches of every workflow (issues #1501 and #1529); the job rust-plan of construct-server.yml
-// runs these tests on a change to the server, and caches-test.yml on a change to any workflow they read
+// runs these tests on a change to the server, and caches-test.yml on a change to any other workflow
 // (so a change to a kernel workflow starts no Construct server job). GitHub keeps 10 GB of caches for
 // the whole repository and evicts the least recently used beyond that, so a cache step is saved by a
 // push to main alone (a pull request restores main's), by one part where the parts of a matrix name one
-// cache, and each engine's browser sections (the job `sections` of construct-server.yml) restore the
+// cache (and only if it built something), and each engine's browser sections (the job `sections` of construct-server.yml) restore the
 // cache their checklist job saves, which builds the same release server on the same ARM machine, and
 // save none of their own.
 //
@@ -46,6 +46,7 @@ import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { Evaluator, Lexer, Parser, data } from '@actions/expressions';
 import { create as globber, hashFiles as hashGlob } from '@actions/glob';
+import picomatch from 'picomatch';
 import YAML from 'yaml';
 import { writeMetadata } from './select.mjs';
 
@@ -368,6 +369,14 @@ function matrixCombos(job) {
 // The `strategy` context of the part at `index` of `total` parts (in the order the matrix lists them).
 const strategyOf = (index, total) => ({ 'job-index': index, 'job-total': total });
 
+// The steps whose outputs a `save-if` reads, each with the output as a part that built something leaves it
+// (`built: 'true'`): what a test of which parts save asks of the parts that built.
+const builtSteps = (saveIf) => {
+  const steps = {};
+  for (const m of String(saveIf).matchAll(/steps\.([\w-]+)\.outputs\.(\w+)/g)) (steps[m[1]] ??= { outputs: {} }).outputs[m[2]] = 'true';
+  return steps;
+};
+
 test('every build cache of this workflow is saved by a push to main alone; the browser sections save none', () => {
   assert.ok(caches.some((c) => c.name !== 'sections'), 'the workflow has caches');
   for (const { name, step } of caches) {
@@ -389,7 +398,7 @@ test('no workflow saves a build cache for a pull request, and each one that save
     for (const github of [pull, queue]) {
       const parts = matrixCombos(job);
       for (const [index, matrix] of parts.entries()) {
-        const saves = render(String(saveIf), { github, matrix, env: doc.env, strategy: strategyOf(index, parts.length) }).toLowerCase() === 'true';
+        const saves = render(String(saveIf), { github, matrix, env: doc.env, strategy: strategyOf(index, parts.length), steps: builtSteps(saveIf) }).toLowerCase() === 'true';
         assert.equal(saves, false, `${label}: its cache is not saved for a ${github.event_name} (matrix ${JSON.stringify(matrix)})`);
       }
     }
@@ -416,7 +425,7 @@ test('the parts of a matrix that name one cache save it once on a push to main, 
     for (const [index, matrix] of parts.entries()) {
       const named = render(nameText({ name, step }), { env, matrix, steps: {}, needs: {} }, (patterns) => patterns.join(','));
       const runner = render(String(job['runs-on']), { matrix, github: push, needs: {}, vars: {}, inputs: {} });
-      const saves = render(String(saveIf), { github: push, matrix, env: doc.env, strategy: strategyOf(index, parts.length) }).toLowerCase() === 'true';
+      const saves = render(String(saveIf), { github: push, matrix, env: doc.env, strategy: strategyOf(index, parts.length), steps: builtSteps(saveIf) }).toLowerCase() === 'true';
       if (saves) saving.set(`${named} on ${runner}`, [...(saving.get(`${named} on ${runner}`) ?? []), index]);
     }
     for (const [cache, indexes] of saving) {
@@ -426,6 +435,79 @@ test('the parts of a matrix that name one cache save it once on a push to main, 
   }
   assert.deepEqual(found, []);
   assert.ok(checked >= 10, `the workflows have their matrices of caches (${checked})`);
+});
+
+// The step of a job that lists the kernel crates a part builds from what the change reaches (its `SELECTED`):
+// it sets `KERNEL_CRATES`, and every step that builds is skipped when that is empty.
+const listingOf = (job) => (job.steps ?? []).find((s) => /KERNEL_CRATES=/.test(s.run ?? '') && /\$SELECTED\b/.test(s.run ?? ''));
+
+// A listing step run as the runner runs it: bash with `-eo pipefail`, in the checkout, with the step's
+// own `env` (its expressions answered for the part's matrix and for what the job `scope` gives) and
+// files for `$GITHUB_ENV` and `$GITHUB_OUTPUT`. Returns the crates it lists and the outputs it writes.
+const listings = new Map();
+function listed(t, { doc, job }, step, matrix, scope) {
+  const given = { env: { ...doc.env, ...job.env }, matrix, needs: { scope: { outputs: scope } }, steps: {} };
+  const env = Object.fromEntries(Object.entries(step.env ?? {}).map(([name, value]) => [name, render(String(value), given)]));
+  // Parts of one job that give the script the same values (the same share on each target) run it once.
+  const key = JSON.stringify([step.run, env]);
+  if (!listings.has(key)) listings.set(key, listing(t, step, env));
+  return listings.get(key);
+}
+
+function listing(t, step, env) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'caches-listing-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const slashed = dir.replaceAll('\\', '/');
+  fs.writeFileSync(path.join(dir, 'env'), '');
+  fs.writeFileSync(path.join(dir, 'output'), '');
+  fs.writeFileSync(path.join(dir, 'step.sh'), step.run);
+  const r = spawnSync('bash', ['-eo', 'pipefail', `${slashed}/step.sh`], { cwd: root, encoding: 'utf8', env: { ...process.env, ...env, GITHUB_ENV: `${slashed}/env`, GITHUB_OUTPUT: `${slashed}/output` } });
+  assert.equal(r.status, 0, `the listing ran: ${r.stderr}`);
+  const written = (name) => Object.fromEntries(fs.readFileSync(path.join(dir, name), 'utf8').split('\n').filter(Boolean).map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
+  return { crates: (written('env').KERNEL_CRATES ?? assert.fail('the listing sets KERNEL_CRATES')).trim(), outputs: written('output') };
+}
+
+test('a cache is saved on a push to main only by a part that built something: a share the change leaves empty saves none', (t) => {
+  // `--changed` can leave the share of a part, the one that saves its cache, without a crate. The part
+  // then builds nothing and would save a cache with nothing in it, and a cache already saved under a name
+  // is not saved again until the lock files change: so the part saves only when its listing found a
+  // crate (a step output, which the post step of the cache reads at its end).
+  const push = { event_name: 'push', ref: 'refs/heads/main', ref_name: 'main' };
+  const crates = fs.readdirSync(path.join(root, 'projects/engines/geometry/crates'), { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort();
+  // Crates a part is given by name, in the matrices; one that none is gives it no share of the 25.
+  const named = ['geom-num', 'geom-test', 'geom-bench', 'geom-format', 'geom-fuzz', 'geom-gen'];
+  const lone = crates.find((c) => !named.includes(c));
+  assert.ok(lone, 'the kernel has a crate no part is given by name');
+  const shares = (value) => JSON.stringify(Object.fromEntries(Array.from({ length: 25 }, (_, i) => [String(i + 1), value])));
+  const scenarios = {
+    'the change reaches a crate that is in no share': { crates: lone, parts: shares('') },
+    'the change reaches every crate': { crates: crates.join(' '), parts: shares(crates.join(' ')) },
+  };
+  const seen = [];
+  for (const cache of allCaches) {
+    const { file, doc, name, job, step } = cache;
+    const listing = listingOf(job);
+    if (!listing || step.with?.['save-if'] === false) continue;
+    const label = `the ${file}'s job ${name}`;
+    assert.ok(listing.id, `${label}: its listing of crates has an id, which its cache's save-if reads`);
+    const saveIf = String(step.with['save-if']);
+    const parts = matrixCombos(job);
+    const outcomes = new Set();
+    for (const [index, matrix] of parts.entries()) {
+      const strategy = strategyOf(index, parts.length);
+      // The parts that save on a push to main when they built something.
+      if (render(saveIf, { github: push, matrix, env: doc.env, strategy, steps: { [listing.id]: { outputs: { built: 'true' } } } }).toLowerCase() !== 'true') continue;
+      for (const [what, scope] of Object.entries(scenarios)) {
+        const ran = listed(t, cache, listing, matrix, scope);
+        const saves = render(saveIf, { github: push, matrix, env: doc.env, strategy, steps: { [listing.id]: { outputs: ran.outputs } } }).toLowerCase() === 'true';
+        assert.equal(saves, ran.crates !== '', `${label}, part ${JSON.stringify(matrix)}: ${what}, it lists ${ran.crates || 'no crate'} and ${saves ? 'saves' : 'saves nothing'}`);
+        outcomes.add(saves);
+      }
+    }
+    assert.deepEqual([...outcomes].sort(), [false, true], `${label}: some part of it saves and some does not, as the changes differ`);
+    seen.push(`${file}:${name}`);
+  }
+  assert.ok(seen.length >= 5, `the jobs whose parts can build nothing (${seen})`);
 });
 
 test("each engine's browser sections restore the cache its checklist job saves, and that one alone", () => {
@@ -538,13 +620,33 @@ test('a change to a lock file, a manifest or a toolchain file renames every cach
   }
 });
 
+// Whether a step runs cargo, rustup or rustc, or a script of the server's that does.
+const runsCargo = (step) => /\b(cargo|rustup|rustc)\b|bash scripts\//.test(step.run ?? '');
+const changesFolder = (line) => /(^|[\s;&|(])(cd|pushd)\s/.test(line);
+const intoTemp = (line) => /(^|[\s;&|(])(cd|pushd)\s+"?\$RUNNER_TEMP\b/.test(line);
+// The lines of a step that take cargo out of the root: judged on the step as a whole, since a `cd` on
+// one line and `cargo` on the next builds there, as a `cd` and `cargo` on one line do. Only a step that
+// runs no cargo may change folder as it likes, and one that runs cargo only into the runner's temporary
+// folder, which is outside the checkout.
+const wandering = (step) => (runsCargo(step) ? (step.run ?? '').split('\n').filter((line) => changesFolder(line) && !intoTemp(line)) : []);
+
 test("the builds of a cache run in the folders of its workspaces, which is why its name hashes the settings files of those folders and above and no others", () => {
   // cargo reads `.cargo/config.toml` and rustup `rust-toolchain.toml` in the folder a command runs in
   // and in each folder above it, and in no other (the Cargo Book's "Configuration" and the rustup
   // book's "Overrides"). So the names hash those of the workspaces' folders and above, and only while
   // each job runs its cargo and rustup commands there: in the root for a cache of the root workspace
-  // (no step of it has a `working-directory`, and a `cd` is out of the checkout or runs no cargo).
-  const runsCargo = (step) => /\b(cargo|rustup|rustc)\b|bash scripts\//.test(step.run ?? '');
+  // (no step of it has a `working-directory`, and a step that runs cargo has no `cd` or `pushd` into
+  // another folder of the checkout, on any of its lines).
+  // The guard sees a step as a whole: each of these builds in another folder, and is refused.
+  const plants = {
+    'a cd, and cargo on the next line': 'cd projects/engines/geometry\ncargo clippy --locked',
+    'a pushd, and cargo on the next line': 'pushd projects/engines/geometry\ncargo test --locked',
+    'cargo before the cd, and a script after': 'cargo fmt --check\ncd projects/server\nbash scripts/run-checklist.sh',
+    'a subshell': '(cd projects/engines/geometry && cargo test --locked)',
+    'a cd up a folder': 'cd ..\nrustup show',
+  };
+  for (const [what, run] of Object.entries(plants)) assert.notDeepEqual(wandering({ run }), [], `a step with ${what} is refused`);
+  for (const run of ['cd "$RUNNER_TEMP"\ncargo install --locked x', 'cargo build --locked\ncd "$RUNNER_TEMP" && ls', 'cd projects/engines/geometry\nls', 'cargo test --locked']) assert.deepEqual(wandering({ run }), [], `${run} is let through`);
   let checked = 0;
   for (const cache of renamed()) {
     const label = `the ${cache.file}'s job ${cache.name}`;
@@ -554,10 +656,7 @@ test("the builds of a cache run in the folders of its workspaces, which is why i
     for (const step of cache.job.steps) {
       const at = step['working-directory'];
       if (at && runsCargo(step)) assert.ok(dirs.includes(path.posix.normalize(at)), `${label}: runs ${step.name ?? step.run} in ${at}, which is not one of its workspaces ${dirs}`);
-      for (const line of (step.run ?? '').split('\n').filter((l) => /(^|[\s;&|(])(cd|pushd)\s/.test(l))) {
-        const out = /(^|[\s;&|(])(cd|pushd)\s+"?\$RUNNER_TEMP\b/.test(line);
-        if (dirs.join() === '.') assert.ok(out || !runsCargo({ run: line }), `${label}: a build that goes into another folder of the checkout: ${line.trim()}`);
-      }
+      if (dirs.join() === '.') assert.deepEqual(wandering(step).map((line) => line.trim()), [], `${label}: the step ${step.name ?? step.run} runs cargo and goes into another folder of the checkout`);
     }
     if (dirs.join() === '.') {
       assert.deepEqual([...defaults, ...cache.job.steps.map((s) => s['working-directory']).filter(Boolean)], [], `${label}: builds from the root, with no working-directory`);
@@ -592,31 +691,55 @@ test('decision 32.90 records what the workflows do: no workflow that renames cac
   assert.match(old, /last 24 hours \(`last_accessed_at`/, '32.90 says the prune keeps the copies used in the last 24 hours');
   assert.doesNotMatch(record, /40-digit/, '32.90 has no 40-digit hash');
   // And what runs these tests: the workflow of their own, which starts no server job.
-  assert.match(record, /`caches-test\.yml` runs the test on a change to any workflow it reads/, '32.90 names the workflow that runs the tests');
+  assert.match(record, /`caches-test\.yml` runs the test on a change to any workflow other than `construct-server\.yml`'s, one written later too/, '32.90 names the workflow that runs the tests');
 });
 
-test('these tests run in the job rust-plan on a change to the server, and in caches-test.yml on a change to any workflow they read, which starts no server job', () => {
+// Whether a workflow's `paths` start it for a changed file, as GitHub reads them: the patterns in order,
+// one with a `!` taking out the files it matches that the ones before it put in.
+const startedBy = (paths, file) => paths.reduce((on, pattern) => {
+  const negative = pattern.startsWith('!');
+  return picomatch(negative ? pattern.slice(1) : pattern)(file) ? !negative : on;
+}, false);
+
+test('these tests run in the job rust-plan on a change to the server, and in caches-test.yml on a change to any other workflow, which starts no server job', () => {
   const runsThis = (job) => (job.steps ?? []).some((s) => /^node --test (\S+ )*caches\.test\.mjs( |$)/m.test(s.run ?? ''));
   const plan = workflow.jobs['rust-plan'];
   assert.equal(plan.if, undefined);
   assert.ok(runsThis(plan), 'a step of rust-plan runs caches.test.mjs');
-  // The workflows this file reads: each has to be in the paths that start caches-test.yml, or a change
-  // to it alone skips the tests of it (cache-prune.yml is read by the test of the prune).
   const own = parsed('caches-test.yml');
   assert.ok(Object.values(own.jobs).some(runsThis), 'caches-test.yml runs caches.test.mjs');
-  const read = ['cache-prune.yml', 'caches-test.yml', ...new Set(allCaches.map((c) => c.file))].sort();
-  const elsewhere = read.filter((file) => file !== 'construct-server.yml' && file !== 'caches-test.yml');
+  const FLOWS = '.github/workflows';
+  const FOLDER = 'projects/spare-construct/server/tests/browser';
+  // What the test reads or runs on: the decision's words, itself, the module it imports and the
+  // packages it installs.
+  const mine = ['caches.test.mjs', 'select.mjs', 'package.json', 'package-lock.json'].map((f) => `${FOLDER}/${f}`);
+  const others = fs.readdirSync(here, { withFileTypes: true }).filter((e) => e.isFile()).map((e) => `${FOLDER}/${e.name}`).filter((f) => !mine.includes(f));
+  assert.ok(others.length >= 5, 'the test folder holds the other files of the Construct server');
   for (const event of ['pull_request', 'push']) {
     const paths = (own.on ?? own[true])[event].paths;
-    for (const file of read) assert.ok(paths.includes(`.github/workflows/${file}`), `a change to ${file} runs caches-test.yml on a ${event}`);
-    for (const watched of ['projects/engines/geometry/architecture/32-decisions.md', 'projects/spare-construct/server/tests/browser/**']) {
-      assert.ok(paths.includes(watched), `a change to ${watched} runs caches-test.yml on a ${event}`);
+    const starts = (file) => startedBy(paths, file);
+    // Any workflow starts it, one written after this test as well: the test reads each workflow's
+    // rust-cache steps, so a new one that holds a cache has to be read on the day it lands, not
+    // when someone adds its name to a list.
+    for (const flow of [...workflowFiles, 'a-workflow-not-written-yet.yml']) {
+      if (flow !== 'construct-server.yml') assert.ok(starts(`${FLOWS}/${flow}`), `a change to ${flow} runs caches-test.yml on a ${event}`);
     }
-    // And none of them starts the Construct server's own jobs: with such a path, a change to a kernel
-    // workflow reaches no crate and no section, so the plan runs everything (the release build on an
-    // ARM machine, the licences, the page checks).
+    for (const watched of ['projects/engines/geometry/architecture/32-decisions.md', ...mine]) {
+      assert.ok(starts(watched), `a change to ${watched} runs caches-test.yml on a ${event}`);
+    }
+    // The Construct server's own jobs start on a change to construct-server.yml and to the files of
+    // the test's folder, and its job rust-plan runs these tests there: so caches-test.yml leaves them
+    // out, and they run once. None of the other workflows starts the server's jobs: with such a path,
+    // a change to a kernel workflow reaches no crate and no section, so the plan runs everything (the
+    // release build on an ARM machine, the licences, the page checks).
     const serverPaths = workflow.on[event].paths;
-    for (const file of elsewhere) assert.ok(!serverPaths.includes(`.github/workflows/${file}`), `a change to ${file} does not start the jobs of construct-server.yml on a ${event}`);
+    for (const file of [`${FLOWS}/construct-server.yml`, ...others]) {
+      assert.ok(startedBy(serverPaths, file), `a change to ${file} starts the jobs of construct-server.yml on a ${event}, where rust-plan runs these tests`);
+      assert.ok(!starts(file), `a change to ${file} does not start caches-test.yml on a ${event}, which would run the tests twice`);
+    }
+    for (const flow of workflowFiles.filter((f) => f !== 'construct-server.yml')) {
+      assert.ok(!startedBy(serverPaths, `${FLOWS}/${flow}`), `a change to ${flow} does not start the jobs of construct-server.yml on a ${event}`);
+    }
   }
 });
 

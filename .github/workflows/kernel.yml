@@ -819,7 +819,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # Only a push to main saves the cache; a pull request restores main's. One part saves it.
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.k == 1 }}
+          # And only if this part built something (its listing's output `built`, below): a share the change
+          # leaves empty would save a cache with nothing in it, which a later run with work could not replace.
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.k == 1 && steps.list.outputs.built == 'true' }}
           key: linux-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
           # The key ends with the toolchain and the hash of the lock files, manifests and
           # toolchain files: with no environment hash rust-cache leaves them out (decision 32.90).
@@ -832,6 +834,7 @@ jobs:
       # Of the crates the change can reach, this part's own: share k's for parts 1 to 8, the crates
       # the scope sets apart for part 9, none for the goldens' parts.
       - name: List the kernel's crates the change can reach
+        id: list
         env:
           SELECTED: ${{ needs.scope.outputs.crates }}
           SHARE: ${{ matrix.k == 9 && 'geom-num geom-test geom-bench geom-format geom-fuzz' || fromJSON(needs.scope.outputs.parts)[format('{0}', matrix.k)] }}
@@ -844,6 +847,7 @@ jobs:
             list="$list -p $c"
           done
           echo "KERNEL_CRATES=$list" >> "$GITHUB_ENV"
+          echo "built=$([ -n "$list" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           echo "Testing:${list:- no crate, as the change reaches none in this part}"
       - name: The tests the change can reach, optimised with overflow checks and debug assertions on
         if: ${{ !cancelled() && matrix.k <= 9 && env.KERNEL_CRATES != '' }}
@@ -1059,7 +1063,9 @@ jobs:
           # Only a push to main saves the cache; a pull request restores main's (a pull request's own
           # caches filled the repository's cache limit and evicted what main saved).
           # One part per leg saves it: all of a leg's parts restore and would save the same cache.
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.part.k == 1 }}
+          # And only if this part built something (its listing's output `built`, below): a share the change
+          # leaves empty would save a cache with nothing in it, which a later run with work could not replace.
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.part.k == 1 && steps.list.outputs.built == 'true' }}
           # Release and debug builds are cached apart, so neither leg restores the other's.
           key: suite-${{ matrix.part.mode }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
           # The key ends with the toolchain and the hash of the lock files, manifests and
@@ -1078,6 +1084,7 @@ jobs:
       # crate name); a release part runs those of its own share (the crate its matrix entry names,
       # or the share of its number). With none, the steps below are skipped and the part passes.
       - name: List the kernel's crates the change can reach
+        id: list
         env:
           SELECTED: ${{ needs.scope.outputs.crates }}
           MODE: ${{ matrix.part.mode }}
@@ -1093,6 +1100,7 @@ jobs:
             list="$list -p $c"
           done
           echo "KERNEL_CRATES=$list" >> "$GITHUB_ENV"
+          echo "built=$([ -n "$list" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           echo "Testing:${list:- no crate, as the change reaches none in this part}"
       - name: Test suite in release, with overflow checks on (part ${{ matrix.part.k }} of ${{ matrix.part.n }})
         if: ${{ !cancelled() && matrix.part.mode == 'release' && env.KERNEL_CRATES != '' }}
@@ -1176,7 +1184,9 @@ jobs:
         with:
           # Only a push to main saves the cache, and one of the parts (they name one cache); a pull
           # request restores main's.
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.part.k == 1 }}
+          # And only if this part built something (its listing's output `built`, below): a share the change
+          # leaves empty would save a cache with nothing in it, which a later run with work could not replace.
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.part.k == 1 && steps.list.outputs.built == 'true' }}
           key: suite-cross-release-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
           # The key ends with the toolchain and the hash of the lock files, manifests and
           # toolchain files: with no environment hash rust-cache leaves them out (decision 32.90).
@@ -1187,6 +1197,7 @@ jobs:
         with:
           tool: nextest@${{ env.CARGO_NEXTEST_VERSION }}
       - name: List the kernel's crates the change can reach
+        id: list
         env:
           SELECTED: ${{ needs.scope.outputs.crates }}
           MODE: ${{ matrix.part.mode }}
@@ -1202,6 +1213,7 @@ jobs:
             list="$list -p $c"
           done
           echo "KERNEL_CRATES=$list" >> "$GITHUB_ENV"
+          echo "built=$([ -n "$list" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           echo "Testing:${list:- no crate, as the change reaches none in this part}"
       - name: Build the suite's tests for macOS x86-64 in release, with overflow checks on (part ${{ matrix.part.k }} of ${{ matrix.part.n }})
         if: ${{ env.KERNEL_CRATES != '' }}
@@ -1349,13 +1361,16 @@ jobs:
         with:
           # Only a push to main saves the cache; a pull request restores main's, so on main it
           # compiles the workspace crates alone.
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          # And only if this part built something (its listing's output `built`, below): a share the change
+          # leaves empty would save a cache with nothing in it, which a later run with work could not replace.
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.list.outputs.built == 'true' }}
           key: suite-cross-doc-${{ matrix.doc.k }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
           # The key ends with the toolchain and the hash of the lock files, manifests and
           # toolchain files: with no environment hash rust-cache leaves them out (decision 32.90).
           # Named without the runner image's own compilers (decision 32.90).
           add-rust-environment-hash-key: false
       - name: List the kernel's crates the change can reach
+        id: list
         env:
           SELECTED: ${{ needs.scope.outputs.crates }}
           MODE: release
@@ -1384,6 +1399,7 @@ jobs:
             list="$list -p $c"
           done
           echo "KERNEL_CRATES=$list" >> "$GITHUB_ENV"
+          echo "built=$([ -n "$list" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           echo "Testing:${list:- no crate, as the change reaches none in this part}"
       - name: Doctests in release, with overflow checks on
         if: ${{ !cancelled() && env.KERNEL_CRATES != '' }}
@@ -1834,7 +1850,9 @@ jobs:
         with:
           # Only a push to main saves the cache; a pull request restores main's (a pull request's own
           # caches filled the repository's cache limit and evicted what main saved).
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          # And only if this part built something (its listing's output `built`, below): a share the change
+          # leaves empty would save a cache with nothing in it, which a later run with work could not replace.
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.list.outputs.built == 'true' }}
           key: wasm-build-${{ matrix.build }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
           # The key ends with the toolchain and the hash of the lock files, manifests and
           # toolchain files: with no environment hash rust-cache leaves them out (decision 32.90).
@@ -1849,6 +1867,7 @@ jobs:
       # and run natively above. The shipped build is geom-num's alone. With none, the build's steps
       # are skipped, and so are its parts' runs.
       - name: List the kernel's crates the change can reach
+        id: list
         env:
           SELECTED: ${{ needs.scope.outputs.crates }}
           BUILD: ${{ matrix.build }}
@@ -1861,6 +1880,7 @@ jobs:
             case " $SELECTED " in *" $c "*) list="$list -p $c" ;; esac
           done
           echo "KERNEL_CRATES=$list" >> "$GITHUB_ENV"
+          echo "built=$([ -n "$list" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           echo "Testing:${list:- no crate, as the change reaches none}"
       - name: Build the suite's tests on wasm32 in release, with overflow checks on
         if: ${{ matrix.build == 'checked' && env.KERNEL_CRATES != '' }}

@@ -1,48 +1,32 @@
 name: Build caches test
 
-# Runs tests/browser/caches.test.mjs when a workflow that holds a build cache changes, and on its own
-# change. The test reads every workflow's rust-cache steps (the names they save under, which runs save
-# them, the prune of cache-prune.yml) and decision 32.90's words, so a change to one of those files is
-# checked here without starting the Construct server's jobs (construct-server.yml runs the same test
-# in its job `rust-plan`, on the changes that reach the server). A workflow with a rust-cache step has
-# to be in the paths below: the test holds that (its test of these paths).
+# Runs tests/browser/caches.test.mjs when any workflow changes, and when the test, what it imports and
+# installs, or decision 32.90's words change. The test reads every workflow's rust-cache steps (the names
+# they save under, which runs save them, the prune of cache-prune.yml), so a change to one of those files
+# is checked here without starting the Construct server's jobs. Any workflow, not a list of them: a new
+# one that holds a build cache is read the day it lands, and its caches are held to the same rules.
+# construct-server.yml and the rest of the test's folder start the Construct server's own jobs, whose job
+# `rust-plan` runs the same test, so they are left out here to run it once; the test holds that (its test
+# of these paths).
 
 on:
   pull_request:
     paths:
-      - ".github/workflows/caches-test.yml"
-      - ".github/workflows/cache-prune.yml"
-      - ".github/workflows/construct-server.yml"
-      - ".github/workflows/kernel-bench.yml"
-      - ".github/workflows/kernel-dev.yml"
-      - ".github/workflows/kernel-fuzz.yml"
-      - ".github/workflows/kernel-gate.yml"
-      - ".github/workflows/kernel-golden.yml"
-      - ".github/workflows/kernel-oracles.yml"
-      - ".github/workflows/kernel-quality.yml"
-      - ".github/workflows/kernel-release.yml"
-      - ".github/workflows/kernel.yml"
-      - ".github/workflows/kit.yml"
+      - ".github/workflows/*.yml"
+      - "!.github/workflows/construct-server.yml"
       - "projects/engines/geometry/architecture/32-decisions.md"
-      - "projects/spare-construct/server/tests/browser/**"
+      - "projects/spare-construct/server/tests/browser/caches.test.mjs"
+      - "projects/spare-construct/server/tests/browser/select.mjs"
+      - "projects/spare-construct/server/tests/browser/package*.json"
   push:
     branches: [main]
     paths:
-      - ".github/workflows/caches-test.yml"
-      - ".github/workflows/cache-prune.yml"
-      - ".github/workflows/construct-server.yml"
-      - ".github/workflows/kernel-bench.yml"
-      - ".github/workflows/kernel-dev.yml"
-      - ".github/workflows/kernel-fuzz.yml"
-      - ".github/workflows/kernel-gate.yml"
-      - ".github/workflows/kernel-golden.yml"
-      - ".github/workflows/kernel-oracles.yml"
-      - ".github/workflows/kernel-quality.yml"
-      - ".github/workflows/kernel-release.yml"
-      - ".github/workflows/kernel.yml"
-      - ".github/workflows/kit.yml"
+      - ".github/workflows/*.yml"
+      - "!.github/workflows/construct-server.yml"
       - "projects/engines/geometry/architecture/32-decisions.md"
-      - "projects/spare-construct/server/tests/browser/**"
+      - "projects/spare-construct/server/tests/browser/caches.test.mjs"
+      - "projects/spare-construct/server/tests/browser/select.mjs"
+      - "projects/spare-construct/server/tests/browser/package*.json"
 
 permissions:
   contents: read
