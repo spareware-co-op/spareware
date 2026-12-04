@@ -2126,8 +2126,9 @@ struct SharedCache {
 }
 
 /// The shared build caches: geom-test's development build on Linux x86-64, and its release test
-/// build there.
-const SHARED_CACHES: [SharedCache; 2] = [
+/// build there; and the Construct server's release build on Linux arm64 on each engine, which its
+/// checklist job saves and the browser sections of that engine restore (issue #1501).
+const SHARED_CACHES: [SharedCache; 4] = [
     SharedCache {
         key: "geom-test-dev-",
         saver: ("kernel-gate.yml", "rules"),
@@ -2144,6 +2145,16 @@ const SHARED_CACHES: [SharedCache; 2] = [
         key: "geom-test-release-tests-",
         saver: ("kernel-oracles.yml", "ember-build"),
         readers: &[("kernel.yml", "large-models")],
+    },
+    SharedCache {
+        key: "checklist-default-",
+        saver: ("construct-server.yml", "checklist"),
+        readers: &[("construct-server.yml", "sections")],
+    },
+    SharedCache {
+        key: "checklist-kernel-",
+        saver: ("construct-server.yml", "checklist-kernel"),
+        readers: &[("construct-server.yml", "sections")],
     },
 ];
 
@@ -2301,6 +2312,13 @@ fn jobs_that_build_the_same_dependencies_share_one_cache_one_saves() {
             "    name: EMBER's pairs' test, built once\n    needs: scope\n    if: contains(format(' {0} ', needs.scope.outputs.crates), ' geom-test ')\n    runs-on: ubuntu-latest\n",
             "    name: EMBER's pairs' test, built once\n    needs: scope\n    if: contains(format(' {0} ', needs.scope.outputs.crates), ' geom-test ')\n    runs-on: ubuntu-24.04-arm\n",
             "geom-test-release-tests- is used on runners",
+        ),
+        // The Construct server's browser sections made to save the checklist's cache too.
+        (
+            "construct-server.yml",
+            "          save-if: false\n          shared-key: checklist-default-",
+            "          save-if: true\n          shared-key: checklist-default-",
+            "checklist-default- is saved by [(\"construct-server.yml\", \"checklist\"), (\"construct-server.yml\", \"sections\")]",
         ),
     ] {
         let mut changed = workflows.clone();

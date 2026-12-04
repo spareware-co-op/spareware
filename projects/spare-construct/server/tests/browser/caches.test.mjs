@@ -6,9 +6,11 @@
 //
 // rust-cache restores a cache only when these are the saver's: its name (`prefix-key`, then
 // `shared-key`, or else `key` and the job's name), its paths (`workspaces` and the other inputs), the
-// runner, the compiler, and the environment variables it hashes (names starting CARGO, CC, CFLAGS,
-// CXX, CMAKE or RUST, and any `env-vars` adds). identity() below rebuilds them from the workflow as
-// rust-cache v2.9.3 does (its src/config.ts).
+// runner, the compiler, and, unless `add-rust-environment-hash-key` is false, the environment
+// variables it hashes (names starting CARGO, CC, CFLAGS, CXX, CMAKE or RUST, and any `env-vars`
+// adds). identity() below rebuilds them from the workflow as rust-cache v2.9.3 does (its
+// src/config.ts). A cache two jobs share is named without that hash (the geometry engine's decision
+// 32.90, held by geom-test's tests/queue_wiring.rs).
 //
 //   node --test caches.test.mjs
 
@@ -34,7 +36,7 @@ const CHECKLIST = { default: 'checklist', kernel: 'checklist-kernel' };
 // shows both in every later step's environment).
 const TOOLCHAIN_SETS = { CARGO_INCREMENTAL: '0', CARGO_TERM_COLOR: 'always' };
 // The inputs folded into identity()'s name and paths, or that say only whether a run saves.
-const FOLDED = ['save-if', 'prefix-key', 'shared-key', 'key', 'add-job-id-key', 'workspaces'];
+const FOLDED = ['save-if', 'prefix-key', 'shared-key', 'key', 'add-job-id-key', 'add-rust-environment-hash-key', 'workspaces'];
 
 const caches = Object.entries(workflow.jobs).flatMap(([name, job]) =>
   (job.steps ?? []).filter((step) => step.uses?.startsWith(RUST_CACHE)).map((step) => ({ name, job, step })));
@@ -56,7 +58,9 @@ function identity({ name, job, step }) {
   const toolchains = job.steps.slice(0, job.steps.indexOf(step)).filter((s) => s.uses?.startsWith(TOOLCHAIN));
   assert.equal(toolchains.length, 1, `the job ${name} sets up its compiler once, before its cache`);
   const prefixes = ['CARGO', 'CC', 'CFLAGS', 'CXX', 'CMAKE', 'RUST', ...input('env-vars', '').split(/\s+/).filter(Boolean)];
-  const env = Object.entries({ ...TOOLCHAIN_SETS, ...workflow.env, ...job.env, ...step.env })
+  // Without the hash the environment is not in the name at all.
+  const hashed = input('add-rust-environment-hash-key', 'true') === 'true';
+  const env = !hashed ? null : Object.entries({ ...TOOLCHAIN_SETS, ...workflow.env, ...job.env, ...step.env })
     .filter(([key, value]) => prefixes.some((p) => key.startsWith(p)) && String(value) !== '')
     .map(([key, value]) => `${key}=${value}`)
     .sort();
@@ -106,5 +110,16 @@ test("the sections build the server as the checklist does, so the cache they sha
     assert.match(runs(workflow.jobs[from]), /^bash scripts\/run-checklist\.sh$/m, `the job ${from} builds the server`);
     const kernelPackage = /^bash scripts\/build-shapes-kernel\.sh$/m;
     assert.equal(kernelPackage.test(runs(workflow.jobs[from])), engine === 'kernel', `the job ${from} builds the kernel's package`);
+  }
+  // The shared caches are named without the environment, so the cargo settings each build sees are
+  // held equal here: a CARGO_ setting only one job had would restore a build the other cannot use.
+  const cargoEnv = (job, step) => Object.entries({ ...TOOLCHAIN_SETS, ...workflow.env, ...job.env, ...step.env })
+    .filter(([key]) => key.startsWith('CARGO'))
+    .map(([key, value]) => `${key}=${value}`)
+    .sort();
+  for (const from of Object.values(CHECKLIST)) {
+    const job = workflow.jobs[from];
+    const step = job.steps.find((s) => /^bash scripts\/run-checklist\.sh$/m.test(s.run ?? ''));
+    assert.deepEqual(cargoEnv(job, step), cargoEnv(workflow.jobs.sections, sections), `the job ${from} builds with the sections' cargo settings`);
   }
 });

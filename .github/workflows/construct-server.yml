@@ -433,10 +433,13 @@ jobs:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
           components: clippy, rustfmt
       # Saved by a push to main alone, as every cache here (the top of this file). The default
-      # engine's browser sections restore it (the job `sections`).
+      # engine's browser sections restore it (the job `sections`), so it is named by the pinned
+      # toolchain with no environment hash (the geometry engine's decision 32.90).
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          shared-key: checklist-default-${{ env.RUST_TOOLCHAIN }}
+          add-rust-environment-hash-key: false
           workspaces: |
             projects/spare-construct/server
             projects/kit/services
@@ -522,12 +525,14 @@ jobs:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
           targets: wasm32-unknown-unknown
           components: clippy
-      # The kernel engine's browser sections restore it (the job `sections`).
+      # The kernel engine's browser sections restore it (the job `sections`), so it is named by the
+      # pinned toolchain with no environment hash (the geometry engine's decision 32.90).
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           # The pinned commit of solidcore (geom-solidcore's Cargo.toml).
-          key: checklist-kernel-3d0121e9b7226b4e21c155d9d5d75572168618d9
+          shared-key: checklist-kernel-3d0121e9b7226b4e21c155d9d5d75572168618d9-${{ env.RUST_TOOLCHAIN }}
+          add-rust-environment-hash-key: false
           workspaces: |
             projects/spare-construct/server
             projects/spare-construct/server/shapes-kernel
@@ -756,27 +761,24 @@ jobs:
           targets: wasm32-unknown-unknown
       # Each engine's run builds what its checklist job builds (the server in release, the kernel's
       # package for the browser), so it restores that job's cache, saved by a push to main, and saves
-      # none (the top of this file). rust-cache finds a cache by its name (its shared-key, or else its
-      # key and the job's name), its paths, the compiler and the environment it hashes (CARGO_*,
-      # RUST_* and the like): each is the checklist job's (tests/browser/caches.test.mjs).
+      # none (the top of this file). rust-cache finds a cache by its name (its shared-key) and its
+      # paths, each the checklist job's (tests/browser/caches.test.mjs), with no environment hash
+      # (the geometry engine's decision 32.90; its geom-test queue_wiring.rs holds the groups).
       - if: matrix.engine == 'default'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: false
-          # The name the job `checklist` saves under: its job's name.
-          shared-key: checklist
+          shared-key: checklist-default-${{ env.RUST_TOOLCHAIN }}
+          add-rust-environment-hash-key: false
           workspaces: |
             projects/spare-construct/server
             projects/kit/services
       - if: matrix.engine == 'kernel'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        # The job `checklist-kernel` sets it for the whole job, so its cache's hash holds it.
-        env:
-          RUST_MIN_STACK: "8388608"
         with:
           save-if: false
-          # The name the job `checklist-kernel` saves under: its key, then its job's name.
-          shared-key: checklist-kernel-3d0121e9b7226b4e21c155d9d5d75572168618d9-checklist-kernel
+          shared-key: checklist-kernel-3d0121e9b7226b4e21c155d9d5d75572168618d9-${{ env.RUST_TOOLCHAIN }}
+          add-rust-environment-hash-key: false
           workspaces: |
             projects/spare-construct/server
             projects/spare-construct/server/shapes-kernel
