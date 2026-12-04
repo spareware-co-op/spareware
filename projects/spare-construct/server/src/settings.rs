@@ -1,8 +1,10 @@
 //! Settings. Moving from one free server to three paid ones changes these and no code:
 //! `STACK_PD` lists three addresses, and `STACK_FILES_URL` names S3 or Google Cloud Storage. Moving
-//! to one computer with no store cluster is `STACK_LOCAL_STORE`, a file to keep everything in.
+//! to one computer with no store cluster is `STACK_LOCAL_STORE`, a file to keep everything in, and
+//! to an office's network with no internet `STACK_SIGN_IN=password` as well, accounts kept here.
 
 use crate::geometry::Builder;
+use crate::local_accounts::SignIn;
 use clap::Args;
 use std::path::PathBuf;
 
@@ -39,6 +41,11 @@ pub struct Settings {
     /// Where backups go, best somewhere other than this server.
     #[arg(long, env = "STACK_BACKUP_URL", default_value = "s3://spare-backups")]
     pub backup_url: String,
+    /// How people sign in: `openid`, through the OpenID Connect provider below, or `password`, with
+    /// the accounts this server keeps itself and no outside sign-in, for an office with no internet
+    /// (`crate::local_accounts`).
+    #[arg(long, env = "STACK_SIGN_IN", value_enum, default_value_t = SignIn::Openid)]
+    pub sign_in: SignIn,
     /// The OpenID Connect sign-in provider.
     #[arg(
         long,

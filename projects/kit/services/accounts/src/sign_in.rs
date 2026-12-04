@@ -5,11 +5,12 @@
 //! expire. Keeping them in the store means a restart signs nobody out, and any server can serve
 //! any browser.
 
+use crate::password::Guard;
 use crate::people::SYSTEM;
 use base64::Engine;
 use kit_core::Id;
 use kit_ops::{Edit, sha256_hex};
-use kit_store::{Kv, Place, Reader, StoreError, Txn, read_row, to_row};
+use kit_store::{Key, Kv, Place, Reader, StoreError, Txn, from_row, read_row, to_row};
 use kit_sync::{Clock, Commands, Orderers, Reply};
 use openidconnect::core::{
     CoreAuthenticationFlow, CoreClient, CoreIdTokenClaims, CoreProviderMetadata,
@@ -103,13 +104,15 @@ fn id_of_hash(hash: &str) -> Result<Id, StoreError> {
 }
 
 /// Accounts: sign-in, sessions and server-run directory edits. `C` is the program's directory
-/// commands, which run [`crate::people`]'s alongside its own.
+/// commands, which run [`crate::people`]'s alongside its own. Passwords, for the accounts a server
+/// keeps itself, are [`crate::password`]'s.
 pub struct Accounts<K: Kv, C: Commands<K>> {
-    kv: K,
-    clock: Arc<dyn Clock>,
+    pub(crate) kv: K,
+    pub(crate) clock: Arc<dyn Clock>,
     settings: SignInSettings,
     client: OnceCell<Client>,
     directory: Orderers<K, C>,
+    pub(crate) passwords: Guard,
 }
 
 impl<K: Kv, C: Commands<K>> Accounts<K, C> {
@@ -121,6 +124,7 @@ impl<K: Kv, C: Commands<K>> Accounts<K, C> {
     ) -> Self {
         Self {
             kv,
+            passwords: Guard::new(clock.clone()),
             clock,
             settings,
             client: OnceCell::new(),
@@ -128,13 +132,27 @@ impl<K: Kv, C: Commands<K>> Accounts<K, C> {
         }
     }
 
-    /// Runs one directory edit. `author` must be someone Cedar lets make it.
+    /// Runs one directory edit. `author` must be someone Cedar lets make it. An edit turned back is
+    /// an error here, its reason as the store's [`StoreError::Unavailable`]; [`Self::try_directory`]
+    /// keeps the two apart.
     pub async fn edit_directory(
         &self,
         author: &Id,
         cmd: &str,
         args: Value,
     ) -> Result<(), StoreError> {
+        self.try_directory(author, cmd, args)
+            .await?
+            .map_err(StoreError::Unavailable)
+    }
+
+    /// Runs one directory edit, and says whether it landed or was turned back, with the reason.
+    pub async fn try_directory(
+        &self,
+        author: &Id,
+        cmd: &str,
+        args: Value,
+    ) -> Result<Result<(), String>, StoreError> {
         let mut random = [0u8; 10];
         rand::rng().fill_bytes(&mut random);
         let now = self.clock.now_ms();
@@ -152,8 +170,8 @@ impl<K: Kv, C: Commands<K>> Accounts<K, C> {
         let scope = kit_store::Scope::Directory;
         loop {
             match self.directory.run(&scope, edit.clone()).await? {
-                Reply::Ack { .. } => return Ok(()),
-                Reply::Rejected { reason, .. } => return Err(StoreError::Unavailable(reason)),
+                Reply::Ack { .. } => return Ok(Ok(())),
+                Reply::Rejected { reason, .. } => return Ok(Err(reason)),
                 Reply::Retry { .. } => {}
             }
         }
@@ -266,7 +284,11 @@ impl<K: Kv, C: Commands<K>> Accounts<K, C> {
                 .to_owned();
             return Err(SignInError::Unknown(address));
         };
+        Ok(self.open_session(person).await?)
+    }
 
+    /// Signs `person` in: a new session, and the cookie value that names it.
+    pub(crate) async fn open_session(&self, person: Id) -> Result<String, StoreError> {
         let mut token = [0u8; 32];
         rand::rng().fill_bytes(&mut token);
         let token = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(token);
@@ -274,11 +296,31 @@ impl<K: Kv, C: Commands<K>> Accounts<K, C> {
             person,
             until_ms: self.clock.now_ms() + SESSION_MS,
         };
-        let place = Place::Session(id_of_hash(&sha256_hex(token.as_bytes()))?);
         let mut txn = self.kv.begin().await?;
-        txn.put(place.key(), to_row(&session)?).await?;
+        txn.put(session_key(&token)?, to_row(&session)?).await?;
         txn.commit().await?;
         Ok(token)
+    }
+
+    /// Ends every session of `person`, but the one `keep` names when it is theirs; says how many
+    /// ended.
+    pub(crate) async fn end_sessions(
+        &self,
+        person: &Id,
+        keep: Option<&str>,
+    ) -> Result<usize, StoreError> {
+        let keep = keep.map(session_key).transpose()?;
+        let mut txn = self.kv.begin().await?;
+        let mut ended = 0_usize;
+        for (key, value) in txn.scan(&kit_store::key::list::sessions()).await? {
+            let session: Session = from_row(&value)?;
+            if &session.person == person && Some(&key) != keep.as_ref() {
+                txn.delete(key).await?;
+                ended += 1;
+            }
+        }
+        txn.commit().await?;
+        Ok(ended)
     }
 
     async fn exchange(
@@ -336,18 +378,21 @@ impl<K: Kv, C: Commands<K>> Accounts<K, C> {
 
     /// Who a session cookie belongs to.
     pub async fn session(&self, token: &str) -> Result<Option<Id>, StoreError> {
-        let place = Place::Session(id_of_hash(&sha256_hex(token.as_bytes()))?);
         let mut snapshot = self.kv.snapshot().await?;
-        let session: Option<Session> = read_row(&mut snapshot, &place.key()).await?;
+        let session: Option<Session> = read_row(&mut snapshot, &session_key(token)?).await?;
         let now = self.clock.now_ms();
         Ok(session.filter(|s| s.until_ms > now).map(|s| s.person))
     }
 
     /// Ends a session.
     pub async fn sign_out(&self, token: &str) -> Result<(), StoreError> {
-        let place = Place::Session(id_of_hash(&sha256_hex(token.as_bytes()))?);
         let mut txn = self.kv.begin().await?;
-        txn.delete(place.key()).await?;
+        txn.delete(session_key(token)?).await?;
         txn.commit().await
     }
+}
+
+/// Where the session a cookie names is kept: under the hash of the cookie, never the cookie.
+fn session_key(token: &str) -> Result<Key, StoreError> {
+    Ok(Place::Session(id_of_hash(&sha256_hex(token.as_bytes()))?).key())
 }

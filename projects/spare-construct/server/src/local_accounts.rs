@@ -1,0 +1,533 @@
+//! Accounts this server keeps itself, for an office's own server with no internet (plan job 22.2,
+//! note CON-A23-F2-P1-office-server). With the `sign_in` setting at `password`, people sign in on
+//! this server's own page with their email address and a password, and no outside sign-in is
+//! asked anything; the cloud's default, OpenID Connect, is unchanged.
+//!
+//! Everything of it is here, registering itself: the sign-in page and its form, the routes through
+//! which administrators manage accounts and a person changes their own password, and the
+//! operator's `account` command, which makes the first administrator when the server is installed.
+//! The rules are the kit's (`kit_accounts::password`): only a hash of a password is kept, tries
+//! are rationed, one answer for a wrong password and an unknown address. Who may manage accounts is
+//! Cedar's `directory.edit`: the administrators, a role given and taken through the directory's
+//! log (`person.admin`).
+//!
+//! Not done here, and why: the page's own screens for these routes (an office administrator's
+//! page, and a person's "change password"), which are the next piece of 22.2; https on an office's
+//! network, which needs the office's own certificate (until then a password crosses the office's
+//! network as the page does).
+
+use crate::http::{ApiError, COOKIE, Me, Shared, id, session_cookie};
+use crate::service::Refusal;
+use axum::extract::{Path, State};
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Redirect, Response};
+use axum::routing::{get, post};
+use axum::{Form, Json, Router};
+use axum_extra::extract::CookieJar;
+use clap::{Subcommand, ValueEnum};
+use construct_api::cloud::Target;
+use kit_accounts::password::{MISMATCH, TOO_MANY};
+use kit_accounts::{PasswordError, SYSTEM};
+use kit_core::Id;
+use kit_store::StoreError;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::io::BufRead;
+
+/// How people sign in to this server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum SignIn {
+    /// Through the OpenID Connect provider the settings name: the cloud's way.
+    Openid,
+    /// With the accounts this server keeps itself, each with a password: an office's own server,
+    /// with no internet.
+    Password,
+}
+
+/// A person's role on this server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    /// Manages accounts and the directory: hubs, projects, teams and who is on them.
+    Administrator,
+    /// Works on the projects they are on.
+    Member,
+}
+
+/// This part's routes.
+pub fn routes() -> Router<Shared> {
+    Router::new()
+        .route("/auth/password", post(sign_in))
+        .route("/api/me/password", post(change_own))
+        .route("/api/accounts", get(list).post(add))
+        .route("/api/accounts/{person}/password", post(reset))
+        .route("/api/accounts/{person}/role", post(role))
+        .route("/api/accounts/{person}/off", post(turn_off))
+}
+
+/// The design's tokens, the one shared look (design/DESIGN.md), held in the page itself so it loads
+/// nothing from anywhere.
+const TOKENS: &str = include_str!("../../../../design/tokens.css");
+
+const PAGE_TOP: &str = r#"<!doctype html>
+<html lang="en" data-app="construct">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in: Spare Construct</title>
+<style>
+"#;
+
+const PAGE_STYLE: &str = r#"
+body { margin: 0; background: var(--page); color: var(--ink); font: var(--text)/1.5 var(--font-ui); }
+main { max-width: 340px; margin: calc(var(--space) * 10) auto; padding: calc(var(--space) * 3);
+  background: var(--panel); border: 1px solid var(--hairline); border-radius: var(--radius); }
+h1 { display: flex; align-items: center; gap: var(--space); margin: 0 0 var(--space); font-size: 15px; font-weight: 600; }
+h1::before { content: ""; width: 14px; height: 14px; background: var(--app); border-radius: var(--radius); }
+p { margin: 0 0 calc(var(--space) * 2); color: var(--ink-2); }
+label { display: block; margin: 0 0 calc(var(--space) * 2); font-weight: 600; }
+input { display: block; box-sizing: border-box; width: 100%; margin-top: calc(var(--space) / 2); padding: var(--space);
+  font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--rule); border-radius: var(--radius); }
+button { width: 100%; padding: var(--space); font: inherit; font-weight: 600; color: var(--ink); background: var(--app);
+  border: 0; border-radius: var(--radius); cursor: pointer; }
+input:focus, button:focus { outline: 2px solid var(--app-strong); outline-offset: 1px; }
+.note { padding: var(--space); color: var(--ink); background: var(--danger-tint); border-left: 3px solid var(--danger); }
+</style>
+</head>
+<body>
+<main>
+<h1>Spare Construct</h1>
+<p>Sign in with your email address and the password this office's administrator gave you.</p>
+"#;
+
+const PAGE_FORM: &str = r#"<form method="post" action="/auth/password">
+<label>Email address<input name="address" type="email" autocomplete="username" required autofocus></label>
+<label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+<button type="submit">Sign in</button>
+</form>
+</main>
+</body>
+</html>
+"#;
+
+/// The page loads nothing and posts only here, and no other site may show it in a frame.
+const PAGE_POLICY: &str =
+    "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'";
+
+/// This server's own sign-in page, with a note above the form when there is one. The note is one
+/// of this program's own sentences, never anything a request brought.
+#[must_use]
+pub fn sign_in_page(note: Option<&'static str>) -> Response {
+    let note = note.map_or_else(String::new, |note| {
+        format!("<p class=\"note\" role=\"alert\">{note}</p>\n")
+    });
+    let page = [PAGE_TOP, TOKENS, PAGE_STYLE, &note, PAGE_FORM].concat();
+    (
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+            (header::CONTENT_SECURITY_POLICY, PAGE_POLICY),
+        ],
+        page,
+    )
+        .into_response()
+}
+
+/// What the sign-in form sends.
+#[derive(Deserialize)]
+struct SignInForm {
+    address: String,
+    password: String,
+}
+
+/// The sign-in form: a session and back to the page, or the form again saying why not.
+async fn sign_in(
+    State(app): State<Shared>,
+    jar: CookieJar,
+    Form(form): Form<SignInForm>,
+) -> Result<Response, ApiError> {
+    if app.settings.sign_in != SignIn::Password {
+        return Err(ApiError(Refusal::NotFound));
+    }
+    let said = app
+        .service
+        .accounts
+        .sign_in_with_password(&form.address, &form.password)
+        .await;
+    let (status, note) = match said {
+        Ok(token) => {
+            let cookie = session_cookie(&app.settings, token);
+            return Ok((jar.add(cookie), Redirect::to("/")).into_response());
+        }
+        Err(PasswordError::TooMany) => (StatusCode::TOO_MANY_REQUESTS, TOO_MANY),
+        Err(PasswordError::Store(e)) => return Err(ApiError(Refusal::Failed(e))),
+        Err(PasswordError::Mismatch | PasswordError::Refused(_)) => {
+            (StatusCode::UNAUTHORIZED, MISMATCH)
+        }
+    };
+    Ok((status, sign_in_page(Some(note))).into_response())
+}
+
+/// A refusal of the accounts, as an answer: too many tries is its own status, so a page can wait.
+fn answer(error: PasswordError) -> Response {
+    match error {
+        PasswordError::TooMany => (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({ "error": TOO_MANY })),
+        )
+            .into_response(),
+        PasswordError::Mismatch => ApiError(Refusal::Refused(
+            "That isn't your current password.".to_owned(),
+        ))
+        .into_response(),
+        PasswordError::Refused(why) => ApiError(Refusal::Bad(why)).into_response(),
+        PasswordError::Store(e) => ApiError(Refusal::Failed(e)).into_response(),
+    }
+}
+
+fn failed(e: StoreError) -> Response {
+    ApiError(Refusal::Failed(e)).into_response()
+}
+
+/// Refuses, on a server that signs people in through a provider, what only a server keeping
+/// passwords does.
+fn keeps_passwords(app: &Shared) -> Result<(), Response> {
+    if app.settings.sign_in == SignIn::Password {
+        return Ok(());
+    }
+    Err(ApiError(Refusal::Bad(
+        "This server signs people in through its sign-in provider and keeps no passwords."
+            .to_owned(),
+    ))
+    .into_response())
+}
+
+/// Refuses anyone but an administrator: Cedar's `directory.edit`.
+async fn administrator(app: &Shared, person: &Id) -> Result<(), Response> {
+    let allowed = app
+        .service
+        .access
+        .allowed(person, "directory.edit", Target::Directory, None)
+        .await
+        .map_err(failed)?;
+    if allowed {
+        return Ok(());
+    }
+    Err(ApiError(Refusal::Refused(
+        "Only an administrator can manage accounts.".to_owned(),
+    ))
+    .into_response())
+}
+
+/// A person, from a web address.
+fn person(text: &str) -> Result<Id, Response> {
+    id(text).map_err(IntoResponse::into_response)
+}
+
+/// The session the request came with, which a password change keeps.
+fn this_session(jar: &CookieJar) -> Option<String> {
+    jar.get(COOKIE).map(|cookie| cookie.value().to_owned())
+}
+
+#[derive(Deserialize)]
+struct OwnPassword {
+    current: String,
+    password: String,
+}
+
+/// A person changes their own password, giving the current one; their other sessions end.
+async fn change_own(
+    State(app): State<Shared>,
+    Me(me): Me,
+    jar: CookieJar,
+    Json(asked): Json<OwnPassword>,
+) -> Result<Json<Value>, Response> {
+    keeps_passwords(&app)?;
+    let keep = this_session(&jar);
+    app.service
+        .accounts
+        .change_password(&me, &asked.current, &asked.password, keep.as_deref())
+        .await
+        .map_err(answer)?;
+    Ok(Json(json!({ "changed": true })))
+}
+
+/// Everyone, with their role and whether they have a password here.
+async fn list(State(app): State<Shared>, Me(me): Me) -> Result<Json<Value>, Response> {
+    administrator(&app, &me).await?;
+    let accounts = app.service.accounts.accounts().await.map_err(failed)?;
+    Ok(Json(json!({ "accounts": accounts })))
+}
+
+#[derive(Deserialize)]
+struct NewAccount {
+    address: String,
+    name: String,
+    password: String,
+    role: Role,
+}
+
+/// An administrator adds an account.
+async fn add(
+    State(app): State<Shared>,
+    Me(me): Me,
+    Json(asked): Json<NewAccount>,
+) -> Result<Json<Value>, Response> {
+    keeps_passwords(&app)?;
+    administrator(&app, &me).await?;
+    let accounts = &app.service.accounts;
+    let person = accounts
+        .add_account(&me, &asked.address, &asked.name, &asked.password)
+        .await
+        .map_err(answer)?;
+    if asked.role == Role::Administrator {
+        accounts
+            .set_administrator(&me, &person, true)
+            .await
+            .map_err(answer)?;
+    }
+    Ok(Json(json!({ "id": person.as_str() })))
+}
+
+#[derive(Deserialize)]
+struct NewPassword {
+    password: String,
+}
+
+/// An administrator gives someone a new password; everyone signed in as them is signed out, but
+/// the administrator's own session when it is theirs.
+async fn reset(
+    State(app): State<Shared>,
+    Me(me): Me,
+    jar: CookieJar,
+    Path(who): Path<String>,
+    Json(asked): Json<NewPassword>,
+) -> Result<Json<Value>, Response> {
+    keeps_passwords(&app)?;
+    administrator(&app, &me).await?;
+    let who = person(&who)?;
+    let keep = this_session(&jar);
+    app.service
+        .accounts
+        .set_password(&who, &asked.password, keep.as_deref())
+        .await
+        .map_err(answer)?;
+    Ok(Json(json!({ "changed": true })))
+}
+
+#[derive(Deserialize)]
+struct NewRole {
+    role: Role,
+}
+
+/// An administrator makes someone an administrator, or a member only.
+async fn role(
+    State(app): State<Shared>,
+    Me(me): Me,
+    Path(who): Path<String>,
+    Json(asked): Json<NewRole>,
+) -> Result<Json<Value>, Response> {
+    administrator(&app, &me).await?;
+    let who = person(&who)?;
+    app.service
+        .accounts
+        .set_administrator(&me, &who, asked.role == Role::Administrator)
+        .await
+        .map_err(answer)?;
+    Ok(Json(json!({ "changed": true })))
+}
+
+/// An administrator turns someone's account off: its password goes and its sessions end.
+async fn turn_off(
+    State(app): State<Shared>,
+    Me(me): Me,
+    Path(who): Path<String>,
+) -> Result<Json<Value>, Response> {
+    keeps_passwords(&app)?;
+    administrator(&app, &me).await?;
+    let who = person(&who)?;
+    if who == me {
+        return Err(ApiError(Refusal::Refused(
+            "You can't turn off your own account.".to_owned(),
+        ))
+        .into_response());
+    }
+    app.service.accounts.turn_off(&who).await.map_err(answer)?;
+    Ok(Json(json!({ "changed": true })))
+}
+
+/// The operator's account commands. They act as the server's own account, an administrator, so
+/// they make the first administrator on a new server; like the server's other commands, with a
+/// local store they need the server stopped. A password is read from the first line of standard
+/// input, never the command line, which others on the computer can see.
+#[derive(Subcommand)]
+pub enum AccountAction {
+    /// Adds an account: a new person signing in with this address and the password on standard
+    /// input. Starts the directory of a new store.
+    Add {
+        /// The address the person signs in with.
+        address: String,
+        /// The person's name, as everyone sees it.
+        #[arg(long)]
+        name: String,
+        /// Administrator or member.
+        #[arg(long, value_enum, default_value_t = Role::Member)]
+        role: Role,
+    },
+    /// Gives the account with this address the password on standard input, and signs it out
+    /// everywhere.
+    Password {
+        /// The address the person signs in with.
+        address: String,
+    },
+    /// Makes the account with this address an administrator, or a member only.
+    Role {
+        /// The address the person signs in with.
+        address: String,
+        /// Administrator or member.
+        #[arg(value_enum)]
+        role: Role,
+    },
+    /// Turns the account with this address off: its password goes and it is signed out everywhere.
+    Off {
+        /// The address the person signs in with.
+        address: String,
+    },
+    /// Lists everyone: ID, name, role, and whether they have a password here.
+    List,
+}
+
+/// The first line of `input`, without its line ending.
+fn first_line(input: &mut impl BufRead) -> Result<String, String> {
+    let mut line = String::new();
+    input
+        .read_line(&mut line)
+        .map_err(|e| format!("reading the password: {e}"))?;
+    let line = line.strip_suffix('\n').unwrap_or(&line);
+    Ok(line.strip_suffix('\r').unwrap_or(line).to_owned())
+}
+
+/// Runs one account command, reading a password from `input` when it needs one.
+///
+/// # Errors
+///
+/// What went wrong, in words.
+pub async fn command(
+    app: &Shared,
+    action: AccountAction,
+    mut input: impl BufRead,
+) -> Result<(), String> {
+    let accounts = &app.service.accounts;
+    let system = Id::parse(SYSTEM).map_err(|e| e.to_string())?;
+    let says = |e: PasswordError| e.to_string();
+    let found = |address: &str| async move {
+        accounts
+            .person_of(address)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("No account has the address {}.", address.trim()))
+    };
+    let keeps = || {
+        keeps_passwords(app).map_err(|_| {
+            "This server signs people in through its sign-in provider (the sign_in setting) and \
+             keeps no passwords."
+                .to_owned()
+        })
+    };
+    match action {
+        AccountAction::Add {
+            address,
+            name,
+            role,
+        } => {
+            keeps()?;
+            let password = first_line(&mut input)?;
+            accounts
+                .start_directory()
+                .await
+                .map_err(|e| e.to_string())?;
+            let person = accounts
+                .add_account(&system, &address, &name, &password)
+                .await
+                .map_err(says)?;
+            if role == Role::Administrator {
+                accounts
+                    .set_administrator(&system, &person, true)
+                    .await
+                    .map_err(says)?;
+            }
+            println!("added {person}");
+        }
+        AccountAction::Password { address } => {
+            keeps()?;
+            let person = found(&address).await?;
+            let password = first_line(&mut input)?;
+            accounts
+                .set_password(&person, &password, None)
+                .await
+                .map_err(says)?;
+            println!("{person} has a new password");
+        }
+        AccountAction::Role { address, role } => {
+            let person = found(&address).await?;
+            accounts
+                .set_administrator(&system, &person, role == Role::Administrator)
+                .await
+                .map_err(says)?;
+            let role = match role {
+                Role::Administrator => "an administrator",
+                Role::Member => "a member",
+            };
+            println!("{person} is {role}");
+        }
+        AccountAction::Off { address } => {
+            keeps()?;
+            let person = found(&address).await?;
+            accounts.turn_off(&person).await.map_err(says)?;
+            println!("{person} is turned off");
+        }
+        AccountAction::List => {
+            for account in accounts.accounts().await.map_err(|e| e.to_string())? {
+                let role = if account.administrator {
+                    "administrator"
+                } else {
+                    "member"
+                };
+                let password = if account.password {
+                    "password"
+                } else {
+                    "no password"
+                };
+                println!("{}\t{}\t{role}\t{password}", account.id, account.name);
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_password_is_the_first_line_without_its_ending() {
+        let read = |text: &str| first_line(&mut text.as_bytes()).unwrap();
+        assert_eq!(read("one two \nthree"), "one two ");
+        assert_eq!(read("windows\r\nnext"), "windows");
+        assert_eq!(read("no ending"), "no ending");
+        assert_eq!(read("\n"), "");
+        assert_eq!(read(""), "");
+        assert_eq!(read("lone\rcarriage\n"), "lone\rcarriage");
+    }
+
+    #[test]
+    fn the_page_says_only_its_own_words_and_loads_nothing() {
+        let page = [PAGE_TOP, TOKENS, PAGE_STYLE, PAGE_FORM].concat();
+        for outside in [
+            "http:", "https:", "//", "src=", "url(", "@import", "<script", "<link",
+        ] {
+            assert!(!page.contains(outside), "{outside}");
+        }
+        assert!(PAGE_POLICY.starts_with("default-src 'none';"));
+    }
+}

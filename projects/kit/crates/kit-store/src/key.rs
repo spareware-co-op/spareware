@@ -171,11 +171,22 @@ pub enum Place {
     Log(Scope, u64),
     Client(Scope, Id, Id),
     /// A piece's data, named by the hash of its bytes, so a version is never rewritten.
-    Record { project: Id, hash: Id },
+    Record {
+        project: Id,
+        hash: Id,
+    },
     /// Which record is a piece's current version, in one document of a project.
-    Piece { project: Id, document: Id, piece: Id },
+    Piece {
+        project: Id,
+        document: Id,
+        piece: Id,
+    },
     /// Who is working on a piece.
-    Claim { project: Id, document: Id, piece: Id },
+    Claim {
+        project: Id,
+        document: Id,
+        piece: Id,
+    },
     Person(Id),
     /// Who an address belongs to, under the hash of the address.
     Email(Id),
@@ -187,6 +198,8 @@ pub enum Place {
     Session(Id),
     /// A sign-in on its way to the provider and back.
     Pending(Id),
+    /// A person's password, for an account kept on the server itself, as a slow salted hash.
+    Password(Id),
 }
 
 fn id(text: &str) -> Option<Id> {
@@ -208,10 +221,18 @@ impl Place {
             Self::Log(scope, seq) => return scope.log(*seq),
             Self::Client(scope, person, client) => return scope.client(person, client),
             Self::Record { project, hash } => format!("p:{project}/record/{hash}"),
-            Self::Piece { project, document, piece } => {
+            Self::Piece {
+                project,
+                document,
+                piece,
+            } => {
                 format!("p:{project}/piece/{document}/{piece}")
             }
-            Self::Claim { project, document, piece } => {
+            Self::Claim {
+                project,
+                document,
+                piece,
+            } => {
                 format!("p:{project}/claim/{document}/{piece}")
             }
             Self::Person(id) => format!("dir/person/{id}"),
@@ -220,6 +241,7 @@ impl Place {
             Self::Admin(person) => format!("acl/admin/{person}"),
             Self::Session(hash) => format!("auth/session/{hash}"),
             Self::Pending(state) => format!("auth/pending/{state}"),
+            Self::Password(person) => format!("auth/password/{person}"),
         })
     }
 
@@ -230,6 +252,7 @@ impl Place {
             ["acl", "admin", person] => Self::Admin(id(person)?),
             ["auth", "session", hash] => Self::Session(id(hash)?),
             ["auth", "pending", state] => Self::Pending(id(state)?),
+            ["auth", "password", person] => Self::Password(id(person)?),
             ["dir", "head"] => Self::Head(Scope::Directory),
             ["dir", "log", seq] => Self::Log(Scope::Directory, log_number(seq)?),
             ["dir", "client", person, client] => {
@@ -249,13 +272,20 @@ impl Place {
             ["head"] => Self::Head(scope()),
             ["log", seq] => Self::Log(scope(), log_number(seq)?),
             ["client", person, client] => Self::Client(scope(), id(person)?, id(client)?),
-            ["record", hash] => Self::Record { project, hash: id(hash)? },
-            ["piece", document, piece] => {
-                Self::Piece { project, document: id(document)?, piece: id(piece)? }
-            }
-            ["claim", document, piece] => {
-                Self::Claim { project, document: id(document)?, piece: id(piece)? }
-            }
+            ["record", hash] => Self::Record {
+                project,
+                hash: id(hash)?,
+            },
+            ["piece", document, piece] => Self::Piece {
+                project,
+                document: id(document)?,
+                piece: id(piece)?,
+            },
+            ["claim", document, piece] => Self::Claim {
+                project,
+                document: id(document)?,
+                piece: id(piece)?,
+            },
             _ => return None,
         })
     }
@@ -284,6 +314,26 @@ pub mod list {
     #[must_use]
     pub fn claims(project: &Id, document: &Id) -> Prefix {
         Prefix(format!("p:{project}/claim/{document}/"))
+    }
+    /// Everyone in the directory.
+    #[must_use]
+    pub fn people() -> Prefix {
+        Prefix("dir/person/".to_owned())
+    }
+    /// Everyone who may change the directory.
+    #[must_use]
+    pub fn admins() -> Prefix {
+        Prefix("acl/admin/".to_owned())
+    }
+    /// Every signed-in browser.
+    #[must_use]
+    pub fn sessions() -> Prefix {
+        Prefix("auth/session/".to_owned())
+    }
+    /// Every password kept on the server.
+    #[must_use]
+    pub fn passwords() -> Prefix {
+        Prefix("auth/password/".to_owned())
     }
 }
 
@@ -319,7 +369,11 @@ mod tests {
 
     #[test]
     fn log_numbers_are_read_in_one_spelling_only() {
-        for bad in ["p:x/log/7", "p:x/log/0000000000000000000a", "dir/log/99999999999999999999"] {
+        for bad in [
+            "p:x/log/7",
+            "p:x/log/0000000000000000000a",
+            "dir/log/99999999999999999999",
+        ] {
             assert_eq!(Key::from_stored(bad.to_owned()).parse(), None, "{bad}");
         }
     }
@@ -335,10 +389,53 @@ mod tests {
     }
 
     #[test]
+    fn each_list_of_the_directory_and_sign_in_holds_its_own_keys_only() {
+        let person = i("anna");
+        let lists = [
+            (list::people(), Place::Person(person.clone())),
+            (list::admins(), Place::Admin(person.clone())),
+            (list::sessions(), Place::Session(person.clone())),
+            (list::passwords(), Place::Password(person.clone())),
+        ];
+        for (prefix, place) in &lists {
+            for (other, _) in &lists {
+                let (start, end) = other.bounds();
+                let key = place.key();
+                let inside = key.as_bytes() >= &start[..] && key.as_bytes() < &end[..];
+                assert_eq!(inside, other == prefix, "{key} in {}", other.as_str());
+            }
+            assert_eq!(prefix.rest(&place.key()), Some("anna"));
+        }
+    }
+
+    #[test]
+    fn a_password_is_kept_under_sign_in_and_read_back() {
+        let place = Place::Password(i("anna"));
+        assert_eq!(place.key().as_str(), "auth/password/anna");
+        assert_eq!(place.key().parse(), Some(place));
+        for bad in [
+            "auth/password",
+            "auth/password/",
+            "auth/password/a/b",
+            "auth/password/a:b",
+        ] {
+            assert_eq!(Key::from_stored(bad.to_owned()).parse(), None, "{bad}");
+        }
+    }
+
+    #[test]
     fn nothing_outside_the_list_parses() {
-        for bad in
-            ["", "/", "dir", "dir/", "p:/head", "p:a/b/head", "p:a/nope/b", "meta/other", "x/y"]
-        {
+        for bad in [
+            "",
+            "/",
+            "dir",
+            "dir/",
+            "p:/head",
+            "p:a/b/head",
+            "p:a/nope/b",
+            "meta/other",
+            "x/y",
+        ] {
             assert_eq!(Key::from_stored(bad.to_owned()).parse(), None, "{bad}");
         }
     }

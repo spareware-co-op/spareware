@@ -1,0 +1,794 @@
+//! The accounts an office's server keeps itself (piece A130, plan job 22.2), through the real web
+//! server on the local store: its own sign-in page, which asks nobody outside; one answer for a
+//! wrong password and an unknown address; tries rationed; administrators, and only they, managing
+//! accounts; a person changing their own password; and the operator's `account` command, which
+//! makes the first administrator of a new server. A server signing people in through its provider
+//! keeps no passwords.
+
+// The server denies these outside tests (Cargo.toml). Tests may use them, as the geometry kernel's
+// do: clippy.toml's allow-*-in-tests settings don't reach helpers outside `#[test]` functions, and
+// a broken helper must stop the test loudly.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::too_many_lines,
+    reason = "tests; the rules are for the server's own code"
+)]
+
+mod support;
+
+use clap::Parser;
+use kit_accounts::SYSTEM;
+use kit_accounts::password::{MISMATCH, TOO_MANY, TRIES};
+use kit_core::Id;
+use reqwest::header::{CONTENT_SECURITY_POLICY, CONTENT_TYPE, LOCATION, SET_COOKIE};
+use reqwest::{Client, StatusCode, redirect};
+use serde_json::{Value, json};
+use spare_server::http::{self, App, Shared};
+use spare_server::settings::Settings;
+use spare_server::store::Store;
+use std::io::Write as _;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use tempfile::TempDir;
+
+/// The server's settings, read from a command line as the program reads its own.
+#[derive(Parser)]
+struct Cli {
+    #[command(flatten)]
+    settings: Settings,
+}
+
+fn i(text: &str) -> Id {
+    Id::parse(text).unwrap()
+}
+
+const BOSS: &str = "boss@office.test";
+const ANNA: &str = "anna@office.test";
+const GOOD: &str = "correct horse";
+
+/// A whole server, listening, on a local store in a folder of its own. Its sign-in provider is an
+/// address nothing answers at, so anything that asked it would fail.
+struct Office {
+    base: String,
+    app: Shared,
+    _folder: TempDir,
+}
+
+impl Office {
+    async fn new(sign_in: &str) -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("store");
+        let args = [
+            "spare-server",
+            "--local-store",
+            path.to_str().unwrap(),
+            "--sign-in",
+            sign_in,
+            "--oidc-issuer",
+            "http://127.0.0.1:9",
+        ];
+        let settings = Cli::try_parse_from(args).unwrap().settings;
+        let (kv, files) = Store::open(&settings).await.unwrap();
+        let service = support::build(&kv, &files, construct_regen::geometry());
+        service.accounts.start_directory().await.unwrap();
+        let app: Shared = Arc::new(App { service, settings });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let routes = http::routes(app.clone());
+        tokio::spawn(async move { axum::serve(listener, routes).await });
+        Self {
+            base,
+            app,
+            _folder: folder,
+        }
+    }
+
+    /// An office with Boss, an administrator, and Anna, a member, each with a password.
+    async fn staffed(sign_in: &str) -> Self {
+        let office = Self::new(sign_in).await;
+        let accounts = &office.app.service.accounts;
+        let system = i(SYSTEM);
+        let boss = accounts
+            .add_account(&system, BOSS, "Boss", GOOD)
+            .await
+            .unwrap();
+        accounts
+            .set_administrator(&system, &boss, true)
+            .await
+            .unwrap();
+        accounts
+            .add_account(&system, ANNA, "Anna", GOOD)
+            .await
+            .unwrap();
+        office
+    }
+
+    async fn person(&self, address: &str) -> Id {
+        self.app
+            .service
+            .accounts
+            .person_of(address)
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}{path}", self.base)
+    }
+}
+
+/// One person in one browser, which keeps its cookies and doesn't follow redirects, so a test
+/// sees each answer as it was given.
+struct Browser {
+    http: Client,
+}
+
+/// A reply: its status, its headers and its body as text.
+struct Reply {
+    status: StatusCode,
+    headers: reqwest::header::HeaderMap,
+    text: String,
+}
+
+impl Reply {
+    fn json(&self) -> Value {
+        serde_json::from_str(&self.text).unwrap_or(Value::String(self.text.clone()))
+    }
+
+    fn error(&self) -> String {
+        self.json()["error"].as_str().unwrap_or_default().to_owned()
+    }
+}
+
+impl Browser {
+    fn new() -> Self {
+        let http = Client::builder()
+            .cookie_store(true)
+            .redirect(redirect::Policy::none())
+            .build()
+            .unwrap();
+        Self { http }
+    }
+
+    async fn reply(response: reqwest::Response) -> Reply {
+        Reply {
+            status: response.status(),
+            headers: response.headers().clone(),
+            text: response.text().await.unwrap(),
+        }
+    }
+
+    async fn get(&self, url: String) -> Reply {
+        Self::reply(self.http.get(url).send().await.unwrap()).await
+    }
+
+    async fn post(&self, url: String, body: Value) -> Reply {
+        Self::reply(self.http.post(url).json(&body).send().await.unwrap()).await
+    }
+
+    /// Fills in the sign-in form and sends it, as a browser does.
+    async fn sign_in(&self, office: &Office, address: &str, password: &str) -> Reply {
+        let form = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("address", address)
+            .append_pair("password", password)
+            .finish();
+        let response = self
+            .http
+            .post(office.url("/auth/password"))
+            .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(form)
+            .send()
+            .await
+            .unwrap();
+        Self::reply(response).await
+    }
+
+    /// A browser signed in as the owner of `address`.
+    async fn signed_in(office: &Office, address: &str, password: &str) -> Self {
+        let browser = Self::new();
+        let reply = browser.sign_in(office, address, password).await;
+        assert_eq!(
+            reply.status,
+            StatusCode::SEE_OTHER,
+            "{address}: {}",
+            reply.text
+        );
+        browser
+    }
+
+    /// Who this browser is signed in as, or the status that says it isn't.
+    async fn who(&self, office: &Office) -> Result<String, StatusCode> {
+        let reply = self.get(office.url("/api/me")).await;
+        if reply.status == StatusCode::OK {
+            Ok(reply.json()["person"]["name"].as_str().unwrap().to_owned())
+        } else {
+            Err(reply.status)
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_office_server_signs_people_in_on_its_own_page_and_asks_nobody_outside() {
+    let office = Office::staffed("password").await;
+    let browser = Browser::new();
+    let page = browser.get(office.url("/auth/login")).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.text);
+    assert!(
+        page.headers[CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .starts_with("text/html")
+    );
+    let policy = page.headers[CONTENT_SECURITY_POLICY].to_str().unwrap();
+    assert!(policy.starts_with("default-src 'none';"), "{policy}");
+    assert!(
+        page.text
+            .contains(r#"<form method="post" action="/auth/password">"#)
+    );
+    assert!(page.text.contains(r#"name="address""#) && page.text.contains(r#"name="password""#));
+    for outside in ["http:", "https:", "//", "<script", "<link", "url("] {
+        assert!(!page.text.contains(outside), "{outside}");
+    }
+    assert!(
+        !page.text.contains("role=\"alert\""),
+        "no note before anyone tries"
+    );
+    assert_eq!(browser.who(&office).await, Err(StatusCode::UNAUTHORIZED));
+    let signed = browser.sign_in(&office, " Anna@Office.test", GOOD).await;
+    assert_eq!(signed.status, StatusCode::SEE_OTHER, "{}", signed.text);
+    assert_eq!(signed.headers[LOCATION], "/");
+    let cookie = signed.headers[SET_COOKIE].to_str().unwrap();
+    assert!(
+        cookie.starts_with("spare_session=") && cookie.contains("HttpOnly"),
+        "{cookie}"
+    );
+    assert_eq!(browser.who(&office).await, Ok("Anna".to_owned()));
+}
+
+#[tokio::test]
+async fn a_wrong_password_and_an_unknown_address_get_the_same_page_and_no_session() {
+    let office = Office::staffed("password").await;
+    let wrong = Browser::new();
+    let wrong_said = wrong.sign_in(&office, ANNA, "not the password").await;
+    let unknown = Browser::new();
+    let unknown_said = unknown.sign_in(&office, "nobody@office.test", GOOD).await;
+    for (browser, said) in [(&wrong, &wrong_said), (&unknown, &unknown_said)] {
+        assert_eq!(said.status, StatusCode::UNAUTHORIZED);
+        assert!(said.headers.get(SET_COOKIE).is_none());
+        assert!(said.text.contains(MISMATCH), "{}", said.text);
+        assert!(said.text.contains(r#"action="/auth/password""#));
+        assert_eq!(browser.who(&office).await, Err(StatusCode::UNAUTHORIZED));
+    }
+    assert_eq!(wrong_said.text, unknown_said.text);
+    // What was typed is never written back into the page.
+    let typed = Browser::new()
+        .sign_in(&office, "<b>x</b>@office.test", "<i>typed</i>")
+        .await;
+    assert!(!typed.text.contains("<b>x</b>") && !typed.text.contains("typed"));
+}
+
+#[tokio::test]
+async fn tries_at_one_address_are_rationed_on_the_page() {
+    let office = Office::staffed("password").await;
+    let browser = Browser::new();
+    for _ in 0..TRIES.get() {
+        let said = browser.sign_in(&office, ANNA, "wrong").await;
+        assert_eq!(said.status, StatusCode::UNAUTHORIZED);
+    }
+    let said = browser.sign_in(&office, ANNA, GOOD).await;
+    assert_eq!(said.status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(said.text.contains(TOO_MANY), "{}", said.text);
+    assert!(said.headers.get(SET_COOKIE).is_none());
+    // Boss's own address is untouched.
+    Browser::signed_in(&office, BOSS, GOOD).await;
+}
+
+#[tokio::test]
+async fn only_an_administrator_manages_accounts() {
+    let office = Office::staffed("password").await;
+    let anna = Browser::signed_in(&office, ANNA, GOOD).await;
+    let boss_id = office.person(BOSS).await;
+    let refused = "Only an administrator can manage accounts.";
+    let asks = [
+        ("GET", "/api/accounts".to_owned(), Value::Null),
+        (
+            "POST",
+            "/api/accounts".to_owned(),
+            json!({ "address": "x@office.test", "name": "X", "password": GOOD, "role": "member" }),
+        ),
+        (
+            "POST",
+            format!("/api/accounts/{boss_id}/password"),
+            json!({ "password": "taken over!" }),
+        ),
+        (
+            "POST",
+            format!("/api/accounts/{boss_id}/role"),
+            json!({ "role": "member" }),
+        ),
+        ("POST", format!("/api/accounts/{boss_id}/off"), json!({})),
+    ];
+    for (method, path, body) in &asks {
+        let reply = if *method == "GET" {
+            anna.get(office.url(path)).await
+        } else {
+            anna.post(office.url(path), body.clone()).await
+        };
+        assert_eq!(
+            reply.status,
+            StatusCode::FORBIDDEN,
+            "{path}: {}",
+            reply.text
+        );
+        assert_eq!(reply.error(), refused, "{path}");
+    }
+    // Nobody signed in is asked to sign in first.
+    let stranger = Browser::new();
+    for (method, path, body) in &asks {
+        let reply = if *method == "GET" {
+            stranger.get(office.url(path)).await
+        } else {
+            stranger.post(office.url(path), body.clone()).await
+        };
+        assert_eq!(reply.status, StatusCode::UNAUTHORIZED, "{path}");
+    }
+    // Nothing changed: Boss still signs in with the password and is still an administrator.
+    let boss = Browser::signed_in(&office, BOSS, GOOD).await;
+    let listed = boss.get(office.url("/api/accounts")).await;
+    assert_eq!(listed.status, StatusCode::OK);
+    assert_eq!(listed.json()["accounts"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn an_administrator_adds_lists_resets_and_turns_off_accounts() {
+    let office = Office::staffed("password").await;
+    let boss = Browser::signed_in(&office, BOSS, GOOD).await;
+    let accounts = office.url("/api/accounts");
+    let added = boss
+        .post(
+            accounts.clone(),
+            json!({ "address": "cara@office.test", "name": "Cara", "password": GOOD, "role": "member" }),
+        )
+        .await;
+    assert_eq!(added.status, StatusCode::OK, "{}", added.text);
+    let cara_id = added.json()["id"].as_str().unwrap().to_owned();
+    assert_eq!(office.person("cara@office.test").await.as_str(), cara_id);
+    let added = boss
+        .post(
+            accounts.clone(),
+            json!({ "address": "dan@office.test", "name": "Dan", "password": GOOD, "role": "administrator" }),
+        )
+        .await;
+    assert_eq!(added.status, StatusCode::OK, "{}", added.text);
+    let listed = boss.get(accounts.clone()).await.json();
+    let seen: Vec<(String, bool, bool)> = listed["accounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| {
+            (
+                a["name"].as_str().unwrap().to_owned(),
+                a["administrator"].as_bool().unwrap(),
+                a["password"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    let seen: Vec<(&str, bool, bool)> = seen.iter().map(|(n, a, p)| (n.as_str(), *a, *p)).collect();
+    assert_eq!(
+        seen,
+        [
+            ("Anna", false, true),
+            ("Boss", true, true),
+            ("Cara", false, true),
+            ("Dan", true, true)
+        ]
+    );
+
+    // A new password signs out whoever had the old one.
+    let cara = Browser::signed_in(&office, "cara@office.test", GOOD).await;
+    let reset = boss
+        .post(
+            office.url(&format!("/api/accounts/{cara_id}/password")),
+            json!({ "password": "a new one!" }),
+        )
+        .await;
+    assert_eq!(reset.status, StatusCode::OK, "{}", reset.text);
+    assert_eq!(cara.who(&office).await, Err(StatusCode::UNAUTHORIZED));
+    let old = Browser::new()
+        .sign_in(&office, "cara@office.test", GOOD)
+        .await;
+    assert_eq!(old.status, StatusCode::UNAUTHORIZED);
+    let cara = Browser::signed_in(&office, "cara@office.test", "a new one!").await;
+
+    // A member made an administrator can manage accounts.
+    let made = boss
+        .post(
+            office.url(&format!("/api/accounts/{cara_id}/role")),
+            json!({ "role": "administrator" }),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::OK, "{}", made.text);
+    assert_eq!(cara.get(accounts.clone()).await.status, StatusCode::OK);
+
+    // An account turned off is signed out and can't sign in.
+    let off = boss
+        .post(
+            office.url(&format!("/api/accounts/{cara_id}/off")),
+            json!({}),
+        )
+        .await;
+    assert_eq!(off.status, StatusCode::OK, "{}", off.text);
+    assert_eq!(cara.who(&office).await, Err(StatusCode::UNAUTHORIZED));
+    let after = Browser::new()
+        .sign_in(&office, "cara@office.test", "a new one!")
+        .await;
+    assert_eq!(after.status, StatusCode::UNAUTHORIZED);
+    // Boss's own session lived through all of it.
+    assert_eq!(boss.who(&office).await, Ok("Boss".to_owned()));
+}
+
+#[tokio::test]
+async fn an_administrator_is_refused_in_words_what_would_lock_the_office_out_or_wont_do() {
+    let office = Office::staffed("password").await;
+    let boss = Browser::signed_in(&office, BOSS, GOOD).await;
+    let boss_id = office.person(BOSS).await;
+    let cases = [
+        (
+            format!("/api/accounts/{boss_id}/role"),
+            json!({ "role": "member" }),
+            StatusCode::BAD_REQUEST,
+            "your own administrator role",
+        ),
+        (
+            format!("/api/accounts/{boss_id}/off"),
+            json!({}),
+            StatusCode::FORBIDDEN,
+            "You can't turn off your own account.",
+        ),
+        (
+            format!("/api/accounts/{SYSTEM}/role"),
+            json!({ "role": "member" }),
+            StatusCode::BAD_REQUEST,
+            "The server's own account keeps its role.",
+        ),
+        (
+            format!("/api/accounts/{SYSTEM}/password"),
+            json!({ "password": "a long one!" }),
+            StatusCode::BAD_REQUEST,
+            "There's no such person.",
+        ),
+        (
+            "/api/accounts/nobody/off".to_owned(),
+            json!({}),
+            StatusCode::BAD_REQUEST,
+            "There's no such person.",
+        ),
+        (
+            "/api/accounts/nobody/password".to_owned(),
+            json!({ "password": "a long one!" }),
+            StatusCode::BAD_REQUEST,
+            "There's no such person.",
+        ),
+        (
+            "/api/accounts".to_owned(),
+            json!({ "address": ANNA, "name": "Anna again", "password": GOOD, "role": "member" }),
+            StatusCode::BAD_REQUEST,
+            "someone's address already",
+        ),
+        (
+            "/api/accounts".to_owned(),
+            json!({ "address": "new@office.test", "name": "New", "password": "short", "role": "member" }),
+            StatusCode::BAD_REQUEST,
+            "at least 8 characters",
+        ),
+        (
+            "/api/accounts".to_owned(),
+            json!({ "address": "not an address", "name": "New", "password": GOOD, "role": "member" }),
+            StatusCode::BAD_REQUEST,
+            "isn't an email address",
+        ),
+        (
+            "/api/accounts/not!an!id/password".to_owned(),
+            json!({ "password": "a long one!" }),
+            StatusCode::NOT_FOUND,
+            "Not found.",
+        ),
+    ];
+    for (path, body, status, words) in cases {
+        let reply = boss.post(office.url(&path), body).await;
+        assert_eq!(reply.status, status, "{path}: {}", reply.text);
+        assert!(reply.error().contains(words), "{path}: {}", reply.text);
+    }
+    // Boss is still an administrator, signed in, and nobody new was added.
+    let listed = boss.get(office.url("/api/accounts")).await;
+    assert_eq!(listed.status, StatusCode::OK);
+    assert_eq!(listed.json()["accounts"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_person_changes_their_own_password_with_the_current_one() {
+    let office = Office::staffed("password").await;
+    let here = Browser::signed_in(&office, ANNA, GOOD).await;
+    let there = Browser::signed_in(&office, ANNA, GOOD).await;
+    let change = office.url("/api/me/password");
+    let wrong = here
+        .post(
+            change.clone(),
+            json!({ "current": "not it", "password": "a new one!" }),
+        )
+        .await;
+    assert_eq!(wrong.status, StatusCode::FORBIDDEN);
+    assert_eq!(wrong.error(), "That isn't your current password.");
+    let short = here
+        .post(
+            change.clone(),
+            json!({ "current": GOOD, "password": "short" }),
+        )
+        .await;
+    assert_eq!(short.status, StatusCode::BAD_REQUEST);
+    assert!(short.error().contains("at least 8 characters"));
+    assert_eq!(there.who(&office).await, Ok("Anna".to_owned()));
+    let changed = here
+        .post(
+            change.clone(),
+            json!({ "current": GOOD, "password": "a new one!" }),
+        )
+        .await;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.text);
+    assert_eq!(here.who(&office).await, Ok("Anna".to_owned()));
+    assert_eq!(there.who(&office).await, Err(StatusCode::UNAUTHORIZED));
+    Browser::signed_in(&office, ANNA, "a new one!").await;
+    // The tries at one's own password are rationed too.
+    for _ in 0..TRIES.get() - 2 {
+        let reply = here
+            .post(
+                change.clone(),
+                json!({ "current": "not it", "password": "another!" }),
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN);
+    }
+    let reply = here
+        .post(
+            change,
+            json!({ "current": "a new one!", "password": "another!" }),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(reply.error(), TOO_MANY);
+}
+
+#[tokio::test]
+async fn a_server_signing_in_through_its_provider_keeps_no_passwords() {
+    let office = Office::staffed("openid").await;
+    let form = Browser::new().sign_in(&office, ANNA, GOOD).await;
+    assert_eq!(form.status, StatusCode::NOT_FOUND);
+    assert!(form.headers.get(SET_COOKIE).is_none());
+    // An administrator signed in some other way (here, a session made by the accounts directly)
+    // still lists accounts and sets roles, but adds, resets and turns off none.
+    let token = office
+        .app
+        .service
+        .accounts
+        .sign_in_with_password(BOSS, GOOD)
+        .await
+        .unwrap();
+    let boss = Client::builder().build().unwrap();
+    let cookie = format!("spare_session={token}");
+    let anna_id = office.person(ANNA).await;
+    let ask = |path: String, body: Option<Value>| {
+        let request = match body {
+            Some(body) => boss.post(office.url(&path)).json(&body),
+            None => boss.get(office.url(&path)),
+        };
+        let cookie = cookie.clone();
+        async move { Browser::reply(request.header("cookie", cookie).send().await.unwrap()).await }
+    };
+    let listed = ask("/api/accounts".to_owned(), None).await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.text);
+    let role = ask(
+        format!("/api/accounts/{anna_id}/role"),
+        Some(json!({ "role": "administrator" })),
+    )
+    .await;
+    assert_eq!(role.status, StatusCode::OK, "{}", role.text);
+    for (path, body) in [
+        (
+            "/api/accounts".to_owned(),
+            json!({ "address": "x@office.test", "name": "X", "password": GOOD, "role": "member" }),
+        ),
+        (
+            format!("/api/accounts/{anna_id}/password"),
+            json!({ "password": "a new one!" }),
+        ),
+        (format!("/api/accounts/{anna_id}/off"), json!({})),
+        (
+            "/api/me/password".to_owned(),
+            json!({ "current": GOOD, "password": "a new one!" }),
+        ),
+    ] {
+        let reply = ask(path.clone(), Some(body)).await;
+        assert_eq!(
+            reply.status,
+            StatusCode::BAD_REQUEST,
+            "{path}: {}",
+            reply.text
+        );
+        assert!(reply.error().contains("keeps no passwords"), "{path}");
+    }
+}
+
+/// Runs the program on the store at `path`, with `input` on its standard input.
+fn program(path: &Path, sign_in: &str, command: &[&str], input: &str) -> (bool, String, String) {
+    let backups = path.with_extension("backups");
+    std::fs::create_dir_all(&backups).unwrap();
+    let backups = format!("file://{}", backups.to_str().unwrap());
+    let mut child = Command::new(env!("CARGO_BIN_EXE_spare-server"))
+        .args(["--local-store", path.to_str().unwrap()])
+        .args(["--pd", "no.such.host:1", "--backup-url", &backups])
+        .args(["--sign-in", sign_in])
+        .args(command)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    (
+        output.status.success(),
+        String::from_utf8(output.stdout).unwrap(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+/// A runtime of its own, so that when it goes the store's file is let go and can be opened anew.
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+#[test]
+fn the_operator_makes_the_first_administrator_of_a_new_server_and_manages_accounts() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("store");
+    let run = |command: &[&str], input: &str| {
+        let (ok, printed, said) = program(&path, "password", command, input);
+        assert!(ok, "{command:?}: {printed}{said}");
+        printed
+    };
+    let added = run(
+        &[
+            "account",
+            "add",
+            BOSS,
+            "--name",
+            "Boss",
+            "--role",
+            "administrator",
+        ],
+        "first password\nnot read\n",
+    );
+    let boss = added.trim().strip_prefix("added ").unwrap().to_owned();
+    run(
+        &["account", "add", ANNA, "--name", "Anna"],
+        "annas password\r\n",
+    );
+    let listed = run(&["account", "list"], "");
+    assert_eq!(
+        listed,
+        format!(
+            "{}\tAnna\tmember\tpassword\n{boss}\tBoss\tadministrator\tpassword\n",
+            listed.split('\t').next().unwrap()
+        )
+    );
+    run(
+        &["account", "password", " Anna@Office.test "],
+        "second password\n",
+    );
+    run(&["account", "role", ANNA, "administrator"], "");
+    run(&["account", "role", BOSS, "member"], "");
+    let listed = run(&["account", "list"], "");
+    assert!(
+        listed.contains("\tAnna\tadministrator\tpassword\n"),
+        "{listed}"
+    );
+    assert!(listed.contains("\tBoss\tmember\tpassword\n"), "{listed}");
+    run(&["account", "off", BOSS], "");
+    assert!(run(&["account", "list"], "").contains("\tBoss\tmember\tno password\n"));
+    // The store the program wrote signs Anna in with the password it was given last, and the
+    // first line of the input only: Boss's first password is gone with the account turned off.
+    runtime().block_on(async {
+        let settings =
+            Cli::try_parse_from(["spare-server", "--local-store", path.to_str().unwrap()])
+                .unwrap()
+                .settings;
+        let (kv, files) = Store::open(&settings).await.unwrap();
+        let service = support::build(&kv, &files, construct_regen::geometry());
+        let accounts = &service.accounts;
+        assert!(
+            accounts
+                .sign_in_with_password(ANNA, "second password")
+                .await
+                .is_ok()
+        );
+        assert!(
+            accounts
+                .sign_in_with_password(ANNA, "annas password")
+                .await
+                .is_err()
+        );
+        assert!(
+            accounts
+                .sign_in_with_password(BOSS, "first password")
+                .await
+                .is_err()
+        );
+    });
+}
+
+#[test]
+fn the_account_command_refuses_in_words() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("store");
+    let (ok, _, said) = program(
+        &path,
+        "openid",
+        &["account", "add", BOSS, "--name", "Boss"],
+        "first password\n",
+    );
+    assert!(!ok);
+    assert!(said.contains("keeps no passwords"), "{said}");
+    let (ok, printed, said) = program(&path, "openid", &["account", "list"], "");
+    assert!(ok, "{said}");
+    assert_eq!(printed, "");
+    for command in [
+        &["account", "password", "nobody@office.test"][..],
+        &["account", "role", "nobody@office.test", "member"],
+        &["account", "off", "nobody@office.test"],
+    ] {
+        let (ok, _, said) = program(&path, "password", command, "a long password\n");
+        assert!(!ok, "{command:?}");
+        assert!(
+            said.contains("No account has the address nobody@office.test."),
+            "{command:?}: {said}"
+        );
+    }
+    let (ok, _, said) = program(
+        &path,
+        "password",
+        &["account", "add", BOSS, "--name", "Boss"],
+        "short\n",
+    );
+    assert!(!ok);
+    assert!(said.contains("at least 8 characters"), "{said}");
+}
+
+#[tokio::test]
+async fn the_account_command_is_refused_while_a_server_holds_the_file() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("store");
+    let settings = Cli::try_parse_from(["spare-server", "--local-store", path.to_str().unwrap()])
+        .unwrap()
+        .settings;
+    let server = Store::open(&settings).await.unwrap();
+    let (ok, _, said) = program(&path, "password", &["account", "list"], "");
+    assert!(!ok);
+    assert!(said.contains("is open in another program"), "{said}");
+    drop(server);
+    let (ok, _, said) = program(&path, "password", &["account", "list"], "");
+    assert!(ok, "{said}");
+}

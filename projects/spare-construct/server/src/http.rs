@@ -1,6 +1,7 @@
 //! The web layer: pages and the JSON API, nothing else. Each handler turns a request into one
 //! call on [`Service`], which holds every rule. There is no store in reach here.
 
+use crate::local_accounts::SignIn;
 use crate::service::{Refusal, Service, View};
 use crate::settings::Settings;
 use crate::store::{Store, StoreFiles};
@@ -32,8 +33,21 @@ pub struct App {
 /// The app, shared between handlers.
 pub type Shared = Arc<App>;
 
-const COOKIE: &str = "spare_session";
+/// The cookie that names a browser's session.
+pub(crate) const COOKIE: &str = "spare_session";
 const SESSION_DAYS: i64 = 14;
+
+/// The cookie a new session is given: kept from scripts, sent only to this server, and over https
+/// only when the server is reached by https.
+pub(crate) fn session_cookie(settings: &Settings, token: String) -> Cookie<'static> {
+    Cookie::build((COOKIE, token))
+        .path("/")
+        .http_only(true)
+        .same_site(SameSite::Lax)
+        .secure(settings.public_url.starts_with("https://"))
+        .max_age(time::Duration::days(SESSION_DAYS))
+        .build()
+}
 
 /// A refusal, answered as an HTTP status and a message a person can read.
 pub struct ApiError(pub Refusal);
@@ -239,6 +253,7 @@ fn all_routes(app: Shared) -> Router {
         )
         .route("/ws/{project}", get(ws::upgrade))
         .merge(crate::report::routes())
+        .merge(crate::local_accounts::routes())
         .merge(crate::scene_cells::routes())
         .merge(crate::scene_display::routes())
         .merge(crate::scene_displays::routes())
@@ -596,6 +611,11 @@ async fn login(
     State(app): State<Shared>,
     Query(query): Query<LoginQuery>,
 ) -> Result<Response, ApiError> {
+    // With the accounts this server keeps itself, its own page signs people in, and no outside
+    // sign-in is asked anything.
+    if app.settings.sign_in == SignIn::Password {
+        return Ok(crate::local_accounts::sign_in_page(None).into_response());
+    }
     let url = app
         .service
         .accounts
@@ -625,13 +645,7 @@ async fn callback(
         .finish(code, &state)
         .await
         .map_err(sign_in_failed)?;
-    let cookie = Cookie::build((COOKIE, token))
-        .path("/")
-        .http_only(true)
-        .same_site(SameSite::Lax)
-        .secure(app.settings.public_url.starts_with("https://"))
-        .max_age(time::Duration::days(SESSION_DAYS))
-        .build();
+    let cookie = session_cookie(&app.settings, token);
     Ok((jar.add(cookie), Redirect::to("/")).into_response())
 }
 

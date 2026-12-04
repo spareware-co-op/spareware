@@ -16,6 +16,7 @@ use kit_store_tikv::Files;
 use kit_sync::{Clock, Orderers, SystemClock, verify_log};
 use spare_server::directory::DirectoryCommands;
 use spare_server::http::{self, App, Shared};
+use spare_server::local_accounts::{self, AccountAction};
 use spare_server::report::Reports;
 use spare_server::service::{Access, Service};
 use spare_server::settings::Settings;
@@ -64,6 +65,12 @@ enum Command {
     Report {
         #[command(subcommand)]
         action: ReportAction,
+    },
+    /// The accounts this server keeps itself, with the `sign_in` setting at `password`: add one,
+    /// set a password, set a role, turn one off, list them. Makes the first administrator.
+    Account {
+        #[command(subcommand)]
+        action: AccountAction,
     },
 }
 
@@ -237,6 +244,10 @@ async fn run(cli: Cli) -> Result<(), String> {
         Command::Report { action } => {
             let app = build(settings, kv, files, geometry).map_err(plain)?;
             report(&app.service.reports, action).await
+        }
+        Command::Account { action } => {
+            let app = build(settings, kv, files, geometry).map_err(plain)?;
+            local_accounts::command(&app, action, std::io::stdin().lock()).await
         }
     }
 }
