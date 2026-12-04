@@ -48,12 +48,14 @@ Each entry of `references` is construct-model's own reference, written as `{"doc
 | --- | --- |
 | `wall.face.exterior`, `wall.face.interior` | A finish face of a wall (a layered wall's outermost layers; the old box wall's sides). The exterior is the side on the right walking the wall from start to end |
 | `wall.line` | The wall's reference line (its location line, as drawn) |
+| `wall.centre` | The wall's centre line: halfway between its two finish faces. Where that falls between two of the kernel's grid steps (faces an odd number of steps apart) it has no exact place, and it is refused by name rather than rounded |
+| `wall.end.start`, `wall.end.end` | An end of the wall's reference line, as the line square to the wall through it: where a string along the wall measures to that end |
 | `grid.line` | A grid line: a straight one for a linear, ordinate or angular dimension; a curved one (its arc) for a radial, diameter or arc length one |
 | `level` | A level: a horizontal plane at its elevation. It has a place in a section or an elevation only, so a plan refuses it today |
 | `centre` | The centre plane of a door, a window or a plain opening hosted on a wall, across the wall |
 | `edge.start`, `edge.end` | The edge of that opening nearer the wall's start, or nearer its end |
 
-A curved wall's faces and line (job 14.4) will be read as curves under the same names; nothing here changes when they are.
+A curved wall's faces and line (job 14.4) will be read as curves under the same names; nothing here changes when they are. A dimension that measures a wall's centre line moves the wall, as one of its faces does, to make segments equal; one that measures a wall's end does not (the whole wall would move): it is refused by name.
 
 A dimension's own reader accepts any element ID: whether it is there is asked each time the value is worked out, so deleting an element is never blocked by a dimension and never leaves one wrong.
 
@@ -170,8 +172,20 @@ No other key is allowed, and a record not written as the writer writes it is ref
 {"id":"survey-point","document":"DOC-1","kind":"spot.survey","name":"Survey point","level":0,"placement":{"x":0,"y":0,"z":0},"recipe":{"owner":"construct","schema":1,"op":"spot.survey","op_version":1,"args":{}},"props":{"@category":"5400","@survey.angle":"angle:0","@survey.east":"length:q0:3200000000","@survey.north":"length:q0:6400000000","@survey.x":"length:q0:0","@survey.y":"length:q0:0"},"references":[]}
 ```
 
+## Auto dimensions
+
+One step (`dimension.auto`, construct-api's `cloud::dimensions`, piece A131) writes one linear dimension as above, chosen and put in order from the model: nothing else is stored, and the record is the same as one made reference by reference. What it takes:
+
+| `what` | The string's line | Its references |
+| --- | --- | --- |
+| `openings` | Along the walls picked (straight, running one way), through the place clicked | Each wall's doors, windows and openings hosted on it (`centre`, or `edge.start` and `edge.end`; a curtain wall embedded in it is one of them), the ends of its reference line (`wall.end.*`), the walls that meet it on its own base level and run another way (`wall.face.*`, `wall.centre` or `wall.line`), and on request every straight grid line that crosses its reference line. Where a wall that meets it covers an end (the end lies between that wall's finish faces, measured on the run's own line, or within 0.01 mm of one), the end is left out |
+| `walls` | Across the walls picked (straight, running one way) | Each wall's two faces, its centre line or its reference line; on request every straight grid line that runs with them between the first and the last |
+| `grid` | Across the grid line picked | It and every straight grid line that runs with it |
+
+The references are put in order along the line by where they meet it, exactly. Two within 0.01 mm of the first of a run of them are one place, where one is kept: a grid line before a wall, a wall before a wall's own end, an end before an opening, then the first by name. So the same model always gives the same string. A curved grid line is never in a linear string. Curved, stacked and curtain walls picked, and curved, stacked and free curtain walls that meet the run when the walls that meet are asked for, are refused in words, as are walls that do not run one way, a reference that cannot be found now, fewer than two places and more than 64.
+
 ## Commands and the read-only view
 
-The dimension commands are construct-api's `cloud::dimensions` ([construct-model's FORMAT.md](../construct-model/FORMAT.md) lists them): `dimension.create`, `dimension.reference.add`, `dimension.reference.remove`, `dimension.move`, `dimension.equal`, `dimension.equalize`, `dimension.style`, `dimension.override`, `dimension.delete`, `dimension.style.create`, `dimension.style.change` and `dimension.style.delete`, each one undo step. The server lists a view's dimensions with their values worked out, and the document's styles, at `GET /api/projects/{project}/models/{model}/views/{view}/dimensions`: read-only, as of the log's head.
+The dimension commands are construct-api's `cloud::dimensions` ([construct-model's FORMAT.md](../construct-model/FORMAT.md) lists them): `dimension.create`, `dimension.reference.add`, `dimension.reference.remove`, `dimension.move`, `dimension.equal`, `dimension.equalize`, `dimension.style`, `dimension.override`, `dimension.delete`, `dimension.style.create`, `dimension.style.change` and `dimension.style.delete`, each one undo step, and `dimension.auto` (above), one undo step too. The server lists a view's dimensions with their values worked out, and the document's styles, at `GET /api/projects/{project}/models/{model}/views/{view}/dimensions`: read-only, as of the log's head.
 
 The spot commands are construct-api's `cloud::spots`: `spot.create`, `spot.move`, `spot.level`, `spot.delete` and `spot.survey`, each one undo step. The server lists a view's spots with what each reads worked out, their warnings and the survey point at `GET /api/projects/{project}/models/{model}/views/{view}/spots`: read-only, as of the log's head.

@@ -517,36 +517,23 @@ fn ends_of(line: &Line) -> [Point; 2] {
     line.map(|[x, y]| Point::new(x, y))
 }
 
-/// The references along walls that run one way, as the module header says.
-async fn along_walls<T: Txn>(
+/// The walls that meet each run wall (one list per run wall, in order), with the two faces of each,
+/// which say which of a run wall's ends it covers.
+type Meeting = (BTreeMap<Id, [Locus; 2]>, Vec<Vec<Id>>);
+
+/// The walls that meet the run walls, as [`Meeting`] says.
+async fn meeting_faces<T: Txn>(
     run: &mut Run<'_, T>,
     world: &World,
-    args: &Args,
     walls: &[Picked],
-) -> Result<Result<Vec<Candidate>, String>, StoreError> {
-    let parts = (|| {
-        Ok::<_, String>((
-            openings_of(args.openings.as_deref())?,
-            meeting_of(args.meeting.as_deref())?,
-        ))
-    })();
-    let (openings, meeting) = match parts {
-        Ok(parts) => parts,
-        Err(refusal) => return Ok(Err(refusal)),
-    };
+) -> Result<Result<Meeting, String>, StoreError> {
     let ids: BTreeSet<Id> = walls.iter().map(|wall| wall.id.clone()).collect();
-    let mut candidates = Vec::new();
-    // The walls that meet each run wall, with their faces, which say which ends they cover.
     let mut faces: BTreeMap<Id, [Locus; 2]> = BTreeMap::new();
     let mut met_by: Vec<Vec<Id>> = Vec::with_capacity(walls.len());
     for wall in walls {
-        let met = if meeting.is_some() {
-            match meeting_walls(run, world, wall, &ids).await? {
-                Ok(met) => met,
-                Err(refusal) => return Ok(Err(refusal)),
-            }
-        } else {
-            Vec::new()
+        let met = match meeting_walls(run, world, wall, &ids).await? {
+            Ok(met) => met,
+            Err(refusal) => return Ok(Err(refusal)),
         };
         for id in &met {
             if faces.contains_key(id) {
@@ -565,6 +552,35 @@ async fn along_walls<T: Txn>(
         }
         met_by.push(met);
     }
+    Ok(Ok((faces, met_by)))
+}
+
+/// The references along walls that run one way, as the module header says.
+async fn along_walls<T: Txn>(
+    run: &mut Run<'_, T>,
+    world: &World,
+    args: &Args,
+    walls: &[Picked],
+) -> Result<Result<Vec<Candidate>, String>, StoreError> {
+    let parts = (|| {
+        Ok::<_, String>((
+            openings_of(args.openings.as_deref())?,
+            meeting_of(args.meeting.as_deref())?,
+        ))
+    })();
+    let (openings, meeting) = match parts {
+        Ok(parts) => parts,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let (faces, met_by) = if meeting.is_some() {
+        match meeting_faces(run, world, walls).await? {
+            Ok(found) => found,
+            Err(refusal) => return Ok(Err(refusal)),
+        }
+    } else {
+        (BTreeMap::new(), vec![Vec::new(); walls.len()])
+    };
+    let mut candidates = Vec::new();
     for (wall, met) in walls.iter().zip(&met_by) {
         let [start, end] = ends_of(&wall.line);
         for (edge, at) in [

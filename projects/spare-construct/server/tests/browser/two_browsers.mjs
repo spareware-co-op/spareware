@@ -13840,5 +13840,153 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   if (mismatched.length) console.log(`      bodies that differ on ${name}'s page: ${JSON.stringify(mismatched).slice(0, 2000)}`);
   check(mismatched.length === 0, `every body ${name}'s page built, after the spots, matches the server's`);
 }
+console.log('\n   Auto dimensions');
+// Covers: app/tools/annotate/auto-dimension.js crates/construct-dimensions/
+//   crates/construct-api/src/cloud/dimensions.rs crates/construct-api/src/cloud/dimensions/
+//   app/tools/architecture/dimension.js crates/construct-api/src/cloud/walls.rs
+//   crates/construct-regen/src/hosting.rs
+// Anna makes a level of her own (the auto deck, 40 m up, so its plan is clear ground whatever the
+// sections before drew), its plan, a wall 6 m long on it and a 900 mm door whose centre is 3 m
+// along it; both pages open that plan. She takes Auto Dimension from the Annotate tab's Dimension
+// panel, picks the wall and clicks an empty place: the server makes one string along the wall,
+// from its start through the door's centre to its end (3000 mm and 3000 mm, exactly), and both
+// pages draw it with the server's values. With the door's edges asked for in the tool's options,
+// the next string runs from the wall's start to each edge of the door and on to the wall's end.
+// Her two undos take the strings away in both pages.
+const adLevel = { level: 'AD-L', name: 'Auto deck', elevation: '40000 mm' };
+const adPlan = 'VP-ad';
+const adListed = async () => (await asAnna(`views/${adPlan}/dimensions`)).dimensions;
+const adTexts = (page, id) => page.locator(`#pv-canvas g.dim[data-dim="${id}"] text.dimt[data-segment]`).allTextContents();
+// Waits until the dimensions the page holds satisfy a test, written as the source of a function of
+// the list (it is read in the page).
+const adHeld = (page, source) =>
+  page.waitForFunction((test) => {
+    const held = window.spare.dimensions?.list;
+    // eslint-disable-next-line no-eval
+    return Array.isArray(held) && eval(test)(held);
+  }, source);
+// The first of `points` (model millimetres) where a press in the page's plan reaches what `wanted`
+// says: an element by its ID, or (null) nothing drawn at all.
+const adWhere = (page, wanted, points) =>
+  page.evaluate(
+    ([id, tries]) => {
+      const svg = document.querySelector('#pv-canvas svg');
+      for (const [x, y] of tries) {
+        const point = svg.createSVGPoint();
+        point.x = x;
+        point.y = y;
+        const at = point.matrixTransform(svg.getScreenCTM());
+        const hit = document.elementFromPoint(at.x, at.y);
+        if (!hit || !svg.contains(hit)) continue;
+        const element = hit.closest('g.element')?.dataset.id ?? null;
+        const drawn = hit.closest('g.element, g.datum, g.dim, g.spot-mark, g.auto-dim-pick');
+        if (id ? element === id : !drawn) return [x, y];
+      }
+      return null;
+    },
+    [wanted, points],
+  );
+
+for (const page of [anna, ben]) {
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => ACT.seltool());
+  await page.waitForFunction(() => S.tool === 'select');
+}
+await anna.evaluate((args) => window.spare.edit('level.create', args), adLevel);
+await until(() => asAnna('levels'), (all) => all.some((l) => l.id === adLevel.level), 'the auto deck level is made');
+await anna.evaluate(
+  ([view, level]) => window.spare.edit('view.create', { view, kind: 'floor_plan', name: 'Auto deck plan', level }),
+  [adPlan, adLevel.level],
+);
+await until(() => asAnna('views'), (all) => all.some((v) => v.id === adPlan), "the auto deck's plan is made");
+for (const page of [anna, ben]) {
+  await page.click(`#browser [data-act="stackview"]:has(span:text-is("Auto deck plan"))`);
+  await page.waitForFunction((view) => window.spare.openView === view && Array.isArray(window.spare.dimensions?.list), adPlan);
+}
+check((await adListed()).length === 0, 'the auto deck plan holds no dimensions to begin with');
+await anna.evaluate((level) => {
+  window.spare.edit('wall.draw', { element: 'W-ad', type: 'wall-concrete-200', level, start: ['2000', '4000'], end: ['8000', '4000'], height: '2700 mm' });
+}, adLevel.level);
+await anna.waitForFunction(() => window.spare.elements.get('W-ad')?.shape?.names?.some((name) => name.role === 'exterior'));
+// The door as the door tool places one: on the wall's exterior face, by the name the geometry gave
+// it, its near edge 2550 mm along the wall from its start, so its centre is 3000 mm along.
+await anna.evaluate(() => {
+  const face = window.spare.elements.get('W-ad').shape.names.find((name) => name.role === 'exterior').name;
+  const recipe = { owner: 'construct', schema: 1, op: 'door.single', op_version: 1, args: { width: 900, thickness: 200, height: 2100 } };
+  window.spare.edit('hosted.place', { element: 'D-ad', kind: 'door', host: 'W-ad', face, along: '2550 mm', up: '0 mm', recipe });
+});
+for (const page of [anna, ben]) await page.waitForSelector('#pv-canvas g.element[data-id="D-ad"]', { state: 'attached' });
+await anna.waitForFunction(() => window.spare.pending.length === 0);
+const adOnWall = await adWhere(anna, 'W-ad', [[3000, 4000], [7000, 4000], [3500, 4000], [6500, 4000], [2500, 4000], [7500, 4000]]);
+const adEmpty = [];
+for (const y of [2500, 1500, 6000, 7000, 1000, 8000]) {
+  const found = await adWhere(anna, null, [[5000, y], [4000, y], [6000, y], [3000, y], [7000, y]]);
+  if (found) adEmpty.push(found);
+}
+check(adOnWall !== null && adEmpty.length >= 2, `a press at ${JSON.stringify(adOnWall)} reaches Anna's wall, and ${JSON.stringify(adEmpty.slice(0, 2))} reach nothing drawn`);
+
+// The tool, from the Annotate tab's Dimension panel: the wall picked, then an empty place.
+await anna.locator('#ribbon [role="tab"]', { hasText: 'Annotate' }).click();
+await anna.locator('#ribbon [data-act="dtool"][data-a="architecture:auto-dim"]').first().click();
+await anna.waitForFunction(() => S.tool === 'auto-dim');
+await anna.waitForSelector('#pv-side select[data-key="auto-dim-what"]');
+check(
+  (await anna.locator('#pv-side select[data-key="auto-dim-what"]').inputValue()) === 'openings' &&
+    (await anna.locator('#pv-side select[data-key="auto-dim-openings"]').inputValue()) === 'centres',
+  "the tool's options begin with a wall's openings, by their centres",
+);
+await clickModel(anna, ...adOnWall);
+await anna.waitForSelector('#pv-canvas g.auto-dim-pick[data-pick="0"][data-element="W-ad"]');
+check((await anna.locator('#pv-side [data-auto-dim-picks] li').allTextContents()).join() === 'W-ad', "Anna picks her wall, and the tool's palette lists it");
+await clickModel(anna, ...adEmpty[0]);
+await adHeld(ben, '(l) => l.length === 1 && l[0].segments.length === 2');
+const [adFirst] = await adListed();
+check(
+  adFirst.layout.kind === 'horizontal' &&
+    adFirst.references.map((r) => `${r.feature} ${r.element}`).join(', ') === 'wall.end.start W-ad, centre D-ad, wall.end.end W-ad' &&
+    adFirst.segments.map((s) => s.text).join(', ') === '3000 mm, 3000 mm',
+  `the server makes one string along the wall: its start, the door's centre and its end, 3000 mm and 3000 mm (${adFirst.segments.map((s) => s.text).join(', ')})`,
+);
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  await page.waitForFunction((at) => document.querySelectorAll(at).length === 2, `#pv-canvas g.dim[data-dim="${adFirst.id}"] text.dimt[data-segment]`);
+  check((await adTexts(page, adFirst.id)).join() === adFirst.segments.map((s) => s.text).join(), `${name}'s plan draws the string with the server's values`);
+}
+check((await anna.locator('#pv-canvas g.auto-dim-pick').count()) === 0, 'the picks go once the string is asked for');
+await shot(anna, 'anna-auto-dimension');
+
+// The door's edges, asked for in the tool's options.
+await anna.locator('#pv-side select[data-key="auto-dim-openings"]').selectOption('edges');
+await anna.waitForFunction(() => window.spare.autoDimensions.openings === 'edges');
+await clickModel(anna, ...adOnWall);
+await anna.waitForSelector('#pv-canvas g.auto-dim-pick[data-pick="0"]');
+await clickModel(anna, ...adEmpty[1]);
+await adHeld(ben, '(l) => l.length === 2');
+const adEdges = (await adListed()).find((d) => d.id !== adFirst.id);
+check(
+  adEdges.references.map((r) => `${r.feature} ${r.element}`).join(', ') === 'wall.end.start W-ad, edge.start D-ad, edge.end D-ad, wall.end.end W-ad' &&
+    adEdges.segments.map((s) => s.text).join(', ') === '2550 mm, 900 mm, 2550 mm',
+  `with the edges asked for, the string runs from the wall's start to each edge of the door and on to its end (${adEdges.segments.map((s) => s.text).join(', ')})`,
+);
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  await page.waitForFunction((at) => document.querySelectorAll(at).length === 3, `#pv-canvas g.dim[data-dim="${adEdges.id}"] text.dimt[data-segment]`);
+  check((await adTexts(page, adEdges.id)).join() === adEdges.segments.map((s) => s.text).join(), `${name}'s plan draws the second string with the server's values`);
+}
+
+// Each string is one step: two undos take them away, in both pages and the server.
+await anna.keyboard.press('Escape');
+await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
+await adHeld(ben, `(l) => l.length === 1 && l[0].id === "${adFirst.id}"`);
+await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
+await adHeld(ben, '(l) => l.length === 0');
+await adHeld(anna, '(l) => l.length === 0');
+check((await adListed()).length === 0, "Anna's two undos take both strings away, in the server and both pages");
+for (const page of [anna, ben]) await page.waitForFunction(() => !document.querySelector('#pv-canvas g.dim[data-kind="dimension"]'));
+pass('neither page draws a string any more');
+await anna.evaluate(() => ACT.seltool());
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  const mismatched = await page.evaluate(() => window.spare.mismatches);
+  if (mismatched.length) console.log(`      bodies that differ on ${name}'s page: ${JSON.stringify(mismatched).slice(0, 2000)}`);
+  check(mismatched.length === 0, `every body ${name}'s page built, after the auto dimensions, matches the server's`);
+}
 await browser.close();
 console.log('\nThe browser checks passed.');

@@ -126,13 +126,15 @@ async fn moved_record<T: Txn>(
     by: [i64; 2],
 ) -> Result<Result<(Element, Option<crate::cloud::hosting::Host>), String>, StoreError> {
     match feature {
-        Feature::WallFace(_) | Feature::WallLine | Feature::WallCentre => Ok(if wall_plan::is_layered(&record.recipe) {
-            moved_line(record, by).map(|after| (after, None))
-        } else if record.recipe.owner == "construct" && record.recipe.op == HOST_OP {
-            moved_box(record, by).map(|after| (after, None))
-        } else {
-            Err("it is not a wall that moves".to_owned())
-        }),
+        Feature::WallFace(_) | Feature::WallLine | Feature::WallCentre => {
+            Ok(if wall_plan::is_layered(&record.recipe) {
+                moved_line(record, by).map(|after| (after, None))
+            } else if record.recipe.owner == "construct" && record.recipe.op == HOST_OP {
+                moved_box(record, by).map(|after| (after, None))
+            } else {
+                Err("it is not a wall that moves".to_owned())
+            })
+        }
         Feature::GridLine => {
             let all: Vec<&Element> = world.all.values().map(|(_, r)| r).collect();
             let mut datums = match Datums::from_records(all.iter().copied()) {
