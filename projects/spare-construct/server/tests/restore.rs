@@ -796,15 +796,27 @@ where
     Fresh: std::future::Future<Output = (K, F)>,
 {
     let made = made().await;
+    rows_written_beside_a_restore(&made, &mut fresh).await;
+    files_written_beside_a_restore(&made, &mut fresh).await;
+}
+
+/// Rows written beside a restore, as [`writes_beside_a_restore`] says.
+async fn rows_written_beside_a_restore<K, F, Fresh>(
+    made: &Made,
+    fresh: &mut impl FnMut(&'static str) -> Fresh,
+) where
+    K: Kv,
+    F: FileStore,
+    Fresh: std::future::Future<Output = (K, F)>,
+{
     let (last_file, first_commit) = (FILES - 1, FILES);
-    let other_file = vec![9; made.files["files/03"].len()];
     let other_row = bytes(9, 9, 64);
 
     // A row the restore is still to write, written with other bytes: its batch stops the restore,
     // having written nothing, and no later batch lands. Run again, the restore refuses the store.
     let (kv, files) = fresh("other-bytes").await;
     let beside = row_beside(&kv, naming(2), Some(b"files/09"));
-    let done = restore_beside(&kv, &files, &made, last_file, beside).await;
+    let done = restore_beside(&kv, &files, made, last_file, beside).await;
     assert!(
         changed(
             &done,
@@ -839,16 +851,16 @@ where
     // One written with the backup's own bytes is left as it is, and the restore finishes.
     let (kv, files) = fresh("same-bytes").await;
     let beside = row_beside(&kv, naming(2), Some(b"files/02"));
-    restore_beside(&kv, &files, &made, last_file, beside)
+    restore_beside(&kv, &files, made, last_file, beside)
         .await
         .unwrap();
-    check_whole(&kv, &files, &made).await;
+    check_whole(&kv, &files, made).await;
 
     // One written after its batch read the store makes that batch's commit conflict: nothing of
     // the batch lands.
     let (kv, files) = fresh("under-a-batch").await;
     let beside = row_beside(&kv, part(0, 7), Some(other_row.as_slice()));
-    let done = restore_beside(&kv, &files, &made, first_commit, beside).await;
+    let done = restore_beside(&kv, &files, made, first_commit, beside).await;
     assert_eq!(done, Err(StoreError::Conflict));
     assert_eq!(value_of(&kv, &part(0, 7)).await, Some(other_row.clone()));
     assert_eq!(value_of(&kv, &part(0, 0)).await, None, "the batch landed");
@@ -856,7 +868,7 @@ where
     // A row the backup does not hold, added: kept, and the restore is not done.
     let (kv, files) = fresh("added").await;
     let beside = row_beside(&kv, scope().head(), Some(b"7"));
-    let done = restore_beside(&kv, &files, &made, last_file, beside).await;
+    let done = restore_beside(&kv, &files, made, last_file, beside).await;
     assert!(
         changed(
             &done,
@@ -869,7 +881,7 @@ where
     // A row changed to other bytes after its batch landed: kept, and the restore is not done.
     let (kv, files) = fresh("changed").await;
     let beside = row_beside(&kv, part(0, 7), Some(other_row.as_slice()));
-    let done = restore_beside(&kv, &files, &made, first_commit + 1, beside).await;
+    let done = restore_beside(&kv, &files, made, first_commit + 1, beside).await;
     assert!(
         changed(
             &done,
@@ -882,17 +894,30 @@ where
     // A row taken away after its batch landed: the restore is not done.
     let (kv, files) = fresh("taken").await;
     let beside = row_beside(&kv, part(0, 7), None);
-    let done = restore_beside(&kv, &files, &made, first_commit + 1, beside).await;
+    let done = restore_beside(&kv, &files, made, first_commit + 1, beside).await;
     assert!(
         changed(&done, "lacks the key p:restore/r/00/007"),
         "{done:?}"
     );
+}
+
+/// Files written beside a restore, as [`writes_beside_a_restore`] says.
+async fn files_written_beside_a_restore<K, F, Fresh>(
+    made: &Made,
+    fresh: &mut impl FnMut(&'static str) -> Fresh,
+) where
+    K: Kv,
+    F: FileStore,
+    Fresh: std::future::Future<Output = (K, F)>,
+{
+    let first_commit = FILES;
+    let other_file = vec![9; made.files["files/03"].len()];
 
     // A file the restore is still to put, put with other bytes: read just before its put, it stops
     // the restore, kept, and no row is written.
     let (kv, files) = fresh("file-before-its-put").await;
     let beside = file_beside(&files, "files/03", &other_file);
-    let done = restore_beside(&kv, &files, &made, 2, beside).await;
+    let done = restore_beside(&kv, &files, made, 2, beside).await;
     assert!(
         changed(
             &done,
@@ -908,13 +933,13 @@ where
     // One put with the backup's own bytes is left as it is, and the restore finishes.
     let (kv, files) = fresh("file-same-bytes").await;
     let beside = file_beside(&files, "files/03", &made.files["files/03"]);
-    restore_beside(&kv, &files, &made, 2, beside).await.unwrap();
-    check_whole(&kv, &files, &made).await;
+    restore_beside(&kv, &files, made, 2, beside).await.unwrap();
+    check_whole(&kv, &files, made).await;
 
     // A file put with other bytes after the restore put it: kept, and the restore is not done.
     let (kv, files) = fresh("file").await;
     let beside = file_beside(&files, "files/03", &other_file);
-    let done = restore_beside(&kv, &files, &made, first_commit, beside).await;
+    let done = restore_beside(&kv, &files, made, first_commit, beside).await;
     assert!(
         changed(
             &done,
@@ -927,7 +952,7 @@ where
     // A file the backup does not hold, added: kept, and the restore is not done.
     let (kv, files) = fresh("file-added").await;
     let beside = file_beside(&files, "files/99", b"new");
-    let done = restore_beside(&kv, &files, &made, first_commit, beside).await;
+    let done = restore_beside(&kv, &files, made, first_commit, beside).await;
     assert!(
         changed(&done, "holds the file files/99, which the backup does not"),
         "{done:?}"
@@ -944,7 +969,7 @@ where
     let beside: BoxFuture<'static, ()> = Box::pin(async move {
         *lost.lock().unwrap() = Some("files/03".to_owned());
     });
-    let done = restore_beside(&kv, &losing, &made, first_commit, beside).await;
+    let done = restore_beside(&kv, &losing, made, first_commit, beside).await;
     assert!(changed(&done, "lacks the file files/03"), "{done:?}");
 }
 
