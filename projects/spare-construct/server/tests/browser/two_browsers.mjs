@@ -2649,6 +2649,49 @@ const dimLines = '#pv-canvas g.dim[data-kind="dimension"]';
 const dimText = `${dimLines} text.dimt[data-segment]`;
 const dimListing = async () => (await asAnna(`views/${dimView}/dimensions`)).dimensions;
 const dimWallsBefore = await wallsOf(anna);
+// Anna's two walls are the ones her page's two wall.draw edits name. Her page's socket is listened
+// to from here: each wall.draw it sends is noted, with what the server says of it (its
+// acknowledgement, or the words it turned it back with) and the entry it comes back as. A wait for
+// "two walls her page did not hold before" timed out once on a fast runner and said nothing of why
+// (#1530): this one waits for the walls her edits made, and a wait that times out says where each
+// stands. Of the walls her page did not hold before, each page must then hold her two and no other.
+await anna.evaluate(() => {
+  const draws = new Map();
+  const sockets = [];
+  const hear = (event) => {
+    const message = JSON.parse(event.data);
+    const draw = draws.get(message.t === 'entry' ? message.entry.counter : message.counter);
+    if (!draw || (message.t === 'entry' && message.entry.client !== window.spare.client)) return;
+    if (message.t === 'ack') draw.ack = message.seq;
+    else if (message.t === 'rejected') draw.refused = message.reason;
+    else if (message.t === 'entry') {
+      draw.entry = message.entry.seq;
+      if (message.entry.failed) draw.refused = message.entry.failed;
+      draw.record = message.entry.changes.find((change) => change.piece === draw.element)?.after;
+    }
+  };
+  const send = WebSocket.prototype.send;
+  WebSocket.prototype.send = function (data) {
+    const message = JSON.parse(data);
+    if (message.t === 'op' && message.cmd === 'wall.draw') {
+      const draw = draws.get(message.counter) ?? { counter: message.counter, element: message.args.element, sent: 0 };
+      draw.sent += 1;
+      draws.set(message.counter, draw);
+    }
+    if (!sockets.includes(this)) {
+      sockets.push(this);
+      this.addEventListener('message', hear);
+    }
+    return send.call(this, data);
+  };
+  window.dimDraws = {
+    draws,
+    done: () => {
+      WebSocket.prototype.send = send;
+      for (const socket of sockets) socket.removeEventListener('message', hear);
+    },
+  };
+});
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
 await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
 for (const x of [7000, 11000]) {
@@ -2658,19 +2701,89 @@ for (const x of [7000, 11000]) {
   await anna.mouse.click(to.x, to.y);
 }
 await anna.keyboard.press('Escape');
-const dimNewWalls = (before) =>
-  [...window.spare.elements.values()]
-    .filter((p) => p.el.recipe.op === 'wall.layered' && !before.includes(p.el.id) && p.fill?.recipe?.args?.layers)
-    .map((p) => [p.el.id, Number(p.el.recipe.args.start[0].split(':').pop()) / 6400]);
-await anna.waitForFunction((before) => {
-  const found = [...window.spare.elements.values()].filter((p) => p.el.recipe.op === 'wall.layered' && !before.includes(p.el.id) && p.fill?.recipe?.args?.layers);
-  return found.length === 2;
-}, dimWallsBefore);
-await ben.waitForFunction((before) => {
-  const found = [...window.spare.elements.values()].filter((p) => p.el.recipe.op === 'wall.layered' && !before.includes(p.el.id) && p.fill?.recipe?.args?.layers);
-  return found.length === 2;
-}, dimWallsBefore);
-const [dimWallA, dimWallB] = (await anna.evaluate(dimNewWalls, dimWallsBefore)).sort((a, b) => a[1] - b[1]).map((found) => found[0]);
+// Where each of Anna's walls stands on a page whose wait timed out. On her page: each wall.draw
+// edit it made, whether it was sent (one made while the page was not connected waits in
+// window.spare.pending and never reaches the socket), what the server said of it (the
+// acknowledgement of a resend carries the page's latest seq, not the edit's own) and the entry it
+// came back as. On either page: whether it holds the wall, filled with its layers, what it asked
+// the server for of it (window.spare.asking keeps each answer's status once it has come, so an ask
+// still on its way is "not answered"), and any other wall it holds that was not there before.
+const dimStanding = ({ ids, before }) => {
+  const said = (what, path) => {
+    const answers = window.spare.asking.filter((asked) => asked.path === path).map((asked) => asked.status);
+    return answers.length ? `${what} answered ${answers.join(', ')}` : `${what} not answered`;
+  };
+  const filled = (piece) =>
+    piece.fill?.recipe?.args?.layers ? 'filled with layers' : `not filled with layers${piece.fill?.failed ? ` (${piece.fill.failed.code}: ${piece.fill.failed.message})` : ''}`;
+  const mine = Boolean(window.dimDraws);
+  const draws = mine ? [...window.dimDraws.draws.values()] : ids.map((element) => ({ element }));
+  if (mine) {
+    for (const edit of window.spare.pending) {
+      if (edit.cmd === 'wall.draw' && !window.dimDraws.draws.has(edit.counter)) draws.push({ counter: edit.counter, element: edit.args.element, sent: 0 });
+    }
+  }
+  const words = draws.map((draw) => {
+    const parts = [];
+    if (mine) {
+      parts.push(draw.sent === 0 ? 'not sent' : draw.sent > 1 ? `sent ${draw.sent} times` : 'sent');
+      if (window.spare.pending.some((edit) => edit.counter === draw.counter)) parts.push('still pending on the page');
+      if (draw.sent) parts.push(draw.ack ? (draw.sent > 1 ? `acknowledged (latest seq ${draw.ack})` : `acknowledged as #${draw.ack}`) : 'not acknowledged');
+      if (draw.refused) parts.push(`turned back: ${draw.refused}`);
+      else if (draw.entry) parts.push(`its entry #${draw.entry} came`, said('its record', `record/${draw.record}`));
+      else if (draw.sent) parts.push('no entry came');
+    }
+    const piece = window.spare.elements.get(draw.element);
+    parts.push(piece ? 'held on the page' : 'not held on the page', said('its filling', `filled/${draw.element}`));
+    if (piece) parts.push(filled(piece));
+    return `${draw.element}: ${parts.join(', ')}`;
+  });
+  const others = [...window.spare.elements.values()]
+    .filter((piece) => piece.el.recipe.op === 'wall.layered' && !before.includes(piece.el.id) && !draws.some((draw) => draw.element === piece.el.id))
+    .map((piece) => `${piece.el.id} (${filled(piece)})`);
+  const whose = mine ? `Anna's page made ${draws.length} wall.draw ${draws.length === 1 ? 'edit' : 'edits'}` : "Ben's page";
+  const held = others.length ? `. Other walls it holds that were not there before: ${others.join(', ')}` : '';
+  return `${words.length ? `${whose}: ${words.join('; ')}` : whose}${held}`;
+};
+const dimWhereNot = 'where the walls stand could not be read';
+await anna
+  .waitForFunction(() => {
+    const ids = new Set([...window.dimDraws.draws.values()].map((draw) => draw.element));
+    return ids.size === 2 && [...ids].every((id) => window.spare.elements.get(id)?.el.recipe.op === 'wall.layered' && Boolean(window.spare.elements.get(id).fill?.recipe?.args?.layers));
+  })
+  .catch(async (error) => {
+    const standing = await anna.evaluate(dimStanding, { ids: [], before: dimWallsBefore }).catch(() => dimWhereNot);
+    throw new Error(`FAILED: Anna's page does not hold her two walls, filled with their layers (${error.message.split('\n')[0]}). ${standing}`);
+  });
+const dimIds = await anna.evaluate(() => [...new Set([...window.dimDraws.draws.values()].map((draw) => draw.element))]);
+await ben
+  .waitForFunction((ids) => ids.every((id) => window.spare.elements.get(id)?.el.recipe.op === 'wall.layered' && Boolean(window.spare.elements.get(id).fill?.recipe?.args?.layers)), dimIds)
+  .catch(async (error) => {
+    const standing = await ben.evaluate(dimStanding, { ids: dimIds, before: dimWallsBefore }).catch(() => dimWhereNot);
+    throw new Error(`FAILED: Ben's page does not hold Anna's two walls, filled with their layers (${error.message.split('\n')[0]}). ${standing}`);
+  });
+await anna.evaluate(() => window.dimDraws.done());
+// Of the walls Anna's page did not hold before, each page holds her two and no other: a wall that
+// came to a page late, or one more drawn, is named here (the wait for "two new walls" it replaces
+// timed out on one).
+for (const [page, whose] of [
+  [anna, "Anna's page"],
+  [ben, "Ben's page"],
+]) {
+  const others = await page.evaluate(
+    ({ ids, before }) =>
+      [...window.spare.elements.values()].filter((piece) => piece.el.recipe.op === 'wall.layered' && !before.includes(piece.el.id) && !ids.includes(piece.el.id)).map((piece) => piece.el.id),
+    { ids: dimIds, before: dimWallsBefore },
+  );
+  if (others.length) {
+    const standing = await page.evaluate(dimStanding, { ids: dimIds, before: dimWallsBefore }).catch(() => dimWhereNot);
+    throw new Error(`FAILED: ${whose} holds, besides Anna's two walls, ${others.length === 1 ? 'a wall' : 'walls'} it did not hold before: ${others.join(', ')}. ${standing}`);
+  }
+}
+const [dimWallA, dimWallB] = (
+  await anna.evaluate((ids) => ids.map((id) => [id, Number(window.spare.elements.get(id).el.recipe.args.start[0].split(':').pop()) / 6400]), dimIds)
+)
+  .sort((a, b) => a[1] - b[1])
+  .map((found) => found[0]);
 pass("Anna draws two vertical walls, 4000 mm apart, and both browsers have them");
 
 // The tool: picking a wall by the side nearer the click; the palette lists what is picked.
@@ -13357,5 +13470,375 @@ try {
   await anna.unroute('**/curtain-types', sgHoldCurtains);
 }
 await sgOpenModel('arch-model');
+
+console.log('\n   Spot levels and coordinates');
+// Covers: app/tools/annotate/spot.js server/src/spots.rs crates/construct-dimensions/
+//   crates/construct-api/src/cloud/spots.rs app/tools/views/sectionview.js app/tools/project/views.js
+//   crates/construct-views/ crates/construct-api/src/cloud/views.rs crates/construct-slabs/
+//   crates/construct-api/src/cloud/floors.rs crates/construct-api/src/cloud/levels.rs
+// Anna makes a level of her own (the spot deck, 30 m up, so its plan is clear ground whatever the
+// sections before drew), its plan, and a floor on it; both pages open that plan. With the Spot
+// Elevation tool she clicks the floor: the server lists the spot at her point, reading the floor's
+// top from the project datum (+30000 mm, exactly), and the words beside the mark in both pages are
+// the server's. She picks it and has it read from the spot deck instead (0 mm), moves it by its
+// typed point, and a point off the floor is refused in the server's words. She deletes the floor:
+// both pages say, in the server's words, that the spot has no host, and her undo brings the value
+// back. With the Spot Coordinate tool she clicks the floor: north and east read from the model's
+// origin until she sets the survey point in the tool's options, and then from it. With the floor
+// deleted again the coordinate keeps its north and east, and both pages and her palette write the
+// server's warning with them; her undo puts the floor back. She makes a
+// section across the floor and both pages open it: with the spot elevation armed from the Annotate
+// tab she places one by the floor and a place across the drawing, the server stands it on the
+// floor's top behind that place, and both pages draw it (on a server with the geometry kernel, on
+// the floor the server's drawing cuts). With the floor deleted under it, both pages still draw it at
+// its place across with the server's warning, and a press picks it for Delete; her undos put it and
+// the floor back, and one more takes it away in both. Delete removes the plan's spot elevation, and
+// her undo puts it back. A first listing answered before an edit reaches the page is asked again
+// (Ben's first ask is held while Anna lifts the floor). Ben only watches, so no claim of his is in
+// her way.
+const slLevel = { level: 'SL-L', name: 'Spot deck', elevation: '30000 mm' };
+const slPlan = 'VP-sl';
+const slSection = 'VS-sl';
+const slLeaf = (name) => `#browser [data-act="stackview"]:has(span:text-is("${name}"))`;
+const slListed = (view) => asAnna(`views/${view}/spots`);
+// A stored length, `length:q0:<steps>`, in steps.
+const slSteps = (text) => Number(String(text).split(':').pop());
+// Waits until the spots the page holds satisfy a test, written as the source of a function of the
+// listing (it is read in the page).
+const slHeld = (page, source) =>
+  page.waitForFunction((test) => {
+    const held = window.spare.spots?.listing;
+    // eslint-disable-next-line no-eval
+    return Boolean(held) && eval(test)(held);
+  }, source);
+const slWords = (page, id) => page.locator(`#pv-canvas g.spot-mark[data-spot="${id}"] text[data-spot-words]`).allTextContents();
+const slLeave = async (page) => {
+  await page.evaluate(() => ACT.seltool());
+  await page.waitForFunction(() => S.tool === 'select');
+};
+// A point of the floor, in the model, where a press reaches the floor itself (a grid or a mark
+// drawn over it would take the press): the first of a few, tried through the page's own drawing.
+const slOnFloor = (page, floor) =>
+  page.evaluate((id) => {
+    const svg = document.querySelector('#pv-canvas svg');
+    for (const y of [3500, 3000, 4000, 2500, 4500]) {
+      for (const x of [4000, 3000, 5000, 2500, 5500]) {
+        const point = svg.createSVGPoint();
+        point.x = x;
+        point.y = y;
+        const at = point.matrixTransform(svg.getScreenCTM());
+        if (document.elementFromPoint(at.x, at.y)?.closest('g.element')?.dataset.id === id) return [x, y];
+      }
+    }
+    return null;
+  }, floor);
+
+// Each page back on the Architecture ribbon, whatever plan it shows.
+for (const page of [anna, ben]) {
+  await page.keyboard.press('Escape');
+  await page.click('#b-disc');
+  await page.click('#disc-menu [data-a="architecture"]');
+  await page.waitForSelector('#pv-canvas svg');
+}
+await anna.evaluate((args) => window.spare.edit('level.create', args), slLevel);
+await until(() => asAnna('levels'), (all) => all.some((l) => l.id === slLevel.level), 'the spot deck level is made');
+await anna.evaluate(
+  ([view, level]) => window.spare.edit('view.create', { view, kind: 'floor_plan', name: 'Spot deck plan', level }),
+  [slPlan, slLevel.level],
+);
+await until(() => asAnna('views'), (all) => all.some((v) => v.id === slPlan), "the spot deck's plan is made");
+for (const page of [anna, ben]) {
+  await page.click(slLeaf('Spot deck plan'));
+  await page.waitForFunction((view) => window.spare.openView === view && window.spare.spots?.listing && window.spare.spots.wanted.endsWith(`/${view}`), slPlan);
+}
+check((await slListed(slPlan)).spots.length === 0, 'the spot deck plan holds no spots to begin with');
+await anna.evaluate((level) => {
+  const at = (id, x, y) => ({ id, at: [`${x}`, `${y}`] });
+  const corners = [at('a', 2000, 2000), at('b', 6000, 2000), at('c', 6000, 5000), at('d', 2000, 5000)];
+  window.spare.edit('floor.create', { element: 'F-sl', type: 'floor-concrete-200', level, boundary: { outer: corners } });
+}, slLevel.level);
+for (const page of [anna, ben]) await page.waitForSelector('#pv-canvas g.element[data-id="F-sl"] .body');
+await anna.waitForFunction(() => window.spare.pending.length === 0);
+const slAt = await slOnFloor(anna, 'F-sl');
+check(slAt !== null, `a press at ${JSON.stringify(slAt)} in Anna's plan reaches her floor`);
+
+// The Spot Elevation tool: a click on the floor.
+await anna.locator('#ribbon [role="tab"]', { hasText: 'Annotate' }).click();
+await anna.locator('#ribbon [data-act="dtool"][data-a="architecture:spot-elevation"]').first().click();
+await anna.waitForFunction(() => S.tool === 'spot-elevation');
+await anna.waitForSelector('#pv-side select[data-key="spot-new-level"]');
+await clickModel(anna, ...slAt);
+await slHeld(ben, '(l) => l.spots.length === 1 && l.spots[0].text.length === 1');
+const slFirst = (await slListed(slPlan)).spots[0];
+check(
+  slFirst.kind === 'elevation' && slFirst.host === 'F-sl' && slFirst.level === null && slSteps(slFirst.at.x) === slAt[0] * 6400 && slSteps(slFirst.at.y) === slAt[1] * 6400,
+  "Anna's spot elevation stands on her floor at the point she clicked, read from the project datum, in the server's list",
+);
+check(
+  slSteps(slFirst.height) === 30000 * 6400 && slFirst.text.join() === '+30000 mm' && slFirst.exact,
+  `the server reads the floor's top there, exactly: ${slFirst.text}`,
+);
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  await page.waitForSelector(`#pv-canvas g.spot-mark[data-spot="${slFirst.id}"] text[data-spot-words="value"]`);
+  check((await slWords(page, slFirst.id)).join() === slFirst.text.join(), `the words beside the mark in ${name}'s plan are the server's`);
+}
+await shot(anna, 'anna-spot-elevation');
+
+// Picked, it reads from the spot deck; it moves by its typed point; a point off the floor is refused.
+await slLeave(anna);
+await clickModel(anna, ...slAt);
+await anna.waitForFunction((id) => S.sel === id, slFirst.id);
+await anna.waitForSelector(`#pv-side [data-spot="${slFirst.id}"]`);
+await anna.locator(`#pv-side select[data-key="spot-level:${slFirst.id}"]`).selectOption(slLevel.level);
+await slHeld(ben, `(l) => l.spots[0].level === "${slLevel.level}"`);
+const slFromDeck = (await slListed(slPlan)).spots[0];
+check(
+  slFromDeck.text.join() === '0 mm' && slSteps(slFromDeck.height) === 30000 * 6400,
+  `read from the spot deck, the server shows ${slFromDeck.text}: the same floor top, from another zero`,
+);
+for (const page of [anna, ben]) {
+  await page.waitForFunction(([at, text]) => [...document.querySelectorAll(at)].map((t) => t.textContent).join() === text, [`#pv-canvas g.spot-mark[data-spot="${slFirst.id}"] text[data-spot-words="value"]`, slFromDeck.text.join()]);
+}
+pass('both plans write the new words beside the mark');
+const slTo = [slAt[0] === 4000 ? 3000 : 4000, slAt[1]];
+await anna.locator('#pv-side input[data-key="spot-at:x"]').fill(`${slTo[0]} mm`);
+await anna.locator('#pv-side input[data-key="spot-at:x"]').press('Enter');
+await slHeld(ben, `(l) => l.spots[0].at.x.endsWith(":${slTo[0] * 6400}")`);
+check(slSteps((await slListed(slPlan)).spots[0].at.x) === slTo[0] * 6400, `Anna moves it by its typed point to x ${slTo[0]} mm, and Ben's page and the server have it there`);
+await anna.locator('#pv-side input[data-key="spot-at:x"]').fill('9000 mm');
+await anna.locator('#pv-side input[data-key="spot-at:x"]').press('Enter');
+await anna.waitForSelector(`#pv-side [data-problem="spot:${slFirst.id}"]`);
+check(
+  (await anna.locator(`#pv-side [data-problem="spot:${slFirst.id}"]`).textContent()).includes('over no part of F-sl'),
+  'a point off the floor is refused, in the server\'s words',
+);
+check(slSteps((await slListed(slPlan)).spots[0].at.x) === slTo[0] * 6400, 'and the spot stays where it was');
+await anna.evaluate(() => select(null));
+
+// A first listing worked out before an edit lands: Ben opens a second plan of the spot deck and comes
+// back, and his page's first ask for the plan's spots is answered as the server has them then, but
+// handed to his page only after Anna's move of the floor 300 mm up has reached it. An entry that comes
+// before the first listing has the page ask again, so it shows the spot on the moved floor
+// (+300 mm from the spot deck), not the answer from before. Her undo lowers the floor again.
+await anna.evaluate(
+  ([view, level]) => window.spare.edit('view.create', { view, kind: 'floor_plan', name: 'Spot deck plan two', level }),
+  ['VP-sl2', slLevel.level],
+);
+await until(() => asAnna('views'), (all) => all.some((v) => v.id === 'VP-sl2'), 'a second plan of the spot deck is made');
+await ben.click(slLeaf('Spot deck plan two'));
+await ben.waitForFunction((view) => window.spare.openView === view && window.spare.spots?.listing && window.spare.spots.wanted.endsWith(`/${view}`), 'VP-sl2');
+let slLetGo = () => {};
+const slGate = new Promise((resolve) => {
+  slLetGo = resolve;
+});
+let slAnswered = () => {};
+const slFirstAnswer = new Promise((resolve) => {
+  slAnswered = resolve;
+});
+let slAsked = false;
+const slHoldFirst = async (route) => {
+  if (slAsked) {
+    await route.continue();
+    return;
+  }
+  slAsked = true;
+  const response = await route.fetch();
+  slAnswered();
+  await slGate;
+  await route.fulfill({ response });
+};
+await ben.route(`**/views/${slPlan}/spots`, slHoldFirst);
+try {
+  await ben.click(slLeaf('Spot deck plan'));
+  await slFirstAnswer;
+  check(await ben.evaluate((view) => window.spare.openView === view && window.spare.spots.listing === null, slPlan), "Ben's page waits for its first listing of the plan, which the server has answered");
+  const slLow = await anna.evaluate(() => window.spare.elements.get('F-sl').el.placement);
+  await anna.evaluate((p) => window.spare.edit('element.move', { element: 'F-sl', placement: { x: p.x, y: p.y, z: p.z + 300 } }), slLow);
+  await ben.waitForFunction((z) => window.spare.elements.get('F-sl')?.el.placement.z === z, slLow.z + 300);
+  slLetGo();
+  await slHeld(ben, '(l) => l.spots[0].text.join() === "+300 mm"');
+  check((await slListed(slPlan)).spots[0].text.join() === '+300 mm', 'the server reads the spot on the floor moved 300 mm up: +300 mm');
+  await ben.waitForFunction(([at, text]) => [...document.querySelectorAll(at)].map((t) => t.textContent).join() === text, [`#pv-canvas g.spot-mark[data-spot="${slFirst.id}"] text[data-spot-words="value"]`, '+300 mm']);
+  pass("Ben's page asks again for an entry that came before its first listing, and writes the moved floor's +300 mm");
+} finally {
+  slLetGo();
+  await ben.unroute(`**/views/${slPlan}/spots`, slHoldFirst);
+}
+await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
+await slHeld(ben, '(l) => l.spots[0].text.join() === "0 mm"');
+pass("Anna's undo lowers the floor, and Ben's page shows 0 mm again");
+
+// The floor deleted: no number, the server's words; Anna's undo brings the value back.
+await anna.evaluate(() => window.spare.edit('element.delete', { element: 'F-sl' }));
+await slHeld(ben, '(l) => l.spots[0].text.length === 0');
+const slGone = (await slListed(slPlan)).spots[0];
+check(slGone.warnings[0]?.kind === 'spot.host_missing' && slGone.warnings[0].elements.join() === `${slFirst.id},F-sl`, 'with its floor deleted, the server lists the spot with a warning naming it and the floor, and no value');
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  await page.waitForSelector(`#pv-canvas g.spot-mark[data-spot="${slFirst.id}"] text[data-spot-words="warning"]`);
+  check((await slWords(page, slFirst.id)).join() === `! ${slGone.warnings[0].words}`, `${name}'s plan writes the server's warning beside the mark, not a number`);
+}
+await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
+await slHeld(ben, '(l) => l.spots[0].text.join() === "0 mm"');
+pass("Anna's undo puts the floor back, and both pages show the spot's value again");
+
+// The Spot Coordinate tool: north and east from the model's origin, then from the survey point.
+await anna.locator('#ribbon [role="tab"]', { hasText: 'Annotate' }).click();
+await anna.locator('#ribbon [data-act="dtool"][data-a="architecture:spot-coordinate"]').first().click();
+await anna.waitForFunction(() => S.tool === 'spot-coordinate');
+await anna.waitForSelector('#pv-side [data-spot-survey-unset]');
+for (const page of [anna, ben]) await page.waitForSelector('#pv-canvas g.element[data-id="F-sl"] .body');
+const slAt2 = await slOnFloor(anna, 'F-sl');
+check(slAt2 !== null, `a press at ${JSON.stringify(slAt2)} reaches the floor, which the undo put back`);
+await clickModel(anna, ...slAt2);
+await slHeld(ben, '(l) => l.spots.some((s) => s.kind === "coordinate" && s.text.length === 2)');
+const slCoordinate = (await slListed(slPlan)).spots.find((s) => s.kind === 'coordinate');
+check(
+  slCoordinate.text.join() === `N ${slAt2[1]} mm,E ${slAt2[0]} mm` && !(await slListed(slPlan)).survey.set,
+  `with no survey point set, the spot coordinate reads from the model's origin: ${slCoordinate.text}`,
+);
+await slHeld(anna, '(l) => l.spots.some((s) => s.kind === "coordinate" && s.text.length === 2)');
+await anna.locator('#pv-side input[data-spot-survey="north"]').fill('1000000 mm');
+await anna.locator('#pv-side input[data-spot-survey="east"]').fill('500000 mm');
+await anna.click('#pv-side [data-act="stackspotsurvey"]');
+await slHeld(ben, '(l) => l.survey.set');
+const slSurveyed = `N ${1000000 + slAt2[1]} mm,E ${500000 + slAt2[0]} mm`;
+await slHeld(ben, `(l) => l.spots.find((s) => s.kind === "coordinate").text.join() === "${slSurveyed}"`);
+check((await slListed(slPlan)).spots.find((s) => s.kind === 'coordinate').text.join() === slSurveyed, `the survey point set, the server reads it from there: ${slSurveyed}`);
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  await page.waitForFunction(([at, text]) => [...document.querySelectorAll(at)].map((t) => t.textContent).join() === text, [`#pv-canvas g.spot-mark[data-spot="${slCoordinate.id}"] text[data-spot-words="value"]`, slSurveyed]);
+  pass(`${name}'s plan writes the new north and east beside the mark`);
+}
+await shot(ben, 'ben-spot-coordinate');
+await slLeave(anna);
+
+// The floor deleted again, now that a spot coordinate stands on it too: the coordinate keeps its
+// north and east, which its point in plan still gives, and both pages write the server's warning
+// under them beside its mark, as Anna's palette does when she picks it. Her undo puts the floor back.
+await anna.evaluate(() => window.spare.edit('element.delete', { element: 'F-sl' }));
+await slHeld(ben, '(l) => l.spots.every((s) => s.warnings.length === 1)');
+const slOrphan = (await slListed(slPlan)).spots.find((s) => s.kind === 'coordinate');
+check(
+  slOrphan.text.join() === slSurveyed && slOrphan.warnings[0].kind === 'spot.host_missing',
+  `with its floor deleted, the server keeps the coordinate's north and east and gives the warning: ${slOrphan.warnings[0].words}`,
+);
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  await page.waitForSelector(`#pv-canvas g.spot-mark[data-spot="${slOrphan.id}"] text[data-spot-words="warning"]`);
+  check((await slWords(page, slOrphan.id)).join() === `${slSurveyed},! ${slOrphan.warnings[0].words}`, `${name}'s plan writes the coordinate's north and east and, under them, the server's warning`);
+}
+await anna.evaluate((id) => select(id), slOrphan.id);
+await anna.waitForSelector(`#pv-side [data-spot="${slOrphan.id}"] [data-spot-warnings] [data-warning="spot.host_missing"]`);
+const slPicked = anna.locator(`#pv-side [data-spot="${slOrphan.id}"]`);
+check(
+  (await slPicked.locator('[data-spot-text]').allTextContents()).join() === slSurveyed && (await slPicked.locator('[data-spot-warnings] li').allTextContents()).join() === slOrphan.warnings[0].words,
+  "Anna's palette for the picked coordinate shows its north and east and the server's warning",
+);
+await anna.evaluate(() => select(null));
+await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
+await slHeld(ben, '(l) => l.spots.every((s) => s.warnings.length === 0)');
+pass("Anna's undo puts the floor back, and both pages show the spots' values with no warning");
+
+// A section across the floor, along the plan's x: both pages open it. Looking left of its line it
+// looks along +y, so its drawing's x is the model's x.
+await anna.evaluate(
+  (view) => window.spare.edit('view.create', { view, kind: 'section', name: 'Spot section', from: { x: '1500 mm', y: '3500 mm' }, to: { x: '6500 mm', y: '3500 mm' }, look: 'left', depth: '1000 mm' }),
+  slSection,
+);
+await until(() => asAnna('views'), (all) => all.some((v) => v.id === slSection), 'the section across the floor is made');
+for (const page of [anna, ben]) {
+  await page.click(slLeaf('Spot section'));
+  await page.waitForFunction((view) => S.view === `sec-${view}` && window.spare.spots?.listing && window.spare.spots.wanted.endsWith(`/${view}`), slSection);
+}
+const slEmpty = await slListed(slSection);
+check(slEmpty.view_kind === 'section' && slEmpty.refusal === null && slEmpty.spots.length === 0, 'the section can hold spots, and holds none yet');
+await anna.locator('#ribbon [role="tab"]', { hasText: 'Annotate' }).click();
+await anna.click('#ribbon [data-act="stackspotarm"][data-a="elevation"]');
+await anna.waitForSelector('#pv-side [data-spot-across-form]');
+check((await anna.evaluate((view) => S.view === `sec-${view}`, slSection)), 'arming a spot leaves the section open');
+await anna.locator('#pv-side select[data-key="spot-new-host"]').selectOption('F-sl');
+await anna.locator('#pv-side input[data-key="spot-new-across"]').fill('4500 mm');
+await anna.click('#pv-side [data-act="stackspotplace"]');
+await slHeld(ben, '(l) => l.spots.length === 1 && l.spots[0].place');
+const slCut = (await slListed(slSection)).spots[0];
+check(
+  slSteps(slCut.at.x) === 4500 * 6400 && slSteps(slCut.at.y) === 3500 * 6400 && slSteps(slCut.place.x) === 4500 * 6400 && slSteps(slCut.place.y) === 30000 * 6400 && slCut.text.join() === '+30000 mm',
+  "the server stands Anna's spot on the floor's top where the section's line crosses it, 4500 mm across its drawing and 30 m up",
+);
+for (const page of [anna, ben]) await page.waitForSelector(`#pv-canvas g.spot-mark[data-spot="${slCut.id}"]`, { state: 'attached' });
+pass('both pages draw it in the section');
+// Both pages draw its mark with its tip where the server stands the spot: 4500 mm across and 30 m
+// up the sheet (the drawing's y is written negated), read from the mark's own numbers. A floor is
+// not in a section's drawing yet (server/src/section.rs names floors among what it does not draw),
+// so the mark is held to the server's place rather than to a cut.
+const slTipAt = (markAt) => document.querySelector(markAt)?.getAttribute('d')?.match(/^M(-?[\d.]+) (-?[\d.]+)/)?.slice(1).map(Number) ?? null;
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  const tip = await (await page.waitForFunction(slTipAt, `#pv-canvas g.spot-mark[data-spot="${slCut.id}"] path`)).jsonValue();
+  check(tip[0] === 4500 && tip[1] === -30000, `${name}'s page draws the mark with its tip where the server stands the spot, 4500 mm across and 30 m up (${JSON.stringify(tip)})`);
+}
+await shot(anna, 'anna-spot-in-section');
+await anna.keyboard.press('Escape');
+await anna.waitForFunction(() => !window.spare.spots.armed);
+
+// The floor deleted under the section's spot: it has no height there, so no place up the drawing, but
+// the server still gives its place across (4500 mm), and both pages draw its mark there on the
+// project's zero, with the server's warning beside it. A press on the mark picks it, its palette writes
+// the warning and its place across, and Delete removes it. Two undos put the spot and then the floor
+// back, and it stands on the floor again.
+const slTipIs = ([markAt, x, y]) => {
+  const tip = document.querySelector(markAt)?.getAttribute('d')?.match(/^M(-?[\d.]+) (-?[\d.]+)/)?.slice(1).map(Number);
+  return Boolean(tip) && tip[0] === x && tip[1] === y;
+};
+await anna.evaluate(() => window.spare.edit('element.delete', { element: 'F-sl' }));
+await slHeld(ben, '(l) => l.spots.length === 1 && l.spots[0].place === null && l.spots[0].warnings.length === 1');
+const slAdrift = (await slListed(slSection)).spots[0];
+check(
+  slAdrift.id === slCut.id && slAdrift.place === null && slSteps(slAdrift.across) === 4500 * 6400 && slAdrift.text.length === 0 && slAdrift.warnings[0].kind === 'spot.host_missing',
+  `with its floor deleted, the server lists the section's spot with no place up the drawing, its place across (4500 mm) and the warning: ${slAdrift.warnings[0].words}`,
+);
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  await page.waitForFunction(slTipIs, [`#pv-canvas g.spot-mark[data-spot="${slCut.id}"] path`, 4500, 0]);
+  await page.waitForSelector(`#pv-canvas g.spot-mark[data-spot="${slCut.id}"] text[data-spot-words="warning"]`, { state: 'attached' });
+  check((await slWords(page, slCut.id)).join() === `! ${slAdrift.warnings[0].words}`, `${name}'s page draws the spot 4500 mm across on the project's zero, with the server's warning`);
+}
+await anna.locator(`#pv-canvas g.spot-mark[data-spot="${slCut.id}"] circle[fill="transparent"]`).dispatchEvent('pointerdown', { button: 0 });
+await anna.waitForFunction((id) => S.sel === id, slCut.id);
+await anna.waitForSelector(`#pv-side [data-spot="${slCut.id}"] [data-spot-warnings] [data-warning="spot.host_missing"]`);
+check(
+  (await anna.locator(`#pv-side input[data-key="spot-across:${slCut.id}"]`).inputValue()).includes('4500'),
+  "a press on the mark picks it: Anna's palette writes the warning and its place across, 4500 mm",
+);
+// The key goes to the page, not to a palette input the place across was typed in.
+await anna.evaluate(() => document.activeElement?.blur());
+await anna.keyboard.press('Delete');
+await slHeld(ben, '(l) => l.spots.length === 0');
+check((await slListed(slSection)).spots.length === 0, 'Delete removes the spot with no floor under it, in the server and both pages');
+await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
+await slHeld(ben, '(l) => l.spots.length === 1 && l.spots[0].warnings.length === 1');
+await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
+await slHeld(ben, '(l) => l.spots.length === 1 && l.spots[0].place !== null && l.spots[0].text.join() === "+30000 mm"');
+pass("Anna's two undos put the spot back and then its floor: it stands on the floor again, in both pages");
+
+await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
+await slHeld(ben, '(l) => l.spots.length === 0');
+check((await slListed(slSection)).spots.length === 0, "Anna's undo takes the section's spot away, in both pages and the server");
+
+// Back in the plan: Delete removes the picked spot elevation; her undo puts it back.
+for (const page of [anna, ben]) {
+  await page.click(slLeaf('Spot deck plan'));
+  await page.waitForFunction((view) => window.spare.openView === view && !S.view.startsWith('sec-') && window.spare.spots?.listing && window.spare.spots.wanted.endsWith(`/${view}`), slPlan);
+}
+const slNow = (await slListed(slPlan)).spots.find((s) => s.id === slFirst.id);
+await clickModel(anna, slSteps(slNow.at.x) / 6400, slSteps(slNow.at.y) / 6400);
+await anna.waitForFunction((id) => S.sel === id, slFirst.id);
+await anna.keyboard.press('Delete');
+await slHeld(ben, `(l) => !l.spots.some((s) => s.id === "${slFirst.id}")`);
+check(!(await slListed(slPlan)).spots.some((s) => s.id === slFirst.id), 'Delete removes the spot elevation: the server and both pages have it no more');
+await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
+await slHeld(ben, `(l) => l.spots.some((s) => s.id === "${slFirst.id}" && s.text.join() === "0 mm")`);
+pass("Anna's undo puts the same spot back, reading as before");
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  const mismatched = await page.evaluate(() => window.spare.mismatches);
+  if (mismatched.length) console.log(`      bodies that differ on ${name}'s page: ${JSON.stringify(mismatched).slice(0, 2000)}`);
+  check(mismatched.length === 0, `every body ${name}'s page built, after the spots, matches the server's`);
+}
 await browser.close();
 console.log('\nThe browser checks passed.');

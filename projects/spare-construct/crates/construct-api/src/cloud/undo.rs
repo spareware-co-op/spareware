@@ -42,7 +42,9 @@
 //! it names ([`crate::cloud::loading::undo_rules`]). Every tie of what it wrote must name a level
 //! still in the model, and when it wrote or took away a level, every element of the document is
 //! checked so (`levels::ties_hold`), and a view it wrote must still stand on its levels, phases
-//! and options ([`crate::cloud::views::undo_rules`]).
+//! and options ([`crate::cloud::views::undo_rules`]). As every command is, an undo that would bring
+//! back an element of a kind no category holds is turned back in the commit's own words, not those
+//! above: `"<name> can't be made: its kind, <kind>, is in no category."` (`elements::categorized`).
 //!
 //! **All or nothing** (CON-A2-F5-P2, A05 "that command is turned back"): an undo is one command,
 //! so any of those refusals turns the whole undo back and none of its pieces is written
@@ -308,7 +310,11 @@ async fn name_of<R: Reader>(reader: &mut R, person: &Id) -> Result<String, Store
     Ok(row.map_or_else(|| person.to_string(), |row| row.name))
 }
 
-async fn record_of<R: Reader>(
+/// The record `hash` names, `None` for no hash.
+///
+/// # Errors
+/// A store error, or the record missing.
+pub(crate) async fn record_of<R: Reader>(
     reader: &mut R,
     project: &Id,
     hash: Option<&Id>,

@@ -4,6 +4,8 @@
 //! FORMAT.md names it; an operation whose owner is not Spare Construct itself is named with its
 //! owner in front (`workshop.part`). This crate does not depend on the crates that define the
 //! kinds; the table below lists them by name, and the job that adds a kind adds its line here.
+//! construct-api turns back any command that makes an element with a shape of a kind with no line
+//! here, so a new kind cannot be drawn without it.
 
 use crate::{
     AREAS, CEILINGS, COLUMNS, CURTAIN_WALLS, CategoryError, CategoryId, DETAIL_COMPONENTS,
@@ -53,6 +55,10 @@ const KINDS: &[(&str, CategoryId)] = &[
     ("room.line", ROOMS),
     ("schedule", SCHEDULES),
     ("sheet", SHEETS),
+    // Spot elevations and spot coordinates, and the survey point they read from (job 14.12).
+    ("spot.coordinate", SPOT_DIMENSIONS),
+    ("spot.elevation", SPOT_DIMENSIONS),
+    ("spot.survey", SPOT_DIMENSIONS),
     ("stair", STAIRS),
     ("text-note", TEXT_NOTES),
     // A style is the notes' own record, so it shares their category.
@@ -60,6 +66,8 @@ const KINDS: &[(&str, CategoryId)] = &[
     ("view", VIEWS),
     ("view_template", VIEWS),
     ("viewport", VIEWPORTS),
+    // A curved wall (piece A102): a layered wall along an arc.
+    ("wall.arc", WALLS),
     ("wall.curtain", CURTAIN_WALLS),
     ("wall.layered", WALLS),
     // A stacked wall (job 14.5): wall types one above another in one wall.
