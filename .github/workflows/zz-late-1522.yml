@@ -1,0 +1,90 @@
+# Scratch, never merged: #1522's proof. Runs the section "An answer that comes after what asked for
+# it was left changes nothing" alone on the kernel engine, on the state main's run 47441892800 saved
+# at 03cce78f8 before it: main's test and the fixed one with Ben's listing one entry behind the log
+# and his page's handling of it held (the forced order), the fixed test as it is, and main's with a
+# log of the listing's point against his page's head.
+name: Late answer (scratch, #1522)
+on:
+  push:
+    branches: [scratch/flakes-1522]
+permissions:
+  contents: read
+  actions: read
+env:
+  RUST_TOOLCHAIN: "1.99.0"
+jobs:
+  late:
+    name: The late answer section, variants (kernel)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 150
+    env:
+      CARGO_INCREMENTAL: "0"
+    defaults:
+      run:
+        working-directory: projects/spare-construct/server
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
+          shared-key: checklist-kernel-92e610edfa458e7cf63e9cb9609c3a459607f461-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('projects/spare-construct/server/Cargo.lock', 'projects/spare-construct/server/Cargo.toml', 'projects/spare-construct/server/shapes-kernel/Cargo.lock', 'projects/spare-construct/server/shapes-kernel/Cargo.toml', 'projects/kit/services/Cargo.lock', 'projects/kit/services/Cargo.toml', 'projects/kit/services/*/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml') }}
+          add-rust-environment-hash-key: false
+          workspaces: |
+            projects/spare-construct/server
+            projects/spare-construct/server/shapes-kernel
+            projects/kit/services
+      - name: Install wasm-bindgen-cli
+        run: cargo install wasm-bindgen-cli --version 0.2.118 --locked
+      - name: Build the kernel's package for the browser
+        env:
+          RUST_MIN_STACK: "8388608"
+        run: bash scripts/build-shapes-kernel.sh
+      - name: Build the server
+        env:
+          RUST_MIN_STACK: "8388608"
+        run: cargo build --locked --release -p spare-server --bins --examples --features kernel
+      - name: The states main's run saved
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: browser-states-kernel
+          path: ${{ runner.temp }}/states
+          run-id: 47441892800
+          github-token: ${{ github.token }}
+      - name: Install TiKV, PD and RustFS
+        run: bash scripts/install-binaries.sh
+      - name: TiKV's data on a RAM disk
+        run: |
+          sudo mkdir -p /mnt/tikv-ram
+          sudo mount -t tmpfs -o size=4G,mode=0700,uid="$(id -u)",gid="$(id -g)" tmpfs /mnt/tikv-ram
+          echo "STACK_TIKV_RAMDISK=/mnt/tikv-ram" >>"$GITHUB_ENV"
+      - name: Install the test's packages and its browser
+        working-directory: projects/spare-construct/server/tests/browser
+        run: |
+          npm ci
+          npx playwright-core install --with-deps chromium
+      - name: Run the section alone with each copy
+        run: |
+          sudo prlimit --pid $$ --nofile=1000000:1000000
+          export SECTION_STATES="$RUNNER_TEMP/states" SECTION_STATES_CARRIED=1 BROWSER=bundled
+          export SECTION_CODE="$GITHUB_SHA kernel" STACK_GEOMETRY=kernel RUST_MIN_STACK=8388608
+          export PLAN_BASE=03cce78f84909ca1a50492c122d069f0805dbbe4 STATES_COMMIT=03cce78f84909ca1a50492c122d069f0805dbbe4
+          export START_AT="An answer that comes after what asked for it was left changes nothing" ONLY=1
+          for copy in old-forced fixed-forced fixed fixed old-probe old-probe; do
+            cp "tests/browser/scratch-1522/$copy.mjs" tests/browser/two_browsers.mjs
+            plan="$(cd tests/browser && SECTIONS_PLAN=1 node two_browsers.mjs)"
+            state="$(sed -n 's/^STATE \([^ ]*\).*/\1/p' <<<"$plan" | head -1)"
+            bash scripts/browser-state.sh start "$state"
+            set +e
+            (cd tests/browser && SECTIONS_RESTORED=1 STACK_KILL='pkill -9 -x spare-server' \
+              STACK_START='bash ../../scripts/start-server.sh' timeout 900 node two_browsers.mjs) > "$RUNNER_TEMP/$copy.log" 2>&1
+            rc=$?
+            set -e
+            echo "=================== $copy: exit $rc"
+            sed -n '/An answer that comes after/,$p' "$RUNNER_TEMP/$copy.log" | grep -E "VARIANT|FAILED|Error|Timeout|sections.mjs:|holds nothing of it yet|dropped when its load ends|ended with|failed in" | cut -c1-500
+          done
