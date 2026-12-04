@@ -8,8 +8,12 @@ name: Cache prune
 #
 # - every cache of a pull request that is no longer open (on each pull request that closes, and
 #   daily);
-# - on main, every copy of a cache but the newest (the key without its trailing hashes names one
-#   cache: `v0-rust-suite-debug-Linux-x64`).
+# - on main, every copy of a cache but the newest (the key without its hashes names one cache:
+#   `v0-rust-suite-debug-Linux-x64` for the key rust-cache ends with two 40-digit hashes, and
+#   `v0-rust-geom-test-dev-1.99.0-Linux-x64` for a shared cache's key, which carries the 64-digit
+#   hash of its lock files before the runner's system: each change to a lock file saves a new copy
+#   under a new key, and the copy under the old key is the one to delete; the test in
+#   server/tests/browser/caches.test.mjs runs this script's `sed`).
 #
 # It touches nothing else (other branches' and tags' caches stay) and runs no repository code.
 
@@ -68,10 +72,11 @@ jobs:
                 ;;
             esac
           done <<< "$caches"
-          # Main: the newest copy of each cache stays.
+          # Main: the newest copy of each cache stays. A key's name is the key without a 64-digit hash
+          # of lock files (the first substitution) and without its trailing hashes (the second).
           printf '%s\n' "$caches" | awk -F'\t' '$2 == "refs/heads/main"' |
             while IFS=$'\t' read -r id ref key created size; do
-              printf '%s\t%s\t%s\t%s\n' "$(printf '%s' "$key" | sed -E 's/(-[0-9a-f]{8,}){1,2}$//')" "$created" "$id" "$key"
+              printf '%s\t%s\t%s\t%s\n' "$(printf '%s' "$key" | sed -E 's/-[0-9a-f]{64}(-|$)/\1/; s/(-[0-9a-f]{8,}){1,2}$//')" "$created" "$id" "$key"
             done | sort -t$'\t' -k1,1 -k2,2r |
             awk -F'\t' 'seen[$1]++ { print $3 "\t" $4 }' |
             while IFS=$'\t' read -r id key; do delete "$id" "refs/heads/main" "$key"; done
