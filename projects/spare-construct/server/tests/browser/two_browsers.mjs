@@ -2648,12 +2648,13 @@ for (const page of [anna, ben]) {
 const dimLines = '#pv-canvas g.dim[data-kind="dimension"]';
 const dimText = `${dimLines} text.dimt[data-segment]`;
 const dimListing = async () => (await asAnna(`views/${dimView}/dimensions`)).dimensions;
+const dimWallsBefore = await wallsOf(anna);
 // Anna's two walls are the ones her page's two wall.draw edits name. Her page's socket is listened
 // to from here: each wall.draw it sends is noted, with what the server says of it (its
 // acknowledgement, or the words it turned it back with) and the entry it comes back as. A wait for
 // "two walls her page did not hold before" timed out once on a fast runner and said nothing of why
 // (#1530): this one waits for the walls her edits made, and a wait that times out says where each
-// stands.
+// stands. Of the walls her page did not hold before, each page must then hold her two and no other.
 await anna.evaluate(() => {
   const draws = new Map();
   const sockets = [];
@@ -2673,7 +2674,7 @@ await anna.evaluate(() => {
   WebSocket.prototype.send = function (data) {
     const message = JSON.parse(data);
     if (message.t === 'op' && message.cmd === 'wall.draw') {
-      const draw = draws.get(message.counter) ?? { element: message.args.element, sent: 0 };
+      const draw = draws.get(message.counter) ?? { counter: message.counter, element: message.args.element, sent: 0 };
       draw.sent += 1;
       draws.set(message.counter, draw);
     }
@@ -2700,51 +2701,84 @@ for (const x of [7000, 11000]) {
   await anna.mouse.click(to.x, to.y);
 }
 await anna.keyboard.press('Escape');
-// Where each of Anna's walls stands on a page whose wait timed out: on her page, what it sent and
-// heard of the wall.draw edit; on either page, whether it holds the wall, filled with its layers,
-// and what it asked the server for of it (window.spare.asking keeps each answer's status once it
-// has come, so an ask still on its way is "not answered").
-const dimStanding = (ids) => {
+// Where each of Anna's walls stands on a page whose wait timed out. On her page: each wall.draw
+// edit it made, whether it was sent (one made while the page was not connected waits in
+// window.spare.pending and never reaches the socket), what the server said of it (the
+// acknowledgement of a resend carries the page's latest seq, not the edit's own) and the entry it
+// came back as. On either page: whether it holds the wall, filled with its layers, what it asked
+// the server for of it (window.spare.asking keeps each answer's status once it has come, so an ask
+// still on its way is "not answered"), and any other wall it holds that was not there before.
+const dimStanding = ({ ids, before }) => {
   const said = (what, path) => {
     const answers = window.spare.asking.filter((asked) => asked.path === path).map((asked) => asked.status);
     return answers.length ? `${what} answered ${answers.join(', ')}` : `${what} not answered`;
   };
+  const filled = (piece) =>
+    piece.fill?.recipe?.args?.layers ? 'filled with layers' : `not filled with layers${piece.fill?.failed ? ` (${piece.fill.failed.code}: ${piece.fill.failed.message})` : ''}`;
   const mine = Boolean(window.dimDraws);
   const draws = mine ? [...window.dimDraws.draws.values()] : ids.map((element) => ({ element }));
+  if (mine) {
+    for (const edit of window.spare.pending) {
+      if (edit.cmd === 'wall.draw' && !window.dimDraws.draws.has(edit.counter)) draws.push({ counter: edit.counter, element: edit.args.element, sent: 0 });
+    }
+  }
   const words = draws.map((draw) => {
     const parts = [];
     if (mine) {
-      parts.push(draw.sent > 1 ? `sent ${draw.sent} times` : 'sent', draw.ack ? `acknowledged as #${draw.ack}` : 'not acknowledged');
+      parts.push(draw.sent === 0 ? 'not sent' : draw.sent > 1 ? `sent ${draw.sent} times` : 'sent');
+      if (window.spare.pending.some((edit) => edit.counter === draw.counter)) parts.push('still pending on the page');
+      if (draw.sent) parts.push(draw.ack ? (draw.sent > 1 ? `acknowledged (latest seq ${draw.ack})` : `acknowledged as #${draw.ack}`) : 'not acknowledged');
       if (draw.refused) parts.push(`turned back: ${draw.refused}`);
       else if (draw.entry) parts.push(`its entry #${draw.entry} came`, said('its record', `record/${draw.record}`));
-      else parts.push('no entry came');
+      else if (draw.sent) parts.push('no entry came');
     }
     const piece = window.spare.elements.get(draw.element);
     parts.push(piece ? 'held on the page' : 'not held on the page', said('its filling', `filled/${draw.element}`));
-    if (piece) {
-      const { fill } = piece;
-      parts.push(fill?.recipe?.args?.layers ? 'filled with layers' : `not filled with layers${fill?.failed ? ` (${fill.failed.code}: ${fill.failed.message})` : ''}`);
-    }
+    if (piece) parts.push(filled(piece));
     return `${draw.element}: ${parts.join(', ')}`;
   });
-  const whose = mine ? `Anna's page sent ${draws.length} wall.draw ${draws.length === 1 ? 'edit' : 'edits'}` : "Ben's page";
-  return words.length ? `${whose}: ${words.join('; ')}` : whose;
+  const others = [...window.spare.elements.values()]
+    .filter((piece) => piece.el.recipe.op === 'wall.layered' && !before.includes(piece.el.id) && !draws.some((draw) => draw.element === piece.el.id))
+    .map((piece) => `${piece.el.id} (${filled(piece)})`);
+  const whose = mine ? `Anna's page made ${draws.length} wall.draw ${draws.length === 1 ? 'edit' : 'edits'}` : "Ben's page";
+  const held = others.length ? `. Other walls it holds that were not there before: ${others.join(', ')}` : '';
+  return `${words.length ? `${whose}: ${words.join('; ')}` : whose}${held}`;
 };
+const dimWhereNot = 'where the walls stand could not be read';
 await anna
   .waitForFunction(() => {
-    const ids = [...window.dimDraws.draws.values()].map((draw) => draw.element);
-    return ids.length === 2 && ids.every((id) => window.spare.elements.get(id)?.el.recipe.op === 'wall.layered' && Boolean(window.spare.elements.get(id).fill?.recipe?.args?.layers));
+    const ids = new Set([...window.dimDraws.draws.values()].map((draw) => draw.element));
+    return ids.size === 2 && [...ids].every((id) => window.spare.elements.get(id)?.el.recipe.op === 'wall.layered' && Boolean(window.spare.elements.get(id).fill?.recipe?.args?.layers));
   })
   .catch(async (error) => {
-    throw new Error(`FAILED: Anna's page does not hold her two walls, filled with their layers (${error.message.split('\n')[0]}). ${await anna.evaluate(dimStanding, [])}`);
+    const standing = await anna.evaluate(dimStanding, { ids: [], before: dimWallsBefore }).catch(() => dimWhereNot);
+    throw new Error(`FAILED: Anna's page does not hold her two walls, filled with their layers (${error.message.split('\n')[0]}). ${standing}`);
   });
-const dimIds = await anna.evaluate(() => [...window.dimDraws.draws.values()].map((draw) => draw.element));
+const dimIds = await anna.evaluate(() => [...new Set([...window.dimDraws.draws.values()].map((draw) => draw.element))]);
 await ben
   .waitForFunction((ids) => ids.every((id) => window.spare.elements.get(id)?.el.recipe.op === 'wall.layered' && Boolean(window.spare.elements.get(id).fill?.recipe?.args?.layers)), dimIds)
   .catch(async (error) => {
-    throw new Error(`FAILED: Ben's page does not hold Anna's two walls, filled with their layers (${error.message.split('\n')[0]}). ${await ben.evaluate(dimStanding, dimIds)}`);
+    const standing = await ben.evaluate(dimStanding, { ids: dimIds, before: dimWallsBefore }).catch(() => dimWhereNot);
+    throw new Error(`FAILED: Ben's page does not hold Anna's two walls, filled with their layers (${error.message.split('\n')[0]}). ${standing}`);
   });
 await anna.evaluate(() => window.dimDraws.done());
+// Of the walls Anna's page did not hold before, each page holds her two and no other: a wall that
+// came to a page late, or one more drawn, is named here (the wait for "two new walls" it replaces
+// timed out on one).
+for (const [page, whose] of [
+  [anna, "Anna's page"],
+  [ben, "Ben's page"],
+]) {
+  const others = await page.evaluate(
+    ({ ids, before }) =>
+      [...window.spare.elements.values()].filter((piece) => piece.el.recipe.op === 'wall.layered' && !before.includes(piece.el.id) && !ids.includes(piece.el.id)).map((piece) => piece.el.id),
+    { ids: dimIds, before: dimWallsBefore },
+  );
+  if (others.length) {
+    const standing = await page.evaluate(dimStanding, { ids: dimIds, before: dimWallsBefore }).catch(() => dimWhereNot);
+    throw new Error(`FAILED: ${whose} holds, besides Anna's two walls, ${others.length === 1 ? 'a wall' : 'walls'} it did not hold before: ${others.join(', ')}. ${standing}`);
+  }
+}
 const [dimWallA, dimWallB] = (
   await anna.evaluate((ids) => ids.map((id) => [id, Number(window.spare.elements.get(id).el.recipe.args.start[0].split(':').pop()) / 6400]), dimIds)
 )
