@@ -30,7 +30,7 @@ use construct_model::element::Element;
 use construct_model::geometry::{GeometryError, Recipe};
 use construct_params::Value;
 use construct_types::ElementType;
-use construct_walls::{Assembly, OwnWrap, Side, WRAPPING, assembly_of, offsets_of};
+use construct_walls::{Assembly, Offsets, OwnWrap, Side, WRAPPING, assembly_of, offsets_of};
 use serde_json::{Value as Json, json};
 
 /// The key of the argument form that reads the layers of the element's wall type.
@@ -74,15 +74,25 @@ fn layers(context: &Context, element: &Element, ty: &ElementType) -> Result<Json
     let instance = context.instance(element, ty).map_err(bad)?;
     let assembly = assembly_of(ty).map_err(|e| bad(e.to_string()))?;
     let offsets = offsets_of(&context.params, ty, &instance).map_err(|e| bad(e.to_string()))?;
+    listed(&assembly, &offsets).map_err(bad)
+}
+
+/// The layers of `assembly`, their faces where `offsets` lays them, as a filled recipe lists them:
+/// a layered wall's from its own type, and each part of a stacked wall from its part's type
+/// ([`crate::stack`]), so the two cannot differ on a layer.
+///
+/// # Errors
+/// Why a layer cannot be listed, in words.
+pub(crate) fn listed(assembly: &Assembly, offsets: &Offsets) -> Result<Json, String> {
     let faces = offsets.faces();
     let mut listed = Vec::with_capacity(assembly.layers().len());
     for (at, layer) in assembly.layers().iter().enumerate() {
         let (Some(exterior), Some(interior)) = (faces.get(at), faces.get(at.saturating_add(1)))
         else {
-            return Err(bad(format!("layer {at} has no faces")));
+            return Err(format!("layer {at} has no faces"));
         };
         let function = serde_json::to_value(layer.function)
-            .map_err(|e| bad(format!("layer {at}'s function: {e}")))?;
+            .map_err(|e| format!("layer {at}'s function: {e}"))?;
         listed.push(json!({
             "function": function,
             "material": layer.material.as_str(),
@@ -95,7 +105,7 @@ fn layers(context: &Context, element: &Element, ty: &ElementType) -> Result<Json
 
 /// The [`WRAP`] argument of a wall of `assembly` whose own wrapping is `own`; `None` when it
 /// wraps nothing.
-fn wrap_arg(assembly: &Assembly, own: OwnWrap) -> Option<Json> {
+pub(crate) fn wrap_arg(assembly: &Assembly, own: OwnWrap) -> Option<Json> {
     let wrapping = assembly.wrap().overridden(own.ends, own.inserts);
     if wrapping.is_none() {
         return None;

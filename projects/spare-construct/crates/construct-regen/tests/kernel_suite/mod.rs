@@ -33,6 +33,8 @@
     reason = "each test file that includes the suite runs the cases it needs"
 )]
 
+pub mod stacked;
+
 use construct_model::geometry::{Built, Geometry, Mesh, Recipe};
 use construct_regen::kernel::{BLOCK_ROLES, ENGINE, Hosted, Kernel, WALL_ROLES};
 use engine_geometry::value::engine::Engine;

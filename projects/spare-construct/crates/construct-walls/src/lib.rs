@@ -31,6 +31,11 @@
 //!   [`JoinKind`], [`OwnWrap`]), a joint's choice kept by the wall of the lower ID ([`keeper`]).
 //! - [`wrap`]: wrapping at free ends and at inserts ([`Wrapping`], [`AtEnds`], [`AtInserts`]),
 //!   and where each turned layer lies ([`turned`]); note CON-A4-F2-P4-wall-wrapping.
+//! - [`stack`]: stacked wall types (job 14.5, piece A127): [`Stack`], wall types one above another,
+//!   each [`StackPart`] with its own layers, height ([`PartHeight`]) and offset, one taking the
+//!   rest of the wall's height; [`Stack::bands`], where each part stands in a wall; the parts'
+//!   faces laid out on the stack's alignment line ([`Stack::part_offsets`]); its text under
+//!   [`STACK_OWNER`] ([`new_stacked_type`], [`stack_of`]); note CON-A4-F2-P3-stacked-walls.
 //! - [`defaults`]: a small default metric set ([`default_walls`], [`default_wall_types`]).
 //! - [`error`]: [`WallError`], every refusal as a value, naming the layer where there is one.
 //!
@@ -66,6 +71,7 @@ pub mod joins;
 pub mod layer;
 mod length;
 pub mod offsets;
+pub mod stack;
 pub mod stored;
 pub mod wall_type;
 pub mod wrap;
@@ -77,6 +83,10 @@ pub use joining::{Choice, JOINING, JoinKind, Joining, OwnWrap, WRAPPING, WallEnd
 pub use joins::{Joined, Meeting, Outline, PlanLayer, PlanWall, TOLERANCE, lines_meet, meeting};
 pub use layer::{Function, Join, Layer, join};
 pub use offsets::{LocationLine, Offsets};
+pub use stack::{
+    Band, MOST_FIXED, MOST_PARTS, PartHeight, STACK_OWNER, STACK_VERSION, Stack, StackPart,
+    is_stacked_type, new_stacked_type, stack_of, with_stack,
+};
 pub use stored::{FORMAT_VERSION, OWNER};
 pub use wall_type::{
     FLIPPED, LOCATION_LINE, add_parameters, assembly_of, location_line_value, new_wall_type,

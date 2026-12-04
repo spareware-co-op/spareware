@@ -350,6 +350,7 @@ pub fn filled(recipe: &Recipe, placed: &Placed) -> Result<Recipe, GeometryError>
             || crate::column_plan::is_column(recipe)
             || crate::stair_plan::is_stair(recipe)
             || crate::curtain_plan::is_curtain(recipe)
+            || crate::stack::is_stacked(recipe)
         {
             serde_json::Value::from(Value::Length(height).stored())
         } else {

@@ -102,8 +102,9 @@ pub const UP_KEY: &str = "@host.up";
 pub const FACE_KIND: &str = "face";
 /// The old box wall's operation, which hosts.
 pub const HOST_OP: &str = "wall.straight";
-/// Every operation that hosts: the old box wall and the layered wall.
-pub const HOST_OPS: [&str; 3] = [HOST_OP, wall_plan::OP, crate::arc::OP];
+/// Every operation that hosts: the old box wall, the layered wall, the curved wall and the
+/// stacked wall.
+pub const HOST_OPS: [&str; 4] = [HOST_OP, wall_plan::OP, crate::arc::OP, crate::stack::OP];
 /// The faces of a host an element may sit on, by role.
 pub const SIDES: [&str; 2] = ["exterior", "interior"];
 /// The operation of an older record that is hosted by position.
@@ -409,19 +410,29 @@ pub fn seat(
         let wall = crate::arc::ArcWall::of(host_recipe).map_err(|e| refuse(&e.code, e.message))?;
         return crate::arc::seat::seat_on_arc(&wall, key, hosted_recipe, &role.role, along, up);
     }
+    // A stacked wall seats what it hosts in the part it stands in ([`crate::stack::Stacked::host`]).
+    let layered = |recipe: &Recipe| -> Result<Layered, GeometryError> {
+        if crate::stack::is_stacked(recipe) {
+            crate::stack::Stacked::of(recipe)?.host(up.steps())
+        } else {
+            Layered::of(recipe)
+        }
+    };
+    let walled = wall_plan::is_layered(host_recipe) || crate::stack::is_stacked(host_recipe);
     if families::is_instance(hosted_recipe) {
-        if !wall_plan::is_layered(host_recipe) {
+        if !walled {
             return Err(refuse(
                 "NotAHost",
                 format!(
-                    "{} is a {}: a family is hosted only on a {}",
+                    "{} is a {}: a family is hosted only on a {} or a {}",
                     host.name,
                     host_recipe.op,
-                    wall_plan::OP
+                    wall_plan::OP,
+                    crate::stack::OP
                 ),
             ));
         }
-        let wall = Layered::of(host_recipe).map_err(|e| refuse(&e.code, e.message))?;
+        let wall = layered(host_recipe).map_err(|e| refuse(&e.code, e.message))?;
         let Some(axis) = wall.plan.axis() else {
             return seating::seat_at_angle(&wall, key, hosted_recipe, &role.role, along, up);
         };
@@ -429,8 +440,8 @@ pub fn seat(
         let (at, turn) = family_on_layered(&wall, axis, &role, along, up, on_face, &refuse)?;
         return Ok((at, families::turned(hosted_recipe, turn)));
     }
-    if wall_plan::is_layered(host_recipe) {
-        let wall = Layered::of(host_recipe).map_err(|e| refuse(&e.code, e.message))?;
+    if walled {
+        let wall = layered(host_recipe).map_err(|e| refuse(&e.code, e.message))?;
         let Some(axis) = wall.plan.axis() else {
             return seating::seat_at_angle(&wall, key, hosted_recipe, &role.role, along, up);
         };
