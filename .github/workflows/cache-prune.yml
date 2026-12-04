@@ -1,19 +1,23 @@
 name: Cache prune
 
 # Keeps the repository's build cache (10 GB, GitHub's limit) holding what a pull request can use.
-# Only main saves build caches (every Swatinem/rust-cache step has `save-if` for main) and a pull
-# request restores main's, but caches saved before that, and the old copies main leaves behind each
-# time its lock file changes, still fill the limit, and GitHub evicts the least recently used
-# first, which can be the cache a run is about to restore. This workflow deletes:
+# Only main saves build caches (every Swatinem/rust-cache step has `save-if` for a push to main,
+# which server/tests/browser/caches.test.mjs holds) and a pull request restores main's, but caches
+# saved before that, and the old copies main leaves behind each time its lock file changes, still
+# fill the limit, and GitHub evicts the least recently used first, which can be the cache a run is
+# about to restore. This workflow deletes:
 #
 # - every cache of a pull request that is no longer open (on each pull request that closes, and
 #   daily);
-# - on main, every copy of a cache but the newest (the key without its hashes names one cache:
-#   `v0-rust-suite-debug-Linux-x64` for the key rust-cache ends with two 40-digit hashes, and
-#   `v0-rust-geom-test-dev-1.99.0-Linux-x64` for a shared cache's key, which carries the 64-digit
-#   hash of its lock files before the runner's system: each change to a lock file saves a new copy
-#   under a new key, and the copy under the old key is the one to delete; the test in
-#   server/tests/browser/caches.test.mjs runs this script's `sed`).
+# - on main, every copy of a cache but the one used last (the key without its hashes names one
+#   cache: `v0-rust-suite-debug-Linux-x64` for the key rust-cache ends with two 8-digit hashes, the
+#   environment's and the lock files', and `v0-rust-geom-test-dev-1.99.0-Linux-x64` for a cache
+#   named without the environment hash, whose key carries the 64-digit hash of its lock files, set
+#   by `hashFiles`, before the runner's system). Each change to a lock file saves a new copy under
+#   a new key. The copy kept is the one `last_accessed_at` says a run restored last, not the newest
+#   by `created_at`: after a lock file is reverted, runs restore the old key, and the newer copy is
+#   the stale one; so it is when two main runs overlap and each saves its own. The test in
+#   server/tests/browser/caches.test.mjs runs this script on such caches.
 #
 # It touches nothing else (other branches' and tags' caches stay) and runs no repository code.
 
@@ -54,7 +58,7 @@ jobs:
           set -euo pipefail
           open=$(gh pr list --repo "$REPO" --state open --limit 1000 --json number --jq '.[].number')
           caches=$(gh api "repos/$REPO/actions/caches?per_page=100" --paginate \
-            --jq '.actions_caches[] | [.id, .ref, .key, .created_at, .size_in_bytes] | @tsv')
+            --jq '.actions_caches[] | [.id, .ref, .key, .last_accessed_at, .size_in_bytes] | @tsv')
           total=$(printf '%s\n' "$caches" | awk -F'\t' 'NF { s += $5 } END { printf "%.2f", s / 1073741824 }')
           echo "Before: $(printf '%s\n' "$caches" | awk 'NF' | wc -l) caches, $total GB"
           delete() {
@@ -62,7 +66,7 @@ jobs:
             gh api -X DELETE "repos/$REPO/actions/caches/$1" --silent
           }
           # Pull requests that are no longer open.
-          while IFS=$'\t' read -r id ref key created size; do
+          while IFS=$'\t' read -r id ref key used size; do
             [ -n "$id" ] || continue
             case "$ref" in
               refs/pull/*/merge | refs/pull/*/head)
@@ -72,11 +76,12 @@ jobs:
                 ;;
             esac
           done <<< "$caches"
-          # Main: the newest copy of each cache stays. A key's name is the key without a 64-digit hash
-          # of lock files (the first substitution) and without its trailing hashes (the second).
+          # Main: the copy of each cache used last stays (the highest id among equals). A key's name
+          # is the key without a 64-digit hash of lock files (the first substitution) and without its
+          # trailing hashes (the second).
           printf '%s\n' "$caches" | awk -F'\t' '$2 == "refs/heads/main"' |
-            while IFS=$'\t' read -r id ref key created size; do
-              printf '%s\t%s\t%s\t%s\n' "$(printf '%s' "$key" | sed -E 's/-[0-9a-f]{64}(-|$)/\1/; s/(-[0-9a-f]{8,}){1,2}$//')" "$created" "$id" "$key"
-            done | sort -t$'\t' -k1,1 -k2,2r |
+            while IFS=$'\t' read -r id ref key used size; do
+              printf '%s\t%s\t%s\t%s\n' "$(printf '%s' "$key" | sed -E 's/-[0-9a-f]{64}(-|$)/\1/; s/(-[0-9a-f]{8,}){1,2}$//')" "$used" "$id" "$key"
+            done | sort -t$'\t' -k1,1 -k2,2r -k3,3nr |
             awk -F'\t' 'seen[$1]++ { print $3 "\t" $4 }' |
             while IFS=$'\t' read -r id key; do delete "$id" "refs/heads/main" "$key"; done

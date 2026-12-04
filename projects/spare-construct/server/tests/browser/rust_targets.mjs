@@ -105,6 +105,9 @@ export const NOT_RUST = [
   // The two-browser test and the Node tools beside it (a Rust source that names a file here is in a
   // crate a row of READS says reads it: a test of the plan checks it).
   `${BROWSER}**`,
+  // The other workflows that caches.test.mjs reads (their paths are in this workflow's, so that a
+  // change to one runs it): their steps run no crate's tests here.
+  '.github/workflows/!(construct-server).yml',
 ];
 
 // What Rust code reads from outside its own crate's folder as it builds or runs, and the scripts the

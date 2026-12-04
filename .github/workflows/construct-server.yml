@@ -70,6 +70,19 @@ on:
       - "design/ribbon/**"
       - "design/vendor/**"
       - ".github/workflows/construct-server.yml"
+      # The workflows whose build caches tests/browser/caches.test.mjs reads (the job rust-plan runs it):
+      # a change to one runs it, and reaches no crate and no section.
+      - ".github/workflows/cache-prune.yml"
+      - ".github/workflows/kit.yml"
+      - ".github/workflows/kernel.yml"
+      - ".github/workflows/kernel-bench.yml"
+      - ".github/workflows/kernel-dev.yml"
+      - ".github/workflows/kernel-fuzz.yml"
+      - ".github/workflows/kernel-gate.yml"
+      - ".github/workflows/kernel-golden.yml"
+      - ".github/workflows/kernel-oracles.yml"
+      - ".github/workflows/kernel-quality.yml"
+      - ".github/workflows/kernel-release.yml"
 
   # On main every Rust job runs on every crate (the job `rust-plan` chooses everything on a push), and
   # the browser sections the landing reaches run, to save the states they leave; every other job runs
@@ -118,6 +131,19 @@ on:
       - "design/ribbon/**"
       - "design/vendor/**"
       - ".github/workflows/construct-server.yml"
+      # The workflows whose build caches tests/browser/caches.test.mjs reads (the job rust-plan runs it):
+      # a change to one runs it, and reaches no crate and no section.
+      - ".github/workflows/cache-prune.yml"
+      - ".github/workflows/kit.yml"
+      - ".github/workflows/kernel.yml"
+      - ".github/workflows/kernel-bench.yml"
+      - ".github/workflows/kernel-dev.yml"
+      - ".github/workflows/kernel-fuzz.yml"
+      - ".github/workflows/kernel-gate.yml"
+      - ".github/workflows/kernel-golden.yml"
+      - ".github/workflows/kernel-oracles.yml"
+      - ".github/workflows/kernel-quality.yml"
+      - ".github/workflows/kernel-release.yml"
 
   # By hand: every browser section's state made anew, every section in order from the seed.
   workflow_dispatch:

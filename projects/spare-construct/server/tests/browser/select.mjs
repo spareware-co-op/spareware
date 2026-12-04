@@ -137,6 +137,9 @@ export const NO_SECTION = [
   'projects/**/benches/**',
   `${CONSTRUCT}server/tests/browser/*.test.mjs`,
   `${CONSTRUCT}server/tests/browser/rust_targets.mjs`,
+  // The other workflows that caches.test.mjs reads (their paths are in this workflow's, so that a
+  // change to one runs it): a change to one is run by the plan job, and no section runs it.
+  '.github/workflows/!(construct-server).yml',
 ];
 
 const fromRoot = (p) => (p.startsWith('/') ? p.slice(1) : `${CONSTRUCT}${p}`);

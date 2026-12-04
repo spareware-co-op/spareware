@@ -195,6 +195,9 @@ jobs:
           # Only main saves the cache, as in the job above: each pull request saved its own copy
           # (199 MB for pull request 980), in the repository's 10 GB with main's.
           save-if: ${{ github.ref == 'refs/heads/main' }}
+          # The name ends with the toolchain and the hash of the lock files, manifests and
+          # toolchain files: with no environment hash rust-cache leaves them out (decision 32.90).
+          key: ${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml') }}
           # Named without the runner image's own compilers (decision 32.90).
           add-rust-environment-hash-key: false
       - name: Every fixture holds its rules
