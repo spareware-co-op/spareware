@@ -47,3 +47,4 @@ import './annotate/line.js';
 import './annotate/region.js';
 import './annotate/detail-component.js';
 import './annotate/slope.js';
+import './annotate/spot.js';
