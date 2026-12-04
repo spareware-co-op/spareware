@@ -544,6 +544,32 @@ async fn what_cannot_be_hosted_is_refused_in_words() {
     }
 }
 
+/// An element of a kind no category holds is refused in words, made alone by `element.create` or
+/// on a wall by `hosted.place` (issue 1532), and nothing of it is written.
+#[tokio::test]
+async fn a_kind_no_category_holds_is_refused_in_words() {
+    let stack = Stack::new(Arc::new(Boxes)).await;
+    stack.edit("element.create", wall("W-1")).await.unwrap();
+    let beam = recipe(
+        "beam",
+        json!({ "width": 200, "thickness": 100, "height": 300 }),
+    );
+    let alone = json!({ "element": "B-1", "kind": "beam", "level": 1,
+                        "placement": { "x": 0, "y": 0, "z": 0 }, "recipe": beam.clone() });
+    let mut hosted = place("B-2", "W-1", "exterior", "1200 mm");
+    hosted["kind"] = json!("beam");
+    hosted["recipe"] = beam;
+    for (cmd, args) in [("element.create", alone), ("hosted.place", hosted)] {
+        assert_eq!(
+            stack.edit(cmd, args).await.unwrap_err(),
+            "no element kind is named \"beam\"",
+            "{cmd}"
+        );
+    }
+    assert!(stack.record("B-1").await.is_none());
+    assert!(stack.record("B-2").await.is_none());
+}
+
 /// A wall that hosts doors is not deleted, and says how many; a door on a face moves along its
 /// wall, not by `element.move`, and keeps its host through `element.set`, which still renames it.
 #[tokio::test]
