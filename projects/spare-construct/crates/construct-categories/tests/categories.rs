@@ -240,6 +240,7 @@ fn every_kind_asks_its_category() {
     assert_eq!(category_of_kind("wall.straight"), Ok(WALLS));
     assert_eq!(category_of_kind("wall.layered"), Ok(WALLS));
     assert_eq!(category_of_kind("wall.stacked"), Ok(WALLS));
+    assert_eq!(category_of_kind("wall.arc"), Ok(WALLS));
     assert_eq!(
         category_of_kind("wall.curtain"),
         Ok(construct_categories::CURTAIN_WALLS)

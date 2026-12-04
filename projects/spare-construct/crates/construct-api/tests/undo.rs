@@ -259,6 +259,30 @@ fn at(element: &str, x: i64) -> Value {
     json!({ "element": element, "placement": { "x": x, "y": 0, "z": 0 } })
 }
 
+/// Writes `id`'s record again with its recipe's kind renamed `op`, straight to the store, as a
+/// model holds an element made before its kind was filed.
+async fn of_kind(stack: &Stack, id: &str, op: &str) {
+    let mut record = stack.record(id).await;
+    op.clone_into(&mut record.recipe.op);
+    let bytes = to_row(&record).unwrap();
+    let hash = i(&kit_ops::sha256_hex(&bytes));
+    let mut txn = stack.store.begin().await.unwrap();
+    let at = kit_store::Place::Record {
+        project: i("p"),
+        hash: hash.clone(),
+    };
+    txn.put(at.key(), bytes).await.unwrap();
+    let pointer = kit_store::Place::Piece {
+        project: i("p"),
+        document: i(DOCUMENT),
+        piece: i(id),
+    };
+    txn.put(pointer.key(), to_row(&hash.as_str()).unwrap())
+        .await
+        .unwrap();
+    txn.commit().await.unwrap();
+}
+
 /// Runs a command, undoes it and redoes it: the undo puts every piece back as it was before the
 /// command, and the redo as it was after.
 async fn undone_and_redone(stack: &Stack, cmd: &str, args: Value) {
@@ -283,6 +307,28 @@ async fn undone_and_redone(stack: &Stack, cmd: &str, args: Value) {
         .await
         .unwrap_or_else(|why| panic!("redo of {cmd}: {why}"));
     assert_eq!(stack.pieces().await, after, "redo of {cmd}");
+}
+
+/// An element already in a model whose kind no category holds is kept as it was when it is moved,
+/// but no command makes one anew, whichever tool's it is: an undo of its deletion is turned back in
+/// words naming its kind, and leaves it deleted (issue 1532).
+#[tokio::test]
+async fn an_element_of_a_kind_with_no_category_is_kept_but_never_made_anew() {
+    let stack = Stack::new().await;
+    stack.edit("element.create", wall("W-1")).await.unwrap();
+    of_kind(&stack, "W-1", "beam").await;
+    stack.edit("element.move", at("W-1", 500)).await.unwrap();
+    let moved = stack.record("W-1").await;
+    assert_eq!((moved.recipe.op.as_str(), moved.placement.x), ("beam", 500));
+    stack
+        .edit("element.delete", json!({ "element": "W-1" }))
+        .await
+        .unwrap();
+    assert_eq!(
+        stack.undo("anna").await.unwrap_err(),
+        "W-1 can't be made: its kind, beam, is in no category."
+    );
+    assert!(!stack.exists("W-1").await);
 }
 
 #[tokio::test]
