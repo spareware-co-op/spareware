@@ -60,6 +60,10 @@ const KINDS = {
   // 3D view is left (stop what is being fetched) and `resume()` when it is shown again; `notice()` words for
   // the view when something could not be loaded, or null.
   feeders3d: { req: { id: 's', feed: 'f' }, opt: { order: 'n', forget: 'f', stats: 'f', pause: 'f', resume: 'f', notice: 'f' } },
+  // What the 3D view does before it draws a frame (core/view3d/steps/): `step(frame)` is asked, in order,
+  // for every frame drawn, after the feeders have fed the store and the camera's near and far planes are
+  // set, with `frame.camera` and `frame.store` (core/view3d/store.js).
+  steps3d: { req: { id: 's', step: 'f' }, opt: { order: 'n' } },
   // A dialog of the Manage tab, by the name it is opened with.
   // `title` is the dialog's heading and `load(base, get)` (awaited) reads its data from the model's URL `base`
   // with `get` (the page's api call) into `m.data`: a tool that has both needs nothing in core/dialogs.js.
