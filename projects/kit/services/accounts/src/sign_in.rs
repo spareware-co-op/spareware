@@ -302,25 +302,21 @@ impl<K: Kv, C: Commands<K>> Accounts<K, C> {
         Ok(token)
     }
 
-    /// Ends every session of `person`, but the one `keep` names when it is theirs; says how many
-    /// ended.
+    /// Ends every session of `person`, but the one `keep` names when it is theirs.
     pub(crate) async fn end_sessions(
         &self,
         person: &Id,
         keep: Option<&str>,
-    ) -> Result<usize, StoreError> {
+    ) -> Result<(), StoreError> {
         let keep = keep.map(session_key).transpose()?;
         let mut txn = self.kv.begin().await?;
-        let mut ended = 0_usize;
         for (key, value) in txn.scan(&kit_store::key::list::sessions()).await? {
             let session: Session = from_row(&value)?;
             if &session.person == person && Some(&key) != keep.as_ref() {
                 txn.delete(key).await?;
-                ended += 1;
             }
         }
-        txn.commit().await?;
-        Ok(ended)
+        txn.commit().await
     }
 
     async fn exchange(

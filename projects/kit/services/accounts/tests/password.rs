@@ -133,7 +133,20 @@ async fn a_password_signs_its_owner_in_and_is_kept_only_as_a_hash() {
         .sign_in_with_password(" Anna@Office.TEST ", GOOD)
         .await
         .unwrap();
-    assert_eq!(office.accounts.session(&token).await.unwrap(), Some(anna));
+    assert_eq!(
+        office.accounts.session(&token).await.unwrap(),
+        Some(anna.clone())
+    );
+    // Signing out ends that session only.
+    let other = office
+        .accounts
+        .sign_in_with_password(ANNA, GOOD)
+        .await
+        .unwrap();
+    office.accounts.sign_out(&token).await.unwrap();
+    assert_eq!(office.accounts.session(&token).await.unwrap(), None);
+    assert_eq!(office.accounts.session(&other).await.unwrap(), Some(anna));
+    assert_eq!(office.sessions().await, 1);
 }
 
 #[tokio::test]

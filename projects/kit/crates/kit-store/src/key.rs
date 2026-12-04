@@ -171,22 +171,11 @@ pub enum Place {
     Log(Scope, u64),
     Client(Scope, Id, Id),
     /// A piece's data, named by the hash of its bytes, so a version is never rewritten.
-    Record {
-        project: Id,
-        hash: Id,
-    },
+    Record { project: Id, hash: Id },
     /// Which record is a piece's current version, in one document of a project.
-    Piece {
-        project: Id,
-        document: Id,
-        piece: Id,
-    },
+    Piece { project: Id, document: Id, piece: Id },
     /// Who is working on a piece.
-    Claim {
-        project: Id,
-        document: Id,
-        piece: Id,
-    },
+    Claim { project: Id, document: Id, piece: Id },
     Person(Id),
     /// Who an address belongs to, under the hash of the address.
     Email(Id),
@@ -221,18 +210,10 @@ impl Place {
             Self::Log(scope, seq) => return scope.log(*seq),
             Self::Client(scope, person, client) => return scope.client(person, client),
             Self::Record { project, hash } => format!("p:{project}/record/{hash}"),
-            Self::Piece {
-                project,
-                document,
-                piece,
-            } => {
+            Self::Piece { project, document, piece } => {
                 format!("p:{project}/piece/{document}/{piece}")
             }
-            Self::Claim {
-                project,
-                document,
-                piece,
-            } => {
+            Self::Claim { project, document, piece } => {
                 format!("p:{project}/claim/{document}/{piece}")
             }
             Self::Person(id) => format!("dir/person/{id}"),
@@ -272,20 +253,13 @@ impl Place {
             ["head"] => Self::Head(scope()),
             ["log", seq] => Self::Log(scope(), log_number(seq)?),
             ["client", person, client] => Self::Client(scope(), id(person)?, id(client)?),
-            ["record", hash] => Self::Record {
-                project,
-                hash: id(hash)?,
-            },
-            ["piece", document, piece] => Self::Piece {
-                project,
-                document: id(document)?,
-                piece: id(piece)?,
-            },
-            ["claim", document, piece] => Self::Claim {
-                project,
-                document: id(document)?,
-                piece: id(piece)?,
-            },
+            ["record", hash] => Self::Record { project, hash: id(hash)? },
+            ["piece", document, piece] => {
+                Self::Piece { project, document: id(document)?, piece: id(piece)? }
+            }
+            ["claim", document, piece] => {
+                Self::Claim { project, document: id(document)?, piece: id(piece)? }
+            }
             _ => return None,
         })
     }
@@ -369,11 +343,7 @@ mod tests {
 
     #[test]
     fn log_numbers_are_read_in_one_spelling_only() {
-        for bad in [
-            "p:x/log/7",
-            "p:x/log/0000000000000000000a",
-            "dir/log/99999999999999999999",
-        ] {
+        for bad in ["p:x/log/7", "p:x/log/0000000000000000000a", "dir/log/99999999999999999999"] {
             assert_eq!(Key::from_stored(bad.to_owned()).parse(), None, "{bad}");
         }
     }
@@ -413,29 +383,16 @@ mod tests {
         let place = Place::Password(i("anna"));
         assert_eq!(place.key().as_str(), "auth/password/anna");
         assert_eq!(place.key().parse(), Some(place));
-        for bad in [
-            "auth/password",
-            "auth/password/",
-            "auth/password/a/b",
-            "auth/password/a:b",
-        ] {
+        for bad in ["auth/password", "auth/password/", "auth/password/a/b", "auth/password/a:b"] {
             assert_eq!(Key::from_stored(bad.to_owned()).parse(), None, "{bad}");
         }
     }
 
     #[test]
     fn nothing_outside_the_list_parses() {
-        for bad in [
-            "",
-            "/",
-            "dir",
-            "dir/",
-            "p:/head",
-            "p:a/b/head",
-            "p:a/nope/b",
-            "meta/other",
-            "x/y",
-        ] {
+        for bad in
+            ["", "/", "dir", "dir/", "p:/head", "p:a/b/head", "p:a/nope/b", "meta/other", "x/y"]
+        {
             assert_eq!(Key::from_stored(bad.to_owned()).parse(), None, "{bad}");
         }
     }

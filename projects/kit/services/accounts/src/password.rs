@@ -495,6 +495,7 @@ impl<K: Kv, C: Commands<K>> Accounts<K, C> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
 
     #[test]
     fn the_stand_in_is_a_hash_of_the_kept_settings_that_nothing_fits() {
@@ -514,6 +515,33 @@ mod tests {
                     .is_err()
             );
         }
+    }
+
+    /// A clock the test moves by hand.
+    struct Hand(AtomicU64);
+
+    impl Clock for Hand {
+        fn now_ms(&self) -> u64 {
+            self.0.load(Ordering::SeqCst)
+        }
+    }
+
+    #[test]
+    fn addresses_whose_tries_are_all_back_are_forgotten_only_past_the_number_remembered() {
+        let clock = Arc::new(Hand(AtomicU64::new(1_000_000)));
+        let guard = Guard::new(clock.clone());
+        for n in 0..REMEMBERED - 1 {
+            guard.take_try(&n.to_string()).unwrap();
+        }
+        assert_eq!(guard.tries.len(), REMEMBERED - 1);
+        // Every one of those tries is back ten minutes on, but up to the number remembered nothing
+        // is forgotten.
+        clock.0.fetch_add(10 * 60_000, Ordering::SeqCst);
+        guard.take_try("a").unwrap();
+        assert_eq!(guard.tries.len(), REMEMBERED);
+        // Past it, every address whose tries are all back is forgotten; those tried just now stay.
+        guard.take_try("b").unwrap();
+        assert_eq!(guard.tries.len(), 2);
     }
 
     #[test]
