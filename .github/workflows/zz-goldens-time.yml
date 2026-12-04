@@ -1,0 +1,100 @@
+# Scratch, never merged (#1538): solidcore's goldens crate's own tests (`-p goldens --lib`) at the
+# commit main pins, built once into a nextest archive and run from it in 8 parts, to measure each
+# test's seconds, the build's minutes and memory, and list the ignored tests.
+name: zz goldens timing (scratch)
+on:
+  push:
+    branches: ['scratch/flakes-goldens-time*']
+permissions:
+  contents: read
+env:
+  RUST_TOOLCHAIN: "1.99.0"
+  RUSTUP_TOOLCHAIN: "1.99.0"
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: never
+  SOLIDCORE_REQUIRE_UPSTREAM: "1"
+  RUST_MIN_STACK: "8388608"
+  REV: 92e610edfa458e7cf63e9cb9609c3a459607f461
+  CARGO_NEXTEST_VERSION: "0.9.146"
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: spareware-co-op/solidcore
+          ref: ${{ env.REV }}
+          persist-credentials: false
+      - uses: ./.github/actions/upstream
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: taiki-e/install-action@c509219cf42fba86913069efd0ade2458c59337b # v2.90.1
+        with:
+          tool: nextest@${{ env.CARGO_NEXTEST_VERSION }}
+      - name: Build
+        run: |
+          free -m; nproc; df -h .; rustc --version; cargo --version
+          ( while true; do free -m | awk '/Mem:/{print $3}'; sleep 5; done ) > "$RUNNER_TEMP/mem.log" &
+          start=$(date +%s)
+          cargo nextest archive --cargo-profile goldens -p goldens --lib --locked --archive-file "$RUNNER_TEMP/goldens.tar.zst"
+          echo "Build seconds: $(( $(date +%s) - start ))"
+          echo "Most memory used (MB): $(sort -n "$RUNNER_TEMP/mem.log" | tail -1)"
+          free -m
+          ls -la "$RUNNER_TEMP/goldens.tar.zst"
+      - name: List
+        run: |
+          cargo nextest list --archive-file "$RUNNER_TEMP/goldens.tar.zst" --workspace-remap . | grep -c '^ ' || true
+          echo "Ignored:"
+          cargo nextest list --archive-file "$RUNNER_TEMP/goldens.tar.zst" --workspace-remap . --run-ignored only
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: goldens-archive
+          path: ${{ runner.temp }}/goldens.tar.zst
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+  run:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        k: [1, 2, 3, 4, 5, 6, 7, 8]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: spareware-co-op/solidcore
+          ref: ${{ env.REV }}
+          persist-credentials: false
+      - uses: ./.github/actions/upstream
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: taiki-e/install-action@c509219cf42fba86913069efd0ade2458c59337b # v2.90.1
+        with:
+          tool: nextest@${{ env.CARGO_NEXTEST_VERSION }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: goldens-archive
+          path: ${{ runner.temp }}
+      - name: Run part ${{ matrix.k }} of 8
+        run: |
+          set +e
+          ( while true; do free -m | awk '/Mem:/{print $3}'; sleep 5; done ) > "$RUNNER_TEMP/mem.log" &
+          start=$(date +%s)
+          cargo nextest run --archive-file "$RUNNER_TEMP/goldens.tar.zst" --workspace-remap . --partition count:${{ matrix.k }}/8 --no-fail-fast 2>&1 | tee "$RUNNER_TEMP/run.log"
+          echo "exit ${PIPESTATUS[0]}"
+          echo "Run seconds: $(( $(date +%s) - start ))"
+          echo "Most memory used (MB): $(sort -n "$RUNNER_TEMP/mem.log" | tail -1)"
+          echo "Slowest:"
+          grep -E '^ +(PASS|FAIL|SIGSEGV|SIGABRT|TIMEOUT)' "$RUNNER_TEMP/run.log" | sed 's/^ *//' | sort -t'[' -k2 -rn | head -60
+          true
