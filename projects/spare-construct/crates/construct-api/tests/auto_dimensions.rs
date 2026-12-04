@@ -13,6 +13,8 @@
     clippy::arithmetic_side_effects,
     clippy::too_many_lines,
     clippy::indexing_slicing,
+    clippy::assert_is_empty,
+    clippy::unnecessary_wraps,
     reason = "test code; the rules are for the crate's own code"
 )]
 
