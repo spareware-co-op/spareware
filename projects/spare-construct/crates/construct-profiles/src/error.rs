@@ -39,6 +39,11 @@ pub enum ProfileError {
     DoesNotFit(String),
     /// A person's own outline that is not a closed outline this crate takes, in words.
     BadOutline(String),
+    /// A shape's word no kind of profile has.
+    UnknownShape(String),
+    /// Sizes that are not a shape's own (one missing, added or out of order, or holding the wrong
+    /// thing), in words.
+    WrongSizes(String),
     /// A profile a document does not hold.
     Missing(Id),
     /// A sum or a product beyond what a length holds.
@@ -62,6 +67,12 @@ impl fmt::Display for ProfileError {
             ),
             Self::DoesNotFit(why) => write!(f, "the profile's parts do not fit: {why}"),
             Self::BadOutline(why) => write!(f, "the outline is not one closed outline: {why}"),
+            Self::UnknownShape(word) => write!(
+                f,
+                "{word:?} is not a profile shape; the shapes are {}",
+                crate::kinds::words().collect::<Vec<_>>().join(", ")
+            ),
+            Self::WrongSizes(why) => write!(f, "the sizes are not the shape's: {why}"),
             Self::Missing(id) => write!(f, "the profile {id} is not in this document"),
             Self::OutOfRange => write!(f, "a length is beyond what a profile holds"),
         }

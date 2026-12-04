@@ -14,8 +14,10 @@
 //!   type's block text, [`filled`]) before it is built.
 //! - [`GRID_ARG`]: its own edits ([`Edits::to_json`]); left out when it has none.
 //! - construct-profiles' `PROFILES_ARG` (job 14.1c): when its type's mullions are made from the
-//!   document's profiles ([`profiles_named`]), the regenerator hands the filled recipe each of
-//!   them as the document stands, and [`spec_in`] reads them in; derived and never stored.
+//!   document's profiles, [`filled`] names each of them there with no text yet (construct-profiles'
+//!   `with_profiles`, each `null`); the regenerator then hands the filled recipe each profile it
+//!   names as the document stands, by those names alone (it knows no member that names profiles),
+//!   and [`spec_in`] reads them in; derived and never stored.
 //!
 //! A **curtain system** on a face of a wall (CON-A4-F6-P2, piece A124) is a record of the same
 //! kind whose recipe holds [`SYSTEM_ARG`] `"face"` in place of a line and a height: it covers its
@@ -197,8 +199,10 @@ pub fn edits_of(recipe: &Recipe) -> Result<Edits, CurtainError> {
     Edits::from_json(recipe.args.get(GRID_ARG))
 }
 
-/// The recipe a curtain wall is built from: its type's grid and parts `spec` read in. A recipe
-/// that reads no type ([`reads_type`]) is returned as it is.
+/// The recipe a curtain wall is built from: its type's grid and parts `spec` read in, and each of
+/// the document's profiles its mullions are made from named under construct-profiles'
+/// `PROFILES_ARG` with no text yet, for the regenerator to hand it. A recipe that reads no type
+/// ([`reads_type`]) is returned as it is.
 ///
 /// # Errors
 /// [`CurtainError::Malformed`] only if the spec does not write, which it does.
@@ -209,7 +213,12 @@ pub fn filled(recipe: &Recipe, spec: &CurtainSpec) -> Result<Recipe, CurtainErro
     let mut out = recipe.clone();
     out.args
         .insert(SPEC_ARG.to_owned(), Json::String(spec.to_text()?));
-    Ok(out)
+    let named: BTreeMap<Id, Option<String>> = spec
+        .profiles_named()
+        .into_iter()
+        .map(|id| (id, None))
+        .collect();
+    Ok(construct_profiles::with_profiles(&out, &named))
 }
 
 /// The document's profiles a filled curtain wall recipe's type makes its mullions from: none for

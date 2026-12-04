@@ -14,8 +14,8 @@ mod common;
 use common::{all, every, material, mm, mullion, spec, wall};
 use construct_categories::CategoryTable;
 use construct_curtain::{
-    Crossing, CurtainError, CurtainSpec, Edits, Face, FaceFrame, Filled, MullionSection, Mullions,
-    Part, Profile, SPEC_ARG, Solid, curtain_recipe, filled, lay, new_curtain_type,
+    Crossing, CurtainError, CurtainSpec, Direction, Edits, Face, FaceFrame, Filled, MullionSection,
+    Mullions, Part, Profile, SPEC_ARG, Slot, Solid, curtain_recipe, filled, lay, new_curtain_type,
     new_glazing_type, profiles_named, spec_in,
 };
 use construct_model::geometry::Recipe;
@@ -36,32 +36,29 @@ fn made_from(name: &str) -> Profile {
 
 /// A tee 60 mm wide and 120 mm deep.
 fn tee() -> Section {
-    Section::new(Shape::Tee {
-        width: mm(60),
-        depth: mm(120),
-        flange: mm(10),
-        web: mm(8),
-    })
-    .unwrap()
+    let sizes = [
+        ("width", mm(60)),
+        ("depth", mm(120)),
+        ("flange", mm(10)),
+        ("web", mm(8)),
+    ];
+    Section::new(Shape::of_lengths("tee", &sizes).unwrap()).unwrap()
 }
 
 /// A corner angle 100 mm each way.
 fn corner() -> Section {
-    Section::new(Shape::CornerAngle {
-        width: mm(100),
-        depth: mm(100),
-        thickness: mm(10),
-    })
-    .unwrap()
+    let sizes = [
+        ("width", mm(100)),
+        ("depth", mm(100)),
+        ("thickness", mm(10)),
+    ];
+    Section::new(Shape::of_lengths("corner-angle", &sizes).unwrap()).unwrap()
 }
 
 /// A rectangle 50 mm by 150 mm, as one of the document's profiles.
 fn square() -> Section {
-    Section::new(Shape::Rectangle {
-        width: mm(50),
-        depth: mm(150),
-    })
-    .unwrap()
+    let sizes = [("width", mm(50)), ("depth", mm(150))];
+    Section::new(Shape::of_lengths("rectangle", &sizes).unwrap()).unwrap()
 }
 
 /// The document's profiles these tests name.
@@ -218,28 +215,27 @@ fn a_missing_profile_or_a_corner_off_the_ends_is_refused() {
             why: ProfileError::Missing(id("gone")),
         })
     );
-    let kinds = [
-        "interior vertical",
-        "interior horizontal",
-        "border vertical",
-        "border horizontal",
-    ];
-    for (slot, kind) in kinds.into_iter().enumerate() {
+    for (at, slot) in Slot::ALL.into_iter().enumerate() {
         let one = spec(
             every(1500),
             every(1000),
-            on_slot(slot, made_from("corner-100")),
+            on_slot(at, made_from("corner-100")),
             Crossing::Vertical,
         );
         let refused = CurtainError::CornerNotAtEnd {
             id: id("corner-100"),
-            mullion: kind,
+            mullion: slot,
         };
-        if kind == "border vertical" {
+        for other in Slot::ALL {
+            assert_eq!(one.mullions().get(other).is_some(), other == slot);
+        }
+        if slot == Slot::BorderVertical {
+            assert!(slot.takes_corner());
             assert!(one.read_in(find).is_ok());
             assert_eq!(one.takes(&id("corner-100"), &corner()), Ok(()));
         } else {
-            assert_eq!(one.read_in(find), Err(refused.clone()), "{kind}");
+            assert!(!slot.takes_corner());
+            assert_eq!(one.read_in(find), Err(refused.clone()), "{slot}");
             assert_eq!(one.takes(&id("corner-100"), &corner()), Err(refused));
         }
         assert_eq!(one.takes(&id("corner-100"), &tee()), Ok(()));
@@ -258,7 +254,7 @@ fn a_missing_profile_or_a_corner_off_the_ends_is_refused() {
         both.takes(&id("tee-60"), &corner()),
         Err(CurtainError::CornerNotAtEnd {
             id: id("tee-60"),
-            mullion: "interior vertical",
+            mullion: Slot::InteriorVertical,
         })
     );
     assert_eq!(both.takes(&id("gone"), &corner()), Ok(()));
@@ -402,4 +398,26 @@ fn a_recipe_reads_in_the_profiles_it_is_handed() {
     let read = named.read_in(find).unwrap();
     assert_eq!(spec_in(&handed).unwrap(), read);
     assert_eq!(Filled::of(&handed).unwrap().curtain.spec(), &read);
+}
+
+/// A mullion slot is the way its lines run and whether they are borders, and reads in words.
+#[test]
+fn a_slot_is_its_direction_and_place() {
+    for slot in Slot::ALL {
+        let border = matches!(slot, Slot::BorderVertical | Slot::BorderHorizontal);
+        assert_eq!(Slot::of(slot.direction(), border), slot);
+    }
+    assert_eq!(Slot::InteriorHorizontal.direction(), Direction::Horizontal);
+    assert_eq!(Slot::BorderHorizontal.direction(), Direction::Horizontal);
+    assert_eq!(Slot::InteriorVertical.direction(), Direction::Vertical);
+    assert_eq!(Slot::BorderVertical.direction(), Direction::Vertical);
+    assert_eq!(
+        Slot::ALL.map(|slot| slot.to_string()),
+        [
+            "interior vertical",
+            "interior horizontal",
+            "border vertical",
+            "border horizontal"
+        ]
+    );
 }

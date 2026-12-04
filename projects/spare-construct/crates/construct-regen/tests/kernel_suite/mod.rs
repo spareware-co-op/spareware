@@ -3876,8 +3876,9 @@ pub fn a_curtain_wall_is_its_panels_and_mullions<E: Engine + Send + 'static>(mak
 /// tee 60 by 120 mm (a 10 mm flange, an 8 mm web: 1480 mm2) and its interior horizontal ones a
 /// hollow box 60 by 100 mm with 5 mm walls (1500 mm2), every part is one closed solid holding
 /// exactly its section times its length: the tee in two pieces 1 m long, swept up and running
-/// through; the box in two pieces 1470 mm long between the tee's faces, swept along the wall with
-/// its hole through them; the four panels between, 1470 by 970 mm. Its bounds are the stand-in's,
+/// through; the box in two pieces 1496 mm long, each stopping at the tee's web (its flange stands
+/// beyond the box's depth), swept along the wall with its hole through them; the four panels
+/// between, 1496 by 970 mm, to the tee's web and the box's faces. Its bounds are the stand-in's,
 /// its faces the wall's six roles, its names as `construct_regen::kernel::names` gives them. Only
 /// an engine that extrudes any polygon, with holes and along any direction, runs this case.
 pub fn a_profiled_mullion_is_its_section_swept<E: Engine + Send + 'static>(make: impl Fn() -> E) {
@@ -3936,11 +3937,11 @@ pub fn a_profiled_mullion_is_its_section_swept<E: Engine + Send + 'static>(make:
     found.sort();
     let mut expected = Vec::new();
     for _ in 0..4 {
-        expected.push(("panel.glazed", "glass-plate", 1470 * 970 * 24));
+        expected.push(("panel.glazed", "glass-plate", 1496 * 970 * 24));
     }
     for _ in 0..2 {
         expected.push(("mullion", "timber-douglas-fir", 1480 * 1000));
-        expected.push(("mullion", "timber-douglas-fir", 1500 * 1470));
+        expected.push(("mullion", "timber-douglas-fir", 1500 * 1496));
     }
     let mut expected: Vec<(String, String, i128)> = expected
         .into_iter()

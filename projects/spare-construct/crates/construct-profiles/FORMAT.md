@@ -22,6 +22,8 @@ Compact JSON, no spaces, the fields in exactly this order: `{"version":1,"profil
 | `corner-trapezoid` | `size`, `cut` | The box `size` square, its outside corner cut back `cut` along each side and its inside half cut away along the diagonal |
 | `corner-round` | `radius` | A quarter disc about the box's low `u`, low `v` corner, its arc round the outside corner |
 
+Each shape is read by its own file in the reader library ([`src/kinds/`](src/kinds), listed in `src/kinds/mod.rs`), which says its word, its sizes in order and how it is drawn: a new shape is a new row in this table, a new file there and its line in that list.
+
 ```json
 {"version":1,"profile":{"shape":"rectangle","width":"length:q0:320000","depth":"length:q0:960000"}}
 ```
@@ -30,11 +32,11 @@ Compact JSON, no spaces, the fields in exactly this order: `{"version":1,"profil
 
 **Corner profiles** are drawn for a member that ends at the corner on its high `u` side, the corner turning toward low `v`: the outside corner is the box's high `u`, high `v` corner, and the faces that meet the two members are its low `u` and low `v` sides. At a member's other end the outline is mirrored in `u`.
 
-**A person's own outline** is kept as it is used: anticlockwise, and moved so its box's middle is the origin. A profile made from corners given either way round, anywhere, is stored so.
+**A person's own outline** is kept as it is used: anticlockwise, and moved so its box's middle is the origin. A profile made from corners given either way round, anywhere, is stored so. A corner on a straight line through its neighbours stays in the text as it was given and is left out of the outline a member is built from (it changes nothing, and the kernel's interface does not promise to take it).
 
 ## Rules a reader checks
 
-A text that breaks one is refused, never repaired: it is the JSON above with no other field, spacing or order; the version is one this reader knows; every size is a stored length; every size is at least 1 mm and at most 2 m, and a size the outline halves (a width, a depth, a diameter, a web, a corner profile's size or a quarter round's radius) is an even number of steps; the parts fit, each leaving at least 1 mm (an angle's legs thinner than it is wide and deep, a tee's flange thinner than it is deep and its web than its flange is long, an I's two flanges leaving room for the web and its web thinner than its flanges are long, a box's walls leaving a hollow each way, a corner V's legs thinner than half their length, a corner trapezoid's cut shorter than its side); a person's outline has 3 to 256 corners, reaches no more than 2 m from the origin, is a simple polygon of some area whose box's width and depth are even numbers of steps, and is kept as above. Writing what was read gives the same bytes.
+A text that breaks one is refused, never repaired: it is the JSON above with no other field, spacing or order; the version is one this reader knows; every size is a stored length; every size is at least 1 mm and at most 2 m, and a size the outline halves (a width, a depth, a diameter, a web, a corner profile's size or a quarter round's radius) is an even number of steps; every part is at least 1 mm across, measured square to its faces (an angle's legs each standing at least 1 mm past the other, a tee's web at least 1 mm below its flange and its flange standing at least 1 mm past the web on each side, an I's flanges leaving at least 1 mm of web between them and each standing at least 1 mm past the web on each side, a box's walls leaving at least 1 mm of hollow each way, a corner V's legs leaving inside faces at least 1 mm long, and a corner trapezoid's outside and inside faces at least 1 mm apart: `size` less `cut` at least 9,051 steps, the first whole number of steps whose part is 1 mm thick across the diagonal); a person's outline has 3 to 256 corners, reaches no more than 2 m from the origin, is a simple polygon of some area whose box's width and depth are even numbers of steps, and is kept as above. Writing what was read gives the same bytes.
 
 ## A profile in a document
 

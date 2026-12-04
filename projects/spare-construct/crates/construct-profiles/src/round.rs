@@ -59,8 +59,10 @@ mod tests {
         for &[x, y] in &ring {
             let d = i128::from(x) * i128::from(x) + i128::from(y) * i128::from(y);
             let r2 = i128::from(r) * i128::from(r);
-            // Within a step of the radius: |d - r^2| < 2r + 1 for points within a step each way.
-            assert!((d - r2).abs() < 4 * i128::from(r), "{x} {y}");
+            // Each coordinate is the nearest step to its exact place, within half a step, so with
+            // the exact place (X, Y) on the circle d - r^2 = 2(X ex + Y ey) + ex^2 + ey^2, at most
+            // |X| + |Y| + 1/2 <= r sqrt 2 + 1/2 in size: under 2r + 1.
+            assert!((d - r2).abs() < 2 * i128::from(r) + 1, "{x} {y}");
         }
     }
 

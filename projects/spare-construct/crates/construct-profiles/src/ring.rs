@@ -86,6 +86,24 @@ pub(crate) fn is_convex(ring: &[Steps]) -> bool {
     })
 }
 
+/// The ring with every corner on a straight line through its neighbours left out: the same
+/// outline, each corner left a real turn. A run of such corners along one edge goes in one pass,
+/// since each is judged against its neighbours on that same line. For a ring of some area (a ring
+/// all on one line keeps nothing worth keeping, and is refused before it is drawn).
+pub(crate) fn without_straight(ring: &[Steps]) -> Vec<Steps> {
+    let n = ring.len();
+    (0..n)
+        .filter_map(|at| {
+            let (a, b, c) = (
+                *ring.get(previous(at, n))?,
+                *ring.get(at)?,
+                *ring.get(next(at, n))?,
+            );
+            (turn(a, b, c) != 0).then_some(b)
+        })
+        .collect()
+}
+
 /// Whether `p` lies on the closed segment `a`..`b`, given that the three are on one line.
 fn within(a: Steps, b: Steps, p: Steps) -> bool {
     let between = |s: i64, t: i64, v: i64| s.min(t) <= v && v <= s.max(t);
@@ -280,6 +298,21 @@ mod tests {
         let cut = triangles(&with_straight).unwrap();
         assert_eq!(cut.len(), 2);
         assert_eq!(not_simple(&with_straight), None);
+        let square = vec![[0, 0], [4, 0], [4, 4], [0, 4]];
+        assert_eq!(without_straight(&with_straight), square);
+        // A run of them along one edge, one first in the ring and one last.
+        assert_eq!(
+            without_straight(&[[0, 0], [1, 0], [3, 0], [4, 0], [4, 4], [0, 4]]),
+            square
+        );
+        assert_eq!(
+            without_straight(&[[2, 0], [4, 0], [4, 4], [0, 4], [0, 0]]),
+            [[4, 0], [4, 4], [0, 4], [0, 0]]
+        );
+        assert_eq!(
+            without_straight(&[[0, 0], [4, 0], [4, 4], [0, 4], [0, 2]]),
+            square
+        );
         let fold = [[0, 0], [4, 0], [2, 0], [2, 3]];
         assert!(not_simple(&fold).unwrap().contains("straight back"));
         let bow = [[0, 0], [4, 4], [4, 0], [0, 4]];

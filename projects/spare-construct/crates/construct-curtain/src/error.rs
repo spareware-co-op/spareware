@@ -4,6 +4,7 @@
 //! one about a panel names the corner its cell starts at.
 
 use crate::grid::Direction;
+use crate::spec::Slot;
 use construct_categories::CategoryId;
 use construct_params::{Angle, Length};
 use construct_profiles::ProfileError;
@@ -195,8 +196,8 @@ pub enum CurtainError {
     CornerNotAtEnd {
         /// The profile, by id.
         id: Id,
-        /// The mullion it is on, in words.
-        mullion: &'static str,
+        /// The mullion slot it is on.
+        mullion: Slot,
     },
     /// A mullion profile made from one of the document's profiles on a face's grid (sloped glazing
     /// or a face's curtain system): a face's mullions are rectangles for now.

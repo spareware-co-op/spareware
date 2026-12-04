@@ -11,8 +11,8 @@ use construct_model::element::Element;
 use construct_model::geometry::Recipe;
 use construct_params::Length;
 use construct_profiles::{
-    KIND, PROFILES_ARG, Profile, ProfileError, SHAPE_KEY, Shape, ids_in, is_record, profile_in,
-    read_record, record, with_profiles,
+    KIND, PROFILES_ARG, Profile, ProfileError, SHAPE_KEY, Shape, Size, ids_in, is_record,
+    profile_in, read_record, record, with_profiles,
 };
 use kit_core::Id;
 use serde_json::{Value, json};
@@ -27,51 +27,38 @@ fn id(text: &str) -> Id {
 }
 
 fn every_shape() -> Vec<Profile> {
+    let lengths = |word: &str, sizes: &[(&str, i32)]| {
+        let sizes: Vec<(&str, Length)> = sizes.iter().map(|&(n, v)| (n, mm(v))).collect();
+        Shape::of_lengths(word, &sizes).unwrap()
+    };
     [
-        Shape::Rectangle {
-            width: mm(50),
-            depth: mm(150),
-        },
-        Shape::Circle { diameter: mm(60) },
-        Shape::Angle {
-            width: mm(100),
-            depth: mm(60),
-            thickness: mm(10),
-        },
-        Shape::Tee {
-            width: mm(100),
-            depth: mm(80),
-            flange: mm(10),
-            web: mm(8),
-        },
-        Shape::I {
-            width: mm(100),
-            depth: mm(200),
-            flange: mm(10),
-            web: mm(6),
-        },
-        Shape::Hollow {
-            width: mm(60),
-            depth: mm(120),
-            wall: mm(5),
-        },
-        Shape::Own {
-            outline: vec![[mm(-10), mm(-20)], [mm(10), mm(-20)], [mm(0), mm(20)]],
-        },
-        Shape::CornerAngle {
-            width: mm(100),
-            depth: mm(60),
-            thickness: mm(10),
-        },
-        Shape::CornerV {
-            size: mm(100),
-            thickness: mm(10),
-        },
-        Shape::CornerTrapezoid {
-            size: mm(80),
-            cut: mm(20),
-        },
-        Shape::CornerRound { radius: mm(100) },
+        lengths("rectangle", &[("width", 50), ("depth", 150)]),
+        lengths("circle", &[("diameter", 60)]),
+        lengths("angle", &[("width", 100), ("depth", 60), ("thickness", 10)]),
+        lengths(
+            "tee",
+            &[("width", 100), ("depth", 80), ("flange", 10), ("web", 8)],
+        ),
+        lengths(
+            "i",
+            &[("width", 100), ("depth", 200), ("flange", 10), ("web", 6)],
+        ),
+        lengths("box", &[("width", 60), ("depth", 120), ("wall", 5)]),
+        Shape::new(
+            "own",
+            vec![(
+                "outline",
+                Size::Corners(vec![[mm(-10), mm(-20)], [mm(10), mm(-20)], [mm(0), mm(20)]]),
+            )],
+        )
+        .unwrap(),
+        lengths(
+            "corner-angle",
+            &[("width", 100), ("depth", 60), ("thickness", 10)],
+        ),
+        lengths("corner-v", &[("size", 100), ("thickness", 10)]),
+        lengths("corner-trapezoid", &[("size", 80), ("cut", 20)]),
+        lengths("corner-round", &[("radius", 100)]),
     ]
     .into_iter()
     .map(|shape| Profile::new(shape).unwrap())
@@ -80,18 +67,24 @@ fn every_shape() -> Vec<Profile> {
 
 #[test]
 fn a_profile_is_written_in_one_spelling() {
-    let rectangle = Profile::new(Shape::Rectangle {
-        width: mm(50),
-        depth: mm(150),
-    })
+    let rectangle = Profile::new(
+        Shape::of_lengths("rectangle", &[("width", mm(50)), ("depth", mm(150))]).unwrap(),
+    )
     .unwrap();
     assert_eq!(
         rectangle.to_text().unwrap(),
         r#"{"version":1,"profile":{"shape":"rectangle","width":"length:q0:320000","depth":"length:q0:960000"}}"#
     );
-    let own = Profile::new(Shape::Own {
-        outline: vec![[mm(0), mm(0)], [mm(20), mm(0)], [mm(10), mm(40)]],
-    })
+    let own = Profile::new(
+        Shape::new(
+            "own",
+            vec![(
+                "outline",
+                Size::Corners(vec![[mm(0), mm(0)], [mm(20), mm(0)], [mm(10), mm(40)]]),
+            )],
+        )
+        .unwrap(),
+    )
     .unwrap();
     assert_eq!(
         own.to_text().unwrap(),
@@ -114,6 +107,7 @@ fn a_profile_is_written_in_one_spelling() {
             "corner-round"
         ]
     );
+    assert_eq!(construct_profiles::words().collect::<Vec<_>>(), words);
     for profile in every_shape() {
         let text = profile.to_text().unwrap();
         assert!(text.contains(&format!(r#""shape":"{}""#, profile.shape().word())));
@@ -138,6 +132,14 @@ fn only_that_spelling_is_read() {
         r#"{"version":1,"profile":{"shape":"rectangle","width":"50 mm","depth":"length:q0:960000"}}"#,
         r#"{"version":1,"profile":{"shape":"rectangle","width":"area:q0:320000","depth":"length:q0:960000"}}"#,
         r#"{"version":1,"profile":{"shape":"rectangle","width":"length:q0:320001","depth":"length:q0:960000"}}"#,
+        // No version, no profile, no shape's word; a size that is not text, an outline that is not
+        // a list of pairs.
+        r#"{"profile":{"shape":"rectangle","width":"length:q0:320000","depth":"length:q0:960000"}}"#,
+        r#"{"version":1}"#,
+        r#"{"version":1,"profile":{"width":"length:q0:320000","depth":"length:q0:960000"}}"#,
+        r#"{"version":1,"profile":{"shape":"rectangle","width":320000,"depth":"length:q0:960000"}}"#,
+        r#"{"version":1,"profile":{"shape":"own","outline":"length:q0:0"}}"#,
+        r#"{"version":1,"profile":{"shape":"own","outline":[["length:q0:-64000","length:q0:-128000","length:q0:0"],["length:q0:64000","length:q0:-128000"],["length:q0:0","length:q0:128000"]]}}"#,
         // A person's outline not as it is kept: clockwise, or away from the origin.
         r#"{"version":1,"profile":{"shape":"own","outline":[["length:q0:-64000","length:q0:-128000"],["length:q0:0","length:q0:128000"],["length:q0:64000","length:q0:-128000"]]}}"#,
         r#"{"version":1,"profile":{"shape":"own","outline":[["length:q0:0","length:q0:0"],["length:q0:128000","length:q0:0"],["length:q0:64000","length:q0:256000"]]}}"#,
@@ -274,6 +276,8 @@ fn every_refusal_reads_in_words() {
         ProfileError::BadOutline("x".to_owned()).to_string(),
         ProfileError::Missing(id("p")).to_string(),
         ProfileError::OutOfRange.to_string(),
+        ProfileError::UnknownShape("oval".to_owned()).to_string(),
+        ProfileError::WrongSizes("x".to_owned()).to_string(),
     ];
     assert_eq!(said[0], "not a profile in its one spelling: x");
     assert!(said[1].starts_with("the width is "));
@@ -284,4 +288,6 @@ fn every_refusal_reads_in_words() {
     assert_eq!(said[5], "the outline is not one closed outline: x");
     assert_eq!(said[6], "the profile p is not in this document");
     assert_eq!(said[7], "a length is beyond what a profile holds");
+    assert!(said[8].starts_with("\"oval\" is not a profile shape; the shapes are rectangle, "));
+    assert_eq!(said[9], "the sizes are not the shape's: x");
 }

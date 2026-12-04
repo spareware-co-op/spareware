@@ -58,7 +58,7 @@ A text that breaks one is refused, never repaired: it is the JSON above with no 
 
 ## What is not stored
 
-Where each line, panel and mullion stands, every solid (a mullion made from a profile is that profile's outline swept along it, its box where a rectangle's would be), the profiles a type names (handed to each wall's recipe as it is built: construct-profiles' format, "A member's recipe"), the quantities (length, height, area, panels and their area, glazed area, mullions and their length) and which edits have no place in the grid (a removed line its type no longer lays out, a segment of a line that is gone, a swap of a panel that has merged) are worked out from the text each time and never stored.
+Where each line, panel and mullion stands, every solid (a mullion made from a profile is that profile's outline swept along it, its box where a rectangle's would be; a panel, or a mullion stopped at it, ends at its material: the plane across the part through the outline's point nearest the part within the part's own depth, to the grid step on the part's side, and a mullion running through with nothing after it on its line ends where the panel beyond does), the profiles a type names (handed to each wall's recipe as it is built: construct-profiles' format, "A member's recipe"), the quantities (length, height, area, panels and their area, glazed area, mullions and their length) and which edits have no place in the grid (a removed line its type no longer lays out, a segment of a line that is gone, a swap of a panel that has merged) are worked out from the text each time and never stored.
 
 ## Later versions
 

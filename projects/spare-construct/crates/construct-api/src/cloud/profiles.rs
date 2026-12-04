@@ -11,14 +11,12 @@
 //! | `profile.rename` | `profile`, `name` | Its record with the new name |
 //! | `profile.delete` | `profile` | Its record goes |
 //!
-//! `shape` is a profile as a person sends it, its word and its sizes as typed text:
-//! `{"shape":"rectangle","width":"50 mm","depth":"150 mm"}`, `{"shape":"circle","diameter":..}`,
-//! `{"shape":"angle","width":..,"depth":..,"thickness":..}`, `{"shape":"tee","width":..,"depth":..,
-//! "flange":..,"web":..}`, `{"shape":"i", the same}`, `{"shape":"box","width":..,"depth":..,"wall":
-//! ..}`, `{"shape":"own","outline":[[u,v],...]}`, `{"shape":"corner-angle","width":..,"depth":..,
-//! "thickness":..}`, `{"shape":"corner-v","size":..,"thickness":..}`, `{"shape":"corner-trapezoid",
-//! "size":..,"cut":..}` and `{"shape":"corner-round","radius":..}` (construct-profiles' `Shape`).
-//! Each is checked by construct-profiles and refused in its words.
+//! `shape` is a profile as a person sends it: its word under `shape`, then each of its sizes by
+//! the name construct-profiles gives it (`fields`), a length as typed text and a ring of corners as
+//! `[u, v]` pairs of it: `{"shape":"rectangle","width":"50 mm","depth":"150 mm"}`,
+//! `{"shape":"own","outline":[["0","0"],["20 mm","0"],["10 mm","40 mm"]]}`. The shapes and their
+//! sizes are construct-profiles' (its FORMAT.md's table); nothing here names one, so a new kind of
+//! profile needs nothing here. Each is checked by construct-profiles and refused in its words.
 //!
 //! What the members made from a profile need is theirs to say: the curtain wall tool guards
 //! `profile.change` (every curtain wall type made from it must still take it: a corner profile
@@ -36,14 +34,16 @@ use crate::cloud::hosting::HostingTool;
 use crate::cloud::tool::Tool;
 use construct_model::element::Element;
 use construct_model::geometry::Recipe;
-use construct_params::Length;
-use construct_profiles::{KIND, Profile, ProfileError, Shape, is_record, read_record, record};
+use construct_profiles::{
+    Field, Holds, KIND, Profile, ProfileError, Shape, Size, fields, is_record, read_record, record,
+};
 use construct_regen::parameters as records;
 use kit_core::Id;
 use kit_ops::{Change, Edit};
 use kit_store::{Place, Reader, StoreError, Txn};
 use kit_sync::{Applied, Outcome, claims};
 use serde::Deserialize;
+use serde_json::{Map, Value as Json};
 
 /// Every command here.
 pub const COMMANDS: [&str; 4] = [CREATE, CHANGE, RENAME, DELETE];
@@ -95,138 +95,60 @@ struct Args {
     #[serde(default, with = "kit_ops::id::option")]
     profile: Option<Id>,
     name: Option<String>,
-    shape: Option<ShapeArgs>,
+    shape: Option<Map<String, Json>>,
 }
 
-/// A shape as a person sends it: its word, then its sizes as typed text.
-#[derive(Deserialize)]
-#[serde(tag = "shape", rename_all = "kebab-case", deny_unknown_fields)]
-enum ShapeArgs {
-    Rectangle {
-        width: String,
-        depth: String,
-    },
-    Circle {
-        diameter: String,
-    },
-    Angle {
-        width: String,
-        depth: String,
-        thickness: String,
-    },
-    Tee {
-        width: String,
-        depth: String,
-        flange: String,
-        web: String,
-    },
-    I {
-        width: String,
-        depth: String,
-        flange: String,
-        web: String,
-    },
-    #[serde(rename = "box")]
-    Hollow {
-        width: String,
-        depth: String,
-        wall: String,
-    },
-    Own {
-        outline: Vec<[String; 2]>,
-    },
-    CornerAngle {
-        width: String,
-        depth: String,
-        thickness: String,
-    },
-    CornerV {
-        size: String,
-        thickness: String,
-    },
-    CornerTrapezoid {
-        size: String,
-        cut: String,
-    },
-    CornerRound {
-        radius: String,
-    },
+/// A profile from a shape as a person sends it: its word under `shape`, then each of its kind's
+/// sizes by the name construct-profiles gives it ([`fields`]), a length as typed text and a ring of
+/// corners as `[u, v]` pairs of it; checked by construct-profiles. Nothing here names a kind.
+fn profile_from(sent: &Map<String, Json>) -> Result<Profile, String> {
+    let word = sent
+        .get("shape")
+        .and_then(Json::as_str)
+        .ok_or_else(|| "A shape needs its word, under \"shape\".".to_owned())?;
+    let fields = fields(word).ok_or_else(|| why(ProfileError::UnknownShape(word.to_owned())))?;
+    if let Some(other) = sent
+        .keys()
+        .find(|key| *key != "shape" && !fields.iter().any(|field| field.name == *key))
+    {
+        return Err(format!("A {word} has no size {other}."));
+    }
+    let sizes = fields
+        .iter()
+        .map(|field| {
+            let value = sent
+                .get(field.name)
+                .ok_or_else(|| format!("A {word} needs its {}.", field.name))?;
+            Ok((field.name, typed(value, field)?))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    Profile::new(Shape::new(word, sizes).map_err(why)?).map_err(why)
 }
 
-/// A profile from what a person sent, checked by construct-profiles.
-fn profile_from(sent: ShapeArgs) -> Result<Profile, String> {
-    let shape = match sent {
-        ShapeArgs::Rectangle { width, depth } => Shape::Rectangle {
-            width: length(&width)?,
-            depth: length(&depth)?,
-        },
-        ShapeArgs::Circle { diameter } => Shape::Circle {
-            diameter: length(&diameter)?,
-        },
-        ShapeArgs::Angle {
-            width,
-            depth,
-            thickness,
-        } => Shape::Angle {
-            width: length(&width)?,
-            depth: length(&depth)?,
-            thickness: length(&thickness)?,
-        },
-        ShapeArgs::Tee {
-            width,
-            depth,
-            flange,
-            web,
-        } => Shape::Tee {
-            width: length(&width)?,
-            depth: length(&depth)?,
-            flange: length(&flange)?,
-            web: length(&web)?,
-        },
-        ShapeArgs::I {
-            width,
-            depth,
-            flange,
-            web,
-        } => Shape::I {
-            width: length(&width)?,
-            depth: length(&depth)?,
-            flange: length(&flange)?,
-            web: length(&web)?,
-        },
-        ShapeArgs::Hollow { width, depth, wall } => Shape::Hollow {
-            width: length(&width)?,
-            depth: length(&depth)?,
-            wall: length(&wall)?,
-        },
-        ShapeArgs::Own { outline } => Shape::Own {
-            outline: outline
-                .iter()
-                .map(|[u, v]| Ok([length(u)?, length(v)?]))
-                .collect::<Result<Vec<[Length; 2]>, String>>()?,
-        },
-        ShapeArgs::CornerAngle {
-            width,
-            depth,
-            thickness,
-        } => Shape::CornerAngle {
-            width: length(&width)?,
-            depth: length(&depth)?,
-            thickness: length(&thickness)?,
-        },
-        ShapeArgs::CornerV { size, thickness } => Shape::CornerV {
-            size: length(&size)?,
-            thickness: length(&thickness)?,
-        },
-        ShapeArgs::CornerTrapezoid { size, cut } => Shape::CornerTrapezoid {
-            size: length(&size)?,
-            cut: length(&cut)?,
-        },
-        ShapeArgs::CornerRound { radius } => Shape::CornerRound {
-            radius: length(&radius)?,
-        },
+/// One size of a shape as a person sends it, for `field`.
+fn typed(value: &Json, field: &Field) -> Result<Size, String> {
+    let text = |value: &Json| {
+        value
+            .as_str()
+            .ok_or_else(|| format!("The {} is typed text.", field.name))
+            .and_then(length)
     };
-    Profile::new(shape).map_err(why)
+    match field.holds {
+        Holds::Length => text(value).map(Size::Length),
+        Holds::Corners => value
+            .as_array()
+            .ok_or_else(|| format!("The {} is a list of corners.", field.name))?
+            .iter()
+            .map(|corner| match corner.as_array().map(Vec::as_slice) {
+                Some([u, v]) => Ok([text(u)?, text(v)?]),
+                _ => Err(format!(
+                    "Each corner of the {} is a pair of lengths.",
+                    field.name
+                )),
+            })
+            .collect::<Result<Vec<_>, String>>()
+            .map(Size::Corners),
+    }
 }
 
 /// The profile a `profile.change` sends, with the profile it is for; none for another command or
@@ -237,7 +159,7 @@ pub(crate) fn changed_to(edit: &Edit) -> Option<(Id, Profile)> {
         return None;
     }
     let args: Args = serde_json::from_value(edit.args.clone()).ok()?;
-    Some((args.profile?, profile_from(args.shape?).ok()?))
+    Some((args.profile?, profile_from(&args.shape?).ok()?))
 }
 
 /// The profile a `profile.change` or a `profile.delete` is for; none for another command. For the
@@ -321,7 +243,7 @@ pub async fn apply<T: Txn>(
 async fn create<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
     let sent = (|| {
         let id = need(args.profile, "a profile")?;
-        let profile = profile_from(need(args.shape, "a shape")?)?;
+        let profile = profile_from(&need(args.shape, "a shape")?)?;
         let name = args.name.unwrap_or_else(|| id.to_string());
         if name.trim().is_empty() {
             return Err("A profile's name can't be empty.".to_owned());
@@ -364,7 +286,7 @@ async fn change<T: Txn>(run: &mut Run<'_, T>, args: Args, rename: bool) -> Answe
         })
     } else {
         need(args.shape, "a shape")
-            .and_then(profile_from)
+            .and_then(|sent| profile_from(&sent))
             .map(|profile| (old.name.clone(), profile))
     };
     let (name, profile) = match sent {

@@ -1,5 +1,6 @@
-//! A profile: what it is ([`Shape`], the sizes a person gives) and its exact outline ([`Outline`])
-//! in its own frame, checked once when it is made ([`Profile::new`]).
+//! A profile: what it is ([`Shape`], its kind and the sizes a person gives) and its exact outline
+//! ([`Outline`]) in its own frame, checked once when it is made ([`Profile::new`]). The kinds are
+//! each their own file (`kind.rs`, `kinds/`); nothing here names one.
 //!
 //! The frame: `u` across the member one way and `v` the other, both through the middle of the
 //! profile's box (the box round its outline), so a profile is placed by its box as a rectangle of
@@ -16,154 +17,117 @@
 //! a member's other end the outline is mirrored ([`Outline::mirrored`]).
 
 use crate::error::ProfileError;
+use crate::kind::{Drawn, Kind, Size};
+use crate::kinds;
 use crate::ring::{self, Steps};
-use crate::round;
 use construct_params::{Area, Length};
+use std::fmt;
 
-/// The least any size of a profile may be: 1 mm.
-pub const LEAST_SIZE: Length = Length::from_mm(1);
+/// What a profile is: its kind and the sizes a person gives it, one for each of the kind's
+/// [`Field`](crate::Field)s. [`Shape::new`] checks that the sizes are the kind's; only
+/// [`Profile::new`] checks their values.
+#[derive(Clone)]
+pub struct Shape {
+    kind: &'static dyn Kind,
+    sizes: Vec<Size>,
+}
 
-/// The most any size of a profile may be, and the most its box may measure each way: 2 m.
-pub const MOST_SIZE: Length = Length::from_mm(2_000);
+impl PartialEq for Shape {
+    fn eq(&self, other: &Shape) -> bool {
+        self.word() == other.word() && self.sizes == other.sizes
+    }
+}
 
-/// The most corners a person's own outline may have.
-pub const MOST_CORNERS: usize = 256;
+impl Eq for Shape {}
 
-/// What a profile is: its kind and the sizes a person gives it. Only [`Profile::new`] checks them.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Shape {
-    /// A solid rectangle, `width` along `u` by `depth` along `v`.
-    Rectangle {
-        /// Along `u`.
-        width: Length,
-        /// Along `v`.
-        depth: Length,
-    },
-    /// A solid round of `diameter`.
-    Circle {
-        /// Across.
-        diameter: Length,
-    },
-    /// An angle: two legs of one `thickness` at a right angle, one along the box's low `v` side
-    /// (`width` long) and one up its low `u` side (`depth` long).
-    Angle {
-        /// Along `u`.
-        width: Length,
-        /// Along `v`.
-        depth: Length,
-        /// Of each leg.
-        thickness: Length,
-    },
-    /// A tee: a `flange` thick across the box's high `v` side, `width` long, and a `web` thick
-    /// centred on `u` below it, the whole `depth` deep.
-    Tee {
-        /// Along `u`: the flange's length.
-        width: Length,
-        /// Along `v`: the whole tee.
-        depth: Length,
-        /// The flange's thickness.
-        flange: Length,
-        /// The web's thickness.
-        web: Length,
-    },
-    /// An I: a `flange` thick across each of the box's low and high `v` sides, joined by a `web`
-    /// centred on `u`.
-    I {
-        /// Along `u`: each flange's length.
-        width: Length,
-        /// Along `v`: the whole section.
-        depth: Length,
-        /// Each flange's thickness.
-        flange: Length,
-        /// The web's thickness.
-        web: Length,
-    },
-    /// A hollow box: a rectangle with walls `wall` thick all round.
-    Hollow {
-        /// Along `u`.
-        width: Length,
-        /// Along `v`.
-        depth: Length,
-        /// Each side's thickness.
-        wall: Length,
-    },
-    /// A person's own closed outline: its corners in order, either way round, anywhere; the
-    /// profile keeps it anticlockwise and moved so its box's middle is the origin.
-    Own {
-        /// The corners.
-        outline: Vec<[Length; 2]>,
-    },
-    /// A corner angle: legs of one `thickness` along the box's high `v` side (`width` long) and
-    /// down its high `u` side (`depth` long), meeting at the outside corner.
-    CornerAngle {
-        /// Along `u`.
-        width: Length,
-        /// Along `v`.
-        depth: Length,
-        /// Of each leg.
-        thickness: Length,
-    },
-    /// A corner V: two legs `size` long and `thickness` thick at the outside corner, as a corner
-    /// angle's, each end cut square to the corner's bisector.
-    CornerV {
-        /// Along `u` and along `v`.
-        size: Length,
-        /// Of each leg.
-        thickness: Length,
-    },
-    /// A corner trapezoid: the box `size` square with its outside corner cut off `cut` back along
-    /// each side and its inside half cut away along the diagonal, so its outer and inner faces are
-    /// square to the corner's bisector and its sides lie along the box's high `u` and high `v`
-    /// sides.
-    CornerTrapezoid {
-        /// Along `u` and along `v`.
-        size: Length,
-        /// How far the outside face cuts back along each side.
-        cut: Length,
-    },
-    /// A corner quarter round: a quarter disc of `radius` about the box's low `u`, low `v` corner,
-    /// its arc round the outside corner.
-    CornerRound {
-        /// Along `u` and along `v`.
-        radius: Length,
-    },
+impl fmt::Debug for Shape {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Shape")
+            .field("kind", &self.word())
+            .field("sizes", &self.sizes)
+            .finish()
+    }
 }
 
 impl Shape {
-    /// Its word in the stored text and in a command.
+    /// A shape of the kind whose word is `word`, given `sizes`: each of the kind's fields by its
+    /// name, in the kind's order, holding what the field holds.
+    ///
+    /// # Errors
+    /// [`ProfileError::UnknownShape`] for a word no kind has; [`ProfileError::WrongSizes`] for
+    /// sizes that are not the kind's, in its order, each holding what it holds.
+    pub fn new(word: &str, sizes: Vec<(&str, Size)>) -> Result<Shape, ProfileError> {
+        let kind = kinds::named(word).ok_or_else(|| ProfileError::UnknownShape(word.to_owned()))?;
+        let fields = kind.fields();
+        let given: Vec<&str> = sizes.iter().map(|(name, _)| *name).collect();
+        let names: Vec<&str> = fields.iter().map(|field| field.name).collect();
+        if given != names {
+            return Err(ProfileError::WrongSizes(format!(
+                "the {word} shape is given {}, in that order",
+                names.join(", ")
+            )));
+        }
+        for ((name, size), field) in sizes.iter().zip(fields) {
+            if size.holds() != field.holds {
+                return Err(ProfileError::WrongSizes(format!(
+                    "the {word} shape's {name} is {}",
+                    field.holds.words()
+                )));
+            }
+        }
+        Ok(Shape {
+            kind,
+            sizes: sizes.into_iter().map(|(_, size)| size).collect(),
+        })
+    }
+
+    /// [`Shape::new`] for a kind whose every size is a length, each given as `(name, length)`.
+    ///
+    /// # Errors
+    /// [`Shape::new`]'s.
+    pub fn of_lengths(word: &str, sizes: &[(&str, Length)]) -> Result<Shape, ProfileError> {
+        Shape::new(
+            word,
+            sizes
+                .iter()
+                .map(|&(name, length)| (name, Size::Length(length)))
+                .collect(),
+        )
+    }
+
+    /// Its kind's word, in the stored text and in a command.
     #[must_use]
     pub fn word(&self) -> &'static str {
-        match self {
-            Shape::Rectangle { .. } => "rectangle",
-            Shape::Circle { .. } => "circle",
-            Shape::Angle { .. } => "angle",
-            Shape::Tee { .. } => "tee",
-            Shape::I { .. } => "i",
-            Shape::Hollow { .. } => "box",
-            Shape::Own { .. } => "own",
-            Shape::CornerAngle { .. } => "corner-angle",
-            Shape::CornerV { .. } => "corner-v",
-            Shape::CornerTrapezoid { .. } => "corner-trapezoid",
-            Shape::CornerRound { .. } => "corner-round",
-        }
+        self.kind.word()
+    }
+
+    /// Its sizes, each with its field's name, in its kind's order.
+    pub fn sizes(&self) -> impl Iterator<Item = (&'static str, &Size)> {
+        self.kind
+            .fields()
+            .iter()
+            .map(|field| field.name)
+            .zip(&self.sizes)
+    }
+
+    /// The size named `name`; none for a name its kind does not have.
+    #[must_use]
+    pub fn size(&self, name: &str) -> Option<&Size> {
+        self.sizes()
+            .find(|(field, _)| *field == name)
+            .map(|(_, size)| size)
     }
 
     /// Whether it is drawn for a corner (the module header).
     #[must_use]
     pub fn is_corner(&self) -> bool {
-        matches!(
-            self,
-            Shape::CornerAngle { .. }
-                | Shape::CornerV { .. }
-                | Shape::CornerTrapezoid { .. }
-                | Shape::CornerRound { .. }
-        )
+        self.kind.is_corner()
     }
 }
 
 /// A profile's outline, exactly, in its frame: the outer ring anticlockwise, any holes clockwise,
 /// and convex pieces that cover it exactly (each anticlockwise, no two overlapping), for a builder
-/// that takes convex rings only.
+/// that takes convex rings only. No corner of a ring is on a straight line through its neighbours.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Outline {
     outer: Vec<[Length; 2]>,
@@ -184,7 +148,7 @@ fn steps_of(ring: &[[Length; 2]]) -> Vec<Steps> {
 }
 
 impl Outline {
-    /// An outline from rings this module made: `outer` anticlockwise, `holes` clockwise, `pieces`
+    /// An outline from rings a kind drew: `outer` anticlockwise, `holes` clockwise, `pieces`
     /// convex and anticlockwise.
     fn of(outer: &[Steps], holes: &[Vec<Steps>], pieces: &[Vec<Steps>]) -> Outline {
         Outline {
@@ -215,7 +179,7 @@ impl Outline {
     /// Its area, exactly: the outer ring's less its holes'.
     ///
     /// # Errors
-    /// [`ProfileError::OutOfRange`] never, for an outline within [`MOST_SIZE`].
+    /// [`ProfileError::OutOfRange`] never, for an outline within [`crate::MOST_SIZE`].
     pub fn area(&self) -> Result<Area, ProfileError> {
         let mut twice = 0_i128;
         for ring in std::iter::once(&self.outer).chain(&self.holes) {
@@ -229,7 +193,7 @@ impl Outline {
     /// turns: a corner profile at a member's other end.
     ///
     /// # Errors
-    /// [`ProfileError::OutOfRange`] never, for an outline within [`MOST_SIZE`].
+    /// [`ProfileError::OutOfRange`] never, for an outline within [`crate::MOST_SIZE`].
     pub fn mirrored(&self) -> Result<Outline, ProfileError> {
         let flip = |ring: &[[Length; 2]]| -> Result<Vec<[Length; 2]>, ProfileError> {
             let mut out = ring
@@ -268,404 +232,30 @@ pub struct Profile {
     box_size: [Length; 2],
 }
 
-/// Checks one size: at least [`LEAST_SIZE`], at most [`MOST_SIZE`]; its steps.
-fn size(what: &str, value: Length) -> Result<i64, ProfileError> {
-    if value < LEAST_SIZE {
-        return Err(ProfileError::TooSmall {
-            what: what.to_owned(),
-            value,
-            least: LEAST_SIZE,
-        });
-    }
-    if value > MOST_SIZE {
-        return Err(ProfileError::TooLarge {
-            what: what.to_owned(),
-            value,
-            most: MOST_SIZE,
-        });
-    }
-    Ok(value.steps())
-}
-
-/// Checks a size the outline halves: [`size`], and an even number of steps; its half.
-fn halved(what: &str, value: Length) -> Result<i64, ProfileError> {
-    let steps = size(what, value)?;
-    if steps.checked_rem(2) != Some(0) {
-        return Err(ProfileError::OddSteps {
-            what: what.to_owned(),
-            value,
-        });
-    }
-    steps.checked_div(2).ok_or(ProfileError::OutOfRange)
-}
-
-/// Checks that `part` taken `times` leaves at least [`LEAST_SIZE`] of `whole`.
-fn fits(part: i64, times: i64, whole: i64, why: &str) -> Result<(), ProfileError> {
-    let used = part.checked_mul(times).ok_or(ProfileError::OutOfRange)?;
-    let left = whole.checked_sub(used).ok_or(ProfileError::OutOfRange)?;
-    if left < LEAST_SIZE.steps() {
-        return Err(ProfileError::DoesNotFit(why.to_owned()));
-    }
-    Ok(())
-}
-
-/// `a + b` on steps.
-fn add(a: i64, b: i64) -> Result<i64, ProfileError> {
-    a.checked_add(b).ok_or(ProfileError::OutOfRange)
-}
-
-/// `a - b` on steps.
-fn sub(a: i64, b: i64) -> Result<i64, ProfileError> {
-    a.checked_sub(b).ok_or(ProfileError::OutOfRange)
-}
-
-/// `-a` on steps.
-fn neg(a: i64) -> Result<i64, ProfileError> {
-    a.checked_neg().ok_or(ProfileError::OutOfRange)
-}
-
-/// A rectangle from `(u0, v0)` to `(u1, v1)`, anticlockwise.
-fn rect(u0: i64, v0: i64, u1: i64, v1: i64) -> Vec<Steps> {
-    vec![[u0, v0], [u1, v0], [u1, v1], [u0, v1]]
-}
-
-/// The rings of a shape, checked: the outer ring anticlockwise and the holes clockwise, about the
-/// box's middle.
-type Rings = (Vec<Steps>, Vec<Vec<Steps>>);
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "one arm per shape, each its checks and its corners in the order they are drawn"
-)]
-fn rings(shape: &Shape) -> Result<Rings, ProfileError> {
-    Ok(match shape {
-        Shape::Rectangle { width, depth } => {
-            let (hw, hd) = (halved("width", *width)?, halved("depth", *depth)?);
-            (rect(neg(hw)?, neg(hd)?, hw, hd), Vec::new())
-        }
-        Shape::Circle { diameter } => {
-            let r = halved("diameter", *diameter)?;
-            (
-                round::circle(r).ok_or(ProfileError::OutOfRange)?,
-                Vec::new(),
-            )
-        }
-        Shape::Angle {
-            width,
-            depth,
-            thickness,
-        } => {
-            let (hw, hd) = (halved("width", *width)?, halved("depth", *depth)?);
-            let t = size("thickness", *thickness)?;
-            fits(
-                t,
-                1,
-                width.steps(),
-                "each leg must be thinner than the angle is wide",
-            )?;
-            fits(
-                t,
-                1,
-                depth.steps(),
-                "each leg must be thinner than the angle is deep",
-            )?;
-            let (u0, v0) = (neg(hw)?, neg(hd)?);
-            let (ut, vt) = (add(u0, t)?, add(v0, t)?);
-            (
-                vec![[u0, v0], [hw, v0], [hw, vt], [ut, vt], [ut, hd], [u0, hd]],
-                Vec::new(),
-            )
-        }
-        Shape::Tee {
-            width,
-            depth,
-            flange,
-            web,
-        } => {
-            let (hw, hd) = (halved("width", *width)?, halved("depth", *depth)?);
-            let f = size("flange", *flange)?;
-            let hweb = halved("web", *web)?;
-            fits(
-                f,
-                1,
-                depth.steps(),
-                "the flange must be thinner than the tee is deep",
-            )?;
-            fits(
-                web.steps(),
-                1,
-                width.steps(),
-                "the web must be thinner than the flange is long",
-            )?;
-            let below = sub(hd, f)?;
-            (
-                vec![
-                    [neg(hweb)?, neg(hd)?],
-                    [hweb, neg(hd)?],
-                    [hweb, below],
-                    [hw, below],
-                    [hw, hd],
-                    [neg(hw)?, hd],
-                    [neg(hw)?, below],
-                    [neg(hweb)?, below],
-                ],
-                Vec::new(),
-            )
-        }
-        Shape::I {
-            width,
-            depth,
-            flange,
-            web,
-        } => {
-            let (hw, hd) = (halved("width", *width)?, halved("depth", *depth)?);
-            let f = size("flange", *flange)?;
-            let hweb = halved("web", *web)?;
-            fits(
-                f,
-                2,
-                depth.steps(),
-                "the two flanges must leave room for the web between them",
-            )?;
-            fits(
-                web.steps(),
-                1,
-                width.steps(),
-                "the web must be thinner than the flanges are long",
-            )?;
-            let (low, high) = (add(neg(hd)?, f)?, sub(hd, f)?);
-            let (uw0, uw1) = (neg(hweb)?, hweb);
-            (
-                vec![
-                    [neg(hw)?, neg(hd)?],
-                    [hw, neg(hd)?],
-                    [hw, low],
-                    [uw1, low],
-                    [uw1, high],
-                    [hw, high],
-                    [hw, hd],
-                    [neg(hw)?, hd],
-                    [neg(hw)?, high],
-                    [uw0, high],
-                    [uw0, low],
-                    [neg(hw)?, low],
-                ],
-                Vec::new(),
-            )
-        }
-        Shape::Hollow { width, depth, wall } => {
-            let (hw, hd) = (halved("width", *width)?, halved("depth", *depth)?);
-            let t = size("wall", *wall)?;
-            fits(
-                t,
-                2,
-                width.steps(),
-                "the two side walls must leave a hollow between them",
-            )?;
-            fits(
-                t,
-                2,
-                depth.steps(),
-                "the top and bottom walls must leave a hollow between them",
-            )?;
-            let (iu, iv) = (sub(hw, t)?, sub(hd, t)?);
-            let mut hole = rect(neg(iu)?, neg(iv)?, iu, iv);
-            hole.reverse();
-            (rect(neg(hw)?, neg(hd)?, hw, hd), vec![hole])
-        }
-        Shape::Own { outline } => (own(outline)?, Vec::new()),
-        Shape::CornerAngle {
-            width,
-            depth,
-            thickness,
-        } => {
-            let (hw, hd) = (halved("width", *width)?, halved("depth", *depth)?);
-            let t = size("thickness", *thickness)?;
-            fits(
-                t,
-                1,
-                width.steps(),
-                "each leg must be thinner than the angle is wide",
-            )?;
-            fits(
-                t,
-                1,
-                depth.steps(),
-                "each leg must be thinner than the angle is deep",
-            )?;
-            let (ut, vt) = (sub(hw, t)?, sub(hd, t)?);
-            (
-                vec![
-                    [hw, neg(hd)?],
-                    [hw, hd],
-                    [neg(hw)?, hd],
-                    [neg(hw)?, vt],
-                    [ut, vt],
-                    [ut, neg(hd)?],
-                ],
-                Vec::new(),
-            )
-        }
-        Shape::CornerV {
-            size: leg,
-            thickness,
-        } => {
-            let h = halved("size", *leg)?;
-            let t = size("thickness", *thickness)?;
-            fits(
-                t,
-                2,
-                leg.steps(),
-                "the legs must be thinner than half their length",
-            )?;
-            let inner = sub(h, t)?;
-            let tip = add(neg(h)?, t)?;
-            (
-                vec![
-                    [h, neg(h)?],
-                    [h, h],
-                    [neg(h)?, h],
-                    [tip, inner],
-                    [inner, inner],
-                    [inner, tip],
-                ],
-                Vec::new(),
-            )
-        }
-        Shape::CornerTrapezoid { size: side, cut } => {
-            let h = halved("size", *side)?;
-            let c = size("cut", *cut)?;
-            fits(c, 1, side.steps(), "the cut must be shorter than the side")?;
-            let back = sub(h, c)?;
-            (
-                vec![[h, neg(h)?], [h, back], [back, h], [neg(h)?, h]],
-                Vec::new(),
-            )
-        }
-        Shape::CornerRound { radius } => {
-            let h = halved("radius", *radius)?;
-            let r = radius.steps();
-            let centre = [neg(h)?, neg(h)?];
-            (
-                round::quarter(centre, r).ok_or(ProfileError::OutOfRange)?,
-                Vec::new(),
-            )
-        }
-    })
-}
-
-/// A person's own outline checked and settled: between 3 and [`MOST_CORNERS`] corners, a simple
-/// polygon of some area, within [`MOST_SIZE`] each way, anticlockwise, and moved so its box's
-/// middle is the origin (its box's width and depth must halve on the grid).
-fn own(outline: &[[Length; 2]]) -> Result<Vec<Steps>, ProfileError> {
-    if outline.len() < 3 {
-        return Err(ProfileError::BadOutline(format!(
-            "it has {} corners, and an outline has at least 3",
-            outline.len()
-        )));
-    }
-    if outline.len() > MOST_CORNERS {
-        return Err(ProfileError::BadOutline(format!(
-            "it has {} corners, and an outline has at most {MOST_CORNERS}",
-            outline.len()
-        )));
-    }
-    let mut ring = steps_of(outline);
-    let (mut low, mut high) = ([i64::MAX; 2], [i64::MIN; 2]);
-    for p in &ring {
-        for axis in 0..2 {
-            let c = p.get(axis).copied().ok_or(ProfileError::OutOfRange)?;
-            if let (Some(l), Some(h)) = (low.get_mut(axis), high.get_mut(axis)) {
-                *l = (*l).min(c);
-                *h = (*h).max(c);
-            }
-        }
-    }
-    let mut middle = [0_i64; 2];
-    for (axis, what) in ["width", "depth"].into_iter().enumerate() {
-        let (Some(&l), Some(&h)) = (low.get(axis), high.get(axis)) else {
-            return Err(ProfileError::OutOfRange);
-        };
-        // A coordinate past MOST_SIZE either way is refused before the box is worked out, so the
-        // difference stays far inside 64 bits.
-        for c in [l, h] {
-            let size = Length::from_steps(c.checked_abs().ok_or(ProfileError::OutOfRange)?);
-            if size > MOST_SIZE {
-                return Err(ProfileError::TooLarge {
-                    what: "outline's reach from its origin".to_owned(),
-                    value: size,
-                    most: MOST_SIZE,
-                });
-            }
-        }
-        let across = sub(h, l)?;
-        let half = halved(&format!("outline's {what}"), Length::from_steps(across))?;
-        if let Some(m) = middle.get_mut(axis) {
-            *m = add(l, half)?;
-        }
-    }
-    if let Some(why) = ring::not_simple(&ring) {
-        return Err(ProfileError::BadOutline(why));
-    }
-    let twice = ring::twice_area(&ring).ok_or(ProfileError::OutOfRange)?;
-    if twice < 0 {
-        ring.reverse();
-    }
-    let [mu, mv] = middle;
-    ring.iter()
-        .map(|&[u, v]| Ok([sub(u, mu)?, sub(v, mv)?]))
-        .collect()
-}
-
-/// Convex pieces that cover the rings exactly: the outer ring alone when it is convex and has no
-/// hole; a hollow box's four sides; otherwise the outer ring cut into triangles.
-fn pieces_of(
-    shape: &Shape,
-    outer: &[Steps],
-    holes: &[Vec<Steps>],
-) -> Result<Vec<Vec<Steps>>, ProfileError> {
-    if holes.is_empty() && ring::is_convex(outer) {
-        return Ok(vec![outer.to_vec()]);
-    }
-    if let Shape::Hollow { width, depth, wall } = shape {
-        let (hw, hd, t) = (
-            halved("width", *width)?,
-            halved("depth", *depth)?,
-            wall.steps(),
-        );
-        let (u0, v0) = (neg(hw)?, neg(hd)?);
-        let (vt, vb) = (add(v0, t)?, sub(hd, t)?);
-        return Ok(vec![
-            rect(u0, v0, hw, vt),
-            rect(u0, vb, hw, hd),
-            rect(u0, vt, add(u0, t)?, vb),
-            rect(sub(hw, t)?, vt, hw, vb),
-        ]);
-    }
-    Ok(ring::triangles(outer)?
-        .into_iter()
-        .map(|t| t.to_vec())
-        .collect())
-}
-
 impl Profile {
-    /// A profile of `shape`, checked, with its outline worked out.
+    /// A profile of `shape`, checked by its kind, with its outline worked out.
     ///
     /// # Errors
-    /// [`ProfileError::TooSmall`] or [`ProfileError::TooLarge`] for a size below [`LEAST_SIZE`] or
-    /// above [`MOST_SIZE`]; [`ProfileError::OddSteps`] for a size the outline halves that does not
-    /// halve on the grid; [`ProfileError::DoesNotFit`] for parts that leave no room (a leg as
-    /// thick as its angle is wide, flanges that meet); [`ProfileError::BadOutline`] for a person's
-    /// own outline that is not a simple polygon of 3 to [`MOST_CORNERS`] corners.
+    /// [`ProfileError::TooSmall`] or [`ProfileError::TooLarge`] for a size below
+    /// [`crate::LEAST_SIZE`] or above [`crate::MOST_SIZE`]; [`ProfileError::OddSteps`] for a size
+    /// the outline halves that does not halve on the grid; [`ProfileError::DoesNotFit`] for a part
+    /// less than [`crate::LEAST_SIZE`] thick (a leg as thick as its angle is wide, flanges that
+    /// meet, a flange standing less than that past its web); [`ProfileError::BadOutline`] for a
+    /// person's own outline that is not a simple polygon of 3 to [`crate::MOST_CORNERS`] corners.
     pub fn new(shape: Shape) -> Result<Profile, ProfileError> {
-        let (outer, holes) = rings(&shape)?;
-        let pieces = pieces_of(&shape, &outer, &holes)?;
+        let Drawn {
+            outer,
+            holes,
+            pieces,
+            kept,
+        } = shape.kind.draw(&shape.sizes)?;
         let outline = Outline::of(&outer, &holes, &pieces);
-        let shape = match shape {
-            Shape::Own { .. } => Shape::Own {
-                outline: lengths(&outer),
+        let shape = match kept {
+            Some(sizes) => Shape {
+                kind: shape.kind,
+                sizes,
             },
-            other => other,
+            None => shape,
         };
         let (mut low, mut high) = ([i64::MAX; 2], [i64::MIN; 2]);
         for &[u, v] in &outer {
@@ -678,8 +268,8 @@ impl Profile {
         let [lu, lv] = low;
         let [hu, hv] = high;
         let box_size = [
-            Length::from_steps(sub(hu, lu)?),
-            Length::from_steps(sub(hv, lv)?),
+            Length::from_steps(hu.checked_sub(lu).ok_or(ProfileError::OutOfRange)?),
+            Length::from_steps(hv.checked_sub(lv).ok_or(ProfileError::OutOfRange)?),
         ];
         Ok(Profile {
             shape,
@@ -721,15 +311,21 @@ impl Profile {
         self.shape.is_corner()
     }
 
-    /// Whether it is a solid rectangle, which fills its box.
+    /// Whether it fills its box, as a solid rectangle does, whatever kind drew it: its area is its
+    /// box's (an outline inside its box with the box's area is the box).
     #[must_use]
     pub fn is_rectangle(&self) -> bool {
-        matches!(self.shape, Shape::Rectangle { .. })
+        let [width, depth] = self.box_size.map(|l| i128::from(l.steps()));
+        let whole = width.checked_mul(depth).and_then(|a| a.checked_mul(2));
+        whole.is_some_and(|twice| {
+            self.outline
+                .area()
+                .is_ok_and(|area| area.half_square_steps() == twice)
+        })
     }
 }
 
 #[cfg(test)]
-#[allow(clippy::indexing_slicing, reason = "test code")]
 mod tests {
     use super::*;
 
@@ -740,18 +336,9 @@ mod tests {
     /// A corner angle and an angle are the same L turned half a turn about the box's middle.
     #[test]
     fn a_corner_angle_is_an_angle_turned_half_a_turn() {
-        let plain = Profile::new(Shape::Angle {
-            width: mm(100),
-            depth: mm(60),
-            thickness: mm(10),
-        })
-        .unwrap();
-        let corner = Profile::new(Shape::CornerAngle {
-            width: mm(100),
-            depth: mm(60),
-            thickness: mm(10),
-        })
-        .unwrap();
+        let sizes = [("width", mm(100)), ("depth", mm(60)), ("thickness", mm(10))];
+        let plain = Profile::new(Shape::of_lengths("angle", &sizes).unwrap()).unwrap();
+        let corner = Profile::new(Shape::of_lengths("corner-angle", &sizes).unwrap()).unwrap();
         let mut turned: Vec<[Length; 2]> = plain
             .outline()
             .outer()
@@ -774,16 +361,34 @@ mod tests {
     /// The mirror keeps every ring's turn and moves the corner to the other side.
     #[test]
     fn a_mirror_keeps_the_turn() {
-        let corner = Profile::new(Shape::CornerTrapezoid {
-            size: mm(80),
-            cut: mm(20),
-        })
-        .unwrap();
+        let shape =
+            Shape::of_lengths("corner-trapezoid", &[("size", mm(80)), ("cut", mm(20))]).unwrap();
+        let corner = Profile::new(shape).unwrap();
         let mirrored = corner.outline().mirrored().unwrap();
         let twice = |r: &[[Length; 2]]| ring::twice_area(&steps_of(r)).unwrap();
         assert_eq!(twice(mirrored.outer()), twice(corner.outline().outer()));
         assert!(mirrored.outer().contains(&[mm(-40), mm(20)]));
         assert!(corner.outline().outer().contains(&[mm(40), mm(20)]));
         assert_eq!(mirrored.area().unwrap(), corner.outline().area().unwrap());
+    }
+
+    /// A shape is its kind's word and sizes: two of different kinds with the same sizes differ,
+    /// and it reads in words as both.
+    #[test]
+    fn a_shape_is_its_kind_and_sizes() {
+        let sizes = [("width", mm(100)), ("depth", mm(60)), ("thickness", mm(10))];
+        let plain = Shape::of_lengths("angle", &sizes).unwrap();
+        let corner = Shape::of_lengths("corner-angle", &sizes).unwrap();
+        assert_ne!(plain, corner);
+        assert_eq!(plain, plain.clone());
+        let [width, depth, _] = sizes;
+        let thinner = Shape::of_lengths("angle", &[width, depth, ("thickness", mm(9))]);
+        assert_ne!(Ok(plain.clone()), thinner);
+        assert_eq!(
+            format!("{plain:?}"),
+            format!("Shape {{ kind: \"angle\", sizes: {:?} }}", plain.sizes)
+        );
+        assert_eq!(plain.size("depth"), Some(&Size::Length(mm(60))));
+        assert_eq!(plain.size("web"), None);
     }
 }

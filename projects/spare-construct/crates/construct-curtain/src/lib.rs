@@ -64,7 +64,8 @@
 //! notes/CON-A4-F6-P1-member-profiles.md): a mullion slot may name one of the document's profiles
 //! (construct-profiles) in place of a rectangle ([`Profile::made_from`], stored as version 3). Its
 //! width and depth are then that profile's box, read in from the profiles a filled recipe is handed
-//! ([`spec_in`], [`CurtainSpec::read_in`]); the layout lays it out by its box as a rectangle's, and
+//! ([`spec_in`], [`CurtainSpec::read_in`]); the layout lays it out by its box as a rectangle's, a
+//! panel or a stopped mullion beside it ending at its material (the private `meet` module), and
 //! each of its solids carries the profile's outline ([`Solid::section`]), a corner profile (only on
 //! the vertical borders) mirrored at the wall's start. A face's grid takes rectangles only.
 //!
@@ -87,6 +88,7 @@ pub mod grid;
 pub mod layout;
 mod length;
 pub mod measure;
+mod meet;
 pub mod record;
 pub mod spec;
 pub mod stored;
@@ -118,6 +120,6 @@ pub use record::{
 };
 pub use spec::{
     Crossing, CurtainSpec, DoorPanel, Infill, MOST_SIZE, MOST_TURN, Mullions, Panel, PanelKind,
-    Profile,
+    Profile, Slot,
 };
 pub use stored::{FORMAT_VERSION, OWNER, PROFILES_VERSION, TURNED_VERSION};

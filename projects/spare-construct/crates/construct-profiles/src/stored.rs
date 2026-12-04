@@ -1,77 +1,50 @@
 //! A profile as text, in one spelling (FORMAT.md beside this crate): what a profile's record holds
-//! and what a member's recipe is handed. Only the shape and its sizes are written; the outline is
-//! worked out again when the text is read, so the two can never disagree.
+//! and what a member's recipe is handed. Only the shape and its sizes are written, each size under
+//! its kind's field name in its kind's order; the outline is worked out again when the text is
+//! read, so the two can never disagree. Nothing here names a kind.
 
 use crate::error::ProfileError;
+use crate::kind::{Field, Holds, Size};
+use crate::kinds;
 use crate::shape::{Profile, Shape};
 use construct_params::{Length, Value};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
+use serde::ser::{SerializeMap, Serializer};
+use serde_json::{Map, Value as Json};
 
 /// The version of the text this crate writes. We may stop writing an old version; we never stop
 /// reading it.
 pub const FORMAT_VERSION: u32 = 1;
 
 /// The text, field for field, in the order it is written.
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Stored {
+#[derive(Serialize)]
+struct Stored<'a> {
     version: u32,
-    profile: StoredShape,
+    profile: Written<'a>,
 }
 
-/// A shape as it is stored: its word, then its sizes, each a stored length.
-#[derive(Serialize, Deserialize)]
-#[serde(tag = "shape", rename_all = "kebab-case", deny_unknown_fields)]
-enum StoredShape {
-    Rectangle {
-        width: String,
-        depth: String,
-    },
-    Circle {
-        diameter: String,
-    },
-    Angle {
-        width: String,
-        depth: String,
-        thickness: String,
-    },
-    Tee {
-        width: String,
-        depth: String,
-        flange: String,
-        web: String,
-    },
-    I {
-        width: String,
-        depth: String,
-        flange: String,
-        web: String,
-    },
-    #[serde(rename = "box")]
-    Hollow {
-        width: String,
-        depth: String,
-        wall: String,
-    },
-    Own {
-        outline: Vec<[String; 2]>,
-    },
-    CornerAngle {
-        width: String,
-        depth: String,
-        thickness: String,
-    },
-    CornerV {
-        size: String,
-        thickness: String,
-    },
-    CornerTrapezoid {
-        size: String,
-        cut: String,
-    },
-    CornerRound {
-        radius: String,
-    },
+/// A shape as it is written: its word under `shape`, then each size under its field's name, in
+/// its kind's order; a length in construct-params' stored spelling, a ring of corners as `[u, v]`
+/// pairs of them.
+struct Written<'a>(&'a Shape);
+
+impl Serialize for Written<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let sizes: Vec<(&str, &Size)> = self.0.sizes().collect();
+        let mut map = serializer.serialize_map(Some(sizes.len().saturating_add(1)))?;
+        map.serialize_entry("shape", self.0.word())?;
+        for (name, size) in sizes {
+            match size {
+                Size::Length(length) => map.serialize_entry(name, &write(*length))?,
+                Size::Corners(corners) => {
+                    let pairs: Vec<[String; 2]> =
+                        corners.iter().map(|&[u, v]| [write(u), write(v)]).collect();
+                    map.serialize_entry(name, &pairs)?;
+                }
+            }
+        }
+        map.end()
+    }
 }
 
 /// A length in construct-params' stored spelling (`length:<payload>`).
@@ -80,158 +53,54 @@ fn write(a: Length) -> String {
 }
 
 /// A stored length, or the refusal naming what it is.
-fn read(text: &str, what: &str) -> Result<Length, ProfileError> {
-    match Value::from_stored(text) {
+fn read(value: &Json, what: &str) -> Result<Length, ProfileError> {
+    match value.as_str().and_then(Value::from_stored) {
         Some(Value::Length(length)) => Ok(length),
         _ => Err(ProfileError::Malformed(format!(
-            "the {what} {text:?} is not a stored length"
+            "the {what} {value} is not a stored length"
         ))),
     }
 }
 
-fn to_stored(shape: &Shape) -> StoredShape {
-    match shape {
-        Shape::Rectangle { width, depth } => StoredShape::Rectangle {
-            width: write(*width),
-            depth: write(*depth),
-        },
-        Shape::Circle { diameter } => StoredShape::Circle {
-            diameter: write(*diameter),
-        },
-        Shape::Angle {
-            width,
-            depth,
-            thickness,
-        } => StoredShape::Angle {
-            width: write(*width),
-            depth: write(*depth),
-            thickness: write(*thickness),
-        },
-        Shape::Tee {
-            width,
-            depth,
-            flange,
-            web,
-        } => StoredShape::Tee {
-            width: write(*width),
-            depth: write(*depth),
-            flange: write(*flange),
-            web: write(*web),
-        },
-        Shape::I {
-            width,
-            depth,
-            flange,
-            web,
-        } => StoredShape::I {
-            width: write(*width),
-            depth: write(*depth),
-            flange: write(*flange),
-            web: write(*web),
-        },
-        Shape::Hollow { width, depth, wall } => StoredShape::Hollow {
-            width: write(*width),
-            depth: write(*depth),
-            wall: write(*wall),
-        },
-        Shape::Own { outline } => StoredShape::Own {
-            outline: outline.iter().map(|&[u, v]| [write(u), write(v)]).collect(),
-        },
-        Shape::CornerAngle {
-            width,
-            depth,
-            thickness,
-        } => StoredShape::CornerAngle {
-            width: write(*width),
-            depth: write(*depth),
-            thickness: write(*thickness),
-        },
-        Shape::CornerV { size, thickness } => StoredShape::CornerV {
-            size: write(*size),
-            thickness: write(*thickness),
-        },
-        Shape::CornerTrapezoid { size, cut } => StoredShape::CornerTrapezoid {
-            size: write(*size),
-            cut: write(*cut),
-        },
-        Shape::CornerRound { radius } => StoredShape::CornerRound {
-            radius: write(*radius),
-        },
+/// One size as written for `field`.
+fn read_size(value: &Json, field: &Field) -> Result<Size, ProfileError> {
+    match field.holds {
+        Holds::Length => Ok(Size::Length(read(value, field.name)?)),
+        Holds::Corners => {
+            let corners = value.as_array().ok_or_else(|| {
+                ProfileError::Malformed(format!("the {} is not a list of corners", field.name))
+            })?;
+            corners
+                .iter()
+                .map(|corner| match corner.as_array().map(Vec::as_slice) {
+                    Some([u, v]) => Ok([read(u, "corner")?, read(v, "corner")?]),
+                    _ => Err(ProfileError::Malformed(format!(
+                        "the corner {corner} is not a pair of stored lengths"
+                    ))),
+                })
+                .collect::<Result<_, _>>()
+                .map(Size::Corners)
+        }
     }
 }
 
-fn from_stored(stored: &StoredShape) -> Result<Shape, ProfileError> {
-    Ok(match stored {
-        StoredShape::Rectangle { width, depth } => Shape::Rectangle {
-            width: read(width, "width")?,
-            depth: read(depth, "depth")?,
-        },
-        StoredShape::Circle { diameter } => Shape::Circle {
-            diameter: read(diameter, "diameter")?,
-        },
-        StoredShape::Angle {
-            width,
-            depth,
-            thickness,
-        } => Shape::Angle {
-            width: read(width, "width")?,
-            depth: read(depth, "depth")?,
-            thickness: read(thickness, "thickness")?,
-        },
-        StoredShape::Tee {
-            width,
-            depth,
-            flange,
-            web,
-        } => Shape::Tee {
-            width: read(width, "width")?,
-            depth: read(depth, "depth")?,
-            flange: read(flange, "flange")?,
-            web: read(web, "web")?,
-        },
-        StoredShape::I {
-            width,
-            depth,
-            flange,
-            web,
-        } => Shape::I {
-            width: read(width, "width")?,
-            depth: read(depth, "depth")?,
-            flange: read(flange, "flange")?,
-            web: read(web, "web")?,
-        },
-        StoredShape::Hollow { width, depth, wall } => Shape::Hollow {
-            width: read(width, "width")?,
-            depth: read(depth, "depth")?,
-            wall: read(wall, "wall")?,
-        },
-        StoredShape::Own { outline } => Shape::Own {
-            outline: outline
-                .iter()
-                .map(|[u, v]| Ok([read(u, "corner")?, read(v, "corner")?]))
-                .collect::<Result<_, ProfileError>>()?,
-        },
-        StoredShape::CornerAngle {
-            width,
-            depth,
-            thickness,
-        } => Shape::CornerAngle {
-            width: read(width, "width")?,
-            depth: read(depth, "depth")?,
-            thickness: read(thickness, "thickness")?,
-        },
-        StoredShape::CornerV { size, thickness } => Shape::CornerV {
-            size: read(size, "size")?,
-            thickness: read(thickness, "thickness")?,
-        },
-        StoredShape::CornerTrapezoid { size, cut } => Shape::CornerTrapezoid {
-            size: read(size, "size")?,
-            cut: read(cut, "cut")?,
-        },
-        StoredShape::CornerRound { radius } => Shape::CornerRound {
-            radius: read(radius, "radius")?,
-        },
-    })
+/// The shape a written profile holds: its kind by its word, each of the kind's sizes by name.
+fn read_shape(profile: &Map<String, Json>) -> Result<Shape, ProfileError> {
+    let word = profile
+        .get("shape")
+        .and_then(Json::as_str)
+        .ok_or_else(|| ProfileError::Malformed("the profile has no shape's word".to_owned()))?;
+    let fields = kinds::fields(word).ok_or_else(|| ProfileError::UnknownShape(word.to_owned()))?;
+    let sizes = fields
+        .iter()
+        .map(|field| {
+            let value = profile.get(field.name).ok_or_else(|| {
+                ProfileError::Malformed(format!("the {word} has no {}", field.name))
+            })?;
+            Ok((field.name, read_size(value, field)?))
+        })
+        .collect::<Result<Vec<_>, ProfileError>>()?;
+    Shape::new(word, sizes)
 }
 
 impl Profile {
@@ -243,28 +112,35 @@ impl Profile {
     pub fn to_text(&self) -> Result<String, ProfileError> {
         let stored = Stored {
             version: FORMAT_VERSION,
-            profile: to_stored(self.shape()),
+            profile: Written(self.shape()),
         };
         serde_json::to_string(&stored).map_err(|e| ProfileError::Malformed(e.to_string()))
     }
 
     /// Reads the text [`Profile::to_text`] writes. Anything else is refused, never repaired: other
-    /// spacing, field order, a field missing or added, a version this crate does not know, a
-    /// person's outline not as it is kept, or sizes the checks refuse.
+    /// spacing, field order, a field missing or added, a version this crate does not know, a shape
+    /// no kind has, a person's outline not as it is kept, or sizes the checks refuse.
     ///
     /// # Errors
-    /// [`ProfileError::Malformed`] for text not in its one spelling; any refusal of
-    /// [`Profile::new`].
+    /// [`ProfileError::Malformed`] for text not in its one spelling;
+    /// [`ProfileError::UnknownShape`] for a shape no kind has; any refusal of [`Profile::new`].
     pub fn from_text(text: &str) -> Result<Profile, ProfileError> {
-        let stored: Stored =
+        let value: Json =
             serde_json::from_str(text).map_err(|e| ProfileError::Malformed(e.to_string()))?;
-        if stored.version != FORMAT_VERSION {
+        let version = value
+            .get("version")
+            .and_then(Json::as_u64)
+            .ok_or_else(|| ProfileError::Malformed("the text has no version".to_owned()))?;
+        if version != u64::from(FORMAT_VERSION) {
             return Err(ProfileError::Malformed(format!(
-                "version {} is not one this crate reads",
-                stored.version
+                "version {version} is not one this crate reads"
             )));
         }
-        let profile = Profile::new(from_stored(&stored.profile)?)?;
+        let shape = value
+            .get("profile")
+            .and_then(Json::as_object)
+            .ok_or_else(|| ProfileError::Malformed("the text holds no profile".to_owned()))?;
+        let profile = Profile::new(read_shape(shape)?)?;
         if profile.to_text()? != text {
             return Err(ProfileError::Malformed(
                 "the text is not in its one spelling".to_owned(),

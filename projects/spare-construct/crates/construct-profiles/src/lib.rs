@@ -11,9 +11,13 @@
 //! projects/spare-construct/ARCHITECTURE.md, "Building elements"; the stored form is FORMAT.md
 //! beside this crate, the decisions notes/CON-A4-F6-P1-member-profiles.md.
 //!
-//! - [`shape`]: [`Shape`] (what a person gives) and [`Profile`] (checked, its [`Outline`] worked
-//!   out: the outer ring, any holes, convex pieces covering it, its box, its exact area, and its
-//!   mirror for a corner at a member's other end).
+//! - `kind` and `kinds`: what a kind of profile is (its word, its sizes as [`Field`]s, how it is
+//!   drawn, and the checks every kind holds) and the one list of kinds, each its own file under
+//!   `kinds/`. A new kind is a new file and its line in that list; nothing else here or in any
+//!   other crate names a kind ([`words`] and [`fields`] say which there are).
+//! - [`shape`]: [`Shape`] (what a person gives: a kind and its sizes) and [`Profile`] (checked,
+//!   its [`Outline`] worked out: the outer ring, any holes, convex pieces covering it, its box,
+//!   its exact area, and its mirror for a corner at a member's other end).
 //! - [`stored`]: a profile's text ([`Profile::to_text`], [`Profile::from_text`]).
 //! - [`record`]: a profile's record in a document ([`record()`], [`read_record`], [`KIND`]) and
 //!   the profiles a member's recipe is handed ([`with_profiles`], [`profile_in`], [`ids_in`],
@@ -33,12 +37,14 @@
 //! kernel's facade extrudes a circle; and a person's own outline is cut into triangles here, by
 //! ear cutting on exact signs ([`ring`]), until the facade offers the kernel's own triangulation.
 //!
-//! Not here, each with its place: an own outline with holes (a later job, with its sketching on
-//! the page); the page's profile editor and a mullion slot's profile picker (job 14.1c's page
-//! part); a corner profile at any angle other than a right angle (the corner frame is fixed
-//! here); beams (job 18.1).
+//! Not here, each with its place: an own outline with holes (a plan row of its own, with its
+//! sketching on the page); the page's profile editor and a mullion slot's profile picker (plan row 14.1d); a
+//! corner profile at any angle other than a right angle (the corner frame is fixed here); beams
+//! (job 18.1).
 
 pub mod error;
+mod kind;
+mod kinds;
 pub mod record;
 mod ring;
 pub mod round;
@@ -46,9 +52,11 @@ pub mod shape;
 pub mod stored;
 
 pub use error::ProfileError;
+pub use kind::{Field, Holds, LEAST_SIZE, MOST_CORNERS, MOST_SIZE, Size};
+pub use kinds::{fields, words};
 pub use record::{
     KIND, PROFILES_ARG, SHAPE_KEY, ids_in, is_record, profile_in, read_record, record,
     with_profiles,
 };
-pub use shape::{LEAST_SIZE, MOST_CORNERS, MOST_SIZE, Outline, Profile, Shape};
+pub use shape::{Outline, Profile, Shape};
 pub use stored::FORMAT_VERSION;

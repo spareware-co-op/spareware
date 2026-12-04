@@ -58,25 +58,30 @@ fn timber() -> MaterialId {
 /// each way and 10 mm thick (1900 mm2), and a hollow box 60 by 100 mm with 5 mm walls (1500 mm2).
 fn find(named: &Id) -> Result<Section, ProfileError> {
     let shape = match named.as_str() {
-        "tee-60" => Shape::Tee {
-            width: mm(60),
-            depth: mm(120),
-            flange: mm(10),
-            web: mm(8),
-        },
-        "corner-100" => Shape::CornerAngle {
-            width: mm(100),
-            depth: mm(100),
-            thickness: mm(10),
-        },
-        "box-60" => Shape::Hollow {
-            width: mm(60),
-            depth: mm(100),
-            wall: mm(5),
-        },
+        "tee-60" => Shape::of_lengths(
+            "tee",
+            &[
+                ("width", mm(60)),
+                ("depth", mm(120)),
+                ("flange", mm(10)),
+                ("web", mm(8)),
+            ],
+        ),
+        "corner-100" => Shape::of_lengths(
+            "corner-angle",
+            &[
+                ("width", mm(100)),
+                ("depth", mm(100)),
+                ("thickness", mm(10)),
+            ],
+        ),
+        "box-60" => Shape::of_lengths(
+            "box",
+            &[("width", mm(60)), ("depth", mm(100)), ("wall", mm(5))],
+        ),
         _ => return Err(ProfileError::Missing(named.clone())),
     };
-    Section::new(shape)
+    Section::new(shape?)
 }
 
 fn section(name: &str) -> Section {

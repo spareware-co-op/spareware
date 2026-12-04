@@ -17,17 +17,22 @@
 //!   a band of no width.
 //! - **Panels.** Each cell between neighbouring lines is a panel, and cells either side of a
 //!   left-out segment are one panel; every panel must be a rectangle of cells (otherwise the edit
-//!   is refused). A panel fills its cells to its edge lines' bands, whether or not a mullion stands
-//!   there, and holds the type's panel or the one the wall swaps in at the corner its cell starts
-//!   at.
+//!   is refused). A panel holds the type's panel or the one the wall swaps in at the corner its
+//!   cell starts at, and fills its cells to its edge lines' mullions, whether or not a mullion
+//!   stands there: a glazed or solid panel to their material across its own thickness (`meet`'s
+//!   rule: the plane through their material's point nearest it, so the two touch and never
+//!   overlap), an empty or door panel, and any panel at a line whose profile fills its box or that
+//!   has none, to the line's band.
 //! - **Mullions.** A mullion stands on each segment of a line with a profile that is not left out
 //!   and that lies on a panel's edge: between two panels, or on a border. One inside a panel (its
 //!   neighbours merged across other segments) is not built.
 //! - **Crossings.** Where lines cross, the type's direction ([`crate::Crossing`]) runs through if
 //!   it has a mullion there, else the other one does: a mullion that runs through meets the next
-//!   along its line at the crossing, or covers the whole crossing to the far side of the other
-//!   line's band where none follows it; a mullion that does not run through stops at the other's
-//!   band. So no two solids overlap and every meeting is face to face.
+//!   along its line at the crossing, or, where none follows it, covers the whole crossing to where
+//!   the panel beyond it ends (the far side of the other line's band where that panel is not glazed
+//!   or solid, or there is none); a mullion that does not run through stops at the other's
+//!   material across its own depth, by the panels' rule. So no two solids overlap and every
+//!   meeting touches.
 //!
 //! Everything is exact on construct-params' grid; the only rounding is a layout's equal divisions
 //! ([`crate::Layout`]). Nothing here reads a clock or panics.
@@ -36,7 +41,8 @@ use crate::edits::{Edits, Segment};
 use crate::error::CurtainError;
 use crate::grid::{Direction, MOST_LINES};
 use crate::length::{self, TOLERANCE, ZERO};
-use crate::spec::{CurtainSpec, DoorPanel, Panel, PanelKind, Profile};
+use crate::meet::{self, Side};
+use crate::spec::{CurtainSpec, DoorPanel, Infill, Panel, PanelKind, Profile};
 use construct_materials::MaterialId;
 use construct_params::Length;
 use construct_profiles::Outline;
@@ -97,7 +103,8 @@ pub struct PanelPlace {
     pub at: [Length; 2],
     /// Its grid lines: from and to along, then from and to up.
     pub grid: [[Length; 2]; 2],
-    /// Its own extent, between its edge lines' bands: from and to along, then from and to up.
+    /// Its own extent, between its edge lines' mullions (the module header's rule): from and to
+    /// along, then from and to up.
     pub extent: [[Length; 2]; 2],
     /// What it holds.
     pub panel: Panel,
@@ -331,6 +338,77 @@ fn band(lines: &[GridLine], i: usize) -> [Length; 2] {
 /// A step's key text: a length in whole grid steps.
 fn steps(l: Length) -> String {
     l.steps().to_string()
+}
+
+/// The outline of `profile` as its mullions stand on a line of `direction` at `at`, about their
+/// box's middle ([`MullionSection`]'s frame), with the document's profile it is made from: a
+/// corner profile on the border at the wall's start mirrored. None for a rectangle, or a profile
+/// that fills its box.
+fn section_outline(
+    profile: &Profile,
+    direction: Direction,
+    at: Length,
+) -> Result<Option<(&Id, Outline)>, CurtainError> {
+    let (Some(section), Some(id)) = (profile.section(), profile.profile_id()) else {
+        return Ok(None);
+    };
+    if section.is_rectangle() {
+        return Ok(None);
+    }
+    let at_start = direction == Direction::Vertical && at == ZERO;
+    let outline = if section.is_corner() && at_start {
+        section
+            .outline()
+            .mirrored()
+            .map_err(|why| CurtainError::Profile {
+                id: id.clone(),
+                why,
+            })?
+    } else {
+        section.outline().clone()
+    };
+    Ok(Some((id, outline)))
+}
+
+/// Where a part lying `side` of line `i` of `lines` ends, along the line's mullions' `u`: filling
+/// `across` (where it lies across the wall), at their material ([`meet::touch`]) when the line's
+/// profile does not fill its box; otherwise, or for a part that is not a slab (`across` none), or
+/// one past the list, at the line's band's edge on its side.
+fn meets(
+    lines: &[GridLine],
+    i: usize,
+    side: Side,
+    across: Option<[Length; 2]>,
+) -> Result<Length, CurtainError> {
+    let [low, high] = band(lines, i);
+    let edge = match side {
+        Side::Before => low,
+        Side::After => high,
+    };
+    let (Some(line), Some([from, to])) = (lines.get(i), across) else {
+        return Ok(edge);
+    };
+    let Some(profile) = &line.profile else {
+        return Ok(edge);
+    };
+    let Some((_, outline)) = section_outline(profile, line.direction, line.at)? else {
+        return Ok(edge);
+    };
+    // The strip of the outline's v the part fills: its own across within the box's, about the
+    // box's middle. An empty strip has no material in it.
+    let [inner, outer] = profile.across()?;
+    let offset = profile.offset();
+    let strip = [
+        length::difference(from.max(inner), offset).ok_or(CurtainError::OutOfRange)?,
+        length::difference(to.min(outer), offset).ok_or(CurtainError::OutOfRange)?,
+    ];
+    let middle = length::sum(low, high)
+        .and_then(length::half)
+        .ok_or(CurtainError::OutOfRange)?;
+    match meet::touch(&outline, strip, side)? {
+        Some(u) => length::sum(middle, u).ok_or(CurtainError::OutOfRange),
+        None => Ok(edge),
+    }
 }
 
 impl Curtain {
@@ -600,7 +678,10 @@ impl Curtain {
             }
         }
         let mut panels = Vec::with_capacity(groups.len());
-        for [c0, c1, r0, r1, count] in groups.into_values() {
+        // Each panel's slab across the wall, by its group: where a mullion running through a
+        // crossing with none after it ends.
+        let mut slabs = std::collections::BTreeMap::new();
+        for (root, [c0, c1, r0, r1, count]) in groups {
             let at = [place(&vertical, c0), place(&horizontal, r0)];
             let span = c1
                 .saturating_sub(c0)
@@ -609,18 +690,26 @@ impl Curtain {
             if span != count {
                 return Err(CurtainError::PanelNotRectangle { at });
             }
-            let (c_end, r_end) = (c1.saturating_add(1), r1.saturating_add(1));
-            let extent = [
-                [band(&vertical, c0)[1], band(&vertical, c_end)[0]],
-                [band(&horizontal, r0)[1], band(&horizontal, r_end)[0]],
-            ];
-            if extent[0][0] >= extent[0][1] || extent[1][0] >= extent[1][1] {
-                return Err(CurtainError::NoRoomForPanel { at });
-            }
             let (panel, swapped) = match self.edits.panel_at(&at) {
                 Some(panel) => (panel.clone(), true),
                 None => (self.spec.panel().clone(), false),
             };
+            let slab = panel.infill().map(Infill::across).transpose()?;
+            slabs.insert(root, slab);
+            let (c_end, r_end) = (c1.saturating_add(1), r1.saturating_add(1));
+            let extent = [
+                [
+                    meets(&vertical, c0, Side::After, slab)?,
+                    meets(&vertical, c_end, Side::Before, slab)?,
+                ],
+                [
+                    meets(&horizontal, r0, Side::After, slab)?,
+                    meets(&horizontal, r_end, Side::Before, slab)?,
+                ],
+            ];
+            if extent[0][0] >= extent[0][1] || extent[1][0] >= extent[1][1] {
+                return Err(CurtainError::NoRoomForPanel { at });
+            }
             panels.push(PanelPlace {
                 at,
                 grid: [
@@ -661,6 +750,13 @@ impl Curtain {
         }
         let v_has = |i: usize, j: usize| v_on.get(i, j).copied().unwrap_or(false);
         let h_has = |i: usize, j: usize| h_on.get(i, j).copied().unwrap_or(false);
+        // The slab of the panel holding cell (c, r); none for a cell off the grid.
+        let slab_at = |c: usize, r: usize| {
+            group_of(c, r)
+                .and_then(|g| slabs.get(&g).copied())
+                .flatten()
+        };
+        let (last_column, last_row) = (columns.saturating_sub(1), rows.saturating_sub(1));
         // Which direction runs through the crossing of vertical line i and horizontal line j.
         let through = self.spec.crossing().direction();
         let winner = |i: usize, j: usize| {
@@ -683,28 +779,36 @@ impl Curtain {
             let Some(profile) = &line.profile else {
                 continue;
             };
+            let across = Some(profile.across()?);
+            // The column of the panels either side of the line at a crossing it runs through
+            // with nothing after it: one panel there, or the one inside a border.
+            let column = i.min(last_column);
             for j in 0..rows {
                 if !v_has(i, j) {
                     continue;
                 }
                 let up = j.saturating_add(1);
                 let low = if winner(i, j) == Some(Direction::Vertical) {
-                    if j.checked_sub(1).is_some_and(|b| v_has(i, b)) {
-                        place(&horizontal, j)
-                    } else {
-                        band(&horizontal, j)[0]
+                    match j.checked_sub(1) {
+                        Some(b) if v_has(i, b) => place(&horizontal, j),
+                        below => meets(
+                            &horizontal,
+                            j,
+                            Side::Before,
+                            below.and_then(|b| slab_at(column, b)),
+                        )?,
                     }
                 } else {
-                    band(&horizontal, j)[1]
+                    meets(&horizontal, j, Side::After, across)?
                 };
                 let high = if winner(i, up) == Some(Direction::Vertical) {
                     if v_has(i, up) {
                         place(&horizontal, up)
                     } else {
-                        band(&horizontal, up)[1]
+                        meets(&horizontal, up, Side::After, slab_at(column, up))?
                     }
                 } else {
-                    band(&horizontal, up)[0]
+                    meets(&horizontal, up, Side::Before, across)?
                 };
                 let (from, to) = (place(&horizontal, j), place(&horizontal, up));
                 if low >= high {
@@ -730,28 +834,35 @@ impl Curtain {
             let Some(profile) = &line.profile else {
                 continue;
             };
+            let across = Some(profile.across()?);
+            // The row of the panels either side of the line, as the vertical lines' column.
+            let row = j.min(last_row);
             for i in 0..columns {
                 if !h_has(i, j) {
                     continue;
                 }
                 let next = i.saturating_add(1);
                 let low = if winner(i, j) == Some(Direction::Horizontal) {
-                    if i.checked_sub(1).is_some_and(|l| h_has(l, j)) {
-                        place(&vertical, i)
-                    } else {
-                        band(&vertical, i)[0]
+                    match i.checked_sub(1) {
+                        Some(l) if h_has(l, j) => place(&vertical, i),
+                        left => meets(
+                            &vertical,
+                            i,
+                            Side::Before,
+                            left.and_then(|l| slab_at(l, row)),
+                        )?,
                     }
                 } else {
-                    band(&vertical, i)[1]
+                    meets(&vertical, i, Side::After, across)?
                 };
                 let high = if winner(next, j) == Some(Direction::Horizontal) {
                     if h_has(next, j) {
                         place(&vertical, next)
                     } else {
-                        band(&vertical, next)[1]
+                        meets(&vertical, next, Side::After, slab_at(next, row))?
                     }
                 } else {
-                    band(&vertical, next)[0]
+                    meets(&vertical, next, Side::Before, across)?
                 };
                 let (from, to) = (place(&vertical, i), place(&vertical, next));
                 if low >= high {
@@ -1006,28 +1117,13 @@ impl Grid {
                 Direction::Vertical => (mullion.band, mullion.run, "v"),
                 Direction::Horizontal => (mullion.run, mullion.band, "h"),
             };
-            let section = match (mullion.profile.section(), mullion.profile.profile_id()) {
-                (Some(section), Some(id)) if !section.is_rectangle() => {
-                    let at_start = mullion.direction == Direction::Vertical && mullion.at == ZERO;
-                    let outline = if section.is_corner() && at_start {
-                        section
-                            .outline()
-                            .mirrored()
-                            .map_err(|why| CurtainError::Profile {
-                                id: id.clone(),
-                                why,
-                            })?
-                    } else {
-                        section.outline().clone()
-                    };
-                    Some(MullionSection {
-                        profile: id.clone(),
-                        direction: mullion.direction,
-                        outline,
-                    })
-                }
-                _ => None,
-            };
+            let section = section_outline(&mullion.profile, mullion.direction, mullion.at)?.map(
+                |(id, outline)| MullionSection {
+                    profile: id.clone(),
+                    direction: mullion.direction,
+                    outline,
+                },
+            );
             out.push(Solid {
                 part: Part::Mullion,
                 key: format!(

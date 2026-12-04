@@ -104,3 +104,28 @@ pub(crate) fn read(text: &str) -> Option<Length> {
         _ => None,
     }
 }
+
+/// Where the straight edge from `p` to `q` (each `[u, v]`, the two at different `v`) is at `v`:
+/// its `u` there, a fraction of steps worked exactly on whole numbers, to the step at or below it,
+/// or with `up` at or above it. None for an edge along `u`, or past 128 bits.
+pub(crate) fn edge_at(p: [Length; 2], q: [Length; 2], v: Length, up: bool) -> Option<Length> {
+    let wide = |a: Length| i128::from(a.steps());
+    let ([pu, pv], [qu, qv]) = (p.map(wide), q.map(wide));
+    // u = pu + (qu - pu)(v - pv) / (qv - pv), the fraction's bottom made positive.
+    let (mut over, mut below) = (
+        qu.checked_sub(pu)?.checked_mul(wide(v).checked_sub(pv)?)?,
+        qv.checked_sub(pv)?,
+    );
+    if below < 0 {
+        (over, below) = (over.checked_neg()?, below.checked_neg()?);
+    }
+    let whole = if up {
+        over.checked_neg()?
+            .checked_div_euclid(below)?
+            .checked_neg()?
+    } else {
+        over.checked_div_euclid(below)?
+    };
+    let steps = pu.checked_add(whole)?;
+    i64::try_from(steps).ok().map(Length::from_steps)
+}

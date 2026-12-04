@@ -280,12 +280,18 @@ async fn profiles_are_made_changed_renamed_and_taken_out() {
     let record = stack.record("tee-60").await.unwrap();
     assert_eq!(record.kind, KIND);
     assert_eq!(record.name, "Tee");
-    let made = Profile::new(Shape::Tee {
-        width: mm(60),
-        depth: mm(120),
-        flange: mm(10),
-        web: mm(8),
-    })
+    let made = Profile::new(
+        Shape::of_lengths(
+            "tee",
+            &[
+                ("width", mm(60)),
+                ("depth", mm(120)),
+                ("flange", mm(10)),
+                ("web", mm(8)),
+            ],
+        )
+        .unwrap(),
+    )
     .unwrap();
     assert_eq!(stack.profile("tee-60").await, made);
     assert!(
@@ -380,7 +386,45 @@ async fn the_profile_commands_refuse_in_words() {
         (
             "profile.create",
             json!({ "profile": "t2", "shape": { "shape": "oval", "width": "1 m" } }),
-            "isn't valid",
+            "\"oval\" is not a profile shape; the shapes are rectangle, circle",
+        ),
+        (
+            "profile.create",
+            json!({ "profile": "t2", "shape": { "diameter": "60 mm" } }),
+            "needs its word",
+        ),
+        (
+            "profile.create",
+            json!({ "profile": "t2", "shape": { "shape": "circle" } }),
+            "A circle needs its diameter.",
+        ),
+        (
+            "profile.create",
+            json!({ "profile": "t2", "shape": { "shape": "circle", "diameter": "60 mm",
+                    "web": "1 mm" } }),
+            "A circle has no size web.",
+        ),
+        (
+            "profile.create",
+            json!({ "profile": "t2", "shape": { "shape": "circle", "diameter": 60 } }),
+            "The diameter is typed text.",
+        ),
+        (
+            "profile.create",
+            json!({ "profile": "t2", "shape": { "shape": "own", "outline": "0" } }),
+            "The outline is a list of corners.",
+        ),
+        (
+            "profile.create",
+            json!({ "profile": "t2", "shape": { "shape": "own",
+                    "outline": [["0", "0"], ["20 mm"], ["0", "20 mm"]] } }),
+            "Each corner of the outline is a pair of lengths.",
+        ),
+        (
+            "profile.create",
+            json!({ "profile": "t2", "shape": { "shape": "own",
+                    "outline": [["0", "0"], ["20 mm", "wide"], ["0", "20 mm"]] } }),
+            "wide",
         ),
         (
             "profile.create",
@@ -572,6 +616,87 @@ async fn curtain_types_and_profiles_refuse_each_other_in_words() {
         .edit(
             "profile.change",
             json!({ "profile": "corner-100", "shape": other_corner }),
+        )
+        .await
+        .unwrap();
+    assert!(stack.bounds("CW-1").await.is_ok());
+}
+
+/// A horizontal mullion made from a profile that does not fill its box is swept along its wall,
+/// which stands on the kernel's grid only along x or y: a type change or a profile change that
+/// would make one along a wall off those axes is refused, naming the wall and the profile, and a
+/// wall drawn so is refused in the builders' words. A profile that fills its box is a box there.
+#[tokio::test]
+async fn a_profiled_horizontal_off_the_axes_is_refused_by_name() {
+    let stack = with_wall().await;
+    let flat = json!({ "profile": "flat", "name": "Flat", "shape": { "shape": "rectangle",
+                       "width": "50 mm", "depth": "150 mm" } });
+    stack.edit("profile.create", flat).await.unwrap();
+    let ty = json!({ "type": "CW-flat", "name": "Flat across", "spec": grid(&json!({
+        "interior-horizontal": from("flat"), "border-vertical": rectangle() })) });
+    stack.edit("curtain.type.create", ty).await.unwrap();
+    // 3 m along x and 4 m along y: off both axes.
+    let slant = |element: &str, ty: &str| {
+        json!({ "element": element, "type": ty, "start": ["0", "5 m"], "end": ["3 m", "9 m"],
+                "height": "3 m" })
+    };
+    stack
+        .edit("curtain.draw", slant("CW-2", "CW-tee"))
+        .await
+        .unwrap();
+    stack
+        .edit("curtain.draw", slant("CW-3", "CW-flat"))
+        .await
+        .unwrap();
+    let pieces = stack.pieces().await;
+    let across = |profile: &str| {
+        format!(
+            "the horizontal mullions of profile {profile} run along a curtain wall that runs off \
+             the plan's x and y axes"
+        )
+    };
+    let tee_across = json!({ "type": "CW-tee", "spec": grid(&json!({
+        "interior-vertical": from("tee-60"), "border-vertical": from("corner-100"),
+        "interior-horizontal": from("tee-60"), "border-horizontal": rectangle() })) });
+    let why = stack.refused("curtain.type.spec", tee_across).await;
+    assert!(why.contains("CW-2: "), "{why}");
+    assert!(why.contains(&across("tee-60")), "{why}");
+    let deeper = tee("flat", 120)["shape"].clone();
+    let why = stack
+        .refused(
+            "profile.change",
+            json!({ "profile": "flat", "shape": deeper }),
+        )
+        .await;
+    assert!(why.contains("CW-3: "), "{why}");
+    assert!(why.contains(&across("flat")), "{why}");
+    assert_eq!(stack.pieces().await, pieces, "nothing written");
+    let drawn = json!({ "type": "CW-tee-across", "name": "Tee across", "spec": grid(&json!({
+        "interior-horizontal": from("tee-60") })) });
+    stack.edit("curtain.type.create", drawn).await.unwrap();
+    let pieces_typed = stack.pieces().await;
+    let why = stack
+        .refused("curtain.draw", slant("CW-4", "CW-tee-across"))
+        .await;
+    assert!(why.contains(&across("tee-60")), "{why}");
+    assert_eq!(stack.pieces().await, pieces_typed, "nothing written");
+    // The same changes stand where every wall runs along an axis.
+    stack
+        .edit("element.delete", json!({ "element": "CW-2" }))
+        .await
+        .unwrap();
+    stack
+        .edit("element.delete", json!({ "element": "CW-3" }))
+        .await
+        .unwrap();
+    let tee_across = json!({ "type": "CW-tee", "spec": grid(&json!({
+        "interior-horizontal": from("tee-60") })) });
+    stack.edit("curtain.type.spec", tee_across).await.unwrap();
+    let deeper = tee("flat", 120)["shape"].clone();
+    stack
+        .edit(
+            "profile.change",
+            json!({ "profile": "flat", "shape": deeper }),
         )
         .await
         .unwrap();

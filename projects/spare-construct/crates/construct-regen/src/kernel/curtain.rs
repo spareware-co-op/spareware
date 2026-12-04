@@ -10,8 +10,8 @@
 //!   corners on the grid by the plan's one rounding rule, extruded from its foot by its height; a
 //!   mullion made from one of the document's profiles (job 14.1c) is its cross-section, holes and
 //!   all, extruded along it as the plan sweeps it, the body's bytes listing its holes.
-//!   No two overlap and every meeting is face to face (construct-curtain's layout), so the solids
-//!   are kept apart, never united. Each knows its part (`panel.glazed`, `panel.solid`, `mullion`)
+//!   No two overlap and every meeting touches (construct-curtain's layout: a panel or a stopped
+//!   mullion ends at a profiled mullion's material), so the solids are kept apart, never united. Each knows its part (`panel.glazed`, `panel.solid`, `mullion`)
 //!   and its material: the body's bytes list them, and each display lists the triangles of each as
 //!   a part ([`Part`]), so a page colours glass, panels and mullions by material.
 //! - A door panel: its family recipe from the builder's [`FamilySource`], its type's values with
