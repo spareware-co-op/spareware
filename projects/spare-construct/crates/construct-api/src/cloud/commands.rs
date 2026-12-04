@@ -1,7 +1,9 @@
 //! A project's commands: what the orderer runs for this program, and Cedar's say on each. A
 //! command that isn't listed in `permit` is refused, so a new command can't arrive unguarded.
 //! Each runs on a staged transaction ([`transaction`](crate::cloud::transaction)): what a command
-//! that is turned back wrote is dropped, so every command fully applies or fully rolls back.
+//! that is turned back wrote is dropped, so every command fully applies or fully rolls back. What
+//! a command did is kept only when every element with a shape it makes is of a kind with a
+//! category (`elements::categorized`), whichever tool ran it.
 //!
 //! A model's edits are the tools' commands ([`Tools`], the one list in `cloud/mod.rs`): this file
 //! names no tool, and asks the list which commands are a tool's and runs them through it. The
@@ -234,6 +236,14 @@ impl<K: Kv, D: Decider> Commands<K> for ProjectCommands<K, D> {
         } else {
             spaces::apply(&mut staged, project, context, edit, &self.edition).await?
         };
+        // An element of a kind with no category is turned back whichever tool made it, and its
+        // writes go with `staged`.
+        if let Ok(applied) = &outcome
+            && let Err(refused) =
+                elements::categorized(&mut staged, project, &applied.changes).await?
+        {
+            return Ok(Err(refused));
+        }
         if outcome.is_ok() {
             staged.keep().await?;
         }

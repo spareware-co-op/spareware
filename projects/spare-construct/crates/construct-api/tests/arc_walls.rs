@@ -2,9 +2,10 @@
 //! `wall.draw` round a centre and through three points, refused in words where they make no
 //! wall, a door placed along the arc and moved along it, the wall's length, face area and volume
 //! along its arc with the door taken out (read-only parameters and a schedule's fields), joined
-//! with the straight walls it meets, and a room found inside it. A quarter circle of 5 m about the
-//! origin, of the default 200 mm concrete type on its centreline (faces at 5100 and 4900 mm),
-//! 3000 mm high: every number is worked out by hand in the comments.
+//! with the straight walls it meets, a room found inside it, and its top tied to another level and
+//! then to none. A quarter circle of 5 m about the origin, of the default 200 mm concrete type on
+//! its centreline (faces at 5100 and 4900 mm), 3000 mm high: every number is worked out by hand in
+//! the comments.
 
 #![allow(
     clippy::unwrap_used,
@@ -496,4 +497,36 @@ async fn a_room_is_found_inside_a_curved_wall_and_the_walls_it_meets() {
         stack.outcome("R-1").await,
         Outcome::Enclosed { .. }
     ));
+}
+
+/// A curved wall's top is tied to a level as any wall's is, its kind being of the walls category:
+/// drawn up to the first level it stands 3000 mm tall; tied to a level 6 m up, 6000 mm; with the
+/// tie taken away it keeps that height, written as a stored length, and no tie. (Its kind once
+/// named no category, so `level.top` refused every curved wall as not a wall.)
+#[tokio::test]
+async fn a_curved_walls_top_tie_is_changed_and_taken_away() {
+    let stack = Stack::new().await;
+    stack
+        .edit("wall.draw", quarter("W-a", &json!({})))
+        .await
+        .unwrap();
+    let height = |mm: i32| json!(Value::Length(Length::from_mm(mm)).stored());
+    assert_eq!(stack.filled("W-a").await.args["height"], height(3_000));
+    let second = json!({ "level": "L-2", "name": "Second", "elevation": "6 m" });
+    stack.edit("level.create", second).await.unwrap();
+    stack.later();
+    stack
+        .edit("level.top", json!({ "element": "W-a", "level": "L-2" }))
+        .await
+        .unwrap();
+    assert_eq!(stack.filled("W-a").await.args["height"], height(6_000));
+    stack.later();
+    stack
+        .edit("level.top", json!({ "element": "W-a", "level": null }))
+        .await
+        .unwrap();
+    let record = stack.record("W-a").await;
+    assert_eq!(record.recipe.args["height"], height(6_000));
+    assert!(!record.props.contains_key(construct_levels::TOP_KEY));
+    assert_eq!(stack.filled("W-a").await.args["height"], height(6_000));
 }
