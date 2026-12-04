@@ -273,6 +273,11 @@ fn references(view: &DimensionView) -> Vec<String> {
         .collect()
 }
 
+/// `count` wall IDs no model here has: `W-n0`, `W-n1` and on.
+fn many(count: usize) -> Vec<String> {
+    (0..count).map(|n| format!("W-n{n}")).collect()
+}
+
 #[tokio::test]
 async fn one_step_dimensions_a_walls_openings_and_ends_and_follows_them() {
     let stack = Stack::new().await;
@@ -735,6 +740,37 @@ async fn an_embedded_curtain_wall_is_one_of_its_walls_openings() {
 }
 
 #[tokio::test]
+async fn only_the_openings_hosted_on_a_run_wall_are_measured() {
+    let stack = Stack::new().await;
+    stack.wall("W-1", (1000, 2000), (5000, 2000)).await;
+    stack.door("D-1", "W-1", 1200).await;
+    // A door on a wall that is not picked, and a curtain system on the run wall's other face:
+    // hosted, but not one of the run's openings.
+    stack.wall("W-2", (1000, 6000), (5000, 6000)).await;
+    stack.door("D-2", "W-2", 2200).await;
+    let system = json!({ "element": "CS-1", "type": CURTAIN, "host": "W-1", "side": "interior" });
+    stack.edit("curtain.face", system).await.unwrap();
+    stack
+        .edit(
+            "dimension.auto",
+            auto(
+                "DA-1",
+                "openings",
+                (0, 1000),
+                &json!({ "walls": ["W-1"], "meeting": "none" }),
+            ),
+        )
+        .await
+        .unwrap();
+    let string = stack.shown("DA-1").await;
+    assert_eq!(
+        references(&string),
+        ["wall.end.start W-1", "centre D-1", "wall.end.end W-1"]
+    );
+    assert_eq!(values(&string), [mm(1650), mm(2350)]);
+}
+
+#[tokio::test]
 async fn curved_stacked_and_curtain_walls_are_refused_in_words() {
     let stack = Stack::new().await;
     stack.wall("W-1", (1000, 2000), (5000, 2000)).await;
@@ -936,6 +972,15 @@ async fn walls_that_do_not_run_one_way_and_bad_arguments_are_refused_by_name() {
         (
             walls("openings", &json!(["W-1", "W-1"])),
             "W-1 is listed twice.",
+        ),
+        // As many walls as a string holds references are read on, one more is refused by count.
+        (
+            walls("openings", &json!(many(64))),
+            "There is no wall W-n0 in this model.",
+        ),
+        (
+            walls("openings", &json!(many(65))),
+            "This command takes at most 64 walls, and 65 were sent.",
         ),
         (walls("openings", &json!(["G-A"])), "G-A is not a wall."),
         (
