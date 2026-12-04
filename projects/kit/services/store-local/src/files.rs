@@ -1,5 +1,7 @@
 //! Files, in the same file as the rows: package files and anything else a program keeps whole. A
-//! file is put in a commit of its own, so it is there whole or not at all.
+//! file is put in a commit of its own, so it is there whole or not at all. That commit holds the
+//! database's one writer while the whole file is written and reaches the disk, so the store's
+//! commits wait behind a large file put.
 
 use crate::{FILES, Shared, begin_write, blocking, failed, txn::undetermined};
 use kit_store::{FileStore, StoreError};
