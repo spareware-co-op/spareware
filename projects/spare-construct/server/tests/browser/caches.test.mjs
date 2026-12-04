@@ -538,6 +538,35 @@ test('a change to a lock file, a manifest or a toolchain file renames every cach
   }
 });
 
+test("the builds of a cache run in the folders of its workspaces, which is why its name hashes the settings files of those folders and above and no others", () => {
+  // cargo reads `.cargo/config.toml` and rustup `rust-toolchain.toml` in the folder a command runs in
+  // and in each folder above it, and in no other (the Cargo Book's "Configuration" and the rustup
+  // book's "Overrides"). So the names hash those of the workspaces' folders and above, and only while
+  // each job runs its cargo and rustup commands there: in the root for a cache of the root workspace
+  // (no step of it has a `working-directory`, and a `cd` is out of the checkout or runs no cargo).
+  const runsCargo = (step) => /\b(cargo|rustup|rustc)\b|bash scripts\//.test(step.run ?? '');
+  let checked = 0;
+  for (const cache of renamed()) {
+    const label = `the ${cache.file}'s job ${cache.name}`;
+    const dirs = workspaceDirs(cache.step);
+    const defaults = [cache.doc.defaults?.run?.['working-directory'], cache.job.defaults?.run?.['working-directory']].filter(Boolean);
+    for (const dir of defaults.map((d) => path.posix.normalize(d))) assert.ok(dirs.includes(dir), `${label}: runs its steps in ${dir}, which is not one of its workspaces ${dirs}`);
+    for (const step of cache.job.steps) {
+      const at = step['working-directory'];
+      if (at && runsCargo(step)) assert.ok(dirs.includes(path.posix.normalize(at)), `${label}: runs ${step.name ?? step.run} in ${at}, which is not one of its workspaces ${dirs}`);
+      for (const line of (step.run ?? '').split('\n').filter((l) => /(^|[\s;&|(])(cd|pushd)\s/.test(l))) {
+        const out = /(^|[\s;&|(])(cd|pushd)\s+"?\$RUNNER_TEMP\b/.test(line);
+        if (dirs.join() === '.') assert.ok(out || !runsCargo({ run: line }), `${label}: a build that goes into another folder of the checkout: ${line.trim()}`);
+      }
+    }
+    if (dirs.join() === '.') {
+      assert.deepEqual([...defaults, ...cache.job.steps.map((s) => s['working-directory']).filter(Boolean)], [], `${label}: builds from the root, with no working-directory`);
+    }
+    checked++;
+  }
+  assert.ok(checked >= 33, `the workflows have their ${checked} caches that leave out the environment hash`);
+});
+
 test('decision 32.90 records what the workflows do: no workflow that renames caches is called unchanged, and the old names it leaves behind are named', () => {
   const decisions = fs.readFileSync(path.join(root, 'projects/engines/geometry/architecture/32-decisions.md'), 'utf8');
   const start = decisions.indexOf('\n## 32.90 ');
