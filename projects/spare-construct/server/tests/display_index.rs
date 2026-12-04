@@ -29,20 +29,24 @@ mod support;
 
 use axum::http::{StatusCode, header};
 use axum::response::IntoResponse;
+use construct_api::cloud::{POLICY, ProjectCommands, SCHEMA};
 use construct_model::keys::{Place, list};
 use construct_model::rows::{BuiltElement, BuiltResult};
 use construct_regen::display_index::{self, Between, Limit, Phase};
 use construct_regen::regenerator::Regenerator;
+use kit_accounts::Cedar;
 use kit_core::Id;
+use kit_ops::Edit;
 use kit_store::memory::Fault;
 use kit_store::memory::{Memory, MemoryFiles};
-use kit_store::{Kv, Prefix, Reader, StoreError, Txn, from_row, scan_rows};
+use kit_store::{Kv, Prefix, Reader, Scope, StoreError, Txn, from_row, scan_rows};
+use kit_sync::{Orderers, Reply, SystemClock};
 use serde_json::{Value, json};
 use spare_server::backup;
 use spare_server::geometry::{Builder, geometry};
 use spare_server::scene_display::{Waits, Within, display_response, supervise};
 use spare_server::seed::seed;
-use spare_server::service::{Refusal, Service};
+use spare_server::service::{Access, Refusal, Service};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -560,12 +564,16 @@ async fn age(store: &Memory) {
 }
 
 fn regenerator(stack: &Stack) -> Regenerator<Memory, MemoryFiles> {
-    Regenerator::new(
-        stack.store.clone(),
-        stack.files.clone(),
-        geometry(stack.builder).unwrap(),
-    )
-    .with_bounds(construct_api::cloud::Tools::bounds())
+    regenerator_of(&stack.store, &stack.files, stack.builder)
+}
+
+fn regenerator_of(
+    store: &Memory,
+    files: &MemoryFiles,
+    builder: Builder,
+) -> Regenerator<Memory, MemoryFiles> {
+    Regenerator::new(store.clone(), files.clone(), geometry(builder).unwrap())
+        .with_bounds(construct_api::cloud::Tools::bounds())
 }
 
 /// Every key and value in the store, to see that nothing moved.
@@ -587,18 +595,27 @@ const PROJECTS: [&str; 4] = [
     "riverside-bridged",
 ];
 
-/// A copy of a stack's store, every project regenerated first, put through a backup into a store
-/// of its own with a server on it that has not been used: nothing writes to the copy until a test
-/// does. The stack it came from has a shape keeper running for each project it used (started by
-/// the seed's edits, writing on its own clock), which a test that writes rows of that store
-/// directly can meet in a conflict; the copy has none, so such a test is the same on a slow
-/// engine and a fast one, and a fault injected into the copy lands where the test says. With
-/// `aged` the copy is an old store: the index and its version row are taken away, before its
-/// server is built.
+/// A copy of a stack's store, put through a backup into a store of its own with a server on it
+/// that has not been used, every project regenerated to the end of its own log: nothing writes to
+/// the copy until a test does. The stack it came from has a shape keeper running for each project
+/// it used (started by the seed's edits, writing on its own clock: a checkpoint to the log a second
+/// after a build, then the pass that regenerates it), which a test that writes rows of that store
+/// directly can meet in a conflict; the copy has none, so such a test is the same on a slow engine
+/// and a fast one, and a fault injected into the copy lands where the test says. The backup is one
+/// snapshot of a store a keeper may be writing to, so the log it holds can end in an entry its
+/// regeneration had not reached then (a checkpoint taken and not yet regenerated). So the copy
+/// itself is regenerated, not the stack before the backup, which a keeper's checkpoint could follow
+/// (issue #1525: the first catch-up on such a copy, a test's own `verify`, moved its cursor under
+/// the test). With `aged` the copy is an old store: the index and its version row are taken away,
+/// after it is regenerated and before its server is built.
 async fn copy_of(stack: &Stack, aged: bool) -> Stack {
-    for project in PROJECTS {
-        stack.service.regenerate(&i(project)).await.unwrap();
-    }
+    copy_after(stack, aged, async {}).await
+}
+
+/// [`copy_of`], with `meanwhile` done to the stack's store just before the backup is taken: what a
+/// shape keeper may write there at any moment.
+async fn copy_after(stack: &Stack, aged: bool, meanwhile: impl Future<Output = ()>) -> Stack {
+    meanwhile.await;
     let target = MemoryFiles::default();
     backup::backup(&stack.store, &stack.files, &target, "old")
         .await
@@ -607,6 +624,10 @@ async fn copy_of(stack: &Stack, aged: bool) -> Stack {
     backup::restore(&store, &files, &target, "old")
         .await
         .unwrap();
+    let regen = regenerator_of(&store, &files, stack.builder);
+    for project in PROJECTS {
+        regen.catch_up_to_head(&i(project)).await.unwrap();
+    }
     if aged {
         age(&store).await;
     }
@@ -615,6 +636,110 @@ async fn copy_of(stack: &Stack, aged: bool) -> Stack {
         store,
         files,
         builder: stack.builder,
+    }
+}
+
+/// How far regeneration of `project` stands in `store`, and how long its log is.
+async fn standing(store: &Memory, project: &str) -> (u64, u64) {
+    let mut snapshot = store.snapshot().await.unwrap();
+    let cursor = Place::Regenerated {
+        project: i(project),
+    };
+    let through: u64 = kit_store::read_row(&mut snapshot, &cursor.key())
+        .await
+        .unwrap()
+        .unwrap_or(0);
+    let head: u64 = kit_store::read_row(&mut snapshot, &Scope::Project(i(project)).head())
+        .await
+        .unwrap()
+        .unwrap_or(0);
+    (through, head)
+}
+
+/// An entry the log of the seeded project takes and its regeneration has not reached, as a store
+/// holds one from the moment a shape keeper's checkpoint is taken to the end of the pass that
+/// regenerates it (`shapes::keep_up`): Anna's box `element` in the arch model, taken by an orderer
+/// of the project's log alone, which starts no keeper and regenerates nothing. `counter` is this
+/// writer's own, one more each time.
+async fn taken_not_regenerated(stack: &Stack, element: &str, counter: u64) {
+    let access = Arc::new(Access::new(
+        stack.store.clone(),
+        Cedar::new(POLICY, SCHEMA).unwrap(),
+    ));
+    let edition = geometry(stack.builder).unwrap().edition();
+    let commands = ProjectCommands::new(stack.store.clone(), access, 30_000, edition);
+    let log = Orderers::new(
+        stack.store.clone(),
+        Arc::new(commands),
+        Arc::new(SystemClock),
+        50,
+    );
+    let edit = Edit {
+        person: i("anna"),
+        client: i("a-writer-of-the-log"),
+        counter,
+        base: 0,
+        target: i("arch-model"),
+        cmd: "element.create".to_owned(),
+        args: block(element, 6000, 500),
+        author_ms: 0,
+    };
+    let scope = Scope::Project(i("example-1"));
+    loop {
+        match log.run(&scope, edit.clone()).await.unwrap() {
+            Reply::Ack { .. } => return,
+            Reply::Retry { .. } => {}
+            Reply::Rejected { reason, .. } => panic!("{element}: {reason}"),
+        }
+    }
+}
+
+/// The copy `copy_of` hands over is regenerated to the end of its own log, though the store it was
+/// copied from had an entry its regeneration had not reached when the backup was taken (made so
+/// here, on a stack no keeper writes to, so that it is so every time): every project's cursor is at
+/// its head, and a catch-up on the copy (`verify` begins with one) writes nothing, so what a test
+/// reads of the copy stays true until the test writes. Issue #1525: the test of a marker behind the
+/// cursor read the cursor of a copy that came one entry short, its own `verify` then regenerated
+/// that entry, and the cursor it put one past what it had read was where the cursor already stood.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_is_regenerated_to_its_own_head_though_its_store_was_behind() {
+    for builder in builders() {
+        let quiet = Box::pin(copy_of(&seeded(builder).await, false)).await;
+        for (aged, element, counter) in [(false, "T-7", 1), (true, "T-8", 2)] {
+            let behind = taken_not_regenerated(&quiet, element, counter);
+            let copy = Box::pin(copy_after(&quiet, aged, behind)).await;
+            let (through, head) = standing(&quiet.store, "example-1").await;
+            assert!(
+                through < head,
+                "aged {aged}: the store copied was behind its log"
+            );
+            for project in PROJECTS {
+                let (through, head) = standing(&copy.store, project).await;
+                assert_eq!(
+                    through, head,
+                    "aged {aged}: {project} regenerated to its head"
+                );
+            }
+            let before = everything(&copy.store).await;
+            for project in PROJECTS {
+                let checked = regenerator(&copy).verify(&i(project)).await;
+                if project == "example-1" {
+                    assert_eq!(checked.is_ok(), !aged, "aged {aged}: {checked:?}");
+                }
+            }
+            assert_eq!(
+                everything(&copy.store).await,
+                before,
+                "aged {aged}: a catch-up on the copy writes nothing"
+            );
+            if !aged {
+                let (pairs, _) = agree(&copy, "copied").await;
+                assert!(
+                    !displays_of(&pairs, element).is_empty(),
+                    "{element} is built in the copy"
+                );
+            }
+        }
     }
 }
 
