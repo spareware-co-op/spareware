@@ -523,6 +523,12 @@ fn a_slanted_line_crosses_only_a_stretch_with_an_end_on_each_side_of_it() {
         Point::mm(2, 2),
         Point::mm(12, 12)
     ));
+    // A line that does not pass through the origin is placed by its own point: y = -10 mm lies
+    // below the whole stretch from y 5 to y 20 mm, y = 10 mm crosses it.
+    let along_x = [1, 0];
+    let (low, high) = (Point::mm(0, 5), Point::mm(0, 20));
+    assert!(!crosses(Point::mm(0, -10), along_x, low, high));
+    assert!(crosses(Point::mm(0, 10), along_x, low, high));
 }
 
 #[test]
