@@ -25,19 +25,61 @@ fn listed(layers: &[(&str, &str, i64)]) -> Value {
 
 /// The stacked wall, `height` mm high, its base part `base` mm high.
 pub fn stacked_wall(height: i64, base: i64) -> Recipe {
+    stacked_steps(height * MM, base * MM)
+}
+
+/// The stacked wall, `height` grid steps high, its base part `base` steps high.
+pub fn stacked_steps(height: i64, base: i64) -> Recipe {
     let q = |mm: i64| super::q0(mm * MM);
     recipe(
         "wall.stacked",
         json!({
             "start": [q(0), q(0)],
             "end": [q(4000), q(0)],
-            "height": q(height),
+            "height": super::q0(height),
             "parts": [
-                { "type": "block-300", "height": q(base), "layers": listed(&BLOCK) },
+                { "type": "block-300", "height": super::q0(base), "layers": listed(&BLOCK) },
                 { "type": "partition", "height": "rest", "layers": listed(&PARTITION) },
             ],
         }),
     )
+}
+
+/// The stacked wall 3000 mm high from `start` to `end` (in millimetres) on its block base 900 mm
+/// high, both laid with their exterior finish faces on the line: the block 300 mm thick and the
+/// partition 115 mm (its studs from 12.5 to 102.5 mm), each reaching from the line toward the
+/// interior. Along x the exterior is at y below zero, so the block stands from y = 0 to 300 mm
+/// and the partition from 0 to 115 mm: the partition stands over the block's exterior side alone.
+pub fn flush_wall_from(start: [i64; 2], end: [i64; 2]) -> Recipe {
+    stack_from(start, end, 0)
+}
+
+/// [`flush_wall`] with its partition's exterior finish face `exterior` grid steps toward the
+/// exterior from the line instead of on it.
+pub fn partition_from(exterior: i64) -> Recipe {
+    stack_from([0, 0], [4000, 0], exterior)
+}
+
+/// [`flush_wall_from`], the partition laid from `exterior` grid steps toward the exterior.
+fn stack_from(start: [i64; 2], end: [i64; 2], exterior: i64) -> Recipe {
+    let q = |mm: i64| super::q0(mm * MM);
+    recipe(
+        "wall.stacked",
+        json!({
+            "start": [q(start[0]), q(start[1])],
+            "end": [q(end[0]), q(end[1])],
+            "height": q(3000),
+            "parts": [
+                { "type": "block-300", "height": q(900), "layers": laid_from(0, &BLOCK) },
+                { "type": "partition", "height": "rest", "layers": laid_from(exterior, &PARTITION) },
+            ],
+        }),
+    )
+}
+
+/// [`flush_wall_from`] 4000 mm along x from the origin.
+pub fn flush_wall() -> Recipe {
+    flush_wall_from([0, 0], [4000, 0])
 }
 
 /// The layers `layers` (function, material, thickness in steps) laid out from an exterior face
@@ -282,8 +324,8 @@ pub fn an_opening_through_a_raised_parts_whole_height_cuts_it_in_two<E: Engine +
 }
 
 /// A stacked wall whose partition is set back behind its block, the two sharing no point in plan
-/// ([`set_back_wall`]): each opening is cut from the parts its foot and head overlap that hold it
-/// across the wall. A window 800 by 1000 mm from 1500 mm up, its box from y = 300 mm in, within
+/// ([`set_back_wall`]): each opening is cut from the parts its foot and head overlap whose plan
+/// meets the plan of the part it is seated in. A window 800 by 1000 mm from 1500 mm up, its box from y = 300 mm in, within
 /// the partition's plan and past the block's, is cut from the partition's three layers; a door 900
 /// by 2100 mm from 300 mm up, its box from y = -200 to 100 mm, within the block's plan and past
 /// the partition's, is cut from the block alone though its head runs up into the partition's band.
@@ -344,6 +386,59 @@ pub fn openings_in_a_set_back_part_are_cut_where_they_stand<E: Engine + Send + '
             .any(|role| role.starts_with("part.1.tool(D-1)") || role.starts_with("tool(W-1)")),
         "{named:?}"
     );
+}
+
+/// A door 50 mm thick seated flush with the block's interior face in [`flush_wall`], from the
+/// floor 2100 mm high at x = 1000 mm: its opening goes through the block's whole thickness, so it
+/// is cut from the partition over the block's exterior side too, though the door's own box misses
+/// the partition's plan. What each part keeps, worked by hand:
+///
+/// - the block, 4000 x 300 x 900 mm less the opening's 900 x 300 x 900 mm through its whole
+///   height: six times 300 x (3 600 000 - 810 000);
+/// - the partition's studs, 4000 x 90 x 2100 mm less the opening's 900 x 90 x 1200 mm from its
+///   base up to the head at 2100 mm: six times 90 x (8 400 000 - 1 080 000).
+///
+/// The block has the opening's jambs and no head (it runs out through the block's top); the
+/// partition has its jambs and its head and no sill (it runs out through the partition's base).
+pub fn a_door_seated_in_a_base_cuts_the_part_over_it_wherever_it_stands_across<
+    E: Engine + Send + 'static,
+>(
+    make: impl Fn() -> E,
+) {
+    let k = kernel(make());
+    let wall = flush_wall();
+    let plain = built(&k, &wall);
+    let door = recipe(
+        "door.single",
+        json!({ "width": 900, "thickness": 50, "height": 2100, "axis": "x" }),
+    );
+    let cut = hosting(&k, &wall, &[hosted("D-1", &door, at(&k, [1000, 250, 0]))]);
+    assert_eq!(cut.bounds, plain.bounds);
+    let fine = &cut.displays[0];
+    let block = part_mesh(fine, 0);
+    assert_eq!(
+        closed_mesh_six_volume(&block),
+        6 * 300 * (4000 * 900 - 900 * 900)
+    );
+    assert_eq!(used(&block), BTreeSet::from([0, 900]));
+    let studs = part_mesh(fine, 2);
+    assert_eq!(
+        closed_mesh_six_volume(&studs),
+        6 * 90 * (4000 * 2100 - 900 * 1200)
+    );
+    assert_eq!(used(&studs), BTreeSet::from([900, 2100, 3000]));
+    let named = roles(&cut);
+    for role in [
+        "tool(D-1).jamb.start",
+        "tool(D-1).jamb.end",
+        "part.1.tool(D-1).jamb.start",
+        "part.1.tool(D-1).jamb.end",
+        "part.1.tool(D-1).head",
+    ] {
+        assert!(named.contains(role), "{role}");
+    }
+    assert!(!named.contains("tool(D-1).head"));
+    assert!(!named.contains("part.1.tool(D-1).sill"));
 }
 
 /// A stacked wall's layers for a drawing: each part's, the partition's raised to its band, each

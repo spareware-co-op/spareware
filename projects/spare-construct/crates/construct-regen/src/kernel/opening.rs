@@ -417,21 +417,12 @@ pub(super) fn plan_in(
     units: Units,
     band: i64,
 ) -> Result<Vec<Cut>, GeometryError> {
-    let mut keys: Vec<(&str, &str)> = hosted
-        .iter()
-        .map(|h| (h.key, noun_of(h.recipe)))
-        .chain(placed.iter().map(|p| (p.key, p.noun)))
-        .collect();
-    keys.sort_unstable();
-    if let Some(pair) = keys.windows(2).find(|w| matches!(w, [a, b] if a.0 == b.0)) {
-        let (key, noun) = pair.first().copied().unwrap_or(("", "door"));
-        return Err(refuse_as(
-            noun,
-            key,
-            "DuplicateOpening",
-            "hosted twice in one wall",
-        ));
-    }
+    once(
+        hosted
+            .iter()
+            .map(|h| (h.key, noun_of(h.recipe)))
+            .chain(placed.iter().map(|p| (p.key, p.noun))),
+    )?;
     // Each opening in the order of its key, so the first refused is the same whatever order
     // they come in.
     let mut order: Vec<(&str, Result<&Hosted<'_>, &Placed<'_>>)> = hosted
@@ -453,6 +444,31 @@ pub(super) fn plan_in(
         }
     }
     Ok(cuts)
+}
+
+/// Refuses an element hosted twice in one wall: two of `keys` (each hosted element's permanent ID
+/// and what a refusal calls it) with one ID, the first such pair in the order of the IDs named.
+/// [`plan_in`] asks it of one wall; a stacked wall asks it of the whole wall, whose parts are each
+/// asked the rest.
+///
+/// # Errors
+///
+/// `DuplicateOpening`, naming the element.
+pub(super) fn once<'k>(
+    keys: impl Iterator<Item = (&'k str, &'static str)>,
+) -> Result<(), GeometryError> {
+    let mut keys: Vec<(&str, &str)> = keys.collect();
+    keys.sort_unstable();
+    if let Some(pair) = keys.windows(2).find(|w| matches!(w, [a, b] if a.0 == b.0)) {
+        let (key, noun) = pair.first().copied().unwrap_or(("", "door"));
+        return Err(refuse_as(
+            noun,
+            key,
+            "DuplicateOpening",
+            "hosted twice in one wall",
+        ));
+    }
+    Ok(())
 }
 
 /// The cutter of one door or plain opening in a wall of `frame`.

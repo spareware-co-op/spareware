@@ -533,3 +533,52 @@ async fn only_a_recipe_that_reads_records_lists_them() {
     assert!(!door.contains(&table), "{door:?}");
     assert!(!door.contains(&STACKED.to_owned()), "{door:?}");
 }
+
+/// A stacked wall's top is tied to a level as any wall's is, its kind being of the walls category:
+/// tied to a level 6 m up it stands 6000 mm tall, the partition taking the 5100 mm over the
+/// concrete; with the tie taken away it keeps that height, written as a stored length, and no tie.
+/// (Its kind once named no category, so `level.top` refused every stacked wall as not a wall.)
+#[tokio::test]
+async fn a_stacked_walls_top_tie_is_changed_and_taken_away() {
+    let model = Model::new().await;
+    model
+        .edit("wall.type.stack", stack_type(STACKED, "900 mm", "0"))
+        .await
+        .unwrap();
+    model
+        .edit("wall.draw", drawn("W-1", STACKED, &json!({})))
+        .await
+        .unwrap();
+    let second = json!({ "level": "L-2", "name": "Second", "elevation": "6 m" });
+    model.edit("level.create", second).await.unwrap();
+    model.later();
+    model
+        .edit("level.top", json!({ "element": "W-1", "level": "L-2" }))
+        .await
+        .unwrap();
+    let filled = model.filled("W-1").await.unwrap();
+    assert_eq!(filled.args["height"], q0(6000 * MM));
+    let wall = Stacked::of(&filled).unwrap();
+    let bands: Vec<(i64, i64)> = wall.parts.iter().map(|p| (p.base, p.top())).collect();
+    assert_eq!(bands, [(0, 900 * MM), (900 * MM, 6000 * MM)]);
+    assert_eq!(
+        model.bounds("W-1").await,
+        Ok(([0, 0, 0], [4000, 200, 6000]))
+    );
+    model.later();
+    model
+        .edit("level.top", json!({ "element": "W-1", "level": null }))
+        .await
+        .unwrap();
+    let mut snapshot = model.store.snapshot().await.unwrap();
+    let (_, record) = records::read_element(&mut snapshot, &i("p"), &i(DOCUMENT), &i("W-1"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(record.recipe.args["height"], q0(6000 * MM));
+    assert!(!record.props.contains_key(construct_levels::TOP_KEY));
+    assert_eq!(
+        model.bounds("W-1").await,
+        Ok(([0, 0, 0], [4000, 200, 6000]))
+    );
+}

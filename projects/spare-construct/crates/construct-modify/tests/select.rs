@@ -175,6 +175,57 @@ fn a_hosted_element_alone_slides_along_its_host_or_is_refused_by_name() {
     );
 }
 
+/// A door alone in a stacked wall slides along the wall's line, as in a layered wall (its parts
+/// all stand on that line): along y it moves with a move along y, the other way on a wall drawn
+/// toward -y, and a move across it is refused. A stacked wall at an angle, and a curved wall, run
+/// no one way along an axis: a door alone in either is refused by name, whatever the move. (Each
+/// was read as a box wall along x, whose record names no axis: a move along y was refused, and one
+/// along x slid the door along a wall at an angle or a curve.)
+#[test]
+fn a_door_alone_in_a_stacked_or_curved_wall_moves_along_its_line_or_is_refused() {
+    let along_y = document(vec![
+        stacked_wall("W-1", [0, 0], [0, 6000]),
+        door("D-1", "W-1", 500),
+    ]);
+    let planned = plan(&along_y, &ids(&["D-1"]), &move_by(0, 250), &NOT_FLIPPED).unwrap();
+    assert_eq!(planned.changed.len(), 1);
+    assert_eq!(along(&planned.changed[0]), 750 * MM);
+    assert_eq!(host_of(&planned.changed[0]), i("W-1"));
+    let reversed = document(vec![
+        stacked_wall("W-2", [0, 6000], [0, 0]),
+        door("D-2", "W-2", 500),
+    ]);
+    let planned = plan(&reversed, &ids(&["D-2"]), &move_by(0, 250), &NOT_FLIPPED).unwrap();
+    assert_eq!(along(&planned.changed[0]), 250 * MM);
+    let across = plan(&along_y, &ids(&["D-1"]), &move_by(250, 0), &NOT_FLIPPED).unwrap_err();
+    assert_eq!(
+        across,
+        ModifyError::OffItsHost {
+            element: "D-1".to_owned(),
+            host: "W-1".to_owned()
+        }
+    );
+    let angled = document(vec![
+        stacked_wall("W-3", [0, 0], [3000, 4000]),
+        door("D-3", "W-3", 500),
+        curved_wall("W-4", [0, 0], 3000, [3000, 0], [0, 3000]),
+        door("D-4", "W-4", 500),
+    ]);
+    for (door, host) in [("D-3", "W-3"), ("D-4", "W-4")] {
+        for by in [move_by(250, 0), move_by(0, 250), move_by(30, 40)] {
+            let refused = plan(&angled, &ids(&[door]), &by, &NOT_FLIPPED).unwrap_err();
+            assert_eq!(
+                refused,
+                ModifyError::HostAtAngle {
+                    element: door.to_owned(),
+                    host: host.to_owned()
+                },
+                "{door} by {by:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn an_older_door_hosted_by_its_position_is_refused_by_name() {
     let model = document(vec![wall("W-1", [0, 0], [6000, 0]), old_door("D-0", "W-1")]);

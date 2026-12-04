@@ -310,6 +310,15 @@ fn openings_in_a_set_back_part_are_cut_where_they_stand() {
     kernel_suite::stacked::openings_in_a_set_back_part_are_cut_where_they_stand(engine);
 }
 
+/// A door seated in a stacked wall's base on solidcore, its box flush with the base's interior
+/// face: cut from the part over the base too, though its box misses that part's plan.
+#[test]
+fn a_door_seated_in_a_stacked_walls_base_cuts_the_part_over_it_wherever_it_stands_across() {
+    kernel_suite::stacked::a_door_seated_in_a_base_cuts_the_part_over_it_wherever_it_stands_across(
+        engine,
+    );
+}
+
 /// A wall joined at an L and a T at 30, 45 and 60 degrees and at a 3:4:5 slope, with doors and
 /// an opening in it (piece A110), built with its joints made: every cell of every joined piece
 /// extruded and united by solidcore's engine and passed by the kernel's checker.

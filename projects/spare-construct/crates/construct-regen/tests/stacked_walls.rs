@@ -196,7 +196,8 @@ fn a_wall_no_taller_than_its_fixed_parts_is_refused() {
         "the wall is 900 mm tall and its fixed parts add up to 900 mm: it must be taller, so that \
          the part that takes the rest has a height"
     );
-    // One step taller is enough.
+    // One step taller is enough to read; the kernel refuses a part within the engine's tolerance
+    // (`PartTooThin`, tests/kernel.rs).
     let wall = Stacked::of(&stacked(900 * MM + 1, parts(json!(q0(900 * MM))))).unwrap();
     assert_eq!(wall.parts[1].wall.height, 1);
 }
