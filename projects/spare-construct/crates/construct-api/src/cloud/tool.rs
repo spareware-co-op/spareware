@@ -2,8 +2,9 @@
 //!
 //! A tool of a project's commands is one module of [`crate::cloud`] that implements [`Tool`]: its
 //! name, the commands it runs, the generic commands its guard is asked before, its undo rule, its
-//! warning rules, its schedule fields and the room bounding default of each category of element it
-//! makes (job 6.3b).
+//! warning rules, its schedule fields, the room bounding default of each category of element it
+//! makes (job 6.3b), and the kinds of element with a shape that it draws, each of which a test
+//! holds to having its category in construct-categories.
 //! Each tool is named once, in the ordered `tools!` list in `cloud/mod.rs`, which expands to
 //! [`Tools`](crate::cloud::Tools): whether a command is a tool's, whether it is a step of undo,
 //! running it behind the guards of the tools that guard it, every tool's undo rule, and every
@@ -81,6 +82,13 @@ pub trait Tool {
     /// job 6.3b). A category is one tool's. Rooms are found among what bounds by these defaults,
     /// handed to every reader of rooms as [`Tools::bounds`](crate::cloud::Tools::bounds).
     const ROOM_BOUNDING: &'static [Bounding] = &[];
+    /// The kinds of element with a shape that its commands draw, by the names construct-categories
+    /// files them under: a recipe's operation, its owner in front when that is not Spare Construct
+    /// ([`construct_regen::parameters::kind_name`]). Each must have its category there, which a
+    /// test checks of every tool's, so a kind cannot be drawn with none (a wall's top could not be
+    /// tied to a level, nor its elements scheduled, filtered or shown by category). A kind is one
+    /// tool's.
+    const KINDS: &'static [&'static str] = &[];
 
     /// Turns one of its commands into the command it stands for, which then runs as itself, behind
     /// its own tool's guards (a schedule's cell is the element's own command): `None` when the
@@ -161,6 +169,8 @@ pub struct Listed {
     pub guards: &'static [&'static str],
     /// [`Tool::UNDO_ORDER`].
     pub undo_order: u16,
+    /// [`Tool::KINDS`].
+    pub kinds: &'static [&'static str],
 }
 
 /// The one list of the command layer's tools, in order: `module::Type` for each, where the type
@@ -180,6 +190,7 @@ macro_rules! tools {
                     steps: <$module::$tool as $crate::cloud::tool::Tool>::STEPS,
                     guards: <$module::$tool as $crate::cloud::tool::Tool>::GUARDS,
                     undo_order: <$module::$tool as $crate::cloud::tool::Tool>::UNDO_ORDER,
+                    kinds: <$module::$tool as $crate::cloud::tool::Tool>::KINDS,
                 },
             )+];
 
@@ -544,6 +555,33 @@ mod tests {
         }
         for rule in &construct_warnings::RULES {
             assert!(seen.contains(rule.kind), "no tool registers {}", rule.kind);
+        }
+    }
+
+    /// Every kind of element with a shape that a tool draws is one tool's and has its category in
+    /// construct-categories, and so does every kind a door or an opening is hosted on
+    /// (construct-regen's `HOST_OPS`), each some tool's: so a kind drawn cannot be left out of
+    /// the categories. (A curved wall's kind once had no category, so `level.top` refused to tie
+    /// a curved wall's top, as not a wall's.)
+    #[test]
+    fn every_drawn_kind_is_one_tools_and_has_a_category() {
+        let mut seen = BTreeSet::new();
+        for tool in Tools::LISTED {
+            for kind in tool.kinds {
+                assert!(
+                    seen.insert(*kind),
+                    "{} draws {kind}, which another tool does",
+                    tool.name
+                );
+                assert!(
+                    construct_categories::category_of_kind(kind).is_ok(),
+                    "{} draws {kind}, which has no category in construct-categories",
+                    tool.name
+                );
+            }
+        }
+        for host in construct_regen::hosting::HOST_OPS {
+            assert!(seen.contains(host), "no tool draws {host}, which hosts");
         }
     }
 

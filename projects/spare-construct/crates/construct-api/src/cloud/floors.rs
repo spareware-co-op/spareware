@@ -145,6 +145,7 @@ impl Tool for FloorTool {
         default: true,
     }];
     const COMMANDS: &'static [&'static str] = &COMMANDS;
+    const KINDS: &'static [&'static str] = &[construct_slabs::FLOOR_OP];
     const GUARDS: &'static [&'static str] = &[ElementTool::NAME, ParamTool::NAME];
     const FIELDS: &'static [construct_schedules::Quantity] = &[
         construct_schedules::FLOOR_AREA,

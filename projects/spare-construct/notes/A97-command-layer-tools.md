@@ -4,7 +4,7 @@
 
 ## What is built
 
-Every module of construct-api's `cloud` that runs commands is a tool: a unit type implementing `Tool` (`NAME`, `COMMANDS`, `STEPS`, `GUARDS`, `UNDO_ORDER`, `RULES`, `FIELDS`, `ROOM_BOUNDING`, `apply`, `guard`, `undo_rules`), named once in the ordered `tools!` list in `cloud/mod.rs`. The list expands to `Tools`, which the orderer's commands, undo, the warnings and the schedules ask; none of them names a tool.
+Every module of construct-api's `cloud` that runs commands is a tool: a unit type implementing `Tool` (`NAME`, `COMMANDS`, `STEPS`, `GUARDS`, `UNDO_ORDER`, `RULES`, `FIELDS`, `ROOM_BOUNDING`, `KINDS`, `apply`, `guard`, `undo_rules`), named once in the ordered `tools!` list in `cloud/mod.rs`. The list expands to `Tools`, which the orderer's commands, undo, the warnings and the schedules ask; none of them names a tool.
 
 ## Where it differs from note A96
 
@@ -21,6 +21,6 @@ construct-warnings and construct-schedules keep their own types and their tables
 
 ## How a lane adds a tool
 
-1. Its module `cloud/<tool>.rs`, with `pub struct XTool; impl Tool for XTool { NAME, COMMANDS, ... }`: `GUARDS` names the generic tools whose commands could reach its records; `UNDO_ORDER` places its undo rule (after 70 unless it must come before one); `RULES` and `FIELDS` are its warning rules and schedule fields; `ROOM_BOUNDING` (job 6.3b) the categories of the elements it makes that can bound rooms, each with its default (construct-rooms' `Bounding`), which every reader of rooms is handed as `Tools::bounds()`.
+1. Its module `cloud/<tool>.rs`, with `pub struct XTool; impl Tool for XTool { NAME, COMMANDS, ... }`: `GUARDS` names the generic tools whose commands could reach its records; `UNDO_ORDER` places its undo rule (after 70 unless it must come before one); `RULES` and `FIELDS` are its warning rules and schedule fields; `ROOM_BOUNDING` (job 6.3b) the categories of the elements it makes that can bound rooms, each with its default (construct-rooms' `Bounding`), which every reader of rooms is handed as `Tools::bounds()`; `KINDS` (issue 1532) the kinds of element with a shape it draws, each of which must have its line in construct-categories' `KINDS`, which a test checks of every tool's (a curved wall's kind once had none, so `level.top` refused it as not a wall).
 2. In `cloud/mod.rs`: its `pub mod` line, and its line at the end of `tools!`. Nothing in `commands.rs`, `undo.rs`, `warnings.rs` or `schedules.rs`.
-3. A new command of an existing tool goes in that tool's `COMMANDS`; a new warning kind or quantity in its `RULES` or `FIELDS`.
+3. A new command of an existing tool goes in that tool's `COMMANDS`; a new warning kind or quantity in its `RULES` or `FIELDS`; a new kind it draws in its `KINDS`, with its line in construct-categories.

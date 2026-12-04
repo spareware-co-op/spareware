@@ -83,6 +83,7 @@ pub struct StairTool;
 impl Tool for StairTool {
     const NAME: &'static str = "stair";
     const COMMANDS: &'static [&'static str] = &COMMANDS;
+    const KINDS: &'static [&'static str] = &[construct_stairs::STAIR_OP];
     const GUARDS: &'static [&'static str] = &[ElementTool::NAME];
 
     async fn apply<T: Txn>(

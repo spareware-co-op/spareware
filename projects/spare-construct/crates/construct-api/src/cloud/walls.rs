@@ -162,6 +162,7 @@ impl Tool for WallTool {
         default: true,
     }];
     const COMMANDS: &'static [&'static str] = &COMMANDS;
+    const KINDS: &'static [&'static str] = &[wall_plan::OP, arc::OP, stack::OP];
     const GUARDS: &'static [&'static str] = &[ElementTool::NAME, ParamTool::NAME];
     const RULES: &'static [construct_warnings::Rule] = &[construct_warnings::WALL_OVERLAP];
     const FIELDS: &'static [construct_schedules::Quantity] = &[

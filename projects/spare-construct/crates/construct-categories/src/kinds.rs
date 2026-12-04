@@ -3,7 +3,9 @@
 //! An element kind is the operation name in its recipe (`wall.straight`), as construct-model's
 //! FORMAT.md names it; an operation whose owner is not Spare Construct itself is named with its
 //! owner in front (`workshop.part`). This crate does not depend on the crates that define the
-//! kinds; the table below lists them by name, and the job that adds a kind adds its line here.
+//! kinds; the table below lists them by name, and the job that adds a kind adds its line here. A
+//! kind drawn by a construct-api tool is in that tool's `KINDS` too, and a test there checks that
+//! every tool's kind has its line here.
 
 use crate::{
     AREAS, CEILINGS, COLUMNS, CURTAIN_WALLS, CategoryError, CategoryId, DETAIL_COMPONENTS,
@@ -60,6 +62,8 @@ const KINDS: &[(&str, CategoryId)] = &[
     ("view", VIEWS),
     ("view_template", VIEWS),
     ("viewport", VIEWPORTS),
+    // A curved wall (piece A102): a layered wall along an arc.
+    ("wall.arc", WALLS),
     ("wall.curtain", CURTAIN_WALLS),
     ("wall.layered", WALLS),
     // A stacked wall (job 14.5): wall types one above another in one wall.

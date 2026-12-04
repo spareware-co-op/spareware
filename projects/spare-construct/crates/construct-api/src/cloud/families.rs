@@ -125,6 +125,7 @@ impl Tool for FamilyTool {
         },
     ];
     const COMMANDS: &'static [&'static str] = &COMMANDS;
+    const KINDS: &'static [&'static str] = &[families::OP];
     const GUARDS: &'static [&'static str] = &[ElementTool::NAME, HostingTool::NAME];
 
     async fn apply<T: Txn>(

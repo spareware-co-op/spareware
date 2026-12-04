@@ -53,6 +53,9 @@ pub struct ElementTool;
 impl Tool for ElementTool {
     const NAME: &'static str = "element";
     const COMMANDS: &'static [&'static str] = &COMMANDS;
+    // The boxes `element.create` draws, which the stand-in and the kernel build as they are. Any
+    // other kind it is sent is refused unless construct-categories has it.
+    const KINDS: &'static [&'static str] = &["block", "door.single", "wall.straight"];
     const STEPS: &'static [&'static str] = &STEPS;
 
     async fn apply<T: Txn>(

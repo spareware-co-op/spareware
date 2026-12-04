@@ -148,6 +148,7 @@ impl Tool for CurtainTool {
         default: true,
     }];
     const COMMANDS: &'static [&'static str] = &COMMANDS;
+    const KINDS: &'static [&'static str] = &[construct_curtain::OP];
     const GUARDS: &'static [&'static str] =
         &[ElementTool::NAME, ParamTool::NAME, HostingTool::NAME];
 

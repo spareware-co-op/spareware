@@ -79,6 +79,9 @@ pub struct AreaTool;
 impl Tool for AreaTool {
     const NAME: &'static str = "area";
     const COMMANDS: &'static [&'static str] = &COMMANDS;
+    // Not its area schemes, which have no shape.
+    const KINDS: &'static [&'static str] =
+        &[construct_rooms::AREA_OP, construct_rooms::AREA_LINE_OP];
     const RULES: &'static [construct_warnings::Rule] = &[construct_warnings::AREA_NOT_ENCLOSED];
     const FIELDS: &'static [construct_schedules::Quantity] = &[
         construct_schedules::AREA_NUMBER,

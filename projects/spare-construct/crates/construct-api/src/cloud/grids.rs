@@ -77,6 +77,12 @@ pub struct GridTool;
 impl Tool for GridTool {
     const NAME: &'static str = "grid";
     const COMMANDS: &'static [&'static str] = &COMMANDS;
+    const KINDS: &'static [&'static str] = &[
+        construct_grids::OP_GRID_LINE,
+        construct_grids::OP_GRID_ARC,
+        construct_grids::OP_PLANE_VERTICAL,
+        construct_grids::OP_PLANE_HORIZONTAL,
+    ];
 
     async fn apply<T: Txn>(
         txn: &mut T,

@@ -119,6 +119,11 @@ pub struct OpeningTool;
 impl Tool for OpeningTool {
     const NAME: &'static str = "opening";
     const COMMANDS: &'static [&'static str] = &COMMANDS;
+    const KINDS: &'static [&'static str] = &[
+        construct_openings::WALL_OP,
+        construct_openings::FLOOR_OP,
+        construct_openings::SHAFT_OP,
+    ];
     const GUARDS: &'static [&'static str] = &[ElementTool::NAME, HostingTool::NAME];
 
     async fn apply<T: Txn>(

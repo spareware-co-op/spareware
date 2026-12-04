@@ -121,6 +121,7 @@ impl Tool for ColumnTool {
         default: false,
     }];
     const COMMANDS: &'static [&'static str] = &COMMANDS;
+    const KINDS: &'static [&'static str] = &[construct_columns::COLUMN_OP];
     const GUARDS: &'static [&'static str] = &[ElementTool::NAME, ParamTool::NAME];
     const RULES: &'static [construct_warnings::Rule] = &[construct_warnings::COLUMN_GRID_RELEASED];
 
