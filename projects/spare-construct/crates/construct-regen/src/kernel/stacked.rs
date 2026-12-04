@@ -325,18 +325,11 @@ pub(super) fn build<E: Engine>(
             None => built.bounds,
             Some(so_far) => widened(so_far, &built.bounds),
         });
+        // Each part's displays, the fine and the coarse, go into the wall's of the same detail;
+        // the first part's are the wall's to start from.
         for display in built.displays {
-            let lod = usize::try_from(display.lod).unwrap_or(usize::MAX);
-            while displays.len() <= lod && displays.len() < 2 {
-                displays.push(Display {
-                    lod: u32::try_from(displays.len()).unwrap_or(0),
-                    deviation: 0,
-                    mesh: layered::empty(),
-                    outline: Vec::new(),
-                    parts: Vec::new(),
-                });
-            }
-            let Some(into) = displays.get_mut(lod) else {
+            let Some(into) = displays.iter_mut().find(|into| into.lod == display.lod) else {
+                displays.push(display);
                 continue;
             };
             let [first, _] = layered::append(&mut into.mesh, &display.mesh)?;

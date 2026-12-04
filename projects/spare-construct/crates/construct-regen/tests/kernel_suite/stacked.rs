@@ -112,8 +112,8 @@ fn roles(b: &Built) -> BTreeSet<String> {
 /// A stacked wall is each of its parts built as a layered wall, standing in its band: the block
 /// from 0 to 900 mm, the partition's three layers from 900 to 3000 mm, each part of the display
 /// closed. Its faces are the first part's by their own roles and each part above's as
-/// `part.<k>.<role>`, no two alike; its body lists each part's base in steps; the same wall gives
-/// the same bytes.
+/// `part.<k>.<role>`, no two alike, and as `construct_regen::kernel::names` gives them without
+/// building; its body lists each part's base in steps; the same wall gives the same bytes.
 pub fn a_stacked_wall_is_its_parts_each_in_its_band<E: Engine + Send + 'static>(
     make: impl Fn() -> E,
 ) {
@@ -154,6 +154,7 @@ pub fn a_stacked_wall_is_its_parts_each_in_its_band<E: Engine + Send + 'static>(
     assert!(!named.contains("face.1"), "the block has one layer");
     let distinct: BTreeSet<&str> = b.names.iter().map(|n| n.name.as_str()).collect();
     assert_eq!(distinct.len(), b.names.len());
+    assert_eq!(construct_regen::kernel::names(&wall).unwrap(), b.names);
     let body: Value = serde_json::from_slice(&b.body).unwrap();
     let bases: Vec<i64> = body["parts"]
         .as_array()

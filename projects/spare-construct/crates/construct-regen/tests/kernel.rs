@@ -280,8 +280,9 @@ fn a_column_is_its_ring_extruded() {
 }
 
 /// A test engine that answers as [`Cuboids`] does, and records every subtraction it is asked for
-/// by the tool's lowest corner, answering it with the target unchanged: it judges what the builder
-/// asks and names, not the shape a cut gives.
+/// by the tool's lowest corner, answering it with the target unchanged (a cut that may part the
+/// target, with the target as the one piece left): it judges what the builder asks and names, not
+/// the shape a cut gives.
 #[derive(Clone, Default)]
 struct Recording {
     tools: Arc<Mutex<Vec<[i64; 3]>>>,
@@ -308,7 +309,8 @@ impl Engine for Recording {
         target: &Cuboid,
         tool: &Cuboid,
     ) -> Result<Vec<Cuboid>, EngineError> {
-        Cuboids.subtract_pieces(target, tool)
+        self.tools.lock().unwrap().push(tool.lo);
+        Ok(vec![target.clone()])
     }
 
     fn loft(&mut self, sections: &[Section]) -> Result<Cuboid, EngineError> {
@@ -1493,8 +1495,9 @@ fn a_stacked_walls_layers_stand_in_their_bands() {
 /// A door 2100 mm high from 300 mm up in a stacked wall whose base part is 900 mm high is cut from
 /// the base's one layer, its sill where it is, and from each of the partition's three above it,
 /// the partition's cutter running past its base at 900 mm; a window from 1500 mm up is cut from the
-/// partition alone. Read without the engine, the door's opening is one, from 300 to 2400 mm; one
-/// wholly over the wall is refused, by its door.
+/// partition alone, and one from 900 mm up to the wall's top is cut from the partition's three
+/// layers in pieces, through its whole height. Read without the engine, the door's opening is one,
+/// from 300 to 2400 mm; one wholly over the wall is refused, by its door.
 #[test]
 fn a_door_spanning_a_stacked_walls_parts_is_cut_from_each_part_it_reaches() {
     use construct_model::element::Placement;
@@ -1534,6 +1537,26 @@ fn a_door_spanning_a_stacked_walls_parts_is_cut_from_each_part_it_reaches() {
     let asked = tools.lock().unwrap().clone();
     assert_eq!(asked.len(), 3, "the partition's layers alone: {asked:?}");
     assert!(asked.iter().all(|lo| lo[2] == 1500 * MM), "{asked:?}");
+    // A window 2100 mm high from the partition's base runs through its whole height: each of its
+    // three layers is asked for the pieces the cut leaves, on the engine standing in the
+    // partition's band, the cutter running past its base (the recording engine keeps each layer
+    // as its one piece).
+    tools.lock().unwrap().clear();
+    let tall = kernel_suite::door_of(800, 2100, "x");
+    k.build_hosting(&wall, &[hosted("W-3", &tall, 900)])
+        .unwrap();
+    let asked = tools.lock().unwrap().clone();
+    assert_eq!(
+        asked.len(),
+        3,
+        "the partition's layers in pieces: {asked:?}"
+    );
+    assert!(
+        asked
+            .iter()
+            .all(|lo| lo[0] == 1000 * MM && lo[2] > 0 && lo[2] < 900 * MM),
+        "{asked:?}"
+    );
 
     let edition = k.edition();
     let families = construct_regen::families::baked();
