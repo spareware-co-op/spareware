@@ -14066,8 +14066,11 @@ check(
   'the pick stays after the refusal, and the server holds no string',
 );
 
-// By their faces, with the second wall picked too: the string runs across both, 200 mm, 2800 mm
-// and 200 mm, and the picks go once the server takes it.
+// By their faces, with the second wall picked too: the string runs across both, each wall's
+// thickness (its type's, as the server lists it: a section before lines the concrete) and the 3 m
+// between their lines less one thickness; the picks go once the server takes it.
+const adThickness = (await asAnna('wall-types')).types.find((t) => t.id === 'wall-concrete-200').thickness;
+const adFaces = [adThickness, `${3000 - parseFloat(adThickness)} mm`, adThickness].join(', ');
 await anna.locator('#pv-side select[data-key="auto-dim-measure"]').selectOption('faces');
 await anna.waitForFunction(() => window.spare.autoDimensions.measure === 'faces');
 await clickModel(anna, ...adOnSecond);
@@ -14079,8 +14082,8 @@ check(
   adAcross.layout.kind === 'vertical' &&
     adAcross.references.map((r) => r.element).join() === 'W-ad,W-ad,W-ad2,W-ad2' &&
     adAcross.references.every((r) => r.feature.startsWith('wall.face.')) &&
-    adAcross.segments.map((s) => s.text).join(', ') === '200 mm, 2800 mm, 200 mm',
-  `walls side by side: the string runs across both walls' faces (${adAcross.segments.map((s) => s.text).join(', ')})`,
+    adAcross.segments.map((s) => s.text).join(', ') === adFaces,
+  `walls side by side: the string runs across both walls' faces, ${adFaces} (${adAcross.segments.map((s) => s.text).join(', ')})`,
 );
 for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   await page.waitForFunction((at) => document.querySelectorAll(at).length === 3, `#pv-canvas g.dim[data-dim="${adAcross.id}"] text.dimt[data-segment]`);
