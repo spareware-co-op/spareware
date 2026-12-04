@@ -13224,7 +13224,7 @@ check(
 await slHeld(anna, '(l) => l.spots.some((s) => s.kind === "coordinate" && s.text.length === 2)');
 await anna.locator('#pv-side input[data-spot-survey="north"]').fill('1000000 mm');
 await anna.locator('#pv-side input[data-spot-survey="east"]').fill('500000 mm');
-await anna.click('#pv-side [data-act="spotsurvey"]');
+await anna.click('#pv-side [data-act="stackspotsurvey"]');
 await slHeld(ben, '(l) => l.survey.set');
 const slSurveyed = `N ${1000000 + slAt2[1]} mm,E ${500000 + slAt2[0]} mm`;
 await slHeld(ben, `(l) => l.spots.find((s) => s.kind === "coordinate").text.join() === "${slSurveyed}"`);
@@ -13250,12 +13250,12 @@ for (const page of [anna, ben]) {
 const slEmpty = await slListed(slSection);
 check(slEmpty.view_kind === 'section' && slEmpty.refusal === null && slEmpty.spots.length === 0, 'the section can hold spots, and holds none yet');
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Annotate' }).click();
-await anna.click('#ribbon [data-act="spotarm"][data-a="elevation"]');
+await anna.click('#ribbon [data-act="stackspotarm"][data-a="elevation"]');
 await anna.waitForSelector('#pv-side [data-spot-across-form]');
 check((await anna.evaluate((view) => S.view === `sec-${view}`, slSection)), 'arming a spot leaves the section open');
 await anna.locator('#pv-side select[data-key="spot-new-host"]').selectOption('F-sl');
 await anna.locator('#pv-side input[data-key="spot-new-across"]').fill('4500 mm');
-await anna.click('#pv-side [data-act="spotplace"]');
+await anna.click('#pv-side [data-act="stackspotplace"]');
 await slHeld(ben, '(l) => l.spots.length === 1 && l.spots[0].place');
 const slCut = (await slListed(slSection)).spots[0];
 check(

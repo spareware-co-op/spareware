@@ -51,6 +51,7 @@
 
 use crate::cloud::elements::{ElementTool, write_record};
 use crate::cloud::tool::Tool;
+use crate::cloud::views::ViewTool;
 use construct_dimensions::{
     Base, DimensionError, Heading, Heights, Patch, Reading, SURVEY_KIND, Spot, SpotKind, Spots,
     SurveyPoint, Top, is_spot_record, survey_id,
@@ -86,14 +87,15 @@ pub const BY_SPOT_COMMANDS: &str = "Spots and the survey point are made and chan
                                     commands.";
 
 /// The spot tool ([`Tool`]): spot elevations and spot coordinates in a view, and the document's
-/// survey point. It is guarded before a generic element command, after the detail tool's, and its
-/// undo rule is asked after the detail tool's.
+/// survey point. Its guard is asked before a generic element command, after the detail tool's, and
+/// before a view command (a view that holds spots is not deleted, [`held_refusal`]); its undo rule
+/// is asked after the detail tool's.
 pub struct SpotTool;
 
 impl Tool for SpotTool {
     const NAME: &'static str = "spot";
     const COMMANDS: &'static [&'static str] = &COMMANDS;
-    const GUARDS: &'static [&'static str] = &[ElementTool::NAME];
+    const GUARDS: &'static [&'static str] = &[ElementTool::NAME, ViewTool::NAME];
     const UNDO_ORDER: u16 = 85;
 
     async fn apply<T: Txn>(
@@ -1073,7 +1075,7 @@ async fn base_of<T: Txn>(
         None | Some(serde_json::Value::Null) => return Ok(Ok(Base::Datum)),
         Some(serde_json::Value::String(text)) => match Id::parse(text) {
             Ok(level) => level,
-            Err(e) => return Ok(Err(e.to_string())),
+            Err(_) => return Ok(Err(format!("{text:?} is not a level's ID."))),
         },
         Some(_) => {
             return Ok(Err(
@@ -1265,13 +1267,21 @@ struct GenericArgs {
     recipe: Option<Recipe>,
 }
 
+/// The part of `view.delete` the rule below reads.
+#[derive(Deserialize)]
+struct ViewArgs {
+    #[serde(default, with = "kit_ops::id::option")]
+    view: Option<Id>,
+}
+
 fn is_spot_kind(kind: &str) -> bool {
     SpotKind::of_record_kind(kind).is_some() || kind == SURVEY_KIND
 }
 
 /// The generic commands do not go behind the spot commands: `element.create` of a spot or the
 /// survey point and `element.set`, `element.move` or `element.delete` of one are refused, naming
-/// the commands to use. Anything else is left to the command.
+/// the commands to use, and `view.delete` of a view that holds spots is refused
+/// ([`held_refusal`]). Anything else is left to the command.
 ///
 /// # Errors
 ///
@@ -1281,6 +1291,14 @@ pub async fn generic_rules<T: Txn>(
     project: &Id,
     edit: &Edit,
 ) -> Result<Result<(), String>, StoreError> {
+    if edit.cmd == "view.delete" {
+        // A view the command cannot name is the view command's to refuse.
+        let Ok(ViewArgs { view: Some(view) }) = serde_json::from_value(edit.args.clone()) else {
+            return Ok(Ok(()));
+        };
+        let held = held_refusal(txn, project, &edit.target, &view).await?;
+        return Ok(held.map_or(Ok(()), Err));
+    }
     let Ok(args) = serde_json::from_value::<GenericArgs>(edit.args.clone()) else {
         return Ok(Ok(()));
     };

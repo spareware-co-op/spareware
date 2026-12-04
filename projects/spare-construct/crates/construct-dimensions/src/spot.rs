@@ -19,7 +19,7 @@
 
 #![allow(
     clippy::arithmetic_side_effects,
-    reason = "the only unchecked operators here are on fractions of num-bigint whole numbers of any size, which cannot overflow"
+    reason = "big integers and fractions cannot overflow; every conversion back is checked"
 )]
 
 use crate::error::DimensionError;

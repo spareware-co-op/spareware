@@ -23,7 +23,7 @@
 
 #![allow(
     clippy::arithmetic_side_effects,
-    reason = "the only unchecked operators here are on num-bigint whole numbers and fractions of any size, which cannot overflow, with a divisor that is not zero; every fixed-width step is a checked method"
+    reason = "big integers and fractions cannot overflow; every conversion back is checked"
 )]
 
 use crate::error::DimensionError;

@@ -843,7 +843,7 @@ async fn every_spot_command_refuses_what_it_cannot_do_by_name() {
         (
             "spot.create",
             elevation("SE-2", "V-g", "S-1", "140", "500", Some("level one")),
-            "That isn't a valid id: \"level one\".",
+            "\"level one\" is not a level's ID.",
         ),
         (
             "spot.create",

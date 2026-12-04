@@ -420,6 +420,7 @@ The drawing engine turns 3D into correct 2D drawings: cut, project, hide what is
 - Plans and sections: a cut plane plus a view depth. Elements cut by the plane draw with cut line weights and patterns; elements beyond draw in projection; hidden edges are removed or dashed.
 - Graphics rules: by category, subcategory, cut or projection, filters, phase status, design option and view template. The concepts match Revit, so users and their office standards carry across.
 - Annotation: dimensions bound to geometry (they update when it moves), tags reading parameters, text, keynotes, detail items, revision clouds.
+  Built so far, spot levels (piece A129, note [CON-A9-F1-P2-spot-levels](notes/CON-A9-F1-P2-spot-levels.md)): spot elevations and spot coordinates stand on a floor, a roof or a stair in a plan, a section or an elevation, and what they show is worked out exactly from the host's top, a level or the project datum, and the survey point each time they are read, never stored, so they follow the model; what cannot be read is a warning by name, never a stale number.
 - Sheets: title blocks, placed views, sheet parameters, revision schedules. Output to vector PDF and print.
 - Schedules: live tables over element data with grouping, totals and formulas, editable both ways.
 

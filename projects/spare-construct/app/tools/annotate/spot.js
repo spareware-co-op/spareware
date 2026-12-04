@@ -248,7 +248,7 @@ document.addEventListener('keydown', (event) => {
 });
 
 /** The Annotate tab's spot buttons while a section or an elevation is open: they arm a kind of spot, and a second press disarms it. */
-ACT.spotarm = (button) => {
+ACT.stackspotarm = (button) => {
   if (!viewing()) return;
   SP.armed = SP.armed === button.dataset.a ? null : button.dataset.a;
   $('#hint').innerHTML = hint();
@@ -284,7 +284,7 @@ function surveyHtml() {
   html += prow('East there', field('east', survey ? typedLength(survey.east) : '0 mm', 'East coordinate at the survey point'));
   html += prow('True north', field('angle', survey ? angleText(survey.angle) : '0°', 'True north, anticlockwise from up the plan'), 'Anticlockwise from up the plan.');
   html += '</table>';
-  html += `<div class="pad"><button class="btn sm" data-act="spotsurvey" data-key="spot-survey">Set the survey point</button></div>`;
+  html += `<div class="pad"><button class="btn sm" data-act="stackspotsurvey" data-key="spot-survey">Set the survey point</button></div>`;
   if (survey && !survey.set) html += '<p class="pad small faint" data-spot-survey-unset>Not set yet: spot coordinates read from the model’s origin, north and east zero.</p>';
   return html + problem('spot-survey');
 }
@@ -314,7 +314,7 @@ function acrossHtml() {
   let html = '<table class="props" data-spot-across-form>';
   html += prow('Stands on', `<select class="inp" data-key="spot-new-host" aria-label="Floor, roof or stair the spot stands on">${options}</select>`);
   html += prow('Across', '<input class="inp" size="9" data-key="spot-new-across" aria-label="Place across the drawing" placeholder="5000 mm">', 'The first point of the host behind it, the way the view looks.');
-  html += '</table><div class="pad"><button class="btn sm" data-act="spotplace" data-key="spot-place">Place</button></div>';
+  html += '</table><div class="pad"><button class="btn sm" data-act="stackspotplace" data-key="spot-place">Place</button></div>';
   return html;
 }
 
@@ -369,7 +369,7 @@ CHG.spotacross = (input) => {
   manage('spot.move', { spot: S.sel, across: input.value }, `spot:${S.sel}`);
   input.blur();
 };
-ACT.spotplace = () => {
+ACT.stackspotplace = () => {
   if (!viewing() || !SP.armed || !canEdit()) return;
   const host = $('#pv-side select[data-key="spot-new-host"]')?.value;
   if (!host) {
@@ -378,7 +378,7 @@ ACT.spotplace = () => {
   }
   placeSpot(SP.armed, host, { across: $('#pv-side input[data-key="spot-new-across"]').value });
 };
-ACT.spotsurvey = () => {
+ACT.stackspotsurvey = () => {
   const read = (name) => $(`#pv-side input[data-spot-survey="${name}"]`).value;
   manage('spot.survey', { at: { x: read('x'), y: read('y') }, north: read('north'), east: read('east'), angle: read('angle') }, 'spot-survey');
 };
@@ -402,10 +402,10 @@ ACT.stackdelete = () => {
 /** The two buttons in the Annotate tab's Dimension panel: tools in a plan, arming buttons in an opened section or elevation. */
 function spotButtons(config) {
   const panel = config.tabs?.find((tab) => tab.id === 'ann')?.panels.find((p) => p.label === 'Dimension');
-  if (!panel || panel.items.some((item) => item.a === 'architecture:spot-elevation' || item.act === 'spotarm')) return;
+  if (!panel || panel.items.some((item) => item.a === 'architecture:spot-elevation' || item.act === 'stackspotarm')) return;
   for (const tool of Object.keys(KIND_OF_TOOL)) {
     const button = DT_('architecture', tool);
-    if (viewing()) Object.assign(button, { act: 'spotarm', a: KIND_OF_TOOL[tool], pressed: SP.armed === KIND_OF_TOOL[tool] });
+    if (viewing()) Object.assign(button, { act: 'stackspotarm', a: KIND_OF_TOOL[tool], pressed: SP.armed === KIND_OF_TOOL[tool] });
     panel.items.push(button);
   }
 }
