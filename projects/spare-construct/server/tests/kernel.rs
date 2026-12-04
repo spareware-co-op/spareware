@@ -296,6 +296,20 @@ fn a_stacked_walls_layers_stand_in_their_bands() {
     kernel_suite::stacked::a_stacked_walls_layers_stand_in_their_bands(engine);
 }
 
+/// A raised part cut clean through its whole height on solidcore: left in two closed pieces in
+/// its band, the part under it untouched.
+#[test]
+fn an_opening_through_a_raised_parts_whole_height_cuts_it_in_two() {
+    kernel_suite::stacked::an_opening_through_a_raised_parts_whole_height_cuts_it_in_two(engine);
+}
+
+/// A part set back from the one under it on solidcore: each opening cut from the parts that hold
+/// it across the wall, and no other.
+#[test]
+fn openings_in_a_set_back_part_are_cut_where_they_stand() {
+    kernel_suite::stacked::openings_in_a_set_back_part_are_cut_where_they_stand(engine);
+}
+
 /// A wall joined at an L and a T at 30, 45 and 60 degrees and at a 3:4:5 slope, with doors and
 /// an opening in it (piece A110), built with its joints made: every cell of every joined piece
 /// extruded and united by solidcore's engine and passed by the kernel's checker.

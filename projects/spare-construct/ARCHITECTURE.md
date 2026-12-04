@@ -171,7 +171,7 @@ Walls, floors, roofs and openings come first, because everything else hangs off 
 - Wall joins are solved in 2D plan first (location lines and layer offsets), then extruded. This is faster and gives clean cut patterns in plans.
 - Rooms: a 2D arrangement of boundary segments per level with exact tests, and point-in-region for room tags. Only the level that changed is recomputed.
 - Hosting: a hosted element stores its host ID and a local offset, so moving a wall carries its doors without rebuilding them.
-- Stacked walls (piece A127, note CON-A4-F2-P3-stacked-walls): a stacked wall type has no layers of its own; it lists wall types one above another, each part its own height or the rest. A wall of it is built as each part's layered wall standing in its band, so each part keeps its own layers and wrapping and there is one wall builder, not two. A hosted element is seated in the part it stands in, and one that spans parts is cut from each part it reaches.
+- Stacked walls (piece A127, note CON-A4-F2-P3-stacked-walls): a stacked wall type has no layers of its own; it lists wall types one above another, each part its own height or the rest. A wall of it is built as each part's layered wall standing in its band, so each part keeps its own layers and wrapping and there is one wall builder, not two. A hosted element is seated in the part it stands in, and one that spans parts is cut from each part it reaches that holds it across the wall.
 - Discipline ownership: each element has an owning discipline. Views and permissions filter on it, so one model serves every consultant.
 
 **Discuss**

@@ -1565,3 +1565,123 @@ fn a_door_spanning_a_stacked_walls_parts_is_cut_from_each_part_it_reaches() {
     let over = kernel::fits(&edition, &wall, &[placed("W-2", &window, 2500, 3200)]).unwrap_err();
     assert_eq!(over.code, "OpeningOutsideHost");
 }
+
+/// A stacked wall whose partition is set back behind its block, the two sharing no point in plan
+/// (`kernel_suite::stacked::set_back_wall`): an opening is cut from each part its foot and head
+/// overlap that holds it across the wall. A window from 1500 mm up, its box within the partition's
+/// plan and past the block's, is cut from the partition's three layers alone, where the block's
+/// plan once judged it for the whole wall and refused it; a door from 300 mm up, its box within
+/// the block's plan and past the partition's, is cut from the block's one layer though its head
+/// runs up into the partition's band, where the partition once refused it. Read without the
+/// engine, the door opens the block from 300 to 900 mm and the window the partition from 1500 to
+/// 2500 mm. A box in the partition's band over the block's plan, or in the gap between the two
+/// plans across both bands, opens nothing of the wall and is refused as the lowest part it reaches
+/// refuses it. On the plain stacked wall an opening whose head is the partition's base, or whose
+/// foot is the block's top, opens only the part it stands in.
+#[test]
+fn an_opening_is_cut_from_the_parts_of_a_stacked_wall_that_hold_it() {
+    use construct_model::element::Placement;
+    use construct_model::geometry::{Geometry, Hosted as HostedAt};
+    use construct_regen::kernel::{self, Hosted, Kernel};
+    use engine_geometry::value::grid::P3;
+    const MM: i64 = 6_400;
+    let engine = Recording::default();
+    let tools = engine.tools.clone();
+    let k = Kernel::new(engine).unwrap();
+    let wall = kernel_suite::stacked::set_back_wall();
+    let plain = kernel_suite::stacked::stacked_wall(3000, 900);
+    let door = kernel_suite::door_of(900, 2100, "x");
+    let window = kernel_suite::door_of(800, 1000, "x");
+    let low = kernel_suite::door_of(800, 600, "x");
+    // A door 100 mm thick, to stand between the block's 150 mm and the partition's 287.5 mm.
+    let thin = kernel_suite::recipe(
+        "door.single",
+        serde_json::json!({ "width": 900, "thickness": 100, "height": 2100, "axis": "x" }),
+    );
+    let hosted = |key, recipe, [x, y, z]: [i64; 3]| Hosted {
+        key,
+        recipe,
+        at: P3::new(x * MM, y * MM, z * MM).unwrap(),
+    };
+    k.build_hosting(&wall, &[hosted("W-1", &window, [1000, 300, 1500])])
+        .unwrap();
+    let asked = tools.lock().unwrap().clone();
+    assert_eq!(asked.len(), 3, "the partition's three layers: {asked:?}");
+    assert!(
+        asked
+            .iter()
+            .all(|lo| lo[0] == 1000 * MM && lo[2] == 1500 * MM),
+        "{asked:?}"
+    );
+    tools.lock().unwrap().clear();
+    k.build_hosting(&wall, &[hosted("D-1", &door, [2500, -200, 300])])
+        .unwrap();
+    let asked = tools.lock().unwrap().clone();
+    assert_eq!(asked.len(), 1, "the block's one layer: {asked:?}");
+    assert_eq!((asked[0][0], asked[0][2]), (2500 * MM, 300 * MM));
+    tools.lock().unwrap().clear();
+    k.build_hosting(
+        &wall,
+        &[
+            hosted("D-1", &door, [2500, -200, 300]),
+            hosted("W-1", &window, [1000, 300, 1500]),
+        ],
+    )
+    .unwrap();
+    assert_eq!(tools.lock().unwrap().len(), 4);
+
+    let edition = k.edition();
+    let families = construct_regen::families::baked();
+    let placed = |key, recipe, [x, y, z]: [i64; 3]| HostedAt {
+        key,
+        recipe,
+        at: Placement { x, y, z },
+    };
+    let both = [
+        placed("D-1", &door, [2500, -200, 300]),
+        placed("W-1", &window, [1000, 300, 1500]),
+    ];
+    kernel::fits(&edition, &wall, &both).unwrap();
+    let opened = kernel::openings(&edition, &wall, &both, &*families).unwrap();
+    let spans: Vec<(&str, i64, i64)> = opened
+        .iter()
+        .map(|o| (o.key.as_str(), o.foot, o.head))
+        .collect();
+    assert_eq!(
+        spans,
+        [("D-1", 300 * MM, 900 * MM), ("W-1", 1500 * MM, 2500 * MM)]
+    );
+    let over = kernel::fits(
+        &edition,
+        &wall,
+        &[placed("W-2", &window, [1000, -200, 1500])],
+    )
+    .unwrap_err();
+    assert_eq!(
+        (over.code.as_str(), over.message.as_str()),
+        (
+            "OpeningNotInWall",
+            "part 1: door W-2: its plan misses the wall's thickness"
+        )
+    );
+    // From y = 170 to 270 mm, in the gap, from 300 mm up through both bands.
+    let gap = kernel::fits(&edition, &wall, &[placed("D-9", &thin, [2500, 170, 300])]).unwrap_err();
+    assert_eq!(
+        (gap.code.as_str(), gap.message.as_str()),
+        (
+            "OpeningNotInWall",
+            "part 0: door D-9: its plan misses the wall's thickness"
+        )
+    );
+
+    for (key, recipe, z, foot, head) in [
+        ("W-3", &low, 300, 300, 900),
+        ("W-4", &window, 900, 900, 1900),
+    ] {
+        let one = [placed(key, recipe, [1000, -200, z])];
+        kernel::fits(&edition, &plain, &one).unwrap();
+        let opened = kernel::openings(&edition, &plain, &one, &*families).unwrap();
+        assert_eq!(opened.len(), 1, "{key}");
+        assert_eq!((opened[0].foot, opened[0].head), (foot * MM, head * MM));
+    }
+}

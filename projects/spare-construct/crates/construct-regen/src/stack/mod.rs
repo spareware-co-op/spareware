@@ -1,10 +1,10 @@
 //! A stacked wall (`wall.stacked`, job 14.5, the stacked part of CON-A4-F2-P3, piece A127): wall
 //! types one above another on one line, each part a layered wall standing in its own band of the
 //! wall's height, read from its filled recipe. Both builders ([`crate::kernel`] and
-//! [`stand_in`]), hosting, joins, rooms and quantities read a stacked wall through this module,
-//! each part as the layered wall it is ([`Stacked::parts`], [`StackedPart::recipe`]), so every
-//! rule a layered wall has is a part's too and none is written twice. Note
-//! CON-A4-F2-P3-stacked-walls says why it is made so.
+//! [`stand_in`]) and hosting read a stacked wall through this module, each part as the layered
+//! wall it is ([`Stacked::parts`], [`StackedPart::recipe`]), so every rule a layered wall has is a
+//! part's too and none is written twice. Note CON-A4-F2-P3-stacked-walls says why it is made so,
+//! and what is not yet: a stacked wall joins no other wall and bounds no room.
 //!
 //! **What is stored.** The recipe holds a layered wall's `start`, `end`, `height` (`{"tie":"top"}`
 //! or a stored length), `joining` and `wrapping`, and `parts`, written `{"wall":"stack"}` ([`stack_arg`]):
@@ -14,8 +14,9 @@
 //! `wrap` when it wraps anything: its wall type's ID, its height (a stored length, or `rest` for
 //! the part that takes what the others leave) and its layers as a layered wall's filled recipe
 //! lists them (construct-regen's `walls`), laid out on the stack's alignment line and moved
-//! across by its offset (construct-walls' `Stack::part_offsets`). The join filler adds each
-//! part's `joins` (construct-regen's `joins`).
+//! across by its offset (construct-walls' `Stack::part_offsets`). Nothing fills a part's `joins`
+//! yet (a stacked wall is built unjoined); a part whose filled recipe lists them is read as a
+//! layered wall's are.
 //!
 //! **What is derived.** Where each part stands ([`Stacked::of`]): its band of the wall's height by
 //! construct-walls' one rule (`Stack::bands`), the fixed parts their heights and the rest part what
@@ -31,7 +32,7 @@
 pub mod fill;
 pub mod stand_in;
 
-use crate::wall_plan::{self, Layered, Plan, Strip};
+use crate::wall_plan::{self, Layered, Plan};
 use construct_model::geometry::{GeometryError, Recipe};
 use construct_params::{Length, Value};
 use construct_walls::{LocationLine, PartHeight, Stack, StackPart};
@@ -272,29 +273,4 @@ impl Stacked {
         }
         (exterior.unwrap_or(0), interior.unwrap_or(0))
     }
-
-    /// The layers of every part, from the base up, each part's from the exterior: what a view
-    /// lists by material.
-    #[must_use]
-    pub fn strips(&self) -> Vec<(usize, &Strip)> {
-        self.parts
-            .iter()
-            .enumerate()
-            .flat_map(|(at, part)| part.wall.layers.iter().map(move |strip| (at, strip)))
-            .collect()
-    }
-}
-
-/// A stacked wall's line as its record holds it, `start` and `end` in grid steps of its frame,
-/// read without filling anything: how the walls that meet are found.
-#[must_use]
-pub fn line_of(recipe: &Recipe) -> Option<([i64; 2], [i64; 2])> {
-    if !is_stacked(recipe) {
-        return None;
-    }
-    let args = &recipe.args;
-    Some((
-        wall_plan::point(args.get("start"), "start").ok()?,
-        wall_plan::point(args.get("end"), "end").ok()?,
-    ))
 }

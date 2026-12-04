@@ -101,16 +101,16 @@ fn each_part_stands_in_its_band_as_the_layered_wall_it_is() {
     assert_eq!(base.wall.layers.len(), 1);
     assert_eq!(above.wall.layers.len(), 3);
     assert_eq!(above.recipe.args["height"], json!(q0(2100 * MM)));
-    // Its layers, every part's from the base up.
-    let strips: Vec<(usize, &str)> = wall
-        .strips()
-        .into_iter()
-        .map(|(at, strip)| (at, strip.material.as_str()))
-        .collect();
-    assert_eq!(
-        strips,
-        [(0, "block"), (1, "board"), (1, "timber"), (1, "board")]
-    );
+    // Each part's own layers, from the exterior.
+    let materials = |part: &stack::StackedPart| -> Vec<String> {
+        part.wall
+            .layers
+            .iter()
+            .map(|l| l.material.clone())
+            .collect()
+    };
+    assert_eq!(materials(base), ["block"]);
+    assert_eq!(materials(above), ["board", "timber", "board"]);
     // The faces that bound every part: the block's, the thicker.
     assert_eq!(wall.outer(), (150 * MM, -150 * MM));
 }
@@ -275,8 +275,6 @@ fn a_stacked_recipe_is_told_by_its_operation_and_its_parts_argument() {
         3000 * MM,
         json!({ "wall": "type" })
     )));
-    assert_eq!(stack::line_of(&wall()), Some(([0, 0], [4000 * MM, 0])));
-    assert_eq!(stack::line_of(&other), None);
 }
 
 #[test]

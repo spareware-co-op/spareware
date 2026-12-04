@@ -9,12 +9,18 @@
 //!   displays are the engine's meshes of it, and nothing is rounded by the lift: the base is a
 //!   grid step count, as every point is.
 //! - Openings that span parts: each opening is asked once where it stands up the whole wall
-//!   ([`super::layered::spans`], by the layered wall's rules, on the wall's first part at the
-//!   wall's whole height), then cut from every part its foot and head overlap, as an element
-//!   hosted in that part, lowered by the part's base. Where it runs past a part's top or below
-//!   its base the part is cut clean through there, as a layered wall is at its top and base
-//!   (A106); a head or a sill within the engine's tolerance of a part's top or base without being
-//!   on it is refused (`OpeningNearFace`), as at a layered wall's, with the part named in front.
+//!   ([`super::layered::spans`], by the layered wall's rules, on the wall's line at its whole
+//!   height and across every part's plan, [`whole`]), which yields its foot and head; where it
+//!   sits across the wall is judged by each part its foot and head overlap, on that part's own
+//!   plan at the wall's whole height. It is cut from each such part that holds it across, as an
+//!   element hosted in that part, lowered by the part's base; a part it runs past in plan (one
+//!   set back from the part below, or a projecting base under a door seated above it) is left
+//!   whole; one that no part it reaches holds opens nothing of the wall and is refused as the
+//!   lowest of those parts refuses it (`OpeningNotInWall`, the part named in front). Where it
+//!   runs past a part's top or below its base the part is cut clean through there, as a layered
+//!   wall is at its top and base (A106); a head or a sill within the engine's tolerance of a
+//!   part's top or base without being on it is refused (`OpeningNearFace`), as at a layered
+//!   wall's, with the part named in front.
 //! - Names: each part's faces are named as a layered wall's are, under the stacked wall's
 //!   operation: the first part's by their own roles, so its `exterior` and `interior` are the
 //!   wall's sides an element is hosted on, and each part above's as `part.<k>.<role>`, so no two
@@ -28,7 +34,7 @@ use super::opening::Hosted;
 use super::{LayerSolid, NamedFace, Opened, Units, carrier, fault, name, op_id};
 use crate::families::FamilySource;
 use crate::stack::Stacked;
-use crate::wall_plan;
+use crate::wall_plan::{self, Layered, Strip};
 use construct_model::geometry::{Bounds, Built, Display, FaceName, GeometryError, Recipe};
 use engine_geometry::value::engine::{
     Cut as EngineCut, DisplayMesh, Edition as EngineEdition, Engine, EngineError, GridPlane,
@@ -128,8 +134,48 @@ impl<E: Engine> Engine for Lifted<'_, E> {
     }
 }
 
+/// The stacked wall as one layered wall, to ask where its openings stand up it: its line, its whole
+/// height, and one layer from the farthest exterior face of any part to the farthest interior face
+/// ([`Stacked::outer`]). Every part's plan lies within that layer, so nothing is judged across the
+/// wall by it: each part judges that for itself ([`per_part`]).
+fn whole(wall: &Stacked) -> Layered {
+    let (exterior, interior) = wall.outer();
+    Layered {
+        plan: wall.plan.clone(),
+        height: wall.height,
+        layers: vec![Strip {
+            function: String::new(),
+            material: String::new(),
+            exterior,
+            interior,
+        }],
+        joined: None,
+        wrap: None,
+    }
+}
+
+/// `hosted` lowered by `base` grid steps: hosted in a part standing there.
+fn lowered<'a>(hosted: &Hosted<'a>, base: i64) -> Result<Hosted<'a>, GeometryError> {
+    let below = || fault("TooBig", "a hosted element below the grid");
+    let z = hosted.at.z.get().checked_sub(base).ok_or_else(below)?;
+    let at = P3::new(hosted.at.x.get(), hosted.at.y.get(), z).map_err(|_| below())?;
+    Ok(Hosted {
+        key: hosted.key,
+        recipe: hosted.recipe,
+        at,
+    })
+}
+
 /// The elements `hosted` each part cuts, lowered to its base, from the wall's first part up; and
-/// each part's base in the building grid's steps.
+/// each part's base in the building grid's steps. Where each element stands up the wall is asked
+/// once of the whole wall ([`whole`], by the layered wall's rules); a part cuts it when its foot
+/// and head overlap the part's band and the part holds it across the wall, asked of the part's own
+/// plan standing the wall's whole height. One that no part it reaches holds opens nothing of the
+/// wall and is refused as the lowest of those parts refuses it.
+///
+/// # Errors
+/// The openings' refusals by the layered wall's rules, a part's with the part named in front;
+/// `TooBig` past the grid.
 fn per_part<'a>(
     wall: &Stacked,
     hosted: &[Hosted<'a>],
@@ -137,40 +183,41 @@ fn per_part<'a>(
     band: i64,
     families: &dyn FamilySource,
 ) -> Result<Vec<(i64, Vec<Hosted<'a>>)>, GeometryError> {
-    let spans = match wall.parts.first() {
-        Some(first) if !hosted.is_empty() => {
-            let mut whole = first.wall.clone();
-            whole.height = wall.height;
-            layered::spans(&whole, hosted, units, band, families)?
-        }
-        _ => Vec::new(),
+    let spans = if hosted.is_empty() {
+        Vec::new()
+    } else {
+        layered::spans(&whole(wall), hosted, units, band, families)?
     };
     let mut out = Vec::with_capacity(wall.parts.len());
     for part in &wall.parts {
-        let base = units.from_q0(part.base)?;
-        let top = units.from_q0(part.top())?;
-        let mut own = Vec::new();
-        for h in hosted {
-            let cuts_it = spans
-                .iter()
-                .any(|(key, foot, head)| key == h.key && *head > base && *foot < top);
-            if !cuts_it {
+        out.push((units.from_q0(part.base)?, Vec::new()));
+    }
+    for h in hosted {
+        // An element that cuts nothing (a family hung on a face) has no span and no part.
+        let Some((_, foot, head)) = spans.iter().find(|(key, ..)| key == h.key) else {
+            continue;
+        };
+        let mut held = false;
+        let mut refused = None;
+        for (at, (part, (base, own))) in wall.parts.iter().zip(&mut out).enumerate() {
+            let top = units.from_q0(part.top())?;
+            if *head <= *base || *foot >= top {
                 continue;
             }
-            let z =
-                h.at.z
-                    .get()
-                    .checked_sub(base)
-                    .ok_or_else(|| fault("TooBig", "a hosted element below the grid"))?;
-            let at = P3::new(h.at.x.get(), h.at.y.get(), z)
-                .map_err(|_| fault("TooBig", "a hosted element below the grid"))?;
-            own.push(Hosted {
-                key: h.key,
-                recipe: h.recipe,
-                at,
-            });
+            let mut full = part.wall.clone();
+            full.height = wall.height;
+            if let Err(e) = layered::fits(&full, std::slice::from_ref(h), units, band, families) {
+                if refused.is_none() {
+                    refused = Some(in_part(at, e));
+                }
+                continue;
+            }
+            held = true;
+            own.push(lowered(h, *base)?);
         }
-        out.push((base, own));
+        if let (false, Some(refusal)) = (held, refused) {
+            return Err(refusal);
+        }
     }
     Ok(out)
 }

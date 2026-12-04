@@ -16,16 +16,17 @@
 use construct_api::cloud::{Access, ProjectCommands};
 use construct_model::geometry::{Geometry, Recipe};
 use construct_model::keys::Place;
-use construct_model::rows::{Project, Team};
+use construct_model::rows::{BuiltElement, BuiltResult, Project, Reads, Team};
 use construct_params::{Length, Value};
 use construct_regen::parameters::{self as records, At};
+use construct_regen::regenerator::Regenerator;
 use construct_regen::stack::{self, Stacked};
 use construct_regen::stand_in::Boxes;
 use construct_walls::default_walls;
 use kit_core::Id;
 use kit_ops::{Decider, Edit, Question};
-use kit_store::memory::Memory;
-use kit_store::{Kv, Scope, Txn, to_row};
+use kit_store::memory::{Memory, MemoryFiles};
+use kit_store::{Kv, Scope, Txn, read_row, to_row};
 use kit_sync::{Clock, Orderers, Reply};
 use serde_json::{Value as Json, json};
 use std::sync::Arc;
@@ -62,6 +63,7 @@ impl Clock for Fixed {
 struct Model {
     store: Memory,
     orderers: Orderers<Memory, ProjectCommands<Memory, Yes>>,
+    regen: Regenerator<Memory, MemoryFiles>,
     clock: Arc<Fixed>,
     next: AtomicU64,
 }
@@ -74,6 +76,8 @@ impl Model {
         let commands = ProjectCommands::new(store.clone(), access, CLAIM_MS, geometry.edition());
         let clock = Arc::new(Fixed(AtomicU64::new(1_000_000)));
         let orderers = Orderers::new(store.clone(), Arc::new(commands), clock.clone(), 50);
+        let regen = Regenerator::new(store.clone(), MemoryFiles::default(), geometry)
+            .with_bounds(construct_api::cloud::Tools::bounds());
         let mut txn = store.begin().await.unwrap();
         let project = Project {
             id: i("p"),
@@ -96,6 +100,7 @@ impl Model {
         let model = Self {
             store,
             orderers,
+            regen,
             clock,
             next: AtomicU64::new(0),
         };
@@ -148,6 +153,44 @@ impl Model {
             .await
             .unwrap()
             .map_err(|e| format!("{}: {}", e.code, e.message))
+    }
+
+    /// An element's built bounds, in whole millimetres, or its failure in words, once the
+    /// regenerator has caught up.
+    async fn bounds(&self, id: &str) -> Result<([i64; 3], [i64; 3]), String> {
+        self.regen.catch_up(&i("p")).await.unwrap();
+        let place = Place::Built {
+            project: i("p"),
+            document: i(DOCUMENT),
+            element: i(id),
+        };
+        let mut snapshot = self.store.snapshot().await.unwrap();
+        let built: BuiltElement = read_row(&mut snapshot, &place.key())
+            .await
+            .unwrap()
+            .unwrap();
+        match built.result {
+            BuiltResult::Shape { bounds, .. } => Ok((bounds.min, bounds.max)),
+            BuiltResult::Failed { code, message } => Err(format!("{code}: {message}")),
+        }
+    }
+
+    /// What an element's `reads` row lists, once the regenerator has caught up.
+    async fn reads(&self, id: &str) -> Vec<String> {
+        self.regen.catch_up(&i("p")).await.unwrap();
+        let place = Place::Reads {
+            project: i("p"),
+            document: i(DOCUMENT),
+            element: i(id),
+        };
+        let mut snapshot = self.store.snapshot().await.unwrap();
+        let row: Option<Reads> = read_row(&mut snapshot, &place.key()).await.unwrap();
+        row.unwrap_or_default().records.into_iter().collect()
+    }
+
+    /// Lets every claim run out.
+    fn later(&self) {
+        self.clock.0.fetch_add(CLAIM_MS + 1, Ordering::SeqCst);
     }
 }
 
@@ -374,5 +417,63 @@ async fn a_stack_the_rules_refuse_is_turned_away_in_their_words() {
     assert!(
         refusal.starts_with("W-2: the wall is 900 mm tall and its fixed parts add up to 900 mm"),
         "{refusal}"
+    );
+}
+
+#[tokio::test]
+async fn openings_are_placed_in_a_part_set_back_from_the_one_below() {
+    let model = Model::new().await;
+    model
+        .edit("wall.type.stack", stack_type(STACKED, "900 mm", "-300 mm"))
+        .await
+        .unwrap();
+    model
+        .edit("wall.draw", drawn("W-1", STACKED, &json!({})))
+        .await
+        .unwrap();
+    // The concrete from 0 to 200 mm across, the partition set back from 300 to 415 mm: the two
+    // overlap nowhere in plan.
+    let filled = model.filled("W-1").await.unwrap();
+    assert_eq!(faces(&filled, 0), [q0(0), q0(-200 * MM)]);
+    assert_eq!(faces(&filled, 1)[0], q0(-300 * MM));
+    // A window in the partition alone is cut from it where it stands; a door from the floor
+    // seated in the concrete runs up into the partition, past it in plan, and is cut from the
+    // concrete alone.
+    for (id, along, up, height) in [
+        ("W-2", "500 mm", "1500 mm", 1000),
+        ("D-1", "2500 mm", "0 mm", 2100),
+    ] {
+        let place = json!({ "element": id, "kind": "door", "host": "W-1", "face": "box.exterior",
+                            "along": along, "up": up, "recipe": door(900, height) });
+        model.edit("hosted.place", place).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_change_to_a_parts_wall_type_builds_the_stacked_wall_again() {
+    let model = Model::new().await;
+    model
+        .edit("wall.type.stack", stack_type(STACKED, "900 mm", "0"))
+        .await
+        .unwrap();
+    model
+        .edit("wall.draw", drawn("W-1", STACKED, &json!({})))
+        .await
+        .unwrap();
+    let reads = model.reads("W-1").await;
+    assert!(reads.contains(&CONCRETE.to_owned()), "{reads:?}");
+    assert!(reads.contains(&PARTITION.to_owned()), "{reads:?}");
+    assert_eq!(
+        model.bounds("W-1").await,
+        Ok(([0, 0, 0], [4000, 200, 3000]))
+    );
+    // The concrete type laid as the partition: the base part is 115 mm thick, and the wall is
+    // built again with it.
+    model.later();
+    let thinner = json!({ "type": CONCRETE, "assembly": wall_type(PARTITION)["assembly"] });
+    model.edit("wall.type.layers", thinner).await.unwrap();
+    assert_eq!(
+        model.bounds("W-1").await,
+        Ok(([0, 0, 0], [4000, 115, 3000]))
     );
 }
