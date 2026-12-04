@@ -160,9 +160,7 @@ async fn serve(app: Shared, kv: Store) -> Result<(), String> {
     // in the background and a project at a time: a big store, a busy project or a damaged row
     // never delays or stops the server, and a project that lacks one answers that on its own route.
     app.service.keep_display_indexes();
-    axum::serve(listener, http::routes(app))
-        .await
-        .map_err(plain)
+    http::serve(listener, app).await.map_err(plain)
 }
 
 /// Checks the directory's log and every project's, and rebuilds every shape to compare it.
@@ -247,7 +245,7 @@ async fn run(cli: Cli) -> Result<(), String> {
         }
         Command::Account { action } => {
             let app = build(settings, kv, files, geometry).map_err(plain)?;
-            local_accounts::command(&app, action, std::io::stdin().lock()).await
+            local_accounts::command(&app, action, local_accounts::password_from_stdin).await
         }
     }
 }

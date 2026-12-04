@@ -1,9 +1,10 @@
 //! The accounts an office's server keeps itself (piece A130, plan job 22.2), through the real web
 //! server on the local store: its own sign-in page, which asks nobody outside; one answer for a
-//! wrong password and an unknown address; tries rationed; administrators, and only they, managing
-//! accounts; a person changing their own password; and the operator's `account` command, which
-//! makes the first administrator of a new server. A server signing people in through its provider
-//! keeps no passwords.
+//! wrong password and an unknown address; tries rationed per address and per computer; nothing
+//! taken from another site's page, or bigger than a few KiB; administrators, and only they,
+//! managing others' accounts; a person changing their own password; common passwords refused; and
+//! the operator's `account` command, which makes the first administrator of a new server. A server
+//! signing people in through its provider keeps no passwords.
 
 // The server denies these outside tests (Cargo.toml). Tests may use them, as the geometry kernel's
 // do: clippy.toml's allow-*-in-tests settings don't reach helpers outside `#[test]` functions, and
@@ -22,9 +23,9 @@ mod support;
 
 use clap::Parser;
 use kit_accounts::SYSTEM;
-use kit_accounts::password::{MISMATCH, TOO_MANY, TRIES};
+use kit_accounts::password::{CLIENT_TRIES, LONGEST, MISMATCH, TOO_MANY, TRIES};
 use kit_core::Id;
-use reqwest::header::{CONTENT_SECURITY_POLICY, CONTENT_TYPE, LOCATION, SET_COOKIE};
+use reqwest::header::{CONTENT_SECURITY_POLICY, CONTENT_TYPE, LOCATION, ORIGIN, SET_COOKIE};
 use reqwest::{Client, StatusCode, redirect};
 use serde_json::{Value, json};
 use spare_server::http::{self, App, Shared};
@@ -50,6 +51,8 @@ fn i(text: &str) -> Id {
 const BOSS: &str = "boss@office.test";
 const ANNA: &str = "anna@office.test";
 const GOOD: &str = "correct horse";
+/// Where every request of these tests comes from, as the server sees it.
+const HERE: &str = "127.0.0.1";
 
 /// A whole server, listening, on a local store in a folder of its own. Its sign-in provider is an
 /// address nothing answers at, so anything that asked it would fail.
@@ -79,8 +82,7 @@ impl Office {
         let app: Shared = Arc::new(App { service, settings });
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
-        let routes = http::routes(app.clone());
-        tokio::spawn(async move { axum::serve(listener, routes).await });
+        tokio::spawn(http::serve(listener, app.clone()));
         Self {
             base,
             app,
@@ -174,19 +176,36 @@ impl Browser {
 
     /// Fills in the sign-in form and sends it, as a browser does.
     async fn sign_in(&self, office: &Office, address: &str, password: &str) -> Reply {
+        self.sign_in_from(office, None, address, password).await
+    }
+
+    /// Sends the sign-in form from a page of `origin`, when there is one.
+    async fn sign_in_from(
+        &self,
+        office: &Office,
+        origin: Option<&str>,
+        address: &str,
+        password: &str,
+    ) -> Reply {
         let form = url::form_urlencoded::Serializer::new(String::new())
             .append_pair("address", address)
             .append_pair("password", password)
             .finish();
-        let response = self
+        let mut request = self
             .http
             .post(office.url("/auth/password"))
             .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
-            .body(form)
-            .send()
-            .await
-            .unwrap();
-        Self::reply(response).await
+            .body(form);
+        if let Some(origin) = origin {
+            request = request.header(ORIGIN, origin);
+        }
+        Self::reply(request.send().await.unwrap()).await
+    }
+
+    /// Posts `body` to `path` from a page of `origin`.
+    async fn post_from(&self, office: &Office, origin: &str, path: &str, body: Value) -> Reply {
+        let request = self.http.post(office.url(path)).header(ORIGIN, origin);
+        Self::reply(request.json(&body).send().await.unwrap()).await
     }
 
     /// A browser signed in as the owner of `address`.
@@ -287,6 +306,100 @@ async fn tries_at_one_address_are_rationed_on_the_page() {
     assert!(said.headers.get(SET_COOKIE).is_none());
     // Boss's own address is untouched.
     Browser::signed_in(&office, BOSS, GOOD).await;
+}
+
+#[tokio::test]
+async fn one_computer_trying_many_addresses_is_turned_away() {
+    let office = Office::staffed("password").await;
+    let browser = Browser::new();
+    // Every try here comes from this one computer, each at an address of its own, all at once: a
+    // try is taken as it comes, so the time the checks take gives none back.
+    let addresses: Vec<String> = (0..=CLIENT_TRIES.get())
+        .map(|n| format!("someone{n}@office.test"))
+        .collect();
+    let tries = addresses
+        .iter()
+        .map(|address| browser.sign_in(&office, address, GOOD));
+    let said = futures::future::join_all(tries).await;
+    let unmatched = said
+        .iter()
+        .filter(|reply| reply.status == StatusCode::UNAUTHORIZED)
+        .count();
+    assert_eq!(unmatched, usize::try_from(CLIENT_TRIES.get()).unwrap());
+    let turned_away: Vec<&Reply> = said
+        .iter()
+        .filter(|reply| reply.status == StatusCode::TOO_MANY_REQUESTS)
+        .collect();
+    assert_eq!(turned_away.len(), 1);
+    assert!(
+        turned_away[0].text.contains(TOO_MANY),
+        "{}",
+        turned_away[0].text
+    );
+    assert!(turned_away[0].headers.get(SET_COOKIE).is_none());
+}
+
+#[tokio::test]
+async fn a_sign_in_a_sign_out_or_a_change_sent_from_another_sites_page_is_refused() {
+    let office = Office::staffed("password").await;
+    let browser = Browser::new();
+    let elsewhere = "http://elsewhere.test";
+    // The same computer by another name is another site too.
+    let by_another_name = office.base.replace("127.0.0.1", "localhost");
+    for origin in [elsewhere, "null", &by_another_name] {
+        let said = browser
+            .sign_in_from(&office, Some(origin), ANNA, GOOD)
+            .await;
+        assert_eq!(
+            said.status,
+            StatusCode::FORBIDDEN,
+            "{origin}: {}",
+            said.text
+        );
+        assert!(said.headers.get(SET_COOKIE).is_none(), "{origin}");
+    }
+    assert_eq!(browser.who(&office).await, Err(StatusCode::UNAUTHORIZED));
+    // From the server's own page it signs in, as it does with no origin at all.
+    let said = browser
+        .sign_in_from(&office, Some(&office.base), ANNA, GOOD)
+        .await;
+    assert_eq!(said.status, StatusCode::SEE_OTHER, "{}", said.text);
+    // Another site can't change the password or sign the browser out.
+    let body = json!({ "current": GOOD, "password": "a new one!" });
+    let changed = browser
+        .post_from(&office, elsewhere, "/api/me/password", body)
+        .await;
+    assert_eq!(changed.status, StatusCode::FORBIDDEN, "{}", changed.text);
+    let out = browser
+        .post_from(&office, elsewhere, "/auth/logout", json!({}))
+        .await;
+    assert_eq!(out.status, StatusCode::FORBIDDEN, "{}", out.text);
+    assert_eq!(browser.who(&office).await, Ok("Anna".to_owned()));
+    // The server's own page can.
+    let out = browser
+        .post_from(&office, &office.base, "/auth/logout", json!({}))
+        .await;
+    assert_eq!(out.status, StatusCode::SEE_OTHER, "{}", out.text);
+    assert_eq!(browser.who(&office).await, Err(StatusCode::UNAUTHORIZED));
+    Browser::signed_in(&office, ANNA, GOOD).await;
+}
+
+#[tokio::test]
+async fn an_ask_bigger_than_a_few_kib_is_refused_unread() {
+    let office = Office::staffed("password").await;
+    let browser = Browser::new();
+    let big = "x".repeat(16 * 1024);
+    let said = browser.sign_in(&office, ANNA, &big).await;
+    assert_eq!(said.status, StatusCode::PAYLOAD_TOO_LARGE);
+    let boss = Browser::signed_in(&office, BOSS, GOOD).await;
+    let body =
+        json!({ "address": "x@office.test", "name": big, "password": GOOD, "role": "member" });
+    let said = boss.post(office.url("/api/accounts"), body).await;
+    assert_eq!(said.status, StatusCode::PAYLOAD_TOO_LARGE);
+    // The longest password, in characters that take the most room in a form, still fits.
+    let longest = "\u{1F511}".repeat(LONGEST);
+    let said = browser.sign_in(&office, ANNA, &longest).await;
+    assert_eq!(said.status, StatusCode::UNAUTHORIZED, "{}", said.text);
 }
 
 #[tokio::test]
@@ -438,7 +551,27 @@ async fn an_administrator_is_refused_in_words_what_would_lock_the_office_out_or_
     let office = Office::staffed("password").await;
     let boss = Browser::signed_in(&office, BOSS, GOOD).await;
     let boss_id = office.person(BOSS).await;
+    let anna_id = office.person(ANNA).await;
     let cases = [
+        // A session taken over can't take its administrator's account over.
+        (
+            format!("/api/accounts/{boss_id}/password"),
+            json!({ "password": "a long one!" }),
+            StatusCode::FORBIDDEN,
+            "Change your own password with your current one",
+        ),
+        (
+            format!("/api/accounts/{anna_id}/password"),
+            json!({ "password": "Password1" }),
+            StatusCode::BAD_REQUEST,
+            "too easy to guess",
+        ),
+        (
+            "/api/accounts".to_owned(),
+            json!({ "address": "new@office.test", "name": "New", "password": "Password1", "role": "member" }),
+            StatusCode::BAD_REQUEST,
+            "too easy to guess",
+        ),
         (
             format!("/api/accounts/{boss_id}/role"),
             json!({ "role": "member" }),
@@ -505,10 +638,13 @@ async fn an_administrator_is_refused_in_words_what_would_lock_the_office_out_or_
         assert_eq!(reply.status, status, "{path}: {}", reply.text);
         assert!(reply.error().contains(words), "{path}: {}", reply.text);
     }
-    // Boss is still an administrator, signed in, and nobody new was added.
+    // Boss is still an administrator, signed in, and nobody new was added; every password is the
+    // one it was.
     let listed = boss.get(office.url("/api/accounts")).await;
     assert_eq!(listed.status, StatusCode::OK);
     assert_eq!(listed.json()["accounts"].as_array().unwrap().len(), 2);
+    Browser::signed_in(&office, BOSS, GOOD).await;
+    Browser::signed_in(&office, ANNA, GOOD).await;
 }
 
 #[tokio::test]
@@ -533,6 +669,14 @@ async fn a_person_changes_their_own_password_with_the_current_one() {
         .await;
     assert_eq!(short.status, StatusCode::BAD_REQUEST);
     assert!(short.error().contains("at least 8 characters"));
+    let easy = here
+        .post(
+            change.clone(),
+            json!({ "current": GOOD, "password": "Password1" }),
+        )
+        .await;
+    assert_eq!(easy.status, StatusCode::BAD_REQUEST);
+    assert!(easy.error().contains("too easy to guess"), "{}", easy.text);
     assert_eq!(there.who(&office).await, Ok("Anna".to_owned()));
     let changed = here
         .post(
@@ -544,10 +688,10 @@ async fn a_person_changes_their_own_password_with_the_current_one() {
     assert_eq!(here.who(&office).await, Ok("Anna".to_owned()));
     assert_eq!(there.who(&office).await, Err(StatusCode::UNAUTHORIZED));
     Browser::signed_in(&office, ANNA, "a new one!").await;
-    // The tries at one's own password are rationed too: three are taken above (a wrong one, one
-    // too short, the change), so two more wrong ones use the rest, and the next is refused even
-    // with the right password.
-    for _ in 0..TRIES.get() - 3 {
+    // The tries at one's own password are rationed too: four are taken above (a wrong one, one
+    // too short, one too easy, the change), so one more wrong one uses the rest, and the next is
+    // refused even with the right password.
+    for _ in 0..TRIES.get() - 4 {
         let reply = here
             .post(
                 change.clone(),
@@ -578,7 +722,7 @@ async fn a_server_signing_in_through_its_provider_keeps_no_passwords() {
         .app
         .service
         .accounts
-        .sign_in_with_password(BOSS, GOOD)
+        .sign_in_with_password(HERE, BOSS, GOOD)
         .await
         .unwrap();
     let boss = Client::builder().build().unwrap();
@@ -721,19 +865,19 @@ fn the_operator_makes_the_first_administrator_of_a_new_server_and_manages_accoun
         let accounts = &service.accounts;
         assert!(
             accounts
-                .sign_in_with_password(ANNA, "second password")
+                .sign_in_with_password(HERE, ANNA, "second password")
                 .await
                 .is_ok()
         );
         assert!(
             accounts
-                .sign_in_with_password(ANNA, "annas password")
+                .sign_in_with_password(HERE, ANNA, "annas password")
                 .await
                 .is_err()
         );
         assert!(
             accounts
-                .sign_in_with_password(BOSS, "first password")
+                .sign_in_with_password(HERE, BOSS, "first password")
                 .await
                 .is_err()
         );
@@ -775,6 +919,14 @@ fn the_account_command_refuses_in_words() {
     );
     assert!(!ok);
     assert!(said.contains("at least 8 characters"), "{said}");
+    let (ok, _, said) = program(
+        &path,
+        "password",
+        &["account", "add", BOSS, "--name", "Boss"],
+        "Password1\n",
+    );
+    assert!(!ok);
+    assert!(said.contains("too easy to guess"), "{said}");
 }
 
 #[tokio::test]

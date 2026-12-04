@@ -7,22 +7,24 @@
 //! which administrators manage accounts and a person changes their own password, and the
 //! operator's `account` command, which makes the first administrator when the server is installed.
 //! The rules are the kit's (`kit_accounts::password`): only a hash of a password is kept, tries
-//! are rationed, one answer for a wrong password and an unknown address. Who may manage accounts is
-//! Cedar's `directory.edit`: the administrators, a role given and taken through the directory's
-//! log (`person.admin`).
+//! are rationed per address and per computer (the address a request comes from), one answer for a
+//! wrong password and an unknown address. Who may manage accounts is Cedar's `directory.edit`: the
+//! administrators, a role given and taken through the directory's log (`person.admin`). Every
+//! route here refuses a request another site's page sent (`crate::http::from_here_only`) and one
+//! bigger than a few KiB.
 //!
 //! Not done here, and why: the page's own screens for these routes (an office administrator's
 //! page, and a person's "change password"), which are the next piece of 22.2; https on an office's
 //! network, which needs the office's own certificate (until then a password crosses the office's
 //! network as the page does).
 
-use crate::http::{ApiError, COOKIE, Me, Shared, id, session_cookie};
+use crate::http::{ApiError, COOKIE, Me, Shared, from_here_only, id, session_cookie};
 use crate::service::Refusal;
-use axum::extract::{Path, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
-use axum::{Form, Json, Router};
+use axum::{Form, Json, Router, middleware};
 use axum_extra::extract::CookieJar;
 use clap::{Subcommand, ValueEnum};
 use construct_api::cloud::Target;
@@ -32,7 +34,8 @@ use kit_core::Id;
 use kit_store::StoreError;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::io::BufRead;
+use std::io::{BufRead, IsTerminal};
+use std::net::SocketAddr;
 
 /// How people sign in to this server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
@@ -54,7 +57,12 @@ pub enum Role {
     Member,
 }
 
-/// This part's routes.
+/// The most a request about accounts may carry: an address, a name and two passwords, each as long
+/// as allowed with every character escaped, fit in it.
+const LARGEST_ASK: usize = 8 * 1024;
+
+/// This part's routes. Each refuses a request another site's page sent, and one bigger than
+/// [`LARGEST_ASK`], unread.
 pub fn routes() -> Router<Shared> {
     Router::new()
         .route("/auth/password", post(sign_in))
@@ -63,6 +71,8 @@ pub fn routes() -> Router<Shared> {
         .route("/api/accounts/{person}/password", post(reset))
         .route("/api/accounts/{person}/role", post(role))
         .route("/api/accounts/{person}/off", post(turn_off))
+        .route_layer(middleware::from_fn(from_here_only))
+        .layer(DefaultBodyLimit::max(LARGEST_ASK))
 }
 
 /// The design's tokens, the one shared look (design/DESIGN.md), held in the page itself so it loads
@@ -140,9 +150,11 @@ struct SignInForm {
     password: String,
 }
 
-/// The sign-in form: a session and back to the page, or the form again saying why not.
+/// The sign-in form: a session and back to the page, or the form again saying why not. Tries are
+/// rationed per address and per computer, the address the request came from.
 async fn sign_in(
     State(app): State<Shared>,
+    ConnectInfo(from): ConnectInfo<SocketAddr>,
     jar: CookieJar,
     Form(form): Form<SignInForm>,
 ) -> Result<Response, ApiError> {
@@ -152,7 +164,7 @@ async fn sign_in(
     let said = app
         .service
         .accounts
-        .sign_in_with_password(&form.address, &form.password)
+        .sign_in_with_password(&from.ip().to_string(), &form.address, &form.password)
         .await;
     let (status, note) = match said {
         Ok(token) => {
@@ -303,22 +315,27 @@ struct NewPassword {
     password: String,
 }
 
-/// An administrator gives someone a new password; everyone signed in as them is signed out, but
-/// the administrator's own session when it is theirs.
+/// An administrator gives someone else a new password; everyone signed in as them is signed out.
+/// Their own password they change as everyone does, with the current one, so a session taken over
+/// can't take the account over.
 async fn reset(
     State(app): State<Shared>,
     Me(me): Me,
-    jar: CookieJar,
     Path(who): Path<String>,
     Json(asked): Json<NewPassword>,
 ) -> Result<Json<Value>, Answer> {
     keeps_passwords(&app)?;
     administrator(&app, &me).await?;
     let who = id(&who)?;
-    let keep = this_session(&jar);
+    if who == me {
+        let refused = Refusal::Refused(
+            "Change your own password with your current one (/api/me/password).".to_owned(),
+        );
+        return Err(ApiError(refused).into());
+    }
     app.service
         .accounts
-        .set_password(&who, &asked.password, keep.as_deref())
+        .set_password(&who, &asked.password, None)
         .await?;
     Ok(Json(json!({ "changed": true })))
 }
@@ -363,8 +380,9 @@ async fn turn_off(
 
 /// The operator's account commands. They act as the server's own account, an administrator, so
 /// they make the first administrator on a new server; like the server's other commands, with a
-/// local store they need the server stopped. A password is read from the first line of standard
-/// input, never the command line, which others on the computer can see.
+/// local store they need the server stopped. A password is never on the command line, which others
+/// on the computer can see: it is typed at the terminal, unseen, or piped in as the first line of
+/// standard input.
 #[derive(Subcommand)]
 pub enum AccountAction {
     /// Adds an account: a new person signing in with this address and the password on standard
@@ -402,6 +420,21 @@ pub enum AccountAction {
     List,
 }
 
+/// The password for an account command: typed at the terminal without being shown when standard
+/// input is one, or the first line of what is piped in.
+///
+/// # Errors
+///
+/// What went wrong reading it, in words.
+pub fn password_from_stdin() -> Result<String, String> {
+    let stdin = std::io::stdin();
+    if stdin.is_terminal() {
+        return rpassword::prompt_password("Password: ")
+            .map_err(|e| format!("reading the password: {e}"));
+    }
+    first_line(&mut stdin.lock())
+}
+
 /// The first line of `input`, without its line ending.
 fn first_line(input: &mut impl BufRead) -> Result<String, String> {
     let mut line = String::new();
@@ -422,7 +455,8 @@ async fn found(app: &Shared, address: &str) -> Result<Id, String> {
         .ok_or_else(|| format!("No account has the address {}.", address.trim()))
 }
 
-/// Runs one account command, reading a password from `input` when it needs one.
+/// Runs one account command, asking `password` for a password when it needs one
+/// ([`password_from_stdin`]).
 ///
 /// # Errors
 ///
@@ -430,7 +464,7 @@ async fn found(app: &Shared, address: &str) -> Result<Id, String> {
 pub async fn command(
     app: &Shared,
     action: AccountAction,
-    mut input: impl BufRead,
+    password: impl FnOnce() -> Result<String, String>,
 ) -> Result<(), String> {
     let accounts = &app.service.accounts;
     let system = Id::parse(SYSTEM).map_err(|e| e.to_string())?;
@@ -449,7 +483,7 @@ pub async fn command(
             role,
         } => {
             keeps()?;
-            let password = first_line(&mut input)?;
+            let password = password()?;
             accounts
                 .start_directory()
                 .await
@@ -469,7 +503,7 @@ pub async fn command(
         AccountAction::Password { address } => {
             keeps()?;
             let person = found(app, &address).await?;
-            let password = first_line(&mut input)?;
+            let password = password()?;
             accounts
                 .set_password(&person, &password, None)
                 .await

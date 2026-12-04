@@ -26,7 +26,11 @@ serde = { version = "=1.0.229", features = ["derive"] }  # MIT OR Apache-2.0
 serde_json = "=1.0.154"            # MIT OR Apache-2.0
 # `rt` works a password's hash out off the async threads (src/password.rs). MIT.
 tokio = { version = "=1.54.1", features = ["sync", "rt"] }
+# Refuses a new password that is common or expected (src/password.rs), as NIST SP 800-63B asks: a
+# port of Dropbox's zxcvbn, which estimates how many guesses a password takes. Without its default
+# `builder` feature, which only adds a builder for its options. MIT.
+zxcvbn = { version = "=3.1.2", default-features = false }
 
 [dev-dependencies]
 kit-store = { path = "../../crates/kit-store", features = ["memory"] }
-tokio = { version = "=1.54.1", features = ["macros", "rt-multi-thread"] }
+tokio = { version = "=1.54.1", features = ["macros", "rt-multi-thread", "time"] }
