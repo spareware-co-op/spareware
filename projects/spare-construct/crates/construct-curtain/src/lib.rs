@@ -32,7 +32,9 @@
 //! - [`corner`]: where two curtain walls meet square at their ends, one corner member built by
 //!   one of them ([`with_corners`] among a level's curtain walls, [`Corners`] read from a filled
 //!   recipe, each wall's [`CornerLine`] on its border), the other's border mullion there left
-//!   out.
+//!   out, and the two walls' parts asked exactly against each other there (the private `overlap`
+//!   module), a wall whose parts reach into the other's refused ([`Overlap`], each part a
+//!   [`Piece`]).
 //! - [`defaults`]: the default set of types, [`default_curtains`], and of sloped glazing types,
 //!   [`default_glazing`].
 //! - [`error`]: [`CurtainError`], every refusal as a value.
@@ -52,7 +54,8 @@
 //! - [`measure`]: [`face_read_only`], what sloped glazing reads back over its faces.
 //!
 //! Promises: every length is construct-params' `Length` in the kernel's grid steps, worked only in
-//! the private `length` module (and a face's points in the private `exact` module); the only
+//! the private `length` module (and a face's points in the private `exact` module, and whether two
+//! solids share room, in fractions, in the private `overlap` module); the only
 //! roundings are a layout's equal divisions and a line at an angle's length, each the nearest step
 //! once, and a face's points as [`face`] names them; no float is stored or computed; areas are exact;
 //! the same data gives the same bytes; reading refuses anything writing would not give; nothing
@@ -95,11 +98,14 @@ pub mod layout;
 mod length;
 pub mod measure;
 mod meet;
+mod overlap;
 pub mod record;
 pub mod spec;
 pub mod stored;
 
-pub use corner::{CORNERS_ARG, Corner, CornerLine, Corners, End, Meeting, Toward, with_corners};
+pub use corner::{
+    CORNERS_ARG, Corner, CornerLine, Corners, End, Meeting, Overlap, Toward, with_corners,
+};
 pub use curtain_type::{new_curtain_type, spec_of, with_spec};
 pub use defaults::{DefaultCurtain, default_curtains, default_glazing};
 pub use edits::{Edits, Segment};
@@ -112,7 +118,7 @@ pub use glazing::{glazing_spec_of, is_glazing_type, new_glazing_type, with_glazi
 pub use grid::{Direction, Justify, Layout, MOST_COUNT, MOST_LINES};
 pub use layout::{
     Curtain, DoorPlace, FrameBox, Grid, GridLine, MOST_CELLS, MOST_EXTENT, MullionPlace,
-    MullionSection, PanelPlace, Part, SegmentState, Solid,
+    MullionSection, PanelPlace, Part, Piece, SegmentState, Solid,
 };
 pub use length::TOLERANCE;
 pub use measure::{

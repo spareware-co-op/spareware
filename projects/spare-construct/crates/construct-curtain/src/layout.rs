@@ -45,7 +45,9 @@
 //!   hold that no two solids of a wall overlap.
 //! - **At a corner.** A panel, or a horizontal mullion, between a corner member and the vertical
 //!   grid line nearest it that has no room there is refused naming the corner and that line
-//!   ([`CurtainError::AtCorner`]), so the words say what made it.
+//!   ([`CurtainError::AtCorner`]), so the words say what made it; and a part that reaches into
+//!   the other wall's parts there, as the corner rule finds ([`crate::corner`]), is refused
+//!   naming the corner and both parts ([`CurtainError::MeetsAtCorner`]).
 //!
 //! Everything is exact on construct-params' grid; the only rounding is a layout's equal divisions
 //! ([`crate::Layout`]). Nothing here reads a clock or panics.
@@ -61,6 +63,7 @@ use construct_materials::MaterialId;
 use construct_params::Length;
 use construct_profiles::Outline;
 use kit_core::Id;
+use std::fmt;
 
 /// The longest and highest a curtain wall may be: 1 km.
 pub const MOST_EXTENT: Length = Length::from_steps(6_400_000_000);
@@ -225,6 +228,41 @@ pub struct Solid {
     /// For a mullion made from one of the document's profiles other than a rectangle (job 14.1c):
     /// its cross-section, swept the box's length. None for a panel or a box-shaped mullion.
     pub section: Option<MullionSection>,
+}
+
+/// A solid of a curtain wall by where it stands, as a refusal names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Piece {
+    /// A glazed or solid panel, by the corner its first cell starts at: along, then up.
+    Panel([Length; 2]),
+    /// A mullion, by its line's direction, its line, and the crossing its segment starts at.
+    Mullion {
+        /// Its line's direction.
+        direction: Direction,
+        /// Its line.
+        at: Length,
+        /// The crossing its segment starts at.
+        from: Length,
+    },
+    /// The corner member at one of its ends ([`crate::corner`]).
+    Member,
+}
+
+impl fmt::Display for Piece {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Piece::Panel([along, up]) => write!(f, "panel at {along} along and {up} up"),
+            Piece::Mullion {
+                direction,
+                at,
+                from,
+            } => write!(
+                f,
+                "mullion on the {direction} grid line at {at} from {from}"
+            ),
+            Piece::Member => f.write_str("corner member"),
+        }
+    }
 }
 
 /// A mullion's cross-section when it is made from one of the document's profiles other than a
@@ -786,6 +824,18 @@ impl Curtain {
         if let Some(id) = self.spec.unread().or_else(|| self.corners.unread()) {
             return Err(CurtainError::ProfileNotRead(id.clone()));
         }
+        for end in [End::Start, End::End] {
+            if let Some(corner) = self.corners.at(end)
+                && let Some(overlap) = &corner.overlap
+            {
+                return Err(CurtainError::MeetsAtCorner {
+                    with: corner.with.clone(),
+                    end,
+                    part: overlap.part,
+                    other: overlap.other,
+                });
+            }
+        }
         let (mut vertical, mut unused) = self.lines(Direction::Vertical)?;
         let (mut horizontal, unused_h) = self.lines(Direction::Horizontal)?;
         unused.extend(unused_h);
@@ -1304,6 +1354,14 @@ impl Grid {
     /// # Errors
     /// [`CurtainError::OutOfRange`] never, for a grid this module laid out.
     pub fn solids(&self) -> Result<Vec<Solid>, CurtainError> {
+        Ok(self.pieces()?.into_iter().map(|(_, solid)| solid).collect())
+    }
+
+    /// Every solid it is built of, as [`Grid::solids`], each with where it stands.
+    ///
+    /// # Errors
+    /// [`CurtainError::OutOfRange`] never, for a grid this module laid out.
+    pub fn pieces(&self) -> Result<Vec<(Piece, Solid)>, CurtainError> {
         let mut out = Vec::new();
         for panel in &self.panels {
             let Some(infill) = panel.panel.infill() else {
@@ -1311,17 +1369,20 @@ impl Grid {
             };
             let [along, up] = panel.extent;
             let [u, v] = panel.at;
-            out.push(Solid {
-                part: Part::Panel(panel.panel.kind()),
-                key: format!("panel.{}.{}", steps(u), steps(v)),
-                material: infill.material().clone(),
-                frame: FrameBox {
-                    along,
-                    across: infill.across()?,
-                    up,
+            out.push((
+                Piece::Panel(panel.at),
+                Solid {
+                    part: Part::Panel(panel.panel.kind()),
+                    key: format!("panel.{}.{}", steps(u), steps(v)),
+                    material: infill.material().clone(),
+                    frame: FrameBox {
+                        along,
+                        across: infill.across()?,
+                        up,
+                    },
+                    section: None,
                 },
-                section: None,
-            });
+            ));
         }
         for mullion in &self.mullions {
             let (along, up, letter) = match mullion.direction {
@@ -1334,6 +1395,14 @@ impl Grid {
                 .filter(|_| mullion.direction == Direction::Vertical)
                 .find(|l| l.at == mullion.at)
                 .and_then(|l| l.corner.as_ref());
+            let piece = match corner {
+                Some(_) => Piece::Member,
+                None => Piece::Mullion {
+                    direction: mullion.direction,
+                    at: mullion.at,
+                    from: mullion.from,
+                },
+            };
             let section = match corner {
                 Some(corner) => corner
                     .section
@@ -1347,21 +1416,24 @@ impl Grid {
                 direction: mullion.direction,
                 outline,
             });
-            out.push(Solid {
-                part: Part::Mullion,
-                key: format!(
-                    "mullion.{letter}.{}.{}",
-                    steps(mullion.at),
-                    steps(mullion.from)
-                ),
-                material: mullion.profile.material().clone(),
-                frame: FrameBox {
-                    along,
-                    across: mullion.profile.across()?,
-                    up,
+            out.push((
+                piece,
+                Solid {
+                    part: Part::Mullion,
+                    key: format!(
+                        "mullion.{letter}.{}.{}",
+                        steps(mullion.at),
+                        steps(mullion.from)
+                    ),
+                    material: mullion.profile.material().clone(),
+                    frame: FrameBox {
+                        along,
+                        across: mullion.profile.across()?,
+                        up,
+                    },
+                    section,
                 },
-                section,
-            });
+            ));
         }
         Ok(out)
     }

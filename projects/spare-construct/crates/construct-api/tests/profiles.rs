@@ -200,6 +200,11 @@ impl Stack {
             .unwrap()
     }
 
+    /// The clock moved on past every claim's length, so the claims taken so far lapse.
+    fn lapse_claims(&self) {
+        self.clock.0.fetch_add(CLAIM_MS, Ordering::SeqCst);
+    }
+
     /// The profile a record holds, read strictly.
     async fn profile(&self, id: &str) -> Profile {
         read_record(&self.record(id).await.unwrap()).unwrap()
@@ -1013,5 +1018,148 @@ async fn a_corner_made_by_a_retype_a_type_or_a_profile_is_refused_where_it_break
     assert!(
         refused.contains("at least as deep as both bands"),
         "{refused}"
+    );
+}
+
+/// `CW-3` of `CW-plain` running on from `CW-1`'s end to (12 m, 0): a straight run, no corner.
+fn run_on() -> Value {
+    wall_of("CW-3", "CW-plain", [6000, 0], [12000, 0])
+}
+
+/// `CW-2` of `ty` from `CW-1`'s end to (6 m, 4 m), square to it.
+fn square_to_the_first(ty: &str) -> Value {
+    wall_of("CW-2", ty, [6000, 0], [6000, 4000])
+}
+
+/// What an undo or a redo that leaves `CW-1` broken at its corner with `CW-2` is turned back in.
+fn undo_breaks_the_first(refused: &str) {
+    let words = refused
+        .strip_prefix("That can't be undone: ")
+        .unwrap_or_else(|| panic!("{refused}"));
+    breaks_the_first(words);
+}
+
+/// A wall taken away from three that end at one point (job 14.1c, review 3): `CW-1`, `CW-3`
+/// running on from it and `CW-2` square to both each keep their own border; with `CW-3` gone,
+/// `CW-2`'s border becomes the corner's member and `CW-1`'s sill has no room beside its grid line
+/// 100 mm from its end, so `element.delete` and `curtain.delete` of `CW-3` are each refused in
+/// words naming `CW-1`, the corner and the line. `CW-2` taken away leaves a straight run, and is
+/// taken. Both deletes of `CW-3` were taken before, and the regenerator failed `CW-1`.
+#[tokio::test]
+async fn a_wall_deleted_from_three_at_a_point_is_refused_where_the_other_two_break() {
+    let stack = with_plain_wall().await;
+    stack.edit("curtain.draw", run_on()).await.unwrap();
+    let second = square_to_the_first("CW-closed");
+    stack.edit("curtain.draw", second).await.unwrap();
+    assert!(stack.bounds("CW-1").await.is_ok());
+    let third = json!({ "element": "CW-3" });
+    breaks_the_first(&stack.refused("element.delete", third.clone()).await);
+    breaks_the_first(&stack.refused("curtain.delete", third).await);
+    assert!(stack.record("CW-3").await.is_some());
+    stack
+        .edit("element.delete", json!({ "element": "CW-2" }))
+        .await
+        .unwrap();
+    assert!(stack.bounds("CW-1").await.is_ok());
+}
+
+/// `element.type` of a curtain wall is asked its corners as `curtain.retype` is (job 14.1c,
+/// review 3): `CW-2`, square to `CW-1` with no border on either, given `CW-closed`'s 100 mm square
+/// border is refused in words naming `CW-1`, the corner and the grid line, and keeps its type. It
+/// was taken before, and the regenerator failed `CW-1`.
+#[tokio::test]
+async fn element_type_making_a_corner_that_does_not_build_is_refused() {
+    let stack = with_plain_wall().await;
+    stack
+        .edit("curtain.draw", square_to_the_first("CW-open"))
+        .await
+        .unwrap();
+    let before = stack.record("CW-2").await;
+    let retype = json!({ "element": "CW-2", "type": "CW-closed" });
+    breaks_the_first(&stack.refused("element.type", retype).await);
+    assert_eq!(stack.record("CW-2").await, before);
+}
+
+/// An undo is asked the corners of what it takes away (job 14.1c, review 3): Ben's undo of his
+/// `CW-3` running on from `CW-1`, with Anna's `CW-2` square to both since, leaves `CW-1` and `CW-2`
+/// at a corner where `CW-1`'s sill has no room, so it is turned back, naming `CW-1`, the corner
+/// and the grid line. It was taken before, and the regenerator failed `CW-1`.
+#[tokio::test]
+async fn an_undo_taking_a_wall_from_three_at_a_point_is_turned_back() {
+    let stack = with_plain_wall().await;
+    stack
+        .edit_as("ben", "curtain.draw", run_on())
+        .await
+        .unwrap();
+    stack
+        .edit("curtain.draw", square_to_the_first("CW-closed"))
+        .await
+        .unwrap();
+    let refused = stack
+        .edit_as("ben", "edit.undo", json!({}))
+        .await
+        .unwrap_err();
+    undo_breaks_the_first(&refused);
+    assert!(stack.record("CW-3").await.is_some());
+}
+
+/// A redo is asked the corners of what it writes (job 14.1c, review 3): Anna's redo of `CW-2`,
+/// after Ben gave `CW-1` back its grid line 100 mm from its end, would leave `CW-1`'s sill no room
+/// at the corner, so it is turned back, naming `CW-1`, the corner and the grid line. It was taken
+/// before, and the regenerator failed `CW-1`.
+#[tokio::test]
+async fn a_redo_drawing_a_wall_into_a_corner_that_does_not_build_is_turned_back() {
+    let stack = with_plain_wall().await;
+    stack
+        .edit("curtain.grid.remove", near_the_end())
+        .await
+        .unwrap();
+    stack
+        .edit("curtain.draw", square_to_the_first("CW-closed"))
+        .await
+        .unwrap();
+    stack.edit("edit.undo", json!({})).await.unwrap();
+    stack.lapse_claims();
+    stack
+        .edit_as("ben", "curtain.grid.add", near_the_end())
+        .await
+        .unwrap();
+    undo_breaks_the_first(&stack.edit("edit.redo", json!({})).await.unwrap_err());
+    assert!(stack.record("CW-2").await.is_none());
+}
+
+/// An undo is asked the corners of the walls of a type it writes (job 14.1c, review 3): Ben's
+/// undo of his taking the border off `CW-open` again gives `CW-2`, of that type, a member at its
+/// corner with `CW-1`, beside which `CW-1`'s sill has no room since Anna gave it back its grid
+/// line, so it is turned back, naming `CW-1`, the corner and the grid line. It was taken before,
+/// and the regenerator failed `CW-1`.
+#[tokio::test]
+async fn an_undo_giving_a_type_back_its_border_where_a_corner_breaks_is_turned_back() {
+    let stack = with_plain_wall().await;
+    stack
+        .edit("curtain.grid.remove", near_the_end())
+        .await
+        .unwrap();
+    stack
+        .edit("curtain.draw", square_to_the_first("CW-open"))
+        .await
+        .unwrap();
+    stack.lapse_claims();
+    for border in [square(), Value::Null] {
+        let spec = json!({ "type": "CW-open", "spec": corner_type("CW-open", border)["spec"] });
+        stack
+            .edit_as("ben", "curtain.type.spec", spec)
+            .await
+            .unwrap();
+    }
+    stack
+        .edit("curtain.grid.add", near_the_end())
+        .await
+        .unwrap();
+    undo_breaks_the_first(
+        &stack
+            .edit_as("ben", "edit.undo", json!({}))
+            .await
+            .unwrap_err(),
     );
 }

@@ -5,6 +5,7 @@
 
 use crate::corner::End;
 use crate::grid::Direction;
+use crate::layout::Piece;
 use crate::spec::Slot;
 use construct_categories::CategoryId;
 use construct_params::{Angle, Length};
@@ -195,6 +196,19 @@ pub enum CurtainError {
         line: Length,
         /// The refusal.
         why: Box<CurtainError>,
+    },
+    /// A part of this wall and a part of the other curtain wall at a corner that share some room
+    /// ([`crate::corner`]): one reaching across the corner into the other wall's parts, as a sill
+    /// or head deeper than the corner member can.
+    MeetsAtCorner {
+        /// The other curtain wall at the corner.
+        with: Id,
+        /// This wall's end at the corner.
+        end: End,
+        /// This wall's part.
+        part: Piece,
+        /// The other wall's part.
+        other: Piece,
     },
     /// A door panel's middle falls between two grid steps.
     DoorOffGrid {
@@ -431,6 +445,16 @@ impl fmt::Display for CurtainError {
                 f,
                 "at its {end}, where it meets {with} at a corner, between the corner member and \
                  the vertical grid line at {line}: {why}"
+            ),
+            Self::MeetsAtCorner {
+                with,
+                end,
+                part,
+                other,
+            } => write!(
+                f,
+                "at its {end}, where it meets {with} at a corner, its {part} overlaps {with}'s \
+                 {other}: the two walls' parts reach into each other across the corner"
             ),
             Self::DoorOffGrid { at } => write!(
                 f,

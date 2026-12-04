@@ -15,8 +15,8 @@ mod common;
 use common::{every, material, mm, mullion, spec};
 use construct_curtain::{
     CORNERS_ARG, Corner, Corners, Crossing, CurtainError, CurtainSpec, Direction, Edits, End,
-    Filled, Layout, Meeting, Mullions, Part, Profile, Segment, Solid, Toward, curtain_recipe,
-    filled, with_corners,
+    Filled, Layout, Meeting, Mullions, Overlap, Part, Piece, Profile, Segment, Solid, Toward,
+    curtain_recipe, filled, with_corners,
 };
 use construct_model::geometry::Recipe;
 use construct_params::Value;
@@ -714,6 +714,7 @@ fn a_corner_member_not_read_in_is_refused_by_name() {
             toward: Toward::Interior,
             owner: true,
             member: made_from("corner-200"),
+            overlap: None,
         }),
         refused: Vec::new(),
     };
@@ -975,4 +976,136 @@ fn no_room_beside_a_corner_is_refused_naming_the_corner_and_the_line() {
             }),
         })
     );
+}
+
+/// The deep sill's two walls (job 14.1c, review 3): the first, (0, 0) to (6000, 0), owns the
+/// corner, its member 150 mm square, its sill and head 300 mm deep, twice the member's depth; the
+/// second, on to (6000, 4000), has a 50 mm sill and head and a fin 400 mm deep on a line `line`
+/// mm from the corner.
+fn deep_sill_walls(line: i64) -> Vec<Recipe> {
+    let parts = |sill: i64, interior: i64| Mullions {
+        interior_vertical: Some(mullion(50, interior)),
+        interior_horizontal: None,
+        border_vertical: Some(mullion(150, 150)),
+        border_horizontal: Some(mullion(50, sill)),
+    };
+    let first = spec(
+        every(1500),
+        Layout::None,
+        parts(300, 150),
+        Crossing::Vertical,
+    );
+    let second = spec(
+        every(1500),
+        Layout::None,
+        parts(50, 400),
+        Crossing::Vertical,
+    );
+    let a = recipe([0, 0], [6000, 0], 3000, &first);
+    let b = recipe_with([6000, 0], [6000, 4000], 3000, &second, &line_at(line));
+    cornered(&[("CW-A", &a), ("CW-B", &b)])
+}
+
+/// A sill deeper than the corner member reaching into the other wall's parts (job 14.1c, review
+/// 3): the first wall's sill ends at the mitre at its inside face, 5850 mm along, but reaches
+/// 150 mm inside, past the member's 75 mm, where the second wall's fin 150 mm from the corner
+/// stands from 5800 to 6200 mm across it. Each wall is refused in words naming the corner and the
+/// two parts; before, both built, the sill and the fin overlapping. With the fin 200 mm from the
+/// corner both build.
+#[test]
+fn a_sill_deeper_than_the_corner_member_meeting_the_other_wall_is_refused() {
+    let walls = deep_sill_walls(150);
+    let refused = |n: usize| Filled::of(&walls[n]).unwrap().curtain.grid().err();
+    let sill = Piece::Mullion {
+        direction: Direction::Horizontal,
+        at: mm(0),
+        from: mm(4500),
+    };
+    let fin = Piece::Mullion {
+        direction: Direction::Vertical,
+        at: mm(150),
+        from: mm(0),
+    };
+    assert_eq!(
+        refused(0),
+        Some(CurtainError::MeetsAtCorner {
+            with: id("CW-B"),
+            end: End::End,
+            part: sill,
+            other: fin,
+        })
+    );
+    assert_eq!(
+        refused(1),
+        Some(CurtainError::MeetsAtCorner {
+            with: id("CW-A"),
+            end: End::Start,
+            part: fin,
+            other: sill,
+        })
+    );
+    assert_eq!(
+        refused(0).unwrap().to_string(),
+        "at its end, where it meets CW-B at a corner, its mullion on the horizontal grid line at \
+         0 mm from 4500 mm overlaps CW-B's mullion on the vertical grid line at 150 mm from 0 mm: \
+         the two walls' parts reach into each other across the corner"
+    );
+    let read = Corners::of(&walls[0]).unwrap();
+    assert_eq!(
+        read.end.unwrap().overlap,
+        Some(Overlap {
+            part: sill,
+            other: fin,
+        })
+    );
+    let clear: Vec<Filled> = deep_sill_walls(200)
+        .iter()
+        .map(|r| Filled::of(r).unwrap())
+        .collect();
+    assert!(clear.iter().all(|f| f.curtain.grid().is_ok()));
+}
+
+/// An overlap is derived with its corner and read strictly: made again from a recipe that holds
+/// it, it is the same; one whose part does not read, or whose length is not stored, is refused.
+#[test]
+fn a_corners_overlap_is_derived_and_read_strictly() {
+    let walls = deep_sill_walls(150);
+    let again = cornered(&[("CW-A", &walls[0]), ("CW-B", &walls[1])]);
+    assert_eq!(again, walls);
+    let panel = Piece::Panel([mm(0), mm(50)]);
+    let mut corners = Corners::of(&walls[0]).unwrap();
+    let mut corner = corners.end.clone().unwrap();
+    corner.overlap = Some(Overlap {
+        part: panel,
+        other: Piece::Member,
+    });
+    corners.end = Some(corner);
+    let arg = walls[0].args[CORNERS_ARG].clone();
+    let stored = |l: i64| Value::Length(mm(l)).stored();
+    let (zero, fifty) = (stored(0), stored(50));
+    let mut written = arg.clone();
+    written["end"]["overlap"] =
+        json!({ "part": { "panel": { "at": [zero, fifty] } }, "other": "member" });
+    let mut moved = walls[0].clone();
+    moved.args.insert(CORNERS_ARG.to_owned(), written);
+    assert_eq!(Corners::of(&moved).unwrap(), corners);
+    for bad in [
+        json!("no"),
+        json!({ "part": "member" }),
+        json!({ "part": "member", "other": "member", "more": 1 }),
+        json!({ "part": { "panel": { "at": ["x", zero] } }, "other": "member" }),
+        json!({ "part": { "panel": { "at": [zero, "1 m"] } }, "other": "member" }),
+        json!({ "part": "member", "other": { "panel": { "at": [zero, "x"] } } }),
+        json!({ "part": { "mullion": { "line": "vertical", "at": "x", "from": zero } }, "other": "member" }),
+        json!({ "part": { "mullion": { "line": "vertical", "at": zero, "from": "x" } }, "other": "member" }),
+    ] {
+        let mut wrong = arg.clone();
+        wrong["end"]["overlap"] = bad;
+        let mut recipe = walls[0].clone();
+        recipe.args.insert(CORNERS_ARG.to_owned(), wrong);
+        assert!(matches!(
+            Filled::of(&recipe),
+            Err(CurtainError::Malformed(_))
+        ));
+    }
 }

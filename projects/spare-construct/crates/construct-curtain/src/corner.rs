@@ -37,6 +37,14 @@
 //!   part's side. A part that is not a slab (a door or an empty panel) ends at the nearer of the
 //!   member's box and the mitre's ends. The two walls' parts lie on either side of the mitre, so
 //!   none overlaps another or the member, and the two walls' panels meet on it.
+//! - **Deeper parts.** A part that does not end at the corner, or one deeper than the member (a
+//!   sill or head, a deep mullion beside the corner), can still reach into the other wall's parts
+//!   past the mitre. So each of the two is laid out with this corner alone (what stands at
+//!   either's other end is that end's to say), and every part of the one is asked exactly against
+//!   every part of the other ([`crate::overlap`]); where two share some room, the first of this
+//!   wall's in its grid's order and the first of the other's it meets are written into the corner
+//!   ([`Corner::overlap`]), and the wall is refused in words naming the corner and both parts
+//!   ([`CurtainError::MeetsAtCorner`]).
 //!
 //! The corners are written into each wall's recipe as [`CORNERS_ARG`], derived and never stored;
 //! a member made from one of the document's profiles has that profile's text copied into the
@@ -44,14 +52,18 @@
 //! grid: the only roundings are the mitre's, each to the step on the part's side.
 
 use crate::error::CurtainError;
-use crate::length;
-use crate::record::{SPEC_ARG, height_of, line_of};
+use crate::grid::Direction;
+use crate::layout::Piece;
+use crate::length::{self, ZERO};
+use crate::overlap::{self, Axis, Point, Prism};
+use crate::record::{Filled, SPEC_ARG, height_of, line_of};
 use crate::spec::{CurtainSpec, Profile};
 use crate::stored::{profile_json, profile_of_json};
 use construct_model::geometry::Recipe;
 use construct_params::Length;
 use construct_profiles::{Outline, PROFILES_ARG};
 use kit_core::Id;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json, json};
 use std::collections::BTreeSet;
 use std::fmt;
@@ -173,6 +185,75 @@ pub struct Corner {
     pub owner: bool,
     /// The member's profile: the owner's border-vertical mullion's.
     pub member: Profile,
+    /// A part of this wall and a part of the other that share some room there, as the module
+    /// header says; the wall is then refused ([`CurtainError::MeetsAtCorner`]).
+    pub overlap: Option<Overlap>,
+}
+
+/// A part of a curtain wall at a corner and a part of the other wall there that share some room.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Overlap {
+    /// This wall's part.
+    pub part: Piece,
+    /// The other wall's part.
+    pub other: Piece,
+}
+
+/// A part, as a corner's argument writes it.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "lowercase")]
+enum StoredPiece {
+    Panel {
+        at: [String; 2],
+    },
+    Mullion {
+        line: Direction,
+        at: String,
+        from: String,
+    },
+    Member,
+}
+
+/// An overlap, as a corner's argument writes it.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredOverlap {
+    part: StoredPiece,
+    other: StoredPiece,
+}
+
+impl StoredPiece {
+    fn of(piece: Piece) -> StoredPiece {
+        match piece {
+            Piece::Panel(at) => StoredPiece::Panel {
+                at: at.map(length::write),
+            },
+            Piece::Mullion {
+                direction,
+                at,
+                from,
+            } => StoredPiece::Mullion {
+                line: direction,
+                at: length::write(at),
+                from: length::write(from),
+            },
+            Piece::Member => StoredPiece::Member,
+        }
+    }
+
+    fn read(self) -> Option<Piece> {
+        Some(match self {
+            StoredPiece::Panel { at: [along, up] } => {
+                Piece::Panel([length::read(&along)?, length::read(&up)?])
+            }
+            StoredPiece::Mullion { line, at, from } => Piece::Mullion {
+                direction: line,
+                at: length::read(&at)?,
+                from: length::read(&from)?,
+            },
+            StoredPiece::Member => Piece::Member,
+        })
+    }
 }
 
 /// A curtain wall's corners: the corner at each of its ends that has one, and the corners refused,
@@ -254,6 +335,22 @@ impl Corners {
                 .get("owner")
                 .and_then(Json::as_bool)
                 .ok_or_else(|| bad("owner is yes or no"))?;
+            let overlap = match value.get("overlap") {
+                Some(stored) => {
+                    let stored: StoredOverlap = serde_json::from_value(stored.clone())
+                        .map_err(|e| bad(&format!("an overlap: {e}")))?;
+                    let read = |piece: StoredPiece| {
+                        piece
+                            .read()
+                            .ok_or_else(|| bad("an overlap's length is not stored"))
+                    };
+                    Some(Overlap {
+                        part: read(stored.part)?,
+                        other: read(stored.other)?,
+                    })
+                }
+                None => None,
+            };
             let member = value.get("member").ok_or_else(|| bad("no member"))?;
             let member = profile_of_json(member)?;
             let member = match member.profile_id() {
@@ -276,6 +373,7 @@ impl Corners {
                     toward,
                     owner,
                     member,
+                    overlap,
                 },
             );
         }
@@ -287,16 +385,23 @@ impl Corners {
         let mut out = Map::new();
         for end in [End::Start, End::End] {
             if let Some(c) = self.at(end) {
-                out.insert(
-                    end.word().to_owned(),
-                    json!({
-                        "with": c.with.as_str(),
-                        "at": c.at.word(),
-                        "toward": c.toward.word(),
-                        "owner": c.owner,
-                        "member": profile_json(&c.member)?,
-                    }),
-                );
+                let mut corner = json!({
+                    "with": c.with.as_str(),
+                    "at": c.at.word(),
+                    "toward": c.toward.word(),
+                    "owner": c.owner,
+                    "member": profile_json(&c.member)?,
+                });
+                if let (Some(o), Some(fields)) = (&c.overlap, corner.as_object_mut()) {
+                    let stored = StoredOverlap {
+                        part: StoredPiece::of(o.part),
+                        other: StoredPiece::of(o.other),
+                    };
+                    let stored = serde_json::to_value(stored)
+                        .map_err(|e| CurtainError::Malformed(e.to_string()))?;
+                    fields.insert("overlap".to_owned(), stored);
+                }
+                out.insert(end.word().to_owned(), corner);
             }
         }
         if !self.refused.is_empty() {
@@ -426,21 +531,54 @@ fn meeting(mine: &Read<'_>, end: End, other: &Read<'_>, at: End) -> Meets {
 
 /// `me`'s filled recipe with its corners among `others` (the curtain walls of its level, `me`
 /// among them or not) written into [`CORNERS_ARG`], as the module header says, any corners it was
-/// handed dropped first; and the IDs of the others that end where it ends, each read for it (the
-/// regenerator lists them, so a change to any builds it again). A recipe that is not a free
-/// curtain wall's, or does not read, is returned without corners.
+/// handed dropped first, each with the parts of the two walls that overlap there; and the IDs of
+/// the others that end where it ends, each read for it (the regenerator lists them, so a change
+/// to any builds it again). A recipe that is not a free curtain wall's, or does not read, is
+/// returned without corners.
 ///
 /// # Errors
-/// [`CurtainError::Malformed`] only if a member does not write, which it does.
+/// [`CurtainError::Malformed`] only if a member does not write, which it does;
+/// [`CurtainError::OutOfRange`] for a wall's parts beyond a length, which a laid-out wall's never
+/// are.
 pub fn with_corners(
     me: &Meeting<'_>,
     others: &[Meeting<'_>],
 ) -> Result<(Recipe, BTreeSet<String>), CurtainError> {
+    let (mut recipe, read, mut corners) = corners_of(me, others)?;
+    for end in [End::Start, End::End] {
+        let Some(corner) = corners.at(end).cloned() else {
+            continue;
+        };
+        let Some(other) = others.iter().find(|o| o.id == corner.with.as_str()) else {
+            continue;
+        };
+        let overlap = overlap_at(me, end, &corner, other)?;
+        corners.set(end, Corner { overlap, ..corner });
+    }
+    write(&mut recipe, &corners)?;
+    Ok((recipe, read))
+}
+
+/// `recipe` with `corners` written into [`CORNERS_ARG`]; as it is for none.
+fn write(recipe: &mut Recipe, corners: &Corners) -> Result<(), CurtainError> {
+    if let Some(arg) = corners.to_json()? {
+        recipe.args.insert(CORNERS_ARG.to_owned(), arg);
+    }
+    Ok(())
+}
+
+/// `me`'s filled recipe with any corners it was handed dropped (and a member's profile it does
+/// not own copied in), the IDs of `others` that end where it ends, and its corners among them, as
+/// the module header says, before any part of it is asked against the other wall's.
+fn corners_of(
+    me: &Meeting<'_>,
+    others: &[Meeting<'_>],
+) -> Result<(Recipe, BTreeSet<String>, Corners), CurtainError> {
     let mut recipe = me.recipe.clone();
     recipe.args.remove(CORNERS_ARG);
     let mut read = BTreeSet::new();
     let Some(mine) = Read::of(*me) else {
-        return Ok((recipe, read));
+        return Ok((recipe, read, Corners::default()));
     };
     let others: Vec<Read<'_>> = others
         .iter()
@@ -513,13 +651,78 @@ pub fn with_corners(
                 toward,
                 owner,
                 member,
+                overlap: None,
             },
         );
     }
-    if let Some(arg) = corners.to_json()? {
-        recipe.args.insert(CORNERS_ARG.to_owned(), arg);
-    }
-    Ok((recipe, read))
+    Ok((recipe, read, corners))
+}
+
+/// `wall` laid out with its corner with `with` alone: its length and its parts, each a prism in
+/// its frame; none where it does not lay out.
+fn laid_alone(
+    wall: &Meeting<'_>,
+    with: &Meeting<'_>,
+) -> Result<Option<(Length, Vec<(Piece, Prism)>)>, CurtainError> {
+    let (mut recipe, _, corners) = corners_of(wall, std::slice::from_ref(with))?;
+    write(&mut recipe, &corners)?;
+    let Ok(filled) = Filled::of(&recipe) else {
+        return Ok(None);
+    };
+    let Ok(grid) = filled.curtain.grid() else {
+        return Ok(None);
+    };
+    let pieces = grid
+        .pieces()?
+        .into_iter()
+        .map(|(piece, solid)| Ok((piece, Prism::of(&solid)?)))
+        .collect::<Result<_, CurtainError>>()?;
+    Ok(Some((filled.curtain.length(), pieces)))
+}
+
+/// The parts of `me` and `other` that share some room at `me`'s `corner` at its `end`, as the
+/// module header says; none where none do, or where either does not lay out (its own refusal
+/// says why).
+fn overlap_at(
+    me: &Meeting<'_>,
+    end: End,
+    corner: &Corner,
+    other: &Meeting<'_>,
+) -> Result<Option<Overlap>, CurtainError> {
+    let (Some((length, mine)), Some((their_length, theirs))) =
+        (laid_alone(me, other)?, laid_alone(other, me)?)
+    else {
+        return Ok(None);
+    };
+    // The other's frame onto this one's: its point (u, v, z) is (here - k v, k (u - there), z),
+    // `here` and `there` where the two walls' corners are along each, `k` plus where the other
+    // runs from its start toward this wall's exterior or from its end toward its interior.
+    let here = match end {
+        End::Start => ZERO,
+        End::End => length,
+    };
+    let there = match corner.at {
+        End::Start => ZERO,
+        End::End => their_length,
+    };
+    let k = corner.toward.sign().opposite().times(corner.at.sign());
+    let to = |[u, v, z]: Point| -> Result<Point, CurtainError> {
+        Ok([
+            difference(here, signed(k, v)?)?,
+            signed(k, difference(u, there)?)?,
+            z,
+        ])
+    };
+    let axes = |axis: Axis| match axis {
+        Axis::Along => Axis::Across,
+        Axis::Across => Axis::Along,
+        Axis::Up => Axis::Up,
+    };
+    let theirs = theirs
+        .into_iter()
+        .map(|(piece, prism)| Ok((piece, prism.moved(axes, to)?)))
+        .collect::<Result<Vec<_>, CurtainError>>()?;
+    Ok(overlap::first_shared(&mine, &theirs)?.map(|(&part, &other)| Overlap { part, other }))
 }
 
 /// `recipe` handed the text of the profile `id` that `from` was handed (construct-profiles'
