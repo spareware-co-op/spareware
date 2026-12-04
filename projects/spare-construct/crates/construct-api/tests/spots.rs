@@ -206,6 +206,28 @@ impl Stack {
             .1
     }
 
+    /// Writes `record` over its piece behind the commands' back, as an older writer might have
+    /// left it: its row under its own hash, and the piece's pointer to it.
+    async fn put_record(&self, record: &Element) {
+        let bytes = to_row(record).unwrap();
+        let hash = i(&kit_ops::sha256_hex(&bytes));
+        let mut txn = self.store.begin().await.unwrap();
+        let row = kit_store::Place::Record {
+            project: i("p"),
+            hash: hash.clone(),
+        };
+        txn.put(row.key(), bytes).await.unwrap();
+        let pointer = kit_store::Place::Piece {
+            project: i("p"),
+            document: i(DOCUMENT),
+            piece: record.id.clone(),
+        };
+        txn.put(pointer.key(), to_row(&hash.as_str()).unwrap())
+            .await
+            .unwrap();
+        txn.commit().await.unwrap();
+    }
+
     async fn exists(&self, id: &str) -> bool {
         let mut snapshot = self.store.snapshot().await.unwrap();
         let pointer = kit_store::Place::Piece {
@@ -483,6 +505,46 @@ async fn a_spot_elevation_reads_a_flat_a_sloped_and_a_shape_edited_floor() {
         .await
         .unwrap();
     assert_eq!(stack.text("V-1", "SE-2").await, one("+2685 mm"));
+}
+
+/// A floor lifted by its placement (`element.move` with a z) is drawn that much higher (its body
+/// stands at its placement's z and its base), and its spots read it there: the flat floor on First
+/// (2700 mm) lifted 300 mm reads +3000 mm, in the plan and where a section stands its spot; let
+/// down again, +2700 mm.
+#[tokio::test]
+async fn a_spot_reads_its_host_where_its_placement_lifts_it() {
+    let stack = Stack::new().await;
+    stack.edit("floor.defaults", json!({})).await.unwrap();
+    let floor = json!({ "element": "F-1", "type": SCREED, "level": "L-1",
+        "boundary": rectangle(4000, 3000) });
+    stack.edit("floor.create", floor).await.unwrap();
+    stack
+        .edit(
+            "spot.create",
+            elevation("SE-1", "V-1", "F-1", "3 m", "1 m", None),
+        )
+        .await
+        .unwrap();
+    assert_eq!(stack.text("V-1", "SE-1").await, one("+2700 mm"));
+    let at = stack.record("F-1").await.placement;
+    let lifted = json!({ "element": "F-1",
+        "placement": { "x": at.x, "y": at.y, "z": at.z + 300 } });
+    stack.edit("element.move", lifted).await.unwrap();
+    assert_eq!(stack.text("V-1", "SE-1").await, one("+3000 mm"));
+    // The section along y = -1 m looks along +y: 1 m across it, the floor's edge is at (1 m, 0).
+    stack
+        .edit(
+            "spot.create",
+            across("SE-s", "elevation", "V-s", "F-1", "1 m"),
+        )
+        .await
+        .unwrap();
+    let cut = stack.spot("V-s", "SE-s").await;
+    assert_eq!(cut.place.unwrap().y, stored(mm(3000)));
+    assert_eq!(cut.text, one("+3000 mm"));
+    let down = json!({ "element": "F-1", "placement": { "x": at.x, "y": at.y, "z": at.z } });
+    stack.edit("element.move", down).await.unwrap();
+    assert_eq!(stack.text("V-1", "SE-1").await, one("+2700 mm"));
 }
 
 /// The stair's treads and landing, read from the datum, from First and from the mezzanine; the
@@ -1053,6 +1115,52 @@ async fn what_a_spot_cannot_read_is_listed_as_a_warning_by_name() {
     );
 }
 
+/// The spot dimensions category, as a view's categories show it.
+const SPOT_DIMENSIONS: u32 = 5400;
+
+/// A view that hides the spot dimensions category draws none of its spot elevations or spot
+/// coordinates, as it draws none of its spot slopes; another view's are its own; shown again, they
+/// are listed again.
+#[tokio::test]
+async fn a_view_that_hides_spot_dimensions_lists_no_spots() {
+    let stack = Stack::new().await;
+    with_stair(&stack).await;
+    stack
+        .edit(
+            "spot.create",
+            elevation("SE-1", "V-g", "S-1", "140", "500", None),
+        )
+        .await
+        .unwrap();
+    let coordinate = json!({ "spot": "SC-1", "kind": "coordinate", "view": "V-g", "host": "S-1",
+        "at": p("400", "500") });
+    stack.edit("spot.create", coordinate).await.unwrap();
+    stack
+        .edit(
+            "spot.create",
+            across("SE-s", "elevation", "V-s", "S-1", "140 mm"),
+        )
+        .await
+        .unwrap();
+    let all = stack.listing("V-g").await;
+    assert!(all.shown);
+    assert_eq!(all.spots.len(), 2);
+    let hide = json!({ "view": "V-g", "category": SPOT_DIMENSIONS, "shown": false });
+    stack.edit("view.categories.set", hide).await.unwrap();
+    let hidden = stack.listing("V-g").await;
+    assert!(!hidden.shown);
+    assert_eq!(hidden.spots, Vec::new());
+    assert_eq!(hidden.refusal, None);
+    let section = stack.listing("V-s").await;
+    assert!(section.shown);
+    assert_eq!(section.spots.len(), 1);
+    let show = json!({ "view": "V-g", "category": SPOT_DIMENSIONS, "shown": true });
+    stack.edit("view.categories.set", show).await.unwrap();
+    let again = stack.listing("V-g").await;
+    assert!(again.shown);
+    assert_eq!(again, all);
+}
+
 /// The generic element commands do not go behind the spot commands, nor do the modify commands
 /// move a spot as if it were a part of the building.
 #[tokio::test]
@@ -1254,6 +1362,93 @@ async fn an_undo_may_not_turn_a_view_back_to_one_that_cannot_hold_its_spot() {
         "{refused}"
     );
     assert!(stack.exists("SE-x").await);
+}
+
+/// A `view.set` that would turn a section holding spots off the grid's axes, where it could not
+/// hold them, is refused naming them, and the section keeps its line; one that keeps it along an
+/// axis is made, and so is any turn of a section with no spots. An undo of something else after it
+/// is not turned back.
+#[tokio::test]
+async fn a_view_set_may_not_leave_a_view_unable_to_hold_its_spots() {
+    let stack = Stack::new().await;
+    with_stair(&stack).await;
+    stack
+        .edit(
+            "spot.create",
+            across("SE-s", "elevation", "V-s", "S-1", "140 mm"),
+        )
+        .await
+        .unwrap();
+    stack
+        .edit(
+            "spot.create",
+            across("SC-s", "coordinate", "V-s", "S-1", "1 m"),
+        )
+        .await
+        .unwrap();
+    let line = stack.record("V-s").await;
+    let slanted = json!({ "view": "V-s", "to": { "x": "8 m", "y": "1 m" } });
+    assert_eq!(
+        stack.edit("view.set", slanted).await.unwrap_err(),
+        "The view V-s holds the spots SC-s, SE-s, which it could not hold after this: This \
+         section's line does not run along a grid axis, and only a view along one is drawn yet: \
+         it takes no spot. Delete them with spot.delete first."
+    );
+    assert_eq!(stack.record("V-s").await, line);
+    assert_eq!(stack.listing("V-s").await.spots.len(), 2);
+    // Longer along x: still along an axis, so made.
+    let longer = json!({ "view": "V-s", "to": { "x": "9 m", "y": "-1 m" } });
+    stack.edit("view.set", longer).await.unwrap();
+    assert_eq!(stack.listing("V-s").await.spots.len(), 2);
+    // V-n holds no spot: it may turn.
+    let turned = json!({ "view": "V-n", "to": { "x": "8 m", "y": "4 m" } });
+    stack.edit("view.set", turned).await.unwrap();
+    // A level made and undone: nothing of the spots stands in its way.
+    let level = json!({ "level": "L-z", "name": "Roof", "elevation": "6 m" });
+    stack.edit("level.create", level).await.unwrap();
+    assert!(stack.exists("L-z").await);
+    stack.edit("edit.undo", json!({})).await.unwrap();
+    assert!(!stack.exists("L-z").await);
+}
+
+/// An undo answers for the spots it touches only. A spot left in a view that cannot hold it (its
+/// view's record written off the grid's axes behind the commands' back, as an older writer might
+/// have left it) does not turn back an undo of anything else; an undo that writes that spot back
+/// is still turned back.
+#[tokio::test]
+async fn an_undo_answers_for_the_spots_it_touches_only() {
+    let stack = Stack::new().await;
+    with_stair(&stack).await;
+    stack
+        .edit(
+            "spot.create",
+            across("SE-s", "elevation", "V-s", "S-1", "140 mm"),
+        )
+        .await
+        .unwrap();
+    let mut slanted = stack.record("V-s").await;
+    slanted
+        .props
+        .insert("@view.line.y1".to_owned(), stored(mm(1000)));
+    stack.put_record(&slanted).await;
+    assert!(stack.listing("V-s").await.refusal.is_some());
+    // Anna's level, made and undone: the undo takes away a piece that is no spot's.
+    let level = json!({ "level": "L-z", "name": "Roof", "elevation": "6 m" });
+    stack.edit("level.create", level).await.unwrap();
+    stack.edit("edit.undo", json!({})).await.unwrap();
+    assert!(!stack.exists("L-z").await);
+    // Her spot deleted and undone: the undo would write it back into the slanted section.
+    stack
+        .edit("spot.delete", json!({ "spot": "SE-s" }))
+        .await
+        .unwrap();
+    let refused = stack.edit("edit.undo", json!({})).await.unwrap_err();
+    assert!(refused.starts_with(CANNOT), "{refused}");
+    assert!(
+        refused.contains("the spot SE-s would be left in a view that cannot hold it"),
+        "{refused}"
+    );
+    assert!(!stack.exists("SE-s").await);
 }
 
 #[tokio::test]

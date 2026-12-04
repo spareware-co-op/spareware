@@ -19,9 +19,11 @@ import { mmOf, typedPoint } from './detail.js';
 // coordinate shows that point's north and east, from the document's survey point. What it shows is
 // never stored and never worked out here: the server works it out each time the view's spots are
 // asked for (`GET .../views/<view>/spots`), from the host, the level and the survey point as the
-// log's head has them, so a spot follows its host when that changes. Where there is nothing true to
-// show (the host or the level was deleted, the point is no longer over the host) the server says why,
-// by name, and this page writes that instead of a value.
+// log's head has them, so a spot follows its host when that changes. Where something cannot be read
+// (the host or the level was deleted, the point is no longer over the host) the server says so, by
+// name, and this page writes every warning a spot has beside its mark and in its palette: a spot
+// elevation then has no value, and a spot coordinate keeps its north and east, which its point still
+// gives. A view that hides the spot dimensions category is listed with no spots, so none is drawn.
 //
 // In a plan, the tool in hand places a spot where a floor, a roof or a stair is clicked. In a section
 // or an elevation opened in the plan pane, the Annotate tab's buttons arm a spot instead (choosing a
@@ -133,7 +135,7 @@ function drawnAt(spot) {
   return viewing() ? [x, -y] : [x, y];
 }
 
-/** One spot: its mark, the server's words beside it (or why it has none), a disc to pick it by, a halo when picked. */
+/** One spot: its mark, the server's words beside it and every warning under them, a disc to pick it by, a halo when picked. */
 function spotSvg(spot, s) {
   const at = drawnAt(spot);
   if (!at) return '';
@@ -146,10 +148,10 @@ function spotSvg(spot, s) {
   } else {
     g = L([x - r, y], [x + r, y], 'ln ap') + L([x, y - r], [x, y + r], 'ln ap') + `<circle class="ln ap" fill="none" cx="${n0(x)}" cy="${n0(y)}" r="${n0(r * 0.6)}"/>`;
   }
-  const lines = spot.text.length ? spot.text : [`! ${spot.warnings[0]?.words ?? 'Nothing to show.'}`];
-  const look = spot.text.length ? 'dimt' : 'dimt bad';
-  const words = spot.text.length ? 'value' : 'warning';
-  lines.forEach((line, i) => {
+  const lines = spot.text.map((line) => [line, 'dimt', 'value']);
+  for (const warning of spot.warnings) lines.push([`! ${warning.words}`, 'dimt bad', 'warning']);
+  if (!lines.length) lines.push(['! Nothing to show.', 'dimt bad', 'warning']);
+  lines.forEach(([line, look, words], i) => {
     g += TX(x + 1.4 * r, y - 1.8 * r + i * 300 * s, s, esc(line), look, 220, 'start', ` data-spot-words="${words}"`);
   });
   // Picked by with the select tool only: with a tool in hand, a click near a spot still reaches the host under it.
@@ -332,11 +334,12 @@ function propertiesHtml(spot) {
     const input = (axis) => `<input class="inp" size="9" data-chg="spotat" data-key="spot-at:${axis}" value="${esc(typedLength(spot.at[axis]))}" aria-label="Point ${axis}"${off}>`;
     html += prow('Point', `x ${input('x')} y ${input('y')}`);
   }
+  const why = `<ul class="pad" data-spot-warnings>${spot.warnings.map((w) => `<li class="note bad small" data-warning="${esc(w.kind)}">${esc(w.words)}</li>`).join('')}</ul>`;
   if (spot.text.length) {
     html += prow('Shows', spot.text.map((line) => `<div data-spot-text>${esc(line)}</div>`).join(''), spot.exact ? '' : 'The nearest step to the true value.');
+    if (spot.warnings.length) html += prow('Warnings', why);
   } else {
-    const why = spot.warnings.map((w) => `<li class="note bad small" data-warning="${esc(w.kind)}">${esc(w.words)}</li>`).join('');
-    html += prow('Shows', `<ul class="pad" data-spot-warnings>${why}</ul>`);
+    html += prow('Shows', why);
   }
   html += `${prow('Claimed by', claim ? esc(claim.name) : 'Nobody')}</table>`;
   if (canEdit()) html += '<p class="pad small faint">Delete removes it.</p>';

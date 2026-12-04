@@ -13299,7 +13299,9 @@ console.log('\n   Spot levels and coordinates');
 // typed point, and a point off the floor is refused in the server's words. She deletes the floor:
 // both pages say, in the server's words, that the spot has no host, and her undo brings the value
 // back. With the Spot Coordinate tool she clicks the floor: north and east read from the model's
-// origin until she sets the survey point in the tool's options, and then from it. She makes a
+// origin until she sets the survey point in the tool's options, and then from it. With the floor
+// deleted again the coordinate keeps its north and east, and both pages and her palette write the
+// server's warning with them; her undo puts the floor back. She makes a
 // section across the floor and both pages open it: with the spot elevation armed from the Annotate
 // tab she places one by the floor and a place across the drawing, the server stands it on the
 // floor's top behind that place, and both pages draw it (on a server with the geometry kernel, on
@@ -13466,6 +13468,32 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
 }
 await shot(ben, 'ben-spot-coordinate');
 await slLeave(anna);
+
+// The floor deleted again, now that a spot coordinate stands on it too: the coordinate keeps its
+// north and east, which its point in plan still gives, and both pages write the server's warning
+// under them beside its mark, as Anna's palette does when she picks it. Her undo puts the floor back.
+await anna.evaluate(() => window.spare.edit('element.delete', { element: 'F-sl' }));
+await slHeld(ben, '(l) => l.spots.every((s) => s.warnings.length === 1)');
+const slOrphan = (await slListed(slPlan)).spots.find((s) => s.kind === 'coordinate');
+check(
+  slOrphan.text.join() === slSurveyed && slOrphan.warnings[0].kind === 'spot.host_missing',
+  `with its floor deleted, the server keeps the coordinate's north and east and gives the warning: ${slOrphan.warnings[0].words}`,
+);
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  await page.waitForSelector(`#pv-canvas g.spot-mark[data-spot="${slOrphan.id}"] text[data-spot-words="warning"]`);
+  check((await slWords(page, slOrphan.id)).join() === `${slSurveyed},! ${slOrphan.warnings[0].words}`, `${name}'s plan writes the coordinate's north and east and, under them, the server's warning`);
+}
+await anna.evaluate((id) => select(id), slOrphan.id);
+await anna.waitForSelector(`#pv-side [data-spot="${slOrphan.id}"] [data-spot-warnings] [data-warning="spot.host_missing"]`);
+const slPicked = anna.locator(`#pv-side [data-spot="${slOrphan.id}"]`);
+check(
+  (await slPicked.locator('[data-spot-text]').allTextContents()).join() === slSurveyed && (await slPicked.locator('[data-spot-warnings] li').allTextContents()).join() === slOrphan.warnings[0].words,
+  "Anna's palette for the picked coordinate shows its north and east and the server's warning",
+);
+await anna.evaluate(() => select(null));
+await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
+await slHeld(ben, '(l) => l.spots.every((s) => s.warnings.length === 0)');
+pass("Anna's undo puts the floor back, and both pages show the spots' values with no warning");
 
 // A section across the floor, along the plan's x: both pages open it. Looking left of its line it
 // looks along +y, so its drawing's x is the model's x.

@@ -1395,6 +1395,15 @@ fn changed_by(args: &Args, view: View) -> Result<View, String> {
     Ok(view)
 }
 
+/// The view `view` as a `view.set` with the arguments `args` would leave it, or the command's own
+/// refusal: what another tool's guard reads to see a view before this command changes it (the spot
+/// tool's, which keeps a view that holds spots able to hold them).
+pub(crate) fn as_set(args: &serde_json::Value, view: View) -> Result<View, String> {
+    let args: Args =
+        serde_json::from_value(args.clone()).map_err(|e| format!("That edit isn't valid: {e}"))?;
+    changed_by(&args, view)
+}
+
 async fn set<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
     let (world, hash, view) = match subject(run, args.view.clone()).await? {
         Ok(found) => found,

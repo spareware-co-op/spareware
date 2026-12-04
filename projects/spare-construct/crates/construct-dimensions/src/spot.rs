@@ -8,12 +8,16 @@
 //! ([`crate::SurveyPoint`]). So a spot follows its host when the host is raised, sloped or
 //! reshaped, its level when the level moves, and the survey point when that moves, and is never
 //! out of date. A host that is gone, a point over no part of it or a level that is gone gives a
-//! [`Warning`] naming it and no value: never a wrong number.
+//! [`Warning`] naming it: an elevation then has no value, never a wrong number; a coordinate keeps
+//! its north and east, which its point in plan still gives truly, and carries the warning.
 //!
 //! - An elevation is the height of the host's top over the point, above the project's zero (the
 //!   project datum, the zero every level's elevation is measured from) or above a level, as the
-//!   spot says: `+3150 mm`, `-200 mm`, `0 mm`. It is exact when the top is a whole number of steps
-//!   high there; else the nearest step, a half up, and said so.
+//!   spot says: `+3150 mm`, `-200 mm`, `0 mm`. Its words are the exact height rounded once, to the
+//!   places the person's units show, a half to the even one (construct-params' rule for every
+//!   shown value), and carry the sign of the number shown: a height that rounds to nothing shows
+//!   `0 mm` from either side. Where it stands in a section is the nearest step to the height, a
+//!   half up ([`Height`]), and the reading says whether that step is the true height.
 //! - A coordinate is the point's north and east from the survey point (`N 1000 mm`, `E 2000 mm`),
 //!   and the height of the host's top there, which places it in a section or an elevation.
 
@@ -32,8 +36,10 @@ use construct_categories::SPOT_DIMENSIONS;
 use construct_grids::{LIMIT, Point};
 use construct_model::element::{Element, Placement};
 use construct_model::geometry::Recipe;
-use construct_params::{Length, Units, Value};
+use construct_params::{Kind, Length, Units, Value};
 use kit_core::Id;
+use num_bigint::{BigInt, Sign};
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 /// The `kind` of a spot elevation's record, and its recipe's operation.
@@ -417,13 +423,15 @@ impl Spot {
     }
 }
 
-/// A height read off a face: the nearest step to it, and whether that is the true height.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A height read off a face: the nearest step to it, whether that is the true height, and the true
+/// height itself, which an elevation's words are rounded from.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Height {
     /// The nearest step to it, a half up.
     pub length: Length,
     /// Whether it is that step exactly.
     pub exact: bool,
+    value: Frac,
 }
 
 impl Height {
@@ -431,12 +439,60 @@ impl Height {
         Some(Self {
             length: Length::from_steps(nearest(value)?),
             exact: value.is_integer(),
+            value: value.clone(),
         })
+    }
+
+    /// The length its words show in `units`: the true height rounded once, from its exact value,
+    /// to the places the units show a length to, a half to the even one (construct-params' rule
+    /// for every shown value). Every value a unit shows at its places is a whole number of steps
+    /// (construct-params' `Unit::max_places`), so [`display`] shows this length as it is and
+    /// rounds nothing again, and its sign is the sign of the words.
+    ///
+    /// # Errors
+    /// [`DimensionError::Unshowable`] for units that show no length, or a value that does not fit.
+    fn shown_in(&self, units: &Units) -> Result<Length, DimensionError> {
+        let unshowable =
+            |why: &str| DimensionError::Unshowable(format!("A height cannot be shown: {why}."));
+        let format = units
+            .format(Kind::Length)
+            .ok_or_else(|| unshowable("the units show no length"))?;
+        let (per, over) = format
+            .unit
+            .factor()
+            .ok_or_else(|| unshowable("its unit is not a length's"))?;
+        let (per, over) = (BigInt::from(per), BigInt::from(over));
+        // One unit is `per / over` steps, neither of them zero for a length's unit (anything else
+        // is refused here, not divided by); one place of the number shown is a tenth of that for
+        // each place.
+        if (&per * &over).sign() != Sign::Plus {
+            return Err(unshowable("its unit is not a length's"));
+        }
+        let place = Frac::new(per, over * BigInt::from(10).pow(u32::from(format.places)));
+        let steps = Frac::from_integer(nearest_even(&(&self.value / &place))) * place;
+        if !steps.is_integer() {
+            return Err(unshowable("its unit's places are finer than a step"));
+        }
+        i64::try_from(&steps.to_integer())
+            .map(Length::from_steps)
+            .map_err(|_| unshowable("it does not fit a length"))
     }
 }
 
+/// `value` to the nearest whole number, a half to the even one.
+fn nearest_even(value: &Frac) -> BigInt {
+    let down = value.floor().to_integer();
+    let rest = value - Frac::from_integer(down.clone());
+    let up = match rest.cmp(&Frac::new(BigInt::from(1), BigInt::from(2))) {
+        Ordering::Less => false,
+        Ordering::Greater => true,
+        Ordering::Equal => &down % BigInt::from(2) != BigInt::from(0),
+    };
+    if up { down + 1 } else { down }
+}
+
 /// What a spot shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Shown {
     /// An elevation: the height above its base.
     Elevation(Height),
@@ -450,10 +506,13 @@ pub struct Reading {
     /// The height of its host's top over its point, above the project's zero: where it sits in a
     /// section or an elevation. `None` when there is no host there to read.
     pub height: Option<Height>,
-    /// What it shows; `None` when something it needs is not there (the warnings say what).
+    /// What it shows; `None` when something it needs is not there (the warnings say what). A
+    /// coordinate needs only its point and the survey point, so it keeps its north and east when
+    /// its host is gone or no longer under it.
     pub value: Option<Shown>,
-    /// Why something has no value, each naming the spot and what is missing (its elements: the
-    /// spot, then the host or the level).
+    /// What it cannot read, each naming the spot and what is missing (its elements: the spot, then
+    /// the host or the level): an elevation then has no value; a coordinate keeps its north and
+    /// east and carries the warning.
     pub warnings: Vec<Warning>,
 }
 
@@ -476,8 +535,10 @@ impl Reading {
         });
     }
 
-    /// The words it shows, in the person's units: an elevation as `+3150 mm` (a sign before every
-    /// height but zero), a coordinate as `N 1000 mm` and `E 2000 mm`. Empty when it has no value.
+    /// The words it shows, in the person's units: an elevation as `+3150 mm`, its true height
+    /// rounded once to the units' places, with a sign before every number shown but zero (so a
+    /// height that rounds to nothing shows `0 mm` from either side); a coordinate as `N 1000 mm`
+    /// and `E 2000 mm`. Empty when it has no value.
     ///
     /// # Errors
     /// [`DimensionError::Unshowable`] for a value the units cannot show.
@@ -485,12 +546,12 @@ impl Reading {
         Ok(match &self.value {
             None => Vec::new(),
             Some(Shown::Elevation(height)) => {
-                let steps = height.length.steps();
-                let shown = display(height.length, units)?;
-                vec![if steps > 0 {
-                    format!("+{shown}")
+                let shown = height.shown_in(units)?;
+                let words = display(shown, units)?;
+                vec![if shown.steps() > 0 {
+                    format!("+{words}")
                 } else {
-                    shown
+                    words
                 }]
             }
             Some(Shown::Coordinates(found)) => vec![

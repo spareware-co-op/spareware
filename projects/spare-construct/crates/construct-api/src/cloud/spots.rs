@@ -9,8 +9,11 @@
 //! ([`construct_dimensions::Spot`]): its view, its host (a floor, a roof or a stair), its point in
 //! plan and, for an elevation, the level it is read from. What it reads is never stored:
 //! [`listing`] works it out from the host's top face, the level and the survey point at the log's
-//! head, every time it is asked. A host or a level that was deleted, or a point no longer over
-//! the host, is reported by name as a warning and the spot shows no value.
+//! head, every time it is asked. The host's top stands where the drawing puts its body: its base's
+//! height and its placement's own lift. A host or a level that was deleted, or a point no longer
+//! over the host, is reported by name as a warning: an elevation then shows no value; a coordinate
+//! keeps its north and east, which its point in plan still gives truly, and carries the warning. A
+//! view that hides the spot dimensions category lists none, as it draws no spot slope.
 //!
 //! | Command | Arguments | What it writes |
 //! | --- | --- | --- |
@@ -34,24 +37,29 @@
 //! cannot be read now (with the reason); a point over no part of the host, or no part of it along
 //! the view's way from `across`, or `across` beyond the ends of the view's line; an `at` in a
 //! section or an `across` in a plan; a level that is not there; a level for a spot coordinate;
-//! deleting a view that holds spots ([`held_refusal`]). An undo that would leave a spot in a view
-//! that is not there or cannot hold one is turned back ([`undo_rules`]).
+//! deleting a view that holds spots ([`held_refusal`]), and a `view.set` that would leave a view
+//! unable to hold the spots it holds, naming them. An undo that would leave a spot it touched (one
+//! it wrote, or one in a view it wrote or took away) in a view that is not there or cannot hold one
+//! is turned back ([`undo_rules`]).
 //!
 //! The generic commands do not go behind these ([`generic_rules`]): `element.create` of a spot or
 //! the survey point and `element.set`, `element.move` or `element.delete` of one are refused,
 //! naming the command to use. Deleting a host or a level a spot reads is not refused: the spot
 //! says so.
 //!
-//! Not here, with their places kept: a spot on the site's toposolid (job 14.16, when the site has
-//! one: one more arm of [`top_of`]); the vertical datum NZVD2016 a spot elevation will also read
-//! from (CON-A2-F3-P4: the survey point's height on it); a spot that moves with its host (a spot
-//! keeps its point in plan; a host moved from under it is reported); spot dimension styles (the
-//! value is shown in the project's units); the spots' warnings in the project's warnings view
-//! (they are in the listing).
+//! Not here, with their places kept: a spot on the site (job 14.16, when the site has a host to
+//! stand on: one more arm of [`top_of`]); the project base point (a coordinate reads from the
+//! survey point only); the vertical datum NZVD2016 a spot elevation will also read from
+//! (CON-A2-F3-P4: the survey point's height on it); a spot that moves with its host (a spot keeps
+//! its point in plan; a host moved from under it is reported); spot dimension styles (the value is
+//! shown in the project's units); schedule fields for spots; the spots' warnings in the project's
+//! warnings view (they are in the listing); and, in a section, the mark checked against the cut of
+//! its floor (a section's drawing does not draw floors yet).
 
 use crate::cloud::elements::{ElementTool, write_record};
 use crate::cloud::tool::Tool;
-use crate::cloud::views::ViewTool;
+use crate::cloud::views::{self, ViewTool, as_set, look_in};
+use construct_categories::SPOT_DIMENSIONS;
 use construct_dimensions::{
     Base, DimensionError, Heading, Heights, Patch, Reading, SURVEY_KIND, Spot, SpotKind, Spots,
     SurveyPoint, Top, is_spot_record, survey_id,
@@ -65,7 +73,7 @@ use construct_regen::parameters::{self as records, At};
 use construct_roofs::{is_roof, layers_of, roof_of, shape as roof_shape};
 use construct_slabs::{Ring, is_floor, shape_of};
 use construct_stairs::{Solid, is_stair, shape as stair_shape};
-use construct_views::{CutLine, Side, Views};
+use construct_views::{CutLine, Edge, Side, View, Views};
 use kit_core::Id;
 use kit_ops::{Change, Claim, Edit};
 use kit_store::{Place, Reader, StoreError, Txn, read_row, to_row};
@@ -278,14 +286,20 @@ fn frame_of(views: &Views, view: &Id) -> Result<Frame, String> {
     let Some(found) = views.get(view) else {
         return Err(format!("There is no view {view} in this model."));
     };
-    let kind = found.kind();
+    frame_in(found)
+}
+
+/// How `view` places a spot, or why it cannot hold one.
+fn frame_in(view: &View) -> Result<Frame, String> {
+    let kind = view.kind();
     if kind.plan().is_some() {
         return Ok(Frame::Plan);
     }
     match kind.cut_line() {
         Some(line) => cut_frame(kind.key(), line),
         None => Err(format!(
-            "The view {view} is a {}: a spot is placed in a plan, a section or an elevation.",
+            "The view {} is a {}: a spot is placed in a plan, a section or an elevation.",
+            view.id(),
             kind.key()
         )),
     }
@@ -622,6 +636,14 @@ pub async fn top_of<R: Reader>(
             "{host} stands on no level, so the height of its top is not known."
         )));
     };
+    // Its frame stands where the drawing puts its body: its base's height and its placement's
+    // own lift (the server's `to_draw`, whole millimetres, as the regenerator's joins read a wall).
+    let lifted = Length::checked_from_mm(record.placement.z).and_then(|z| base.checked_add(z));
+    let Some(base) = lifted else {
+        return Ok(Err(format!(
+            "{host} cannot be read now: it stands too high."
+        )));
+    };
     Ok(Ok(Top::new(base, patches)))
 }
 
@@ -828,7 +850,8 @@ pub struct SpotView {
     pub text: Vec<String>,
     /// Whether what it shows is the true value (else the nearest step to it).
     pub exact: bool,
-    /// Why it has no value, each by name.
+    /// What it cannot read, each by name: an elevation then has no value; a coordinate keeps its
+    /// north and east and carries these. A page shows them whenever there are any.
     pub warnings: Vec<WarningView>,
 }
 
@@ -843,6 +866,10 @@ pub struct SpotListing {
     pub view_kind: String,
     /// Whether the view can hold spots, else why not in words.
     pub refusal: Option<String>,
+    /// Whether the view shows the spot dimensions category, by the one rule every drawing of it
+    /// asks (its graphics rules, its hidden categories, its template): when it hides them, `spots`
+    /// is empty, as its spot slopes are not drawn either.
+    pub shown: bool,
     /// The document's survey point.
     pub survey: SurveyView,
     /// Its spots, by ID.
@@ -855,7 +882,7 @@ fn spot_view(
     frame: Frame,
     units: &Units,
 ) -> Result<SpotView, String> {
-    let height = reading.height.map(|h| h.length);
+    let height = reading.height.as_ref().map(|h| h.length);
     Ok(SpotView {
         id: spot.id().to_string(),
         kind: spot.kind().key().to_owned(),
@@ -896,12 +923,21 @@ pub async fn listing<R: Reader>(
         Ok(context) => context.units,
         Err(why) => return Ok(Err(why)),
     };
+    // The look a drawing of the view asks for the category (the server's plan asks the same for
+    // its spot slopes): one that cannot be resolved there is not drawn.
+    let drawn_here = match views::read_world(reader, project, document).await? {
+        Ok(drawn) => look_in(&drawn, view, SPOT_DIMENSIONS, Edge::Projected)
+            .is_ok_and(|look| look.style.shown),
+        Err(why) => return Ok(Err(why)),
+    };
     let frame = frame_of(&world.views, view);
     let here = world.spots.of_view(view);
     let table = Table::read(reader, project, document, here.iter().copied()).await?;
     let survey = world.spots.survey();
     let mut spots = Vec::new();
-    if let Ok(frame) = &frame {
+    if let Ok(frame) = &frame
+        && drawn_here
+    {
         let frame = *frame;
         for spot in here {
             let reading = spot.read(&table, &survey);
@@ -916,6 +952,7 @@ pub async fn listing<R: Reader>(
         view_name: shown.name().to_owned(),
         view_kind: shown.kind().key().to_owned(),
         refusal: frame.err(),
+        shown: drawn_here,
         survey: survey_view(&world.spots),
         spots,
     })))
@@ -1261,7 +1298,43 @@ struct GenericArgs {
     recipe: Option<Recipe>,
 }
 
-/// The part of `view.delete` the rule below reads.
+/// Why a `view.set` cannot be made: the view holds spots, and as the command would leave it, it
+/// could not hold them (a section's or an elevation's line turned off the grid's axes), naming
+/// them. `None` when it holds none, when it could still hold them, or when the command is the view
+/// command's own to refuse.
+///
+/// # Errors
+/// A [`StoreError`] when the store fails.
+async fn set_refusal<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    edit: &Edit,
+) -> Result<Option<String>, StoreError> {
+    let Ok(ViewArgs { view: Some(id) }) = serde_json::from_value(edit.args.clone()) else {
+        return Ok(None);
+    };
+    let Ok(world) = read_world(reader, project, &edit.target).await? else {
+        return Ok(None);
+    };
+    let held = world.spots.of_view(&id);
+    let Some(view) = world.views.get(&id).filter(|_| !held.is_empty()) else {
+        return Ok(None);
+    };
+    let Ok(after) = as_set(&edit.args, view.clone()) else {
+        return Ok(None);
+    };
+    let Err(why) = frame_in(&after) else {
+        return Ok(None);
+    };
+    let names: Vec<String> = held.iter().map(|spot| spot.id().to_string()).collect();
+    Ok(Some(format!(
+        "The view {id} holds the spots {}, which it could not hold after this: {why} Delete them \
+         with spot.delete first.",
+        names.join(", ")
+    )))
+}
+
+/// The part of `view.delete` and `view.set` the rules below read.
 #[derive(Deserialize)]
 struct ViewArgs {
     #[serde(default, with = "kit_ops::id::option")]
@@ -1274,8 +1347,9 @@ fn is_spot_kind(kind: &str) -> bool {
 
 /// The generic commands do not go behind the spot commands: `element.create` of a spot or the
 /// survey point and `element.set`, `element.move` or `element.delete` of one are refused, naming
-/// the commands to use, and `view.delete` of a view that holds spots is refused
-/// ([`held_refusal`]). Anything else is left to the command.
+/// the commands to use; `view.delete` of a view that holds spots is refused ([`held_refusal`]), and
+/// so is a `view.set` that would leave a view unable to hold the spots it holds, naming them.
+/// Anything else is left to the command.
 ///
 /// # Errors
 ///
@@ -1285,6 +1359,10 @@ pub async fn generic_rules<T: Txn>(
     project: &Id,
     edit: &Edit,
 ) -> Result<Result<(), String>, StoreError> {
+    if edit.cmd == "view.set" {
+        let refused = set_refusal(txn, project, edit).await?;
+        return Ok(refused.map_or(Ok(()), Err));
+    }
     if edit.cmd == "view.delete" {
         // A view the command cannot name is the view command's to refuse.
         let Ok(ViewArgs { view: Some(view) }) = serde_json::from_value(edit.args.clone()) else {
@@ -1323,9 +1401,10 @@ pub async fn generic_rules<T: Txn>(
     })
 }
 
-/// Whether the spots an undo wrote still stand: every record reads and every spot is in a view
-/// that is there and can hold it. The whole document is checked whenever a spot, the survey point
-/// or a view was written or taken away.
+/// Whether the spots an undo touched still stand: every record reads, and each spot it wrote and
+/// each spot in a view it wrote or took away is in a view that is there and can hold it. Spots the
+/// undo did not touch are not its to answer for, so an undo of anything else is never turned back
+/// by them.
 ///
 /// # Errors
 /// A store error; the inner error names what would not stand.
@@ -1336,18 +1415,26 @@ pub async fn undo_rules<T: Txn>(
     written: &[Element],
     deleted: &[Id],
 ) -> Result<Result<(), String>, StoreError> {
-    let touched = written
-        .iter()
-        .any(|record| is_spot_record(record) || record.kind == "view");
     // A piece taken away may be a view or a spot: its kind is not known any more.
-    if !touched && deleted.is_empty() {
+    let touched: BTreeSet<&Id> = written
+        .iter()
+        .filter(|record| is_spot_record(record) || record.kind == "view")
+        .map(|record| &record.id)
+        .chain(deleted)
+        .collect();
+    if touched.is_empty() {
         return Ok(Ok(()));
     }
     let world = match read_world(txn, project, document).await? {
         Ok(world) => world,
         Err(why) => return Ok(Err(why)),
     };
-    for spot in world.spots.all() {
+    let checked = world
+        .spots
+        .all()
+        .into_iter()
+        .filter(|spot| touched.contains(spot.id()) || touched.contains(spot.view()));
+    for spot in checked {
         if let Err(why) = frame_of(&world.views, spot.view()) {
             return Ok(Err(format!(
                 "the spot {} would be left in a view that cannot hold it: {why}",

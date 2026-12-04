@@ -19,7 +19,7 @@ use construct_dimensions::{
 };
 use construct_grids::Point;
 use construct_model::element::Element;
-use construct_params::{Angle, Length, Ratio, Units};
+use construct_params::{Angle, Format, Kind, Length, Ratio, Unit, Units};
 use kit_core::Id;
 use num_bigint::BigInt;
 use std::collections::BTreeMap;
@@ -133,8 +133,8 @@ fn elevation(host: &str, x: i32, y: i32, base: Base) -> Spot {
 }
 
 fn shown_height(reading: &Reading) -> Height {
-    match reading.value {
-        Some(Shown::Elevation(height)) => height,
+    match &reading.value {
+        Some(Shown::Elevation(height)) => height.clone(),
         other => panic!("not an elevation: {other:?}"),
     }
 }
@@ -150,13 +150,8 @@ fn a_spot_on_a_sloped_roof_reads_its_height_there_exactly() {
     // At y = 2 m the roof has risen 2000 / 4 = 500 mm above its base at 3 m: 3500 mm, exactly.
     let reading = elevation("R-1", 5000, 2000, Base::Datum).read(&table, &survey);
     assert_eq!(reading.warnings, Vec::new());
-    assert_eq!(
-        shown_height(&reading),
-        Height {
-            length: mm(3500),
-            exact: true
-        }
-    );
+    assert_eq!(shown_height(&reading).length, mm(3500));
+    assert!(shown_height(&reading).exact);
     assert_eq!(reading.height, Some(shown_height(&reading)));
     assert!(reading.exact());
     assert_eq!(reading.text(&units()).unwrap(), vec!["+3500 mm".to_owned()]);
@@ -167,13 +162,8 @@ fn a_spot_on_a_sloped_roof_reads_its_height_there_exactly() {
         .with_point(one_step)
         .unwrap();
     let reading = spot.read(&table, &survey);
-    assert_eq!(
-        shown_height(&reading),
-        Height {
-            length: mm(3000),
-            exact: false
-        }
-    );
+    assert_eq!(shown_height(&reading).length, mm(3000));
+    assert!(!shown_height(&reading).exact);
     assert!(!reading.exact());
     // Two steps in: half a step, which rounds up.
     let two_steps = Point::new(mm(5000), Length::from_steps(2));
@@ -212,7 +202,7 @@ fn an_elevation_reads_from_a_level_or_from_the_project_datum() {
     assert_eq!(shown_height(&above).length, mm(25));
     assert_eq!(above.text(&units()).unwrap(), vec!["+25 mm".to_owned()]);
     // Where it sits in a section is the same either way: 2825 mm.
-    assert_eq!(above.height.unwrap().length, mm(2825));
+    assert_eq!(above.height.as_ref().unwrap().length, mm(2825));
     // From L-1 at 0: the same as the datum.
     assert_eq!(
         shown_height(&floor(Base::Level(id("L-1")))).length,
@@ -227,6 +217,88 @@ fn an_elevation_reads_from_a_level_or_from_the_project_datum() {
     table.levels.insert(id("L-2"), mm(2825));
     let on = elevation("F-1", 1000, 1000, Base::Level(id("L-2"))).read(&table, &survey);
     assert_eq!(on.text(&units()).unwrap(), vec!["0 mm".to_owned()]);
+}
+
+/// The roof's top at `y = k` steps is 3000 mm and `k / 4` of a step (it rises a quarter of a step
+/// for each step along `y`); read from a level a whole number of steps from 3000 mm, an elevation
+/// can be put anywhere near a half millimetre (3200 steps). Each case is `(k, the level's
+/// elevation in steps, the words)`.
+fn words_on_the_roof(cases: &[(i64, i64, &str)]) {
+    let mut table = table();
+    let survey = SurveyPoint::origin();
+    for &(k, level, words) in cases {
+        table.levels.insert(id("L-x"), Length::from_steps(level));
+        let reading = elevation("R-1", 0, 0, Base::Level(id("L-x")))
+            .with_point(Point::new(mm(5000), Length::from_steps(k)))
+            .unwrap()
+            .read(&table, &survey);
+        assert_eq!(
+            reading.text(&units()).unwrap(),
+            vec![words.to_owned()],
+            "{k} {level}"
+        );
+        // Exact only where the top is a whole number of steps high.
+        assert_eq!(reading.exact(), k == 0, "{k} {level}");
+    }
+}
+
+/// A sign stands before every height shown but zero: a height that rounds to nothing shows `0 mm`
+/// from either side, and an exact half goes to the even millimetre, signed as shown.
+#[test]
+fn a_height_that_rounds_to_nothing_has_no_sign() {
+    let base = steps(3000);
+    words_on_the_roof(&[
+        // One step above the level and one below.
+        (0, base - 1, "0 mm"),
+        (0, base + 1, "0 mm"),
+        // Exactly a half, either way: to the even millimetre, 0.
+        (0, base - 3200, "0 mm"),
+        (0, base + 3200, "0 mm"),
+        // Exactly 1.5 mm and 2.5 mm: to 2.
+        (0, base - 9600, "+2 mm"),
+        (0, base + 9600, "-2 mm"),
+        (0, base - 16_000, "+2 mm"),
+    ]);
+}
+
+/// An elevation's words are its true height rounded once, to the places the units show (whole
+/// millimetres here, then metres to three places), never the nearest step rounded again.
+#[test]
+fn an_elevation_is_rounded_once_from_its_true_height() {
+    let base = steps(3000);
+    words_on_the_roof(&[
+        // 3200 1/4 steps: a quarter of a step past a half, so up. The nearest step to it is the
+        // half itself, which a second rounding would take to the even 0.
+        (1, base - 3200, "+1 mm"),
+        // 9599 3/4 steps: a quarter of a step short of 1.5 mm, so down, where the nearest step
+        // (1.5 mm) would go up to 2.
+        (3, base - 9599, "+1 mm"),
+        // -3200 1/4 steps: a quarter of a step beyond -0.5 mm, so to -1, where the nearest step
+        // (-0.5 mm) would go to 0.
+        (3, base + 3201, "-1 mm"),
+    ]);
+    let mut table = table();
+    let survey = SurveyPoint::origin();
+    // In metres to three places, one place is a millimetre: 1234.5 mm and a quarter of a step
+    // (7 900 800 1/4 steps) is 1.235 m, where the nearest step, 1234.5 mm, would go to 1.234.
+    let mut metres = units();
+    metres
+        .set(
+            Kind::Length,
+            Format {
+                unit: Unit::Metre,
+                places: 3,
+            },
+        )
+        .unwrap();
+    table
+        .levels
+        .insert(id("L-x"), Length::from_steps(base - 7_900_800));
+    let reading = elevation("R-1", 0, 0, Base::Level(id("L-x")))
+        .with_point(Point::new(mm(5000), Length::from_steps(1)))
+        .unwrap()
+        .read(&table, &survey);
+    assert_eq!(reading.text(&metres).unwrap(), vec!["+1.235 m".to_owned()]);
 }
 
 #[test]
@@ -248,7 +320,7 @@ fn a_spot_coordinate_reads_north_and_east_from_the_survey_point_as_it_moves() {
         vec!["N 1000 mm".to_owned(), "E 1500 mm".to_owned()]
     );
     // The floor's top there, for its place in a section.
-    assert_eq!(reading.height.unwrap().length, mm(2825));
+    assert_eq!(reading.height.as_ref().unwrap().length, mm(2825));
     // The survey point is put at (500, 200) in the plan, where the land is N 5 km, E 2 km: the
     // spot, 1000 east and 800 north of it, reads N 5000.8 m, E 2001 m.
     let moved = SurveyPoint::new(
@@ -386,7 +458,7 @@ fn what_cannot_be_read_is_a_warning_by_name_never_a_wrong_number() {
     // A level that is gone: no value, but the height is still known.
     let level = elevation("F-1", 1000, 1000, Base::Level(id("L-gone"))).read(&table, &survey);
     assert_eq!(level.value, None);
-    assert_eq!(level.height.unwrap().length, mm(2825));
+    assert_eq!(level.height.as_ref().unwrap().length, mm(2825));
     assert_eq!(level.warnings[0].kind, LEVEL_MISSING);
     assert_eq!(level.warnings[0].elements, vec![id("SE-1"), id("L-gone")]);
     // A gone level and an off point: both said.

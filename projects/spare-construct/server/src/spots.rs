@@ -5,9 +5,11 @@
 //!
 //! What it promises: every spot of the view, by ID, read as of the log's head from its host's top
 //! face, its level and the survey point as they are; nothing is stored but each spot's own inputs.
-//! A host or a level that is gone, or a point no longer over the host, is a warning by name and no
-//! value. A view that cannot hold spots (a drafting view, a 3D view, a section off the grid's axes)
-//! lists none and says why.
+//! A host or a level that is gone, or a point no longer over the host, is a warning by name: an
+//! elevation then has no value, and a coordinate keeps its north and east and carries the warning.
+//! A view that cannot hold spots (a drafting view, a 3D view, a section off the grid's axes)
+//! lists none and says why; a view that hides the spot dimensions category lists none, as it draws
+//! no spot slope.
 //!
 //! Behind the same sign-in and the same `model.read` right as the view's dimensions and detail
 //! items. Depends on [`crate::service`] and construct-api's spots. Not interim.
