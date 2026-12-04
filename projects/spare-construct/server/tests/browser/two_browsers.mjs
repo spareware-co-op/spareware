@@ -2648,7 +2648,49 @@ for (const page of [anna, ben]) {
 const dimLines = '#pv-canvas g.dim[data-kind="dimension"]';
 const dimText = `${dimLines} text.dimt[data-segment]`;
 const dimListing = async () => (await asAnna(`views/${dimView}/dimensions`)).dimensions;
-const dimWallsBefore = await wallsOf(anna);
+// Anna's two walls are the ones her page's two wall.draw edits name. Her page's socket is listened
+// to from here: each wall.draw it sends is noted, with what the server says of it (its
+// acknowledgement, or the words it turned it back with) and the entry it comes back as. A wait for
+// "two walls her page did not hold before" timed out once on a fast runner and said nothing of why
+// (#1530): this one waits for the walls her edits made, and a wait that times out says where each
+// stands.
+await anna.evaluate(() => {
+  const draws = new Map();
+  const sockets = [];
+  const hear = (event) => {
+    const message = JSON.parse(event.data);
+    const draw = draws.get(message.t === 'entry' ? message.entry.counter : message.counter);
+    if (!draw || (message.t === 'entry' && message.entry.client !== window.spare.client)) return;
+    if (message.t === 'ack') draw.ack = message.seq;
+    else if (message.t === 'rejected') draw.refused = message.reason;
+    else if (message.t === 'entry') {
+      draw.entry = message.entry.seq;
+      if (message.entry.failed) draw.refused = message.entry.failed;
+      draw.record = message.entry.changes.find((change) => change.piece === draw.element)?.after;
+    }
+  };
+  const send = WebSocket.prototype.send;
+  WebSocket.prototype.send = function (data) {
+    const message = JSON.parse(data);
+    if (message.t === 'op' && message.cmd === 'wall.draw') {
+      const draw = draws.get(message.counter) ?? { element: message.args.element, sent: 0 };
+      draw.sent += 1;
+      draws.set(message.counter, draw);
+    }
+    if (!sockets.includes(this)) {
+      sockets.push(this);
+      this.addEventListener('message', hear);
+    }
+    return send.call(this, data);
+  };
+  window.dimDraws = {
+    draws,
+    done: () => {
+      WebSocket.prototype.send = send;
+      for (const socket of sockets) socket.removeEventListener('message', hear);
+    },
+  };
+});
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
 await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
 for (const x of [7000, 11000]) {
@@ -2658,19 +2700,56 @@ for (const x of [7000, 11000]) {
   await anna.mouse.click(to.x, to.y);
 }
 await anna.keyboard.press('Escape');
-const dimNewWalls = (before) =>
-  [...window.spare.elements.values()]
-    .filter((p) => p.el.recipe.op === 'wall.layered' && !before.includes(p.el.id) && p.fill?.recipe?.args?.layers)
-    .map((p) => [p.el.id, Number(p.el.recipe.args.start[0].split(':').pop()) / 6400]);
-await anna.waitForFunction((before) => {
-  const found = [...window.spare.elements.values()].filter((p) => p.el.recipe.op === 'wall.layered' && !before.includes(p.el.id) && p.fill?.recipe?.args?.layers);
-  return found.length === 2;
-}, dimWallsBefore);
-await ben.waitForFunction((before) => {
-  const found = [...window.spare.elements.values()].filter((p) => p.el.recipe.op === 'wall.layered' && !before.includes(p.el.id) && p.fill?.recipe?.args?.layers);
-  return found.length === 2;
-}, dimWallsBefore);
-const [dimWallA, dimWallB] = (await anna.evaluate(dimNewWalls, dimWallsBefore)).sort((a, b) => a[1] - b[1]).map((found) => found[0]);
+// Where each of Anna's walls stands on a page whose wait timed out: on her page, what it sent and
+// heard of the wall.draw edit; on either page, whether it holds the wall, filled with its layers,
+// and what it asked the server for of it (window.spare.asking keeps each answer's status once it
+// has come, so an ask still on its way is "not answered").
+const dimStanding = (ids) => {
+  const said = (what, path) => {
+    const answers = window.spare.asking.filter((asked) => asked.path === path).map((asked) => asked.status);
+    return answers.length ? `${what} answered ${answers.join(', ')}` : `${what} not answered`;
+  };
+  const mine = Boolean(window.dimDraws);
+  const draws = mine ? [...window.dimDraws.draws.values()] : ids.map((element) => ({ element }));
+  const words = draws.map((draw) => {
+    const parts = [];
+    if (mine) {
+      parts.push(draw.sent > 1 ? `sent ${draw.sent} times` : 'sent', draw.ack ? `acknowledged as #${draw.ack}` : 'not acknowledged');
+      if (draw.refused) parts.push(`turned back: ${draw.refused}`);
+      else if (draw.entry) parts.push(`its entry #${draw.entry} came`, said('its record', `record/${draw.record}`));
+      else parts.push('no entry came');
+    }
+    const piece = window.spare.elements.get(draw.element);
+    parts.push(piece ? 'held on the page' : 'not held on the page', said('its filling', `filled/${draw.element}`));
+    if (piece) {
+      const { fill } = piece;
+      parts.push(fill?.recipe?.args?.layers ? 'filled with layers' : `not filled with layers${fill?.failed ? ` (${fill.failed.code}: ${fill.failed.message})` : ''}`);
+    }
+    return `${draw.element}: ${parts.join(', ')}`;
+  });
+  const whose = mine ? `Anna's page sent ${draws.length} wall.draw ${draws.length === 1 ? 'edit' : 'edits'}` : "Ben's page";
+  return words.length ? `${whose}: ${words.join('; ')}` : whose;
+};
+await anna
+  .waitForFunction(() => {
+    const ids = [...window.dimDraws.draws.values()].map((draw) => draw.element);
+    return ids.length === 2 && ids.every((id) => window.spare.elements.get(id)?.el.recipe.op === 'wall.layered' && Boolean(window.spare.elements.get(id).fill?.recipe?.args?.layers));
+  })
+  .catch(async (error) => {
+    throw new Error(`FAILED: Anna's page does not hold her two walls, filled with their layers (${error.message.split('\n')[0]}). ${await anna.evaluate(dimStanding, [])}`);
+  });
+const dimIds = await anna.evaluate(() => [...window.dimDraws.draws.values()].map((draw) => draw.element));
+await ben
+  .waitForFunction((ids) => ids.every((id) => window.spare.elements.get(id)?.el.recipe.op === 'wall.layered' && Boolean(window.spare.elements.get(id).fill?.recipe?.args?.layers)), dimIds)
+  .catch(async (error) => {
+    throw new Error(`FAILED: Ben's page does not hold Anna's two walls, filled with their layers (${error.message.split('\n')[0]}). ${await ben.evaluate(dimStanding, dimIds)}`);
+  });
+await anna.evaluate(() => window.dimDraws.done());
+const [dimWallA, dimWallB] = (
+  await anna.evaluate((ids) => ids.map((id) => [id, Number(window.spare.elements.get(id).el.recipe.args.start[0].split(':').pop()) / 6400]), dimIds)
+)
+  .sort((a, b) => a[1] - b[1])
+  .map((found) => found[0]);
 pass("Anna draws two vertical walls, 4000 mm apart, and both browsers have them");
 
 // The tool: picking a wall by the side nearer the click; the palette lists what is picked.
