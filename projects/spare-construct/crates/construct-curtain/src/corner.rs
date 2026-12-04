@@ -5,17 +5,20 @@
 //! The rule ([`with_corners`], pure: the regenerator hands it the curtain walls of a level):
 //!
 //! - **Meeting.** Two free curtain walls (each with its own line of some length: not embedded,
-//!   not a curtain system) meet at a corner where an end of one is exactly an end of the other. A corner member
-//!   stands there only when exactly two curtain walls end at the point, square to each other (the
-//!   two lines' directions' dot product exactly zero), standing at the same base and of the same
-//!   height; otherwise each keeps its own border and the corner is refused in words, listed with
-//!   the edits that have no place ([`crate::Grid::unused`]).
+//!   not a curtain system) meet at a corner where an end of one is exactly an end of the other.
+//!   Two that run on in a straight line (their bodies either side of the point on one line) make
+//!   no corner: each keeps its own border, the two clear of each other, and nothing is listed. A
+//!   corner member stands there only when exactly two curtain walls end at the point, square to
+//!   each other (the two lines' directions' dot product exactly zero), standing at the same base
+//!   and of the same height; otherwise each keeps its own border and the corner is refused in
+//!   words, listed with the edits that have no place ([`crate::Grid::unused`]).
 //! - **The owner.** The member is a border-vertical mullion: it stands only where at least one of
-//!   the two walls' types has one. Where one has, that wall owns the corner; where both have, the
-//!   wall whose end meets the other's start owns it (walking along the two, the first), and where
-//!   both end there or both start there, the wall of the lower ID. The member is the owner's
-//!   border-vertical mullion profile, the owner builds it, and the other leaves its own border
-//!   mullion at that end out.
+//!   the two walls' types has one. Where neither has, each runs its parts to its own end, so the
+//!   two overlap on the inside of the turn at any angle, and that is listed in words. Where one
+//!   has, that wall owns the corner; where both have, the wall whose end meets the other's start
+//!   owns it (walking along the two, the first), and where both end there or both start there,
+//!   the wall of the lower ID. The member is the owner's border-vertical mullion profile, the
+//!   owner builds it, and the other leaves its own border mullion at that end out.
 //! - **The member.** In the owner's frame its box lies across where the owner's border mullion
 //!   would (its offset and depth), and along from the far face of the other wall's band (the face
 //!   away from the owner, as the owner's offset and depth would put it on the other wall) back by
@@ -23,7 +26,10 @@
 //!   their bands share. A corner profile is turned to the corner (drawn for a member ending on its
 //!   high `u` side and turning toward low `v`: mirrored in `u` at the owner's start, in `v` where
 //!   the other wall runs toward the owner's exterior), so its outside corner is the corner's
-//!   outside; any other profile stands as it is drawn.
+//!   outside; any other profile stands as it is drawn. The member must close the corner: reach
+//!   both walls' outer faces, at least as wide as both bands are deep (its own depth). One
+//!   narrower (the 50 by 150 mm border of the default type) would leave the corner open at the
+//!   sill and head, so both walls are refused in words ([`CurtainError::CornerOpen`]).
 //! - **Meeting the member.** Each wall's panels and mullions that end at the corner end at the
 //!   nearer of the member's material (`meet`'s rule, within the member's box across) and the
 //!   mitre: the line through the member's box from the inside corner of the two walls' bands to
@@ -359,6 +365,63 @@ impl<'a> Read<'a> {
             i128::from(ey.steps()).saturating_sub(i128::from(sy.steps())),
         ]
     }
+
+    /// Which way its body lies from its `end`: along its line from its start, back along it from
+    /// its end.
+    fn body(&self, end: End) -> [i128; 2] {
+        let [x, y] = self.direction();
+        match end {
+            End::Start => [x, y],
+            End::End => [x.saturating_neg(), y.saturating_neg()],
+        }
+    }
+}
+
+/// What stands where one curtain wall's end meets another's, the two alone there.
+enum Meets {
+    /// A corner member.
+    Corner,
+    /// Nothing, and nothing is listed: a straight run.
+    Nothing,
+    /// Nothing, listed in these words.
+    Refused(String),
+}
+
+/// What stands where `other`'s `at` meets `mine`'s `end`, as the module header says. A straight
+/// run, the two bodies either side of the point on one line, is no corner: each keeps its own
+/// border, clear of the other's. With no border mullion on either, no member can stand there: each
+/// runs its parts to its own end, so the two overlap on the inside of the turn, and that is listed.
+fn meeting(mine: &Read<'_>, end: End, other: &Read<'_>, at: End) -> Meets {
+    let id = other.meeting.id;
+    let ([mx, my], [tx, ty]) = (mine.body(end), other.body(at));
+    let across = mx.saturating_mul(ty).saturating_sub(my.saturating_mul(tx));
+    let along = mx.saturating_mul(tx).saturating_add(my.saturating_mul(ty));
+    if across == 0 && along.is_negative() {
+        return Meets::Nothing;
+    }
+    if other.meeting.base != mine.meeting.base
+        || other.height.is_none()
+        || other.height != mine.height
+    {
+        return Meets::Refused(format!(
+            "it meets {id} at its {end}, standing at another base or height: a corner member \
+             stands only where two curtain walls of one base and height meet, so each keeps its \
+             own border"
+        ));
+    }
+    if mine.border.is_none() && other.border.is_none() {
+        return Meets::Refused(format!(
+            "it meets {id} at its {end}, and neither has a border-vertical mullion to stand there \
+             as a corner member: each runs to its own end, so the two overlap there"
+        ));
+    }
+    if along != 0 {
+        return Meets::Refused(format!(
+            "it meets {id} at its {end} at an angle other than a right angle: a corner member \
+             stands only where two curtain walls meet square, so each keeps its own border"
+        ));
+    }
+    Meets::Corner
 }
 
 /// `me`'s filled recipe with its corners among `others` (the curtain walls of its level, `me`
@@ -406,35 +469,21 @@ pub fn with_corners(
             continue;
         };
         let (other, at) = (*other, *at);
+        match meeting(&mine, end, other, at) {
+            Meets::Corner => {}
+            Meets::Nothing => continue,
+            Meets::Refused(words) => {
+                corners.refused.push(words);
+                continue;
+            }
+        }
         let id = other.meeting.id;
-        if other.meeting.base != mine.meeting.base
-            || other.height.is_none()
-            || other.height != mine.height
-        {
-            corners.refused.push(format!(
-                "it meets {id} at its {end}, standing at another base or height: a corner member \
-                 stands only where two curtain walls of one base and height meet, so each keeps \
-                 its own border"
-            ));
-            continue;
-        }
-        let [dx, dy] = mine.direction();
-        let [ox, oy] = other.direction();
-        let dot = dx.saturating_mul(ox).saturating_add(dy.saturating_mul(oy));
-        if dot != 0 {
-            corners.refused.push(format!(
-                "it meets {id} at its {end} at an angle other than a right angle: a corner member \
-                 stands only where two curtain walls meet square, so each keeps its own border"
-            ));
-            continue;
-        }
         // The owner: the wall with a border-vertical mullion; of two, the one whose end meets
         // the other's start, else the lower ID.
         let owner = match (&mine.border, &other.border) {
-            (None, None) => continue,
             (Some(_), None) => true,
             (None, Some(_)) => false,
-            (Some(_), Some(_)) => match (end, at) {
+            _ => match (end, at) {
                 (End::End, End::Start) => true,
                 (End::Start, End::End) => false,
                 _ => me.id < id,
@@ -444,15 +493,10 @@ pub fn with_corners(
         let Some(member) = member.clone() else {
             continue;
         };
-        // Which side of this wall the other runs to: its direction away from the point, across
+        // Which side of this wall the other runs to: its body's direction from the point, across
         // this wall's right (dy, -dx); never zero, the two being square and of some length.
-        let away = match at {
-            End::Start => [ox, oy],
-            End::End => [ox.saturating_neg(), oy.saturating_neg()],
-        };
-        let right = dy
-            .saturating_mul(away[0])
-            .saturating_sub(dx.saturating_mul(away[1]));
+        let ([dx, dy], [tx, ty]) = (mine.direction(), other.body(at));
+        let right = dy.saturating_mul(tx).saturating_sub(dx.saturating_mul(ty));
         let toward = if right.is_positive() {
             Toward::Exterior
         } else {
@@ -547,9 +591,20 @@ fn span(sign: Sign, [a, b]: [Length; 2]) -> Result<[Length; 2], CurtainError> {
 /// as the module header says.
 ///
 /// # Errors
-/// [`CurtainError::Profile`] where a corner profile does not turn (never, for a profile within
-/// construct-profiles' sizes); [`CurtainError::OutOfRange`] for arithmetic beyond a length.
+/// [`CurtainError::CornerOpen`] for a member narrower than it is deep, which does not close the
+/// corner; [`CurtainError::Profile`] where a corner profile does not turn (never, for a profile
+/// within construct-profiles' sizes); [`CurtainError::OutOfRange`] for arithmetic beyond a length.
 pub(crate) fn view(corner: &Corner, end: End, at: Length) -> Result<CornerLine, CurtainError> {
+    let (width, depth) = (corner.member.width(), corner.member.depth());
+    if width < depth {
+        return Err(CurtainError::CornerOpen {
+            with: corner.with.clone(),
+            end,
+            owner: corner.owner,
+            width,
+            depth,
+        });
+    }
     // The other wall's direction is `turn` times the owner's right; the owner's corner is at its
     // `way` end (plus its end, minus its start), the other wall running to its `side` (plus its
     // exterior).

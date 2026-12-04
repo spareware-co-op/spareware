@@ -1811,8 +1811,9 @@ async fn inputs<R: Reader>(
             .await?;
             (Ok(recipe), read)
         }
-        // A curtain wall's corners with the curtain walls of its level that meet it.
-        Ok(recipe) if construct_curtain::is_curtain(&recipe) => {
+        // A free curtain wall's corners with the curtain walls of its level that meet it. Only a
+        // free one has corners (a line of its own), so no other reads the plan for them.
+        Ok(recipe) if construct_curtain::line_of(&recipe).is_ok() => {
             let elevation = stored_length(placed.elevation.as_ref());
             let plan = walls.plan(reader, project, document).await?;
             let level: Vec<Element> = plan
@@ -2343,4 +2344,121 @@ fn occupied(at: Placement, built: &Built) -> Option<Vec<(i64, i64)>> {
     };
     (across(x0, x1).saturating_mul(across(y0, y1)) <= MOST_CELLS)
         .then(|| cells_between(x0, y0, x1, y1))
+}
+
+#[cfg(test)]
+mod tests {
+    //! What [`inputs`] reads (job 14.1c, review 2): an element that is neither a wall nor a free
+    //! curtain wall reads no plan of its document, which only those read. Before, every recipe that
+    //! was not a wall's read it, through the curtain walls' branch.
+
+    use super::*;
+    use kit_store::memory::Memory;
+    use kit_store::{Key, Pair, Prefix};
+
+    /// A reader counting the calls made through it.
+    struct Counted<'a, R> {
+        reader: &'a mut R,
+        reads: usize,
+    }
+
+    impl<R: Reader> Reader for Counted<'_, R> {
+        async fn get(&mut self, key: &Key) -> Result<Option<Vec<u8>>, StoreError> {
+            self.reads = self.reads.saturating_add(1);
+            self.reader.get(key).await
+        }
+
+        async fn scan(&mut self, prefix: &Prefix) -> Result<Vec<Pair>, StoreError> {
+            self.reads = self.reads.saturating_add(1);
+            self.reader.scan(prefix).await
+        }
+
+        async fn scan_between(&mut self, from: &Key, to: &Key) -> Result<Vec<Pair>, StoreError> {
+            self.reads = self.reads.saturating_add(1);
+            self.reader.scan_between(from, to).await
+        }
+    }
+
+    /// The reads [`inputs`] makes for `element` with `walls`, and what it gives.
+    async fn counted<R: Reader>(
+        reader: &mut R,
+        element: &Element,
+        walls: &mut Documents,
+    ) -> Result<(usize, Inputs), StoreError> {
+        let (project, document) = (&element.document, &element.document);
+        let edition = crate::stand_in::Boxes.edition();
+        let mut counted = Counted { reader, reads: 0 };
+        let got = inputs(
+            &mut counted,
+            project,
+            document,
+            &edition,
+            element,
+            &[],
+            walls,
+        )
+        .await?;
+        Ok((counted.reads, got))
+    }
+
+    /// A record of `kind` built from `recipe`, on no level.
+    fn record(id: &str, kind: &str, recipe: Recipe) -> Result<Element, StoreError> {
+        let parse = |text: &str| Id::parse(text).map_err(|e| StoreError::Damaged(e.to_string()));
+        Ok(Element {
+            id: parse(id)?,
+            document: parse("doc")?,
+            kind: kind.to_owned(),
+            name: id.to_owned(),
+            level: 0,
+            placement: Placement { x: 0, y: 0, z: 0 },
+            recipe,
+            props: BTreeMap::new(),
+            references: Vec::new(),
+        })
+    }
+
+    /// A box, and a curtain wall embedded in no wall yet (its line is its host's), each filled with
+    /// its type's grid and parts so it reads no record, read with no plan of the document and then
+    /// with it already read: neither reads it, and each reads as much either way. A free curtain
+    /// wall reads it. Before, the embedded one read it too.
+    #[tokio::test]
+    async fn an_element_with_no_line_of_walls_reads_no_plan() -> Result<(), StoreError> {
+        let store = Memory::default();
+        let mut snapshot = store.snapshot().await?;
+        let damaged = |e: construct_curtain::CurtainError| StoreError::Damaged(e.to_string());
+        let length = |mm: i64| Length::from_steps(mm.saturating_mul(Length::STEPS_PER_MM));
+        let defaults = construct_curtain::default_curtains().map_err(damaged)?;
+        let spec = &defaults
+            .first()
+            .ok_or_else(|| StoreError::Damaged("no default curtain wall type".to_owned()))?
+            .spec;
+        let none = construct_curtain::Edits::new();
+        let embedded = construct_curtain::embedded_recipe(length(4000), length(3000), &none)
+            .and_then(|own| construct_curtain::filled(&own, spec))
+            .map_err(damaged)?;
+        let height = serde_json::json!(ParamValue::Length(length(3000)).stored());
+        let line = [[length(0), length(0)], [length(4000), length(0)]];
+        let free = construct_curtain::curtain_recipe(line[0], line[1], height, &none)
+            .and_then(|own| construct_curtain::filled(&own, spec))
+            .map_err(damaged)?;
+        let free = record("CW-F", construct_curtain::CURTAIN_KIND, free)?;
+        for element in [
+            record("B-1", "box", Recipe::construct("box", BTreeMap::new()))?,
+            record("CW-E", construct_curtain::CURTAIN_KIND, embedded)?,
+        ] {
+            let document = element.document.clone();
+            let mut walls = Documents::new(Bounds::NONE);
+            let (alone, got) = counted(&mut snapshot, &element, &mut walls).await?;
+            assert!(got.recipe.is_ok(), "{}", element.id);
+            assert!(walls.read_plan(&document).is_none(), "{}", element.id);
+            walls.plan(&mut snapshot, &document, &document).await?;
+            let (planned, _) = counted(&mut snapshot, &element, &mut walls).await?;
+            assert_eq!(alone, planned, "{}", element.id);
+        }
+        let mut walls = Documents::new(Bounds::NONE);
+        let (_, got) = counted(&mut snapshot, &free, &mut walls).await?;
+        assert!(got.recipe.is_ok());
+        assert!(walls.read_plan(&free.document).is_some());
+        Ok(())
+    }
 }

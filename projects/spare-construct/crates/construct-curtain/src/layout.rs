@@ -31,8 +31,21 @@
 //!   along its line at the crossing, or, where none follows it, covers the whole crossing to where
 //!   the panel beyond it ends (the far side of the other line's band where that panel is not glazed
 //!   or solid, or there is none); a mullion that does not run through stops at the other's
-//!   material across its own depth, by the panels' rule. So no two solids overlap and every
-//!   meeting touches.
+//!   material across its own depth, by the panels' rule. So a panel never overlaps a mullion, nor
+//!   a crossing mullion the one it meets, and every meeting touches.
+//! - **Clearance.** Two mullions side by side (on two lines of one direction, standing over some of
+//!   the same height or length) must be clear of each other by their real outlines, as
+//!   construct-curtain's `meet` reads them: at every point across the wall, the first's material
+//!   lies wholly at or before the second's. Now that a panel ends at a profile's material rather
+//!   than its box, a panel can have room between two mullions whose flanges overlap (tees 60 mm
+//!   wide on lines 40 mm apart), so this is asked of every two whose boxes overlap, and the two are
+//!   refused in words ([`CurtainError::MullionsOverlap`]). A corner member ([`crate::corner`]),
+//!   standing the wall's whole height, is asked the same of the mullions beside it
+//!   ([`CurtainError::CornerOverlaps`]). These two rules and the panels' and crossings' are what
+//!   hold that no two solids of a wall overlap.
+//! - **At a corner.** A panel, or a horizontal mullion, between a corner member and the vertical
+//!   grid line nearest it that has no room there is refused naming the corner and that line
+//!   ([`CurtainError::AtCorner`]), so the words say what made it.
 //!
 //! Everything is exact on construct-params' grid; the only rounding is a layout's equal divisions
 //! ([`crate::Layout`]). Nothing here reads a clock or panics.
@@ -419,6 +432,139 @@ fn meets(
     }
 }
 
+/// The corner a vertical line of `lines` stands at, and which end of the wall that is.
+fn corner_at(line: &GridLine) -> Option<(&CornerLine, End)> {
+    let end = if line.at == ZERO {
+        End::Start
+    } else {
+        End::End
+    };
+    line.corner.as_ref().map(|corner| (corner, end))
+}
+
+/// `why`, the refusal of a part between vertical lines `low` and `high` of `lines`, said at the
+/// corner one of them stands at, naming the other; as it is where neither does.
+fn said_at_corner(lines: &[GridLine], low: usize, high: usize, why: CurtainError) -> CurtainError {
+    let corner = |i: usize| lines.get(i).and_then(corner_at);
+    let (found, other) = match (corner(low), corner(high)) {
+        (Some(found), _) => (found, high),
+        (None, Some(found)) => (found, low),
+        (None, None) => return why,
+    };
+    let (corner, end) = found;
+    CurtainError::AtCorner {
+        with: corner.with.clone(),
+        end,
+        line: place(lines, other),
+        why: Box::new(why),
+    }
+}
+
+/// The outline of the material on `line` in the wall's frame (`u` along the line's mullions, `v`
+/// across the wall): a corner member's, as its corner reads it; its profile's outer ring about its
+/// box's middle; or its box, for a profile that fills it.
+fn ring_of(line: &GridLine) -> Result<Vec<[Length; 2]>, CurtainError> {
+    if let Some(corner) = &line.corner {
+        return Ok(corner.ring.clone());
+    }
+    let Some(profile) = &line.profile else {
+        return Ok(Vec::new());
+    };
+    let [low, high] = line.band;
+    let [inner, outer] = profile.across()?;
+    let Some((_, outline)) = section_outline(profile, line.direction, line.at)? else {
+        return Ok(vec![
+            [low, inner],
+            [high, inner],
+            [high, outer],
+            [low, outer],
+        ]);
+    };
+    let middle = length::sum(low, high)
+        .and_then(length::half)
+        .ok_or(CurtainError::OutOfRange)?;
+    let offset = profile.offset();
+    outline
+        .outer()
+        .iter()
+        .map(|&[u, v]| {
+            Ok([
+                length::sum(middle, u).ok_or(CurtainError::OutOfRange)?,
+                length::sum(offset, v).ok_or(CurtainError::OutOfRange)?,
+            ])
+        })
+        .collect()
+}
+
+/// Whether any run of `a` shares some length with any run of `b` (touching is not sharing).
+fn runs_meet(a: &[[Length; 2]], b: &[[Length; 2]]) -> bool {
+    a.iter()
+        .any(|&[a0, a1]| b.iter().any(|&[b0, b1]| a0.max(b0) < a1.min(b1)))
+}
+
+/// Where along its line a line's mullions stand, each low then high.
+type Runs = Vec<[Length; 2]>;
+
+/// Refuses two mullions on `lines` (one direction's, in order, `extent` long the other way) side
+/// by side whose material overlaps, and a corner member and a mullion beside it (the module
+/// header's clearance): every two of the lines that carry a mullion, whose bands overlap and
+/// whose mullions stand over some of the same run, are asked [`meet::clear`] of their outlines,
+/// the line nearer the start or base first. A corner member stands the whole `extent`. At most
+/// [`crate::MOST_LINES`] lines and two borders a direction, so every two are asked of their bands.
+fn clearance(
+    lines: &[GridLine],
+    mullions: &[MullionPlace],
+    extent: Length,
+) -> Result<(), CurtainError> {
+    let Some(direction) = lines.first().map(|l| l.direction) else {
+        return Ok(());
+    };
+    let mut runs: std::collections::BTreeMap<Length, Vec<[Length; 2]>> =
+        std::collections::BTreeMap::new();
+    for m in mullions.iter().filter(|m| m.direction == direction) {
+        runs.entry(m.at).or_default().push(m.run);
+    }
+    // Each line that carries a mullion: the runs its mullions stand over, and its outline.
+    let mut standing: Vec<(&GridLine, Runs, Vec<[Length; 2]>)> = Vec::new();
+    for line in lines {
+        let on = if line.corner.is_some() {
+            vec![[ZERO, extent]]
+        } else {
+            runs.remove(&line.at).unwrap_or_default()
+        };
+        if !on.is_empty() {
+            standing.push((line, on, ring_of(line)?));
+        }
+    }
+    for (n, (first, first_on, first_ring)) in standing.iter().enumerate() {
+        for (second, second_on, second_ring) in standing.iter().skip(n.saturating_add(1)) {
+            if !runs_meet(&[first.band], &[second.band])
+                || !runs_meet(first_on, second_on)
+                || meet::clear(first_ring, second_ring)?
+            {
+                continue;
+            }
+            return Err(match (corner_at(first), corner_at(second)) {
+                (Some((corner, end)), _) => CurtainError::CornerOverlaps {
+                    with: corner.with.clone(),
+                    end,
+                    at: second.at,
+                },
+                (None, Some((corner, end))) => CurtainError::CornerOverlaps {
+                    with: corner.with.clone(),
+                    end,
+                    at: first.at,
+                },
+                (None, None) => CurtainError::MullionsOverlap {
+                    direction,
+                    at: [first.at, second.at],
+                },
+            });
+        }
+    }
+    Ok(())
+}
+
 impl Curtain {
     /// A curtain wall of `length` and `height`, its type's grid and parts `spec`, and its own
     /// `edits`.
@@ -759,7 +905,11 @@ impl Curtain {
                     meets(&horizontal, r_end, Side::Before, slab)?,
                 ],
             ];
-            if extent[0][0] >= extent[0][1] || extent[1][0] >= extent[1][1] {
+            if extent[0][0] >= extent[0][1] {
+                let refused = CurtainError::NoRoomForPanel { at };
+                return Err(said_at_corner(&vertical, c0, c_end, refused));
+            }
+            if extent[1][0] >= extent[1][1] {
                 return Err(CurtainError::NoRoomForPanel { at });
             }
             panels.push(PanelPlace {
@@ -924,11 +1074,12 @@ impl Curtain {
                 };
                 let (from, to) = (place(&vertical, i), place(&vertical, next));
                 if low >= high {
-                    return Err(CurtainError::NoRoomForMullion {
+                    let refused = CurtainError::NoRoomForMullion {
                         direction: Direction::Horizontal,
                         at: line.at,
                         from,
-                    });
+                    };
+                    return Err(said_at_corner(&vertical, i, next, refused));
                 }
                 mullions.push(MullionPlace {
                     direction: Direction::Horizontal,
@@ -942,6 +1093,8 @@ impl Curtain {
                 });
             }
         }
+        clearance(&vertical, &mullions, self.height)?;
+        clearance(&horizontal, &mullions, self.length)?;
         // Each line's segments, as the page lists them.
         let v_places: Vec<Length> = horizontal.iter().map(|l| l.at).collect();
         let h_places: Vec<Length> = vertical.iter().map(|l| l.at).collect();

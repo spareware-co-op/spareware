@@ -845,3 +845,173 @@ async fn an_undo_writing_back_a_profile_a_type_would_not_take_is_turned_back() {
     assert!(why.contains("corner profile"), "{why}");
     assert_eq!(stack.profile("corner-1").await.shape().word(), "tee");
 }
+
+/// A curtain wall type `id` with lines every 1.5 m along and none up, 50 by 150 mm rectangles on
+/// its interior vertical lines, sills and heads, 24 mm glass, and `border` on its vertical
+/// borders (none for null).
+fn corner_type(id: &str, border: Value) -> Value {
+    let mut mullions =
+        json!({ "interior-vertical": rectangle(), "border-horizontal": rectangle() });
+    if !border.is_null() {
+        mullions["border-vertical"] = border;
+    }
+    json!({ "type": id, "name": id, "spec": {
+        "vertical": { "layout": "spacing", "spacing": "1.5 m" },
+        "horizontal": { "layout": "none" },
+        "panel": { "kind": "glazed", "thickness": "24 mm", "material": "glass-plate" },
+        "mullions": mullions } })
+}
+
+/// A rectangular mullion slot 100 mm square.
+fn square() -> Value {
+    json!({ "width": "100 mm", "depth": "100 mm", "material": "timber-douglas-fir" })
+}
+
+/// `curtain.draw`'s arguments: `id` of `ty` from `start` to `end` (whole millimetres), 3 m high.
+fn wall_of(id: &str, ty: &str, start: [i64; 2], end: [i64; 2]) -> Value {
+    let at = |[x, y]: [i64; 2]| [format!("{x} mm"), format!("{y} mm")];
+    json!({ "element": id, "type": ty, "start": at(start), "end": at(end), "height": "3 m" })
+}
+
+/// The grid line of `CW-1` 100 mm from its end, as `curtain.grid.add` and `.remove` take it.
+fn near_the_end() -> Value {
+    json!({ "element": "CW-1", "direction": "vertical", "at": "5900 mm" })
+}
+
+/// What `CW-1` is refused in at the corner its end makes with `CW-2`: its sill there, between the
+/// grid line 100 mm from its end and the corner member, has no room.
+const AT_THE_CORNER: &str = "at its end, where it meets CW-2 at a corner, between the corner \
+                             member and the vertical grid line at 5900 mm: ";
+
+/// A stack with the types `CW-plain` (no border on its vertical lines), `CW-closed` (100 mm square
+/// ones) and `CW-open` (as `CW-plain`), and `CW-1` of `CW-plain` from (0, 0) to (6 m, 0) with a
+/// grid line of its own 100 mm from its end: alone, its glass and sill have room there.
+async fn with_plain_wall() -> Stack {
+    let stack = Stack::new().await;
+    for (id, border) in [
+        ("CW-plain", Value::Null),
+        ("CW-closed", square()),
+        ("CW-open", Value::Null),
+    ] {
+        let ty = corner_type(id, border);
+        stack.edit("curtain.type.create", ty).await.unwrap();
+    }
+    let first = wall_of("CW-1", "CW-plain", [0, 0], [6000, 0]);
+    stack.edit("curtain.draw", first).await.unwrap();
+    stack
+        .edit("curtain.grid.add", near_the_end())
+        .await
+        .unwrap();
+    assert!(stack.bounds("CW-1").await.is_ok());
+    stack
+}
+
+/// `CW-1`'s refusal at its corner with `CW-2`, in words naming the wall, the corner and the line.
+fn breaks_the_first(refused: &str) {
+    assert!(refused.starts_with("CW-1: "), "{refused}");
+    assert!(refused.contains(AT_THE_CORNER), "{refused}");
+}
+
+/// Two walls of the default curtain wall type, 3.2 m long, drawn to meet square (job 14.1c,
+/// review 2): the second is refused at `curtain.draw`, in words naming the corner, since the
+/// default type's 50 by 150 mm border cannot close it. The draw was taken before, and the
+/// regenerator failed the walls.
+#[tokio::test]
+async fn two_default_walls_drawn_to_a_square_corner_are_refused_at_the_draw() {
+    let stack = Stack::new().await;
+    stack.edit("curtain.defaults", json!({})).await.unwrap();
+    let ty = "curtain-1500x1000";
+    let first = wall_of("CW-1", ty, [0, 0], [3200, 0]);
+    stack.edit("curtain.draw", first).await.unwrap();
+    let second = wall_of("CW-2", ty, [3200, 0], [3200, 3200]);
+    let refused = stack.refused("curtain.draw", second).await;
+    assert!(refused.starts_with("CW-2: "), "{refused}");
+    assert!(
+        refused.contains("at its start, where it meets CW-1 at a corner, the corner member is"),
+        "{refused}"
+    );
+    assert!(
+        refused.contains(
+            "so the type of CW-1, which owns the corner, needs a corner mullion at least as deep \
+             as both bands"
+        ),
+        "{refused}"
+    );
+    assert!(stack.record("CW-2").await.is_none());
+    assert!(stack.bounds("CW-1").await.is_ok());
+}
+
+/// A wall drawn into a corner reshapes the wall already standing there (job 14.1c, review 2):
+/// `CW-2`'s 100 mm square border becomes the corner's member, `CW-1`'s sill now ends 75 mm from
+/// the corner, and between its grid line 100 mm from its end and the member it has no room, so
+/// the draw is refused in words naming `CW-1`, the corner and the grid line. Without the line the
+/// draw is taken, and adding the line again is refused in the same words. Both were taken before,
+/// and the regenerator failed `CW-1`.
+#[tokio::test]
+async fn a_wall_drawn_into_a_corner_is_refused_where_it_breaks_the_other() {
+    let stack = with_plain_wall().await;
+    let second = wall_of("CW-2", "CW-closed", [6000, 0], [6000, 4000]);
+    breaks_the_first(&stack.refused("curtain.draw", second.clone()).await);
+    assert!(stack.record("CW-2").await.is_none());
+    stack
+        .edit("curtain.grid.remove", near_the_end())
+        .await
+        .unwrap();
+    stack.edit("curtain.draw", second).await.unwrap();
+    assert!(stack.bounds("CW-1").await.is_ok());
+    assert!(stack.bounds("CW-2").await.is_ok());
+    breaks_the_first(&stack.refused("curtain.grid.add", near_the_end()).await);
+}
+
+/// A corner made by a command other than a draw is asked the same (job 14.1c, review 2): `CW-2`
+/// retyped to one with a border, and its type given one, are each refused in words naming `CW-1`,
+/// the corner and the grid line; and the profile a corner's member is made from changed to one
+/// 50 mm wide and 150 mm deep, which cannot close it, is refused naming the wall. Each was taken
+/// before. The modify commands make no corner: they do not move a curtain wall.
+#[tokio::test]
+async fn a_corner_made_by_a_retype_a_type_or_a_profile_is_refused_where_it_breaks() {
+    let stack = with_plain_wall().await;
+    // Neither has a border: no corner, and both build.
+    let second = wall_of("CW-2", "CW-open", [6000, 0], [6000, 4000]);
+    stack.edit("curtain.draw", second).await.unwrap();
+    let retype = json!({ "element": "CW-2", "type": "CW-closed" });
+    breaks_the_first(&stack.refused("curtain.retype", retype).await);
+    let spec = json!({ "type": "CW-open", "spec": corner_type("CW-open", square())["spec"] });
+    breaks_the_first(&stack.refused("curtain.type.spec", spec).await);
+    let moved = json!({ "elements": ["CW-2"], "by": ["0", "100 mm"] });
+    let refused = stack.refused("modify.move", moved).await;
+    assert!(
+        refused.contains("which the modify tools do not move"),
+        "{refused}"
+    );
+    // A border made from a profile 100 mm square closes the corner; one 50 by 150 mm does not.
+    let square_profile = |width: i64, depth: i64| {
+        json!({ "shape": "rectangle", "width": format!("{width} mm"),
+                "depth": format!("{depth} mm") })
+    };
+    let made = json!({ "profile": "sq-100", "name": "Square", "shape": square_profile(100, 100) });
+    stack.edit("profile.create", made).await.unwrap();
+    stack
+        .edit("element.delete", json!({ "element": "CW-2" }))
+        .await
+        .unwrap();
+    stack
+        .edit("curtain.grid.remove", near_the_end())
+        .await
+        .unwrap();
+    let ty = corner_type("CW-made", from("sq-100"));
+    stack.edit("curtain.type.create", ty).await.unwrap();
+    let fourth = wall_of("CW-4", "CW-made", [6000, 0], [6000, 4000]);
+    stack.edit("curtain.draw", fourth).await.unwrap();
+    let narrow = json!({ "profile": "sq-100", "shape": square_profile(50, 150) });
+    let refused = stack.refused("profile.change", narrow).await;
+    assert!(refused.starts_with("CW-4: "), "{refused}");
+    assert!(
+        refused.contains("at its start, where it meets CW-1 at a corner, the corner member is"),
+        "{refused}"
+    );
+    assert!(
+        refused.contains("at least as deep as both bands"),
+        "{refused}"
+    );
+}

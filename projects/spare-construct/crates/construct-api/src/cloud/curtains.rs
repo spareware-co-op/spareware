@@ -7,11 +7,15 @@
 //! Each command checks the change with construct-curtain's own rules (a type's grid and parts, a
 //! wall's lines, segments and panels, every refusal in its words), construct-types' (types) and
 //! construct-levels' (ties), and a curtain wall with the very reader and plan the builders use
-//! ([`construct_regen::levels::recipe_at`], and the default builder's build of it,
+//! ([`construct_regen::levels::recipe_at`], its corners filled as the regenerator fills them
+//! ([`construct_regen::curtain_corners::fill`]), and the default builder's build of it,
 //! [`construct_regen::geometry`], which lays it out and evaluates each door panel's family), so a
-//! curtain wall the command takes is one the builders take. An embedded one is fitted in its wall
-//! by the kernel builder's own rules for a plain opening ([`construct_regen::kernel::fits`],
-//! through [`crate::cloud::hosting`]). A refusal is the command's result and changes nothing.
+//! curtain wall the command takes is one the builders take. A corner reshapes both walls that
+//! meet there (job 14.1c), so a command that writes a curtain wall at a corner, or a type or
+//! profile one is made of, builds the walls it meets there too, and a refusal names the wall. An
+//! embedded one is fitted in its wall by the kernel builder's own rules for a plain opening
+//! ([`construct_regen::kernel::fits`], through [`crate::cloud::hosting`]). A refusal is the
+//! command's result and changes nothing.
 //! Nothing here reads a clock or a random number: the claim's time is the orderer's.
 //!
 //! | Command | Arguments | What it writes |
@@ -73,7 +77,12 @@
 //! with its wall. Refused: an element of that ID, a type the document lacks or of another category,
 //! a line with no length, a host that is not a layered wall along x or y, an opening that would
 //! not fit there (the kernel builder's words), and anything construct-curtain or the builders
-//! would refuse, in their words.
+//! would refuse, in their words. A wall drawn to end where another ends is refused when either
+//! would not build at the corner they make, in construct-curtain's words, which name the corner
+//! and the grid line; so are a grid edit, `curtain.retype`, `curtain.type.spec` and a
+//! `profile.change` that leave a wall at a corner that does not build. The modify commands make no
+//! corner: they do not move a curtain wall (construct-modify refuses one, naming its own
+//! commands).
 //!
 //! The generic commands do not go behind these ([`generic_rules`]): `element.create` and
 //! `hosted.place` of a curtain wall, `element.set` of a curtain wall's recipe, `type.create` of a
@@ -111,7 +120,7 @@ use construct_curtain::{
 use construct_levels::{Length, Tie, base_of, write_base, write_top};
 use construct_materials::MaterialId;
 use construct_model::element::{Element, Placement};
-use construct_model::geometry::Recipe;
+use construct_model::geometry::{GeometryError, Recipe};
 use construct_model::keys;
 use construct_params::{Angle, Definition, Holder, Kind, Value};
 use construct_profiles::{Profile as ProfileSection, ProfileError};
@@ -645,13 +654,107 @@ async fn curtain_record_of<T: Txn>(
     })
 }
 
-/// The recipe a curtain wall's own builder is handed, as the regenerator hands it: filled, and an
-/// embedded one seated on its host's line. The inner error is the refusal, after its name.
+/// A document's curtains as a command's checks read them, by ID: the ones the regenerator lists
+/// ([`listed_curtains`]), each as the staged transaction holds it now, and the records the command
+/// is writing, which no list holds yet. Only the free curtain walls among them (each on a line of
+/// its own) have corners; the others are passed over where corners are found.
+#[derive(Clone, Debug, Default)]
+struct Curtains(BTreeMap<Id, Element>);
+
+impl Curtains {
+    /// The document's, with `written` as the command writes them.
+    async fn read<T: Txn>(
+        txn: &mut T,
+        project: &Id,
+        document: &Id,
+        written: &[Element],
+    ) -> Result<Curtains, StoreError> {
+        let listed = listed_curtains(txn, project, document, |_| true).await?;
+        Ok(Curtains::default().with(&listed).with(written))
+    }
+
+    /// The same, with `records` as they are given.
+    fn with(mut self, records: &[Element]) -> Curtains {
+        for record in records {
+            self.0.insert(record.id.clone(), record.clone());
+        }
+        self
+    }
+
+    /// The ones on `record`'s base level: those its corners are found among, as the regenerator
+    /// finds them.
+    fn on_level_of(&self, record: &Element) -> Vec<Element> {
+        let level = construct_regen::rooms::level_of(record);
+        self.0
+            .values()
+            .filter(|wall| construct_regen::rooms::level_of(wall) == level)
+            .cloned()
+            .collect()
+    }
+
+    /// The free curtain walls on `record`'s level, other than it, that end where it ends: the
+    /// walls it meets at a corner (or would, were the corner not refused). None for a record that
+    /// is not a free curtain wall.
+    fn meeting(&self, record: &Element) -> Vec<Element> {
+        let Ok(mine) = construct_curtain::line_of(&record.recipe) else {
+            return Vec::new();
+        };
+        self.on_level_of(record)
+            .into_iter()
+            .filter(|other| other.id != record.id)
+            .filter(|other| {
+                construct_curtain::line_of(&other.recipe)
+                    .is_ok_and(|line| line.iter().any(|end| mine.contains(end)))
+            })
+            .collect()
+    }
+}
+
+/// The recipe a curtain wall's own builder is handed, as the regenerator hands it: filled, with
+/// its corners among `curtains` (the regenerator's [`construct_regen::curtain_corners::fill`]), and
+/// an embedded one seated on its host's line. The inner error is the refusal, after its name.
 async fn seated<T: Txn>(
     run: &mut Run<'_, T>,
     record: &Element,
+    curtains: &Curtains,
 ) -> Result<Result<Recipe, String>, StoreError> {
-    seated_in(run.txn, run.project, run.document, record).await
+    seated_in(run.txn, run.project, run.document, record, curtains).await
+}
+
+/// `record`'s filled recipe with its corners among the curtain walls of its level in `curtains`,
+/// as the regenerator fills it ([`construct_regen::curtain_corners::fill`], one reader for both):
+/// a recipe that is not a free curtain wall's is the filled recipe as it is.
+async fn cornered_in<T: Txn>(
+    txn: &mut T,
+    project: &Id,
+    document: &Id,
+    record: &Element,
+    curtains: &Curtains,
+) -> Result<Result<Recipe, GeometryError>, StoreError> {
+    let filled = match shape_levels::recipe_at(txn, project, document, record, At::Now).await? {
+        Ok(filled) => filled,
+        Err(failed) => return Ok(Err(failed)),
+    };
+    let placed = match shape_levels::placed(txn, project, document, record, At::Now).await? {
+        Ok(placed) => placed,
+        Err(failed) => return Ok(Err(failed)),
+    };
+    let reading = construct_regen::curtain_corners::Reading {
+        project,
+        document,
+        at: At::Now,
+    };
+    let walls = curtains.on_level_of(record);
+    let (cornered, _) = construct_regen::curtain_corners::fill(
+        txn,
+        reading,
+        record,
+        filled,
+        placed.elevation,
+        &walls,
+    )
+    .await?;
+    Ok(Ok(cornered))
 }
 
 /// [`seated`], in `document` of `project` as `txn` reads it.
@@ -660,9 +763,10 @@ async fn seated_in<T: Txn>(
     project: &Id,
     document: &Id,
     record: &Element,
+    curtains: &Curtains,
 ) -> Result<Result<Recipe, String>, StoreError> {
     let named = |message: String| format!("{}: {message}", record.name);
-    let filled = match shape_levels::recipe_at(txn, project, document, record, At::Now).await? {
+    let filled = match cornered_in(txn, project, document, record, curtains).await? {
         Ok(filled) => filled,
         Err(failed) => return Ok(Err(named(failed.message))),
     };
@@ -710,28 +814,106 @@ async fn seated_in<T: Txn>(
 /// What the builders would make of `record`, read the way they read it: built by the default
 /// builder ([`construct_regen::geometry`]), which lays it out and evaluates every door panel's
 /// family. The inner error is the refusal, after its name.
+///
+/// `record` is about to be written (it, not the store's, is read for it); at a corner, the walls
+/// it meets there are built too ([`corners_build`]).
 async fn buildable<T: Txn>(
     run: &mut Run<'_, T>,
     record: &Element,
 ) -> Result<Result<(), String>, StoreError> {
-    buildable_in(run.txn, run.project, run.document, record).await
+    let written = std::slice::from_ref(record);
+    let curtains = Curtains::read(run.txn, run.project, run.document, written).await?;
+    buildable_in(run.txn, run.project, run.document, record, &curtains).await
 }
 
-/// [`buildable`], in `document` of `project` as `txn` reads it.
+/// [`buildable`], in `document` of `project` as `txn` reads it, among `curtains` (`record` as it
+/// will be written among them).
 async fn buildable_in<T: Txn>(
     txn: &mut T,
     project: &Id,
     document: &Id,
     record: &Element,
+    curtains: &Curtains,
 ) -> Result<Result<(), String>, StoreError> {
-    let recipe = match seated_in(txn, project, document, record).await? {
+    if let Err(refusal) = builds(txn, project, document, record, curtains, None).await? {
+        return Ok(Err(refusal));
+    }
+    corners_among(
+        txn,
+        project,
+        document,
+        std::slice::from_ref(record),
+        curtains,
+        None,
+    )
+    .await
+}
+
+/// `record` seated as the builders take it among `curtains` ([`seated_in`]), with `changed`, one
+/// profile's text in place of the document's (a `profile.change` not yet written), and built by
+/// the default builder. The inner error is the refusal, after its name.
+async fn builds<T: Txn>(
+    txn: &mut T,
+    project: &Id,
+    document: &Id,
+    record: &Element,
+    curtains: &Curtains,
+    changed: Option<(&Id, &ProfileSection)>,
+) -> Result<Result<(), String>, StoreError> {
+    let recipe = match seated_in(txn, project, document, record, curtains).await? {
         Ok(recipe) => recipe,
         Err(refusal) => return Ok(Err(refusal)),
+    };
+    let recipe = match changed {
+        Some((id, profile)) => match handed_as(&recipe, id, profile) {
+            Ok(handed) => handed,
+            Err(e) => return Ok(Err(why(e))),
+        },
+        None => recipe,
     };
     Ok(construct_regen::geometry()
         .build(&recipe)
         .map(|_| ())
         .map_err(|failed| format!("{}: {}", record.name, failed.message)))
+}
+
+/// Refuses a change, written in the staged transaction, that leaves a curtain wall of `walls` at
+/// a corner that does not build (job 14.1c): each free one that ends where another free curtain
+/// wall of its level ends, and each wall it meets there, is built with its corners as the
+/// builders take it ([`builds`]), naming the wall; construct-curtain's words name the corner and
+/// the grid line. A corner reshapes both walls, so the one already standing is asked again. A wall
+/// at no corner is not this check's: what else of it the command asks, it asks.
+async fn corners_build<T: Txn>(
+    txn: &mut T,
+    project: &Id,
+    document: &Id,
+    walls: &[Element],
+) -> Result<Result<(), String>, StoreError> {
+    let curtains = Curtains::read(txn, project, document, walls).await?;
+    corners_among(txn, project, document, walls, &curtains, None).await
+}
+
+/// [`corners_build`] among `curtains`, with `changed` as [`builds`] takes it.
+async fn corners_among<T: Txn>(
+    txn: &mut T,
+    project: &Id,
+    document: &Id,
+    walls: &[Element],
+    curtains: &Curtains,
+    changed: Option<(&Id, &ProfileSection)>,
+) -> Result<Result<(), String>, StoreError> {
+    for wall in walls {
+        for other in curtains.meeting(wall) {
+            for asked in [wall, &other] {
+                if let Err(refusal) =
+                    builds(txn, project, document, asked, curtains, changed).await?
+                {
+                    return Ok(Err(refusal));
+                }
+            }
+        }
+    }
+    Ok(Ok(()))
 }
 
 /// The curtain systems of `document` hosted on a wall of `hosts` (on any wall for `None`), each
@@ -814,10 +996,12 @@ async fn listed_curtains<T: Txn>(
 /// Refuses a change that would leave a curtain wall of the type `ty` on a line its type's
 /// profiles cannot stand on (construct-curtain's `stands_on`: a horizontal mullion made from a
 /// profile that does not fill its box, along a wall off the plan's x and y axes), naming the wall
-/// and the profile. Each wall is seated as the builders take it, its type as the staged
-/// transaction holds it; with `changed`, one profile's text in place of the document's (a
-/// `profile.change` not yet written). A wall that does not seat now is not this change's to
-/// refuse: the regenerator names it. The inner error is the refusal.
+/// and the profile, or at a corner that does not build ([`corners_build`]: a type's border mullion
+/// is the corner's member, and its other walls are reshaped there). Each wall is seated as the
+/// builders take it, its type as the staged transaction holds it; with `changed`, one profile's
+/// text in place of the document's (a `profile.change` not yet written). A wall that does not
+/// seat now is not this change's to refuse: the regenerator names it. The inner error is the
+/// refusal.
 async fn walls_stand<T: Txn>(
     txn: &mut T,
     project: &Id,
@@ -830,8 +1014,11 @@ async fn walls_stand<T: Txn>(
             && !construct_curtain::is_system(&record.recipe)
             && record.props.get(TYPE_KEY).map(String::as_str) == Some(ty.as_str())
     };
-    for wall in listed_curtains(txn, project, document, of_type).await? {
-        let Ok(seated) = seated_in(txn, project, document, &wall).await? else {
+    let listed = listed_curtains(txn, project, document, |_| true).await?;
+    let curtains = Curtains::default().with(&listed);
+    let walls: Vec<Element> = listed.into_iter().filter(of_type).collect();
+    for wall in &walls {
+        let Ok(seated) = seated_in(txn, project, document, wall, &curtains).await? else {
             continue;
         };
         let handed = match changed {
@@ -848,7 +1035,7 @@ async fn walls_stand<T: Txn>(
             return Ok(Err(format!("{}: {e}", wall.name)));
         }
     }
-    Ok(Ok(()))
+    corners_among(txn, project, document, &walls, &curtains, changed).await
 }
 
 /// `recipe` with the profile `id` it was handed as `profile` instead, the others as they were.
@@ -887,8 +1074,10 @@ pub(crate) async fn systems_still_build<T: Txn>(
     document: &Id,
     hosts: Option<&[Id]>,
 ) -> Result<Result<(), String>, StoreError> {
+    // A system lies on its host's face, on no line of its own, so it has no corners.
+    let none = Curtains::default();
     for system in listed_systems_on(txn, project, document, hosts).await? {
-        if let Err(refusal) = buildable_in(txn, project, document, &system).await? {
+        if let Err(refusal) = buildable_in(txn, project, document, &system, &none).await? {
             return Ok(Err(format!("Curtain system {refusal}")));
         }
     }
@@ -948,18 +1137,20 @@ async fn curtain_of<T: Txn>(
 ) -> Result<Result<Curtain, String>, StoreError> {
     // A curtain system is laid out on its host's face, so it is read as seated there.
     if construct_curtain::is_system(&record.recipe) {
-        return Ok(match seated(run, record).await? {
+        return Ok(match seated(run, record, &Curtains::default()).await? {
             Ok(recipe) => construct_curtain::Filled::of(&recipe)
                 .map(|filled| filled.curtain)
                 .map_err(|e| format!("{}: {e}", record.name)),
             Err(refusal) => Err(refusal),
         });
     }
-    let filled =
-        match shape_levels::recipe_at(run.txn, run.project, run.document, record, At::Now).await? {
-            Ok(filled) => filled,
-            Err(failed) => return Ok(Err(format!("{}: {}", record.name, failed.message))),
-        };
+    // With its corners, so an edit that leaves a part no room beside one is refused in the words
+    // that name the corner.
+    let curtains = Curtains::read(run.txn, run.project, run.document, &[]).await?;
+    let filled = match cornered_in(run.txn, run.project, run.document, record, &curtains).await? {
+        Ok(filled) => filled,
+        Err(failed) => return Ok(Err(format!("{}: {}", record.name, failed.message))),
+    };
     Ok(construct_regen::curtains::curtain_of(&filled).map_err(|e| format!("{}: {e}", record.name)))
 }
 
@@ -1062,7 +1253,19 @@ async fn delegate<T: Txn>(
             return Ok(Err(refusal));
         }
         "element.type".clone_into(&mut generic.cmd);
-        return params::apply(run.txn, run.project, context, &generic, run.claim_ms).await;
+        let applied = params::apply(run.txn, run.project, context, &generic, run.claim_ms).await?;
+        // Its type's border mullion is a corner's member: the corners it makes must build.
+        if applied.is_ok()
+            && let Some(element) = &args.element
+            && let Some((_, retyped)) = run.current(element).await?
+        {
+            let written = std::slice::from_ref(&retyped);
+            if let Err(refusal) = corners_build(run.txn, run.project, run.document, written).await?
+            {
+                return Ok(Err(refusal));
+            }
+        }
+        return Ok(applied);
     }
     "element.delete".clone_into(&mut generic.cmd);
     elements::apply(run.txn, run.project, context, &generic, run.claim_ms).await

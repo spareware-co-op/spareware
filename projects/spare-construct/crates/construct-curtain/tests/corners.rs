@@ -39,8 +39,9 @@ fn made_from(name: &str) -> Profile {
     Profile::made_from(id(name), mm(0), material("timber-douglas-fir")).unwrap()
 }
 
-/// The document's profiles these tests name: a corner angle 100 mm each way with 10 mm legs, and
-/// a rectangle 100 by 100 mm.
+/// The document's profiles these tests name: a corner angle 100 mm each way with 10 mm legs, a
+/// rectangle 100 by 100 mm, and a tee 60 mm wide and 100 mm deep with a 10 mm flange and an 8 mm
+/// web.
 fn find(named: &Id) -> Result<Section, ProfileError> {
     let sizes = [
         ("width", mm(100)),
@@ -53,6 +54,15 @@ fn find(named: &Id) -> Result<Section, ProfileError> {
         }
         "rect-100" => {
             Ok(Section::new(Shape::of_lengths("rectangle", &sizes[..2]).unwrap()).unwrap())
+        }
+        "tee-60x100" => {
+            let tee = [
+                ("width", mm(60)),
+                ("depth", mm(100)),
+                ("flange", mm(10)),
+                ("web", mm(8)),
+            ];
+            Ok(Section::new(Shape::of_lengths("tee", &tee).unwrap()).unwrap())
         }
         _ => Err(ProfileError::Missing(named.clone())),
     }
@@ -77,9 +87,20 @@ fn corner_spec(border: Option<Profile>) -> CurtainSpec {
 /// A free curtain wall's filled recipe from `start` to `end`, `height` high (whole millimetres),
 /// of `spec`, handed the profiles it names.
 fn recipe(start: [i64; 2], end: [i64; 2], height: i64, spec: &CurtainSpec) -> Recipe {
+    recipe_with(start, end, height, spec, &Edits::new())
+}
+
+/// [`recipe`], with the wall's own `edits`.
+fn recipe_with(
+    start: [i64; 2],
+    end: [i64; 2],
+    height: i64,
+    spec: &CurtainSpec,
+    edits: &Edits,
+) -> Recipe {
     let point = |[x, y]: [i64; 2]| [mm(x), mm(y)];
     let h = json!(Value::Length(mm(height)).stored());
-    let own = curtain_recipe(point(start), point(end), h, &Edits::new()).unwrap();
+    let own = curtain_recipe(point(start), point(end), h, edits).unwrap();
     let built = filled(&own, spec).unwrap();
     let found: BTreeMap<Id, Option<String>> = spec
         .profiles_named()
@@ -534,7 +555,8 @@ fn a_corner_not_square_or_of_three_walls_is_refused_by_name() {
 
 /// The owner: a wall whose type has a border-vertical mullion owns the corner even at its start
 /// when the other's type has none, the other then handed the member's profile; where neither has
-/// one there is no member and nothing is listed; where both start there the lower ID owns.
+/// one there is no member, and the overlap of the two walls' glass there is listed in words; where
+/// both start there the lower ID owns.
 #[test]
 fn the_owner_is_the_wall_the_fixed_rule_names() {
     let with = corner_spec(Some(made_from("corner-100")));
@@ -564,10 +586,21 @@ fn the_owner_is_the_wall_the_fixed_rule_names() {
     let on = standing_on(&filled, [steps(6000), 0]);
     assert_eq!(on.len(), 1);
     assert_eq!(on[0].0, 1);
-    // Neither has one: no corner, nothing listed.
+    // Neither has one: no member; each runs its glass to its own end, so the two overlap on the
+    // inside of the turn, and each lists that in words.
     let bare_wall = recipe([6000, 0], [6000, 4000], 3000, &without);
     let bare = cornered(&[("CW-A", &plain), ("CW-C", &bare_wall)]);
-    assert!(bare.iter().all(|r| !r.args.contains_key(CORNERS_ARG)));
+    let laid: Vec<Filled> = bare.iter().map(|r| Filled::of(r).unwrap()).collect();
+    assert!(overlap(&laid).is_some());
+    for (f, other) in laid.iter().zip(["CW-C", "CW-A"]) {
+        let corners = f.curtain.corners();
+        assert_eq!((&corners.start, &corners.end), (&None, &None));
+        assert_eq!(corners.refused.len(), 1);
+        assert!(corners.refused[0].contains(&format!(
+            "it meets {other} at its {}, and neither has a border-vertical mullion",
+            if other == "CW-C" { "end" } else { "start" }
+        )));
+    }
     // Both start at the point: the lower ID owns, whichever is listed first.
     let west = recipe([6000, 0], [0, 0], 3000, &with);
     let north = recipe([6000, 0], [6000, 4000], 3000, &with);
@@ -687,5 +720,259 @@ fn a_corner_member_not_read_in_is_refused_by_name() {
     assert_eq!(
         laid.with_corners(corners).grid().err(),
         Some(CurtainError::ProfileNotRead(id("corner-200")))
+    );
+}
+
+/// One grid line added to a wall's own edits.
+fn line_at(at: i64) -> Edits {
+    let mut edits = Edits::new();
+    edits.add(Direction::Vertical, mm(at));
+    edits
+}
+
+/// A corner member and the tee beside it (job 14.1c, review 2): on a type with no horizontals, a
+/// tee 60 mm wide on a line 60 mm from the corner leaves room for glass between its web and the
+/// member, but its flange overlaps the member, so each wall is refused in words naming the corner
+/// and the line. Laid out alone, each was refused for having no room for a panel there; at the
+/// corner, before, both built overlapping. 80 mm from the corner, the flange touches the member
+/// and both build, no two solids overlapping.
+#[test]
+fn a_corner_member_overlapping_the_mullion_beside_it_is_refused() {
+    let spec = spec(
+        every(1500),
+        Layout::None,
+        Mullions {
+            interior_vertical: Some(made_from("tee-60x100")),
+            interior_horizontal: None,
+            border_vertical: Some(made_from("rect-100")),
+            border_horizontal: None,
+        },
+        Crossing::Vertical,
+    );
+    let a = recipe_with([0, 0], [6000, 0], 3000, &spec, &line_at(5940));
+    let b = recipe_with([6000, 0], [6000, 4000], 3000, &spec, &line_at(60));
+    for alone in [&a, &b] {
+        assert!(matches!(
+            Filled::of(alone).unwrap().curtain.grid(),
+            Err(CurtainError::NoRoomForPanel { .. })
+        ));
+    }
+    let walls = cornered(&[("CW-A", &a), ("CW-B", &b)]);
+    let refused = |n: usize| Filled::of(&walls[n]).unwrap().curtain.grid().err();
+    assert_eq!(
+        refused(0),
+        Some(CurtainError::CornerOverlaps {
+            with: id("CW-B"),
+            end: End::End,
+            at: mm(5940),
+        })
+    );
+    assert_eq!(
+        refused(1),
+        Some(CurtainError::CornerOverlaps {
+            with: id("CW-A"),
+            end: End::Start,
+            at: mm(60),
+        })
+    );
+    assert_eq!(
+        refused(1).unwrap().to_string(),
+        "at its start, where it meets CW-A at a corner, the corner member overlaps the mullion on \
+         the vertical grid line at 60 mm: their profiles leave no room between them"
+    );
+    let a = recipe_with([0, 0], [6000, 0], 3000, &spec, &line_at(5920));
+    let b = recipe_with([6000, 0], [6000, 4000], 3000, &spec, &line_at(80));
+    let walls: Vec<Filled> = cornered(&[("CW-A", &a), ("CW-B", &b)])
+        .iter()
+        .map(|r| Filled::of(r).unwrap())
+        .collect();
+    assert!(walls.iter().all(|f| f.curtain.grid().is_ok()));
+    assert_eq!(overlap(&walls), None);
+}
+
+/// A corner member that cannot close the corner (job 14.1c, review 2): the 50 by 150 mm border of
+/// the default type, 50 mm wide, would stand at the other wall's outer face and leave 100 mm of
+/// the corner open at the sill and head, so both walls are refused in words saying the type needs
+/// a corner mullion at least as deep as both bands. Both built before, open at the corner.
+#[test]
+fn a_corner_member_that_does_not_close_the_corner_is_refused() {
+    let spec = corner_spec(Some(mullion(50, 150)));
+    let a = recipe([0, 0], [6000, 0], 3000, &spec);
+    let b = recipe([6000, 0], [6000, 4000], 3000, &spec);
+    let walls = cornered(&[("CW-A", &a), ("CW-B", &b)]);
+    let refused = |n: usize| Filled::of(&walls[n]).unwrap().curtain.grid().err();
+    assert_eq!(
+        refused(0),
+        Some(CurtainError::CornerOpen {
+            with: id("CW-B"),
+            end: End::End,
+            owner: true,
+            width: mm(50),
+            depth: mm(150),
+        })
+    );
+    assert_eq!(
+        refused(1),
+        Some(CurtainError::CornerOpen {
+            with: id("CW-A"),
+            end: End::Start,
+            owner: false,
+            width: mm(50),
+            depth: mm(150),
+        })
+    );
+    let words = refused(1).unwrap().to_string();
+    assert!(
+        words.ends_with(
+            "so the type of CW-A, which owns the corner, needs a corner mullion at least as deep \
+             as both bands (150 mm each way)"
+        ),
+        "{words}"
+    );
+    assert!(
+        refused(0)
+            .unwrap()
+            .to_string()
+            .contains("so its type needs a corner mullion")
+    );
+}
+
+/// Two curtain walls in a straight line (job 14.1c, review 2), end to start, end to end or start
+/// to start: no corner, each keeps both its borders, and nothing is listed. Before, each listed
+/// the meeting as a corner refused at an angle. Folded back on itself, it is still refused.
+#[test]
+fn walls_in_a_straight_line_meet_at_no_corner_and_list_nothing() {
+    let spec = corner_spec(Some(made_from("corner-100")));
+    let east = recipe([0, 0], [6000, 0], 3000, &spec);
+    let west = recipe([6000, 0], [0, 0], 3000, &spec);
+    let on = recipe([6000, 0], [9000, 0], 3000, &spec);
+    let back = recipe([9000, 0], [6000, 0], 3000, &spec);
+    for (first, second) in [(&east, &on), (&east, &back), (&west, &on)] {
+        for r in cornered(&[("CW-A", first), ("CW-B", second)]) {
+            assert!(!r.args.contains_key(CORNERS_ARG));
+            let grid = Filled::of(&r).unwrap().curtain.grid().unwrap();
+            assert!(grid.unused.is_empty(), "{:?}", grid.unused);
+            let borders = grid
+                .mullions
+                .iter()
+                .filter(|m| m.border && m.direction == Direction::Vertical)
+                .count();
+            assert_eq!(borders, 2);
+        }
+    }
+    let folded = recipe([6000, 0], [3000, 0], 3000, &spec);
+    let walls = cornered(&[("CW-A", &east), ("CW-F", &folded)]);
+    let refused = Filled::of(&walls[0])
+        .unwrap()
+        .curtain
+        .corners()
+        .refused
+        .clone();
+    assert!(refused[0].contains("at an angle other than a right angle"));
+}
+
+/// Whether the glass of a wall nearest its `end` holds `[u, v]` (whole millimetres in the wall's
+/// own frame: along from its start, across toward its exterior) in plan.
+fn glass_holds(recipe: &Recipe, end: End, [u, v]: [i64; 2]) -> bool {
+    let grid = Filled::of(recipe).unwrap().curtain.grid().unwrap();
+    let solids = grid.solids().unwrap();
+    let glass: Vec<&Solid> = solids
+        .iter()
+        .filter(|s| matches!(s.part, Part::Panel(_)))
+        .collect();
+    let pick = match end {
+        End::Start => glass.first(),
+        End::End => glass.last(),
+    };
+    let frame = &pick.unwrap().frame;
+    let within =
+        |[low, high]: [construct_params::Length; 2], at: i64| low <= mm(at) && mm(at) <= high;
+    within(frame.along, u) && within(frame.across, v)
+}
+
+/// Two walls with no border mullion meeting at an angle that is not square (job 14.1c, review 2):
+/// each runs its glass to its own end, and the two overlap on the inside of the turn (the point
+/// 5 mm back from the corner and 10 mm in from the first wall's line holds glass of both), so the
+/// meeting stays listed in words, saying why. Before, it was listed as a corner at an angle.
+#[test]
+fn walls_with_no_border_meeting_at_an_angle_list_their_overlap() {
+    let spec = corner_spec(None);
+    let a = recipe([0, 0], [6000, 0], 3000, &spec);
+    let slant = recipe([6000, 0], [9000, 4000], 3000, &spec);
+    let walls = cornered(&[("CW-A", &a), ("CW-S", &slant)]);
+    // The point (5995, 10) in plan: 5995 along the first and 10 to its interior; 5 along the
+    // second (3 to 4 to 5 from the corner) and 10 to its interior.
+    assert!(glass_holds(&walls[0], End::End, [5995, -10]));
+    assert!(glass_holds(&walls[1], End::Start, [5, -10]));
+    for (n, (other, end)) in [("CW-S", "end"), ("CW-A", "start")].iter().enumerate() {
+        let corners = Filled::of(&walls[n]).unwrap().curtain.corners().clone();
+        assert_eq!((&corners.start, &corners.end), (&None, &None));
+        assert_eq!(
+            corners.refused,
+            vec![format!(
+                "it meets {other} at its {end}, and neither has a border-vertical mullion to \
+                 stand there as a corner member: each runs to its own end, so the two overlap \
+                 there"
+            )]
+        );
+    }
+}
+
+/// A part with no room at a corner is refused naming the corner and the grid line (job 14.1c,
+/// review 2): beside the corner angle, a sill between it and a line 75 mm from the corner, and the
+/// glass between it and a line 30 mm from it, each in words that say where.
+#[test]
+fn no_room_beside_a_corner_is_refused_naming_the_corner_and_the_line() {
+    let spec = corner_spec(Some(made_from("corner-100")));
+    let b = recipe([6000, 0], [6000, 4000], 3000, &spec);
+    let at_corner = |at: i64| {
+        let a = recipe_with([0, 0], [6000, 0], 3000, &spec, &line_at(at));
+        let walls = cornered(&[("CW-A", &a), ("CW-B", &b)]);
+        Filled::of(&walls[0]).unwrap().curtain.grid().err()
+    };
+    assert_eq!(
+        at_corner(5925),
+        Some(CurtainError::AtCorner {
+            with: id("CW-B"),
+            end: End::End,
+            line: mm(5925),
+            why: Box::new(CurtainError::NoRoomForMullion {
+                direction: Direction::Horizontal,
+                at: mm(0),
+                from: mm(5925),
+            }),
+        })
+    );
+    assert_eq!(
+        at_corner(5970),
+        Some(CurtainError::AtCorner {
+            with: id("CW-B"),
+            end: End::End,
+            line: mm(5970),
+            why: Box::new(CurtainError::NoRoomForPanel {
+                at: [mm(5970), mm(0)],
+            }),
+        })
+    );
+    assert!(at_corner(5970).unwrap().to_string().starts_with(
+        "at its end, where it meets CW-B at a corner, between the corner member and the \
+                 vertical grid line at 5970 mm: the panel at"
+    ));
+    // On the second wall, which does not own the corner: its sill starts 75 mm from the corner.
+    let a = recipe([0, 0], [6000, 0], 3000, &spec);
+    let b = recipe_with([6000, 0], [6000, 4000], 3000, &spec, &line_at(75));
+    let walls = cornered(&[("CW-A", &a), ("CW-B", &b)]);
+    assert_eq!(
+        Filled::of(&walls[1]).unwrap().curtain.grid().err(),
+        Some(CurtainError::AtCorner {
+            with: id("CW-A"),
+            end: End::Start,
+            line: mm(75),
+            why: Box::new(CurtainError::NoRoomForMullion {
+                direction: Direction::Horizontal,
+                at: mm(0),
+                from: mm(0),
+            }),
+        })
     );
 }

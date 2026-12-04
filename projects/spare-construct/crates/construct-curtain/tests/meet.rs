@@ -15,8 +15,8 @@ mod common;
 
 use common::{every, glazed, material, mm, mullion};
 use construct_curtain::{
-    Crossing, Curtain, CurtainSpec, Direction, Edits, Grid, Infill, MullionPlace, Mullions, Panel,
-    PanelPlace, Profile, Segment,
+    Crossing, Curtain, CurtainError, CurtainSpec, Direction, Edits, Grid, Infill, MullionPlace,
+    Mullions, Panel, PanelPlace, Profile, Segment,
 };
 use construct_params::Length;
 use construct_profiles::{Profile as Section, ProfileError, Shape};
@@ -322,4 +322,67 @@ fn a_mullion_with_none_after_it_ends_where_the_panel_beyond_does() {
         [mm(1496), mm(3000)]
     );
     assert_eq!(panel(&across, 0, 0).extent[0], [mm(50), mm(1496)]);
+}
+
+/// Two tee mullions on lines 40 mm apart (job 14.1c, review 2): the glass between them ends at
+/// their webs and has room, but their 60 mm flanges overlap by 20 mm, so the wall is refused in
+/// words naming both lines, and the line is not added. It was before, the flanges overlapping.
+/// 60 mm apart, the flanges touch and it builds.
+#[test]
+fn tee_mullions_whose_flanges_overlap_are_refused() {
+    let tees = wall(
+        mullions(made_from("tee-60"), mullion(50, 50)),
+        Crossing::Vertical,
+        glazed(24),
+        Edits::new(),
+    );
+    let refused = tees.with_line(Direction::Vertical, mm(1540)).err().unwrap();
+    assert_eq!(
+        refused,
+        CurtainError::MullionsOverlap {
+            direction: Direction::Vertical,
+            at: [mm(1500), mm(1540)],
+        }
+    );
+    assert_eq!(
+        refused.to_string(),
+        "the mullions on the vertical grid lines at 1500 mm and 1540 mm overlap: their profiles \
+         leave no room between them"
+    );
+    let touching = tees
+        .with_line(Direction::Vertical, mm(1560))
+        .unwrap()
+        .grid()
+        .unwrap();
+    assert_eq!(panel(&touching, 1500, 0).extent[0], [mm(1504), mm(1556)]);
+}
+
+/// Two tees on lines 40 mm apart, one standing below a crossing with no mullion across it and the
+/// other above it, meet end to end and do not overlap: the wall builds.
+#[test]
+fn tee_mullions_over_different_heights_are_clear() {
+    let mut edits = Edits::new();
+    edits.add(Direction::Vertical, mm(1540));
+    for (at, from) in [(1540, 0), (1500, 1000)] {
+        edits.omit(Segment {
+            direction: Direction::Vertical,
+            at: mm(at),
+            from: mm(from),
+        });
+    }
+    let interior = Mullions {
+        interior_horizontal: None,
+        ..mullions(made_from("tee-60"), mullion(50, 50))
+    };
+    let grid = wall(interior, Crossing::Vertical, glazed(24), edits)
+        .grid()
+        .unwrap();
+    assert_eq!(
+        mullion_at(&grid, Direction::Vertical, 1500, 0).run,
+        [mm(0), mm(1000)]
+    );
+    assert_eq!(
+        mullion_at(&grid, Direction::Vertical, 1540, 1000).run,
+        [mm(1000), mm(2000)]
+    );
 }

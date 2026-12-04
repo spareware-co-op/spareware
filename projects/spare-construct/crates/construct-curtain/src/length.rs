@@ -105,6 +105,38 @@ pub(crate) fn read(text: &str) -> Option<Length> {
     }
 }
 
+/// How the straight edge `e` (from one `[u, v]` to another at a different `v`) and the straight
+/// edge `f` stand along `u` at `v`: whether `e` is before, on or after `f` there, worked exactly
+/// on whole numbers (each `u` a fraction; nothing is rounded). None for an edge along `u`, or past
+/// 128 bits.
+pub(crate) fn edges_at(
+    e: [[Length; 2]; 2],
+    f: [[Length; 2]; 2],
+    v: Length,
+) -> Option<std::cmp::Ordering> {
+    let wide = |l: Length| i128::from(l.steps());
+    let at = wide(v);
+    // u = (pu (qv - pv) + (qu - pu)(at - pv)) / (qv - pv), the fraction's bottom made positive.
+    let fraction = |[p, q]: [[Length; 2]; 2]| -> Option<(i128, i128)> {
+        let ([pu, pv], [qu, qv]) = (p.map(wide), q.map(wide));
+        let below = qv.checked_sub(pv)?;
+        let over = pu
+            .checked_mul(below)?
+            .checked_add(qu.checked_sub(pu)?.checked_mul(at.checked_sub(pv)?)?)?;
+        match below.signum() {
+            1 => Some((over, below)),
+            -1 => Some((over.checked_neg()?, below.checked_neg()?)),
+            _ => None,
+        }
+    };
+    let ((e_over, e_below), (f_over, f_below)) = (fraction(e)?, fraction(f)?);
+    Some(
+        e_over
+            .checked_mul(f_below)?
+            .cmp(&f_over.checked_mul(e_below)?),
+    )
+}
+
 /// Where the straight edge from `p` to `q` (each `[u, v]`, the two at different `v`) is at `v`:
 /// its `u` there, a fraction of steps worked exactly on whole numbers, to the step at or below it,
 /// or with `up` at or above it. None for an edge along `u`, or past 128 bits.

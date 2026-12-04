@@ -3,6 +3,7 @@
 //! distance along the wall from its start, a horizontal one by its height above the wall's base);
 //! one about a panel names the corner its cell starts at.
 
+use crate::corner::End;
 use crate::grid::Direction;
 use crate::spec::Slot;
 use construct_categories::CategoryId;
@@ -151,6 +152,49 @@ pub enum CurtainError {
         at: Length,
         /// The crossing its segment starts at.
         from: Length,
+    },
+    /// Two mullions side by side whose material overlaps (job 14.1c): their profiles' outlines,
+    /// not only their boxes, reach into each other.
+    MullionsOverlap {
+        /// Their lines' direction.
+        direction: Direction,
+        /// Their lines, the one nearer the wall's start or base first.
+        at: [Length; 2],
+    },
+    /// A corner member whose material overlaps a mullion beside it ([`crate::corner`]).
+    CornerOverlaps {
+        /// The other curtain wall at the corner.
+        with: Id,
+        /// This wall's end at the corner.
+        end: End,
+        /// The vertical grid line of the mullion it overlaps.
+        at: Length,
+    },
+    /// A corner member that does not close its corner ([`crate::corner`]): narrower along the
+    /// owner than the other wall's band is deep, so it leaves the corner open at the sill and head.
+    CornerOpen {
+        /// The other curtain wall at the corner.
+        with: Id,
+        /// This wall's end at the corner.
+        end: End,
+        /// Whether this wall owns the corner (its type's border mullion is the member).
+        owner: bool,
+        /// The member's width.
+        width: Length,
+        /// The member's depth: how deep each wall's band is at the corner.
+        depth: Length,
+    },
+    /// A panel or a mullion between a corner member and the vertical grid line nearest it that
+    /// has no room there ([`crate::corner`]): the refusal, said at the corner.
+    AtCorner {
+        /// The other curtain wall at the corner.
+        with: Id,
+        /// This wall's end at the corner.
+        end: End,
+        /// The vertical grid line on the part's other side.
+        line: Length,
+        /// The refusal.
+        why: Box<CurtainError>,
     },
     /// A door panel's middle falls between two grid steps.
     DoorOffGrid {
@@ -343,6 +387,50 @@ impl fmt::Display for CurtainError {
                 f,
                 "the mullion on the {direction} grid line at {at} from {from} has no room \
                  between the mullions that cross it"
+            ),
+            Self::MullionsOverlap {
+                direction,
+                at: [first, second],
+            } => write!(
+                f,
+                "the mullions on the {direction} grid lines at {first} and {second} overlap: \
+                 their profiles leave no room between them"
+            ),
+            Self::CornerOverlaps { with, end, at } => write!(
+                f,
+                "at its {end}, where it meets {with} at a corner, the corner member overlaps the \
+                 mullion on the vertical grid line at {at}: their profiles leave no room between \
+                 them"
+            ),
+            Self::CornerOpen {
+                with,
+                end,
+                owner,
+                width,
+                depth,
+            } => {
+                let ty = if *owner {
+                    "its type".to_owned()
+                } else {
+                    format!("the type of {with}, which owns the corner,")
+                };
+                write!(
+                    f,
+                    "at its {end}, where it meets {with} at a corner, the corner member is {width} \
+                     wide and {depth} deep: it does not reach both walls' outer faces and leaves \
+                     the corner open at the sill and head, so {ty} needs a corner mullion at \
+                     least as deep as both bands ({depth} each way)"
+                )
+            }
+            Self::AtCorner {
+                with,
+                end,
+                line,
+                why,
+            } => write!(
+                f,
+                "at its {end}, where it meets {with} at a corner, between the corner member and \
+                 the vertical grid line at {line}: {why}"
             ),
             Self::DoorOffGrid { at } => write!(
                 f,

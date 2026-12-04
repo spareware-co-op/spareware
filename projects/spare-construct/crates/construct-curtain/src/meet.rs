@@ -19,10 +19,18 @@
 //! the part ends at the step on its own side of it: the two never overlap, and the air between
 //! them is under one grid step (1/6,400 mm), far inside the model's tolerance. Nothing here is
 //! interim.
+//!
+//! Two mullions side by side are clear of each other ([`clear`]) when, at every `v` both reach,
+//! the first's material lies wholly at or before the second's along `u`: they may touch, never
+//! overlap. Worked on their outlines exactly, not their boxes, so a tee's flange is caught where
+//! it reaches into its neighbour's though the panel between their webs has room. Written here
+//! rather than taken from a polygon library because it must be exact on the length grid, as
+//! [`touch`] is, with no rounding at all.
 
 use crate::error::CurtainError;
 use crate::length;
 use construct_params::Length;
+use std::cmp::Ordering;
 
 /// Which side of a mullion a part lies on, along the mullion's `u`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,6 +96,77 @@ fn reach(
         .into_iter()
         .map(|v| length::edge_at(p, q, v, side == Side::After).ok_or(CurtainError::OutOfRange))
         .collect()
+}
+
+/// Whether the material of the outline whose outer ring is `first` lies wholly at or before the
+/// material of the one whose outer ring is `second`, along `u`, at every `v` both reach, as the
+/// module header says. Between two neighbouring `v` where either ring has a corner, each ring's
+/// edge nearest the other is one straight edge, so the two are compared at that band's ends; a
+/// band one of them does not reach asks nothing.
+///
+/// # Errors
+/// [`CurtainError::OutOfRange`] never, for outlines within construct-profiles' sizes.
+pub(crate) fn clear(first: &[[Length; 2]], second: &[[Length; 2]]) -> Result<bool, CurtainError> {
+    let mut cuts: Vec<Length> = first.iter().chain(second).map(|&[_, v]| v).collect();
+    cuts.sort_unstable();
+    cuts.dedup();
+    for band in cuts.windows(2) {
+        let &[from, to] = band else { continue };
+        let (Some(far), Some(near)) = (
+            furthest(first, [from, to], Side::After)?,
+            furthest(second, [from, to], Side::Before)?,
+        ) else {
+            continue;
+        };
+        for v in [from, to] {
+            let order = length::edges_at(far, near, v).ok_or(CurtainError::OutOfRange)?;
+            if order == Ordering::Greater {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// The edge of `ring` across the whole band `from < v < to` that lies furthest toward `side`
+/// along `u` there (the last for [`Side::After`], the first for [`Side::Before`]): edges of one
+/// outline do not cross, so the one that is so at the band's low end, or on it there and so at its
+/// high end, is so across it. None when no edge crosses the band.
+fn furthest(
+    ring: &[[Length; 2]],
+    [from, to]: [Length; 2],
+    side: Side,
+) -> Result<Option<[[Length; 2]; 2]>, CurtainError> {
+    let mut found: Option<[[Length; 2]; 2]> = None;
+    for (p, q) in ring
+        .iter()
+        .copied()
+        .zip(ring.iter().copied().cycle().skip(1))
+    {
+        let ([_, pv], [_, qv]) = (p, q);
+        if pv.min(qv) > from || pv.max(qv) < to {
+            continue;
+        }
+        let edge = [p, q];
+        let Some(best) = found else {
+            found = Some(edge);
+            continue;
+        };
+        let mut order = Ordering::Equal;
+        for v in [from, to] {
+            if order == Ordering::Equal {
+                order = length::edges_at(edge, best, v).ok_or(CurtainError::OutOfRange)?;
+            }
+        }
+        let wanted = match side {
+            Side::After => Ordering::Greater,
+            Side::Before => Ordering::Less,
+        };
+        if order == wanted {
+            found = Some(edge);
+        }
+    }
+    Ok(found)
 }
 
 #[cfg(test)]
