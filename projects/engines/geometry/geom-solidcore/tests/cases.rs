@@ -835,14 +835,7 @@ fn named_faults_name_their_cases() {
         let test = f["test"].as_str().expect("test");
         let id = f["case"].as_str().unwrap_or("none");
         if f["case"].is_null() {
-            // a test of this file, or of geom-solidcore's own `seam_cut` module (SC-9)
-            let found = match test.split_once("::") {
-                Some(("seam_cut", name)) => {
-                    include_str!("../src/seam_cut.rs").contains(&format!("\nfn {name}() {{"))
-                }
-                _ => source.contains(&format!("\nfn {test}() {{")),
-            };
-            assert!(found, "{test}");
+            assert!(source.contains(&format!("\nfn {test}() {{")), "{test}");
             assert!(
                 !names.lines().any(|l| l.ends_with(&format!(" {test}"))),
                 "{test}"
