@@ -18,8 +18,9 @@
 //!   before `head`, which the next deleted;
 //! - no row of a later transaction is there: a commit lands whole or not at all;
 //! - `head` is no lower than the last commit the writer said had returned;
-//! - every file the writer said it put is there and whole, every file there is whole, and none is
-//!   of a transaction after `head`;
+//! - every file the writer said it put, in this run or an earlier one, is there and whole, every
+//!   file there is whole, and none is of a transaction after `head` (a transaction whose writer
+//!   was killed between its commit and its file put has no file);
 //! - the file opens without the database's full repair, which reads the whole file: every write
 //!   records what spares it (`begin_write` in src/lib.rs).
 #![allow(
@@ -127,7 +128,8 @@ enum At {
 #[derive(Default)]
 struct Said {
     committed: u64,
-    filed: u64,
+    /// The transactions whose file it said it had put.
+    filed: Vec<u64>,
     /// The transaction whose commit or file put it had begun when it was killed.
     begun: u64,
 }
@@ -167,7 +169,7 @@ fn kill(path: &Path, at: At) -> Said {
         }
         match (word, number) {
             (Some("committed"), Some(n)) => said.committed = n,
-            (Some("filed"), Some(n)) => said.filed = n,
+            (Some("filed"), Some(n)) => said.filed.push(n),
             _ => {}
         }
     }
@@ -202,8 +204,8 @@ struct Found {
 }
 
 /// Opens the file and checks everything the head of this file says, as the top of this file sets
-/// out.
-async fn check(path: &Path, said: &Said) -> Found {
+/// out; `filed` is every transaction whose file the writer said it put, in any run.
+async fn check(path: &Path, said: &Said, filed: &[u64]) -> Found {
     assert!(!needs_full_repair(path), "the file needs a full repair");
     let store = Local::open(path).await.unwrap();
     let mut snapshot = store.snapshot().await.unwrap();
@@ -239,7 +241,7 @@ async fn check(path: &Path, said: &Said) -> Found {
 
     let files = store.files();
     let listed = files.list().await.unwrap();
-    for n in 1..=said.filed {
+    for n in filed {
         assert!(listed.contains(&format!("files/{n}")), "file {n} is gone");
     }
     for path in &listed {
@@ -262,6 +264,7 @@ async fn a_writer_killed_mid_write_loses_nothing_committed() {
     let path = dir.path().join("store");
     let (mut head, mut kills) = (0, 0);
     let (mut in_commits, mut in_files) = (0, 0);
+    let mut filed = Vec::new();
     while kills < LEAST_KILLS || ((in_commits == 0 || in_files == 0) && kills < MOST_KILLS) {
         // A commit a little past the last head, or the file put of the next transaction.
         let at = if kills % 2 == 0 {
@@ -271,7 +274,8 @@ async fn a_writer_killed_mid_write_loses_nothing_committed() {
         };
         kills += 1;
         let said = kill(&path, at);
-        let found = check(&path, &said).await;
+        filed.extend_from_slice(&said.filed);
+        let found = check(&path, &said, &filed).await;
         assert!(
             found.head >= head,
             "the head went back from {head} to {}",
