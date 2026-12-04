@@ -12,7 +12,7 @@
     reason = "tests; the rules are for the crate's own code"
 )]
 
-use construct_model::geometry::{Geometry, Recipe};
+use construct_model::geometry::{Display, Geometry, Recipe};
 use construct_params::{Length, Value};
 use construct_regen::stack::{self, Stacked};
 use construct_regen::stand_in::Boxes;
@@ -391,4 +391,89 @@ fn a_band_off_the_millimetre_is_drawn_to_the_nearest_and_says_so() {
             .code,
         "StackTooLow"
     );
+}
+
+/// Six times the volume the triangles `first` to `first + count` of a display enclose: the sum of
+/// each triangle's triple product of its corners, which is positive where the surface faces
+/// outward and negative where it is turned inside out.
+fn six_volumes(display: &Display, first: u32, count: u32) -> i128 {
+    let at = |index: u32| -> [i128; 3] {
+        let from = index as usize * 3;
+        let corner = &display.mesh.positions[from..from + 3];
+        [corner[0], corner[1], corner[2]].map(i128::from)
+    };
+    let (from, to) = (first as usize * 3, (first + count) as usize * 3);
+    display.mesh.indices[from..to]
+        .chunks(3)
+        .map(|triangle| {
+            let [a, b, c] = [at(triangle[0]), at(triangle[1]), at(triangle[2])];
+            a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0])
+                + a[2] * (b[0] * c[1] - b[1] * c[0])
+        })
+        .sum()
+}
+
+/// Each drawn part's six volumes, in the order its display lists them.
+fn drawn_volumes(display: &Display) -> Vec<i128> {
+    display
+        .parts
+        .iter()
+        .map(|part| six_volumes(display, part.triangles[0], part.triangles[1]))
+        .collect()
+}
+
+#[test]
+fn each_part_is_drawn_right_way_up_from_its_base_to_its_top() {
+    // The 300 mm block 900 mm high, then the 200 mm block 2100 mm high, both 4000 mm long.
+    let wall = stacked(3000 * MM, blocks(900 * MM));
+    let built = Boxes.build(&wall).unwrap();
+    let expected: [i128; 2] = [300 * 4000 * 900, 200 * 4000 * 2100];
+    // Each part's layers, built alone as the layered wall it is, enclose the same: the stack
+    // moves a part up and never turns it over.
+    let alone: Vec<Vec<i128>> = Stacked::of(&wall)
+        .unwrap()
+        .parts
+        .iter()
+        .map(|part| drawn_volumes(&Boxes.build(&part.recipe).unwrap().displays[0]))
+        .collect();
+    let alone: Vec<i128> = alone.concat();
+    assert_eq!(
+        alone.iter().map(|v| v.abs()).collect::<Vec<_>>(),
+        expected.map(|v| 6 * v)
+    );
+    for display in &built.displays {
+        assert_eq!(drawn_volumes(display), alone);
+    }
+}
+
+#[test]
+fn whatever_is_off_the_millimetre_the_displays_say_so() {
+    // The deviation of a stacked wall is the largest of its parts' (each a layered wall that
+    // counts what it rounds): a band, the wall's top, a line's end or a face, off the millimetre
+    // by itself, is drawn at the nearest and says 1 mm.
+    let half = MM / 2;
+    let off_base = stacked(3000 * MM, blocks(900 * MM + half));
+    // A wall 1 step above 3000 mm: the part that takes the rest ends there.
+    let off_top = stacked(3000 * MM + 1, blocks(900 * MM));
+    let mut off_end = stacked(3000 * MM, blocks(900 * MM));
+    off_end
+        .args
+        .insert("end".to_owned(), json!([q0(4000 * MM + half), q0(0)]));
+    let faces = json!([
+        { "type": "block-300", "height": q0(900 * MM),
+          "layers": [layer("structure", "block", 150 * MM + half, -150 * MM)] },
+        { "type": "block-200", "height": "rest",
+          "layers": [layer("structure", "block", 100 * MM, -100 * MM)] },
+    ]);
+    let off_face = stacked(3000 * MM, faces);
+    for (what, wall) in [
+        ("a band", off_base),
+        ("the top", off_top),
+        ("an end of the line", off_end),
+        ("a face", off_face),
+    ] {
+        assert_eq!(deviations(&wall), [1, 1], "{what}");
+    }
+    // Nothing off: nothing said.
+    assert_eq!(deviations(&stacked(3000 * MM, blocks(900 * MM))), [0, 0]);
 }

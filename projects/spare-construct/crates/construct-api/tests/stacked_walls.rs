@@ -501,3 +501,35 @@ async fn an_opening_in_a_stacked_wall_along_y_runs_along_y() {
     assert_eq!(opening.recipe.op, "opening.wall");
     assert_eq!(opening.recipe.args["axis"], "y");
 }
+
+/// Only a recipe that reads records lists them in its `reads` row: a stacked wall reads the
+/// parameter table, its own type and each part's, and a door seated in it names no parameter and
+/// no type, so reads neither (a change to the table builds the wall and leaves the door alone).
+#[tokio::test]
+async fn only_a_recipe_that_reads_records_lists_them() {
+    let model = Model::new().await;
+    model
+        .edit("wall.type.stack", stack_type(STACKED, "900 mm", "0"))
+        .await
+        .unwrap();
+    model
+        .edit("wall.draw", drawn("W-1", STACKED, &json!({})))
+        .await
+        .unwrap();
+    let place = json!({ "element": "D-1", "kind": "door", "host": "W-1", "face": "box.exterior",
+                        "along": "500 mm", "up": "0 mm", "recipe": door(900, 2100) });
+    model.edit("hosted.place", place).await.unwrap();
+    let table = records::TABLE_ID.to_owned();
+    let wall = model.reads("W-1").await;
+    for record in [
+        &table,
+        &STACKED.to_owned(),
+        &CONCRETE.to_owned(),
+        &PARTITION.to_owned(),
+    ] {
+        assert!(wall.contains(record), "{record}: {wall:?}");
+    }
+    let door = model.reads("D-1").await;
+    assert!(!door.contains(&table), "{door:?}");
+    assert!(!door.contains(&STACKED.to_owned()), "{door:?}");
+}

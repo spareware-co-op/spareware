@@ -39,11 +39,13 @@ fn count(n: usize) -> Result<u32, GeometryError> {
     u32::try_from(n).map_err(|_| too_many())
 }
 
-/// The nearest whole millimetre to `steps`, and whether it was exact.
-fn near(steps: i64, rounded: &mut bool) -> i64 {
-    let (mm, exact) = wall_plan::nearest_mm(steps);
-    *rounded |= !exact;
-    mm
+/// The nearest whole millimetre to `steps`. The stack keeps no count of what it rounds: a band is
+/// off the millimetre only where a part's height is (every fixed height starts from the base, and
+/// the part that takes the rest ends at the wall's top), and a corner of the outline is a corner
+/// of the part whose face it is, so the layered wall that builds each part says so for each, and
+/// the displays take the largest of their parts' deviations.
+fn near(steps: i64) -> i64 {
+    wall_plan::nearest_mm(steps).0
 }
 
 /// The whole millimetres at or above `steps`.
@@ -62,14 +64,23 @@ fn up_to_mm(steps: i64) -> i64 {
 /// [`Stacked::of`]'s refusals, and a part's as the stand-in's layered wall refuses it.
 pub fn build(recipe: &Recipe) -> Result<Built, GeometryError> {
     let wall = Stacked::of(recipe)?;
-    let mut rounded = false;
     let mut bodies = Vec::with_capacity(wall.parts.len());
     let mut displays: Vec<Display> = Vec::new();
     let (mut min, mut max) = ([i64::MAX; 3], [i64::MIN; 3]);
     for part in &wall.parts {
         let built = Boxes.build(&part.recipe)?;
-        let base = near(part.base, &mut rounded);
-        let top = near(part.top(), &mut rounded);
+        let (base, top) = (near(part.base), near(part.top()));
+        // The part's body holds the outline its layered wall's display gives (the same at every
+        // level of detail) and its band.
+        bodies.push(PartBody {
+            outline: built
+                .displays
+                .first()
+                .map(|display| display.outline.clone())
+                .unwrap_or_default(),
+            base,
+            top,
+        });
         // The layered wall's displays stand from 0 to its height: its foot goes to the band's
         // base and its head to the band's top.
         for (lod, display) in built.displays.into_iter().enumerate() {
@@ -107,13 +118,6 @@ pub fn build(recipe: &Recipe) -> Result<Built, GeometryError> {
                 into.parts.push(drawn);
             }
             into.deviation = into.deviation.max(display.deviation);
-            if lod == 0 {
-                bodies.push(PartBody {
-                    outline: display.outline.clone(),
-                    base,
-                    top,
-                });
-            }
         }
         for axis in 0..2 {
             if let (Some(lo), Some(hi), Some(m), Some(n)) = (
@@ -131,13 +135,9 @@ pub fn build(recipe: &Recipe) -> Result<Built, GeometryError> {
     // strip from the farthest exterior face to the farthest interior face.
     let (exterior, interior) = wall.outer();
     let (corners, _) = wall.plan.strip(exterior, interior)?;
-    let outline: Vec<[i64; 2]> = corners
-        .iter()
-        .map(|&[x, y]| [near(x, &mut rounded), near(y, &mut rounded)])
-        .collect();
+    let outline: Vec<[i64; 2]> = corners.iter().map(|&[x, y]| [near(x), near(y)]).collect();
     for display in &mut displays {
         display.outline.clone_from(&outline);
-        display.deviation = display.deviation.max(i64::from(rounded));
     }
     // The parts' bounds are rounded outward already; the wall stands from its base to its top.
     min[2] = 0;
