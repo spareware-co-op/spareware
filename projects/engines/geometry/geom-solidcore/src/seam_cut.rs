@@ -1,46 +1,46 @@
-//! SC-9's seam cut: solidcore's own cut of a bar by a circle whose wall's seam ends near the bar's
-//! edge, run through solidcore-ops as solidcore's test runs it, held to the named fault's list.
+//! The seam cut of issue #1478: solidcore's own cut of a bar by a circle whose wall's seam ends
+//! near the bar's edge, run through solidcore-ops as solidcore's test runs it, one valid solid at
+//! every distance of the window where the boolean refused it until the fork's fix (decision
+//! 32.113).
 //!
 //! What it does: [`seam_cut`] builds solidcore-ops' test case
 //! `a_cut_whose_seam_edge_ends_within_tolerance_across_the_seam_is_valid`: a bar of L section, 100
 //! long, less the circle of radius 4.717 on the plane at 45 degrees through the step's top edge,
 //! its centre `d` off that edge, swept 60 against its normal into the bar, with every one of
-//! solidcore's fixes on. [`gives`] reads what a cut gives: one valid solid, the boolean's refusal
-//! of a result whose every region is void (its classification stage's defect, read in the
-//! kernel's own words, `session::take_failure_detail`), or an empty result an operand's vertex
-//! refutes. The named fault SC-9 (`tests/named-faults.json`) lists the window's distances and
-//! what each gives, natively (`window`) and in WebAssembly (`window_wasm32`), as the sweep
-//! measured them. `seam_cut_window_is_one_valid_solid` expects one valid solid at
-//! every listed distance and so fails, by design, while the fault stands;
-//! `seam_cut_window_gives_what_the_named_fault_lists` holds every distance to the list.
+//! solidcore's fixes on. [`window_holds`] cuts it `i` 1e-7 off for every `i` from 199 to 284: the
+//! range the boolean refused at the old pin (2.01e-5 to 2.82e-5, the named fault SC-9 of decision
+//! 32.111, now gone) and two distances on either side. The four tests
+//! `the_seam_cut_is_one_valid_solid_across_the_window_0` to `_3` take a quarter of the distances
+//! each, so they run side by side.
 //!
 //! Guarantees:
 //!
-//! - **The fault cannot move unseen.** A listed distance that starts to give anything other than
-//!   what SC-9 lists fails `seam_cut_window_gives_what_the_named_fault_lists`; a fault fixed at
-//!   every distance makes `seam_cut_window_is_one_valid_solid` pass, which `kernel.yml`'s job
-//!   `solidcore` refuses until SC-9 leaves the named list.
-//! - **A refusal is the one named.** A void result counts only when the kernel's words are
-//!   exactly [`VOID`]; an empty result only when the vertex that refutes it is the bar's far
-//!   corner on the step's edge. Any other error fails the test.
-//! - **A valid cut is checked,** at solidcore's full level, as one solid, its volume within the
-//!   wall's swept area times `d` of the cut's at 0 (as solidcore's test holds it).
+//! - **One valid solid throughout.** At every distance the cut is one solid, valid at solidcore's
+//!   full level, its volume within the wall's swept area times `d` of the cut's at 0 (as
+//!   solidcore's test holds it), with as many faces, edges and vertices as a cut outside the
+//!   window on the same side of [`SUM`]: the cut 3e-5 off past it; the cut 1.9e-5 off at 1.99e-5
+//!   and 2e-5, where the seam's end lies within that sum of the bar's edge too and the cut has
+//!   one edge and one vertex fewer. A refusal fails the test with the kernel's own words for it
+//!   (`session::take_failure_detail`).
+//! - **On every target the cases run on.** `kernel.yml`'s jobs `solidcore` (natively) and
+//!   `solidcore-wasm` (under wasmtime) run these tests with the rest of the crate's.
 //!
 //! Method: solidcore's own test of the cut, at the commit linked below (solidcore-ops,
-//! `tests/boolean.rs`), and its operations at the pin (decision 32.111,
-//! `projects/engines/geometry/architecture/32-decisions.md`, with its sweep of every distance
-//! from 1.9e-5 to 3.1e-5 in steps of 1e-7, natively and, run inside this crate, under wasmtime).
+//! `tests/boolean.rs`), and its operations at the pin, where the fork's
+//! `the_seam_cut_is_one_valid_solid_across_the_window_0` to `_3` hold the same distances for
+//! this sweep and for the circle with its normal reversed (decision 32.113,
+//! `projects/engines/geometry/architecture/32-decisions.md`).
 //!
 //! Cost: one bar, one swept circle and one boolean per distance, about a second each
-//! unoptimised.
+//! unoptimised: 86 distances, and in each test the cuts at 0, 1.9e-5 and 3e-5 off, 98 cuts in
+//! all.
 //!
 //! Source: PORT from solidcore, Apache-2.0,
 //!   <https://github.com/tangency-labs/solidcore/blob/c248d5c69205f16cd0e492337c74c8ec7ad053bb/crates/solidcore-ops/tests/boolean.rs>
 //!   Copyright (c) 2026 The solidcore contributors
 //!   Changed for Spare Kit: its cut (the bar's profile, the circle, the two sweeps and the
-//!   boolean, through solidcore-ops) is taken as written there, in [`seam_cut`]; the distances,
-//!   the reading of what each gives, the check against the named fault's list and the window of
-//!   distances are ours.
+//!   boolean, through solidcore-ops) is taken as written there, in [`seam_cut`]; the distances
+//!   and what each must give are ours.
 //! SPDX-License-Identifier: Apache-2.0
 
 #![allow(
@@ -56,19 +56,15 @@ use std::f64::consts::{FRAC_1_SQRT_2, TAU};
 use solidcore_ops::boolean::boolean;
 use solidcore_ops::session;
 use solidcore_ops::sweep::{Curve, DraftCorner, extrude};
-use solidcore_ops::{Body, BooleanOp, CheckLevel, Error};
+use solidcore_ops::{Body, BooleanOp, CheckLevel};
 
 /// The radius of [`seam_cut`]'s circle.
 const RADIUS: f64 = 4.716_990_566_008_734;
 
-/// The kernel's words for a void result: a defect of the boolean's classification stage,
-/// `solid_result_holds`.
-const VOID: &str = "boolean::api_brep::boolean: stage_failed: classifying the operands into the \
-                    result failed: the result of two solids keeps faces that bound no material: \
-                    every region of it is void, so its volume is 0 though faces are left";
-
-/// The bar's far corner on the step's top edge, which refutes an empty result.
-const FAR_CORNER: [f64; 3] = [100.0, 12.527075811882755, 19.566787029154483];
+/// The sum of the two tolerances solidcore gives the bar's faces and edge (1e-5 each): the window
+/// is the distances past it at which the seam's end lies within it of both faces beside the edge
+/// (`d` / sqrt 2 at most 2e-5).
+const SUM: f64 = 2e-5;
 
 /// The cut, the circle's centre `d` off the bar's edge.
 fn seam_cut(d: f64) -> solidcore_ops::Result<Option<Body>> {
@@ -124,79 +120,62 @@ fn seam_cut(d: f64) -> solidcore_ops::Result<Option<Body>> {
     boolean(bar, tool, BooleanOp::Subtract)
 }
 
-/// What [`seam_cut`] `d` off gives, as the named list writes it (`valid`, `void`,
-/// `empty_refuted`), given `exact`, the volume at 0; anything else in words.
-fn gives(d: f64, exact: f64) -> Result<&'static str, String> {
-    let _ = session::take_failure_detail();
-    match seam_cut(d) {
-        Ok(Some(r)) => {
-            let report = r.check(CheckLevel::All).unwrap();
-            let solids = r.solid_count().unwrap();
-            let v = r.volume(1e-8).unwrap();
-            let bound = TAU * RADIUS * 60.0 * d + 1e-7 * exact;
-            if report.is_valid() && solids == 1 && (v - exact).abs() <= bound {
-                Ok("valid")
-            } else {
-                Err(format!(
-                    "d {d}: valid {} solids {solids} volume {v} against {exact}",
-                    report.is_valid()
-                ))
+/// The cut `i` 1e-7 off for every `i` from 199 to 284 that leaves `part` over 4: each one valid
+/// solid of the volume the wall's move allows, with the faces, edges and vertices of the cut 3e-5
+/// off past [`SUM`] and of the cut 1.9e-5 off at or within it. Every distance that is not is
+/// listed in the failure, with what it gave.
+fn window_holds(part: u32) {
+    let exact = seam_cut(0.0).unwrap().unwrap().volume(1e-8).unwrap();
+    let outside = seam_cut(3e-5).unwrap().unwrap().counts().unwrap();
+    let within = seam_cut(1.9e-5).unwrap().unwrap().counts().unwrap();
+    let mut wrong = Vec::new();
+    for i in (199..=284_u32).filter(|i| i % 4 == part) {
+        let d = f64::from(i) * 1e-7;
+        let (expected, at) = if d > SUM {
+            (&outside, "3e-5")
+        } else {
+            (&within, "1.9e-5")
+        };
+        let _ = session::take_failure_detail();
+        match seam_cut(d) {
+            Ok(Some(r)) => {
+                let valid = r.check(CheckLevel::All).unwrap().is_valid();
+                let solids = r.solid_count().unwrap();
+                let v = r.volume(1e-8).unwrap();
+                let counts = r.counts().unwrap();
+                let bound = TAU * RADIUS * 60.0 * d + 1e-7 * exact;
+                if !valid || solids != 1 || (v - exact).abs() > bound || counts != *expected {
+                    wrong.push(format!(
+                        "d {d}: valid {valid} solids {solids} volume {v} against {exact}, \
+                         faces, edges and vertices {counts:?} against {expected:?} {at} off"
+                    ));
+                }
             }
+            other => wrong.push(format!(
+                "d {d}: {other:?} ({:?})",
+                session::take_failure_detail()
+            )),
         }
-        Err(Error::Status(1001)) if session::take_failure_detail().as_deref() == Some(VOID) => {
-            Ok("void")
-        }
-        Err(Error::EmptyRefuted { at }) if at == FAR_CORNER => Ok("empty_refuted"),
-        other => Err(format!(
-            "d {d}: {other:?} ({:?})",
-            session::take_failure_detail()
-        )),
     }
-}
-
-/// SC-9's list for the target the tests run on: each distance of the window and what it gives.
-/// The window is not quite the same natively and in WebAssembly (SC-9's `window` and
-/// `window_wasm32`): at 2.34e-5 the cut builds natively and is refused, void, in WebAssembly.
-fn window() -> Vec<(f64, String)> {
-    let key = if cfg!(target_arch = "wasm32") {
-        "window_wasm32"
-    } else {
-        "window"
-    };
-    let named: serde_json::Value =
-        serde_json::from_str(include_str!("../tests/named-faults.json")).unwrap();
-    let sc9 = named["faults"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|f| f["test"] == "seam_cut::seam_cut_window_is_one_valid_solid")
-        .expect("SC-9 is named");
-    sc9[key]
-        .as_array()
-        .expect("SC-9's window for this target")
-        .iter()
-        .map(|w| (w[0].as_f64().unwrap(), w[1].as_str().unwrap().to_owned()))
-        .collect()
-}
-
-#[test]
-fn seam_cut_window_is_one_valid_solid() {
-    let exact = seam_cut(0.0).unwrap().unwrap().volume(1e-8).unwrap();
-    for (d, _) in window() {
-        let g = gives(d, exact);
-        assert_eq!(g.as_deref(), Ok("valid"), "d {d}");
-    }
-}
-
-#[test]
-fn seam_cut_window_gives_what_the_named_fault_lists() {
-    let exact = seam_cut(0.0).unwrap().unwrap().volume(1e-8).unwrap();
-    let wrong: Vec<String> = window()
-        .into_iter()
-        .filter_map(|(d, named)| match gives(d, exact) {
-            Ok(g) if g == named => None,
-            g => Some(format!("d {d}: {g:?}, named {named}")),
-        })
-        .collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn the_seam_cut_is_one_valid_solid_across_the_window_0() {
+    window_holds(0);
+}
+
+#[test]
+fn the_seam_cut_is_one_valid_solid_across_the_window_1() {
+    window_holds(1);
+}
+
+#[test]
+fn the_seam_cut_is_one_valid_solid_across_the_window_2() {
+    window_holds(2);
+}
+
+#[test]
+fn the_seam_cut_is_one_valid_solid_across_the_window_3() {
+    window_holds(3);
 }
