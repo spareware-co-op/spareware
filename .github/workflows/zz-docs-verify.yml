@@ -1,0 +1,84 @@
+# Scratch, never merged: checks #1535's fix branch with the links denied, regenerates MAP.json and
+# prints its change, and runs the generated-file checks, fmt and clippy on the crates it touched.
+name: Docs verify (scratch, #1535)
+on:
+  push:
+    branches: [scratch/flakes-docs-verify]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+jobs:
+  docs:
+    name: Docs denied, ${{ matrix.what }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - what: workspace, default features
+            dir: .
+            flags: --workspace
+          - what: workspace, all features
+            dir: .
+            flags: --workspace --all-features
+          - what: Construct server
+            dir: projects/spare-construct/server
+            flags: ""
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        with:
+          toolchain: "1.99.0"
+      - name: cargo doc, broken and private links denied
+        working-directory: ${{ matrix.dir }}
+        env:
+          RUSTDOCFLAGS: -D rustdoc::broken_intra_doc_links -D rustdoc::private_intra_doc_links
+          FLAGS: ${{ matrix.flags }}
+        run: |
+          set +e
+          cargo doc --locked --no-deps --keep-going $FLAGS > "$RUNNER_TEMP/doc.log" 2>&1
+          rc=$?
+          echo "cargo doc exit $rc"
+          grep -vE '^ +(Compiling|Checking|Documenting|Downloaded|Downloading|Generated|Finished|Updating|Locking|Blocking|Adding|Fresh)' "$RUNNER_TEMP/doc.log" | grep -v 'unclosed HTML tag\|unopened HTML tag\|redundant explicit' | head -400
+          exit $rc
+  map:
+    name: MAP.json and the generated-file checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        with:
+          toolchain: "1.99.0"
+          components: rustfmt, clippy
+      - name: Regenerate MAP.json and print the change
+        run: |
+          set +e
+          cargo run --locked -q -p geom-test --bin map -- write; echo "map write exit $?"
+          git status --porcelain
+          git diff --stat
+          echo "== MAP.json patch, gzip and base64"
+          git diff -- projects/engines/geometry/MAP.json | gzip -9 | base64 -w0; echo
+          echo "== end"
+      - name: The generated-file checks
+        if: ${{ !cancelled() }}
+        run: |
+          set +e
+          cargo run --locked -q -p geom-test --bin map -- check; echo "map check exit $?"
+          cargo run --locked -q -p geom-gen -- check; echo "geom-gen check exit $?"
+          cargo run --locked -q -p geom-test --bin provenance -- check; echo "provenance check exit $?"
+          cargo run --locked -q -p geom-test --bin source-scan -- check; echo "source-scan exit $?"
+      - name: fmt and clippy on the crates touched
+        if: ${{ !cancelled() }}
+        run: |
+          set +e
+          cargo fmt --check -p geom-bench -p geom-bool -p geom-bvh -p geom-format -p geom-fuzz -p geom-gen -p geom-intersect -p geom-make -p geom-math -p geom-mesh -p geom-name -p geom-num -p geom-nurbs -p geom-poly -p geom-surface -p geom-test -p geom-topo  -p kit-store -p construct-api -p construct-columns -p construct-curtain -p construct-materials -p construct-modify -p construct-railings -p construct-regen -p construct-roofs -p construct-rooms -p construct-slabs -p construct-spatial -p construct-stairs -p construct-transport -p construct-walls ; echo "fmt exit $?"
+          cargo clippy --locked --no-deps -p geom-bench -p geom-bool -p geom-bvh -p geom-format -p geom-fuzz -p geom-gen -p geom-intersect -p geom-make -p geom-math -p geom-mesh -p geom-name -p geom-num -p geom-nurbs -p geom-poly -p geom-surface -p geom-test -p geom-topo  --all-targets -- -D warnings; echo "kernel clippy exit $?"
+          cargo clippy --locked --no-deps -p kit-store -p construct-api -p construct-columns -p construct-curtain -p construct-materials -p construct-modify -p construct-railings -p construct-regen -p construct-roofs -p construct-rooms -p construct-slabs -p construct-spatial -p construct-stairs -p construct-transport -p construct-walls  --all-features --all-targets -- -D warnings; echo "construct and kit clippy exit $?"
+          (cd projects/spare-construct/server && cargo clippy --locked --all-targets -- -D warnings); echo "server clippy exit $?"
