@@ -107,4 +107,22 @@ impl Offsets {
     pub fn line(&self, line: LocationLine) -> Option<Length> {
         self.lines.get(line.index()).copied().flatten()
     }
+
+    /// Every face and line moved `by` toward the exterior (a part of a stacked wall, moved by its
+    /// offset); `None` if one would leave the range a length holds.
+    pub(crate) fn moved(&self, by: Length) -> Option<Self> {
+        let faces = self
+            .faces
+            .iter()
+            .map(|face| crate::length::sum(*face, by))
+            .collect::<Option<Vec<_>>>()?;
+        let mut lines = [None; 6];
+        for (slot, line) in lines.iter_mut().zip(self.lines) {
+            *slot = match line {
+                Some(line) => Some(crate::length::sum(line, by)?),
+                None => None,
+            };
+        }
+        Some(Self { faces, lines })
+    }
 }

@@ -66,6 +66,8 @@ const KINDS: &[(&str, CategoryId)] = &[
     ("viewport", VIEWPORTS),
     ("wall.curtain", CURTAIN_WALLS),
     ("wall.layered", WALLS),
+    // A stacked wall (job 14.5): wall types one above another in one wall.
+    ("wall.stacked", WALLS),
     ("wall.straight", WALLS),
     ("workshop.assembly", GENERIC_MODELS),
     ("workshop.part", GENERIC_MODELS),

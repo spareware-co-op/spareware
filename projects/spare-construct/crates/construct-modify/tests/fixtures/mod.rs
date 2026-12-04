@@ -89,6 +89,43 @@ pub fn wall(id: &str, start: [i64; 2], end: [i64; 2]) -> Element {
     }
 }
 
+/// A stacked wall as `wall.draw` writes it given a stacked wall type, from `start` to `end` in
+/// millimetres: its parts read from its type when it is built.
+pub fn stacked_wall(id: &str, start: [i64; 2], end: [i64; 2]) -> Element {
+    let mut stacked = wall(id, start, end);
+    stacked.recipe.args.remove("layers");
+    stacked.recipe.args.insert(
+        construct_regen::stack::PARTS.to_owned(),
+        construct_regen::stack::stack_arg(),
+    );
+    construct_regen::stack::OP.clone_into(&mut stacked.recipe.op);
+    stacked
+        .props
+        .insert("@type".to_owned(), "stacked-base".to_owned());
+    stacked
+}
+
+/// A curved wall as `wall.draw` writes it: round `centre`, `radius` millimetres, anticlockwise
+/// from `start` to `end` (each on the circle, in millimetres).
+pub fn curved_wall(
+    id: &str,
+    centre: [i64; 2],
+    radius: i64,
+    start: [i64; 2],
+    end: [i64; 2],
+) -> Element {
+    let mut curved = wall(id, start, end);
+    for (key, value) in [
+        ("centre", stored_point(centre)),
+        ("radius", json!(Value::Length(mm(radius)).stored())),
+        ("turn", json!("left")),
+    ] {
+        curved.recipe.args.insert(key.to_owned(), value);
+    }
+    construct_regen::arc::OP.clone_into(&mut curved.recipe.op);
+    curved
+}
+
 /// The exterior face of a wall, as a hosted element names it.
 pub fn exterior() -> FaceName {
     FaceName {

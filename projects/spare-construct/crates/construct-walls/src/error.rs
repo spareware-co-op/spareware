@@ -6,6 +6,7 @@ use crate::assembly::Side;
 use crate::offsets::LocationLine;
 use construct_categories::CategoryId;
 use construct_materials::MaterialError;
+use construct_params::Length;
 use construct_types::TypeError;
 use std::fmt;
 
@@ -68,6 +69,59 @@ pub enum WallError {
         layer: usize,
         /// How many layers the type has.
         layers: usize,
+    },
+    /// A stacked wall type needs at least two parts.
+    TooFewParts {
+        /// How many it was given.
+        parts: usize,
+    },
+    /// A stacked wall type holds at most [`crate::MOST_PARTS`] parts.
+    TooManyParts {
+        /// How many it was given.
+        parts: usize,
+    },
+    /// No part of a stack takes the rest of the wall's height.
+    NoRestPart,
+    /// Two parts of a stack each take the rest; one does.
+    TwoRestParts {
+        /// The first, from the base up.
+        first: usize,
+        /// The second.
+        second: usize,
+    },
+    /// A part's fixed height is not above 0.
+    PartNotAboveZero {
+        /// The part's index from the base.
+        part: usize,
+    },
+    /// The fixed parts up to and including this one add up to more than [`crate::MOST_FIXED`].
+    StackTooTall {
+        /// The part's index from the base.
+        part: usize,
+    },
+    /// A part stands more than [`crate::MOST_TOTAL`] from the wall's reference line.
+    PartOffsetTooFar {
+        /// The part's index from the base.
+        part: usize,
+    },
+    /// A part index the stack does not have.
+    NoSuchPart {
+        /// The index asked for.
+        part: usize,
+        /// How many parts the stack has.
+        parts: usize,
+    },
+    /// A wall of a stacked type is no taller than its fixed parts, so its rest part has no height.
+    StackTooLow {
+        /// The wall's height.
+        height: Length,
+        /// The fixed parts' heights, added.
+        fixed: Length,
+    },
+    /// A part of a stack is itself a stacked type, or no wall type at all.
+    StackedPart {
+        /// The part's index from the base.
+        part: usize,
     },
     /// A material ID that is not a kit ID.
     Material(MaterialError),
@@ -133,6 +187,47 @@ impl fmt::Display for WallError {
             Self::NoSuchLayer { layer, layers } => {
                 write!(f, "there is no layer {layer}: the type has {layers} layers")
             }
+            Self::TooFewParts { parts } => write!(
+                f,
+                "a stacked wall type needs at least two parts, and it has {parts}"
+            ),
+            Self::TooManyParts { parts } => write!(
+                f,
+                "a stacked wall type holds at most {} parts, and it has {parts}",
+                crate::MOST_PARTS
+            ),
+            Self::NoRestPart => write!(
+                f,
+                "no part takes the rest of the wall's height: one part must"
+            ),
+            Self::TwoRestParts { first, second } => write!(
+                f,
+                "parts {first} and {second} both take the rest of the wall's height: one part may"
+            ),
+            Self::PartNotAboveZero { part } => write!(f, "part {part}'s height is not above 0"),
+            Self::StackTooTall { part } => write!(
+                f,
+                "the fixed parts up to part {part} add up to more than {}",
+                crate::MOST_FIXED
+            ),
+            Self::PartOffsetTooFar { part } => write!(
+                f,
+                "part {part} stands more than {} from the wall's line",
+                crate::MOST_TOTAL
+            ),
+            Self::NoSuchPart { part, parts } => {
+                write!(f, "there is no part {part}: the stack has {parts} parts")
+            }
+            Self::StackTooLow { height, fixed } => write!(
+                f,
+                "the wall is {height} tall and its fixed parts add up to {fixed}: it must be \
+                 taller, so that the part that takes the rest has a height"
+            ),
+            Self::StackedPart { part } => write!(
+                f,
+                "part {part} is not a wall type of layers: a stack is made of wall types, never \
+                 of another stack"
+            ),
             Self::Material(error) => error.fmt(f),
             Self::NotAWallType { category } => {
                 write!(f, "a type of category {} is not a wall type", category.0)

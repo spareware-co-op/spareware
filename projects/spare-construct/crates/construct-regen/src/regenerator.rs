@@ -1180,6 +1180,10 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
         records.extend(
             crate::railings::reads(txn, project, document, &element, At::Regenerated).await?,
         );
+        // A stacked wall reads each of its parts' types.
+        records.extend(
+            crate::stack::fill::reads(txn, project, document, &element, At::Regenerated).await?,
+        );
         let row = Reads {
             records,
             host: new_host.as_ref().map(ToString::to_string),

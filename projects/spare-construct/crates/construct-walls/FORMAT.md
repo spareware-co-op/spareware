@@ -40,6 +40,20 @@ Total thickness, face depths, location lines and offsets are worked from the tex
 
 What the wrapping does is note [CON-A4-F2-P4-wall-wrapping](../../notes/CON-A4-F2-P4-wall-wrapping.md) and [`src/wrap.rs`](src/wrap.rs): a layer whose flag says it wraps turns the corner at a free end, or into a door's or window's opening, on the side the type's wrapping names there, and runs across the end of the core to its far face (to its middle where both sides wrap at an insert). A wall may choose its own wrapping over its type's (its record's `wrapping`, construct-model's FORMAT.md, "Walls").
 
+## Stacked wall types
+
+A stacked wall type (piece A127, [note CON-A4-F2-P3-stacked-walls](../../notes/CON-A4-F2-P3-stacked-walls.md), [`src/stack.rs`](src/stack.rs)) is wall types one above another in one wall. It is a type record of category `100` whose system block has the owner tag `stack`: `@system.stack` holds compact JSON, no spaces, the fields in exactly this order:
+
+```
+{"version":1,"align":"exterior-finish-face","parts":[{"type":"wall-concrete-200","height":"length:q0:5760000","offset":"length:q0:0"},{"type":"wall-partition-stud-90","height":"rest","offset":"length:q0:0"}]}
+```
+
+- `version`: 1.
+- `align`: the location line every part lays on the wall's reference line (the keys above), so parts of different thicknesses stand flush on that line.
+- `parts`, from the base up, at least 2 and at most 16: each part's wall type by its permanent ID (a type of this format with layers, never another stacked type), its `height` (a length in its one spelling, above 0, or `rest`: exactly one part takes the rest of the wall's height) and its `offset` across the wall (a length, positive toward the exterior, at most 10 m either way).
+
+A reader refuses, never repairs: any other field, spacing or order; a version it does not know; fewer than 2 parts or more than 16; no rest part or two; a fixed height not above 0; the fixed heights adding up to more than 1 km; an offset beyond 10 m. Its `@params` lists `wall.flipped` and `wall.location-line` as any wall type's; a stacked wall reads only `wall.flipped`, its type's `align` being its line. Each part's band of a wall's height, its layers' faces and its location lines are worked from the text each time ([`Stack::bands`](src/stack.rs), [`Stack::part_offsets`](src/stack.rs)) and never stored; a wall no taller than its fixed parts is refused, never squeezed.
+
 ## Later versions
 
 Anything a later job stores per layer will be a new version here, read beside versions 1 and 2 for ever.

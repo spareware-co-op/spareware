@@ -850,8 +850,9 @@ pub async fn read_document<R: Reader>(
 /// argument that names a parameter filled ([`filled`]), every argument that reads its wall type's
 /// layers ([`crate::walls::filled`]), a floor's layers and loops from its floor type
 /// ([`crate::slabs::filled`]), a roof's layers and shape from its roof type
-/// ([`crate::roofs::filled`]), and a curtain wall's grid and parts from its curtain wall type
-/// ([`crate::curtains::filled`]). A recipe that reads none of them needs no read. The regenerator
+/// ([`crate::roofs::filled`]), a curtain wall's grid and parts from its curtain wall type
+/// ([`crate::curtains::filled`]), and a stacked wall's parts from its stacked wall type and its
+/// parts' types ([`crate::stack::fill`]). A recipe that reads none of them needs no read. The regenerator
 /// builds with it [`At::Regenerated`]; a command checks with it [`At::Now`].
 ///
 /// # Errors
@@ -890,14 +891,27 @@ pub async fn recipe_at<R: Reader>(
             }
         }
     };
-    Ok(filled(&element.recipe, |id| {
+    let recipe = filled(&element.recipe, |id| {
         context.value_of(element, ty.as_ref(), id)
     })
     .and_then(|recipe| crate::walls::filled(&recipe, &context, element, ty.as_ref()))
     .and_then(|recipe| crate::slabs::filled(&recipe, ty.as_ref()))
     .and_then(|recipe| crate::roofs::filled(&recipe, ty.as_ref()))
     .and_then(|recipe| crate::columns::filled(&recipe, ty.as_ref()))
-    .and_then(|recipe| crate::curtains::filled(&recipe, ty.as_ref())))
+    .and_then(|recipe| crate::curtains::filled(&recipe, ty.as_ref()));
+    // A stacked wall's parts are read from their own types.
+    let parts = crate::stack::fill::Parts {
+        project,
+        document,
+        context: &context,
+        element,
+        ty: ty.as_ref(),
+        at,
+    };
+    Ok(match recipe {
+        Ok(recipe) => parts.filled(reader, recipe).await?,
+        Err(e) => Err(e),
+    })
 }
 
 /// The family `id` of a document as it stands `at` that state: its record read strictly
@@ -927,7 +941,8 @@ pub async fn read_family_at<R: Reader>(
 /// Whether a recipe reads the document's parameter table and the element's type: it names a
 /// parameter ([`reads_parameters`]), reads its wall type's layers ([`crate::walls::reads_type`]),
 /// its floor type's ([`crate::slabs::reads_type`]) or its roof type's
-/// ([`crate::roofs::reads_type`]). Its `reads` row lists both, so a change to either builds it
+/// ([`crate::roofs::reads_type`]), or reads its parts from its stacked wall type
+/// ([`crate::stack::reads_stack`]). Its `reads` row lists both, so a change to either builds it
 /// again.
 #[must_use]
 pub fn reads_records(recipe: &Recipe) -> bool {
@@ -937,4 +952,5 @@ pub fn reads_records(recipe: &Recipe) -> bool {
         || crate::roofs::reads_type(recipe)
         || crate::columns::reads_type(recipe)
         || crate::curtains::reads_type(recipe)
+        || crate::stack::reads_stack(recipe)
 }
