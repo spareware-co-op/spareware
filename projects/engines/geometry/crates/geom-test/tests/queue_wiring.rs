@@ -2045,8 +2045,8 @@ fn a_run_by_hand_writes_nothing_later_runs_read() {
     for (from, to, said) in [
         // A cache saved by any run of main, a run by hand on main among them.
         (
-            "save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.k == 1 }}",
-            "save-if: ${{ github.ref == 'refs/heads/main' && matrix.k == 1 }}",
+            "save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.k == 1 && steps.list.outputs.built == 'true' }}",
+            "save-if: ${{ github.ref == 'refs/heads/main' && matrix.k == 1 && steps.list.outputs.built == 'true' }}",
             "linux's step 3",
         ),
         // A cache with no `save-if`, which saves on every run.
