@@ -23,6 +23,7 @@
 //! | `wall.join.end` | `element`, `at` (`start` or `end`), `allow` (yes or no) | The wall: whether joins are allowed at that end, in its recipe's `joining` |
 //! | `wall.wrap` | `element`, `ends` and `inserts`, each optional: a wrapping choice, or `type` to read its type's again | The wall: its own wrapping over its type's, its recipe's `wrapping` |
 //! | `wall.type.wrap` | `type`, `ends` and `inserts`, each optional (left out, kept) | The wall type: its wrapping at free ends (`none`, `exterior`, `interior`) and at inserts (`none`, `exterior`, `interior`, `both`) |
+//! | `wall.type.stack` | `type`, `name`, `stack` | A stacked wall type ([`stacked`]): wall types one above another |
 //!
 //! `assembly` is the layers from the exterior face to the interior face and the core between its
 //! two boundaries, as construct-walls takes them: `{"core":{"exterior":1,"interior":2},
@@ -43,6 +44,11 @@
 //! with no length, a type the document lacks, a type of another category or one without layers,
 //! a top at or below the base, both a top and a height or neither, and anything the builders
 //! would refuse, in their words.
+//!
+//! A wall of a stacked wall type (piece A127, construct-regen's `stack`) is drawn by the same
+//! command, straight only: its recipe is `construct/wall.stacked`, with `parts`
+//! `{"wall":"stack"}` in place of `layers`, read from its type and its parts' types when it is
+//! built.
 //!
 //! A curved wall (piece A102, construct-regen's `arc`) is drawn by the same command with a
 //! `centre` (`[x, y]`, typed text) and `turn` (`left`, anticlockwise, the default, or `right`):
@@ -94,12 +100,13 @@ use construct_categories::{CategoryId, WALLS};
 use construct_levels::{Length, Tie, parse_length, write_base, write_top};
 use construct_materials::{MaterialId, Materials};
 use construct_model::element::{Element, Placement};
-use construct_model::geometry::Recipe;
+use construct_model::geometry::{GeometryError, Recipe};
 use construct_params::{ProjectParams, Units, Value};
 use construct_regen::arc;
 use construct_regen::joins::meeting_of;
 use construct_regen::levels as placing;
 use construct_regen::parameters::{self as records, At, CATEGORY_KEY, Context, TYPE_KIND};
+use construct_regen::stack;
 use construct_regen::wall_plan::{self, Layered};
 use construct_regen::walls::type_arg;
 use construct_types::{ElementType, Instance, SYSTEM_KEY_PREFIX, TypeError, Types};
@@ -117,8 +124,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::BTreeMap;
 
+mod stacked;
+
 /// Every command here.
-pub const COMMANDS: [&str; 10] = [
+pub const COMMANDS: [&str; 11] = [
     "wall.draw",
     "wall.join",
     "wall.join.end",
@@ -129,6 +138,7 @@ pub const COMMANDS: [&str; 10] = [
     "wall.type.rename",
     "wall.type.duplicate",
     "wall.type.delete",
+    stacked::CREATE,
 ];
 
 /// The kind of a drawn wall's record.
@@ -222,6 +232,8 @@ struct Args {
     ends: Option<String>,
     /// Their wrapping at inserts.
     inserts: Option<String>,
+    /// A stacked wall type's parts and alignment (`wall.type.stack`).
+    stack: Option<serde_json::Value>,
 }
 
 /// A wall type's layers and core as a person sends them, and its wrapping when it wraps.
@@ -540,6 +552,7 @@ pub async fn apply<T: Txn>(
         "wall.join" => join(&mut run, args).await,
         "wall.join.end" => join_end(&mut run, args).await,
         "wall.wrap" => wall_wrap(&mut run, args).await,
+        stacked::CREATE => stacked::create(&mut run, &document, args).await,
         other => Ok(Err(format!("Unknown command {other}."))),
     }
 }
@@ -555,7 +568,31 @@ async fn create_type<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args
         Ok(sent) => sent,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    if run.current(&id).await?.is_some() {
+    add_type(run, context, &id, |after| {
+        new_wall_type(
+            id.clone(),
+            &name,
+            &assembly,
+            &after.params,
+            &after.categories,
+        )
+        .map_err(why)
+    })
+    .await
+}
+
+/// A new wall type `id`, made by `build_type` against the document's context once its parameter
+/// table defines and binds the wall parameters, written as `wall.type.create` writes one: listing
+/// every parameter bound to walls, the table too when it grew, and every other wall type then
+/// listing the wall parameters. The stacked wall type's command ([`stacked`]) writes its type the
+/// same way.
+async fn add_type<T: Txn>(
+    run: &mut Run<'_, T>,
+    context: &Context,
+    id: &Id,
+    build_type: impl FnOnce(&Context) -> Result<ElementType, String>,
+) -> Answer {
+    if run.current(id).await?.is_some() {
         return Ok(Err("That element already exists.".to_owned()));
     }
     let grown = match with_wall_parameters(context) {
@@ -571,8 +608,7 @@ async fn create_type<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args
     };
     // A new wall type lists every parameter bound to walls, as `type.create` does.
     let made = (|| {
-        let mut ty =
-            new_wall_type(id, &name, &assembly, &after.params, &after.categories).map_err(why)?;
+        let mut ty = build_type(&after)?;
         for applicable in after.table.parameters_of(&after.categories, WALLS) {
             let parameter = applicable.definition.id();
             if !ty.has(parameter) {
@@ -896,7 +932,11 @@ fn drawn_recipe(
     (start, end): ([Length; 2], [Length; 2]),
     arc: Option<&arc::ArcLine>,
     height: serde_json::Value,
+    is_stack: bool,
 ) -> Recipe {
+    if is_stack {
+        return stacked::drawn_recipe((start, end), height);
+    }
     let mut recipe_args = BTreeMap::new();
     recipe_args.insert("start".to_owned(), stored_point(start));
     recipe_args.insert("end".to_owned(), stored_point(end));
@@ -948,6 +988,20 @@ fn arc_of(
     made.map(Some).map_err(|e| format!("{name}: {}", e.message))
 }
 
+/// Whether the builders take a drawn wall's filled recipe, read the way they read it: the build
+/// failure, in their words, if not.
+fn builds(filled: &Recipe) -> Result<(), GeometryError> {
+    if arc::is_arc(filled) {
+        return arc::ArcWall::of(filled)
+            .and_then(|wall| wall.facetted())
+            .map(|_| ());
+    }
+    if stack::is_stacked(filled) {
+        return stack::Stacked::of(filled).map(|_| ());
+    }
+    Layered::of(filled).map(|_| ())
+}
+
 async fn draw<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> Answer {
     let id = match need(args.element.clone(), "an element") {
         Ok(id) => id,
@@ -973,9 +1027,10 @@ async fn draw<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> An
         Ok(ty) => ty,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    if let Err(e) = assembly_of(&ty) {
-        return Ok(Err(why(e)));
-    }
+    let is_stack = match stacked::readable(&ty) {
+        Ok(is_stack) => is_stack,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
     let shaped = (|| {
         let start = point(args.start.clone(), "a start")?;
         let end = point(args.end.clone(), "an end")?;
@@ -985,6 +1040,9 @@ async fn draw<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> An
             ));
         }
         let arc = arc_of(&args, &name, (start, end))?;
+        if is_stack && arc.is_some() {
+            return Err(format!("{name}: a stacked wall runs straight."));
+        }
         Ok::<_, String>((start, end, arc, own_values(context, &ty, &args)?))
     })();
     let (start, end, arc, mut props) = match shaped {
@@ -1006,7 +1064,7 @@ async fn draw<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> An
         level: 0,
         // Its line is in the model's plan, so its frame is the model's.
         placement: Placement { x: 0, y: 0, z: 0 },
-        recipe: drawn_recipe((start, end), arc.as_ref(), height),
+        recipe: drawn_recipe((start, end), arc.as_ref(), height, is_stack),
         props,
         references: Vec::new(),
     };
@@ -1018,10 +1076,7 @@ async fn draw<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> An
     // What the builders would make of it, read the way they read it.
     let built =
         match placing::recipe_at(run.txn, run.project, run.document, &record, At::Now).await? {
-            Ok(filled) if arc::is_arc(&filled) => arc::ArcWall::of(&filled)
-                .and_then(|wall| wall.facetted())
-                .map(|_| ()),
-            Ok(filled) => Layered::of(&filled).map(|_| ()),
+            Ok(filled) => builds(&filled),
             Err(failed) => Err(failed),
         };
     if let Err(failed) = built {
@@ -1354,7 +1409,9 @@ pub async fn generic_rules<T: Txn>(
         return Ok(Ok(()));
     };
     let document = &edit.target;
-    let a_layered_recipe = args.recipe.as_ref().is_some_and(wall_plan::is_layered);
+    // A stacked wall is layered walls one above another, drawn as a layered wall is.
+    let layered = |recipe: &Recipe| wall_plan::is_layered(recipe) || stack::is_stacked(recipe);
+    let a_layered_recipe = args.recipe.as_ref().is_some_and(layered);
     Ok(match edit.cmd.as_str() {
         "element.create" if a_layered_recipe => {
             Err(use_instead("A layered wall is drawn", "wall.draw"))
@@ -1364,7 +1421,7 @@ pub async fn generic_rules<T: Txn>(
                 return Ok(Ok(()));
             };
             match records::read_element(txn, project, document, id).await? {
-                Some((_, record)) if wall_plan::is_layered(&record.recipe) => Err(use_instead(
+                Some((_, record)) if layered(&record.recipe) => Err(use_instead(
                     &format!("{} is a layered wall, drawn", record.name),
                     "wall.draw",
                 )),

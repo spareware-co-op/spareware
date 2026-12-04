@@ -63,6 +63,7 @@ use construct_regen::floor_plan::FloorPlan;
 use construct_regen::hosting::{self as placing, Hosting};
 use construct_regen::levels as shape_levels;
 use construct_regen::parameters::{self as records, At};
+use construct_regen::stack;
 use construct_regen::wall_plan::{self, Layered};
 use kit_core::Id;
 use kit_ops::{Change, Edit};
@@ -293,10 +294,14 @@ fn typed(what: &str, text: &str) -> Result<Length, String> {
 /// Whether a wall's line runs along y: the plan axis its openings are cut along. A wall at an
 /// angle has none; the builders refuse an opening in it, in their words.
 fn along_y(recipe: &construct_model::geometry::Recipe) -> bool {
-    if wall_plan::is_layered(recipe) {
-        Layered::of(recipe)
-            .ok()
-            .and_then(|wall| wall.plan.axis())
+    if wall_plan::is_layered(recipe) || stack::is_stacked(recipe) {
+        // A stacked wall's parts all run on its line.
+        let plan = if wall_plan::is_layered(recipe) {
+            Layered::of(recipe).ok().map(|wall| wall.plan)
+        } else {
+            stack::Stacked::of(recipe).ok().map(|wall| wall.plan)
+        };
+        plan.and_then(|plan| plan.axis())
             .is_some_and(|axis| axis.index() == 1)
     } else {
         recipe

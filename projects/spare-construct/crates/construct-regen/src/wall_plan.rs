@@ -604,7 +604,7 @@ pub(crate) fn point(value: Option<&Json>, what: &str) -> Result<[i64; 2], Geomet
 }
 
 /// A height: a stored length, or a whole number of millimetres.
-fn height(value: Option<&Json>) -> Result<i64, GeometryError> {
+pub(crate) fn height(value: Option<&Json>) -> Result<i64, GeometryError> {
     let steps = match value {
         Some(Json::Number(mm)) => {
             let mm = mm.as_i64().ok_or_else(|| {

@@ -2294,7 +2294,8 @@ struct Recording {
 
 /// A section or an elevation as the drawer was given it: its line's ends (whole millimetres) and
 /// side, its depth, whether it cuts, its scale, the elements' IDs in order, each datum's name and
-/// its height (a level's) or none (a grid's), and whether a crop came with it.
+/// its height (a level's) or none (a grid's), whether a crop came with it, and each wall with
+/// openings to cut with the IDs of what is hosted in it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct AskedSection {
     from: (i64, i64),
@@ -2306,6 +2307,7 @@ struct AskedSection {
     elements: Vec<String>,
     datums: Vec<(String, Option<Length>)>,
     cropped: bool,
+    opened: BTreeMap<String, Vec<String>>,
 }
 
 impl Drawer for Recording {
@@ -2367,6 +2369,17 @@ impl Drawer for Recording {
                 })
                 .collect(),
             cropped: ask.crop.is_some(),
+            opened: ask
+                .elements
+                .iter()
+                .filter_map(|e| {
+                    let held = e.opened.as_ref()?.held.iter();
+                    Some((
+                        e.id.to_string(),
+                        held.map(|h| h.record.id.to_string()).collect(),
+                    ))
+                })
+                .collect(),
         });
         Ok(Drawn {
             svg: "<svg section/>".to_owned(),
@@ -2461,6 +2474,71 @@ async fn a_section_is_the_drawers_picture_of_what_its_line_cuts_and_sees() {
     let none = s.section(&anna, &project, &model, &i("VS-9")).await;
     assert!(matches!(none, Err(Refusal::NotFound)));
     assert!(refused(s.section(&dan, &project, &model, &i("VS-1")).await));
+}
+
+/// A section hands the drawer each wall it cuts with the doors hosted in it, to cut from its
+/// layers: a layered wall's and a stacked wall's (piece A127), whose door runs from its concrete
+/// base 900 mm high into the partition over it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_section_hands_the_drawer_the_doors_in_layered_and_stacked_walls() {
+    let (store, files) = (Memory::new(), MemoryFiles::default());
+    let recording = Arc::new(Recording::default());
+    let drawer: Arc<dyn Drawer> = recording.clone();
+    let service = build(&store, &files).with_drawer(Some(drawer));
+    seed(&store, &service).await.unwrap();
+    let s = &service;
+    let (anna, project, model) = (i("anna"), i("example-1"), i("arch-model"));
+    for ty in wall_types() {
+        s.edit(&anna, &project, &model, "wall.type.create", ty)
+            .await
+            .unwrap();
+    }
+    let stack = json!({ "type": "wall-stacked", "name": "Concrete base, partition over",
+        "stack": { "align": "exterior-finish-face", "parts": [
+            { "type": "wall-concrete", "height": "900 mm" },
+            { "type": "wall-partition", "height": "rest" },
+        ] } });
+    s.edit(&anna, &project, &model, "wall.type.stack", stack)
+        .await
+        .unwrap();
+    for (wall, ty, y) in [
+        ("W-900", "wall-partition", "0"),
+        ("W-901", "wall-stacked", "5 m"),
+    ] {
+        let draw = json!({ "element": wall, "type": ty, "start": ["50 m", y],
+                           "end": ["54 m", y], "level": "1", "top": "2" });
+        s.edit(&anna, &project, &model, "wall.draw", draw)
+            .await
+            .unwrap();
+        let door = json!({ "element": wall.replace('W', "D"), "host": wall,
+                           "face": "box.exterior", "along": "1200 mm",
+                           "recipe": { "owner": "construct", "schema": 1, "op": "door.single",
+                                       "op_version": 1,
+                                       "args": { "width": 900, "thickness": 100,
+                                                 "height": 2100 } } });
+        s.edit(&anna, &project, &model, "hosted.place", door)
+            .await
+            .unwrap();
+    }
+    s.regenerate(&project).await.unwrap();
+    // Across both walls at x = 52 m, looking east 1 m: the house, 12 m wide, is far behind it.
+    let args = json!({ "view": "VS-2", "kind": "section", "name": "Section B", "look": "right",
+        "depth": "1 m", "from": { "x": "52 m", "y": "-2 m" }, "to": { "x": "52 m", "y": "8 m" } });
+    s.edit(&anna, &project, &model, "view.create", args)
+        .await
+        .unwrap();
+    s.section(&anna, &project, &model, &i("VS-2"))
+        .await
+        .unwrap();
+    let asked = recording.sections.lock().unwrap().last().cloned().unwrap();
+    assert_eq!(
+        asked.opened,
+        BTreeMap::from([
+            ("W-900".to_owned(), vec!["D-900".to_owned()]),
+            ("W-901".to_owned(), vec!["D-901".to_owned()]),
+        ]),
+        "{asked:?}"
+    );
 }
 
 /// Without the kernel a server cannot draw a section either, and says so.
