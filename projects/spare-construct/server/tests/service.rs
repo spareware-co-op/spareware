@@ -3728,6 +3728,77 @@ async fn a_curtain_wall_drawn_by_command_shows_its_quantities_in_units() {
     assert_eq!(quantities(s, &project, &model, "CW-900").await, read);
 }
 
+/// Through the server's commands on the stand-in (piece A126): two curtain walls of a 1.5 m by
+/// 1 m type drawn to meet at a square corner count their corner member once. The type is the
+/// default 1.5 m by 1 m one with 150 mm square vertical borders, which close a corner (the
+/// default's 50 by 150 mm border cannot, and is refused there). The wall whose end meets the
+/// other's start owns it and counts as many mullions as the same wall drawn alone (31: five
+/// vertical lines of three rows, four horizontal of four columns); the other leaves out its border
+/// mullion at that end, one per row, and counts three fewer. Each counts as many panels as alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_curtain_corner_member_is_counted_once() {
+    let stack = seeded().await;
+    let s = &stack.service;
+    let (anna, project, model) = (i("anna"), i("example-1"), i("arch-model"));
+    let mullion = |width: &str| {
+        let material = "timber-douglas-fir";
+        json!({ "width": width, "depth": "150 mm", "material": material })
+    };
+    let mullions = json!({
+        "interior-vertical": mullion("50 mm"),
+        "interior-horizontal": mullion("50 mm"),
+        "border-vertical": mullion("150 mm"),
+        "border-horizontal": mullion("50 mm"),
+    });
+    let spec = json!({
+        "vertical": { "layout": "spacing", "spacing": "1.5 m", "justify": "centre" },
+        "horizontal": { "layout": "spacing", "spacing": "1 m" },
+        "panel": { "kind": "glazed", "thickness": "24 mm", "material": "glass-plate" },
+        "mullions": mullions });
+    let ty = json!({ "type": "curtain-square", "name": "Square corners", "spec": spec });
+    s.edit(&anna, &project, &model, "curtain.type.create", ty)
+        .await
+        .unwrap();
+    for (element, start, end) in [
+        ("CW-900", ["60 m", "0"], ["66 m", "0"]),
+        ("CW-901", ["66 m", "0"], ["66 m", "4 m"]),
+        ("CW-910", ["80 m", "0"], ["86 m", "0"]),
+        ("CW-911", ["90 m", "0"], ["90 m", "4 m"]),
+    ] {
+        let wall = json!({ "element": element, "type": "curtain-square", "level": "1",
+                           "start": start, "end": end, "height": "3 m" });
+        s.edit(&anna, &project, &model, "curtain.draw", wall)
+            .await
+            .unwrap();
+    }
+    let count =
+        |read: &BTreeMap<String, (Option<String>, Option<String>)>, id: &str| read[id].0.clone();
+    let owner = quantities(s, &project, &model, "CW-900").await;
+    let alone = quantities(s, &project, &model, "CW-910").await;
+    assert_eq!(
+        count(&alone, "curtain.mullions").as_deref(),
+        Some("number:31")
+    );
+    assert_eq!(
+        count(&owner, "curtain.mullions"),
+        count(&alone, "curtain.mullions")
+    );
+    let other = quantities(s, &project, &model, "CW-901").await;
+    let other_alone = quantities(s, &project, &model, "CW-911").await;
+    assert_eq!(
+        count(&other_alone, "curtain.mullions").as_deref(),
+        Some("number:31")
+    );
+    assert_eq!(
+        count(&other, "curtain.mullions").as_deref(),
+        Some("number:28")
+    );
+    assert_eq!(
+        count(&other, "curtain.panels"),
+        count(&other_alone, "curtain.panels")
+    );
+}
+
 /// A dimension whose reference is gone is listed by the warnings view as well as by the dimension
 /// listing: the same kind, elements and sentence, by the same identity; it leaves with an undo.
 #[tokio::test(flavor = "multi_thread")]

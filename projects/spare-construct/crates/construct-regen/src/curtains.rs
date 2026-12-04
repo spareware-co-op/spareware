@@ -82,15 +82,10 @@ pub fn curtain_of(recipe: &Recipe) -> Result<Curtain, CurtainError> {
     if !is_embedded(recipe) {
         return Ok(Filled::of(recipe)?.curtain);
     }
-    let text = recipe
-        .args
-        .get(construct_curtain::SPEC_ARG)
-        .and_then(serde_json::Value::as_str)
-        .ok_or_else(|| CurtainError::Malformed("its type's grid is not read in".to_owned()))?;
     Curtain::new(
         embedded_length(recipe)?,
         height_of(recipe)?,
-        construct_curtain::CurtainSpec::from_text(text)?,
+        construct_curtain::spec_in(recipe)?,
         edits_of(recipe)?,
     )
 }

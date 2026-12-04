@@ -98,6 +98,9 @@ construct-dimensions = { path = "../construct-dimensions" }
 # Curtain walls (job 14.1): their layout, solids and quantities, which both builders read
 # (src/curtain_plan.rs), so it is not optional. Same workspace.
 construct-curtain = { path = "../construct-curtain" }
+# A member made from the document's profiles (job 14.1c): their records, the recipe argument a
+# builder is handed them in, and each one's outline. Same workspace.
+construct-profiles = { path = "../construct-profiles" }
 # The geometry kernel's facade, the only kernel crate a program depends on: its engine seam, grid
 # and names, for the builder in src/kernel.rs. This repository's own, Apache-2.0.
 engine-geometry = { path = "../../../engines/crates/engine-geometry" }

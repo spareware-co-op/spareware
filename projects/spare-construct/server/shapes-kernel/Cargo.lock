@@ -104,6 +104,7 @@ dependencies = [
  "construct-materials",
  "construct-model",
  "construct-params",
+ "construct-profiles",
  "construct-types",
  "kit-core",
  "num-bigint",
@@ -231,6 +232,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "construct-profiles"
+version = "0.0.0"
+dependencies = [
+ "construct-dimensions",
+ "construct-model",
+ "construct-params",
+ "kit-core",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "construct-regen"
 version = "0.0.0"
 dependencies = [
@@ -241,6 +254,7 @@ dependencies = [
  "construct-model",
  "construct-openings",
  "construct-params",
+ "construct-profiles",
  "construct-rooms",
  "construct-walls",
  "engine-geometry",

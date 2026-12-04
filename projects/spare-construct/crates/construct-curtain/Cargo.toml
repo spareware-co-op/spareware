@@ -22,6 +22,9 @@ construct-types = { path = "../construct-types" }
 # A turned face grid's direction: construct-dimensions' whole-number trigonometry, its bound
 # proved there. Same workspace.
 construct-dimensions = { path = "../construct-dimensions" }
+# A mullion made from one of the document's profiles (job 14.1c): its outline, exact, and its
+# box. Same workspace.
+construct-profiles = { path = "../construct-profiles" }
 kit-core = { path = "../../../kit/crates/kit-core" }
 # A face's points: whole numbers of any size and their fractions, so each point is worked exactly
 # and rounded once (src/exact.rs). MIT OR Apache-2.0, the versions the workspace already locks.
