@@ -52,7 +52,8 @@ enum Command {
     Regenerate { project: String },
     /// Writes every key and file to the backup location.
     Backup { name: String },
-    /// Reads a backup into an empty store.
+    /// Reads a backup into an empty store, files before rows; run again, finishes a restore of the
+    /// same backup that was stopped part way.
     Restore { name: String },
     /// Prints one hash over every key and file.
     Digest,

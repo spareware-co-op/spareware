@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs everything that needs a real TiKV, from a clean start: wipes the local test data, seeds it,
 # holds TiKV to the store's promises, runs the load test, holds the server's own store type to the
-# same promises on its shared arm (tests/store.rs), then the acceptance checklist.
+# same promises on its shared arm (tests/store.rs), then the acceptance checklist, then wipes the
+# data again for a restore killed after every write on the shared store (tests/restore.rs).
 # Set CARGO_TARGET_DIR to build outside this folder, and LOAD_EDITS to change the load test's size.
 # STORE_TESTS=0 leaves out the store's promises and load test, for a change that doesn't reach the
 # store (the workflow's job `rust-plan` says which); by default they run.
@@ -35,3 +36,6 @@ fi
 # Whenever the server is tested: a change to the server alone can break its store's shared arm.
 cargo test --release -p spare-server --test store "${features[@]}" -- --ignored --test-threads=1
 cargo test --release -p spare-server --test checklist "${features[@]}" -- --ignored --nocapture --test-threads=1
+# A restore needs a store that holds nothing, so this comes last, after a wipe.
+bash scripts/stack-wipe.sh
+cargo test --release -p spare-server --test restore "${features[@]}" -- --ignored --test-threads=1
