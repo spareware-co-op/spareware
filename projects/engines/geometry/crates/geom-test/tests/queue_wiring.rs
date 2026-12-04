@@ -2051,8 +2051,8 @@ fn a_run_by_hand_writes_nothing_later_runs_read() {
         ),
         // A cache with no `save-if`, which saves on every run.
         (
-            "          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}\n          key: guard\n",
-            "          key: guard\n",
+            "          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}\n          key: guard-",
+            "          key: guard-",
             "guard's step 3",
         ),
         // A run by hand let in beside the terms.

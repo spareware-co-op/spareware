@@ -206,9 +206,9 @@ jobs:
           # Only main saves the cache; a pull request restores main's (a pull request's own
           # caches filled the repository's cache limit and evicted what main saved).
           save-if: ${{ github.ref == 'refs/heads/main' }}
-          # The name ends with the toolchain and the hash of the lock files, manifests and
-          # toolchain files: with no environment hash rust-cache leaves them out (decision 32.90).
           key: ${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml') }}
+          # The key ends with the toolchain and the hash of the lock files, manifests and
+          # toolchain files: with no environment hash rust-cache leaves them out (decision 32.90).
           # Named without the runner image's own compilers (decision 32.90).
           add-rust-environment-hash-key: false
       - name: Every crate that ships, and a probe that breaks each rule once
@@ -234,9 +234,9 @@ jobs:
           # Only main saves the cache; a pull request restores main's (a pull request's own
           # caches filled the repository's cache limit and evicted what main saved).
           save-if: ${{ github.ref == 'refs/heads/main' }}
-          # The name ends with the toolchain and the hash of the lock files, manifests and
-          # toolchain files: with no environment hash rust-cache leaves them out (decision 32.90).
           key: ${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml') }}
+          # The key ends with the toolchain and the hash of the lock files, manifests and
+          # toolchain files: with no environment hash rust-cache leaves them out (decision 32.90).
           # Named without the runner image's own compilers (decision 32.90).
           add-rust-environment-hash-key: false
       - name: Every kernel crate on its own, for wasm32v1-none and wasm32-unknown-unknown, and the probes
@@ -262,9 +262,9 @@ jobs:
           # Only main saves the cache; a pull request restores main's (a pull request's own
           # caches filled the repository's cache limit and evicted what main saved).
           save-if: ${{ github.ref == 'refs/heads/main' }}
-          # The name ends with the toolchain and the hash of the lock files, manifests and
-          # toolchain files: with no environment hash rust-cache leaves them out (decision 32.90).
           key: ${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml') }}
+          # The key ends with the toolchain and the hash of the lock files, manifests and
+          # toolchain files: with no environment hash rust-cache leaves them out (decision 32.90).
           # Named without the runner image's own compilers (decision 32.90).
           add-rust-environment-hash-key: false
       - name: Install wasmtime ${{ env.WASMTIME_VERSION }}, checked against its SHA-256

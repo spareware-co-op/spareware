@@ -88,7 +88,11 @@ fn problems(kernel: &str, manifest: &str, root_manifest: &str) -> Vec<String> {
     match cache {
         None => found.push("solidcore has no build cache".to_owned()),
         Some(c) => {
-            if c["with"]["key"].as_str() != Some(&format!("solidcore-{rev}")) {
+            // The name ends with the toolchain and a hash of the lock files (decision 32.90).
+            let key = c["with"]["key"].as_str().unwrap_or_default();
+            if !key.starts_with(&format!(
+                "solidcore-{rev}-${{{{ env.RUST_TOOLCHAIN }}}}-${{{{ hashFiles("
+            )) {
                 found.push("solidcore's cache is not keyed on the pinned commit".to_owned());
             }
             if c["with"]["save-if"].as_str()
@@ -329,7 +333,10 @@ fn wasm_problems(kernel: &str, manifest: &str, cargo_config: &str) -> Vec<String
     match uses("Swatinem/rust-cache@") {
         None => found.push("solidcore-wasm has no build cache".to_owned()),
         Some(c) => {
-            if c["with"]["key"].as_str() != Some(&format!("solidcore-wasm-{rev}")) {
+            let key = c["with"]["key"].as_str().unwrap_or_default();
+            if !key.starts_with(&format!(
+                "solidcore-wasm-{rev}-${{{{ env.RUST_TOOLCHAIN }}}}-${{{{ hashFiles("
+            )) {
                 found.push("solidcore-wasm's cache is not keyed on the pinned commit".to_owned());
             }
             if c["with"]["save-if"].as_str()
