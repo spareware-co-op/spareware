@@ -18,13 +18,16 @@ const bytesOf = (texture) => texture?.image?.data?.byteLength ?? 0;
  *   draws it, for the calls and triangles of its last frame.
  * @returns {object} elements held, batches, shapes stored once, slots (instances: one per element and
  *   paint), corners and indices used and those with room, bytes held (corners, indices, and the
- *   tables), the origin, what the last change wrote (`last`), and `drawn` when a renderer is given.
+ *   tables), the origin, what the last change wrote (`last`), the cell blocks (`cells`: their side in
+ *   mm, how many there are, how many of them and of the slots are left out of the draw now, and how
+ *   often they were culled; piece A128), and `drawn` when a renderer is given.
  */
 export function measure(store, renderer) {
   const held = store.inspect();
   const total = {
     elements: held.elements,
     batches: held.batches.length,
+    cells: held.cells,
     shapes: 0,
     instances: 0,
     instance_room: 0,
