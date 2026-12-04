@@ -669,7 +669,7 @@
         },
         {
           "cost": "O([`BATCH`](super::BATCH)) draws and one encoding per input, once per batch, outside every measured run.",
-          "does": "[`item`] writes an array of [`MAPS`] maps, each of an integer, a text string of three letters and a float, the item `benches/cbor.rs` in `geom-format` builds, cut to a few maps; [`check`] and [`to_text`] give one such item per call, [`from_text`] its text, and [`int_column`] and [`float_column`] the little-endian rows of a column of [`ROWS`] values, as a tag 79 or tag 86 byte string holds them.",
+          "does": "`item` writes an array of [`MAPS`] maps, each of an integer, a text string of three letters and a float, the item `benches/cbor.rs` in `geom-format` builds, cut to a few maps; [`check`] and [`to_text`] give one such item per call, [`from_text`] its text, and [`int_column`] and [`float_column`] the little-endian rows of a column of [`ROWS`] values, as a tag 79 or tag 86 byte string holds them.",
           "family": [],
           "file": "projects/engines/geometry/crates/geom-bench/src/inputs/cbor.rs",
           "guarantees": [
@@ -728,7 +728,7 @@
           "target": "lib"
         },
         {
-          "cost": "about a hundred draws of [`SplitMix64`] per input, once per batch, outside every measured run.",
+          "cost": "about a hundred draws of [`SplitMix64`](crate::rng::SplitMix64) per input, once per batch, outside every measured run.",
           "does": null,
           "family": [],
           "file": "projects/engines/geometry/crates/geom-bench/src/inputs/curved.rs",
@@ -951,7 +951,7 @@
           "target": "lib"
         },
         {
-          "cost": "[`LIST`] draws of [`SplitMix64`] per input, once per batch, outside every measured run.",
+          "cost": "[`LIST`] draws of [`SplitMix64`](crate::rng::SplitMix64) per input, once per batch, outside every measured run.",
           "does": null,
           "family": [],
           "file": "projects/engines/geometry/crates/geom-bench/src/inputs/helper.rs",
@@ -1155,7 +1155,7 @@
         },
         {
           "cost": "one chain of a dozen names built per input, once per batch, outside every measured run.",
-          "does": "[`a_chain`] builds one element's history, as an operation log records it: five faces made by a first operation, then a cut that keeps one face, modifies one, splits one in two by a tool, deletes one while generating a cap from it and keeps the last, then a step that modifies the modified face again and deletes the last; every name is interned in the element's name graph, and the body after it holds a carrier for each face. From it, [`names`] are the names of each kind, [`groups`] the names a graph interns, [`checks`] and [`compositions`] its steps for the history laws and for composing them, [`scenes`] references to its faces, in turn one in the body, one modified, one split and wanted whole, one split and wanted by its carrier, one deleted and one split and wanted alone, and [`prunes`], [`pruned`] and [`pruned_payloads`] its steps pruned for a held face. Each input draws its own operation paths, roles and tools, so no two are alike.",
+          "does": "`a_chain` builds one element's history, as an operation log records it: five faces made by a first operation, then a cut that keeps one face, modifies one, splits one in two by a tool, deletes one while generating a cap from it and keeps the last, then a step that modifies the modified face again and deletes the last; every name is interned in the element's name graph, and the body after it holds a carrier for each face. From it, [`names`] are the names of each kind, [`groups`] the names a graph interns, [`checks`] and [`compositions`] its steps for the history laws and for composing them, [`scenes`] references to its faces, in turn one in the body, one modified, one split and wanted whole, one split and wanted by its carrier, one deleted and one split and wanted alone, and [`prunes`], [`pruned`] and [`pruned_payloads`] its steps pruned for a held face. Each input draws its own operation paths, roles and tools, so no two are alike.",
           "family": [],
           "file": "projects/engines/geometry/crates/geom-bench/src/inputs/naming.rs",
           "guarantees": [
@@ -1337,7 +1337,7 @@
         },
         {
           "cost": "O([`BATCH`](super::BATCH)) draws, and for the bodies and containers one box built and written per input, once per batch, outside every measured run.",
-          "does": "[`record`] makes a record holding a short `f64` column, as the record layer's own benchmark (`benches/records.rs` in `geom-format`) does; [`file`] writes a header and two such records as a file. [`boxes`] builds a box with `geom-make`, a small whole solid; [`stored`] is its records. [`graph`] interns three names of three kinds and [`history`] is one operation's history over a few names, as `tests/names_history.rs` writes them; [`operation`] is one authored operation, as `tests/operation.rs` writes it. [`container`] holds a box's records and its validation stamp, read from a file as `benches/open.rs` does, and [`Pass`] is the checker it is opened with. Each input draws its own coordinates, names and values, so no two are alike.",
+          "does": "[`record`] makes a record holding a short `f64` column, as the record layer's own benchmark (`benches/records.rs` in `geom-format`) does; [`fn@file`] writes a header and two such records as a file. [`boxes`] builds a box with `geom-make`, a small whole solid; [`stored`] is its records. [`graph`] interns three names of three kinds and [`history`] is one operation's history over a few names, as `tests/names_history.rs` writes them; [`operation`] is one authored operation, as `tests/operation.rs` writes it. [`container`] holds a box's records and its validation stamp, read from a file as `benches/open.rs` does, and [`Pass`] is the checker it is opened with. Each input draws its own coordinates, names and values, so no two are alike.",
           "family": [],
           "file": "projects/engines/geometry/crates/geom-bench/src/inputs/records.rs",
           "guarantees": [
@@ -2144,7 +2144,7 @@
           "target": "lib"
         },
         {
-          "cost": "what [`prepare`], [`arrange`] and [`rebuild`] cost, and the checker per result.",
+          "cost": "what [`prepare`], [`arrange`](geom_poly::subdivide::arrange) and [`rebuild`](crate::rebuild::rebuild) cost, and the checker per result.",
           "does": "[`combine`] prepares its operands, arranges their polygons, and for each selection rebuilds what it keeps and holds the body to the checker. [`unite`], [`subtract`] and [`intersect`] are its three commonest calls. [`COMBINE`] is its schema.",
           "family": [],
           "file": "projects/engines/geometry/crates/geom-bool/src/combine.rs",
@@ -2299,7 +2299,7 @@
           "target": "lib"
         },
         {
-          "cost": "constant, and what [`rebuild`] costs on seven pieces.",
+          "cost": "constant, and what [`rebuild`](crate::rebuild::rebuild) costs on seven pieces.",
           "does": "[`half_space`] builds the solid bounded by a plane and the frame's range box, with corners at ±(2^40 − 1) steps. It is a body like any other, so it enters a boolean as a solid and stays exact: IFC's half-space that clips a wall under a roof is one of these, and its boxed half-space is the same one, since the box there is only a search aid.",
           "family": [],
           "file": "projects/engines/geometry/crates/geom-bool/src/half_space.rs",
@@ -2794,7 +2794,7 @@
         },
         {
           "cost": "O(n·D) per level of the tree, about log₂ n levels for spread boxes and at most [`MAX_DEPTH`]; memory: the nodes, the order, one centre per entry, and per subtree task a copy of its range's order. No recursion.",
-          "does": "[`build`] takes the entries sorted by key and returns the tree's nodes and the order of the entries along its leaves. Each node's entries are split by the plane, among b − 1 planes per axis between b bins of their boxes' centres (b = min(entries, [`BINS`])), that minimises area(left)·count(left) + area(right)·count(right), or kept as a leaf once there are at most [`LEAF_MAX`]. The top of the tree is built on the calling thread until every unbuilt range holds at most [`GRAIN`] entries; those subtrees are then built as one phase of the helper, one task each, and spliced in task order.",
+          "does": "`build` takes the entries sorted by key and returns the tree's nodes and the order of the entries along its leaves. Each node's entries are split by the plane, among b − 1 planes per axis between b bins of their boxes' centres (b = min(entries, [`BINS`])), that minimises area(left)·count(left) + area(right)·count(right), or kept as a leaf once there are at most [`LEAF_MAX`]. The top of the tree is built on the calling thread until every unbuilt range holds at most [`GRAIN`] entries; those subtrees are then built as one phase of the helper, one task each, and spliced in task order.",
           "family": [],
           "file": "projects/engines/geometry/crates/geom-bvh/src/build.rs",
           "guarantees": [
@@ -5198,7 +5198,7 @@
         },
         {
           "cost": "see each module.",
-          "does": "SKG's bytes are deterministic CBOR (RFC 8949, section 4.2.1) with the rules of 24.3. [`decode`] reads them head by head and refuses any other encoding; [`column`] reads the `i64` and `f64` columns coordinates and reals are stored in; [`text`] writes the diagnostic text form of 24.6, and [`parse`] reads it back into the same bytes. The canonical encoder that writes SKG's bytes from values is `geom-op`'s (piece G86), so that `NameId` hashing below this crate uses it too (30.5, \"Placed to keep the crate graph acyclic\").",
+          "does": "SKG's bytes are deterministic CBOR (RFC 8949, section 4.2.1) with the rules of 24.3. [`decode`] reads them head by head and refuses any other encoding; [`mod@column`] reads the `i64` and `f64` columns coordinates and reals are stored in; [`text`] writes the diagnostic text form of 24.6, and [`parse`] reads it back into the same bytes. The canonical encoder that writes SKG's bytes from values is `geom-op`'s (piece G86), so that `NameId` hashing below this crate uses it too (30.5, \"Placed to keep the crate graph acyclic\").",
           "family": [],
           "file": "projects/engines/geometry/crates/geom-format/src/cbor.rs",
           "guarantees": [
@@ -5461,8 +5461,8 @@
           "target": "lib"
         },
         {
-          "cost": "linear in the file for [`write`] and [`read`], one SHA-256 pass over it; [`salvage`] tries a record at each byte of a damaged span, so a span of `d` bytes costs up to `d` attempts, each charged to the meter.",
-          "does": "[`write`] lays out RFC 9277's 12-byte label (`d9 d9 f8`, the protocol tag `da 53 4b 47 46`, \"SKGF\", owner action G77, 32.18, and the byte string `43 42 4f 52`), the header record, the records, and an END record whose payload is `[count, h'sha256']`: how many records came before it, the header's included, and the SHA-256 of every byte before it, the label included. [`read`] reads such a file from a [`ByteSource`] (or a [`RangeSource`] through [`RangeCursor`]), record by record, and [`salvage`] keeps every intact record of damaged bytes and names the damaged spans.",
+          "cost": "linear in the file for [`fn@write`] and [`read`], one SHA-256 pass over it; [`salvage`] tries a record at each byte of a damaged span, so a span of `d` bytes costs up to `d` attempts, each charged to the meter.",
+          "does": "[`fn@write`] lays out RFC 9277's 12-byte label (`d9 d9 f8`, the protocol tag `da 53 4b 47 46`, \"SKGF\", owner action G77, 32.18, and the byte string `43 42 4f 52`), the header record, the records, and an END record whose payload is `[count, h'sha256']`: how many records came before it, the header's included, and the SHA-256 of every byte before it, the label included. [`read`] reads such a file from a [`ByteSource`] (or a [`RangeSource`] through [`RangeCursor`]), record by record, and [`salvage`] keeps every intact record of damaged bytes and names the damaged spans.",
           "family": [],
           "file": "projects/engines/geometry/crates/geom-format/src/file.rs",
           "guarantees": [
@@ -5929,7 +5929,7 @@
         },
         {
           "cost": "one run of each log. Recursion: none.",
-          "does": "draws [`LOGS`] byte strings from a fixed seed, decodes each as a `sequence` case, runs it, replays its log and prints the log's hash and the result's measures. The hash covers every operation's bodies, names, history, exactness and diagnostics (28.13), so two builds that print the same lines gave the same answers. Golden work counts join with G98.",
+          "does": "draws `LOGS` byte strings from a fixed seed, decodes each as a `sequence` case, runs it, replays its log and prints the log's hash and the result's measures. The hash covers every operation's bodies, names, history, exactness and diagnostics (28.13), so two builds that print the same lines gave the same answers. Golden work counts join with G98.",
           "family": [],
           "file": "projects/engines/geometry/crates/geom-fuzz/src/bin/replay-hashes.rs",
           "guarantees": [
@@ -6532,7 +6532,7 @@
         },
         {
           "cost": "per case, 6 checked `i128` products and 5 checked sums for the reference, one call each to the predicate, the exact path and the filter (each constant time), and at most [`MAX_INPUT_BYTES`] bytes read by [`decode`]. No allocation unless a finding is reported.",
-          "does": "[`check`] takes three grid points a, b, c and computes [`reference`], the determinant of the 3 × 3 matrix whose rows are (a.x, a.y, 1), (b.x, b.y, 1) and (c.x, c.y, 1), expanded along its third column in `i128`: (b.x·c.y − b.y·c.x) − (a.x·c.y − a.y·c.x) + (a.x·b.y − a.y·b.x). That determinant is orient2d's definition (Shewchuk 1997, section 4.1); this module computes it with no code shared with `geom-num`, and by another formula than `geom-num`'s (b − a) × (c − a), so the two agree only if both are right. Against it, `check` holds `geom-num` to three claims:",
+          "does": "[`check`] takes three grid points a, b, c and computes [`fn@reference`], the determinant of the 3 × 3 matrix whose rows are (a.x, a.y, 1), (b.x, b.y, 1) and (c.x, c.y, 1), expanded along its third column in `i128`: (b.x·c.y − b.y·c.x) − (a.x·c.y − a.y·c.x) + (a.x·b.y − a.y·b.x). That determinant is orient2d's definition (Shewchuk 1997, section 4.1); this module computes it with no code shared with `geom-num`, and by another formula than `geom-num`'s (b − a) × (c − a), so the two agree only if both are right. Against it, `check` holds `geom-num` to three claims:",
           "family": [],
           "file": "projects/engines/geometry/crates/geom-fuzz/src/orient2d.rs",
           "guarantees": [
@@ -7312,7 +7312,7 @@
         },
         {
           "cost": "linear in the number of steps, times the size of the numbers (a few limbs, a few dozen coefficients) and of the scale sets (a few monomials).",
-          "does": "[`derive`] takes a description ([`crate::predicate_lang`]) and returns a [`Derivation`]: for every step, a [`StepCert`] (the bound on its exact value over the input domain, its bits, the integer type the exact path computes it in, and the filter's scale, unit bound and unit error for it), the scale expression the filter evaluates at run time, the number of roundings in it, and the error constant, exactly and as the `f64` the filter uses.",
+          "does": "[`fn@derive`] takes a description ([`crate::predicate_lang`]) and returns a [`Derivation`]: for every step, a [`StepCert`] (the bound on its exact value over the input domain, its bits, the integer type the exact path computes it in, and the filter's scale, unit bound and unit error for it), the scale expression the filter evaluates at run time, the number of roundings in it, and the error constant, exactly and as the `f64` the filter uses.",
           "family": [],
           "file": "projects/engines/geometry/crates/geom-gen/src/predicate_derive.rs",
           "guarantees": [
@@ -7916,7 +7916,7 @@
         },
         {
           "cost": "each step is two reads of both surfaces and one 4 × 4 inverse. Steps along a branch of length L number about L·√(κ/ceiling), and stitching is quadratic in the start points of a line of pairs. All of it is charged to the meter. Recursion: none.",
-          "does": "[`march`] traces each branch through each settled pair, from one start point to another, then joins the pieces across the pairs' shared boundaries into whole branches. In a settled pair one coordinate of space, c, moves one way along every branch, so c parameterises it: the unknowns are the four surface parameters, and the equations are S₁ − S₂ = 0 and S₁[k] − c = 0.",
+          "does": "[`march`] traces each branch through each settled pair, from one start point to another, then joins the pieces across the pairs' shared boundaries into whole branches. In a settled pair one coordinate of space, c, moves one way along every branch, so c parameterises it: the unknowns are the four surface parameters, and the equations are S₁ − S₂ = 0 and S₁\\[k\\] − c = 0.",
           "family": [],
           "file": "projects/engines/geometry/crates/geom-intersect/src/march.rs",
           "guarantees": [
@@ -8543,7 +8543,7 @@
         },
         {
           "cost": "constant per primitive; O(n log n) for a prism of n corners, whose edges are found through an ordered map. Recursion: none.",
-          "does": "each function checks its input, writes the solid as a [`Part`] and hands it to [`assemble`], which names, publishes, checks and records it. Lengths are whole grid steps of the frame (`geom_num::Steps`) and every vertex is a grid point; round shapes stand on the z axis through the point given, and other orientations come from the Transform family.",
+          "does": "each function checks its input, writes the solid as a `Part` and hands it to `assemble`, which names, publishes, checks and records it. Lengths are whole grid steps of the frame (`geom_num::Steps`) and every vertex is a grid point; round shapes stand on the z axis through the point given, and other orientations come from the Transform family.",
           "family": [],
           "file": "projects/engines/geometry/crates/geom-make/src/primitive.rs",
           "guarantees": [
@@ -8565,7 +8565,7 @@
         },
         {
           "cost": "linear in the body's rows, one meter unit each, plus each curve's and surface's transform and the checker. Recursion: none.",
-          "does": "each function turns its input into a `geom_math::TypedTransform` and hands it to [`moved_copy`], which copies every row of the body with its points, curves, surfaces and face boxes moved, publishes the copy under the same names, checks it and records each entity as modified from itself (20.2: a one-to-one change keeps the name). [`Motion`], in the result, says which of the four it was, for the attribute event `Transformed` (8.4).",
+          "does": "each function turns its input into a `geom_math::TypedTransform` and hands it to `moved_copy`, which copies every row of the body with its points, curves, surfaces and face boxes moved, publishes the copy under the same names, checks it and records each entity as modified from itself (20.2: a one-to-one change keeps the name). [`Motion`], in the result, says which of the four it was, for the attribute event `Transformed` (8.4).",
           "family": [],
           "file": "projects/engines/geometry/crates/geom-make/src/transform.rs",
           "guarantees": [
@@ -9113,7 +9113,7 @@
               "shape": "struct"
             },
             {
-              "doc": "Crossings did not settle within [`ROUNDS`] rounds.",
+              "doc": "Crossings did not settle within `ROUNDS` rounds.",
               "name": "Crossings",
               "shape": "unit"
             },
@@ -9544,7 +9544,7 @@
             "**One answer.** Every tie breaks by the caller's keys: four points exactly on one circle are separated by Simulation of Simplicity in key order, never by insertion order or address. So the triangles depend only on the points, keys and constraints: shuffling the input changes no byte of the result, which is in canonical order ([`Cdt`]). Cocircular grids are the hard case: tests hold their results to a golden digest, the same on every target.",
             "**Exact.** Every decision is `geom-num`'s exact `orient2d` or `incircle`. Nothing is compared against a tolerance, and no point moves but a crossing, by the one rounding of [`Ssi::to_grid`].",
             "**Constraints kept.** Every constraint is a chain of edges of the result. A point exactly on a constraint splits it there; collinear constraints that overlap share their pieces.",
-            "**Crossings gone before the first circle test.** After [`commit_crossings`] no two constraints cross in their interiors. A rounded crossing bends its two constraints a little, which can make a new crossing with a third; that one is committed in the next round, and rounds go on until none is left. Each round works on the whole set in rank order, so the result does not depend on the input's order.",
+            "**Crossings gone before the first circle test.** After `commit_crossings` no two constraints cross in their interiors. A rounded crossing bends its two constraints a little, which can make a new crossing with a third; that one is committed in the next round, and rounds go on until none is left. Each round works on the whole set in rank order, so the result does not depend on the input's order.",
             "**Metered.** One work unit for each point, each flip and each constraint piece, and each round of crossings charges one for each constraint. A stopped meter stops the triangulation."
           ],
           "job": "The kernel's one exact constrained Delaunay triangulation (piece G153; chapters 17.3 and 19.3).",
@@ -9916,7 +9916,7 @@
         },
         {
           "cost": "each operation costs its envelope tests: one [`crate::envelope::covers`] per new triangle against the input bodies near it, and one [`covers_within`] per input triangle and removed body that may meet, against the result triangles whose bodies' boxes meet that body's, found by a scan of every result triangle's box, so linear in the mesh for each. Each triangle's body is made once, when the triangle is, and dropped when an operation that removes the triangle is kept. Memory is linear in the mesh for the bodies (about 1 KB a triangle: the input's, twice, and the result's) and grows by a few words for each triangle and vertex a kept operation makes, since numbers are never reused: a dead triangle keeps its corners and a dead vertex its point, so that every number stays valid.",
-          "does": "[`decimate`] collapses edges by quadric error until a triangle count is reached, and [`remesh`] splits, collapses, flips and smooths toward a target edge length. Both edit a triangle mesh on grid points one local operation at a time. Each operation is applied, checked and rolled back if a check fails, the pattern of wildmeshing-toolkit that 19.6 names. A [`Modelled`] mesh is what remains.",
+          "does": "[`fn@decimate`] collapses edges by quadric error until a triangle count is reached, and [`fn@remesh`] splits, collapses, flips and smooths toward a target edge length. Both edit a triangle mesh on grid points one local operation at a time. Each operation is applied, checked and rolled back if a check fails, the pattern of wildmeshing-toolkit that 19.6 names. A [`Modelled`] mesh is what remains.",
           "family": [],
           "file": "projects/engines/geometry/crates/geom-mesh/src/model/mod.rs",
           "guarantees": [
@@ -9931,7 +9931,7 @@
             "links": [
               "projects/engines/geometry/architecture/19-meshes-spatial-clash.md"
             ],
-            "text": "chapter 19.6's table, \"Decimation to a bound\" and \"Isotropic remeshing\" (`projects/engines/geometry/architecture/19-meshes-spatial-clash.md`): local operations with invariant checks and rollback, as wildmeshing-toolkit builds them, under the exact envelope test of 19.8 (`projects/engines/geometry/architecture/19-meshes-spatial-clash.md`). A collapse keeps the link condition of Dey, Edelsbrunner, Guha and Nekhayev (1999), with the boundary rule of the PMP library's remeshing (the module [`remesh`])."
+            "text": "chapter 19.6's table, \"Decimation to a bound\" and \"Isotropic remeshing\" (`projects/engines/geometry/architecture/19-meshes-spatial-clash.md`): local operations with invariant checks and rollback, as wildmeshing-toolkit builds them, under the exact envelope test of 19.8 (`projects/engines/geometry/architecture/19-meshes-spatial-clash.md`). A collapse keeps the link condition of Dey, Edelsbrunner, Guha and Nekhayev (1999), with the boundary rule of the PMP library's remeshing (the module [`mod@remesh`])."
           },
           "path": "geom_mesh::model",
           "provenance": [],
@@ -9977,7 +9977,7 @@
         },
         {
           "cost": "O(v log p) signs for v vertices and p planes, then a pass over the half-edges, then for each plane O(c log c) for its c crossings, plane by plane on the pool. The meter is charged one unit per vertex and one per crossing.",
-          "does": "[`slice`] cuts a mesh by parallel planes in rising order. Each plane gives closed contours, each a ring of [`Cut`]s: a vertex of the mesh on the plane, or a half-edge that crosses it. [`point`] gives a cut's exact point, and nothing is rounded before someone asks for a grid point with [`Point::to_grid`].",
+          "does": "[`fn@slice`] cuts a mesh by parallel planes in rising order. Each plane gives closed contours, each a ring of [`Cut`]s: a vertex of the mesh on the plane, or a half-edge that crosses it. [`point`] gives a cut's exact point, and nothing is rounded before someone asks for a grid point with [`Point::to_grid`].",
           "family": [],
           "file": "projects/engines/geometry/crates/geom-mesh/src/slice.rs",
           "guarantees": [
@@ -10242,7 +10242,7 @@
           "family": [],
           "file": "projects/engines/geometry/crates/geom-name/src/prune.rs",
           "guarantees": [
-            "**Every held reference resolves the same.** A walk follows a step's modified images of the names it holds and asks whether they were deleted, nothing else (see [`resolve`]). The set a walk from a held name can hold entering a step, made at any step of its history, lies in the set kept there: every held name, and the images of the set kept at the step before. Each kept step holds every record with an image of that set and every deletion in it, so the walk meets what the full history gives it and [`resolve`] answers as before. `tests/prune.rs` checks it on generated chains from every step and for every want.",
+            "**Every held reference resolves the same.** A walk follows a step's modified images of the names it holds and asks whether they were deleted, nothing else (see [`resolve`](fn@crate::resolve)). The set a walk from a held name can hold entering a step, made at any step of its history, lies in the set kept there: every held name, and the images of the set kept at the step before. Each kept step holds every record with an image of that set and every deletion in it, so the walk meets what the full history gives it and [`resolve`](fn@crate::resolve) answers as before. `tests/prune.rs` checks it on generated chains from every step and for every want.",
             "**Pruned is never Deleted.** A walk from a name the set does not hold answers `HistoryPruned` with the operation's path as soon as it meets a kept step, whatever the step keeps (24.4).",
             "**Inside its budget.** It charges [`CHARGES`], and a run stopped by its budget or by cancellation publishes nothing: the history stays as it was.",
             "**Identical on every replica.** The result is a function of the history, the set and the path alone: every set is in name order and searched by bisection, and nothing depends on an address, a hash map's order or the machine.",
@@ -10311,7 +10311,7 @@
       "provenance": [],
       "sections": "8.4, 17.12, 20 and 24.4, in the kernel architecture (`projects/engines/geometry/architecture/`).",
       "spdx": null,
-      "status": "faces with their names and roles ([`mod@faces`]) built (G102); the hash-consed name graph ([`graph`]), the ordinal order of `Weak` names ([`ordinal`]) and the duplicate-name detector ([`unique`]) built (G87); the one shared attribute step, [`classes`], which applies attribute behaviours from an operation's history and sets a value as an operation of its own, built (G90); references and their resolution ([`resolve`]) built (G89); `PruneHistory`, which cuts history down to what held references reach ([`prune`]), built (G109); placement references in G374.",
+      "status": "faces with their names and roles ([`mod@faces`]) built (G102); the hash-consed name graph ([`graph`]), the ordinal order of `Weak` names ([`ordinal`]) and the duplicate-name detector ([`unique`]) built (G87); the one shared attribute step, [`classes`], which applies attribute behaviours from an operation's history and sets a value as an operation of its own, built (G90); references and their resolution ([`mod@resolve`]) built (G89); `PruneHistory`, which cuts history down to what held references reach ([`mod@prune`]), built (G109); placement references in G374.",
       "summary": "Spare Kit geometry kernel: persistent names and references."
     },
     {
@@ -12850,8 +12850,8 @@
           "target": "lib"
         },
         {
-          "cost": "linear in the number of control points; [`homs`] and [`split`] make one allocation each.",
-          "does": "a knot operation returns a [`Changed`] value: the new curve, curves or surface, and `deviation`, an upper bound on the distance between the new shape and the old one at every parameter of the domain. For an operation that is exact in real arithmetic (insertion, refinement, Bezier extraction, degree elevation) the deviation is only the rounding of the new control points; for an approximation (knot removal, degree reduction) it also holds the approximation's own error. [`rounding`] turns the interval run of an operation (`crate::arith`) into the rounding part: chapter 7's rule that a conversion \"returns the NURBS, whether it is exact, and its maximum error\".",
+          "cost": "linear in the number of control points; `homs` and `split` make one allocation each.",
+          "does": "a knot operation returns a [`Changed`] value: the new curve, curves or surface, and `deviation`, an upper bound on the distance between the new shape and the old one at every parameter of the domain. For an operation that is exact in real arithmetic (insertion, refinement, Bezier extraction, degree elevation) the deviation is only the rounding of the new control points; for an approximation (knot removal, degree reduction) it also holds the approximation's own error. `rounding` turns the interval run of an operation (`crate::arith`) into the rounding part: chapter 7's rule that a conversion \"returns the NURBS, whether it is exact, and its maximum error\".",
           "family": [],
           "file": "projects/engines/geometry/crates/geom-nurbs/src/ops.rs",
           "guarantees": [
@@ -15137,8 +15137,8 @@
           "target": "lib"
         },
         {
-          "cost": "O(n) clips per level for n polygons across the level's boxes, and at most 126 levels: a box of the frame halves at most 42 times along each axis (the recursion statement above). Each leaf costs what [`local_cuts`] and [`classify`] cost on its polygons, and a solid's leaf one copy of each; as no split of a box of more than [`LEAF_POLYGONS`] adds pairs, with leaves of that size the leaves' local cuts together compare at most n² pairs of the n polygons given. A polygon's corner points are made once and carried into every box it enters whole; only a split's two parts make theirs. Charges the meter one unit per polygon a split clips, and one per polygon of a solid's leaf.",
-          "does": "[`arrange`] takes the polygons of an arrangement and classifies every piece. A box is split in two along its longest axis until it holds few polygons, as long as the split separates them and, for a box of more than [`LEAF_POLYGONS`], pays: its two halves must hold no more pairs of polygons than the box, the pairs a leaf's local cuts compare. Polygons across the split are clipped exactly, and the upper box's reference point is walked up from the lower's, adding up the polygons it crosses, so each leaf can be solved on its own: [`local_cuts`], then [`classify`]. A box whose every test is settled by its reference vector alone, whatever the polygons in it do, is dropped (step 4). [`arrange_with`] is also told which entries are solids: no two of their faces cross, and their winding is 1 just behind every face and 0 just in front, EMBER's no-self-intersection and no-nested-parts flags (its section 4.5.1, 11.3 step 4). A box whose polygons all bound one solid entry is a leaf at once, however many it holds, and is solved without cuts or tracing.",
+          "cost": "O(n) clips per level for n polygons across the level's boxes, and at most 126 levels: a box of the frame halves at most 42 times along each axis (the recursion statement above). Each leaf costs what [`local_cuts`](crate::cut::local_cuts) and [`classify`] cost on its polygons, and a solid's leaf one copy of each; as no split of a box of more than [`LEAF_POLYGONS`] adds pairs, with leaves of that size the leaves' local cuts together compare at most n² pairs of the n polygons given. A polygon's corner points are made once and carried into every box it enters whole; only a split's two parts make theirs. Charges the meter one unit per polygon a split clips, and one per polygon of a solid's leaf.",
+          "does": "[`arrange`] takes the polygons of an arrangement and classifies every piece. A box is split in two along its longest axis until it holds few polygons, as long as the split separates them and, for a box of more than [`LEAF_POLYGONS`], pays: its two halves must hold no more pairs of polygons than the box, the pairs a leaf's local cuts compare. Polygons across the split are clipped exactly, and the upper box's reference point is walked up from the lower's, adding up the polygons it crosses, so each leaf can be solved on its own: [`local_cuts`](crate::cut::local_cuts), then [`classify`]. A box whose every test is settled by its reference vector alone, whatever the polygons in it do, is dropped (step 4). [`arrange_with`] is also told which entries are solids: no two of their faces cross, and their winding is 1 just behind every face and 0 just in front, EMBER's no-self-intersection and no-nested-parts flags (its section 4.5.1, 11.3 step 4). A box whose polygons all bound one solid entry is a leaf at once, however many it holds, and is solved without cuts or tracing.",
           "family": [],
           "file": "projects/engines/geometry/crates/geom-poly/src/subdivide.rs",
           "guarantees": [
@@ -16388,7 +16388,7 @@
         },
         {
           "cost": "one call of the kind's partials to order 2 over the box, then a fixed number of interval operations: O(1).",
-          "does": "[`second_partials`] reads `S_uu`, `S_uv` and `S_vv` over a box from a kind's partials to order 2 ([`crate::ParamSurface::partials_over`]) as boxes, and [`SecondPartials::chord`] gives chapter 19.3's M = max(`M_uu`, `M_vv`) + `M_uv`, each M an upper bound on its box's Euclidean norm: M bounds ‖`d_u`²·`S_uu` + 2·`d_u`·`d_v`·`S_uv` + `d_v`²·`S_vv`‖ for every unit direction (`d_u`, `d_v`), because 2·|`d_u`·`d_v`| ≤ 1, and so the chord bound ½·M·r² of tessellation. [`normal_partials`] bounds the partials `N_u` and `N_v` of the unit normal N = n/|n|, n = `S_u` × `S_v`: from the partials to order 2, the jets of `S_u` and `S_v` (order 1), their cross product's jet, its length's by the root recurrence and N's by the quotient recurrence, N's value cut to [−1, 1] in each coordinate since N is a unit vector. Each of `N_u` and `N_v` is then cut to the box ±|`n_u`|/|n| (or ±|`n_v`|/|n|): `N_u` = (`n_u` − (N·`n_u`)·N)/|n|, the part of `n_u` across N divided by |n|, is no longer than |`n_u`|/|n|.",
+          "does": "`second_partials` reads `S_uu`, `S_uv` and `S_vv` over a box from a kind's partials to order 2 ([`crate::ParamSurface::partials_over`]) as boxes, and [`SecondPartials::chord`] gives chapter 19.3's M = max(`M_uu`, `M_vv`) + `M_uv`, each M an upper bound on its box's Euclidean norm: M bounds ‖`d_u`²·`S_uu` + 2·`d_u`·`d_v`·`S_uv` + `d_v`²·`S_vv`‖ for every unit direction (`d_u`, `d_v`), because 2·|`d_u`·`d_v`| ≤ 1, and so the chord bound ½·M·r² of tessellation. `normal_partials` bounds the partials `N_u` and `N_v` of the unit normal N = n/|n|, n = `S_u` × `S_v`: from the partials to order 2, the jets of `S_u` and `S_v` (order 1), their cross product's jet, its length's by the root recurrence and N's by the quotient recurrence, N's value cut to [−1, 1] in each coordinate since N is a unit vector. Each of `N_u` and `N_v` is then cut to the box ±|`n_u`|/|n| (or ±|`n_v`|/|n|): `N_u` = (`n_u` − (N·`n_u`)·N)/|n|, the part of `n_u` across N divided by |n|, is no longer than |`n_u`|/|n|.",
           "family": [],
           "file": "projects/engines/geometry/crates/geom-surface/src/derivative.rs",
           "guarantees": [
@@ -17008,7 +17008,7 @@
             "links": [
               "projects/engines/geometry/architecture/28-testing.md"
             ],
-            "text": "chapter 28.13's canonical output (`projects/engines/geometry/architecture/28-testing.md`), hashed with SHA-256 (FIPS 180-4) as every golden is, through [`crate::golden::sha256`]."
+            "text": "chapter 28.13's canonical output (`projects/engines/geometry/architecture/28-testing.md`), hashed with SHA-256 (FIPS 180-4) as every golden is, through [`fn@crate::golden::sha256`]."
           },
           "path": "geom_test::canonical",
           "provenance": [],
@@ -17135,14 +17135,14 @@
         },
         {
           "cost": "O(K × (P + D)) for K kernel crates, P packages in the graph and D dependency entries, declared and resolved, with a logarithmic factor for the ordered maps; plus one `cargo metadata` run, which resolves the workspace from `Cargo.lock`.",
-          "does": "[`check`] reads the output of `cargo metadata` (which [`cargo_metadata`] runs with every feature of every workspace member on and every platform's dependencies in) and follows every kernel crate's normal and build dependencies through the whole dependency graph, reporting every chain that reaches `geom-test`, `geom-fuzz`, `geom-gen` or `geom-bench`. It also lists every manifest of this repository the answer depends on ([`Report::manifests`]), so CI can check that a change to any of them reruns the rule.",
+          "does": "[`check`] reads the output of `cargo metadata` (which [`fn@cargo_metadata`] runs with every feature of every workspace member on and every platform's dependencies in) and follows every kernel crate's normal and build dependencies through the whole dependency graph, reporting every chain that reaches `geom-test`, `geom-fuzz`, `geom-gen` or `geom-bench`. It also lists every manifest of this repository the answer depends on ([`Report::manifests`]), so CI can check that a change to any of them reruns the rule.",
           "family": [],
           "file": "projects/engines/geometry/crates/geom-test/src/deps.rs",
           "guarantees": [
             "**It never passes by accident.** Metadata it cannot read (a missing field, a field of the wrong type, an unknown dependency kind, a resolved edge without its kinds, or no resolved graph, which is what `cargo metadata --no-deps` gives) is an error, not a pass, and so is a workspace with no kernel crate, because a check that checked nothing must not pass.",
             "**Deterministic.** Kernel crates are visited in name order, declared dependencies in manifest order and resolved ones in name order; the report lists violations in that order.",
             "**Every chain is shown** from the kernel crate to the development crate, with the kind of each edge, so the fix is obvious.",
-            "**It changes nothing.** [`cargo_metadata`] runs cargo with `--locked`, so it fails rather than write a `Cargo.lock`."
+            "**It changes nothing.** [`fn@cargo_metadata`] runs cargo with `--locked`, so it fails rather than write a `Cargo.lock`."
           ],
           "job": "The dependency rule: no kernel crate depends, normally or at build time, on a development crate.",
           "method": {
@@ -17172,7 +17172,7 @@
             "links": [
               "https://github.com/elalish/manifold/blob/d056b8fb70de8c8e6d6bee2e639b71c20aa08d01/extras/ember_tests/man_bench.cpp"
             ],
-            "text": "EMBER's case list and its transforms as Manifold's `extras/ember_tests/man_bench.cpp` reads them (<https://github.com/elalish/manifold/blob/d056b8fb70de8c8e6d6bee2e639b71c20aa08d01/extras/ember_tests/man_bench.cpp>), through [`crate::stl`] and [`crate::polyhedral::mesh_polygons`]; SHA-256 by [`crate::golden::sha256`]."
+            "text": "EMBER's case list and its transforms as Manifold's `extras/ember_tests/man_bench.cpp` reads them (<https://github.com/elalish/manifold/blob/d056b8fb70de8c8e6d6bee2e639b71c20aa08d01/extras/ember_tests/man_bench.cpp>), through [`crate::stl`] and [`crate::polyhedral::mesh_polygons`]; SHA-256 by [`fn@crate::golden::sha256`]."
           },
           "path": "geom_test::ember",
           "provenance": [
@@ -17419,7 +17419,7 @@
         },
         {
           "cost": "the log's cost twice per key, plus the perturbations.",
-          "does": "[`replay`] runs a log through an [`Engine`], operation by operation, hashes each operation's canonical output ([`crate::canonical`]) and combines them into the log's hash; the first operation that fails ends the log. [`judge`] compares a [`Replayed`] with a fixture's expectation. [`run`] runs one fixture under every key of an edition, twice on two perturbed heaps, and returns its [`Verdict`].",
+          "does": "[`replay`] runs a log through an [`Engine`], operation by operation, hashes each operation's canonical output ([`crate::canonical`]) and combines them into the log's hash; the first operation that fails ends the log. `judge` compares a [`Replayed`] with a fixture's expectation. [`run`] runs one fixture under every key of an edition, twice on two perturbed heaps, and returns its [`Verdict`].",
           "family": [],
           "file": "projects/engines/geometry/crates/geom-test/src/fixture/run.rs",
           "guarantees": [
@@ -17520,7 +17520,7 @@
           "family": [],
           "file": "projects/engines/geometry/crates/geom-test/src/golden.rs",
           "guarantees": [
-            "**One store, one hash.** Every golden digest of the kernel's crates is in the store; [`repo`] fails on a golden digest constant anywhere else, and every one is SHA-256 from [`sha256`].",
+            "**One store, one hash.** Every golden digest of the kernel's crates is in the store; [`repo`] fails on a golden digest constant anywhere else, and every one is SHA-256 from [`mod@sha256`].",
             "**Every golden on every leg.** `kernel.yml` runs the store's whole current edition through [`matrix`] on each of its targets and build modes, so a golden added to the store is checked everywhere the day it lands.",
             "**Perturbations change nothing, or the golden fails.** Every golden runs twice on two differently perturbed heaps; order-free cases also run in shuffled orders.",
             "**Edits are visible and recorded.** A changed digest without exactly one new history record holding the old digest, of a kind the golden allows, with its piece and a reason, a removed golden, a released edition or any change to a frozen edition is refused; every moved answer is printed with its record (decision 32.54)."
@@ -17588,7 +17588,7 @@
         },
         {
           "cost": "linear in the store and in the output read.",
-          "does": "[`plan`] groups the current edition's test-checked goldens by crate and test target; [`Group::cargo_args`] gives the `cargo test` arguments that run exactly those test functions (libtest's `--exact` filters) with the leg's own arguments (`--release`, `--target wasm32-wasip1`, ...) and its environment (`RUSTFLAGS` with `-C target-cpu=native` or overflow checks off, `CARGO_TARGET_DIR`), which cargo inherits; [`verify`] reads a run's output and requires that libtest ran exactly the planned functions, all passed, and that every planned golden printed its `golden <id> ... agrees with the store` line ([`super::check`]); [`build_args`] gives one `cargo test --no-run` per crate, selecting that crate alone as its groups' runs do (so cargo resolves the same features and nothing is built twice), that builds its groups' binaries before they run, and [`part`] shares the groups out among CI jobs, whole crates to each part, balanced by measured seconds, each group in exactly one part. The binary `golden run` drives it, and `.github/workflows/kernel.yml` runs it on every target and build mode: debug, release with overflow checks on and as shipped, natively with `-C target-cpu=native`, and on wasm32-wasip1 under wasmtime and Node in debug and release.",
+          "does": "[`plan`] groups the current edition's test-checked goldens by crate and test target; [`Group::cargo_args`] gives the `cargo test` arguments that run exactly those test functions (libtest's `--exact` filters) with the leg's own arguments (`--release`, `--target wasm32-wasip1`, ...) and its environment (`RUSTFLAGS` with `-C target-cpu=native` or overflow checks off, `CARGO_TARGET_DIR`), which cargo inherits; [`verify`] reads a run's output and requires that libtest ran exactly the planned functions, all passed, and that every planned golden printed its `golden <id> ... agrees with the store` line ([`fn@super::check`]); [`build_args`] gives one `cargo test --no-run` per crate, selecting that crate alone as its groups' runs do (so cargo resolves the same features and nothing is built twice), that builds its groups' binaries before they run, and [`part`] shares the groups out among CI jobs, whole crates to each part, balanced by measured seconds, each group in exactly one part. The binary `golden run` drives it, and `.github/workflows/kernel.yml` runs it on every target and build mode: debug, release with overflow checks on and as shipped, natively with `-C target-cpu=native`, and on wasm32-wasip1 under wasmtime and Node in debug and release.",
           "family": [],
           "file": "projects/engines/geometry/crates/geom-test/src/golden/matrix.rs",
           "guarantees": [
@@ -17621,7 +17621,7 @@
             "**Held while the case runs.** The pinned blocks and boxes live in the returned [`Heap`] and are freed when it is dropped, after the case.",
             "**No panic; no allocation failure ignored.** A failed allocation aborts the process, as every `Vec` and `Box` allocation does, never returns a smaller heap silently.",
             "**Every small allocation after it, on glibc, Windows and WebAssembly.** Their allocators keep one pool per size class (per thread or arena) whatever code allocates, so steps 2 and 3 shuffle the very pools the case draws from. Measured (with step 3 from one call site, which there only means fewer boxes in the same pools): sixteen orders in every one of the 1,220 sweeps on each Linux and Windows runner in each build mode, and in all 200 on wasm32-wasip1.",
-            "**Nearly every one, on macOS on x86-64.** macOS 15's allocator keeps such lists too, but about one perturbed run in 25 still hands the 64 boxes out in the order they were allocated. Sweeps gave 13 to 16 orders (16 in 2,421 of 2,440; with step 3 as it is, 16 in 99 of 100), and two runs under [`super::check`]'s two seeds gave the same order once in 1,600 (issue #230's flake of the in-process repeat).",
+            "**Nearly every one, on macOS on x86-64.** macOS 15's allocator keeps such lists too, but about one perturbed run in 25 still hands the 64 boxes out in the order they were allocated. Sweeps gave 13 to 16 orders (16 in 2,421 of 2,440; with step 3 as it is, 16 in 99 of 100), and two runs under [`fn@super::check`]'s two seeds gave the same order once in 1,600 (issue #230's flake of the in-process repeat).",
             "**Every box up to 128 bytes, on macOS on arm64.** macOS 26's allocator there, libmalloc's xzone malloc, keeps four pools for each 16-byte size class and puts each block in the one a keyed hash of the block's type picks (`_xzm_type_choose_ptr_bucket`). Rust's allocations carry no type, and in release builds the pool followed the allocating call site and changed from process to process (measured; the part of libmalloc that stands in a type for plain `malloc` is under the APSL and is not relied on here). With step 3's boxes from one call site per size, about one release process in eight, quiet or busy, put [`address_order_digest`]'s boxes in a pool nothing perturbed, and every seed then saw their own two orders, ascending and descending (issue #377, runs 40871785914 and 40886703835; #370 was the same before step 3). From [`BOX_SITES`] call sites for each of the two sizes in a class, 64 sites draw pools in each class. Measured (run 40890282881, four runners, each a fresh boot with keys of its own): in release, sweeps of sixteen seeds gave 14 to 16 orders (16 in 718 of 760) and of eight seeds 6 to 8 (8 in 716 of 760), quiet and busy; in debug, every order in all 80 processes. A golden case that orders blocks over 128 bytes by address may still pass the repeat on that runner in release, since step 2 allocates each class from one call site and reaches one of its four pools; the other runners still catch it."
           ],
           "job": "The perturbing allocator: a seeded shift and fragmentation of the heap before a golden case runs, so that any result that depends on where memory lands changes from run to run and is caught.",
@@ -17684,8 +17684,8 @@
           "target": "lib"
         },
         {
-          "cost": "linear in the message, one compression per 64-byte block; the state is a fixed 112 bytes or so and nothing is allocated, except the 64-character `String` of [`hex`].",
-          "does": "[`Sha256`] takes a canonical byte stream piece by piece and gives its 32-byte digest; [`sha256`] hashes one buffer; [`hex`] writes a digest as the 64 lowercase hexadecimal digits the golden store keeps, and [`Digest`] reads them back. The hashing itself is the `RustCrypto` project's `sha2` crate. Before this module, each crate's golden tests carried a hand-written copy of `geom-num`'s implementation, which chapter 21 left to the golden store's piece (G19) to replace with one; every copy now uses this one, and every digest they pinned is unchanged, since SHA-256 is one function whoever computes it.",
+          "cost": "linear in the message, one compression per 64-byte block; the state is a fixed 112 bytes or so and nothing is allocated, except the 64-character `String` of [`fn@hex`].",
+          "does": "[`Sha256`] takes a canonical byte stream piece by piece and gives its 32-byte digest; [`sha256`] hashes one buffer; [`fn@hex`] writes a digest as the 64 lowercase hexadecimal digits the golden store keeps, and [`Digest`] reads them back. The hashing itself is the `RustCrypto` project's `sha2` crate. Before this module, each crate's golden tests carried a hand-written copy of `geom-num`'s implementation, which chapter 21 left to the golden store's piece (G19) to replace with one; every copy now uses this one, and every digest they pinned is unchanged, since SHA-256 is one function whoever computes it.",
           "family": [],
           "file": "projects/engines/geometry/crates/geom-test/src/golden/sha256.rs",
           "guarantees": [
@@ -18269,7 +18269,7 @@
         },
         {
           "cost": "linear in the files read.",
-          "does": "[`values`] reads every operation's name, family, tier and version from the facade's generated tool descriptions, and every kind from `CurveKind` and `SurfaceKind` in the source. A test, fuzz or benchmark file claims what it covers with a `Covers:` paragraph in its header and, for a family's laws, a `Family laws:` paragraph; [`values`] gathers the claims into each entry's `evidence`, and writes `missing` as the parts no file claims. `crate::completeness` then holds the entries to their tiers.",
+          "does": "`values` reads every operation's name, family, tier and version from the facade's generated tool descriptions, and every kind from `CurveKind` and `SurfaceKind` in the source. A test, fuzz or benchmark file claims what it covers with a `Covers:` paragraph in its header and, for a family's laws, a `Family laws:` paragraph; `values` gathers the claims into each entry's `evidence`, and writes `missing` as the parts no file claims. `crate::completeness` then holds the entries to their tiers.",
           "family": [],
           "file": "projects/engines/geometry/crates/geom-test/src/map/registry.rs",
           "guarantees": [
@@ -18545,7 +18545,7 @@
         },
         {
           "cost": "constant per value.",
-          "does": "[`exact`] compares exact oracles exactly. [`within`] compares a value within an [`Allowance`]: both sides' stated bounds plus the conversion rounding, capped at our bound plus the fit bound. [`Hausdorff`]-style distances come from the same comparison: they are numbers measured by sampling, which can only refute.",
+          "does": "[`exact`] compares exact oracles exactly. [`within`] compares a value within an [`Allowance`]: both sides' stated bounds plus the conversion rounding, capped at our bound plus the fit bound. `Hausdorff`-style distances come from the same comparison: they are numbers measured by sampling, which can only refute.",
           "family": [],
           "file": "projects/engines/geometry/crates/geom-test/src/oracle/compare.rs",
           "guarantees": [
@@ -18783,7 +18783,7 @@
         },
         {
           "cost": "one parse of every file of the crates that ship and of the model, and one type check of each instance's body, again when what it read changes (see [`mono`]); the analysis runs on a thread with [`ANALYSIS_STACK`] bytes of stack, because the checker recurses over syntax trees.",
-          "does": "[`analyse`] reads every crate that ships (the kernel crates under `projects/engines/geometry/crates` and the facade `engine-geometry` and its binding crates, [`sources`]) with `syn` ([`model`], [`resolve`], [`macros`], [`cfg`]), together with a model of the standard library and `libm` written as Rust ([`stdlib`]), and builds the call graph of the program as the compiler copies it: one instance for each instantiation of each generic function, closures as types of their own ([`mono`]), each body type-checked as rustc does it, with inference variables ([`typeck`], over [`index`], [`ty`] and [`infer`]), so every call reaches what the compiler would call. It finds the graph's recursive cycles, named by the functions they run, and the kernel's recursive types ([`graph`]); reads every `Recursion:` statement of the module headers ([`statement`]); and checks each cycle against them ([`check`]): a cycle without a stated bound, a statement that names no cycle or not exactly one, a bound constant that disagrees, a test that is missing or does not reach its cycle, and code the analysis cannot read are all [`Problem`]s. [`stack`] runs the tests on the small stack. The binary `recursion` lists the cycles, checks them, and runs the tests:",
+          "does": "[`analyse`] reads every crate that ships (the kernel crates under `projects/engines/geometry/crates` and the facade `engine-geometry` and its binding crates, [`sources`]) with `syn` ([`model`], [`resolve`], [`macros`], [`mod@cfg`]), together with a model of the standard library and `libm` written as Rust ([`stdlib`]), and builds the call graph of the program as the compiler copies it: one instance for each instantiation of each generic function, closures as types of their own ([`mono`]), each body type-checked as rustc does it, with inference variables ([`typeck`], over [`index`], [`ty`] and [`infer`]), so every call reaches what the compiler would call. It finds the graph's recursive cycles, named by the functions they run, and the kernel's recursive types ([`graph`]); reads every `Recursion:` statement of the module headers ([`statement`]); and checks each cycle against them ([`check`]): a cycle without a stated bound, a statement that names no cycle or not exactly one, a bound constant that disagrees, a test that is missing or does not reach its cycle, and code the analysis cannot read are all [`Problem`]s. [`stack`] runs the tests on the small stack. The binary `recursion` lists the cycles, checks them, and runs the tests:",
           "family": [],
           "file": "projects/engines/geometry/crates/geom-test/src/recursion.rs",
           "guarantees": [
@@ -19565,7 +19565,7 @@
         },
         {
           "cost": "linear in the case's samples and control points, for each scale tried; at most 40 scales.",
-          "does": "every coordinate the kernel stores is a whole number of grid steps (6.1), and the corpus's are doubles in units of their own. [`place`] maps a case by 2^k steps to the unit, which is exact in doubles, and rounds each point and length to a whole step. Directions, angles, knots and weights are not grid data and stay as they are. It tries k upward from the first scale at which the tolerance is at least `ε_fit`, and takes the smallest that passes [`kept`]'s checks, so a case is never scaled further than it needs: thresholds in steps stay as small as they can.",
+          "does": "every coordinate the kernel stores is a whole number of grid steps (6.1), and the corpus's are doubles in units of their own. [`place`] maps a case by 2^k steps to the unit, which is exact in doubles, and rounds each point and length to a whole step. Directions, angles, knots and weights are not grid data and stay as they are. It tries k upward from the first scale at which the tolerance is at least `ε_fit`, and takes the smallest that passes `kept`'s checks, so a case is never scaled further than it needs: thresholds in steps stay as small as they can.",
           "family": [],
           "file": "projects/engines/geometry/crates/geom-test/src/ssi/place.rs",
           "guarantees": [
@@ -19706,7 +19706,7 @@
         },
         {
           "cost": "a case is a few hundred big-number operations for each arc and formula, and a few thousand series terms for each angle. Recursion: the parser nests as deep as the formula's brackets, a few levels.",
-          "does": "[`cases`] reads `data/solidcraft-analytic.json`, one [`Case`] for each of the 70 parts whose expected values `SolidCraft` works out in closed form: the shape in words, its parameters, the plane regions its sections are made of, and a formula for each of its volume, area, centre of mass and bounding box. [`derive`] evaluates the formulas as [`Enclosed`] values: a small parser reads `+`, `-`, `*`, `/`, whole powers with `^`, brackets, decimals as exact rationals, `pi`, and `sqrt`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan` and `atan2`. A region is a list of loops of lines (`L`), circular arcs (`A`), closed polygons (`P`), rectangles (`R`) and annular sectors (`S`); [`region_moments`] gives its area, its first and mixed moments, its perimeter and its perimeter's first moment as the names `<region>_A`, `_Sx`, `_Sy`, `_Sxy`, `_P` and `_Px`, for the formulas to use. A case that needs a kernel operation not yet built names the board piece in `needs`, and a quantity that has no closed form is left out of its table row.",
+          "does": "[`cases`] reads `data/solidcraft-analytic.json`, one [`Case`] for each of the 70 parts whose expected values `SolidCraft` works out in closed form: the shape in words, its parameters, the plane regions its sections are made of, and a formula for each of its volume, area, centre of mass and bounding box. [`fn@derive`] evaluates the formulas as [`Enclosed`] values: a small parser reads `+`, `-`, `*`, `/`, whole powers with `^`, brackets, decimals as exact rationals, `pi`, and `sqrt`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan` and `atan2`. A region is a list of loops of lines (`L`), circular arcs (`A`), closed polygons (`P`), rectangles (`R`) and annular sectors (`S`); [`region_moments`] gives its area, its first and mixed moments, its perimeter and its perimeter's first moment as the names `<region>_A`, `_Sx`, `_Sy`, `_Sxy`, `_P` and `_Px`, for the formulas to use. A case that needs a kernel operation not yet built names the board piece in `needs`, and a quantity that has no closed form is left out of its table row.",
           "family": [],
           "file": "projects/engines/geometry/crates/geom-test/src/truth/oracle.rs",
           "guarantees": [
