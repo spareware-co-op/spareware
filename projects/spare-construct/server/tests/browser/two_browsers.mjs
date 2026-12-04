@@ -11783,7 +11783,7 @@ await wrLimit(20000);
 
 console.log('\n   An answer that comes after what asked for it was left changes nothing');
 // Covers: app/core/state.js app/core/open.js app/core/hub.js app/core/browser.js app/core/channel.js
-//  app/core/dialogs.js app/core/parameters.js app/tools/architecture/wall.js app/tools/architecture/ceiling.js
+//  app/core/shapes.js app/core/dialogs.js app/core/parameters.js app/tools/architecture/wall.js app/tools/architecture/ceiling.js
 //  app/tools/architecture/curtain.js app/tools/architecture/floor.js app/tools/architecture/roof.js
 //  app/tools/architecture/grid.js app/tools/workshop/elements.js app/tools/architecture/family.js
 //  app/tools/architecture/area.js app/tools/architecture/room.js app/tools/architecture/railing.js
@@ -11798,14 +11798,20 @@ console.log('\n   An answer that comes after what asked for it was left changes 
 const laHold = async (page, url, method = 'GET') => {
   let asked = 0;
   let last = null;
-  let open = () => {};
-  const gate = new Promise((done) => {
-    open = done;
-  });
+  let open = false;
+  const gates = []; // each read held, in the order the page asked for it: what lets it through
+  const waiting = []; // each wait for the page to have asked so many times
   const hold = async (route) => {
     if (route.request().method() !== method) return route.fallback();
     asked += 1;
     last = new URL(route.request().url()).pathname.split('/').slice(-2).join('/'); // as spare.asking names it
+    let letThrough = () => {};
+    const gate = new Promise((done) => {
+      letThrough = done;
+    });
+    gates.push(letThrough);
+    if (open) letThrough();
+    for (const wait of waiting) if (asked >= wait.n) wait.done();
     try {
       const response = await route.fetch();
       await gate;
@@ -11815,12 +11821,32 @@ const laHold = async (page, url, method = 'GET') => {
     }
   };
   await page.route(url, hold);
+  const release = () => {
+    open = true;
+    for (const letThrough of gates) letThrough();
+  };
   return {
     asked: () => asked,
     path: () => last,
-    release: () => open(),
+    // Once the page has asked `n` times (each of those reads held); it fails, saying `what`, when the
+    // page has not within the 15 s a page is given here to show what it should.
+    whenAsked: (n, what) =>
+      new Promise((done, fail) => {
+        if (asked >= n) return done();
+        const late = setTimeout(() => fail(new Error(`FAILED: ${what} (asked ${asked} times)`)), 15000);
+        waiting.push({
+          n,
+          done: () => {
+            clearTimeout(late);
+            done();
+          },
+        });
+      }),
+    // Lets the `n`th read through (the first is 1), the others still held.
+    letThrough: (n) => gates[n - 1](),
+    release,
     drop: async () => {
-      open();
+      release();
       await page.unroute(url, hold);
     },
   };
@@ -12421,35 +12447,81 @@ await la.context().close();
 // 4. Anna's move of a wall Ben is working on is turned back, and her page asks for the wall's last
 // record; Ben moves the wall before it comes. His move, applied where the wall is, stays: the older
 // record that comes after it is not put over it (core/channel.js, turnBack).
+// Ben's page holds the wall only once its record, its filling and its shape are in (core/shapes.js,
+// loadPiece), and the server's answer to his move (his `pending` emptied) says only that the server
+// took it: the entry that says what the move made comes on its own, in either order with that answer
+// (the server's socket sends each as it comes). A page still building what it shows has not drawn the
+// wall yet when that answer comes: Ben's, which this step moves from Level 2 to Level 1, builds every
+// piece of Level 1 again, each in the page on the kernel's run, and read the wall there as absent
+// (issue #1522). So his page's fillings of the wall are held here, which makes that order every time,
+// and what his page holds of the wall is read once it holds the record his move made.
+// Each entry that changes the wall has his page load it (core/channel.js, apply): the draw's, and then
+// the move's, whose record his page asks for once it has applied the move, which drops any older load
+// of the wall still on its way (noteChange). The wall is drawn once his page has Level 1's listing,
+// which so cannot name it: those two are its only loads there, and each asks for its filling in turn.
+// The move's filling is let through first, and the drawn wall's only once his page holds the move's
+// record: that older load, its shape built, is then dropped, not put over his move (core/shapes.js,
+// loadPiece: a load a later change has overtaken). What he holds is read once his page applies no
+// entry (`spare.applying`): every load of the wall has ended, built or dropped.
+const laBenListing = ben.waitForResponse((response) => response.url().includes('/models/arch-model/area?level=1&'), { timeout: 15000 });
 for (const page of [anna, ben]) await page.click('#browser [data-act="view"][data-a="l1"]');
-await ben.evaluate(() =>
-  window.spare.edit('wall.draw', { element: 'LA-W', type: 'wall-concrete-200', level: '1', start: ['-2000', '-2300'], end: ['1000', '-2300'], height: '2700 mm' }),
-);
-await ben.waitForFunction(() => window.spare.pending.length === 0);
-await anna.waitForFunction(() => window.spare.elements.get('LA-W')?.hash, null, { timeout: 15000 });
-await ben.evaluate(() => window.spare.edit('element.claim', { element: 'LA-W' }));
-await ben.waitForFunction(() => window.spare.pending.length === 0);
-await anna.waitForFunction(() => window.spare.claims.get('LA-W')?.person === 'ben');
-const laHash = await anna.evaluate(() => window.spare.elements.get('LA-W').hash);
-const laPlaced = await anna.evaluate(() => window.spare.elements.get('LA-W').el.placement);
-const laRecord = await laHold(anna, `**/models/arch-model/record/${laHash}`);
+await laBenListing;
+const laBenFill = await laHold(ben, '**/models/arch-model/filled/LA-W');
 try {
-  await anna.evaluate((p) => window.spare.edit('element.move', { element: 'LA-W', placement: { ...p, y: p.y + 100 } }), laPlaced);
-  await until(async () => laRecord.asked(), (n) => n >= 1, "Anna's move is turned back, and her page asks for the wall's last record");
-  await ben.evaluate((p) => window.spare.edit('element.move', { element: 'LA-W', placement: { ...p, y: p.y + 500 } }), laPlaced);
-  await ben.waitForFunction(() => window.spare.pending.length === 0);
-  const laMoved = await ben.evaluate(() => window.spare.elements.get('LA-W').hash);
-  await anna.waitForFunction((hash) => window.spare.elements.get('LA-W')?.hash === hash, laMoved, { timeout: 15000 });
-  const answers = await laAnswers(anna, `record/${laHash}`);
-  laRecord.release();
-  await laAnswered(anna, `record/${laHash}`, answers);
-  const now = await anna.evaluate(() => window.spare.elements.get('LA-W').el.placement);
-  check(
-    now.x === laPlaced.x && now.y === laPlaced.y + 500,
-    `the record comes after Ben's move, and Anna's page keeps the wall where he moved it (${JSON.stringify(now)}, from ${JSON.stringify(laPlaced)})`,
+  await ben.evaluate(() =>
+    window.spare.edit('wall.draw', { element: 'LA-W', type: 'wall-concrete-200', level: '1', start: ['-2000', '-2300'], end: ['1000', '-2300'], height: '2700 mm' }),
   );
+  await ben.waitForFunction(() => window.spare.pending.length === 0);
+  await anna.waitForFunction(() => window.spare.elements.get('LA-W')?.hash, null, { timeout: 15000 });
+  await laBenFill.whenAsked(1, "Ben's page has the drawn wall's record and asks for its filling");
+  await ben.evaluate(() => window.spare.edit('element.claim', { element: 'LA-W' }));
+  await ben.waitForFunction(() => window.spare.pending.length === 0);
+  await anna.waitForFunction(() => window.spare.claims.get('LA-W')?.person === 'ben');
+  const laHash = await anna.evaluate(() => window.spare.elements.get('LA-W').hash);
+  const laPlaced = await anna.evaluate(() => window.spare.elements.get('LA-W').el.placement);
+  const laRecord = await laHold(anna, `**/models/arch-model/record/${laHash}`);
+  try {
+    await anna.evaluate((p) => window.spare.edit('element.move', { element: 'LA-W', placement: { ...p, y: p.y + 100 } }), laPlaced);
+    await until(async () => laRecord.asked(), (n) => n >= 1, "Anna's move is turned back, and her page asks for the wall's last record");
+    await ben.evaluate((p) => window.spare.edit('element.move', { element: 'LA-W', placement: { ...p, y: p.y + 500 } }), laPlaced);
+    await ben.waitForFunction(() => window.spare.pending.length === 0);
+    check(
+      await ben.evaluate(() => !window.spare.elements.has('LA-W')),
+      "the server has taken Ben's move, and his page, its filling of the wall still held, holds nothing of it yet",
+    );
+    await laBenFill.whenAsked(2, "Ben's page applies his move, and the load of the record it made asks for the wall's filling");
+    laBenFill.letThrough(2);
+    // Ben's page holds the record his move made: a record of the wall that is not the one it was drawn as.
+    await ben.waitForFunction(
+      (drawn) => {
+        const hash = window.spare.elements.get('LA-W')?.hash;
+        return Boolean(hash) && hash !== drawn;
+      },
+      laHash,
+      { timeout: 15000 },
+    );
+    const laMoved = await ben.evaluate(() => window.spare.elements.get('LA-W').hash);
+    await anna.waitForFunction((hash) => window.spare.elements.get('LA-W')?.hash === hash, laMoved, { timeout: 15000 });
+    const answers = await laAnswers(anna, `record/${laHash}`);
+    laRecord.release();
+    await laAnswered(anna, `record/${laHash}`, answers);
+    const now = await anna.evaluate(() => window.spare.elements.get('LA-W').el.placement);
+    check(
+      now.x === laPlaced.x && now.y === laPlaced.y + 500,
+      `the record comes after Ben's move, and Anna's page keeps the wall where he moved it (${JSON.stringify(now)}, from ${JSON.stringify(laPlaced)})`,
+    );
+    laBenFill.release();
+    await ben.waitForFunction(() => !window.spare.applying.get('arch-model')?.size, null, { timeout: 15000 });
+    const kept = await ben.evaluate(() => window.spare.elements.get('LA-W')?.hash ?? null);
+    check(
+      kept === laMoved,
+      `and the filling of the wall as he drew it, let through once his page holds his move's record, is dropped when its load ends: his page keeps his move's record (${kept})`,
+    );
+  } finally {
+    await laRecord.drop();
+  }
 } finally {
-  await laRecord.drop();
+  await laBenFill.drop();
 }
 await ben.evaluate(() => window.spare.edit('element.release', { element: 'LA-W' }));
 await ben.waitForFunction(() => window.spare.pending.length === 0);
