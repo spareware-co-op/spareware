@@ -140,4 +140,5 @@ tool::tools! {
     modify::ModifyTool,
     bounding::BoundingTool,
     spots::SpotTool,
+    dimensions::AutoDimensionTool,
 }

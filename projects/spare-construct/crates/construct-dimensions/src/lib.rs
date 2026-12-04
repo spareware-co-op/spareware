@@ -1,5 +1,6 @@
 //! Spare Construct: dimensions bound to references (CON-A9-F1-P1): linear, ordinate, angular,
-//! radial, diameter and arc length; dimension styles; overrides of the shown text; equality.
+//! radial, diameter and arc length; dimension styles; overrides of the shown text; equality; spot
+//! levels and coordinates (P2); auto dimensions (P3).
 //!
 //! A dimension is an element of the dimensions category, in one view. A linear one is an aligned,
 //! horizontal or vertical measure between a string of references (a wall's faces or reference
@@ -52,6 +53,15 @@
 //!   project datum, or from the [`SurveyPoint`] for north and east, into a [`Reading`]
 //!   ([`Height`], [`Shown`], [`Coordinates`]). [`Spots`]: a document's spots and survey point.
 //!   construct-api's `cloud::spots` answers [`Heights`] from the records and runs the commands.
+//! - Auto dimensions (CON-A9-F1-P3, job 14.13): one step dimensions a wall's openings (centres or
+//!   edges), its ends and the walls and grids that meet it; walls side by side (faces, centres or
+//!   reference lines); or a run of grid lines, as one string. [`What`], [`OpeningPart`],
+//!   [`WallPart`]: what a step measures; [`Candidate`], [`Rank`]: a reference it may take;
+//!   [`auto_string`] puts them in order along the offset line, exactly, one at each place
+//!   ([`SAME_PLACE`]); [`layout_along`], [`square_to`]: its line; [`parallel`], [`crosses`],
+//!   [`covers`], [`between`]: the exact tests that choose what a step takes. What is made is a linear dimension like any other,
+//!   bound to the model's own references ([`Feature::WallCentre`] and [`Feature::WallEnd`] are
+//!   added for it), so it follows the model. construct-api's `dimension.auto` reads the model.
 //!
 //! Promises: records are the truth (main's ruling 7), and this crate is the types and pure
 //! functions over them; wiring into the edit log and the server is construct-api's
@@ -63,9 +73,10 @@
 //! `num-bigint` (MIT OR Apache-2.0, version pinned) for exact whole numbers of any size.
 //!
 //! Not built here, with their places kept:
-//! - Auto dimensions (P3, job 14.13): their references are [`Reference`]s and their styles
-//!   [`DimensionStyle`]s, so they add a [`Layout`] or a [`Kind`] and nothing else changes. Spot
-//!   slopes are construct-detailing's (piece A86); spot levels and coordinates are above.
+//! - Spot slopes are construct-detailing's (piece A86); spot levels, coordinates and auto
+//!   dimensions are above. Auto dimensions of curved walls (a string of radial dimensions) and
+//!   of walls in sections and elevations wait for the pieces that ask for them; today a step
+//!   refuses them in words.
 //! - A spot on the site (job 14.16) and on other elements' tops (a wall's, a beam's): each is one
 //!   more host answered by [`Heights`] in construct-api; nothing here changes.
 //! - Equality kept while a reference moves later: setting it moves the references once; after,
@@ -74,6 +85,7 @@
 //! - Dimensions in sections and elevations: a level is a place in those views only, whose frame
 //!   (the cut line's) is job 8.1's. The locator is the one place that learns it.
 
+mod auto;
 mod dimension;
 mod dimensions;
 mod equal;
@@ -94,6 +106,10 @@ mod text;
 pub mod trig;
 mod warning;
 
+pub use auto::{
+    Candidate, NONE_KEY, OpeningPart, Rank, SAME_PLACE, WallPart, What, between, covers, crosses,
+    layout_along, parallel, square_to, string as auto_string,
+};
 pub use dimension::{
     CATEGORY_KEY, DIMENSION_KIND, DIMENSION_NAME, DIRECTION_X_KEY, DIRECTION_Y_KEY, Dimension,
     EQUAL_KEY, Equality, FIRST_KEY, Kind, LAYOUT_KEY, MAX_REFERENCES, OFFSET_KEY, ORDINATE_KEY,

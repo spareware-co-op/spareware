@@ -126,7 +126,7 @@ async fn moved_record<T: Txn>(
     by: [i64; 2],
 ) -> Result<Result<(Element, Option<crate::cloud::hosting::Host>), String>, StoreError> {
     match feature {
-        Feature::WallFace(_) | Feature::WallLine => Ok(if wall_plan::is_layered(&record.recipe) {
+        Feature::WallFace(_) | Feature::WallLine | Feature::WallCentre => Ok(if wall_plan::is_layered(&record.recipe) {
             moved_line(record, by).map(|after| (after, None))
         } else if record.recipe.owner == "construct" && record.recipe.op == HOST_OP {
             moved_box(record, by).map(|after| (after, None))
@@ -156,6 +156,11 @@ async fn moved_record<T: Txn>(
         }
         Feature::Centre | Feature::Edge(_) => moved_along(run, record, by).await,
         Feature::Level => Ok(Err("a level does not move in a plan".to_owned())),
+        // Moving the whole wall would move its other end and all it hosts with it.
+        Feature::WallEnd(_) => Ok(Err(
+            "the end of a wall does not move to make segments equal: change the wall's length              instead"
+                .to_owned(),
+        )),
     }
 }
 
