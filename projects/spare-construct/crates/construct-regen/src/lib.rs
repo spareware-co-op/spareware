@@ -86,6 +86,8 @@
 //!   once and kept in step with what the pass writes, and kept between passes.
 //! - [`display_index`]: which elements of a document name a display, written and deleted with
 //!   their built rows (piece A119), so the display route reads one display's rows, not the model's.
+//! - [`parallel`]: a run of independent work done side by side on the machine's cores, kept in
+//!   its order (job 14.16), so a run of a site's tiles fills and builds spread over the cores.
 //!
 //! - [`curtain_plan`]: a curtain wall (`wall.curtain`, job 14.1) in plan: every panel and mullion
 //!   a quadrilateral on the kernel's grid rising between two heights, and every door panel where
@@ -155,6 +157,8 @@ pub mod joins;
 pub mod kernel;
 #[cfg(feature = "server")]
 pub mod levels;
+#[cfg(feature = "server")]
+pub mod parallel;
 #[cfg(feature = "server")]
 pub mod parameters;
 #[cfg(feature = "server")]
