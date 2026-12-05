@@ -337,7 +337,7 @@ mod tests {
         // Past 128 bits: none.
         let far = read(&format!(r#"{{"q0":[{},0,0]}}"#, i128::MAX)).unwrap();
         assert_eq!(far.moved([1, 0, 0]), None);
-        assert_eq!(far.moved([0, 1, 0]).map(|p| p.steps()), Some(None));
+        assert_eq!(far.moved([0, 1, 0]).map(Placement::steps), Some(None));
         assert_eq!(far.plus(Placement::from_steps(1, 0, 0)), None);
         assert_eq!(far.less(Placement::from_steps(-1, 0, 0)), None);
     }
