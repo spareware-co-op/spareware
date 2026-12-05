@@ -27,7 +27,7 @@ function drawBrowser() {
     'Projects',
     C.projects
       .map((p) => leaf('stackproject', p.id, p.name, p.id === C.project, 'folder', `data-project="${esc(p.id)}"`))
-      .join('') || '<p class="pad small faint">No projects here for you yet.</p>',
+      .join('') || noProjects(),
   );
   tree += group(
     'Views',
@@ -45,6 +45,15 @@ function drawBrowser() {
     );
   }
   redraw(box, `<div class="tree">${tree}</div>`);
+}
+
+/** What the Projects group says when there is none: a person in no hub is told what to do next. */
+function noProjects() {
+  if (C.hub) return '<p class="pad small faint">No projects here for you yet.</p>';
+  const next = C.me?.administrator
+    ? 'Add the office\'s hub under Office, Hubs and projects, and yourself to it.'
+    : 'An administrator adds people to hubs under Office.';
+  return `<p class="pad small faint" data-no-hub>You are in no hub yet. ${next}</p>`;
 }
 
 const FOLDERS = { wip: 'WIP', shared: 'Shared', consumed: 'Consumed' };
