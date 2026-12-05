@@ -1405,9 +1405,10 @@ async fn breaklines_taken<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
             Ok(ending) => ending,
             Err(refusal) => return Ok(Err(refusal)),
         };
-        let found = ending
-            .into_iter()
-            .find(|s| s.iter().any(|end| end[0] == q.x && end[1] == q.y));
+        // A segment from a point to itself is none of the site's.
+        let found = ending.into_iter().find(|s| {
+            [p.x, p.y] != [q.x, q.y] && s.iter().any(|end| end[0] == q.x && end[1] == q.y)
+        });
         match found {
             Some(s) if !gone.contains(&s) => gone.push(s),
             Some(_) => {}

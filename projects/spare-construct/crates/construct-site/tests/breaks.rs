@@ -293,3 +293,12 @@ fn the_ground_keeps_a_breakline() {
         })
     );
 }
+
+/// A segment's ends are put lesser first by their places in plan; two ends at one place keep the
+/// order they were given in.
+#[test]
+fn a_segment_s_ends_at_one_place_keep_their_order() {
+    let (low, high) = (s3([1_000, 2_000, 0]), s3([1_000, 2_000, 500]));
+    assert_eq!(segment(high, low), [high, low]);
+    assert_eq!(segment(low, high), [low, high]);
+}

@@ -1875,7 +1875,8 @@ async fn a_breakline_over_empty_cells_gives_them_records() {
 /// no lines; a line of one corner; a corner that does not read; a corner where the site has no
 /// point; two corners in a row at one place; a segment passing over a point; one crossing a
 /// breakline there; one there already; too many segments; and taking away a segment that is not
-/// there. A point added on a breakline's middle is refused too.
+/// there, among them one from a point to itself sent as many times as one command may. A point
+/// added on a breakline's middle is refused too.
 #[tokio::test]
 async fn the_breakline_commands_refuse_by_name() {
     let stack = Stack::with_big().await;
@@ -1889,6 +1890,7 @@ async fn the_breakline_commands_refuse_by_name() {
         .unwrap();
     let before = stack.rows("piece").await;
     let many: Vec<Value> = (0..=MOST_SENT + 1).map(|_| corner(5000, 5000)).collect();
+    let most: Vec<Value> = (0..=MOST_SENT).map(|_| corner(5000, 5000)).collect();
     let cases = [
         (
             "site.breaklines",
@@ -1956,6 +1958,12 @@ async fn the_breakline_commands_refuse_by_name() {
         ),
         (
             "site.breaklines.delete",
+            json!({ "element": "S-1", "lines": [most] }),
+            "Site: the site has no breakline from x 5000 mm, y 5000 mm to x 5000 mm, y 5000 mm"
+                .to_owned(),
+        ),
+        (
+            "site.breaklines.delete",
             json!({ "element": "S-1", "lines": [[corner(5000, 5000), corner(15_000, 5000)]] }),
             "Site: the site has no breakline from x 5000 mm, y 5000 mm to x 15000 mm, y 5000 mm"
                 .to_owned(),
@@ -1976,7 +1984,8 @@ async fn the_breakline_commands_refuse_by_name() {
 
 /// A point's breaklines go with it: given another elevation, its segments take it; moved, they
 /// end at its new place, checked again (a move that would make one cross another breakline is
-/// refused, changing nothing); taken away, they go with it.
+/// refused, changing nothing); taken away, they go with it. A segment's lesser end moved takes
+/// it along as its greater end does, and so does a greater end sharing its x with the lesser.
 #[tokio::test]
 async fn a_point_takes_its_breaklines_along() {
     let stack = Stack::with_big().await;
@@ -2023,6 +2032,32 @@ async fn a_point_takes_its_breaklines_along() {
     assert_eq!(
         stack.record("S-1.p.0_0").await.recipe.args["breaks"],
         json!([other])
+    );
+    let lesser = json!({ "element": "S-1", "x": "6 m", "y": "26 m", "elevation": "600",
+                         "from_x": "5 m", "from_y": "25 m" });
+    stack.edit("site.point", lesser).await.unwrap();
+    let other = [steps(6000, 26_000, 600), steps(25_000, 35_000, 100)];
+    assert_eq!(
+        stack.record("S-1.p.0_0").await.recipe.args["breaks"],
+        json!([other])
+    );
+    let upright = json!([[corner(45_000, 5000), corner(45_000, 15_000)]]);
+    stack
+        .edit(
+            "site.breaklines",
+            json!({ "element": "S-1", "lines": upright }),
+        )
+        .await
+        .unwrap();
+    let greater = json!({ "element": "S-1", "x": "46 m", "y": "16 m", "elevation": "500",
+                          "from_x": "45 m", "from_y": "15 m" });
+    stack.edit("site.point", greater).await.unwrap();
+    assert_eq!(
+        stack.record("S-1.p.0_0").await.recipe.args["breaks"],
+        json!([
+            other,
+            [steps(45_000, 5000, 600), steps(46_000, 16_000, 500)]
+        ])
     );
 }
 

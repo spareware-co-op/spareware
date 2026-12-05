@@ -541,3 +541,28 @@ fn a_drawing_s_points_placed_name_its_entities() {
         ]
     );
 }
+
+/// An ellipse in a drawing is points round it within 10 mm, the first at the end of its major
+/// axis.
+#[test]
+fn a_drawing_s_ellipse_is_points_round_it() {
+    let drawing = document(
+        LengthUnit::Meter,
+        vec![
+            Entity::new(EntityKind::Ellipse {
+                center: at(0.0, 0.0, 0.0),
+                major_axis: Vec3::new(10.0, 0.0, 0.0),
+                ratio: 0.5,
+                start_param: 0.0,
+                end_param: std::f64::consts::TAU,
+                normal: Vec3::new(0.0, 0.0, 1.0),
+            })
+            .on_layer("E"),
+        ],
+    );
+    let survey = read(&drawing, None, Unit::Metre).unwrap();
+    let group = survey.group("E").unwrap();
+    // A whole turn 10 m from its centre within 10 mm: 71 segments, the first point not repeated.
+    assert_eq!(group.points.len(), 71);
+    assert_eq!(group.points[0].at, land(10_000, 0, 0));
+}
