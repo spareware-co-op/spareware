@@ -1,0 +1,179 @@
+# Scratch, never merged (#1574): fetch-pinned.sh against a host that answers 503, a refused
+# connection, a name that does not resolve and a file that is not the pinned one; and the job's
+# own cache steps keeping the tarball for a run whose host is down. Runs only on its scratch branch.
+name: Gappa download proof (scratch, #1574)
+on:
+  push:
+    branches: [scratch/gappa-1574]
+permissions:
+  contents: read
+env:
+  SCRIPTS: projects/engines/geometry/crates/geom-gen/certificates
+  # A small server on this machine: `serve.py 503 <port> <log>` answers every request 503 with an
+  # error page, `serve.py <file> <port> <log>` answers 200 with the file; each request is logged.
+  SERVE: |
+    import http.server, sys
+    what, port, log = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            with open(log, "a") as seen:
+                seen.write(self.path + "\n")
+            if what == "503":
+                body, code = b"<html><body>503 Service Unavailable</body></html>", 503
+            else:
+                body, code = open(what, "rb").read(), 200
+            self.send_response(code)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        def log_message(self, *args):
+            pass
+    http.server.HTTPServer(("127.0.0.1", port), Handler).serve_forever()
+jobs:
+  old-and-new:
+    name: The old command takes an error page; the new script fails and says so
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: A host that answers 503
+        run: |
+          set -u
+          cd "$RUNNER_TEMP"
+          printf '%s\n' "$SERVE" > serve.py
+          printf 'a stand-in for the tarball\n' > standin
+          pin=$(sha256sum standin | cut -d' ' -f1)
+          python3 serve.py 503 8503 seen503.log &
+          sleep 1
+          echo "== the old command (curl -sSL, no -f) on the 503 host"
+          set +e
+          curl -sSL -o old.tar.gz http://127.0.0.1:8503/gappa.tar.gz
+          echo "old curl exit $?"
+          echo "the old file holds: $(head -c 80 old.tar.gz)"
+          echo "$pin  old.tar.gz" | sha256sum -c -
+          echo "old sha256 check exit $? (this is #1574: an error page taken for the tarball)"
+          : > seen503.log
+          echo "== fetch-pinned.sh on the 503 host"
+          bash "$GITHUB_WORKSPACE/$SCRIPTS/fetch-pinned.sh" http://127.0.0.1:8503/gappa.tar.gz "$pin" new.tar.gz
+          code=$?
+          echo "fetch-pinned exit $code; requests seen by the host: $(wc -l < seen503.log)"
+          [ "$code" = 1 ] && [ ! -e new.tar.gz ] && [ ! -e new.tar.gz.part ] && [ "$(wc -l < seen503.log)" = 6 ] \
+            && echo "PROOF: 503 fails with exit 1, no file, one request and five asked again" \
+            || { echo "::error::the 503 host was not handled"; exit 1; }
+      - name: A refused connection, a name that does not resolve, and a file that is not the pinned one
+        run: |
+          set -u
+          cd "$RUNNER_TEMP"
+          pin=$(sha256sum standin | cut -d' ' -f1)
+          mkdir cache
+          for url in http://127.0.0.1:9/gappa.tar.gz http://gappa.invalid/gappa.tar.gz; do
+            echo "== $url"
+            set +e
+            bash "$GITHUB_WORKSPACE/$SCRIPTS/fetch-pinned.sh" "$url" "$pin" bad.tar.gz cache
+            code=$?
+            set -e
+            echo "exit $code"
+            { [ "$code" = 1 ] && [ ! -e bad.tar.gz ] && [ -z "$(ls cache)" ]; } \
+              || { echo "::error::$url was not handled"; exit 1; }
+          done
+          echo "PROOF: a refused connection and an unresolvable name fail with exit 1, no file, nothing cached"
+          python3 serve.py "$RUNNER_TEMP/standin" 8200 seen200.log &
+          sleep 1
+          other=$(printf 'another file\n' | sha256sum | cut -d' ' -f1)
+          echo "== a file that does not have the pinned sha256"
+          set +e
+          bash "$GITHUB_WORKSPACE/$SCRIPTS/fetch-pinned.sh" http://127.0.0.1:8200/gappa.tar.gz "$other" wrong.tar.gz cache
+          code=$?
+          set -e
+          echo "exit $code"
+          { [ "$code" = 3 ] && [ ! -e wrong.tar.gz ] && [ -z "$(ls cache)" ]; } \
+            || { echo "::error::a wrong file was taken"; exit 1; }
+          echo "PROOF: a file with another sha256 fails with exit 3, is not output and is not cached"
+          echo "== the right file is taken and cached"
+          bash "$GITHUB_WORKSPACE/$SCRIPTS/fetch-pinned.sh" http://127.0.0.1:8200/gappa.tar.gz "$pin" right.tar.gz cache
+          cmp right.tar.gz standin && [ -f "cache/$pin" ] && echo "PROOF: the pinned file is taken and kept in the cache under its sha256"
+
+  fill:
+    name: The job's cache steps fill the cache from a host that answers
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      pin: ${{ steps.stand.outputs.pin }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: A stand-in tarball, and the job's folder
+        id: stand
+        run: |
+          cd "$RUNNER_TEMP"
+          printf 'a stand-in for the tarball\n' > standin
+          echo "pin=$(sha256sum standin | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          mkdir -m 777 gappa-cache
+      - name: Restore the pinned tarball
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/gappa-cache
+          key: zz-gappa-1574-${{ github.run_id }}-${{ steps.stand.outputs.pin }}
+      - name: Fetch from a host that answers
+        run: |
+          cd "$RUNNER_TEMP"
+          printf '%s\n' "$SERVE" > serve.py
+          python3 serve.py "$RUNNER_TEMP/standin" 8200 seen200.log &
+          sleep 1
+          bash "$GITHUB_WORKSPACE/$SCRIPTS/fetch-pinned.sh" http://127.0.0.1:8200/gappa.tar.gz "${{ steps.stand.outputs.pin }}" out.tar.gz "$RUNNER_TEMP/gappa-cache"
+      - name: Is there a fetched tarball to keep
+        id: fetched
+        if: always() && steps.cache.outputs.cache-hit != 'true'
+        env:
+          SHA256: ${{ steps.stand.outputs.pin }}
+        run: |
+          if [ -f "$RUNNER_TEMP/gappa-cache/$SHA256" ]; then echo "found=true" >> "$GITHUB_OUTPUT"; fi
+      - name: Keep the pinned tarball
+        if: always() && steps.fetched.outputs.found == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/gappa-cache
+          key: zz-gappa-1574-${{ github.run_id }}-${{ steps.stand.outputs.pin }}
+
+  cold-host:
+    name: A run whose host answers 503 takes the tarball from the cache
+    needs: fill
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Restore the pinned tarball
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/gappa-cache
+          key: zz-gappa-1574-${{ github.run_id }}-${{ needs.fill.outputs.pin }}
+      - name: The cache hit, the 503 host never asked, a spoiled cache not trusted
+        env:
+          PIN: ${{ needs.fill.outputs.pin }}
+          HIT: ${{ steps.cache.outputs.cache-hit }}
+        run: |
+          set -u
+          cd "$RUNNER_TEMP"
+          [ "$HIT" = true ] || { echo "::error::no cache hit"; exit 1; }
+          printf '%s\n' "$SERVE" > serve.py
+          python3 serve.py 503 8503 seen503.log &
+          sleep 1
+          bash "$GITHUB_WORKSPACE/$SCRIPTS/fetch-pinned.sh" http://127.0.0.1:8503/gappa.tar.gz "$PIN" out.tar.gz "$RUNNER_TEMP/gappa-cache"
+          echo "$PIN  out.tar.gz" | sha256sum -c -
+          [ ! -s seen503.log ] || { echo "::error::the host was asked"; exit 1; }
+          echo "PROOF: with the host answering 503, the tarball came from the cache, its sha256 held, and the host was not asked"
+          echo "== a cached file that is not the pinned one"
+          printf 'spoiled\n' > "$RUNNER_TEMP/gappa-cache/$PIN"
+          set +e
+          bash "$GITHUB_WORKSPACE/$SCRIPTS/fetch-pinned.sh" http://127.0.0.1:8503/gappa.tar.gz "$PIN" spoiled.tar.gz "$RUNNER_TEMP/gappa-cache"
+          code=$?
+          echo "exit $code"
+          { [ "$code" = 1 ] && [ ! -e spoiled.tar.gz ]; } || { echo "::error::a spoiled cache was trusted"; exit 1; }
+          echo "PROOF: a cached file with another sha256 is not used; the host is asked, and its failure is reported"
