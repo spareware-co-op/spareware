@@ -28,6 +28,9 @@
 //!   ([`crate::room_plan`]).
 //! - `column`: one solid, its ring extruded from its base up to its height, in the child module
 //!   `column` (job 14.7); its lengths are construct-params' steps ([`crate::column_plan`]).
+//! - `beam`: one solid, its section stood at its line's start and swept along its line, in the
+//!   child module `beam` (job 18.1); its lengths are construct-params' steps
+//!   ([`crate::beam_plan`]).
 //! - `stair`: one solid per piece, each the solid construct-stairs worked out for it (a run's side
 //!   profile lofted across its width, a landing's outline extruded up), in the child module
 //!   `stair` (job 6.7); its points are construct-params' steps ([`crate::stair_plan`]).
@@ -119,6 +122,7 @@
 //!   kernel's grid and the engine is the kernel's exact one.
 
 mod arc_wall;
+mod beam;
 mod column;
 mod curtain;
 mod family;
@@ -844,6 +848,10 @@ pub fn names(recipe: &Recipe) -> Result<Vec<FaceName>, GeometryError> {
         let plan = crate::column_plan::ColumnPlan::of(recipe)?;
         return column::names(op_id(recipe)?, &plan);
     }
+    if crate::beam_plan::is_beam(recipe) {
+        let plan = crate::beam_plan::BeamPlan::of(recipe)?;
+        return beam::names(op_id(recipe)?, &plan);
+    }
     if crate::stair_plan::is_stair(recipe) {
         let plan = crate::stair_plan::StairPlan::of(recipe)?;
         return stair::names(op_id(recipe)?, &plan);
@@ -1244,6 +1252,9 @@ impl<E: Engine> Kernel<E> {
         if crate::column_plan::is_column(host) {
             return Some(self.build_column(host, hosted.len()));
         }
+        if crate::beam_plan::is_beam(host) {
+            return Some(self.build_beam(host, hosted.len()));
+        }
         if crate::curtain_plan::is_curtain(host) {
             return Some(self.build_curtain(host, hosted));
         }
@@ -1527,8 +1538,9 @@ impl<E: Engine> Kernel<E> {
 
     /// The solids of `recipe` for a drawing to cut: one for each layer of a layered wall (a layer
     /// of no thickness has none), one for each panel with a slab and each mullion of a curtain wall
-    /// (`curtain::solids`), each with its material and the plane of each named face, and
-    /// for any other recipe the one [`Kernel::solid`] makes, with no material. A wall's openings
+    /// (`curtain::solids`), each with its material and the plane of each named face, a beam's
+    /// one solid of its material (`beam::solids`), and for any other recipe the one
+    /// [`Kernel::solid`] makes, with no material. A wall's openings
     /// are not cut in them ([`Kernel::layers_hosting`] cuts them).
     ///
     /// # Errors
@@ -1601,6 +1613,13 @@ impl<E: Engine> Kernel<E> {
                 .lock()
                 .map_err(|_| fault("EngineUnavailable", "an earlier build stopped part way"))?;
             return curtain::solids(&mut *engine, recipe, &plan, self.units);
+        }
+        if crate::beam_plan::is_beam(recipe) {
+            let mut engine = self
+                .engine
+                .lock()
+                .map_err(|_| fault("EngineUnavailable", "an earlier build stopped part way"))?;
+            return beam::solids(&mut *engine, recipe, self.units);
         }
         Ok(vec![LayerSolid {
             function: String::new(),

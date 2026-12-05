@@ -395,7 +395,7 @@ fn lifted_ring(
 }
 
 /// `points` each moved by `by` (engine steps).
-fn shifted(points: &[P3], by: [i64; 3]) -> Result<Vec<P3>, GeometryError> {
+pub(super) fn shifted(points: &[P3], by: [i64; 3]) -> Result<Vec<P3>, GeometryError> {
     points
         .iter()
         .map(|p| {

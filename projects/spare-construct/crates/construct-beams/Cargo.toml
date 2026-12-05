@@ -1,0 +1,63 @@
+[package]
+name = "construct-beams"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+# The beams category. Same workspace.
+construct-categories = { path = "../construct-categories" }
+# A beam is tied to its level by construct-levels' tie, in its record's props. Same workspace.
+construct-levels = { path = "../construct-levels" }
+# A beam type's material ID, and the mass of a volume of it. Same workspace.
+construct-materials = { path = "../construct-materials" }
+# A beam's record and its recipe are construct-model's, unchanged. Same workspace.
+construct-model = { path = "../construct-model" }
+# Lengths, areas and volumes, the read-only parameters' definitions and values. Same workspace.
+construct-params = { path = "../construct-params" }
+# A beam's end where two grid lines cross: the crossing is construct-grids'. Same workspace.
+construct-grids = { path = "../construct-grids" }
+# A beam's section is a profile: its outline, its box and its area. Same workspace.
+construct-profiles = { path = "../construct-profiles" }
+# A beam type is an element type with a system block. Same workspace.
+construct-types = { path = "../construct-types" }
+kit-core = { path = "../../../kit/crates/kit-core" }
+# A beam type's stored text is JSON. MIT OR Apache-2.0.
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+# Where an end is cut back to, worked out exactly in fractions before it is rounded once to the
+# grid step. MIT OR Apache-2.0, as construct-curtain uses them.
+num-bigint = "0.4.8"
+num-rational = "0.4.2"
+num-traits = { version = "0.2.19", default-features = false, features = ["std"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+# Spare Construct's lint posture: the geometry kernel's [lints] tables (geom-num's Cargo.toml), so
+# that nothing here crashes (AGENTS.md, rule 8). The crate is written to clippy's pedantic idioms;
+# CI denies every warning. projects/spare-construct/clippy.toml lets tests use what is denied here.
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+# The kernel's chapter 21 bans live in its own clippy.toml and are not Spare Construct's; these two
+# stay denied so a ban added to projects/spare-construct/clippy.toml is an error at once.
+disallowed_methods = "deny"
+disallowed_types = "deny"
+# The panics clippy::panic does not name.
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+# Every fixed-width arithmetic step is a checked method, and no cast loses a value silently. Tests
+# may use native arithmetic and casts: each test file allows these four.
+arithmetic_side_effects = "deny"
+cast_possible_truncation = "deny"
+cast_possible_wrap = "deny"
+cast_sign_loss = "deny"
+# No float is stored or compared here; a float comparison is an error.
+float_cmp = "deny"

@@ -520,6 +520,7 @@ name = "construct-api"
 version = "0.0.0"
 dependencies = [
  "construct-api",
+ "construct-beams",
  "construct-categories",
  "construct-clash",
  "construct-columns",
@@ -567,6 +568,26 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "construct-beams"
+version = "0.0.0"
+dependencies = [
+ "construct-categories",
+ "construct-grids",
+ "construct-levels",
+ "construct-materials",
+ "construct-model",
+ "construct-params",
+ "construct-profiles",
+ "construct-types",
+ "kit-core",
+ "num-bigint",
+ "num-rational",
+ "num-traits",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -912,6 +933,7 @@ name = "construct-regen"
 version = "0.0.0"
 dependencies = [
  "bolero",
+ "construct-beams",
  "construct-categories",
  "construct-columns",
  "construct-curtain",

@@ -254,6 +254,7 @@ fn every_kind_asks_its_category() {
         category_of_kind("column"),
         Ok(construct_categories::COLUMNS)
     );
+    assert_eq!(category_of_kind("beam"), Ok(construct_categories::BEAMS));
     assert_eq!(category_of_kind("stair"), Ok(construct_categories::STAIRS));
     assert_eq!(
         category_of_kind("railing"),

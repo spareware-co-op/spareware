@@ -1,16 +1,17 @@
 //! What the builds of a pass read their neighbours from, read once and kept in step: each
 //! document's walls (layered ones by where their lines run, [`WallIndex`]; the old box walls),
-//! the other elements that can bound rooms (curtain walls, columns: job 6.3b), the types' room
-//! bounding, the levels (the height each level's rooms are found at: job 6.3c), and rooms, what
-//! was worked out of them with the rows it read ([`crate::read_memo`]), each bounding element's
-//! outline as a room reads it (none for one that does not bound) with how high it stands, and
-//! each room's loop. A wall's joints ([`crate::joins`]) and a
-//! room's loop ([`crate::rooms`]) are found among them, so a build reads what is near it and not
-//! every record of the document.
+//! the other elements that can bound rooms (curtain walls, columns: job 6.3b), the beams and grid
+//! lines a beam's ends are found among (job 18.1), the types' room bounding, the levels (the
+//! height each level's rooms are found at: job 6.3c), and rooms, what was worked out of them with
+//! the rows it read ([`crate::read_memo`]), each bounding element's outline as a room reads it
+//! (none for one that does not bound) with how high it stands, and each room's loop. A wall's
+//! joints ([`crate::joins`]), a room's loop ([`crate::rooms`]) and a beam's cut-backs
+//! ([`crate::beams`]) are found among them, so a build reads what is near it and not every record
+//! of the document.
 //!
 //! What it promises:
-//! - A [`Plan`] holds exactly the walls, curtain walls, columns, types' room bounding, level
-//!   records and rooms a full read of the document gives at the state it was read at
+//! - A [`Plan`] holds exactly the walls, curtain walls, columns, beams, grid lines, types' room
+//!   bounding, level records and rooms a full read of the document gives at the state it was read at
 //!   ([`Plan::read`]: as regeneration has reached them, by the kind index, or as they are now, by
 //!   their pointers), each by ID and by the level its base stands on, and the tools' room bounding
 //!   defaults it was read with ([`Plan::bounds`], construct-rooms' `Bounds`). The height a level's
@@ -47,8 +48,10 @@ use crate::parameters::{At, read_document};
 use crate::read_memo::Written;
 use crate::rooms::{Recipes, WALL_KIND, box_outline, level_of};
 use crate::wall_index::{Grid, WallIndex};
+use construct_beams::BEAM_KIND;
 use construct_columns::COLUMN_KIND;
 use construct_curtain::CURTAIN_KIND;
+use construct_grids::GRID_KIND;
 use construct_levels::{LEVEL_KIND, Level};
 use construct_model::element::Element;
 use construct_model::keys::{Place, list};
@@ -120,6 +123,12 @@ impl Listing {
     /// Every record held, in the order of their IDs.
     pub fn all(&self) -> impl Iterator<Item = &Element> {
         self.records.values()
+    }
+
+    /// The record held for element `id`, if any.
+    #[must_use]
+    pub fn get(&self, id: &Id) -> Option<&Element> {
+        self.records.get(id)
     }
 }
 
@@ -340,6 +349,17 @@ pub enum Loop {
     Failed(String),
 }
 
+/// A plan's beams and grid lines ([`Plan::framing`]). Kept on the heap: a plan is held by value
+/// across awaits in the futures every pass awaits (a room's filling holds one), which clippy keeps
+/// under a size bound, so what beams added to a plan is one pointer.
+#[derive(Clone, Debug, Default)]
+pub struct Framing {
+    /// Its beams, which another beam's end frames into ([`crate::beams`], job 18.1).
+    pub beams: Listing,
+    /// Its grid lines, which a column's or a beam's position is read from ([`crate::beams`]).
+    pub grids: Listing,
+}
+
 /// One document's walls and rooms, and what was worked out of them (the module header).
 #[derive(Clone, Debug, Default)]
 pub struct Plan {
@@ -349,8 +369,11 @@ pub struct Plan {
     pub boxes: Listing,
     /// Its curtain walls, which a room reads by their line when they bound rooms.
     pub curtains: Listing,
-    /// Its columns, which a room reads by their section when they bound rooms.
+    /// Its columns, which a room reads by their section when they bound rooms and a beam's end
+    /// meets (job 18.1).
     pub columns: Listing,
+    /// Its beams and grid lines, which a beam's ends are read among ([`crate::beams`], job 18.1).
+    pub framing: Box<Framing>,
     /// Each type's room bounding, when a person set it on the type ([`ROOM_BOUNDING_KEY`]).
     pub types: BTreeMap<Id, Option<bool>>,
     /// The tools' room bounding defaults it was read with.
@@ -416,6 +439,8 @@ impl Plan {
             ROOM_LINE_KIND,
             CURTAIN_KIND,
             COLUMN_KIND,
+            BEAM_KIND,
+            GRID_KIND,
             LEVEL_KIND,
         ] {
             let Ok(kind) = Id::parse(kind) else {
@@ -478,6 +503,16 @@ impl Plan {
         } else {
             self.columns.remove(&record.id);
         }
+        if record.kind == BEAM_KIND {
+            self.framing.beams.put(record.clone());
+        } else {
+            self.framing.beams.remove(&record.id);
+        }
+        if record.kind == GRID_KIND {
+            self.framing.grids.put(record.clone());
+        } else {
+            self.framing.grids.remove(&record.id);
+        }
         if record.kind == TYPE_KIND {
             let set = record
                 .props
@@ -508,6 +543,8 @@ impl Plan {
         self.lines.remove(id);
         self.curtains.remove(id);
         self.columns.remove(id);
+        self.framing.beams.remove(id);
+        self.framing.grids.remove(id);
         self.types.remove(id);
         self.levels.remove(id);
         self.outlines.forget(id);
