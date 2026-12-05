@@ -4,8 +4,8 @@
 //! pass win, and each checkpoint covers only what that server's own pass built.
 //!
 //! A checkpoint names its bodies with one point of the log, `through`, and each must be what the
-//! log builds there. Bodies wait up to [`CHECKPOINT_EVERY`] to go out together, so they are taken
-//! only from passes that each began where the last ended ([`take`]). Another pass may regenerate
+//! log builds there. Bodies wait up to `CHECKPOINT_EVERY` to go out together, so they are taken
+//! only from passes that each began where the last ended (`take`). Another pass may regenerate
 //! part of the log in between: a read that catches up for itself (a view's plan or dimensions,
 //! which every page asks for after each entry) or another server. It may build one of the waiting
 //! elements again, an element changed twice within the second, so what waits goes out at once,

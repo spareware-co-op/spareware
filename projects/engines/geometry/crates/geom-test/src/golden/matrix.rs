@@ -7,7 +7,7 @@
 //! wasm32-wasip1`, ...) and its environment (`RUSTFLAGS` with `-C target-cpu=native` or overflow
 //! checks off, `CARGO_TARGET_DIR`), which cargo inherits; [`verify`] reads a run's output and
 //! requires that libtest ran exactly the planned functions, all passed, and that every planned
-//! golden printed its `golden <id> ... agrees with the store` line ([`super::check`]);
+//! golden printed its `golden <id> ... agrees with the store` line ([`fn@super::check`]);
 //! [`build_args`] gives one `cargo test --no-run` per crate, selecting that crate alone as its
 //! groups' runs do (so cargo resolves the same features and nothing is built twice), that builds
 //! its groups' binaries before they run, and [`part`] shares the groups out among CI jobs, whole crates to each
@@ -181,7 +181,7 @@ const UNMEASURED_SECONDS: u64 = 30;
 
 /// The groups of part `k` of `n` (1 to `n`), so that `n` CI jobs side by side run every group
 /// exactly once between them. Whole crates are shared out, so a crate's groups build their crate
-/// once: the longest first ([`RELEASE_SECONDS`] when `release`, else [`DEBUG_SECONDS`], then the
+/// once: the longest first (`RELEASE_SECONDS` when `release`, else `DEBUG_SECONDS`, then the
 /// name), each to the part with the fewest seconds so far (the lowest part on a tie). The groups
 /// keep their plan order. `None` when `k`
 /// is not in 1 to `n`.

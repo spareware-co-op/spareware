@@ -56,7 +56,7 @@ const MAX_LIMBS: usize = 12;
 /// The most bytes [`decode`] reads from any input: 219.
 ///
 /// Three header bytes (the width, the operation and `resize`'s target width), then two operands
-/// of at most [`MAX_LIMBS`] limbs, each limb a rule byte and, for a word read from the input, eight
+/// of at most `MAX_LIMBS` limbs, each limb a rule byte and, for a word read from the input, eight
 /// bytes more: 3 + 2 · 12 · (1 + 8) = 219. The unit test `the_input_bound_is_reached_and_never_passed`
 /// builds that input and checks it reads exactly 219.
 pub const MAX_INPUT_BYTES: usize = 219;

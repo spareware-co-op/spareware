@@ -32,7 +32,7 @@
 //!   [`Made`], what every operation here returns, and [`PER_ROW`], their charge schedule.
 //! - [`primitive`]: box, prism, cylinder, cone, sphere and torus.
 //! - [`transform`]: move, rotate, mirror and scale.
-//! - [`pattern`]: copies of a body, one per transform, each keyed by the caller.
+//! - [`mod@pattern`]: copies of a body, one per transform, each keyed by the caller.
 //! - [`placed`]: a placed instance's materialised body, re-validated, and the caller's cache of
 //!   them (G145).
 //!

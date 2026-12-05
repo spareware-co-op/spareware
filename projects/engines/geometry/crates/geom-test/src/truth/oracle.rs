@@ -3,14 +3,15 @@
 //! What it does: [`cases`] reads `data/solidcraft-analytic.json`, one [`Case`] for each of the 70
 //! parts whose expected values `SolidCraft` works out in closed form: the shape in words, its
 //! parameters, the plane regions its sections are made of, and a formula for each of its volume,
-//! area, centre of mass and bounding box. [`derive`] evaluates the formulas as [`Enclosed`] values:
-//! a small parser reads `+`, `-`, `*`, `/`, whole powers with `^`, brackets, decimals as exact
-//! rationals, `pi`, and `sqrt`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan` and `atan2`. A region is
-//! a list of loops of lines (`L`), circular arcs (`A`), closed polygons (`P`), rectangles (`R`) and
-//! annular sectors (`S`); [`region_moments`] gives its area, its first and mixed moments, its
-//! perimeter and its perimeter's first moment as the names `<region>_A`, `_Sx`, `_Sy`, `_Sxy`, `_P`
-//! and `_Px`, for the formulas to use. A case that needs a kernel operation not yet built names the
-//! board piece in `needs`, and a quantity that has no closed form is left out of its table row.
+//! area, centre of mass and bounding box. [`fn@derive`] evaluates the formulas as [`Enclosed`]
+//! values: a small parser reads `+`, `-`, `*`, `/`, whole powers with `^`, brackets, decimals as
+//! exact rationals, `pi`, and `sqrt`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan` and `atan2`. A
+//! region is a list of loops of lines (`L`), circular arcs (`A`), closed polygons (`P`), rectangles
+//! (`R`) and annular sectors (`S`); [`region_moments`] gives its area, its first and mixed moments,
+//! its perimeter and its perimeter's first moment as the names `<region>_A`, `_Sx`, `_Sy`, `_Sxy`,
+//! `_P` and `_Px`, for the formulas to use. A case that needs a kernel operation not yet built
+//! names the board piece in `needs`, and a quantity that has no closed form is left out of its
+//! table row.
 //!
 //! Guarantees:
 //!

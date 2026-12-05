@@ -1,7 +1,7 @@
 //! The derivation behind each generated predicate: the bit-range certificate of every
 //! intermediate, the width of the exact path, and the filter's error constant, all exact.
 //!
-//! What it does: [`derive`] takes a description ([`crate::predicate_lang`]) and returns a
+//! What it does: [`fn@derive`] takes a description ([`crate::predicate_lang`]) and returns a
 //! [`Derivation`]: for every step, a [`StepCert`] (the bound on its exact value over the input
 //! domain, its bits, the integer type the exact path computes it in, and the filter's scale,
 //! unit bound and unit error for it), the scale expression the filter evaluates at run time, the
@@ -43,7 +43,7 @@
 //!
 //! - A scale variable of group g (a translation p.k − q.k, or an input loaded by itself) has
 //!   S = {g}, so |ṽ| ≤ M(g): B = 1. A coordinate is a whole number with |v| ≤ 2^40 − 1 ≤ 2^53,
-//!   an `f64` exactly (and [`derive`] refuses a grid whose `COORD_MAX` passes 2^53, rather than
+//!   an `f64` exactly (and [`fn@derive`] refuses a grid whose `COORD_MAX` passes 2^53, rather than
 //!   assume it): E = 0. A translation of two grid coordinates is a whole number with
 //!   |v| ≤ 2 · (2^40 − 1) ≤ 2^53, computed exactly: E = 0 (were its bound past 2^53, its one
 //!   rounding would give E = u, as below). A rounded input has E = u. (FPG's translation filter starts the same way, with error ulp(1)/2 because its

@@ -2,7 +2,7 @@
 //!
 //! What it does: [`replay`] runs a log through an [`Engine`], operation by operation, hashes each
 //! operation's canonical output ([`crate::canonical`]) and combines them into the log's hash; the
-//! first operation that fails ends the log. [`judge`] compares a [`Replayed`] with a fixture's
+//! first operation that fails ends the log. `judge` compares a [`Replayed`] with a fixture's
 //! expectation. [`run`] runs one fixture under every key of an edition, twice on two perturbed
 //! heaps, and returns its [`Verdict`].
 //!

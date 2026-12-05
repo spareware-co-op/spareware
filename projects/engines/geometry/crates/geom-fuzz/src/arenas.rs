@@ -107,12 +107,12 @@ pub struct Case {
     /// Each arena's rows, in `Arena::ALL`'s order, which ends with the plane pool: it has no links
     /// of its own here, so it stays empty and has no byte in the input.
     pub rows: [u8; 11],
-    /// Each link column's values, in [`LINKS`]'s order, one per row of the arena that holds it.
+    /// Each link column's values, in `LINKS`'s order, one per row of the arena that holds it.
     pub links: Vec<Vec<Target>>,
     /// Each region's kind: void if true.
     pub void: Vec<bool>,
     /// A link column made one row longer (`Some((i, true))`) or shorter (`Some((i, false))`)
-    /// than its arena, by its place in [`LINKS`].
+    /// than its arena, by its place in `LINKS`.
     pub uneven: Option<(usize, bool)>,
     /// The outside region.
     pub outside: u32,
