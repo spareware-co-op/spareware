@@ -148,5 +148,6 @@ tool::tools! {
     bounding::BoundingTool,
     profiles::ProfileTool,
     spots::SpotTool,
+    dimensions::AutoDimensionTool,
     beams::BeamTool,
 }
