@@ -1230,6 +1230,30 @@ fn a_cells_record_with_breaklines() {
         cell_record(&id("s1"), &id("doc"), "S", width, cell, &points, &away),
         Err(SiteError::Malformed(_))
     ));
+    let record =
+        |breaks: &Breaks| cell_record(&id("s1"), &id("doc"), "S", width, cell, &points, breaks);
+    let along = |from: i64, to: i64| {
+        Breaks::new(vec![segment(s3([from, 5_000, 0]), s3([to, 5_000, 0]))]).unwrap()
+    };
+    // Along y = 5 m, whose line crosses the cell: beyond either side is refused, touching either
+    // side is not.
+    assert!(matches!(
+        record(&along(25_000, 30_000)),
+        Err(SiteError::Malformed(_))
+    ));
+    assert!(matches!(
+        record(&along(0, 5_000)),
+        Err(SiteError::Malformed(_))
+    ));
+    assert!(record(&along(20_000, 25_000)).is_ok());
+    assert!(record(&along(5_000, 10_000)).is_ok());
+    let most = Breaks::new(
+        (0..i64::try_from(MOST_IN_CELL).unwrap())
+            .map(|k| segment(s3([10_000 + k, 0, 0]), s3([10_000 + k, 9_000, 0])))
+            .collect(),
+    )
+    .unwrap();
+    assert!(record(&most).is_ok());
     let many = Breaks::new(
         (0..=i64::try_from(MOST_IN_CELL).unwrap())
             .map(|k| segment(s3([10_000 + k, 0, 0]), s3([10_000 + k, 9_000, 0])))

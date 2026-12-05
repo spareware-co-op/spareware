@@ -272,3 +272,11 @@ fn each_landxml_unit_reads_to_its_length() {
         );
     }
 }
+
+/// Only the `Units` element's `Metric` or `Imperial` names the unit: one anywhere else is not read.
+#[test]
+fn only_the_units_element_names_the_unit() {
+    let file = r#"<LandXML><Units><Metric linearUnit="meter"/></Units><Feature><Metric linearUnit="millimeter"/></Feature><CgPoints><CgPoint name="1">2 1 3</CgPoint></CgPoints></LandXML>"#;
+    let survey = read(file.as_bytes()).unwrap();
+    assert_eq!(survey.groups()[0].points, [shot(1, 1_000, 2_000, 3_000)]);
+}

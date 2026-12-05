@@ -693,3 +693,33 @@ fn at_most_so_many_breakline_corners_are_placed() {
         )
     );
 }
+
+/// An edge of exactly so many sides is listed: 33,332 of those triangles and one square of 1 m,
+/// whose two triangles are kept as one piece of four sides, are 100,000 sides.
+#[test]
+fn an_edge_of_exactly_so_many_sides_is_listed() {
+    let mut csv = String::from("P,N,E,Z,D\n");
+    let mut k = 0;
+    for n in 0..33_333 {
+        let (a, b) = (n / 185, n % 185);
+        let corners: &[(i32, i32)] = if n < 33_332 {
+            &[(0, 0), (0, 1), (1, 0)]
+        } else {
+            &[(0, 0), (0, 1), (1, 0), (1, 1)]
+        };
+        for (north, east) in corners {
+            k += 1;
+            writeln!(csv, "{k},{},{},0,GROUND", a * 10 + north, b * 10 + east).unwrap();
+        }
+    }
+    let edge = read(
+        csv.as_bytes(),
+        &with(&PICKED, &[("keep", "0"), ("longest", "2 m")]),
+        origin(),
+    )
+    .unwrap()
+    .edge
+    .unwrap();
+    assert_eq!(edge.count, MOST_EDGE_SHOWN);
+    assert_eq!(edge.sides.len(), MOST_EDGE_SHOWN);
+}

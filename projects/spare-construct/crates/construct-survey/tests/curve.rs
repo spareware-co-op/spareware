@@ -418,3 +418,195 @@ fn a_spline_without_a_definition_is_its_fit_points_or_nothing() {
     );
     assert!(spline(2, &knots, &control, &[1.0, -1.0, 1.0], &[], 0.01).is_none());
 }
+
+/// A curve on a slanting plane turns on the drawing format's axes for it: x along the world's z
+/// crossed with the normal, y along the normal crossed with x. The normal is taken one long,
+/// whatever its length, and one too long to measure is refused.
+#[test]
+fn a_slanting_curve_turns_on_its_plane_s_axes() {
+    let centre = at(1.0, 2.0, 3.0);
+    let (root2, root6) = (2.0_f64.sqrt(), 6.0_f64.sqrt());
+    // About (1, 1, 1): x is (-1, 1, 0) / √2 and y is (-1, -1, 2) / √6.
+    let east = [-1.0 / root2, 1.0 / root2, 0.0];
+    let north = [-1.0 / root6, -1.0 / root6, 2.0 / root6];
+    let on = |along: f64, across: f64| {
+        at(
+            centre.x + 2.0 * (east[0] * along + north[0] * across),
+            centre.y + 2.0 * (east[1] * along + north[1] * across),
+            centre.z + 2.0 * (east[2] * along + north[2] * across),
+        )
+    };
+    for normal in [Vec3::new(1.0, 1.0, 1.0), Vec3::new(2.0, 2.0, 2.0)] {
+        let quarter = arc(centre, 2.0, (0.0, FRAC_PI_2), normal, 10.0).unwrap();
+        assert_eq!(quarter.len(), 2);
+        assert!(close(quarter[0], on(1.0, 0.0)), "{quarter:?}");
+        assert!(close(quarter[1], on(0.0, 1.0)), "{quarter:?}");
+    }
+    let huge = Vec3::new(1e200, 0.0, 1e200);
+    assert!(arc(centre, 2.0, (0.0, 1.0), huge, 0.01).is_none());
+}
+
+/// The y axis rule is for a normal whose x and y parts are each under 1/64 of its length: one
+/// exactly 1/64 off z, either way, takes the z axis rule.
+#[test]
+fn the_y_axis_rule_stops_short_of_a_64th() {
+    let centre = at(0.0, 0.0, 0.0);
+    let edge = 1.0_f64 / 64.0;
+    let up = (1.0 - edge * edge).sqrt();
+    // One long exactly, so each normal is used as it is.
+    assert_eq!((edge * edge + 0.0 * 0.0 + up * up).sqrt(), 1.0);
+    let leaning_east = arc(centre, 1.0, (0.0, 0.0), Vec3::new(edge, 0.0, up), 10.0).unwrap();
+    assert!(
+        close(leaning_east[0], at(0.0, 1.0, 0.0)),
+        "{leaning_east:?}"
+    );
+    let leaning_north = arc(centre, 1.0, (0.0, 0.0), Vec3::new(0.0, edge, up), 10.0).unwrap();
+    assert!(
+        close(leaning_north[0], at(-1.0, 0.0, 0.0)),
+        "{leaning_north:?}"
+    );
+}
+
+/// A part of an ellipse runs from its start parameter anticlockwise to its end, round past a
+/// whole turn when the end is the smaller; on a slanting plane its minor axis is the normal crossed
+/// with the major, times the ratio.
+#[test]
+fn a_part_of_an_ellipse_runs_from_its_start_to_its_end() {
+    let centre = at(0.0, 0.0, 0.0);
+    let major = Vec3::new(4.0, 0.0, 0.0);
+    let (quarter, whole) = ellipse(centre, major, 0.5, (FRAC_PI_2, PI), UP, 100.0).unwrap();
+    assert!(!whole);
+    assert_eq!(quarter.len(), 2);
+    assert!(close(quarter[0], at(0.0, 2.0, 0.0)), "{quarter:?}");
+    assert!(close(quarter[1], at(-4.0, 0.0, 0.0)), "{quarter:?}");
+    let (round, whole) = ellipse(centre, major, 0.5, (PI, FRAC_PI_2), UP, 100.0).unwrap();
+    assert!(!whole);
+    let want = [
+        at(-4.0, 0.0, 0.0),
+        at(0.0, -2.0, 0.0),
+        at(4.0, 0.0, 0.0),
+        at(0.0, 2.0, 0.0),
+    ];
+    assert_eq!(round.len(), want.len());
+    for (point, wanted) in round.iter().zip(want) {
+        assert!(close(*point, wanted), "{round:?}");
+    }
+    let root3 = 3.0_f64.sqrt();
+    let slant = Vec3::new(1.0, 1.0, 1.0);
+    let tilted = Vec3::new(1.0, 0.0, -1.0);
+    let (part, _) = ellipse(centre, tilted, 0.5, (0.0, FRAC_PI_2), slant, 100.0).unwrap();
+    // (1, 1, 1) / √3 crossed with (1, 0, -1) is (-1, 2, -1) / √3; half of it.
+    let minor = at(-0.5 / root3, 1.0 / root3, -0.5 / root3);
+    assert!(close(part[1], minor), "{part:?}");
+}
+
+/// An arc segment of any bulge: its points lie on the circle through its ends whose sagitta is
+/// the bulge times half the chord, the middle one that far to the right of the chord's middle,
+/// rising evenly from one end's elevation to the other's.
+#[test]
+fn an_arc_segment_of_any_bulge_lies_on_its_circle() {
+    let vertices = [vertex(0.0, 0.0, 0.0, 0.5), vertex(4.0, 2.0, 2.0, 0.0)];
+    let points = polyline(&vertices, false, UP, 0.1).unwrap();
+    assert_eq!(points.len(), 5);
+    assert_eq!(points[0], vertices[0].position);
+    assert_eq!(points[4], vertices[1].position);
+    // The chord's middle (2, 1) and a sagitta of 0.5 × √20 / 2 to the right along (2, -4) / √20.
+    assert!(close(points[2], at(2.5, 0.0, 1.0)), "{points:?}");
+    let centre = at(1.25, 2.5, 0.0);
+    let radius = 7.8125_f64.sqrt();
+    for (point, height) in points.iter().zip([0.0, 0.5, 1.0, 1.5, 2.0]) {
+        let flat = at(point.x, point.y, 0.0);
+        assert!((distance(flat, centre) - radius).abs() < 1e-9, "{points:?}");
+        assert!((point.z - height).abs() < 1e-9, "{points:?}");
+    }
+}
+
+/// A spline needs more control points than its degree: one with no more is its fit points, or
+/// nothing.
+#[test]
+fn a_spline_needs_more_control_points_than_its_degree() {
+    let control = [at(0.0, 0.0, 0.0), at(1.0, 1.0, 0.0)];
+    let knots = [0.0, 0.0, 0.0, 1.0, 1.0];
+    assert!(spline(2, &knots, &control, &[], &[], 0.01).is_none());
+}
+
+/// A rational spline's heights are weighted with its points: a quarter circle a storey up stays
+/// a storey up all the way round.
+#[test]
+fn a_rational_spline_keeps_its_height() {
+    let half = std::f64::consts::FRAC_1_SQRT_2;
+    let control = [at(1.0, 0.0, 3.0), at(1.0, 1.0, 3.0), at(0.0, 1.0, 3.0)];
+    let knots = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+    let points = spline(2, &knots, &control, &[1.0, half, 1.0], &[], 0.01).unwrap();
+    assert!(points.len() > 2);
+    for point in &points {
+        assert!((point.z - 3.0).abs() < 1e-9, "{points:?}");
+        assert!((point.x.hypot(point.y) - 1.0).abs() < 1e-9, "{points:?}");
+    }
+}
+
+/// A spline's spans run over its knots as they are, not from 0 to 1, and a span of no length (a
+/// knot repeated inside) gives no point.
+#[test]
+fn a_spline_s_spans_are_its_own_knots() {
+    let control = [
+        at(0.0, 0.0, 0.0),
+        at(1.0, 2.0, 0.0),
+        at(3.0, 2.0, 0.0),
+        at(4.0, 0.0, 0.0),
+    ];
+    let knots = [0.0, 0.0, 0.0, 2.0, 4.0, 4.0, 4.0];
+    let long = spline(2, &knots, &control, &[], &[], 0.01).unwrap();
+    assert!(close(long[0], control[0]), "{long:?}");
+    assert!(close(long[long.len() - 1], control[3]), "{long:?}");
+    let five = [
+        at(0.0, 0.0, 0.0),
+        at(1.0, 2.0, 0.0),
+        at(2.0, 0.0, 0.0),
+        at(3.0, 2.0, 0.0),
+        at(4.0, 0.0, 0.0),
+    ];
+    let doubled = [0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 2.0];
+    let kinked = spline(2, &doubled, &five, &[], &[], 0.01).unwrap();
+    assert!(
+        kinked.windows(2).all(|pair| pair[0] != pair[1]),
+        "{kinked:?}"
+    );
+    assert!(close(kinked[kinked.len() - 1], five[4]), "{kinked:?}");
+}
+
+/// Each span of a spline starts as four segments and is halved again only while a segment's
+/// middle is further than the tolerance from the curve's at the middle of its parameter: a
+/// straight span at an even speed keeps four, a bent one more, and so does a straight one that
+/// speeds up.
+#[test]
+fn a_straight_span_keeps_four_segments_and_a_bent_one_more() {
+    let corners = [
+        at(0.0, 0.0, 0.0),
+        at(1.0, 0.0, 0.0),
+        at(1.0, 1.0, 0.0),
+        at(2.0, 1.0, 0.0),
+    ];
+    let knots = [0.0, 0.0, 1.0, 2.0, 3.0, 3.0];
+    let lines = spline(1, &knots, &corners, &[], &[], 0.01).unwrap();
+    assert_eq!(lines.len(), 13);
+    for (k, corner) in corners.iter().enumerate() {
+        assert!(close(lines[4 * k], *corner), "{lines:?}");
+    }
+    // Bent from (0, 0) up and round to (5, 10), straight on along y = 10 to (15, 10) at an even
+    // speed, then speeding up to (30, 10).
+    let control = [
+        at(0.0, 0.0, 0.0),
+        at(0.0, 10.0, 0.0),
+        at(10.0, 10.0, 0.0),
+        at(20.0, 10.0, 0.0),
+        at(30.0, 10.0, 0.0),
+    ];
+    let knots = [0.0, 0.0, 0.0, 1.0, 2.0, 3.0, 3.0, 3.0];
+    let bent = spline(2, &knots, &control, &[], &[], 0.01).unwrap();
+    assert_eq!(bent.len(), 1 + 32 + 4 + 16, "{bent:?}");
+    assert_eq!(bent.iter().filter(|p| p.y < 10.0).count(), 32, "{bent:?}");
+    for (k, x) in [5.0, 7.5, 10.0, 12.5, 15.0].into_iter().enumerate() {
+        assert!(close(bent[32 + k], at(x, 10.0, 0.0)), "{bent:?}");
+    }
+}

@@ -289,3 +289,21 @@ fn unit_of(name: &str) -> Option<Unit> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Lines;
+
+    /// A place before the last one asked for is counted again from the start of the file.
+    #[test]
+    fn an_earlier_place_is_counted_again_from_the_start() {
+        let mut lines = Lines {
+            bytes: b"a\nb\nc\nd",
+            at: 0,
+            line: 1,
+        };
+        assert_eq!(lines.of(6), 4);
+        assert_eq!(lines.of(2), 2);
+        assert_eq!(lines.of(4), 3);
+    }
+}
