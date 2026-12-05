@@ -10,9 +10,9 @@
 use construct_dimensions::SurveyPoint;
 use construct_grids::Point as PlanPoint;
 use construct_params::{Angle, Length};
-use construct_site::{Point, SitePoint};
+use construct_site::{Point, SitePoint, segment};
 use construct_survey::columns::{Columns, Delimiter, read};
-use construct_survey::{Skipped, SurveyError, Unit, place};
+use construct_survey::{LineSkipped, Skipped, SurveyError, Unit, landxml, place, place_ground};
 
 fn mm(mm: i64) -> Length {
     Length::from_steps(mm * 6_400)
@@ -152,5 +152,149 @@ fn the_same_point_twice_is_one_point() {
     assert_eq!(
         placed.skipped,
         [skip(3, "its point stands where the point of line 1 does")]
+    );
+}
+
+fn line_skip(breakline: usize, why: &str) -> LineSkipped {
+    LineSkipped {
+        group: "G".to_owned(),
+        breakline,
+        why: why.to_owned(),
+    }
+}
+
+/// A corner `[x, y, z]` in grid steps, given in millimetres.
+fn corner(x: i64, y: i64, z: i64) -> [i64; 3] {
+    [x * 6_400, y * 6_400, z * 6_400]
+}
+
+/// A `LandXML` surface G (north, east, elevation in metres) of three points and six breaklines:
+/// one passing over a point, one kept, one crossing it, one with both corners at one place, one
+/// with a corner where a point stands at another elevation, the kept one again the other way, and
+/// one with a corner beyond the model's reach and another beyond a site's elevations.
+const GROUND: &str = "<LandXML><Units><Metric linearUnit=\"meter\"/></Units><Surfaces>\
+    <Surface name=\"G\"><SourceData><Breaklines>\
+    <Breakline><PntList3D>0 0 1 0 10 2 10 10 3</PntList3D></Breakline>\
+    <Breakline><PntList3D>5 -5 4 5 20 4</PntList3D></Breakline>\
+    <Breakline><PntList3D>20 0 9 20 0 9</PntList3D></Breakline>\
+    <Breakline><PntList3D>0 10 7 0 20 2</PntList3D></Breakline>\
+    <Breakline><PntList3D>10 10 3 0 10 2</PntList3D></Breakline>\
+    <Breakline><PntList3D>5920000 1757000 1 20 20 5 1 1 99999</PntList3D></Breakline>\
+    </Breaklines></SourceData>\
+    <Definition><Pnts><P>0 0 1</P><P>20 20 5</P><P>0 5 9</P></Pnts></Definition>\
+    </Surface></Surfaces></LandXML>";
+
+/// The kept groups' breaklines go to the plan with the points: each corner a point (one where a
+/// point stands at its elevation is that point), each segment between two of them; a segment over
+/// a point or crossing one kept before it is left out in construct-site's words, a corner beyond
+/// reach or where a point stands at another elevation is named, and the same segment twice or two
+/// corners at one place pass without a word.
+#[test]
+fn the_kept_breaklines_go_to_the_plan_with_their_corners() {
+    let survey = landxml::read(GROUND.as_bytes()).unwrap();
+    let ground = place_ground(&survey, &["G"], &SurveyPoint::origin()).unwrap();
+    assert_eq!(
+        ground.points.points(),
+        [
+            site(-5_000, 5_000, 4_000),
+            site(0, 0, 1_000),
+            site(0, 20_000, 9_000),
+            site(5_000, 0, 9_000),
+            site(10_000, 0, 2_000),
+            site(10_000, 10_000, 3_000),
+            site(20_000, 0, 2_000),
+            site(20_000, 5_000, 4_000),
+            site(20_000, 20_000, 5_000),
+        ]
+    );
+    assert_eq!(
+        ground.breaks.segments(),
+        [segment(
+            corner(10_000, 10_000, 3_000),
+            corner(10_000, 0, 2_000)
+        )]
+    );
+    assert_eq!(ground.skipped, Vec::new());
+    assert_eq!(
+        ground.lines_skipped,
+        [
+            line_skip(
+                1,
+                "the breakline from x 0 mm, y 0 mm to x 10000 mm, y 0 mm passes over the point at \
+                 x 5000 mm, y 0 mm: make that point one of its corners"
+            ),
+            line_skip(
+                2,
+                "the breakline from x -5000 mm, y 5000 mm to x 20000 mm, y 5000 mm crosses the \
+                 breakline from x 10000 mm, y 0 mm to x 10000 mm, y 10000 mm: breaklines meet only \
+                 at their corners"
+            ),
+            line_skip(
+                4,
+                "its corner x 10000 mm, y 0 mm stands where a point does, at another elevation"
+            ),
+            line_skip(
+                6,
+                "its corner 1 is beyond the model's reach from the survey point"
+            ),
+            line_skip(
+                6,
+                "its corner 3: the point at x 1000 mm, y 1000 mm is more than 20000000 mm above or \
+                 below the project's zero"
+            ),
+        ]
+    );
+    // The points alone are placed as before, the corners left out.
+    let placed = place(&survey, &["G"], &SurveyPoint::origin()).unwrap();
+    assert_eq!(
+        placed.points.points(),
+        [
+            site(0, 0, 1_000),
+            site(5_000, 0, 9_000),
+            site(20_000, 20_000, 5_000)
+        ]
+    );
+}
+
+/// A breakline's corners where no point is left are the ground's points; a group the survey does
+/// not have is refused by name, and nothing kept is no points.
+#[test]
+fn a_breakline_alone_is_ground() {
+    let file = "<LandXML><Units><Metric linearUnit=\"meter\"/></Units><Surfaces>\
+        <Surface name=\"G\"><Definition><Pnts><P>5920000 1757000 1</P></Pnts></Definition>\
+        </Surface></Surfaces>\
+        <Breakline><PntList3D>0 0 1 3 4 2</PntList3D></Breakline></LandXML>";
+    let survey = landxml::read(file.as_bytes()).unwrap();
+    let ground =
+        place_ground(&survey, &[landxml::BREAKLINES, "G"], &SurveyPoint::origin()).unwrap();
+    assert_eq!(
+        ground.points.points(),
+        [site(0, 0, 1_000), site(4_000, 3_000, 2_000)]
+    );
+    assert_eq!(
+        ground.breaks.segments(),
+        [segment(corner(0, 0, 1_000), corner(4_000, 3_000, 2_000))]
+    );
+    assert_eq!(
+        ground.skipped,
+        [skip(
+            1,
+            "its point is beyond the model's reach from the survey point"
+        )]
+    );
+    assert_eq!(ground.lines_skipped, Vec::new());
+    assert_eq!(
+        place(&survey, &["G"], &SurveyPoint::origin()),
+        Err(SurveyError::NoPoints)
+    );
+    assert_eq!(
+        place_ground(&survey, &["G"], &SurveyPoint::origin()),
+        Err(SurveyError::NoPoints)
+    );
+    assert_eq!(
+        place_ground(&survey, &["Roof"], &SurveyPoint::origin()),
+        Err(SurveyError::NoGroup {
+            name: "Roof".to_owned()
+        })
     );
 }

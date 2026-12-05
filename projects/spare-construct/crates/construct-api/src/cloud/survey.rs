@@ -7,29 +7,44 @@
 //! person's [`Choices`] say; it writes nothing, so the page can ask again with other choices, and
 //! the same file and choices give the same answer. Columns are read once the east, north and
 //! elevation columns are picked; until then the answer is the first rows to pick them from. Kept
-//! groups are counted before they are placed, and more than [`MOST_PLACED`] points are refused.
+//! groups are counted before they are placed, and more than [`MOST_PLACED`] points, or breakline
+//! corners, are refused. The kept groups' breaklines are placed with their points (construct-
+//! survey's `place_ground`): each segment between two of the placed points, those left out named
+//! with why, for the page to send with `site.breaklines` once the site is made.
+//! With a longest side kept chosen, the answer also holds the edge the site's ground would have,
+//! its breaklines followed (construct-site's `kept_edge`, note CON-A17-F1-P4), for the page to
+//! draw while the person
+//! tightens or loosens it, up to [`MOST_EDGE_SHOWN`] sides, else only how many.
 //! Every refusal is construct-survey's words, or names the choice to change. [`survey_point`]
 //! reads the document's survey point as the spot commands do; until one is set, the points are
 //! placed through the model's origin, north and east zero, and the answer says none is set.
 //!
-//! Depends on construct-survey (every file read), construct-dimensions (the survey point) and
-//! construct-regen's record read. The server's route is `server/src/survey.rs`. Not interim.
+//! Depends on construct-survey (every file read), construct-dimensions (the survey point),
+//! construct-site (the kept edge), construct-levels (the typed length) and construct-regen's
+//! record read. The server's route is `server/src/survey.rs`. Not interim.
 
 use construct_dimensions::{SURVEY_KIND, SurveyPoint, survey_id};
+use construct_levels::parse_length;
+use construct_params::Units;
 use construct_regen::parameters as records;
 use construct_survey::columns::{self, Columns, Delimiter, Peek};
 use construct_survey::{
-    Group, LandPoint, Placed, Skipped, Survey, SurveyError, Unit, drawing, landxml, place, text,
+    Ground, Group, LandPoint, LineSkipped, Skipped, Survey, SurveyError, Unit, drawing, landxml,
+    place_ground, text,
 };
 use kit_core::Id;
 use kit_store::{Reader, StoreError};
 use serde::{Deserialize, Serialize};
 
-/// The most points one read places: twenty `site.points` entries of 50,000.
+/// The most points one read places: twenty `site.points` entries of 50,000; and the most
+/// breakline corners.
 pub const MOST_PLACED: usize = 1_000_000;
 
-/// How many skipped lines an answer lists; it counts them all.
+/// How many skipped lines, or breaklines, an answer lists; it counts them all.
 pub const FIRST_SKIPPED: usize = 100;
+
+/// The most sides of the kept edge an answer holds; past it, it says only how many.
+pub const MOST_EDGE_SHOWN: usize = 100_000;
 
 /// Grid steps in a metre.
 const STEPS_PER_METRE: i64 = 6_400_000;
@@ -58,6 +73,8 @@ pub struct Choices {
     pub levels: Option<String>,
     /// The groups kept, by their place in [`Reading::groups`] from 0, separated by commas.
     pub keep: Option<String>,
+    /// The longest side a triangle of the ground may have, as typed; left out, every side kept.
+    pub longest: Option<String>,
 }
 
 /// What a file holds, and the kept groups' points on the plan.
@@ -87,6 +104,18 @@ pub struct Reading {
     /// Whether the document's survey point is set; else the points are placed through the model's
     /// origin, north and east zero.
     pub survey_set: bool,
+    /// With a longest side kept chosen, the edge of the ground the placed points would make.
+    pub edge: Option<EdgeView>,
+}
+
+/// The edge of the ground the placed points would make with the longest side kept chosen.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct EdgeView {
+    /// How many sides it has.
+    pub count: usize,
+    /// Each side `[[x, y], [x, y]]` in grid steps on the plan, the ground on its left, in order;
+    /// none when there are more than [`MOST_EDGE_SHOWN`].
+    pub sides: Vec<[[i64; 2]; 2]>,
 }
 
 /// A text file's separator and first rows.
@@ -136,6 +165,24 @@ pub struct PlacedView {
     pub skipped: usize,
     /// The first [`FIRST_SKIPPED`] of them.
     pub first_skipped: Vec<SkippedView>,
+    /// The kept breaklines' segments, each `[[x, y], [x, y]]` in grid steps on the plan, from one
+    /// of the points to another, the lesser end (by `x`, then `y`) first, in that order.
+    pub breaks: Vec<[[i64; 2]; 2]>,
+    /// How many times a kept breakline was left out, in part or whole.
+    pub lines_skipped: usize,
+    /// The first [`FIRST_SKIPPED`] of them.
+    pub first_lines_skipped: Vec<LineSkippedView>,
+}
+
+/// A breakline left out, in part or whole, and why.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct LineSkippedView {
+    /// The name of its group.
+    pub group: String,
+    /// Which of its group's breaklines, from 1.
+    pub breakline: usize,
+    /// Why, in words.
+    pub why: String,
 }
 
 /// The document's survey point; `None` until a person sets one.
@@ -209,6 +256,7 @@ pub fn read(
         placed: None,
         unplaced: None,
         survey_set: survey_point.is_some(),
+        edge: None,
     };
     let Some(survey) = survey else {
         return Ok(reading);
@@ -227,23 +275,26 @@ pub fn read(
             "{count} points are kept, and one read places at most {MOST_PLACED}: keep fewer groups."
         ));
     }
+    let corners = kept
+        .iter()
+        .flat_map(|group| group.lines.iter().map(Vec::len))
+        .sum::<usize>();
+    if corners > MOST_PLACED {
+        return Err(format!(
+            "{corners} breakline corners are kept, and one read places at most {MOST_PLACED}: \
+             keep fewer groups."
+        ));
+    }
     reading.middle = middle_of(
         kept.iter()
             .flat_map(|group| group.points.iter().map(|p| p.at)),
     );
     let names: Vec<&str> = kept.iter().map(|group| group.name.as_str()).collect();
     let origin = SurveyPoint::origin();
-    match place(&survey, &names, survey_point.unwrap_or(&origin)) {
-        Ok(Placed { points, skipped }) => {
-            reading.placed = Some(PlacedView {
-                points: points
-                    .points()
-                    .iter()
-                    .map(|p| [p.at.x, p.at.y, p.elevation.steps()])
-                    .collect(),
-                skipped: skipped.len(),
-                first_skipped: first(&skipped),
-            });
+    match place_ground(&survey, &names, survey_point.unwrap_or(&origin)) {
+        Ok(ground) => {
+            reading.edge = edge_view(&ground, choices.longest.as_deref())?;
+            reading.placed = Some(placed_view(&ground));
         }
         Err(SurveyError::NoPoints) => {
             reading.unplaced = Some(
@@ -255,6 +306,55 @@ pub fn read(
         Err(other) => return Err(said(&other)),
     }
     Ok(reading)
+}
+
+/// The edge `ground` would have with the longest side typed (`longest`), none when none is typed;
+/// its sides only while there are few enough to show.
+fn edge_view(ground: &Ground, longest: Option<&str>) -> Result<Option<EdgeView>, String> {
+    let Some(text) = longest else {
+        return Ok(None);
+    };
+    let longest =
+        parse_length(text, &Units::metric()).map_err(|e| format!("Its longest side kept: {e}."))?;
+    let sides = construct_site::kept_edge(&ground.points, &ground.breaks, longest)
+        .map_err(|e| e.to_string())?;
+    let count = sides.len();
+    Ok(Some(EdgeView {
+        count,
+        sides: if count > MOST_EDGE_SHOWN {
+            Vec::new()
+        } else {
+            sides
+        },
+    }))
+}
+
+/// The kept groups' points and breaklines as `ground` places them, and the first of those left
+/// out.
+fn placed_view(ground: &Ground) -> PlacedView {
+    PlacedView {
+        points: ground
+            .points
+            .points()
+            .iter()
+            .map(|p| [p.at.x, p.at.y, p.elevation.steps()])
+            .collect(),
+        skipped: ground.skipped.len(),
+        first_skipped: first(&ground.skipped),
+        breaks: ground
+            .breaks
+            .segments()
+            .iter()
+            .map(|[p, q]| [[p[0], p[1]], [q[0], q[1]]])
+            .collect(),
+        lines_skipped: ground.lines_skipped.len(),
+        first_lines_skipped: ground
+            .lines_skipped
+            .iter()
+            .take(FIRST_SKIPPED)
+            .map(line_skipped_view)
+            .collect(),
+    }
 }
 
 /// construct-survey's words for `error`, as a sentence.
@@ -370,6 +470,14 @@ fn group_view(group: &Group) -> GroupView {
         name: group.name.clone(),
         points: group.points.len(),
         lines: group.lines.len(),
+    }
+}
+
+fn line_skipped_view(skip: &LineSkipped) -> LineSkippedView {
+    LineSkippedView {
+        group: skip.group.clone(),
+        breakline: skip.breakline,
+        why: skip.why.clone(),
     }
 }
 
