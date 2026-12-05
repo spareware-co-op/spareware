@@ -105,6 +105,9 @@ pub(crate) trait Kind: Sync {
     /// Its word, in the stored text and in a command; no two kinds share one.
     fn word(&self) -> &'static str;
 
+    /// Its name, as a person reads it ("I section", "Own outline"); no two kinds share one.
+    fn name(&self) -> &'static str;
+
     /// Its sizes, in the order they are written.
     fn fields(&self) -> &'static [Field];
 
