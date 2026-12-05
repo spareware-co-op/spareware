@@ -236,3 +236,24 @@ pub(crate) fn height_across(axis: Axis, u: [i64; 3], v: [i64; 3], across: i64) -
     )?;
     Ratio::new(n, d)?.nearest()
 }
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "test code; the rules are for the crate's own code"
+)]
+mod tests {
+    use super::*;
+
+    /// A square touching a triangle's long edge at one corner shares no ground with it, though
+    /// it meets it at a point.
+    #[test]
+    fn a_square_touching_an_edge_at_a_corner_meets_it_only_at_a_point() {
+        let triangle = [[0, 0, 0], [20, 0, 0], [0, 20, 0]];
+        assert!(!meets(&triangle, [10, 10, 20, 20], true));
+        assert!(meets(&triangle, [10, 10, 20, 20], false));
+        assert!(meets(&triangle, [9, 9, 20, 20], true));
+    }
+}

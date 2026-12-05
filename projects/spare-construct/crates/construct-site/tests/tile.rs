@@ -339,6 +339,90 @@ fn holds(at: &[[i64; 3]], cell_mm: i64, interval_mm: i64) {
             );
         }
     }
+    // Each tile passes through the ground's crossings of its sides: where an edge of the ground
+    // not along the outline crosses a side strictly inside the cell, the tile's outline has a
+    // corner at the crossing rounded to the nearest step, at the ground's elevation there rounded
+    // too, wherever no point, other crossing or end of the run is put at that place.
+    let mut edges: BTreeSet<([i64; 3], [i64; 3])> = BTreeSet::new();
+    for f in ground.faces() {
+        for k in 0..3 {
+            let (p, q) = (f.corners[k], f.corners[(k + 1) % 3]);
+            edges.insert((p.min(q), p.max(q)));
+        }
+    }
+    let rim = site.outline();
+    let along_rim = |p: [i64; 3], q: [i64; 3]| {
+        (0..rim.len()).any(|k| {
+            let (a, b) = (rim[k], rim[(k + 1) % rim.len()]);
+            orient(a, b, p) == 0 && orient(a, b, q) == 0
+        })
+    };
+    let places: BTreeSet<[i64; 2]> = points
+        .points()
+        .iter()
+        .map(|p| {
+            let [x, y, _] = p.corner();
+            [x, y]
+        })
+        .collect();
+    for (cell, t) in &tiles {
+        let [x0, y0, x1, y1] = t.square;
+        for (on, line, lo, hi) in [
+            (0, x0, y0, y1),
+            (0, x1, y0, y1),
+            (1, y0, x0, x1),
+            (1, y1, x0, x1),
+        ] {
+            let other = 1 - on;
+            let l = i128::from(line);
+            let mut found: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
+            for &(u, v) in &edges {
+                let (ua, va) = (i128::from(u[on]), i128::from(v[on]));
+                if along_rim(u, v) || !((ua < l && l < va) || (va < l && l < ua)) {
+                    continue;
+                }
+                let mut d = va - ua;
+                let mut n = i128::from(u[other]) * d
+                    + (i128::from(v[other]) - i128::from(u[other])) * (l - ua);
+                let mut nz =
+                    i128::from(u[2]) * d + (i128::from(v[2]) - i128::from(u[2])) * (l - ua);
+                if d < 0 {
+                    (d, n, nz) = (-d, -n, -nz);
+                }
+                if n <= i128::from(lo) * d || n >= i128::from(hi) * d {
+                    continue;
+                }
+                found.entry(nearest(n, d)).or_default().push(nearest(nz, d));
+            }
+            let mine: BTreeMap<i64, i64> = t
+                .outline
+                .iter()
+                .filter(|p| p[on] == line)
+                .map(|p| (p[other], p[2]))
+                .collect();
+            let ends = (mine.keys().next().copied(), mine.keys().last().copied());
+            for (along, zs) in &found {
+                let place = if on == 0 {
+                    [line, *along]
+                } else {
+                    [*along, line]
+                };
+                let z = mine.get(along);
+                assert!(
+                    z.is_some(),
+                    "{cell:?}: no corner where the ground crosses its side, at {place:?}"
+                );
+                let end = ends.0 == Some(*along) || ends.1 == Some(*along);
+                if zs.len() == 1 && !end && !places.contains(&place) {
+                    assert_eq!(
+                        z,
+                        Some(&zs[0]),
+                        "{cell:?}: the crossing at {place:?} is not at the ground's elevation"
+                    );
+                }
+            }
+        }
+    }
     // The tiles' contours are the site's, cut at the cells.
     let whole = contours(&ground, site.contour_rule()).unwrap();
     for (cell, t) in &tiles {

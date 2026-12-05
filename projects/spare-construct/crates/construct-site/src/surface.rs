@@ -530,3 +530,42 @@ impl Surface {
         &self.outline
     }
 }
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "test code; the rules are for the crate's own code"
+)]
+mod tests {
+    use super::*;
+
+    /// Kept edges that cross are refused.
+    #[test]
+    fn crossing_kept_edges_are_refused() {
+        let at = [[0, 0, 0], [0, 10, 0], [10, 0, 0], [10, 10, 0]];
+        assert_eq!(
+            constrained(&at, vec![[0, 3], [1, 2]]).map(|_| ()),
+            Err(SiteError::Triangulation(
+                "two kept edges cross, or two points share a place".to_owned()
+            ))
+        );
+        assert!(constrained(&at, vec![[0, 3]]).is_ok());
+    }
+
+    /// A mesh read against its points turned over runs clockwise, and is refused.
+    #[test]
+    fn faces_running_clockwise_are_refused() {
+        let at = [[0, 0, 0], [0, 10, 0], [10, 0, 0], [10, 10, 0]];
+        let mesh = delaunay(&at).unwrap();
+        assert_eq!(anticlockwise(&at, &mesh), Ok(()));
+        let turned_over = at.map(|[x, y, z]| [-x, y, z]);
+        assert_eq!(
+            anticlockwise(&turned_over, &mesh),
+            Err(SiteError::Triangulation(
+                "a triangle that does not run anticlockwise".to_owned()
+            ))
+        );
+    }
+}
