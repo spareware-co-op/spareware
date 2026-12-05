@@ -4,7 +4,9 @@
 //! commands refusing a profile the document lacks or a corner profile off a wall's ends; the
 //! profile commands refused where a type made from the profile would not take the change; the
 //! generic commands refused on a profile's record; and undo and redo of every profile command,
-//! refused where it would leave a type without its profile. The builder is the stand-in.
+//! refused where it would leave a type without its profile; and the page's listing of the kinds
+//! and the document's profiles (job 14.1d), each shape as the commands take it back. The builder
+//! is the stand-in.
 
 // The crate denies these outside tests (Cargo.toml); clippy.toml's allow-*-in-tests settings don't
 // reach helpers outside `#[test]` functions, and a broken helper must stop the test loudly.
@@ -17,6 +19,7 @@
     reason = "test code; the rules are for the crate's own code"
 )]
 
+use construct_api::cloud::profiles::{ProfilesView, read_profiles, shape_args};
 use construct_api::cloud::undo::{self, State};
 use construct_api::cloud::{Access, ProjectCommands, curtains, walls};
 use construct_model::element::Element;
@@ -31,7 +34,7 @@ use construct_regen::stand_in::Boxes;
 use kit_core::Id;
 use kit_ops::{Decider, Edit, Question};
 use kit_store::memory::{Memory, MemoryFiles};
-use kit_store::{Kv, Reader, Scope, Txn, read_row, to_row};
+use kit_store::{Kv, Place as StorePlace, Reader, Scope, Txn, read_row, to_row};
 use kit_sync::{Clock, Orderers, Reply};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -1183,4 +1186,505 @@ async fn an_undo_giving_a_type_back_its_border_where_a_corner_breaks_is_turned_b
             .await
             .unwrap_err(),
     );
+}
+
+impl Stack {
+    /// The page's listing of the kinds and the document's profiles, as the document is now.
+    async fn listing(&self) -> ProfilesView {
+        let mut snapshot = self.store.snapshot().await.unwrap();
+        read_profiles(&mut snapshot, &i("p"), &i(DOCUMENT))
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
+    /// What is made from the profile `id`, as the listing says.
+    async fn used(&self, id: &str) -> Vec<String> {
+        let listing = self.listing().await;
+        listing
+            .profiles
+            .into_iter()
+            .find(|p| p.id == id)
+            .unwrap()
+            .used
+    }
+
+    /// `record` written into the store as it is, past the commands: a record written by other
+    /// code, under a hash of its own.
+    async fn write_as_is(&self, record: &Element, hash: &str) {
+        let mut txn = self.store.begin().await.unwrap();
+        let held = StorePlace::Record {
+            project: i("p"),
+            hash: i(hash),
+        };
+        txn.put(held.key(), to_row(record).unwrap()).await.unwrap();
+        let pointer = StorePlace::Piece {
+            project: i("p"),
+            document: i(DOCUMENT),
+            piece: record.id.clone(),
+        };
+        txn.put(pointer.key(), to_row(&hash).unwrap())
+            .await
+            .unwrap();
+        txn.commit().await.unwrap();
+    }
+}
+
+/// Twice a ring's area, signed: over 0 for a ring that turns anticlockwise.
+fn twice_area(ring: &[[i64; 2]]) -> i64 {
+    (0..ring.len())
+        .map(|n| {
+            let ([u0, v0], [u1, v1]) = (ring[n], ring[(n + 1) % ring.len()]);
+            u0 * v1 - u1 * v0
+        })
+        .sum()
+}
+
+/// The page's listing (job 14.1d). The kinds are construct-profiles' own, in its order, each with
+/// its sizes and what each holds, and the limits are its limits. A document's profiles are listed
+/// by name, then ID, each with its shape as `profile.create` takes it, whether it is a corner
+/// profile, its box, and its outline in grid steps: the outer ring anticlockwise, then each hole
+/// clockwise. A person's own outline is listed as it is kept (anticlockwise, about its box's
+/// middle, a corner on a straight line kept), its ring drawn without that corner, and a size typed
+/// in half millimetres is listed as it reads back. Every listed shape, sent back as it is, is the
+/// same profile: `profile.change` with it says nothing changes, and a new profile made from it
+/// holds the same.
+#[tokio::test]
+async fn the_page_is_listed_the_kinds_and_the_profiles_as_the_commands_take_them() {
+    let stack = Stack::new().await;
+    let empty = stack.listing().await;
+    assert_eq!(empty.profiles.len(), 0);
+    assert_eq!(
+        (
+            empty.least.as_str(),
+            empty.most.as_str(),
+            empty.most_corners
+        ),
+        ("1 mm", "2000 mm", 256)
+    );
+    let words: Vec<&str> = construct_profiles::words().collect();
+    assert_eq!(
+        empty.kinds.iter().map(|k| k.shape).collect::<Vec<_>>(),
+        words
+    );
+    assert_eq!(words.len(), 11, "every kind FORMAT.md lists");
+    assert_eq!(
+        empty.kinds.iter().map(|k| k.name).collect::<Vec<_>>(),
+        [
+            "Rectangle",
+            "Circle",
+            "Angle",
+            "Tee",
+            "I section",
+            "Box",
+            "Own outline",
+            "Corner angle",
+            "Corner V",
+            "Corner trapezoid",
+            "Corner round"
+        ],
+        "each kind by its own name, as a person reads it"
+    );
+    for kind in &empty.kinds {
+        let fields = construct_profiles::fields(kind.shape).unwrap();
+        assert_eq!(kind.sizes.len(), fields.len(), "{}", kind.shape);
+        for (size, field) in kind.sizes.iter().zip(fields) {
+            assert_eq!(size.name, field.name, "{}", kind.shape);
+            let holds = match field.holds {
+                construct_profiles::Holds::Length => "length",
+                construct_profiles::Holds::Corners => "corners",
+            };
+            assert_eq!(size.holds, holds, "{} {}", kind.shape, size.name);
+        }
+    }
+    let as_sent = serde_json::to_value(&empty.kinds).unwrap();
+    assert_eq!(
+        as_sent[3],
+        json!({ "shape": "tee", "name": "Tee", "sizes": [
+            { "name": "width", "holds": "length" }, { "name": "depth", "holds": "length" },
+            { "name": "flange", "holds": "length" }, { "name": "web", "holds": "length" } ] })
+    );
+    assert_eq!(
+        as_sent[6],
+        json!({ "shape": "own", "name": "Own outline",
+                "sizes": [{ "name": "outline", "holds": "corners" }] })
+    );
+
+    // Made in no order of name: a rectangle in half millimetres, two profiles of one name, a
+    // hollow box, a corner profile, and a person's own outline given clockwise, away from the
+    // origin, its last corner on a straight line between its first and third.
+    let made = [
+        json!({ "profile": "z-rect", "name": "Alpha",
+                "shape": { "shape": "rectangle", "width": "12.5 mm", "depth": "150 mm" } }),
+        tee("tee-60", 120),
+        json!({ "profile": "a-tee", "name": "Tee",
+                "shape": { "shape": "tee", "width": "80 mm", "depth": "100 mm",
+                           "flange": "10 mm", "web": "8 mm" } }),
+        json!({ "profile": "box-60", "name": "Box",
+                "shape": { "shape": "box", "width": "60 mm", "depth": "120 mm",
+                           "wall": "5 mm" } }),
+        corner("corner-100"),
+        json!({ "profile": "own-1", "name": "Wedge",
+                "shape": { "shape": "own", "outline":
+                    [["100 mm", "100 mm"], ["110 mm", "140 mm"], ["120 mm", "100 mm"],
+                     ["110 mm", "100 mm"]] } }),
+    ];
+    for args in &made {
+        stack.edit("profile.create", args.clone()).await.unwrap();
+    }
+    let listing = stack.listing().await;
+    assert_eq!(listing.kinds, empty.kinds);
+    let order: Vec<(&str, &str)> = listing
+        .profiles
+        .iter()
+        .map(|p| (p.name.as_str(), p.id.as_str()))
+        .collect();
+    assert_eq!(
+        order,
+        [
+            ("Alpha", "z-rect"),
+            ("Box", "box-60"),
+            ("Corner", "corner-100"),
+            ("Tee", "a-tee"),
+            ("Tee", "tee-60"),
+            ("Wedge", "own-1"),
+        ]
+    );
+    let sent = serde_json::to_value(&listing).unwrap();
+    let of = |id: &str| {
+        sent["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == id)
+            .unwrap()
+            .clone()
+    };
+
+    // The rectangle 12.5 mm by 150 mm, whole: 80,000 by 960,000 steps about its middle.
+    assert_eq!(
+        of("z-rect"),
+        json!({ "id": "z-rect", "name": "Alpha", "refusal": null, "used": [],
+                "shape": { "shape": "rectangle", "width": "12.5 mm", "depth": "150 mm" },
+                "corner": false, "width": "12.5 mm", "depth": "150 mm",
+                "outline": [[[-40_000, -480_000], [40_000, -480_000], [40_000, 480_000],
+                             [-40_000, 480_000]]] })
+    );
+
+    // The box: its outer ring anticlockwise, then its hollow, 5 mm in all round, clockwise.
+    let boxed = of("box-60");
+    assert_eq!(
+        boxed["shape"],
+        json!({ "shape": "box", "width": "60 mm", "depth": "120 mm", "wall": "5 mm" })
+    );
+    let rings: Vec<Vec<[i64; 2]>> = serde_json::from_value(boxed["outline"].clone()).unwrap();
+    assert_eq!(rings.len(), 2);
+    assert_eq!(
+        rings[0],
+        [
+            [-192_000, -384_000],
+            [192_000, -384_000],
+            [192_000, 384_000],
+            [-192_000, 384_000]
+        ]
+    );
+    assert_eq!(twice_area(&rings[0]), 2 * 384_000 * 768_000);
+    assert_eq!(twice_area(&rings[1]), -2 * 320_000 * 704_000);
+    let mut hollow = rings[1].clone();
+    hollow.sort_unstable();
+    assert_eq!(
+        hollow,
+        [
+            [-160_000, -352_000],
+            [-160_000, 352_000],
+            [160_000, -352_000],
+            [160_000, 352_000]
+        ]
+    );
+
+    // The corner profile says so; no other does.
+    assert_eq!(of("corner-100")["corner"], true);
+    assert_eq!(
+        (
+            of("corner-100")["width"].clone(),
+            of("corner-100")["depth"].clone()
+        ),
+        (json!("100 mm"), json!("100 mm"))
+    );
+    for id in ["z-rect", "box-60", "a-tee", "tee-60", "own-1"] {
+        assert_eq!(of(id)["corner"], false, "{id}");
+    }
+
+    // The tees: each its own sizes and box.
+    assert_eq!(
+        of("tee-60")["shape"],
+        json!({ "shape": "tee", "width": "60 mm", "depth": "120 mm", "flange": "10 mm",
+                "web": "8 mm" })
+    );
+    assert_eq!(of("a-tee")["width"], "80 mm");
+    assert_eq!(of("a-tee")["depth"], "100 mm");
+    let tee_ring: Vec<Vec<[i64; 2]>> =
+        serde_json::from_value(of("tee-60")["outline"].clone()).unwrap();
+    assert_eq!(tee_ring.len(), 1);
+    assert_eq!(tee_ring[0].len(), 8);
+    // Twice the flange's 60 by 10 mm and the web's 8 by 110 mm, in square steps.
+    assert_eq!(
+        twice_area(&tee_ring[0]),
+        2 * (384_000 * 64_000 + 51_200 * 704_000)
+    );
+
+    // A person's own outline is listed as it is kept: anticlockwise, about its box's middle. One
+    // given clockwise is kept reversed, so it starts at the last corner given (construct-profiles'
+    // `own` kind), and a corner on a straight line through its neighbours stays in what is kept.
+    // The ring drawn is what is kept, in its order, less that corner.
+    let own = of("own-1");
+    assert_eq!(
+        (own["width"].clone(), own["depth"].clone()),
+        (json!("20 mm"), json!("40 mm"))
+    );
+    let kept: Vec<[String; 2]> = serde_json::from_value(own["shape"]["outline"].clone()).unwrap();
+    let corner = |u: &str, v: &str| [u.to_owned(), v.to_owned()];
+    assert_eq!(
+        kept,
+        [
+            corner("0 mm", "-20 mm"),
+            corner("10 mm", "-20 mm"),
+            corner("0 mm", "20 mm"),
+            corner("-10 mm", "-20 mm")
+        ]
+    );
+    let own_ring: Vec<Vec<[i64; 2]>> = serde_json::from_value(own["outline"].clone()).unwrap();
+    assert_eq!(
+        own_ring,
+        [[[64_000, -128_000], [0, 128_000], [-64_000, -128_000]]],
+        "what is kept, in its order, less the corner on a straight line"
+    );
+    assert_eq!(twice_area(&own_ring[0]), 128_000 * 256_000);
+
+    // Every listed shape is the profile's own, and sent back as it is, is the same profile.
+    for listed in &listing.profiles {
+        let id = listed.id.as_str();
+        let read = listed.read.as_ref().unwrap();
+        assert_eq!(listed.refusal, None, "{id}");
+        let held = stack.profile(id).await;
+        assert_eq!(read.shape, shape_args(held.shape()), "{id}");
+        assert_eq!(read.width, held.width().to_string(), "{id}");
+        assert_eq!(read.depth, held.depth().to_string(), "{id}");
+        let same = stack
+            .refused(
+                "profile.change",
+                json!({ "profile": id, "shape": read.shape }),
+            )
+            .await;
+        assert_eq!(same, format!("{} is already so.", listed.name), "{id}");
+        let copy = format!("copy-of-{id}");
+        stack
+            .edit(
+                "profile.create",
+                json!({ "profile": copy, "shape": read.shape }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(stack.profile(&copy).await, held, "{id}");
+    }
+
+    // A change, a new name and a deletion show in the next listing.
+    stack
+        .edit(
+            "profile.change",
+            json!({ "profile": "z-rect",
+                    "shape": { "shape": "circle", "diameter": "60 mm" } }),
+        )
+        .await
+        .unwrap();
+    stack
+        .edit(
+            "profile.rename",
+            json!({ "profile": "z-rect", "name": "Zeta" }),
+        )
+        .await
+        .unwrap();
+    stack
+        .edit("profile.delete", json!({ "profile": "box-60" }))
+        .await
+        .unwrap();
+    let after = stack.listing().await;
+    assert!(after.profiles.iter().all(|p| p.id != "box-60"));
+    let place = |id: &str| after.profiles.iter().position(|p| p.id == id).unwrap();
+    assert_eq!(after.profiles[place("z-rect")].name, "Zeta");
+    assert_eq!(
+        place("z-rect"),
+        place("own-1") + 1,
+        "Zeta comes after Wedge"
+    );
+    let round = after.profiles[place("z-rect")].read.as_ref().unwrap();
+    assert_eq!(
+        round.shape,
+        json!({ "shape": "circle", "diameter": "60 mm" })
+    );
+    assert_eq!(
+        (round.width.as_str(), round.depth.as_str()),
+        ("60 mm", "60 mm")
+    );
+    assert_eq!(round.outline.len(), 1);
+    assert_eq!(round.outline[0].len(), 48, "a round is 48 corners, for now");
+}
+
+/// A profile's record that does not read (its shape's text torn to `{}`, as written by other code)
+/// is listed with why, and still renamed (kept as it is but for its name), given a new shape, and
+/// taken out by the profile commands; the generic commands still send a person to them.
+#[tokio::test]
+async fn a_profile_record_that_does_not_read_is_renamed_changed_and_taken_out() {
+    let stack = Stack::new().await;
+    for id in ["torn", "torn-2"] {
+        stack.edit("profile.create", tee(id, 120)).await.unwrap();
+        let mut torn = stack.record(id).await.unwrap();
+        torn.props
+            .insert(construct_profiles::SHAPE_KEY.to_owned(), "{}".to_owned());
+        stack
+            .write_as_is(&torn, &format!("{id}-written-elsewhere"))
+            .await;
+    }
+    let listing = stack.listing().await;
+    let listed = listing.profiles.iter().find(|p| p.id == "torn").unwrap();
+    assert!(listed.read.is_none() && listed.refusal.is_some());
+    let torn = stack.record("torn").await.unwrap();
+
+    stack
+        .edit(
+            "profile.rename",
+            json!({ "profile": "torn", "name": "Torn tee" }),
+        )
+        .await
+        .unwrap();
+    let renamed = stack.record("torn").await.unwrap();
+    assert_eq!(renamed.name, "Torn tee");
+    assert_eq!(
+        Element {
+            name: torn.name.clone(),
+            ..renamed.clone()
+        },
+        torn,
+        "kept as it was, but for its name"
+    );
+    assert!(read_record(&renamed).is_err(), "it still does not read");
+    assert_eq!(
+        stack
+            .refused(
+                "profile.rename",
+                json!({ "profile": "torn", "name": "Torn tee" })
+            )
+            .await,
+        "Torn tee is already so."
+    );
+
+    let refused = stack
+        .refused("element.delete", json!({ "element": "torn" }))
+        .await;
+    assert!(refused.contains("profile.delete"), "{refused}");
+    stack
+        .edit("profile.delete", json!({ "profile": "torn" }))
+        .await
+        .unwrap();
+    assert!(stack.record("torn").await.is_none());
+
+    let shape = json!({ "shape": "rectangle", "width": "50 mm", "depth": "150 mm" });
+    stack
+        .edit(
+            "profile.change",
+            json!({ "profile": "torn-2", "shape": shape }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(stack.profile("torn-2").await.width(), mm(50));
+    assert_eq!(stack.record("torn-2").await.unwrap().name, "Tee");
+}
+
+/// What is made from a profile is listed beside it, by the tool that makes it, each type by name
+/// with its mullions made from it. Taken out with another profile in its place, every type made
+/// from it is made from that one where it stood, in the same entry, its walls built again; a
+/// corner profile off the ends, the profile itself and one the document lacks are refused in
+/// words, and without one in its place it is refused while a type is made from it. One undo puts
+/// the profile and the type back.
+#[tokio::test]
+async fn a_profile_in_use_is_listed_and_taken_out_with_another_in_its_place() {
+    let stack = with_wall().await;
+    stack
+        .edit("profile.create", tee("tee-80", 200))
+        .await
+        .unwrap();
+    assert_eq!(
+        stack.used("tee-60").await,
+        ["The curtain wall type Tee mullions: its interior vertical mullions"]
+    );
+    assert_eq!(
+        stack.used("corner-100").await,
+        ["The curtain wall type Tee mullions: its border vertical mullions"]
+    );
+    assert_eq!(stack.used("tee-80").await, Vec::<String>::new());
+    let before = stack.bounds("CW-1").await.unwrap();
+
+    assert_eq!(
+        stack
+            .refused("profile.delete", json!({ "profile": "tee-60" }))
+            .await,
+        "The mullions of Tee mullions are made from this profile: make them of another first, \
+         or take it out with another in its place."
+    );
+    let corner_there = stack
+        .refused(
+            "profile.delete",
+            json!({ "profile": "tee-60", "instead": "corner-100" }),
+        )
+        .await;
+    assert!(
+        corner_there.starts_with("Tee mullions: ") && corner_there.contains("is a corner profile"),
+        "{corner_there}"
+    );
+    assert_eq!(
+        stack
+            .refused(
+                "profile.delete",
+                json!({ "profile": "tee-60", "instead": "tee-60" })
+            )
+            .await,
+        "A profile can't be taken out with itself in its place."
+    );
+    assert_eq!(
+        stack
+            .refused(
+                "profile.delete",
+                json!({ "profile": "tee-60", "instead": "nope" })
+            )
+            .await,
+        "There is no profile nope in this document."
+    );
+    assert!(stack.record("tee-60").await.is_some(), "nothing changed");
+
+    stack
+        .edit(
+            "profile.delete",
+            json!({ "profile": "tee-60", "instead": "tee-80" }),
+        )
+        .await
+        .unwrap();
+    assert!(stack.record("tee-60").await.is_none());
+    assert_eq!(
+        stack.used("tee-80").await,
+        ["The curtain wall type Tee mullions: its interior vertical mullions"]
+    );
+    // The wall is built again with the tees 200 mm deep, the deepest part now.
+    assert_eq!(
+        stack.bounds("CW-1").await,
+        Ok(([0, -100, 0], [6000, 100, 3000]))
+    );
+
+    stack.edit("edit.undo", json!({})).await.unwrap();
+    assert!(stack.record("tee-60").await.is_some());
+    assert_eq!(
+        stack.used("tee-60").await,
+        ["The curtain wall type Tee mullions: its interior vertical mullions"]
+    );
+    assert_eq!(stack.used("tee-80").await, Vec::<String>::new());
+    assert_eq!(stack.bounds("CW-1").await.unwrap(), before);
 }

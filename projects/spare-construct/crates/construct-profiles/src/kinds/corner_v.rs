@@ -16,6 +16,10 @@ impl Kind for CornerV {
         "corner-v"
     }
 
+    fn name(&self) -> &'static str {
+        "Corner V"
+    }
+
     fn fields(&self) -> &'static [Field] {
         FIELDS
     }
