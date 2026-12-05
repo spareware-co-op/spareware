@@ -37,6 +37,7 @@
 use construct_params::Angle;
 use num_bigint::BigInt;
 use num_traits::{One, Zero};
+use std::cmp::Ordering;
 use std::sync::OnceLock;
 
 /// A whole turn in construct-params' angle units ([`Angle`]).
@@ -161,33 +162,11 @@ pub const WAY_BITS: u32 = 52;
 /// anywhere on the kernel's grid (2^41 steps from the origin at most).
 #[must_use]
 pub fn way_of(units: i64) -> [i64; 2] {
-    let full = i128::from(FULL);
-    let quarter = full / 4;
-    let turned = i128::from(units).rem_euclid(full);
-    // The nearest quarter turn, a half rounding down: what is left is more than minus an eighth of
-    // a turn and at most an eighth.
-    let mut quarters = turned / quarter;
-    let mut rest = turned % quarter;
-    if rest > quarter / 2 {
-        quarters += 1;
-        rest -= quarter;
-    }
-    let mut way = if rest == 0 {
-        [1, 0]
-    } else {
-        let n = half_tangent(rest.unsigned_abs(), 1);
-        let n = if rest < 0 { -n } else { n };
-        let scale = BigInt::one() << PRECISION;
-        let square = &scale * &scale;
-        let nn = &n * &n;
-        let whole = &square + &nn;
-        let cosine = nearest_ratio(&((&square - &nn) << WAY_BITS), &whole);
-        let sine = nearest_ratio(&((&n * &scale) << (WAY_BITS + 1)), &whole);
-        // Each is at most 2^52 in size, so it is held.
-        [
-            i64::try_from(&cosine).unwrap_or(0),
-            i64::try_from(&sine).unwrap_or(0),
-        ]
+    let (quarters, rest) = nearest_quarter(units);
+    let mut way = match rest.cmp(&0) {
+        Ordering::Equal => [1, 0],
+        Ordering::Less => way_by(&-half_tangent(rest.unsigned_abs(), 1)),
+        Ordering::Greater => way_by(&half_tangent(rest.unsigned_abs(), 1)),
     };
     for _ in 0..quarters.rem_euclid(4) {
         way = [-way[1], way[0]];
@@ -195,12 +174,43 @@ pub fn way_of(units: i64) -> [i64; 2] {
     way
 }
 
+/// The nearest quarter turn to a turn of `units` angle units anticlockwise, a half rounding down:
+/// how many quarter turns (0 to 4), and what is left in angle units, more than minus an eighth of a
+/// turn and at most an eighth, so its half angle is in [`half_tangent`]'s range.
+fn nearest_quarter(units: i64) -> (i128, i128) {
+    let full = i128::from(FULL);
+    let quarter = full / 4;
+    let turned = i128::from(units).rem_euclid(full);
+    let (quarters, rest) = (turned / quarter, turned % quarter);
+    if rest > quarter / 2 {
+        (quarters + 1, rest - quarter)
+    } else {
+        (quarters, rest)
+    }
+}
+
+/// 2^[`WAY_BITS`] times the cosine and the sine of the turn whose half-tangent is `n` /
+/// 2^[`PRECISION`], each the nearest whole number.
+fn way_by(n: &BigInt) -> [i64; 2] {
+    let scale = BigInt::one() << PRECISION;
+    let square = &scale * &scale;
+    let nn = n * n;
+    let whole = &square + &nn;
+    let cosine = nearest_ratio(&((&square - &nn) << WAY_BITS), &whole);
+    let sine = nearest_ratio(&((n * &scale) << (WAY_BITS + 1)), &whole);
+    // Each is at most 2^52 in size, so it is held.
+    [
+        i64::try_from(&cosine).unwrap_or(0),
+        i64::try_from(&sine).unwrap_or(0),
+    ]
+}
+
 /// The nearest whole number to `numerator / denominator`, a half away from zero, for a
 /// `denominator` above zero.
 fn nearest_ratio(numerator: &BigInt, denominator: &BigInt) -> BigInt {
     let size =
         ((num_traits::Signed::abs(numerator) << 1_u32) + denominator) / (denominator << 1_u32);
-    if numerator < &BigInt::zero() {
+    if num_traits::Signed::is_negative(numerator) {
         -size
     } else {
         size
@@ -237,6 +247,40 @@ mod tests {
             (-720, [1, 0]),
         ] {
             assert_eq!(way_of(degrees(d)), way, "{d} degrees");
+        }
+    }
+
+    /// A turn is taken to its nearest quarter turn, a half rounding down, so what is left is more
+    /// than minus an eighth of a turn and at most an eighth, whichever way round and however many
+    /// whole turns are in it.
+    #[test]
+    fn a_turn_is_taken_to_its_nearest_quarter() {
+        for (d, quarters, rest) in [
+            (0, 0, 0),
+            (30, 0, 30),
+            (45, 0, 45),
+            (60, 1, -30),
+            (135, 1, 45),
+            (315, 3, 45),
+            (330, 4, -30),
+            (-30, 4, -30),
+            (-45, 3, 45),
+            (400, 0, 40),
+        ] {
+            assert_eq!(
+                nearest_quarter(degrees(d)),
+                (quarters, i128::from(degrees(rest))),
+                "{d} degrees"
+            );
+        }
+    }
+
+    /// The nearest whole number to a ratio, a half away from zero either way round.
+    #[test]
+    fn a_ratio_is_rounded_a_half_away_from_zero() {
+        for (numerator, rounded) in [(0, 0), (5, 3), (-5, -3), (4, 2), (-4, -2), (-3, -2), (3, 2)] {
+            let got = nearest_ratio(&BigInt::from(numerator), &BigInt::from(2));
+            assert_eq!(got, BigInt::from(rounded), "{numerator} / 2");
         }
     }
 
