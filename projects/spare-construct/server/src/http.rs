@@ -258,6 +258,10 @@ fn all_routes(app: Shared) -> Router {
             "/api/projects/{project}/models/{model}/kind/{kind}",
             get(kind),
         )
+        .route(
+            "/api/projects/{project}/models/{model}/kind/{kind}/type/{type_id}",
+            get(instances),
+        )
         .route("/api/projects/{project}/models/{model}/claims", get(claims))
         .route("/api/projects/{project}/models/{model}/undo", get(undo))
         .route(
@@ -804,6 +808,24 @@ async fn kind(
     Ok(Json(
         app.service
             .kind(&person, &id(&project)?, &id(&model)?, &id(&kind)?)
+            .await?,
+    ))
+}
+
+async fn instances(
+    State(app): State<Shared>,
+    Me(person): Me,
+    Path((project, model, kind, of_type)): Path<(String, String, String, String)>,
+) -> Result<impl IntoResponse, ApiError> {
+    Ok(Json(
+        app.service
+            .instances(
+                &person,
+                &id(&project)?,
+                &id(&model)?,
+                &id(&kind)?,
+                &id(&of_type)?,
+            )
             .await?,
     ))
 }
