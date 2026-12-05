@@ -17,7 +17,8 @@
 //! - A recipe argument written `{"wall":"type"}` is filled in the same read with the layers of
 //!   the element's wall type ([`crate::walls`]), so [`recipe_at`] is the one place a recipe that
 //!   reads records is filled.
-//! - Records of kind `type`, [`TABLE_KIND`], `level`, `view` and `schedule` have no shape ([`has_shape`]).
+//! - Records of kind `type`, [`TABLE_KIND`], `level`, `view` and `schedule`, a family's record and
+//!   a profile's (construct-profiles, job 14.1c) have no shape ([`has_shape`]).
 //! - A parameter whose definition carries a formula is worked out whenever it is read, never
 //!   stored: [`Context::worked`] for an element, [`Context::type_worked`] for a type, with
 //!   construct-formulas' `work_out` over the values of the holder's other parameters, in the order
@@ -90,6 +91,7 @@ pub fn has_shape(element: &Element) -> bool {
         && element.kind != construct_levels::LEVEL_KIND
         && element.kind != construct_views::VIEW_KIND
         && !crate::families::is_record(element)
+        && !construct_profiles::is_record(element)
         && element.kind != construct_views::TEMPLATE_KIND
         && element.kind != construct_schedules::SCHEDULE_KIND
         && element.kind != construct_sheets::SHEET_KIND
@@ -852,8 +854,9 @@ pub async fn read_document<R: Reader>(
 /// ([`crate::slabs::filled`]), a roof's layers and shape from its roof type
 /// ([`crate::roofs::filled`]), a curtain wall's grid and parts from its curtain wall type
 /// ([`crate::curtains::filled`]), and a stacked wall's parts from its stacked wall type and its
-/// parts' types ([`crate::stack::fill`]). A recipe that reads none of them needs no read. The regenerator
-/// builds with it [`At::Regenerated`]; a command checks with it [`At::Now`].
+/// parts' types ([`crate::stack::fill`]), and a member made from the document's profiles with
+/// them ([`crate::profiles::filled`]). A recipe that reads none of them needs no read. The
+/// regenerator builds with it [`At::Regenerated`]; a command checks with it [`At::Now`].
 ///
 /// # Errors
 /// A [`StoreError`] when the store fails. The inner error is the build failure: `BadParameter`
@@ -908,10 +911,15 @@ pub async fn recipe_at<R: Reader>(
         ty: ty.as_ref(),
         at,
     };
-    Ok(match recipe {
+    let recipe = match recipe {
         Ok(recipe) => parts.filled(reader, recipe).await?,
         Err(e) => Err(e),
-    })
+    };
+    // A member made from the document's profiles is handed them as they stand at that state.
+    match recipe {
+        Ok(recipe) => crate::profiles::filled(reader, project, document, recipe, at).await,
+        Err(e) => Ok(Err(e)),
+    }
 }
 
 /// The family `id` of a document as it stands `at` that state: its record read strictly

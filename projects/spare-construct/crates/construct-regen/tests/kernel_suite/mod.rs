@@ -3873,6 +3873,478 @@ pub fn a_curtain_wall_is_its_panels_and_mullions<E: Engine + Send + 'static>(mak
     );
 }
 
+/// Mullions made from the document's profiles are their sections swept along them (job 14.1c):
+/// in a 3 m by 2 m curtain wall of 1.5 m columns and 1 m rows, its interior vertical mullions a
+/// tee 60 by 120 mm (a 10 mm flange, an 8 mm web: 1480 mm2) and its interior horizontal ones a
+/// hollow box 60 by 100 mm with 5 mm walls (1500 mm2), every part is one closed solid holding
+/// exactly its section times its length: the tee in two pieces 1 m long, swept up and running
+/// through; the box in two pieces 1496 mm long, each stopping at the tee's web (its flange stands
+/// beyond the box's depth), swept along the wall with its hole through them; the four panels
+/// between, 1496 by 970 mm, to the tee's web and the box's faces. Its bounds are the stand-in's,
+/// its faces the wall's six roles, its names as `construct_regen::kernel::names` gives them. Only
+/// an engine that extrudes any polygon, with holes and along any direction, runs this case.
+pub fn a_profiled_mullion_is_its_section_swept<E: Engine + Send + 'static>(make: impl Fn() -> E) {
+    let k = kernel(make());
+    let q0 = |mm: i64| format!("length:q0:{}", mm * 6400);
+    let layout = |mm: i64| {
+        format!(
+            r#"{{"layout":"spacing","spacing":"{}","justify":"start"}}"#,
+            q0(mm)
+        )
+    };
+    let slot = |profile: &str| {
+        format!(
+            r#"{{"shape":"profile","profile":"{profile}","offset":"{}","material":"timber-douglas-fir"}}"#,
+            q0(0)
+        )
+    };
+    let spec = format!(
+        r#"{{"version":3,"vertical":{},"horizontal":{},"panel":{{"kind":"glazed","thickness":"{}","offset":"{}","material":"glass-plate"}},"mullions":{{"interior-vertical":{},"interior-horizontal":{},"border-vertical":null,"border-horizontal":null}},"crossing":"vertical"}}"#,
+        layout(1500),
+        layout(1000),
+        q0(24),
+        q0(0),
+        slot("tee-60"),
+        slot("box-60")
+    );
+    let tee = format!(
+        r#"{{"version":1,"profile":{{"shape":"tee","width":"{}","depth":"{}","flange":"{}","web":"{}"}}}}"#,
+        q0(60),
+        q0(120),
+        q0(10),
+        q0(8)
+    );
+    let hollow = format!(
+        r#"{{"version":1,"profile":{{"shape":"box","width":"{}","depth":"{}","wall":"{}"}}}}"#,
+        q0(60),
+        q0(100),
+        q0(5)
+    );
+    let mut wall = curtain([3000, 0], 2000, &spec, None);
+    wall.args.insert(
+        "profiles".to_owned(),
+        json!({ "box-60": hollow, "tee-60": tee }),
+    );
+    let b = built(&k, &wall);
+    let parts = &b.displays[0].parts;
+    let mut found: Vec<(String, String, i128)> = (0..parts.len())
+        .map(|at| {
+            (
+                parts[at].function.clone(),
+                parts[at].material.clone(),
+                closed_mesh_six_volume(&part_mesh(&b.displays[0], at)),
+            )
+        })
+        .collect();
+    found.sort();
+    let mut expected = Vec::new();
+    for _ in 0..4 {
+        expected.push(("panel.glazed", "glass-plate", 1496 * 970 * 24));
+    }
+    for _ in 0..2 {
+        expected.push(("mullion", "timber-douglas-fir", 1480 * 1000));
+        expected.push(("mullion", "timber-douglas-fir", 1500 * 1496));
+    }
+    let mut expected: Vec<(String, String, i128)> = expected
+        .into_iter()
+        .map(|(f, m, v)| (f.to_owned(), m.to_owned(), 6 * v))
+        .collect();
+    expected.sort();
+    assert_eq!(found, expected);
+    assert_eq!(b.bounds.min, [0, -60, 0]);
+    assert_eq!(b.bounds.max, [3000, 60, 2000]);
+    assert_eq!(
+        b.bounds,
+        construct_regen::geometry().build(&wall).unwrap().bounds
+    );
+    let roles: BTreeSet<String> = by_role(&b).into_keys().collect();
+    let six: BTreeSet<String> = WALL_ROLES.iter().map(|r| (*r).to_owned()).collect();
+    assert_eq!(roles, six);
+    assert_eq!(construct_regen::kernel::names(&wall).unwrap(), b.names);
+    // The body lists what each solid asked of the engine: the box's two pieces with its hole,
+    // swept along the wall; the tee's two swept up; the panels as boxes.
+    let body: Value = serde_json::from_slice(&b.body).unwrap();
+    let solids = body["solids"].as_array().unwrap();
+    assert_eq!(solids.len(), 8);
+    let holed: Vec<&Value> = solids.iter().filter(|s| s.get("holes").is_some()).collect();
+    assert_eq!(holed.len(), 2);
+    for s in &holed {
+        assert_eq!(s["holes"].as_array().unwrap().len(), 1);
+        assert!(s["by"][0].as_i64().unwrap() > 0);
+        assert_eq!(
+            (s["by"][1].as_i64(), s["by"][2].as_i64()),
+            (Some(0), Some(0))
+        );
+    }
+    assert_eq!(
+        built(&k, &wall).body,
+        b.body,
+        "the same recipe, the same bytes"
+    );
+}
+
+/// A version 3 curtain wall type's grid and parts (construct-curtain's FORMAT.md): vertical lines
+/// every `vertical` mm from the start (0 for none), no horizontal lines, 24 mm glazing on the
+/// wall's line, and its interior and border vertical mullions made from the document's profiles
+/// `interior` and `border` (none where `None`), on the line, of timber.
+pub fn profiled_spec(vertical: i64, interior: Option<&str>, border: Option<&str>) -> String {
+    let mm = |v: i64| q0(v * 6400);
+    let layout = if vertical == 0 {
+        r#"{"layout":"none"}"#.to_owned()
+    } else {
+        format!(
+            r#"{{"layout":"spacing","spacing":"{}","justify":"start"}}"#,
+            mm(vertical)
+        )
+    };
+    let slot = |profile: Option<&str>| {
+        profile.map_or_else(
+            || "null".to_owned(),
+            |id| {
+                format!(
+                    r#"{{"shape":"profile","profile":"{id}","offset":"{}","material":"timber-douglas-fir"}}"#,
+                    mm(0)
+                )
+            },
+        )
+    };
+    format!(
+        r#"{{"version":3,"vertical":{layout},"horizontal":{{"layout":"none"}},"panel":{{"kind":"glazed","thickness":"{}","offset":"{}","material":"glass-plate"}},"mullions":{{"interior-vertical":{},"interior-horizontal":null,"border-vertical":{},"border-horizontal":null}},"crossing":"vertical"}}"#,
+        mm(24),
+        mm(0),
+        slot(interior),
+        slot(border)
+    )
+}
+
+/// A profile's stored text (construct-profiles' FORMAT.md): version 1 of `shape`, its JSON.
+pub fn profile_text(shape: &str) -> String {
+    format!(r#"{{"version":1,"profile":{shape}}}"#)
+}
+
+/// A corner angle 100 by 100 mm with 10 mm legs (1900 mm2), stored.
+pub fn corner_angle_100() -> String {
+    let mm = |v: i64| q0(v * 6400);
+    profile_text(&format!(
+        r#"{{"shape":"corner-angle","width":"{}","depth":"{}","thickness":"{}"}}"#,
+        mm(100),
+        mm(100),
+        mm(10)
+    ))
+}
+
+/// The distinct points of part `at` of `display`'s mesh.
+fn part_points(display: &construct_model::geometry::Display, at: usize) -> BTreeSet<[i64; 3]> {
+    let mesh = part_mesh(display, at);
+    mesh.indices
+        .iter()
+        .map(|&i| {
+            let i = usize::try_from(i).unwrap() * 3;
+            [
+                mesh.positions[i],
+                mesh.positions[i + 1],
+                mesh.positions[i + 2],
+            ]
+        })
+        .collect()
+}
+
+/// Each part of `b`'s finest display: its function and its closed mesh's six-volume, in order.
+fn part_volumes(b: &Built) -> Vec<(String, i128)> {
+    let display = &b.displays[0];
+    (0..display.parts.len())
+        .map(|at| {
+            (
+                display.parts[at].function.clone(),
+                closed_mesh_six_volume(&part_mesh(display, at)),
+            )
+        })
+        .collect()
+}
+
+/// `(function, mm3)` written as [`part_volumes`] gives it: six times the volume.
+fn six(list: &[(&str, i128)]) -> Vec<(String, i128)> {
+    list.iter().map(|&(f, v)| (f.to_owned(), 6 * v)).collect()
+}
+
+/// A round mullion is the 48-corner polygon its profile is drawn as, swept (job 14.1c, round 1):
+/// in a 3 m by 2 m curtain wall with a 60 mm round on its line at 1.5 m, the two panels end on
+/// the round's tangent planes at their line (1470 mm wide), each exactly its box; the round is
+/// one closed solid whose 96 points are its 48 corners at its foot and its top, each the nearest
+/// millimetre, the same points and the same volume as the stand-in draws (the engine swept the
+/// polygon the plan gives, corner for corner); the body asks for 48 corners.
+pub fn a_round_mullion_is_its_48_corner_polygon_swept<E: Engine + Send + 'static>(
+    make: impl Fn() -> E,
+) {
+    let k = kernel(make());
+    let round = profile_text(&format!(
+        r#"{{"shape":"circle","diameter":"{}"}}"#,
+        q0(60 * 6400)
+    ));
+    let mut wall = curtain(
+        [3000, 0],
+        2000,
+        &profiled_spec(1500, Some("round-60"), None),
+        None,
+    );
+    wall.args
+        .insert("profiles".to_owned(), json!({ "round-60": round }));
+    let b = built(&k, &wall);
+    let stand_in = construct_regen::geometry().build(&wall).unwrap();
+    let found = part_volumes(&b);
+    assert_eq!(
+        found[..2],
+        six(&[
+            ("panel.glazed", 1470 * 24 * 2000),
+            ("panel.glazed", 1470 * 24 * 2000)
+        ])
+    );
+    assert_eq!(found.len(), 3);
+    let (display, drawn) = (&b.displays[0], &stand_in.displays[0]);
+    assert_eq!(
+        (
+            display.parts[2].function.as_str(),
+            drawn.parts[2].function.as_str()
+        ),
+        ("mullion", "mullion")
+    );
+    assert_eq!(found[2].1, closed_mesh_six_volume(&part_mesh(drawn, 2)));
+    let points = part_points(display, 2);
+    assert_eq!(points.len(), 96);
+    assert_eq!(points, part_points(drawn, 2));
+    let body: Value = serde_json::from_slice(&b.body).unwrap();
+    let solids = body["solids"].as_array().unwrap();
+    assert_eq!(solids[2]["extrude"].as_array().unwrap().len(), 48);
+    assert_eq!(b.bounds, stand_in.bounds);
+}
+
+/// A person's own outline with corners on a straight line through their neighbours is swept
+/// without them (construct-profiles' FORMAT.md): a tee 60 by 100 mm drawn with ten corners, one
+/// halfway along its flange's edge and one on its web's side, is asked of the engine with its
+/// eight, and is one closed solid of exactly its area (1200 mm2 of flange and 1600 mm2 of web)
+/// times its 2 m; the panels either side end at its web, 1490 mm wide.
+pub fn an_own_outline_with_corners_on_a_line_is_swept<E: Engine + Send + 'static>(
+    make: impl Fn() -> E,
+) {
+    let k = kernel(make());
+    let corners: Vec<[String; 2]> = [
+        [-30, -50],
+        [0, -50],
+        [30, -50],
+        [30, -30],
+        [10, -30],
+        [10, 0],
+        [10, 50],
+        [-10, 50],
+        [-10, -30],
+        [-30, -30],
+    ]
+    .iter()
+    .map(|&[u, v]| [q0(u * 6400), q0(v * 6400)])
+    .collect();
+    let own = profile_text(&format!(
+        r#"{{"shape":"own","outline":{}}}"#,
+        serde_json::to_string(&corners).unwrap()
+    ));
+    let mut wall = curtain(
+        [3000, 0],
+        2000,
+        &profiled_spec(1500, Some("own-tee"), None),
+        None,
+    );
+    wall.args
+        .insert("profiles".to_owned(), json!({ "own-tee": own }));
+    let b = built(&k, &wall);
+    assert_eq!(
+        part_volumes(&b),
+        six(&[
+            ("panel.glazed", 1490 * 24 * 2000),
+            ("panel.glazed", 1490 * 24 * 2000),
+            ("mullion", 2800 * 2000),
+        ])
+    );
+    let body: Value = serde_json::from_slice(&b.body).unwrap();
+    let solids = body["solids"].as_array().unwrap();
+    assert_eq!(solids[2]["extrude"].as_array().unwrap().len(), 8);
+    assert_eq!(
+        b.bounds,
+        construct_regen::geometry().build(&wall).unwrap().bounds
+    );
+}
+
+/// A corner profile on the border at a curtain wall's start is mirrored (construct-curtain's
+/// FORMAT.md, version 3): in a 3 m by 2 m curtain wall bordered by a 100 by 100 mm corner angle
+/// with 10 mm legs, each border is one closed solid of exactly 1900 mm2 times 2 m, the one at the
+/// start exactly the one at the end mirrored about the wall's middle, point for point; the panel
+/// between ends at each upright leg, 2980 mm wide.
+pub fn a_mirrored_corner_profile_is_swept<E: Engine + Send + 'static>(make: impl Fn() -> E) {
+    let k = kernel(make());
+    let mut wall = curtain(
+        [3000, 0],
+        2000,
+        &profiled_spec(0, None, Some("corner-100")),
+        None,
+    );
+    wall.args.insert(
+        "profiles".to_owned(),
+        json!({ "corner-100": corner_angle_100() }),
+    );
+    let b = built(&k, &wall);
+    assert_eq!(
+        part_volumes(&b),
+        six(&[
+            ("panel.glazed", 2980 * 24 * 2000),
+            ("mullion", 1900 * 2000),
+            ("mullion", 1900 * 2000),
+        ])
+    );
+    let display = &b.displays[0];
+    let mirrored: BTreeSet<[i64; 3]> = part_points(display, 2)
+        .into_iter()
+        .map(|[x, y, z]| [3000 - x, y, z])
+        .collect();
+    assert_eq!(part_points(display, 1), mirrored);
+    assert!(part_points(display, 1).contains(&[0, -50, 0]));
+    assert_eq!(b.bounds.min, [0, -50, 0]);
+    assert_eq!(b.bounds.max, [3000, 50, 2000]);
+    assert_eq!(
+        b.bounds,
+        construct_regen::geometry().build(&wall).unwrap().bounds
+    );
+}
+
+/// An embedded curtain wall of mullions made from profiles is swept on its host's line: 4 m by
+/// 2.4 m, 1 m along a 6 m partition, a tee 60 by 120 mm on its line at 2 m and a corner angle on
+/// each border, seated as the regenerator seats it, stands from 1 to 5 m along x; each part is one
+/// closed solid of exactly its volume (the panels 1986 mm wide, between the corner angles' upright
+/// legs and the tee's web).
+pub fn an_embedded_curtain_wall_of_profiles_is_swept<E: Engine + Send + 'static>(
+    make: impl Fn() -> E,
+) {
+    let k = kernel(make());
+    let mm = |v: i64| q0(v * 6400);
+    let host = layered_wall([0, 0], [6000, 0], 3000, &PARTITION);
+    let spec = construct_curtain::CurtainSpec::from_text(&profiled_spec(
+        2000,
+        Some("tee-60"),
+        Some("corner-100"),
+    ))
+    .unwrap();
+    let own = construct_curtain::embedded_recipe(
+        construct_params::Length::from_mm(4000),
+        construct_params::Length::from_mm(2400),
+        &construct_curtain::Edits::new(),
+    )
+    .unwrap();
+    let mut cw = construct_curtain::filled(&own, &spec).unwrap();
+    let tee = profile_text(&format!(
+        r#"{{"shape":"tee","width":"{}","depth":"{}","flange":"{}","web":"{}"}}"#,
+        mm(60),
+        mm(120),
+        mm(10),
+        mm(8)
+    ));
+    cw.args.insert(
+        "profiles".to_owned(),
+        json!({ "corner-100": corner_angle_100(), "tee-60": tee }),
+    );
+    let (at, seated) = seat_on(&k.edition(), &host, ("CW-1", &cw), ("exterior", 1000, 0));
+    assert_eq!((at.x, at.y, at.z), (0, 0, 0));
+    let b = built(&k, &seated);
+    let mut found = part_volumes(&b);
+    found.sort();
+    let mut expected = six(&[
+        ("panel.glazed", 1986 * 24 * 2400),
+        ("panel.glazed", 1986 * 24 * 2400),
+        ("mullion", 1900 * 2400),
+        ("mullion", 1900 * 2400),
+        ("mullion", 1480 * 2400),
+    ]);
+    expected.sort();
+    assert_eq!(found, expected);
+    assert_eq!(b.bounds.min, [1000, -60, 0]);
+    assert_eq!(b.bounds.max, [5000, 60, 2400]);
+    assert_eq!(
+        b.bounds,
+        construct_regen::geometry().build(&seated).unwrap().bounds
+    );
+}
+
+/// Two curtain walls that meet square are one corner member between them, swept (job 14.1c,
+/// round 1; construct-curtain's FORMAT.md, "Corners"): walls 3 m high from the origin 6 m along x
+/// and from there 4 m along y, each bordered by a 100 by 100 mm corner angle with 10 mm legs and
+/// cornered by construct-curtain's rule. The first, whose end meets the second's start, builds the
+/// member: one closed solid of exactly 1900 mm2 times 3 m whose twelve points are the angle's six
+/// corners hugging the corner's outside faces (x 6050, y -50), at its foot and its top. The second
+/// builds no border at that end. Each glass is one closed solid ending on the mitre at its inner
+/// face, the first's at 5988 mm along x and the second's from 12 mm along y, so the two touch.
+pub fn a_curtain_corner_is_one_member_swept<E: Engine + Send + 'static>(make: impl Fn() -> E) {
+    let k = kernel(make());
+    let spec = profiled_spec(0, None, Some("corner-100"));
+    let mut first = curtain([6000, 0], 3000, &spec, None);
+    let mut second = curtain([6000, 4000], 3000, &spec, None);
+    second
+        .args
+        .insert("start".to_owned(), json!([q0(6000 * 6400), q0(0)]));
+    for wall in [&mut first, &mut second] {
+        wall.args.insert(
+            "profiles".to_owned(),
+            json!({ "corner-100": corner_angle_100() }),
+        );
+    }
+    let meeting = |id, recipe| construct_curtain::Meeting {
+        id,
+        recipe,
+        base: construct_params::Length::from_steps(0),
+    };
+    let (a, _) =
+        construct_curtain::with_corners(&meeting("CW-A", &first), &[meeting("CW-B", &second)])
+            .unwrap();
+    let (b, _) =
+        construct_curtain::with_corners(&meeting("CW-B", &second), &[meeting("CW-A", &first)])
+            .unwrap();
+    let (built_a, built_b) = (built(&k, &a), built(&k, &b));
+    assert_eq!(
+        part_volumes(&built_a),
+        six(&[
+            ("panel.glazed", 5978 * 24 * 3000),
+            ("mullion", 1900 * 3000),
+            ("mullion", 1900 * 3000),
+        ])
+    );
+    assert_eq!(
+        part_volumes(&built_b),
+        six(&[("panel.glazed", 3978 * 24 * 3000), ("mullion", 1900 * 3000),])
+    );
+    let outline = [
+        [6050, -50],
+        [6050, 50],
+        [6040, 50],
+        [6040, -40],
+        [5950, -40],
+        [5950, -50],
+    ];
+    let member: BTreeSet<[i64; 3]> = [0, 3000]
+        .iter()
+        .flat_map(|&z| outline.map(|[x, y]| [x, y, z]))
+        .collect();
+    assert_eq!(part_points(&built_a.displays[0], 2), member);
+    assert_eq!(built_a.bounds.min, [0, -50, 0]);
+    assert_eq!(built_a.bounds.max, [6050, 50, 3000]);
+    assert_eq!(built_b.bounds.min, [5950, 12, 0]);
+    assert_eq!(built_b.bounds.max, [6050, 4000, 3000]);
+    let glass_a = part_points(&built_a.displays[0], 0);
+    let glass_b = part_points(&built_b.displays[0], 0);
+    assert!(glass_a.contains(&[5988, 12, 0]));
+    assert!(glass_b.contains(&[5988, 12, 0]));
+    for (wall, built) in [(&a, &built_a), (&b, &built_b)] {
+        assert_eq!(
+            built.bounds,
+            construct_regen::geometry().build(wall).unwrap().bounds
+        );
+    }
+}
+
 /// A door panel is its family's solids, sized to its panel: in a 6 m by 3 m curtain wall of 1 m
 /// columns with a horizontal line added at 2.1 m and no mullions, the library's single-swing door
 /// in the cell from 1 m along stands inside that cell (1 to 2 m along), drawn as parts named for

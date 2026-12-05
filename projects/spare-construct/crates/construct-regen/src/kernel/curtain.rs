@@ -7,9 +7,11 @@
 //! What it builds:
 //!
 //! - A solid for each panel with a slab and each mullion: the parallelogram the plan gives it,
-//!   corners on the grid by the plan's one rounding rule, extruded from its foot by its height.
-//!   No two overlap and every meeting is face to face (construct-curtain's layout), so the solids
-//!   are kept apart, never united. Each knows its part (`panel.glazed`, `panel.solid`, `mullion`)
+//!   corners on the grid by the plan's one rounding rule, extruded from its foot by its height; a
+//!   mullion made from one of the document's profiles (job 14.1c) is its cross-section, holes and
+//!   all, extruded along it as the plan sweeps it, the body's bytes listing its holes.
+//!   No two overlap and every meeting touches (construct-curtain's layout: a panel or a stopped
+//!   mullion ends at a profiled mullion's material), so the solids are kept apart, never united. Each knows its part (`panel.glazed`, `panel.solid`, `mullion`)
 //!   and its material: the body's bytes list them, and each display lists the triangles of each as
 //!   a part ([`Part`]), so a page colours glass, panels and mullions by material.
 //! - A door panel: its family recipe from the builder's [`FamilySource`], its type's values with
@@ -34,7 +36,7 @@ use super::{
     KernelSolid, LayerSolid, NamedFace, Units, WALL_ROLES, as_steps, carrier, fault, from_engine,
     name, op_id,
 };
-use crate::curtain_plan::{CurtainPlan, DOOR_HEIGHT, DOOR_WIDTH, PlanDoor};
+use crate::curtain_plan::{CurtainPlan, DOOR_HEIGHT, DOOR_WIDTH, PlanDoor, PlanSolid};
 use crate::families::{self, FamilySource, Instance};
 use construct_families::{Key, Limits, evaluate_turned};
 use construct_model::geometry::{
@@ -61,7 +63,49 @@ struct AskedSolid {
     function: String,
     material: String,
     extrude: Vec<[i64; 3]>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    holes: Vec<Vec<[i64; 3]>>,
     by: [i64; 3],
+}
+
+/// A solid of the plan as the engine extrudes it, in the engine's steps: a box's quadrilateral
+/// at its foot rising to its top, or a profiled mullion's cross-section swept along it.
+fn extrusion(solid: &PlanSolid, units: Units) -> Result<(Profile, [i64; 3]), GeometryError> {
+    let point = |[x, y, z]: [i64; 3]| {
+        P3::new(units.from_q0(x)?, units.from_q0(y)?, units.from_q0(z)?)
+            .map_err(|_| super::too_big())
+    };
+    if let Some(swept) = &solid.swept {
+        let ring = |r: &[[i64; 3]]| r.iter().map(|&p| point(p)).collect::<Result<Vec<_>, _>>();
+        let [bx, by, bz] = swept.by;
+        return Ok((
+            Profile {
+                outer: ring(&swept.outer)?,
+                holes: swept
+                    .holes
+                    .iter()
+                    .map(|h| ring(h))
+                    .collect::<Result<_, _>>()?,
+            },
+            [units.from_q0(bx)?, units.from_q0(by)?, units.from_q0(bz)?],
+        ));
+    }
+    let [z0, z1] = solid.z;
+    let mut corners = Vec::with_capacity(4);
+    for &[x, y] in &solid.corners {
+        corners.push(point([x, y, z0])?);
+    }
+    let rise = units
+        .from_q0(z1)?
+        .checked_sub(units.from_q0(z0)?)
+        .ok_or_else(super::too_big)?;
+    Ok((
+        Profile {
+            outer: corners,
+            holes: Vec::new(),
+        },
+        [0, 0, rise],
+    ))
 }
 
 /// One door panel as it was asked for: its family, type and size, where it stands and its turn.
@@ -193,25 +237,15 @@ pub(super) fn build<E: Engine>(
     let mut parts = Vec::new();
     let (mut reach, mut rounded): (Extent, bool) = (None, false);
     for solid in &plan.solids {
-        let [z0, z1] = [units.from_q0(solid.z[0])?, units.from_q0(solid.z[1])?];
-        let mut corners = Vec::with_capacity(4);
-        for &[x, y] in &solid.corners {
-            corners.push(
-                P3::new(units.from_q0(x)?, units.from_q0(y)?, z0).map_err(|_| super::too_big())?,
-            );
-        }
-        let by = [0, 0, z1.checked_sub(z0).ok_or_else(super::too_big)?];
+        let (profile, by) = extrusion(solid, units)?;
         asked.solids.push(AskedSolid {
             key: solid.key.clone(),
             function: solid.function.to_owned(),
             material: solid.material.clone(),
-            extrude: as_steps(&corners),
+            extrude: as_steps(&profile.outer),
+            holes: profile.holes.iter().map(|h| as_steps(h)).collect(),
             by,
         });
-        let profile = Profile {
-            outer: corners,
-            holes: Vec::new(),
-        };
         let named = |e| {
             let e = from_engine(e);
             fault(
@@ -316,9 +350,84 @@ pub(super) fn build<E: Engine>(
     })
 }
 
+/// The planes of a swept solid's faces, each named: `base` where its sweep starts (facing back
+/// along it), `top` where it ends, and `side.<k>` for each edge of its outline and then of its
+/// holes in order, facing out of the solid (each ring turns anticlockwise seen from where the
+/// sweep points, each hole the other way).
+fn swept_faces(
+    profile: &Profile,
+    by: [i64; 3],
+    named: &dyn Fn(&str) -> Result<FaceName, GeometryError>,
+) -> Result<Vec<NamedFace>, GeometryError> {
+    let wide = |p: &P3| [p.x.get(), p.y.get(), p.z.get()].map(i128::from);
+    let b = by.map(i128::from);
+    let dot = |n: [i128; 3], p: [i128; 3]| -> Result<i128, GeometryError> {
+        n.iter()
+            .zip(p)
+            .try_fold(0_i128, |sum, (a, c)| {
+                a.checked_mul(c).and_then(|t| sum.checked_add(t))
+            })
+            .ok_or_else(super::too_big)
+    };
+    let first = profile
+        .outer
+        .first()
+        .map(wide)
+        .ok_or_else(|| fault("EmptyShape", "a swept mullion with no outline"))?;
+    let back = b.map(i128::saturating_neg);
+    let mut faces = vec![
+        NamedFace {
+            plane: carrier(back, dot(back, first)?)?,
+            name: named("base")?,
+        },
+        NamedFace {
+            plane: carrier(
+                b,
+                dot(b, first)?
+                    .checked_add(dot(b, b)?)
+                    .ok_or_else(super::too_big)?,
+            )?,
+            name: named("top")?,
+        },
+    ];
+    let mut k = 0_usize;
+    for ring in std::iter::once(&profile.outer).chain(&profile.holes) {
+        for (at, from) in ring.iter().enumerate() {
+            let next = at
+                .checked_add(1)
+                .and_then(|n| n.checked_rem(ring.len()))
+                .unwrap_or(0);
+            let to = ring.get(next).ok_or_else(super::too_big)?;
+            let [ex, ey, ez] = {
+                let [fx, fy, fz] = wide(from);
+                let [tx, ty, tz] = wide(to);
+                [
+                    tx.saturating_sub(fx),
+                    ty.saturating_sub(fy),
+                    tz.saturating_sub(fz),
+                ]
+            };
+            let [bx, by_, bz] = b;
+            let normal = [
+                ey.saturating_mul(bz).saturating_sub(ez.saturating_mul(by_)),
+                ez.saturating_mul(bx).saturating_sub(ex.saturating_mul(bz)),
+                ex.saturating_mul(by_).saturating_sub(ey.saturating_mul(bx)),
+            ];
+            faces.push(NamedFace {
+                plane: carrier(normal, dot(normal, wide(from))?)?,
+                name: named(&format!("side.{k}"))?,
+            });
+            k = k.saturating_add(1);
+        }
+    }
+    Ok(faces)
+}
+
 /// The solids of a curtain wall for a drawing to cut: one for each glazed or solid panel and each
 /// mullion, each with its material and the plane of each of its six faces, named by its key
-/// (`<key>.base`, `<key>.top` and `<key>.side.<k>`, `k` the corner the side starts at). A door
+/// (`<key>.base`, `<key>.top` and `<key>.side.<k>`, `k` the corner the side starts at); a
+/// profiled mullion's caps are `base` and `top` (where its sweep starts and ends) and its sides
+/// `side.<k>` round its outline, then round each hole, in order ([`swept_faces`]). A door
 /// panel's family is not among them: the engine seam has no move, so its solids cannot be put
 /// where its panel stands (the interim register's curtain wall row), and its cell is empty in the
 /// cut. A wall's own openings are not cut in them.
@@ -335,32 +444,31 @@ pub(super) fn solids<E: Engine>(
     let op = op_id(recipe)?;
     let mut found = Vec::with_capacity(plan.solids.len());
     for solid in &plan.solids {
+        let (profile, by) = extrusion(solid, units)?;
+        let made = engine.extrude(&profile, by).map_err(|e| {
+            let e = from_engine(e);
+            fault(
+                &e.code,
+                format!("{} {}: {}", solid.function, solid.key, e.message),
+            )
+        })?;
+        let named = |role: &str| name(op, &format!("{}.{role}", solid.key));
+        if solid.swept.is_some() {
+            found.push(LayerSolid {
+                function: solid.function.to_owned(),
+                material: Some(solid.material.clone()),
+                solid: KernelSolid {
+                    solid: made,
+                    faces: swept_faces(&profile, by, &named)?,
+                },
+            });
+            continue;
+        }
         let [z0, z1] = [units.from_q0(solid.z[0])?, units.from_q0(solid.z[1])?];
-        let rise = z1.checked_sub(z0).ok_or_else(super::too_big)?;
         let mut steps = Vec::with_capacity(4);
         for &[x, y] in &solid.corners {
             steps.push([units.from_q0(x)?, units.from_q0(y)?]);
         }
-        let mut outer = Vec::with_capacity(4);
-        for &[x, y] in &steps {
-            outer.push(P3::new(x, y, z0).map_err(|_| super::too_big())?);
-        }
-        let made = engine
-            .extrude(
-                &Profile {
-                    outer,
-                    holes: Vec::new(),
-                },
-                [0, 0, rise],
-            )
-            .map_err(|e| {
-                let e = from_engine(e);
-                fault(
-                    &e.code,
-                    format!("{} {}: {}", solid.function, solid.key, e.message),
-                )
-            })?;
-        let named = |role: &str| name(op, &format!("{}.{role}", solid.key));
         let mut faces = vec![
             NamedFace {
                 plane: carrier(

@@ -12589,9 +12589,20 @@ await la.context().close();
 // record: that older load, its shape built, is then dropped, not put over his move (core/shapes.js,
 // loadPiece: a load a later change has overtaken). What he holds is read once his page applies no
 // entry (`spare.applying`): every load of the wall has ended, built or dropped.
-const laBenListing = ben.waitForResponse((response) => response.url().includes('/models/arch-model/area?level=1&'), { timeout: 15000 });
+// He draws only once his page has the listing in hand, not just on its way in: a page that reads a
+// listing from before the log's head (regeneration behind it) asks the server for the log since
+// then (core/shapes.js, loadPieces; core/channel.js, watchSince), and the server sends again every
+// entry since then it has sent. Asked after the draw, that would bring the draw's entry a second
+// time, and his page, its first load of the wall held at its filling, would load the drawn wall
+// again: that load's filling, not his move's, would be the second let through, and his move's held
+// (issue #1522). A read is in `spare.asking` once his page has it, and by then it has asked.
+const laBenListed = await ben.evaluate(() => window.spare.asking.filter((a) => a.path.startsWith('arch-model/area?level=1&')).length);
 for (const page of [anna, ben]) await page.click('#browser [data-act="view"][data-a="l1"]');
-await laBenListing;
+await ben.waitForFunction(
+  (n) => window.spare.asking.filter((a) => a.path.startsWith('arch-model/area?level=1&')).length > n,
+  laBenListed,
+  { timeout: 15000 },
+);
 const laBenFill = await laHold(ben, '**/models/arch-model/filled/LA-W');
 try {
   await ben.evaluate(() =>
