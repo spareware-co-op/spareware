@@ -26,7 +26,8 @@ import { typedPoint } from './detail.js';
 
 // what: what the string measures; openings, meeting, measure, grids: the options the command takes
 // for it; picks: the walls (or the one grid line) picked so far, each with where it was clicked;
-// made: the last string the server took, whose note the palette shows.
+// made: the last string the server took, whose note the palette shows until the picks change or the
+// tool is put down.
 const AD = { what: 'openings', openings: 'centres', meeting: 'faces', measure: 'faces', grids: false, picks: [], made: null };
 C.autoDimensions = AD; // the browser test reads this
 
@@ -44,8 +45,10 @@ const grids = () => AD.what === 'grid';
 /** Whether a string this tool asked for still waits on the server's answer (core/problems.js holds each edit a tool sends until it is answered). */
 const asking = () => [...C.asked.values()].some((ask) => ask.where === 'auto-dim');
 
-function forget() {
+/** The picks go, and with them the note on the last string made: it is said of what was picked. */
+function letGo() {
   AD.picks = [];
+  AD.made = null;
 }
 
 /** A click in the plan with the tool in hand: a wall or a grid line is picked (again: let go), an empty place sends the string through it. */
@@ -67,6 +70,7 @@ function autoClick(at, event) {
     if (known >= 0) AD.picks.splice(known, 1);
     else if (grids()) AD.picks = [{ ...hit, at: [at.x, at.y] }];
     else AD.picks.push({ ...hit, at: [at.x, at.y] });
+    AD.made = null;
   } else if (datum || element) {
     // Anything else pressed picks nothing, so nothing is sent for it: the words say why.
     const id = element?.dataset.id;
@@ -116,7 +120,7 @@ function hostWall(id) {
 /** What the tool has picked, numbered where each was clicked; the plan's drawing calls this. */
 function picksSvg(s) {
   if (S.tool !== 'auto-dim') {
-    if (AD.picks.length) AD.picks = [];
+    if (AD.picks.length || AD.made) letGo();
     return '';
   }
   return AD.picks
@@ -178,7 +182,7 @@ CHG.autodimoption = (select) => {
   const key = select.dataset.a;
   const was = AD.what;
   AD[key] = select.value;
-  if (key === 'what' && grids() !== (was === 'grid')) AD.picks = [];
+  if (key === 'what' && grids() !== (was === 'grid')) letGo();
   $('#hint').innerHTML = hint();
   refreshSide();
   queueDraw();
@@ -187,14 +191,14 @@ CHG.autodimgrids = (box) => {
   AD.grids = box.checked;
 };
 ACT.autodimclear = () => {
-  AD.picks = [];
+  letGo();
   $('#hint').innerHTML = hint();
   refreshSide();
   queueDraw();
 };
 document.addEventListener('keydown', (event) => {
-  if (event.key !== 'Escape' || !AD.picks.length) return;
-  AD.picks = [];
+  if (event.key !== 'Escape' || (!AD.picks.length && !AD.made)) return;
+  letGo();
   queueDraw();
   refreshSide();
 });
@@ -212,6 +216,6 @@ register.ribbons({ id: 'auto-dimension-tool', order: 73, ribbon: (config) => aut
 register.hints({ id: 'auto-dimension', order: 21, hint: () => autoHint() });
 register.palettes({ id: 'auto-dimension', order: 91, palette: () => autoPalette() });
 register.layers({ id: 'auto-dimension', order: 41, over: (scale) => picksSvg(scale) });
-register.models({ id: 'auto-dimension', order: 71, forget: () => forget() });
+register.models({ id: 'auto-dimension', order: 71, forget: () => letGo() });
 
 export { AD };
