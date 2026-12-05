@@ -25,6 +25,12 @@
 //! generic commands are not a back door ([`generic_rules`]): a profile's record is not made,
 //! changed, moved nor deleted by `element.*` or `hosted.place`.
 //!
+//! For the page, without the log (job 14.1d, the page's profile editor): [`read_profiles`], the
+//! kinds of profile there are with their sizes, and a document's profiles, each with its shape as
+//! these commands take it and its outline to draw. It names no kind either: the kinds and their
+//! sizes are construct-profiles' own list, so a new kind is listed, made and changed on the page
+//! with nothing written here or there.
+//!
 //! Typed text is read with construct-params' metric display settings until a project keeps its
 //! own. Nothing here reads a clock or a random number.
 
@@ -34,15 +40,17 @@ use crate::cloud::hosting::HostingTool;
 use crate::cloud::tool::Tool;
 use construct_model::element::Element;
 use construct_model::geometry::Recipe;
+use construct_params::Length;
 use construct_profiles::{
-    Field, Holds, KIND, Profile, ProfileError, Shape, Size, fields, is_record, read_record, record,
+    Field, Holds, KIND, LEAST_SIZE, MOST_CORNERS, MOST_SIZE, Profile, ProfileError, Shape, Size,
+    fields, is_record, read_record, record, words,
 };
 use construct_regen::parameters as records;
 use kit_core::Id;
 use kit_ops::{Change, Edit};
 use kit_store::{Place, Reader, StoreError, Txn};
 use kit_sync::{Applied, Outcome, claims};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 
 /// Every command here.
@@ -329,6 +337,178 @@ async fn delete<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
     }))
 }
 
+/// The kinds of profile and a document's profiles, as the page lists them for its profile editor.
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub struct ProfilesView {
+    /// Every kind of profile, in construct-profiles' order, each with its sizes.
+    pub kinds: Vec<KindView>,
+    /// Every profile of the document, by name, then ID.
+    pub profiles: Vec<ProfileView>,
+    /// The least a size may be, and the least a part may measure across, as typed text.
+    pub least: String,
+    /// The most a size may be, and the most a profile's box may measure each way, as typed text.
+    pub most: String,
+    /// The most corners a person's own outline may have.
+    pub most_corners: usize,
+}
+
+/// One kind of profile: what `profile.create` and `profile.change` take for it.
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub struct KindView {
+    /// Its word, sent under `shape`.
+    pub shape: &'static str,
+    /// Its sizes, in the order it gives them.
+    pub sizes: Vec<SizeView>,
+}
+
+/// One size of a kind of profile.
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub struct SizeView {
+    /// Its name: the key it is sent under.
+    pub name: &'static str,
+    /// What it holds: `length` (typed text) or `corners` (a list of `[u, v]` pairs of typed
+    /// text).
+    pub holds: &'static str,
+}
+
+/// One profile of a document.
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub struct ProfileView {
+    /// Its ID.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// What was read of it; none for a record that does not read.
+    #[serde(flatten)]
+    pub read: Option<ReadView>,
+    /// Why its record does not read, in construct-profiles' words; none for one that does.
+    pub refusal: Option<String>,
+}
+
+/// What a profile's record holds, and what is worked out of it.
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub struct ReadView {
+    /// Its shape as `profile.create` and `profile.change` take it: its word under `shape`, then
+    /// each size as typed text that reads back exactly ([`shape_args`]).
+    pub shape: Json,
+    /// Whether it is drawn for a corner: it stands only where a member ends at one.
+    pub corner: bool,
+    /// Its box's width, along `u`, as typed text.
+    pub width: String,
+    /// Its box's depth, along `v`, as typed text.
+    pub depth: String,
+    /// Its outline in its own frame, in grid steps: the outer ring, anticlockwise, then each
+    /// hole, clockwise; each ring its corners `[u, v]` in order.
+    pub outline: Vec<Vec<[i64; 2]>>,
+}
+
+/// A length as typed text that reads back exactly.
+fn shown(l: Length) -> String {
+    l.to_string()
+}
+
+/// A profile's shape as `profile.create` and `profile.change` take it: its word under `shape`,
+/// then each of its sizes by its name, a length as typed text that reads back exactly and a ring
+/// of corners as `[u, v]` pairs of it. Sent back as it is, it makes the same profile.
+#[must_use]
+pub fn shape_args(shape: &Shape) -> Json {
+    let mut args = Map::new();
+    args.insert("shape".to_owned(), Json::from(shape.word()));
+    for (name, size) in shape.sizes() {
+        let value = match size {
+            Size::Length(l) => Json::from(shown(*l)),
+            Size::Corners(ring) => ring
+                .iter()
+                .map(|[u, v]| Json::from(vec![shown(*u), shown(*v)]))
+                .collect(),
+        };
+        args.insert(name.to_owned(), value);
+    }
+    Json::Object(args)
+}
+
+/// A ring of an outline, in grid steps.
+fn steps_of(ring: &[[Length; 2]]) -> Vec<[i64; 2]> {
+    ring.iter().map(|[u, v]| [u.steps(), v.steps()]).collect()
+}
+
+/// Every kind of profile construct-profiles lists, in its order, with its sizes.
+fn kinds_view() -> Vec<KindView> {
+    words()
+        .map(|word| KindView {
+            shape: word,
+            sizes: fields(word)
+                .unwrap_or_default()
+                .iter()
+                .map(|field| SizeView {
+                    name: field.name,
+                    holds: match field.holds {
+                        Holds::Length => "length",
+                        Holds::Corners => "corners",
+                    },
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+/// One profile's record as the page lists it: read strictly, as the builders read it, so what
+/// the page shows is what a member is made from; one that does not read keeps its ID and name and
+/// says why.
+fn profile_view(element: &Element) -> ProfileView {
+    let (read, refusal) = match read_record(element) {
+        Ok(profile) => {
+            let outline = profile.outline();
+            let rings = std::iter::once(outline.outer())
+                .chain(outline.holes().iter().map(Vec::as_slice))
+                .map(steps_of)
+                .collect();
+            let read = ReadView {
+                shape: shape_args(profile.shape()),
+                corner: profile.is_corner(),
+                width: shown(profile.width()),
+                depth: shown(profile.depth()),
+                outline: rings,
+            };
+            (Some(read), None)
+        }
+        Err(e) => (None, Some(why(e))),
+    };
+    ProfileView {
+        id: element.id.to_string(),
+        name: element.name.clone(),
+        read,
+        refusal,
+    }
+}
+
+/// The kinds of profile there are and the document's profiles as they are now, for the page's
+/// profile editor (job 14.1d).
+///
+/// # Errors
+///
+/// A [`StoreError`] when the store fails.
+pub async fn read_profiles<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    document: &Id,
+) -> Result<ProfilesView, StoreError> {
+    let mut profiles: Vec<ProfileView> = records::read_document(reader, project, document)
+        .await?
+        .into_values()
+        .filter(|(_, record)| is_record(record))
+        .map(|(_, record)| profile_view(&record))
+        .collect();
+    profiles.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
+    Ok(ProfilesView {
+        kinds: kinds_view(),
+        profiles,
+        least: shown(LEAST_SIZE),
+        most: shown(MOST_SIZE),
+        most_corners: MOST_CORNERS,
+    })
+}
+
 /// The rules of the generic commands for a profile's record: it is made by `profile.create`,
 /// changed by `profile.change` and `profile.rename` and taken out by `profile.delete`, never by
 /// `element.create`, `hosted.place`, `element.set`, `element.move` nor `element.delete`. The inner
@@ -379,5 +559,66 @@ pub async fn generic_rules<T: Txn>(
             record.name
         ))),
         _ => Ok(Ok(())),
+    }
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    reason = "test code; the rules are for the crate's own code"
+)]
+mod tests {
+    use super::*;
+    use construct_profiles::SHAPE_KEY;
+
+    /// A profile's record that does not read is listed all the same, with its ID, its name and
+    /// why, in construct-profiles' words, and with nothing read of it: the page can show it and
+    /// take it out. One that reads says no refusal.
+    #[test]
+    fn a_record_that_does_not_read_is_listed_with_why() {
+        let (document, id) = (Id::parse("doc").unwrap(), Id::parse("p-1").unwrap());
+        let shape = Shape::of_lengths(
+            "rectangle",
+            &[
+                ("width", Length::from_mm(50)),
+                ("depth", Length::from_mm(150)),
+            ],
+        )
+        .unwrap();
+        let good = record(&document, &id, "Mullion", &Profile::new(shape).unwrap()).unwrap();
+        let read = profile_view(&good);
+        assert_eq!(read.refusal, None);
+        assert_eq!(read.read.unwrap().width, "50 mm");
+
+        let mut torn = good.clone();
+        torn.props.insert(SHAPE_KEY.to_owned(), "{}".to_owned());
+        let listed = profile_view(&torn);
+        assert_eq!(
+            (listed.id.as_str(), listed.name.as_str()),
+            ("p-1", "Mullion")
+        );
+        assert_eq!(listed.read, None);
+        let refusal = listed.refusal.clone().unwrap();
+        assert!(
+            refusal.contains("the profile record p-1"),
+            "it names the record: {refusal}"
+        );
+        // As it is sent: its ID, its name and why, and no shape, box or outline.
+        assert_eq!(
+            serde_json::to_value(&listed).unwrap(),
+            serde_json::json!({ "id": "p-1", "name": "Mullion", "refusal": refusal })
+        );
+
+        // A record moved off the origin is not as a profile's record is written.
+        let mut moved = good;
+        moved.level = 1;
+        let listed = profile_view(&moved);
+        assert_eq!(listed.read, None);
+        assert!(
+            listed
+                .refusal
+                .unwrap()
+                .contains("it is not as it is written")
+        );
     }
 }
