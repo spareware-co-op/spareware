@@ -10,7 +10,10 @@
 //! `{"interval":<length>,"major":<count>}`), [`LONGEST_ARG`] when it is set (the longest side a
 //! triangle of its ground may have: a longer one is not ground, so the ground's edge follows an
 //! irregular survey instead of its points' convex hull; note CON-A17-F1-P4), and [`LOW_ARG`] (its
-//! lowest elevation, which with the thickness sets the flat bottom under every tile) ([`Base`]). A site is tied to no level: its
+//! lowest elevation, which with the thickness sets the flat bottom under every tile) ([`Base`]),
+//! and [`SUBDIVIDED_ARG`], `true`, while it has a sub-division ([`crate::subdivision`]: then each
+//! tile reads the lists of the blocks under it; a mark, never a count, so a second sub-division
+//! builds no tile again). A site is tied to no level: its
 //! points' elevations are from the project's zero, so moving a level never moves it.
 //!
 //! **Its outline** ([`outline_record`]): kind [`OUTLINE_KIND`], ID `<site>.o`, op [`OUTLINE_OP`],
@@ -42,7 +45,8 @@
 //! the cell and nothing else, so a tile's record changes only when the tile comes or goes.
 //!
 //! **Filled** ([`fill`]): what the builder takes for a tile is worked from the site's record and
-//! the blocks, points, and where it needs them the outline and the summary, near the tile
+//! the blocks, points, and where it needs them the outline, the summary and the sub-divisions
+//! with the blocks' lists of them, near the tile
 //! ([`mod@crate::tile`]), read as [`Fill::Need`] asks: [`FACES_ARG`] (each triangle as `[[x,y,z] x3]`
 //! in grid steps, in the surface's order), [`OUTLINE_ARG`] (the tile's outline) when the tile is
 //! one ring running anticlockwise, as every tile of a site with no longest side kept is, and
@@ -51,7 +55,9 @@
 //! square `[x0,y0,x1,y1]`: the faces may be several pieces, with holes, or none, and the builder
 //! works their edges out from them), [`BREAKS_ARG`] when breaklines cross the tile (each
 //! segment's part in the cell, `[[x,y],[x,y]]`, for the plan; the faces already follow them),
-//! [`BOTTOM_ARG`]
+//! [`REGIONS_ARG`] and [`GROUNDS_ARG`] when a sub-division holds a face (each face's place in the
+//! list of sub-divisions or `null` for the site's own ground, and that list, each
+//! `{"id":<ID>,"material":<ID>}`), [`BOTTOM_ARG`]
 //! (the site's flat bottom, its lowest point less its thickness, the same under every tile),
 //! [`MATERIAL_ARG`], [`CONTOURS_ARG`] (the site's contours in the cell, each
 //! `{"closed":<bool>,"elevation":<steps>,"major":<bool>,"points":[[x,y], ...]}`), and
@@ -68,13 +74,14 @@
 use crate::blocks::{Marks, site_marks};
 use crate::breaks::{Breaks, meets_square};
 use crate::cells::{
-    Block, Cell, LEAST_CELL, MOST_CELL, MOST_SITE_ID, block_id, cells_meeting, outline_id,
-    points_id, summary_id, tile_id,
+    Block, Cell, LEAST_CELL, MOST_CELL, MOST_SITE_ID, block_id, cells_meeting, index_id,
+    listing_id, outline_id, points_id, summary_id, tile_id,
 };
 use crate::contours::{ContourRule, checked_count};
 use crate::error::SiteError;
 use crate::hull::{self, area, plan};
 use crate::points::{ELEVATION_LIMIT, Points, SitePoint, place, read_length, write_length};
+use crate::subdivision::Subdivision;
 use crate::tile::{Known, Step, tile};
 use construct_categories::TOPOGRAPHY;
 use construct_materials::MaterialId;
@@ -145,6 +152,14 @@ pub const RINGS_ARG: &str = "rings";
 pub const SQUARE_ARG: &str = "square";
 /// The filled recipe's argument that lists the records it was worked from.
 pub const READS_ARG: &str = "reads";
+/// The site's argument, `true`, while it has a sub-division; absent otherwise.
+pub const SUBDIVIDED_ARG: &str = "subdivided";
+/// The filled recipe's argument that holds each face's sub-division, by its place in
+/// [`GROUNDS_ARG`], or `null` for the site's own ground, when a sub-division holds any.
+pub const REGIONS_ARG: &str = "regions";
+/// The filled recipe's argument that lists the sub-divisions the faces lie in, each
+/// `{"id":<ID>,"material":<ID>}`, by ID.
+pub const GROUNDS_ARG: &str = "grounds";
 
 /// The thickness a new site takes: 1 m under its lowest point.
 pub const DEFAULT_THICKNESS: Length = Length::from_mm(1000);
@@ -313,12 +328,14 @@ impl Site {
         (self.low, self.high)
     }
 
-    /// What every tile reads of it: its settings and its lowest elevation.
+    /// What every tile reads of it: its settings and its lowest elevation, with no sub-divided
+    /// mark (the site's own record keeps that, [`with_site`]).
     #[must_use]
     pub fn base(&self) -> Base {
         Base {
             settings: self.settings(),
             low: self.low,
+            subdivided: false,
         }
     }
 
@@ -393,6 +410,7 @@ impl Site {
 pub struct Base {
     settings: Settings,
     low: Length,
+    subdivided: bool,
 }
 
 impl Base {
@@ -421,9 +439,19 @@ impl Base {
                 "the lowest elevation is not within the limit".to_owned(),
             ));
         }
-        let base = Self { settings, low };
+        let base = Self {
+            settings,
+            low,
+            subdivided: false,
+        };
         base.bottom()?;
         Ok(base)
+    }
+
+    /// Whether the site has a sub-division ([`SUBDIVIDED_ARG`]).
+    #[must_use]
+    pub fn subdivided(&self) -> bool {
+        self.subdivided
     }
 
     /// Its settings.
@@ -490,7 +518,7 @@ fn cell_value(cell: Cell) -> Value {
 }
 
 /// A recipe of construct's of `op` at this crate's version.
-fn recipe_of(op: &str, args: BTreeMap<String, Value>) -> Recipe {
+pub(crate) fn recipe_of(op: &str, args: BTreeMap<String, Value>) -> Recipe {
     let mut recipe = Recipe::construct(op, args);
     recipe.op_version = OP_VERSION;
     recipe
@@ -502,7 +530,7 @@ fn is_op(recipe: &Recipe, op: &str) -> bool {
 }
 
 /// A recipe's argument, or why not.
-fn arg<'a>(recipe: &'a Recipe, key: &str) -> Result<&'a Value, SiteError> {
+pub(crate) fn arg<'a>(recipe: &'a Recipe, key: &str) -> Result<&'a Value, SiteError> {
     recipe
         .args
         .get(key)
@@ -510,7 +538,7 @@ fn arg<'a>(recipe: &'a Recipe, key: &str) -> Result<&'a Value, SiteError> {
 }
 
 /// Refuses a recipe of another op or version.
-fn of_op(recipe: &Recipe, op: &str) -> Result<(), SiteError> {
+pub(crate) fn of_op(recipe: &Recipe, op: &str) -> Result<(), SiteError> {
     if !is_op(recipe, op) || recipe.op_version != OP_VERSION {
         return Err(SiteError::Malformed(format!(
             "a {} recipe of version {} is not a {op} recipe of version {OP_VERSION}",
@@ -529,7 +557,7 @@ fn length_of(value: &Value, what: &str) -> Result<Length, SiteError> {
 }
 
 /// A cell `[i, j]`, or why not.
-fn cell_of(value: &Value) -> Result<Cell, SiteError> {
+pub(crate) fn cell_of(value: &Value) -> Result<Cell, SiteError> {
     let bad = || SiteError::Malformed("its cell is not [i, j]".to_owned());
     let pair = value.as_array().filter(|l| l.len() == 2).ok_or_else(bad)?;
     match (
@@ -542,7 +570,7 @@ fn cell_of(value: &Value) -> Result<Cell, SiteError> {
 }
 
 /// A site ID, or why not.
-fn id_of(value: &Value) -> Result<Id, SiteError> {
+pub(crate) fn id_of(value: &Value) -> Result<Id, SiteError> {
     value
         .as_str()
         .and_then(|text| Id::parse(text).ok())
@@ -551,7 +579,7 @@ fn id_of(value: &Value) -> Result<Id, SiteError> {
 
 /// Refuses a recipe that is not in its one spelling: what it was read as, written again, is not
 /// the recipe.
-fn one_spelling(read: &Recipe, recipe: &Recipe, what: &str) -> Result<(), SiteError> {
+pub(crate) fn one_spelling(read: &Recipe, recipe: &Recipe, what: &str) -> Result<(), SiteError> {
     if read != recipe {
         return Err(SiteError::Malformed(format!(
             "the {what} recipe is not in its one spelling"
@@ -587,6 +615,9 @@ fn base_recipe(base: &Base) -> Recipe {
         args.insert(LONGEST_ARG.to_owned(), length_value(longest));
     }
     args.insert(LOW_ARG.to_owned(), length_value(base.low));
+    if base.subdivided {
+        args.insert(SUBDIVIDED_ARG.to_owned(), Value::Bool(true));
+    }
     recipe_of(SITE_OP, args)
 }
 
@@ -612,7 +643,16 @@ pub fn base_of(recipe: &Recipe) -> Result<Base, SiteError> {
         .and_then(Value::as_u64)
         .and_then(|n| u32::try_from(n).ok())
         .ok_or_else(|| SiteError::Malformed("its major contour count is not a count".to_owned()))?;
-    let base = Base::new(
+    let subdivided = match recipe.args.get(SUBDIVIDED_ARG) {
+        None => false,
+        Some(Value::Bool(true)) => true,
+        Some(_) => {
+            return Err(SiteError::Malformed(
+                "its sub-divided mark is not `true`".to_owned(),
+            ));
+        }
+    };
+    let mut base = Base::new(
         Settings {
             cell: length_of(arg(recipe, CELL_ARG)?, "cell size")?,
             thickness: length_of(arg(recipe, THICKNESS_ARG)?, "thickness")?,
@@ -626,6 +666,7 @@ pub fn base_of(recipe: &Recipe) -> Result<Base, SiteError> {
         },
         length_of(arg(recipe, LOW_ARG)?, "lowest elevation")?,
     )?;
+    base.subdivided = subdivided;
     one_spelling(&base_recipe(&base), recipe, "site's")?;
     Ok(base)
 }
@@ -780,7 +821,7 @@ pub fn site_of_records(
 }
 
 /// Refuses a record not of `kind`.
-fn kind_is(record: &Element, kind: &str) -> Result<(), SiteError> {
+pub(crate) fn kind_is(record: &Element, kind: &str) -> Result<(), SiteError> {
     if record.kind != kind {
         return Err(SiteError::NotASite(format!(
             "{} is a {}",
@@ -822,7 +863,7 @@ pub fn is_site_part(record: &Element) -> bool {
 }
 
 /// A record on the origin, on no level, with no references.
-fn bare(id: &Id, document: &Id, kind: &str, name: &str, recipe: Recipe) -> Element {
+pub(crate) fn bare(id: &Id, document: &Id, kind: &str, name: &str, recipe: Recipe) -> Element {
     Element {
         id: id.clone(),
         document: document.clone(),
@@ -861,8 +902,8 @@ pub fn site_of_record(record: &Element) -> Result<Base, SiteError> {
     base_of(&record.recipe)
 }
 
-/// A site's own record with `site`'s settings and lowest elevation in place of its own: its recipe
-/// changes, nothing else.
+/// A site's own record with `site`'s settings and lowest elevation in place of its own, its
+/// sub-divided mark kept: its recipe changes, nothing else.
 ///
 /// # Errors
 /// [`SiteError::NotASite`] for a record of another kind.
@@ -873,7 +914,23 @@ pub fn with_site(mut record: Element, site: &Site) -> Result<Element, SiteError>
             record.name, record.kind
         )));
     }
+    let mark = record.recipe.args.get(SUBDIVIDED_ARG).cloned();
     record.recipe = site_recipe(site);
+    if let Some(mark) = mark {
+        record.recipe.args.insert(SUBDIVIDED_ARG.to_owned(), mark);
+    }
+    Ok(record)
+}
+
+/// A site's own record marked as having a sub-division, or not ([`SUBDIVIDED_ARG`]): its recipe
+/// changes, nothing else.
+///
+/// # Errors
+/// [`SiteError::NotASite`] for a record of another kind; any refusal of [`site_of_record`].
+pub fn with_subdivided(mut record: Element, subdivided: bool) -> Result<Element, SiteError> {
+    let mut base = site_of_record(&record)?;
+    base.subdivided = subdivided;
+    record.recipe = base_recipe(&base);
     Ok(record)
 }
 
@@ -1140,6 +1197,13 @@ pub struct Loaded {
     pub outline: Option<Vec<[i64; 3]>>,
     /// The blocks holding points, from the site's summary, once read.
     pub held: Option<BTreeSet<Block>>,
+    /// Each block read for its sub-divisions, with those it lists (none for a block with no
+    /// record).
+    pub index: BTreeMap<Block, BTreeSet<Id>>,
+    /// The blocks that list sub-divisions, from the site's listing, once read.
+    pub listed: Option<BTreeSet<Block>>,
+    /// Each sub-division read, by ID.
+    pub subdivisions: BTreeMap<Id, Subdivision>,
 }
 
 /// The records a tile asks for next, each by its ID.
@@ -1153,6 +1217,12 @@ pub struct Wants {
     pub outline: Option<Id>,
     /// The site's summary record.
     pub summary: Option<Id>,
+    /// Blocks' lists of sub-divisions (a missing record is a block that lists none).
+    pub index: BTreeMap<Block, Id>,
+    /// The site's listing of the blocks that list sub-divisions.
+    pub listing: Option<Id>,
+    /// Sub-divisions' records, by ID.
+    pub subdivisions: BTreeSet<Id>,
 }
 
 /// What [`fill`] gives: the filled recipe, or the records it needs next.
@@ -1192,6 +1262,10 @@ pub fn fill(
         blocks: &loaded.blocks,
         outline: loaded.outline.as_deref(),
         held: loaded.held.as_ref(),
+        subdivided: base.subdivided,
+        index: &loaded.index,
+        listed: loaded.listed.as_ref(),
+        subdivisions: &loaded.subdivisions,
     };
     let built = match tile(
         &known,
@@ -1200,22 +1274,7 @@ pub fn fill(
         &settings.contours,
         settings.longest,
     )? {
-        Step::Need(need) => {
-            let mut out = Wants::default();
-            for cell in need.cells {
-                out.points.insert(cell, part(points_id(site_id, cell))?);
-            }
-            for block in need.blocks {
-                out.blocks.insert(block, part(block_id(site_id, block))?);
-            }
-            if need.outline {
-                out.outline = Some(part(outline_id(site_id))?);
-            }
-            if need.summary {
-                out.summary = Some(part(summary_id(site_id))?);
-            }
-            return Ok(Fill::Need(out));
-        }
+        Step::Need(need) => return Ok(Fill::Need(wants_of(site_id, need)?)),
         Step::Built(built) => built,
     };
     let faces: Vec<Value> = built.faces.iter().map(|f| json!(f.corners)).collect();
@@ -1231,6 +1290,76 @@ pub fn fill(
             })
         })
         .collect();
+    let reads = reads_of(site_id, loaded)?;
+    let mut out = recipe.clone();
+    out.args = BTreeMap::new();
+    out.args.insert(FACES_ARG.to_owned(), Value::Array(faces));
+    if built.outline.is_empty() {
+        out.args.insert(RINGS_ARG.to_owned(), json!(built.rings));
+        out.args.insert(SQUARE_ARG.to_owned(), json!(built.square));
+    } else {
+        out.args
+            .insert(OUTLINE_ARG.to_owned(), json!(built.outline));
+    }
+    if !built.breaks.is_empty() {
+        out.args.insert(BREAKS_ARG.to_owned(), json!(built.breaks));
+    }
+    if !built.subdivisions.is_empty() {
+        out.args
+            .insert(REGIONS_ARG.to_owned(), json!(built.regions));
+        let grounds = built
+            .subdivisions
+            .iter()
+            .map(|sub| {
+                let held = loaded.subdivisions.get(sub).ok_or_else(|| {
+                    SiteError::Malformed(format!("the tile names {sub}, which it did not read"))
+                })?;
+                Ok(json!({ "id": sub.as_str(), "material": held.material().as_str() }))
+            })
+            .collect::<Result<Vec<Value>, SiteError>>()?;
+        out.args
+            .insert(GROUNDS_ARG.to_owned(), Value::Array(grounds));
+    }
+    out.args
+        .insert(BOTTOM_ARG.to_owned(), json!(base.bottom()?.steps()));
+    out.args.insert(
+        MATERIAL_ARG.to_owned(),
+        Value::String(settings.material.as_str().to_owned()),
+    );
+    out.args
+        .insert(CONTOURS_ARG.to_owned(), Value::Array(lines));
+    out.args.insert(READS_ARG.to_owned(), Value::Array(reads));
+    Ok(Fill::Built(out))
+}
+
+/// The IDs of the records `need` asks for, of the site `site_id`.
+fn wants_of(site_id: &Id, need: crate::tile::Need) -> Result<Wants, SiteError> {
+    let mut out = Wants::default();
+    for cell in need.cells {
+        out.points.insert(cell, part(points_id(site_id, cell))?);
+    }
+    for block in need.blocks {
+        out.blocks.insert(block, part(block_id(site_id, block))?);
+    }
+    if need.outline {
+        out.outline = Some(part(outline_id(site_id))?);
+    }
+    if need.summary {
+        out.summary = Some(part(summary_id(site_id))?);
+    }
+    for block in need.index {
+        out.index.insert(block, part(index_id(site_id, block))?);
+    }
+    if need.listing {
+        out.listing = Some(part(listing_id(site_id))?);
+    }
+    out.subdivisions = need.subdivisions;
+    Ok(out)
+}
+
+/// The IDs of every record a tile of the site `site_id` was filled from, `loaded`: its `reads`,
+/// the site's own record first.
+fn reads_of(site_id: &Id, loaded: &Loaded) -> Result<Vec<Value>, SiteError> {
     let id = |id: Option<Id>| -> Result<Value, SiteError> {
         Ok(Value::String(part(id)?.as_str().to_owned()))
     };
@@ -1247,29 +1376,16 @@ pub fn fill(
     for near in loaded.points.keys() {
         reads.push(id(points_id(site_id, *near))?);
     }
-    let mut out = recipe.clone();
-    out.args = BTreeMap::new();
-    out.args.insert(FACES_ARG.to_owned(), Value::Array(faces));
-    if built.outline.is_empty() {
-        out.args.insert(RINGS_ARG.to_owned(), json!(built.rings));
-        out.args.insert(SQUARE_ARG.to_owned(), json!(built.square));
-    } else {
-        out.args
-            .insert(OUTLINE_ARG.to_owned(), json!(built.outline));
+    if loaded.listed.is_some() {
+        reads.push(id(listing_id(site_id))?);
     }
-    if !built.breaks.is_empty() {
-        out.args.insert(BREAKS_ARG.to_owned(), json!(built.breaks));
+    for block in loaded.index.keys() {
+        reads.push(id(index_id(site_id, *block))?);
     }
-    out.args
-        .insert(BOTTOM_ARG.to_owned(), json!(base.bottom()?.steps()));
-    out.args.insert(
-        MATERIAL_ARG.to_owned(),
-        Value::String(settings.material.as_str().to_owned()),
-    );
-    out.args
-        .insert(CONTOURS_ARG.to_owned(), Value::Array(lines));
-    out.args.insert(READS_ARG.to_owned(), Value::Array(reads));
-    Ok(Fill::Built(out))
+    for sub in loaded.subdivisions.keys() {
+        reads.push(Value::String(sub.as_str().to_owned()));
+    }
+    Ok(reads)
 }
 
 /// The outline of a site's points once the point `p` is added at its place (or, where one stands

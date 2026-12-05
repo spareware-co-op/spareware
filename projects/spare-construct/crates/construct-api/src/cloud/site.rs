@@ -36,8 +36,10 @@
 //! | `site.point.delete` | `element`, `x`, `y` | The point there taken away, and the segments of breaklines ending at it |
 //! | `site.breaklines` | `element`, `lines` (each two or more `{"x":<length>,"y":<length>}`, the places of the site's points, at most [`MOST_SENT`] segments in all) | Each segment from one corner to the next kept as an edge of the ground's triangles, in the records of the cells its line meets (construct-site's `breaks`) |
 //! | `site.breaklines.delete` | `element`, `lines` (as `site.breaklines` sends them) | Each such segment taken away |
+//! | `site.subdivision` | `element`, `subdivision` (the sub-division's own ID), and for a new one `rings` (one or more, each three or more `{"x":<length>,"y":<length>}`) and `material`, with `name` (default the ID); for one there already any of those | The sub-division made, or drawn again: its record, the lists of the blocks it reaches, the site's listing of those blocks and the site's sub-divided mark |
+//! | `site.subdivision.delete` | `element`, `subdivision` | The sub-division taken away, and the lists, the listing and the mark with it |
 //! | `site.set` | `element` and any of `name`, `cell`, `thickness`, `material`, `interval`, `major`, `longest` (`""` for none) | Those changed; a new name or cell size rewrites every record of the site |
-//! | `site.delete` | `element` | Every record of the site taken away |
+//! | `site.delete` | `element` | Every record of the site taken away, its sub-divisions too |
 //!
 //! `points` is a list of `{"x":<length>,"y":<length>,"elevation":<length>}`, each length typed
 //! text (`6000`, `6 m`, `-450`), read with construct-params' metric units. A point is known by
@@ -57,6 +59,16 @@
 //! gives it to them; a point taken away takes them away. A cell only breaklines meet has a record
 //! with no points, and counts as holding points in its block and the summary, so a tile reads it.
 //!
+//! A sub-division (piece A135, construct-site's `subdivision`) is a path, a lawn or a bed drawn on
+//! a site's ground as an outline in plan, one or more rings (a ring inside another a hole), of its
+//! own material: the ground inside it is built of that material in the site's tiles. Its corners
+//! need not be points of the site, and the ground cuts it at the site's edge. Two sub-divisions of
+//! a site may share sides but no ground: one overlapping another is refused, naming the other. A
+//! command reads only the blocks the sub-division reaches (and reached), and the sub-divisions
+//! those list, so its work grows with the sub-division, not the site. The first sub-division marks
+//! the site's own record, so every tile is built again once; the last taken away clears the mark.
+//! An ID kept for the site's own records (`<site>.` and more) is refused as a sub-division's.
+//!
 //! The generic commands do not go behind these ([`generic_rules`]): `element.create` of any of a
 //! site's kinds or recipes; `element.move`, `element.set` and `element.delete` of any of a site's
 //! records; `level.tie` and `level.top` of one; and `modify.*` of a selection holding one are
@@ -73,13 +85,16 @@ use construct_params::{Length, Units};
 use construct_regen::parameters as records;
 use construct_site::{
     BLOCK_KIND, BLOCK_OP, Block, Breaks, Cell, Class, ContourRule, DEFAULT_CELL, DEFAULT_MATERIAL,
-    DEFAULT_THICKNESS, Mark, Marks, OUTLINE_KIND, OUTLINE_OP, POINTS_KIND, POINTS_OP, Point,
-    Points, SITE_KIND, SITE_OP, SUMMARY_KIND, SUMMARY_OP, Segment, Settings, Site, SiteError,
-    SitePoint, TILE_KIND, TILE_OP, block_id, block_record, cell_of_record, cell_record,
+    DEFAULT_THICKNESS, INDEX_KIND, INDEX_OP, LISTING_KIND, LISTING_OP, Mark, Marks, OUTLINE_KIND,
+    OUTLINE_OP, POINTS_KIND, POINTS_OP, Point, Points, SITE_KIND, SITE_OP, SUBDIVISION_KIND,
+    SUBDIVISION_OP, SUMMARY_KIND, SUMMARY_OP, Segment, Settings, Site, SiteError, SitePoint,
+    Subdivision, TILE_KIND, TILE_OP, block_id, block_record, cell_of_record, cell_record,
     cells_meeting, cells_of_segment, cells_of_triangle, check_breaks, check_point, edge_cells,
-    is_site, is_site_part, is_tile_recipe, line, marks_of, outline_hole, outline_id,
+    index_id, index_of, index_record, is_site, is_site_part, is_subdivision_part, is_tile_recipe,
+    line, listing_id, listing_of, listing_record, marks_of, outline_hole, outline_id,
     outline_record, outline_with, outline_without, place, points_id, segment, site_of_records,
-    site_record, summary_id, summary_record, tile_id, tile_record, with_site,
+    site_record, subdivision_of, subdivision_record, summary_id, summary_record, tile_id,
+    tile_record, with_site, with_subdivided,
 };
 use kit_core::Id;
 use kit_ops::{Change, Claim, ClaimChange, Edit};
@@ -89,13 +104,15 @@ use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Every command here.
-pub const COMMANDS: [&str; 8] = [
+pub const COMMANDS: [&str; 10] = [
     "site.create",
     "site.point",
     "site.points",
     "site.point.delete",
     "site.breaklines",
     "site.breaklines.delete",
+    "site.subdivision",
+    "site.subdivision.delete",
     "site.set",
     "site.delete",
 ];
@@ -165,6 +182,9 @@ struct Args {
     major: Option<u32>,
     longest: Option<String>,
     lines: Option<Vec<Vec<PlaceArgs>>>,
+    #[serde(default, with = "kit_ops::id::option")]
+    subdivision: Option<Id>,
+    rings: Option<Vec<Vec<PlaceArgs>>>,
 }
 
 /// The part of a person's row a claim needs.
@@ -317,7 +337,7 @@ impl<T: Txn> Run<'_, T> {
                 .args
                 .get(construct_site::SITE_ARG)
                 .and_then(serde_json::Value::as_str)
-                .filter(|_| is_site_part(&record));
+                .filter(|_| is_site_part(&record) || is_subdivision_part(&record));
             return Ok(Err(match site {
                 Some(site) => format!("{id} is part of the site {site}: send the site's own ID."),
                 None => format!("{} is not a site.", record.name),
@@ -436,6 +456,51 @@ impl<T: Txn> Run<'_, T> {
         Ok(())
     }
 
+    /// The blocks the listing of the site `site` (named `name`) names, and its record's hash;
+    /// none for a site with no listing.
+    async fn listing(&mut self, site: &Id, name: &str) -> Read<(Option<Id>, BTreeSet<Block>)> {
+        let Some(id) = listing_id(site) else {
+            return Ok(Err(words(name, &SiteError::IdLong)));
+        };
+        Ok(match self.read(&id).await? {
+            None => Ok((None, BTreeSet::new())),
+            Some((hash, record)) => listing_of(&record, site)
+                .map(|listed| (Some(hash), listed))
+                .map_err(|e| words(name, &e)),
+        })
+    }
+
+    /// The sub-divisions block `block` of the site `site` (named `name`) lists, and its record's
+    /// hash; none for a block with no record.
+    async fn listed(&mut self, site: &Id, block: Block, name: &str) -> Read<Listed> {
+        let Some(id) = index_id(site, block) else {
+            return Ok(Err(words(name, &SiteError::IdLong)));
+        };
+        Ok(match self.read(&id).await? {
+            None => Ok((None, BTreeSet::new())),
+            Some((hash, record)) => index_of(&record, site, block)
+                .map(|ids| (Some(hash), ids))
+                .map_err(|e| words(name, &e)),
+        })
+    }
+
+    /// The sub-division `id` of the site `site` (named `name`): its record's hash, its record and
+    /// it; none when there is no record `id`. A record of another kind, or a sub-division of
+    /// another site, is refused.
+    async fn division(&mut self, site: &Id, id: &Id, name: &str) -> Read<Option<Division>> {
+        let Some((hash, record)) = self.read(id).await? else {
+            return Ok(Ok(None));
+        };
+        if record.kind != SUBDIVISION_KIND {
+            return Ok(Err(format!("{id} is not a sub-division of {name}.")));
+        }
+        Ok(match subdivision_of(&record) {
+            Ok(sub) if sub.site() == site => Ok(Some((hash, record, sub))),
+            Ok(_) => Err(format!("{id} is not a sub-division of {name}.")),
+            Err(e) => Err(words(name, &e)),
+        })
+    }
+
     /// Refuses when any of `ids` names a record already.
     async fn free(&mut self, ids: &[Id]) -> Read<()> {
         for id in ids {
@@ -477,11 +542,19 @@ pub async fn apply<T: Txn>(
         "site.points" => points_added(&mut run, args).await,
         "site.breaklines" => breaklines_added(&mut run, args).await,
         "site.breaklines.delete" => breaklines_taken(&mut run, args).await,
+        "site.subdivision" => subdivision(&mut run, args).await,
+        "site.subdivision.delete" => subdivision_taken(&mut run, args).await,
         "site.set" => set(&mut run, args).await,
         "site.delete" => delete(&mut run, args).await,
         other => Ok(Err(format!("Unknown command {other}."))),
     }
 }
+
+/// What a block lists: its record's hash (none: no record) and the sub-divisions it lists.
+type Listed = (Option<Id>, BTreeSet<Id>);
+
+/// A sub-division as it is now: its record's hash, its record and it.
+type Division = (Id, Element, Subdivision);
 
 /// A site as it is now: its own record and its hash, the site, its outline's and its summary's
 /// hashes, and the blocks holding points.
@@ -1466,12 +1539,51 @@ async fn every_ground<T: Txn>(run: &mut Run<'_, T>, found: &Found) -> Read<(Poin
         .map_err(|e| words(name, &e)))
 }
 
+/// Every sub-division of the site `found`, by ID, and the blocks its listing names: the listing,
+/// each block it names and each sub-division those list read.
+async fn every_division<T: Txn>(
+    run: &mut Run<'_, T>,
+    found: &Found,
+) -> Read<(BTreeSet<Block>, BTreeMap<Id, Division>)> {
+    let (id, name) = (&found.record.id, &found.record.name);
+    let listed = match run.listing(id, name).await? {
+        Ok((_, listed)) => listed,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let mut ids: BTreeSet<Id> = BTreeSet::new();
+    for block in &listed {
+        match run.listed(id, *block, name).await? {
+            Ok((_, there)) => ids.extend(there),
+            Err(refusal) => return Ok(Err(refusal)),
+        }
+    }
+    let mut out = BTreeMap::new();
+    for sub in ids {
+        match run.division(id, &sub, name).await? {
+            Ok(Some(division)) => {
+                out.insert(sub, division);
+            }
+            Ok(None) => {
+                return Ok(Err(format!(
+                    "{name}: its sub-division {sub} is not in this document"
+                )));
+            }
+            Err(refusal) => return Ok(Err(refusal)),
+        }
+    }
+    Ok(Ok((listed, out)))
+}
+
 /// Every record ID of the site `found`: its own, its outline's, its summary's, its blocks', its
-/// cells' points and its tiles.
+/// cells' points, its tiles, and its sub-divisions', their blocks' lists and its listing.
 async fn every_id<T: Txn>(run: &mut Run<'_, T>, found: &Found) -> Read<Vec<Id>> {
     let id = &found.record.id;
     let cells = match held_cells(run, found).await? {
         Ok(cells) => cells,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let (listed, divisions) = match every_division(run, found).await? {
+        Ok(divided) => divided,
         Err(refusal) => return Ok(Err(refusal)),
     };
     let mut out = vec![id.clone()];
@@ -1493,7 +1605,44 @@ async fn every_id<T: Txn>(run: &mut Run<'_, T>, found: &Found) -> Read<Vec<Id>> 
             .into_iter()
             .filter_map(|cell| tile_id(id, cell)),
     );
+    if !listed.is_empty() {
+        out.extend(listing_id(id));
+        out.extend(listed.into_iter().filter_map(|block| index_id(id, block)));
+        out.extend(divisions.into_keys());
+    }
     Ok(Ok(out))
+}
+
+/// The records listing the sub-divisions `divisions` of the site `id` named `name` in `document`,
+/// its cells `size` grid steps across: each block's list and the listing, with each sub-division's
+/// record as it is; none for none.
+fn division_records(
+    id: &Id,
+    document: &Id,
+    name: &str,
+    size: i64,
+    divisions: BTreeMap<Id, Division>,
+) -> Result<Vec<Element>, SiteError> {
+    let mut lists: BTreeMap<Block, BTreeSet<Id>> = BTreeMap::new();
+    for (sub, (_, _, division)) in &divisions {
+        for block in division.blocks(size)? {
+            lists.entry(block).or_default().insert(sub.clone());
+        }
+    }
+    let mut out = Vec::with_capacity(lists.len().saturating_add(divisions.len()));
+    for (block, ids) in &lists {
+        out.push(index_record(id, document, name, *block, ids)?);
+    }
+    if !lists.is_empty() {
+        out.push(listing_record(
+            id,
+            document,
+            name,
+            &lists.keys().copied().collect::<BTreeSet<Block>>(),
+        )?);
+    }
+    out.extend(divisions.into_values().map(|(_, record, _)| record));
+    Ok(out)
 }
 
 /// The site `found` made again from all its points with `settings`, named `name`: every record
@@ -1506,6 +1655,7 @@ async fn remake<T: Txn>(
     changes: &mut Vec<Change>,
 ) -> Read<()> {
     let id = &found.record.id;
+    let size = settings.cell.steps();
     let (points, breaks) = match every_ground(run, found).await? {
         Ok(ground) => ground,
         Err(refusal) => return Ok(Err(refusal)),
@@ -1513,10 +1663,28 @@ async fn remake<T: Txn>(
     let made = Site::of_points(settings, &points)
         .map_err(|e| words(name, &e))
         .and_then(|again| every_record(id, run.document, name, &again, &points, &breaks));
-    let made = match made {
+    let mut made = match made {
         Ok(made) => made,
         Err(refusal) => return Ok(Err(refusal)),
     };
+    let divisions = match every_division(run, found).await? {
+        Ok((_, divisions)) => divisions,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    if !divisions.is_empty() {
+        // Each sub-division listed again in the blocks of the cells as they are now, named after
+        // the site as it is now; the site's own record keeps its mark.
+        let listed = division_records(id, run.document, name, size, divisions).and_then(|more| {
+            for record in made.iter_mut().filter(|record| is_site(record)) {
+                *record = with_subdivided(record.clone(), true)?;
+            }
+            made.extend(more);
+            Ok(())
+        });
+        if let Err(e) = listed {
+            return Ok(Err(words(name, &e)));
+        }
+    }
     let kept: BTreeSet<Id> = made.iter().map(|record| record.id.clone()).collect();
     let old = match every_id(run, found).await? {
         Ok(old) => old,
@@ -1556,6 +1724,253 @@ async fn remake<T: Txn>(
         }
     }
     Ok(Ok(()))
+}
+
+/// The rings of a sub-division's outline as `site.subdivision` sends them, each corner a place
+/// in plan; a refusal follows the site's `name`.
+fn sent_rings(sent: &[Vec<PlaceArgs>], name: &str) -> Result<Vec<Vec<[i64; 2]>>, String> {
+    let mut out = Vec::with_capacity(sent.len());
+    for (n, corners) in sent.iter().enumerate() {
+        let number = n.saturating_add(1);
+        let mut ring = Vec::with_capacity(corners.len());
+        for (k, c) in corners.iter().enumerate() {
+            let what = format!("ring {number}'s corner {}'s ", k.saturating_add(1));
+            let at = place_of(c.x.as_deref(), c.y.as_deref(), &what)
+                .map_err(|refusal| format!("{name}: {refusal}"))?;
+            ring.push([at.x, at.y]);
+        }
+        out.push(ring);
+    }
+    Ok(out)
+}
+
+/// The records of the site `found` that follow from the sub-division `sub` reaching the blocks
+/// `after` where it reached `before` (each block's list as `lists` holds it, read already): each
+/// list written with it added or taken away, or taken away once it lists none; the site's listing
+/// of the blocks that list any; and the site's own record marked while it has any.
+fn relisted(
+    found: &Found,
+    document: &Id,
+    sub: &Id,
+    before: &BTreeSet<Block>,
+    after: &BTreeSet<Block>,
+    lists: BTreeMap<Block, Listed>,
+    listing: (Option<Id>, BTreeSet<Block>),
+) -> Result<Vec<Put>, SiteError> {
+    let (site, name) = (&found.record.id, &found.record.name);
+    let (listing_hash, mut listed) = listing;
+    let mut out = Vec::new();
+    for (block, (hash, mut ids)) in lists {
+        if after.contains(&block) {
+            ids.insert(sub.clone());
+        } else if before.contains(&block) {
+            ids.remove(sub);
+        } else {
+            continue;
+        }
+        if ids.is_empty() {
+            out.push(Put::Remove(index_id(site, block).ok_or(SiteError::IdLong)?));
+            listed.remove(&block);
+        } else {
+            let record = index_record(site, document, name, block, &ids)?;
+            out.push(Put::Write(Box::new(record), hash));
+            listed.insert(block);
+        }
+    }
+    if listed.is_empty() {
+        out.push(Put::Remove(listing_id(site).ok_or(SiteError::IdLong)?));
+    } else {
+        let record = listing_record(site, document, name, &listed)?;
+        out.push(Put::Write(Box::new(record), listing_hash));
+    }
+    let marked = with_subdivided(found.record.clone(), !listed.is_empty())?;
+    out.push(Put::Write(Box::new(marked), Some(found.hash.clone())));
+    Ok(out)
+}
+
+/// The records `puts` written and taken away under a claim on the site `found`, as one entry.
+async fn put_all<T: Txn>(run: &mut Run<'_, T>, found: &Found, puts: Vec<Put>) -> Answer {
+    let site = found.record.id.clone();
+    let claim = match run.claim(&site).await? {
+        Ok(claim) => claim,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let mut changes = Vec::new();
+    for put in puts {
+        match put {
+            Put::Write(record, before) => run.write(&record, before, &mut changes).await?,
+            Put::Remove(id) => run.remove(&id, &mut changes).await?,
+        }
+    }
+    let claim = claims::take(run.txn, run.project, run.document, &site, claim).await?;
+    Ok(Ok(Applied {
+        changes,
+        claims: vec![claim],
+        ..Applied::default()
+    }))
+}
+
+/// The lists of the blocks `blocks` of the site `found`, read.
+async fn lists_of<T: Txn>(
+    run: &mut Run<'_, T>,
+    found: &Found,
+    blocks: impl Iterator<Item = Block>,
+) -> Read<BTreeMap<Block, Listed>> {
+    let mut out = BTreeMap::new();
+    for block in blocks {
+        match run
+            .listed(&found.record.id, block, &found.record.name)
+            .await?
+        {
+            Ok(list) => {
+                out.insert(block, list);
+            }
+            Err(refusal) => return Ok(Err(refusal)),
+        }
+    }
+    Ok(Ok(out))
+}
+
+/// `site.subdivision`: the sub-division made, or drawn again, once construct-site's checks pass
+/// and it overlaps none of the others its blocks list.
+async fn subdivision<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
+    let found = match run.site(args.element.clone()).await? {
+        Ok(found) => found,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let (site, name) = (found.record.id.clone(), found.record.name.clone());
+    let id = match need(args.subdivision.clone(), "a sub-division's ID") {
+        Ok(id) => id,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    if id.as_str().starts_with(&format!("{site}.")) {
+        return Ok(Err(format!(
+            "{id} is kept for {name}'s own records: give the sub-division another ID."
+        )));
+    }
+    let was = match run.division(&site, &id, &name).await? {
+        Ok(was) => was,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    if was.is_some() && args.rings.is_none() && args.material.is_none() && args.name.is_none() {
+        return Ok(Err(
+            "This command needs an outline, a material or a name.".to_owned()
+        ));
+    }
+    let rings = match (args.rings.as_deref(), &was) {
+        (Some(sent), _) => sent_rings(sent, &name),
+        (None, Some((_, _, old))) => Ok(old.rings().clone()),
+        (None, None) => Err("This command needs the sub-division's outline.".to_owned()),
+    };
+    let rings = match rings {
+        Ok(rings) => rings,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let chosen = match (args.material.as_deref(), &was) {
+        (Some(text), _) => material(text),
+        (None, Some((_, _, old))) => Ok(old.material().clone()),
+        (None, None) => Err("This command needs a material.".to_owned()),
+    };
+    let chosen = match chosen {
+        Ok(chosen) => chosen,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let label = args.name.clone().unwrap_or_else(|| {
+        was.as_ref()
+            .map_or_else(|| id.to_string(), |(_, record, _)| record.name.clone())
+    });
+    let cell_size = found.site.cell().steps();
+    let made = Subdivision::new(site.clone(), chosen, rings).and_then(|sub| {
+        let after: BTreeSet<Block> = sub.blocks(cell_size)?.into_iter().collect();
+        let before: BTreeSet<Block> = match &was {
+            Some((_, _, old)) => old.blocks(cell_size)?.into_iter().collect(),
+            None => BTreeSet::new(),
+        };
+        Ok((sub, after, before))
+    });
+    let (sub, after, before) = match made {
+        Ok(made) => made,
+        Err(e) => return Ok(Err(words(&name, &e))),
+    };
+    let lists = match lists_of(run, &found, after.union(&before).copied()).await? {
+        Ok(lists) => lists,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    // Two that overlap share some ground, so some block lists both.
+    let mut others: BTreeSet<&Id> = BTreeSet::new();
+    for (block, (_, ids)) in &lists {
+        if after.contains(block) {
+            others.extend(ids.iter().filter(|other| **other != id));
+        }
+    }
+    for other in others {
+        match run.division(&site, other, &name).await? {
+            Ok(Some((_, record, division))) => {
+                if sub.overlaps(&division) {
+                    let why = SiteError::Overlaps { other: record.name };
+                    return Ok(Err(words(&name, &why)));
+                }
+            }
+            Ok(None) => {
+                return Ok(Err(format!(
+                    "{name}: its sub-division {other} is not in this document"
+                )));
+            }
+            Err(refusal) => return Ok(Err(refusal)),
+        }
+    }
+    let listing = match run.listing(&site, &name).await? {
+        Ok(listing) => listing,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let record = subdivision_record(&id, run.document, &label, &sub);
+    let before_hash = was.map(|(hash, _, _)| hash);
+    let more = match relisted(&found, run.document, &id, &before, &after, lists, listing) {
+        Ok(more) => more,
+        Err(e) => return Ok(Err(words(&name, &e))),
+    };
+    let mut puts = vec![Put::Write(Box::new(record), before_hash)];
+    puts.extend(more);
+    put_all(run, &found, puts).await
+}
+
+/// `site.subdivision.delete`: the sub-division taken away, and every block's list of it.
+async fn subdivision_taken<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
+    let found = match run.site(args.element.clone()).await? {
+        Ok(found) => found,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let (site, name) = (found.record.id.clone(), found.record.name.clone());
+    let id = match need(args.subdivision.clone(), "a sub-division's ID") {
+        Ok(id) => id,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let old = match run.division(&site, &id, &name).await? {
+        Ok(Some((_, _, old))) => old,
+        Ok(None) => return Ok(Err(format!("{name} has no sub-division {id}."))),
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let before: BTreeSet<Block> = match old.blocks(found.site.cell().steps()) {
+        Ok(blocks) => blocks.into_iter().collect(),
+        Err(e) => return Ok(Err(words(&name, &e))),
+    };
+    let lists = match lists_of(run, &found, before.iter().copied()).await? {
+        Ok(lists) => lists,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let listing = match run.listing(&site, &name).await? {
+        Ok(listing) => listing,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let after = BTreeSet::new();
+    match relisted(&found, run.document, &id, &before, &after, lists, listing) {
+        Ok(more) => {
+            let mut puts = vec![Put::Remove(id)];
+            puts.extend(more);
+            put_all(run, &found, puts).await
+        }
+        Err(e) => Ok(Err(words(&name, &e))),
+    }
 }
 
 /// `site.set`.
@@ -1659,6 +2074,10 @@ struct GenericArgs {
 /// The words for a site made another way.
 const BY_SITE_CREATE: &str = "A site is made with site.create, which checks it as a site.";
 
+/// The words for a sub-division, or a list of them, made another way.
+const BY_SUBDIVISION: &str =
+    "A sub-division is made with site.subdivision, which checks it against its site's others.";
+
 /// The kinds of a site's records.
 const SITE_KINDS: [&str; 6] = [
     SITE_KIND,
@@ -1669,7 +2088,10 @@ const SITE_KINDS: [&str; 6] = [
     TILE_KIND,
 ];
 
-/// Whether `recipe` is one of a site's records'.
+/// The kinds of a site's sub-divisions' records, each also its operation.
+const SUBDIVISION_KINDS: [&str; 3] = [SUBDIVISION_KIND, INDEX_KIND, LISTING_KIND];
+
+/// Whether `recipe` is one of a site's records', its sub-divisions' aside.
 fn a_site_recipe(recipe: &construct_model::geometry::Recipe) -> bool {
     recipe.owner == "construct"
         && [
@@ -1678,12 +2100,36 @@ fn a_site_recipe(recipe: &construct_model::geometry::Recipe) -> bool {
         .contains(&recipe.op.as_str())
 }
 
+/// Whether `recipe` is one of a site's sub-divisions' records'.
+fn a_subdivision_recipe(recipe: &construct_model::geometry::Recipe) -> bool {
+    recipe.owner == "construct"
+        && [SUBDIVISION_OP, INDEX_OP, LISTING_OP].contains(&recipe.op.as_str())
+}
+
+/// The words refusing a record of `recipe` made or set by a generic command, if any.
+fn made_only_by(recipe: &construct_model::geometry::Recipe) -> Option<&'static str> {
+    if a_site_recipe(recipe) {
+        Some(BY_SITE_CREATE)
+    } else if a_subdivision_recipe(recipe) {
+        Some(BY_SUBDIVISION)
+    } else {
+        None
+    }
+}
+
 /// The words refusing a generic command of the site record `record`, or one of its parts.
 fn behind(record: &Element) -> String {
     if record.kind == SITE_KIND {
         format!(
             "{} is a site: its points are changed with site.point and site.point.delete, its \
              name and settings with site.set, and it is deleted with site.delete, which keep its \
+             ground in step.",
+            record.name
+        )
+    } else if record.kind == SUBDIVISION_KIND {
+        format!(
+            "{} is a sub-division of a site: its outline, material and name are changed with \
+             site.subdivision, and it is deleted with site.subdivision.delete, which keep its \
              ground in step.",
             record.name
         )
@@ -1717,15 +2163,20 @@ pub async fn generic_rules<T: Txn>(
     };
     let cmd = edit.cmd.as_str();
     if cmd == "element.create" {
-        let kind = args
-            .kind
-            .as_deref()
-            .is_some_and(|kind| SITE_KINDS.contains(&kind));
-        return Ok(if kind || args.recipe.as_ref().is_some_and(a_site_recipe) {
-            Err(BY_SITE_CREATE.to_owned())
+        let kind = args.kind.as_deref();
+        let by_kind = if kind.is_some_and(|kind| SITE_KINDS.contains(&kind)) {
+            Some(BY_SITE_CREATE)
+        } else if kind.is_some_and(|kind| SUBDIVISION_KINDS.contains(&kind)) {
+            Some(BY_SUBDIVISION)
         } else {
-            Ok(())
-        });
+            None
+        };
+        return Ok(
+            match by_kind.or_else(|| args.recipe.as_ref().and_then(made_only_by)) {
+                Some(words) => Err(words.to_owned()),
+                None => Ok(()),
+            },
+        );
     }
     let named: Vec<Id> = match cmd {
         "element.move" | "element.set" | "element.delete" | "level.tie" | "level.top" => {
@@ -1741,12 +2192,14 @@ pub async fn generic_rules<T: Txn>(
     for id in named {
         let Some((_, record)) = records::read_element(txn, project, &edit.target, &id).await?
         else {
-            if cmd == "element.set" && args.recipe.as_ref().is_some_and(a_site_recipe) {
-                return Ok(Err(BY_SITE_CREATE.to_owned()));
+            if cmd == "element.set"
+                && let Some(words) = args.recipe.as_ref().and_then(made_only_by)
+            {
+                return Ok(Err(words.to_owned()));
             }
             continue;
         };
-        if is_site_part(&record) {
+        if is_site_part(&record) || is_subdivision_part(&record) {
             return Ok(Err(if cmd == "level.tie" || cmd == "level.top" {
                 format!(
                     "{} stands at its points' elevations from the project's zero, so it is tied \
@@ -1757,8 +2210,10 @@ pub async fn generic_rules<T: Txn>(
                 behind(&record)
             }));
         }
-        if cmd == "element.set" && args.recipe.as_ref().is_some_and(a_site_recipe) {
-            return Ok(Err(BY_SITE_CREATE.to_owned()));
+        if cmd == "element.set"
+            && let Some(words) = args.recipe.as_ref().and_then(made_only_by)
+        {
+            return Ok(Err(words.to_owned()));
         }
     }
     Ok(Ok(()))

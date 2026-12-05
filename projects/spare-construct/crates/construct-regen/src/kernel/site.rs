@@ -21,7 +21,8 @@
 //!   solid after solid).
 //! - Displays: levels 0 and 1 the same mesh, in whole millimetres, each coordinate the nearest
 //!   millimetre to the engine's grid point, as a floor's; a level that rounded anything strays by
-//!   1 mm. One part for each solid, of the site's material, function `ground`, its outline the
+//!   1 mm. One part for each solid, of its sub-division's material ([`Piece::ground`]) or the
+//!   site's, function `ground`, its outline the
 //!   ground's edge in plan (a solid's first ring running anticlockwise); the display's outline is
 //!   the first part's (a display's outline is one polygon). Every elevation is from the project's zero, so the shape stands where its points do.
 //!
@@ -158,6 +159,36 @@ fn twice_area(ring: &[[i64; 3]]) -> i128 {
     })
 }
 
+/// A solid to ask the engine for: its facets, the edge its part draws, and its material.
+type Solid = (Vec<Facet>, Vec<[i64; 2]>, String);
+
+/// Each solid of `plan` to ask the engine for: the site's one, or each piece's, of its ground's
+/// material.
+fn solids_of(plan: &SitePlan, units: Units) -> Result<Vec<Solid>, GeometryError> {
+    Ok(match &plan.pieces {
+        None => vec![(
+            facets(plan, units)?,
+            plan_mm(&plan.outline),
+            plan.material.clone(),
+        )],
+        Some((pieces, _)) => pieces
+            .iter()
+            .map(|piece| {
+                let outer = piece
+                    .rings
+                    .iter()
+                    .find(|ring| twice_area(ring) > 0)
+                    .map_or_else(Vec::new, |ring| plan_mm(ring));
+                let material = piece
+                    .ground
+                    .and_then(|g| plan.grounds.get(g))
+                    .map_or_else(|| plan.material.clone(), |(_, m)| m.clone());
+                Ok((piece_facets(piece, plan.bottom, units)?, outer, material))
+            })
+            .collect::<Result<_, GeometryError>>()?,
+    })
+}
+
 impl<E: Engine> Kernel<E> {
     /// Builds a filled site recipe, as the module header says.
     ///
@@ -176,25 +207,11 @@ impl<E: Engine> Kernel<E> {
         }
         let units = self.units;
         let op = op_id(recipe)?;
-        // Each solid to ask the engine for: its facets, and the edge its part draws.
-        let solids: Vec<(Vec<Facet>, Vec<[i64; 2]>)> = match &plan.pieces {
-            None => vec![(facets(&plan, units)?, plan_mm(&plan.outline))],
-            Some((pieces, _)) => pieces
-                .iter()
-                .map(|piece| {
-                    let outer = piece
-                        .rings
-                        .iter()
-                        .find(|ring| twice_area(ring) > 0)
-                        .map_or_else(Vec::new, |ring| plan_mm(ring));
-                    Ok((piece_facets(piece, plan.bottom, units)?, outer))
-                })
-                .collect::<Result<_, GeometryError>>()?,
-        };
+        let solids = solids_of(&plan, units)?;
         let asked = Asked {
             facets: solids
                 .iter()
-                .flat_map(|(facets, _)| facets)
+                .flat_map(|(facets, _, _)| facets)
                 .map(|f| as_steps(&f.corners))
                 .collect(),
         };
@@ -210,13 +227,13 @@ impl<E: Engine> Kernel<E> {
                 .engine
                 .lock()
                 .map_err(|_| fault("EngineUnavailable", "an earlier build stopped part way"))?;
-            for (facets, outline) in solids {
+            for (facets, outline, material) in solids {
                 let solid = engine.polyhedron(&facets).map_err(from_engine)?;
                 let shown = engine.mesh(&solid).map_err(from_engine)?;
                 let appended = append(&mut mesh, &shown, units, &mut extent)?;
                 rounded |= appended.rounded;
                 parts.push(Part {
-                    material: plan.material.clone(),
+                    material,
                     function: "ground".to_owned(),
                     triangles: appended.triangles,
                     outline,

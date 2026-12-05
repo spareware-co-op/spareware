@@ -15,6 +15,12 @@
 //! triangles, its bottom (the outline flat at the bottom's elevation) and an upright side under
 //! each edge of the outline; tiles side by side meet along the cells' edges.
 //!
+//! A tile of a sub-divided site whose faces lie in sub-divisions ([`SitePlan::grounds`]) holds
+//! `regions`, each face's place in `grounds` or `null` for the site's own ground, and `grounds`,
+//! each sub-division `{"id":<ID>,"material":<ID>}`. It is its solids: the site's own faces, then
+//! each sub-division's, in `grounds`' order, each made into solids as a tile of pieces' faces are
+//! below, each solid of its sub-division's material or the site's ([`Piece::ground`]).
+//!
 //! A tile of a site with a longest side kept (note CON-A17-F1-P4) whose ground is not one ring is
 //! a tile of pieces: it holds `square`, the cell's `[x0,y0,x1,y1]`, in place of the outline, and
 //! its faces may be several pieces, with holes, each piece's after its first sharing an edge with
@@ -64,6 +70,9 @@ pub fn is_site(recipe: &Recipe) -> bool {
 /// One solid of a tile of pieces ([`SitePlan::pieces`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Piece {
+    /// The sub-division whose ground it is, by its place in [`SitePlan::grounds`]; none for the
+    /// site's own.
+    pub ground: Option<usize>,
     /// Its triangles, in the recipe's order.
     pub faces: Vec<[[i64; 3]; 3]>,
     /// Its rings: the sides of its faces with no face of it across, joined end to start, round it
@@ -87,6 +96,100 @@ pub struct SitePlan {
     pub bottom: i64,
     /// Its material's ID.
     pub material: String,
+    /// The sub-divisions its faces lie in, each its ID and its material's ID, in the recipe's
+    /// order; none for a tile all of the site's own ground.
+    pub grounds: Vec<(String, String)>,
+}
+
+/// The faces a recipe's `args` give, each three grid points: `Unfilled` for none, as its ground
+/// is worked out before building, and `MissingArgument` for any other than a triangle.
+fn faces_of(args: &BTreeMap<String, Value>) -> Result<Vec<[[i64; 3]; 3]>, GeometryError> {
+    let faces = args.get("faces").ok_or_else(|| {
+        fault(
+            "Unfilled",
+            "its ground is worked out from its points, and was not before building",
+        )
+    })?;
+    let bad_faces = || {
+        fault(
+            "MissingArgument",
+            "faces must be triangles of three grid points [x,y,z]",
+        )
+    };
+    faces
+        .as_array()
+        .ok_or_else(bad_faces)?
+        .iter()
+        .map(|face| {
+            let list = face.as_array().filter(|l| l.len() == 3)?;
+            let corners: Vec<[i64; 3]> = list.iter().map(point).collect::<Option<_>>()?;
+            <[[i64; 3]; 3]>::try_from(corners).ok()
+        })
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(bad_faces)
+}
+
+/// The sub-divisions a filled recipe names, each its ID and material, and each face's place
+/// among them.
+type Grounds = (Vec<(String, String)>, Vec<Option<usize>>);
+
+/// The sub-divisions a recipe's `args` name for its faces and each face's place among them, as
+/// the module header says: both or neither, every place within the list, one for each of `count`
+/// faces. Empty for neither.
+fn grounds_of(args: &BTreeMap<String, Value>, count: usize) -> Result<Grounds, GeometryError> {
+    let bad = || {
+        fault(
+            "MissingArgument",
+            "regions must give each face a place in grounds or null, and grounds each sub-division's id and material",
+        )
+    };
+    let (grounds, regions) = match (args.get("grounds"), args.get("regions")) {
+        (None, None) => return Ok((Vec::new(), Vec::new())),
+        (Some(grounds), Some(regions)) => (grounds, regions),
+        _ => return Err(bad()),
+    };
+    let text = |v: &Value, key: &str| {
+        v.get(key)
+            .and_then(Value::as_str)
+            .filter(|t| !t.is_empty())
+            .map(str::to_owned)
+    };
+    let grounds: Vec<(String, String)> = grounds
+        .as_array()
+        .filter(|l| !l.is_empty())
+        .ok_or_else(bad)?
+        .iter()
+        .map(|g| Some((text(g, "id")?, text(g, "material")?)))
+        .collect::<Option<_>>()
+        .ok_or_else(bad)?;
+    let regions: Vec<Option<usize>> = regions
+        .as_array()
+        .filter(|l| l.len() == count)
+        .ok_or_else(bad)?
+        .iter()
+        .map(|r| match r {
+            Value::Null => Some(None),
+            other => other
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .filter(|n| *n < grounds.len())
+                .map(Some),
+        })
+        .collect::<Option<_>>()
+        .ok_or_else(bad)?;
+    Ok((grounds, regions))
+}
+
+/// The box `[x0, y0, x1, y1]` of `outline` in plan.
+fn box_of(outline: &[[i64; 3]]) -> [i64; 4] {
+    let xs = outline.iter().map(|p| p[0]);
+    let ys = outline.iter().map(|p| p[1]);
+    [
+        xs.clone().min().unwrap_or(0),
+        ys.clone().min().unwrap_or(0),
+        xs.max().unwrap_or(0),
+        ys.max().unwrap_or(0),
+    ]
 }
 
 /// A grid point `[x, y, z]` on the kernel's grid; `None` for anything else.
@@ -279,6 +382,7 @@ fn solids_of(faces: &[[[i64; 3]; 3]]) -> Option<Vec<Piece>> {
         .chain(alone.into_iter().map(|f| vec![f]))
         .map(|piece| {
             Some(Piece {
+                ground: None,
                 faces: piece
                     .iter()
                     .filter_map(|f| faces.get(*f))
@@ -290,17 +394,47 @@ fn solids_of(faces: &[[[i64; 3]; 3]]) -> Option<Vec<Piece>> {
         .collect()
 }
 
+/// The solids of a sub-divided tile's `faces`, each in its region of `regions` (a place among
+/// `count` sub-divisions or none): the site's own faces' solids, then each sub-division's in
+/// order, each made as [`solids_of`] makes them.
+fn grounds_pieces(
+    faces: &[[[i64; 3]; 3]],
+    regions: &[Option<usize>],
+    count: usize,
+) -> Result<Vec<Piece>, GeometryError> {
+    let mut out = Vec::new();
+    for ground in std::iter::once(None).chain((0..count).map(Some)) {
+        let own: Vec<[[i64; 3]; 3]> = faces
+            .iter()
+            .zip(regions)
+            .filter(|(_, r)| **r == ground)
+            .map(|(f, _)| *f)
+            .collect();
+        if own.is_empty() {
+            continue;
+        }
+        let solids = solids_of(&own).ok_or_else(|| {
+            fault(
+                "OpenEdge",
+                "the edge of a site's faces closes round each solid",
+            )
+        })?;
+        out.extend(solids.into_iter().map(|piece| Piece { ground, ..piece }));
+    }
+    Ok(out)
+}
+
 impl SitePlan {
     /// Reads a site's filled recipe.
     ///
     /// # Errors
     ///
     /// `NotASite` for a recipe of another operation or version; `Unfilled` for one whose ground is
-    /// not worked out yet; `MissingArgument` for faces, an outline or a square, a bottom or a
-    /// material not as the module header says; `EmptyShape` for no face or an outline of fewer
-    /// than three corners, a tile of pieces aside; `NotAnticlockwise` for a face that does not run
-    /// anticlockwise seen from above; `OpenEdge` for a tile of pieces whose solids' edges do not
-    /// close; `NoDepth` for a bottom not below every corner.
+    /// not worked out yet; `MissingArgument` for faces, an outline or a square, a bottom, a
+    /// material, regions or grounds not as the module header says; `EmptyShape` for no face or an
+    /// outline of fewer than three corners, a tile of pieces aside; `NotAnticlockwise` for a face
+    /// that does not run anticlockwise seen from above; `OpenEdge` for a tile of pieces whose
+    /// solids' edges do not close; `NoDepth` for a bottom not below every corner.
     pub fn of(recipe: &Recipe) -> Result<SitePlan, GeometryError> {
         if !is_site(recipe) || recipe.op_version != OP_VERSION {
             return Err(fault(
@@ -312,29 +446,7 @@ impl SitePlan {
             ));
         }
         let args = &recipe.args;
-        let faces = args.get("faces").ok_or_else(|| {
-            fault(
-                "Unfilled",
-                "its ground is worked out from its points, and was not before building",
-            )
-        })?;
-        let bad_faces = || {
-            fault(
-                "MissingArgument",
-                "faces must be triangles of three grid points [x,y,z]",
-            )
-        };
-        let faces = faces
-            .as_array()
-            .ok_or_else(bad_faces)?
-            .iter()
-            .map(|face| {
-                let list = face.as_array().filter(|l| l.len() == 3)?;
-                let corners: Vec<[i64; 3]> = list.iter().map(point).collect::<Option<_>>()?;
-                <[[i64; 3]; 3]>::try_from(corners).ok()
-            })
-            .collect::<Option<Vec<_>>>()
-            .ok_or_else(bad_faces)?;
+        let faces = faces_of(args)?;
         let edge = edge_of(args)?;
         let bottom = args
             .get("bottom")
@@ -364,7 +476,19 @@ impl SitePlan {
                 "each face of a site runs anticlockwise seen from above",
             ));
         }
+        let (grounds, regions) = grounds_of(args, faces.len())?;
         let (outline, pieces) = match edge {
+            Edge::Outline(outline) if !grounds.is_empty() => {
+                let square = box_of(&outline);
+                (
+                    outline,
+                    Some((grounds_pieces(&faces, &regions, grounds.len())?, square)),
+                )
+            }
+            Edge::Pieces(square) if !grounds.is_empty() => (
+                Vec::new(),
+                Some((grounds_pieces(&faces, &regions, grounds.len())?, square)),
+            ),
             Edge::Outline(outline) => (outline, None),
             Edge::Pieces(square) => {
                 let pieces = solids_of(&faces).ok_or_else(|| {
@@ -389,6 +513,7 @@ impl SitePlan {
             pieces,
             bottom,
             material,
+            grounds,
         })
     }
 
@@ -491,6 +616,79 @@ mod tests {
         }
         let count: usize = solids.iter().map(|s| s.faces.len()).sum();
         assert_eq!(count, faces.len());
+    }
+
+    /// A sub-divided tile's recipe: a 6 m square of four faces round its middle, the two on the
+    /// right a sub-division's.
+    fn sub_divided(regions: Value, grounds: Value) -> Recipe {
+        let faces = [
+            [at(0, 0), at(6, 0), at(3, 3)],
+            [at(6, 0), at(6, 6), at(3, 3)],
+            [at(6, 6), at(0, 6), at(3, 3)],
+            [at(0, 6), at(0, 0), at(3, 3)],
+        ];
+        let mut args = BTreeMap::new();
+        args.insert("faces".to_owned(), serde_json::json!(faces));
+        args.insert(
+            "outline".to_owned(),
+            serde_json::json!([at(0, 0), at(6, 0), at(6, 6), at(0, 6)]),
+        );
+        args.insert("bottom".to_owned(), serde_json::json!(-6_400_000));
+        args.insert("material".to_owned(), serde_json::json!("earth-average"));
+        args.insert("regions".to_owned(), regions);
+        args.insert("grounds".to_owned(), grounds);
+        let mut recipe = Recipe::construct(OP, args);
+        recipe.op_version = OP_VERSION;
+        recipe
+    }
+
+    /// A sub-divided tile is its solids: the site's own faces, then each sub-division's, each of
+    /// its ground; regions and grounds not as the module header says are refused.
+    #[test]
+    fn a_sub_divided_tile_is_a_solid_for_each_ground() {
+        let grounds = serde_json::json!([{ "id": "D-1", "material": "concrete-regular" }]);
+        let recipe = sub_divided(serde_json::json!([null, 0, null, null]), grounds.clone());
+        let plan = SitePlan::of(&recipe).unwrap();
+        assert_eq!(
+            plan.grounds,
+            [("D-1".to_owned(), "concrete-regular".to_owned())]
+        );
+        let (pieces, square) = plan.pieces.clone().unwrap();
+        assert_eq!(square, [0, 0, 6 * 6_400_000, 6 * 6_400_000]);
+        let grounds_of_pieces: Vec<Option<usize>> = pieces.iter().map(|p| p.ground).collect();
+        assert_eq!(grounds_of_pieces, [None, Some(0)]);
+        assert_eq!(pieces[0].faces.len(), 3);
+        assert_eq!(pieces[1].faces, [[at(6, 0), at(6, 6), at(3, 3)]]);
+        assert!(plan.roles().iter().any(|r| r == "side.1.2"));
+        for (regions, grounds) in [
+            (serde_json::json!([null, 0, null]), grounds.clone()),
+            (serde_json::json!([null, 1, null, null]), grounds.clone()),
+            (serde_json::json!([null, -1, null, null]), grounds.clone()),
+            (
+                serde_json::json!([null, 0, null, null]),
+                serde_json::json!([]),
+            ),
+            (
+                serde_json::json!([null, 0, null, null]),
+                serde_json::json!([{ "id": "D-1" }]),
+            ),
+        ] {
+            let refused = SitePlan::of(&sub_divided(regions.clone(), grounds));
+            assert_eq!(
+                refused.map(|_| ()).map_err(|e| e.code),
+                Err("MissingArgument".to_owned()),
+                "{regions}"
+            );
+        }
+        let mut alone = sub_divided(serde_json::json!([null, 0, null, null]), grounds);
+        alone.args.remove("regions");
+        assert_eq!(
+            SitePlan::of(&alone).map(|_| ()).map_err(|e| e.code),
+            Err("MissingArgument".to_owned())
+        );
+        alone.args.remove("grounds");
+        let neither = SitePlan::of(&alone).unwrap();
+        assert!(neither.pieces.is_none() && neither.grounds.is_empty());
     }
 
     /// An edge that does not close is refused.
