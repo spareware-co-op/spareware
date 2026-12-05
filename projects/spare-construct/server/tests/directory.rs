@@ -19,13 +19,13 @@
 
 use construct_api::cloud::{POLICY, SCHEMA, Target};
 use construct_model::keys::Place as ConstructPlace;
-use construct_model::rows::{Binned, Project};
+use construct_model::rows::{Binned, HubRole, Project};
 use kit_accounts::Cedar;
 use kit_core::Id;
 use kit_ops::Edit;
 use kit_store::memory::Memory;
 use kit_store::{Kv, Place, Reader, Scope};
-use kit_sync::{Orderers, Reply, SystemClock, verify_log};
+use kit_sync::{Orderers, Reply, Submit, SystemClock, verify_log};
 use serde_json::{Value, json};
 use spare_server::directory::DirectoryCommands;
 use spare_server::service::Access;
@@ -59,11 +59,12 @@ impl Directory {
         }
     }
 
-    async fn edit(&self, person: &str, cmd: &str, args: Value) -> Reply {
+    /// An edit from a client of its own.
+    fn edit_of(&self, person: &str, cmd: &str, args: Value) -> Edit {
         let n = self
             .counter
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let edit = Edit {
+        Edit {
             person: i(person),
             client: i(&format!("c{n}")),
             counter: 1,
@@ -72,8 +73,36 @@ impl Directory {
             cmd: cmd.to_owned(),
             args,
             author_ms: 0,
-        };
+        }
+    }
+
+    async fn edit(&self, person: &str, cmd: &str, args: Value) -> Reply {
+        let edit = self.edit_of(person, cmd, args);
         self.orderers.run(&Scope::Directory, edit).await.unwrap()
+    }
+
+    /// Edits handed in together, before the orderer runs, so they are ordered in one batch; and
+    /// their answers, in the same order.
+    async fn batch(&self, edits: Vec<Edit>) -> Vec<Reply> {
+        let orderer = self.orderers.get(&Scope::Directory).await;
+        let mut answers = Vec::new();
+        for edit in edits {
+            let (reply, answer) = tokio::sync::mpsc::unbounded_channel();
+            orderer.submit(Submit { edit, reply }).await.unwrap();
+            answers.push(answer);
+        }
+        let mut replies = Vec::new();
+        for mut answer in answers {
+            replies.push(answer.recv().await.unwrap());
+        }
+        replies
+    }
+
+    /// A directory row, read as `T`.
+    async fn row<T: serde::de::DeserializeOwned>(&self, place: ConstructPlace) -> Option<T> {
+        let mut snapshot = self.store.snapshot().await.unwrap();
+        let bytes = snapshot.get(&place.key()).await.unwrap()?;
+        Some(kit_store::from_row(&bytes).unwrap())
     }
 
     /// Starts a directory with one hub, Anna at home in it, and Dan outside it.
@@ -233,6 +262,89 @@ async fn nobody_joins_a_hub_who_doesnt_exist() {
     let args = json!({ "hub": "one", "person": "nobody" });
     let reply = directory.edit("system", "hub.user", args).await;
     assert!(turned_back(&reply, "no such person"));
+}
+
+/// Two asks to put one person in a hub, ordered in one batch: the first joins, and the second is
+/// refused by the command in the log's own order, not by a look taken before either was ordered,
+/// so the first one's place stands.
+#[tokio::test]
+async fn two_joins_of_one_person_in_one_batch_put_them_in_once() {
+    let directory = Directory::started().await;
+    let joins = ["user", "external"].map(|role| {
+        let args = json!({ "hub": "one", "person": "dan", "role": role });
+        directory.edit_of("system", "hub.join", args)
+    });
+    let replies = directory.batch(joins.into()).await;
+    assert!(matches!(replies[0], Reply::Ack { .. }), "{:?}", replies[0]);
+    assert!(
+        turned_back(&replies[1], "That person is already in this hub."),
+        "{:?}",
+        replies[1]
+    );
+    let member = ConstructPlace::MemberOfHub {
+        person: i("dan"),
+        hub: i("one"),
+    };
+    assert_eq!(directory.row(member).await, Some(HubRole::User));
+    let hub_side = ConstructPlace::HubUser {
+        hub: i("one"),
+        person: i("dan"),
+    };
+    assert_eq!(directory.row(hub_side).await, Some(HubRole::User));
+    // His home is still the first hub he joined.
+    let home = ConstructPlace::Home(i("dan"));
+    assert_eq!(directory.row(home).await, Some("two".to_owned()));
+}
+
+/// `hub.join` takes only a hub and a person that are there; someone joining as one of a hub's own
+/// people makes it their home if they have none, and as an external one never does.
+#[tokio::test]
+async fn a_join_needs_the_hub_and_the_person_and_only_ones_own_hub_is_home() {
+    let directory = Directory::started().await;
+    let reply = directory
+        .edit(
+            "system",
+            "hub.join",
+            json!({ "hub": "nowhere", "person": "nobody", "role": "user" }),
+        )
+        .await;
+    assert!(turned_back(&reply, "There's no such hub."), "{reply:?}");
+    let reply = directory
+        .edit(
+            "system",
+            "hub.join",
+            json!({ "hub": "one", "person": "nobody", "role": "user" }),
+        )
+        .await;
+    assert!(turned_back(&reply, "There's no such person."), "{reply:?}");
+    let reply = directory
+        .edit(
+            "system",
+            "hub.join",
+            json!({ "hub": "one", "person": "dan", "role": "owner" }),
+        )
+        .await;
+    assert!(turned_back(&reply, "isn't valid"), "{reply:?}");
+    let eve = json!({ "id": "eve", "name": "Eve", "email_hash": "ee" });
+    let reply = directory.edit("system", "person.add", eve).await;
+    assert!(matches!(reply, Reply::Ack { .. }), "{reply:?}");
+    let home = || ConstructPlace::Home(i("eve"));
+    let join = |hub: &str, role: &str| json!({ "hub": hub, "person": "eve", "role": role });
+    let reply = directory
+        .edit("system", "hub.join", join("one", "external"))
+        .await;
+    assert!(matches!(reply, Reply::Ack { .. }), "{reply:?}");
+    assert_eq!(directory.row::<String>(home()).await, None);
+    let reply = directory
+        .edit("system", "hub.join", join("two", "user"))
+        .await;
+    assert!(matches!(reply, Reply::Ack { .. }), "{reply:?}");
+    assert_eq!(directory.row(home()).await, Some("two".to_owned()));
+    let member = ConstructPlace::MemberOfHub {
+        person: i("eve"),
+        hub: i("one"),
+    };
+    assert_eq!(directory.row(member).await, Some(HubRole::External));
 }
 
 #[tokio::test]

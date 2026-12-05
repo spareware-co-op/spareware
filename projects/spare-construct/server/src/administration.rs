@@ -1,17 +1,17 @@
 //! The directory as administrators keep it (plan job 22.2, piece A139, note
 //! CON-A23-F2-P1-office-server): every hub, project and team, and who is in each, read whole for
 //! the page's administration screens, and the directory's own commands to add them and their
-//! people (`hub.add`, `hub.user`, `hub.external`, `project.add`, `project.person`, `team.add`,
-//! `team.person`), each sent in the administrator's name through the directory's log.
+//! people (`hub.add`, `hub.join`, `project.add`, `project.person`, `team.add`, `team.person`),
+//! each sent in the administrator's name through the directory's log.
 //!
 //! Only an administrator (Cedar's `directory.edit`) reads or changes anything here, and the
 //! directory's commands check it again. A refusal is the command's own words, or these routes'
 //! for what the commands leave to their callers: a name that is blank or too long, a team of a
-//! project that isn't there, a person put in a hub or on a team that isn't there, someone put in a
-//! hub they are in already (a change of role is not a join), and the server's own account put
-//! anywhere. The commands keep their meaning, so existing logs replay as they did. Every route
-//! refuses a request another site's page sent (`crate::http::from_here_only`) and one bigger than
-//! a few KiB.
+//! project that isn't there, a person put on a team that isn't there, and the server's own account
+//! put anywhere. `hub.join` refuses someone put in a hub they are in already, in the log's own
+//! order (a change of role is not a join). The commands keep their meaning, so existing logs
+//! replay as they did. Every route refuses a request another site's page sent
+//! (`crate::http::from_here_only`) and one bigger than a few KiB.
 //!
 //! Not here: bridges between hubs (`hub.permit`), and taking anyone off a hub, project or team,
 //! which the directory has no command for yet.
@@ -100,16 +100,6 @@ pub(crate) async fn edit(app: &Shared, me: &Id, cmd: &str, args: Value) -> Resul
 /// A new ID for a hub, project or team, as the server makes one for a person.
 pub(crate) fn fresh_id(app: &Shared) -> Id {
     crate::shapes::fresh_client(app.service.clock.now_ms())
-}
-
-/// One person's place in a hub.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum HubPlace {
-    /// One of the hub's own people.
-    User,
-    /// Someone from another firm, let in to particular projects.
-    External,
 }
 
 /// Every hub, its people and projects, each project's people and teams, and each team's people;
@@ -237,14 +227,14 @@ async fn add_hub(
 #[derive(Deserialize)]
 struct HubJoining {
     person: String,
-    role: HubPlace,
+    role: HubRole,
 }
 
-/// Someone joins a hub, as one of its own people or an external one. The first hub a person
-/// joins as one of its own is their home; joining as an external one gives no home. The hub must
-/// be there: the directory's `hub.external` takes any hub's ID, and its meaning stays as it is so
-/// that the logs already written replay the same. Someone in the hub already, in either place, is
-/// refused: both commands would quietly change their place, and a change of role is not a join.
+/// Someone joins a hub, as one of its own people or an external one, by the directory's
+/// `hub.join`. The first hub a person joins as one of its own is their home; joining as an
+/// external one gives no home. The command refuses a hub or a person that isn't there, and someone
+/// in the hub already, in either place, in the log's own order, so two asks at once can't both
+/// join: a change of role is not a join.
 async fn hub_person(
     State(app): State<Shared>,
     Me(me): Me,
@@ -254,24 +244,8 @@ async fn hub_person(
     administrator(&app, &me, DIRECTORY_ONLY).await?;
     let hub = id(&hub)?;
     let person = person_of(&asked.person)?;
-    if !there(&app.service.kv, Place::Hub(hub.clone())).await? {
-        return Err(ApiError(Refusal::Bad("There's no such hub.".to_owned())));
-    }
-    let member = Place::MemberOfHub {
-        person: person.clone(),
-        hub: hub.clone(),
-    };
-    if there(&app.service.kv, member).await? {
-        return Err(ApiError(Refusal::Bad(
-            "That person is already in this hub.".to_owned(),
-        )));
-    }
-    let cmd = match asked.role {
-        HubPlace::User => "hub.user",
-        HubPlace::External => "hub.external",
-    };
-    let args = json!({ "hub": hub.as_str(), "person": person.as_str() });
-    edit(&app, &me, cmd, args).await?;
+    let args = json!({ "hub": hub.as_str(), "person": person.as_str(), "role": asked.role });
+    edit(&app, &me, "hub.join", args).await?;
     Ok(Json(json!({ "added": true })))
 }
 
