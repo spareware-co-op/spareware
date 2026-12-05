@@ -551,6 +551,19 @@ mod tests {
 
     use super::*;
 
+    /// A tile's square has its least corner first on both axes: one flat either way is refused.
+    #[test]
+    fn a_square_runs_from_its_least_corner() {
+        assert_eq!(
+            square_of(&serde_json::json!([0, 0, 10, 10])),
+            Some([0, 0, 10, 10])
+        );
+        assert_eq!(square_of(&serde_json::json!([0, 0, 0, 10])), None);
+        assert_eq!(square_of(&serde_json::json!([0, 0, 10, 0])), None);
+        assert_eq!(square_of(&serde_json::json!([10, 0, 0, 10])), None);
+        assert_eq!(square_of(&serde_json::json!([0, 10, 10, 0])), None);
+    }
+
     /// A point at `x`, `y` (metres) on flat ground.
     fn at(x: i64, y: i64) -> [i64; 3] {
         [x * 6_400_000, y * 6_400_000, 0]

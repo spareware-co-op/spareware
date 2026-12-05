@@ -610,3 +610,31 @@ fn a_straight_span_keeps_four_segments_and_a_bent_one_more() {
         assert!(close(bent[32 + k], at(x, 10.0, 0.0)), "{bent:?}");
     }
 }
+
+/// The same on a chord of five: from (0, 0) to (4, 3) with a bulge of a half, every point on the
+/// circle round (0.875, 3) of radius 3.125.
+#[test]
+fn an_arc_segment_on_a_chord_of_five_lies_on_its_circle() {
+    let vertices = [vertex(0.0, 0.0, 0.0, 0.5), vertex(4.0, 3.0, 0.0, 0.0)];
+    let points = polyline(&vertices, false, UP, 0.1).unwrap();
+    assert!(points.len() > 2, "{points:?}");
+    let centre = at(0.875, 3.0, 0.0);
+    for point in &points {
+        assert!(
+            (distance(*point, centre) - 3.125).abs() < 1e-9,
+            "{points:?}"
+        );
+    }
+}
+
+/// A spline on knots that are not clamped runs over its own spans alone: degree one through three
+/// points on the knots 0 to 4 goes from the first point to the last and no further.
+#[test]
+fn an_unclamped_spline_stops_at_its_last_point() {
+    let control = [at(0.0, 0.0, 0.0), at(10.0, 0.0, 0.0), at(10.0, 10.0, 0.0)];
+    let knots = [0.0, 1.0, 2.0, 3.0, 4.0];
+    let lines = spline(1, &knots, &control, &[], &[], 0.01).unwrap();
+    assert_eq!(lines.len(), 9, "{lines:?}");
+    assert!(close(lines[0], control[0]), "{lines:?}");
+    assert!(close(lines[8], control[2]), "{lines:?}");
+}

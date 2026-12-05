@@ -6299,3 +6299,46 @@ pub fn a_tile_with_no_ground_builds_nothing<E: Engine + Send + 'static>(make: im
     let body: Value = serde_json::from_slice(&b.body).unwrap();
     assert_eq!(body, json!({ "facets": [] }));
 }
+
+/// A piece of one ring and more than one triangle (a 2 m square of two) is bounded by its two
+/// triangles, its bottom as one facet (its ring flat 1 m down, run the other way round) and its
+/// four sides, holding 4 m3.
+pub fn a_piece_of_one_ring_has_one_bottom<E: Engine + Send + 'static>(make: impl Fn() -> E) {
+    let k = kernel(make());
+    let o = |x, y| ground(x, y, 0);
+    let b = built(
+        &k,
+        &pieces_site(&[
+            [o(0, 0), o(2000, 0), o(2000, 2000)],
+            [o(0, 0), o(2000, 2000), o(0, 2000)],
+        ]),
+    );
+    assert_eq!(
+        signed_six_volume(&b.displays[0].mesh),
+        6 * 4_000_000_000_i128
+    );
+    let body: Value = serde_json::from_slice(&b.body).unwrap();
+    let step = |mm: i64| k.units().from_q0(mm * 6400).unwrap();
+    let low = |x: i64, y: i64| json!([step(x), step(y), step(-1000)]);
+    let laid = body["facets"].as_array().unwrap();
+    assert_eq!(laid.len(), 2 + 1 + 4);
+    assert_eq!(
+        laid[2],
+        json!([low(0, 2000), low(2000, 2000), low(2000, 0), low(0, 0)])
+    );
+}
+
+/// A tile of pieces with a corner off the millimetre (2,000.5 mm) is shown rounded: each display's
+/// deviation is a millimetre.
+pub fn a_tile_off_the_millimetre_is_shown_rounded<E: Engine + Send + 'static>(
+    make: impl Fn() -> E,
+) {
+    let k = kernel(make());
+    let o = |x, y| ground(x, y, 0);
+    let half = [8000 * 6400, 2000 * 6400 + 3200, 0];
+    let b = built(&k, &pieces_site(&[[o(8000, 0), o(10_000, 0), half]]));
+    assert_eq!(b.displays.len(), 2);
+    for display in &b.displays {
+        assert_eq!(display.deviation, 1, "2000.5 mm is not on a millimetre");
+    }
+}

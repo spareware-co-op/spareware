@@ -23,7 +23,7 @@ mod common;
 use common::{Rows, cylinder_into, ix, polyhedron};
 use geom_check::{Entity, Fault, FaultKind, Level, check};
 use geom_num::Exactness;
-use geom_run::{Budget, WorkMeter};
+use geom_run::{Budget, BudgetKind, Stop, Stopped, WorkMeter};
 use geom_topo::BodyKind;
 
 /// Grid steps between neighbouring survey points.
@@ -191,4 +191,32 @@ fn the_tree_starts_at_256_faces() {
     let (treed, treed_work) = run(&prism(254));
     assert_eq!((walked, treed), (vec![], vec![]));
     assert!(treed_work < walked_work, "{treed_work} {walked_work}");
+}
+
+#[test]
+fn a_budget_short_of_a_many_faced_check_s_need_stops_it() {
+    // A prism of 256 faces, its pairs from the tree. A budget of logical bytes short of the whole
+    // check's need, wherever it runs out (the tree's entries, build and pairs among the places),
+    // stops the check for its logical bytes: a tree the meter refused leaves every pair to the
+    // walk, and the walk's first charge stops. The whole need lets the check pass.
+    let body = prism(254).body(BodyKind::Solid);
+    let run_with = |bytes: u64| {
+        let mut meter = WorkMeter::new(Budget::new(u64::MAX, bytes));
+        check(&body, Exactness::Exact, Level::Full, &mut meter)
+            .map(|report| report.passed())
+            .map_err(Stopped::reason)
+    };
+    let mut meter = WorkMeter::new(Budget::UNLIMITED);
+    let whole = check(&body, Exactness::Exact, Level::Full, &mut meter).unwrap();
+    assert!(whole.passed());
+    let need = u64::try_from(meter.used().logical_bytes).unwrap();
+    assert_eq!(run_with(need), Ok(true));
+    let shorts: Vec<u64> = (0..64).map(|k| need * k / 64).chain([need - 1]).collect();
+    for short in shorts {
+        assert_eq!(
+            run_with(short),
+            Err(Stop::OverBudget(BudgetKind::LogicalBytes)),
+            "{short} of {need} logical bytes"
+        );
+    }
 }
