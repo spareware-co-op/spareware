@@ -8,6 +8,7 @@ import { letGo } from './channel.js';
 import { stepWords } from './undo.js';
 import { clearProblems, watchHeldControls } from './problems.js';
 import { drawPlan, plan } from './plan.js';
+import { takeOverNavigation } from './nav2d.js';
 import { threeD } from './viewport3d.js';
 
 // --- The demo's frame, with the sample taken out of what's connected ---
@@ -79,6 +80,8 @@ function takeOverTheFrame() {
     } else say(NOT_YET);
   };
   ACT.account = account;
+  // The wheel, the middle button, a pinch and the zoom buttons in every 2D view, each tab its own place.
+  takeOverNavigation();
   // The demo's Ctrl+Z and Ctrl+Y, and its command palette, call these.
   ACT.undo = () => ACT.stackundo();
   ACT.redo = () => ACT.stackredo();

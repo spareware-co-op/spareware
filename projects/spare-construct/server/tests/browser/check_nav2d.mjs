@@ -1,0 +1,184 @@
+// Navigation in the 2D views (app/core/nav2d.js, plan job 11.1b): zooming about a point keeps that
+// point where it is on screen, a pan moves the drawing by the amount dragged, a wheel's notch is one
+// press of the zoom buttons, a pinch follows the fingers, and a view tab gone back to shows the place
+// it was left at. No browser needed: where a point of the drawing is on screen is worked out here as
+// SVG draws a viewBox with preserveAspectRatio "xMidYMid meet", apart from the module. The page's own
+// wheel, middle drag, double middle click and pinch are checked in the two-browser test's section
+// "Wheel zoom, middle-button pan and zoom to fit, in a plan and a section".
+//
+//   node check_nav2d.mjs   (run by the workflow construct-server.yml, job page-checks)
+import assert from 'node:assert/strict';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const nav = await import(pathToFileURL(resolve(here, '../../../app/core/nav2d.js')).href);
+const { FARTHEST, FIT, NEAREST, STEP, doubled, middleOf, panBy, placeOnArrival, wheelFactor, zoomAbout, zoomWords } = nav;
+
+let passed = 0;
+const check = (label, ok, detail = '') => {
+  assert.ok(ok, `${label}${detail ? ` (${detail})` : ''}`);
+  passed += 1;
+};
+const near = (a, b, within = 1e-6) => Math.abs(a - b) <= within * Math.max(1, Math.abs(a), Math.abs(b));
+const nearPoint = (a, b, within) => near(a[0], b[0], within) && near(a[1], b[1], within);
+
+// The demo's viewBox of a place over a fit box (demo/index.html, viewBox()), before its rounding.
+const viewBoxOf = (place, fit) => {
+  const [cx, cy] = place.zc ?? [fit[0] + fit[2] / 2, fit[1] + fit[3] / 2];
+  const [w, h] = [fit[2] / place.zoom, fit[3] / place.zoom];
+  return [cx - w / 2, cy - h / 2, w, h];
+};
+// "xMidYMid meet" in a drawing W by H pixels: one scale for both axes, the viewBox centred.
+const drawn = (box, W, H) => {
+  const k = Math.min(W / box[2], H / box[3]);
+  return { k, ox: (W - box[2] * k) / 2 - box[0] * k, oy: (H - box[3] * k) / 2 - box[1] * k };
+};
+const toScreen = ([x, y], box, W, H) => {
+  const { k, ox, oy } = drawn(box, W, H);
+  return [x * k + ox, y * k + oy];
+};
+const fromScreen = ([sx, sy], box, W, H) => {
+  const { k, ox, oy } = drawn(box, W, H);
+  return [(sx - ox) / k, (sy - oy) / k];
+};
+
+// The plan's fit box (core/frame.js, VB.l1), a section's as core sectionview.js makes one, and a tall one.
+const fits = [
+  [-2500, -2500, 17000, 13000],
+  [-2480, -6720, 12960, 8960],
+  [0, 0, 4000, 30000],
+];
+// A wide drawing, a tall one and a square one, in pixels.
+const panes = [
+  [1015, 640],
+  [400, 900],
+  [700, 700],
+];
+
+// --- Zooming about a point keeps it under the cursor ---
+for (const fit of fits) {
+  for (const [W, H] of panes) {
+    // From fit, from a place zoomed in and panned, and from one zoomed out past the fit.
+    const middle = [fit[0] + fit[2] / 2, fit[1] + fit[3] / 2];
+    const starts = [FIT, { zoom: 3.2, zc: [middle[0] + fit[2] * 0.21, middle[1] - fit[3] * 0.13] }, { zoom: 0.6, zc: [middle[0] - 900, middle[1] + 450] }];
+    for (const start of starts) {
+      for (const factor of [STEP, 1 / STEP, 1.05, 3, 0.37]) {
+        for (const cursor of [[W * 0.2, H * 0.3], [W * 0.85, H * 0.9], [W / 2, H / 2], [3, H - 2]]) {
+          const box = viewBoxOf(start, fit);
+          const under = fromScreen(cursor, box, W, H);
+          const after = zoomAbout(start, fit, under, factor);
+          const now = viewBoxOf(after, fit);
+          check(
+            `zooming by ${factor.toFixed(3)} about the cursor at ${cursor.map(Math.round)} in a ${W} by ${H} drawing leaves the same point under it`,
+            nearPoint(fromScreen(cursor, now, W, H), under, 1e-9) && nearPoint(toScreen(under, now, W, H), cursor, 1e-9),
+            `${fromScreen(cursor, now, W, H)} against ${under}`,
+          );
+          const asked = Math.min(NEAREST, Math.max(FARTHEST, start.zoom * factor));
+          check('and zooms by the factor asked, within the limits', near(after.zoom, asked, 1e-11), `${after.zoom} against ${asked}`);
+        }
+      }
+    }
+  }
+}
+
+// --- The buttons: about the middle of the view, a step at a time, back to fit exactly ---
+{
+  const fit = fits[0];
+  const inOnce = zoomAbout(FIT, fit, middleOf(FIT, fit), STEP);
+  check('Zoom in from fit is one step nearer about the middle, with no middle of its own', inOnce.zoom === STEP && inOnce.zc === null, JSON.stringify(inOnce));
+  check('and Zoom out takes it back to zoomed to fit', zoomAbout(inOnce, fit, middleOf(inOnce, fit), 1 / STEP).zoom === 1, '');
+  let place = FIT;
+  for (let i = 0; i < 7; i += 1) place = zoomAbout(place, fit, middleOf(place, fit), STEP);
+  check('seven steps in are 1.4 to the seventh', near(place.zoom, STEP ** 7, 1e-11) && place.zc === null, JSON.stringify(place));
+  for (let i = 0; i < 7; i += 1) place = zoomAbout(place, fit, middleOf(place, fit), 1 / STEP);
+  check('and seven steps out come back to exactly 1, zoomed to fit', place.zoom === 1 && place.zc === null && zoomWords(place) === 'Zoomed to fit', JSON.stringify(place));
+  // The buttons after the wheel: they zoom about the middle the wheel left, so the middle stays.
+  const wheeled = zoomAbout(FIT, fit, [1000, 900], STEP);
+  const pressed = zoomAbout(wheeled, fit, middleOf(wheeled, fit), STEP);
+  check(
+    'after a notch of the wheel, Zoom in zooms on from where the wheel left the view, about its middle',
+    near(pressed.zoom, STEP * STEP, 1e-11) && nearPoint(pressed.zc, wheeled.zc, 1e-12),
+    JSON.stringify([wheeled, pressed]),
+  );
+  check('the middle of a place with none of its own is its fit box\'s', nearPoint(middleOf(FIT, fit), [6000, 4000], 0), '');
+}
+
+// --- The limits: no nearer than NEAREST, no farther than FARTHEST; the point still stays ---
+{
+  const fit = fits[0];
+  const [W, H] = panes[0];
+  const cursor = [W * 0.7, H * 0.25];
+  for (const [label, start, factor, end] of [
+    ['nearest', { zoom: NEAREST / 2, zc: [4000, 3000] }, 3, NEAREST],
+    ['farthest', { zoom: FARTHEST * 2, zc: [4000, 3000] }, 1 / 3, FARTHEST],
+  ]) {
+    const under = fromScreen(cursor, viewBoxOf(start, fit), W, H);
+    const after = zoomAbout(start, fit, under, factor);
+    check(`a zoom past the ${label} stops at it`, after.zoom === end, JSON.stringify(after));
+    check(`and the point under the cursor stays there at the ${label}`, nearPoint(fromScreen(cursor, viewBoxOf(after, fit), W, H), under, 1e-9), '');
+    check(`at the ${label}, a zoom further on leaves the place as it was`, zoomAbout(after, fit, under, factor) === after, '');
+  }
+  check('a factor that is no number leaves the place as it was', zoomAbout(FIT, fit, [0, 0], Number.NaN) === FIT, '');
+}
+
+// --- A pan moves the drawing by the amount dragged ---
+for (const fit of fits) {
+  for (const [W, H] of panes) {
+    for (const start of [FIT, { zoom: 2.7, zc: [fit[0] + fit[2] * 0.3, fit[1] + fit[3] * 0.6] }, { zoom: 0.4, zc: null }]) {
+      const box = viewBoxOf(start, fit);
+      const from = [W * 0.3, H * 0.6];
+      const to = [W * 0.3 + 137, H * 0.6 - 61];
+      const grabbed = fromScreen(from, box, W, H);
+      // The page reads both points through the drawing as it is, and moves it by what lay between.
+      const [ax, ay] = grabbed;
+      const [bx, by] = fromScreen(to, box, W, H);
+      const after = panBy(start, fit, bx - ax, by - ay);
+      const now = viewBoxOf(after, fit);
+      check(
+        `a drag of 137 by -61 pixels in a ${W} by ${H} drawing at zoom ${start.zoom} brings the point grabbed to where the drag ends`,
+        nearPoint(toScreen(grabbed, now, W, H), to, 1e-9),
+        `${toScreen(grabbed, now, W, H)} against ${to}`,
+      );
+      check('and keeps the zoom', after.zoom === start.zoom, '');
+      const back = panBy(after, fit, ax - bx, ay - by);
+      check('a drag back by the same amount returns to the place it began at', back.zoom === start.zoom && nearPoint(middleOf(back, fit), middleOf(start, fit), 1e-12), JSON.stringify(back));
+    }
+  }
+}
+
+// --- The wheel and a pinch ---
+check('a mouse wheel notch towards the screen (deltaY -100 pixels) is one step nearer', near(wheelFactor({ deltaY: -100, deltaMode: 0, ctrlKey: false }), STEP, 1e-12), '');
+check('one away (deltaY 100) is one step farther', near(wheelFactor({ deltaY: 100, deltaMode: 0, ctrlKey: false }), 1 / STEP, 1e-12), '');
+check('a notch given in lines (deltaY -3, deltaMode 1) is one step too', near(wheelFactor({ deltaY: -3, deltaMode: 1, ctrlKey: false }), STEP, 1e-12), '');
+check('a page (deltaMode 2) is three steps', near(wheelFactor({ deltaY: -1, deltaMode: 2, ctrlKey: false }), STEP ** 3, 1e-12), '');
+check('half a notch (a touchpad\'s smaller deltas) is half a step', near(wheelFactor({ deltaY: -50, deltaMode: 0, ctrlKey: false }), Math.sqrt(STEP), 1e-12), '');
+check('a wheel spun hard moves at most three steps in one event', near(wheelFactor({ deltaY: -1000, deltaMode: 0, ctrlKey: false }), STEP ** 3, 1e-12) && near(wheelFactor({ deltaY: 1000, deltaMode: 0, ctrlKey: false }), STEP ** -3, 1e-12), '');
+check('a pinch (Ctrl, deltaY -5) scales by e^0.05, following the fingers', near(wheelFactor({ deltaY: -5, deltaMode: 0, ctrlKey: true }), Math.exp(0.05), 1e-12), '');
+check('a pinch apart and together undo each other', near(wheelFactor({ deltaY: -7.5, deltaMode: 0, ctrlKey: true }) * wheelFactor({ deltaY: 7.5, deltaMode: 0, ctrlKey: true }), 1, 1e-12), '');
+check('a mouse wheel notch with Ctrl held is one step, not a leap', near(wheelFactor({ deltaY: -100, deltaMode: 0, ctrlKey: true }), STEP, 1e-12) && near(wheelFactor({ deltaY: 100, deltaMode: 0, ctrlKey: true }), 1 / STEP, 1e-12), '');
+check('a sideways scroll (deltaY 0) zooms not at all', wheelFactor({ deltaY: 0, deltaMode: 0, ctrlKey: false }) === 1, '');
+check('an event with no delta zooms not at all', wheelFactor({ deltaY: undefined, deltaMode: 0, ctrlKey: false }) === 1, '');
+
+// --- The view bar's words ---
+check('zoomed to fit says so', zoomWords(FIT) === 'Zoomed to fit', zoomWords(FIT));
+check('zoom 1 moved off the middle is 100%', zoomWords({ zoom: 1, zc: [10, 20] }) === '100%', '');
+check('a step in is 140%', zoomWords({ zoom: STEP, zc: null }) === '140%', '');
+check('the farthest is 25%', zoomWords({ zoom: FARTHEST, zc: null }) === '25%', '');
+
+// --- Each view tab keeps its own place ---
+{
+  const kept = new Map([['plan:l1', { zoom: 2.2, zc: [100, 200] }]]);
+  const now = { zoom: 1.4, zc: [5, 6] };
+  check('on the tab already shown, the place it has now', placeOnArrival(kept, 'plan:l1', 'plan:l1', now) === now, '');
+  check('on a tab gone back to, the place it was left at', placeOnArrival(kept, 'plan:sec-VS-1', 'plan:l1', FIT) === kept.get('plan:l1'), '');
+  check('on a tab opened anew, zoomed to fit, whatever the opening left', placeOnArrival(kept, 'plan:l1', 'plan:l2', now) === FIT, '');
+}
+
+// --- A double click of the middle button ---
+check('two clicks 300 ms and 3 pixels apart are a double click', doubled({ at: 1000, x: 50, y: 50 }, { at: 1300, x: 52, y: 52 }), '');
+check('two clicks 600 ms apart are not', !doubled({ at: 1000, x: 50, y: 50 }, { at: 1600, x: 50, y: 50 }), '');
+check('two clicks 10 pixels apart are not', !doubled({ at: 1000, x: 50, y: 50 }, { at: 1100, x: 60, y: 50 }), '');
+check('a first click is not a double click', !doubled(null, { at: 1000, x: 50, y: 50 }), '');
+
+console.log(`check_nav2d: ${passed} checks passed`);

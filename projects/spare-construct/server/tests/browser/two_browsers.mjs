@@ -14340,5 +14340,226 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   if (mismatched.length) console.log(`      bodies that differ on ${name}'s page: ${JSON.stringify(mismatched).slice(0, 2000)}`);
   check(mismatched.length === 0, `every body ${name}'s page built, after the auto dimensions, matches the server's`);
 }
+console.log('\n   Wheel zoom, middle-button pan and zoom to fit, in a plan and a section');
+// Covers: app/core/nav2d.js app/core/plan.js app/core/frame.js app/core/registry.js
+//   app/tools/views/sectionview.js
+// Anna opens Level 1's plan, zoomed to fit. A notch of the mouse wheel over a point off the plan's
+// middle zooms it one step (1.4 times) nearer, and the point of the model under the cursor stays under
+// it; the view bar says 140%; a notch the other way takes it back. A drag with the middle button held,
+// pressed on a door, moves the drawing by the amount dragged, so the point grabbed ends under the
+// cursor where the drag ends, at the same zoom, and the door is neither picked nor moved. The zoom
+// buttons zoom on from where the wheel left the view, about its middle. A double click of the middle
+// button zooms to fit, as Zoom to fit does. A pinch, which a touchpad sends as a wheel with Ctrl, zooms
+// the plan about the point between the fingers, and not the browser's page. She makes a section and
+// opens it: it opens in a tab of its own zoomed to fit, and the wheel zooms it about the cursor too.
+// Back on the plan's tab the plan is where she left it, and on the section's tab the section is.
+// Ben's plan does not move: where a page looks is its own.
+const nvSvg = '#pv-canvas > svg.dw';
+// The plan pane's viewBox as a page draws it now: x, y, width and height, in the model's mm.
+const nvBox = (page) => page.evaluate((sel) => document.querySelector(sel).getAttribute('viewBox').split(/\s+/).map(Number), nvSvg);
+const nvSameBox = (a, b) => a.length === 4 && a.every((v, i) => Math.abs(v - b[i]) <= 0.1);
+// The point of the model under a point of the screen, through the drawing as it is now, and the
+// drawing's pixels to a millimetre.
+const nvUnder = (page, [x, y]) =>
+  page.evaluate(
+    ([sel, cx, cy]) => {
+      const ctm = document.querySelector(sel).getScreenCTM();
+      const at = new DOMPoint(cx, cy).matrixTransform(ctm.inverse());
+      return { x: at.x, y: at.y, px: ctm.a };
+    },
+    [nvSvg, x, y],
+  );
+// How far apart on screen, in pixels, two points of the model are.
+const nvApart = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) * b.px;
+const nvZoomed = (page, zoom) => page.waitForFunction((z) => Math.abs(S.zoom - z) < 1e-6, zoom);
+const nvSays = (page) => page.locator('#vbar > span').last().textContent();
+const nvShows = (page, view, name) =>
+  page.waitForFunction(
+    ([sel, v, label]) => S.screen === 'plan' && S.view === v && document.querySelector(sel)?.getAttribute('aria-label') === label,
+    [nvSvg, view, name],
+  );
+const nvLevel1 = await anna.evaluate(() => VIEWS.l1.name);
+for (const page of [anna, ben]) {
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => ACT.seltool());
+  await page.waitForFunction(() => S.tool === 'select');
+  await page.click('button.leaf[data-act="view"][data-a="l1"]');
+  await nvShows(page, 'l1', nvLevel1);
+  await page.waitForFunction(() => !window.spare.openView);
+  await page.waitForSelector('g.element[data-id="D-101"] .body');
+  await page.evaluate(() => {
+    select(null);
+    ACT.vcloseothers();
+  });
+}
+const nvFit = await anna.evaluate(() => VB.l1.map((v) => Math.round(v * 10) / 10));
+check(
+  nvSameBox(await nvBox(anna), nvFit) && (await anna.evaluate(() => S.zoom === 1 && S.zc === null)) && (await nvSays(anna)) === 'Zoomed to fit',
+  "Anna's Level 1 plan shows its whole box, zoomed to fit",
+);
+const nvBen = await nvBox(ben);
+const nvPane = await boxOf(anna.locator('#pv-canvas'), "Anna's plan pane");
+const nvAt = [nvPane.x + nvPane.width * 0.3, nvPane.y + nvPane.height * 0.35];
+
+// A notch of the wheel towards the screen, off the plan's middle, and one back.
+const nvUnderAt = await nvUnder(anna, nvAt);
+await anna.mouse.move(...nvAt);
+await anna.mouse.wheel(0, -100);
+await nvZoomed(anna, 1.4);
+const nvIn = await nvBox(anna);
+check(
+  Math.abs(nvIn[2] - nvFit[2] / 1.4) <= 0.1 && Math.abs(nvIn[3] - nvFit[3] / 1.4) <= 0.1,
+  `a notch of the wheel zooms Anna's plan one step nearer: ${nvFit[2]} mm across, then ${nvIn[2]} mm`,
+);
+const nvStill = await nvUnder(anna, nvAt);
+check(
+  nvApart(nvUnderAt, nvStill) <= 1,
+  `and the point of the model under her cursor stays under it (${Math.round(nvUnderAt.x)}, ${Math.round(nvUnderAt.y)} mm, then ${nvApart(nvUnderAt, nvStill).toFixed(2)} px from there)`,
+);
+check((await nvSays(anna)) === '140%', `the view bar says how near (${await nvSays(anna)})`);
+await anna.mouse.wheel(0, 100);
+await nvZoomed(anna, 1);
+check(
+  nvSameBox(await nvBox(anna), nvFit) && nvApart(nvUnderAt, await nvUnder(anna, nvAt)) <= 1,
+  'a notch the other way takes the plan back to its whole box, the same point still under the cursor',
+);
+
+// A drag with the middle button held, pressed on a door: the drawing moves by the amount dragged.
+const nvDoorBox = await box(anna, 'D-101');
+const nvGrab = [nvDoorBox.x + nvDoorBox.width / 2, nvDoorBox.y + nvDoorBox.height / 2];
+const nvDrop = [
+  nvGrab[0] + (nvGrab[0] < nvPane.x + nvPane.width / 2 ? 120 : -120),
+  nvGrab[1] + (nvGrab[1] < nvPane.y + nvPane.height / 2 ? 70 : -70),
+];
+const nvGrabbed = await nvUnder(anna, nvGrab);
+const nvDoorAt = await position(anna, 'D-101');
+await anna.mouse.move(...nvGrab);
+await anna.mouse.down({ button: 'middle' });
+for (let i = 1; i <= 10; i += 1) {
+  await anna.mouse.move(nvGrab[0] + ((nvDrop[0] - nvGrab[0]) * i) / 10, nvGrab[1] + ((nvDrop[1] - nvGrab[1]) * i) / 10);
+}
+await anna.mouse.up({ button: 'middle' });
+const nvDropped = await until(
+  () => nvUnder(anna, nvDrop),
+  (under) => nvApart(nvGrabbed, under) <= 1,
+  'a drag with the middle button brings the point grabbed to where the drag ends',
+);
+check(
+  nvApart(nvGrabbed, nvDropped) <= 1 && (await anna.evaluate(() => S.zoom === 1)) && Math.abs((await nvBox(anna))[2] - nvFit[2]) <= 0.1,
+  `a drag of ${nvDrop[0] - nvGrab[0]} by ${nvDrop[1] - nvGrab[1]} pixels with the middle button moves Anna's plan by that much, at the same zoom`,
+);
+const nvAfterDrag = await anna.evaluate(() => ({ sel: S.sel, pending: window.spare.pending.length }));
+check(
+  nvAfterDrag.sel === null && nvAfterDrag.pending === 0 && JSON.stringify(await position(anna, 'D-101')) === JSON.stringify(nvDoorAt),
+  `the door the middle button was pressed on is neither picked nor moved, and nothing is sent (${JSON.stringify(nvAfterDrag)})`,
+);
+
+// The zoom buttons go on from where the wheel left the view, about the middle of the view.
+await anna.mouse.move(...nvAt);
+await anna.mouse.wheel(0, -100);
+await nvZoomed(anna, 1.4);
+const nvWheeled = await anna.evaluate(() => S.zc);
+await anna.click('#sc-plan .rb-nav [data-act="zoom"][data-a="in"]');
+await nvZoomed(anna, 1.96);
+const nvPressed = await anna.evaluate(() => S.zc);
+check(
+  Array.isArray(nvWheeled) && nvPressed[0] === nvWheeled[0] && nvPressed[1] === nvWheeled[1] && (await nvSays(anna)) === '196%',
+  `after a notch of the wheel, Zoom in zooms on from there, about the middle of the view (${await nvSays(anna)})`,
+);
+await anna.click('#sc-plan .rb-nav [data-act="zoom"][data-a="out"]');
+await nvZoomed(anna, 1.4);
+check((await nvSays(anna)) === '140%', 'and Zoom out comes back to the zoom the wheel gave');
+
+// A double click of the middle button zooms to fit.
+await anna.mouse.click(...nvAt, { button: 'middle', clickCount: 2 });
+await anna.waitForFunction(() => S.zoom === 1 && S.zc === null);
+check(
+  nvSameBox(await nvBox(anna), nvFit) && (await nvSays(anna)) === 'Zoomed to fit',
+  'a double click of the middle button zooms the plan to fit, as Zoom to fit does',
+);
+
+// A pinch: a touchpad sends it as a wheel with Ctrl, a small delta at a time.
+const nvPinchAt = [nvPane.x + nvPane.width * 0.62, nvPane.y + nvPane.height * 0.4];
+const nvPinched = await nvUnder(anna, nvPinchAt);
+const nvPageZoom = await anna.evaluate(() => [window.visualViewport.scale, window.devicePixelRatio]);
+await anna.mouse.move(...nvPinchAt);
+await anna.keyboard.down('Control');
+await anna.mouse.wheel(0, -20);
+await anna.keyboard.up('Control');
+await nvZoomed(anna, Math.exp(0.2));
+check(
+  nvApart(nvPinched, await nvUnder(anna, nvPinchAt)) <= 1,
+  'a pinch zooms the plan by its own amount (e^0.2 for a delta of 20) about the point between the fingers',
+);
+check(
+  JSON.stringify(await anna.evaluate(() => [window.visualViewport.scale, window.devicePixelRatio])) === JSON.stringify(nvPageZoom),
+  "and leaves the browser's own zoom of the page as it was",
+);
+
+// The plan given a place of its own, then a section opened in a tab of its own.
+await anna.click('#sc-plan .rb-nav [data-act="zoom"][data-a="fit"]');
+await anna.waitForFunction(() => S.zoom === 1 && S.zc === null);
+await anna.mouse.move(...nvAt);
+await anna.mouse.wheel(0, -100);
+await nvZoomed(anna, 1.4);
+const nvPlanLeft = await nvBox(anna);
+const nvSection = { view: 'VS-nav', name: 'Wheel section' };
+await anna.evaluate(
+  ({ view, name }) =>
+    window.spare.edit('view.create', { view, kind: 'section', name, look: 'left', depth: '8000 mm', from: { x: '1000 mm', y: '5000 mm' }, to: { x: '9000 mm', y: '5000 mm' } }),
+  nvSection,
+);
+await until(() => asAnna('views'), (all) => all.some((v) => v.id === nvSection.view), "Anna's section for the wheel is made");
+await anna.evaluate(() => {
+  const group = document.querySelector('#browser details[data-k="Views"]');
+  if (group) group.open = true;
+});
+await anna.locator(`#browser button.leaf[data-act="stackview"][data-a="${nvSection.view}"]`).click();
+await nvShows(anna, `sec-${nvSection.view}`, nvSection.name);
+// Its picture, or the server's words for why there is none, has come: its box is the one it keeps.
+await anna.waitForFunction(() => !document.querySelector('[data-section-note]')?.textContent.includes('Drawing the view'));
+const nvSecFit = await nvBox(anna);
+check(
+  (await anna.evaluate(() => S.zoom === 1 && S.zc === null)) && nvSameBox(nvSecFit, await anna.evaluate(() => VB[S.view].map((v) => Math.round(v * 10) / 10))),
+  "the section opens in a tab of its own, zoomed to fit, not at the plan's zoom",
+);
+const nvSecAt = [nvPane.x + nvPane.width * 0.4, nvPane.y + nvPane.height * 0.55];
+const nvSecUnder = await nvUnder(anna, nvSecAt);
+await anna.mouse.move(...nvSecAt);
+await anna.mouse.wheel(0, -100);
+await nvZoomed(anna, 1.4);
+await anna.mouse.wheel(0, -100);
+await nvZoomed(anna, 1.96);
+const nvSecLeft = await nvBox(anna);
+check(
+  Math.abs(nvSecLeft[2] - nvSecFit[2] / 1.96) <= 0.1 && nvApart(nvSecUnder, await nvUnder(anna, nvSecAt)) <= 1,
+  'two notches over the section zoom it two steps nearer, the point of the view under the cursor staying under it',
+);
+
+// Each tab keeps its own zoom and place.
+await anna.click('#vtabs button[data-act="vtab"][data-a="plan:l1"]');
+await nvShows(anna, 'l1', nvLevel1);
+check(
+  nvSameBox(await nvBox(anna), nvPlanLeft) && (await anna.evaluate(() => Math.abs(S.zoom - 1.4) < 1e-9)),
+  "back on the plan's tab, the plan is where Anna left it, a step nearer about her point",
+);
+await anna.click(`#vtabs button[data-act="vtab"][data-a="plan:sec-${nvSection.view}"]`);
+await nvShows(anna, `sec-${nvSection.view}`, nvSection.name);
+check(
+  nvSameBox(await nvBox(anna), nvSecLeft) && (await anna.evaluate(() => Math.abs(S.zoom - 1.96) < 1e-9)),
+  "and on the section's tab, the section is where she left it, two steps nearer",
+);
+check(nvSameBox(await nvBox(ben), nvBen), "Ben's plan has not moved: where a page looks is its own");
+
+// Left as it was found: the plan zoomed to fit, one tab, and the section deleted.
+await anna.click('#vtabs button[data-act="vtab"][data-a="plan:l1"]');
+await nvShows(anna, 'l1', nvLevel1);
+await anna.click('#sc-plan .rb-nav [data-act="zoom"][data-a="fit"]');
+await anna.waitForFunction(() => S.zoom === 1 && S.zc === null);
+await anna.evaluate((view) => {
+  ACT.vcloseothers();
+  window.spare.edit('view.delete', { view });
+}, nvSection.view);
+await until(() => asAnna('views'), (all) => !all.some((v) => v.id === nvSection.view), "Anna's section for the wheel is deleted again");
 await browser.close();
 console.log('\nThe browser checks passed.');

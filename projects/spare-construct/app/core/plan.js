@@ -1,7 +1,7 @@
 // The drawing surface: the plan viewport, its redraw, picking and dragging, and the properties palette.
 
 import { late } from './late.js';
-import { entries, firstAnswer } from './registry.js';
+import { entries, firstAnswer, register } from './registry.js';
 import {
   C, NOT_YET, SEND_EVERY_MS, SNAP_MM, levelIdOf, levelOf, named, say, spent,
 } from './state.js';
@@ -29,6 +29,18 @@ function plan() {
   $('#pv-side').innerHTML = propertiesPalette();
   followTheLevel();
 }
+
+// The plan pane is a 2D view (core/nav2d.js): the wheel, the middle button, a pinch and the zoom
+// buttons move where it looks, whatever it shows (a floor plan, a model view, an area plan, a section
+// or an elevation). It draws its viewBox as the demo does, from S.zoom and S.zc over VB[S.view].
+register.views2d({
+  id: 'plan-pane',
+  shows: () => S.screen === 'plan' && !FRAMEV[S.view],
+  host: () => $('#pv-canvas'),
+  svg: () => $('#pv-canvas > svg.dw'),
+  fit: () => VB[S.view] || VB.ground,
+  box: () => viewBox(S.view),
+});
 
 function hint() {
   if (C.viewing) return 'This browser can’t build this model, so it shows the server’s stored shapes. You can look, not edit.';
