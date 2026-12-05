@@ -1,13 +1,16 @@
 //! `.github/workflows/kernel-certificates.yml`'s HOL Light shards restore only a saved state their
-//! own run made, and only after checking its digest; and every shard of a problem, of whole terms
-//! or of a cut term's pieces, is one job of the same run. The workflow is read as YAML
-//! (yaml-rust2), so a check sees the structure GitHub sees, not a line that looks right:
+//! own run made, and only after checking its digest; every shard of a problem, of whole terms
+//! or of a cut term's pieces, is one job of the same run; and the one cache the workflow keeps
+//! holds Gappa's pinned tarball, which is checked by its sha256 whichever way it came. The workflow
+//! is read as YAML (yaml-rust2), so a check sees the structure GitHub sees, not a line that looks
+//! right:
 //!
 //! - **Made by this run.** The job `hol-light-states` saves the loaded states (fptaylor.sh's
 //!   `FPTAYLOR_STATE_OUT`) and the job `hol-light-cut-states` the second states, which hold a cut
 //!   term's Taylor theorems (`FPTAYLOR_CUT_STATE_OUT`). Each gives its states' sha256 as its
 //!   output `sha256`, and hands them on as the artifact of its own name, kept a day at most. No
-//!   job of the workflow uses a cache. A saving step fails when a container fails (`set -o
+//!   job of the workflow uses a cache but `gappa`, whose cache holds the pinned Gappa tarball and
+//!   never a state (the last rule below). A saving step fails when a container fails (`set -o
 //!   pipefail`: the default shell has none) or when a problem it kept has no state.
 //! - **Restored from this run only.** Every job that restores a state (`FPTAYLOR_STATE=`) is one
 //!   of three: `fptaylor-shards` and `hol-light-cut-states` restore the loaded state, and
@@ -34,6 +37,17 @@
 //!   run watched that process and gave up within seconds of a good restore). What the script
 //!   holds instead reads HOL Light's output from a pipe, so it ends when HOL Light does; and a
 //!   saving run that gives up shows the end of that output and of DMTCP's coordinator's log.
+//! - **Gappa's tarball is fetched or cached, and checked.** The job `gappa` keeps the workflow's
+//!   one cache (#1574: the release host answered 503, its error page was taken for the tarball,
+//!   and the check failed before any proof ran). Its two cache steps are `actions/cache/restore`
+//!   and `actions/cache/save`, both keyed `gappa-tarball-<sha256>` by the sha256 gappa.sh pins
+//!   (the job reads it from the script), over the one folder both of its container runs mount;
+//!   the save runs only when that folder holds the file, as an empty entry could not be replaced.
+//!   gappa.sh asks fetch-pinned.sh for the tarball, runs no curl of its own, and checks the sha256
+//!   before it unpacks the tarball, whichever way it came. fetch-pinned.sh's curl fails on an HTTP
+//!   error status and asks again; it uses a cached file only after checking its sha256, and keeps
+//!   a downloaded file in the cache only after checking its sha256. So a cache another run wrote
+//!   can change whether the host is asked, never what is unpacked.
 //!
 //! Each rule is also shown to fail on a planted violation.
 
@@ -54,6 +68,9 @@ const PROBLEMS: &str = "projects/engines/geometry/crates/geom-gen/generated";
 const LIST_JOB: &str = "fptaylor-problems";
 const SHARDS_JOB: &str = "fptaylor-shards";
 const PIECES_JOB: &str = "fptaylor-pieces";
+const GAPPA_JOB: &str = "gappa";
+const GAPPA_SCRIPT: &str = "projects/engines/geometry/crates/geom-gen/certificates/gappa.sh";
+const FETCH_SCRIPT: &str = "projects/engines/geometry/crates/geom-gen/certificates/fetch-pinned.sh";
 
 /// A saved state: the job that saves it, whose name its artifact has; how its saving step is
 /// known; and the line that fails that step when a problem it kept has no state.
@@ -176,9 +193,11 @@ fn problems(workflow: &str, script: &str) -> Vec<String> {
     let names = keys(jobs);
 
     for name in &names {
-        if steps(&jobs[name.as_str()])
-            .iter()
-            .any(|s| uses(s, "actions/cache"))
+        // The job `gappa` keeps the pinned tarball in a cache; `gappa_problems` holds it to rules.
+        if name != GAPPA_JOB
+            && steps(&jobs[name.as_str()])
+                .iter()
+                .any(|s| uses(s, "actions/cache"))
         {
             found.push(format!(
                 "{name} uses a cache, which another run could have written"
@@ -514,6 +533,198 @@ fn pieces_problems(file: &str, fpt: &str) -> (Vec<String>, usize) {
         }
     }
     (found, every.len())
+}
+
+/// The key of both of the `gappa` job's cache steps: the sha256 gappa.sh pins.
+const GAPPA_KEY: &str = "gappa-tarball-${{ steps.pin.outputs.sha256 }}";
+/// The folder they cache, which both of the job's container runs mount.
+const GAPPA_FOLDER: &str = "${{ runner.temp }}/gappa-cache";
+const GAPPA_MOUNT: &str = r#"-v "$RUNNER_TEMP/gappa-cache:/gappa-cache""#;
+const GAPPA_ENV: &str = "-e GAPPA_CACHE=/gappa-cache";
+/// How the job reads the sha256 it keys the cache by, from the script that checks it.
+const GAPPA_PIN_READ: &str = r#"sed -n 's/^GAPPA_SHA256=//p' "$SCRIPTS/gappa.sh""#;
+const GAPPA_PIN_CHECKED: &str = "[[ $sha256 =~ ^[0-9a-f]{64}$ ]]";
+/// The step that finds whether a run fetched the tarball, and the condition of the save.
+const GAPPA_FOUND: &str = r#"[ -f "$RUNNER_TEMP/gappa-cache/$SHA256" ]"#;
+const GAPPA_SAVE_IF: &str = "steps.fetched.outputs.found == 'true'";
+/// gappa.sh's call of fetch-pinned.sh, its own check of the sha256 and its unpacking.
+const GAPPA_CALL: &str = r#"bash "$(dirname "$0")/fetch-pinned.sh""#;
+const GAPPA_ARGS: &str = r#""$GAPPA_SHA256" "$work/gappa.tar.gz" "${GAPPA_CACHE:-}""#;
+const GAPPA_CHECK: &str = r#"echo "$GAPPA_SHA256  $work/gappa.tar.gz" | sha256sum -c -"#;
+const GAPPA_UNPACK: &str = r#"tar xzf "$work/gappa.tar.gz" -C "$work""#;
+/// fetch-pinned.sh's curl, its check of a sha256, and where it uses or keeps a file.
+const FETCH_FAILS: &str = "curl --fail ";
+const FETCH_ASKS_AGAIN: [&str; 2] = ["--retry 5", "--retry-all-errors"];
+const FETCH_HELD: &str = r#"held() { echo "$sha256  $1" | sha256sum --check --status -; }"#;
+const FETCH_USES_CACHED: &str = r#"if held "$kept"; then"#;
+const FETCH_TAKES_CACHED: &str = r#"cp "$kept" "$out""#;
+const FETCH_CHECKS_DOWNLOAD: &str = r#"if ! held "$part"; then"#;
+const FETCH_TAKES_DOWNLOAD: &str = r#"mv "$part" "$out""#;
+const FETCH_KEEPS: &str = r#"cp "$out" "$kept.part""#;
+
+/// Whether `first` is in `text` and `second` comes after it.
+fn before(text: &str, first: &str, second: &str) -> bool {
+    matches!((text.find(first), text.rfind(second)), (Some(a), Some(b)) if a < b)
+}
+
+/// What is wrong with how the job `gappa` of `workflow` keeps Gappa's pinned tarball in the cache,
+/// and with `gappa` (gappa.sh) and `fetch` (fetch-pinned.sh), which fetch and check it.
+fn gappa_problems(workflow: &str, gappa: &str, fetch: &str) -> Vec<String> {
+    let docs = YamlLoader::load_from_str(workflow).unwrap();
+    let all = steps(&docs[0]["jobs"][GAPPA_JOB]);
+    let mut found = gappa_cache_problems(&all);
+    found.extend(gappa_run_problems(&all));
+    found.extend(gappa_script_problems(gappa));
+    found.extend(fetch_script_problems(fetch));
+    found
+}
+
+/// What is wrong with the cache steps of the job `gappa`, whose steps are `all`, and with the
+/// steps that find the sha256 and whether a tarball was fetched.
+fn gappa_cache_problems(all: &[Yaml]) -> Vec<String> {
+    let mut found = Vec::new();
+    let cache: Vec<&Yaml> = all.iter().filter(|s| uses(s, "actions/cache")).collect();
+    let actions: Vec<String> = cache
+        .iter()
+        .map(|s| {
+            text(&s["uses"])
+                .split('@')
+                .next()
+                .unwrap_or_default()
+                .to_owned()
+        })
+        .collect();
+    if actions != ["actions/cache/restore", "actions/cache/save"] {
+        found.push(format!(
+            "{GAPPA_JOB} keeps its cache with {actions:?}, not actions/cache/restore, then actions/cache/save"
+        ));
+    }
+    for step in &cache {
+        if text(&step["with"]["key"]) != GAPPA_KEY {
+            found.push(format!(
+                "{GAPPA_JOB} keys its cache by something but the pinned sha256"
+            ));
+        }
+        if text(&step["with"]["path"]) != GAPPA_FOLDER {
+            found.push(format!(
+                "{GAPPA_JOB} caches more or less than the folder its containers mount"
+            ));
+        }
+    }
+    let run_of = |id: &str| {
+        all.iter()
+            .find(|s| text(&s["id"]) == id)
+            .map(|s| text(&s["run"]))
+            .unwrap_or_default()
+    };
+    let pin = run_of("pin");
+    if !pin.contains(GAPPA_PIN_READ) || !pin.contains(GAPPA_PIN_CHECKED) {
+        found.push(format!(
+            "{GAPPA_JOB} does not read the pinned sha256 from gappa.sh, and check it"
+        ));
+    }
+    if !run_of("fetched").contains(GAPPA_FOUND) {
+        found.push(format!(
+            "{GAPPA_JOB} does not look for the tarball before it saves"
+        ));
+    }
+    let save_if = all
+        .iter()
+        .find(|s| uses(s, "actions/cache/save"))
+        .map(|s| text(&s["if"]))
+        .unwrap_or_default();
+    if !save_if.contains(GAPPA_SAVE_IF) {
+        found.push(format!(
+            "{GAPPA_JOB} can save a cache folder with no tarball in it"
+        ));
+    }
+    found
+}
+
+/// What is wrong with the runs of gappa.sh among the steps `all` of the job `gappa`: each is in a
+/// container that mounts the cache folder, after the restore and before the save.
+fn gappa_run_problems(all: &[Yaml]) -> Vec<String> {
+    let mut found = Vec::new();
+    let position = |action: &str| all.iter().position(|s| uses(s, action));
+    let runs: Vec<usize> = all
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| text(&s["run"]).contains(r#"gappa.sh" "#))
+        .map(|(at, _)| at)
+        .collect();
+    if runs.len() != 2 {
+        found.push(format!(
+            "{GAPPA_JOB} runs gappa.sh in {} steps, not the planted run and the proving run",
+            runs.len()
+        ));
+    }
+    for at in &runs {
+        let run = text(&all[*at]["run"]);
+        if !run.contains(GAPPA_MOUNT) || !run.contains(GAPPA_ENV) {
+            found.push(format!(
+                "{GAPPA_JOB} runs gappa.sh in a container with no cache folder"
+            ));
+        }
+        let kept = matches!(
+            (position("actions/cache/restore"), position("actions/cache/save")),
+            (Some(restore), Some(save)) if restore < *at && *at < save
+        );
+        if !kept {
+            found.push(format!(
+                "{GAPPA_JOB} does not restore the cache before, and save it after, each run of gappa.sh"
+            ));
+        }
+    }
+    found
+}
+
+/// What is wrong with gappa.sh, `gappa`: it asks fetch-pinned.sh for the tarball, runs no curl of
+/// its own and checks the sha256 after the fetch and before it unpacks.
+fn gappa_script_problems(gappa: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    if !gappa.contains(GAPPA_CALL) || !gappa.contains(GAPPA_ARGS) {
+        found.push(
+            "gappa.sh does not ask fetch-pinned.sh for the tarball, with the sha256 and the cache folder"
+                .to_owned(),
+        );
+    }
+    if gappa
+        .lines()
+        .any(|l| !l.trim_start().starts_with('#') && l.contains("curl -"))
+    {
+        found.push("gappa.sh runs curl itself, which fetch-pinned.sh does".to_owned());
+    }
+    if !before(gappa, GAPPA_CALL, GAPPA_CHECK) || !before(gappa, GAPPA_CHECK, GAPPA_UNPACK) {
+        found.push(
+            "gappa.sh unpacks the tarball without checking its sha256 after it was fetched"
+                .to_owned(),
+        );
+    }
+    found
+}
+
+/// What is wrong with fetch-pinned.sh, `fetch`: its curl fails on an HTTP error status and asks
+/// again, and a file is used from the cache, or kept in it, only after its sha256 is checked.
+fn fetch_script_problems(fetch: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    if !fetch.contains(FETCH_FAILS) {
+        found.push("fetch-pinned.sh's curl does not fail on an HTTP error status".to_owned());
+    }
+    if !FETCH_ASKS_AGAIN.iter().all(|flag| fetch.contains(flag)) {
+        found.push("fetch-pinned.sh does not ask again when the host fails".to_owned());
+    }
+    if !fetch.contains(FETCH_HELD) || !before(fetch, FETCH_USES_CACHED, FETCH_TAKES_CACHED) {
+        found.push("fetch-pinned.sh takes a cached file without checking its sha256".to_owned());
+    }
+    if !before(fetch, FETCH_CHECKS_DOWNLOAD, FETCH_TAKES_DOWNLOAD)
+        || !before(fetch, FETCH_TAKES_DOWNLOAD, FETCH_KEEPS)
+    {
+        found.push(
+            "fetch-pinned.sh keeps a downloaded file in the cache without checking its sha256"
+                .to_owned(),
+        );
+    }
+    found
 }
 
 /// `text` with `from` replaced by `to` once, which must apply.
@@ -991,4 +1202,129 @@ fn every_piece_is_checked_in_exactly_one_job_of_the_same_run() {
         &script,
         "fptaylor-pieces can skip its check",
     );
+}
+
+fn gappa_files() -> (String, String, String) {
+    (read(WORKFLOW), read(GAPPA_SCRIPT), read(FETCH_SCRIPT))
+}
+
+fn gappa_finds(workflow: &str, gappa: &str, fetch: &str, what: &str) {
+    let found = gappa_problems(workflow, gappa, fetch);
+    assert!(found.iter().any(|p| p.contains(what)), "{what}: {found:#?}");
+}
+
+#[cfg_attr(
+    target_family = "wasm",
+    ignore = "reads the repository's files, which a WebAssembly test run cannot"
+)]
+#[test]
+fn gappas_tarball_is_cached_under_its_sha256_by_the_one_job_that_may_cache() {
+    let (workflow, gappa, fetch) = gappa_files();
+    let found = gappa_problems(&workflow, &gappa, &fetch);
+    assert!(found.is_empty(), "{found:#?}");
+
+    // Planted in the workflow: a cache that is not restored then saved, is not keyed by the
+    // pinned sha256, is not the folder the containers mount, may be saved with nothing in it, or
+    // a container that does not mount it.
+    let save = "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9";
+    for (from, to, said) in [
+        (
+            save,
+            "actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830",
+            "not actions/cache/restore, then",
+        ),
+        (
+            "key: gappa-tarball-${{ steps.pin.outputs.sha256 }}",
+            "key: gappa-tarball",
+            "keys its cache by something but",
+        ),
+        (
+            "path: ${{ runner.temp }}/gappa-cache",
+            "path: ${{ runner.temp }}",
+            "caches more or less than",
+        ),
+        (
+            "if: always() && steps.fetched.outputs.found == 'true'",
+            "if: always()",
+            "can save a cache folder with no tarball",
+        ),
+        (
+            r#"[ -f "$RUNNER_TEMP/gappa-cache/$SHA256" ]"#,
+            "true",
+            "does not look for the tarball before it saves",
+        ),
+        (
+            r#"sha256=$(sed -n 's/^GAPPA_SHA256=//p' "$SCRIPTS/gappa.sh")"#,
+            "sha256=0000000000000000000000000000000000000000000000000000000000000000",
+            "does not read the pinned sha256 from gappa.sh",
+        ),
+        (
+            "-v \"$RUNNER_TEMP/gappa-cache:/gappa-cache\" \\\n",
+            "\\\n",
+            "runs gappa.sh in a container with no cache folder",
+        ),
+        (
+            "-e OUT=/out -e GAPPA_CACHE=/gappa-cache -w /work",
+            "-e OUT=/out -w /work",
+            "runs gappa.sh in a container with no cache folder",
+        ),
+    ] {
+        gappa_finds(&planted(&workflow, from, to), &gappa, &fetch, said);
+    }
+}
+
+#[cfg_attr(
+    target_family = "wasm",
+    ignore = "reads the repository's files, which a WebAssembly test run cannot"
+)]
+#[test]
+fn gappas_tarball_comes_by_a_curl_that_fails_and_is_checked_before_it_is_unpacked() {
+    let (workflow, gappa, fetch) = gappa_files();
+    let found = gappa_problems(&workflow, &gappa, &fetch);
+    assert!(found.is_empty(), "{found:#?}");
+
+    // Planted in gappa.sh: a curl of its own, no check before the unpacking, the cache folder not
+    // passed on.
+    for (from, to, said) in [
+        (
+            GAPPA_UNPACK,
+            "curl -sSL -o \"$work/gappa.tar.gz\" \"$url\"\ntar xzf \"$work/gappa.tar.gz\" -C \"$work\"",
+            "gappa.sh runs curl itself",
+        ),
+        (
+            "echo \"$GAPPA_SHA256  $work/gappa.tar.gz\" | sha256sum -c -\n",
+            "",
+            "gappa.sh unpacks the tarball without checking",
+        ),
+        (
+            "\"${GAPPA_CACHE:-}\"",
+            "\"\"",
+            "gappa.sh does not ask fetch-pinned.sh",
+        ),
+    ] {
+        gappa_finds(&workflow, &planted(&gappa, from, to), &fetch, said);
+    }
+
+    // Planted in fetch-pinned.sh: a curl that takes an error page, one that does not ask again, a
+    // cached file used or a downloaded file kept without its sha256 checked.
+    for (from, to, said) in [
+        (
+            "curl --fail ",
+            "curl ",
+            "does not fail on an HTTP error status",
+        ),
+        ("--retry-all-errors ", "", "does not ask again"),
+        (
+            "if held \"$kept\"; then",
+            "if true; then",
+            "takes a cached file without checking",
+        ),
+        (
+            "if ! held \"$part\"; then",
+            "if false; then",
+            "keeps a downloaded file in the cache without checking",
+        ),
+    ] {
+        gappa_finds(&workflow, &gappa, &planted(&fetch, from, to), said);
+    }
 }

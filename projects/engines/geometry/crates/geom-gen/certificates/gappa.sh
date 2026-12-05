@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The Gappa pipeline of the filter certificates (chapter 28.6; pieces G35 and G40), run inside the
-# pinned Rocq container by kernel-certificates.yml: builds Gappa from its release tarball, installs
+# pinned Rocq container by kernel-certificates.yml: builds Gappa from its release tarball (held to
+# its sha256, and kept in the Actions cache between runs), installs
 # the Gappa support library for Rocq from opam, then for each problem has Gappa prove its goal,
 # writes Gappa's Rocq proof of it, and checks that proof with Rocq, printing every axiom it rests
 # on. Usage: gappa.sh <problem.g>...  (geom-gen writes the problems: generated/gappa-*.g)
@@ -19,8 +20,14 @@ $SUDO apt-get update -qq
 $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
   curl g++ make flex bison libboost-dev libgmp-dev libmpfr-dev >/dev/null
 
-curl -sSL -o "$work/gappa.tar.gz" \
-  "https://gappa.gitlabpages.inria.fr/releases/gappa-$GAPPA_VERSION.tar.gz"
+# The tarball comes from the release host, asked again when the host fails and never taking an
+# error page for it (curl --fail), or from GAPPA_CACHE, the folder the workflow keeps in the
+# Actions cache under the sha256 above, so a host that is down stops no run once one run has
+# fetched the file (fetch-pinned.sh; #1574). What it hands back is checked against the pin below
+# whichever way it came: nothing is unpacked unchecked.
+bash "$(dirname "$0")/fetch-pinned.sh" \
+  "https://gappa.gitlabpages.inria.fr/releases/gappa-$GAPPA_VERSION.tar.gz" \
+  "$GAPPA_SHA256" "$work/gappa.tar.gz" "${GAPPA_CACHE:-}"
 echo "$GAPPA_SHA256  $work/gappa.tar.gz" | sha256sum -c -
 tar xzf "$work/gappa.tar.gz" -C "$work"
 (cd "$work/gappa-$GAPPA_VERSION" && ./configure >/dev/null && ./remake -j"$(nproc)" >/dev/null)
