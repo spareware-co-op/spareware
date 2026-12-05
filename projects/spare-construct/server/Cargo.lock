@@ -2052,6 +2052,7 @@ dependencies = [
 name = "geom-check"
 version = "0.0.0"
 dependencies = [
+ "geom-bvh",
  "geom-curve",
  "geom-intersect",
  "geom-num",
