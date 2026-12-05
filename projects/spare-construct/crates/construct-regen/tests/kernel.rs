@@ -1529,14 +1529,10 @@ fn a_beam_hosts_nothing() {
     );
     assert!(k.build_hosting(&beam, &[]).is_ok());
     let door = kernel_suite::door();
-    let on = [construct_model::geometry::Hosted {
+    let on = [construct_regen::kernel::Hosted {
         key: "D-1",
         recipe: &door,
-        at: construct_model::element::Placement {
-            x: 1000,
-            y: 0,
-            z: 0,
-        },
+        at: k.units().point([1000, 0, 0]).unwrap(),
     }];
     assert_eq!(k.build_hosting(&beam, &on).unwrap_err().code, "NotAHost");
 }
@@ -1546,7 +1542,6 @@ fn a_beam_hosts_nothing() {
 /// side of the line along each axis, each the nearest millimetre, and its deviation is 1 mm.
 #[test]
 fn the_stand_in_says_a_beam_was_rounded_only_when_it_was() {
-    use construct_model::geometry::Geometry;
     let section = kernel_suite::beam_rectangle(300, 600);
     let deviation = |end: [i64; 3]| {
         let built = construct_regen::geometry()
