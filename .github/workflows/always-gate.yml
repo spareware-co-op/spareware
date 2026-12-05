@@ -11,9 +11,11 @@ name: Gate - all checks
 #     it finds the open pull requests into main whose head is that commit, sets the status pending, and judges; and
 #   - every 10 minutes (`schedule`, the job `sweep`): a workflow that must run on every pull request but is never
 #     created, or a pull request on which no workflow runs at all (a conflicting one), raises no event, so the sweep
-#     lists the open pull requests and judges, as final, each head that has no final status and is past the grace
-#     time (10 minutes from its first workflow run). A head within the grace time, or that already has a final
-#     status, is skipped.
+#     lists the open pull requests (one GraphQL query for each 50, which also gives each head's status and the state
+#     of its checks) and judges, as final, each head that has no final status and is past the grace time (10 minutes
+#     from its first workflow run). A head within the grace time, or that already has a final status, is skipped,
+#     but a success that its checks contradict is judged again and set to failure. `error`, which the gate sets
+#     when it could not read the checks, is not final: the sweep judges that head again.
 # Once a day (`schedule`, the job `audit`) it also fails when an open pull request is past the grace time with no
 # final status: the sweep has stopped working. A failed run of this workflow on main is then the signal.
 # A workflow that takes an hour is judged again when it finishes; nothing polls; no job runs for more than a few
@@ -29,7 +31,7 @@ name: Gate - all checks
 # are on main (the default branch), the jobs check out main only (no `ref`), run no code of the pull request, and no
 # text of a pull request is put in a shell command: values reach the script through `env:` as data (a commit name,
 # the finished run's conclusion and event). The token can read the repository, actions, checks and pull requests,
-# and write commit statuses, nothing else; the jobs use no secret. A pull request that edits this file or the script
+# and write commit statuses, nothing else (the audit only reads: a block of its own); the jobs use no secret. A pull request that edits this file or the script
 # changes nothing about its own gate; the edit takes effect once it is on main. A test reads this file and fails
 # when a checkout names a ref, a `run:` step holds an expression, the permissions change, or the event types change.
 #
@@ -41,7 +43,7 @@ name: Gate - all checks
 #
 # GitHub's merge queue commits get no status and are not judged here (the queue keeps its own named required checks).
 # A check that is re-run judges again when the re-run finishes. When GitHub cannot be read the status is set to
-# failure ("re-run this"), never left at an older success.
+# `error` ("re-run this"), never left at an older success.
 #
 # Outside code: one pinned checkout action (the one the other workflows use), Python's standard library and the runner's
 # own `gh`.
@@ -122,6 +124,13 @@ jobs:
     if: github.event_name == 'schedule' && github.event.schedule == '41 3 * * *'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # It sets no status, so it has no token that could: this block replaces the workflow's for this job alone.
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      pull-requests: read
+      statuses: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

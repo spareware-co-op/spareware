@@ -20,13 +20,17 @@ When it runs (see always-gate.yml):
   costs nothing while it waits.
 - Every 10 minutes (`--sweep`, a `schedule` run of main's file): a required workflow that is never created, or a
   pull request on which no workflow runs at all (a conflicting one), raises no event, so nothing would judge it.
-  The sweep lists the open pull requests into the base branch and, for each head commit that has no final
-  status (success or failure) and is past the grace time, judges it as final: what is required and has not run is
-  now a failure. A head within the grace time is skipped; a head that already has a final status is skipped (an
-  event judges it again when something changes). The grace time counts from the first workflow run on the commit
-  (not the gate's own), or, with none, from the pull request's last update. This replaces the `pull_request_target`
-  judging that GitHub stopped allowing on public repositories on 2 Dec 2026 (issue #1548): a pull request never
-  starts the gate, so a pull request cannot change it.
+  The sweep lists the open pull requests into the base branch (one GraphQL query for each 50: each head commit, the
+  state of the gate's own status on it, and the overall state of its checks and statuses, `statusCheckRollup`) and,
+  for each head that has no final status (success or failure: none yet, pending, or error) and is past the grace
+  time, judges it as final: what is required and has not run is now a failure. A head within the grace time is
+  skipped; a head that already has a final status is skipped (an event judges it again when something changes), but
+  for one thing: a head whose status is success while the rollup of its checks says failure or error is judged again
+  and set to failure when the rules below say so, so a success that nothing re-reads (a forged or stale status)
+  does not stand. The grace time counts from the first workflow run on the commit (not the gate's own), or, with
+  none, from the pull request's last update. This replaces the `pull_request_target` judging that GitHub stopped
+  allowing on public repositories on 2 Dec 2026 (issue #1548): a pull request never starts the gate, so a pull
+  request cannot change it.
 - Every day (`--audit`): fails when an open pull request into the base branch is past the grace time plus
   AUDIT_SLACK with no final status, which is what a sweep that has stopped working looks like (a pending status is
   fine while a workflow really is still going or waiting for approval: the audit judges once more to see).
@@ -74,8 +78,8 @@ named):
 - A check run with the gate's own name from any workflow fails the gate: it may be taken for the gate's status.
 - The gate's own workflow runs (the runs of its own workflow file started by the events that run from main:
   SAFE_EVENTS) and this status are never counted. A run of the same file started by a pull request's own event is
-  counted. `pull_request_target` stays in that set: the runs it started between 3 and 5 Dec 2026 ended
-  startup_failure on commits that are still open, and they must not fail those commits.
+  counted. `pull_request_target` stays in that set: the runs it started from 3 Dec 2026 on ended startup_failure
+  on commits that are still open, and they must not fail those commits.
 
 Names that come from a pull request (workflow, job and status names) are printed on one line, with control
 characters turned into spaces, `%` escaped in annotations and backticks taken out of the summary's code spans,
@@ -83,17 +87,21 @@ so a name cannot start a workflow command or break the summary.
 
 Requests: the workflow's token may make 1000 requests an hour for the whole repository. A judging is 1 request
 (a run finished well while others go on) to about 5, plus 1 to set the status and 1 to find the pull request;
-the count is printed ("Requests to GitHub"). A sweep is 1 request to list the pull requests, 1 more for each
-(the head's statuses), and about 4 more for each head that is past the grace time and not yet final.
+the count is printed ("Requests to GitHub"). A sweep is 1 request for its own run, 1 GraphQL query for each 50
+open pull requests (one point of GitHub's GraphQL allowance, which is not the 1000 requests), and for each head
+that is not final and past the grace time, or whose success the rollup doubts, about 4 more; a head that is final
+costs nothing, however many pull requests are open.
 
 It changes no repository setting: making the status required is the owner's. A check re-run after its workflow
 finished judges again when that re-run finishes (an event). It sets no status on GitHub's merge queue commits and
 does not judge them: the queue keeps its own named required checks (a pull request's status is not theirs).
 
-When GitHub cannot be read, the status is set to failure ("could not read the checks, re-run this"), never left at an
+When GitHub cannot be read, the status is set to `error` ("could not read the checks, re-run this"), never left at an
 older success: all reads of one judging share a budget of READ_BUDGET seconds (retries back off from 5 s), well inside
-the job's 15 minutes, which leaves room to set that failure. A sweep sets no failure for a head it could not read (it
-would be a made-up verdict): it goes on with the others, names the head, and ends with exit 1, so its run is red.
+the job's 15 minutes, which leaves room to set it. `error` blocks a merge like a failure, but it is not final: it
+says nothing about the checks, so the sweep judges the head again after the grace time and a good pull request does
+not stay red until a person acts. A sweep sets no status for a head it could not read (it would be a made-up
+verdict): it goes on with the others, names the head, and ends with exit 1, so its run is red.
 
 Depends on: Python 3.11 or newer (the standard library only) and `gh` with a token that may read actions, checks
 and pull requests and write commit statuses (the job's own token). Tests: tools/always-gate/tests/test_gate.py.
@@ -126,8 +134,13 @@ REPLACED_BY_NEWER_PASS = {"Test guard"}
 # are the gate's own and not counted. `pull_request_target` no longer starts the gate (GitHub blocks it on public
 # repositories since 2 Dec 2026), but its runs from 3 Dec on, which ended startup_failure, are still on open commits.
 SAFE_EVENTS = {"pull_request_target", "workflow_run", "schedule"}
-# Final statuses: the sweep does not judge a head that has one (an event judges again when something changes).
+# Final statuses: the sweep does not judge a head that has one (an event judges again when something changes). `error`
+# is not final: the gate sets it when it could not read the checks, which says nothing about them.
 FINAL = {"success", "failure"}
+# The overall state of a commit's checks and statuses (statusCheckRollup, lower case) that doubts a success.
+ROLLUP_FAILED = {"failure", "error"}
+# Pages of 50 open pull requests the sweep reads at most (2000 pull requests): more is an error, not a silent cut.
+MAX_PULL_PAGES = 40
 # Seconds past the grace time before the audit calls a head with no final status a sweep that has not run (a scheduled
 # run may start late, and the sweep runs every 10 minutes).
 AUDIT_SLACK = 1800.0
@@ -320,10 +333,14 @@ def read_own(repo: str, run_id: str, gh: Gh = run_gh) -> Own:
 
 @dataclass(frozen=True)
 class Pull:
-    """An open pull request into the base branch: its number, its head commit and when it was last updated."""
+    """An open pull request into the base branch: its number, its head commit and when it was last updated; and, when
+    the sweep read it, the state of the gate's own status on the head (None: none yet) and the overall state of the
+    head's checks and statuses (statusCheckRollup, None: nothing ran), both in lower case."""
     number: int
     head: str
     updated_at: str
+    posted: str | None = None
+    rollup: str | None = None
 
 
 def _pulls(rows: list[dict], base: str) -> list[Pull]:
@@ -339,9 +356,56 @@ def open_pulls(repo: str, sha: str, base: str, gh: Gh = run_gh) -> list[int]:
     return [p.number for p in _pulls(rows, base) if p.head == sha]
 
 
-def list_open_pulls(repo: str, base: str, gh: Gh = run_gh) -> list[Pull]:
-    """Every open pull request into `base`, with its head commit (one request for each 100)."""
-    return _pulls(_rows(gh, f"repos/{repo}/pulls?state=open&base={base}&per_page=100", JQ_PULLS), base)
+# One page of the sweep's read: the open pull requests into a branch, each with its head commit, the gate's own status on
+# it and the overall state of its checks and statuses. `@CONTEXT@` is the status's name. A query with the values given
+# apart (`-f`, never put into the text), 50 pull requests to a page (the rollup is a connection of its own for each).
+GQL_PULLS = """query($owner: String!, $name: String!, $base: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(states: OPEN, baseRefName: $base, first: 50, after: $after) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        number
+        state
+        baseRefName
+        headRefOid
+        updatedAt
+        commits(last: 1) { nodes { commit { oid status { context(name: "@CONTEXT@") { state } } statusCheckRollup { state } } } }
+      }
+    }
+  }
+}""".replace("@CONTEXT@", CONTEXT)
+
+
+def fetch_pulls(repo: str, base: str, gh: Gh = run_gh) -> list[Pull]:
+    """Every open pull request into `base` in one GraphQL query for each 50 (the cursor of one page starts the next): the
+    head commit, the state of the gate's own status on it and the state of the commit's checks and statuses together."""
+    owner, _, name = repo.partition("/")
+    pulls: list[Pull] = []
+    after = ""
+    for _ in range(MAX_PULL_PAGES):
+        args = ["api", "graphql", "-f", f"query={GQL_PULLS}", "-f", f"owner={owner}", "-f", f"name={name}", "-f", f"base={base}"]
+        if after:
+            args += ["-f", f"after={after}"]
+        try:
+            doc = json.loads(gh(args))
+            if doc.get("errors"):
+                raise GateError(f"GitHub answered the pull request query with errors: {one_line(json.dumps(doc['errors'])[:200])}")
+            page = doc["data"]["repository"]["pullRequests"]
+            for node in page["nodes"]:
+                if node["state"] != "OPEN" or node["baseRefName"] != base:  # the query asks for these only: not trusted
+                    continue
+                commit = node["commits"]["nodes"][0]["commit"]
+                if commit["oid"] != node["headRefOid"]:
+                    raise GateError(f"#{int(node['number'])}: the last commit is not the head ({one_line(commit['oid'][:7])} and {one_line(node['headRefOid'][:7])})")
+                posted = ((commit["status"] or {}).get("context") or {}).get("state")
+                rollup = (commit["statusCheckRollup"] or {}).get("state")
+                pulls.append(Pull(int(node["number"]), node["headRefOid"], node["updatedAt"], posted.lower() if posted else None, rollup.lower() if rollup else None))
+            if not page["pageInfo"]["hasNextPage"]:
+                return pulls
+            after = page["pageInfo"]["endCursor"]
+        except (ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
+            raise GateError(f"an answer from GitHub lacks a field: {one_line(repr(error))}") from error
+    raise GateError(f"more than {MAX_PULL_PAGES * 50} open pull requests into {one_line(base)}")
 
 
 def post_status(repo: str, sha: str, state: str, description: str, url: str, gh: Gh = run_gh) -> None:
@@ -585,11 +649,6 @@ def summary(verdict: Verdict | None, requests: int | None = None) -> str:
 
 # ---------------------------------------------------------------- the sweep and the audit
 
-def posted_state(statuses: list[Status]) -> str | None:
-    """The state of the gate's own status among a commit's statuses; None when it has none yet."""
-    return next((s.state for s in statuses if s.context == CONTEXT), None)
-
-
 def grace_started(runs: list[Run], own: Own, pull: Pull) -> float:
     """When the grace time of a pull request's head began: the first workflow run on it (not the gate's own), or, with
     none (a conflicting pull request starts no workflow), the pull request's last update, the nearest to its push."""
@@ -610,28 +669,41 @@ def _where(pull: Pull) -> str:
     return f"#{pull.number} {pull.head[:7]}"
 
 
+def _judge_final(
+    repo: str, pull: Pull, own: Own, required: list[Required], runs: list[Run], *, now: float, grace: float, url: str, gh: Gh, read: Callable, only_failure: bool = False
+) -> str:
+    """Judge a head as final from its workflow runs and set the status. With `only_failure` (a head that has a success
+    already) only a failure is set: a head that is merely busy again is left to the event that judges it when it ends."""
+    where = _where(pull)
+    verdict = read(lambda: evaluate(repo, pull.head, own, required, conclusion="", grace=grace, grace_over=True, now=now, gh=gh, runs=runs))
+    if verdict.state == pull.posted:
+        return f"{where}: still {pull.posted}, nothing to set"
+    if only_failure and verdict.state != "failure":
+        return f"{where}: success stands: its checks show {pull.rollup}, but the rules say {verdict.state}"
+    # A workflow that finished (or began) while this read is judged is judged by an event of its own: do not post over
+    # it with an older verdict, the next sweep looks again. Every field of a run counts (a re-run keeps its id).
+    if _others(read(lambda: fetch_runs(repo, pull.head, gh)), own) != _others(runs, own):
+        return f"{where}: a workflow run changed while it was judged, left to the next judging"
+    read(lambda: post_status(repo, pull.head, verdict.state, describe(verdict), url, gh))
+    return f"{where}: set {verdict.state} (it was {pull.posted or 'not set'}): {describe(verdict)}"
+
+
 def sweep_head(
     repo: str, pull: Pull, own: Own, required: list[Required], *, now: float, grace: float, url: str, gh: Gh, read: Callable
 ) -> str:
     """Judge the head commit of one open pull request as final, when it has no final status and is past the grace
-    time. Returns one line that says what was done."""
+    time; or set a failure on a success that its checks contradict. Returns one line that says what was done."""
     where = _where(pull)
-    posted = posted_state(read(lambda: fetch_statuses(repo, pull.head, gh)))
-    if posted in FINAL:
-        return f"{where}: already {posted}, nothing to do"
+    if pull.posted in FINAL:
+        if pull.posted == "success" and pull.rollup in ROLLUP_FAILED:
+            runs = read(lambda: fetch_runs(repo, pull.head, gh))
+            return _judge_final(repo, pull, own, required, runs, now=now, grace=grace, url=url, gh=gh, read=read, only_failure=True)
+        return f"{where}: already {pull.posted}, nothing to do"
     runs = read(lambda: fetch_runs(repo, pull.head, gh))
     left = grace - (now - grace_started(runs, own, pull))
     if left > 0:
         return f"{where}: within the grace time ({left:.0f} s left), skipped"
-    verdict = read(lambda: evaluate(repo, pull.head, own, required, conclusion="", grace=grace, grace_over=True, now=now, gh=gh, runs=runs))
-    if verdict.state == posted:
-        return f"{where}: still {posted}, nothing to set"
-    # A workflow that finished (or began) while this read is judged by an event of its own: do not post over it with
-    # an older verdict, the next sweep looks again.
-    if _others(read(lambda: fetch_runs(repo, pull.head, gh)), own) != _others(runs, own):
-        return f"{where}: a workflow run changed while it was judged, left to the next judging"
-    read(lambda: post_status(repo, pull.head, verdict.state, describe(verdict), url, gh))
-    return f"{where}: set {verdict.state} (it was {posted or 'not set'}): {describe(verdict)}"
+    return _judge_final(repo, pull, own, required, runs, now=now, grace=grace, url=url, gh=gh, read=read)
 
 
 def sweep(
@@ -641,7 +713,7 @@ def sweep(
     for each and the problems (a head that could not be read does not stop the others)."""
     lines: list[str] = []
     problems: list[str] = []
-    for pull in read(lambda: list_open_pulls(repo, base, gh)):
+    for pull in read(lambda: fetch_pulls(repo, base, gh)):
         try:
             lines.append(sweep_head(repo, pull, own, required, now=now, grace=grace, url=url, gh=gh, read=read))
         except BudgetSpent as error:
@@ -659,7 +731,7 @@ def audit_head(repo: str, pull: Pull, own: Own, required: list[Required], *, now
     has a final status, or is still young (grace time plus AUDIT_SLACK), or is pending and a judging now says pending
     too (a workflow really is still going or waiting for approval)."""
     where = _where(pull)
-    posted = posted_state(read(lambda: fetch_statuses(repo, pull.head, gh)))
+    posted = pull.posted
     if posted in FINAL:
         return f"{where}: {posted}", True
     runs = read(lambda: fetch_runs(repo, pull.head, gh))
@@ -678,7 +750,7 @@ def audit(repo: str, base: str, own: Own, required: list[Required], *, now: floa
     """Check every open pull request into `base` (see audit_head). Returns a line for each and the problems."""
     lines: list[str] = []
     problems: list[str] = []
-    for pull in read(lambda: list_open_pulls(repo, base, gh)):
+    for pull in read(lambda: fetch_pulls(repo, base, gh)):
         try:
             line, ok = audit_head(repo, pull, own, required, now=now, grace=grace, gh=gh, read=read)
         except BudgetSpent as error:
@@ -775,9 +847,10 @@ def main(argv: list[str], gh: Gh = run_gh, sleep: Callable[[float], None] = time
         print(annotation("error", one_line(str(error) or type(error).__name__)))
         if not isinstance(error, GateError):
             traceback.print_exc()  # a fault in the gate itself: keep the whole trace in the log
-        # Never leave an older success standing: say the checks could not be read (a few tries, outside the budget).
+        # Never leave an older success standing: say the checks could not be read (a few tries, outside the budget). `error`,
+        # not `failure`: it blocks a merge all the same, but it says nothing about the checks, so the sweep judges it again.
         try:
-            retrying(lambda: post_status(args.repo, args.sha, "failure", f"Could not read the checks, re-run this: {one_line(error)}", url, gh), sleep, print, clock() + 90, clock)
+            retrying(lambda: post_status(args.repo, args.sha, "error", f"Could not read the checks, re-run this: {one_line(error)}", url, gh), sleep, print, clock() + 90, clock)
         except GateError as again:
             print(annotation("error", f"and the failure could not be set either: {again}"))
         return 1
