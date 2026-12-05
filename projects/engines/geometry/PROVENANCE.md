@@ -122,10 +122,10 @@ A kernel crate may depend only on `libm` (29.1); the development crates' own dep
 | num-traits | Apache-2.0 OR MIT | allowed | <https://crates.io/crates/num-traits> | `projects/engines/geometry/geom-solidcore/Cargo.toml` | =0.2.19 |
 | rayon | Apache-2.0 OR MIT | allowed | <https://crates.io/crates/rayon/1.12.0> | `projects/engines/geometry/crates/geom-pool/Cargo.toml` | 1.12.0 |
 | sha2 | Apache-2.0 OR MIT | allowed | <https://crates.io/crates/sha2/0.11.0> | `projects/engines/geometry/crates/geom-op/Cargo.toml` | 0.11.0 |
-| solidcore | Apache-2.0 | allowed | <https://github.com/spareware-co-op/solidcore/tree/92e610edfa458e7cf63e9cb9609c3a459607f461> | `projects/engines/geometry/geom-solidcore/Cargo.toml` |  |
-| solidcore-convert | Apache-2.0 | allowed | <https://github.com/spareware-co-op/solidcore/tree/92e610edfa458e7cf63e9cb9609c3a459607f461> | `projects/engines/geometry/geom-solidcore/Cargo.toml` |  |
-| solidcore-record | Apache-2.0 | allowed | <https://github.com/spareware-co-op/solidcore/tree/92e610edfa458e7cf63e9cb9609c3a459607f461> | `projects/engines/geometry/geom-solidcore/Cargo.toml` |  |
-| solidcore-tess | Apache-2.0 | allowed | <https://github.com/spareware-co-op/solidcore/tree/92e610edfa458e7cf63e9cb9609c3a459607f461> | `projects/engines/geometry/geom-solidcore/Cargo.toml` |  |
+| solidcore | Apache-2.0 | allowed | <https://github.com/spareware-co-op/solidcore/tree/c92e8770501afe59931f1f23926884b7168b12e8> | `projects/engines/geometry/geom-solidcore/Cargo.toml` |  |
+| solidcore-convert | Apache-2.0 | allowed | <https://github.com/spareware-co-op/solidcore/tree/c92e8770501afe59931f1f23926884b7168b12e8> | `projects/engines/geometry/geom-solidcore/Cargo.toml` |  |
+| solidcore-record | Apache-2.0 | allowed | <https://github.com/spareware-co-op/solidcore/tree/c92e8770501afe59931f1f23926884b7168b12e8> | `projects/engines/geometry/geom-solidcore/Cargo.toml` |  |
+| solidcore-tess | Apache-2.0 | allowed | <https://github.com/spareware-co-op/solidcore/tree/c92e8770501afe59931f1f23926884b7168b12e8> | `projects/engines/geometry/geom-solidcore/Cargo.toml` |  |
 | unicode-normalization | (Apache-2.0 OR MIT) AND Unicode-3.0 | allowed | <https://crates.io/crates/unicode-normalization> | `projects/engines/geometry/crates/geom-op/Cargo.toml` | =0.1.26 |
 
 ## Method notes
