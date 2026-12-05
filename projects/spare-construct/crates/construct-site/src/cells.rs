@@ -325,3 +325,26 @@ fn reach(ring: &[[i64; 3]], y0: i64, y1: i64) -> Option<(Ratio, Ratio)> {
     }
     Some((least?, most?))
 }
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "test code; the rules are for the crate's own code"
+)]
+mod tests {
+    use super::*;
+
+    /// A site ID of exactly the most characters still names its parts.
+    #[test]
+    fn a_site_id_of_the_most_characters_names_its_parts() {
+        let most = Id::parse(&"s".repeat(MOST_SITE_ID)).unwrap();
+        assert_eq!(
+            named(&most, "p.0_0").map(|id| id.as_str().len()),
+            Some(MOST_SITE_ID + 6)
+        );
+        let over = Id::parse(&"s".repeat(MOST_SITE_ID + 1)).unwrap();
+        assert_eq!(named(&over, "p.0_0"), None);
+    }
+}

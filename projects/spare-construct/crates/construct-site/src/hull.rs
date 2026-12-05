@@ -5,7 +5,7 @@
 //! What it promises: [`hull`] is the outline [`crate::Surface::of`] gives the same points,
 //! anticlockwise from the least point (by `x`, then `y`), every point on an edge kept, worked
 //! without a triangulation, so a command keeps it in step with a site's points cheaply. Every
-//! answer is a sign or a fraction of whole numbers ([`crate::exact`]), never a float.
+//! answer is a sign or a fraction of whole numbers (`crate::exact`), never a float.
 //!
 //! Method: Andrew's monotone chain, keeping the points on an edge (a turn is dropped only when it
 //! is clockwise); the textbook way to a hull in O(n log n). A square meets a convex outline unless
@@ -181,7 +181,10 @@ pub(crate) fn meet_line(ring: &[[i64; 3]], axis: Axis, across: i64) -> Option<(E
                 corner: true,
                 part: Ratio::whole(0),
             })
-        } else if (ua < across && across < va) || (va < across && across < ua) {
+        } else if matches!(
+            (ua.cmp(&across), va.cmp(&across)),
+            (Ordering::Less, Ordering::Greater) | (Ordering::Greater, Ordering::Less)
+        ) {
             crossing(axis, u, v, across).and_then(|at| {
                 Some(End {
                     at,
@@ -235,4 +238,39 @@ pub(crate) fn height_across(axis: Axis, u: [i64; 3], v: [i64; 3], across: i64) -
             .checked_mul(i128::from(v[2]).checked_sub(i128::from(u[2]))?)?,
     )?;
     Ratio::new(n, d)?.nearest()
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "test code; the rules are for the crate's own code"
+)]
+mod tests {
+    use super::*;
+
+    /// A square touching a triangle's long edge at one corner shares no ground with it, though
+    /// it meets it at a point.
+    #[test]
+    fn a_square_touching_an_edge_at_a_corner_meets_it_only_at_a_point() {
+        let triangle = [[0, 0, 0], [20, 0, 0], [0, 20, 0]];
+        assert!(!meets(&triangle, [10, 10, 20, 20], true));
+        assert!(meets(&triangle, [10, 10, 20, 20], false));
+        assert!(meets(&triangle, [9, 9, 20, 20], true));
+    }
+
+    /// Where a ring's corner stands on the line, that corner is the end, found on its own edge (the
+    /// one leaving it), not as the far end of the edge reaching it: the line through a diamond's
+    /// left and right corners ends at those corners, on edges 3 and 1.
+    #[test]
+    fn a_corner_on_the_line_is_the_end_on_its_own_edge() {
+        let diamond = [[0, -10, 0], [10, 0, 0], [0, 10, 0], [-10, 0, 0]];
+        let (least, most) = meet_line(&diamond, Axis::Level, 0).unwrap();
+        let at = |end: End| (end.edge, end.corner, end.at.order(Ratio::whole(0)));
+        assert_eq!(at(least), (3, true, Some(Ordering::Less)));
+        assert_eq!(least.at.order(Ratio::whole(-10)), Some(Ordering::Equal));
+        assert_eq!(at(most), (1, true, Some(Ordering::Greater)));
+        assert_eq!(most.at.order(Ratio::whole(10)), Some(Ordering::Equal));
+    }
 }

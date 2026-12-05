@@ -33,7 +33,7 @@
 //! long edge is reached in one step. The circle of a long thin triangle along the site's edge can
 //! be kilometres across while the ground inside it is a sliver along the edge, so a triangle asks
 //! only for the cells under the part of its circle a point of the site could stand in
-//! ([`reach`]), never every cell its circle's box spans. Otherwise [`tile`] names what it needs
+//! (`reach`), never every cell its circle's box spans. Otherwise [`tile`] names what it needs
 //! next ([`Need`]), and the caller reads it and asks again: it starts with the blocks of the cell
 //! and the eight round it, then the points of those that hold some; where that is not enough it
 //! takes the nearest cells holding points, ring by ring round the cell, so a tile over wide empty
@@ -65,7 +65,7 @@
 //!
 //! Method: the triangles are spade's (unconstrained, then constrained for the cut), the tie rule
 //! and the order are [`crate::surface`]'s; every place and elevation is a fraction of whole numbers
-//! ([`crate::exact`]), rounded once. Cutting a triangulation into tiles along a grid and
+//! (`crate::exact`), rounded once. Cutting a triangulation into tiles along a grid and
 //! re-triangulating the cut triangles is how large terrain models are kept in tiles (for instance
 //! the TU Delft course on terrain, GEO1015, "Spatial extent and tiling"); the rest is ours.
 
@@ -729,7 +729,7 @@ fn beyond_box(
         if su <= 0 {
             add(u[0], u[1], u[0], u[1]);
         }
-        if (su < 0 && sv > 0) || (su > 0 && sv < 0) {
+        if matches!((su.signum(), sv.signum()), (-1, 1) | (1, -1)) {
             let Some(at) = crossing_line(u, v, su, sv) else {
                 return Some(bounds);
             };
@@ -867,15 +867,13 @@ fn nearest(cell: Cell, known: &Known<'_>, want: &mut Need) -> BTreeSet<Cell> {
         let Some(first) = b.first() else {
             return u64::MAX;
         };
+        // How far `at` is outside `lo` to `hi`: none within.
         let gap = |lo: i64, at: i64| {
             let hi = lo.saturating_add(BLOCK.saturating_sub(1));
-            if at < lo {
-                lo.abs_diff(at)
-            } else if at > hi {
-                at.abs_diff(hi)
-            } else {
-                0
-            }
+            lo.saturating_sub(at)
+                .max(at.saturating_sub(hi))
+                .max(0)
+                .unsigned_abs()
         };
         gap(first.i, cell.i).max(gap(first.j, cell.j))
     };
@@ -1428,7 +1426,11 @@ impl Cut<'_> {
         for (u, v) in edges {
             let (ua, _) = side.axis.split(u);
             let (va, _) = side.axis.split(v);
-            if !((ua < side.across && side.across < va) || (va < side.across && side.across < ua)) {
+            let crosses = matches!(
+                (ua.cmp(&side.across), va.cmp(&side.across)),
+                (Ordering::Less, Ordering::Greater) | (Ordering::Greater, Ordering::Less)
+            );
+            if !crosses {
                 continue;
             }
             let Some(t) = hull::crossing(side.axis, u, v, side.across) else {
@@ -1532,7 +1534,6 @@ impl Cut<'_> {
             }
         }
         if let (Some(first), Some(last)) = (out.first(), out.last())
-            && out.len() > 1
             && plan(*first) == plan(*last)
         {
             if first[2] != last[2] {
@@ -1855,4 +1856,422 @@ fn ground_at(t: [[i64; 3]; 3], k: [i64; 2]) -> Option<i64> {
         n = n.checked_add(w.checked_mul(i128::from(p[2]))?)?;
     }
     Ratio::new(n, whole)?.nearest()
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "test code; the rules are for the crate's own code"
+)]
+mod tests {
+    use super::*;
+
+    /// The square `[0, 0, 10, 10]` as a tile's.
+    fn tile_on_square() -> Tile {
+        Tile {
+            faces: Vec::new(),
+            outline: Vec::new(),
+            rings: Vec::new(),
+            square: [0, 0, 10, 10],
+            contours: Vec::new(),
+            breaks: Vec::new(),
+        }
+    }
+
+    /// An outline edge along each of the cell's four sides is shared; one across the cell, or
+    /// with only one end on a side, or from corner to corner, is the site's own.
+    #[test]
+    fn shared_names_the_cells_own_sides() {
+        let t = tile_on_square();
+        for (p, q) in [
+            ([0, 2], [0, 7]),
+            ([10, 2], [10, 7]),
+            ([2, 0], [7, 0]),
+            ([2, 10], [7, 10]),
+        ] {
+            assert!(t.shared(p, q), "{p:?} {q:?} runs along a side");
+        }
+        for (p, q) in [
+            ([5, 2], [5, 7]),
+            ([2, 5], [7, 5]),
+            ([0, 2], [3, 7]),
+            ([2, 0], [7, 3]),
+            ([0, 0], [10, 10]),
+        ] {
+            assert!(!t.shared(p, q), "{p:?} {q:?} is the site's own edge");
+        }
+    }
+
+    /// A triangle touching the cell's right or top side at one corner meets the closed square.
+    #[test]
+    fn a_triangle_touching_a_side_meets_the_square() {
+        let square = [0, 0, 10, 10];
+        assert!(triangle_meets(
+            [[10, 5, 0], [20, 0, 0], [20, 10, 0]],
+            square
+        ));
+        assert!(triangle_meets(
+            [[5, 10, 0], [10, 20, 0], [0, 20, 0]],
+            square
+        ));
+        assert!(!triangle_meets(
+            [[11, 5, 0], [20, 0, 0], [20, 10, 0]],
+            square
+        ));
+    }
+
+    /// A segment wholly above or below the square does not meet it, though its line crosses
+    /// it; one ending on a corner from outside, the square to its left, does.
+    #[test]
+    fn segments_beyond_the_square_miss_it() {
+        let square = [0, 0, 10, 10];
+        assert!(!segment_meets([5, 12], [10, 22], square));
+        assert!(!segment_meets([5, -2], [10, -12], square));
+        assert!(segment_meets([-5, 5], [0, 0], square));
+    }
+
+    /// Boxes apart along one axis do not meet, though they overlap along the other.
+    #[test]
+    fn boxes_apart_one_way_do_not_meet() {
+        assert_eq!(meet([0, 0, 10, 10], [20, 0, 30, 10]), None);
+        assert_eq!(meet([0, 0, 10, 10], [0, 20, 10, 30]), None);
+        assert_eq!(meet([0, 0, 10, 10], [5, 5, 30, 30]), Some([5, 5, 10, 10]));
+    }
+
+    /// The part of a triangle outline beyond a level line from a point below it: its top corner
+    /// and the two places its edges cross the line, each from one way of crossing.
+    #[test]
+    fn beyond_box_takes_both_crossings() {
+        let outline = [[0, 0, 0], [10, 0, 0], [5, 10, 0]];
+        let bounds = [-100, -100, 100, 100];
+        assert_eq!(
+            beyond_box(&outline, [5, 0], [0, 4], [10, 4], bounds),
+            Some([2, 4, 8, 10])
+        );
+        // From above, the part below: the two lower corners and the same crossings.
+        assert_eq!(
+            beyond_box(&outline, [5, 9], [0, 4], [10, 4], bounds),
+            Some([0, 0, 10, 4])
+        );
+    }
+
+    /// A crossing between grid steps is boxed by the steps either side.
+    #[test]
+    fn a_crossing_between_steps_is_boxed() {
+        assert_eq!(crossing_line([0, 0], [3, 1], 1, -2), Some([1, 0, 1, 1]));
+        assert_eq!(crossing_line([10, 0], [5, 10], 40, -60), Some([8, 4, 8, 4]));
+    }
+
+    /// Below the origin, with the outline not read, a small triangle's circle is all it reaches.
+    #[test]
+    fn a_circle_below_the_origin_is_reached() {
+        let t = [[0, -2000, 0], [1000, -2000, 0], [0, -1000, 0]];
+        let disk = circle_box(t).unwrap();
+        assert_eq!(reach(t, 100_000, None, PLANE), Some(vec![disk]));
+        let t = [[-2000, 0, 0], [-1000, 0, 0], [-2000, 1000, 0]];
+        let disk = circle_box(t).unwrap();
+        assert_eq!(reach(t, 100_000, None, PLANE), Some(vec![disk]));
+    }
+
+    /// The cells holding the ends of the outline edges meeting a square, those loaded left out.
+    #[test]
+    fn edge_ends_names_the_ends_cells() {
+        let outline = [[0, 0, 0], [1000, 0, 0], [1000, 1000, 0], [0, 1000, 0]];
+        let square = [900, 500, 1000, 600];
+        let mut loaded = BTreeMap::new();
+        assert_eq!(
+            edge_ends(&outline, 100, square, &loaded),
+            [Cell { i: 10, j: 0 }, Cell { i: 10, j: 10 }].into()
+        );
+        loaded.insert(Cell { i: 10, j: 0 }, Points::default());
+        assert_eq!(
+            edge_ends(&outline, 100, square, &loaded),
+            [Cell { i: 10, j: 10 }].into()
+        );
+    }
+
+    /// The marks of the blocks holding `cells`, each of them held.
+    fn held_marks(cells: &[Cell]) -> BTreeMap<Block, Marks> {
+        let mut out: BTreeMap<Block, Marks> = BTreeMap::new();
+        for c in cells {
+            out.entry(Block::of(*c))
+                .or_insert_with(|| Marks::outside(Block::of(*c)))
+                .set(
+                    *c,
+                    Mark {
+                        class: Class::Inside,
+                        held: true,
+                    },
+                );
+        }
+        out
+    }
+
+    /// Cells holding points on rings 5, 5, 6 and 9 round the origin's cell, in four blocks whose
+    /// least rings are 4, 4, 5 and 8.
+    fn scattered() -> [Cell; 4] {
+        [
+            Cell { i: 5, j: 0 },
+            Cell { i: 0, j: 6 },
+            Cell { i: -5, j: -5 },
+            Cell { i: 9, j: 9 },
+        ]
+    }
+
+    /// With every block read, the nearest cells are all those on the least ring, whichever block
+    /// they are in; nothing more is asked for.
+    #[test]
+    fn nearest_takes_the_least_ring() {
+        let blocks = held_marks(&scattered());
+        let held: BTreeSet<Block> = blocks.keys().copied().collect();
+        let points = BTreeMap::new();
+        let known = Known {
+            points: &points,
+            breaks: &BTreeMap::new(),
+            blocks: &blocks,
+            outline: None,
+            held: Some(&held),
+        };
+        let mut want = Need::default();
+        assert_eq!(
+            nearest(Cell { i: 0, j: 0 }, &known, &mut want),
+            [Cell { i: -5, j: -5 }, Cell { i: 5, j: 0 }].into()
+        );
+        assert!(want.is_empty());
+    }
+
+    /// With no block read, only the blocks on the least of their rings are asked for, and no
+    /// cell is given yet; with no summary, the summary is asked for.
+    #[test]
+    fn nearest_asks_for_the_nearest_blocks_first() {
+        let held: BTreeSet<Block> = held_marks(&scattered()).keys().copied().collect();
+        let (points, blocks) = (BTreeMap::new(), BTreeMap::new());
+        let known = Known {
+            points: &points,
+            breaks: &BTreeMap::new(),
+            blocks: &blocks,
+            outline: None,
+            held: Some(&held),
+        };
+        let mut want = Need::default();
+        assert!(nearest(Cell { i: 0, j: 0 }, &known, &mut want).is_empty());
+        assert_eq!(
+            want.blocks,
+            [Block { i: 0, j: 1 }, Block { i: 1, j: 0 }].into()
+        );
+        assert!(!want.summary && want.cells.is_empty());
+        let known = Known {
+            held: None,
+            ..known
+        };
+        let mut want = Need::default();
+        assert!(nearest(Cell { i: 0, j: 0 }, &known, &mut want).is_empty());
+        assert!(want.summary && want.blocks.is_empty());
+    }
+
+    /// A box over more than [`WIDE`] blocks goes through the summary's blocks within it only.
+    #[test]
+    fn a_wide_box_reads_only_the_summarys_blocks_within_it() {
+        let held: BTreeSet<Block> = [Block { i: 0, j: 0 }, Block { i: 0, j: 20 }].into();
+        let blocks = held_marks(&[Cell { i: 0, j: 0 }]);
+        let points = BTreeMap::new();
+        let known = Known {
+            points: &points,
+            breaks: &BTreeMap::new(),
+            blocks: &blocks,
+            outline: None,
+            held: Some(&held),
+        };
+        let mut want = Need::default();
+        let found = held_in(&known, &[[0, 0, 3_999, 3_999]], 100, &mut want);
+        assert_eq!(found, [Cell { i: 0, j: 0 }].into());
+        assert!(want.is_empty(), "{want:?}");
+    }
+
+    /// A cut over the square `[0, 0, 100, 100]` with no point, by `outline` and `near`.
+    fn cut(outline: &[[i64; 3]], near: Vec<[[i64; 3]; 3]>) -> Cut<'_> {
+        Cut {
+            outline,
+            square: [0, 0, 100, 100],
+            at: &[],
+            near,
+            breaks: Vec::new(),
+        }
+    }
+
+    /// The fan of anticlockwise triangles from a convex ring's first corner.
+    fn fan(ring: &[[i64; 3]]) -> Vec<[[i64; 3]; 3]> {
+        (1..ring.len() - 1)
+            .map(|k| [ring[0], ring[k], ring[k + 1]])
+            .collect()
+    }
+
+    /// An outline whose edge from (101, 97) to (99, 102) (elevations 0 and 1000) passes the
+    /// square's top right corner outside: it crosses the right side at y 99.5 (elevation 500)
+    /// and the top at x 99.8 (elevation 600), both rounding outwards onto the corner.
+    fn past_top_right() -> Vec<[i64; 3]> {
+        vec![
+            [-50, -50, 0],
+            [101, -50, 0],
+            [101, 97, 0],
+            [99, 102, 1000],
+            [-50, 102, 0],
+        ]
+    }
+
+    /// A cell corner outside the outline takes the elevation of the nearer crossing rounding onto
+    /// it: here the top's, a fifth of a step away, over the right side's, half a step away.
+    #[test]
+    fn an_outside_corner_takes_the_nearer_crossing() {
+        let outline = past_top_right();
+        assert_eq!(cut(&outline, Vec::new()).corner_height([100, 100]), Ok(600));
+    }
+
+    /// The same below the square's bottom left corner, from the crossings' lower ends: the edge
+    /// from (-2, 1) to (3, -1) (elevations 1000 and 0) crosses the left side at y 0.2 (elevation
+    /// 600) and the bottom at x 0.5 (elevation 500).
+    #[test]
+    fn an_outside_corner_takes_the_nearer_crossing_from_above() {
+        let outline = [
+            [-2, 1, 1000],
+            [3, -1, 0],
+            [150, -1, 0],
+            [150, 150, 0],
+            [-2, 150, 0],
+        ];
+        assert_eq!(cut(&outline, Vec::new()).corner_height([0, 0]), Ok(600));
+    }
+
+    /// A corner outside the outline that no crossing rounds onto is refused, however near the
+    /// outline comes along its lines.
+    #[test]
+    fn an_outside_corner_no_crossing_lands_on_is_refused() {
+        let refused = Err(broken("a cell corner outside the outline was asked for"));
+        let below = [[-1, -1, 0], [30, -1, 0], [-1, 3, 0]];
+        assert_eq!(cut(&below, Vec::new()).corner_height([10, 10]), refused);
+        let above = [[11, 11, 0], [-20, 11, 0], [11, 7, 0]];
+        assert_eq!(cut(&above, Vec::new()).corner_height([0, 0]), refused);
+    }
+
+    /// The right side, rising.
+    fn right() -> Side {
+        Side {
+            axis: Axis::Upright,
+            across: 100,
+            from: 0,
+            to: 100,
+            rising: true,
+        }
+    }
+
+    /// Where the outline's crossing of a side rounds onto the cell's corner, the run ends at the
+    /// corner with the corner's elevation, not the crossing's.
+    #[test]
+    fn a_run_rounding_onto_a_corner_takes_the_corners_elevation() {
+        let outline = past_top_right();
+        let run = cut(&outline, fan(&outline)).run(right()).unwrap().unwrap();
+        assert_eq!(run.corners.last(), Some(&[100, 100, 600]));
+        // The same at the run's lower end, the outline turned over: the bottom's crossing, a
+        // fifth of a step from the corner, gives it.
+        let outline = [
+            [-50, -2, 0],
+            [99, -2, 1000],
+            [101, 3, 0],
+            [101, 150, 0],
+            [-50, 150, 0],
+        ];
+        let run = cut(&outline, fan(&outline)).run(right()).unwrap().unwrap();
+        assert_eq!(run.corners.first(), Some(&[100, 0, 600]));
+    }
+
+    /// A run along a whole side, from `p` to `q`, starting and ending at the cell's corners.
+    fn whole(p: [i64; 3], q: [i64; 3]) -> Run {
+        Run {
+            corners: vec![p, q],
+            enter: None,
+            leave: None,
+        }
+    }
+
+    /// Runs of opposite sides only, each from corner to corner, do not join into a ring.
+    #[test]
+    fn runs_of_opposite_sides_alone_do_not_join() {
+        let outline = [[0, 0, 0], [100, 0, 0], [100, 100, 0], [0, 100, 0]];
+        let runs = [
+            Some(whole([0, 0, 0], [100, 0, 0])),
+            None,
+            Some(whole([100, 100, 0], [0, 100, 0])),
+            None,
+        ];
+        assert_eq!(
+            cut(&outline, Vec::new()).ring(&runs),
+            Err(broken("the cell's sides and the outline do not join"))
+        );
+    }
+
+    /// An outline wholly inside the cell that runs clockwise encloses no ground.
+    #[test]
+    fn a_clockwise_outline_inside_the_cell_encloses_no_ground() {
+        let outline = [[10, 10, 0], [10, 20, 0], [20, 10, 0]];
+        assert_eq!(
+            cut(&outline, Vec::new()).ring(&[None, None, None, None]),
+            Err(broken("a tile's outline encloses no ground"))
+        );
+    }
+
+    /// A ring corner at a point's place but another elevation is refused.
+    #[test]
+    fn a_ring_moving_a_points_elevation_is_refused() {
+        let ring = [[0, 0, 0], [100, 0, 0], [100, 100, 0], [0, 100, 0]];
+        let at = [[0, 0, 5]];
+        let cut = Cut {
+            outline: &ring,
+            square: [0, 0, 100, 100],
+            at: &at,
+            near: Vec::new(),
+            breaks: Vec::new(),
+        };
+        assert_eq!(
+            cut.faces(&ring, &[]),
+            Err(broken("a tile's outline moves a point's elevation"))
+        );
+    }
+
+    /// Every face outside the kept edges is found, however far from the open edges round the
+    /// mesh: here all but the one triangle the kept edges close.
+    #[test]
+    fn outside_of_reaches_every_face_outside() {
+        let mut corners = vec![[0, 0, 0], [10, 0, 0], [5, 1, 0]];
+        for p in [
+            [0, 10],
+            [10, 10],
+            [2, 5],
+            [5, 5],
+            [8, 5],
+            [2, 8],
+            [5, 8],
+            [8, 8],
+        ] {
+            corners.push([p[0], p[1], 0]);
+        }
+        corners.sort_unstable();
+        let number = |p: [i64; 3]| corners.iter().position(|c| *c == p).unwrap();
+        let (a, b, c) = (number([0, 0, 0]), number([10, 0, 0]), number([5, 1, 0]));
+        let mesh = surface::constrained(&corners, vec![[a, b], [b, c], [a, c]]).unwrap();
+        let outside = outside_of(&mesh);
+        let inside: Vec<[usize; 3]> = mesh
+            .faces()
+            .filter(|(f, _, _)| !outside[*f])
+            .map(|(_, face, _)| face)
+            .collect();
+        assert_eq!(inside.len(), 1, "{inside:?}");
+        let mut only = inside[0];
+        only.sort_unstable();
+        let mut want = [a, b, c];
+        want.sort_unstable();
+        assert_eq!(only, want);
+        assert!(mesh.count() > 8, "{}", mesh.count());
+    }
 }

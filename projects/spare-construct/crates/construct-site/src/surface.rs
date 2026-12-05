@@ -39,7 +39,7 @@
 //! tie rule above is ours: it is a choice the library does not make, so it cannot be taken from
 //! it. Its circle test is the robust crate's (Shewchuk's adaptive predicate, the one spade uses,
 //! exact in sign on doubles), and its lifted comparison is worked in 128-bit whole numbers (see
-//! [`lifted`] for the bound). It walks the triangles through their neighbours, as spade numbers
+//! `lifted` for the bound). It walks the triangles through their neighbours, as spade numbers
 //! them, so it costs in step with the triangles it looks at.
 //!
 //! Cost: O(n log n) for n points: the library's bulk load, then the tie rule, the order (a heap of
@@ -308,7 +308,7 @@ fn settle_ties(at: &[[i64; 3]], mesh: &mut Mesh) {
         }
         let Some(j) = (0..3).find(|&j| {
             let [p, q, _] = turned(mesh.corners(u), j);
-            p == b && q == a
+            [p, q] == [b, a]
         }) else {
             continue;
         };
@@ -612,4 +612,43 @@ pub fn kept_edge(
         .filter(|(p, q)| !sides.contains(&(*q, *p)))
         .map(|(p, q)| [*p, *q])
         .collect())
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "test code; the rules are for the crate's own code"
+)]
+mod tests {
+    use super::*;
+
+    /// Kept edges that cross are refused.
+    #[test]
+    fn crossing_kept_edges_are_refused() {
+        let at = [[0, 0, 0], [0, 10, 0], [10, 0, 0], [10, 10, 0]];
+        assert_eq!(
+            constrained(&at, vec![[0, 3], [1, 2]]).map(|_| ()),
+            Err(SiteError::Triangulation(
+                "two kept edges cross, or two points share a place".to_owned()
+            ))
+        );
+        assert!(constrained(&at, vec![[0, 3]]).is_ok());
+    }
+
+    /// A mesh read against its points turned over runs clockwise, and is refused.
+    #[test]
+    fn faces_running_clockwise_are_refused() {
+        let at = [[0, 0, 0], [0, 10, 0], [10, 0, 0], [10, 10, 0]];
+        let mesh = delaunay(&at).unwrap();
+        assert_eq!(anticlockwise(&at, &mesh), Ok(()));
+        let turned_over = at.map(|[x, y, z]| [-x, y, z]);
+        assert_eq!(
+            anticlockwise(&turned_over, &mesh),
+            Err(SiteError::Triangulation(
+                "a triangle that does not run anticlockwise".to_owned()
+            ))
+        );
+    }
 }

@@ -8,7 +8,7 @@
     clippy::arithmetic_side_effects,
     clippy::indexing_slicing,
     clippy::many_single_char_names,
-    reason = "test code; the rules are for the crate's own code, and points are named as               geometry names them"
+    reason = "test code; the rules are for the crate's own code, and points are named as geometry names them"
 )]
 
 mod common;
