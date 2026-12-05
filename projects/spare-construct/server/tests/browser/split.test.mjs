@@ -75,7 +75,10 @@ test('the cut refuses what is not the one-file test, and two sections of one lab
 });
 
 test('the files of a whole cut are ten apart, named after their labels', () => {
-  const files = wholeFiles(cut(oneFile([...three, ["Doors at a wall's top, end and height", 'check(true, "d");']])).sections);
+  // The heading is source text in single quotes, so its apostrophe is escaped there; the label is read without it.
+  const { sections } = cut(oneFile([...three, ["Doors at a wall\\'s top, end and height", 'check(true, "d");']]));
+  assert.equal(sections[3].label, "Doors at a wall's top, end and height");
+  const files = wholeFiles(sections);
   assert.deepEqual(files.map((f) => f.name), ['0010-one.mjs', '0020-two.mjs', '0030-three.mjs', '0040-doors-at-a-wall-s-top-end-and-height.mjs']);
   for (const f of files) assert.ok(FILE.test(f.name), f.name);
   assert.equal(slug('3. Two browsers each see the other\'s edit in under 200 ms'), '3-two-browsers-each-see-the-other-s-edit-in-under-200-ms');
