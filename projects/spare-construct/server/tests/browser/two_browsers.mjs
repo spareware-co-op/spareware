@@ -14047,10 +14047,24 @@ for (const [x, y] of stCorners) await clickModel(anna, x, y);
 await stType('site-tool-elevation', '3 m');
 await clickModel(anna, stX, stY);
 await anna.waitForFunction(() => window.spare.siteTool.picks.length === 5);
-check((await anna.locator('#pv-canvas circle.site-sketch').count()) === 5, "Anna's five clicks are drawn as points before the site is made");
+// Each click is drawn on the next frame, so the points are waited for, not counted at once.
+await until(() => anna.locator('#pv-canvas circle.site-sketch').count(), (n) => n === 5, "Anna's five clicks are drawn as points before the site is made");
+pass("Anna's five clicks are drawn as points before the site is made");
 await anna.waitForFunction(() => !document.activeElement?.closest('input,textarea,select'));
 await anna.keyboard.press('Enter');
-await ben.waitForFunction(stHeld);
+const stMade = await ben.waitForFunction(stHeld, null, { timeout: 30000 }).then(() => true, () => false);
+if (!stMade) {
+  // What Anna's page and the server hold, so a red run says where the site stopped.
+  const seen = await anna.evaluate(() => ({
+    tool: S.tool,
+    picks: window.spare.siteTool.picks.length,
+    pending: window.spare.pending.length,
+    problems: [...window.spare.problems.entries()],
+    focus: document.activeElement?.tagName,
+  }));
+  const sites = await asAnna('kind/site');
+  check(false, `Enter makes the site (Anna's page: ${JSON.stringify(seen)}; the server's sites: ${JSON.stringify(sites.pieces ?? sites)})`);
+}
 const stId = await ben.evaluate(stHeld);
 const [stTile] = await until(() => stServerTiles(stId), (got) => got.length === 1, 'the server keeps the site as one tile');
 const stFirst = await until(() => stFilled(stTile), (got) => got.all.length > 0, 'the server fills the tile with its contours');
