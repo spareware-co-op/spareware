@@ -9,7 +9,17 @@ name: Kernel certificates
 #
 # - Gappa proves the claim for binary64 rounding on whole-number inputs scaled by their axis
 #   maxima, so one proof covers every scale, and Rocq checks Gappa's proof (with Gappa's support
-#   library over Flocq), listing every axiom it rests on.
+#   library over Flocq), listing every axiom it rests on. Gappa's release tarball is pinned by URL
+#   and sha256 (certificates/gappa.pin) and put on the runner before any container runs, by the
+#   local action pinned-download: taken from the Actions cache when a run kept it there, else
+#   fetched (curl fails on an HTTP error status and asks again, for ten minutes at most), and
+#   checked against the sha256 either way. A release host that is down fails that step with the
+#   download's own message (#1574). A file fetched is kept in the cache: an entry a pull request's
+#   run saves serves that pull request's runs only, one a run on main saves serves every run, and
+#   an entry goes after 7 days unused or, oldest first, when the repository's caches pass 10 GB;
+#   so a run by hand on main (workflow_dispatch) refills main's. The containers mount the folder
+#   read-only, and gappa.sh checks the sha256 again before it unpacks. The action holds the
+#   workflow's only cache; no job has a cache of its own (geom-test's certificates_workflow).
 # - FPTaylor bounds each filter's normalised problem (each step divided by its scale, with a ratio
 #   parameter where a sum's operand has a smaller scale) with a proof certificate, HOL Light checks
 #   the certificate, one job per problem, and each job reports whether its bound is within the K
@@ -61,6 +71,7 @@ on:
       - "projects/engines/geometry/crates/geom-gen/**"
       - "projects/engines/geometry/crates/geom-num/src/generated/**"
       - ".github/workflows/kernel-certificates.yml"
+      - ".github/actions/pinned-download/**"
   # A push to main that changes a problem, a script or this workflow proves what it changed.
   push:
     branches: [main]
@@ -68,7 +79,9 @@ on:
       - "projects/engines/geometry/crates/geom-gen/**"
       - "projects/engines/geometry/crates/geom-num/src/generated/**"
       - ".github/workflows/kernel-certificates.yml"
-  # By hand: every problem.
+      - ".github/actions/pinned-download/**"
+  # By hand: every problem; on main, it also fills main's cache of Gappa's tarball (the
+  # pinned-download action saves it right after the fetch, before any proof runs).
   workflow_dispatch:
   # Run whole by kernel-release.yml on a release tag, with every other kernel workflow (28.17).
   workflow_call:
@@ -103,13 +116,28 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
+      # Gappa's release tarball, pinned in certificates/gappa.pin, is put on the runner before any
+      # container runs: taken from the Actions cache when a run kept it there, else fetched, and
+      # checked against its sha256 either way. A release host that is down (#1574: it answered
+      # 503, the old fetch took its error page for the tarball, and the failure showed only as
+      # trip's missed-violation line) fails this step with the download's own message, and nothing
+      # after it runs. The containers mount the folder read-only, and gappa.sh checks the sha256
+      # once more before it unpacks.
+      - name: Gappa's pinned tarball
+        timeout-minutes: 15
+        uses: ./.github/actions/pinned-download
+        with:
+          pin: ${{ env.SCRIPTS }}/gappa.pin
+          name: GAPPA
+          fetch: ${{ env.SCRIPTS }}/fetch-pinned.sh
+          folder: ${{ runner.temp }}/gappa-cache
       # The trip binary builds outside the checkout, which the container mounts.
       - name: A filter bound halved fails Gappa's proof and Rocq's check
         env:
           CARGO_TARGET_DIR: ${{ runner.temp }}/target
         run: |
           mkdir -m 777 "$RUNNER_TEMP/proofs"
-          cargo run --locked -q -p geom-test --bin trip -- gappa -- docker run --rm -v "$PWD:/work:ro" -v "$RUNNER_TEMP/proofs:/out" -e OUT=/out -w /work "$ROCQ_IMAGE" bash "$SCRIPTS/gappa.sh" "$PROBLEMS"/gappa-*.g
+          cargo run --locked -q -p geom-test --bin trip -- gappa -- docker run --rm -v "$PWD:/work:ro" -v "$RUNNER_TEMP/proofs:/out" -v "$RUNNER_TEMP/gappa-cache:/gappa-cache:ro" -e OUT=/out -e GAPPA_CACHE=/gappa-cache -w /work "$ROCQ_IMAGE" bash "$SCRIPTS/gappa.sh" "$PROBLEMS"/gappa-*.g
       # After the planted run, which needs orient2d's problem whatever the base holds. The next
       # step's command is unchanged: a problem set aside is no longer in the checkout, and the
       # planted run's file for it is removed, so no unchecked file is kept as a proof.
@@ -119,7 +147,7 @@ jobs:
         run: |
           git fetch -q --no-tags --depth 1 origin "$BASE"
           for problem in "$PROBLEMS"/gappa-*.g; do
-            if git diff --quiet "$BASE" HEAD -- "$problem" "$SCRIPTS" .github/workflows/kernel-certificates.yml; then
+            if git diff --quiet "$BASE" HEAD -- "$problem" "$SCRIPTS" .github/workflows/kernel-certificates.yml .github/actions/pinned-download; then
               echo "$(basename "$problem"): same problem as $BASE, proved there"
               rm "$problem"
               rm -f "$RUNNER_TEMP/proofs/$(basename "$problem" .g | tr - _)_gappa.v"
@@ -131,8 +159,8 @@ jobs:
         run: |
           # The planted run's files are each replaced here.
           mkdir -p -m 777 "$RUNNER_TEMP/proofs"
-          docker run --rm -v "$PWD:/work:ro" -v "$RUNNER_TEMP/proofs:/out" -e OUT=/out -w /work \
-            "$ROCQ_IMAGE" bash "$SCRIPTS/gappa.sh" "$PROBLEMS"/gappa-*.g
+          docker run --rm -v "$PWD:/work:ro" -v "$RUNNER_TEMP/proofs:/out" -v "$RUNNER_TEMP/gappa-cache:/gappa-cache:ro" \
+            -e OUT=/out -e GAPPA_CACHE=/gappa-cache -w /work "$ROCQ_IMAGE" bash "$SCRIPTS/gappa.sh" "$PROBLEMS"/gappa-*.g
       - name: Keep the Rocq proofs
         if: always() && steps.base.outputs.none != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # The Gappa pipeline of the filter certificates (chapter 28.6; pieces G35 and G40), run inside the
-# pinned Rocq container by kernel-certificates.yml: builds Gappa from its release tarball, installs
-# the Gappa support library for Rocq from opam, then for each problem has Gappa prove its goal,
-# writes Gappa's Rocq proof of it, and checks that proof with Rocq, printing every axiom it rests
-# on. Usage: gappa.sh <problem.g>...  (geom-gen writes the problems: generated/gappa-*.g)
+# pinned Rocq container by kernel-certificates.yml: builds Gappa from its release tarball (pinned
+# by gappa.pin, and checked against that sha256 before it is unpacked), installs the Gappa support
+# library for Rocq from opam, then for each problem has Gappa prove its goal, writes Gappa's Rocq
+# proof of it, and checks that proof with Rocq, printing every axiom it rests on.
+# Usage: gappa.sh <problem.g>...  (geom-gen writes the problems: generated/gappa-*.g)
 set -euo pipefail
 
-# Gappa 1.8.3 (2026-09-09; CeCILL or GPL, run as a separate program, never linked).
-GAPPA_VERSION=1.8.3
-GAPPA_SHA256=9b3e14e95a5b6aa0ee909b1d1e5c1fac04042024f29b66377cfb9e1923b25f5c
+# Gappa's pin: its version, the URL of its release tarball and the tarball's sha256. The workflow's
+# pinned-download action reads the same file, so the pin is stated once (#1574).
+. "$(dirname "$0")/gappa.pin"
 # The Gappa support library for Rocq (LGPL-3.0-or-later, used only to check proofs).
 COQ_GAPPA_VERSION=1.9.0
 
@@ -19,8 +20,15 @@ $SUDO apt-get update -qq
 $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
   curl g++ make flex bison libboost-dev libgmp-dev libmpfr-dev >/dev/null
 
-curl -sSL -o "$work/gappa.tar.gz" \
-  "https://gappa.gitlabpages.inria.fr/releases/gappa-$GAPPA_VERSION.tar.gz"
+# The tarball. In the workflow it is already on the runner, fetched and checked by the
+# pinned-download action, and the container mounts its folder read-only as GAPPA_CACHE, so no run
+# in a container asks the release host. A run by hand has no such folder and fetches the tarball
+# here (fetch-pinned.sh: curl fails on an HTTP error status, never taking an error page for the
+# file). Either way the file is checked against the pin below: nothing is unpacked unchecked. The
+# action keeps a file it fetched in the Actions cache: an entry a pull request's run saves serves
+# that pull request's runs only, one a run on main saves serves every run, and an entry goes after
+# 7 days unused or, oldest first, when the repository's caches pass 10 GB.
+bash "$(dirname "$0")/fetch-pinned.sh" "$GAPPA_URL" "$GAPPA_SHA256" "$work/gappa.tar.gz" "${GAPPA_CACHE:-}"
 echo "$GAPPA_SHA256  $work/gappa.tar.gz" | sha256sum -c -
 tar xzf "$work/gappa.tar.gz" -C "$work"
 (cd "$work/gappa-$GAPPA_VERSION" && ./configure >/dev/null && ./remake -j"$(nproc)" >/dev/null)
