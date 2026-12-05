@@ -53,6 +53,7 @@ use super::values::{TypeValues, work_out};
 use crate::check::Sort;
 use crate::model::{Base, Key, Recipe};
 use construct_params::Length;
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 /// One of a family's voids at one type's values, in the family's own frame.
@@ -195,14 +196,15 @@ impl SolvedVoid {
             .iter()
             .map(|p| [p[0].steps(), p[1].steps()])
             .collect();
-        let area = twice_area(&ring).ok_or(Reason::OutOfRange)?;
-        if area == 0 {
-            return Err(Reason::NoArea);
-        }
+        let clockwise = match twice_area(&ring).ok_or(Reason::OutOfRange)?.cmp(&0) {
+            Ordering::Equal => return Err(Reason::NoArea),
+            Ordering::Less => true,
+            Ordering::Greater => false,
+        };
         let side = match self.base {
             Base::Xy => {
                 let mut plan = self.outline.clone();
-                if area < 0 {
+                if clockwise {
                     plan.reverse();
                 }
                 return Ok(vec![Prism {
