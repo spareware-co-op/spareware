@@ -33,10 +33,10 @@ use construct_regen::site_plan::{OP, OP_VERSION, SitePlan, is_site};
 use construct_regen::stand_in::Boxes;
 use construct_regen::{joins, levels, sites};
 use construct_site::{
-    Block, Cell, ContourRule, DEFAULT_CELL, Fill, Loaded, Marks, Point, Points, Settings, Site,
-    SitePoint, Subdivision, block_record, fill, filled_reads, index_record, listing_record,
-    outline_record, points_record, site_record, subdivision_record, summary_record, tile_recipe,
-    tile_record, with_subdivided,
+    Block, Breaks, Cell, ContourRule, DEFAULT_CELL, Fill, Loaded, Marks, Point, Points, Settings,
+    Site, SitePoint, Subdivision, block_record, cell_record, fill, filled_reads, index_record,
+    listing_record, outline_record, points_record, segment, site_record, subdivision_record,
+    summary_record, tile_recipe, tile_record, with_subdivided,
 };
 use kit_core::Id;
 use kit_ops::{Change, Edit};
@@ -1211,5 +1211,32 @@ async fn a_pads_cut_and_fill_are_added_up_over_its_tiles() {
     assert_eq!(
         refused,
         Err("BadSite: site s1 is not in this document".to_owned())
+    );
+}
+
+/// A cell's breaklines are read with its points: a tile filled from the store holds the breakline
+/// its cell's record keeps, from the big grid's point at 5 m, 5 m to the one at 15 m, 15 m.
+#[tokio::test]
+async fn a_tile_holds_the_breaklines_its_cells_keep() {
+    let mut records = records(&big());
+    let cell = Cell { i: 0, j: 0 };
+    let width = records.site.cell().steps();
+    let step = |mm: i64| mm * 6_400;
+    let kerb = segment(
+        [step(5000), step(5000), 0],
+        [step(15_000), step(15_000), step(1000)],
+    );
+    let held = records.by_cell[&cell].clone();
+    let breaks = Breaks::new(vec![kerb]).unwrap();
+    let kept = cell_record(&i(SITE), &i(DOCUMENT), "Site", width, cell, &held, &breaks).unwrap();
+    records.points.insert(cell, kept);
+    let stack = Stack::new().await;
+    for record in records.parts() {
+        stack.put(record).await;
+    }
+    let full = stack.filled(&records.tiles[&cell], At::Now).await.unwrap();
+    assert_eq!(
+        full.args["breaks"],
+        json!([[[step(5000), step(5000)], [step(15_000), step(15_000)]]])
     );
 }
