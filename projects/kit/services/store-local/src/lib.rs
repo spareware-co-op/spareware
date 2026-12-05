@@ -105,6 +105,23 @@ fn begin_write(db: &Database) -> Result<WriteTransaction, StoreError> {
 
 /// The file at `path` could not be opened as the database's: held by another program, or no
 /// file of the database's at all.
+/// Makes the file at `path` readable and writable by its owner alone, before the database reads or
+/// writes it: a store may keep what no one else on the computer may read, such as an office's own
+/// accounts' password hashes. A new file is made so, from the first, so nothing ever opens it as
+/// anyone else's; one made before this, or copied in by hand, is made so before it is opened. On
+/// Windows a new file takes its folder's permissions, so keep it in a folder of the server's own.
+#[cfg(unix)]
+fn owners_alone(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(path)?;
+    file.set_permissions(std::fs::Permissions::from_mode(0o600))
+}
+
 fn refused(path: &Path, error: &DatabaseError) -> StoreError {
     match error {
         DatabaseError::DatabaseAlreadyOpen => StoreError::Unavailable(format!(
@@ -157,6 +174,9 @@ impl Local {
     }
 
     fn open_now(path: &Path) -> Result<Self, StoreError> {
+        #[cfg(unix)]
+        owners_alone(path)
+            .map_err(|e| StoreError::Unavailable(format!("{}: {e}", path.display())))?;
         let db = Database::create(path).map_err(|e| refused(path, &e))?;
         Self::on(db)
     }
