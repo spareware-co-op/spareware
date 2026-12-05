@@ -24,7 +24,10 @@ $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
 # pinned-download action, and the container mounts its folder read-only as GAPPA_CACHE, so no run
 # in a container asks the release host. A run by hand has no such folder and fetches the tarball
 # here (fetch-pinned.sh: curl fails on an HTTP error status, never taking an error page for the
-# file). Either way the file is checked against the pin below: nothing is unpacked unchecked.
+# file). Either way the file is checked against the pin below: nothing is unpacked unchecked. The
+# action keeps a file it fetched in the Actions cache: an entry a pull request's run saves serves
+# that pull request's runs only, one a run on main saves serves every run, and an entry goes after
+# 7 days unused or, oldest first, when the repository's caches pass 10 GB.
 bash "$(dirname "$0")/fetch-pinned.sh" "$GAPPA_URL" "$GAPPA_SHA256" "$work/gappa.tar.gz" "${GAPPA_CACHE:-}"
 echo "$GAPPA_SHA256  $work/gappa.tar.gz" | sha256sum -c -
 tar xzf "$work/gappa.tar.gz" -C "$work"
