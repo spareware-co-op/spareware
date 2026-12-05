@@ -46,7 +46,8 @@ The core is what every tool needs and no tool owns:
 | File | What it holds |
 | --- | --- |
 | `state.js` | The connection's state (`C`: me, the project, the open model, its elements, claims, links), the constants, small helpers, `api` and `post` |
-| `frame.js` | The ribbon host: the demo's frame, with the sample taken out of what is connected, and `connectRibbon` |
+| `frame.js` | The demo's frame, with the sample taken out of what is connected |
+| `ribbon.js`, `ribbon-check.js` | The ribbon host: the page's own ribbon, none of the mock-up's (piece A154, note [CON-A22-F1-P2](CON-A22-F1-P2-live-ribbon.md)), and the pure check that names an entry that runs nothing |
 | `hub.js`, `browser.js`, `open.js` | Signing in, the project browser, opening a model or a package |
 | `shapes.js` | What the page builds with the geometry compiled for the browser, and the checks against the server's checkpoints |
 | `channel.js` | The connection and the ordered log: the socket, `edit`, `receive`, `apply`, `turnBack`, claims let go |
@@ -73,7 +74,7 @@ register.layers({ id: 'floor-sketch', order: 50, over: () => floorSketch() });
 | --- | --- | --- |
 | `disciplines` | id, label | the discipline a tool's ribbon belongs to |
 | `tools` | its `S.tool` id, discipline, `place(at, event)`, `commands`, `test` (its two-browser section) | a click in the plan while it is the tool |
-| `ribbons` | `ribbon(config)` | the ribbon host: under 1000 beside the demo's own buttons, 1000 and over after the core's (a selection's own Modify tab) |
+| `ribbons` | `ribbon(config)` | the ribbon host: under 1000 into the ribbon's places beside the core's first entries, 1000 and over after the core's (a selection's own Modify tab) |
 | `hints` | `hint()` | the line under the ribbon: the first answer |
 | `palettes` | `palette(piece)` (`always` to be asked after an earlier answer) | the side panel: the first answer |
 | `properties` | `properties(piece)` | rows under the core's own for a selected element: every answer |

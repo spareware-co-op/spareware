@@ -448,6 +448,9 @@ ACT.stacknewareaplan = () => {
   });
 };
 
+// The four tools (their clicks are taken above, before the plan's), so the ribbon's check finds their
+// buttons backed (core/ribbon-check.js) and a tool's tab lists them.
+for (const [id, order] of [['room-line', 42], ['area', 44], ['area-line', 46], ['area-pick', 48]]) register.tools({ id, discipline: 'architecture', order });
 // The side panel's part for these, after the room's (register.palettes), and how they are picked:
 // picked, never dragged (register.elements, pickOnly), as a room and a stair are.
 register.palettes({ id: 'area', order: 55, palette: (piece) => flatPalette(piece) || undefined });

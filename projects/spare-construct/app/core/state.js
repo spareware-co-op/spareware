@@ -11,6 +11,8 @@ const WORKS = new Set([
   'tool', 'dtool', 'seltool', 'deselect', 'closeAll', 'dgclose', 'discmenu', 'account', 'vbmenu',
   'detailset', 'disc', 'warnlist',
 ]);
+// The demo's screens this page draws itself; every other one says NOT_YET (frame.js, core/ribbon.js).
+const LIVE_SCREENS = ['plan', '3d'];
 
 const C = {
   me: null,
@@ -179,6 +181,6 @@ function readInBackground(path, mark, key, keep) {
 }
 
 export {
-  C, NOT_YET, SEND_EVERY_MS, SNAP_MM, WORKS, api, fileUrl, initials, levelIdOf, levelOf, modelUrl,
+  C, LIVE_SCREENS, NOT_YET, SEND_EVERY_MS, SNAP_MM, WORKS, api, fileUrl, initials, levelIdOf, levelOf, modelUrl,
   named, ofOpen, openKey, planName, post, readInBackground, say, spent,
 };

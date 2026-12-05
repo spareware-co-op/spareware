@@ -597,6 +597,7 @@ The interface is HTML; the 3D and 2D views come from a GPU renderer fed straight
 
 - Renderer options: three.js (fast start, widely used, WebGPU with WebGL2 fallback) or our own renderer on wgpu (Rust; DirectX 12, Vulkan and Metal natively, WebGPU in the browser). Lean: wgpu, so desktop and browser share one renderer in the core's language.
 - Interface: HTML and TypeScript panels (properties, project browser, schedules, ribbon) so any web developer can build or change one.
+  Built so far (piece A154, note [CON-A22-F1-P2-live-ribbon](notes/CON-A22-F1-P2-live-ribbon.md)): the browser page's ribbon is its own (`app/core/ribbon.js`), not the mock-up's: the core fills its places with its own commands, each tool adds its own buttons, and a pure check (`app/core/ribbon-check.js`) names any entry that runs nothing on the page, tried in Node and asked of the page in the two-browser test.
 - Desktop shell: Tauri (a Rust host plus the system web view, WebView2 on Windows). Small installs, with the native core in the same process.
 - Browser: the same interface and renderer, with the core in a worker or on a server.
 

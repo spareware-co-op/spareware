@@ -218,10 +218,12 @@ function modifyRibbon(config, tool) {
     pressed: S.tool === tool,
     disabled: !canEdit(),
   };
-  // The sample's buttons of these names, in the Modify tab, are these tools now.
+  // The Modify tab's Modify panel: the tools in stacks of three, in the order they register.
   const arch = config.tabs?.find((tab) => tab.id === 'mod')?.panels.find((p) => p.label === 'Modify');
-  for (const item of arch?.items ?? []) {
-    for (const own of item.stack ?? [item]) if (own.act === 'modify' && own.a === tool) Object.assign(own, button);
+  if (arch && !arch.items.some((item) => (item.stack ?? [item]).some((own) => own.a === button.a))) {
+    const last = arch.items.at(-1);
+    if (last?.stack && last.stack.length < 3) last.stack.push({ ...button });
+    else arch.items.push({ stack: [{ ...button }] });
   }
   // A tab that is about the selection or about a tool in use has one Modify panel of the five.
   for (const tab of config.contextual ?? []) {

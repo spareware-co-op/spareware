@@ -14340,5 +14340,68 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   if (mismatched.length) console.log(`      bodies that differ on ${name}'s page: ${JSON.stringify(mismatched).slice(0, 2000)}`);
   check(mismatched.length === 0, `every body ${name}'s page built, after the auto dimensions, matches the server's`);
 }
+console.log('\n   The ribbon holds only real commands');
+// Covers: app/core/ribbon.js app/core/ribbon-check.js app/core/frame.js app/tools/modify/common.js
+//   app/tools/views/sectionview.js app/tools/architecture/area.js demo/workshop/js/ui.js
+// Every entry of the live ribbon runs a command that the page and its server carry out (plan job
+// 25.22, piece A154): none is the mock-up's. The page's own check (window.spare.ribbonUnbacked(),
+// core/ribbon-check.js, whose rules check_ribbon_real.mjs tries) names any entry that runs nothing
+// here. Anna's ribbon is asked with nothing selected; with each tool on the ribbon taken up by its
+// own button, and put down again; with a wall selected; in the 3D view; and on Workshop's tabs. The
+// Build panel has one Component button, the tool's, with no menu of doors, and no Window button
+// (no window tool yet); no entry shows or hides a category (that is the view's Visibility, on the
+// View tab), and once a tool is put down no tool button stays pressed.
+const ribbonLeft = (page) => page.evaluate(() => window.spare.ribbonUnbacked());
+const ribbonSays = async (page, when) => {
+  const left = await ribbonLeft(page);
+  check(left.length === 0, `${when}, every entry of the ribbon runs something real (${left.join('; ')})`);
+};
+await anna.evaluate(() => ACT.seltool());
+await anna.waitForFunction(() => S.tool === 'select');
+await ribbonSays(anna, 'with nothing selected in a plan');
+const ribbonBuild = await anna.evaluate(() =>
+  RB.cfg.tabs
+    .find((tab) => tab.id === 'arch')
+    .panels.find((panel) => panel.label === 'Build')
+    .items.flatMap((item) => item.stack ?? [item])
+    .map((item) => ({ label: item.label, act: item.act, a: item.a, menu: Boolean(item.menu) })),
+);
+const ribbonComponents = ribbonBuild.filter((item) => item.label === 'Component');
+check(
+  ribbonComponents.length === 1 && ribbonComponents[0].a === 'architecture:component' && !ribbonBuild.some((item) => item.menu || item.a === 'architecture:window'),
+  `the Build panel has one Component button, the tool's, no menu of doors and no Window button (${ribbonBuild.map((item) => item.label).join(', ')})`,
+);
+check((await anna.locator('#ribbon [data-act="vcat"], #qat [data-act="vcat"]').count()) === 0, 'no ribbon entry shows or hides a category');
+// Each tool button the ribbon shows, taken up and put down; the tool's own tab is asked while it is up.
+const ribbonTools = await anna.evaluate(() => [...new Set([...document.querySelectorAll('#ribbon [data-act="dtool"]')].map((button) => button.dataset.a))]);
+check(ribbonTools.includes('architecture:wall') && ribbonTools.includes('architecture:grid') && ribbonTools.length >= 20, `the ribbon shows the tools (${ribbonTools.join(', ')})`);
+const ribbonSwept = await anna.evaluate(async (tools) => {
+  const out = [];
+  for (const a of tools) {
+    document.querySelector(`#ribbon [data-act="dtool"][data-a="${a}"]`).click();
+    await new Promise(requestAnimationFrame);
+    const left = window.spare.ribbonUnbacked();
+    ACT.seltool();
+    await new Promise(requestAnimationFrame);
+    const pressed = [...document.querySelectorAll('#ribbon [data-act="dtool"][aria-pressed="true"]')].map((button) => button.dataset.a);
+    if (left.length || pressed.length) out.push({ a, left, pressed });
+  }
+  return out;
+}, ribbonTools);
+check(ribbonSwept.length === 0, `with each tool taken up, its tab runs only real commands, and put down, no tool button stays pressed (${JSON.stringify(ribbonSwept)})`);
+await anna.evaluate(() => select('W-ad'));
+await anna.waitForFunction(() => S.sel === 'W-ad' && RB.cfg.contextual.some((tab) => tab.id === 'sel'));
+await ribbonSays(anna, 'with a wall selected');
+await anna.evaluate(() => ACT.seltool());
+await anna.click('#browser [data-act="go"][data-a="3d"]');
+await anna.waitForFunction(() => S.screen === '3d' && Boolean(document.querySelector('#iso-canvas canvas')));
+await ribbonSays(anna, 'in the 3D view');
+await anna.click('#b-disc');
+await anna.click('#disc-menu [data-a="workshop"]');
+await anna.waitForFunction(() => window.spare.workshop?.state().loaded && RB.cfg.tabs.some((tab) => tab.id === 'ws-asm'));
+await ribbonSays(anna, 'on Workshop’s tabs');
+await anna.click('#b-disc');
+await anna.click('#disc-menu [data-a="architecture"]');
+await anna.waitForFunction(() => DISC === 'architecture' && RB.cfg.tabs.some((tab) => tab.id === 'arch'));
 await browser.close();
 console.log('\nThe browser checks passed.');
