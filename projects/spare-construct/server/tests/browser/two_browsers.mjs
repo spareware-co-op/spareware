@@ -14345,11 +14345,13 @@ console.log('\n   Select many');
 //   app/core/undo.js app/tools/modify/common.js app/tools/architecture/grid.js app/connect.css
 //   crates/construct-api/src/cloud/deleting.rs crates/construct-api/src/cloud/tool.rs
 //   crates/construct-api/src/cloud/grids.rs crates/construct-api/src/cloud/modify.rs
-// Anna makes a level of her own (the select deck, 50 m up, so its plan is clear ground whatever the
-// sections before drew), its plan, four walls on it (two across, one up, one at 45 degrees) and a grid
-// line; both pages open that plan. She clicks a wall, adds a second with Ctrl and a click and the grid
-// line the same way (the grid's tool registers its mark), and takes the first away with Shift and a
-// click: the palette counts what is chosen by kind, the ribbon shows one Multi-select tab, and each is
+// Anna makes a level of her own (the select deck, 50 m up), its plan, four walls on it (two across,
+// one up, one slanted) and a grid line; both pages open that plan. Grids and the marks of section and
+// elevation views show on every level, so the deck keeps to the ground the sections before leave clear
+// of them: the band along the top of the plan, and the strip from 8 m to 12 m across. She clicks a
+// wall, adds a second with Ctrl and a click and the grid line the same way (the grid's tool registers
+// its mark), and takes the first away with Shift and a click: the palette counts what is chosen by
+// kind, the ribbon shows one Multi-select tab, and each is
 // marked in her plan. A box drawn left to right (a window) chooses the two walls wholly inside it; the
 // same box drawn right to left (a crossing) chooses what it touches; a crossing in the empty corner of
 // the slanted wall's bounds chooses nothing, and one across its line chooses it. With Ctrl a box adds.
@@ -14361,10 +14363,10 @@ console.log('\n   Select many');
 const smLevel = { level: 'SM-L', name: 'Select deck', elevation: '50000 mm' };
 const smPlan = 'VP-sm';
 const smWalls = {
-  'W-sa': [['1000', '1000'], ['5000', '1000']],
-  'W-sb': [['1000', '4000'], ['5000', '4000']],
-  'W-sc': [['8000', '1000'], ['8000', '5000']],
-  'W-sd': [['10000', '1000'], ['13000', '4000']],
+  'W-sa': [['8700', '-1700'], ['11700', '-1700']],
+  'W-sb': [['8700', '1000'], ['11700', '1000']],
+  'W-sc': [['9000', '2200'], ['9000', '5000']],
+  'W-sd': [['500', '-2000'], ['2300', '-400']],
 };
 const smGrid = 'G-sm';
 const smMine = [...Object.keys(smWalls), smGrid];
@@ -14502,7 +14504,7 @@ await anna.evaluate(
   },
   [smWalls, smLevel.level],
 );
-await anna.evaluate((grid) => window.spare.edit('grid.create', { grid, name: 'SM', x0: '6500', y0: '0', x1: '6500', y1: '5000' }), smGrid);
+await anna.evaluate((grid) => window.spare.edit('grid.create', { grid, name: 'SM', x0: '7600', y0: '-200', x1: '7600', y1: '-2200' }), smGrid);
 for (const page of [anna, ben]) {
   for (const id of Object.keys(smWalls)) await page.waitForSelector(`#pv-canvas g.element[data-id="${id}"]`, { state: 'attached' });
   await page.waitForSelector(`#pv-canvas g.datum.own[data-datum="${smGrid}"]`, { state: 'attached' });
@@ -14513,7 +14515,7 @@ for (const [id, [[x0, y0], [x1, y1]]] of Object.entries(smWalls)) {
   const [mx, my] = [(Number(x0) + Number(x1)) / 2, (Number(y0) + Number(y1)) / 2];
   smOn[id] = await smWhere(anna, id, [[mx, my], [mx, my + 50], [mx, my - 50], [mx + 50, my], [mx - 50, my], [mx, my + 100], [mx, my - 100]]);
 }
-smOn[smGrid] = await smWhere(anna, smGrid, [[6500, 2500], [6500, 3000], [6500, 2000], [6500, 1500], [6500, 3500]]);
+smOn[smGrid] = await smWhere(anna, smGrid, [[7600, -1200], [7600, -1000], [7600, -1400], [7600, -800], [7600, -1600]]);
 check(Object.values(smOn).every(Boolean), `a press reaches each wall and the grid line in Anna's plan (${JSON.stringify(smOn)})`);
 
 // Clicks: one, then Ctrl adds, then Shift takes away.
@@ -14537,25 +14539,29 @@ await smClick(anna, smOn['W-sb'], 'Shift');
 await smWaitChosen(anna, ['W-sc', smGrid], 'Shift and a click on a wall not chosen changes nothing');
 
 // Boxes: first a click on empty paper lets go of everything.
-const smEmpty = await smWhere(anna, null, [[3000, 6500], [3000, 7000], [4000, 6500], [2000, 7000], [6000, 7000]]);
+const smEmpty = await smWhere(anna, null, [[5000, -1200], [4500, -1200], [5000, -800], [4000, -1500], [5500, -1500]]);
 check(smEmpty !== null, `a press at ${JSON.stringify(smEmpty)} reaches nothing drawn`);
 await smClick(anna, smEmpty);
 await smWaitChosen(anna, [], 'a click on empty paper chooses nothing');
-const smWindow = [[500, 500], [5500, 4500]];
-check((await smOthers(anna, ...smWindow, smMine)).length === 0, 'nothing of the sections before is drawn where the boxes go');
+const smWindow = [[8300, -2100], [12100, 1400]];
+const smInWindow = await smOthers(anna, ...smWindow, smMine);
+check(smInWindow.length === 0, `nothing of the sections before is drawn where the boxes go (${smInWindow.join(', ') || 'nothing'})`);
 await smBox(anna, smWindow[0], smWindow[1]);
 await smWaitChosen(anna, ['W-sa', 'W-sb'], 'a box left to right (a window) chooses the two walls wholly inside it');
 // The same rectangle, but only part of the upright wall: inside it, nothing whole; crossing it, the wall.
-const smAcross = [[7500, 2500], [8500, 3500]];
-check((await smOthers(anna, ...smAcross, smMine)).length === 0, 'nothing else is drawn across the upright wall');
+const smAcross = [[8500, 3200], [9500, 4200]];
+const smInAcross = await smOthers(anna, ...smAcross, smMine);
+check(smInAcross.length === 0, `nothing else is drawn across the upright wall (${smInAcross.join(', ') || 'nothing'})`);
 await smBox(anna, smAcross[0], smAcross[1]);
 await smWaitChosen(anna, [], 'a window over part of the upright wall chooses nothing: no wall is wholly inside it');
 await smBox(anna, smAcross[1], smAcross[0]);
 await smWaitChosen(anna, ['W-sc'], 'the same box right to left (a crossing) chooses the wall it touches');
-// The slanted wall's bounds run from 10 m to 13 m both ways; their corner at 12.5 m, 1.5 m is empty.
-const smCorner = [[12900, 1100], [12300, 1700]];
-const smOnLine = [[11800, 2200], [11200, 2800]];
-check((await smOthers(anna, ...smCorner, smMine)).length === 0, 'nothing else is drawn in the slanted wall\'s corner');
+// The slanted wall's bounds run from 0.5 m to 2.3 m across and from -2 m to -0.4 m down; their corner
+// at 2.1 m, -1.8 m is empty, 0.7 m and more from the wall's line.
+const smCorner = [[2250, -1950], [1950, -1650]];
+const smOnLine = [[1600, -1400], [1200, -1000]];
+const smInCorner = await smOthers(anna, ...smCorner, smMine);
+check(smInCorner.length === 0, `nothing else is drawn in the slanted wall's corner (${smInCorner.join(', ') || 'nothing'})`);
 await smBox(anna, smCorner[0], smCorner[1]);
 await smWaitChosen(anna, [], "a crossing in the empty corner of the slanted wall's bounds chooses nothing: what is drawn counts, not its bounds");
 await smBox(anna, smOnLine[0], smOnLine[1]);
@@ -14578,18 +14584,18 @@ await anna.locator('#pv-side [data-key="modify-distance"]').fill('1000 mm');
 await anna.locator('#pv-side [data-key="modify-angle"]').fill('90');
 await anna.click('#pv-side [data-act="stackmodifyapply"]');
 const smMoved = {
-  'W-sa': [1000, 0, 5000, 0],
-  'W-sb': [1000, 3000, 5000, 3000],
-  'W-sc': [8000, 0, 8000, 4000],
+  'W-sa': [8700, -2700, 11700, -2700],
+  'W-sb': [8700, 0, 11700, 0],
+  'W-sc': [9000, 1200, 9000, 4000],
 };
 await smLinesAre(smMoved, 'the three walls moved 1 m up the plan');
 await anna.waitForFunction(() => window.spare.pending.length === 0 && window.spare.steps.undo?.cmd === 'modify.move');
 pass('her next undo is the move of all three: one entry of the log');
 await anna.evaluate(() => ACT.stackundo());
 const smBack = {
-  'W-sa': [1000, 1000, 5000, 1000],
-  'W-sb': [1000, 4000, 5000, 4000],
-  'W-sc': [8000, 1000, 8000, 5000],
+  'W-sa': [8700, -1700, 11700, -1700],
+  'W-sb': [8700, 1000, 11700, 1000],
+  'W-sc': [9000, 2200, 9000, 5000],
 };
 await smLinesAre(smBack, 'one undo takes all three back');
 
