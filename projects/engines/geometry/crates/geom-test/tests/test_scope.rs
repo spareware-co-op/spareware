@@ -36,6 +36,14 @@
 //! - `the_selections_read_the_shared_files_against_the_base`: `kernel.yml`'s scope, the Kani
 //!   selection and the count gates' reach each pass the change's base (`--base`). Planted: each
 //!   `--base` taken out.
+//! - `the_count_gates_measure_only_a_file_that_reaches_geom_bench`: `kernel-bench.yml`'s step
+//!   "Decide what to measure" is run, as the runner runs it, on planted changes in a scratch
+//!   repository, with the real `kernel-quality` on the real crate graph: a change to
+//!   geom-solidcore's `tests/interim.json` alone, or beside a Construct document, measures
+//!   nothing; a file geom-bench builds (its own, a crate it links, `Cargo.lock`, the workflow)
+//!   measures, alone or among files that do not. The merge queue asks the same, and a push to main
+//!   measures whenever a kernel file changed. Planted: the tool given every changed file, its
+//!   answer unused, the merge queue not asked.
 //! - `the_wasm_dev_parts_run_every_unit_once`: `kernel-dev.yml`'s `wasm` job's matrix is exactly
 //!   what `wasm_dev_matrix` writes for the development crates' test units (from `cargo metadata`)
 //!   by `wasm-dev-times.tsv`, every unit is in exactly one part, the table lists exactly those
@@ -1077,4 +1085,220 @@ fn the_wasm_dev_parts_run_every_unit_once() {
     );
     let unread = workflow.replacen("--test laws_surfaces", "--tests laws_surfaces", 1);
     assert!(wasm_dev_parts(&unread).is_err());
+}
+
+/// The `run` script of the step `name` of job `job` of a workflow's text.
+fn step_script(workflow: &str, job: &str, name: &str) -> String {
+    let y = parse(workflow);
+    y["jobs"][job]["steps"]
+        .as_vec()
+        .into_iter()
+        .flatten()
+        .find(|s| s["name"].as_str() == Some(name))
+        .and_then(|s| s["run"].as_str())
+        .unwrap_or_else(|| panic!("{job} has no step {name:?} with a script"))
+        .to_owned()
+}
+
+/// Writes `text` to `path`, with its folders.
+fn put(path: &Path, text: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+/// Runs `git` in `dir`, as a scratch committer, and returns what it printed.
+fn git_in(dir: &Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .args([
+            "-c",
+            "user.name=scratch",
+            "-c",
+            "user.email=scratch@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.autocrlf=false",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap().trim().to_owned()
+}
+
+/// What the step "Decide what to measure" of `kernel-bench.yml`'s job `scope` (in the text
+/// `workflow`) outputs as `measure` when the runner runs it for `event` on a change that edits
+/// `changed`: the step's own script, in `bash -e`, in a scratch repository whose base commit holds
+/// the files and whose head edits each of them. The step's `cargo run ... kernel-quality` runs the
+/// repository's own `kernel-quality`, which reads the real workspace, so the decision is the
+/// tool's on the real crate graph; any other `cargo` call goes to the real `cargo`.
+fn decided(case: &str, workflow: &str, event: &str, changed: &[&str]) -> String {
+    let scratch = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("count-gates-{case}"));
+    let _ = std::fs::remove_dir_all(&scratch);
+    let (repo, runner_temp, shim) = (
+        scratch.join("repo"),
+        scratch.join("runner-temp"),
+        scratch.join("shim"),
+    );
+    std::fs::create_dir_all(&runner_temp).unwrap();
+    let bench = parse(workflow)["env"]["BENCH"].as_str().unwrap().to_owned();
+    git_in(&scratch, &["init", "-q", "repo"]);
+    put(&repo.join(&bench).join("toolchain.txt"), "1.99.0\n");
+    for file in changed {
+        put(&repo.join(file), "one\n");
+    }
+    git_in(&repo, &["add", "-A"]);
+    git_in(&repo, &["commit", "-q", "-m", "base"]);
+    let base = git_in(&repo, &["rev-parse", "HEAD"]);
+    for file in changed {
+        put(&repo.join(file), "two\n");
+    }
+    git_in(&repo, &["commit", "-q", "-a", "-m", "head"]);
+    let head = git_in(&repo, &["rev-parse", "HEAD"]);
+    // `cargo run ... -- <arguments>` runs the tool on the real workspace; `cargo metadata` and
+    // the rest are the real cargo's.
+    let cargo = shim.join("cargo");
+    put(
+        &cargo,
+        "#!/bin/sh\nif [ \"$1\" = run ]; then\n  while [ \"$1\" != -- ]; do shift; done\n  shift\n  \
+         cd \"$KQ_ROOT\" || exit 1\n  exec \"$KQ_BIN\" \"$@\"\nfi\nexec \"$REAL_CARGO\" \"$@\"\n",
+    );
+    make_executable(&cargo);
+    let script = scratch.join("step.sh");
+    put(
+        &script,
+        &step_script(workflow, "scope", "Decide what to measure"),
+    );
+    let (output, summary) = (runner_temp.join("output"), runner_temp.join("summary.md"));
+    let path = std::env::join_paths(
+        std::iter::once(shim).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let out = std::process::Command::new("bash")
+        .arg("-e")
+        .arg(&script)
+        .current_dir(&repo)
+        .env("PATH", path)
+        .env("BASE_SHA", &base)
+        .env("HEAD_SHA", &head)
+        .env("GITHUB_EVENT_NAME", event)
+        .env("GITHUB_OUTPUT", &output)
+        .env("GITHUB_STEP_SUMMARY", &summary)
+        .env("RUNNER_TEMP", &runner_temp)
+        .env("BENCH", &bench)
+        .env("KQ_BIN", env!("CARGO_BIN_EXE_kernel-quality"))
+        .env("KQ_ROOT", root())
+        .env(
+            "REAL_CARGO",
+            std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()),
+        )
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{case}: the step failed:\n{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let outputs = std::fs::read_to_string(&output).unwrap();
+    let measure = outputs
+        .lines()
+        .find_map(|l| l.strip_prefix("measure="))
+        .unwrap_or_else(|| panic!("{case}: the step wrote no measure: {outputs:?}"))
+        .to_owned();
+    let _ = std::fs::remove_dir_all(&scratch);
+    measure
+}
+
+/// Makes the script at `path` runnable.
+fn make_executable(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
+#[cfg_attr(
+    any(target_family = "wasm", not(unix)),
+    ignore = "runs the workflow's step with bash and git, on the real workspace, which a WebAssembly or Windows test run does not"
+)]
+#[test]
+fn the_count_gates_measure_only_a_file_that_reaches_geom_bench() {
+    let bench = read(".github/workflows/kernel-bench.yml");
+    let solidcore = "projects/engines/geometry/geom-solidcore/tests/interim.json";
+    let document = "projects/spare-construct/ARCHITECTURE.md";
+    let own = "projects/engines/geometry/crates/geom-bench/src/lib.rs";
+    let linked = "projects/engines/geometry/crates/geom-num/src/lib.rs";
+    let kernel_lock = "Cargo.lock";
+    let workflow = ".github/workflows/kernel-bench.yml";
+    for (case, event, files, measures) in [
+        // #1588: geom-solidcore's tests are in the path filters and in no benchmark's build.
+        ("solidcore", "pull_request", vec![solidcore], "false"),
+        // The same file beside a Construct document, which is in no crate (so it "may change any
+        // build") and in no path filter: the pair reached everything, one file for each condition.
+        (
+            "solidcore-document",
+            "pull_request",
+            vec![solidcore, document],
+            "false",
+        ),
+        ("document", "pull_request", vec![document], "false"),
+        // What geom-bench builds, or reads: its own code, a crate it links, the lock file, this file.
+        ("own", "pull_request", vec![own], "true"),
+        ("linked", "pull_request", vec![linked], "true"),
+        ("lock", "pull_request", vec![kernel_lock], "true"),
+        ("workflow", "pull_request", vec![workflow], "true"),
+        // One file that reaches among others that do not.
+        (
+            "mixed",
+            "pull_request",
+            vec![solidcore, document, own],
+            "true",
+        ),
+        // The merge queue asks the same; a push to main measures whenever a kernel file changed.
+        ("queue-solidcore", "merge_group", vec![solidcore], "false"),
+        ("queue-own", "merge_group", vec![own], "true"),
+        ("push-solidcore", "push", vec![solidcore], "true"),
+    ] {
+        assert_eq!(decided(case, &bench, event, &files), measures, "{case}");
+    }
+    // Planted: the tool is given every changed file, not those that can change a count, so a
+    // Construct document makes the pair reach (the pull request that measured for nothing).
+    let all_files = bench.replacen(
+        "printf '%s\\n' \"$relevant\" > \"$RUNNER_TEMP/changed.txt\"",
+        "printf '%s\\n' \"$changed\" > \"$RUNNER_TEMP/changed.txt\"",
+        1,
+    );
+    assert_ne!(all_files, bench, "the planted edit applies");
+    assert_eq!(
+        decided(
+            "planted-all-files",
+            &all_files,
+            "pull_request",
+            &[solidcore, document]
+        ),
+        "true"
+    );
+    // Planted: the answer is not used, so a change no benchmark builds is measured.
+    let unused = bench.replacen(" || [ \"$reached\" != true ]", "", 1);
+    assert_ne!(unused, bench, "the planted edit applies");
+    assert_eq!(
+        decided("planted-unused", &unused, "pull_request", &[solidcore]),
+        "true"
+    );
+    // Planted: the merge queue is not asked.
+    let unasked = bench.replacen(" || [ \"$GITHUB_EVENT_NAME\" = merge_group ]", "", 1);
+    assert_ne!(unasked, bench, "the planted edit applies");
+    assert_eq!(
+        decided("planted-queue", &unasked, "merge_group", &[solidcore]),
+        "true"
+    );
 }
