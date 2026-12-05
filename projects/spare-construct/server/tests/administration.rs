@@ -1,10 +1,11 @@
 //! The directory as an office's administrators keep it from the page (piece A139, plan job 22.2),
 //! through the real web server on the local store: only an administrator reads or changes it; hubs,
 //! projects and teams added, and people put in each, read back whole and by name; what can't be put
-//! in refused in words, with nothing changed; a request from another site's page, or bigger than a
-//! few KiB, refused; `/api/me` saying whether the person is an administrator and whether the
-//! server keeps passwords, which the page's Office tab and Your account follow; and the seed's
-//! administrator, in no hub, whom the browser test signs in as.
+//! in refused in words, with nothing changed; someone put in a hub twice at once put in once; a
+//! request from another site's page, or bigger than a few KiB, refused; `/api/me` saying whether
+//! the person is an administrator and whether the server keeps passwords, which the page's Office
+//! tab and Your account follow; and the seed keeping no administrator: the browser test makes its
+//! own, in no hub, with the operator's command (`server/scripts/browser-administrator.sh`).
 
 // The server denies these outside tests (Cargo.toml). Tests may use them, as the geometry kernel's
 // do: clippy.toml's allow-*-in-tests settings don't reach helpers outside `#[test]` functions, and
@@ -583,6 +584,41 @@ async fn someone_in_a_hub_already_is_refused_in_words_whatever_place_is_asked() 
     let there = format!("/api/directory/hubs/{annex}/people");
     boss.put(&there, json!({ "person": anna, "role": "external" }))
         .await;
+}
+
+/// One person put in a hub twice at once, in each place: exactly one ask is done and the other is
+/// told the person is in the hub already, whichever the log ordered first, and the person is in the
+/// hub once, in the place of the ask that was done. Two people at once, so the asks overlap.
+#[tokio::test]
+async fn someone_put_in_a_hub_twice_at_once_is_put_in_once() {
+    let office = Office::staffed("password").await;
+    let boss = office.signed_in(BOSS).await;
+    let hub = boss.hub("Office").await;
+    let at = format!("/api/directory/hubs/{hub}/people");
+    let people = [office.id(ANNA).await, office.id(CARA).await];
+    let roles = ["user", "external"];
+    let asks = people.iter().flat_map(|person| {
+        roles.map(|role| boss.post(&at, json!({ "person": person, "role": role })))
+    });
+    let replies = futures::future::join_all(asks).await;
+    let mut placed = Vec::new();
+    for (person, pair) in people.iter().zip(replies.chunks(2)) {
+        let bodies: Vec<&Value> = pair.iter().map(|reply| &reply.body).collect();
+        let done: Vec<&str> = roles
+            .iter()
+            .zip(pair)
+            .filter(|(_, reply)| reply.status == StatusCode::OK)
+            .map(|(role, _)| *role)
+            .collect();
+        assert_eq!(done.len(), 1, "{person}: {bodies:?}");
+        for reply in pair.iter().filter(|reply| reply.status != StatusCode::OK) {
+            assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{bodies:?}");
+            assert_eq!(reply.error(), "That person is already in this hub.");
+        }
+        placed.push(json!({ "id": person, "role": done[0] }));
+    }
+    let whole = boss.directory().await;
+    assert_eq!(whole["hubs"][0]["people"], json!(placed), "{whole}");
 }
 
 #[tokio::test]

@@ -7,7 +7,7 @@ use kit_core::Id;
 use kit_ops::Edit;
 use kit_store::memory::Memory;
 use kit_store::{Kv, Place, Reader, Scope, StoreError};
-use kit_sync::{Commands, Context, Orderers, Outcome, Reply, SystemClock, verify_log};
+use kit_sync::{Commands, Context, Orderers, Outcome, Reply, Submit, SystemClock, verify_log};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -54,9 +54,10 @@ impl Directory {
         }
     }
 
-    async fn edit(&self, person: &str, cmd: &str, args: Value) -> Reply {
+    /// An edit from a client of its own.
+    fn edit_of(&self, person: &str, cmd: &str, args: Value) -> Edit {
         let n = self.next.fetch_add(1, Ordering::SeqCst);
-        let edit = Edit {
+        Edit {
             person: i(person),
             client: i(&format!("c{n}")),
             counter: 1,
@@ -65,8 +66,36 @@ impl Directory {
             cmd: cmd.to_owned(),
             args,
             author_ms: 0,
-        };
+        }
+    }
+
+    async fn edit(&self, person: &str, cmd: &str, args: Value) -> Reply {
+        let edit = self.edit_of(person, cmd, args);
         self.orderers.run(&Scope::Directory, edit).await.unwrap()
+    }
+
+    /// Edits handed in together, before the orderer runs, so they are ordered in one batch; and
+    /// their answers, in the same order.
+    async fn batch(&self, edits: Vec<Edit>) -> Vec<Reply> {
+        let orderer = self.orderers.get(&Scope::Directory).await;
+        let mut answers = Vec::new();
+        for edit in edits {
+            let (reply, answer) = tokio::sync::mpsc::unbounded_channel();
+            orderer.submit(Submit { edit, reply }).await.unwrap();
+            answers.push(answer);
+        }
+        let mut replies = Vec::new();
+        for mut answer in answers {
+            replies.push(answer.recv().await.unwrap());
+        }
+        replies
+    }
+
+    /// Asks for a role change, which must be done.
+    async fn role(&self, author: &str, person: &str, admin: bool) {
+        let args = json!({ "person": person, "admin": admin });
+        let reply = self.edit(author, "person.admin", args).await;
+        assert!(matches!(reply, Reply::Ack { .. }), "{person}: {reply:?}");
     }
 
     /// A started directory with Anna and Dan.
@@ -179,6 +208,72 @@ async fn only_its_own_commands_are_its_own() {
     let directory = Directory::started().await;
     let reply = directory.edit("system", "anything.else", json!({})).await;
     assert!(turned_back(&reply, "Unknown command"));
+}
+
+/// Two administrators each make the other a member, ordered in one batch, which `permit` answered
+/// for both before either ran: the command reads its author's role in the log's order, so only the
+/// first is done, and the server keeps an administrator.
+#[tokio::test]
+async fn two_administrators_taking_each_others_role_at_once_leave_one() {
+    let directory = Directory::started().await;
+    directory.role("system", "anna", true).await;
+    directory.role("system", "dan", true).await;
+    let edits = [("anna", "dan"), ("dan", "anna")].map(|(author, person)| {
+        let args = json!({ "person": person, "admin": false });
+        directory.edit_of(author, "person.admin", args)
+    });
+    let replies = directory.batch(edits.into()).await;
+    assert!(matches!(replies[0], Reply::Ack { .. }), "{:?}", replies[0]);
+    assert!(
+        turned_back(&replies[1], "You're no longer an administrator."),
+        "{:?}",
+        replies[1]
+    );
+    assert!(directory.has(Place::Admin(i("anna"))).await);
+    assert!(!directory.has(Place::Admin(i("dan"))).await);
+}
+
+/// Only an administrator gives or takes the role, whatever the program's `permit` said.
+#[tokio::test]
+async fn someone_who_isnt_an_administrator_changes_no_role() {
+    let directory = Directory::started().await;
+    for (person, admin) in [("dan", true), ("anna", true), ("anna", false)] {
+        let args = json!({ "person": person, "admin": admin });
+        let reply = directory.edit("dan", "person.admin", args).await;
+        assert!(
+            turned_back(&reply, "You're no longer an administrator."),
+            "{person} {admin}: {reply:?}"
+        );
+    }
+    assert!(!directory.has(Place::Admin(i("anna"))).await);
+    assert!(!directory.has(Place::Admin(i("dan"))).await);
+}
+
+/// The last administrator but the server's own account, which nobody signs in as, keeps the role
+/// until there is another; a role given, again or for the first time, and one taken from someone
+/// who has none, are never refused for it.
+#[tokio::test]
+async fn the_server_keeps_an_administrator_someone_signs_in_as() {
+    let directory = Directory::started().await;
+    directory.role("system", "anna", true).await;
+    directory.role("system", "anna", true).await;
+    directory.role("anna", "anna", true).await;
+    directory.role("system", "dan", false).await;
+    let args = json!({ "person": "anna", "admin": false });
+    let reply = directory.edit("system", "person.admin", args).await;
+    assert!(
+        turned_back(
+            &reply,
+            "The server needs an administrator; make someone else one first."
+        ),
+        "{reply:?}"
+    );
+    assert!(directory.has(Place::Admin(i("anna"))).await);
+    directory.role("anna", "dan", true).await;
+    directory.role("system", "anna", false).await;
+    assert!(!directory.has(Place::Admin(i("anna"))).await);
+    assert!(directory.has(Place::Admin(i("dan"))).await);
+    assert!(directory.has(Place::Admin(i("system"))).await);
 }
 
 #[tokio::test]

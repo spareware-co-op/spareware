@@ -18,6 +18,7 @@ pub fn handles(cmd: &str) -> bool {
         "hub.add"
             | "hub.user"
             | "hub.external"
+            | "hub.join"
             | "hub.permit"
             | "project.add"
             | "project.person"
@@ -39,6 +40,15 @@ struct HubPerson {
     hub: Id,
     #[serde(with = "kit_ops::id")]
     person: Id,
+}
+
+#[derive(Deserialize)]
+struct HubJoin {
+    #[serde(with = "kit_ops::id")]
+    hub: Id,
+    #[serde(with = "kit_ops::id")]
+    person: Id,
+    role: HubRole,
 }
 
 #[derive(Deserialize)]
@@ -140,6 +150,15 @@ async fn add_to_hub<T: Txn>(
     .await
 }
 
+/// Someone's first hub as one of its own people is their home.
+async fn first_home<T: Txn>(txn: &mut T, person: &Id, hub: &Id) -> Result<(), StoreError> {
+    let home = Place::Home(person.clone());
+    if !has(txn, home.clone()).await? {
+        put(txn, home, &hub.as_str()).await?;
+    }
+    Ok(())
+}
+
 /// People are added to a project from its hub's users and external users, and no other way.
 async fn add_to_project<T: Txn>(
     txn: &mut T,
@@ -190,10 +209,7 @@ pub async fn apply<T: Txn>(txn: &mut T, edit: &Edit) -> Result<Outcome, StoreErr
                 return Ok(Err("There's no such hub.".to_owned()));
             }
             add_to_hub(txn, &args.hub, &args.person, HubRole::User).await?;
-            let home = Place::Home(args.person.clone());
-            if !has(txn, home.clone()).await? {
-                put(txn, home, &args.hub.as_str()).await?;
-            }
+            first_home(txn, &args.person, &args.hub).await?;
         }
         "hub.external" => {
             let args = args!(edit, HubPerson);
@@ -201,6 +217,30 @@ pub async fn apply<T: Txn>(txn: &mut T, edit: &Edit) -> Result<Outcome, StoreErr
                 return Ok(Err("There's no such person.".to_owned()));
             }
             add_to_hub(txn, &args.hub, &args.person, HubRole::External).await?;
+        }
+        // Someone joins a hub once, in one place. `hub.user` and `hub.external` put them in
+        // whatever they were, and stay so for the logs already written; this one is checked here,
+        // in the log's own order, so two asks at once can't both join, the second changing the
+        // first one's place. A change of place is not a join.
+        "hub.join" => {
+            let args = args!(edit, HubJoin);
+            if !has(txn, Place::Hub(args.hub.clone())).await? {
+                return Ok(Err("There's no such hub.".to_owned()));
+            }
+            if !is_person(txn, &args.person).await? {
+                return Ok(Err("There's no such person.".to_owned()));
+            }
+            let member = Place::MemberOfHub {
+                person: args.person.clone(),
+                hub: args.hub.clone(),
+            };
+            if has(txn, member).await? {
+                return Ok(Err("That person is already in this hub.".to_owned()));
+            }
+            add_to_hub(txn, &args.hub, &args.person, args.role).await?;
+            if args.role == HubRole::User {
+                first_home(txn, &args.person, &args.hub).await?;
+            }
         }
         "hub.permit" => {
             let args = args!(edit, PermitBridge);
