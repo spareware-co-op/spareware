@@ -49,7 +49,7 @@
 //! The generic commands do not go behind these ([`generic_rules`]): `element.create` of a beam,
 //! `element.set` of a beam's recipe, `element.move` of a beam, `type.create` of a beams type and
 //! `type.rename`, `type.duplicate` or `type.delete` of a beam type are refused, naming the command
-//! to use. A grid line deleted under a beam lets go of the beam's ends on it ([`release_grid`]).
+//! to use. A grid line deleted under a beam lets go of the beam's ends on it (`release_grid`).
 //!
 //! For the page, without the log: [`read_beams`], a document's beam types and beams with what each
 //! stands on and reads back (the server's read-only view). A schedule of beams lists their cut
