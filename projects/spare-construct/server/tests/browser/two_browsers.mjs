@@ -14642,7 +14642,7 @@ console.log('\n   Select many: hover, Tab, the filter, all instances, select pre
 // in the model those and the wall on the other level too. Ctrl and the left arrow chooses again what
 // was chosen before.
 const smMore = {
-  'W-se': [['8000', '5000'], ['11000', '5000']],
+  'W-se': [['9000', '5000'], ['11000', '5000']],
   'W-sf': [['11000', '5000'], ['11000', '7000']],
 };
 const smChain = ['W-sc', 'W-se', 'W-sf'];
@@ -14684,7 +14684,7 @@ await anna.evaluate(
   },
   [smMore, smLevel.level],
 );
-await anna.evaluate((grid) => window.spare.edit('grid.create', { grid, name: 'SN', x0: '9500', y0: '4000', x1: '9500', y1: '6000' }), smGrid2);
+await anna.evaluate((grid) => window.spare.edit('grid.create', { grid, name: 'SN', x0: '9800', y0: '4000', x1: '9800', y1: '6000' }), smGrid2);
 await anna.evaluate((args) => window.spare.edit('level.create', args), smLevel2);
 await until(() => asAnna('levels'), (all) => all.some((l) => l.id === smLevel2.level), 'the second select deck level is made');
 await anna.evaluate(
@@ -14706,11 +14706,11 @@ await anna
   .catch(() => {});
 const smJoined = await anna.evaluate(() => window.spare.elements.get('W-se')?.fill?.recipe?.args?.joins?.with ?? []);
 check(smJoined.includes('W-sc') && smJoined.includes('W-sf'), `the server joins the middle wall with both others (${smJoined.join(', ')})`);
-const smOnMiddle = await smWhere(anna, 'W-se', [[10300, 5000], [10300, 5050], [10300, 4950], [10500, 5000]]);
-const smCrossing = await smWhere(anna, 'W-se', [[9500, 5000], [9500, 5030], [9500, 4970]]);
-const smOnGrid2 = await smWhere(anna, smGrid2, [[9500, 4400], [9500, 5600], [9500, 4300], [9500, 5700]]);
-const smOnB = await smWhere(anna, 'W-sb', [[3000, 4000], [3000, 4050], [3000, 3950]]);
-const smNothing = await smWhere(anna, null, [[3000, 2500], [3500, 2500], [2500, 2500]]);
+const smOnMiddle = await smWhere(anna, 'W-se', [[10400, 5000], [10400, 5050], [10400, 4950], [10500, 5000]]);
+const smCrossing = await smWhere(anna, 'W-se', [[9800, 5000], [9800, 5030], [9800, 4970]]);
+const smOnGrid2 = await smWhere(anna, smGrid2, [[9800, 4400], [9800, 5600], [9800, 4300], [9800, 5700]]);
+const smOnB = await smWhere(anna, 'W-sb', [[10200, 1000], [10200, 1050], [10200, 950]]);
+const smNothing = await smWhere(anna, null, [[10200, -400], [9700, -400], [10700, -400]]);
 check([smOnMiddle, smCrossing, smOnGrid2, smOnB, smNothing].every(Boolean), 'a press reaches the middle wall, the crossing, the new grid line, a wall, and nothing');
 await anna.evaluate(() => document.activeElement?.blur());
 
