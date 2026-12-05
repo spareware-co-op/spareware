@@ -41,6 +41,8 @@ Object.assign(WORDS, { 'dimension.auto': 'made a string of dimensions' });
 Object.assign(STEP_WORDS, { 'dimension.auto': 'making a string of dimensions' });
 
 const grids = () => AD.what === 'grid';
+/** Whether a string this tool asked for still waits on the server's answer (core/problems.js holds each edit a tool sends until it is answered). */
+const asking = () => [...C.asked.values()].some((ask) => ask.where === 'auto-dim');
 
 function forget() {
   AD.picks = [];
@@ -75,6 +77,10 @@ function autoClick(at, event) {
           ? `${C.elements.get(id)?.el.name || id} is not a wall, nor a door, window or opening in one: pick walls.`
           : 'Pick walls: the string measures them.',
     );
+    return;
+  } else if (asking()) {
+    // The string asked for is not answered yet: this press (the second of a double click) is part
+    // of the same action, so it asks for nothing more.
     return;
   } else if (!AD.picks.length) {
     say(grids() ? 'Pick a grid line first.' : 'Pick a wall first.');
