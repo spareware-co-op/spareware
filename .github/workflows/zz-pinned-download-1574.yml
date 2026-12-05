@@ -1,0 +1,164 @@
+# Scratch, never merged (#1574): the pinned-download action on a stand-in file served over TLS from
+# the runner itself (a file whose sha256 is its own, never Gappa's), and on addresses that fail.
+# Runs only on its scratch branch.
+name: Pinned download proof (scratch, #1574)
+on:
+  push:
+    branches: [scratch/gappa-1574-action]
+permissions:
+  contents: read
+env:
+  FETCH: projects/engines/geometry/crates/geom-gen/certificates/fetch-pinned.sh
+jobs:
+  fill:
+    name: A cold cache is filled from a host that answers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash scratch-proof/stand.sh up FILL
+      - name: The action
+        timeout-minutes: 15
+        uses: ./.github/actions/pinned-download
+        with:
+          pin: ${{ runner.temp }}/stand.pin
+          name: FILL
+          fetch: ${{ env.FETCH }}
+          folder: ${{ runner.temp }}/stand-cache
+      - name: What the action did
+        run: |
+          cd "$RUNNER_TEMP"
+          sha=$(sha256sum standin | cut -d' ' -f1)
+          cmp "stand-cache/$sha" standin
+          [ "$(wc -l < seen.log)" = 1 ]
+          echo "PROOF: the cold cache was filled from the host (one request), the file in the folder is the stand-in, and the action's save step then ran"
+
+  cold-host:
+    name: A run whose host is down takes the file from the cache
+    needs: fill
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash scratch-proof/stand.sh down FILL
+      - name: The action
+        timeout-minutes: 15
+        uses: ./.github/actions/pinned-download
+        with:
+          pin: ${{ runner.temp }}/stand.pin
+          name: FILL
+          fetch: ${{ env.FETCH }}
+          folder: ${{ runner.temp }}/stand-cache
+      - name: What the action did
+        run: |
+          cd "$RUNNER_TEMP"
+          sha=$(sha256sum standin | cut -d' ' -f1)
+          cmp "stand-cache/$sha" standin
+          echo "PROOF: with the host refusing connections, the file came from the cache, and its sha256 was checked"
+
+  refused:
+    name: A cold cache and a host that is down fail the action's step, and nothing after it runs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash scratch-proof/stand.sh down REFUSED
+      - name: The action
+        id: act
+        continue-on-error: true
+        timeout-minutes: 15
+        uses: ./.github/actions/pinned-download
+        with:
+          pin: ${{ runner.temp }}/stand.pin
+          name: REFUSED
+          fetch: ${{ env.FETCH }}
+          folder: ${{ runner.temp }}/stand-cache
+      - name: A step after it, which a real job would not reach
+        if: steps.act.outcome == 'success'
+        run: echo "::error::a step after the failed action ran"; exit 1
+      - name: What the action did
+        if: steps.act.outcome == 'failure'
+        run: |
+          cd "$RUNNER_TEMP"
+          [ -z "$(ls -A stand-cache)" ]
+          echo "PROOF: the action's step failed (outcome ${{ steps.act.outcome }}), no file was taken or cached, and a step after it did not run"
+
+  seed:
+    name: A spoiled entry is put in the cache
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          bash scratch-proof/stand.sh down SPOIL
+          cd "$RUNNER_TEMP"
+          sha=$(sha256sum standin | cut -d' ' -f1)
+          mkdir stand-cache
+          printf 'spoiled\n' > "stand-cache/$sha"
+          echo "sha=$sha" >> "$GITHUB_ENV"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/stand-cache
+          key: pinned-download-SPOIL-${{ env.sha }}
+
+  spoiled:
+    name: A spoiled cache entry is not used; the file is fetched and checked
+    needs: seed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash scratch-proof/stand.sh up SPOIL
+      - name: The action
+        timeout-minutes: 15
+        uses: ./.github/actions/pinned-download
+        with:
+          pin: ${{ runner.temp }}/stand.pin
+          name: SPOIL
+          fetch: ${{ env.FETCH }}
+          folder: ${{ runner.temp }}/stand-cache
+      - name: What the action did
+        run: |
+          cd "$RUNNER_TEMP"
+          sha=$(sha256sum standin | cut -d' ' -f1)
+          cmp "stand-cache/$sha" standin
+          [ "$(wc -l < seen.log)" = 1 ]
+          echo "PROOF: the cache gave a spoiled file, it was not used, the host was asked once, and the file in the folder is the pinned one"
+
+  spoiled-and-down:
+    name: A spoiled cache entry and a host that is down fail the step
+    needs: seed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash scratch-proof/stand.sh down SPOIL
+      - name: The action
+        id: act
+        continue-on-error: true
+        timeout-minutes: 15
+        uses: ./.github/actions/pinned-download
+        with:
+          pin: ${{ runner.temp }}/stand.pin
+          name: SPOIL
+          fetch: ${{ env.FETCH }}
+          folder: ${{ runner.temp }}/stand-cache
+      - name: A step after it, which a real job would not reach
+        if: steps.act.outcome == 'success'
+        run: echo "::error::a step after the failed action ran"; exit 1
+      - name: What the action did
+        if: steps.act.outcome == 'failure'
+        run: |
+          echo "PROOF: the cache gave a spoiled file, the host was down, the action's step failed (outcome ${{ steps.act.outcome }}) and nothing took the spoiled file"
