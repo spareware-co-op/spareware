@@ -88,7 +88,7 @@ fn named_spec() -> CurtainSpec {
 }
 
 /// `profile` on the one mullion `slot` of the six, in their order.
-fn on_slot(slot: usize, profile: Profile) -> Mullions {
+fn on_slot(slot: usize, profile: &Profile) -> Mullions {
     let wanted = Slot::ALL.get(slot).copied();
     Mullions::try_from_slots(|at| {
         Ok::<_, CurtainError>((Some(at) == wanted).then(|| profile.clone()))
@@ -198,7 +198,7 @@ fn a_missing_profile_or_a_corner_off_the_ends_is_refused() {
     let gone = spec(
         every(1500),
         every(1000),
-        on_slot(0, made_from("gone")),
+        on_slot(0, &made_from("gone")),
         Crossing::Vertical,
     );
     assert_eq!(
@@ -212,7 +212,7 @@ fn a_missing_profile_or_a_corner_off_the_ends_is_refused() {
         let one = spec(
             every(1500),
             every(1000),
-            on_slot(at, made_from("corner-100")),
+            on_slot(at, &made_from("corner-100")),
             Crossing::Vertical,
         );
         let refused = CurtainError::CornerNotAtEnd {
@@ -328,7 +328,7 @@ fn a_face_refuses_a_profile() {
     let named = spec(
         every(1000),
         every(1000),
-        on_slot(0, made_from("tee-60")),
+        on_slot(0, &made_from("tee-60")),
         Crossing::Vertical,
     );
     let categories = CategoryTable::new();
@@ -355,7 +355,7 @@ fn a_face_refuses_a_profile() {
     let plain = spec(
         every(1000),
         every(1000),
-        on_slot(0, mullion(50, 150)),
+        on_slot(0, &mullion(50, 150)),
         Crossing::Vertical,
     );
     assert!(lay(&square, &plain).is_ok());
