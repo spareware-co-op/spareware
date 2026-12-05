@@ -94,7 +94,7 @@
 //! record and every points record it was filled from. A command that changes a site writes many of
 //! its records in one entry, so its tiles are built again once that whole entry is in, never
 //! between two of its changes: once each, however many of the records it reads the entry changed,
-//! and not at all when the tile was built for its own change after the last of them ([`Later`]).
+//! and not at all when the tile was built for its own change after the last of them (`Later`).
 //! One scan of the `reads` rows finds them for the whole entry, so making a site of thousands of
 //! cells scans once, not once a cell.
 //!
@@ -244,7 +244,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
     }
 
     /// How many of a site's tiles this regenerator has filled and built in runs together, side by
-    /// side ([`Regenerator::tiles_built`]), counting a step the store turned back: how a test or a
+    /// side (`Regenerator::tiles_built`), counting a step the store turned back: how a test or a
     /// log sees that a run went together, the rows being the same either way.
     pub fn built_together(&self) -> usize {
         self.together.load(Ordering::Relaxed)
@@ -684,11 +684,11 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
                 // A run of a site's tiles written one after another is filled and built together.
                 let run = tile_run(txn, project, rest).await?;
                 if run.len() > 1 {
-                    let done = self
-                        .tiles_built(txn, project, &entry.target, &run, walls)
+                    // Each step boxed, so this pass's future holds a pointer to it, not its state.
+                    let done = Box::pin(self.tiles_built(txn, project, &entry.target, &run, walls))
                         .await?;
                     for (tile, (body, fed)) in run.iter().zip(done) {
-                        self.with_readers(
+                        Box::pin(self.with_readers(
                             txn,
                             project,
                             &entry.target,
@@ -697,13 +697,13 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
                             built,
                             &mut later,
                             walls,
-                        )
+                        ))
                         .await?;
                     }
                     rest = rest.get(run.len()..).unwrap_or_default();
                     continue;
                 }
-                self.regenerate_with_readers(
+                Box::pin(self.regenerate_with_readers(
                     txn,
                     project,
                     &entry.target,
@@ -711,12 +711,11 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
                     built,
                     &mut later,
                     walls,
-                )
+                ))
                 .await?;
                 rest = rest.get(1..).unwrap_or_default();
             }
-            self.tiles_again(txn, project, &entry.target, &later, built, walls)
-                .await?;
+            Box::pin(self.tiles_again(txn, project, &entry.target, &later, built, walls)).await?;
         }
         // The display index's marker moves with the cursor, in this transaction, when the index
         // was complete where the cursor stood: every built row this step wrote has its index rows.

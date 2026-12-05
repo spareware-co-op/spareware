@@ -33,7 +33,7 @@
 //! long edge is reached in one step. The circle of a long thin triangle along the site's edge can
 //! be kilometres across while the ground inside it is a sliver along the edge, so a triangle asks
 //! only for the cells under the part of its circle a point of the site could stand in
-//! ([`reach`]), never every cell its circle's box spans. Otherwise [`tile`] names what it needs
+//! (`reach`), never every cell its circle's box spans. Otherwise [`tile`] names what it needs
 //! next ([`Need`]), and the caller reads it and asks again: it starts with the blocks of the cell
 //! and the eight round it, then the points of those that hold some; where that is not enough it
 //! takes the nearest cells holding points, ring by ring round the cell, so a tile over wide empty
@@ -54,7 +54,7 @@
 //!
 //! Method: the triangles are spade's (unconstrained, then constrained for the cut), the tie rule
 //! and the order are [`crate::surface`]'s; every place and elevation is a fraction of whole numbers
-//! ([`crate::exact`]), rounded once. Cutting a triangulation into tiles along a grid and
+//! (`crate::exact`), rounded once. Cutting a triangulation into tiles along a grid and
 //! re-triangulating the cut triangles is how large terrain models are kept in tiles (for instance
 //! the TU Delft course on terrain, GEO1015, "Spatial extent and tiling"); the rest is ours.
 
