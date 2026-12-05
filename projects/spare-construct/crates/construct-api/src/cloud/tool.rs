@@ -172,14 +172,13 @@ pub trait Tool {
         async { Ok(Ok(())) }
     }
 
-    /// How `record` is deleted when it is one of its own that a command of its own deletes and
+    /// How a record is deleted when it is one of its own that a command of its own deletes and
     /// `element.delete` does not (its guard refuses that, naming the command): that command and
     /// its arguments. `None` for every other record. `modify.delete` asks the tools in the list's
     /// order ([`crate::cloud::deleting`]) and deletes a record no tool answers for with
     /// `element.delete`, so a new kind is deleted with a selection once its tool answers here.
     #[must_use]
-    fn deletion(record: &Element) -> Option<Deletion> {
-        let _ = record;
+    fn deletion(_record: &Element) -> Option<Deletion> {
         None
     }
 }
