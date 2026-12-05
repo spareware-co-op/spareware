@@ -3,7 +3,7 @@
 import { register } from '../../core/registry.js';
 import { C, api, modelUrl, say } from '../../core/state.js';
 import { fillAgain, nearestMm, steps, storedMm } from '../../core/shapes.js';
-import { WORDS } from '../../core/channel.js';
+import { WORDS, watchSince } from '../../core/channel.js';
 import { STEP_WORDS, UNDOING } from '../../core/undo.js';
 import { paramsFor, refreshSide } from '../../core/parameters.js';
 import { canEdit, manage, newId, problem } from '../../core/problems.js';
@@ -113,6 +113,9 @@ const cellSteps = (site) => {
 /** The records of `kind` listed, each `{ hash, record }` by ID, those `known` holds at the same hash kept. */
 async function listedRecords(model, kind, known) {
   const listed = await api(`${modelUrl(model)}/kind/${kind}`);
+  // The listing is the regenerator's, which may not have reached the newest entries yet: the log
+  // after the point it reached comes again, and the records are read again then, as the grids are.
+  if (listed.through < C.head && C.model?.id === model) watchSince(model, listed.through);
   return Promise.all(
     Object.entries(listed.pieces).map(async ([id, hash]) => {
       const held = known.get(id);
