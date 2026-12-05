@@ -20,7 +20,7 @@
 use crate::SnapError;
 use crate::exact::Exact;
 use crate::shape::{
-    Carrier, Reader, Shape, Shared, Sweep, circle_in_limit, cross, dot, in_limit, minus,
+    Carrier, Reader, Shape, Shared, Sweep, circle_in_limit, cross, dot, minus,
     near_circle, placed_point, point, read_json, steps, wide,
 };
 use construct_dimensions::trig;
@@ -220,11 +220,9 @@ impl Shape for Arc {
     fn placed(&self, turn: Angle, by: [i64; 2]) -> Result<Shared, SnapError> {
         let centre = placed_point(self.centre, turn, by)?;
         circle_in_limit(centre, self.radius)?;
+        // Each placed point is within the limit (`placed_point` refuses one past it).
         let start = placed_point(self.start, turn, by)?;
         let end = placed_point(self.end, turn, by)?;
-        if !in_limit(start) || !in_limit(end) {
-            return Err(SnapError::OutOfRange);
-        }
         if centre == start || centre == end {
             return Err(SnapError::OffCircle);
         }

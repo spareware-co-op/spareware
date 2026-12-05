@@ -29,7 +29,8 @@ fn past_either_end_of_a_wall_along_its_line() {
         found(&extension(items.clone(), mm(-500, -10))),
         vec![("extension", [-500 * MM, 0])]
     );
-    // Beside the wall itself, and off its line, there is none.
+    // Beside the wall itself, level with its end, and off its line, there is none.
+    assert_eq!(extension(items.clone(), mm(1000, 10)), common::NO_SNAPS);
     assert_eq!(extension(items.clone(), mm(500, 10)), common::NO_SNAPS);
     assert_eq!(extension(items, mm(1500, 100)), common::NO_SNAPS);
 }
@@ -77,6 +78,28 @@ fn the_extension_steps_from_the_last_point_while_it_stays_past_the_end() {
     assert_eq!(
         found(&find(items, &ask)),
         vec![("extension", [1234 * MM, 0])]
+    );
+}
+
+#[test]
+fn a_slanted_wall_s_extension_steps_while_the_step_stays_past_its_end() {
+    // A wall 5 m long from the origin along (3, 4); the pointer 6,122.8 mm along its line and
+    // 9.6 mm off it. By 1 m increments from the origin: 6 m along, past the end. By 5 m: the
+    // step is the end itself, so the point where it is found, exactly (3,673.68, 4,898.24) mm.
+    let items = vec![wall(mm(0, 0), mm(3000, 4000))];
+    let mut ask = with_from(
+        common::ask(mm(3666, 4904), 200 * MM, &["extension"]),
+        mm(0, 0),
+    );
+    ask.increment = Some(Length::from_mm(1000));
+    assert_eq!(
+        found(&find(items.clone(), &ask)),
+        vec![("extension", [3600 * MM, 4800 * MM])]
+    );
+    ask.increment = Some(Length::from_mm(5000));
+    assert_eq!(
+        found(&find(items, &ask)),
+        vec![("extension", [23_511_552, 31_348_736])]
     );
 }
 

@@ -300,7 +300,8 @@ impl<'a> Look<'a> {
 
     /// A point found along `shape`, stepped by the length increment from the last point: the
     /// point of the shape at the nearest whole number of increments from the last point (a half
-    /// rounding up) to the point found, the one nearest it, measured to its grid step. The point
+    /// rounding up) to the point found, the one nearest it, measured to its grid step (of two as
+    /// near, the lower: x, then y). The point
     /// as found when there is no last point or increment, when it is within half an increment of
     /// the last point, or when no point of the shape is at that distance.
     #[must_use]
@@ -326,17 +327,11 @@ impl<'a> Look<'a> {
         else {
             return point;
         };
-        let mut best: Option<(BigInt, Exact)> = None;
-        for on in crossings(shape, &ring) {
-            let Some(there) = on.round() else {
-                continue;
-            };
-            let d = distance2(there, at);
-            if best.as_ref().is_none_or(|(least, _)| d < *least) {
-                best = Some((d, on));
-            }
-        }
-        best.map_or(point, |(_, on)| on)
+        crossings(shape, &ring)
+            .into_iter()
+            .filter_map(|on| on.round().map(|there| ((distance2(there, at), there), on)))
+            .min_by(|(a, _), (b, _)| a.cmp(b))
+            .map_or(point, |(_, on)| on)
     }
 
     /// What the nearest, grid, level and reference-plane snaps share: the point nearest the

@@ -233,3 +233,17 @@ fn along_a_wall_the_point_steps_by_the_increment_from_the_last_point() {
     ask.increment = None;
     assert_eq!(found(&find(items, &ask)), vec![("nearest", [1234 * MM, 0])]);
 }
+
+#[test]
+fn of_two_steps_as_near_the_lower_is_taken() {
+    // From (0, 300) mm off the wall, 200 mm increments: the pointer's foot (0, 0) is 300 mm away,
+    // two increments round it, and the 400 mm ring crosses the wall at x = +-sqrt(70,000) mm,
+    // each as near the foot: the lower is taken.
+    let items = vec![wall(mm(-1000, 0), mm(1000, 0))];
+    let mut ask = common::with_from(common::ask(mm(0, 10), 300 * MM, &["nearest"]), mm(0, 300));
+    ask.increment = Some(construct_params::Length::from_mm(200));
+    let snaps = find(items, &ask);
+    assert_eq!(snaps.len(), 1);
+    let x = -(70_000.0f64).sqrt() * MM as f64;
+    assert!(rounds_to(xy(snaps[0].point), [x, 0.0]), "{snaps:?}");
+}

@@ -404,3 +404,49 @@ fn a_direction_is_turned_at_a_size_that_keeps_its_way() {
         Err(SnapError::ZeroLength)
     );
 }
+
+#[test]
+fn an_arc_keeps_its_way_round_and_a_point_holds_nothing_along_a_carrier() {
+    let clockwise = Arc::new(
+        mm(0, 0),
+        Length::from_mm(10),
+        mm(10, 0),
+        mm(0, 10),
+        Sweep::Clockwise,
+    )
+    .unwrap();
+    assert_eq!(clockwise.sweep(), Sweep::Clockwise);
+    assert_eq!(
+        arc(mm(0, 0), 10 * MM, mm(10, 0), mm(0, 10))
+            .unwrap()
+            .sweep(),
+        Sweep::Anticlockwise
+    );
+    // A point has no line or circle, so no point along one is on it, its own included.
+    let dot = Dot::new(mm(5, 5)).unwrap();
+    assert_eq!(dot.carrier(), None);
+    assert!(!dot.holds(&construct_snap::Exact::at([5 * MM, 5 * MM])));
+}
+
+#[test]
+fn a_linked_arc_whose_end_rounds_onto_its_centre_is_refused() {
+    // A quarter arc of radius one step about (1, 0), from (2, 0) to (1, 1), turned an eighth of a
+    // turn: its centre goes to (0.71, 0.71) and its start to (1.41, 1.41), both the step (1, 1).
+    let tiny = Item::new(
+        Of::ELEMENT,
+        Arc::new(
+            st(1, 0),
+            Length::from_steps(1),
+            st(2, 0),
+            st(1, 1),
+            Sweep::Anticlockwise,
+        )
+        .unwrap(),
+    );
+    let link = Link {
+        id: "site".to_owned(),
+        turn: degrees(45),
+        by: st(0, 0),
+    };
+    assert_eq!(tiny.in_link(&link).unwrap_err(), SnapError::OffCircle);
+}
