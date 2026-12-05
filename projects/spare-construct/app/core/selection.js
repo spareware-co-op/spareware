@@ -206,7 +206,7 @@ window.addEventListener(
   (event) => {
     if (event.button !== 0 || S.screen !== 'plan' || S.tool !== 'select' || !event.target.closest?.('#pv-canvas svg')) return;
     const mode = event.shiftKey ? 'remove' : event.ctrlKey || event.metaKey ? 'add' : 'replace';
-    const hit = markOf(document.elementFromPoint(event.clientX, event.clientY) || event.target);
+    const hit = markOf(event.target) ?? markOf(document.elementFromPoint(event.clientX, event.clientY));
     if (mode !== 'replace') {
       event.stopPropagation();
       event.preventDefault();
@@ -219,6 +219,13 @@ window.addEventListener(
 );
 window.addEventListener('pointermove', (event) => {
   if (!press || !$('#pv-canvas svg')) return;
+  // The button is up: the press ended where this page did not hear it, so it draws no box.
+  if (!(event.buttons & 1)) {
+    const drawn = press.box;
+    press = null;
+    if (drawn) drawPlan();
+    return;
+  }
   if (!press.box && Math.hypot(event.clientX - press.x, event.clientY - press.y) < DRAG_PX) return;
   press.box = { from: toModel({ clientX: press.x, clientY: press.y }), to: toModel(event), crossing: event.clientX < press.x };
   drawPlan();
