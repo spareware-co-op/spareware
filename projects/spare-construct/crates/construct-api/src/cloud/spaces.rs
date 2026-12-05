@@ -224,7 +224,7 @@ async fn add_model<T: Txn>(
         &args.package,
     );
     let (name, package) = match named.await? {
-        Ok(names) => names,
+        Ok(given) => given,
         Err(why) => return Ok(Err(why)),
     };
     let row = Model {
@@ -270,7 +270,7 @@ async fn rename_model<T: Txn>(
     };
     let named = model_names(txn, project, &row.team, &row.id, &args.name, &args.package);
     (row.name, row.package) = match named.await? {
-        Ok(names) => names,
+        Ok(given) => given,
         Err(why) => return Ok(Err(why)),
     };
     txn.put(place.key(), to_row(&row)?).await?;
