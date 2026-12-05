@@ -380,7 +380,7 @@ window.addEventListener(
     const near = tabbing && Math.hypot(event.clientX - tabbing.at.x, event.clientY - tabbing.at.y) <= DRAG_PX;
     const offered = near ? tabbing.list[tabbing.index] : null;
     tabbing = null;
-    const mark = offered ? null : markOf(document.elementFromPoint(event.clientX, event.clientY) || event.target);
+    const mark = offered ? null : (markOf(event.target) ?? markOf(document.elementFromPoint(event.clientX, event.clientY)));
     const hit = offered ?? (mark && { kinds: new Map([[mark.id, mark.kind]]), primary: mark.id });
     const mine = mode !== 'replace' || Boolean(offered);
     if (mine) {
@@ -399,6 +399,14 @@ window.addEventListener('pointermove', (event) => {
     return;
   }
   if (!$('#pv-canvas svg')) return;
+  // The button is up: the press ended where this page did not hear it, so it draws no box.
+  if (!(event.buttons & 1)) {
+    const drawn = press.box;
+    press = null;
+    if (drawn) drawPlan();
+    hover(event);
+    return;
+  }
   if (!press.box && Math.hypot(event.clientX - press.x, event.clientY - press.y) < DRAG_PX) return;
   press.box = { from: toModel({ clientX: press.x, clientY: press.y }), to: toModel(event), crossing: event.clientX < press.x };
   drawPlan();
