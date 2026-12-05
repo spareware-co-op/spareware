@@ -291,7 +291,10 @@ pub fn incremented(
     // The nearest whole number of increments to sqrt(q): the floor of (inc + 2 sqrt(q)) / 2 inc.
     let inc = big(length.steps());
     let q = big(dx) * big(dx) + big(dy) * big(dy);
-    let count = exact::floor(&inc, &big(2), &q, &(&inc * big(2)));
+    // `inc` is above zero (checked above), so the floor is found.
+    let count = exact::floor(&inc, &big(2), &q, &(&inc * big(2))).ok_or(SnapError::Increments(
+        "a length is not above zero or is past 171.8 km",
+    ))?;
     if count == BigInt::ZERO {
         return Ok(None);
     }

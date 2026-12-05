@@ -64,7 +64,8 @@ pub(crate) fn sign(a: &BigInt, b: &BigInt, d: &BigInt) -> Ordering {
     }
 }
 
-/// The floor of `(a + b sqrt(d)) / c`, for `c > 0` and `d >= 0`.
+/// The floor of `(a + b sqrt(d)) / c`; `None` unless `c > 0` and `d >= 0`, so that no divisor is
+/// ever zero and no root is of a number below zero.
 ///
 /// Let `s` be the floor of `|b| sqrt(d)`. If `s^2 = b^2 d`, the number is the rational
 /// `(a +- s) / c`. Otherwise `|b| sqrt(d)` lies strictly between `s` and `s + 1`:
@@ -75,29 +76,32 @@ pub(crate) fn sign(a: &BigInt, b: &BigInt, d: &BigInt) -> Ordering {
 /// - for `b < 0` the number lies strictly between `(a - s - 1) / c` and `(a - s) / c`. Let `m` be
 ///   the floor of the first: `a - s - 1 < (m + 1) c`, so `a - s <= (m + 1) c` and the number is
 ///   below `m + 1`: the floor is `m`.
-pub(crate) fn floor(a: &BigInt, b: &BigInt, d: &BigInt, c: &BigInt) -> BigInt {
+pub(crate) fn floor(a: &BigInt, b: &BigInt, d: &BigInt, c: &BigInt) -> Option<BigInt> {
+    if c.sign() != Sign::Plus || d.sign() == Sign::Minus {
+        return None;
+    }
     if *b == BigInt::ZERO || *d == BigInt::ZERO {
-        return a.div_floor(c);
+        return Some(a.div_floor(c));
     }
     let square = b * b * d;
     let s = BigInt::from(square.magnitude().sqrt());
     let negative = b.sign() == Sign::Minus;
     if &s * &s == square {
         let root = if negative { -s } else { s };
-        return (a + root).div_floor(c);
+        return Some((a + root).div_floor(c));
     }
     if negative {
-        (a - s - BigInt::from(1)).div_floor(c)
+        Some((a - s - BigInt::from(1)).div_floor(c))
     } else {
-        (a + s).div_floor(c)
+        Some((a + s).div_floor(c))
     }
 }
 
-/// The nearest whole number to `(a + b sqrt(d)) / c`, for `c > 0` and `d >= 0`, a half rounding
-/// up: the floor of `(2a + c + 2b sqrt(d)) / 2c`. `None` past 64 bits.
+/// The nearest whole number to `(a + b sqrt(d)) / c`, a half rounding up: the floor of
+/// `(2a + c + 2b sqrt(d)) / 2c`. `None` past 64 bits, or unless `c > 0` and `d >= 0`.
 pub(crate) fn nearest(a: &BigInt, b: &BigInt, d: &BigInt, c: &BigInt) -> Option<i64> {
     let two = big(2);
-    let rounded = floor(&(a * &two + c), &(b * &two), d, &(c * &two));
+    let rounded = floor(&(a * &two + c), &(b * &two), d, &(c * &two))?;
     i64::try_from(&rounded).ok()
 }
 
@@ -211,24 +215,35 @@ mod tests {
     #[test]
     fn floors_against_the_square_root_worked_out_by_hand() {
         // sqrt(2) = 1.41421356...
-        assert_eq!(floor(&b(0), &b(1), &b(2), &b(1)), b(1));
-        assert_eq!(floor(&b(0), &b(-1), &b(2), &b(1)), b(-2));
+        assert_eq!(floor(&b(0), &b(1), &b(2), &b(1)), Some(b(1)));
+        assert_eq!(floor(&b(0), &b(-1), &b(2), &b(1)), Some(b(-2)));
         // (10 + 3 sqrt(2)) / 4 = 3.56...; (10 - 3 sqrt(2)) / 4 = 1.43...
-        assert_eq!(floor(&b(10), &b(3), &b(2), &b(4)), b(3));
-        assert_eq!(floor(&b(10), &b(-3), &b(2), &b(4)), b(1));
+        assert_eq!(floor(&b(10), &b(3), &b(2), &b(4)), Some(b(3)));
+        assert_eq!(floor(&b(10), &b(-3), &b(2), &b(4)), Some(b(1)));
         // (-10 + 3 sqrt(2)) / 4 = -1.43...; (-10 - 3 sqrt(2)) / 4 = -3.56...
-        assert_eq!(floor(&b(-10), &b(3), &b(2), &b(4)), b(-2));
-        assert_eq!(floor(&b(-10), &b(-3), &b(2), &b(4)), b(-4));
+        assert_eq!(floor(&b(-10), &b(3), &b(2), &b(4)), Some(b(-2)));
+        assert_eq!(floor(&b(-10), &b(-3), &b(2), &b(4)), Some(b(-4)));
         // A whole root: (1 + 2 sqrt(9)) / 7 = 1 exactly; (1 - 2 sqrt(9)) / 5 = -1 exactly.
-        assert_eq!(floor(&b(1), &b(2), &b(9), &b(7)), b(1));
-        assert_eq!(floor(&b(1), &b(-2), &b(9), &b(5)), b(-1));
+        assert_eq!(floor(&b(1), &b(2), &b(9), &b(7)), Some(b(1)));
+        assert_eq!(floor(&b(1), &b(-2), &b(9), &b(5)), Some(b(-1)));
         // (7 + sqrt(2)) / 2 = 4.207..., 3 - sqrt(2) = 1.585..., 2 + sqrt(3) = 3.732...
-        assert_eq!(floor(&b(7), &b(1), &b(2), &b(2)), b(4));
-        assert_eq!(floor(&b(3), &b(-1), &b(2), &b(1)), b(1));
-        assert_eq!(floor(&b(2), &b(1), &b(3), &b(1)), b(3));
+        assert_eq!(floor(&b(7), &b(1), &b(2), &b(2)), Some(b(4)));
+        assert_eq!(floor(&b(3), &b(-1), &b(2), &b(1)), Some(b(1)));
+        assert_eq!(floor(&b(2), &b(1), &b(3), &b(1)), Some(b(3)));
         // Rational.
-        assert_eq!(floor(&b(-7), &b(0), &b(2), &b(2)), b(-4));
-        assert_eq!(floor(&b(7), &b(5), &b(0), &b(2)), b(3));
+        assert_eq!(floor(&b(-7), &b(0), &b(2), &b(2)), Some(b(-4)));
+        assert_eq!(floor(&b(7), &b(5), &b(0), &b(2)), Some(b(3)));
+    }
+
+    #[test]
+    fn a_floor_or_a_nearest_with_no_divisor_or_a_root_below_zero_is_none() {
+        assert_eq!(floor(&b(3), &b(1), &b(2), &b(0)), None);
+        assert_eq!(floor(&b(3), &b(0), &b(0), &b(0)), None);
+        assert_eq!(floor(&b(3), &b(1), &b(2), &b(-1)), None);
+        assert_eq!(floor(&b(3), &b(1), &b(-2), &b(1)), None);
+        assert_eq!(floor(&b(3), &b(0), &b(-2), &b(1)), None);
+        assert_eq!(nearest(&b(3), &b(0), &b(0), &b(0)), None);
+        assert_eq!(nearest(&b(3), &b(1), &b(-2), &b(1)), None);
     }
 
     #[test]
@@ -243,7 +258,7 @@ mod tests {
                         if (value - value.round()).abs() > 1e-9 {
                             assert_eq!(
                                 floor(&b(a), &b(bb), &b(d), &b(c)),
-                                b(want),
+                                Some(b(want)),
                                 "{a} {bb} {d} {c}"
                             );
                         }
