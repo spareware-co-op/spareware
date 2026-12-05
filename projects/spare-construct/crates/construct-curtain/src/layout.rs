@@ -768,16 +768,11 @@ impl Curtain {
                 }
                 _ => None,
             };
+            let mullions = self.spec.mullions();
             let profile = match &corner {
                 Some((member, _)) => Some(member.clone()),
-                None => {
-                    let slot = if border {
-                        Slot::border(direction, n != 0)
-                    } else {
-                        Slot::interior(direction)
-                    };
-                    self.spec.mullions().get(slot).cloned()
-                }
+                None if border => mullions.get(Slot::border(direction, n != 0)).cloned(),
+                None => mullions.get(Slot::interior(direction)).cloned(),
             };
             let width = profile.as_ref().map_or(ZERO, Profile::width);
             let band = if let Some((_, view)) = &corner {
