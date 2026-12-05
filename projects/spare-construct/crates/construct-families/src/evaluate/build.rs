@@ -287,7 +287,10 @@ pub(super) fn square(ring: &[[i64; 2]]) -> bool {
 /// stretch, is counted before any is done ([`Limit::CellTests`]); the cells, four corners each,
 /// count against the result size before they are ordered ([`Limit::ResultSize`]), as the boxes
 /// they are made into. A cell's neighbours are looked for only in the two stretches beside its
-/// own, among the runs that overlap its heights.
+/// own, among the runs that overlap its heights. The order is made one cell a turn, as many turns
+/// as there are runs, so it can never hold more cells than were counted: a fault that reached a
+/// run twice gives a wrong order at once, never cells without end (a mutant that did so under the
+/// loop this replaced ran its test out of memory).
 ///
 /// [`Limit::CellTests`]: super::limits::Limit::CellTests
 /// [`Limit::ResultSize`]: super::limits::Limit::ResultSize
@@ -340,46 +343,52 @@ pub(super) fn cells(rings: &[&[[i64; 2]]], meter: &mut Meter) -> Result<Vec<Rect
     starts.push(runs.len());
     meter.corners(runs.len().saturating_mul(4))?;
     let mut order = Vec::with_capacity(runs.len());
+    // Each run is taken as it is first reached, so none is reached twice.
     let mut taken = vec![false; runs.len()];
     let mut reach = BTreeSet::new();
-    for first in 0..runs.len() {
-        // Each run is taken as it is first reached, so none is reached twice.
-        match taken.get_mut(first) {
-            Some(seen) if !*seen => *seen = true,
-            _ => continue,
-        }
-        reach.insert(first);
-        while let Some(next) = reach.pop_first() {
-            let Some(&(i, cell)) = runs.get(next) else {
+    // The least run that may not be taken yet, for when none is reached.
+    let mut least = 0_usize;
+    for _ in 0..runs.len() {
+        let next = if let Some(next) = reach.pop_first() {
+            next
+        } else {
+            while taken.get(least).copied().unwrap_or(false) {
+                least = least.saturating_add(1);
+            }
+            if let Some(seen) = taken.get_mut(least) {
+                *seen = true;
+            }
+            least
+        };
+        let Some(&(i, cell)) = runs.get(next) else {
+            continue;
+        };
+        order.push(cell);
+        for beside in [i.checked_sub(1), i.checked_add(1)].into_iter().flatten() {
+            let (Some(&from), Some(&to)) = (
+                starts.get(beside),
+                beside.checked_add(1).and_then(|n| starts.get(n)),
+            ) else {
                 continue;
             };
-            order.push(cell);
-            for beside in [i.checked_sub(1), i.checked_add(1)].into_iter().flatten() {
-                let (Some(&from), Some(&to)) = (
-                    starts.get(beside),
-                    beside.checked_add(1).and_then(|n| starts.get(n)),
-                ) else {
+            let Some(there) = runs.get(from..to) else {
+                continue;
+            };
+            // Its runs go up without overlapping: skip those ending at or below the cell, then
+            // take each that starts below its top.
+            let skip = there.partition_point(|(_, other)| other[3] <= cell[2]);
+            for (j, (_, other)) in there.iter().enumerate().skip(skip) {
+                if other[2] >= cell[3] {
+                    break;
+                }
+                let Some(at) = from.checked_add(j) else {
                     continue;
                 };
-                let Some(there) = runs.get(from..to) else {
-                    continue;
-                };
-                // Its runs go up without overlapping: skip those ending at or below the cell,
-                // then take each that starts below its top.
-                let skip = there.partition_point(|(_, other)| other[3] <= cell[2]);
-                for (j, (_, other)) in there.iter().enumerate().skip(skip) {
-                    if other[2] >= cell[3] {
-                        break;
-                    }
-                    let Some(at) = from.checked_add(j) else {
-                        continue;
-                    };
-                    if let Some(seen) = taken.get_mut(at)
-                        && !*seen
-                    {
-                        *seen = true;
-                        reach.insert(at);
-                    }
+                if let Some(seen) = taken.get_mut(at)
+                    && !*seen
+                {
+                    *seen = true;
+                    reach.insert(at);
                 }
             }
         }
