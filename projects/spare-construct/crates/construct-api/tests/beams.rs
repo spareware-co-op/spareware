@@ -25,6 +25,7 @@ use construct_api::cloud::columns::AtView;
 use construct_api::cloud::schedules::read_table;
 use construct_api::cloud::undo::{self, State};
 use construct_api::cloud::{Access, ProjectCommands, Tool};
+use construct_categories::BEAMS;
 use construct_model::element::Element;
 use construct_model::geometry::Geometry;
 use construct_model::keys::Place;
@@ -33,6 +34,7 @@ use construct_params::Units;
 use construct_regen::parameters::{self as records, At};
 use construct_regen::regenerator::Regenerator;
 use construct_regen::stand_in::Boxes;
+use construct_types::ElementType;
 use kit_core::Id;
 use kit_ops::{Decider, Edit, Question};
 use kit_store::memory::{Memory, MemoryFiles};
@@ -186,6 +188,17 @@ impl Stack {
             .await
             .unwrap()
             .map(|(_, record)| record)
+    }
+
+    /// A type of the document, read as construct-types reads it.
+    async fn element_type(&self, id: &str) -> ElementType {
+        let mut snapshot = self.store.snapshot().await.unwrap();
+        let context = records::read_context(&mut snapshot, &i("p"), &i(DOCUMENT))
+            .await
+            .unwrap()
+            .unwrap();
+        let record = self.record(id).await.unwrap();
+        ElementType::from_record(&record, &context.params, &context.categories).unwrap()
     }
 
     async fn built(&self, id: &str) -> BuiltElement {
@@ -451,7 +464,38 @@ async fn refusals_are_in_words_and_change_nothing() {
         let refusal = stack.edit(cmd, args).await.unwrap_err();
         assert!(refusal.contains(words), "{cmd}: {refusal}");
     }
+    // As many beams as a command takes are not refused for their number, only for what is missing.
+    let most = json!({ "elements": (0..2000).map(|n| format!("B-{n}")).collect::<Vec<_>>() });
+    assert_eq!(
+        stack.edit("beam.levels", most).await.unwrap_err(),
+        "This command needs a base (`level`, `offset`) or a `rise`."
+    );
     assert_eq!(stack.rows("piece").await, before);
+}
+
+/// A beam type made by the beams' own commands lists every parameter bound to beams, as
+/// `type.create` makes one: a note bound to the beams category before them is in each default type
+/// and in a type of its own.
+#[tokio::test]
+async fn a_beam_type_lists_the_parameters_bound_to_beams() {
+    let stack = Stack::bare().await;
+    let args = json!({ "team": "t", "name": "Doc", "package": "Doc package" });
+    stack.edit("model.add", args).await.unwrap();
+    let note = json!({ "definition": { "id": "P-note", "name": "Note", "kind": "text",
+                                       "holder": "type", "choices": [] } });
+    stack.edit("parameter.define", note).await.unwrap();
+    let bind = json!({ "parameter": "P-note", "categories": [BEAMS.0], "default": "none" });
+    stack.edit("parameter.bind", bind).await.unwrap();
+    stack.edit("beam.defaults", json!({})).await.unwrap();
+    let own = json!({ "type": "T-own", "name": "Own", "material": "concrete-regular",
+                      "section": { "kind": "rect", "width": "200 mm", "depth": "400 mm" } });
+    stack.edit("beam.type.create", own).await.unwrap();
+    for id in [BEAM, DEEP, "T-own"] {
+        assert!(
+            stack.element_type(id).await.has(&i("P-note")),
+            "{id} lists the beams' parameters"
+        );
+    }
 }
 
 /// Beams are retyped, set to another level, offset and rise, moved (an end on grid lines let go

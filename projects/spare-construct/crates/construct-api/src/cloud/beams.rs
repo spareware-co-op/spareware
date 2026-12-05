@@ -139,12 +139,6 @@ pub const BEAM_MASS: Quantity = Quantity {
     kind: Kind::Number,
 };
 
-/// Whether a command is one of these.
-#[must_use]
-pub fn is_command(cmd: &str) -> bool {
-    COMMANDS.contains(&cmd)
-}
-
 /// The beam tool ([`Tool`]): beam types and beams between two points or grid crossings, by level,
 /// offset and rise.
 pub struct BeamTool;
