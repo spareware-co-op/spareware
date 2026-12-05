@@ -2,7 +2,8 @@
 //! its site's record and the points of the cells round it, read from the store as it stands now
 //! and as regenerated; a change to a cell's points building again only the tiles round it; a tile
 //! that cannot be filled saying why, and built again once what it lacked is there; a tile built
-//! once from the whole entry that changes its site, never between two of its changes; the filled
+//! once from the whole entry that changes its site, never between two of its changes; on a site
+//! over a kilometre across, an edit building again only the tiles round it; the filled
 //! recipe read strictly ([`SitePlan`]), every refusal with its code; and the stand-in's answer.
 //! The kernel's own site is the kernel suite's (`tests/kernel_suite`), run on the server's engine.
 //!
@@ -589,6 +590,99 @@ async fn a_tile_is_built_once_from_the_whole_entry() {
     for tile in after.tiles.values() {
         assert!(stack.bounds(&tile.id).await.is_ok(), "{}", tile.id);
     }
+}
+
+/// A site 1.2 km square in cells 50 m across: a point every 25 m, each a little off its grid
+/// place, and along its bottom a long gentle curve with a point a millimetre inside each pair of
+/// its corners, as a survey along a fence has them (each makes a triangle a millimetre high whose
+/// circle is kilometres across).
+fn wide() -> Points {
+    let mut out = Vec::new();
+    for k in 0..=48_i64 {
+        let y = if k % 2 == 0 {
+            2 * (k - 24).pow(2)
+        } else {
+            2 * ((k - 24).pow(2) + 1) + 1
+        };
+        out.push(at(k * 25_000, y, (k * 37) % 7 * 100));
+    }
+    for a in 0..48 {
+        for b in 0..48 {
+            out.push(at(
+                12_500 + a * 25_000 + (a * 7 + b * 3) % 5 * 100,
+                12_500 + b * 25_000 + (a * 3 + b * 7) % 5 * 100,
+                (a * 7 + b * 3) % 11 * 100,
+            ));
+        }
+    }
+    Points::new(out).unwrap()
+}
+
+/// The tiles of the cells `i0..=i1` by `j0..=j1`.
+fn block(records: &Records, i0: i64, i1: i64, j0: i64, j1: i64) -> BTreeSet<String> {
+    let mut cells = Vec::new();
+    for a in i0..=i1 {
+        for b in j0..=j1 {
+            cells.push((a, b));
+        }
+    }
+    ids(records, &cells)
+}
+
+/// `records`' cell `cell` with the point at `x`, `y` millimetres given `z` millimetres.
+fn changed_point(records: &Records, cell: Cell, x: i64, y: i64, z: i32) -> Element {
+    let width = records.site.cell().steps();
+    let mut held: Vec<SitePoint> =
+        construct_site::points_of(&records.points[&cell], &i(SITE), width, cell)
+            .unwrap()
+            .points()
+            .to_vec();
+    let point = held
+        .iter_mut()
+        .find(|p| {
+            p.at == Point {
+                x: x * MM,
+                y: y * MM,
+            }
+        })
+        .unwrap();
+    assert_ne!(point.elevation, Length::from_mm(z));
+    point.elevation = Length::from_mm(z);
+    points_record(
+        &i(SITE),
+        &i(DOCUMENT),
+        "Site",
+        width,
+        cell,
+        &Points::new(held).unwrap(),
+    )
+    .unwrap()
+}
+
+/// On a site over a kilometre across, made in one entry with every tile built once, a change
+/// builds again only the tiles round it, never the whole site: a point moved in the middle, the
+/// nine tiles round its cell; a point changed on the long curved edge, inside its pair of corners,
+/// its triangle's circle reaching right over the site, the eight tiles within two cells of it along
+/// the edge and one row in.
+#[tokio::test]
+async fn an_edit_on_a_wide_site_builds_again_only_the_tiles_round_it() {
+    let records = records(&wide());
+    assert!(records.tiles.len() >= 576, "{}", records.tiles.len());
+    let stack = Stack::new().await;
+    let mut made = vec![&records.record];
+    made.extend(records.points.values());
+    made.extend(records.tiles.values());
+    let every: BTreeSet<String> = records.tiles.values().map(|t| t.id.to_string()).collect();
+    assert_eq!(stack.puts(&made).await, (every, records.tiles.len()));
+    // The point at 612.5 m, 612.5 m, in the cell from 600 m, 600 m: 900 mm to 450 mm, neither
+    // the lowest nor the highest, so the site's record is as it was.
+    let middle = changed_point(&records, Cell { i: 12, j: 12 }, 612_500, 612_500, 450);
+    assert_eq!(stack.put(&middle).await, block(&records, 11, 13, 11, 13));
+    // The point 1 mm inside the corners at 600 m and 650 m on the bottom edge: 100 mm to 450 mm.
+    let edge = changed_point(&records, Cell { i: 12, j: 0 }, 625_000, 5, 450);
+    let mut along = block(&records, 10, 14, 0, 0);
+    along.extend(block(&records, 11, 13, 1, 1));
+    assert_eq!(stack.put(&edge).await, along);
 }
 
 /// A tile that cannot be filled says why under `BadSite`, in construct-site's words: its site not

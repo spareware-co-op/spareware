@@ -28,7 +28,12 @@
 //! other point can then be inside it, so it is a triangle of the whole site's ground, and four
 //! points on one circle settle the same way whatever else is near), and every edge of their outline
 //! that meets the cell is an edge of the site's outline (so the whole site's ground reaches no
-//! further into the cell). Otherwise [`tile`] names the cells holding points it needs next, and the
+//! further into the cell); where it is not, the tile first asks for the cells holding the ends of
+//! the site's outline edges that meet the cell, then for those holding the part of the site's
+//! outline beyond each loaded edge short of it, so a long edge is reached in one step. The circle of a long thin triangle along the site's edge can be
+//! kilometres across while the ground inside it is a sliver along the edge, so a triangle asks only
+//! for the cells under the part of its circle a point of the site could stand in ([`reach`]),
+//! never every cell its circle's box spans. Otherwise [`tile`] names the cells holding points it needs next, and the
 //! caller loads them and asks again: it starts with those of the cell and the eight round it
 //! ([`first_cells`]); where that is not enough it takes the nearest cells holding points, ring by
 //! ring round the cell, so a tile over wide empty ground reaches its points in one step rather than
@@ -57,6 +62,7 @@ use crate::exact::Ratio;
 use crate::hull::{self, Axis, End, orient, plan};
 use crate::points::{Points, SitePoint};
 use crate::surface::{self, Face, Mesh, OUTSIDE, turned};
+use construct_solver::Point;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -161,14 +167,29 @@ pub fn tile(
     let mut need = BTreeSet::new();
     let bounds = outline_box(outline);
     for t in &near {
-        for wanted in circle_cells(*t, size, bounds, held) {
+        for wanted in circle_cells(*t, size, outline, bounds, held) {
             if !loaded.contains_key(&wanted) {
                 need.insert(wanted);
             }
         }
     }
-    if near.is_empty() || !reaches(outline, &mesh, &at, square) {
-        need.extend(nearest(cell, loaded, held));
+    let short = unreached(outline, &mesh, &at, square);
+    if near.is_empty() || !short.is_empty() {
+        let mut more = edge_ends(outline, size, square, loaded, held);
+        if more.is_empty() {
+            let beyond: Vec<[i64; 4]> = short
+                .iter()
+                .filter_map(|[p, q, r]| beyond_box(outline, *r, *p, *q, bounds))
+                .collect();
+            more = cells_in(&beyond, size, held)
+                .into_iter()
+                .filter(|c| !loaded.contains_key(c))
+                .collect();
+        }
+        if more.is_empty() {
+            more = nearest(cell, loaded, held);
+        }
+        need.extend(more);
         if need.is_empty() {
             return Err(SiteError::Triangulation(
                 "every cell is loaded and the ground still does not reach the cell".to_owned(),
@@ -233,44 +254,239 @@ fn segment_meets(p: [i64; 2], q: [i64; 2], square: [i64; 4]) -> bool {
     sides.iter().any(|s| *s >= 0) && sides.iter().any(|s| *s <= 0)
 }
 
-/// The cells of `held` that may hold a point inside the circle through the triangle `t`
-/// (anticlockwise): those meeting a box round the circle, within the outline's box `bounds`, found
-/// by going through the box's cells or `held`, whichever is fewer. The circle's centre is
-/// `a + (ux, uy) / d` and its radius at most `(|ux| + |uy|) / d`; past 128 bits the whole outline's
-/// box is taken, which holds every point.
-fn circle_cells(t: [[i64; 3]; 3], size: i64, bounds: [i64; 4], held: &BTreeSet<Cell>) -> Vec<Cell> {
-    let reach = circle_box(t).unwrap_or(bounds);
-    let [bx0, by0, bx1, by1] = bounds;
-    let [x0, y0, x1, y1] = [
-        reach[0].max(bx0),
-        reach[1].max(by0),
-        reach[2].min(bx1),
-        reach[3].min(by1),
-    ];
-    if x0 > x1 || y0 > y1 {
-        return Vec::new();
-    }
+/// The cells of `held` that may hold a point inside or on the circle through the triangle `t`
+/// (anticlockwise): those meeting a box of [`reach`].
+fn circle_cells(
+    t: [[i64; 3]; 3],
+    size: i64,
+    outline: &[[i64; 3]],
+    bounds: [i64; 4],
+    held: &BTreeSet<Cell>,
+) -> BTreeSet<Cell> {
     let size = size.max(1);
-    let (i0, i1) = (x0.div_euclid(size), x1.div_euclid(size));
-    let (j0, j1) = (y0.div_euclid(size), y1.div_euclid(size));
-    let within = |c: &&Cell| (i0..=i1).contains(&c.i) && (j0..=j1).contains(&c.j);
-    // Cells within the outline's box: well within u64 for coordinates within 2^40.
-    let count =
-        |lo: i64, hi: i64| u64::try_from(hi.saturating_sub(lo)).map_or(0, |n| n.saturating_add(1));
-    let in_box = count(i0, i1).saturating_mul(count(j0, j1));
-    if in_box > u64::try_from(held.len()).unwrap_or(u64::MAX) {
-        return held.iter().filter(within).copied().collect();
-    }
-    let mut out = Vec::new();
-    for i in i0..=i1 {
-        for j in j0..=j1 {
-            let cell = Cell { i, j };
-            if held.contains(&cell) {
-                out.push(cell);
+    cells_in(&reach(t, size, outline, bounds), size, held)
+}
+
+/// The cells of `held` meeting any of the `boxes` (`[x0, y0, x1, y1]`, cells `size` steps
+/// across), found by going through each box's cells or `held`, whichever is fewer.
+fn cells_in(boxes: &[[i64; 4]], size: i64, held: &BTreeSet<Cell>) -> BTreeSet<Cell> {
+    let size = size.max(1);
+    let mut out = BTreeSet::new();
+    for &[x0, y0, x1, y1] in boxes {
+        let (i0, i1) = (x0.div_euclid(size), x1.div_euclid(size));
+        let (j0, j1) = (y0.div_euclid(size), y1.div_euclid(size));
+        let within = |c: &&Cell| (i0..=i1).contains(&c.i) && (j0..=j1).contains(&c.j);
+        // Cells within the outline's box: well within u64 for coordinates within 2^40.
+        let count = |lo: i64, hi: i64| {
+            u64::try_from(hi.saturating_sub(lo)).map_or(0, |n| n.saturating_add(1))
+        };
+        let in_box = count(i0, i1).saturating_mul(count(j0, j1));
+        if in_box > u64::try_from(held.len()).unwrap_or(u64::MAX) {
+            out.extend(held.iter().filter(within).copied());
+            continue;
+        }
+        for i in i0..=i1 {
+            for j in j0..=j1 {
+                let cell = Cell { i, j };
+                if held.contains(&cell) {
+                    out.insert(cell);
+                }
             }
         }
     }
     out
+}
+
+/// Boxes `[x0, y0, x1, y1]` within the outline's box `bounds` holding every place of the site's
+/// outline inside or on the circle through `t` (anticlockwise): where a point would change whether
+/// `t` is a triangle of the site's ground, the site's points all being in its outline.
+///
+/// The circle's box ([`circle_box`]) where that spans at most three cells (`size` steps across)
+/// each way. Otherwise the circle may be a long thin triangle's, kilometres across, so tighter:
+/// - every angle of `t` acute: the circle's centre is inside `t` and its radius less than `t`'s
+///   longest edge, so the circle is inside `t`'s box grown by that edge's length (taken as the
+///   sum of its two spans, never less);
+/// - the angle at a corner `r` right or wider, `p` and `q` the other two: on `r`'s side of the
+///   line through `p` and `q` the circle is the cap over `p q`, in [`cap_box`]; on the other side,
+///   or on the line, a point of the site can only stand in the outline beyond the line
+///   ([`beyond_box`]) and in the circle's box.
+fn reach(t: [[i64; 3]; 3], size: i64, outline: &[[i64; 3]], bounds: [i64; 4]) -> Vec<[i64; 4]> {
+    let Some(disk) = meet(circle_box(t).unwrap_or(bounds), bounds) else {
+        return Vec::new();
+    };
+    let span = |lo: i64, hi: i64| hi.div_euclid(size).saturating_sub(lo.div_euclid(size));
+    if span(disk[0], disk[2]) <= 2 && span(disk[1], disk[3]) <= 2 {
+        return vec![disk];
+    }
+    let corners = t.map(plan);
+    let wide = (0..3).find(|k| {
+        let [r, p, q] = turned(corners, *k);
+        dot(r, p, q) <= 0
+    });
+    let Some(k) = wide else {
+        let longest = (0..3)
+            .map(|k| {
+                let [p, q, _] = turned(corners, k);
+                p[0].abs_diff(q[0]).saturating_add(p[1].abs_diff(q[1]))
+            })
+            .max()
+            .map_or(i64::MAX, |n| i64::try_from(n).unwrap_or(i64::MAX));
+        let xs = corners.map(|c| c[0]);
+        let ys = corners.map(|c| c[1]);
+        let grown = [
+            xs.iter()
+                .min()
+                .map_or(i64::MIN, |v| v.saturating_sub(longest)),
+            ys.iter()
+                .min()
+                .map_or(i64::MIN, |v| v.saturating_sub(longest)),
+            xs.iter()
+                .max()
+                .map_or(i64::MAX, |v| v.saturating_add(longest)),
+            ys.iter()
+                .max()
+                .map_or(i64::MAX, |v| v.saturating_add(longest)),
+        ];
+        return meet(disk, grown).into_iter().collect();
+    };
+    let [r, p, q] = turned(corners, k);
+    let mut out = Vec::new();
+    match cap_box(r, p, q) {
+        Some(cap) => out.extend(meet(cap, bounds)),
+        None => out.push(disk),
+    }
+    out.extend(beyond_box(outline, r, p, q, bounds).and_then(|beyond| meet(beyond, disk)));
+    out
+}
+
+/// Where the boxes `a` and `b` meet, `None` where they do not.
+fn meet(a: [i64; 4], b: [i64; 4]) -> Option<[i64; 4]> {
+    let out = [
+        a[0].max(b[0]),
+        a[1].max(b[1]),
+        a[2].min(b[2]),
+        a[3].min(b[3]),
+    ];
+    (out[0] <= out[2] && out[1] <= out[3]).then_some(out)
+}
+
+/// `(p - r) · (q - r)`: above zero where the angle at `r` is acute. Within 2^84.
+fn dot(r: [i64; 2], p: [i64; 2], q: [i64; 2]) -> i128 {
+    let [rx, ry] = r.map(i128::from);
+    let [px, py] = p.map(i128::from);
+    let [qx, qy] = q.map(i128::from);
+    let (ax, ay) = (px.saturating_sub(rx), py.saturating_sub(ry));
+    let (bx, by) = (qx.saturating_sub(rx), qy.saturating_sub(ry));
+    ax.saturating_mul(bx).saturating_add(ay.saturating_mul(by))
+}
+
+/// A box round the part of the circle through `r`, `p` and `q` on `r`'s side of the line through
+/// `p` and `q`, the angle at `r` right or wider; `None` past 128 bits.
+///
+/// That part is the cap over `p q`, at most half the circle, so it lies over `p q` and no further
+/// from it than where the circle's tangents at `p` and `q` meet: `|p q| / 2 · tan φ`, `φ` being the
+/// angle between a tangent and `p q`, which is the angle at `r` taken from a straight angle, so
+/// `tan φ = cross / -dot` of `p - r` and `q - r`; nor further than `|p q| / 2`, the most a cap of
+/// half a circle or less is high. So it is in the rectangle on `p q` reaching `k` times `|p q|`
+/// towards `r`, `k` the less of `cross / (2 · -dot)` and a half: its far corners are `p` and `q`
+/// moved by `k` times `p q` turned a quarter towards `r`, with no square root. Each product is
+/// within 2^126 for coordinates within 2^40.
+fn cap_box(r: [i64; 2], p: [i64; 2], q: [i64; 2]) -> Option<[i64; 4]> {
+    let turn = orient(p, q, r);
+    let cross = turn.checked_abs()?;
+    let wide = dot(r, p, q).checked_neg()?;
+    let (kn, kd) = if cross >= wide {
+        (1, 2)
+    } else {
+        (cross, wide.checked_mul(2)?)
+    };
+    let (vx, vy) = (
+        i128::from(q[0]).checked_sub(i128::from(p[0]))?,
+        i128::from(q[1]).checked_sub(i128::from(p[1]))?,
+    );
+    // `p q` turned a quarter anticlockwise, then towards `r`.
+    let side = turn.signum();
+    let (nx, ny) = (vy.checked_neg()?.checked_mul(side)?, vx.checked_mul(side)?);
+    let moved = |base: i64, n: i128| -> Option<Ratio> {
+        Ratio::new(
+            i128::from(base)
+                .checked_mul(kd)?
+                .checked_add(n.checked_mul(kn)?)?,
+            kd,
+        )
+    };
+    let far = [
+        (moved(p[0], nx)?, moved(p[1], ny)?),
+        (moved(q[0], nx)?, moved(q[1], ny)?),
+    ];
+    let mut out = [
+        p[0].min(q[0]),
+        p[1].min(q[1]),
+        p[0].max(q[0]),
+        p[1].max(q[1]),
+    ];
+    for (x, y) in far {
+        out[0] = out[0].min(x.floor()?);
+        out[1] = out[1].min(y.floor()?);
+        out[2] = out[2].max(x.ceil()?);
+        out[3] = out[3].max(y.ceil()?);
+    }
+    Some(out)
+}
+
+/// The box of the part of the site's `outline` on the line through `p` and `q` or beyond it from
+/// `r`: its corners there and where its edges cross the line, each rounded outwards. `None` where
+/// none of it is; `bounds` (the whole outline's box) past 128 bits. Each product is within 2^125
+/// for coordinates within 2^40.
+fn beyond_box(
+    outline: &[[i64; 3]],
+    r: [i64; 2],
+    p: [i64; 2],
+    q: [i64; 2],
+    bounds: [i64; 4],
+) -> Option<[i64; 4]> {
+    let side = orient(p, q, r).signum();
+    let mut out: Option<[i64; 4]> = None;
+    let mut add = |x0: i64, y0: i64, x1: i64, y1: i64| {
+        out = Some(out.map_or([x0, y0, x1, y1], |b| {
+            [b[0].min(x0), b[1].min(y0), b[2].max(x1), b[3].max(y1)]
+        }));
+    };
+    for (_, u, v) in hull::edges(outline) {
+        let (u, v) = (plan(u), plan(v));
+        let (Some(su), Some(sv)) = (
+            orient(p, q, u).checked_mul(side),
+            orient(p, q, v).checked_mul(side),
+        ) else {
+            return Some(bounds);
+        };
+        if su <= 0 {
+            add(u[0], u[1], u[0], u[1]);
+        }
+        if (su < 0 && sv > 0) || (su > 0 && sv < 0) {
+            let Some(at) = crossing_line(u, v, su, sv) else {
+                return Some(bounds);
+            };
+            add(at[0], at[1], at[2], at[3]);
+        }
+    }
+    out
+}
+
+/// A box of whole steps round where the segment from `u` to `v` crosses a line, `su` and `sv`
+/// being how far each end is beyond it (of opposite signs); `None` past 128 bits.
+fn crossing_line(u: [i64; 2], v: [i64; 2], su: i128, sv: i128) -> Option<[i64; 4]> {
+    let d = su.checked_sub(sv)?;
+    let at = |a: i64, b: i64| -> Option<Ratio> {
+        let (a, b) = (i128::from(a), i128::from(b));
+        Ratio::new(
+            a.checked_mul(d)?
+                .checked_add(b.checked_sub(a)?.checked_mul(su)?)?,
+            d,
+        )
+    };
+    let (x, y) = (at(u[0], v[0])?, at(u[1], v[1])?);
+    Some([x.floor()?, y.floor()?, x.ceil()?, y.ceil()?])
 }
 
 /// A box `[x0, y0, x1, y1]` of whole steps round the circle through `t`; `None` past 128 bits or
@@ -305,21 +521,62 @@ fn circle_box(t: [[i64; 3]; 3]) -> Option<[i64; 4]> {
     ])
 }
 
-/// Whether every edge of the loaded points' outline that meets the cell is an edge of the site's
-/// outline: then the site's ground reaches no further into the cell than theirs.
-fn reaches(outline: &[[i64; 3]], mesh: &Mesh, at: &[[i64; 3]], square: [i64; 4]) -> bool {
+/// The edges of the loaded points' outline that meet the cell and are not edges of the site's
+/// outline, each `[p, q, r]`: from `p` to `q`, `r` the third corner of the triangle inside it.
+/// With none, the site's ground reaches no further into the cell than theirs.
+fn unreached(
+    outline: &[[i64; 3]],
+    mesh: &Mesh,
+    at: &[[i64; 3]],
+    square: [i64; 4],
+) -> Vec<[[i64; 2]; 3]> {
     let site: BTreeSet<([i64; 2], [i64; 2])> = hull::edges(outline)
         .map(|(_, u, v)| (plan(u), plan(v)))
         .collect();
     let point = |v: usize| at.get(v).map_or([0, 0], |p| plan(*p));
-    mesh.faces().all(|(_, corners, beside)| {
-        (0..3).all(|k| {
+    let mut out = Vec::new();
+    for (_, corners, beside) in mesh.faces() {
+        for k in 0..3 {
             let [across, _, _] = turned(beside, k);
-            let [p, q, _] = turned(corners, k);
-            let (p, q) = (point(p), point(q));
-            across != OUTSIDE || !segment_meets(p, q, square) || site.contains(&(p, q))
-        })
-    })
+            let [p, q, r] = turned(corners, k).map(point);
+            if across == OUTSIDE && segment_meets(p, q, square) && !site.contains(&(p, q)) {
+                out.push([p, q, r]);
+            }
+        }
+    }
+    out
+}
+
+/// The cells of `held` not loaded yet that hold an end of an edge of the site's outline meeting
+/// the closed `square`. With both ends of such an edge loaded it is an edge of the loaded points'
+/// outline too (every point on the site's outline is one of its corners), so a long edge is
+/// reached in one step, never ring by ring across the site.
+fn edge_ends(
+    outline: &[[i64; 3]],
+    size: i64,
+    square: [i64; 4],
+    loaded: &BTreeMap<Cell, Points>,
+    held: &BTreeSet<Cell>,
+) -> BTreeSet<Cell> {
+    let mut out = BTreeSet::new();
+    for (_, u, v) in hull::edges(outline) {
+        if !segment_meets(plan(u), plan(v), square) {
+            continue;
+        }
+        for end in [u, v] {
+            let cell = Cell::of(
+                Point {
+                    x: end[0],
+                    y: end[1],
+                },
+                size,
+            );
+            if held.contains(&cell) && !loaded.contains_key(&cell) {
+                out.insert(cell);
+            }
+        }
+    }
+    out
 }
 
 /// The cells of `held` not loaded yet that are nearest `cell`: all of those on the least ring

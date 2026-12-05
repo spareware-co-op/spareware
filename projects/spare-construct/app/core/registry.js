@@ -34,11 +34,14 @@ const KINDS = {
   // `unbuilt` to draw it before it has a shape), and how it is picked and dragged (`pickOnly`: picked,
   // never claimed by a drag; `drags(el, hosted)`: false keeps it still; `move`: the command a hosted one
   // is moved along its host with; `everyPlan`: the kind of record it is when it stands on no level, as
-  // a site does, at its points' elevations from the project's zero: every floor plan holds it, and the
-  // page lists it by that kind with each level's elements).
+  // a site's tile does, at its points' elevations from the project's zero: every floor plan holds it,
+  // and the page lists it by that kind with each level's elements; `near(id, box)`: false when the
+  // piece `id` of any kind cannot be in the view's box `[x0, y0, x1, y1]` (millimetres), so the page
+  // neither loads it with the listing nor for an entry until it holds it, as a site's tile out of
+  // view; `undefined` when it has nothing to say).
   elements: {
     req: { id: 's', owns: 'f' },
-    opt: { order: 'n', inPlan: 'f', unbuilt: 'b', pickOnly: 'b', drags: 'f', move: 's', everyPlan: 's' },
+    opt: { order: 'n', inPlan: 'f', unbuilt: 'b', pickOnly: 'b', drags: 'f', move: 's', everyPlan: 's', near: 'f' },
   },
   // How the plan stacks the elements: the first answer for an element, else walls over the rest.
   drawOrders: { req: { id: 's', drawOrder: 'f' }, opt: { order: 'n' } },

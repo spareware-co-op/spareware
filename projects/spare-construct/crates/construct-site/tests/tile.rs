@@ -44,8 +44,8 @@ fn chunks(points: &Points, width: i64) -> BTreeMap<Cell, Points> {
 
 /// Every tile of `site`, worked as the regenerator works it: from the cells [`first_cells`]
 /// names that hold points, then each round the cells [`tile`] asks for, none twice and each
-/// holding points. With how many rounds the most asking tile took.
-fn tiles(site: &Site, points: &Points) -> (BTreeMap<Cell, Tile>, usize) {
+/// holding points. With how many rounds the most asking tile took, and how many cells it loaded.
+fn tiles(site: &Site, points: &Points) -> (BTreeMap<Cell, Tile>, usize, usize) {
     let width = site.cell().steps();
     let chunks = chunks(points, width);
     let load = |loaded: &mut BTreeMap<Cell, Points>, cell: Cell| {
@@ -58,6 +58,7 @@ fn tiles(site: &Site, points: &Points) -> (BTreeMap<Cell, Tile>, usize) {
     assert_eq!(&held, site.held());
     let mut out = BTreeMap::new();
     let mut most = 0;
+    let mut most_loaded = 0;
     for cell in site.tiles().unwrap() {
         let mut loaded = BTreeMap::new();
         for near in first_cells(site.outline(), width, cell) {
@@ -91,8 +92,9 @@ fn tiles(site: &Site, points: &Points) -> (BTreeMap<Cell, Tile>, usize) {
             }
         }
         most = most.max(rounds);
+        most_loaded = most_loaded.max(loaded.len());
     }
-    (out, most)
+    (out, most, most_loaded)
 }
 
 /// Twice the area of a ring in plan, above zero anticlockwise.
@@ -174,7 +176,7 @@ fn holds(at: &[[i64; 3]], cell_mm: i64, interval_mm: i64) {
     let ground = Surface::of(&points).unwrap();
     assert_eq!(site.outline(), ground.outline());
     let width = site.cell().steps();
-    let (tiles, _) = tiles(&site, &points);
+    let (tiles, _, _) = tiles(&site, &points);
     assert_eq!(
         tiles.keys().copied().collect::<BTreeSet<_>>(),
         site.tiles().unwrap().into_iter().collect::<BTreeSet<_>>()
@@ -325,7 +327,7 @@ fn a_site_inside_one_cell() {
     holds(&at, 10_000, 100);
     let points = points_mm(&at);
     let site = Site::of_points(defaults(), &points).unwrap();
-    let (tiles, rounds) = tiles(&site, &points);
+    let (tiles, rounds, _) = tiles(&site, &points);
     assert_eq!(tiles.len(), 1);
     assert_eq!(rounds, 1);
     let only = tiles.values().next().unwrap();
@@ -364,8 +366,66 @@ fn far_circles_ask_for_more_cells() {
     let mut settings = defaults();
     settings.cell = LEAST_CELL;
     let site = Site::of_points(settings, &points).unwrap();
-    let (_, rounds) = tiles(&site, &points);
+    let (_, rounds, _) = tiles(&site, &points);
     assert!(rounds > 1, "no tile asked for more cells");
+}
+
+/// A long, gently curved edge with a point a millimetre inside each pair of its corners, as a
+/// survey along a fence has them: each such point makes a triangle a millimetre high over the
+/// pair, whose circle is kilometres across, reaching right over the site. The ground inside the
+/// circle is a sliver along the edge, so the tiles along it load the cells round them, never the
+/// whole site, and are still the whole ground's.
+#[test]
+fn slivers_along_an_edge_ask_only_for_cells_near_it() {
+    let mut at = Vec::new();
+    // The edge: corners 5 m apart on y = 2 mm · (k - 20)², a point 1 mm inside each pair.
+    for k in 0..=40_i64 {
+        let x = k * 2_500;
+        let z = (k * 37) % 7 * 100;
+        if k % 2 == 0 {
+            at.push([x, 2 * (k - 20).pow(2), z]);
+        } else {
+            at.push([x, 2 * ((k - 20).pow(2) + 1) + 1, z]);
+        }
+    }
+    // The ground behind it, every 5 m up to 60 m.
+    for i in 0..=20 {
+        for j in 1..=12 {
+            at.push([i * 5_000, j * 5_000, (i * 11 + j * 13) % 5 * 100]);
+        }
+    }
+    holds(&at, 10_000, 100);
+    let points = points_mm(&at);
+    let mut settings = defaults();
+    settings.cell = LEAST_CELL;
+    let site = Site::of_points(settings, &points).unwrap();
+    let all = site.held().len();
+    assert!(all >= 70, "{all}");
+    let (_, _, loaded) = tiles(&site, &points);
+    assert!(loaded <= 12, "a tile loaded {loaded} of the {all} cells");
+}
+
+/// A long outline edge: a survey every 5 m over 100 m by 60 m and one point 3 m out at the bottom
+/// right, so the right of the outline is one edge 60 m long past the last column. The tiles along
+/// it ask for the cell holding its far end at once, never ring after ring of cells across the
+/// site, and are still the whole ground's.
+#[test]
+fn a_long_outline_edge_is_reached_in_one_step() {
+    let mut at = Vec::new();
+    for i in 0..=20 {
+        for j in 0..=12 {
+            at.push([i * 5_000, j * 5_000, (i * 11 + j * 13) % 5 * 100]);
+        }
+    }
+    at.push([103_000, 0, 200]);
+    holds(&at, 10_000, 100);
+    let points = points_mm(&at);
+    let mut settings = defaults();
+    settings.cell = LEAST_CELL;
+    let site = Site::of_points(settings, &points).unwrap();
+    let all = site.held().len();
+    let (_, _, loaded) = tiles(&site, &points);
+    assert!(loaded <= 17, "a tile loaded {loaded} of the {all} cells");
 }
 
 /// Points far either side of the origin, in cells of every sign.

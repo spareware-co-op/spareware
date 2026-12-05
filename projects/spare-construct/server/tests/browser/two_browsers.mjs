@@ -13846,30 +13846,37 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   check(mismatched.length === 0, `every body ${name}'s page built, after the spots, matches the server's`);
 }
 
-console.log('\n   Site from points and its contours');
-// Covers: app/tools/architecture/site.js crates/construct-site/ crates/construct-api/src/cloud/site.rs
+console.log('\n   Site from points, kept a cell at a time, and its contours');
+// Covers: app/tools/architecture/site.js app/tools/architecture/site-cells.js crates/construct-site/
+//   crates/construct-api/src/cloud/site.rs crates/construct-regen/src/sites.rs
 //   crates/construct-regen/src/site_plan.rs crates/construct-regen/src/kernel/site.rs
-//   crates/construct-regen/src/parameters.rs app/core/registry.js app/core/state.js app/core/shapes.js
+//   crates/construct-regen/src/parameters.rs crates/construct-regen/src/regenerator.rs
+//   app/core/registry.js app/core/state.js app/core/shapes.js app/core/channel.js app/core/parameters.js
 // Anna makes a level of her own (60 m up, so its plan is clear ground whatever the sections before
 // drew) and its plan; Ben stays on the plan he has, another level's. With the Site tool Anna clicks
-// four corners of a 6 m square at elevation 0 and its middle at 3 m, and Enter makes the site: both
-// pages draw its edge and its contours, each at the elevation the server filled it with, the major
-// ones marked, on her plan and on his, as a site stands on no level. Her undo takes it away in both
-// pages and her redo puts it back. She picks it by its edge: her palette shows the server's count of
-// its triangles. A halved contour interval (site.set) gives both pages the server's new contours; a
-// point's new elevation (site.point) and a point added and taken off again (site.point.delete) are
-// seen in both; a thickness of zero is refused, in the server's words beside the fields; a new name
-// is kept. Delete takes the site away in both pages and her undo puts it back; a fresh load draws
-// the same contours; and the site is deleted so every plan ends as it began. Ben only watches, so no
-// claim of his is in her way.
+// four corners of a 6 m square at elevation 0 and its middle at 3 m, and Enter makes the site: its
+// one tile, the cell it stands in, is drawn in both pages with its edge and its contours, each at
+// the elevation the server filled it with, the major ones marked, on her plan and on his, as a site
+// stands on no level. Her undo takes it away in both pages and her redo puts it back. She picks it
+// by its ground: her palette shows the server's count of the tile's triangles and the cell's five
+// points. A halved contour interval (site.set) gives both pages the server's new contours; the
+// middle point's new elevation (site.point, from where it stands) and a point added and taken off
+// again (site.point.delete) are seen in both, though the tile's own record is as it was. A point
+// 3 km off makes the server keep the site in many cells, and each page loads only the tiles in its
+// view. A thickness of zero is refused, in the server's words beside the fields; a new name is
+// kept. Delete site takes every tile away in both pages and her undo puts them back; a fresh load
+// draws the same contours; and the site is deleted so every plan ends as it began. Ben only
+// watches, so no claim of his is in her way.
 const stLevel = { level: 'ST-L', name: 'Site check', elevation: '60000 mm' };
 const stPlan = 'VP-st';
 const stLeaf = (name) => `#browser [data-act="stackview"]:has(span:text-is("${name}"))`;
-const stHeld = () => [...window.spare.elements.values()].find((p) => p.el.kind === 'site')?.el.id;
+const stHeld = () => [...window.spare.sites.entries()].find(([, held]) => held.record.name === 'Ground')?.[0];
+const stTilesOf = (page, site) =>
+  page.evaluate((id) => [...window.spare.elements.values()].filter((p) => p.el.kind === 'site.tile' && p.el.recipe.args.site === id).map((p) => p.el.id).sort(), site);
 const stGroup = (id) => `#pv-canvas g.element[data-id="${id}"]`;
 const stField = (key) => `#pv-side input[data-key="${key}"]`;
-// The contours the server filled the site with: their elevations in its order, the major ones, and
-// how many triangles the ground has.
+// The contours the server filled a tile with: their elevations in its order, the major ones, and
+// how many triangles its ground has.
 const stFilled = async (id) => {
   const filled = await asAnna(`filled/${id}`);
   const contours = filled.recipe?.args?.contours ?? [];
@@ -13879,7 +13886,7 @@ const stFilled = async (id) => {
     faces: filled.recipe?.args?.faces?.length,
   };
 };
-// Waits until a page draws the site's edge, and exactly the contours the server filled it with.
+// Waits until a page draws the tile's edge, and exactly the contours the server filled it with.
 const stAgrees = (page, id, want) =>
   page.waitForFunction(
     ([selector, all, major]) => {
@@ -13892,15 +13899,18 @@ const stAgrees = (page, id, want) =>
     },
     [stGroup(id), want.all, want.major],
   );
-const stPoint = (page, id, test) =>
-  page.waitForFunction(
-    ([site, source]) => {
-      const points = window.spare.elements.get(site)?.el.recipe.args.points;
-      // eslint-disable-next-line no-eval
-      return Boolean(points) && eval(source)(points);
+// The server's tiles of the site, by their kind.
+const stServerTiles = async (site) => Object.keys((await asAnna('kind/site.tile')).pieces).filter((id) => id.startsWith(`${site}.t.`));
+// The row of the selected tile's cell that holds the point at x, y (millimetres), once the palette lists it.
+const stRow = (x, y) =>
+  anna.waitForFunction(
+    ([px, py]) => {
+      const points = window.spare.sitePanel.points;
+      const k = points?.findIndex(([a, b]) => a === px * 6400 && b === py * 6400) ?? -1;
+      return k >= 0 && document.querySelector(`#pv-side input[data-key="site-point:${k}:elevation"]`) ? k : false;
     },
-    [id, test],
-  );
+    [x, y],
+  ).then((handle) => handle.jsonValue());
 const stType = async (key, value) => {
   await anna.locator(stField(key)).fill(value);
   await anna.locator(stField(key)).press('Enter');
@@ -13948,68 +13958,86 @@ await anna.waitForFunction(() => !document.activeElement?.closest('input,textare
 await anna.keyboard.press('Enter');
 await ben.waitForFunction(stHeld);
 const stId = await ben.evaluate(stHeld);
-const stFirst = await until(() => stFilled(stId), (got) => got.all.length > 0, 'the server fills the site with its contours');
-check(stFirst.major.length > 0, `the server fills the site with ${stFirst.all.length} contours, ${stFirst.major.length} of them major`);
-await stAgrees(anna, stId, stFirst);
-await stAgrees(ben, stId, stFirst);
-pass("Enter makes the site: both pages draw its edge and the server's contours, Ben's on another level's plan");
-check(
-  (await anna.evaluate((id) => window.spare.elements.get(id).el.recipe.args.points.map((p) => `${p.id}@${p.elevation}`).join(), stId)) ===
-    'p1@length:q0:0,p2@length:q0:0,p3@length:q0:0,p4@length:q0:0,p5@length:q0:19200000',
-  'the site holds the five points at the elevations typed, the middle 3 m up',
-);
+const [stTile] = await until(() => stServerTiles(stId), (got) => got.length === 1, 'the server keeps the site as one tile');
+const stFirst = await until(() => stFilled(stTile), (got) => got.all.length > 0, 'the server fills the tile with its contours');
+check(stFirst.major.length > 0, `the server fills the tile with ${stFirst.all.length} contours, ${stFirst.major.length} of them major`);
+await stAgrees(anna, stTile, stFirst);
+await stAgrees(ben, stTile, stFirst);
+pass("Enter makes the site: both pages draw its one tile's edge and the server's contours, Ben's on another level's plan");
 await shot(ben, 'ben-site');
 
 // Her undo takes the site away in both pages, and her redo puts it back.
 await anna.waitForFunction(() => window.spare.pending.length === 0 && window.spare.steps.undo?.cmd === 'site.create');
 await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
-for (const page of [anna, ben]) await page.waitForFunction((id) => !window.spare.elements.has(id), stId);
+for (const page of [anna, ben]) await page.waitForFunction((id) => !window.spare.elements.has(id), stTile);
 pass("Anna's undo takes the site away, in both pages");
 await anna.click('#qat [data-act="stackredo"]:not([aria-disabled="true"])');
-await stAgrees(anna, stId, stFirst);
-await stAgrees(ben, stId, stFirst);
+await stAgrees(anna, stTile, stFirst);
+await stAgrees(ben, stTile, stFirst);
 pass('her redo puts it back, with the same contours, in both pages');
 
-// She leaves the tool and picks the site by the middle of an edge.
+// She leaves the tool and picks the site by its ground, between the middle and a corner.
 await anna.keyboard.press('Escape');
 await anna.waitForFunction(() => S.tool === 'select');
-await clickModel(anna, stX, stY - 3000);
+await clickModel(anna, stX + 1200, stY + 2400);
 await anna.waitForSelector(stField('site-thickness'));
 check(
   Number(await anna.locator('#pv-side [data-site-triangles]').textContent()) === stFirst.faces,
-  `a click on its edge picks the site: Anna's palette shows the server's ${stFirst.faces} triangles`,
+  `a click on its ground picks the site: Anna's palette shows the server's ${stFirst.faces} triangles of its tile`,
 );
+await anna.waitForFunction(() => window.spare.sitePanel.points?.length === 5);
+pass("her palette lists the five points of the tile's cell");
 
 // A halved interval: both pages draw the server's new contours.
 await stType('site-interval', '500 mm');
-const stHalf = await until(() => stFilled(stId), (got) => got.all.length > stFirst.all.length, 'the server fills the site with the halved interval');
-await stAgrees(anna, stId, stHalf);
-await stAgrees(ben, stId, stHalf);
+const stHalf = await until(() => stFilled(stTile), (got) => got.all.length > stFirst.all.length, 'the server fills the tile with the halved interval');
+await stAgrees(anna, stTile, stHalf);
+await stAgrees(ben, stTile, stHalf);
 pass(`Anna halves the contour interval: both pages draw the server's ${stHalf.all.length} contours`);
 
-// The middle point lowered to 2 m: both pages hold it and draw the server's contours.
-await anna.waitForSelector(stField('site-point:p5:elevation'));
-await stType('site-point:p5:elevation', '2000 mm');
-for (const page of [anna, ben]) await stPoint(page, stId, '(points) => points.find((p) => p.id === "p5")?.elevation === "length:q0:12800000"');
-const stLow = await until(() => stFilled(stId), (got) => got.all.length < stHalf.all.length, 'the server fills the site with its lower middle');
-await stAgrees(anna, stId, stLow);
-await stAgrees(ben, stId, stLow);
-pass("Anna lowers the middle point to 2 m: both pages hold it, and draw the server's contours");
+// The middle point lowered to 2 m: the tile's record is as it was, and both pages draw the
+// server's contours.
+const stMiddle = await stRow(stX, stY);
+await stType(`site-point:${stMiddle}:elevation`, '2000 mm');
+const stLow = await until(() => stFilled(stTile), (got) => got.all.length < stHalf.all.length, 'the server fills the tile with its lower middle');
+await stAgrees(anna, stTile, stLow);
+await stAgrees(ben, stTile, stLow);
+await anna.waitForFunction(([px, py]) => window.spare.sitePanel.points?.some(([a, b, z]) => a === px * 6400 && b === py * 6400 && z === 2000 * 6400), [stX, stY]);
+pass("Anna lowers the middle point to 2 m: both pages draw the server's contours, and her palette holds it");
 
 // A point added in the palette's last row, and taken off again by its Delete.
 await anna.waitForSelector(stField('site-new:x'));
-check((await anna.locator(stField('site-new:id')).inputValue()) === 'p6', 'the new point row offers the next free ID, p6');
 await anna.locator(stField('site-new:x')).fill(`${stX + 1500} mm`);
 await anna.locator(stField('site-new:y')).fill(`${stY} mm`);
 await anna.locator(stField('site-new:elevation')).fill('1 m');
 await anna.click('#pv-side [data-act="stacksitepointadd"]');
-for (const page of [anna, ben]) await stPoint(page, stId, '(points) => points.some((p) => p.id === "p6" && p.elevation === "length:q0:6400000")');
-pass('Anna adds point p6 at 1 m from the palette, and both pages hold it');
-await anna.click('#pv-side [data-act="stacksitepointdelete"][data-a="p6"]');
-for (const page of [anna, ben]) await stPoint(page, stId, '(points) => points.length === 5');
-await stAgrees(anna, stId, stLow);
-await stAgrees(ben, stId, stLow);
-pass('her Delete on its row takes p6 off again: both pages hold five points and draw the contours as before');
+await anna.waitForFunction(() => window.spare.sitePanel.points?.length === 6);
+const stSix = await until(() => stFilled(stTile), (got) => got.faces > stLow.faces, 'the server fills the tile with the sixth point');
+await stAgrees(anna, stTile, stSix);
+await stAgrees(ben, stTile, stSix);
+pass('Anna adds a point at 1 m from the palette: both pages draw the ground through it');
+const stAdded = await stRow(stX + 1500, stY);
+await anna.click(`#pv-side [data-act="stacksitepointdelete"][data-a="${stAdded}"]`);
+await anna.waitForFunction(() => window.spare.sitePanel.points?.length === 5);
+await stAgrees(anna, stTile, stLow);
+await stAgrees(ben, stTile, stLow);
+pass('her Delete on its row takes it off again: both pages draw the contours as before');
+
+// A point 3 km off: the server keeps the site in many cells, and each page loads only the tiles
+// in its view, the first drawn as the server fills it now.
+await anna.evaluate(([site, x, y]) => window.spare.edit('site.point', { element: site, x: `${x} mm`, y: `${y} mm`, elevation: '0' }), [stId, stX + 3000000, stY]);
+const stMany = await until(() => stServerTiles(stId), (got) => got.length > 50, 'the server keeps the site in many cells');
+const stFar = await until(() => stFilled(stTile), (got) => got.all.join() !== stLow.all.join() || got.faces !== stLow.faces, 'the server fills the first tile again');
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  await stAgrees(page, stTile, stFar);
+  const held = await stTilesOf(page, stId);
+  check(held.length > 0 && held.length <= 9 && held.every((id) => stMany.includes(id)), `${name}'s page holds ${held.length} of the site's ${stMany.length} tiles, those in its view`);
+}
+await anna.evaluate(([site, x, y]) => window.spare.edit('site.point.delete', { element: site, x: `${x} mm`, y: `${y} mm` }), [stId, stX + 3000000, stY]);
+await until(() => stServerTiles(stId), (got) => got.length === 1, 'the server keeps the site in one cell again');
+await stAgrees(anna, stTile, stLow);
+await stAgrees(ben, stTile, stLow);
+pass('the point taken off again, the site is one tile in both pages, drawn as before');
 
 // A thickness of zero is refused, in the server's words beside the fields, and nothing changes.
 await stType('site-thickness', '0');
@@ -14017,28 +14045,28 @@ await anna.waitForSelector(`#pv-side [data-problem="site:${stId}"]`);
 const stRefused = await anna.locator(`#pv-side [data-problem="site:${stId}"]`).textContent();
 check(stRefused === "Ground: a site's thickness is above zero and at most 1000000 mm", `a thickness of zero is refused in the server's words: "${stRefused}"`);
 check(
-  (await anna.evaluate((id) => window.spare.elements.get(id).el.recipe.args.thickness, stId)) === 'length:q0:6400000',
+  (await anna.evaluate((id) => window.spare.sites.get(id).record.recipe.args.thickness, stId)) === 'length:q0:6400000',
   'and the site keeps its thickness of 1 m',
 );
 
 // A new name is kept.
 await stType('site-name', 'Lot 7');
-for (const page of [anna, ben]) await page.waitForFunction((id) => window.spare.elements.get(id)?.el.name === 'Lot 7', stId);
+for (const page of [anna, ben]) await page.waitForFunction((id) => window.spare.sites.get(id)?.record.name === 'Lot 7', stId);
 pass('Anna renames the site, and both pages hold the new name');
 
-// Delete takes it away in both pages, and her undo puts it back.
-await anna.click('#pv-side [data-act="stackdelete"][data-key="site-delete"]');
-for (const page of [anna, ben]) await page.waitForFunction((id) => !window.spare.elements.has(id), stId);
-pass("Anna's Delete takes the site away, in both pages");
-await anna.waitForFunction(() => window.spare.pending.length === 0 && window.spare.steps.undo?.cmd === 'element.delete');
+// Delete site takes it away in both pages, and her undo puts it back.
+await anna.click('#pv-side [data-act="stacksitedelete"][data-key="site-delete"]');
+for (const page of [anna, ben]) await page.waitForFunction((id) => !window.spare.elements.has(id) && !window.spare.sites.has(id.split('.t.')[0]), stTile);
+pass("Anna's Delete site takes the site away, in both pages");
+await anna.waitForFunction(() => window.spare.pending.length === 0 && window.spare.steps.undo?.cmd === 'site.delete');
 await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
-await stAgrees(anna, stId, stLow);
-await stAgrees(ben, stId, stLow);
+await stAgrees(anna, stTile, stLow);
+await stAgrees(ben, stTile, stLow);
 pass('her undo puts it back, with the same contours, in both pages');
 
 // A fresh load, on the plan it opens on, draws the same contours.
 const stFresh = await signIn('anna');
-await stAgrees(stFresh, stId, stLow);
+await stAgrees(stFresh, stTile, stLow);
 pass('a fresh load draws the site with the same contours, on the plan it opens on');
 await stFresh.context().close();
 await ben.waitForTimeout(1500);
@@ -14049,7 +14077,7 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
 }
 
 // Every plan ends as it began.
-await anna.evaluate((id) => window.spare.edit('element.delete', { element: id }), stId);
-for (const page of [anna, ben]) await page.waitForFunction((id) => !window.spare.elements.has(id), stId);
+await anna.evaluate((id) => window.spare.edit('site.delete', { element: id }), stId);
+for (const page of [anna, ben]) await page.waitForFunction((id) => !window.spare.elements.has(id), stTile);
 await browser.close();
 console.log('\nThe browser checks passed.');
