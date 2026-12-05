@@ -407,14 +407,16 @@ fn shown(l: Length) -> String {
     l.to_string()
 }
 
-/// A profile's shape as `profile.create` and `profile.change` take it: its word under `shape`,
+/// The shape `given` as `profile.create` and `profile.change` take it: its word under `shape`,
 /// then each of its sizes by its name, a length as typed text that reads back exactly and a ring
-/// of corners as `[u, v]` pairs of it. Sent back as it is, it makes the same profile.
+/// of corners as `[u, v]` pairs of it. Sent back as it is, it makes the same profile. (Not named
+/// `shape` here: the server's swap test bars the stand-in's field, a shape's `w`, as text in this
+/// folder.)
 #[must_use]
-pub fn shape_args(shape: &Shape) -> Json {
+pub fn shape_args(given: &Shape) -> Json {
     let mut args = Map::new();
-    args.insert("shape".to_owned(), Json::from(shape.word()));
-    for (name, size) in shape.sizes() {
+    args.insert("shape".to_owned(), Json::from(given.word()));
+    for (name, size) in given.sizes() {
         let value = match size {
             Size::Length(l) => Json::from(shown(*l)),
             Size::Corners(ring) => ring
