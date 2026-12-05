@@ -7,7 +7,7 @@
 //! which administrators manage accounts and a person changes their own password, and the
 //! operator's `account` command, which makes the first administrator when the server is installed.
 //! The rules are the kit's (`kit_accounts::password`): only a hash of a password is kept, tries
-//! are rationed per computer, per computer at each address and per address ([`client_of`] says
+//! are rationed per computer, per computer at each address and per address (`client_of` says
 //! which computer, through the shipped layout's own proxy too), one answer for a wrong password
 //! and an unknown address. Who may manage accounts is Cedar's `directory.edit`: the
 //! administrators, a role given and taken through the directory's log (`person.admin`). Every
@@ -63,7 +63,7 @@ pub enum Role {
 const LARGEST_ASK: usize = 8 * 1024;
 
 /// This part's routes. Each refuses a request another site's page sent, and one bigger than
-/// [`LARGEST_ASK`], unread.
+/// `LARGEST_ASK`, unread.
 pub fn routes(app: &Shared) -> Router<Shared> {
     Router::new()
         .route("/auth/password", post(sign_in))

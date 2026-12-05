@@ -4,7 +4,7 @@
 //! with junction capacities, the TAG stability rule and MSA capacity damping, signal
 //! optimisation, class and development flows, select-link tracking and the result object.
 //! Port of engine.js, "assignment": [`assign`] runs one scenario in one period and gives the
-//! [`Res`](crate::results::Res) the prototype's `Engine.assign` gives.
+//! [`Res`] the prototype's `Engine.assign` gives.
 //!
 //! The prototype's `assign` is async only to let the page draw between iterations; this one is
 //! synchronous and reports progress through a callback instead. Floating-point sums are made in

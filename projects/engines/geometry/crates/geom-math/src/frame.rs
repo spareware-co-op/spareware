@@ -743,7 +743,7 @@ impl FrameRecord {
     /// `k_d·R⁻¹(ΔO_E`, `ΔO_N)/k_n` horizontally, that is
     /// (`k_d·(c·ΔO_E` + `s·ΔO_N`), `k_d·(−s·ΔO_E` + `c·ΔO_N`)) / (`k_n·r`), and `ΔO_H` vertically (heights are
     /// never rotated or scaled). `c·ΔO_E` + `s·ΔO_N` is below 2^102 in `i128`; its product by
-    /// `k_d` < 2^64 is below 2^166, formed exactly as a [`Big`], and divided by `k_n·r` < 2^96 by
+    /// `k_d` < 2^64 is below 2^166, formed exactly as a `Big`, and divided by `k_n·r` < 2^96 by
     /// long division: a remainder means the frames are not on a shared lattice, whatever the
     /// quotient's size, and only then is the quotient's range checked.
     ///

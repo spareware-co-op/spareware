@@ -118,7 +118,7 @@ impl Jx for V {
     }
 }
 
-/// Anything that becomes a JSON value in an object built with [`jobj!`].
+/// Anything that becomes a JSON value in an object built with `jobj!`.
 pub trait ToV {
     /// The value as JSON.
     fn to_v(self) -> V;

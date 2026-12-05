@@ -19,7 +19,7 @@
 //!   [`Ssi::to_grid`].
 //! - **Constraints kept.** Every constraint is a chain of edges of the result. A point exactly on a
 //!   constraint splits it there; collinear constraints that overlap share their pieces.
-//! - **Crossings gone before the first circle test.** After [`commit_crossings`] no two constraints
+//! - **Crossings gone before the first circle test.** After `commit_crossings` no two constraints
 //!   cross in their interiors. A rounded crossing bends its two constraints a little, which can
 //!   make a new crossing with a third; that one is committed in the next round, and rounds go on
 //!   until none is left. Each round works on the whole set in rank order, so the result does not
@@ -120,7 +120,7 @@ pub enum CdtError {
         /// Its index.
         index: u32,
     },
-    /// Crossings did not settle within [`ROUNDS`] rounds.
+    /// Crossings did not settle within `ROUNDS` rounds.
     Crossings,
     /// More vertices or triangles than a 32-bit index reaches.
     Full,

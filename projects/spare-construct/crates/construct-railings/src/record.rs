@@ -95,7 +95,7 @@ pub fn laid_out(
 /// The recipe the builders take, as the module header says.
 ///
 /// # Errors
-/// As [`laid_out`] and [`crate::shape`].
+/// As [`laid_out`] and [`fn@crate::shape`].
 pub fn filled(recipe: &Recipe, host: Option<StairHost<'_>>) -> Result<Recipe, RailingError> {
     let (railing, layout) = laid_out(recipe, host)?;
     let pieces: Vec<Json> = shape(railing.kind(), &layout)?

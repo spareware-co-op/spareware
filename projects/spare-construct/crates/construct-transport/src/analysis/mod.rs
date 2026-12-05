@@ -2,7 +2,7 @@
 //!
 //! The extent of effects test (AT ITA 4.2.1.1, with the Future Connect classes it reads),
 //! difference plots, without and with development per junction, the gateway distribution of
-//! development traffic, the MSM consistency check and the sensitivity pack ([`sensitivity`]).
+//! development traffic, the MSM consistency check and the sensitivity pack ([`mod@sensitivity`]).
 //! Port of engine.js, "extent of effects and difference plots", devDistribution, "sensitivity
 //! pack" and "MSM consistency".
 //!
@@ -830,7 +830,7 @@ pub struct DevPeriod {
     pub internal_pct: Option<f64>,
 }
 
-/// One gateway's share of development traffic: id, name, veh/h by period, then "<period>in" and "<period>out" (%).
+/// One gateway's share of development traffic: id, name, veh/h by period, then `<period>in` and `<period>out` (%).
 #[derive(Clone, Debug, PartialEq)]
 pub struct DevRow {
     /// Gateway id.

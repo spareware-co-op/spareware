@@ -19,7 +19,7 @@
 //!
 //! Method: chapter 28.13's canonical output
 //! (`projects/engines/geometry/architecture/28-testing.md`), hashed with SHA-256 (FIPS 180-4) as
-//! every golden is, through [`crate::golden::sha256`].
+//! every golden is, through [`fn@crate::golden::sha256`].
 //!
 //! Cost: linear in the outcome; one encoding and one hash.
 

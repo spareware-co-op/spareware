@@ -14,8 +14,8 @@
 //! executor. Each is measured as chapter 28.14 sets benchmarks out,
 //! `projects/engines/geometry/architecture/28-testing.md`.
 //!
-//! Cost: about a hundred draws of [`SplitMix64`] per input, once per batch, outside every measured
-//! run.
+//! Cost: about a hundred draws of [`SplitMix64`](crate::rng::SplitMix64) per input, once per batch,
+//! outside every measured run.
 
 use geom_bool::broad::point_entries;
 use geom_bool::carrier::PointGeom;
