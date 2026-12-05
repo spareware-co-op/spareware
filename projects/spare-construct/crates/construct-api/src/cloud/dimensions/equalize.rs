@@ -94,8 +94,8 @@ fn moved_line(record: &Element, by: [i64; 2]) -> Result<Element, String> {
 
 /// The old box wall's placement moved by `by`: whole millimetres only.
 fn moved_box(record: &Element, by: [i64; 2]) -> Result<Element, String> {
-    let whole = |steps: i64| (steps.rem_euclid(6_400) == 0).then(|| steps.div_euclid(6_400));
-    let (Some(dx), Some(dy)) = (whole(by[0]), whole(by[1])) else {
+    let whole = |steps: i64| steps.rem_euclid(6_400) == 0;
+    if !(whole(by[0]) && whole(by[1])) {
         return Err(format!(
             "it is a box wall, which moves by whole millimetres only, and it would have to move by \
              {} and {} across and up",
@@ -104,15 +104,10 @@ fn moved_box(record: &Element, by: [i64; 2]) -> Result<Element, String> {
         ));
     };
     let mut after = record.clone();
-    let place = |c: i64, d: i64| {
-        c.checked_add(d)
-            .ok_or_else(|| "it would move beyond the kernel's grid".to_owned())
-    };
-    after.placement = Placement {
-        x: place(record.placement.x, dx)?,
-        y: place(record.placement.y, dy)?,
-        z: record.placement.z,
-    };
+    after.placement = record
+        .placement
+        .moved([by[0], by[1], 0])
+        .ok_or_else(|| "it would move beyond the kernel's grid".to_owned())?;
     Ok(after)
 }
 

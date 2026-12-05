@@ -500,7 +500,7 @@ fn straight_outline(wall: &Element) -> Option<WallPlan> {
     } else {
         (long, across)
     };
-    let (x, y) = (mm(wall.placement.x)?, mm(wall.placement.y)?);
+    let (x, y) = (wall.placement.x()?, wall.placement.y()?);
     let (x1, y1) = (x.checked_add(w)?, y.checked_add(d)?);
     Some(WallPlan {
         corners: vec![[x, y], [x1, y], [x1, y1], [x, y1]],
@@ -569,7 +569,7 @@ async fn layered_recipe_kept<R: Reader>(
 
 /// `corners` of an element's frame moved by its placement into the model's plan.
 fn moved(corners: &[[i64; 2]], placement: &Placement) -> Option<Vec<[i64; 2]>> {
-    let (dx, dy) = (mm(placement.x)?, mm(placement.y)?);
+    let (dx, dy) = (placement.x()?, placement.y()?);
     corners
         .iter()
         .map(|&[x, y]| Some([x.checked_add(dx)?, y.checked_add(dy)?]))
@@ -2106,11 +2106,7 @@ mod tests {
         // Its faces 500 steps either side: (4, -3) / 5 to the right of (3, 4).
         let strip = [[400, -300], [30_400, 39_700], [29_600, 40_300], [-400, 300]];
         let mitred = [[100, -700], [30_400, 39_700], [29_600, 40_300], [-100, 700]];
-        let placement = Placement {
-            x: 1000,
-            y: -2000,
-            z: 0,
-        };
+        let placement = Placement::from_mm(1000, -2000, 0);
         let moved = |corners: &[[i64; 2]]| -> Vec<[i64; 2]> {
             corners
                 .iter()

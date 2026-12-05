@@ -611,9 +611,9 @@ async fn a_floor_s_openings_and_the_shafts_through_it_are_holes_in_its_top() {
         .await
         .unwrap();
 
-    let at = stack.record("F-1").await.placement;
+    let [x, y, z] = stack.record("F-1").await.placement.whole_mm().unwrap();
     let moved = json!({ "element": "F-1",
-        "placement": { "x": at.x + 1000, "y": at.y, "z": at.z } });
+        "placement": { "x": x + 1000, "y": y, "z": z } });
     stack.edit("element.move", moved).await.unwrap();
     assert_eq!(stack.text("V-1", "SE-1").await, one("+2700 mm"));
     assert_eq!(
@@ -644,9 +644,9 @@ async fn a_spot_reads_its_host_where_its_placement_lifts_it() {
         .await
         .unwrap();
     assert_eq!(stack.text("V-1", "SE-1").await, one("+2700 mm"));
-    let at = stack.record("F-1").await.placement;
+    let [x, y, z] = stack.record("F-1").await.placement.whole_mm().unwrap();
     let lifted = json!({ "element": "F-1",
-        "placement": { "x": at.x, "y": at.y, "z": at.z + 300 } });
+        "placement": { "x": x, "y": y, "z": z + 300 } });
     stack.edit("element.move", lifted).await.unwrap();
     assert_eq!(stack.text("V-1", "SE-1").await, one("+3000 mm"));
     // The section along y = -1 m looks along +y: 1 m across it, the floor's edge is at (1 m, 0).
@@ -660,7 +660,7 @@ async fn a_spot_reads_its_host_where_its_placement_lifts_it() {
     let cut = stack.spot("V-s", "SE-s").await;
     assert_eq!(cut.place.unwrap().y, stored(mm(3000)));
     assert_eq!(cut.text, one("+3000 mm"));
-    let down = json!({ "element": "F-1", "placement": { "x": at.x, "y": at.y, "z": at.z } });
+    let down = json!({ "element": "F-1", "placement": { "x": x, "y": y, "z": z } });
     stack.edit("element.move", down).await.unwrap();
     assert_eq!(stack.text("V-1", "SE-1").await, one("+2700 mm"));
 }

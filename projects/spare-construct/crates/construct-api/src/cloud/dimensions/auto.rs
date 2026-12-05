@@ -403,7 +403,7 @@ async fn lines_of<T: Txn>(
     record: &Element,
     shape: WallShape,
 ) -> Result<Vec<Line>, StoreError> {
-    let (Ok(px), Ok(py)) = (steps_of(record.placement.x), steps_of(record.placement.y)) else {
+    let (Some(px), Some(py)) = (record.placement.x(), record.placement.y()) else {
         return Ok(Vec::new());
     };
     let placed = |[x, y]: [i64; 2]| -> Option<[Length; 2]> {

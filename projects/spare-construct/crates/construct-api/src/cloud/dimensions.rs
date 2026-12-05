@@ -533,7 +533,11 @@ async fn filled<R: Reader>(
 
 /// The wall a record is, if it is one: a layered wall, or the old box wall.
 fn wall_of(record: &Element, recipe: &Recipe) -> Result<Option<WallFrame>, Missing> {
-    let frame = [steps_of(record.placement.x)?, steps_of(record.placement.y)?];
+    let far = || Missing::unreadable("its placement is too far from the origin");
+    let frame = [
+        record.placement.x().ok_or_else(far)?,
+        record.placement.y().ok_or_else(far)?,
+    ];
     if wall_plan::is_layered(recipe) {
         let wall = Layered::of(recipe).map_err(|e| Missing::unreadable(&e.message))?;
         let (exterior, interior) = wall.outer();

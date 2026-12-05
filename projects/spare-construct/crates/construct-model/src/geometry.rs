@@ -299,7 +299,7 @@ mod tests {
     fn a_builder_that_cuts_nothing_builds_the_host_alone() {
         let wall = Recipe::construct("wall.straight", BTreeMap::new());
         let door = Recipe::construct("door.single", BTreeMap::new());
-        let at = Placement { x: 1, y: 2, z: 3 };
+        let at = Placement::from_mm(1, 2, 3);
         let hosted = [Hosted {
             key: "D-1",
             recipe: &door,

@@ -289,7 +289,7 @@ async fn an_opening_in_a_wall_is_made_changed_and_deleted() {
     assert_eq!(opening.references[0].element.as_str(), "W-1");
     assert_eq!(opening.references[0].signature.as_deref(), Some("exterior"));
     // On the wall's line (y 2000 less nothing: it is as thick as its wall), 1 m along from x 1000.
-    assert_eq!(opening.placement.x, 2000);
+    assert_eq!(opening.placement.whole_mm().unwrap()[0], 2000);
     stack.builds("W-1").await.unwrap();
     stack.builds("O-1").await.unwrap();
 

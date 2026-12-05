@@ -10,6 +10,7 @@ import {
   ARC, LAYERED, alongOn, around, followTheLevel, hostOf, outlineOf, partsOf, placementOf, storedMm,
 } from './shapes.js';
 import { edit } from './channel.js';
+import { storedPlacement, typedMm } from './placement.js';
 import { parametersTable, paramsFor, typeCell } from './parameters.js';
 
 // --- The plan viewport ---
@@ -263,8 +264,8 @@ const recipe = (op, args) => ({ owner: 'construct', schema: 1, op, op_version: 1
 /** An element dragged to where its record now says: a family that stands is moved by its own command. */
 function sendMove(piece) {
   const { id, placement } = piece.el;
-  if (late.isStanding(piece.el)) edit('family.move', { element: id, x: `${placement.x} mm`, y: `${placement.y} mm` });
-  else edit('element.move', { element: id, placement });
+  if (late.isStanding(piece.el)) edit('family.move', { element: id, x: typedMm(placement.x), y: typedMm(placement.y) });
+  else edit('element.move', { element: id, placement: storedPlacement(placement) });
 }
 
 function watchThePlan() {

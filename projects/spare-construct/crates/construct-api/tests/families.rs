@@ -314,10 +314,7 @@ async fn a_window_is_placed_on_a_wall_with_its_familys_category() {
     assert_eq!(window.references[0].kind, "face");
     assert_eq!(window.references[0].signature.as_deref(), Some("exterior"));
     // on the centre plane of the wall (y 2000), 1200 along from x 1000
-    assert_eq!(
-        [window.placement.x, window.placement.y, window.placement.z],
-        [2200, 2000, 0]
-    );
+    assert_eq!(window.placement.whole_mm().unwrap(), [2200, 2000, 0]);
     assert_eq!(
         stack.cuts("W-1").await,
         [("F-1".to_owned(), [2200, 2000, 0], 2)]
@@ -391,7 +388,7 @@ async fn a_family_is_moved_flipped_and_refused_past_the_walls_end() {
         .unwrap();
     let (_, moved) = stack.record("F-1").await.unwrap();
     assert_eq!(moved.props["@host.along"], "length:q0:12800000");
-    assert_eq!(moved.placement.x, 3000);
+    assert_eq!(moved.placement.whole_mm().unwrap()[0], 3000);
     let refused = stack
         .edit(
             "family.move",
@@ -444,7 +441,7 @@ async fn a_family_is_moved_flipped_and_refused_past_the_walls_end() {
         .unwrap();
     let (_, other) = stack.record("F-1").await.unwrap();
     assert_eq!(other.references[0].element.as_str(), "W-2");
-    assert_eq!(other.placement.y, 6000);
+    assert_eq!(other.placement.whole_mm().unwrap()[1], 6000);
     let nowhere = stack
         .edit("family.move", json!({ "element": "F-1" }))
         .await
@@ -1384,10 +1381,7 @@ async fn a_desk_stands_on_a_level_and_is_moved_turned_retyped_and_deleted_with_u
     assert_eq!(desk.kind, "family");
     assert_eq!(desk.props["@category"], "1700");
     assert_eq!(desk.props["@place.turn"], "angle:810000000");
-    assert_eq!(
-        [desk.placement.x, desk.placement.y, desk.placement.z],
-        [2000, 3000, 0]
-    );
+    assert_eq!(desk.placement.whole_mm().unwrap(), [2000, 3000, 0]);
     assert!(desk.references.is_empty(), "a desk is hosted on nothing");
     assert_eq!(desk.recipe.args["type"], "d1500x750");
     let tie = construct_levels::base_of(&desk).unwrap().unwrap();
@@ -1405,7 +1399,7 @@ async fn a_desk_stands_on_a_level_and_is_moved_turned_retyped_and_deleted_with_u
         .await
         .unwrap();
     let (_, moved) = stack.record("D-1").await.unwrap();
-    assert_eq!([moved.placement.x, moved.placement.y], [2500, 3000]);
+    assert_eq!(moved.placement.whole_mm().unwrap()[..2], [2500, 3000]);
     let tie = construct_levels::base_of(&moved).unwrap().unwrap();
     assert_eq!(tie.offset, construct_levels::Length::from_mm(100));
     stack
@@ -1413,7 +1407,7 @@ async fn a_desk_stands_on_a_level_and_is_moved_turned_retyped_and_deleted_with_u
         .await
         .unwrap();
     let (_, moved) = stack.record("D-1").await.unwrap();
-    assert_eq!([moved.placement.x, moved.placement.y], [2500, 3500]);
+    assert_eq!(moved.placement.whole_mm().unwrap()[..2], [2500, 3500]);
     assert_eq!(
         construct_levels::base_of(&moved).unwrap().unwrap().offset,
         construct_levels::Length::from_mm(100)
@@ -1657,10 +1651,16 @@ async fn casework_and_a_basin_hang_on_a_walls_face() {
     // On the wall's faces: along the line from its start, across it a half thickness each way.
     // The partition is 115 mm thick, its line in the middle: each face 57.5 mm off it, to the
     // nearest millimetre as a placement holds it.
-    assert_eq!(cabinet.placement.y, 1943);
-    assert_eq!(basin.placement.y, 2058);
-    let half = 2000 - cabinet.placement.y;
-    assert_eq!([cabinet.placement.x, basin.placement.x], [2000, 4000]);
+    assert_eq!(cabinet.placement.whole_mm().unwrap()[1], 1943);
+    assert_eq!(basin.placement.whole_mm().unwrap()[1], 2058);
+    let half = 2000 - cabinet.placement.whole_mm().unwrap()[1];
+    assert_eq!(
+        [
+            cabinet.placement.whole_mm().unwrap()[0],
+            basin.placement.whole_mm().unwrap()[0]
+        ],
+        [2000, 4000]
+    );
     let mut cuts = stack.cuts("W-1").await;
     cuts.sort();
     // The exterior one is turned half a turn, the interior one not turned: each faces out.
@@ -1675,13 +1675,23 @@ async fn casework_and_a_basin_hang_on_a_walls_face() {
         .edit("family.move", json!({ "element": "C-1", "along": "2 m" }))
         .await
         .unwrap();
-    assert_eq!(stack.record("C-1").await.unwrap().1.placement.x, 3000);
+    assert_eq!(
+        stack
+            .record("C-1")
+            .await
+            .unwrap()
+            .1
+            .placement
+            .whole_mm()
+            .unwrap()[0],
+        3000
+    );
     stack
         .edit("family.flip", json!({ "element": "C-1" }))
         .await
         .unwrap();
     let (_, flipped) = stack.record("C-1").await.unwrap();
-    assert_eq!(flipped.placement.y, 2058);
+    assert_eq!(flipped.placement.whole_mm().unwrap()[1], 2058);
     assert_eq!(half, 57);
     stack
         .edit("family.retype", json!({ "element": "C-1", "type": "w900" }))

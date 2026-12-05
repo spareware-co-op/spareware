@@ -465,10 +465,7 @@ async fn a_wall_is_drawn_between_two_points_of_a_chosen_type() {
     let wall = stack.record("W-1").await.unwrap();
     assert_eq!(wall.kind, "wall");
     assert_eq!(wall.level, 0);
-    assert_eq!(
-        [wall.placement.x, wall.placement.y, wall.placement.z],
-        [0, 0, 0]
-    );
+    assert_eq!(wall.placement.whole_mm().unwrap(), [0, 0, 0]);
     assert_eq!(wall.recipe.op, "wall.layered");
     assert_eq!(
         serde_json::to_value(&wall.recipe.args).unwrap(),

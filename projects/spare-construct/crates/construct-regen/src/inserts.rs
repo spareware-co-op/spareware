@@ -71,11 +71,6 @@ fn who_of(element: &Element, recipe: &Recipe, noun: &str) -> String {
     format!("{word} {}", element.id)
 }
 
-/// The model's grid steps of a placement's whole millimetres, if they fit.
-fn steps_of(mm: i64) -> Option<i64> {
-    Length::checked_from_mm(mm).map(Length::steps)
-}
-
 /// The edition a document records, from its model row.
 async fn edition_of<R: Reader>(
     reader: &mut R,
@@ -287,10 +282,10 @@ fn on_wall_seated(
         let Some((_, recipe, _, element)) = seated.iter().find(|(k, ..)| *k == key) else {
             continue;
         };
-        let origin = [wall.placement.x, wall.placement.y]
+        let origin = [wall.placement.x(), wall.placement.y()]
             .get(axis)
             .copied()
-            .and_then(steps_of);
+            .flatten();
         let (Some(origin), Ok(id)) = (origin, Id::parse(&key)) else {
             continue;
         };

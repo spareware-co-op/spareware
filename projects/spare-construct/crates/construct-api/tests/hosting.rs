@@ -315,10 +315,7 @@ async fn a_door_is_placed_on_a_face_and_its_wall_is_built_with_it() {
     assert_eq!(door.props["@host.along"], "length:q0:7680000");
     assert_eq!(door.props["@host.up"], "length:q0:0");
     assert!(door.props.contains_key("@category"));
-    assert_eq!(
-        [door.placement.x, door.placement.y, door.placement.z],
-        [2200, 2000, 0]
-    );
+    assert_eq!(door.placement.whole_mm().unwrap(), [2200, 2000, 0]);
     assert_eq!(
         stack.cuts("W-1").await,
         [("D-1".to_owned(), [1200, 0, 0], 900)]
@@ -340,10 +337,7 @@ async fn a_door_is_placed_on_a_face_and_its_wall_is_built_with_it() {
     stack.edit("hosted.place", raised).await.unwrap();
     let (_, hatch) = stack.record("D-3").await.unwrap();
     assert_eq!(hatch.name, "Hatch");
-    assert_eq!(
-        [hatch.placement.x, hatch.placement.y, hatch.placement.z],
-        [1300, 2000, 200]
-    );
+    assert_eq!(hatch.placement.whole_mm().unwrap(), [1300, 2000, 200]);
     assert_eq!(
         stack.cuts("W-1").await[2],
         ("D-3".to_owned(), [300, 0, 200], 400)
@@ -390,7 +384,7 @@ async fn a_door_moves_with_its_wall_and_its_wall_is_built_again_when_it_changes(
     let (_, now) = stack.record("D-1").await.unwrap();
     assert_eq!(now.props["@host.along"], "length:q0:25600000");
     assert_eq!(now.props["@host.up"], door.props["@host.up"], "kept");
-    assert_eq!(now.placement.x, 15_000);
+    assert_eq!(now.placement.whole_mm().unwrap()[0], 15_000);
     assert_eq!(
         stack.cuts("W-1").await[0],
         ("D-1".to_owned(), [4000, 0, 0], 900)
@@ -741,10 +735,7 @@ async fn a_door_is_placed_on_a_layered_wall() {
         .await
         .unwrap();
     let (_, door) = stack.record("D-1").await.unwrap();
-    assert_eq!(
-        [door.placement.x, door.placement.y, door.placement.z],
-        [2200, 1943, 0]
-    );
+    assert_eq!(door.placement.whole_mm().unwrap(), [2200, 1943, 0]);
     assert_eq!(
         stack.cuts("W-1").await,
         [("D-1".to_owned(), [2200, 1943, 0], 900)]
@@ -845,10 +836,7 @@ async fn doors_windows_and_openings_are_placed_on_walls_at_any_angle() {
         let (_, door) = stack.record("D-1").await.unwrap();
         assert_eq!(door.props["@host.along"], "length:q0:1920000");
         if exact {
-            assert_eq!(
-                [door.placement.x, door.placement.y, door.placement.z],
-                [1226, 2206, 0]
-            );
+            assert_eq!(door.placement.whole_mm().unwrap(), [1226, 2206, 0]);
         }
         let refused = stack
             .edit("hosted.place", place("D-2", "W-1", "exterior", "5100 mm"))

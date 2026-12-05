@@ -16,7 +16,7 @@ pub const VIEW_KEY: &str = "@detail.view";
 /// The record's category, in its one spelling.
 pub const CATEGORY_KEY: &str = "@category";
 
-const NO_PLACEMENT: Placement = Placement { x: 0, y: 0, z: 0 };
+const NO_PLACEMENT: Placement = Placement::ORIGIN;
 
 /// The properties being written for one record.
 pub(crate) struct Props(pub(crate) BTreeMap<String, String>);

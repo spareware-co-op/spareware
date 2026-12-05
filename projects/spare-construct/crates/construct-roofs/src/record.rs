@@ -243,7 +243,7 @@ pub fn roof_record(
         kind: ROOF_KIND.to_owned(),
         name: name.to_owned(),
         level: 0,
-        placement: Placement { x: 0, y: 0, z: 0 },
+        placement: Placement::ORIGIN,
         recipe: roof_recipe(roof),
         props,
         references: Vec::new(),

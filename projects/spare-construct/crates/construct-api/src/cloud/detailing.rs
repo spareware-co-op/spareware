@@ -830,12 +830,11 @@ fn corner_steps(x: i64, y: i64, shift: [i64; 2]) -> Option<[i64; 2]> {
 
 /// The shift a record's placement gives its frame, in steps.
 fn shift_of(record: &Element) -> Result<[i64; 2], String> {
-    let steps = |mm: i64| {
-        Length::checked_from_mm(mm)
-            .map(Length::steps)
-            .ok_or_else(|| "its placement is too far from the origin".to_owned())
-    };
-    Ok([steps(record.placement.x)?, steps(record.placement.y)?])
+    let far = || "its placement is too far from the origin".to_owned();
+    Ok([
+        record.placement.x().ok_or_else(far)?,
+        record.placement.y().ok_or_else(far)?,
+    ])
 }
 
 /// A sloped floor's top face: the height `z` at `tail` and how it rises along `head - tail`, in plan

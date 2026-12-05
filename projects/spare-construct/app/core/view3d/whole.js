@@ -38,7 +38,9 @@
 // piece the store takes (or null for one that is not drawn); `kindOf(id)` may say an element's kind
 // where the server's row does not (a refresh), and `changed()` says that something arrived.
 //
-// Depends on: nothing of the page. The routes are core/view3d's server side (server/src/scene_*.rs).
+// Depends on: nothing of the page but placement.js (a stored placement's two spellings). The routes are core/view3d's server side (server/src/scene_*.rs).
+
+import { placementMm } from '../placement.js';
 
 const MOST_CELLS = 256; // what the server's cells route takes at once (server/src/scene_cells.rs)
 const AT_ONCE = 6; // requests in flight
@@ -59,7 +61,7 @@ const STALE_ROUNDS = 2; // times the elements whose display hash went stale are 
  */
 export function pieceFor(entry, mm) {
   const height = entry.elevation ? mm(entry.elevation) : 0;
-  const { x, y, z } = entry.placement;
+  const { x, y, z } = placementMm(entry.placement);
   return {
     el: { id: entry.id, kind: entry.kind, placement: { x, y, z: z + height } },
     shape: { body: entry.body, bounds: entry.bounds, displays: [entry.display] },
@@ -302,8 +304,10 @@ export function createWhole({
     return displays.get(hash);
   }
 
-  const signature = (entry) =>
-    `${entry.body}|${entry.displayId}|${entry.placement.x},${entry.placement.y},${entry.placement.z}|${entry.elevation ?? ''}|${entry.kind}`;
+  const signature = (entry) => {
+    const { x, y, z } = placementMm(entry.placement);
+    return `${entry.body}|${entry.displayId}|${x},${y},${z}|${entry.elevation ?? ''}|${entry.kind}`;
+  };
 
   /** Whether the piece held for a listed element is already what the server lists now. */
   const held = (listed, ref) =>

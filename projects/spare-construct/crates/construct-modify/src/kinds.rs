@@ -33,7 +33,7 @@ use crate::error::ModifyError;
 use crate::exact::{Motion, Steps};
 use construct_families::{Key, ParameterValue, Recipe as FamilyRecipe};
 use construct_grids::{Grid, PlaneShape, Point as GridPoint, ReferencePlane, Shape};
-use construct_model::element::{Element, Placement};
+use construct_model::element::Element;
 use construct_params::{Angle, Holder, Kind as ParamKind, Length, Value};
 use construct_regen::families::{self, Instance};
 use construct_regen::hosting::{self, Hosting};
@@ -224,12 +224,10 @@ pub(crate) fn what(record: &Element) -> Result<What, ModifyError> {
 
 /// The record's frame: its placement, in grid steps.
 fn origin(record: &Element) -> Result<Steps, ModifyError> {
-    let steps = |mm: i64| {
-        Length::checked_from_mm(mm)
-            .map(Length::steps)
-            .ok_or(ModifyError::TooLarge)
-    };
-    Ok([steps(record.placement.x)?, steps(record.placement.y)?])
+    Ok([
+        record.placement.x().ok_or(ModifyError::TooLarge)?,
+        record.placement.y().ok_or(ModifyError::TooLarge)?,
+    ])
 }
 
 /// Where `motion` takes the point `p` of a record framed at `origin`, in the same frame: the
@@ -607,28 +605,21 @@ fn block(record: &Element, motion: &Motion) -> Result<Element, ModifyError> {
     }
     let (width, depth) = (size_arg(record, "width")?, size_arg(record, "depth")?);
     let mm = |v: i64| v.checked_mul(STEPS_PER_MM).ok_or(ModifyError::TooLarge);
-    let corner = [mm(record.placement.x)?, mm(record.placement.y)?];
+    let [x, y] = origin(record)?;
+    let corner = [x, y];
     let far = [
-        mm(record
-            .placement
-            .x
-            .checked_add(width)
-            .ok_or(ModifyError::TooLarge)?)?,
-        mm(record
-            .placement
-            .y
-            .checked_add(depth)
-            .ok_or(ModifyError::TooLarge)?)?,
+        x.checked_add(mm(width)?).ok_or(ModifyError::TooLarge)?,
+        y.checked_add(mm(depth)?).ok_or(ModifyError::TooLarge)?,
     ];
     let [ax, ay] = moved_point(motion, [0, 0], corner, &record.name)?;
     let [bx, by] = moved_point(motion, [0, 0], far, &record.name)?;
     let size = |a: i64, b: i64| a.checked_sub(b).map(i64::abs).ok_or(ModifyError::TooLarge);
     let mut out = record.clone();
-    out.placement = Placement {
-        x: whole_mm(record, ax.min(bx))?,
-        y: whole_mm(record, ay.min(by))?,
-        z: record.placement.z,
-    };
+    // A box stays on whole millimetres, as its recipe's sizes are.
+    let (x, y) = (ax.min(bx), ay.min(by));
+    whole_mm(record, x)?;
+    whole_mm(record, y)?;
+    out.placement = record.placement.with_x(x).with_y(y);
     out.recipe.args.insert(
         "width".to_owned(),
         Json::from(whole_mm(record, size(ax, bx)?)?),
@@ -644,17 +635,13 @@ fn older(record: &Element, motion: &Motion) -> Result<Element, ModifyError> {
     let [dx, dy] = motion.translation().ok_or_else(|| ModifyError::OlderBox {
         element: record.name.clone(),
     })?;
-    let (dx, dy) = (whole_mm(record, dx)?, whole_mm(record, dy)?);
+    // An older box moves by whole millimetres only.
+    whole_mm(record, dx)?;
+    whole_mm(record, dy)?;
     let mut out = record.clone();
-    out.placement.x = record
+    out.placement = record
         .placement
-        .x
-        .checked_add(dx)
-        .ok_or(ModifyError::TooLarge)?;
-    out.placement.y = record
-        .placement
-        .y
-        .checked_add(dy)
+        .moved([dx, dy, 0])
         .ok_or(ModifyError::TooLarge)?;
     Ok(out)
 }

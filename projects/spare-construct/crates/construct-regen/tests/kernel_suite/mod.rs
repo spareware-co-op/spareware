@@ -979,11 +979,7 @@ pub fn an_opening_at_its_walls_edge_cuts_it_clean_through<E: Engine + Send + 'st
         let at = construct_model::geometry::Hosted {
             key: "D-1",
             recipe: door,
-            at: construct_model::element::Placement {
-                x: *x,
-                y: -50,
-                z: *z,
-            },
+            at: construct_model::element::Placement::from_mm(*x, -50, *z),
         };
         assert_eq!(
             construct_regen::kernel::fits(&k.edition(), host, &[at]),
@@ -1840,11 +1836,11 @@ pub fn a_door_in_a_layered_wall_is_refused_as_in_the_box<E: Engine + Send + 'sta
             .map(|h| construct_model::geometry::Hosted {
                 key: h.key,
                 recipe: h.recipe,
-                at: construct_model::element::Placement {
-                    x: k.units().millimetres(h.at.x.get()).unwrap(),
-                    y: k.units().millimetres(h.at.y.get()).unwrap(),
-                    z: k.units().millimetres(h.at.z.get()).unwrap(),
-                },
+                at: construct_model::element::Placement::from_mm(
+                    k.units().millimetres(h.at.x.get()).unwrap(),
+                    k.units().millimetres(h.at.y.get()).unwrap(),
+                    k.units().millimetres(h.at.z.get()).unwrap(),
+                ),
             })
             .collect();
         let said = construct_regen::kernel::fits(&edition, host, &placed).expect_err(case);
@@ -3082,11 +3078,11 @@ pub fn a_family_that_does_not_fit_is_refused_with_a_reason<E: Engine + Send + 's
             .map(|h| construct_model::geometry::Hosted {
                 key: h.key,
                 recipe: h.recipe,
-                at: construct_model::element::Placement {
-                    x: k.units().millimetres(h.at.x.get()).unwrap(),
-                    y: k.units().millimetres(h.at.y.get()).unwrap(),
-                    z: k.units().millimetres(h.at.z.get()).unwrap(),
-                },
+                at: construct_model::element::Placement::from_mm(
+                    k.units().millimetres(h.at.x.get()).unwrap(),
+                    k.units().millimetres(h.at.y.get()).unwrap(),
+                    k.units().millimetres(h.at.z.get()).unwrap(),
+                ),
             })
             .collect();
         let said = construct_regen::kernel::fits(&edition, host, &placed).expect_err(case);
@@ -3284,11 +3280,11 @@ pub fn an_opening_in_a_wall_is_refused_by_name<E: Engine + Send + 'static>(make:
             .map(|h| construct_model::geometry::Hosted {
                 key: h.key,
                 recipe: h.recipe,
-                at: construct_model::element::Placement {
-                    x: k.units().millimetres(h.at.x.get()).unwrap(),
-                    y: k.units().millimetres(h.at.y.get()).unwrap(),
-                    z: k.units().millimetres(h.at.z.get()).unwrap(),
-                },
+                at: construct_model::element::Placement::from_mm(
+                    k.units().millimetres(h.at.x.get()).unwrap(),
+                    k.units().millimetres(h.at.y.get()).unwrap(),
+                    k.units().millimetres(h.at.z.get()).unwrap(),
+                ),
             })
             .collect();
         let said = construct_regen::kernel::fits(&edition, host, &placed).expect_err(case);
@@ -3436,7 +3432,7 @@ pub fn an_opening_in_a_floor_is_refused_by_name<E: Engine + Send + 'static>(make
             .map(|h| construct_model::geometry::Hosted {
                 key: h.key,
                 recipe: h.recipe,
-                at: construct_model::element::Placement { x: 0, y: 0, z: 0 },
+                at: construct_model::element::Placement::ORIGIN,
             })
             .collect();
         let said = construct_regen::kernel::fits(&edition, &floor, &placed).expect_err(case);
@@ -3481,7 +3477,7 @@ pub fn a_shaped_floor_that_is_cut_is_refused_by_name<E: Engine + Send + 'static>
             .map(|h| construct_model::geometry::Hosted {
                 key: h.key,
                 recipe: h.recipe,
-                at: construct_model::element::Placement { x: 0, y: 0, z: 0 },
+                at: construct_model::element::Placement::ORIGIN,
             })
             .collect();
         let said = construct_regen::kernel::fits(&edition, floor, &placed).expect_err(case);
@@ -4446,7 +4442,7 @@ pub fn seat_on(
         kind: "door".to_owned(),
         name: key.to_owned(),
         level: 0,
-        placement: Placement { x: 0, y: 0, z: 0 },
+        placement: Placement::ORIGIN,
         recipe: recipe.clone(),
         props: BTreeMap::new(),
         references: Vec::new(),
@@ -4630,12 +4626,10 @@ pub fn elements_at_any_angle_cut_their_wall_and_stand_in_it<E: Engine + Send + '
             let seat = construct_regen::hosting::seat_of(recipe).unwrap().unwrap();
             let origin = seat.plan([0, 0]).unwrap();
             let nearest = |steps: i64| construct_regen::wall_plan::nearest_mm(steps).0;
+            let [x, y, _] = at.steps().unwrap();
             assert_eq!(
-                [
-                    nearest(origin[0] + at.x * mm),
-                    nearest(origin[1] + at.y * mm)
-                ],
-                [at.x, at.y],
+                Some([nearest(origin[0] + x), nearest(origin[1] + y)]),
+                at.whole_mm().map(|[x, y, _]| [x, y]),
                 "{name}: {key} is placed at the nearest millimetre to its origin"
             );
             if *key == "D-1" {
@@ -5724,9 +5718,10 @@ pub fn a_curved_wall_is_its_facets_and_a_door_cuts_it_square_to_its_arc<
     // round 45 degrees.
     let alone = built(&k, &seated);
     let (lo, hi) = (alone.bounds.min, alone.bounds.max);
+    let [px, py, _] = place.whole_mm().unwrap();
     let middle = (
-        place.x as f64 + (lo[0] + hi[0]) as f64 / 2.0,
-        place.y as f64 + (lo[1] + hi[1]) as f64 / 2.0,
+        px as f64 + (lo[0] + hi[0]) as f64 / 2.0,
+        py as f64 + (lo[1] + hi[1]) as f64 / 2.0,
     );
     let r = middle.0.hypot(middle.1);
     assert!(r > 4_875.0 && r < 5_125.0, "{middle:?}");

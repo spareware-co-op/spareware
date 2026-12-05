@@ -6,6 +6,7 @@ import { C, api, modelUrl, say } from '../../core/state.js';
 import { packaged } from '../../core/open.js';
 import { noteChange, overtaken, shapeFor } from '../../core/shapes.js';
 import { WORDS, edit, watchSince } from '../../core/channel.js';
+import { readElement } from '../../core/placement.js';
 import { STEP_WORDS, UNDOING } from '../../core/undo.js';
 import { paramsFor, refreshSide } from '../../core/parameters.js';
 import { canEdit, manage, newId, problem } from '../../core/problems.js';
@@ -95,7 +96,7 @@ async function keepDatum(model, id, record, hash, seq, mine = false) {
   C.datums.set(model, pieces);
   const known = pieces.get(id);
   if ((known && known.seq > seq) || overtaken(model, id, seq)) return; // a later change, a deletion too, came first
-  pieces.set(id, { el: record, ...answer, hash, seq });
+  pieces.set(id, { el: readElement(record), ...answer, hash, seq });
   if (mine && record.kind === 'grid') G.after = { model, name: record.name };
   if (G.held?.id === id && G.held.applied) G.held = null;
   queueDraw();

@@ -141,7 +141,7 @@ fn type_record_refusals() {
     assert!(malformed(read_changed(|r| r.name = String::new())));
     assert!(malformed(read_changed(|r| r.level = 1)));
     assert!(malformed(read_changed(
-        |r| r.placement = Placement { x: 1, y: 0, z: 0 }
+        |r| r.placement = Placement::from_mm(1, 0, 0)
     )));
     assert!(malformed(read_changed(
         |r| r.recipe.op = "door.single".to_owned()

@@ -347,7 +347,7 @@ pub fn floor_record(
         kind: FLOOR_KIND.to_owned(),
         name: name.to_owned(),
         level: 0,
-        placement: Placement { x: 0, y: 0, z: 0 },
+        placement: Placement::ORIGIN,
         recipe: floor_recipe(boundary),
         props,
         references: Vec::new(),

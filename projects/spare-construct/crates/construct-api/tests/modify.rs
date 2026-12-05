@@ -627,7 +627,11 @@ async fn a_door_alone_slides_along_its_wall() {
     assert_eq!(along(&door), 2000 * MM);
     let after = cuts_of(&stack, "W-1").await;
     assert_eq!(after["F-1"][0], before["F-1"][0] + 500);
-    assert_eq!(door.placement.x, after["F-1"][0], "seated where it fits");
+    assert_eq!(
+        door.placement.whole_mm().unwrap()[0],
+        after["F-1"][0],
+        "seated where it fits"
+    );
 
     let refused = stack
         .edit(

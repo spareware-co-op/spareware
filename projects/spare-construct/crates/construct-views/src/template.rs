@@ -55,7 +55,7 @@ pub const TEMPLATE_DETAIL_KEY: &str = "@vt.detail";
 /// The settings a template includes, as keys joined by commas.
 pub const TEMPLATE_INCLUDED_KEY: &str = "@vt.included";
 
-const NO_PLACEMENT: Placement = Placement { x: 0, y: 0, z: 0 };
+const NO_PLACEMENT: Placement = Placement::ORIGIN;
 
 /// The recipe of a template record: Spare Construct's own operation `view_template`, version 1,
 /// with no arguments. It builds no shape.

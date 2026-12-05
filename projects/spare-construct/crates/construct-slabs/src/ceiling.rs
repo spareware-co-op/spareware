@@ -94,7 +94,7 @@ pub fn ceiling_record(
         kind: CEILING_KIND.to_owned(),
         name: name.to_owned(),
         level: 0,
-        placement: Placement { x: 0, y: 0, z: 0 },
+        placement: Placement::ORIGIN,
         recipe: ceiling_recipe(boundary, grid),
         props,
         references: Vec::new(),

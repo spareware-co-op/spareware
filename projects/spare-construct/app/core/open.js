@@ -5,6 +5,7 @@ import { entries } from './registry.js';
 import { C, api, fileUrl, levelIdOf, levelOf, say } from './state.js';
 import { builderFor, fromStored, loadClaims, loadLinks, loadPieces } from './shapes.js';
 import { send } from './channel.js';
+import { readElement } from './placement.js';
 
 // --- Opening a model or a package ---
 
@@ -106,7 +107,7 @@ async function openPackage(team, folder, id) {
   showPackage(file);
   C.file = file;
   for (const piece of file.elements) {
-    if (late.isWorkshop(piece.element)) late.WS.elements.set(piece.element.id, { el: piece.element, hash: null, seq: 0 });
+    if (late.isWorkshop(piece.element)) late.WS.elements.set(piece.element.id, { el: readElement(piece.element), hash: null, seq: 0 });
   }
   late.WS.loaded = true;
   late.workshopChanged({});
@@ -114,7 +115,7 @@ async function openPackage(team, folder, id) {
 }
 
 /** A package carries finished shapes, so it is drawn as it came and never rebuilt. */
-const packaged = (piece) => ({ el: piece.element, ...fromStored(piece), seq: 0 });
+const packaged = (piece) => ({ el: readElement(piece.element), ...fromStored(piece), seq: 0 });
 
 function showPackage(file) {
   for (const piece of file.elements) {

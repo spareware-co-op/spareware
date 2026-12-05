@@ -40,7 +40,7 @@ pub const ALIGN_Y_ANCHOR_KEY: &str = "@viewport.align.y.anchor";
 /// The name every viewport record carries.
 pub const VIEWPORT_NAME: &str = "Viewport";
 
-const NO_PLACEMENT: Placement = Placement { x: 0, y: 0, z: 0 };
+const NO_PLACEMENT: Placement = Placement::ORIGIN;
 
 /// The recipe of a viewport record: Spare Construct's own operation `viewport`, version 1, with no
 /// arguments. It builds no shape.

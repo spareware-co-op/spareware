@@ -455,12 +455,11 @@ const OUT_OF_SIGHT: &str = "behind its line, past an end of it or beyond its dep
 
 /// The shift a record's placement gives its frame, in steps.
 fn shift_of(record: &Element) -> Result<[i64; 2], String> {
-    let steps = |mm: i64| {
-        Length::checked_from_mm(mm)
-            .map(Length::steps)
-            .ok_or_else(|| "its placement is too far from the origin".to_owned())
-    };
-    Ok([steps(record.placement.x)?, steps(record.placement.y)?])
+    let far = || "its placement is too far from the origin".to_owned();
+    Ok([
+        record.placement.x().ok_or_else(far)?,
+        record.placement.y().ok_or_else(far)?,
+    ])
 }
 
 fn shifted(c: [i64; 3], shift: [i64; 2]) -> Option<[i64; 3]> {
@@ -724,7 +723,10 @@ pub async fn top_of<R: Reader>(
     };
     // Its frame stands where the drawing puts its body: its base's height and its placement's
     // own lift (the server's `to_draw`, whole millimetres, as the regenerator's joins read a wall).
-    let lifted = Length::checked_from_mm(record.placement.z).and_then(|z| base.checked_add(z));
+    let lifted = record
+        .placement
+        .z()
+        .and_then(|z| base.checked_add(Length::from_steps(z)));
     let Some(base) = lifted else {
         return Ok(Err(format!(
             "{host} cannot be read now: it stands too high."
@@ -1638,7 +1640,7 @@ mod tests {
             kind: "floor".to_owned(),
             name: "F".to_owned(),
             level: 0,
-            placement: Placement { x: 1, y: -2, z: 5 },
+            placement: Placement::from_mm(1, -2, 5),
             recipe: Recipe::construct("floor", BTreeMap::new()),
             props: BTreeMap::new(),
             references: Vec::new(),
@@ -1646,7 +1648,7 @@ mod tests {
         assert_eq!(shift_of(&record), Ok([6400, -12_800]));
         assert_eq!(shifted([1, 2, 3], [10, -20]), Some([11, -18, 3]));
         assert_eq!(shifted([i64::MAX, 0, 0], [1, 0]), None);
-        record.placement.x = i64::MAX;
+        record.placement = Placement::from_mm(i64::MAX, -2, 5);
         assert_eq!(
             shift_of(&record),
             Err("its placement is too far from the origin".to_owned())

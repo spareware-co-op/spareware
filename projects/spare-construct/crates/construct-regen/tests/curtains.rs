@@ -46,7 +46,7 @@ fn element(id: &str, kind: &str, recipe: Recipe) -> Element {
         kind: kind.to_owned(),
         name: id.to_owned(),
         level: 0,
-        placement: Placement { x: 0, y: 0, z: 0 },
+        placement: Placement::ORIGIN,
         recipe,
         props: BTreeMap::new(),
         references: Vec::new(),
@@ -221,7 +221,7 @@ fn an_embedded_curtain_wall_stands_on_its_hosts_line_and_cuts_its_opening() {
     let hosting = hosting::read(&cw).unwrap().unwrap();
     let (at, seated) =
         hosting::seat(&edition, &host, &host_recipe, &cw, &cw.recipe, &hosting).unwrap();
-    assert_eq!(at, Placement { x: 0, y: 0, z: 0 });
+    assert_eq!(at, Placement::ORIGIN);
     let plan = CurtainPlan::of(&seated).unwrap();
     assert_eq!(plan.line.start(), [1000 * 6400, 0]);
     assert_eq!(plan.line.end(), [5000 * 6400, 0]);

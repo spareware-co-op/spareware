@@ -42,7 +42,7 @@ pub const TOTALS_KEY: &str = "@schedule.totals";
 pub const CALCULATED_KEY: &str = "@schedule.calculated";
 
 /// Where a schedule record sits: a schedule has no shape, so nowhere.
-const NO_PLACEMENT: Placement = Placement { x: 0, y: 0, z: 0 };
+const NO_PLACEMENT: Placement = Placement::ORIGIN;
 
 /// The recipe of a schedule record: Spare Construct's own operation `schedule`, version 1, with
 /// no arguments. It builds no shape. Its version is the record's format version.
