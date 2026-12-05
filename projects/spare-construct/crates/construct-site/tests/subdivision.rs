@@ -13,8 +13,9 @@ mod common;
 
 use common::{id, material};
 use construct_site::{
-    Block, MOST_BLOCKS, MOST_CORNERS, Rings, SiteError, Subdivision, index_record,
-    is_subdivision_part, listing_of, listing_record, subdivision_of, subdivision_record,
+    Block, MOST_BLOCKS, MOST_CORNERS, MOST_IN_BLOCK, Rings, SiteError, Subdivision, index_of,
+    index_record, is_subdivision_part, listing_of, listing_record, subdivision_of,
+    subdivision_record,
 };
 use std::collections::BTreeSet;
 
@@ -404,4 +405,50 @@ fn overlaps_along_shared_sides_and_corners_are_exact() {
         assert_eq!(sa.overlaps(&sb), want, "{a:?} {b:?}");
         assert_eq!(sb.overlaps(&sa), want, "{a:?} {b:?} the other way");
     }
+}
+
+/// A block's list of sub-divisions reads back as it was written, and is refused, in words, as a
+/// record of another kind, of another site or of another block.
+#[test]
+fn a_block_s_list_reads_back_as_written() {
+    let block = Block { i: 2, j: 3 };
+    let ids: BTreeSet<_> = [id("D-1"), id("D-2")].into_iter().collect();
+    let mut record = index_record(&id("S-1"), &id("doc"), "Lot", block, &ids).unwrap();
+    assert_eq!(index_of(&record, &id("S-1"), block).unwrap(), ids);
+    assert_eq!(
+        index_of(&record, &id("S-2"), block),
+        Err(SiteError::Malformed(
+            "a block's sub-divisions of another site".to_owned()
+        ))
+    );
+    assert_eq!(
+        index_of(&record, &id("S-1"), Block { i: 3, j: 3 }),
+        Err(SiteError::Malformed(
+            "a block's sub-divisions of another block".to_owned()
+        ))
+    );
+    record.kind = "wall".to_owned();
+    assert_eq!(
+        index_of(&record, &id("S-1"), block),
+        Err(SiteError::NotASite("Lot is a wall".to_owned()))
+    );
+}
+
+/// A block lists at most `MOST_IN_BLOCK` sub-divisions, read back whole; one more is refused, and so
+/// is a list of none.
+#[test]
+fn a_block_s_list_holds_at_most_its_limit() {
+    let block = Block { i: 0, j: 0 };
+    let mut ids: BTreeSet<_> = (0..MOST_IN_BLOCK).map(|k| id(&format!("D-{k}"))).collect();
+    let record = index_record(&id("S-1"), &id("doc"), "Lot", block, &ids).unwrap();
+    assert_eq!(index_of(&record, &id("S-1"), block).unwrap(), ids);
+    ids.insert(id("E-1"));
+    assert_eq!(
+        index_record(&id("S-1"), &id("doc"), "Lot", block, &ids),
+        Err(SiteError::BlockFull)
+    );
+    assert_eq!(
+        index_record(&id("S-1"), &id("doc"), "Lot", block, &BTreeSet::new()),
+        Err(SiteError::TooFew { count: 0 })
+    );
 }

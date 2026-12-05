@@ -2950,4 +2950,31 @@ mod tests {
         let (_, none) = near_and_around(&mesh, &at, [0, 0, 3, 3], false);
         assert_eq!(none, Vec::<[[i64; 3]; 3]>::new());
     }
+
+    /// A sub-divided site's tile cut with the outline not read (the box of its nine cells standing
+    /// in), a part meeting its cell having a corner past those nine cells, asks for the outline and
+    /// nothing else before it cuts.
+    #[test]
+    fn a_cut_reaching_past_the_nine_cells_asks_for_the_outline() {
+        let square = [0, 0, 1_000, 1_000];
+        let nine = around(square, 1_000).unwrap();
+        let near = [[[100, 100, 0], [900, 200, 0], [3_000, 500, 0]]];
+        let segments = BTreeSet::new();
+        let uncut = Uncut {
+            outline: &nine,
+            read: false,
+            square,
+            at: &near[0],
+            near: &near,
+            around: &[],
+            segments: &segments,
+        };
+        assert_eq!(
+            cut_refined(&uncut, &[], &ContourRule::DEFAULT, None).unwrap(),
+            Step::Need(Need {
+                outline: true,
+                ..Need::default()
+            })
+        );
+    }
 }
