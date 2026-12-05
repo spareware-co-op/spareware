@@ -31,7 +31,7 @@ use serde_json::{Value, json};
 const LARGEST_ASK: usize = 8 * 1024;
 
 /// This part's routes. Each refuses a request another site's page sent, and one bigger than
-/// [`LARGEST_ASK`], unread.
+/// `LARGEST_ASK`, unread.
 pub fn routes(app: &Shared) -> Router<Shared> {
     Router::new()
         .route("/api/templates", get(listed))

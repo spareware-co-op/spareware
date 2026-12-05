@@ -119,7 +119,7 @@ pub trait Tool {
     ///
     /// Its fixed data that can't be read, in its words.
     fn starters() -> Result<Vec<(&'static str, serde_json::Value)>, String> {
-        Ok(Vec::new())
+        Ok(vec![])
     }
 
     /// Refuses a command of a tool it guards ([`Tool::GUARDS`]) that would go behind its own

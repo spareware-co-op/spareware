@@ -34,7 +34,7 @@ const LARGEST_ASK: usize = 8 * 1024;
 pub const LONGEST_NUMBER: usize = 50;
 
 /// This part's routes. Each refuses a request another site's page sent, and one bigger than
-/// [`LARGEST_ASK`], unread.
+/// `LARGEST_ASK`, unread.
 pub fn routes(app: &Shared) -> Router<Shared> {
     Router::new()
         .route("/api/projects", post(add))

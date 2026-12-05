@@ -518,6 +518,14 @@ async fn what_a_new_project_cant_be_is_refused_in_words_and_nothing_is_made() {
         boss.post("/api/projects", huge).await.status,
         StatusCode::PAYLOAD_TOO_LARGE
     );
+    // An ask of a few KiB is still read: with more the route doesn't read, this one is refused in
+    // words for its name.
+    let mut roomy = ask("Harbour", "1", &hub);
+    roomy["more"] = json!("x".repeat(6 * 1024));
+    boss.post("/api/projects", roomy).await.refused(
+        StatusCode::BAD_REQUEST,
+        "This hub has a project named Harbour already.",
+    );
 
     // Only Harbour and Pier were made.
     let (projects, _) = boss.projects(&hub).await;
@@ -694,6 +702,17 @@ async fn a_teams_models_are_renamed_binned_and_restored_by_the_team_alone() {
             .await
             .refused(StatusCode::BAD_REQUEST, words);
     }
+    // An ask of a few KiB is still read, and one bigger than the route takes is not.
+    let mut roomy = ask(" ", "P", "none");
+    roomy["more"] = json!("x".repeat(6 * 1024));
+    anna.post(&models, roomy)
+        .await
+        .refused(StatusCode::BAD_REQUEST, "A model needs a name.");
+    let huge = ask(&"x".repeat(9 * 1024), "P", "none");
+    assert_eq!(
+        anna.post(&models, huge).await.status,
+        StatusCode::PAYLOAD_TOO_LARGE
+    );
     // Another team's member makes nothing in this team's WIP folder, and changes none of its models.
     cara.post(&models, ask("Mine", "P", "none"))
         .await

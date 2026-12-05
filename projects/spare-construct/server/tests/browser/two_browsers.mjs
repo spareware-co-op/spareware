@@ -14197,7 +14197,7 @@ check((await np2.textContent(npLeaf(npModel))) === 'Tower', 'her second page lis
 await np.keyboard.press('Escape');
 await np.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
 await np.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
-await np.waitForSelector('#pv-side select[data-key="wall-type"] option');
+await np.waitForSelector('#pv-side select[data-key="wall-type"]');
 await np.locator('#pv-side select[data-key="wall-type"]').selectOption({ label: 'Concrete 200' });
 const npBox = await np.locator('#pv-canvas svg').boundingBox();
 for (const share of [0.35, 0.65]) await np.mouse.click(npBox.x + npBox.width * share, npBox.y + npBox.height * 0.5);
