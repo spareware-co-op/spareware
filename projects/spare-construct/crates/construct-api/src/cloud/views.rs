@@ -104,7 +104,7 @@
 
 use crate::cloud::elements::ElementTool;
 use crate::cloud::elements::write_record;
-use crate::cloud::tool::Tool;
+use crate::cloud::tool::{Deletion, Tool};
 use construct_categories::{CategoryId, CategoryKind, CategoryTable, VIEWS};
 use construct_levels::{Level, Levels, parse_length};
 use construct_model::element::Element;
@@ -224,6 +224,12 @@ impl Tool for ViewTool {
         whole: bool,
     ) -> Result<Result<(), String>, StoreError> {
         undo_rules(txn, project, document, written, whole).await
+    }
+
+    // A view (a section's or an elevation's mark in a plan is its view); a template is not part
+    // of a selection.
+    fn deletion(record: &Element) -> Option<Deletion> {
+        (record.kind == VIEW_KIND).then(|| Deletion::by("view.delete", "view", record))
     }
 }
 

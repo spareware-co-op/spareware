@@ -938,3 +938,34 @@ async fn a_recipe_is_the_one_construct_grids_reads() {
     let recipe: Recipe = stack.record("G-A").await.recipe;
     assert!(construct_grids::datum_of_recipe(&recipe).is_some());
 }
+
+/// `modify.delete` deletes a grid by `grid.delete` and a reference plane by `plane.delete`, which
+/// `element.delete` refuses, as one step: one undo brings each record back as it was.
+#[tokio::test]
+async fn grids_and_planes_are_deleted_with_a_selection_by_their_own_commands() {
+    let stack = Stack::new().await;
+    stack
+        .edit("grid.create", line("G-A", &json!("A"), 6000))
+        .await
+        .unwrap();
+    stack
+        .edit("plane.create", vertical("P-1", &json!("Mid")))
+        .await
+        .unwrap();
+    let all = ["G-A", "P-1"];
+    let mut records = Vec::new();
+    for id in all {
+        records.push(stack.record(id).await);
+    }
+    stack
+        .edit("modify.delete", json!({ "elements": all }))
+        .await
+        .unwrap();
+    for id in all {
+        assert!(stack.maybe(id).await.is_none(), "{id}");
+    }
+    stack.edit("edit.undo", json!({})).await.unwrap();
+    for (id, record) in all.iter().zip(&records) {
+        assert_eq!(&stack.record(id).await, record, "{id}");
+    }
+}
