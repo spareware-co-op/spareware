@@ -27,7 +27,7 @@
 //! A146, construct-regen's `Hosting::AtPoint`): its point is in its host's plan and is moved as
 //! one, alone or with its host, and its heading changes as the motion changes angles; in a mirror
 //! its hand changes as a family's on a wall does, and it is turned half round more, so its `+y`
-//! points where the mirror takes it ([`at_point`]).
+//! points where the mirror takes it (`at_point`).
 //!
 //! A record's points are in its own frame, the plan less its placement (every kind here but the
 //! boxes keeps its placement at the origin): each is moved as the plan point it is and put back in
