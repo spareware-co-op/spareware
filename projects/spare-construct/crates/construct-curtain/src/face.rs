@@ -837,7 +837,8 @@ pub struct FaceGrid {
 /// The face `face` laid out with the grid and parts `spec`, as the module header says.
 ///
 /// # Errors
-/// [`CurtainError::DoorOnFace`] for a type whose panel is a door; [`CurtainError::BadFace`] for a
+/// [`CurtainError::DoorOnFace`] for a type whose panel is a door; [`CurtainError::ProfileOnFace`]
+/// for one with a mullion made from one of the document's profiles; [`CurtainError::BadFace`] for a
 /// face with no area or not convex; [`CurtainError::NoRoomOnFace`] where its border mullions
 /// leave it no room; the refusals of [`Curtain::new`] and [`Curtain::grid`] for its box;
 /// [`CurtainError::OutOfRange`] for a point beyond what a length holds.
@@ -848,6 +849,9 @@ pub struct FaceGrid {
 pub fn lay(face: &Face, spec: &CurtainSpec) -> Result<FaceGrid, CurtainError> {
     if spec.panel().kind() == PanelKind::Door {
         return Err(CurtainError::DoorOnFace);
+    }
+    if let Some(id) = spec.profiles_named().into_iter().next() {
+        return Err(CurtainError::ProfileOnFace(id));
     }
     let map = Map::new(face.frame, spec.turn())?;
     let corners = outline_in_grid(face, &map)?;

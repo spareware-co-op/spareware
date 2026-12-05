@@ -122,6 +122,24 @@ async fn a_closed_store_opens_again_with_everything_in_it() {
     assert_eq!(older.commit().await, Err(StoreError::Conflict));
 }
 
+/// The file is its owner's alone, made so when it is new and when it was found otherwise: no one
+/// else on the computer may read what it keeps, such as password hashes.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_file_is_its_owners_alone_new_or_found_open_to_others() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    let dir = tempfile::tempdir().unwrap();
+    let store = Local::open(file(&dir)).await.unwrap();
+    assert_eq!(mode(&file(&dir)), 0o600);
+    put(&store, &["a"], &[]).await.unwrap();
+    drop(store);
+    std::fs::set_permissions(file(&dir), std::fs::Permissions::from_mode(0o644)).unwrap();
+    let store = Local::open(file(&dir)).await.unwrap();
+    assert_eq!(mode(&file(&dir)), 0o600);
+    assert_eq!(names(&mut store.snapshot().await.unwrap()).await, ["a"]);
+}
+
 /// One program at a time: a file another opening holds (a server running on it, say) is refused,
 /// with its path and in words that say so, and opens once that one is closed.
 #[tokio::test]

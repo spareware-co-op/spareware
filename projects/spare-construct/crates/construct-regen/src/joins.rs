@@ -442,6 +442,9 @@ pub async fn recipe_at<R: Reader>(
         Ok(recipe) => recipe,
         Err(e) => return Ok(Err(e)),
     };
+    if construct_curtain::is_curtain(&recipe) {
+        return cornered(reader, project, document, element, recipe, at).await;
+    }
     if !crate::arc::is_wall(&recipe) {
         return Ok(Ok(recipe));
     }
@@ -453,9 +456,46 @@ pub async fn recipe_at<R: Reader>(
     Ok(Ok(recipe))
 }
 
+/// The curtain wall `element`'s filled `recipe` with its corners among the curtain walls of its
+/// base level as the document is `at` that state ([`crate::curtain_corners`]).
+async fn cornered<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    document: &Id,
+    element: &Element,
+    recipe: Recipe,
+    at: At,
+) -> Result<Result<Recipe, GeometryError>, StoreError> {
+    let placed = match levels::placed(reader, project, document, element, at).await? {
+        Ok(placed) => placed,
+        Err(e) => return Ok(Err(e)),
+    };
+    let curtains = crate::rooms::of_kind(
+        reader,
+        project,
+        document,
+        construct_curtain::CURTAIN_KIND,
+        at,
+    )
+    .await?;
+    let level: Vec<Element> = curtains
+        .into_iter()
+        .filter(|record| crate::rooms::level_of(record) == placed.level)
+        .collect();
+    let reading = crate::curtain_corners::Reading {
+        project,
+        document,
+        at,
+    };
+    let (recipe, _) =
+        crate::curtain_corners::fill(reader, reading, element, recipe, placed.elevation, &level)
+            .await?;
+    Ok(Ok(recipe))
+}
+
 /// [`recipe_at`] with the document's walls as `at` that state already read, in `walls`, and the
 /// neighbours filled among them kept in `fills`: what a reader that fills many walls of one state
-/// calls.
+/// calls. A curtain wall's corners are read as [`recipe_at`] reads them.
 ///
 /// # Errors
 /// As [`recipe_at`].
@@ -472,6 +512,9 @@ pub async fn recipe_among<R: Reader>(
         Ok(recipe) => recipe,
         Err(e) => return Ok(Err(e)),
     };
+    if construct_curtain::is_curtain(&recipe) {
+        return cornered(reader, project, document, element, recipe, at).await;
+    }
     if !crate::arc::is_wall(&recipe) {
         return Ok(Ok(recipe));
     }

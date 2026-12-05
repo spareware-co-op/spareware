@@ -893,10 +893,10 @@ impl<K: Kv, F: FileStore> Service<K, F> {
             )
             .await?,
         );
-        // A curtain wall's quantities, from its recipe as it is built now: its type's grid read in
-        // and its top tie read.
+        // A curtain wall's quantities, from its recipe as it is built now: its type's grid read in,
+        // its top tie read and its corners with the curtain walls that meet it.
         if construct_regen::curtain_plan::is_curtain(&record.recipe)
-            && let Ok(filled) = construct_regen::levels::recipe_at(
+            && let Ok(filled) = construct_regen::joins::recipe_at(
                 &mut snapshot,
                 project,
                 model,

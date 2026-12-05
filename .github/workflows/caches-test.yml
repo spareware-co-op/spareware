@@ -1,0 +1,56 @@
+name: Build caches test
+
+# Runs tests/browser/caches.test.mjs when any workflow changes, and when the test, what it imports and
+# installs, or decision 32.90's words change. The test reads every workflow's rust-cache steps (the names
+# they save under, which runs save them, the prune of cache-prune.yml), so a change to one of those files
+# is checked here without starting the Construct server's jobs. Any workflow, not a list of them: a new
+# one that holds a build cache is read the day it lands, and its caches are held to the same rules.
+# construct-server.yml and the rest of the test's folder start the Construct server's own jobs, whose job
+# `rust-plan` runs the same test, so they are left out here to run it once; the test holds that (its test
+# of these paths).
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/*.yml"
+      - "!.github/workflows/construct-server.yml"
+      - "projects/engines/geometry/architecture/32-decisions.md"
+      - "projects/spare-construct/server/tests/browser/caches.test.mjs"
+      - "projects/spare-construct/server/tests/browser/select.mjs"
+      - "projects/spare-construct/server/tests/browser/package*.json"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/*.yml"
+      - "!.github/workflows/construct-server.yml"
+      - "projects/engines/geometry/architecture/32-decisions.md"
+      - "projects/spare-construct/server/tests/browser/caches.test.mjs"
+      - "projects/spare-construct/server/tests/browser/select.mjs"
+      - "projects/spare-construct/server/tests/browser/package*.json"
+
+permissions:
+  contents: read
+
+jobs:
+  caches:
+    name: The build caches' names, saves and prune
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: projects/spare-construct/server/tests/browser
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the test's packages
+        run: npm ci
+      # As in rust-plan: only the crates' manifests are read, which the runner's own compiler does.
+      - name: The crates, from cargo metadata
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: node select.mjs --write-metadata "$RUNNER_TEMP/metadata.jsonl"
+      - name: The tests of the caches (caches.test.mjs)
+        env:
+          RUST_TARGETS_METADATA: ${{ runner.temp }}/metadata.jsonl
+        run: node --test caches.test.mjs
