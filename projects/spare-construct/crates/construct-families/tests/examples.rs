@@ -1,4 +1,4 @@
-//! The three example families: each reads, passes every check, writes back to its own bytes, has
+//! The four example families: each reads, passes every check, writes back to its own bytes, has
 //! a pinned content id, and gives construct-types family types that name it.
 
 #![allow(
@@ -39,7 +39,8 @@ fn reading_then_writing_gives_the_same_bytes() {
 }
 
 /// A recipe version is named by the SHA-256 of its canonical bytes. Pinned, so a change to the
-/// writer or to an example is seen.
+/// writer or to an example is seen: the first three were pinned before voids were added to the
+/// format (piece A141), so a recipe without voids keeps its bytes and its content id.
 #[test]
 fn content_ids_are_pinned() {
     let ids: Vec<String> = EXAMPLES
@@ -52,6 +53,7 @@ fn content_ids_are_pinned() {
             "sha256:49a6410018b54a2b23fb27833d989d45bd31ef32406827cebabc23f1bd4e631a",
             "sha256:ba1da76367be9fbcf2a64b19be57a4825d641643f728e4d44544c10b57482aac",
             "sha256:9e16722a9ae1829c36fc8804d260f27dcf91a3a5b64999d030c9c0c555341dd3",
+            "sha256:d48bcb20292a36566a6393ebe69d9b7d3fc4103019cc6d6cb3f12b39b3defeea",
         ]
     );
 }

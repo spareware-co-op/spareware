@@ -1,4 +1,4 @@
-//! What the tests share: the three example recipes, the default library they are checked
+//! What the tests share: the four example recipes, the default library they are checked
 //! against, a way to edit a recipe as JSON, and a recipe holding one of every shape the format
 //! has (every constraint, step and symbol form), for the schema agreement test.
 
@@ -20,11 +20,14 @@ pub const DOOR: &str = include_str!("../../recipes/single-swing-door.json");
 pub const WINDOW: &str = include_str!("../../recipes/fixed-window.json");
 /// The simple table.
 pub const TABLE: &str = include_str!("../../recipes/simple-table.json");
+/// The floor waste: hosted on a floor, with a void that cuts it.
+pub const WASTE: &str = include_str!("../../recipes/floor-waste.json");
 /// Every example, by its file name.
-pub const EXAMPLES: [(&str, &str); 3] = [
+pub const EXAMPLES: [(&str, &str); 4] = [
     ("single-swing-door", DOOR),
     ("fixed-window", WINDOW),
     ("simple-table", TABLE),
+    ("floor-waste", WASTE),
 ];
 
 /// The door's type table, as JSON: a 620 by 2040 mm row, a 920 by 2100 mm row, and a row with
@@ -105,7 +108,7 @@ pub fn assert_has(problems: &[Problem], at: &str, want: impl Fn(&ProblemKind) ->
 
 /// A recipe in format 1's shape with one of every form the shape has: both kinds of parameter
 /// value, a choice, every constraint, every step, a symbol with and without a condition, a wall
-/// opening, and a type table. It is for the schema and the reader to agree on; it need not mean anything.
+/// opening, a void, and a type table. It is for the schema and the reader to agree on; it need not mean anything.
 #[allow(clippy::too_many_lines, reason = "one document, written out whole")]
 pub fn every_shape() -> Value {
     let key2 = |kind: &str| json!({"kind": kind, "a": "p", "b": "q"});
@@ -208,6 +211,9 @@ pub fn every_shape() -> Value {
             }
         ],
         "hosting": {"host": "wall", "opening": {"sketch": "s", "profile": ["l"]}},
+        "voids": [
+            {"key": "cut", "sketch": "s", "profile": ["l"], "start": "0 mm", "end": "size"}
+        ],
         "types": [
             {"key": "small", "name": "Small", "values": [{"parameter": "size", "value": "length:q0:320000"}]}
         ],

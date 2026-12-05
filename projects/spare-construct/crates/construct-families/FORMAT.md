@@ -1,6 +1,6 @@
 # Family recipes, format 1
 
-A published format under [EXTENDING.md](../../../../EXTENDING.md), section 3. Its JSON Schema is [`schema/family-recipe-1.schema.json`](schema/family-recipe-1.schema.json) (draft 2020-12); [`src/read.rs`](src/read.rs), [`src/check.rs`](src/check.rs) and [`src/write.rs`](src/write.rs) are the reader library; the three files in [`recipes/`](recipes) are examples; the choices behind it are in [the recipe format note](../../notes/CON-A7-F1-P1-recipe-format.md). **We may stop writing an old version. We never stop reading it.**
+A published format under [EXTENDING.md](../../../../EXTENDING.md), section 3. Its JSON Schema is [`schema/family-recipe-1.schema.json`](schema/family-recipe-1.schema.json) (draft 2020-12); [`src/read.rs`](src/read.rs), [`src/check.rs`](src/check.rs) and [`src/write.rs`](src/write.rs) are the reader library; the four files in [`recipes/`](recipes) are examples; the choices behind it are in [the recipe format note](../../notes/CON-A7-F1-P1-recipe-format.md). **We may stop writing an old version. We never stop reading it.**
 
 A family is the template a door, window, piece of furniture or fitting is made from. Its recipe is one JSON document. Read with the [parameter values](../construct-params/FORMAT.md) it stores, the [element types](../construct-types/FORMAT.md) its types become, and the [categories](../construct-categories/FORMAT.md) it names.
 
@@ -11,7 +11,7 @@ A family is the template a door, window, piece of furniture or fitting is made f
 
 ## The document
 
-An object with these members, written in this order (all but `type_table` always there):
+An object with these members, written in this order (all but `voids` and `type_table` always there):
 
 | Member | Value |
 | --- | --- |
@@ -25,10 +25,11 @@ An object with these members, written in this order (all but `type_table` always
 | `steps` | Its solid steps, in the order they are built |
 | `symbols` | Its 2D symbols |
 | `hosting` | What it is placed on |
+| `voids` | Only if it has any: its voids, what it cuts from what it is hosted on and from every element it is told to cut |
 | `types` | Its built-in types |
 | `type_table` | Only if it has one: its type table, more types as rows of values |
 
-Everything a recipe names is named by a **key**: a lowercase letter, then up to 63 lowercase letters, digits and `_`. Keys are unique within each list (parameters, planes, sketches, steps, symbols, types; the built-in types and the type table's rows are one list), and within one sketch its points, lines, arcs and circles share one set. A parameter's key is its name in formulas.
+Everything a recipe names is named by a **key**: a lowercase letter, then up to 63 lowercase letters, digits and `_`. Keys are unique within each list (parameters, planes, sketches, steps, symbols, voids, types; the built-in types and the type table's rows are one list), and within one sketch its points, lines, arcs and circles share one set. A parameter's key is its name in formulas.
 
 Lengths are never JSON numbers. A **stored** value is construct-params' stored text (`length:q0:5248000`, `material:glass-plate`, `choice:left`), in its one spelling. A **formula** is construct-formulas' language: `width / 2 - frame`, `45 mm`, `frame_depth / 2`; a bare number is in millimetres.
 
@@ -101,7 +102,31 @@ These are the operations the kernel's `Engine` interface names, and no others. A
 
 ### Hosting
 
-`{"host":"unhosted"}`, `{"host":"floor"}`, `{"host":"face"}`, or `{"host":"wall","opening":{"sketch":..,"profile":[..]}}`: the opening is a closed loop of lines in a sketch on an `xz` plane, cut through the wall's whole thickness.
+`{"host":"unhosted"}`, `{"host":"floor"}`, `{"host":"ceiling"}`, `{"host":"face"}`, or `{"host":"wall","opening":{"sketch":..,"profile":[..]}}`: the opening is a closed loop of lines in a sketch on an `xz` plane, cut through the wall's whole thickness.
+
+| `host` | What it is placed on | Its frame there |
+| --- | --- | --- |
+| `unhosted` | Nothing: it stands on a level | Its origin at its point, z up |
+| `wall` | A wall, which it opens | x along the wall, y across it, z up; its origin on the wall's centre plane |
+| `floor` | The top face of a floor or a roof | Its origin on that face, z up: what lies below `z = 0` is in the floor |
+| `ceiling` | The underside of a ceiling, a floor or a roof | Its origin on that face, z up: what lies above `z = 0` is in the ceiling |
+| `face` | A face of an element (a wall's side) | Its origin on the face, x along it, z up, its back on `y = 0` and its front out to `+y`: what lies behind `y = 0` is in the element |
+
+`ceiling` was added to format 1 by piece A141 as an additive change: every recipe that read before reads the same, writes the same bytes and keeps its content id. What a family cuts from a floor, a ceiling or a face is its voids' (below); a wall's opening stays the opening above.
+
+### Voids
+
+`{"key":..,"sketch":..,"profile":[..],"start":<formula>,"end":<formula>}`: a closed loop of lines in a sketch, swept along the sketch plane's normal from `start` to `end`, exactly as an `extrude` step's profile is, with no holes. A void is never drawn and has no material. It is cut from what the family is hosted on, wherever the two overlap (a floor waste's hole down through its floor, a recessed light's pocket up into its ceiling, a niche back into a wall's face: the part of a void that lies outside its host cuts nothing), and from every element the placed family is told to cut. A family that is hosted on nothing and has voids is a void family: it cuts only what it is told to.
+
+What a document cuts today: the format holds voids for every host, and the builders cut them host by host, each with the piece of job 14.17 that brings it. Until a host's builder cuts them, a document loads and lists a family with voids hosted there but places none, and moves no placed copy to such a version or family: `family.place`, `family.reload` and `family.swap` are refused in words naming the job, so no void is ever placed to cut nothing. As of piece A141 no host cuts one: a family on a floor or a ceiling is not placed yet, and a family hosted in a wall, on a wall's face or on nothing (a void family; telling it what to cut is a later piece) is refused for its voids.
+
+```json
+"voids": [
+  {"key": "cut", "sketch": "plan", "profile": ["g_s", "g_e", "g_n", "g_w"], "start": "0 mm - cut_depth", "end": "0 mm"}
+]
+```
+
+A void deeper than what it cuts goes through it, so a depth that is an instance's parameter (the example's `cut_depth`) lets each placed copy be a recess or a hole. The member was added to format 1 by piece A141 as an additive change: it is optional, written only when the family has a void (never as an empty list), so every recipe that read before reads the same, writes the same bytes and keeps its content id.
 
 ### Types
 
@@ -131,7 +156,7 @@ A recipe that breaks one is refused, never repaired:
 - Every definition and every stored value is one construct-params takes, in its one spelling; a material value is a material the project has.
 - Every formula reads only parameters that exist and are lengths, angles, numbers or whole numbers; its units agree with what it gives (a length everywhere outside the parameters); no parameters are worked out from each other in a loop; worked out at the defaults it does not fail.
 - Every point, line, curve, plane, sketch, step and parameter a key names exists and is of the sort wanted; a step's inputs come earlier than it.
-- Profiles, holes and openings are closed loops of lines; symbols and openings are on the plane their view needs.
+- Profiles, holes, openings and voids' profiles are closed loops of lines; symbols and openings are on the plane their view needs.
 - The category, every subcategory and every material is the project's; every subcategory is the family's category or one of its subcategories.
 - A type sets only parameters the type holds that are not worked out; a type table's columns are such parameters, each once, and each row has exactly one value per column, each one its column's.
 
@@ -140,7 +165,7 @@ A recipe that breaks one is refused, never repaired:
 One spelling, so the same recipe is always the same bytes and reading then writing gives the same bytes:
 
 - JSON, indented two spaces, one member or item to a line, `": "` after a member's name, `[]` for an empty list, one newline at the end.
-- Members in the order given above; `when` and `type_table` written only when present.
+- Members in the order given above; `when`, `voids` and `type_table` written only when present.
 - Integers in plain decimal (a reader takes any integral JSON number, so `1.0` reads as `1`).
 - Strings escaped only where JSON must: `\"`, `\\`, `\b`, `\f`, `\n`, `\r`, `\t`, other control characters as `\u00XX` in lowercase; everything else as it is, in UTF-8.
 
@@ -170,14 +195,15 @@ What a recipe gives when it is built for one type ([`src/evaluate.rs`](src/evalu
 
 The result for a type is kept by its **cache key**: the recipe's content id, then every parameter without a formula in recipe order with its type value or default in stored text, then any other value given. The same recipe and the same values are built once; a changed value is a new key, so only that type is built again. Named types with the same values (a row repeating a built-in type) share one result, and a recipe's named types are evaluated one by one through the same cache; one type's refusal does not stop the rest.
 
-**Limits.** One evaluation is held to four counts, never to a clock, so a limit is reached at the same place on every machine and every run, and is refused there, never with a partial result:
+**Limits.** One evaluation is held to five counts, never to a clock, so a limit is reached at the same place on every machine and every run, and is refused there, never with a partial result:
 
 | Limit | What it counts | Default |
 | --- | --- | --- |
 | Solver steps | The sketch solver's own work count, all sketches of the evaluation together | 4,000 |
 | Solid steps | Steps run, each one engine call | 1,000 |
 | Formula work | Bytes of formula text worked out: each parameter's formula and value, and every plane, constraint and extrusion formula | 256 KiB |
-| Result size | Profile corners handed to the engine, holes included | 100,000 |
+| Result size | Profile corners handed to the engine, holes included; an upright profile or void cut into cells, four for each cell | 100,000 |
+| Cell tests | The work of cutting upright profiles and voids into cells: for each outline, one test of each level edge for each stretch between corners, counted before any is done | 1,000,000 |
 
 The single-swing door uses under a hundredth of each. What an evaluation used is given with its result.
 
@@ -188,6 +214,10 @@ A refusal names the step being built, the place (type, a type's value, parameter
 **Seated at any angle** (`evaluate_seated()`, piece A83): a family hosted in a wall whose line runs along neither axis is built seated, by a `Seat`: the plan direction its x runs along (any whole vector), a base grid point and its origin from the base along that direction and to its left, all in grid steps. Each corner of each extrusion lands at the nearest grid step to where the exact turn puts it (a half away from zero, worked out on whole numbers, within half a step on each axis); heights are not turned. A profile on a level (`xy`) plane is extruded as it is. A profile on an upright plane (`xz`, `yz`) cannot keep its corners on one plane when they are rounded off the quarter turns, so it is built as upright boxes: cut by an upright line through every corner into stretches, each stretch's heights inside the profile (by the even-odd rule, so holes are left out) in runs, each run extruded through its depth and united, each sharing part of a side with one before it and none meeting another only along an edge. Every vertex of the union is then a seated grid point (a subtraction at such an angle would leave vertices that no grid point holds). Every edge of such a profile must run along one of its sketch's axes; one that does not is refused (`UprightNotSquare`): interim, until the kernel's engine can turn a solid once it is made. A seat along an axis is a quarter turn, exactly. A seated evaluation is kept under its seat (`CacheKey::seated`).
 
 **The opening** at a type's values (`opening()`, added by piece A64): a wall-hosted recipe's opening sketch is solved exactly as a step's sketch is, within the same limits, and its loop read back as its corners in loop order, in the family's frame (along x, up z); its depth is the format's one rule for a wall, through the wall's whole thickness. A recipe that is not hosted, one hosted on a floor or a face (no opening), an opening that is not a loop or not on an `xz` plane, and a sketch that does not solve are refused at the place `hosting` or the sketch's own. A placed family's builder cuts it from its wall (construct-model's FORMAT.md, "Placed families").
+
+**Voids** at a type's values (`voids()`, added by piece A141, job 14.17): each void's sketch is solved exactly as a step's sketch is, within the same limits (its corners count against the result size, and an upright void's cells as below), and it is read back as its outline's corners in loop order, in its sketch's two coordinates, between the two heights it lies between along its plane's normal, in the family's frame (the plane's offset added, the lower first). A void that starts and ends at one height, an outline that is not a loop, an outline with no area, an upright void with a sloped edge, a limit reached and a sketch that does not solve are refused at the void or at the sketch's own place. No engine is asked.
+
+What a builder cuts is the **upright prisms** a void is made of (`SolvedVoid::upright`, worked out as the void is solved), each a level outline, anticlockwise seen from above, between two heights: a void on a level (`xy`) plane is one prism; a void on an upright plane (`xz`, `yz`) whose every edge runs along one of its sketch's axes is cut into upright boxes as a seated solid's upright profile is (above), each a level rectangle as deep as the void (its cells count four corners each against the result size, and cutting it into them is counted before it is done, as cell tests). A prism keeps its faces flat wherever its corners are put, so a family that stands turned or seated at any angle has each prism's corners turned exactly or put through its seat, each rounded once (`Prism::turned`, `Prism::seated`), and what it cuts from layers with level faces has no corner but the prism's own grid points. An outline with no area is refused (`NoArea`), and a void on an upright plane with a sloped edge is refused (`VoidNotSquare`): interim, with the seated upright profiles above, until the kernel's engine can turn a solid once it is made.
 
 **Instance values** (`TypeValues::set_instance`, `Recipe::instance_parameters`, `Recipe::instance_value`; piece A64, job 7.1): a placed instance holds its own value for each parameter the recipe marks as held by each instance. Evaluation, the opening and the extents take them with the type's values; a parameter the type holds given as an instance's value is refused (`HeldByType`), as a type's value for an instance's parameter is (`HeldByInstance`). An instance value is part of the cache key, so a changed value is built again and the others are found as they were. A typed value (`1.1 m`) is read as the parameter's definition reads it; an instance may not set a worked-out parameter.
 
@@ -203,7 +233,7 @@ A project document holds each family placed in it, so it opens and builds the sa
 | content | That form's content id (`sha256:` and 64 lowercase hexadecimal digits) |
 | source | Where it came from: `library:<the family's permanent id>` (loaded from the library by name), `text` (recipe text given to the document) or `generated:<template stem>` (made by the door and window generator, such as `generated:fixed-window`) |
 
-Reading it back is strict: the recipe text must read and be in its one written form, the content id must be that text's, and the source one of the three. A document takes a recipe only if its written form is at most 262,144 bytes (`MOST_RECIPE_BYTES`), it reads, it passes the checker against the project's categories and materials, it names at least one type, and every type it names evaluates within the limits (its solids' extents, without an engine, and for a wall-hosted family its opening): `loadable`. Each refusal (`LoadRefusal`) says why, naming the type that fails.
+Reading it back is strict: the recipe text must read and be in its one written form, the content id must be that text's, and the source one of the three. A document takes a recipe only if its written form is at most 262,144 bytes (`MOST_RECIPE_BYTES`), it reads, it passes the checker against the project's categories and materials, it names at least one type, and every type it names evaluates within the limits (its solids' extents, without an engine, for a wall-hosted family its opening, and each of its voids, solved and as upright prisms): `loadable`. Each refusal (`LoadRefusal`) says why, naming the type that fails.
 
 ## Versions
 
