@@ -2125,7 +2125,7 @@ async fn shafts_through<R: Reader>(
                 }));
             }
             Reach::Through => {
-                let Some(place) = record.placement.less(at) else {
+                let Some(place) = record.placement.less(*at) else {
                     return Ok(Err(GeometryError {
                         code: "TooBig".to_owned(),
                         message: format!("shaft {id} is too far from floor {}", floor.id),

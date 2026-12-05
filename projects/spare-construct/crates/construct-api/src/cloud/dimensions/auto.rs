@@ -40,7 +40,7 @@
 
 use super::{
     Answer, PointArgs, Run, World, Write, filled, locate, measure_now, need, plan_refusal,
-    point_of, read_world, steps_of, style_refusal, unusable_among, wall_of, words,
+    point_of, read_world, style_refusal, unusable_among, wall_of, words,
 };
 use crate::cloud::tool::Tool;
 use construct_categories::{DOORS, OPENINGS, WINDOWS};

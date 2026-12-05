@@ -18,7 +18,7 @@ use construct_model::rows::{
     BuiltElement, BuiltResult, Hub, HubRole, Incoming, Item, Link, LinkKind, Model, Project,
     Stored, Team,
 };
-use construct_params::{Length, Units, Value as StoredValue};
+use construct_params::{Units, Value as StoredValue};
 use construct_regen::catalog::{self, Catalog, TableView, TypesView};
 use construct_regen::hosting::{self, Hosting};
 use construct_regen::levels::{self as levels, LevelView};

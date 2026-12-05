@@ -31,7 +31,6 @@ use construct_model::element::{Element, Placement};
 use construct_model::geometry::{Edition, Hosted as HostedAt, Recipe};
 use construct_model::keys::Place;
 use construct_model::rows::Model;
-use construct_params::Length;
 use kit_core::Id;
 use kit_store::{Reader, StoreError, read_row};
 use std::collections::BTreeMap;
