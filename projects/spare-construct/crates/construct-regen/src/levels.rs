@@ -174,7 +174,7 @@ async fn tied<R: Reader>(
 /// A [`StoreError`] when the store fails; the inner error is a build failure, which is model
 /// state like any other: `BadLevel` for a tie that is not as written or a height that does not
 /// fit, `MissingLevel` for a tie to a level the model does not have, `HostMissing` for a family
-/// whose host is not in the model.
+/// whose host is not in the model, `BadHost` for one whose host is itself at a point.
 pub async fn placed<R: Reader>(
     reader: &mut R,
     project: &Id,
@@ -182,40 +182,11 @@ pub async fn placed<R: Reader>(
     element: &Element,
     at: At,
 ) -> Result<Result<Placed, GeometryError>, StoreError> {
-    let Ok(Some(Hosting::AtPoint { host, .. })) = hosting::read(element) else {
-        return placed_by_ties(reader, project, document, element, at).await;
-    };
-    let mut record = None;
-    for kind in hosting::point::kinds() {
-        record = read_at(reader, project, document, kind, &host, at).await?;
-        if record.is_some() {
-            break;
-        }
+    if let Ok(Some(Hosting::AtPoint { host, .. })) = hosting::read(element) {
+        // Boxed: every read of an element's recipe waits on this, and the host's record held
+        // across the wait would make each of those futures larger.
+        return Box::pin(placed_on(reader, project, document, &host, at)).await;
     }
-    let Some(record) = record else {
-        return Ok(Err(failure(
-            "HostMissing",
-            format!("its host {host} is not in this model"),
-        )));
-    };
-    Ok(placed_by_ties(reader, project, document, &record, at)
-        .await?
-        .map(|stands| Placed {
-            level: stands.level,
-            elevation: stands.elevation,
-            base: stands.base,
-            ..Placed::default()
-        }))
-}
-
-/// Where an element stands by its own ties, `at` that state ([`placed`]).
-async fn placed_by_ties<R: Reader>(
-    reader: &mut R,
-    project: &Id,
-    document: &Id,
-    element: &Element,
-    at: At,
-) -> Result<Result<Placed, GeometryError>, StoreError> {
     let bad = |e: LevelError| failure("BadLevel", e.to_string());
     let base = match base_of(element) {
         Ok(base) => base,
@@ -254,6 +225,45 @@ async fn placed_by_ties<R: Reader>(
         };
     }
     Ok(Ok(placed))
+}
+
+/// Where a family at a point on `host` stands, `at` that state: where its host does ([`placed`]).
+async fn placed_on<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    document: &Id,
+    host: &Id,
+    at: At,
+) -> Result<Result<Placed, GeometryError>, StoreError> {
+    let mut record = None;
+    for kind in hosting::point::kinds() {
+        record = read_at(reader, project, document, kind, host, at).await?;
+        if record.is_some() {
+            break;
+        }
+    }
+    let Some(record) = record else {
+        return Ok(Err(failure(
+            "HostMissing",
+            format!("its host {host} is not in this model"),
+        )));
+    };
+    // The host stands by its own ties: one that is itself at a point on something is refused, so
+    // this asks no further.
+    if matches!(hosting::read(&record), Ok(Some(Hosting::AtPoint { .. }))) {
+        return Ok(Err(failure(
+            "BadHost",
+            format!("its host {host} is itself at a point on a host"),
+        )));
+    }
+    Ok(placed(reader, project, document, &record, at)
+        .await?
+        .map(|stands| Placed {
+            level: stands.level,
+            elevation: stands.elevation,
+            base: stands.base,
+            ..Placed::default()
+        }))
 }
 
 /// The layers of the type a ceiling names, `at` that state: `None` when it names no type, or the

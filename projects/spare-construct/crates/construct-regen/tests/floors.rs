@@ -537,4 +537,16 @@ async fn a_family_at_a_point_stands_where_its_floor_does() {
     assert_eq!(floor_row.elevation.as_deref(), Some("length:q0:21120000"));
     assert_eq!(family_row.elevation, floor_row.elevation);
     assert_eq!(family_row.level, Some(i("L-1")));
+
+    // A floor at a point on a floor (here itself) is refused, never followed round.
+    let mut round = floor("F-2", SLAB, "L-1", 0);
+    hosting::write_at_point(&mut round, &i("F-2"), &top, mm(1000), mm(1000));
+    stack.put(&round).await;
+    match stack.built("F-2").await.result {
+        BuiltResult::Failed { code, message } => {
+            assert_eq!(code, "BadHost");
+            assert!(message.contains("F-2 is itself at a point"), "{message}");
+        }
+        other @ BuiltResult::Shape { .. } => panic!("{other:?}"),
+    }
 }
