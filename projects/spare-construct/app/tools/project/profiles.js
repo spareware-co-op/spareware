@@ -54,6 +54,9 @@ const kindOf = (m, word) => m.data.kinds.find((kind) => kind.shape === word);
 /** A kind as a person reads it: its own name, as the server listed it ("I section", "Own outline"). */
 const kindName = (m, word) => kindOf(m, word)?.name ?? word;
 
+/** One of a kind, as a person says it: "a Rectangle", "an I section". */
+const oneOf = (name) => `${/^[aeiou]/i.test(name) ? 'an' : 'a'} ${name}`;
+
 /** The claim another person holds on the profile `id` now, or null. */
 function heldByOther(id) {
   const claim = C.claims.get(id);
@@ -121,11 +124,11 @@ function sizesHtml(m, profile, off) {
     // Another kind, drafted: its sizes, each of a name the profile has carried over.
     for (const size of picked.sizes) {
       const carried = typeof profile.shape[size.name] === 'string' ? profile.shape[size.name] : '';
-      html += prow(esc(words(size.name)), `<input class="inp" data-draft data-enter="stackprofilerekind" data-profile="${id}" data-key="profile-rekind-size:${id}:${esc(size.name)}" value="${esc(carried)}" placeholder="50 mm" aria-label="${label}: ${esc(size.name)}, as a ${esc(picked.name)}"${off}>`);
+      html += prow(esc(words(size.name)), `<input class="inp" data-draft data-enter="stackprofilerekind" data-profile="${id}" data-key="profile-rekind-size:${id}:${esc(size.name)}" value="${esc(carried)}" placeholder="50 mm" aria-label="${label}: ${esc(size.name)}, as ${esc(oneOf(picked.name))}"${off}>`);
     }
     html += '</table>';
-    html += `<div class="stack-line" data-profile-rekind><button class="btn pri sm" data-act="stackprofilerekind" data-profile="${id}" data-key="profile-rekind:${id}"${off}>Change it to a ${esc(picked.name)}</button>`;
-    html += `<button class="btn sm" data-act="stackprofilekeepkind" data-a="${id}" data-key="profile-keepkind:${id}">Keep it a ${esc(own?.name ?? profile.shape.shape)}</button></div>`;
+    html += `<div class="stack-line" data-profile-rekind><button class="btn pri sm" data-act="stackprofilerekind" data-profile="${id}" data-key="profile-rekind:${id}"${off}>Change it to ${esc(oneOf(picked.name))}</button>`;
+    html += `<button class="btn sm" data-act="stackprofilekeepkind" data-a="${id}" data-key="profile-keepkind:${id}">Keep it ${esc(oneOf(own?.name ?? profile.shape.shape))}</button></div>`;
     return html;
   }
   for (const size of own?.sizes ?? []) {
