@@ -409,15 +409,12 @@ async fn refusals_are_in_words_and_change_nothing() {
     many["elements"] = json!((0..2001).map(|n| format!("B-{n}")).collect::<Vec<_>>());
     let mut no_bays = bays();
     no_bays["beams"] = json!([]);
-    let mut too_many_bays = bays();
-    too_many_bays["beams"] = json!(
-        (0..2001)
-            .map(
-                |n| json!({ "element": format!("B-{n}"), "start": on("G-1", "G-A"),
-                             "end": on("G-2", "G-A") })
-            )
-            .collect::<Vec<_>>()
-    );
+    // Sent with no type, so a command that let the number past would refuse them at once for that,
+    // rather than build 2001 beams.
+    let too_many_bays = json!({ "level": "L-1", "beams": (0..2001)
+        .map(|n| json!({ "element": format!("B-{n}"), "start": on("G-1", "G-A"),
+                         "end": on("G-2", "G-A") }))
+        .collect::<Vec<_>>() });
     for (cmd, args, words) in [
         (
             "beam.place",
