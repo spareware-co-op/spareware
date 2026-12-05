@@ -231,8 +231,10 @@ impl Shape for Arc {
             return Err(SnapError::EmptyArc);
         }
         // Both are within a turn, so the sum fits.
-        let frame =
-            (self.frame + turn.units().rem_euclid(trig::FULL_TURN)).rem_euclid(trig::FULL_TURN);
+        let frame = self
+            .frame
+            .saturating_add(turn.units().rem_euclid(trig::FULL_TURN))
+            .rem_euclid(trig::FULL_TURN);
         Ok(std::sync::Arc::new(Self {
             centre,
             radius: self.radius,

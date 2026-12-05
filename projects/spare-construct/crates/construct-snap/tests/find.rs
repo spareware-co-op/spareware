@@ -420,6 +420,10 @@ fn a_set_of_kinds_refuses_one_that_shares_an_id_keys_or_rank() {
             SnapError::BadKind(format!("{} has the id, keys or rank of end", kind.id))
         );
     }
+}
+
+#[test]
+fn a_kind_without_a_usable_id_keys_name_or_glyph_is_refused_in_words() {
     for (kind, words) in [
         (
             Kind {
@@ -507,6 +511,10 @@ fn a_set_of_kinds_refuses_one_that_shares_an_id_keys_or_rank() {
             SnapError::BadKind(words.to_owned())
         );
     }
+}
+
+#[test]
+fn a_caller_s_kinds_that_share_nothing_are_added() {
     // A kind with digits and dashes is fine, and so is a rank between two of the built in.
     assert!(
         Kinds::built_in()

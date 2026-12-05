@@ -242,8 +242,8 @@ fn nearest_multiple(value: i64, step: i64) -> Option<i64> {
 
 /// How far apart two directions are, either way round, in angle units: both within a turn.
 fn apart(a: i64, b: i64) -> i64 {
-    let d = (a - b).rem_euclid(trig::FULL_TURN);
-    d.min(trig::FULL_TURN - d)
+    let d = a.saturating_sub(b).rem_euclid(trig::FULL_TURN);
+    d.min(trig::FULL_TURN.saturating_sub(d))
 }
 
 /// The direction of the segment from `before` to `from`, in angle units from the view's x axis,
@@ -318,9 +318,13 @@ pub fn incremented(
     let mut best: Option<(i64, i64)> = None;
     for base in bases {
         let base = base.units().rem_euclid(trig::FULL_TURN);
-        let turn = nearest_multiple((units - base).rem_euclid(trig::FULL_TURN), angle.units())
-            .map(|whole| (whole + base).rem_euclid(trig::FULL_TURN))
-            .ok_or(SnapError::OutOfRange)?;
+        // Both within a turn, so neither step saturates.
+        let turn = nearest_multiple(
+            units.saturating_sub(base).rem_euclid(trig::FULL_TURN),
+            angle.units(),
+        )
+        .map(|whole| whole.saturating_add(base).rem_euclid(trig::FULL_TURN))
+        .ok_or(SnapError::OutOfRange)?;
         let off = apart(turn, units);
         if best.is_none_or(|(least, _)| off < least) {
             best = Some((off, turn));

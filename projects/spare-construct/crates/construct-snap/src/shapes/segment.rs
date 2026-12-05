@@ -4,8 +4,7 @@
 
 #![allow(
     clippy::arithmetic_side_effects,
-    reason = "whole numbers of any size cannot overflow; the differences of points within the \
-              kernel's limit fit"
+    reason = "whole numbers of any size cannot overflow; fixed-width steps are checked methods"
 )]
 
 use crate::SnapError;
@@ -59,7 +58,7 @@ impl Segment {
     fn direction(&self) -> [i64; 2] {
         let [ax, ay] = self.from;
         let [bx, by] = self.to;
-        [bx - ax, by - ay]
+        [bx.saturating_sub(ax), by.saturating_sub(ay)]
     }
 }
 
@@ -109,7 +108,7 @@ impl Shape for Segment {
         vec![
             Ray {
                 from: self.from,
-                direction: [-dx, -dy],
+                direction: [dx.saturating_neg(), dy.saturating_neg()],
             },
             Ray {
                 from: self.to,
