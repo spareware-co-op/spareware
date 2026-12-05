@@ -139,3 +139,19 @@ fn a_last_point_within_the_tolerance_of_a_circle_counts_as_on_it() {
     }
     assert_eq!(tangent(items, st(r, 0), 50 * MM, st(r + t + 1, 0)).len(), 2);
 }
+
+#[test]
+fn the_tangent_is_named_typed_and_drawn() {
+    // A ring of radius 5 just below the point, and the line across the box touching its top.
+    let (centre, radius) = (-2, 5);
+    let top = centre + radius;
+    let glyph = [
+        common::stroke_ring([0, centre], radius),
+        common::stroke_line(&[[-8, top], [8, top]]),
+    ];
+    assert_eq!(
+        common::kind_json("tangent"),
+        serde_json::json!({ "id": "tangent", "name": "Tangent", "keys": "st", "rank": 90,
+                "glyph": glyph })
+    );
+}

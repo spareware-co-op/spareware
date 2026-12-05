@@ -93,3 +93,15 @@ fn an_arc_s_stored_end_outside_its_circle_s_box_is_looked_at() {
     let snaps = find(items, &common::ask(st(1000 * MM + 80, 0), 30, &["end"]));
     assert_eq!(found(&snaps), vec![("end", [1000 * MM + 60, 0])]);
 }
+
+#[test]
+fn the_endpoint_is_named_typed_and_drawn() {
+    // A square 12 across about the point.
+    let h = 6;
+    let glyph = [common::stroke_loop(&[[-h, -h], [h, -h], [h, h], [-h, h]])];
+    assert_eq!(
+        common::kind_json("end"),
+        serde_json::json!({ "id": "end", "name": "Endpoint", "keys": "se", "rank": 20,
+                "glyph": glyph })
+    );
+}

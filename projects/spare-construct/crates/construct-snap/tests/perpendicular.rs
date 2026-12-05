@@ -168,3 +168,20 @@ fn a_last_point_within_the_tolerance_of_an_item_counts_as_on_it() {
         vec![("perpendicular", [1000 * MM, 0])]
     );
 }
+
+#[test]
+fn the_perpendicular_is_named_typed_and_drawn() {
+    // A base line 6 below the point, an upright from its middle to 7 above the point, and a
+    // square corner mark 4 each way where they meet.
+    let (base, mark) = (-6, 4);
+    let glyph = [
+        common::stroke_line(&[[-7, base], [7, base]]),
+        common::stroke_line(&[[0, base], [0, 7]]),
+        common::stroke_line(&[[0, base + mark], [mark, base + mark], [mark, base]]),
+    ];
+    assert_eq!(
+        common::kind_json("perpendicular"),
+        serde_json::json!({ "id": "perpendicular", "name": "Perpendicular", "keys": "sp", "rank": 80,
+                "glyph": glyph })
+    );
+}

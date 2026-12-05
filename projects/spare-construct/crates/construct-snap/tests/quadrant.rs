@@ -211,3 +211,15 @@ fn quadrants_are_in_the_circle_s_own_frame_and_the_view_s() {
         vec![[-r, 0], [0, -r], [0, r], [r, 0]]
     );
 }
+
+#[test]
+fn the_quadrant_is_named_typed_and_drawn() {
+    // A diamond with a corner on each axis at the edge of the box.
+    let e = 8;
+    let glyph = [common::stroke_loop(&[[0, -e], [e, 0], [0, e], [-e, 0]])];
+    assert_eq!(
+        common::kind_json("quadrant"),
+        serde_json::json!({ "id": "quadrant", "name": "Quadrant", "keys": "sq", "rank": 50,
+                "glyph": glyph })
+    );
+}

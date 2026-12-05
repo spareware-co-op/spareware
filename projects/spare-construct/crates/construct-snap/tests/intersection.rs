@@ -14,7 +14,9 @@
 
 mod common;
 
-use common::{MM, arc, circle, find, found, mm, points, rounds_to, segment, st, wall, xy};
+use common::{
+    MM, arc, circle, find, found, mm, points, rounds_to, segment, st, wall, whole_line, xy,
+};
 use construct_snap::{Class, Item, Of};
 
 fn crossings(items: Vec<Item>, pointer: construct_grids::Point, reach: i64) -> Vec<[i64; 2]> {
@@ -333,4 +335,52 @@ fn generated_circles_cross_at_the_nearest_steps_to_the_true_points() {
         }
     }
     assert!(checked > 150, "only {checked} crossings were checked");
+}
+
+#[test]
+fn whole_lines_cross_each_other_and_walls() {
+    // Two whole grid lines through the origin, along x and along y: no ends, so no boxes, and
+    // they cross at the origin.
+    let grids = vec![
+        whole_line(Of::GRID, mm(0, 0), [1, 0]),
+        whole_line(Of::GRID, mm(0, 0), [0, 1]),
+    ];
+    assert_eq!(
+        found(&find(
+            grids,
+            &common::ask(mm(1, 1), 50 * MM, &["intersection"])
+        )),
+        vec![("intersection", [0, 0])]
+    );
+    // A wall crossing a whole reference plane upright through x = 1 m: at (1, 0) m.
+    let items = vec![
+        wall(mm(0, 0), mm(2000, 0)),
+        whole_line(Of::REFERENCE_PLANE, mm(1000, -3000), [0, 1]),
+    ];
+    let snaps = find(
+        items.clone(),
+        &common::ask(mm(1003, 4), 50 * MM, &["intersection"]),
+    );
+    assert_eq!(found(&snaps), vec![("intersection", [1000 * MM, 0])]);
+    assert_eq!(snaps[0].items, vec![0, 1]);
+    // Half a metre along the wall the plane is out of reach: nothing.
+    assert_eq!(
+        find(items, &common::ask(mm(1500, 4), 50 * MM, &["intersection"])),
+        common::NO_SNAPS
+    );
+}
+
+#[test]
+fn the_intersection_is_named_typed_and_drawn() {
+    // An x, each stroke from corner to corner of a square 14 across.
+    let h = 7;
+    let glyph = [
+        common::stroke_line(&[[-h, -h], [h, h]]),
+        common::stroke_line(&[[-h, h], [h, -h]]),
+    ];
+    assert_eq!(
+        common::kind_json("intersection"),
+        serde_json::json!({ "id": "intersection", "name": "Intersection", "keys": "si", "rank": 60,
+                "glyph": glyph })
+    );
 }

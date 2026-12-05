@@ -177,3 +177,36 @@ fn tracking_lines_across_and_up_a_turned_frame() {
         "{snaps:?}"
     );
 }
+
+#[test]
+fn a_step_along_a_tracking_line_out_of_reach_is_kept_by_where_it_was_found() {
+    // 5 mm off the line at 1,240 mm along, reaching 20 mm, by 100 mm: 1,200 mm along.
+    let tracks = vec![Track::across(mm(0, 500)).unwrap()];
+    let mut ask = with_tracks(
+        common::with_from(
+            common::ask(mm(1240, 505), 20 * MM, &["tracking"]),
+            mm(0, 500),
+        ),
+        tracks,
+    );
+    ask.increment = Some(construct_params::Length::from_mm(100));
+    assert_eq!(
+        found(&find(vec![], &ask)),
+        vec![("tracking", [1200 * MM, 500 * MM])]
+    );
+}
+
+#[test]
+fn tracking_is_named_typed_and_drawn() {
+    // A cross, 14 across and 14 up.
+    let h = 7;
+    let glyph = [
+        common::stroke_line(&[[-h, 0], [h, 0]]),
+        common::stroke_line(&[[0, -h], [0, h]]),
+    ];
+    assert_eq!(
+        common::kind_json("tracking"),
+        serde_json::json!({ "id": "tracking", "name": "Tracking", "keys": "sk", "rank": 110,
+                "glyph": glyph })
+    );
+}

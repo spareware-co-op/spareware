@@ -133,3 +133,14 @@ fn an_arc_s_middle_is_half_way_round_whichever_way_it_runs() {
     assert_eq!(snaps.len(), 1);
     assert!(rounds_to(xy(snaps[0].point), [half, half]), "{snaps:?}");
 }
+
+#[test]
+fn the_midpoint_is_named_typed_and_drawn() {
+    // A triangle standing on a base 14 wide, 5 below the point, its top 7 above.
+    let glyph = [common::stroke_loop(&[[-7, -5], [7, -5], [0, 7]])];
+    assert_eq!(
+        common::kind_json("middle"),
+        serde_json::json!({ "id": "middle", "name": "Midpoint", "keys": "sm", "rank": 30,
+                "glyph": glyph })
+    );
+}

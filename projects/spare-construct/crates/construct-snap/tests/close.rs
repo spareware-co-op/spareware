@@ -38,3 +38,29 @@ fn the_first_point_of_the_chain_closes_it() {
     ask.first = Some(mm(60, 0));
     assert_eq!(found(&find(items, &ask)), vec![("end", [0, 0])]);
 }
+
+#[test]
+fn nothing_closes_while_the_first_segment_is_drawn() {
+    // The chain's first point is the last one picked: closing would draw nothing.
+    let mut ask = common::ask(mm(5, 5), 50 * MM, &["close"]);
+    ask.first = Some(mm(0, 0));
+    ask.from = Some(mm(0, 0));
+    assert_eq!(find(vec![], &ask), common::NO_SNAPS);
+    // Once a point further on is picked, the first closes the chain.
+    ask.from = Some(mm(1000, 0));
+    assert_eq!(found(&find(vec![], &ask)), vec![("close", [0, 0])]);
+}
+
+#[test]
+fn close_is_named_typed_and_drawn() {
+    // Two rings about the point, one within the other.
+    let glyph = [
+        common::stroke_ring([0, 0], 7),
+        common::stroke_ring([0, 0], 3),
+    ];
+    assert_eq!(
+        common::kind_json("close"),
+        serde_json::json!({ "id": "close", "name": "Close", "keys": "sz", "rank": 10,
+                "glyph": glyph })
+    );
+}

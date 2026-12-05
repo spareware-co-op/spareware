@@ -1,5 +1,6 @@
-//! What the snap tests share: items and questions in millimetres or steps, and an oracle in
-//! floating point that a rounded point is checked against.
+//! What the snap tests share: items and questions in millimetres or steps, an oracle in floating
+//! point that a rounded point is checked against, a kind as the page reads it, and the strokes a
+//! glyph is described with.
 
 #![allow(
     dead_code,
@@ -12,8 +13,9 @@
 
 use construct_grids::Point;
 use construct_params::Length;
-use construct_snap::shapes::{Arc, Circle, Dot, Segment};
-use construct_snap::{Ask, Item, Of, Scene, Snap, Sweep, Track};
+use construct_snap::shapes::{Arc, Circle, Dot, Line, Segment};
+use construct_snap::{Ask, Item, Of, Scene, Snap, Sweep, Track, kinds_json};
+use serde_json::{Value, json};
 
 /// Grid steps in a millimetre.
 pub const MM: i64 = 6_400;
@@ -81,6 +83,45 @@ pub fn clockwise(of: Of, centre: Point, radius: i64, start: Point, end: Point) -
 
 pub fn point(of: Of, at: Point) -> Item {
     Item::new(of, Dot::new(at).unwrap())
+}
+
+/// A whole line, with no ends, through a point along a direction.
+pub fn whole_line(of: Of, through: Point, direction: [i64; 2]) -> Item {
+    Item::new(of, Line::new(through, direction).unwrap())
+}
+
+/// A kind as the page reads it ([`kinds_json`]): found by its id, not by its place in the list.
+pub fn kind_json(id: &str) -> Value {
+    let all: Value = serde_json::from_str(&kinds_json()).unwrap();
+    all["kinds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|kind| kind["id"] == id)
+        .cloned()
+        .unwrap_or_else(|| panic!("no kind {id}"))
+}
+
+/// A glyph's stroke through these points, in order.
+pub fn stroke_line(points: &[[i64; 2]]) -> Value {
+    json!({ "line": points })
+}
+
+/// A glyph's closed outline through these points.
+pub fn stroke_loop(points: &[[i64; 2]]) -> Value {
+    json!({ "loop": points })
+}
+
+/// A glyph's circle.
+pub fn stroke_ring(centre: [i64; 2], radius: i64) -> Value {
+    json!({ "ring": { "centre": centre, "radius": radius } })
+}
+
+/// The first value two of `values` share, if any: how the tests see that ids, keys, ranks and
+/// shapes' names are each unique.
+pub fn first_shared<T: Ord + Copy>(values: impl IntoIterator<Item = T>) -> Option<T> {
+    let mut seen = std::collections::BTreeSet::new();
+    values.into_iter().find(|&value| !seen.insert(value))
 }
 
 /// A question at `pointer` within `reach` steps with only `kinds` on.

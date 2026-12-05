@@ -21,20 +21,21 @@ fn the_kinds_are_listed_with_names_keys_and_glyphs() {
     let kinds = read(&kinds_json());
     let list = kinds["kinds"].as_array().unwrap();
     assert_eq!(list.len(), KINDS.len());
-    assert_eq!(
-        list[1],
-        json!({ "id": "end", "name": "Endpoint", "keys": "se", "rank": 20,
-                "glyph": [{ "loop": [[-6, -6], [6, -6], [6, 6], [-6, 6]] }] })
-    );
-    assert_eq!(
-        list[3]["glyph"][0],
-        json!({ "ring": { "centre": [0, 0], "radius": 7 } })
-    );
-    assert_eq!(list[5]["glyph"][0], json!({ "line": [[-7, -7], [7, 7]] }));
-    // In the order of their ranks, close first; the keys kept for other uses listed.
+    // Each with its id, name, keys, rank and glyph, and nothing else (each kind's own values are
+    // checked in its own test file).
+    for kind in list {
+        let mut fields: Vec<&str> = kind
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        fields.sort_unstable();
+        assert_eq!(fields, ["glyph", "id", "keys", "name", "rank"], "{kind}");
+    }
+    // In the order of their ranks; the keys kept for other uses listed.
     let ranks: Vec<i64> = list.iter().map(|k| k["rank"].as_i64().unwrap()).collect();
     assert!(ranks.windows(2).all(|w| w[0] < w[1]), "{ranks:?}");
-    assert_eq!(list[0]["id"], json!("close"));
     assert_eq!(kinds["reserved_keys"], json!(["so", "ss"]));
     assert_eq!(kinds["increments"]["lengths"][0], json!(MM));
     assert_eq!(kinds["increments"]["angles"][4], json!(90 * 9_000_000));
@@ -215,97 +216,8 @@ fn the_increments_are_chosen_and_applied() {
     assert_eq!(bad["failed"]["code"], json!("BadQuestion"));
 }
 
-fn ring(x: i64, y: i64, r: i64) -> Value {
-    json!({ "ring": { "centre": [x, y], "radius": r } })
-}
-
-/// Each kind's glyph as designed, in the order of the kinds' ranks.
-fn designed() -> Vec<(&'static str, Value)> {
-    vec![
-        ("close", json!([ring(0, 0, 7), ring(0, 0, 3)])),
-        (
-            "end",
-            json!([{ "loop": [[-6, -6], [6, -6], [6, 6], [-6, 6]] }]),
-        ),
-        ("middle", json!([{ "loop": [[-7, -5], [7, -5], [0, 7]] }])),
-        (
-            "centre",
-            json!([ring(0, 0, 7), { "line": [[-2, 0], [2, 0]] }, { "line": [[0, -2], [0, 2]] }]),
-        ),
-        (
-            "quadrant",
-            json!([{ "loop": [[0, -8], [8, 0], [0, 8], [-8, 0]] }]),
-        ),
-        (
-            "intersection",
-            json!([{ "line": [[-7, -7], [7, 7]] }, { "line": [[-7, 7], [7, -7]] }]),
-        ),
-        (
-            "apparent-intersection",
-            json!([
-                { "loop": [[-7, -7], [7, -7], [7, 7], [-7, 7]] },
-                { "line": [[-4, -4], [4, 4]] },
-                { "line": [[-4, 4], [4, -4]] }
-            ]),
-        ),
-        (
-            "perpendicular",
-            json!([
-                { "line": [[-7, -6], [7, -6]] },
-                { "line": [[0, -6], [0, 7]] },
-                { "line": [[0, -2], [4, -2], [4, -6]] }
-            ]),
-        ),
-        (
-            "tangent",
-            json!([ring(0, -2, 5), { "line": [[-8, 3], [8, 3]] }]),
-        ),
-        (
-            "point",
-            json!([{ "line": [[-5, -5], [5, 5]] }, { "line": [[-5, 5], [5, -5]] }, ring(0, 0, 7)]),
-        ),
-        (
-            "tracking",
-            json!([{ "line": [[-7, 0], [7, 0]] }, { "line": [[0, -7], [0, 7]] }]),
-        ),
-        (
-            "parallel",
-            json!([{ "line": [[-7, -7], [3, 7]] }, { "line": [[-3, -7], [7, 7]] }]),
-        ),
-        (
-            "extension",
-            json!([
-                { "line": [[-8, -3], [-8, 3]] },
-                { "line": [[-5, 0], [-2, 0]] },
-                { "line": [[1, 0], [4, 0]] },
-                { "line": [[7, 0], [8, 0]] }
-            ]),
-        ),
-        (
-            "nearest",
-            json!([{ "loop": [[-7, 7], [7, 7], [-7, -7], [7, -7]] }]),
-        ),
-        (
-            "grid",
-            json!([ring(0, 4, 4), { "line": [[0, 0], [0, -8]] }]),
-        ),
-        (
-            "level",
-            json!([{ "line": [[-8, 0], [8, 0]] }, { "loop": [[-3, 0], [3, 0], [0, 5]] }]),
-        ),
-        (
-            "reference-plane",
-            json!([
-                { "line": [[-8, -8], [-3, -3]] },
-                { "line": [[-1, -1], [1, 1]] },
-                { "line": [[3, 3], [8, 8]] }
-            ]),
-        ),
-    ]
-}
-
 #[test]
-fn every_kind_s_glyph_is_drawn_as_designed_within_its_box() {
+fn every_kind_s_glyph_is_drawn_within_its_box() {
     let kinds = read(&kinds_json());
     let glyphs: Vec<(&str, Value)> = kinds["kinds"]
         .as_array()
@@ -313,7 +225,6 @@ fn every_kind_s_glyph_is_drawn_as_designed_within_its_box() {
         .iter()
         .map(|k| (k["id"].as_str().unwrap(), k["glyph"].clone()))
         .collect();
-    assert_eq!(glyphs, designed());
     // Every stroke within the box from -8 to 8: a line of two points or more, a loop of three.
     for (id, glyph) in &glyphs {
         for stroke in glyph.as_array().unwrap() {

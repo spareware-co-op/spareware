@@ -337,8 +337,15 @@ fn a_link_s_snaps_say_where_they_came_from_and_can_be_switched_off() {
 
 #[test]
 fn the_kinds_built_in_are_each_usable_and_none_shares_an_id_keys_or_rank() {
-    // Each added in turn to no kinds: each usable, none sharing an id, keys or a rank, and the
-    // set the same as the built in, in the order of their ranks.
+    // No two share an id, keys or a rank (a kind's own name, keys, rank and glyph are checked in
+    // its own test file, so adding a kind's file touches no test here).
+    assert_eq!(common::first_shared(KINDS.iter().map(|k| k.id)), None);
+    assert_eq!(common::first_shared(KINDS.iter().map(|k| k.keys)), None);
+    assert_eq!(common::first_shared(KINDS.iter().map(|k| k.rank)), None);
+    // Which sees a shared one.
+    assert_eq!(common::first_shared(["se", "sm", "se"]), Some("se"));
+    // Each added in turn to no kinds: each usable, and the set the same as the built in, in the
+    // order of their ranks.
     let mut added = Kinds::none();
     for kind in KINDS {
         added = added.with(*kind).unwrap();
@@ -347,47 +354,9 @@ fn the_kinds_built_in_are_each_usable_and_none_shares_an_id_keys_or_rank() {
     let listed = |set: &Kinds| -> Vec<&'static str> { set.list().iter().map(|k| k.id).collect() };
     assert_eq!(listed(&added), listed(&kinds));
     assert_eq!(kinds.list().len(), KINDS.len());
-    let ids: Vec<&str> = kinds.list().iter().map(|k| k.id).collect();
-    assert_eq!(
-        ids,
-        vec![
-            "close",
-            "end",
-            "middle",
-            "centre",
-            "quadrant",
-            "intersection",
-            "apparent-intersection",
-            "perpendicular",
-            "tangent",
-            "point",
-            "tracking",
-            "parallel",
-            "extension",
-            "nearest",
-            "grid",
-            "level",
-            "reference-plane"
-        ]
-    );
-    // The keys architects type for the kinds other programs have, and the program's own for the
-    // rest; none of those kept for switching snaps off.
-    let keys: Vec<(&str, &str)> = kinds.list().iter().map(|k| (k.id, k.keys)).collect();
-    for (id, key) in [
-        ("close", "sz"),
-        ("end", "se"),
-        ("middle", "sm"),
-        ("centre", "sc"),
-        ("quadrant", "sq"),
-        ("intersection", "si"),
-        ("perpendicular", "sp"),
-        ("tangent", "st"),
-        ("point", "sx"),
-        ("nearest", "sn"),
-        ("extension", "sr"),
-    ] {
-        assert!(keys.contains(&(id, key)), "{id} {key}");
-    }
+    let ranks: Vec<u16> = kinds.list().iter().map(|k| k.rank).collect();
+    assert!(ranks.windows(2).all(|w| w[0] < w[1]), "{ranks:?}");
+    // None takes the keys kept for switching snaps off.
     assert_eq!(RESERVED_KEYS, &["so", "ss"]);
     assert!(
         kinds
@@ -396,9 +365,7 @@ fn the_kinds_built_in_are_each_usable_and_none_shares_an_id_keys_or_rank() {
             .all(|k| !RESERVED_KEYS.contains(&k.keys))
     );
     // Asked with every kind on by default, in rank order.
-    assert_eq!(Ask::new(mm(0, 0), Length::from_mm(1)).kinds, ids);
-    let ranks: Vec<u16> = kinds.list().iter().map(|k| k.rank).collect();
-    assert!(ranks.windows(2).all(|w| w[0] < w[1]));
+    assert_eq!(Ask::new(mm(0, 0), Length::from_mm(1)).kinds, listed(&kinds));
 }
 
 #[test]

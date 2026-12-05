@@ -120,3 +120,33 @@ fn curves_points_and_whole_lines_have_no_extension() {
         );
     }
 }
+
+#[test]
+fn a_step_along_the_extension_out_of_reach_is_kept_by_where_it_was_found() {
+    // 5 mm off the wall's line at 1,240 mm along, past its end, reaching 20 mm, by 100 mm from
+    // its start: 1,200 mm along.
+    let items = vec![wall(mm(0, 0), mm(1000, 0))];
+    let mut ask = with_from(common::ask(mm(1240, 5), 20 * MM, &["extension"]), mm(0, 0));
+    ask.increment = Some(Length::from_mm(100));
+    assert_eq!(
+        found(&find(items, &ask)),
+        vec![("extension", [1200 * MM, 0])]
+    );
+}
+
+#[test]
+fn the_extension_is_named_typed_and_drawn() {
+    // A stop 6 high at the left edge of the box, then dashes along x past it, each 3 long and 3
+    // apart, the last cut at the edge.
+    let glyph = [
+        common::stroke_line(&[[-8, -3], [-8, 3]]),
+        common::stroke_line(&[[-5, 0], [-5 + 3, 0]]),
+        common::stroke_line(&[[1, 0], [1 + 3, 0]]),
+        common::stroke_line(&[[7, 0], [8, 0]]),
+    ];
+    assert_eq!(
+        common::kind_json("extension"),
+        serde_json::json!({ "id": "extension", "name": "Extension", "keys": "sr", "rank": 130,
+                "glyph": glyph })
+    );
+}

@@ -117,3 +117,19 @@ fn walls_far_from_the_pointer_are_reached_along_their_lines() {
         vec![("apparent-intersection", [20_000 * MM, 0])]
     );
 }
+
+#[test]
+fn the_apparent_intersection_is_named_typed_and_drawn() {
+    // A square 14 across about the point, with an x 8 across inside it.
+    let (h, x) = (7, 4);
+    let glyph = [
+        common::stroke_loop(&[[-h, -h], [h, -h], [h, h], [-h, h]]),
+        common::stroke_line(&[[-x, -x], [x, x]]),
+        common::stroke_line(&[[-x, x], [x, -x]]),
+    ];
+    assert_eq!(
+        common::kind_json("apparent-intersection"),
+        serde_json::json!({ "id": "apparent-intersection", "name": "Apparent intersection", "keys": "sa", "rank": 70,
+                "glyph": glyph })
+    );
+}

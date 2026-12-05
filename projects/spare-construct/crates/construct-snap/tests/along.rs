@@ -247,3 +247,85 @@ fn of_two_steps_as_near_the_lower_is_taken() {
     let x = -(70_000.0f64).sqrt() * MM as f64;
     assert!(rounds_to(xy(snaps[0].point), [x, 0.0]), "{snaps:?}");
 }
+
+#[test]
+fn a_step_out_of_reach_is_kept_by_where_it_was_found() {
+    // The pointer 5 mm off a wall at 1,240 mm along, reaching 20 mm, stepped by 100 mm from the
+    // wall's start: 1,200 mm along, 40 mm from the pointer, kept because the point found was
+    // within reach. Each of the four, on its own sort of item.
+    for (of, kind) in [
+        (Of::ELEMENT, "nearest"),
+        (Of::GRID, "grid"),
+        (Of::LEVEL, "level"),
+        (Of::REFERENCE_PLANE, "reference-plane"),
+    ] {
+        let items = vec![segment(of, mm(0, 0), mm(4000, 0))];
+        let mut ask = common::with_from(common::ask(mm(1240, 5), 20 * MM, &[kind]), mm(0, 0));
+        ask.increment = Some(construct_params::Length::from_mm(100));
+        assert_eq!(
+            found(&find(items.clone(), &ask)),
+            vec![(kind, [1200 * MM, 0])]
+        );
+        // The point found out of reach: nothing.
+        ask.pointer = mm(1240, 21);
+        assert_eq!(find(items, &ask), common::NO_SNAPS, "{kind}");
+    }
+}
+
+#[test]
+fn nearest_is_named_typed_and_drawn() {
+    // An hourglass: the top and bottom of a square 14 across, joined corner to opposite corner.
+    let h = 7;
+    let glyph = [common::stroke_loop(&[[-h, h], [h, h], [-h, -h], [h, -h]])];
+    assert_eq!(
+        common::kind_json("nearest"),
+        serde_json::json!({ "id": "nearest", "name": "Nearest", "keys": "sn", "rank": 140,
+                "glyph": glyph })
+    );
+}
+
+#[test]
+fn grid_is_named_typed_and_drawn() {
+    // A grid line's bubble: a ring of radius 4 sitting on the point, and the line down from it to
+    // the edge of the box.
+    let radius = 4;
+    let glyph = [
+        common::stroke_ring([0, radius], radius),
+        common::stroke_line(&[[0, 0], [0, -8]]),
+    ];
+    assert_eq!(
+        common::kind_json("grid"),
+        serde_json::json!({ "id": "grid", "name": "Grid", "keys": "sg", "rank": 150,
+                "glyph": glyph })
+    );
+}
+
+#[test]
+fn level_is_named_typed_and_drawn() {
+    // A level's line across the box, with a triangle 6 wide and 5 high standing on it.
+    let glyph = [
+        common::stroke_line(&[[-8, 0], [8, 0]]),
+        common::stroke_loop(&[[-3, 0], [3, 0], [0, 5]]),
+    ];
+    assert_eq!(
+        common::kind_json("level"),
+        serde_json::json!({ "id": "level", "name": "Level", "keys": "sl", "rank": 160,
+                "glyph": glyph })
+    );
+}
+
+#[test]
+fn the_reference_plane_is_named_typed_and_drawn() {
+    // Dashes and a dot along the diagonal: a dash from each corner of the box to 3 each way from
+    // the point, and a dot from 1 each way below it to 1 above.
+    let glyph = [
+        common::stroke_line(&[[-8, -8], [-3, -3]]),
+        common::stroke_line(&[[-1, -1], [1, 1]]),
+        common::stroke_line(&[[3, 3], [8, 8]]),
+    ];
+    assert_eq!(
+        common::kind_json("reference-plane"),
+        serde_json::json!({ "id": "reference-plane", "name": "Reference plane", "keys": "sf", "rank": 170,
+                "glyph": glyph })
+    );
+}

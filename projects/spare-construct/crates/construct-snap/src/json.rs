@@ -379,3 +379,26 @@ pub fn increment_json(text: &str) -> String {
         Err(e) => refused(&bad(&e)),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::SHAPES;
+    use std::collections::BTreeSet;
+
+    /// The first name two of `names` share, if any.
+    fn first_shared<'a>(names: &[&'a str]) -> Option<&'a str> {
+        let mut seen = BTreeSet::new();
+        names.iter().copied().find(|&name| !seen.insert(name))
+    }
+
+    #[test]
+    fn no_two_shapes_share_a_name_in_json() {
+        // The page names a shape by its reader's name, so two of one name would leave the second
+        // unread; the build lists the files, and this sees that each names its own shape.
+        let names: Vec<&str> = SHAPES.iter().map(|reader| reader.name).collect();
+        assert_eq!(first_shared(&names), None, "{names:?}");
+        assert!(!names.is_empty());
+        // Which sees a shared one.
+        assert_eq!(first_shared(&["point", "segment", "point"]), Some("point"));
+    }
+}

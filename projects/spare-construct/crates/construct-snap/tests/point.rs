@@ -35,3 +35,19 @@ fn segments_and_circles_are_not_points() {
         common::NO_SNAPS
     );
 }
+
+#[test]
+fn the_point_is_named_typed_and_drawn() {
+    // An x 10 across in a ring of radius 7.
+    let h = 5;
+    let glyph = [
+        common::stroke_line(&[[-h, -h], [h, h]]),
+        common::stroke_line(&[[-h, h], [h, -h]]),
+        common::stroke_ring([0, 0], 7),
+    ];
+    assert_eq!(
+        common::kind_json("point"),
+        serde_json::json!({ "id": "point", "name": "Point", "keys": "sx", "rank": 100,
+                "glyph": glyph })
+    );
+}

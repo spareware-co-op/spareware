@@ -79,3 +79,34 @@ fn segments_and_points_have_no_centre() {
         common::NO_SNAPS
     );
 }
+
+#[test]
+fn a_corner_within_reach_comes_before_a_centre_offered_through_its_circle() {
+    // The pointer 9.5 mm from a wall's corner and 1 mm from a circle whose centre is 301 mm off:
+    // the corner first, though the circle is nearer, then the centre.
+    let items = vec![
+        wall(mm(0, 0), mm(1000, 0)),
+        circle(Of::ELEMENT, mm(0, 310), 300 * MM),
+    ];
+    let snaps = find(items, &common::ask(mm(3, 9), 20 * MM, &["end", "centre"]));
+    assert_eq!(
+        found(&snaps),
+        vec![("end", [0, 0]), ("centre", [0, 310 * MM])]
+    );
+}
+
+#[test]
+fn the_centre_is_named_typed_and_drawn() {
+    // A ring about the point with a small cross, 4 across, at the point itself.
+    let arm = 2;
+    let glyph = [
+        common::stroke_ring([0, 0], 7),
+        common::stroke_line(&[[-arm, 0], [arm, 0]]),
+        common::stroke_line(&[[0, -arm], [0, arm]]),
+    ];
+    assert_eq!(
+        common::kind_json("centre"),
+        serde_json::json!({ "id": "centre", "name": "Centre", "keys": "sc", "rank": 40,
+                "glyph": glyph })
+    );
+}

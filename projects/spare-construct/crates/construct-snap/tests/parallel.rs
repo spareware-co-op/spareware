@@ -71,3 +71,31 @@ fn along_the_parallel_line_the_point_steps_from_the_last_point() {
         vec![("parallel", [1200 * MM, 300 * MM])]
     );
 }
+
+#[test]
+fn a_step_along_the_parallel_line_out_of_reach_is_kept_by_where_it_was_found() {
+    // 5 mm off the parallel line at 1,240 mm along, reaching 20 mm, by 100 mm: 1,200 mm along.
+    let items = vec![wall(mm(0, 0), mm(1000, 0))];
+    let mut ask = with_from(
+        common::ask(mm(1240, 305), 20 * MM, &["parallel"]),
+        mm(0, 300),
+    );
+    ask.paused = vec![0];
+    ask.increment = Some(Length::from_mm(100));
+    assert_eq!(
+        found(&find(items, &ask)),
+        vec![("parallel", [1200 * MM, 300 * MM])]
+    );
+}
+
+#[test]
+fn parallel_is_named_typed_and_drawn() {
+    // Two strokes rising 14 over 10, 4 apart along x.
+    let stroke = |x: i64| common::stroke_line(&[[x, -7], [x + 10, 7]]);
+    let glyph = [stroke(-7), stroke(-3)];
+    assert_eq!(
+        common::kind_json("parallel"),
+        serde_json::json!({ "id": "parallel", "name": "Parallel", "keys": "sd", "rank": 120,
+                "glyph": glyph })
+    );
+}
