@@ -834,4 +834,24 @@ mod tests {
             None
         );
     }
+
+    /// A sub-divided tile of pieces (a square and no outline) is a solid for each ground too: the
+    /// site's own faces, then the sub-division's.
+    #[test]
+    fn a_sub_divided_tile_of_pieces_is_a_solid_for_each_ground() {
+        let grounds = serde_json::json!([{ "id": "D-1", "material": "concrete-regular" }]);
+        let mut recipe = sub_divided(serde_json::json!([null, 0, null, null]), grounds);
+        recipe.args.remove("outline");
+        let square = [0, 0, 6 * 6_400_000, 6 * 6_400_000];
+        recipe
+            .args
+            .insert("square".to_owned(), serde_json::json!(square));
+        let plan = SitePlan::of(&recipe).unwrap();
+        assert_eq!(plan.outline, Vec::<[i64; 3]>::new());
+        let (pieces, at_square) = plan.pieces.clone().unwrap();
+        assert_eq!(at_square, square);
+        let grounds_of_pieces: Vec<Option<usize>> = pieces.iter().map(|p| p.ground).collect();
+        assert_eq!(grounds_of_pieces, [None, Some(0)]);
+        assert_eq!(pieces[1].faces, [[at(6, 0), at(6, 6), at(3, 3)]]);
+    }
 }
