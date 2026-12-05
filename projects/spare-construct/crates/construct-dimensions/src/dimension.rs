@@ -365,7 +365,7 @@ impl Dimension {
     }
 
     /// The dimension with `reference` added at position `at` (0 puts it first; the number of
-    /// references puts it last).
+    /// references puts it last). Its note goes: it says what the string was made with.
     ///
     /// # Errors
     /// [`DimensionError::HasEqualities`] when segments are held equal;
@@ -385,6 +385,7 @@ impl Dimension {
         }
         self.references.insert(at, reference);
         check_references(&self.layout, self.ordinate, &self.references)?;
+        self.note = None;
         Ok(self)
     }
 
@@ -400,7 +401,8 @@ impl Dimension {
         }
     }
 
-    /// The dimension with the reference at position `at` taken away.
+    /// The dimension with the reference at position `at` taken away. Its note goes: it says what
+    /// the string was made with.
     ///
     /// # Errors
     /// [`DimensionError::HasEqualities`] when segments are held equal;
@@ -416,6 +418,7 @@ impl Dimension {
         }
         self.references.remove(at);
         check_references(&self.layout, self.ordinate, &self.references)?;
+        self.note = None;
         Ok(self)
     }
 

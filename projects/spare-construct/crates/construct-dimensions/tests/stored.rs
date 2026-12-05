@@ -131,6 +131,22 @@ fn a_note_is_stored_as_text_and_read_back_and_an_empty_one_is_none() {
 }
 
 #[test]
+fn adding_or_taking_away_a_reference_drops_the_note() {
+    let words = "1 left out: W-2 meets W-1 at an angle.";
+    let added = plain()
+        .with_note(Some(words.to_owned()))
+        .with_reference_added(2, face("W-3", Side::Exterior))
+        .unwrap();
+    assert_eq!(added.note(), None);
+    assert!(!added.to_record(&id("DOC-1")).props.contains_key(NOTE_KEY));
+    let removed = added
+        .with_note(Some(words.to_owned()))
+        .with_reference_removed(0)
+        .unwrap();
+    assert_eq!(removed.note(), None);
+}
+
+#[test]
 fn reading_refuses_what_writing_would_not_give() {
     let good = plain().to_record(&id("DOC-1"));
     let refused = |edit: &dyn Fn(&mut Element)| {

@@ -959,6 +959,76 @@ async fn walls_and_grids_at_an_angle_to_the_run_are_left_out_wherever_it_is_put(
         assert_eq!(values(&string), [mm(1000), mm(3000)], "{id}");
         assert_eq!(string.note.as_deref(), Some(note), "{id}");
     }
+    // The note says what the string was made with: taking a reference away drops it.
+    stack
+        .edit(
+            "dimension.reference.remove",
+            json!({ "dimension": "DA-2", "at": 1 }),
+        )
+        .await
+        .unwrap();
+    let changed = stack.shown("DA-2").await;
+    assert_eq!(values(&changed), [mm(4000)]);
+    assert_eq!(changed.note, None);
+    assert!(
+        !stack
+            .record("DA-2")
+            .await
+            .props
+            .contains_key("@dimension.note")
+    );
+}
+
+#[tokio::test]
+async fn a_walls_centre_is_half_its_thickness_from_a_line_on_its_face() {
+    let stack = Stack::new().await;
+    stack.wall("W-1", (1000, 2000), (5000, 2000)).await;
+    // W-3 meets W-1's middle square, drawn by its exterior finish face at x 3000. Walked up y its
+    // exterior is on its right (+x), so the partition, 115 mm thick, lies on the left of its line,
+    // from x 2885 to 3000, and its centre is 57.5 mm left of the line, at x 2942.5.
+    let draw = json!({ "element": "W-3", "type": partition(), "start": at((3000, 2000)),
+                       "end": at((3000, 5000)), "level": "L-g", "height": "2700 mm",
+                       "line": "exterior-finish-face" });
+    stack.edit("wall.draw", draw).await.unwrap();
+    let with = |id: &str, meeting: &str| {
+        auto(
+            id,
+            "openings",
+            (0, 1000),
+            &json!({ "walls": ["W-1"], "meeting": meeting }),
+        )
+    };
+    stack
+        .edit("dimension.auto", with("DA-1", "lines"))
+        .await
+        .unwrap();
+    let lines = stack.shown("DA-1").await;
+    assert_eq!(
+        references(&lines),
+        ["wall.end.start W-1", "wall.line W-3", "wall.end.end W-1"]
+    );
+    assert_eq!(values(&lines), [mm(2000), mm(2000)]);
+    stack
+        .edit("dimension.auto", with("DA-2", "centres"))
+        .await
+        .unwrap();
+    let centres = stack.shown("DA-2").await;
+    assert_eq!(
+        references(&centres),
+        ["wall.end.start W-1", "wall.centre W-3", "wall.end.end W-1"]
+    );
+    assert_eq!(
+        values(&centres),
+        [steps(1942 * MM + MM / 2), steps(2057 * MM + MM / 2)]
+    );
+    stack
+        .edit("dimension.auto", with("DA-3", "faces"))
+        .await
+        .unwrap();
+    assert_eq!(
+        values(&stack.shown("DA-3").await),
+        [mm(1885), mm(115), mm(2000)]
+    );
 }
 
 #[tokio::test]

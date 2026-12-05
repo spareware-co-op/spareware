@@ -259,9 +259,11 @@ pub fn layout_along(direction: [i64; 2], through: Point) -> Result<Layout, Dimen
 
 /// The references of the string `candidates` make along `layout`'s offset line: in order along
 /// it, each where it meets the line (exactly, as [`crate::measure`] reads it), and one at each
-/// place. Candidates within [`SAME_PLACE`] of the first of a run of them are one place, where the
-/// one of the best [`Rank`] is kept (then the first by its reference's order), so the string has no
-/// segment of no length and the same candidates in any order give the same string.
+/// place. The best are taken first, by [`Rank`] and then by their references' order, and each is
+/// kept only if it is more than [`SAME_PLACE`] from every one kept already: so a candidate left
+/// out is within [`SAME_PLACE`] of the one kept that stands for it, two kept references are never
+/// at one place and the string has no segment of no length, and a chain of near candidates does
+/// not run on into one place. The same candidates in any order give the same string.
 ///
 /// # Errors
 /// [`DimensionError::WrongLayout`] for a layout with no offset line; [`DimensionError::References`],
@@ -293,32 +295,26 @@ pub fn string(layout: &Layout, candidates: &[Candidate]) -> Result<Vec<Reference
         };
         placed.push((place, candidate));
     }
+    // The best first: by rank, then by the reference's order, then by place (so the order is
+    // total). Each is kept unless it is within SAME_PLACE of one kept already, which stands for it.
     placed.sort_by(|(a, x), (b, y)| {
-        a.cmp(b)
-            .then(x.rank.cmp(&y.rank))
+        x.rank
+            .cmp(&y.rank)
             .then(x.reference.cmp(&y.reference))
+            .then(a.cmp(b))
     });
     let tolerance = tolerance();
-    let mut kept: Vec<&Candidate> = Vec::new();
-    let mut group: Option<(&Frac, &Candidate)> = None;
+    let mut kept: Vec<(&Frac, &Candidate)> = Vec::new();
     for (place, candidate) in &placed {
-        match group {
-            Some((first, best)) if axis.squared_between(first, place) <= tolerance => {
-                if (candidate.rank, &candidate.reference) < (best.rank, &best.reference) {
-                    group = Some((first, *candidate));
-                }
-            }
-            _ => {
-                if let Some((_, best)) = group {
-                    kept.push(best);
-                }
-                group = Some((place, *candidate));
-            }
+        if kept
+            .iter()
+            .all(|(at, _)| axis.squared_between(at, place) > tolerance)
+        {
+            kept.push((place, *candidate));
         }
     }
-    if let Some((_, best)) = group {
-        kept.push(best);
-    }
+    // In order along the line; no two kept are at one place, so no two compare equal.
+    kept.sort_by_key(|&(place, _)| place);
     match kept.len() {
         0 => Err(DimensionError::References(
             "There is nothing there to measure to.".to_owned(),
@@ -329,7 +325,10 @@ pub fn string(layout: &Layout, candidates: &[Candidate]) -> Result<Vec<Reference
                 .to_owned(),
         )),
         n if n > MAX_REFERENCES => Err(DimensionError::TooManyReferences(n)),
-        _ => Ok(kept.into_iter().map(|c| c.reference.clone()).collect()),
+        _ => Ok(kept
+            .into_iter()
+            .map(|(_, candidate)| candidate.reference.clone())
+            .collect()),
     }
 }
 

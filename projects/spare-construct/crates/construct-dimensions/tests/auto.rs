@@ -339,7 +339,7 @@ fn one_place_is_within_the_model_tolerance_of_the_first_and_no_further() {
             "the exterior face of W-2"
         ]
     );
-    // Measured from the first of the run, so a chain of near ones does not creep on.
+    // Measured from the one kept, so a chain of near ones of one rank does not creep on.
     let chain = [
         face("W-1", Side::Exterior, 0),
         face("W-2", Side::Exterior, tolerance),
@@ -358,6 +358,45 @@ fn one_place_is_within_the_model_tolerance_of_the_first_and_no_further() {
     assert_eq!(
         names(&auto_string(&along_x(), &later).unwrap()),
         ["the grid line G-1", "the exterior face of W-2"]
+    );
+}
+
+#[test]
+fn a_place_is_measured_from_the_reference_kept_there_so_no_segment_has_no_length() {
+    let tolerance = SAME_PLACE.steps();
+    // An opening at 0, a face 50 steps on and an end 100 steps on, all within 0.02 mm: the face is
+    // kept for the opening's place, and the end, 50 steps from the face, is at that place too.
+    let run = |end_at: i64| {
+        let candidates = [
+            door("D-1", 0),
+            face("W-1", Side::Exterior, 50),
+            end("W-2", Edge::Start, end_at),
+            face("W-3", Side::Exterior, 900 * MM),
+        ];
+        names(&auto_string(&along_x(), &candidates).unwrap())
+    };
+    let one = ["the exterior face of W-1", "the exterior face of W-3"];
+    assert_eq!(run(100), one);
+    assert_eq!(run(50 + tolerance), one);
+    // Past the tolerance of the one kept, the end is a place of its own.
+    assert_eq!(
+        run(50 + tolerance + 1),
+        [
+            "the exterior face of W-1",
+            "the start of W-2",
+            "the exterior face of W-3"
+        ]
+    );
+    // A chain of near ones of one rank, their names the other way along the line, does not run on
+    // into one place: W-1 is kept, W-2 is at its place, and W-3, two tolerances from it, is not.
+    let chain = [
+        face("W-3", Side::Exterior, 0),
+        face("W-2", Side::Exterior, tolerance),
+        face("W-1", Side::Exterior, 2 * tolerance),
+    ];
+    assert_eq!(
+        names(&auto_string(&along_x(), &chain).unwrap()),
+        ["the exterior face of W-3", "the exterior face of W-1"]
     );
 }
 
