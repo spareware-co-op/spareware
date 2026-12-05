@@ -2,15 +2,20 @@
 //! it online, and note K08 for why it is shaped this way. Thin on purpose: the rules are in the
 //! kit, in `construct-api`, and in [`service`].
 
+pub mod administration;
 pub mod backup;
 pub mod directory;
+mod directory_live;
 pub mod fills;
 pub mod fonts;
 pub mod geometry;
 pub mod http;
 mod ifc_export;
+pub mod listing;
 pub mod local_accounts;
+pub mod models;
 pub mod plan;
+pub mod projects;
 pub mod recent;
 pub mod replay;
 pub mod report;
@@ -25,4 +30,5 @@ pub mod settings;
 pub mod shapes;
 pub mod spots;
 pub mod store;
+pub mod templates;
 mod ws;

@@ -189,7 +189,9 @@ function connectRibbon(config) {
 }
 
 function account() {
-  const body = `<p>Signed in as <b>${esc(C.me.person.name)}</b>.</p>`;
+  // What the tools add (register.accountParts), such as the change of one's own password.
+  const parts = entries('accountParts').map((part) => part.html()).join('');
+  const body = `<p>Signed in as <b>${esc(C.me.person.name)}</b>.</p>${parts}`;
   const foot = `<button class="btn pri" data-act="stacksignout">Sign out</button>`;
   openDlg('Your account', body, foot);
 }

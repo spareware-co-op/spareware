@@ -4,6 +4,7 @@
 //! in-memory in `tests/service.rs`.
 
 use crate::directory::DirectoryCommands;
+use crate::listing;
 use crate::plan::{
     Drawer, Held, HostedOn, Opened, PlanCrop, SectionAsk, Skipped, ToDraw, ViewLooks,
 };
@@ -442,7 +443,7 @@ pub struct Service<K: Kv, F: FileStore> {
     /// People, sign-in and sessions.
     pub accounts: Accounts<K, DirectoryCommands<K>>,
     orderers: Arc<Orderers<K, ProjectCommands<K, Cedar>>>,
-    clock: Arc<dyn Clock>,
+    pub(crate) clock: Arc<dyn Clock>,
     files: F,
     pub(crate) regen: Arc<Regenerator<K, F>>,
     regenerating: Mutex<HashSet<Id>>,
@@ -576,7 +577,8 @@ impl<K: Kv, F: FileStore> Service<K, F> {
 
     // --- Who and where ---
 
-    /// A person's own row and hubs, home first. Everyone may read their own.
+    /// A person's own row and hubs, home first, and whether they are an administrator (Cedar's
+    /// `directory.edit`). Everyone may read their own.
     ///
     /// # Errors
     ///
@@ -601,12 +603,18 @@ impl<K: Kv, F: FileStore> Service<K, F> {
             }
         }
         hubs.sort_by_key(|hub| hub["id"].as_str() != home.as_deref());
+        let administrator = self
+            .access
+            .allowed(person, "directory.edit", Target::Directory, None)
+            .await?;
         Ok(json!({ "person": {
             "id": row.id.as_str(), "name": row.name, "home_hub": home,
-        }, "hubs": hubs }))
+        }, "hubs": hubs, "administrator": administrator }))
     }
 
-    /// A hub's people, and the projects this person is on.
+    /// A hub's people, and the projects this person is on, each with its number. An administrator
+    /// is told the hub's projects in the bin too, with who put each there and when; nobody else
+    /// sees them, since a project in the bin opens for nobody.
     ///
     /// # Errors
     ///
@@ -630,25 +638,42 @@ impl<K: Kv, F: FileStore> Service<K, F> {
                 HubRole::External => externals.push(member.name),
             }
         }
-        let mut projects = Vec::new();
+        let administrator = self
+            .access
+            .allowed(person, "directory.edit", Target::Directory, None)
+            .await?;
+        let (mut projects, mut binned) = (Vec::new(), Vec::new());
         for (key, _) in snapshot.scan(&list::hub_projects(id)).await? {
             let Some(Place::HubProject { project, .. }) = Place::parse(&key) else {
                 continue;
             };
-            if self
+            let project_row: Option<Project> =
+                read_row(&mut snapshot, &Place::Project(project.clone()).key()).await?;
+            let Some(project_row) = project_row else {
+                continue;
+            };
+            if let Some(in_bin) = listing::project_bin(&mut snapshot, &project).await? {
+                if administrator {
+                    binned
+                        .push(listing::project_in_bin(&mut snapshot, &project_row, &in_bin).await?);
+                }
+            } else if self
                 .access
                 .allowed(person, "project.open", Target::Project(&project), None)
                 .await?
             {
-                let row: Option<Project> =
-                    read_row(&mut snapshot, &Place::Project(project).key()).await?;
-                projects.extend(row);
+                projects.push(listing::project(&mut snapshot, &project_row).await?);
             }
         }
-        Ok(json!({ "hub": row, "users": users, "externals": externals, "projects": projects }))
+        Ok(json!({
+            "hub": row, "users": users, "externals": externals, "projects": projects,
+            "binned": binned,
+        }))
     }
 
-    /// A project's teams, with only the folders this person may open.
+    /// A project's teams, with only the folders this person may open: a team's WIP folder holds its
+    /// models that aren't in the bin, and its bin, when it holds any, the ones that are, each with
+    /// who put it there and when.
     ///
     /// # Errors
     ///
@@ -665,6 +690,7 @@ impl<K: Kv, F: FileStore> Service<K, F> {
         let scope = Scope::Project(id.clone());
         let head: u64 = read_row(&mut snapshot, &scope.head()).await?.unwrap_or(0);
         let models: Vec<Model> = scan_rows(&mut snapshot, &list::models(id)).await?;
+        let in_bin = listing::models_in_bin(&mut snapshot, id).await?;
         let teams: Vec<Team> = scan_rows(&mut snapshot, &list::teams(id)).await?;
         let mine: Vec<Id> = snapshot
             .scan(&list::teams_of(person, id))
@@ -679,7 +705,13 @@ impl<K: Kv, F: FileStore> Service<K, F> {
         let mut listed = Vec::new();
         for team in teams {
             let mut folders_seen = Vec::new();
-            for kind in [folders::wip(), folders::shared(), folders::consumed()] {
+            let kinds = [
+                folders::wip(),
+                folders::shared(),
+                folders::consumed(),
+                folders::bin(),
+            ];
+            for kind in kinds {
                 let folder = Target::Folder(id, &team.id, &kind);
                 if !self
                     .access
@@ -689,9 +721,23 @@ impl<K: Kv, F: FileStore> Service<K, F> {
                     continue;
                 }
                 if kind == folders::wip() {
-                    let in_team: Vec<&Model> =
-                        models.iter().filter(|m| m.team == team.id).collect();
+                    let in_team: Vec<&Model> = models
+                        .iter()
+                        .filter(|m| m.team == team.id && !in_bin.contains_key(&m.id))
+                        .collect();
                     folders_seen.push(json!({ "kind": kind.as_str(), "models": in_team }));
+                } else if kind == folders::bin() {
+                    let mut binned = Vec::new();
+                    for model in models.iter().filter(|m| m.team == team.id) {
+                        if let Some(row) = in_bin.get(&model.id) {
+                            binned.push(listing::model_in_bin(&mut snapshot, model, row).await?);
+                        }
+                    }
+                    // Listed only while it holds something, so a team that never binned a model
+                    // reads as before.
+                    if !binned.is_empty() {
+                        folders_seen.push(json!({ "kind": kind.as_str(), "models": binned }));
+                    }
                 } else {
                     let prefix = list::items(id, &team.id, &kind);
                     let items: Vec<Item> = scan_rows(&mut snapshot, &prefix).await?;
@@ -710,8 +756,9 @@ impl<K: Kv, F: FileStore> Service<K, F> {
             .into_iter()
             .filter(|i| mine.contains(&i.to_team))
             .collect();
+        let project = listing::project(&mut snapshot, &row).await?;
         Ok(json!({
-            "project": row, "hub": hub, "head": head, "teams": listed, "incoming": waiting,
+            "project": project, "hub": hub, "head": head, "teams": listed, "incoming": waiting,
         }))
     }
 

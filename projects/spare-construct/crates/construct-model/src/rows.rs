@@ -58,6 +58,20 @@ pub struct Model {
     pub edition: Edition,
 }
 
+/// Who put a project or a model in the bin, and when: the row of [`Place::ProjectBinned`] and
+/// [`Place::ModelBinned`]. Restoring it takes the row away.
+///
+/// [`Place::ProjectBinned`]: crate::keys::Place::ProjectBinned
+/// [`Place::ModelBinned`]: crate::keys::Place::ModelBinned
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Binned {
+    /// The person who put it there.
+    #[serde(with = "kit_ops::id")]
+    pub by: Id,
+    /// The orderer's time of that entry, in milliseconds since the Unix epoch.
+    pub at_ms: u64,
+}
+
 /// How someone belongs to a hub.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]

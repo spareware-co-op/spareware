@@ -19,6 +19,7 @@
 
 use construct_api::cloud::{POLICY, SCHEMA, Target};
 use construct_model::keys::Place as ConstructPlace;
+use construct_model::rows::{Binned, Project};
 use kit_accounts::Cedar;
 use kit_core::Id;
 use kit_ops::Edit;
@@ -301,4 +302,130 @@ async fn the_directory_log_replays() {
     let mut snapshot = directory.store.snapshot().await.unwrap();
     let check = verify_log(&mut snapshot, &Scope::Directory).await.unwrap();
     assert_eq!(check.entries, 9);
+}
+
+/// A row of the directory, read as `T`, if it is there.
+async fn row<T: serde::de::DeserializeOwned>(
+    directory: &Directory,
+    place: ConstructPlace,
+) -> Option<T> {
+    let mut snapshot = directory.store.snapshot().await.unwrap();
+    let bytes = snapshot.get(&place.key()).await.unwrap()?;
+    Some(kit_store::from_row(&bytes).unwrap())
+}
+
+/// Whether Anna may open project P, open her team's WIP folder in it, and make a model there.
+async fn anna_may(directory: &Directory) -> [bool; 3] {
+    let (anna, project, team, wip) = (i("anna"), i("p"), i("arch"), i("wip"));
+    let mut may = [false; 3];
+    let asked = [
+        ("project.open", Target::Project(&project)),
+        ("folder.open", Target::Folder(&project, &team, &wip)),
+        ("model.add", Target::Team(&project, &team)),
+    ];
+    for (answer, (action, target)) in may.iter_mut().zip(asked) {
+        *answer = directory
+            .access
+            .allowed(&anna, action, target, None)
+            .await
+            .unwrap();
+    }
+    may
+}
+
+fn acked(reply: &Reply) -> bool {
+    matches!(reply, Reply::Ack { .. })
+}
+
+#[tokio::test]
+async fn a_project_keeps_its_number_and_is_renamed_and_renumbered_by_its_commands() {
+    let directory = Directory::started().await;
+    let number = |project: &str| ConstructPlace::ProjectNumber(i(project));
+    let add = json!({ "id": "q", "name": "Q", "hub": "one", "number": " 24-017 " });
+    assert!(acked(&directory.edit("system", "project.add", add).await));
+    assert_eq!(
+        row::<String>(&directory, number("q")).await.as_deref(),
+        Some("24-017")
+    );
+    // One made without a number has none.
+    assert_eq!(row::<String>(&directory, number("p")).await, None);
+
+    let rename = |project: &str, name: &str, number: &str| json!({ "project": project, "name": name, "number": number });
+    let reply = directory
+        .edit("system", "project.rename", rename("p", " Pier ", " 7 "))
+        .await;
+    assert!(acked(&reply));
+    let project: Project = row(&directory, ConstructPlace::Project(i("p")))
+        .await
+        .unwrap();
+    assert_eq!(
+        (project.name.as_str(), project.hub.as_str()),
+        ("Pier", "one")
+    );
+    assert_eq!(
+        row::<String>(&directory, number("p")).await.as_deref(),
+        Some("7")
+    );
+    // An empty number takes it away.
+    let reply = directory
+        .edit("system", "project.rename", rename("p", "Pier", " "))
+        .await;
+    assert!(acked(&reply));
+    assert_eq!(row::<String>(&directory, number("p")).await, None);
+
+    for (args, words) in [
+        (rename("nothing", "N", ""), "There's no such project."),
+        (rename("p", " ", "9"), "A project needs a name."),
+    ] {
+        let reply = directory.edit("system", "project.rename", args).await;
+        assert!(turned_back(&reply, words), "{reply:?}");
+    }
+    let reply = directory
+        .edit("anna", "project.rename", rename("p", "Mine", ""))
+        .await;
+    assert!(turned_back(&reply, "can't change the directory"));
+    let project: Project = row(&directory, ConstructPlace::Project(i("p")))
+        .await
+        .unwrap();
+    assert_eq!(project.name, "Pier");
+    assert_eq!(row::<String>(&directory, number("p")).await, None);
+}
+
+#[tokio::test]
+async fn a_project_in_the_bin_opens_for_nobody_and_nothing_in_it_does_until_it_is_restored() {
+    let directory = Directory::started().await;
+    let args = json!({ "project": "p", "team": "arch", "person": "anna" });
+    assert!(acked(&directory.edit("system", "team.person", args).await));
+    assert_eq!(anna_may(&directory).await, [true; 3]);
+
+    let bin = |project: &str| json!({ "project": project });
+    let reply = directory
+        .edit("system", "project.bin", bin("nothing"))
+        .await;
+    assert!(turned_back(&reply, "There's no such project."));
+    assert!(acked(
+        &directory.edit("system", "project.bin", bin("p")).await
+    ));
+    let binned: Binned = row(&directory, ConstructPlace::ProjectBinned(i("p")))
+        .await
+        .unwrap();
+    assert_eq!(binned.by, i("system"));
+    assert!(binned.at_ms > 1_700_000_000_000);
+    let reply = directory.edit("system", "project.bin", bin("p")).await;
+    assert!(turned_back(&reply, "That project is in the bin already."));
+    assert_eq!(anna_may(&directory).await, [false; 3]);
+    // Anna, no administrator, can't take it out.
+    let reply = directory.edit("anna", "project.restore", bin("p")).await;
+    assert!(turned_back(&reply, "can't change the directory"));
+
+    assert!(acked(
+        &directory.edit("system", "project.restore", bin("p")).await
+    ));
+    assert_eq!(
+        row::<Binned>(&directory, ConstructPlace::ProjectBinned(i("p"))).await,
+        None
+    );
+    assert_eq!(anna_may(&directory).await, [true; 3]);
+    let reply = directory.edit("system", "project.restore", bin("p")).await;
+    assert!(turned_back(&reply, "That project isn't in the bin."));
 }

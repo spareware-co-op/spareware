@@ -1,0 +1,15 @@
+{
+  "name": "Architectural",
+  "about": "Level 1 and Level 2, three metres apart, a floor plan and a ceiling plan of each, a 3D view, and the standard wall types.",
+  "order": 10,
+  "steps": [
+    { "cmd": "level.create", "args": { "level": "1", "name": "Level 1", "elevation": "0" } },
+    { "cmd": "level.create", "args": { "level": "2", "name": "Level 2", "elevation": "3000 mm" } },
+    { "cmd": "view.create", "args": { "view": "VP-1", "kind": "floor_plan", "name": "Level 1 plan", "level": "1" } },
+    { "cmd": "view.create", "args": { "view": "VP-2", "kind": "floor_plan", "name": "Level 2 plan", "level": "2" } },
+    { "cmd": "view.create", "args": { "view": "VC-1", "kind": "ceiling_plan", "name": "Level 1 ceiling plan", "level": "1" } },
+    { "cmd": "view.create", "args": { "view": "VC-2", "kind": "ceiling_plan", "name": "Level 2 ceiling plan", "level": "2" } },
+    { "cmd": "view.create", "args": { "view": "V-3D", "kind": "three_d", "name": "3D view" } },
+    { "starters": "wall" }
+  ]
+}

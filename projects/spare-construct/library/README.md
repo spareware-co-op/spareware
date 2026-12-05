@@ -52,3 +52,12 @@ Every solid is an extruded rectangle (the tree's canopy an octagon) drawn in one
 - Family id: `library.<folder>.<stem>`; it never changes, so a project's placed families keep their link.
 - Parameter ids: `<family id>.<key>`.
 - Type keys: lowercase words (`two_seater`), or a letter and the sizes (`d1500x750`); type names as people say them.
+
+## Starter templates
+
+`templates` holds what a new model starts with, one file a template, chosen by name when a person makes a model in the page (the server's `src/templates.rs` reads them; a new file is a new choice, and nothing else changes). A template is `name`, `about` (a sentence the page shows), `order` (where it sits in the list, lowest first) and `steps`: edits of the model, each `{"cmd", "args"}` as the page or the seed would send them, or `{"starters": "<tool>"}` for the default types of the tool of that name (its `starters`, construct-api's tool contract). Every step is sent through the model's log in the maker's name, so a template's levels, views and types are edits someone made, as any other.
+
+| Template | Gives |
+| --- | --- |
+| [Architectural](templates/architectural.json) | Level 1 and Level 2, 3000 mm apart; a floor plan and a ceiling plan of each; a 3D view; the standard wall types |
+| [No template](templates/none.json) | Nothing: a level is made when something is first drawn on it |

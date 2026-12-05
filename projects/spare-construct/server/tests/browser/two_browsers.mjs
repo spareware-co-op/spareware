@@ -14340,5 +14340,347 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   if (mismatched.length) console.log(`      bodies that differ on ${name}'s page: ${JSON.stringify(mismatched).slice(0, 2000)}`);
   check(mismatched.length === 0, `every body ${name}'s page built, after the auto dimensions, matches the server's`);
 }
+
+console.log('\n   An office run from the page');
+// Covers: app/tools/office/ server/src/administration.rs server/src/local_accounts.rs
+//   app/core/frame.js app/core/registry.js app/core/hub.js app/core/browser.js app/core/dialogs.js
+//   server/src/seed.rs server/scripts/browser-administrator.sh
+// Ada keeps the office's directory: an administrator in no hub, made as a new server's first one
+// is, by the operator's account command (scripts/browser-administrator.sh); the seed keeps no
+// administrator. Her page opens to say she is in no hub and what to do next, and offers her the
+// Office tab, which Anna, a member, doesn't have. Under Accounts she sees everyone, herself as
+// "You", and no passwords, as this server signs people in through its provider; she makes Eve an
+// administrator and then a member again. Under Hubs and projects a double click on Add hub adds
+// one hub. She adds herself to it as External, and her page opens it, though it is no home of
+// hers. The list she chose from falls back to someone it still offers, whom Add then adds; a list
+// with no one chosen sends nothing and says so. When her page can't read her hubs again after she
+// adds a project, the screen says so and still shows the project; she puts herself on it, and her
+// page opens it. A team with no name is refused beside its form in the server's words; one named
+// is added, with her on it. Her page, loaded again, opens her hub and project, and Your account
+// offers her no password to change.
+const ofContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+const ada = await ofContext.newPage();
+ada.on('pageerror', (e) => {
+  console.error(`Ada's page: ${e}`);
+  process.exit(1);
+});
+await ada.goto(`${base}/auth/login?hint=ada@example.test`);
+await ada.waitForSelector('html[data-stack="ready"]');
+await ada.waitForSelector('#browser [data-no-hub]');
+// Her ID is the one the account command made her.
+const ofAda = await ada.evaluate(() => window.spare.me.person.id);
+check(
+  (await ada.textContent('#browser [data-no-hub]')) === 'You are in no hub yet. As an administrator, you can add a hub and yourself to it.',
+  'Ada, an administrator in no hub, is told so and what to do next',
+);
+check((await anna.locator('#ribbon [role="tab"]', { hasText: 'Office' }).count()) === 0, 'Anna, a member, has no Office tab');
+
+await ada.locator('#ribbon [role="tab"]', { hasText: 'Office' }).click();
+await ada.click('#ribbon [data-act="stackaccounts"]');
+await ada.waitForSelector('#stack-office table.stack-accounts');
+const ofRow = (id) => ada.locator(`#stack-office tr[data-account="${id}"]`);
+check(
+  (await ofRow(ofAda).textContent()).includes('You') && (await ofRow(ofAda).locator('[data-act]').count()) === 0,
+  'Accounts shows Ada as "You", with nothing of her own to change',
+);
+let ofListed = true;
+for (const id of ['anna', 'ben', 'cara', 'dan', 'eve']) ofListed &&= (await ofRow(id).count()) === 1;
+check(
+  ofListed && (await ada.locator('#stack-office [data-key^="password:"], #stack-office [data-new-account]').count()) === 0,
+  'and everyone else, with no passwords: this server signs people in through its provider',
+);
+await ofRow('eve').locator('[data-act="stackaccrole"]').click();
+await ada.waitForSelector('#stack-office tr[data-account="eve"] [data-role="member"]');
+check((await ofRow('eve').textContent()).includes('Administrator'), 'Ada makes Eve an administrator');
+await ofRow('eve').locator('[data-act="stackaccrole"]').click();
+await ada.waitForSelector('#stack-office tr[data-account="eve"] [data-role="administrator"]');
+check((await ofRow('eve').textContent()).includes('Member'), 'and a member again');
+await ada.keyboard.press('Escape');
+
+await ada.click('#ribbon [data-act="stackdirectory"]');
+await ada.waitForSelector('#stack-office [data-new-hub]');
+check((await ada.locator('#stack-office section[data-hub]').count()) >= 3, "Hubs and projects shows the server's hubs");
+// Every ask the page sends of the directory, counted while a step runs.
+let ofAsked = [];
+ada.on('request', (request) => {
+  if (request.method() === 'POST' && request.url().includes('/api/directory/')) ofAsked.push(new URL(request.url()).pathname);
+});
+await ada.fill('#stack-office [data-key="new-hub"]', "Ada's office");
+ofAsked = [];
+await ada.dblclick('#stack-office [data-act="stackdirhub"]');
+const ofHub = ada.locator('#stack-office section[data-hub]', { has: ada.locator('h3', { hasText: "Ada's office" }) });
+await ofHub.first().waitFor();
+await ada.waitForSelector('#stack-office [data-act="stackdirhub"]:not([disabled])');
+check(
+  ofAsked.length === 1 &&
+    (await ofHub.count()) === 1 &&
+    (await ada.inputValue('#stack-office [data-key="new-hub"]')) === '' &&
+    (await ada.locator('#stack-office [data-problem="new-hub"]').count()) === 0 &&
+    (await ofHub.textContent()).includes('People: Nobody yet'),
+  'a double click on Add hub asks once, and adds the hub she named once, with nobody in it yet',
+);
+const ofHubId = await ofHub.getAttribute('data-hub');
+
+const ofList = `#stack-office [data-key="hub-person:${ofHubId}"]`;
+await ada.selectOption(ofList, ofAda);
+await ada.selectOption(`#stack-office [data-key="hub-role:${ofHubId}"]`, 'external');
+await ada.click(`#stack-office [data-act="stackdirhubperson"][data-a="${ofHubId}"]`);
+await ada.waitForFunction(
+  (hub) =>
+    document.querySelector('#stack-hub')?.value === hub &&
+    document.querySelector(`#stack-office section[data-hub="${hub}"]`)?.textContent.includes('External: Ada'),
+  ofHubId,
+);
+check((await ada.locator('#browser [data-no-hub]').count()) === 0, 'she adds herself to it as External, and her page opens it, though it is no home of hers');
+
+// The list she chose from no longer offers her: it shows someone it does offer, and Add adds them.
+const ofNext = await ada.inputValue(ofList);
+const ofOffered = await ada.locator(`${ofList} option`).evaluateAll((options) => options.map((option) => option.value));
+check(ofNext !== '' && ofNext !== ofAda && ofOffered.includes(ofNext), 'the list she chose from falls back to someone it still offers');
+const ofNextName = await ada.locator(`${ofList} option[value="${ofNext}"]`).textContent();
+await ada.click(`#stack-office [data-act="stackdirhubperson"][data-a="${ofHubId}"]`);
+await ada.waitForFunction(
+  ([hub, name]) => document.querySelector(`#stack-office section[data-hub="${hub}"]`)?.textContent.includes(`External: Ada, ${name}`),
+  [ofHubId, ofNextName],
+);
+check((await ada.locator(`#stack-office [data-problem="hub:${ofHubId}"]`).count()) === 0, 'and Add, pressed again, adds them');
+
+// A list with no one chosen sends nothing, and says so beside it.
+await ada.evaluate((list) => {
+  document.querySelector(list).selectedIndex = -1;
+}, ofList);
+ofAsked = [];
+await ada.click(`#stack-office [data-act="stackdirhubperson"][data-a="${ofHubId}"]`);
+await ada.waitForSelector(`#stack-office [data-problem="hub:${ofHubId}"]`);
+check(
+  ofAsked.length === 0 && (await ada.textContent(`#stack-office [data-problem="hub:${ofHubId}"]`)) === 'Choose someone to add first.',
+  'a list with no one chosen sends nothing, and says so',
+);
+
+// Her page can't read her hubs again this once: the screen says so, and shows the new project.
+await ada.fill(`#stack-office [data-key="new-project:${ofHubId}"]`, 'First project');
+const ofNoMe = (route) => route.abort();
+await ada.route('**/api/me', ofNoMe);
+await ada.click(`#stack-office [data-act="stackdirproject"][data-a="${ofHubId}"]`);
+const ofProject = ofHub.locator('.stack-project', { has: ada.locator('h4', { hasText: 'First project' }) });
+await ofProject.waitFor();
+await ada.waitForSelector('#stack-office [data-problem="directory"]');
+await ada.unroute('**/api/me', ofNoMe);
+check(
+  (await ada.textContent('#stack-office [data-problem="directory"]')).startsWith('Done, but your page could not read your hubs again: '),
+  "when her page can't read her hubs again, the screen says so and still shows the new project",
+);
+const ofProjectId = await ofProject.getAttribute('data-project');
+await ada.selectOption(`#stack-office [data-key="project-person:${ofProjectId}"]`, ofAda);
+await ada.click(`#stack-office [data-act="stackdirprojectperson"][data-a="${ofProjectId}"]`);
+await ada.waitForFunction(() => document.querySelector('#stack-project')?.textContent === 'First project');
+await ada.waitForSelector('#saved[data-state="live"]');
+check((await ada.locator('#stack-office [data-problem="directory"]').count()) === 0, 'she puts herself on it, her page opens it, and the note goes');
+
+const ofRefused = `#stack-office [data-problem="new-team:${ofProjectId}"]`;
+await ada.click(`#stack-office [data-act="stackdirteam"][data-a="${ofProjectId}"]`);
+await ada.waitForSelector(ofRefused);
+check((await ada.textContent(ofRefused)) === 'A team needs a name.', "a team with no name is refused beside its form, in the server's words");
+await ada.fill(`#stack-office [data-key="new-team:${ofProjectId}"]`, 'Design');
+await ada.press(`#stack-office [data-key="new-team:${ofProjectId}"]`, 'Enter');
+const ofTeam = ofProject.locator('.stack-team');
+await ofTeam.waitFor();
+check((await ada.locator(ofRefused).count()) === 0, 'one named Design is added, and the refusal goes');
+const ofTeamId = await ofTeam.getAttribute('data-team');
+await ada.selectOption(`#stack-office [data-key="team-person:${ofProjectId}/${ofTeamId}"]`, ofAda);
+await ada.click(`#stack-office [data-act="stackdirteamperson"][data-a="${ofProjectId}/${ofTeamId}"]`);
+await ada.waitForFunction(
+  (team) => document.querySelector(`#stack-office .stack-team[data-team="${team}"]`)?.textContent.startsWith('Design: Ada'),
+  ofTeamId,
+);
+pass('she puts herself on the team');
+await ada.keyboard.press('Escape');
+
+await ada.reload();
+await ada.waitForSelector('html[data-stack="ready"]');
+await ada.waitForSelector('#saved[data-state="live"]');
+check(
+  (await ada.inputValue('#stack-hub')) === ofHubId &&
+    (await ada.textContent('#stack-project')) === 'First project' &&
+    (await ada.locator('#browser [data-no-hub]').count()) === 0,
+  'loaded again, her page opens the hub she is External in, and its project',
+);
+await ada.click('#b-team');
+await ada.waitForSelector('#dlg:not([hidden])');
+check(
+  (await ada.textContent('#dlg-b')).startsWith('Signed in as Ada.') && (await ada.locator('#dlg #stack-own').count()) === 0,
+  'Your account offers her no password to change, on a server that keeps none',
+);
+await ada.keyboard.press('Escape');
+await ofContext.close();
+
+console.log('\n   A new project and a model in it');
+// Covers: app/core/files.js app/core/files-screens.js app/core/directory-live.js app/core/hub.js
+//   app/core/browser.js app/core/channel.js server/src/projects.rs server/src/models.rs
+//   server/src/templates.rs server/src/listing.rs server/src/directory_live.rs server/src/ws.rs
+//   server/src/service.rs library/templates/ crates/construct-api/src/cloud/directory.rs
+//   crates/construct-api/src/cloud/spaces.rs crates/construct-api/src/cloud/access.rs
+//   crates/construct-api/policy/ crates/construct-api/src/cloud/tool.rs
+// Ada, the administrator the section before this one made, with nothing seeded of hers, works in
+// two browsers at once. In the first she asks for a new project with no name and is refused in the
+// dialog, then makes Harbour, numbered 24-017, with its first team, Architecture, and her page
+// opens it; her second page lists it at once and opens it. She makes a model, Tower, from the
+// Architectural template: it opens, with Level 1 and Level 2 and its views, and the second page
+// lists it at once. She draws a wall in it, loads the page again and finds the wall in Tower. She
+// renames Tower Spire, and the second page shows Spire; there she puts Spire in the bin, and the
+// first page, which has it open, closes it and says why; both show it in the team's bin, and she
+// restores it from the first. In the second page she renames the project (a name another project
+// has is refused in the dialog) to Pier, numbered 24-018, and the first shows it at once; from the
+// first she puts it in the bin, and the second, which has it open, says it is closed to her now and
+// opens her hub's other project; both list it in the hub's bin, and she restores it from there.
+const npContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+const npOther = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+const np = await npContext.newPage();
+const np2 = await npOther.newPage();
+for (const [name, page] of [['Ada', np], ["Ada's second", np2]]) {
+  page.on('pageerror', (e) => {
+    console.error(`${name} page: ${e}`);
+    process.exit(1);
+  });
+  await page.goto(`${base}/auth/login?hint=ada@example.test`);
+  await page.waitForSelector('html[data-stack="ready"]');
+  await page.waitForSelector('#saved[data-state="live"]');
+}
+const npToast = (page, words) =>
+  page.waitForFunction((words) => document.getElementById('toast-m')?.textContent.includes(words), words);
+const npProblem = '#dlg-b [data-problem="dialog"]:not([hidden])';
+
+await np.click('#browser [data-act="stacknewproject"]');
+await np.waitForSelector('#dlg:not([hidden]) [data-key="np-name"]');
+check((await np.inputValue('#dlg-b [data-key="np-team"]')) === 'Architecture', 'New project offers a first team, Architecture');
+await np.click('#dlg-f [data-act="stackmakeproject"]');
+await np.waitForSelector(npProblem);
+check((await np.textContent(npProblem)) === 'A project needs a name.', "a project with no name is refused in the dialog, in the server's words");
+await np.fill('#dlg-b [data-key="np-name"]', 'Harbour');
+await np.fill('#dlg-b [data-key="np-number"]', '24-017');
+await np.click('#dlg-f [data-act="stackmakeproject"]');
+await np.waitForFunction(() => document.querySelector('#stack-project')?.textContent === 'Harbour');
+await np.waitForSelector('#saved[data-state="live"]');
+const npProject = await np.evaluate(() => window.spare.project);
+check(
+  (await np.textContent('#browser [data-project-number]')) === '24-017' &&
+    (await np.textContent(`#browser [data-act="stackproject"][data-a="${npProject}"]`)) === '24-017 Harbour' &&
+    (await np.locator('#browser [data-act="stacknewmodel"]').count()) === 1,
+  'Harbour, numbered 24-017, opens in her page, with its first team, which she is on',
+);
+await np2.waitForSelector(`#browser [data-act="stackproject"][data-a="${npProject}"]`);
+pass('her second page lists it at once');
+await np2.click(`#browser [data-act="stackproject"][data-a="${npProject}"]`);
+await np2.waitForFunction(() => document.querySelector('#stack-project')?.textContent === 'Harbour');
+await np2.waitForSelector('#saved[data-state="live"]');
+
+await np.click('#browser [data-act="stacknewmodel"]');
+await np.waitForSelector('#dlg:not([hidden]) [data-key="nm-name"]');
+check((await np.inputValue('#dlg-b [data-key="nm-template"]')) === 'architectural', 'New model starts from the Architectural template');
+await np.fill('#dlg-b [data-key="nm-name"]', 'Tower');
+await np.click('#dlg-f [data-act="stackmakemodel"]');
+await np.waitForFunction(() => window.spare.model?.name === 'Tower');
+const npModel = await np.evaluate(() => window.spare.model.id);
+const npAt = `/api/projects/${npProject}/models/${npModel}`;
+const npRead = (page, path) => page.evaluate(async (path) => (await fetch(path)).json(), path);
+const npLevels = (await npRead(np, `${npAt}/levels`)).map((level) => `${level.name} ${level.shown}`);
+const npViews = (await npRead(np, `${npAt}/views`)).map((view) => view.name).sort();
+check(
+  npLevels.join() === 'Level 1 0 mm,Level 2 3000 mm' &&
+    npViews.join() === '3D view,Level 1 ceiling plan,Level 1 plan,Level 2 ceiling plan,Level 2 plan' &&
+    Object.keys(await npRead(np, `${npAt}/claims`)).length === 0,
+  `Tower opens, made from the template: ${npLevels.join(', ')}; ${npViews.length} views; nothing of them held`,
+);
+const npLeaf = (id) => `#browser [data-act="stackmodel"][data-a="${id}"]`;
+await np2.waitForSelector(npLeaf(npModel));
+check((await np2.textContent(npLeaf(npModel))) === 'Tower', 'her second page lists Tower in the WIP folder at once');
+
+await np.keyboard.press('Escape');
+await np.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
+await np.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+await np.waitForSelector('#pv-side select[data-key="wall-type"]');
+await np.locator('#pv-side select[data-key="wall-type"]').selectOption({ label: 'Concrete 200' });
+const npBox = await np.locator('#pv-canvas svg').boundingBox();
+for (const share of [0.35, 0.65]) await np.mouse.click(npBox.x + npBox.width * share, npBox.y + npBox.height * 0.5);
+await np.keyboard.press('Escape');
+// The walls Ada's page holds, by ID.
+const npWalls = (page) =>
+  page.evaluate(() => [...window.spare.elements.values()].filter((piece) => piece.el.kind === 'wall').map((piece) => piece.el.id));
+await np.waitForFunction(() => [...window.spare.elements.values()].some((piece) => piece.el.kind === 'wall'));
+const [npWall] = await npWalls(np);
+await np.waitForFunction(() => window.spare.pending.length === 0);
+await np.reload();
+await np.waitForSelector('html[data-stack="ready"]');
+await np.waitForSelector('#saved[data-state="live"]');
+if ((await np.evaluate(() => window.spare.project)) !== npProject) {
+  await np.click(`#browser [data-act="stackproject"][data-a="${npProject}"]`);
+}
+await np.waitForFunction((id) => window.spare.model?.id === id, npModel);
+await np.waitForFunction((id) => window.spare.elements.get(id)?.el.kind === 'wall', npWall);
+check((await npWalls(np)).join() === npWall, 'she draws a wall in Tower, loads her page again, and finds it there');
+
+await np.click(`#browser [data-act="stackrenamemodel"][data-a="${npModel}"]`);
+await np.waitForSelector('#dlg:not([hidden]) [data-key="rm-name"]');
+await np.fill('#dlg-b [data-key="rm-name"]', 'Spire');
+await np.fill('#dlg-b [data-key="rm-package"]', 'Spire package');
+await np.click('#dlg-f [data-act="stackrenamedmodel"]');
+await np2.waitForFunction((leaf) => document.querySelector(leaf)?.textContent === 'Spire', npLeaf(npModel));
+check((await np.textContent(npLeaf(npModel))) === 'Spire' && (await np.evaluate(() => window.spare.model.name)) === 'Spire', 'she renames Tower Spire, and both pages show Spire at once');
+
+await np2.click(`#browser [data-act="stackdeletemodel"][data-a="${npModel}"]`);
+await np2.waitForSelector('#dlg:not([hidden]) [data-act="stackdeletemodelyes"]');
+await np2.click('#dlg-f [data-act="stackdeletemodelyes"]');
+await npToast(np, 'Spire is no longer in your team’s WIP folder.');
+const npBinned = `#browser [data-binned-model="${npModel}"]`;
+for (const page of [np, np2]) await page.waitForSelector(npBinned);
+check(
+  (await np.evaluate(() => window.spare.model)) === null &&
+    (await np.locator(npLeaf(npModel)).count()) === 0 &&
+    (await np.textContent(npBinned)).includes('Put in the bin by Ada'),
+  'she puts Spire in the bin in her second page; the first, which had it open, closes it, says why, and shows it in the bin',
+);
+await np.click(`${npBinned} [data-act="stackrestoremodel"]`);
+for (const page of [np, np2]) await page.waitForSelector(npLeaf(npModel));
+check((await np2.locator(npBinned).count()) === 0, 'she restores it from the bin, and both pages list it in the WIP folder again');
+
+await np2.click('#browser [data-act="stackrenameproject"]');
+await np2.waitForSelector('#dlg:not([hidden]) [data-key="rp-name"]');
+await np2.fill('#dlg-b [data-key="rp-name"]', 'First project');
+await np2.click('#dlg-f [data-act="stackrenamedproject"]');
+await np2.waitForSelector(npProblem);
+check(
+  (await np2.textContent(npProblem)) === 'This hub has a project named First project already.',
+  "a name another project has is refused in the dialog, in the server's words",
+);
+await np2.fill('#dlg-b [data-key="rp-name"]', 'Pier');
+await np2.fill('#dlg-b [data-key="rp-number"]', '24-018');
+await np2.click('#dlg-f [data-act="stackrenamedproject"]');
+await np.waitForFunction(() => document.querySelector('#stack-project')?.textContent === 'Pier');
+check(
+  (await np.textContent('#browser [data-project-number]')) === '24-018' &&
+    (await np.textContent(`#browser [data-act="stackproject"][data-a="${npProject}"]`)) === '24-018 Pier',
+  'she renames and renumbers the project in her second page, and the first shows Pier, 24-018, at once',
+);
+
+await np.click('#browser [data-act="stackbinproject"]');
+await np.waitForSelector('#dlg:not([hidden]) [data-act="stackbinprojectyes"]');
+await np.click('#dlg-f [data-act="stackbinprojectyes"]');
+await npToast(np2, 'Pier is closed to you now.');
+const npBinnedProject = `#browser [data-binned-project="${npProject}"]`;
+for (const page of [np, np2]) {
+  await page.waitForSelector(npBinnedProject);
+  await page.waitForFunction(() => document.querySelector('#stack-project')?.textContent === 'First project');
+}
+check(
+  (await np2.locator(`#browser [data-act="stackproject"][data-a="${npProject}"]`).count()) === 0 &&
+    (await np2.textContent(npBinnedProject)).includes('24-018 Pier'),
+  "she puts Pier in the bin; her second page, which had it open, says it is closed now and opens the hub's other project; both list it in the bin",
+);
+await np2.click(`${npBinnedProject} [data-act="stackrestoreproject"]`);
+for (const page of [np, np2]) await page.waitForSelector(`#browser [data-act="stackproject"][data-a="${npProject}"]`);
+check((await np.locator(npBinnedProject).count()) === 0, 'she restores it from the bin, and both pages list it again');
+await npContext.close();
+await npOther.close();
+
 await browser.close();
 console.log('\nThe browser checks passed.');

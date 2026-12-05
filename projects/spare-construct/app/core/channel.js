@@ -12,6 +12,7 @@ import { refreshSide } from './parameters.js';
 import { done, refused } from './problems.js';
 import { loadManage } from './dialogs.js';
 import { drawPlan, queueDraw } from './plan.js';
+import { foldersChanged } from './hub.js';
 
 // --- The live channel ---
 
@@ -79,6 +80,9 @@ function receive(message, got) {
     }
     case 'refused':
       say(`You don’t have access to ${message.document}.`);
+      break;
+    case 'folders': // a model was made, renamed, binned or restored, or a package moved: read the folders again
+      foldersChanged().catch((error) => say(error.message));
       break;
     default:
       break;

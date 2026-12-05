@@ -1,13 +1,17 @@
 //! The directory commands that are Spare Construct's: hubs, projects and teams (CON-A25-F1). They
 //! sit in the directory's log beside the kit's commands for people, and the server runs both from
 //! one list, each behind Cedar. Every project's people come from its hub's users and external users.
+//!
+//! A project has a number when its firm gives it one, kept in a row of its own
+//! ([`Place::ProjectNumber`]), and goes to the bin and back ([`Place::ProjectBinned`]): a project in
+//! the bin opens for nobody, and nothing in it does (access.cedar), until it is restored.
 
 use construct_model::keys::Place;
-use construct_model::rows::{Hub, HubRole, Project, Team};
+use construct_model::rows::{Binned, Hub, HubRole, Project, Team};
 use kit_core::Id;
 use kit_ops::Edit;
 use kit_store::{Place as KitPlace, StoreError, Txn, read_row, to_row};
-use kit_sync::{Applied, Outcome};
+use kit_sync::{Applied, Context, Outcome};
 use serde::Deserialize;
 
 /// Whether a command is one of these.
@@ -20,6 +24,9 @@ pub fn handles(cmd: &str) -> bool {
             | "hub.external"
             | "hub.permit"
             | "project.add"
+            | "project.rename"
+            | "project.bin"
+            | "project.restore"
             | "project.person"
             | "team.add"
             | "team.person"
@@ -56,6 +63,24 @@ struct AddProject {
     name: String,
     #[serde(with = "kit_ops::id")]
     hub: Id,
+    /// Its number; none, or empty text, is none.
+    #[serde(default)]
+    number: String,
+}
+
+#[derive(Deserialize)]
+struct RenameProject {
+    #[serde(with = "kit_ops::id")]
+    project: Id,
+    name: String,
+    /// Its number; empty text takes it away.
+    number: String,
+}
+
+#[derive(Deserialize)]
+struct OneProject {
+    #[serde(with = "kit_ops::id")]
+    project: Id,
 }
 
 #[derive(Deserialize)]
@@ -165,12 +190,76 @@ async fn add_to_project<T: Txn>(
     Ok(Ok(()))
 }
 
+/// Writes a project's number, or takes it away when it is empty.
+async fn put_number<T: Txn>(txn: &mut T, project: &Id, number: &str) -> Result<(), StoreError> {
+    let place = Place::ProjectNumber(project.clone());
+    if number.is_empty() {
+        txn.delete(place.key()).await
+    } else {
+        put(txn, place, &number).await
+    }
+}
+
+/// Renames or renumbers a project, or puts it in the bin or takes it out.
+async fn change_project<T: Txn>(
+    txn: &mut T,
+    context: &Context<'_>,
+    edit: &Edit,
+) -> Result<Result<(), String>, StoreError> {
+    match edit.cmd.as_str() {
+        "project.rename" => {
+            let args = args!(edit, RenameProject);
+            let place = Place::Project(args.project.clone());
+            let row: Option<Project> = read_row(txn, &place.key()).await?;
+            let Some(mut row) = row else {
+                return Ok(Err("There's no such project.".to_owned()));
+            };
+            let name = args.name.trim();
+            if name.is_empty() {
+                return Ok(Err("A project needs a name.".to_owned()));
+            }
+            name.clone_into(&mut row.name);
+            put(txn, place, &row).await?;
+            put_number(txn, &args.project, args.number.trim()).await?;
+        }
+        "project.bin" => {
+            let args = args!(edit, OneProject);
+            if !has(txn, Place::Project(args.project.clone())).await? {
+                return Ok(Err("There's no such project.".to_owned()));
+            }
+            let place = Place::ProjectBinned(args.project);
+            if has(txn, place.clone()).await? {
+                return Ok(Err("That project is in the bin already.".to_owned()));
+            }
+            let row = Binned {
+                by: edit.person.clone(),
+                at_ms: context.now_ms,
+            };
+            put(txn, place, &row).await?;
+        }
+        "project.restore" => {
+            let args = args!(edit, OneProject);
+            let place = Place::ProjectBinned(args.project);
+            if !has(txn, place.clone()).await? {
+                return Ok(Err("That project isn't in the bin.".to_owned()));
+            }
+            txn.delete(place.key()).await?;
+        }
+        other => return Ok(Err(format!("Unknown command {other}."))),
+    }
+    Ok(Ok(()))
+}
+
 /// Runs one of these commands.
 ///
 /// # Errors
 ///
 /// A store error; a command that cannot be made is the outcome's error instead.
-pub async fn apply<T: Txn>(txn: &mut T, edit: &Edit) -> Result<Outcome, StoreError> {
+pub async fn apply<T: Txn>(
+    txn: &mut T,
+    context: &Context<'_>,
+    edit: &Edit,
+) -> Result<Outcome, StoreError> {
     match edit.cmd.as_str() {
         "hub.add" => {
             let args = args!(edit, AddHub);
@@ -221,11 +310,17 @@ pub async fn apply<T: Txn>(txn: &mut T, edit: &Edit) -> Result<Outcome, StoreErr
                 hub: args.hub.clone(),
             };
             put(txn, Place::Project(args.id.clone()), &row).await?;
+            put_number(txn, &args.id, args.number.trim()).await?;
             let place = Place::HubProject {
                 hub: args.hub,
                 project: args.id,
             };
             put(txn, place, &true).await?;
+        }
+        "project.rename" | "project.bin" | "project.restore" => {
+            if let Err(reason) = change_project(txn, context, edit).await? {
+                return Ok(Err(reason));
+            }
         }
         "project.person" => {
             let args = args!(edit, ProjectPerson);
