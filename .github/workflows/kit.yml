@@ -69,13 +69,14 @@ jobs:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - name: Clippy
         run: cargo clippy --locked $KIT_CRATES --all-targets -- -D warnings
-      # The kit's documentation builds, and a link in it to nothing, or to a private item a reader of
-      # the documentation cannot open, fails the step (#1535: kit-store linked two modules only its
-      # features build). With the default features and with all of them, once, on Linux.
-      - name: Documentation, with no broken or private links
+      # The kit's documentation builds, and any rustdoc warning fails the step: a link to nothing or
+      # to a private item a reader of the documentation cannot open, a bare URL, an unclosed HTML
+      # tag (#1535: kit-store linked two modules only its features build). With the default features
+      # and with all of them, once, on Linux.
+      - name: Documentation, with no rustdoc warning
         if: matrix.os == 'ubuntu-latest'
         env:
-          RUSTDOCFLAGS: -D rustdoc::broken_intra_doc_links -D rustdoc::private_intra_doc_links
+          RUSTDOCFLAGS: -D warnings
         run: |
           cargo doc --locked --no-deps $KIT_CRATES
           cargo doc --locked --no-deps $KIT_CRATES --all-features

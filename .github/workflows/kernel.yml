@@ -2263,13 +2263,13 @@ jobs:
       - name: Clippy with the kernel lints
         if: ${{ !cancelled() }}
         run: cargo clippy $KERNEL_CRATES --all-targets --locked -- -D warnings
-      # The kernel's documentation builds, and a link in it to nothing, or to a private item a reader
-      # of the documentation cannot open, fails the step (#1535: no check had built it, and links of
-      # both kinds had come in).
-      - name: Documentation, with no broken or private links
+      # The kernel's documentation builds, and any rustdoc warning fails the step: a link to nothing
+      # or to a private item a reader of the documentation cannot open, a bare URL, an unclosed HTML
+      # tag (#1535: no check had built it, and links of both kinds had come in).
+      - name: Documentation, with no rustdoc warning
         if: ${{ !cancelled() }}
         env:
-          RUSTDOCFLAGS: -D rustdoc::broken_intra_doc_links -D rustdoc::private_intra_doc_links
+          RUSTDOCFLAGS: -D warnings
         run: cargo doc $KERNEL_CRATES --no-deps --locked
 
   # The one check main's ruleset requires of this workflow (.github/rulesets/protect-main.json): it

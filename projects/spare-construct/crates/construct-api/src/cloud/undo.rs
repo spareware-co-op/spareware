@@ -113,7 +113,7 @@ impl Tool for UndoTool {
 }
 
 /// Whether an applied entry of this command is a step: one of a tool's steps
-/// ([`Tool::STEPS`](crate::cloud::Tool::STEPS)), these two included.
+/// ([`Tool::STEPS`]), these two included.
 #[must_use]
 pub fn is_step(cmd: &str) -> bool {
     Tools::is_step(cmd)

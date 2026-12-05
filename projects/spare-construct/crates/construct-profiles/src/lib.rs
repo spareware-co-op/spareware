@@ -19,7 +19,7 @@
 //!   its [`Outline`] worked out: the outer ring, any holes, convex pieces covering it, its box,
 //!   its exact area, and its mirror for a corner at a member's other end).
 //! - [`stored`]: a profile's text ([`Profile::to_text`], [`Profile::from_text`]).
-//! - [`record`]: a profile's record in a document ([`record()`], [`read_record`], [`KIND`]) and
+//! - [`mod@record`]: a profile's record in a document ([`record()`], [`read_record`], [`KIND`]) and
 //!   the profiles a member's recipe is handed ([`with_profiles`], [`profile_in`], [`ids_in`],
 //!   [`PROFILES_ARG`]).
 //! - [`error`]: [`ProfileError`], every refusal as a value.
@@ -35,7 +35,7 @@
 //! Interim, each in one module so that replacing it changes that module and no caller: a round
 //! profile is a polygon of 48 corners, each the nearest step to its circle ([`round`]), until the
 //! kernel's facade extrudes a circle; and a person's own outline is cut into triangles here, by
-//! ear cutting on exact signs ([`ring`]), until the facade offers the kernel's own triangulation.
+//! ear cutting on exact signs (`ring`), until the facade offers the kernel's own triangulation.
 //!
 //! Not here, each with its place: an own outline with holes (a plan row of its own, with its
 //! sketching on the page); the page's profile editor and a mullion slot's profile picker (plan row 14.1d); a

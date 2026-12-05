@@ -830,7 +830,7 @@ pub struct DevPeriod {
     pub internal_pct: Option<f64>,
 }
 
-/// One gateway's share of development traffic: id, name, veh/h by period, then "<period>in" and "<period>out" (%).
+/// One gateway's share of development traffic: id, name, veh/h by period, then `<period>in` and `<period>out` (%).
 #[derive(Clone, Debug, PartialEq)]
 pub struct DevRow {
     /// Gateway id.

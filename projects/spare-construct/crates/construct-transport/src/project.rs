@@ -1043,7 +1043,7 @@ pub struct ProjectData {
 }
 
 /// `P.me`: matrix estimation. `info` holds each period's fit record; every other key is a period
-/// ("AM", "PM") holding factors keyed "<origin zone id>><destination zone id>".
+/// ("AM", "PM") holding factors keyed `<origin zone id>><destination zone id>`.
 #[derive(Clone, Debug, PartialEq, DeriveSerialize, DeriveDeserialize)]
 pub struct MatrixEstimation {
     /// Fit records by period.
@@ -1061,7 +1061,7 @@ pub struct MeInfo {
     /// Year the fit was made for.
     #[serde(default, skip_serializing_if = "Maybe::is_missing")]
     pub base_year: Num,
-    /// Additive adjustments (veh/h) keyed "<origin>><destination>", carried into other years.
+    /// Additive adjustments (veh/h) keyed `<origin>><destination>`, carried into other years.
     #[serde(default, skip_serializing_if = "Maybe::is_missing")]
     pub delta: Maybe<Value>,
     /// Date of the fit.
@@ -1263,7 +1263,7 @@ pub struct Node {
     /// U-turns allowed here (`allowU === true`).
     #[serde(default, skip_serializing_if = "Maybe::is_missing")]
     pub allow_u: Num,
-    /// Banned turns, "<from link id>><to link id>".
+    /// Banned turns, `<from link id>><to link id>`.
     #[serde(default, skip_serializing_if = "Maybe::is_missing")]
     pub bans: Maybe<Value>,
     /// Lane model per approach link id: { lanes: [{ d, len } or "L+T"], median, slip, src }.

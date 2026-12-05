@@ -9,8 +9,8 @@ use crate::jsnum::f64_to_i64;
 use crate::results::iso_day_of_ms;
 use crate::util::esc;
 
-/// `cssStr(s)`: a CSS string literal. '<' and '>' become CSS escapes, so a scenario name such as '</style>' cannot close the
-/// <style> element; control characters are dropped.
+/// `cssStr(s)`: a CSS string literal. '<' and '>' become CSS escapes, so a scenario name such as `</style>` cannot close the
+/// `<style>` element; control characters are dropped.
 #[must_use]
 pub fn css_str(s: &str) -> String {
     let s = s.replace('\\', "\\\\").replace('"', "\\\"");
