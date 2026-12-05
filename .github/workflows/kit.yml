@@ -18,6 +18,20 @@ on:
       - "Cargo.lock"
       - ".github/workflows/kit.yml"
 
+  # On main the same jobs run to save the caches a pull request restores: a pull request saves none
+  # (issue #1529; a pull request's own caches filled the repository's limit and evicted main's).
+  push:
+    branches: [main]
+    paths:
+      - "projects/kit/crates/kit-core/**"
+      - "projects/kit/crates/kit-ops/**"
+      - "projects/kit/crates/kit-store/**"
+      - "projects/kit/crates/kit-sync/**"
+      - "projects/spare-construct/crates/construct-model/**"
+      - "projects/spare-construct/crates/construct-regen/**"
+      - "Cargo.lock"
+      - ".github/workflows/kit.yml"
+
 permissions:
   contents: read
 
@@ -50,6 +64,9 @@ jobs:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
           components: clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Only a push to main saves the cache; a pull request restores main's.
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - name: Clippy
         run: cargo clippy --locked $KIT_CRATES --all-targets -- -D warnings
       - name: Tests, with the fuzz targets as property tests
@@ -86,6 +103,10 @@ jobs:
       - name: Install the pinned nightly compiler
         run: rustup toolchain install "$FUZZ_NIGHTLY" --profile minimal
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Only a push to main saves the cache, and one of the ten parts (they all name the same cache);
+          # a pull request restores main's.
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && strategy.job-index == 0 }}
       - name: Install cargo-bolero ${{ env.CARGO_BOLERO_VERSION }}
         run: >-
           cargo install cargo-bolero --version "$CARGO_BOLERO_VERSION" --locked

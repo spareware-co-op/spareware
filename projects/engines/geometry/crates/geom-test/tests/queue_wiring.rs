@@ -2045,20 +2045,20 @@ fn a_run_by_hand_writes_nothing_later_runs_read() {
     for (from, to, said) in [
         // A cache saved by any run of main, a run by hand on main among them.
         (
-            "save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.k == 1 }}",
-            "save-if: ${{ github.ref == 'refs/heads/main' && matrix.k == 1 }}",
+            "save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.k == 1 && steps.list.outputs.built == 'true' }}",
+            "save-if: ${{ github.ref == 'refs/heads/main' && matrix.k == 1 && steps.list.outputs.built == 'true' }}",
             "linux's step 3",
         ),
         // A cache with no `save-if`, which saves on every run.
         (
-            "          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}\n          key: guard\n",
-            "          key: guard\n",
+            "          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}\n          key: guard-",
+            "          key: guard-",
             "guard's step 3",
         ),
         // A run by hand let in beside the terms.
         (
-            "save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}\n          key: wasm-build-",
-            "save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' }}\n          key: wasm-build-",
+            "save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.list.outputs.built == 'true' }}\n          key: wasm-build-",
+            "save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.list.outputs.built == 'true' || github.event_name == 'workflow_dispatch' }}\n          key: wasm-build-",
             "wasm-build's step 3",
         ),
         // A cache that only restores made to save on any run of main.
@@ -2127,21 +2127,31 @@ struct SharedCache {
 }
 
 /// What ends the name of the caches built from the root workspace: its lock file and its manifest,
-/// the manifests of its members (the folders its `members` name), and every `rust-toolchain.toml`
-/// and `.cargo/config.toml`, which rustup and cargo read from any folder above a build.
+/// the manifests of its members (the folders its `members` name), and its `rust-toolchain.toml` and
+/// `.cargo/config.toml`. Those two files are what rustup and cargo read in the folder a build runs
+/// in and in each folder above it, and a build of the root workspace runs in the root, which has
+/// none above it: the other folders' files (geom-solidcore's and the shapes kernel's
+/// `.cargo/config.toml`) are read by builds that run in those folders, not by this one.
 const ROOT_LOCKS: &str = concat!(
     "'Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', ",
     "'projects/engines/geometry/crates/*/Cargo.toml', ",
-    "'**/rust-toolchain.toml', '**/.cargo/config.toml'"
+    "'rust-toolchain.toml', '.cargo/config.toml'"
 );
 
 /// The same for the Construct server's workspaces on the default engine: the server's and the kit
-/// services' (a workspace of two members).
+/// services' (a workspace of two members), each with the toolchain and settings files of its folder
+/// and every folder above it.
 const SERVER_LOCKS: &str = concat!(
     "'projects/spare-construct/server/Cargo.lock', 'projects/spare-construct/server/Cargo.toml', ",
     "'projects/kit/services/Cargo.lock', 'projects/kit/services/Cargo.toml', ",
     "'projects/kit/services/*/Cargo.toml', ",
-    "'**/rust-toolchain.toml', '**/.cargo/config.toml'"
+    "'projects/spare-construct/server/rust-toolchain.toml', ",
+    "'projects/spare-construct/server/.cargo/config.toml', ",
+    "'projects/spare-construct/rust-toolchain.toml', 'projects/spare-construct/.cargo/config.toml', ",
+    "'projects/rust-toolchain.toml', 'projects/.cargo/config.toml', ",
+    "'rust-toolchain.toml', '.cargo/config.toml', ",
+    "'projects/kit/services/rust-toolchain.toml', 'projects/kit/services/.cargo/config.toml', ",
+    "'projects/kit/rust-toolchain.toml', 'projects/kit/.cargo/config.toml'"
 );
 
 /// The same on the kernel engine, which adds the workspace of the kernel's package for the browser.
@@ -2151,7 +2161,15 @@ const SERVER_KERNEL_LOCKS: &str = concat!(
     "'projects/spare-construct/server/shapes-kernel/Cargo.toml', ",
     "'projects/kit/services/Cargo.lock', 'projects/kit/services/Cargo.toml', ",
     "'projects/kit/services/*/Cargo.toml', ",
-    "'**/rust-toolchain.toml', '**/.cargo/config.toml'"
+    "'projects/spare-construct/server/rust-toolchain.toml', ",
+    "'projects/spare-construct/server/.cargo/config.toml', ",
+    "'projects/spare-construct/rust-toolchain.toml', 'projects/spare-construct/.cargo/config.toml', ",
+    "'projects/rust-toolchain.toml', 'projects/.cargo/config.toml', ",
+    "'rust-toolchain.toml', '.cargo/config.toml', ",
+    "'projects/spare-construct/server/shapes-kernel/rust-toolchain.toml', ",
+    "'projects/spare-construct/server/shapes-kernel/.cargo/config.toml', ",
+    "'projects/kit/services/rust-toolchain.toml', 'projects/kit/services/.cargo/config.toml', ",
+    "'projects/kit/rust-toolchain.toml', 'projects/kit/.cargo/config.toml'"
 );
 
 /// The shared build caches: geom-test's development build on Linux x86-64, and its release test

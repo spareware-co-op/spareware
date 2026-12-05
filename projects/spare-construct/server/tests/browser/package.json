@@ -4,6 +4,8 @@
   "type": "module",
   "license": "Apache-2.0",
   "dependencies": {
+    "@actions/expressions": "0.3.62",
+    "@actions/glob": "0.7.0",
     "acorn": "8.15.0",
     "es-module-lexer": "3.0.5",
     "picomatch": "4.0.3",
