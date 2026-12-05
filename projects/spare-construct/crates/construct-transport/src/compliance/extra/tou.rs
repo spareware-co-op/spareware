@@ -582,7 +582,7 @@ pub fn report(id: &str, p: &V, ctx: Option<&dyn ReportCtx>) -> Option<String> {
     Some(format!("<p class=\"note\"><b>{}</b></p>{}", esc(r.g("label")), rt(ctx, "Sampled trips before and after the charge (s65D(3))", &tbl, &esc(r.g("method")))))
 }
 
-/// The exports of this part (`EXPORTS`, ids as the prototype registers them: "compliance-extra-<id>").
+/// The exports of this part (`EXPORTS`, ids as the prototype registers them: `compliance-extra-<id>`).
 pub const EXPORT_IDS: &[&str] = &["compliance-extra-tou"];
 
 /// The text of an export of this part (`build(P)`); None when the id is not one of this part's.

@@ -1,7 +1,7 @@
 //! SHA-256, the hash of every golden digest: the one implementation every kernel test hashes with.
 //!
 //! What it does: [`Sha256`] takes a canonical byte stream piece by piece and gives its 32-byte
-//! digest; [`sha256`] hashes one buffer; [`hex`] writes a digest as the 64 lowercase hexadecimal
+//! digest; [`sha256`] hashes one buffer; [`fn@hex`] writes a digest as the 64 lowercase hexadecimal
 //! digits the golden store keeps, and [`Digest`] reads them back. The hashing itself is the
 //! `RustCrypto` project's `sha2` crate. Before this module, each crate's golden tests carried a
 //! hand-written copy of `geom-num`'s implementation, which chapter 21 left to the golden store's
@@ -30,7 +30,7 @@
 //! <https://csrc.nist.gov/projects/cryptographic-standards-and-guidelines/example-values>.
 //!
 //! Cost: linear in the message, one compression per 64-byte block; the state is a fixed 112 bytes
-//! or so and nothing is allocated, except the 64-character `String` of [`hex`].
+//! or so and nothing is allocated, except the 64-character `String` of [`fn@hex`].
 
 use core::fmt;
 use core::fmt::Write as _;

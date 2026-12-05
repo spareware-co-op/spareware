@@ -5,14 +5,14 @@
 //! corner of walls along the plan's axes, or of walls on whole ratios such as 3-4-5 where the
 //! true point is a grid point, is exact.
 //!
-//! - [`across`]: `R(o)`, the offset of a face `o` steps to the right of a line along `d`: the true
+//! - `across`: `R(o)`, the offset of a face `o` steps to the right of a line along `d`: the true
 //!   `o * (dy, -dx) / |d|`, each coordinate rounded once. It is construct-regen's
 //!   `wall_plan::Plan::across` (the one rounding a layered wall's faces take), the same rounding
 //!   of the same true value, so the faces the join rule meets are the faces the builders build; a
 //!   test there pins that the two agree.
-//! - [`back`]: the true `t * d / |d|`, `t` steps along a line, each coordinate rounded once: how
+//! - `back`: the true `t * d / |d|`, `t` steps along a line, each coordinate rounded once: how
 //!   far a wrapped end's layers are set back.
-//! - [`meet`]: where two lines cross, the true point rounded once: two layer faces' corner.
+//! - `meet`: where two lines cross, the true point rounded once: two layer faces' corner.
 //!
 //! For a builder cutting a joined wall at an angle across at its openings' jambs (piece A110,
 //! construct-regen's layered wall builder), two answers in the same way:
@@ -24,7 +24,7 @@
 //!   that lies a whole number of steps along a wall's line, the upright plane square to the wall
 //!   there crossing it: the true point, each coordinate rounded once.
 //!
-//! The sizes: a coordinate is within `2^40` steps ([`super::plan::LIMIT`]), a direction within
+//! The sizes: a coordinate is within `2^40` steps (`super::plan::LIMIT`), a direction within
 //! `2^41`, so a cross product is under `2^83` and every numerator here under `2^126`; num-bigint
 //! holds them without a bound to keep, and every answer is checked back into the grid.
 

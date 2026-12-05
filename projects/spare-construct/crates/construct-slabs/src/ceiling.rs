@@ -23,7 +23,7 @@
 //! is its exposed face, the underside a person sees from the room: its height is its level's
 //! elevation plus its offset, and its layers stand above it, so its upper face is its type's total
 //! thickness higher (construct-regen's `levels` places it that way, and a room's volume reads the
-//! underside, [`construct_regen`]'s `rooms`). The layers run from the upper face down, so the last
+//! underside, `construct_regen`'s `rooms`). The layers run from the upper face down, so the last
 //! is the finish.
 
 use crate::boundary::Boundary;
