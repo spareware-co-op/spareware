@@ -105,6 +105,21 @@ impl Stack {
         stack
     }
 
+    /// Another team in the project, named as its id in capitals.
+    async fn team(&self, id: &str) {
+        let team = Team {
+            id: i(id),
+            name: id.to_uppercase(),
+        };
+        let place = Place::Team {
+            project: i("p"),
+            team: i(id),
+        };
+        let mut txn = self.store.begin().await.unwrap();
+        txn.put(place.key(), to_row(&team).unwrap()).await.unwrap();
+        txn.commit().await.unwrap();
+    }
+
     /// An edit of `model` from a client of its own.
     fn edit_of(&self, person: &str, model: &str, cmd: &str, args: Value) -> Edit {
         let n = self.next.fetch_add(1, Ordering::SeqCst);
@@ -346,6 +361,7 @@ async fn the_commands_hold_a_models_names_to_the_rules_whoever_sends_them() {
         .edit("anna", "tower", "model.rename", args)
         .await
         .unwrap();
+    stack.team("u").await;
     let args = json!({ "team": "u", "name": "Tower", "package": "P" });
     stack
         .edit("anna", "elsewhere", "model.add", args)

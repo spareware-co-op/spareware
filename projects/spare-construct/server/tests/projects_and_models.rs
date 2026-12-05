@@ -688,18 +688,21 @@ async fn a_project_is_renamed_and_renumbered_put_in_the_bin_for_everyone_and_res
         ("wip".to_owned(), vec!["Tower".to_owned()])
     );
 
-    // A project whose name another took meanwhile (the Office tab's own route doesn't ask) stays
-    // in the bin until one of them is renamed.
+    // The Office tab's own route holds a binned project's name too, so restoring it never makes two
+    // (a restore refused for a name taken meanwhile, by a log written before, is construct-api's
+    // tests/project_names.rs).
     boss.done(&format!("/api/projects/{other}/bin"), json!({}))
         .await;
     let body = json!({ "hub": hub, "name": "quay" });
-    boss.post("/api/directory/projects", body).await.id();
-    boss.post(&format!("/api/projects/{other}/restore"), json!({}))
-        .await
-        .refused(
-            StatusCode::BAD_REQUEST,
-            "This hub has a project named quay already. Rename one of them, then restore this one.",
-        );
+    boss.post("/api/directory/projects", body).await.refused(
+        StatusCode::BAD_REQUEST,
+        "This hub has a project named Quay already.",
+    );
+    assert_eq!(
+        boss.done(&format!("/api/projects/{other}/restore"), json!({}))
+            .await,
+        json!({ "restored": true })
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
