@@ -108,9 +108,9 @@ fn traces(store: &Memory, id: &str) -> Vec<String> {
 
 /// A project's name and number, as its rows hold them.
 async fn named(store: &Memory, project: &str) -> (String, Option<String>) {
-    let row: Project = row(store, Place::Project(i(project))).await.unwrap();
     let number = row(store, Place::ProjectNumber(i(project))).await;
-    (row.name, number)
+    let held: Project = row(store, Place::Project(i(project))).await.unwrap();
+    (held.name, number)
 }
 
 fn harbour() -> (String, Option<String>) {
