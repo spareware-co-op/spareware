@@ -338,6 +338,37 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04"
 
 [[package]]
+name = "cadkit-core"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b319c91268e93664ff476ad1d62d9827dcf2c111693f26915f23e734a3d73cc8"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "cadkit-dwg"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2b48ad2571efa5c4695b5575cd3e960f1799e204cc17fb64f082ce4620044cea"
+dependencies = [
+ "cadkit-core",
+ "encoding_rs",
+]
+
+[[package]]
+name = "cadkit-dxf"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63379dc3456b98dd2b9e85c6c11e2250083422df6d23d20f503545a0e3a4198b"
+dependencies = [
+ "cadkit-core",
+ "encoding_rs",
+]
+
+[[package]]
 name = "camino"
 version = "1.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1125,11 +1156,15 @@ dependencies = [
 name = "construct-survey"
 version = "0.0.0"
 dependencies = [
+ "cadkit-core",
+ "cadkit-dwg",
+ "cadkit-dxf",
  "construct-dimensions",
  "construct-grids",
  "construct-params",
  "construct-site",
  "csv",
+ "libm",
  "memchr",
  "quick-xml",
 ]
@@ -1524,6 +1559,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5ab6bbd053d3cdc62ba3de82aae11530a97bbd5b3a572fbdbcd0f0e545e3ff21"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "encoding_rs"
+version = "0.8.35"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75030f3c4f45dafd7586dd6780965a8c7e8e285a5ecb86713e63a79c5b2766f3"
+dependencies = [
+ "cfg-if",
 ]
 
 [[package]]

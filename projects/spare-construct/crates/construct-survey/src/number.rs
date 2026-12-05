@@ -5,7 +5,8 @@
 //! with whole-number arithmetic only; a number with more than [`MOST_DIGITS`] significant digits, or
 //! past what a length holds, is not read. Every unit but the US survey foot is a whole number of
 //! steps (a millimetre is 6,400), so a value written to the hundredth of a millimetre in any of
-//! them is exact; a finer one is the nearest step, a 6,400th of a millimetre.
+//! them is exact; a finer one is the nearest step, a 6,400th of a millimetre. [`of_double`] does the
+//! same for a drawing's coordinate, a double, from its bits.
 //!
 //! Depends on construct-params' lengths. Nothing here is interim.
 
@@ -135,6 +136,51 @@ pub fn read(text: &str, unit: Unit) -> Option<Length> {
     } else {
         bottom = bottom.checked_mul(ten)?;
     }
+    nearest(top, bottom, negative)
+}
+
+/// The length `value` of `unit` is, to the nearest grid step (a half away from zero), read exactly
+/// from the double's own bits, never through float arithmetic; `None` for a value that is not
+/// finite or is past what a length holds. A drawing's coordinates are doubles.
+#[must_use]
+pub fn of_double(value: f64, unit: Unit) -> Option<Length> {
+    let bits = value.to_bits();
+    let biased = bits.checked_shr(52)? & 0x7FF;
+    let fraction = bits & 0x000F_FFFF_FFFF_FFFF;
+    if biased == 0x7FF {
+        return None;
+    }
+    // A double is a whole number times a power of two: the hidden bit and the exponent's bias.
+    let (whole, power) = if biased == 0 {
+        (fraction, -1_074_i64)
+    } else {
+        (
+            fraction.checked_add(0x0010_0000_0000_0000)?,
+            i64::try_from(biased).ok()?.checked_sub(1_075)?,
+        )
+    };
+    let (per, over) = unit.steps();
+    let mut top = i128::from(whole).checked_mul(per)?;
+    let mut bottom = over;
+    let shift = u32::try_from(power.unsigned_abs()).ok()?;
+    if power >= 0 {
+        top = top.checked_mul(2_i128.checked_pow(shift)?)?;
+    } else {
+        match 2_i128
+            .checked_pow(shift)
+            .and_then(|two| two.checked_mul(over))
+        {
+            Some(under) => bottom = under,
+            // A bottom past 2^127 against a top under 2^86: far below half a step.
+            None => return Some(Length::from_steps(0)),
+        }
+    }
+    nearest(top, bottom, value.is_sign_negative())
+}
+
+/// The nearest whole number of steps to `top / bottom`, both not below zero, a half away from zero,
+/// negated when `negative`.
+fn nearest(top: i128, bottom: i128, negative: bool) -> Option<Length> {
     let quotient = top.checked_div(bottom)?;
     let remainder = top.checked_rem(bottom)?;
     let rounded = if remainder.checked_mul(2)? >= bottom {
