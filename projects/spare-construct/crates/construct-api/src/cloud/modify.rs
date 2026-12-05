@@ -35,7 +35,7 @@
 //! [`construct_regen::rooms::found_at`]), every grid and plane is read again with their names
 //! ([`grids::check`]), and every host moved or copied with what it hosts, or that an element was
 //! moved or copied along, is asked whether everything on it still fits, by the kernel builder's
-//! rules ([`hosting::fit`]). A hosted element whose record is written takes the placement that
+//! rules (`hosting::fit`). A hosted element whose record is written takes the placement that
 //! fit gives it, as `hosted.move` writes one.
 //!
 //! A view's detail items (lines, regions, components, spot slopes) are moved by the same commands,

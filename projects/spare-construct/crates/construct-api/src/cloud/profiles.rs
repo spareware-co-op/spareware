@@ -9,7 +9,7 @@
 //! | `profile.create` | `profile` (its id), `name` (default the id), `shape` | The profile's record (construct-profiles' `record`) |
 //! | `profile.change` | `profile`, `shape` | Its record with the new shape: every member made from it is built again |
 //! | `profile.rename` | `profile`, `name` | Its record with the new name |
-//! | `profile.delete` | `profile` | Its record goes |
+//! | `profile.delete` | `profile`, `instead` (optional) | Its record goes; with `instead`, every member made from it is made from that profile in the same entry |
 //!
 //! `shape` is a profile as a person sends it: its word under `shape`, then each of its sizes by
 //! the name construct-profiles gives it (`fields`), a length as typed text and a ring of corners as
@@ -21,19 +21,29 @@
 //! What the members made from a profile need is theirs to say: the curtain wall tool guards
 //! `profile.change` (every curtain wall type made from it must still take it: a corner profile
 //! only on its vertical borders) and `profile.delete` (refused while a type is made from it,
-//! naming the types), as a tool guards the generic commands ([`crate::cloud::curtains`]). The
-//! generic commands are not a back door ([`generic_rules`]): a profile's record is not made,
-//! changed, moved nor deleted by `element.*` or `hosted.place`.
+//! naming the types), as a tool guards the generic commands ([`crate::cloud::curtains`]). What a
+//! tool makes from a profile it says itself ([`Tool::made_from_profile`]): the page lists it
+//! beside the profile, and `profile.delete` with `instead` writes each such record made from the
+//! other profile as the profile goes, so the tools that make nothing from profiles are not named
+//! here and a new one needs nothing here. The generic commands are not a back door
+//! ([`generic_rules`]): a profile's record is not made, changed, moved nor deleted by `element.*`
+//! or `hosted.place`.
+//!
+//! A record that does not read (written by other code, or damaged) is still renamed, changed to a
+//! new shape and taken out: only what it is called and that it is a profile's record are asked.
 //!
 //! For the page, without the log (job 14.1d, the page's profile editor): [`read_profiles`], the
 //! kinds of profile there are with their sizes, and a document's profiles, each with its shape as
-//! these commands take it and its outline to draw. It names no kind either: the kinds and their
+//! these commands take it and its outline to draw; and [`read_length`], a length typed for a
+//! profile read as these commands read a size, for a draft the page sends with one later (an
+//! outline's corners). It names no kind either: the kinds and their
 //! sizes are construct-profiles' own list, so a new kind is listed, made and changed on the page
 //! with nothing written here or there.
 //!
 //! Typed text is read with construct-params' metric display settings until a project keeps its
 //! own. Nothing here reads a clock or a random number.
 
+use crate::cloud::Tools;
 use crate::cloud::elements::ElementTool;
 use crate::cloud::floors::{Answer, Run, length, need, why};
 use crate::cloud::hosting::HostingTool;
@@ -43,7 +53,7 @@ use construct_model::geometry::Recipe;
 use construct_params::Length;
 use construct_profiles::{
     Field, Holds, KIND, LEAST_SIZE, MOST_CORNERS, MOST_SIZE, Profile, ProfileError, Shape, Size,
-    fields, is_record, read_record, record, words,
+    fields, is_record, name_of, read_record, record, words,
 };
 use construct_regen::parameters as records;
 use kit_core::Id;
@@ -104,6 +114,9 @@ struct Args {
     profile: Option<Id>,
     name: Option<String>,
     shape: Option<Map<String, Json>>,
+    /// `profile.delete`: the profile every member made from the one taken out is made from instead.
+    #[serde(default, with = "kit_ops::id::option")]
+    instead: Option<Id>,
 }
 
 /// A profile from a shape as a person sends it: its word under `shape`, then each of its kind's
@@ -180,6 +193,16 @@ pub(crate) fn changed_or_deleted(edit: &Edit) -> Option<Id> {
     args.profile
 }
 
+/// The profile a `profile.delete` asks every member made from the one it takes out to be made from
+/// instead; none for another command, or a delete that asks none. For the tools that guard this one.
+pub(crate) fn deleted_instead(edit: &Edit) -> Option<Id> {
+    if edit.cmd != DELETE {
+        return None;
+    }
+    let args: Args = serde_json::from_value(edit.args.clone()).ok()?;
+    args.instead
+}
+
 /// The profile `id` of the document as it is now, as construct-profiles reads its record:
 /// [`ProfileError::Missing`] when the document holds no profile of that id. For the tools whose
 /// members are made from profiles.
@@ -200,18 +223,16 @@ pub(crate) async fn section_of<R: Reader>(
     )
 }
 
-/// The profile `id` of the document as it is now, with its record and the record's hash. The
-/// inner error is why not: no such profile, or a record that does not read.
-async fn profile_in<R: Reader>(
+/// The profile record `id` of the document as it is now, and the record's hash, whether or not
+/// its shape reads. The inner error is why not: no profile of that id.
+async fn record_in<R: Reader>(
     reader: &mut R,
     project: &Id,
     document: &Id,
     id: &Id,
-) -> Result<Result<(Id, Element, Profile), String>, StoreError> {
+) -> Result<Result<(Id, Element), String>, StoreError> {
     match records::read_element(reader, project, document, id).await? {
-        Some((hash, element)) if is_record(&element) => Ok(read_record(&element)
-            .map(|profile| (hash, element, profile))
-            .map_err(why)),
+        Some((hash, element)) if is_record(&element) => Ok(Ok((hash, element))),
         _ => Ok(Err(format!("There is no profile {id} in this document."))),
     }
 }
@@ -280,31 +301,32 @@ async fn change<T: Txn>(run: &mut Run<'_, T>, args: Args, rename: bool) -> Answe
         Ok(id) => id,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    let (_, old, profile) = match profile_in(run.txn, run.project, run.document, &id).await? {
+    let (_, old) = match record_in(run.txn, run.project, run.document, &id).await? {
         Ok(found) => found,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    let sent = if rename {
+    // A rename keeps the record as it is but for its name, so one whose shape does not read is
+    // renamed all the same; a change writes the record anew from the shape sent.
+    let made = if rename {
         need(args.name, "a name").and_then(|name| {
             if name.trim().is_empty() {
                 Err("A profile's name can't be empty.".to_owned())
             } else {
-                Ok((name, profile))
+                Ok(Element {
+                    name,
+                    ..old.clone()
+                })
             }
         })
     } else {
         need(args.shape, "a shape")
             .and_then(|sent| profile_from(&sent))
-            .map(|profile| (old.name.clone(), profile))
+            .and_then(|profile| record(run.document, &id, &old.name, &profile).map_err(why))
     };
-    let (name, profile) = match sent {
-        Ok(sent) => sent,
-        Err(refusal) => return Ok(Err(refusal)),
-    };
-    match record(run.document, &id, &name, &profile) {
+    match made {
         Ok(made) if made == old => Ok(Err(format!("{} is already so.", old.name))),
         Ok(made) => run.put_claimed(&made).await,
-        Err(e) => Ok(Err(why(e))),
+        Err(refusal) => Ok(Err(refusal)),
     }
 }
 
@@ -313,12 +335,47 @@ async fn delete<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
         Ok(id) => id,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    let (hash, _, _) = match profile_in(run.txn, run.project, run.document, &id).await? {
+    let (hash, _) = match record_in(run.txn, run.project, run.document, &id).await? {
         Ok(found) => found,
         Err(refusal) => return Ok(Err(refusal)),
     };
+    if let Some(instead) = &args.instead {
+        if *instead == id {
+            return Ok(Err(
+                "A profile can't be taken out with itself in its place.".to_owned(),
+            ));
+        }
+        match record_in(run.txn, run.project, run.document, instead).await? {
+            Ok((_, other)) => {
+                if let Err(e) = read_record(&other) {
+                    return Ok(Err(why(e)));
+                }
+            }
+            Err(refusal) => return Ok(Err(refusal)),
+        }
+    }
     if let Err(refusal) = run.claim(&id).await? {
         return Ok(Err(refusal));
+    }
+    // Every record made from it, made from the other profile instead, each claimed as it is
+    // written: one another person is working on turns the whole delete back.
+    let (mut changes, mut taken) = (Vec::new(), Vec::new());
+    if let Some(instead) = &args.instead {
+        let made =
+            match Tools::made_from_profile(run.txn, run.project, run.document, &id, Some(instead))
+                .await?
+            {
+                Ok(made) => made,
+                Err(refusal) => return Ok(Err(refusal)),
+            };
+        for record in made.into_iter().filter_map(|made| made.instead) {
+            let claim = match run.claim(&record.id).await? {
+                Ok(claim) => claim,
+                Err(refusal) => return Ok(Err(refusal)),
+            };
+            changes.push(run.put(&record).await?);
+            taken.push(claims::take(run.txn, run.project, run.document, &record.id, claim).await?);
+        }
     }
     let pointer = Place::Piece {
         project: run.project.clone(),
@@ -327,12 +384,14 @@ async fn delete<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
     };
     run.txn.delete(pointer.key()).await?;
     claims::release(run.txn, run.project, run.document, &id).await?;
+    changes.push(Change {
+        piece: id,
+        before: Some(hash),
+        after: None,
+    });
     Ok(Ok(Applied {
-        changes: vec![Change {
-            piece: id,
-            before: Some(hash),
-            after: None,
-        }],
+        changes,
+        claims: taken,
         ..Applied::default()
     }))
 }
@@ -357,6 +416,8 @@ pub struct ProfilesView {
 pub struct KindView {
     /// Its word, sent under `shape`.
     pub shape: &'static str,
+    /// Its name, as a person reads it: the kind's own (construct-profiles' `name_of`).
+    pub name: &'static str,
     /// Its sizes, in the order it gives them.
     pub sizes: Vec<SizeView>,
 }
@@ -383,6 +444,9 @@ pub struct ProfileView {
     pub read: Option<ReadView>,
     /// Why its record does not read, in construct-profiles' words; none for one that does.
     pub refusal: Option<String>,
+    /// What is made from it, each in words, as the tools that make it say
+    /// ([`Tool::made_from_profile`]); empty when nothing is.
+    pub used: Vec<String>,
 }
 
 /// What a profile's record holds, and what is worked out of it.
@@ -429,6 +493,30 @@ pub fn shape_args(given: &Shape) -> Json {
     Json::Object(args)
 }
 
+/// A length typed for a profile, read as the profile commands read a size ([`read_length`]).
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub struct LengthView {
+    /// The length as the commands take it and the listing shows it, which reads back exactly:
+    /// `100 mm`.
+    pub length: String,
+    /// The same, in grid steps.
+    pub steps: i64,
+}
+
+/// Reads `typed` as the profile commands read a size of a profile, for the page's drafts (an
+/// outline's corners), which are sent with a command later: `0.1 m` is `100 mm`.
+///
+/// # Errors
+///
+/// The reader's words when the text is not a length.
+pub fn read_length(typed: &str) -> Result<LengthView, String> {
+    let read = length(typed)?;
+    Ok(LengthView {
+        length: shown(read),
+        steps: read.steps(),
+    })
+}
+
 /// A ring of an outline, in grid steps.
 fn steps_of(ring: &[[Length; 2]]) -> Vec<[i64; 2]> {
     ring.iter().map(|[u, v]| [u.steps(), v.steps()]).collect()
@@ -439,6 +527,7 @@ fn kinds_view() -> Vec<KindView> {
     words()
         .map(|word| KindView {
             shape: word,
+            name: name_of(word).unwrap_or(word),
             sizes: fields(word)
                 .unwrap_or_default()
                 .iter()
@@ -456,8 +545,8 @@ fn kinds_view() -> Vec<KindView> {
 
 /// One profile's record as the page lists it: read strictly, as the builders read it, so what
 /// the page shows is what a member is made from; one that does not read keeps its ID and name and
-/// says why.
-fn profile_view(element: &Element) -> ProfileView {
+/// says why. `used` is what is made from it.
+fn profile_view(element: &Element, used: Vec<String>) -> ProfileView {
     let (read, refusal) = match read_record(element) {
         Ok(profile) => {
             let outline = profile.outline();
@@ -481,11 +570,13 @@ fn profile_view(element: &Element) -> ProfileView {
         name: element.name.clone(),
         read,
         refusal,
+        used,
     }
 }
 
-/// The kinds of profile there are and the document's profiles as they are now, for the page's
-/// profile editor (job 14.1d).
+/// The kinds of profile there are and the document's profiles as they are now, each with what is
+/// made from it, for the page's profile editor (job 14.1d). The inner error is a tool's: its
+/// records that may be made from a profile do not read.
 ///
 /// # Errors
 ///
@@ -494,21 +585,30 @@ pub async fn read_profiles<R: Reader>(
     reader: &mut R,
     project: &Id,
     document: &Id,
-) -> Result<ProfilesView, StoreError> {
-    let mut profiles: Vec<ProfileView> = records::read_document(reader, project, document)
+) -> Result<Result<ProfilesView, String>, StoreError> {
+    let records: Vec<Element> = records::read_document(reader, project, document)
         .await?
         .into_values()
-        .filter(|(_, record)| is_record(record))
-        .map(|(_, record)| profile_view(&record))
+        .map(|(_, record)| record)
+        .filter(is_record)
         .collect();
+    let mut profiles = Vec::with_capacity(records.len());
+    for record in &records {
+        let used =
+            match Tools::made_from_profile(reader, project, document, &record.id, None).await? {
+                Ok(made) => made.into_iter().map(|made| made.words).collect(),
+                Err(refusal) => return Ok(Err(refusal)),
+            };
+        profiles.push(profile_view(record, used));
+    }
     profiles.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
-    Ok(ProfilesView {
+    Ok(Ok(ProfilesView {
         kinds: kinds_view(),
         profiles,
         least: shown(LEAST_SIZE),
         most: shown(MOST_SIZE),
         most_corners: MOST_CORNERS,
-    })
+    }))
 }
 
 /// The rules of the generic commands for a profile's record: it is made by `profile.create`,
@@ -577,6 +677,16 @@ mod tests {
     /// why, in construct-profiles' words, and with nothing read of it: the page can show it and
     /// take it out. One that reads says no refusal.
     #[test]
+    fn a_length_is_read_as_the_commands_read_a_size() {
+        let read = |typed: &str| read_length(typed).map(|view| (view.length, view.steps));
+        assert_eq!(read("0.1 m"), Ok(("100 mm".to_owned(), 640_000)));
+        assert_eq!(read("12.7"), Ok(("12.7 mm".to_owned(), 81_280)));
+        assert_eq!(read("-12.5 mm"), Ok(("-12.5 mm".to_owned(), -80_000)));
+        assert_eq!(read("19.05 mm"), Ok(("19.05 mm".to_owned(), 121_920)));
+        assert!(read("a long way").is_err());
+    }
+
+    #[test]
     fn a_record_that_does_not_read_is_listed_with_why() {
         let (document, id) = (Id::parse("doc").unwrap(), Id::parse("p-1").unwrap());
         let shape = Shape::of_lengths(
@@ -588,13 +698,13 @@ mod tests {
         )
         .unwrap();
         let good = record(&document, &id, "Mullion", &Profile::new(shape).unwrap()).unwrap();
-        let read = profile_view(&good);
+        let read = profile_view(&good, Vec::new());
         assert_eq!(read.refusal, None);
         assert_eq!(read.read.unwrap().width, "50 mm");
 
         let mut torn = good.clone();
         torn.props.insert(SHAPE_KEY.to_owned(), "{}".to_owned());
-        let listed = profile_view(&torn);
+        let listed = profile_view(&torn, Vec::new());
         assert_eq!(
             (listed.id.as_str(), listed.name.as_str()),
             ("p-1", "Mullion")
@@ -608,13 +718,13 @@ mod tests {
         // As it is sent: its ID, its name and why, and no shape, box or outline.
         assert_eq!(
             serde_json::to_value(&listed).unwrap(),
-            serde_json::json!({ "id": "p-1", "name": "Mullion", "refusal": refusal })
+            serde_json::json!({ "id": "p-1", "name": "Mullion", "refusal": refusal, "used": [] })
         );
 
         // A record moved off the origin is not as a profile's record is written.
         let mut moved = good;
         moved.level = 1;
-        let listed = profile_view(&moved);
+        let listed = profile_view(&moved, Vec::new());
         assert_eq!(listed.read, None);
         assert!(
             listed

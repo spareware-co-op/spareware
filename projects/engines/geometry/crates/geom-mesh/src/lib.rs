@@ -27,7 +27,7 @@
 //! scaffold test in `engine-geometry` (`tests/scaffold`).
 //!
 //! Modules today: [`minkowski`] (piece G150), Minkowski sums of flat solids; [`boolean`] (piece
-//! G148), mesh booleans with run-level history; [`hull`], [`slice`], [`export`] and [`faceted`]
+//! G148), mesh booleans with run-level history; [`hull`], [`mod@slice`], [`export`] and [`faceted`]
 //! (piece G149), exact hulls, plane slices, writing at each format's precision and faceted B-reps;
 //! [`classify`] (piece G147), where a point is against a closed mesh; [`cdt`] (piece G153), the
 //! kernel's one exact constrained Delaunay triangulation,

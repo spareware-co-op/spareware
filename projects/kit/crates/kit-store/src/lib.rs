@@ -9,8 +9,8 @@
 //! - [`row`]: how a row is written, with its version, so old rows stay readable forever.
 //! - [`kv`]: the small transactional store everything above is written against. TiKV implements
 //!   it (`projects/kit/services/store`), a single file on one computer does
-//!   (`projects/kit/services/store-local`), and so does [`memory`], which injects faults for tests.
-//!   [`promises`] holds what every one of them must keep, as one suite each runs on itself.
+//!   (`projects/kit/services/store-local`), and so does `memory`, which injects faults for tests.
+//!   `promises` holds what every one of them must keep, as one suite each runs on itself.
 //!
 //! Keeping the database behind a trait is what lets a crashed commit or two writers racing for one
 //! log number be tested in plain `cargo test`, on any machine, without TiKV.

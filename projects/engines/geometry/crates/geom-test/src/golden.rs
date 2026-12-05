@@ -5,7 +5,7 @@
 //! What it does: chapter 28.1 puts "the golden store" among `geom-test`'s CI tools, and chapter
 //! 28.13 says what it holds and what runs through it. The parts:
 //!
-//! - [`sha256`]: SHA-256 (the `RustCrypto` project's `sha2`), [`Sha256`], [`hex`] and
+//! - [`mod@sha256`]: SHA-256 (the `RustCrypto` project's `sha2`), [`Sha256`], [`fn@hex`] and
 //!   [`Digest`]: the one implementation every golden test hashes with, replacing the copies each
 //!   crate's tests carried.
 //! - [`store`]: the store, `golden/store.json` in this crate's folder, keyed by kernel edition,
@@ -34,7 +34,7 @@
 //! Guarantees: as each part's header states; together they make these promises.
 //!
 //! - **One store, one hash.** Every golden digest of the kernel's crates is in the store; [`repo`]
-//!   fails on a golden digest constant anywhere else, and every one is SHA-256 from [`sha256`].
+//!   fails on a golden digest constant anywhere else, and every one is SHA-256 from [`mod@sha256`].
 //! - **Every golden on every leg.** `kernel.yml` runs the store's whole current edition through
 //!   [`matrix`] on each of its targets and build modes, so a golden added to the store is checked
 //!   everywhere the day it lands.

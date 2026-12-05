@@ -104,6 +104,20 @@ async fn a_models_profiles_are_listed_behind_its_access() {
         s.profiles(&i("dan"), &project, &model).await,
         Err(Refusal::Refused(_))
     ));
+    let typed = s
+        .profile_length(&anna, &project, &model, "0.1 m")
+        .await
+        .unwrap();
+    assert_eq!((typed.length.as_str(), typed.steps), ("100 mm", 640_000));
+    assert!(matches!(
+        s.profile_length(&anna, &project, &model, "a long way")
+            .await,
+        Err(Refusal::Bad(_))
+    ));
+    assert!(matches!(
+        s.profile_length(&i("dan"), &project, &model, "0.1 m").await,
+        Err(Refusal::Refused(_))
+    ));
 }
 
 /// The server's settings, read from a command line as the program reads its own.
@@ -174,4 +188,27 @@ async fn the_profiles_route_is_served_behind_sign_in() {
     assert_eq!(listed["profiles"][0]["shape"], tee()["shape"]);
     assert_eq!(listed["profiles"][0]["width"], "60 mm");
     assert_eq!(listed["profiles"][0]["refusal"], Value::Null);
+
+    // A length typed for a profile, read as the commands read a size: behind sign-in, its spelling
+    // and steps, or the reader's words.
+    let length = |typed: &str| format!("{of_model}/profiles/length?typed={typed}");
+    let unsigned = reqwest::get(length("0.1%20m")).await.unwrap();
+    assert_eq!(unsigned.status(), StatusCode::UNAUTHORIZED);
+    let asked = |typed: &str| {
+        reqwest::Client::new()
+            .get(length(typed))
+            .header("cookie", format!("spare_session={token}"))
+            .send()
+    };
+    let read = asked("0.1%20m").await.unwrap();
+    assert_eq!(read.status(), StatusCode::OK);
+    let read: Value = serde_json::from_str(&read.text().await.unwrap()).unwrap();
+    assert_eq!(read, json!({ "length": "100 mm", "steps": 640_000 }));
+    let refused = asked("a%20long%20way").await.unwrap();
+    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+    let refused: Value = serde_json::from_str(&refused.text().await.unwrap()).unwrap();
+    assert_eq!(
+        refused["error"],
+        construct_api::cloud::profiles::read_length("a long way").unwrap_err()
+    );
 }

@@ -1,7 +1,7 @@
 //! Fuzz target and bounded proof: `geom-num`'s orient2d agrees with the exact determinant of its
 //! definition, computed here from scratch.
 //!
-//! What it does: [`check`] takes three grid points a, b, c and computes [`reference`], the
+//! What it does: [`check`] takes three grid points a, b, c and computes [`fn@reference`], the
 //! determinant of the 3 × 3 matrix whose rows are (a.x, a.y, 1), (b.x, b.y, 1) and (c.x, c.y, 1),
 //! expanded along its third column in `i128`: (b.x·c.y − b.y·c.x) − (a.x·c.y − a.y·c.x) +
 //! (a.x·b.y − a.y·b.x). That determinant is orient2d's definition (Shewchuk 1997, section 4.1);
@@ -122,7 +122,7 @@ pub fn reference(a: P2, b: P2, c: P2) -> Option<i128> {
     bc.checked_sub(ac)?.checked_add(ab)
 }
 
-/// Checks the three claims of the module header against [`reference`], on `geom-num`'s own
+/// Checks the three claims of the module header against [`fn@reference`], on `geom-num`'s own
 /// functions.
 ///
 /// # Errors

@@ -119,7 +119,7 @@ fn points3(points: &[[i64; 3]]) -> Json {
 ///
 /// # Errors
 /// As [`stair_of`]; [`StairError::Malformed`] for a recipe whose rise is not read yet; any
-/// refusal of [`crate::layout`].
+/// refusal of [`fn@crate::layout`].
 pub fn laid_out(recipe: &Recipe) -> Result<(Stair, Layout), StairError> {
     let stair = stair_of(recipe)?;
     let rise = rise_of(recipe)?.ok_or_else(|| {
@@ -134,7 +134,7 @@ pub fn laid_out(recipe: &Recipe) -> Result<(Stair, Layout), StairError> {
 /// The recipe the builders take, as the module header says, from a recipe filled with its rise.
 ///
 /// # Errors
-/// Any refusal of [`laid_out`] or [`crate::shape`].
+/// Any refusal of [`laid_out`] or [`fn@crate::shape`].
 pub fn filled(recipe: &Recipe) -> Result<Recipe, StairError> {
     let (stair, laid) = laid_out(recipe)?;
     let built = shape(&stair, &laid)?;

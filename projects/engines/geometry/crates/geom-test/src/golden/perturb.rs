@@ -22,9 +22,9 @@
 //!
 //! Chapter 28.13 asks for "a test allocator that shifts and fragments memory, so any ordering by
 //! address shows up", and chapter 21 for "tests that shuffle allocation" behind its rule that ties
-//! never break by memory address. [`super::check`] runs every golden case twice, each time under a
-//! different seed's layout; a case whose output depends on addresses gives two digests there, or a
-//! digest that differs from the store's on some target.
+//! never break by memory address. [`fn@super::check`] runs every golden case twice, each time under
+//! a different seed's layout; a case whose output depends on addresses gives two digests there, or
+//! a digest that differs from the store's on some target.
 //!
 //! Why the global allocator is driven rather than replaced: replacing it means implementing
 //! `GlobalAlloc`, an `unsafe` trait, and principle 13 ("Safe Rust. No `unsafe`") holds for every
@@ -72,8 +72,8 @@
 //! - **Nearly every one, on macOS on x86-64.** macOS 15's allocator keeps such lists too, but about
 //!   one perturbed run in 25 still hands the 64 boxes out in the order they were allocated. Sweeps
 //!   gave 13 to 16 orders (16 in 2,421 of 2,440; with step 3 as it is, 16 in 99 of 100), and two
-//!   runs under [`super::check`]'s two seeds gave the same order once in 1,600 (issue #230's flake
-//!   of the in-process repeat).
+//!   runs under [`fn@super::check`]'s two seeds gave the same order once in 1,600 (issue #230's
+//!   flake of the in-process repeat).
 //! - **Every box up to 128 bytes, on macOS on arm64.** macOS 26's allocator there, libmalloc's xzone
 //!   malloc, keeps four pools for each 16-byte size class and puts each block in the one a keyed
 //!   hash of the block's type picks (`_xzm_type_choose_ptr_bucket`). Rust's allocations carry no
