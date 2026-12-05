@@ -305,10 +305,10 @@ async fn the_elements_of_a_kind_and_a_type_are_listed_on_every_level() {
     let stack = seeded().await;
     let s = &stack.service;
     let (ben, dan, project, model) = (i("ben"), i("dan"), i("example-1"), i("arch-model"));
-    // What the walls' own records say: each wall's type, and the levels of each type.
+    // What the walls' own records say: each wall's type, and the levels (`@level`) of each type.
     let walls = s.kind(&ben, &project, &model, &i("wall")).await.unwrap();
     let mut of_type: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
-    let mut levels: BTreeMap<String, Vec<i32>> = BTreeMap::new();
+    let mut levels: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (id, hash) in &walls.pieces {
         let record = s.record(&ben, &project, &model, &i(hash)).await.unwrap();
         let ty = record.props.get("@type").cloned().unwrap_or_default();
@@ -316,12 +316,13 @@ async fn the_elements_of_a_kind_and_a_type_are_listed_on_every_level() {
             .entry(ty.clone())
             .or_default()
             .insert(id.clone(), hash.clone());
-        levels.entry(ty).or_default().push(record.level);
+        let level = record.props.get("@level").cloned().unwrap_or_default();
+        levels.entry(ty).or_default().push(level);
     }
     let outside = "wall-brick-veneer-90";
     let inside = "wall-partition-stud-90";
     assert!(
-        levels[outside].contains(&1) && levels[outside].contains(&2),
+        levels[outside].contains(&"1".to_owned()) && levels[outside].contains(&"2".to_owned()),
         "the seed has outside walls on both levels: {levels:?}"
     );
 
