@@ -2,7 +2,7 @@
 //!
 //! What it does: [`exact`] compares exact oracles exactly. [`within`] compares a value within an
 //! [`Allowance`]: both sides' stated bounds plus the conversion rounding, capped at our bound plus
-//! the fit bound. [`Hausdorff`]-style distances come from the same comparison: they are numbers
+//! the fit bound. `Hausdorff`-style distances come from the same comparison: they are numbers
 //! measured by sampling, which can only refute.
 //!
 //! Guarantees:

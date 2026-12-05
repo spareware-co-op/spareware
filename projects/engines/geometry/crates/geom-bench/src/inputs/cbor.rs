@@ -1,7 +1,7 @@
 //! Inputs for `geom-format`'s CBOR decoder and text form (piece G91, decision 32.46): small items
 //! of SKG's deterministic CBOR, their text, and the rows of short columns.
 //!
-//! What it does: [`item`] writes an array of [`MAPS`] maps, each of an integer, a text string of
+//! What it does: `item` writes an array of [`MAPS`] maps, each of an integer, a text string of
 //! three letters and a float, the item `benches/cbor.rs` in `geom-format` builds, cut to a few
 //! maps; [`check`] and [`to_text`] give one such item per call, [`from_text`] its text, and
 //! [`int_column`] and [`float_column`] the little-endian rows of a column of [`ROWS`] values, as a

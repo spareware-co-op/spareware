@@ -1072,7 +1072,7 @@ pub fn slice(len: usize, k: u64, n: u64) -> std::ops::Range<usize> {
 }
 
 /// The planned seconds of each shard of `n` over `mutants`: the sum of [`seconds_per_mutant`] of
-/// the mutants its [`slice`] holds, each at its own crate's rate. An empty shard reads `None`.
+/// the mutants its [`fn@slice`] holds, each at its own crate's rate. An empty shard reads `None`.
 #[must_use]
 pub fn shard_seconds(mutants: &[Mutant], n: u64) -> Vec<Option<u64>> {
     (0..n)
@@ -1101,11 +1101,11 @@ fn fits(mutants: &[Mutant], n: u64, minutes: u64) -> bool {
 /// [`SHARD_LIMIT_MINUTES`]. None for no mutant (a diff that touches none), whose judge then has
 /// nothing to wait for.
 ///
-/// cargo-mutants gives each shard a run of consecutive mutants ([`slice`]), so the plan sums each
-/// shard's own mutants at their own crates' rates ([`shard_seconds`]): a slice of fast crates holds
-/// as many as its count, and only a slice of geom-num's mutants is sized at geom-num's rate. What
-/// each shard tests is cargo-mutants' choice from `--shard k/n`, never this plan's: the plan picks
-/// only `n`, and the judge proves the shards together tested every mutant of the list
+/// cargo-mutants gives each shard a run of consecutive mutants ([`fn@slice`]), so the plan sums
+/// each shard's own mutants at their own crates' rates ([`shard_seconds`]): a slice of fast crates
+/// holds as many as its count, and only a slice of geom-num's mutants is sized at geom-num's rate.
+/// What each shard tests is cargo-mutants' choice from `--shard k/n`, never this plan's: the plan
+/// picks only `n`, and the judge proves the shards together tested every mutant of the list
 /// (`--expected`), whatever `n` is.
 ///
 /// # Errors

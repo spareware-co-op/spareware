@@ -5,7 +5,7 @@
 //! and every corner where two wall faces cross is a rational point that a float library would
 //! round. The search below is a few hundred lines of plain exact geometry (segment meetings,
 //! a point against a loop, the turn between two directions) on exact rationals from dashu-ratio,
-//! in the one module [`crate::exact`]; a general polygon-union crate would bring floats or its own
+//! in the one module `crate::exact`; a general polygon-union crate would bring floats or its own
 //! number type and still leave the room's own rules (which face bounds, what a hole is) to us.
 //!
 //! What it does. Each wall is given as its outline in plan ([`Bound`]): a straight wall's is the

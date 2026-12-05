@@ -5,7 +5,7 @@
 //! another, then joins the pieces across the pairs' shared boundaries into whole branches. In a
 //! settled pair one coordinate of space, c, moves one way along every branch, so c parameterises
 //! it: the unknowns are the four surface parameters, and the equations are S₁ − S₂ = 0 and
-//! S₁[k] − c = 0.
+//! S₁\[k\] − c = 0.
 //!
 //! Guarantees:
 //!

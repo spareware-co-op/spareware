@@ -2,11 +2,11 @@
 //! and the lossless text form.
 //!
 //! What it does: SKG's bytes are deterministic CBOR (RFC 8949, section 4.2.1) with the rules of
-//! 24.3. [`decode`] reads them head by head and refuses any other encoding; [`column`] reads the
-//! `i64` and `f64` columns coordinates and reals are stored in; [`text`] writes the diagnostic text
-//! form of 24.6, and [`parse`] reads it back into the same bytes. The canonical encoder that writes
-//! SKG's bytes from values is `geom-op`'s (piece G86), so that `NameId` hashing below this crate uses
-//! it too (30.5, "Placed to keep the crate graph acyclic").
+//! 24.3. [`decode`] reads them head by head and refuses any other encoding; [`mod@column`] reads
+//! the `i64` and `f64` columns coordinates and reals are stored in; [`text`] writes the diagnostic
+//! text form of 24.6, and [`parse`] reads it back into the same bytes. The canonical encoder that
+//! writes SKG's bytes from values is `geom-op`'s (piece G86), so that `NameId` hashing below this
+//! crate uses it too (30.5, "Placed to keep the crate graph acyclic").
 //!
 //! The subset, item by item:
 //!

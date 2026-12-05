@@ -387,7 +387,7 @@ pub fn write(root: &Path, gaps: &[Gap]) -> Result<(Vec<Problem>, bool), MapError
     write_with(root, gaps, PENDING)
 }
 
-/// [`write`] with `pending` as the folders still to arrive (see [`read_with`]).
+/// [`fn@write`] with `pending` as the folders still to arrive (see [`read_with`]).
 ///
 /// # Errors
 ///

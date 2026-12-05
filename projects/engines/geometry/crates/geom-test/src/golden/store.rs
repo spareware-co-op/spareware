@@ -35,7 +35,7 @@
 //!   golden and any change to a frozen edition, and `.github/workflows/kernel-golden.yml` runs it
 //!   on every pull request that edits the store.
 //! - A golden is checked in one of two ways. A `check` names the test function that computes it
-//!   (crate, test target, function), which calls [`super::check`] with the golden's id. A `file`
+//!   (crate, test target, function), which calls [`fn@super::check`] with the golden's id. A `file`
 //!   names a committed golden file that its own harness checks line by line (`geom-bench`'s
 //!   `src/golden.txt`, chapter 23.13's output hashes), and its digest is the SHA-256 of the file's
 //!   text with `\n` line ends ([`text_digest`]), so every edit to that file is an edit to the store.

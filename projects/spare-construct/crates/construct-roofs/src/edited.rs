@@ -56,7 +56,7 @@ pub(crate) fn slab_of(roof: &Roof, edits: Option<&Edits>) -> Result<Slab, RoofEr
 /// roof's layers are measured from. A roof that is not edited gives a flat shape.
 ///
 /// # Errors
-/// Any refusal of [`slab_of`].
+/// Any refusal of `slab_of`.
 pub fn slab_shape(roof: &Roof) -> Result<Slab, RoofError> {
     slab_of(roof, roof.edits())
 }

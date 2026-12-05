@@ -39,7 +39,7 @@
 //!   child module `railing` (job 14.2); its points are construct-params' steps
 //!   ([`crate::railing_plan`]).
 //! - `door.single`: a box in the wall's thickness, extruded the same way: a simple solid placed in
-//!   its opening, the old door kept for the documents that hold it. [`Extrusion::door`] is the one
+//!   its opening, the old door kept for the documents that hold it. `Extrusion::door` is the one
 //!   place its shape is decided. In a wall at an angle it comes seated (construct-regen's
 //!   `hosting`, piece A83), and is built laid along its own x, each corner put through its seat, in
 //!   the child module `seated`.
@@ -1538,8 +1538,8 @@ impl<E: Engine> Kernel<E> {
 
     /// The solids of `recipe` for a drawing to cut: one for each layer of a layered wall (a layer
     /// of no thickness has none), one for each panel with a slab and each mullion of a curtain wall
-    /// ([`curtain::solids`]), each with its material and the plane of each named face, a beam's
-    /// one solid of its material ([`beam::solids`]), and for any other recipe the one
+    /// (`curtain::solids`), each with its material and the plane of each named face, a beam's
+    /// one solid of its material (`beam::solids`), and for any other recipe the one
     /// [`Kernel::solid`] makes, with no material. A wall's openings
     /// are not cut in them ([`Kernel::layers_hosting`] cuts them).
     ///
