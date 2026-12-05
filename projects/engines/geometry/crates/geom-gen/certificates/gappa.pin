@@ -6,5 +6,5 @@
 #
 # Gappa 1.8.3 (2026-09-09; CeCILL or GPL, run as a separate program, never linked).
 GAPPA_VERSION=1.8.3
-GAPPA_URL=https://gappa.gitlabpages.inria.fr/releases/gappa-$GAPPA_VERSION.tar.gz
+GAPPA_URL=https://127.0.0.1:9/gappa-$GAPPA_VERSION.tar.gz
 GAPPA_SHA256=9b3e14e95a5b6aa0ee909b1d1e5c1fac04042024f29b66377cfb9e1923b25f5c
