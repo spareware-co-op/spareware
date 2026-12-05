@@ -1684,7 +1684,8 @@ jobs:
   # compiler processes in turn, solidcore optimised (7 to 9 minutes where timed) and then the goldens
   # crate's tests, which link it (2 to 3), and neither can be shared out: 8.4 to 11.6 minutes of
   # compiling in ten builds on AMD and Intel runners of five models (runs 47437497723, 47448937030,
-  # 47453925127 and 47455149359), the longest job 11.7 minutes, inside the owner's 15.
+  # 47453925127 and 47455149359); the slowest reached the end of its build 12.1 minutes after its
+  # job started, inside the owner's 15.
   # geom-test's tests/solidcore_goldens_jobs.rs holds both jobs, and every test to exactly one part.
   solidcore-goldens-build:
     name: solidcore's goldens crate's tests, built
