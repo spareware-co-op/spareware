@@ -1,0 +1,257 @@
+# Scratch, never merged (#1538): the proof that the jobs fail on figures a pin moves. kernel.yml's jobs
+# exactly as the branch holds them, at solidcore ab228555a (the goldens split c92e87705 merged with
+# #1513's maths through libm, 32de473f2), behind a fixed `changes` job.
+name: zz goldens moved pin (scratch)
+on:
+  push:
+    branches: ['scratch/flakes-goldens-moved*']
+permissions:
+  contents: read
+env:
+  RUST_TOOLCHAIN: "1.99.0"
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      kernel: "true"
+      tested: "false"
+      solidcore-goldens: "true"
+      solidcore-pin: ab228555a6980f844e99e31c9c2f4a7e07622cda
+    steps:
+      - run: echo fixed
+
+  # The goldens crate's own tests (#1538): solidcore's `goldens` crate's library tests (`-p goldens
+  # --lib`) at the commit geom-solidcore pins, with upstream's test files, in solidcore's goldens
+  # profile, run by nextest as solidcore's own checks run them. Those checks do not run on the
+  # project's fork and no other job here runs these tests, so a pin that moved their figures went
+  # unseen (#1513 moved 16). They run when the change can reach them (`changes`' `solidcore-goldens`:
+  # a file of SOLIDCORE_PATHS touched, or no base); otherwise each job says so and passes at once.
+  # The kernel's pinned toolchain builds them, over solidcore's own rust-toolchain.toml, as it builds
+  # geom-solidcore. One build is packed into a nextest archive and handed to the parts. It is two
+  # compiler processes in turn, solidcore optimised (7 to 9 minutes where timed) and then the goldens
+  # crate's tests, which link it (2 to 3), and neither can be shared out: 8.4 to 11.6 minutes of
+  # compiling over nine builds on five CPU models (runs 47437497723, 47448937030, 47453925127 and
+  # 47455149359), the longest job 11.7 minutes, inside the owner's 15.
+  # geom-test's tests/solidcore_goldens_jobs.rs holds both jobs, and every test to exactly one part.
+  solidcore-goldens-build:
+    name: solidcore's goldens crate's tests, built
+    needs: changes
+    if: github.event_name != 'merge_group' && needs.changes.outputs.kernel == 'true' && needs.changes.outputs.tested != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # The cargo-nextest the kernel's suites pin.
+      CARGO_NEXTEST_VERSION: "0.9.146"
+      CARGO_INCREMENTAL: "0"
+      REACHED: ${{ needs.changes.outputs.solidcore-goldens }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Whether the change can reach the goldens crate's tests
+        env:
+          PIN: ${{ needs.changes.outputs.solidcore-pin }}
+        run: |
+          if [ "$REACHED" = true ]; then
+            echo "The change touches a file of SOLIDCORE_PATHS, or has no base: the goldens crate's tests run at solidcore $PIN."
+          else
+            echo "The change touches no file of SOLIDCORE_PATHS, so it cannot reach the goldens crate's tests: nothing to do."
+          fi | tee -a "$GITHUB_STEP_SUMMARY"
+      # The project's solidcore at the pinned commit as the workspace, at the same path in the build
+      # and in every part, so the archive's paths hold.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.REACHED == 'true'
+        with:
+          repository: spareware-co-op/solidcore
+          ref: ${{ needs.changes.outputs.solidcore-pin }}
+          persist-credentials: false
+      # upstream/ with its TestFiles, which the goldens crate's fixtures read: solidcore's own
+      # action at the pinned commit, which clones upstream at the commit solidcore pins.
+      - name: Upstream's test files
+        if: env.REACHED == 'true'
+        uses: ./.github/actions/upstream
+      - name: The kernel's toolchain, over solidcore's own rust-toolchain.toml
+        if: env.REACHED == 'true'
+        run: echo "RUSTUP_TOOLCHAIN=$RUST_TOOLCHAIN" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        if: env.REACHED == 'true'
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - name: Install cargo-nextest ${{ env.CARGO_NEXTEST_VERSION }}
+        if: env.REACHED == 'true'
+        uses: taiki-e/install-action@c509219cf42fba86913069efd0ade2458c59337b # v2.90.1
+        with:
+          tool: nextest@${{ env.CARGO_NEXTEST_VERSION }}
+      - name: Build the goldens crate's tests in solidcore's goldens profile, into a nextest archive
+        if: env.REACHED == 'true'
+        run: cargo nextest archive --cargo-profile goldens -p goldens --lib --locked --archive-file "$RUNNER_TEMP/solidcore-goldens.tar.zst"
+      # Kept for a day: the parts of this run download it within minutes.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.REACHED == 'true'
+        with:
+          name: solidcore-goldens
+          path: ${{ runner.temp }}/solidcore-goldens.tar.zst
+          retention-days: 1
+          # nextest's archive is zstd already.
+          compression-level: 0
+          if-no-files-found: error
+
+  # The parts (#1538). The goldens crate's 895 tests read nearly four hours, so they run in 26 parts,
+  # planned as 32.60 plans Miri's: each test at the slowest of its readings and a part's set-up at the
+  # slowest measured (39 s), the whole times 8/5 for a slower runner, within the owner's 15 minutes.
+  # The 45 tests that read over 100 s are named, one at a time in parts 1 to 20 (planned 229 to 900 s;
+  # the longest, source_file_box_with_large_fillet_edge4, read 305 and 492 s); every other test runs
+  # in the 6 parts of the rest, four at a time, shared by count (planned at most 563 s, by Graham's
+  # bound on their readings). The readings: run 47443101918, the 26 longest each alone on a runner
+  # at 92e610ed, and run 47448937030, these jobs at c92e8770 (named parts one test at a time, the
+  # rest four at a time). A test new at a later pin runs in the rest.
+  solidcore-goldens:
+    name: solidcore's goldens crate's tests (part ${{ matrix.part.k }} of 26)
+    needs: [changes, solidcore-goldens-build]
+    if: github.event_name != 'merge_group' && needs.changes.outputs.kernel == 'true' && needs.changes.outputs.tested != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part:
+          - { k: 1, tests: "test(=units::blend_fillet_executive_p3::end_to_end::wr458_certificates::source_file_box_with_large_fillet_edge4)" }
+          - { k: 2, tests: "test(=certify::trim_tolerance::fillet_executive_p3)" }
+          - { k: 3, tests: "test(=units::blend_fillet_executive_p3::end_to_end::wr646_certificates::law_cube20_e7_deg3_asymmetric)" }
+          - { k: 4, tests: "test(=wr495_rows::local_operation_rows_keep_mains_facts_second_half) | test(=operand_trim_rows::fillet_p3::fillet_p3_rows_are_certified)" }
+          - { k: 5, tests: "test(=units::blend_fillet_executive_p3::end_to_end::wr646_certificates::law_cube20_e0_deg3_asymmetric) | test(=copied_trim_rows::copied_trim_rows_are_certified)" }
+          - { k: 6, tests: "test(=certify::trim_tolerance::brep_mirror) | test(=units::blend_fillet_executive_p3::end_to_end::wr646_certificates::law_box10x20x30_e0_deg2_edge_map_sub_range)" }
+          - { k: 7, tests: "test(=wr495_rows::local_operation_rows_keep_mains_facts_first_half) | test(=units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_5_mass)" }
+          - { k: 8, tests: "test(=units::blend_fillet_executive_p3::end_to_end::wr646_certificates::law_cube20_e0_deg2_smooth_g2) | test(=units::blend_fillet_executive_p3::end_to_end::wr646_certificates::law_box10x20x30_e0_deg2_edge_map_reversed)" }
+          - { k: 9, tests: "test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::stubs4_delete_edge_sphere_diff_3cylinders_e4_r0_5) | test(=units::blend_fillet_executive_p3::end_to_end::wr646_certificates::law_cube20_e0_deg2_smooth_4_2_4)" }
+          - { k: 10, tests: "test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::stubs4_delete_edge_bottle_e8_r0_1) | test(=units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_5_mass)" }
+          - { k: 11, tests: "test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::stubs4_delete_edge_sphere_diff_3cylinders_e4_r0_1) | test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::stubs4_delete_edge_sphere_diff_3cylinders_e1_r0_1)" }
+          - { k: 12, tests: "test(=units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_1_mass) | test(=units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_1_mass)" }
+          - { k: 13, tests: "test(=certify::trim_tolerance::api_primitives) | test(=units::primitive_api_primitives::revolve_analytic_rows::every_moved_body_is_the_exact_solid_and_covers_its_gaps)" }
+          - { k: 14, tests: "test(=certify::trim_tolerance::brep_local_operation) | test(=units::blend_fillet_executive_p3::end_to_end::wr458_certificates::stubs4_heart_all_edges_r0_1) | test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::stubs4_heart_all_edges_r0_1)" }
+          - { k: 15, tests: "test(=operand_trim_rows::feature_executive::feature_executive_rows_are_certified) | test(=operand_trim_rows::local_operation::bodies_are_certified::fc0025) | test(=units::blend_fillet_executive_p3::end_to_end::corner_patch_certificates::curve_sih_box_diff_cyl_all_edges_r1_0)" }
+          - { k: 16, tests: "test(=units::surface_surface_p7::tests::wr57_moved_degen_answers_are_not_less_aligned) | test(=units::blend_fillet_executive_p3::two_offset_chamfer::round_definition_rows::moved_chamfer_rows_are_certified_definitions) | test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::stubs4_delete_edge_sphere_diff_3cylinders_e1_r0_5)" }
+          - { k: 17, tests: "test(=kept_trim_rows::every_kept_trim_is_certified) | test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::sweep5_nurb_box1_all_r0_5) | test(=certify::trim_tolerance::brep_cutting) | test(=units::surface_offset_surface::wr458_moved_rows::each_moved_row_evaluates_certified_extensions_of_its_base)" }
+          - { k: 18, tests: "test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::sweep5_letter_g_e1_r1_0) | test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::sweep5_letter_g_e10_r1_0) | test(=units::blend_fillet_executive_p3::two_offset_chamfer::wr458_rows::issue_880_half_arc_rim_1_setbacks_1_1) | test(=certify::trim_tolerance::a_stitch_cover_raises_its_edges_to_their_trims_bounds)" }
+          - { k: 19, tests: "test(=units::blend_fillet_executive_p3::end_to_end::wr458_certificates::stubs4_degenerate_brepforfillet2_e7_r0_5) | test(=units::topology_brep_mirror::tests::every_transform_meets_the_wr507_wr508_certificate) | test(=units::blend_fillet_executive_p3::end_to_end::wr458_certificates::sweep5_nurb_box1_all_r0_5) | test(=units::blend_fillet_executive_p3::end_to_end::wr458_certificates::source_file_nurb_box_all_edges)" }
+          - { k: 20, tests: "test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::source_file_nurb_box_all_edges)" }
+          - { k: 21, rest: "count:1/6" }
+          - { k: 22, rest: "count:2/6" }
+          - { k: 23, rest: "count:3/6" }
+          - { k: 24, rest: "count:4/6" }
+          - { k: 25, rest: "count:5/6" }
+          - { k: 26, rest: "count:6/6" }
+    env:
+      # The cargo-nextest the kernel's suites pin.
+      CARGO_NEXTEST_VERSION: "0.9.146"
+      REACHED: ${{ needs.changes.outputs.solidcore-goldens }}
+      # A test that reads upstream/TestFiles fails without them, never passes unread.
+      SOLIDCORE_REQUIRE_UPSTREAM: "1"
+      # solidcore's README asks for an 8 MiB stack; its .cargo/config.toml sets it too.
+      RUST_MIN_STACK: "8388608"
+      # Every test a part of its own runs, which the parts of the rest leave out.
+      APART: >-
+        test(=units::blend_fillet_executive_p3::end_to_end::wr458_certificates::source_file_box_with_large_fillet_edge4)
+        | test(=certify::trim_tolerance::fillet_executive_p3)
+        | test(=units::blend_fillet_executive_p3::end_to_end::wr646_certificates::law_cube20_e7_deg3_asymmetric)
+        | test(=wr495_rows::local_operation_rows_keep_mains_facts_second_half)
+        | test(=operand_trim_rows::fillet_p3::fillet_p3_rows_are_certified)
+        | test(=units::blend_fillet_executive_p3::end_to_end::wr646_certificates::law_cube20_e0_deg3_asymmetric)
+        | test(=copied_trim_rows::copied_trim_rows_are_certified)
+        | test(=certify::trim_tolerance::brep_mirror)
+        | test(=units::blend_fillet_executive_p3::end_to_end::wr646_certificates::law_box10x20x30_e0_deg2_edge_map_sub_range)
+        | test(=wr495_rows::local_operation_rows_keep_mains_facts_first_half)
+        | test(=units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_5_mass)
+        | test(=units::blend_fillet_executive_p3::end_to_end::wr646_certificates::law_cube20_e0_deg2_smooth_g2)
+        | test(=units::blend_fillet_executive_p3::end_to_end::wr646_certificates::law_box10x20x30_e0_deg2_edge_map_reversed)
+        | test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::stubs4_delete_edge_sphere_diff_3cylinders_e4_r0_5)
+        | test(=units::blend_fillet_executive_p3::end_to_end::wr646_certificates::law_cube20_e0_deg2_smooth_4_2_4)
+        | test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::stubs4_delete_edge_bottle_e8_r0_1)
+        | test(=units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_5_mass)
+        | test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::stubs4_delete_edge_sphere_diff_3cylinders_e4_r0_1)
+        | test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::stubs4_delete_edge_sphere_diff_3cylinders_e1_r0_1)
+        | test(=units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_1_mass)
+        | test(=units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_1_mass)
+        | test(=certify::trim_tolerance::api_primitives)
+        | test(=units::primitive_api_primitives::revolve_analytic_rows::every_moved_body_is_the_exact_solid_and_covers_its_gaps)
+        | test(=certify::trim_tolerance::brep_local_operation)
+        | test(=units::blend_fillet_executive_p3::end_to_end::wr458_certificates::stubs4_heart_all_edges_r0_1)
+        | test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::stubs4_heart_all_edges_r0_1)
+        | test(=operand_trim_rows::feature_executive::feature_executive_rows_are_certified)
+        | test(=operand_trim_rows::local_operation::bodies_are_certified::fc0025)
+        | test(=units::blend_fillet_executive_p3::end_to_end::corner_patch_certificates::curve_sih_box_diff_cyl_all_edges_r1_0)
+        | test(=units::surface_surface_p7::tests::wr57_moved_degen_answers_are_not_less_aligned)
+        | test(=units::blend_fillet_executive_p3::two_offset_chamfer::round_definition_rows::moved_chamfer_rows_are_certified_definitions)
+        | test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::stubs4_delete_edge_sphere_diff_3cylinders_e1_r0_5)
+        | test(=kept_trim_rows::every_kept_trim_is_certified)
+        | test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::sweep5_nurb_box1_all_r0_5)
+        | test(=certify::trim_tolerance::brep_cutting)
+        | test(=units::surface_offset_surface::wr458_moved_rows::each_moved_row_evaluates_certified_extensions_of_its_base)
+        | test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::sweep5_letter_g_e1_r1_0)
+        | test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::sweep5_letter_g_e10_r1_0)
+        | test(=units::blend_fillet_executive_p3::two_offset_chamfer::wr458_rows::issue_880_half_arc_rim_1_setbacks_1_1)
+        | test(=certify::trim_tolerance::a_stitch_cover_raises_its_edges_to_their_trims_bounds)
+        | test(=units::blend_fillet_executive_p3::end_to_end::wr458_certificates::stubs4_degenerate_brepforfillet2_e7_r0_5)
+        | test(=units::topology_brep_mirror::tests::every_transform_meets_the_wr507_wr508_certificate)
+        | test(=units::blend_fillet_executive_p3::end_to_end::wr458_certificates::sweep5_nurb_box1_all_r0_5)
+        | test(=units::blend_fillet_executive_p3::end_to_end::wr458_certificates::source_file_nurb_box_all_edges)
+        | test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::source_file_nurb_box_all_edges)
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Whether the change can reach the goldens crate's tests
+        env:
+          PIN: ${{ needs.changes.outputs.solidcore-pin }}
+        run: |
+          if [ "$REACHED" = true ]; then
+            echo "The change touches a file of SOLIDCORE_PATHS, or has no base: the goldens crate's tests run at solidcore $PIN."
+          else
+            echo "The change touches no file of SOLIDCORE_PATHS, so it cannot reach the goldens crate's tests: nothing to do."
+          fi | tee -a "$GITHUB_STEP_SUMMARY"
+      # The project's solidcore at the pinned commit as the workspace, at the same path in the build
+      # and in every part, so the archive's paths hold.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.REACHED == 'true'
+        with:
+          repository: spareware-co-op/solidcore
+          ref: ${{ needs.changes.outputs.solidcore-pin }}
+          persist-credentials: false
+      # upstream/ with its TestFiles, which the goldens crate's fixtures read: solidcore's own
+      # action at the pinned commit, which clones upstream at the commit solidcore pins.
+      - name: Upstream's test files
+        if: env.REACHED == 'true'
+        uses: ./.github/actions/upstream
+      - name: The kernel's toolchain, over solidcore's own rust-toolchain.toml
+        if: env.REACHED == 'true'
+        run: echo "RUSTUP_TOOLCHAIN=$RUST_TOOLCHAIN" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        if: env.REACHED == 'true'
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - name: Install cargo-nextest ${{ env.CARGO_NEXTEST_VERSION }}
+        if: env.REACHED == 'true'
+        uses: taiki-e/install-action@c509219cf42fba86913069efd0ade2458c59337b # v2.90.1
+        with:
+          tool: nextest@${{ env.CARGO_NEXTEST_VERSION }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: env.REACHED == 'true'
+        with:
+          name: solidcore-goldens
+          path: ${{ runner.temp }}
+      - name: The goldens crate's tests (part ${{ matrix.part.k }} of 26)
+        if: env.REACHED == 'true'
+        env:
+          TESTS: ${{ matrix.part.tests }}
+          REST: ${{ matrix.part.rest }}
+        run: |
+          # A part of its own runs exactly its named tests, one at a time, as their seconds were
+          # measured; a part of the rest, its share of every other test. Either fails when it
+          # finds no test, so a test renamed at a new pin cannot pass unrun.
+          if [ -n "$TESTS" ]; then
+            filter=$TESTS; share=(--test-threads 1)
+          else
+            filter="not ($APART)"; share=(--partition "$REST")
+          fi
+          cargo nextest run --archive-file "$RUNNER_TEMP/solidcore-goldens.tar.zst" --workspace-remap . --no-fail-fast --no-tests fail -E "$filter" "${share[@]}"
+
