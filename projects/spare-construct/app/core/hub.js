@@ -24,11 +24,19 @@ async function boot() {
   drawHubs();
   $('#b-team').innerHTML = `<span class="avs" aria-hidden="true"><span class="av me">${esc(initials(person.name))}</span></span><span class="hide-s">${esc(person.name)}</span>`;
   CHG.stackhub = (select) => openHub(select.value);
-  // A person in no hub yet (the first administrator of a new server) has nothing to open: the
-  // browser says what to do next (core/browser.js).
-  if (person.home_hub) await openHub(person.home_hub);
-  else refresh();
+  await openFirstHub();
   document.documentElement.dataset.stack = 'ready';
+}
+
+/**
+ * Opens the person's home hub, or the first hub they are in when they have no home (someone only
+ * ever added as External has none). A person in no hub at all (the first administrator of a new
+ * server) has nothing to open: the browser says what to do next (core/browser.js).
+ */
+async function openFirstHub() {
+  const first = C.me.person.home_hub ?? C.me.hubs[0]?.id;
+  if (first) await openHub(first);
+  else refresh();
 }
 
 function drawHubs() {
@@ -41,14 +49,14 @@ function drawHubs() {
 /**
  * Reads again who the person is and the hubs they are in, after an administrator changed the
  * directory (tools/office/office.js). The hub list shows them; a person in no hub until now opens
- * their home hub, and the hub open with no project open is read again for its projects. An open
- * project is left as it is.
+ * their first one as the page does at the start, and the hub open with no project open is read
+ * again for its projects. An open project is left as it is.
  */
 async function rereadMe() {
   C.me = await api('/api/me');
   drawHubs();
-  if (!C.hub && C.me.person.home_hub) await openHub(C.me.person.home_hub);
-  else if (C.hub && !C.project) await openHub(C.hub.id);
+  if (!C.hub) await openFirstHub();
+  else if (!C.project) await openHub(C.hub.id);
   else refresh();
 }
 

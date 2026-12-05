@@ -543,23 +543,118 @@ async fn me_says_who_is_an_administrator_and_whether_the_server_keeps_passwords(
 }
 
 #[tokio::test]
-async fn the_seed_has_ada_an_administrator_in_no_hub() {
+async fn someone_in_a_hub_already_is_refused_in_words_whatever_place_is_asked() {
+    let office = Office::staffed("password").await;
+    let boss = office.signed_in(BOSS).await;
+    let (anna, cara) = (office.id(ANNA).await, office.id(CARA).await);
+    let hub = boss.hub("Office").await;
+    let at = format!("/api/directory/hubs/{hub}/people");
+    boss.put(&at, json!({ "person": anna, "role": "user" }))
+        .await;
+    boss.put(&at, json!({ "person": cara, "role": "external" }))
+        .await;
+    let before = boss.directory().await;
+    // Asked again in the same place or the other, each is turned back: the commands would quietly
+    // change their place, and a change of role is not a join.
+    for (person, role) in [
+        (&anna, "user"),
+        (&anna, "external"),
+        (&cara, "external"),
+        (&cara, "user"),
+    ] {
+        let reply = boss
+            .post(&at, json!({ "person": person, "role": role }))
+            .await;
+        assert_eq!(
+            reply.status,
+            StatusCode::BAD_REQUEST,
+            "{person} {role}: {}",
+            reply.body
+        );
+        assert_eq!(
+            reply.error(),
+            "That person is already in this hub.",
+            "{person} {role}"
+        );
+    }
+    assert_eq!(boss.directory().await, before);
+    // In another hub they join as before.
+    let annex = boss.hub("Annex").await;
+    let there = format!("/api/directory/hubs/{annex}/people");
+    boss.put(&there, json!({ "person": anna, "role": "external" }))
+        .await;
+}
+
+#[tokio::test]
+async fn the_servers_own_account_is_put_nowhere() {
+    let office = Office::staffed("password").await;
+    let boss = office.signed_in(BOSS).await;
+    let boss_id = office.id(BOSS).await;
+    let hub = boss.hub("Office").await;
+    boss.put(
+        &format!("/api/directory/hubs/{hub}/people"),
+        json!({ "person": boss_id, "role": "user" }),
+    )
+    .await;
+    let project = boss.project(&hub, "House").await;
+    let team = boss.team(&project, "Design").await;
+    let before = boss.directory().await;
+    let system = json!(SYSTEM);
+    let asks = [
+        (
+            format!("/api/directory/hubs/{hub}/people"),
+            json!({ "person": system, "role": "user" }),
+        ),
+        (
+            format!("/api/directory/hubs/{hub}/people"),
+            json!({ "person": system, "role": "external" }),
+        ),
+        (
+            format!("/api/directory/projects/{project}/people"),
+            json!({ "person": system }),
+        ),
+        (
+            format!("/api/directory/projects/{project}/teams/{team}/people"),
+            json!({ "person": system }),
+        ),
+    ];
+    for (path, body) in &asks {
+        let reply = boss.post(path, body.clone()).await;
+        assert_eq!(
+            reply.status,
+            StatusCode::BAD_REQUEST,
+            "{path} {body}: {}",
+            reply.body
+        );
+        assert_eq!(
+            reply.error(),
+            "The server's own account can't be put in a hub, project or team.",
+            "{path} {body}"
+        );
+    }
+    assert_eq!(boss.directory().await, before);
+}
+
+#[tokio::test]
+async fn the_seed_keeps_no_administrator() {
     let store = Memory::new();
     let files = MemoryFiles::default();
     let service = support::build(&store, &files, construct_regen::geometry());
     seed(&store, &service).await.unwrap();
-    let ada = Id::parse("ada").unwrap();
-    let found = service.accounts.person_of("ada@example.test").await;
-    assert_eq!(
-        found.unwrap(),
-        Some(ada.clone()),
-        "she signs in by her address"
-    );
-    let me = service.me(&ada).await.unwrap();
-    assert_eq!(me["person"]["name"], json!("Ada"));
-    assert_eq!(me["person"]["home_hub"], Value::Null);
-    assert_eq!(me["hubs"], json!([]));
-    assert_eq!(me["administrator"], json!(true));
-    let anna = service.me(&Id::parse("anna").unwrap()).await.unwrap();
-    assert_eq!(anna["administrator"], json!(false));
+    let accounts = service.accounts.accounts().await.unwrap();
+    let names: Vec<&str> = accounts
+        .iter()
+        .map(|account| account.name.as_str())
+        .collect();
+    assert_eq!(names, ["Anna", "Ben", "Cara", "Dan", "Eve"]);
+    let administrators: Vec<&str> = accounts
+        .iter()
+        .filter(|account| account.administrator)
+        .map(|account| account.name.as_str())
+        .collect();
+    assert!(administrators.is_empty(), "{administrators:?}");
+    for person in ["anna", "ben", "cara", "dan", "eve"] {
+        let me = service.me(&Id::parse(person).unwrap()).await.unwrap();
+        assert_eq!(me["administrator"], json!(false), "{person}");
+    }
 }

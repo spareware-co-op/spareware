@@ -525,6 +525,16 @@ pub mod list {
     pub fn hub_projects(hub: &Id) -> Prefix {
         table_prefix("dir", "hub", &[hub.as_str(), "project"])
     }
+    /// Every hub, each followed by its projects' rows ([`Place::HubProject`]).
+    #[must_use]
+    pub fn hubs() -> Prefix {
+        table_prefix("dir", "hub", &[])
+    }
+    /// What everyone belongs to: every person's hubs, projects and teams.
+    #[must_use]
+    pub fn all_memberships() -> Prefix {
+        table_prefix("acl", "person", &[])
+    }
     /// Everything a person belongs to.
     #[must_use]
     pub fn memberships(person: &Id) -> Prefix {
@@ -678,5 +688,58 @@ mod tests {
         assert!(place.key().as_bytes() >= &start[..] && place.key().as_bytes() < &end[..]);
         let (start, end) = list::reads(&i("p"), &i("mm")).bounds();
         assert!(!(place.key().as_bytes() >= &start[..] && place.key().as_bytes() < &end[..]));
+    }
+
+    #[test]
+    fn the_whole_directorys_lists_hold_every_hub_and_every_membership_and_nothing_else() {
+        let i = |text: &str| Id::parse(text).unwrap();
+        let within = |place: &Place, prefix: Prefix| {
+            let (start, end) = prefix.bounds();
+            place.key().as_bytes() >= &start[..] && place.key().as_bytes() < &end[..]
+        };
+        // Every hub, with its projects' rows among them; no project's own row, nor a hub's people.
+        for place in [
+            Place::Hub(i("h")),
+            Place::Hub(i("other")),
+            Place::HubProject {
+                hub: i("h"),
+                project: i("p"),
+            },
+        ] {
+            assert!(within(&place, list::hubs()), "{place:?}");
+        }
+        for place in [
+            Place::Project(i("p")),
+            Place::HubUser {
+                hub: i("h"),
+                person: i("a"),
+            },
+        ] {
+            assert!(!within(&place, list::hubs()), "{place:?}");
+        }
+        // Everyone's hubs, projects and teams; not the hubs' own lists of their people.
+        for place in [
+            Place::MemberOfHub {
+                person: i("a"),
+                hub: i("h"),
+            },
+            Place::MemberOfProject {
+                person: i("b"),
+                project: i("p"),
+            },
+            Place::MemberOfTeam {
+                person: i("a"),
+                project: i("p"),
+                team: i("t"),
+            },
+        ] {
+            assert!(within(&place, list::all_memberships()), "{place:?}");
+        }
+        let users = Place::HubUser {
+            hub: i("h"),
+            person: i("a"),
+        };
+        assert!(!within(&users, list::all_memberships()));
+        assert!(!within(&Place::Hub(i("h")), list::all_memberships()));
     }
 }

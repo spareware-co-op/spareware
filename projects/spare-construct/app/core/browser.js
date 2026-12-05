@@ -47,12 +47,15 @@ function drawBrowser() {
   redraw(box, `<div class="tree">${tree}</div>`);
 }
 
-/** What the Projects group says when there is none: a person in no hub is told what to do next. */
+/**
+ * What the Projects group says when there is none. A person in no hub at all (their list of hubs
+ * is empty, whether or not they have a home) is told what to do next, in words that name no tool.
+ */
 function noProjects() {
-  if (C.hub) return '<p class="pad small faint">No projects here for you yet.</p>';
+  if (C.me?.hubs.length) return '<p class="pad small faint">No projects here for you yet.</p>';
   const next = C.me?.administrator
-    ? 'Add the office\'s hub under Office, Hubs and projects, and yourself to it.'
-    : 'An administrator adds people to hubs under Office.';
+    ? 'As an administrator, you can add a hub and yourself to it.'
+    : 'An administrator adds people to hubs.';
   return `<p class="pad small faint" data-no-hub>You are in no hub yet. ${next}</p>`;
 }
 

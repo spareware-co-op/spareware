@@ -11,10 +11,12 @@ import { redraw } from '../../core/dialogs.js';
 import { rereadMe } from '../../core/hub.js';
 import { accountsHtml, directoryHtml, ownPasswordHtml } from './screens.js';
 
-// The Office screen on show: which one, what the server answered, and its refusals by where they belong.
-const office = { which: null, data: null, problems: {}, seq: 0 };
-// The change of one's own password under Your account.
-const own = { problems: {}, changed: false };
+// The Office screen on show: which one, what the server answered, its refusals by where they
+// belong, the requests out by the same keys (their buttons wait), and the account whose turning off
+// is being asked about.
+const office = { which: null, data: null, problems: {}, seq: 0, busy: new Set(), confirming: null };
+// The change of one's own password under Your account, and whether it is out.
+const own = { problems: {}, changed: false, busy: false };
 
 const enc = encodeURIComponent;
 const fieldIn = (root, key) => (root ? $$('[data-key]', root).find((el) => el.dataset.key === key) : undefined);
@@ -27,11 +29,11 @@ const clear = (key) => {
 function draw() {
   const root = $('#stack-office');
   if (!root || $('#dlg').hidden || !office.data) return;
-  const { which, data, problems } = office;
+  const { which, data, problems, busy, confirming } = office;
   const html =
     which === 'accounts'
-      ? accountsHtml({ accounts: data.accounts, me: C.me.person.id, passwords: Boolean(C.me.passwords), problems })
-      : directoryHtml({ directory: data, problems });
+      ? accountsHtml({ accounts: data.accounts, me: C.me.person.id, passwords: Boolean(C.me.passwords), problems, busy, confirming })
+      : directoryHtml({ directory: data, problems, busy });
   redraw(root, html);
 }
 
@@ -52,29 +54,56 @@ async function load() {
 }
 
 function open(which, title) {
-  Object.assign(office, { which, data: null, problems: {} });
+  Object.assign(office, { which, data: null, problems: {}, confirming: null });
   const body = `<div id="stack-office" class="stack-manage" data-which="${which}"><p class="small faint">Loading.</p></div>`;
   openDlg(title, body, '<button class="btn" data-act="dgclose">Close</button>');
   return load();
 }
 
 /**
- * Asks the server for a change. Refused, the refusal is shown at `where` in the server's words;
- * done, `after()` runs (it empties what was typed for it) and the screen is read again. A change
- * of the directory can change the person's own hubs, so the page reads them again too.
+ * Asks the server for a change, once: while it is out, its buttons wait and a second ask of the
+ * same (a double click, Enter again) does nothing. Refused, the refusal is shown at `where` in the
+ * server's words; done, `after()` runs (it empties what was typed for it) and the screen is read
+ * again. A change of the directory can change the person's own hubs, so the page reads them again
+ * too; if that fails, the screen says so at its top and is read again all the same.
  */
 async function ask(path, body, where, after) {
+  if (office.busy.has(where)) return;
+  office.busy.add(where);
   delete office.problems[where];
+  delete office.problems.directory;
+  draw();
   try {
     await post(path, body);
+    after?.();
   } catch (error) {
     office.problems[where] = error.message;
-    draw();
     return;
+  } finally {
+    office.busy.delete(where);
+    draw();
   }
-  after?.();
-  if (office.which === 'directory') await rereadMe();
+  if (office.which === 'directory') {
+    try {
+      await rereadMe();
+    } catch (error) {
+      office.problems.directory = `Done, but your page could not read your hubs again: ${error.message}`;
+    }
+  }
   await load();
+}
+
+/**
+ * The person chosen in the list `key`, or '' with "Choose someone" shown at `where`: a list with
+ * nothing chosen sends nothing.
+ */
+function chosen(key, where) {
+  const person = valueOf(key);
+  if (!person) {
+    office.problems[where] = 'Choose someone to add first.';
+    draw();
+  }
+  return person;
 }
 
 ACT.stackaccounts = () => open('accounts', 'Accounts');
@@ -92,8 +121,20 @@ ACT.stackaccpassword = (source) => {
   ask(`/api/accounts/${enc(id)}/password`, { password: valueOf(`password:${id}`) }, `account:${id}`, () => clear(`password:${id}`));
 };
 
+// Turning an account off ends its sessions and takes its password: the row asks first.
 ACT.stackaccoff = (button) => {
+  office.confirming = button.dataset.a;
+  draw();
+};
+
+ACT.stackaccoffno = () => {
+  office.confirming = null;
+  draw();
+};
+
+ACT.stackaccoffyes = (button) => {
   const id = button.dataset.a;
+  office.confirming = null;
   ask(`/api/accounts/${enc(id)}/off`, {}, `account:${id}`);
 };
 
@@ -110,7 +151,9 @@ ACT.stackdirhub = () => ask('/api/directory/hubs', { name: valueOf('new-hub') },
 
 ACT.stackdirhubperson = (button) => {
   const hub = button.dataset.a;
-  const body = { person: valueOf(`hub-person:${hub}`), role: valueOf(`hub-role:${hub}`) || 'user' };
+  const person = chosen(`hub-person:${hub}`, `hub:${hub}`);
+  if (!person) return;
+  const body = { person, role: valueOf(`hub-role:${hub}`) || 'user' };
   ask(`/api/directory/hubs/${enc(hub)}/people`, body, `hub:${hub}`);
 };
 
@@ -122,7 +165,8 @@ ACT.stackdirproject = (source) => {
 
 ACT.stackdirprojectperson = (button) => {
   const project = button.dataset.a;
-  ask(`/api/directory/projects/${enc(project)}/people`, { person: valueOf(`project-person:${project}`) }, `project:${project}`);
+  const person = chosen(`project-person:${project}`, `project:${project}`);
+  if (person) ask(`/api/directory/projects/${enc(project)}/people`, { person }, `project:${project}`);
 };
 
 ACT.stackdirteam = (source) => {
@@ -135,7 +179,8 @@ ACT.stackdirteamperson = (button) => {
   const both = button.dataset.a;
   const [project, team] = both.split('/');
   const path = `/api/directory/projects/${enc(project)}/teams/${enc(team)}/people`;
-  ask(path, { person: valueOf(`team-person:${both}`) }, `team:${both}`);
+  const person = chosen(`team-person:${both}`, `team:${both}`);
+  if (person) ask(path, { person }, `team:${both}`);
 };
 
 // --- One's own password, under Your account ---
@@ -145,18 +190,23 @@ function drawOwn() {
   if (root) redraw(root, ownPasswordHtml(own));
 }
 
+// Asked once: while the change is out its button waits, and a second ask does nothing.
 ACT.stackownpassword = async () => {
+  if (own.busy) return;
   const root = $('#stack-own');
   const current = fieldIn(root, 'own-current');
   const next = fieldIn(root, 'own-new');
-  own.changed = false;
+  Object.assign(own, { changed: false, busy: true });
   delete own.problems['own-password'];
+  drawOwn();
   try {
     await post('/api/me/password', { current: current?.value ?? '', password: next?.value ?? '' });
   } catch (error) {
     own.problems['own-password'] = error.message;
-    drawOwn();
     return;
+  } finally {
+    own.busy = false;
+    drawOwn();
   }
   for (const input of [current, next]) if (input) input.value = '';
   own.changed = true;
@@ -169,7 +219,7 @@ register.accountParts({
   order: 10,
   html: () => {
     if (!C.me.passwords) return '';
-    Object.assign(own, { problems: {}, changed: false });
+    Object.assign(own, { problems: {}, changed: false, busy: false });
     return `<div id="stack-own">${ownPasswordHtml(own)}</div>`;
   },
 });

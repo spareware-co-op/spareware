@@ -7,26 +7,28 @@
 //! Only an administrator (Cedar's `directory.edit`) reads or changes anything here, and the
 //! directory's commands check it again. A refusal is the command's own words, or these routes'
 //! for what the commands leave to their callers: a name that is blank or too long, a team of a
-//! project that isn't there, a person put in a hub or on a team that isn't there. The commands keep
-//! their meaning, so existing logs replay as they did. Every route refuses a request another site's
-//! page sent (`crate::http::from_here_only`) and one bigger than a few KiB.
+//! project that isn't there, a person put in a hub or on a team that isn't there, someone put in a
+//! hub they are in already (a change of role is not a join), and the server's own account put
+//! anywhere. The commands keep their meaning, so existing logs replay as they did. Every route
+//! refuses a request another site's page sent (`crate::http::from_here_only`) and one bigger than
+//! a few KiB.
 //!
 //! Not here: bridges between hubs (`hub.permit`), and taking anyone off a hub, project or team,
 //! which the directory has no command for yet.
 
 use crate::http::{ApiError, Me, Shared, from_here_only, id};
+use crate::local_accounts::administrator;
 use crate::service::Refusal;
 use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::routing::{get, post};
 use axum::{Json, Router, middleware};
-use construct_api::cloud::Target;
 use construct_model::keys::{Place, list};
 use construct_model::rows::{Hub, HubRole, Project, Team};
 use kit_accounts::SYSTEM;
 use kit_accounts::rows::Person;
 use kit_core::Id;
 use kit_store::key::list as kit_list;
-use kit_store::{Kv, Reader, from_row, scan_rows, table_prefix};
+use kit_store::{Kv, Reader, from_row, scan_rows};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -58,19 +60,20 @@ pub fn routes(app: &Shared) -> Router<Shared> {
         .layer(DefaultBodyLimit::max(LARGEST_ASK))
 }
 
-/// Refuses anyone but an administrator: Cedar's `directory.edit`.
-async fn administrator(app: &Shared, person: &Id) -> Result<(), ApiError> {
-    let allowed = app
-        .service
-        .access
-        .allowed(person, "directory.edit", Target::Directory, None)
-        .await?;
-    if allowed {
-        return Ok(());
+/// What a member asking to read or change the directory is told.
+const DIRECTORY_ONLY: &str = "Only an administrator can manage hubs, projects and teams.";
+
+/// What putting the server's own account anywhere is told: it makes the directory's own edits and
+/// is no one's colleague.
+const NOT_SYSTEM: &str = "The server's own account can't be put in a hub, project or team.";
+
+/// The person a request names, or why it can't name them: not an ID, or the server's own account.
+fn person_of(asked: &str) -> Result<Id, ApiError> {
+    let person = id(asked)?;
+    if person.as_str() == SYSTEM {
+        return Err(ApiError(Refusal::Bad(NOT_SYSTEM.to_owned())));
     }
-    Err(ApiError(Refusal::Refused(
-        "Only an administrator can manage hubs, projects and teams.".to_owned(),
-    )))
+    Ok(person)
 }
 
 /// A name as given, without the spaces around it, or why it can't be one.
@@ -111,7 +114,7 @@ enum HubPlace {
 /// Every hub, its people and projects, each project's people and teams, and each team's people;
 /// and everyone who could be put on them. Each list is by name.
 async fn directory(State(app): State<Shared>, Me(me): Me) -> Result<Json<Value>, ApiError> {
-    administrator(&app, &me).await?;
+    administrator(&app, &me, DIRECTORY_ONLY).await?;
     Ok(Json(read_directory(&app.service.kv).await?))
 }
 
@@ -131,7 +134,7 @@ async fn read_directory<K: Kv>(kv: &K) -> Result<Value, Refusal> {
     let mut in_hub: BTreeMap<Id, Vec<(Id, HubRole)>> = BTreeMap::new();
     let mut in_project: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
     let mut in_team: BTreeMap<(Id, Id), Vec<Id>> = BTreeMap::new();
-    for (key, value) in snapshot.scan(&table_prefix("acl", "person", &[])).await? {
+    for (key, value) in snapshot.scan(&list::all_memberships()).await? {
         match Place::parse(&key) {
             Some(Place::MemberOfHub { person, hub }) => {
                 let role: HubRole = from_row(&value)?;
@@ -176,7 +179,7 @@ async fn read_directory<K: Kv>(kv: &K) -> Result<Value, Refusal> {
     }
 
     let mut rows: Vec<Hub> = Vec::new();
-    for (key, value) in snapshot.scan(&table_prefix("dir", "hub", &[])).await? {
+    for (key, value) in snapshot.scan(&list::hubs()).await? {
         if matches!(Place::parse(&key), Some(Place::Hub(_))) {
             rows.push(from_row(&value)?);
         }
@@ -217,7 +220,7 @@ async fn add_hub(
     Me(me): Me,
     Json(asked): Json<Named>,
 ) -> Result<Json<Value>, ApiError> {
-    administrator(&app, &me).await?;
+    administrator(&app, &me, DIRECTORY_ONLY).await?;
     let name = name_of(&asked.name, "hub")?;
     let hub = fresh_id(&app);
     edit(
@@ -236,25 +239,37 @@ struct HubJoining {
     role: HubPlace,
 }
 
-/// Someone joins a hub, as one of its own people or an external one. A person's first hub is
-/// their home. The hub must be there: the directory's `hub.external` takes any hub's ID, and its
-/// meaning stays as it is so that the logs already written replay the same.
+/// Someone joins a hub, as one of its own people or an external one. The first hub a person
+/// joins as one of its own is their home; joining as an external one gives no home. The hub must
+/// be there: the directory's `hub.external` takes any hub's ID, and its meaning stays as it is so
+/// that the logs already written replay the same. Someone in the hub already, in either place, is
+/// refused: both commands would quietly change their place, and a change of role is not a join.
 async fn hub_person(
     State(app): State<Shared>,
     Me(me): Me,
     Path(hub): Path<String>,
     Json(asked): Json<HubJoining>,
 ) -> Result<Json<Value>, ApiError> {
-    administrator(&app, &me).await?;
+    administrator(&app, &me, DIRECTORY_ONLY).await?;
     let hub = id(&hub)?;
+    let person = person_of(&asked.person)?;
     if !there(&app.service.kv, Place::Hub(hub.clone())).await? {
         return Err(ApiError(Refusal::Bad("There's no such hub.".to_owned())));
+    }
+    let member = Place::MemberOfHub {
+        person: person.clone(),
+        hub: hub.clone(),
+    };
+    if there(&app.service.kv, member).await? {
+        return Err(ApiError(Refusal::Bad(
+            "That person is already in this hub.".to_owned(),
+        )));
     }
     let cmd = match asked.role {
         HubPlace::User => "hub.user",
         HubPlace::External => "hub.external",
     };
-    let args = json!({ "hub": hub.as_str(), "person": id(&asked.person)?.as_str() });
+    let args = json!({ "hub": hub.as_str(), "person": person.as_str() });
     edit(&app, &me, cmd, args).await?;
     Ok(Json(json!({ "added": true })))
 }
@@ -271,7 +286,7 @@ async fn add_project(
     Me(me): Me,
     Json(asked): Json<NewProject>,
 ) -> Result<Json<Value>, ApiError> {
-    administrator(&app, &me).await?;
+    administrator(&app, &me, DIRECTORY_ONLY).await?;
     let name = name_of(&asked.name, "project")?;
     let hub = id(&asked.hub)?;
     let project = fresh_id(&app);
@@ -292,8 +307,9 @@ async fn project_person(
     Path(project): Path<String>,
     Json(asked): Json<Joining>,
 ) -> Result<Json<Value>, ApiError> {
-    administrator(&app, &me).await?;
-    let args = json!({ "project": id(&project)?.as_str(), "person": id(&asked.person)?.as_str() });
+    administrator(&app, &me, DIRECTORY_ONLY).await?;
+    let args =
+        json!({ "project": id(&project)?.as_str(), "person": person_of(&asked.person)?.as_str() });
     edit(&app, &me, "project.person", args).await?;
     Ok(Json(json!({ "added": true })))
 }
@@ -311,7 +327,7 @@ async fn add_team(
     Path(project): Path<String>,
     Json(asked): Json<Named>,
 ) -> Result<Json<Value>, ApiError> {
-    administrator(&app, &me).await?;
+    administrator(&app, &me, DIRECTORY_ONLY).await?;
     let name = name_of(&asked.name, "team")?;
     let project = id(&project)?;
     if !there(&app.service.kv, Place::Project(project.clone())).await? {
@@ -332,7 +348,7 @@ async fn team_person(
     Path((project, team)): Path<(String, String)>,
     Json(asked): Json<Joining>,
 ) -> Result<Json<Value>, ApiError> {
-    administrator(&app, &me).await?;
+    administrator(&app, &me, DIRECTORY_ONLY).await?;
     let (project, team) = (id(&project)?, id(&team)?);
     let place = Place::Team {
         project: project.clone(),
@@ -342,7 +358,7 @@ async fn team_person(
         return Err(ApiError(Refusal::Bad("There's no such team.".to_owned())));
     }
     let args = json!({
-        "project": project.as_str(), "team": team.as_str(), "person": id(&asked.person)?.as_str(),
+        "project": project.as_str(), "team": team.as_str(), "person": person_of(&asked.person)?.as_str(),
     });
     edit(&app, &me, "team.person", args).await?;
     Ok(Json(json!({ "added": true })))

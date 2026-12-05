@@ -132,8 +132,7 @@ async fn directory<K: Kv, F: FileStore>(
         .await
 }
 
-/// The three hubs, the five people in them and Ada, the administrator, and which hubs permit
-/// bridges with which.
+/// The three hubs, the five people, and which hubs permit bridges with which.
 async fn hubs_and_people<K: Kv, F: FileStore>(service: &Service<K, F>) -> Result<(), StoreError> {
     for (hub, name) in [
         ("company-1", "Company 1"),
@@ -159,13 +158,6 @@ async fn hubs_and_people<K: Kv, F: FileStore>(service: &Service<K, F>) -> Result
         let args = json!({ "hub": "company-1", "person": person });
         directory(service, "hub.external", args).await?;
     }
-    // Ada keeps the directory: an administrator in no hub, as an office's first administrator is
-    // before anything is made.
-    let email_hash = email_hash("ada@example.test");
-    let args = json!({ "id": "ada", "name": "Ada", "email_hash": email_hash });
-    directory(service, "person.add", args).await?;
-    let args = json!({ "person": "ada", "admin": true });
-    directory(service, "person.admin", args).await?;
     // Company 1 and 2 permit each other. Company 1 permits Company 3, but not the other way round.
     for (hub, other) in [
         ("company-1", "company-2"),

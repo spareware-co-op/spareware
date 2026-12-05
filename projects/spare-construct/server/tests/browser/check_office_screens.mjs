@@ -1,7 +1,8 @@
 // The Office tab's screens as markup (app/tools/office/screens.js, piece A139): what each account
 // row offers and to whom, the new account on a server that keeps passwords and not on one that signs
 // people in through a provider, who each hub, project and team offers to add, a refusal beside what
-// it is about, and the change of one's own password. No browser needed; the routes these screens ask
+// it is about, buttons that wait while their request is out, turning an account off only once it is
+// confirmed, and the change of one's own password. No browser needed; the routes these screens ask
 // are the server's tests (tests/administration.rs, tests/local_accounts.rs), and the screens in use
 // are the last section of two_browsers.mjs.
 //
@@ -28,6 +29,8 @@ function offered(html, key) {
 }
 /** The words of the refusal shown at `where`, or null. */
 const refusal = (html, where) => html.match(new RegExp(`data-problem="${where}">(.*?)</div>`))?.[1] ?? null;
+/** The data-act of every button in `html` that waits (disabled, and busy for a reader), in order. */
+const waitingActs = (html) => [...html.matchAll(/<button [^>]*data-act="([^"]*)"[^>]*>/g)].filter((m) => / disabled aria-busy="true"/.test(m[0])).map((m) => m[1]);
 
 // --- Accounts ---
 
@@ -64,6 +67,35 @@ const accounts = [
   assert.match(html, /data-act="stackaccadd">Add account</);
   assert.equal(refusal(html, 'new-account'), null);
   assert.equal(refusal(accountsHtml({ accounts, me: 'ada', passwords: true, problems: { 'new-account': 'No.' } }), 'new-account'), 'No.');
+}
+
+{
+  // While a row's request is out its buttons wait, and only its own; the field to type in stays.
+  const html = accountsHtml({ accounts, me: 'ada', passwords: true, problems: {}, busy: new Set(['account:eve']) });
+  assert.deepEqual(waitingActs(row(html, 'eve')), ['stackaccrole', 'stackaccpassword', 'stackaccoff']);
+  assert.match(row(html, 'eve'), /data-key="password:eve" data-draft data-enter/);
+  assert.deepEqual(waitingActs(row(html, 'kai')), []);
+  assert.deepEqual(waitingActs(html), ['stackaccrole', 'stackaccpassword', 'stackaccoff']);
+  const adding = accountsHtml({ accounts, me: 'ada', passwords: true, problems: {}, busy: new Set(['new-account']) });
+  assert.deepEqual(waitingActs(adding), ['stackaccadd']);
+  assert.deepEqual(waitingActs(accountsHtml({ accounts, me: 'ada', passwords: true, problems: {} })), []);
+}
+
+{
+  // Turning an account off asks first, in its own row: what it does, then Turn off or Keep.
+  const html = accountsHtml({ accounts, me: 'ada', passwords: true, problems: {}, confirming: 'eve' });
+  assert.match(
+    row(html, 'eve'),
+    /<span class="small" role="alert" data-confirm="eve">Turn Eve &lt;Q&gt; off\? Their password goes and they are signed out everywhere\.<\/span> <button class="btn sm" data-act="stackaccoffyes" data-a="eve">Turn off<\/button> <button class="btn sm" data-act="stackaccoffno" data-a="eve">Keep<\/button>/,
+  );
+  assert.doesNotMatch(row(html, 'eve'), /data-act="stackaccoff"/);
+  // The rows not asked about are as before; one with no password has nothing to turn off.
+  assert.doesNotMatch(html.replace(row(html, 'eve'), ''), /data-confirm|stackaccoffyes|stackaccoffno/);
+  const passwordless = accountsHtml({ accounts, me: 'ada', passwords: true, problems: {}, confirming: 'kai' });
+  assert.doesNotMatch(passwordless, /data-confirm|stackaccoffyes|stackaccoffno/);
+  // While the turning off is out, its button waits; Keep never does.
+  const out = accountsHtml({ accounts, me: 'ada', passwords: true, problems: {}, busy: new Set(['account:eve']), confirming: 'eve' });
+  assert.deepEqual(waitingActs(row(out, 'eve')), ['stackaccrole', 'stackaccpassword', 'stackaccoffyes']);
 }
 
 {
@@ -120,6 +152,24 @@ const people = [
   // Each refusal beside what it is about.
   for (const [where, words] of Object.entries(problems)) assert.equal(refusal(h1, where), words);
   assert.equal(refusal(html, 'hub:h2'), null);
+  assert.deepEqual(waitingActs(html), []);
+  // Each button waits while its own request is out, and no other.
+  const busy = new Set(['new-hub', 'hub:h1', 'project:p1', 'team:p1/t1', 'new-team:p1', 'new-project:h1']);
+  const waits = directoryHtml({ directory: { people, hubs: [hub, empty] }, problems: {}, busy });
+  assert.deepEqual(waitingActs(waits), [
+    'stackdirhub', 'stackdirhubperson', 'stackdirprojectperson', 'stackdirteamperson', 'stackdirteam', 'stackdirproject',
+  ]);
+  for (const where of busy) {
+    const one = directoryHtml({ directory: { people, hubs: [hub, empty] }, problems: {}, busy: new Set([where]) });
+    assert.equal(waitingActs(one).length, 1, where);
+  }
+  const other = directoryHtml({ directory: { people, hubs: [hub, empty] }, problems: {}, busy: new Set(['hub:h2']) });
+  assert.match(other, /data-act="stackdirhubperson" data-a="h2" disabled aria-busy="true">/);
+  assert.match(other, /data-act="stackdirhubperson" data-a="h1">/);
+  // What went wrong with the screen as a whole shows first, before the new hub.
+  const whole = directoryHtml({ directory: { people, hubs: [hub] }, problems: { directory: 'Done, but <no>.' } });
+  assert.ok(whole.startsWith('<div class="note bad small" role="alert" data-problem="directory">Done, but &lt;no&gt;.</div><section data-new-hub>'));
+  assert.doesNotMatch(html, /data-problem="directory"/);
 }
 
 {
@@ -151,6 +201,9 @@ const people = [
   assert.match(changed, /role="status" data-changed>Your password is changed\. You are signed out everywhere else\.</);
   const refused = ownPasswordHtml({ problems: { 'own-password': "That isn't your current password." }, changed: false });
   assert.equal(refusal(refused, 'own-password'), 'That isn&#39;t your current password.');
+  // While the change is out its button waits.
+  assert.deepEqual(waitingActs(html), []);
+  assert.deepEqual(waitingActs(ownPasswordHtml({ problems: {}, changed: false, busy: true })), ['stackownpassword']);
 }
 
 console.log('check_office_screens: ok');
