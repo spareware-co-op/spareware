@@ -708,3 +708,88 @@ fn any_scattered_points_keep_every_promise() {
 fn the_grid_is_the_crates() {
     assert_eq!(mm(1).steps(), MM);
 }
+
+/// A cell the site's edge passes through asks for the outline before any points, even where no
+/// cell round it is on the edge: a site wholly inside one cell, the blocks round it read, asks for
+/// its outline and nothing else.
+#[test]
+fn an_edge_cell_asks_for_the_outline_first() {
+    let at = [
+        [1000, 1000, 0],
+        [6000, 2000, 500],
+        [3000, 7000, 900],
+        [4000, 4000, 300],
+    ];
+    let points = points_mm(&at);
+    let site = Site::of_points(defaults(), &points).unwrap();
+    let records = Records::of(&site, &points);
+    let cell = Cell { i: 0, j: 0 };
+    let none: BTreeMap<Cell, Points> = BTreeMap::new();
+    let ask = |blocks: &BTreeMap<Block, Marks>| {
+        let known = Known {
+            points: &none,
+            blocks,
+            outline: None,
+            held: None,
+        };
+        tile(&known, site.cell().steps(), cell, site.contour_rule()).unwrap()
+    };
+    let mut blocks: BTreeMap<Block, Marks> = BTreeMap::new();
+    let Step::Need(first) = ask(&blocks) else {
+        panic!("built from nothing");
+    };
+    for block in first.blocks {
+        let marks = records.marks.get(&block).cloned();
+        blocks.insert(block, marks.unwrap_or_else(|| Marks::outside(block)));
+    }
+    let Step::Need(second) = ask(&blocks) else {
+        panic!("built with no points");
+    };
+    assert!(second.outline);
+    assert!(second.cells.is_empty());
+    assert!(second.blocks.is_empty());
+    assert!(!second.summary);
+}
+
+#[test]
+fn an_inside_cell_beside_the_edge_asks_for_the_outline() {
+    let mut at = Vec::new();
+    for j in 0..4 {
+        for i in 0..4 {
+            at.push([i * 10_000, j * 10_000, (i + j) * 100]);
+        }
+    }
+    let points = points_mm(&at);
+    let mut settings = defaults();
+    settings.cell = mm(10_000);
+    let site = Site::of_points(settings, &points).unwrap();
+    let records = Records::of(&site, &points);
+    let width = site.cell().steps();
+    let cell = Cell { i: 1, j: 1 };
+    assert_eq!(class_of(site.outline(), width, cell), Class::Inside);
+    let beside = cell.beside(-1, -1).unwrap();
+    assert_eq!(class_of(site.outline(), width, beside), Class::Edge);
+    let none: BTreeMap<Cell, Points> = BTreeMap::new();
+    let ask = |blocks: &BTreeMap<Block, Marks>| {
+        let known = Known {
+            points: &none,
+            blocks,
+            outline: None,
+            held: None,
+        };
+        tile(&known, width, cell, site.contour_rule()).unwrap()
+    };
+    let mut blocks: BTreeMap<Block, Marks> = BTreeMap::new();
+    let Step::Need(first) = ask(&blocks) else {
+        panic!("built from nothing");
+    };
+    for block in first.blocks {
+        let marks = records.marks.get(&block).cloned();
+        blocks.insert(block, marks.unwrap_or_else(|| Marks::outside(block)));
+    }
+    let Step::Need(second) = ask(&blocks) else {
+        panic!("built with no points");
+    };
+    assert!(second.outline);
+    assert!(second.cells.is_empty());
+}

@@ -718,12 +718,8 @@ impl Work {
         };
         self.now.insert(cell, points);
         self.outline = outline_with(&self.outline, p.corner());
-        if p.elevation.steps() < self.low.steps() {
-            self.low = p.elevation;
-        }
-        if p.elevation.steps() > self.high.steps() {
-            self.high = p.elevation;
-        }
+        self.low = self.low.min(p.elevation);
+        self.high = self.high.max(p.elevation);
         Ok(Ok(()))
     }
 
@@ -746,10 +742,7 @@ impl Work {
             if let Some((lo, hi)) = points.range() {
                 range = Some(match range {
                     None => (lo, hi),
-                    Some((a, b)) => (
-                        if lo.steps() < a.steps() { lo } else { a },
-                        if hi.steps() > b.steps() { hi } else { b },
-                    ),
+                    Some((a, b)) => (lo.min(a), hi.max(b)),
                 });
             }
         }

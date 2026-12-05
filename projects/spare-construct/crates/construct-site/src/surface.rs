@@ -300,7 +300,7 @@ fn settle_ties(at: &[[i64; 3]], mesh: &mut Mesh) {
         }
         let Some(j) = (0..3).find(|&j| {
             let [p, q, _] = turned(mesh.corners(u), j);
-            p == b && q == a
+            [p, q] == [b, a]
         }) else {
             continue;
         };

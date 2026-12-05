@@ -619,7 +619,7 @@ fn beyond_box(
         if su <= 0 {
             add(u[0], u[1], u[0], u[1]);
         }
-        if (su < 0 && sv > 0) || (su > 0 && sv < 0) {
+        if matches!((su.signum(), sv.signum()), (-1, 1) | (1, -1)) {
             let Some(at) = crossing_line(u, v, su, sv) else {
                 return Some(bounds);
             };
@@ -757,15 +757,13 @@ fn nearest(cell: Cell, known: &Known<'_>, want: &mut Need) -> BTreeSet<Cell> {
         let Some(first) = b.first() else {
             return u64::MAX;
         };
+        // How far `at` is outside `lo` to `hi`: none within.
         let gap = |lo: i64, at: i64| {
             let hi = lo.saturating_add(BLOCK.saturating_sub(1));
-            if at < lo {
-                lo.abs_diff(at)
-            } else if at > hi {
-                at.abs_diff(hi)
-            } else {
-                0
-            }
+            lo.saturating_sub(at)
+                .max(at.saturating_sub(hi))
+                .max(0)
+                .unsigned_abs()
         };
         gap(first.i, cell.i).max(gap(first.j, cell.j))
     };
@@ -1073,7 +1071,11 @@ impl Cut<'_> {
         for (u, v) in edges {
             let (ua, _) = side.axis.split(u);
             let (va, _) = side.axis.split(v);
-            if !((ua < side.across && side.across < va) || (va < side.across && side.across < ua)) {
+            let crosses = matches!(
+                (ua.cmp(&side.across), va.cmp(&side.across)),
+                (Ordering::Less, Ordering::Greater) | (Ordering::Greater, Ordering::Less)
+            );
+            if !crosses {
                 continue;
             }
             let Some(t) = hull::crossing(side.axis, u, v, side.across) else {
@@ -1177,7 +1179,6 @@ impl Cut<'_> {
             }
         }
         if let (Some(first), Some(last)) = (out.first(), out.last())
-            && out.len() > 1
             && plan(*first) == plan(*last)
         {
             if first[2] != last[2] {
