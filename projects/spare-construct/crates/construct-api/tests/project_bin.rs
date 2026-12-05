@@ -102,6 +102,7 @@ async fn binned(store: &Memory) -> Option<Binned> {
 fn the_directory_runs_the_project_commands_and_not_the_models() {
     for cmd in [
         "project.add",
+        "project.create",
         "project.rename",
         "project.bin",
         "project.restore",

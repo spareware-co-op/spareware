@@ -138,16 +138,47 @@ pub fn claimed(edits: &[(String, Value)]) -> Vec<Value> {
 mod tests {
     use super::*;
 
+    /// The IDs of the folder's template files, read from the folder itself, in their order, then
+    /// by ID: a template added is a file added, and nothing here changes for it.
+    fn in_the_folder() -> Vec<String> {
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../library/templates");
+        let mut found: Vec<(u64, String)> = std::fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "json")
+            })
+            .map(|path| {
+                let text = std::fs::read_to_string(&path).unwrap();
+                let template: Value = serde_json::from_str(&text).unwrap();
+                let id = path.file_stem().unwrap().to_str().unwrap().to_owned();
+                (template["order"].as_u64().unwrap(), id)
+            })
+            .collect();
+        found.sort();
+        found.into_iter().map(|(_, id)| id).collect()
+    }
+
     #[test]
     fn every_template_reads_and_they_list_in_their_order() {
         let all = all().unwrap();
         let ids: Vec<&str> = all.iter().map(|(id, _)| id.as_str()).collect();
-        assert_eq!(ids, ["architectural", "none"]);
+        assert_eq!(ids, in_the_folder());
+        for id in ["architectural", "none"] {
+            assert!(ids.contains(&id), "{id}: {ids:?}");
+        }
         let listed = listed().unwrap();
-        assert_eq!(listed[0]["name"], "Architectural");
-        assert_eq!(listed[1]["id"], "none");
+        let listed = listed.as_array().unwrap();
+        let listed_ids: Vec<&str> = listed
+            .iter()
+            .map(|template| template["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(listed_ids, ids);
+        let by_id = |id: &str| listed.iter().find(|template| template["id"] == id).unwrap();
+        assert_eq!(by_id("architectural")["name"], "Architectural");
         assert!(
-            listed[1]["about"]
+            by_id("none")["about"]
                 .as_str()
                 .unwrap()
                 .starts_with("An empty model")

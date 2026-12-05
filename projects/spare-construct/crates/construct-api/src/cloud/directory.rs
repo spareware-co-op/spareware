@@ -5,7 +5,14 @@
 //! A project has a number when its firm gives it one, kept in a row of its own
 //! ([`Place::ProjectNumber`]), and goes to the bin and back ([`Place::ProjectBinned`]): a project in
 //! the bin opens for nobody, and nothing in it does (access.cedar), until it is restored.
+//!
+//! `project.create` makes a project with its number, its maker on it and its first team in one
+//! entry, and `project.rename` and `project.restore` keep a hub's project names and numbers apart
+//! ([`super::names`]), each checking everything before it writes anything, in the log's own order:
+//! two asks at once can't both take one name, and a refused one leaves nothing behind.
+//! `project.add` stays as it was, so the logs already written replay as they did.
 
+use super::names;
 use construct_model::keys::Place;
 use construct_model::rows::{Binned, Hub, HubRole, Project, Team};
 use kit_core::Id;
@@ -25,6 +32,7 @@ pub fn handles(cmd: &str) -> bool {
             | "hub.join"
             | "hub.permit"
             | "project.add"
+            | "project.create"
             | "project.rename"
             | "project.bin"
             | "project.restore"
@@ -79,6 +87,31 @@ struct AddProject {
 }
 
 #[derive(Deserialize)]
+struct CreateProject {
+    #[serde(with = "kit_ops::id")]
+    id: Id,
+    #[serde(with = "kit_ops::id")]
+    hub: Id,
+    name: String,
+    /// Its number; none, or empty text, is none.
+    #[serde(default)]
+    number: String,
+    /// Who joins it at once, and its first team; none is nobody.
+    #[serde(default, with = "kit_ops::id::option")]
+    maker: Option<Id>,
+    /// Its first team; none is none.
+    #[serde(default)]
+    team: Option<FirstTeam>,
+}
+
+#[derive(Deserialize)]
+struct FirstTeam {
+    #[serde(with = "kit_ops::id")]
+    id: Id,
+    name: String,
+}
+
+#[derive(Deserialize)]
 struct RenameProject {
     #[serde(with = "kit_ops::id")]
     project: Id,
@@ -126,6 +159,16 @@ macro_rules! args {
         match serde_json::from_value::<$kind>($edit.args.clone()) {
             Ok(args) => args,
             Err(e) => return Ok(Err(format!("That edit isn't valid: {e}"))),
+        }
+    };
+}
+
+/// A value the rules allow, or the edit turned back in the rules' words.
+macro_rules! or_refuse {
+    ($checked:expr) => {
+        match $checked {
+            Ok(value) => value,
+            Err(why) => return Ok(Err(why)),
         }
     };
 }
@@ -219,6 +262,83 @@ async fn put_number<T: Txn>(txn: &mut T, project: &Id, number: &str) -> Result<(
     }
 }
 
+/// A new project with its number, its maker on it, and its first team with its maker on it, in one
+/// entry. Everything is checked before anything is written, so a refused one leaves nothing.
+async fn create_project<T: Txn>(
+    txn: &mut T,
+    edit: &Edit,
+) -> Result<Result<(), String>, StoreError> {
+    let args = args!(edit, CreateProject);
+    let name = or_refuse!(names::name(&args.name, "project"));
+    let number = or_refuse!(names::number(&args.number));
+    let team = match &args.team {
+        Some(team) => Some((team.id.clone(), or_refuse!(names::name(&team.name, "team")))),
+        None => None,
+    };
+    if !has(txn, Place::Hub(args.hub.clone())).await? {
+        return Ok(Err("There's no such hub.".to_owned()));
+    }
+    if has(txn, Place::Project(args.id.clone())).await? {
+        return Ok(Err("That project is there already.".to_owned()));
+    }
+    if let Some(maker) = &args.maker {
+        let member = Place::MemberOfHub {
+            person: maker.clone(),
+            hub: args.hub.clone(),
+        };
+        if !has(txn, member).await? {
+            return Ok(Err(if *maker == edit.person {
+                "You can make a project only in a hub you are in.".to_owned()
+            } else {
+                format!("{maker} isn't in the project's hub.")
+            }));
+        }
+    }
+    if let Some(why) = names::project_clash(txn, &args.hub, &name, &number, None).await? {
+        return Ok(Err(why));
+    }
+    let project = args.id;
+    let row = Project {
+        id: project.clone(),
+        name,
+        hub: args.hub.clone(),
+    };
+    put(txn, Place::Project(project.clone()), &row).await?;
+    put_number(txn, &project, &number).await?;
+    let place = Place::HubProject {
+        hub: args.hub,
+        project: project.clone(),
+    };
+    put(txn, place, &true).await?;
+    if let Some(maker) = &args.maker {
+        let place = Place::MemberOfProject {
+            person: maker.clone(),
+            project: project.clone(),
+        };
+        put(txn, place, &true).await?;
+    }
+    if let Some((team, name)) = team {
+        let row = Team {
+            id: team.clone(),
+            name,
+        };
+        let place = Place::Team {
+            project: project.clone(),
+            team: team.clone(),
+        };
+        put(txn, place, &row).await?;
+        if let Some(maker) = args.maker {
+            let place = Place::MemberOfTeam {
+                person: maker,
+                project,
+                team,
+            };
+            put(txn, place, &true).await?;
+        }
+    }
+    Ok(Ok(()))
+}
+
 /// Renames or renumbers a project, or puts it in the bin or takes it out.
 async fn change_project<T: Txn>(
     txn: &mut T,
@@ -233,13 +353,15 @@ async fn change_project<T: Txn>(
             let Some(mut row) = row else {
                 return Ok(Err("There's no such project.".to_owned()));
             };
-            let name = args.name.trim();
-            if name.is_empty() {
-                return Ok(Err("A project needs a name.".to_owned()));
+            let name = or_refuse!(names::name(&args.name, "project"));
+            let number = or_refuse!(names::number(&args.number));
+            let except = Some(&args.project);
+            if let Some(why) = names::project_clash(txn, &row.hub, &name, &number, except).await? {
+                return Ok(Err(why));
             }
-            name.clone_into(&mut row.name);
+            row.name = name;
             put(txn, place, &row).await?;
-            put_number(txn, &args.project, args.number.trim()).await?;
+            put_number(txn, &args.project, &number).await?;
         }
         "project.bin" => {
             let args = args!(edit, OneProject);
@@ -256,11 +378,25 @@ async fn change_project<T: Txn>(
             };
             put(txn, place, &row).await?;
         }
+        // Projects made before the names were checked here may share one; the one taken out of
+        // the bin waits until they don't.
         "project.restore" => {
             let args = args!(edit, OneProject);
-            let place = Place::ProjectBinned(args.project);
+            let place = Place::ProjectBinned(args.project.clone());
             if !has(txn, place.clone()).await? {
                 return Ok(Err("That project isn't in the bin.".to_owned()));
+            }
+            let row: Option<Project> =
+                read_row(txn, &Place::Project(args.project.clone()).key()).await?;
+            if let Some(row) = row {
+                let number = names::number_of(txn, &args.project).await?;
+                let except = Some(&args.project);
+                let clash = names::project_clash(txn, &row.hub, &row.name, &number, except).await?;
+                if let Some(why) = clash {
+                    return Ok(Err(format!(
+                        "{why} Rename one of them, then restore this one."
+                    )));
+                }
             }
             txn.delete(place.key()).await?;
         }
@@ -356,6 +492,11 @@ pub async fn apply<T: Txn>(
                 project: args.id,
             };
             put(txn, place, &true).await?;
+        }
+        "project.create" => {
+            if let Err(reason) = create_project(txn, edit).await? {
+                return Ok(Err(reason));
+            }
         }
         "project.rename" | "project.bin" | "project.restore" => {
             if let Err(reason) = change_project(txn, context, edit).await? {

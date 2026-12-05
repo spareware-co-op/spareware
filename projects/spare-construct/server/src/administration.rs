@@ -1,15 +1,16 @@
 //! The directory as administrators keep it (plan job 22.2, piece A139, note
 //! CON-A23-F2-P1-office-server): every hub, project and team, and who is in each, read whole for
 //! the page's administration screens, and the directory's own commands to add them and their
-//! people (`hub.add`, `hub.join`, `project.add`, `project.person`, `team.add`, `team.person`),
+//! people (`hub.add`, `hub.join`, `project.create`, `project.person`, `team.add`, `team.person`),
 //! each sent in the administrator's name through the directory's log.
 //!
 //! Only an administrator (Cedar's `directory.edit`) reads or changes anything here, and the
 //! directory's commands check it again. A refusal is the command's own words, or these routes'
-//! for what the commands leave to their callers: a name that is blank or too long, a team of a
-//! project that isn't there, a person put on a team that isn't there, and the server's own account
-//! put anywhere. `hub.join` refuses someone put in a hub they are in already, in the log's own
-//! order (a change of role is not a join). The commands keep their meaning, so existing logs
+//! for what the commands leave to their callers: a hub's or a team's name that is blank or too
+//! long, a team of a project that isn't there, a person put on a team that isn't there, and the
+//! server's own account put anywhere. `hub.join` refuses someone put in a hub they are in already,
+//! and `project.create` a project's name that is blank, too long or another of the hub's, in the
+//! log's own order (a change of role is not a join). The commands keep their meaning, so existing logs
 //! replay as they did. Every route refuses a request another site's page sent
 //! (`crate::http::from_here_only`) and one bigger than a few KiB.
 //!
@@ -22,6 +23,7 @@ use crate::service::Refusal;
 use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::routing::{get, post};
 use axum::{Json, Router, middleware};
+use construct_api::cloud::names;
 use construct_model::keys::{Place, list};
 use construct_model::rows::{Hub, HubRole, Project, Team};
 use kit_accounts::SYSTEM;
@@ -36,8 +38,7 @@ use std::collections::BTreeMap;
 /// The most a request here may carry: a name and an ID or two.
 const LARGEST_ASK: usize = 8 * 1024;
 
-/// The most characters a hub's, project's or team's name may have.
-pub const LONGEST_NAME: usize = 200;
+pub use construct_api::cloud::names::LONGEST_NAME;
 
 /// This part's routes. Each refuses a request another site's page sent, and one bigger than
 /// `LARGEST_ASK`, unread.
@@ -77,18 +78,10 @@ fn person_of(asked: &str) -> Result<Id, ApiError> {
     Ok(person)
 }
 
-/// A name as given, without the spaces around it, or why it can't be one.
+/// A name as given, without the spaces around it, or why it can't be one, in the words the
+/// commands that check names use (`construct_api::cloud::names`).
 pub(crate) fn name_of(text: &str, what: &str) -> Result<String, ApiError> {
-    let name = text.trim();
-    if name.is_empty() {
-        return Err(ApiError(Refusal::Bad(format!("A {what} needs a name."))));
-    }
-    if name.chars().count() > LONGEST_NAME {
-        return Err(ApiError(Refusal::Bad(format!(
-            "A {what}'s name can have at most {LONGEST_NAME} characters."
-        ))));
-    }
-    Ok(name.to_owned())
+    names::name(text, what).map_err(|why| ApiError(Refusal::Bad(why)))
 }
 
 /// Sends one directory command in `me`'s name; a command turned back is its own words.
@@ -255,18 +248,17 @@ struct NewProject {
     name: String,
 }
 
-/// A new project in a hub.
+/// A new project in a hub, by `project.create`, which checks its name.
 async fn add_project(
     State(app): State<Shared>,
     Me(me): Me,
     Json(asked): Json<NewProject>,
 ) -> Result<Json<Value>, ApiError> {
     administrator(&app, &me, DIRECTORY_ONLY).await?;
-    let name = name_of(&asked.name, "project")?;
     let hub = id(&asked.hub)?;
     let project = fresh_id(&app);
-    let args = json!({ "id": project.as_str(), "name": name, "hub": hub.as_str() });
-    edit(&app, &me, "project.add", args).await?;
+    let args = json!({ "id": project.as_str(), "name": asked.name, "hub": hub.as_str() });
+    edit(&app, &me, "project.create", args).await?;
     Ok(Json(json!({ "id": project.as_str() })))
 }
 

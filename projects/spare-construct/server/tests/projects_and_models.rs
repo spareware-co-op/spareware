@@ -22,16 +22,23 @@
 mod support;
 
 use clap::Parser;
+use construct_model::keys::Place;
 use futures::{SinkExt, StreamExt};
 use kit_accounts::SYSTEM;
 use kit_core::Id;
+use kit_store::key::list;
+use kit_store::{Kv, Reader};
 use reqwest::header::{COOKIE, ORIGIN};
 use reqwest::{Client, RequestBuilder, StatusCode};
 use serde_json::{Value, json};
-use spare_server::http::{self, App, Shared};
+use spare_server::administration::LONGEST_NAME;
+use spare_server::http::{self, ApiError, App, Shared};
+use spare_server::models::{self, Making};
 use spare_server::projects::LONGEST_NUMBER;
+use spare_server::service::Refusal;
 use spare_server::settings::Settings;
 use spare_server::store::Store;
+use spare_server::templates;
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 use std::time::Duration;
@@ -62,6 +69,8 @@ const PARTITION: &str = "wall-partition-stud-90";
 struct Office {
     base: String,
     app: Shared,
+    /// The server's store, read directly.
+    kv: Store,
     _folder: TempDir,
 }
 
@@ -103,6 +112,7 @@ impl Office {
         Self {
             base,
             app,
+            kv,
             _folder: folder,
         }
     }
@@ -319,6 +329,28 @@ async fn new_model(who: &Person, project: &str, team: &str, name: &str, template
     made["id"].as_str().unwrap().to_owned()
 }
 
+/// The IDs of the library's template files, read from the folder itself, in their order, then by
+/// ID: a template added is a file added, and no test changes for it.
+fn templates_in_the_folder() -> Vec<String> {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../library/templates");
+    let mut found: Vec<(u64, String)> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "json")
+        })
+        .map(|path| {
+            let template: Value =
+                serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+            let id = path.file_stem().unwrap().to_str().unwrap().to_owned();
+            (template["order"].as_u64().unwrap(), id)
+        })
+        .collect();
+    found.sort();
+    found.into_iter().map(|(_, id)| id).collect()
+}
+
 /// Each project listed, as its number and name, in order of those.
 fn names(listed: &Value) -> Vec<String> {
     let listed = listed.as_array().unwrap();
@@ -376,8 +408,17 @@ async fn a_person_with_no_seed_data_makes_a_project_and_a_model_draws_a_wall_and
         .iter()
         .map(|t| t["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, ["architectural", "none"]);
-    assert_eq!(templates[0]["name"], "Architectural");
+    assert_eq!(ids, templates_in_the_folder());
+    for id in ["architectural", "none"] {
+        assert!(ids.contains(&id), "{id}: {ids:?}");
+    }
+    let architectural = templates
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == "architectural")
+        .unwrap();
+    assert_eq!(architectural["name"], "Architectural");
 
     // A model from the Architectural template: its levels, views and wall types, and nothing of
     // them held, so anyone on the team can change them at once.
@@ -902,4 +943,121 @@ async fn the_pages_are_told_at_once_when_the_folders_or_the_directory_change() {
         .socket("/ws/directory", Some("https://elsewhere.test"))
         .await;
     assert!(elsewhere.is_err());
+}
+
+/// The project's socket passes any command on, so the name rules are the commands' own: a model
+/// renamed there with a name too long, or with another model's name, is turned back, and so is a
+/// model made there with another's name; the folder keeps what it had.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_model_named_over_the_projects_socket_meets_the_same_rules() {
+    let office = Office::new().await;
+    let boss = office.signed_in(BOSS).await;
+    let hub = office.hub(&boss).await;
+    let (project, team) = new_project(&boss, &hub, "Harbour", "").await;
+    let tower = new_model(&boss, &project, &team, "Tower", "none").await;
+    new_model(&boss, &project, &team, "Annex", "none").await;
+    let mut live = boss.socket(&format!("/ws/{project}"), None).await.unwrap();
+    let hello = json!({ "t": "hello", "client": "c1", "documents": [], "since": 0 });
+    live.send(Message::text(hello.to_string())).await.unwrap();
+    next(&mut live, "caught_up").await;
+    let too_long = "x".repeat(LONGEST_NAME + 1);
+    let asks = [
+        (
+            tower.as_str(),
+            "model.rename",
+            json!({ "name": too_long, "package": "P" }),
+            "A model's name can have at most 200 characters.",
+        ),
+        (
+            tower.as_str(),
+            "model.rename",
+            json!({ "name": "annex", "package": "P" }),
+            "This team's WIP folder has a model named Annex already.",
+        ),
+        (
+            "socket-model",
+            "model.add",
+            json!({ "team": team, "name": " TOWER ", "package": "P" }),
+            "This team's WIP folder has a model named Tower already.",
+        ),
+    ];
+    for (counter, (document, cmd, args, why)) in (1_u64..).zip(asks) {
+        let op = json!({
+            "t": "op", "counter": counter, "base": 0, "document": document, "cmd": cmd,
+            "args": args, "author_ms": 0,
+        });
+        live.send(Message::text(op.to_string())).await.unwrap();
+        let said = next(&mut live, "rejected").await;
+        assert_eq!(said["counter"], counter, "{said}");
+        assert_eq!(said["reason"], why, "{said}");
+    }
+    assert_eq!(
+        boss.folders(&project, &team).await[0],
+        (
+            "wip".to_owned(),
+            vec!["Annex".to_owned(), "Tower".to_owned()]
+        )
+    );
+}
+
+/// A model whose template is turned back part way: what its steps made is let go of, the
+/// half-made model is in its team's bin, out of the WIP folder, the answer says which step stopped
+/// and why, and making it again under its name works.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_model_whose_template_stops_part_way_holds_nothing_goes_to_the_bin_and_is_made_again() {
+    let office = Office::new().await;
+    let boss = office.signed_in(BOSS).await;
+    let hub = office.hub(&boss).await;
+    let (project, team) = new_project(&boss, &hub, "Harbour", "").await;
+    // Level 1, Level 2, then Level 1 again, which is turned back: it is there already.
+    let mut edits = templates::edits("architectural").unwrap().unwrap();
+    edits.truncate(2);
+    edits.push(edits[0].clone());
+    let half = Id::parse("half-made").unwrap();
+    let making = Making {
+        project: Id::parse(&project).unwrap(),
+        team: Id::parse(&team).unwrap(),
+        model: half.clone(),
+        name: "Tower".to_owned(),
+        package: "Tower package".to_owned(),
+        edits,
+    };
+    let me = Id::parse(&office.id(BOSS).await).unwrap();
+    let why = match models::make(office.app.clone(), me, making).await {
+        Ok(made) => panic!("made: {made}"),
+        Err(ApiError(Refusal::Bad(why))) => why,
+        Err(ApiError(other)) => panic!("{other}"),
+    };
+    assert!(
+        why.starts_with("Tower wasn't made: its template stopped at step 3 (level.create): "),
+        "{why}"
+    );
+    assert!(
+        why.ends_with("What was made of it is in the team's bin; make it again to start afresh."),
+        "{why}"
+    );
+    let p = Id::parse(&project).unwrap();
+    let mut snapshot = office.kv.snapshot().await.unwrap();
+    let held = snapshot.scan(&list::claims(&p, &half)).await.unwrap();
+    assert!(held.is_empty(), "{held:?}");
+    let binned = Place::ModelBinned {
+        project: p.clone(),
+        model: half.clone(),
+    };
+    assert!(snapshot.get(&binned.key()).await.unwrap().is_some());
+    assert_eq!(
+        boss.folders(&project, &team).await[0],
+        ("wip".to_owned(), Vec::new())
+    );
+    // Made again under its name, it is made whole.
+    let tower = new_model(&boss, &project, &team, "Tower", "architectural").await;
+    assert_ne!(tower, half.as_str());
+    assert_eq!(
+        boss.folders(&project, &team).await[0],
+        ("wip".to_owned(), vec!["Tower".to_owned()])
+    );
+    let levels = boss
+        .read(&format!("/api/projects/{project}/models/{tower}/levels"))
+        .await;
+    assert_eq!(levels.as_array().unwrap().len(), 2, "{levels}");
 }

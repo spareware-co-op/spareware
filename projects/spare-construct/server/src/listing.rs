@@ -2,6 +2,7 @@
 //! number, and who put a project or a model in the bin and when. Kept apart from the rows they
 //! describe (construct-model's FORMAT.md), so a row reads as it always did.
 
+use construct_api::cloud::names::number_of;
 use construct_model::keys::{Place, list};
 use construct_model::rows::{Binned, Model, Project};
 use kit_accounts::rows::Person;
@@ -9,17 +10,6 @@ use kit_core::Id;
 use kit_store::{Place as KitPlace, Reader, StoreError, read_row};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-
-/// A project's number: empty text for none.
-///
-/// # Errors
-///
-/// A store error.
-pub async fn number<R: Reader>(reader: &mut R, project: &Id) -> Result<String, StoreError> {
-    let number: Option<String> =
-        read_row(reader, &Place::ProjectNumber(project.clone()).key()).await?;
-    Ok(number.unwrap_or_default())
-}
 
 /// A project's row as the page lists it: its own fields and its number (empty text for none).
 ///
@@ -31,7 +21,7 @@ pub async fn project<R: Reader>(reader: &mut R, row: &Project) -> Result<Value, 
         "id": row.id.as_str(),
         "name": row.name,
         "hub": row.hub.as_str(),
-        "number": number(reader, &row.id).await?,
+        "number": number_of(reader, &row.id).await?,
     }))
 }
 
@@ -50,7 +40,7 @@ pub async fn project_in_bin<R: Reader>(
         "id": row.id.as_str(),
         "name": row.name,
         "hub": row.hub.as_str(),
-        "number": number(reader, &row.id).await?,
+        "number": number_of(reader, &row.id).await?,
         "binned": binned(reader, in_bin).await?,
     }))
 }

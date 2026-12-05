@@ -62,6 +62,8 @@
 //! - [`transaction`]: every command fully applies or fully rolls back.
 //! - [`spaces`]: models, packages, bridges and links.
 //! - [`directory`]: hubs, projects and teams, in the directory's log.
+//! - [`names`]: what a project's or a model's name and number may be, checked by the commands
+//!   that give them, in their own transaction.
 //! - [`commands`]: a project's commands, each behind Cedar; a tool's are run through [`Tools`].
 //! - [`tool`]: the contract every tool of the commands meets, and the one ordered list of them.
 
@@ -84,6 +86,7 @@ pub mod ifc;
 pub mod levels;
 pub mod loading;
 pub mod modify;
+pub mod names;
 pub mod openings;
 pub mod params;
 pub mod profiles;

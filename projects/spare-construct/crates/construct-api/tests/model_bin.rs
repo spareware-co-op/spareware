@@ -1,9 +1,11 @@
 //! A model renamed, put in its team's bin and restored, through the edit log on the test store
 //! (plan job 26.1): `model.rename` takes the name and the packages' name without the spaces around
 //! them and refuses a blank one; `model.delete` writes who put the model in the bin and when, once;
-//! `model.restore` takes it out, once; a model there isn't is refused; and the commands that
-//! change what a project's folders hold are the ones a page is told of. Who may do each is Cedar's,
-//! tested against the real rules in the server (`server/tests/projects_and_models.rs`).
+//! `model.restore` takes it out, once; a model there isn't is refused; `model.add`, `model.rename`
+//! and `model.restore` hold the names to their rules themselves, in the log's order, so two asks at
+//! once never give one name twice; and the commands that change what a project's folders hold are
+//! the ones a page is told of. Who may do each is Cedar's, tested against the real rules in the
+//! server (`server/tests/projects_and_models.rs`).
 
 // The crate denies these outside tests (Cargo.toml); clippy.toml's allow-*-in-tests settings don't
 // reach helpers outside `#[test]` functions, and a broken helper must stop the test loudly.
@@ -13,6 +15,7 @@
     reason = "test code; the rules are for the crate's own code"
 )]
 
+use construct_api::cloud::names::LONGEST_NAME;
 use construct_api::cloud::spaces::{changes_folders, folders};
 use construct_api::cloud::{Access, ProjectCommands};
 use construct_model::geometry::Geometry;
@@ -23,7 +26,7 @@ use kit_core::Id;
 use kit_ops::{Decider, Edit, Question};
 use kit_store::memory::Memory;
 use kit_store::{Kv, Reader, Scope, Txn, read_row, to_row};
-use kit_sync::{Clock, Orderers, Reply};
+use kit_sync::{Clock, Orderers, Reply, Submit};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -102,9 +105,10 @@ impl Stack {
         stack
     }
 
-    async fn edit(&self, person: &str, model: &str, cmd: &str, args: Value) -> Result<u64, String> {
+    /// An edit of `model` from a client of its own.
+    fn edit_of(&self, person: &str, model: &str, cmd: &str, args: Value) -> Edit {
         let n = self.next.fetch_add(1, Ordering::SeqCst);
-        let edit = Edit {
+        Edit {
             person: i(person),
             client: i(&format!("c{n}")),
             counter: 1,
@@ -113,17 +117,30 @@ impl Stack {
             cmd: cmd.to_owned(),
             args,
             author_ms: 0,
-        };
-        match self
-            .orderers
-            .run(&Scope::Project(i("p")), edit)
-            .await
-            .unwrap()
-        {
-            Reply::Ack { seq, .. } => Ok(seq),
-            Reply::Rejected { reason, .. } => Err(reason),
-            Reply::Retry { .. } => Err("retry".to_owned()),
         }
+    }
+
+    async fn edit(&self, person: &str, model: &str, cmd: &str, args: Value) -> Result<u64, String> {
+        let edit = self.edit_of(person, model, cmd, args);
+        let scope = Scope::Project(i("p"));
+        answer(self.orderers.run(&scope, edit).await.unwrap())
+    }
+
+    /// Edits handed in together, before the orderer runs, so they are ordered in one batch; and
+    /// their answers, in the same order.
+    async fn batch(&self, edits: Vec<Edit>) -> Vec<Result<u64, String>> {
+        let orderer = self.orderers.get(&Scope::Project(i("p"))).await;
+        let mut waiting = Vec::new();
+        for edit in edits {
+            let (reply, answers) = tokio::sync::mpsc::unbounded_channel();
+            orderer.submit(Submit { edit, reply }).await.unwrap();
+            waiting.push(answers);
+        }
+        let mut said = Vec::new();
+        for mut answers in waiting {
+            said.push(answer(answers.recv().await.unwrap()));
+        }
+        said
     }
 
     async fn header(&self, model: &str) -> Model {
@@ -153,6 +170,15 @@ impl Stack {
     }
 }
 
+/// An edit's answer: its place in the log, or why it was turned back.
+fn answer(reply: Reply) -> Result<u64, String> {
+    match reply {
+        Reply::Ack { seq, .. } => Ok(seq),
+        Reply::Rejected { reason, .. } => Err(reason),
+        Reply::Retry { .. } => Err("retry".to_owned()),
+    }
+}
+
 #[tokio::test]
 async fn a_model_is_renamed_with_its_packages_name_without_the_spaces_around_them() {
     let stack = Stack::new().await;
@@ -178,7 +204,7 @@ async fn a_rename_without_a_name_or_a_packages_name_or_of_no_model_is_turned_bac
         ),
         (
             json!({ "name": "N", "package": "\t" }),
-            "A model needs a name for its packages.",
+            "A package needs a name.",
         ),
     ] {
         let refused = stack.edit("bo", "tower", "model.rename", args).await;
@@ -241,6 +267,114 @@ async fn no_model_there_is_renamed_put_in_the_bin_or_restored() {
             "{cmd}"
         );
     }
+    assert_eq!(stack.bin().await, NOTHING);
+}
+
+/// Two models given one name in one batch, and a rename onto a name in the batch that gives it:
+/// the log orders them and each command reads the folder in its own transaction, so the second of
+/// each is turned back and the folder never holds two of one name.
+#[tokio::test]
+async fn one_name_asked_for_twice_at_once_is_given_once() {
+    let stack = Stack::new().await;
+    let add = |model: &str, name: &str| {
+        let args = json!({ "team": "t", "name": name, "package": "P" });
+        stack.edit_of("anna", model, "model.add", args)
+    };
+    let said = stack
+        .batch(vec![add("spire", "Spire"), add("steeple", " SPIRE ")])
+        .await;
+    assert!(said[0].is_ok(), "{said:?}");
+    let taken = |name: &str| -> Result<u64, String> {
+        Err(format!(
+            "This team's WIP folder has a model named {name} already."
+        ))
+    };
+    assert_eq!(said[1], taken("Spire"));
+    let args = json!({ "name": "annex", "package": "P" });
+    let rename = stack.edit_of("bo", "tower", "model.rename", args);
+    let said = stack.batch(vec![add("annex", "Annex"), rename]).await;
+    assert!(said[0].is_ok(), "{said:?}");
+    assert_eq!(said[1], taken("Annex"));
+    assert_eq!(stack.header("tower").await.name, "Tower");
+    // Nothing is left of the one turned back.
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    let steeple = Place::Model {
+        project: i("p"),
+        model: i("steeple"),
+    };
+    assert_eq!(snapshot.get(&steeple.key()).await.unwrap(), None);
+}
+
+/// A model's name and its packages' are what was typed without the spaces around them, and at most
+/// 200 characters, counted in characters, however the edit was sent; a model's own name, another
+/// team's model's, and one in the bin are no clash, and a model comes back from the bin only
+/// while no other model of its folder has its name.
+#[tokio::test]
+async fn the_commands_hold_a_models_names_to_the_rules_whoever_sends_them() {
+    let stack = Stack::new().await;
+    let longest = "\u{e9}".repeat(LONGEST_NAME);
+    let too_long = format!("{longest}x");
+    for (name, package, why) in [
+        (
+            too_long.as_str(),
+            "P",
+            "A model's name can have at most 200 characters.",
+        ),
+        (
+            "N",
+            too_long.as_str(),
+            "A package's name can have at most 200 characters.",
+        ),
+        (" ", "P", "A model needs a name."),
+        ("N", "\t", "A package needs a name."),
+    ] {
+        let args = json!({ "team": "t", "name": name, "package": package });
+        let made = stack.edit("anna", "other", "model.add", args).await;
+        assert_eq!(made, Err(why.to_owned()));
+        let args = json!({ "name": name, "package": package });
+        let renamed = stack.edit("anna", "tower", "model.rename", args).await;
+        assert_eq!(renamed, Err(why.to_owned()));
+    }
+    let args = json!({ "team": "t", "name": format!(" {longest} "), "package": longest });
+    stack
+        .edit("anna", "other", "model.add", args)
+        .await
+        .unwrap();
+    assert_eq!(stack.header("other").await.name, longest);
+    let args = json!({ "name": "TOWER", "package": "P" });
+    stack
+        .edit("anna", "tower", "model.rename", args)
+        .await
+        .unwrap();
+    let args = json!({ "team": "u", "name": "Tower", "package": "P" });
+    stack
+        .edit("anna", "elsewhere", "model.add", args)
+        .await
+        .unwrap();
+    // In the bin, Tower is in no folder, so its name is free; it comes back once it is again.
+    stack
+        .edit("bo", "tower", "model.delete", json!({}))
+        .await
+        .unwrap();
+    let args = json!({ "team": "t", "name": "tower", "package": "P" });
+    stack
+        .edit("anna", "second", "model.add", args)
+        .await
+        .unwrap();
+    let restored = stack.edit("bo", "tower", "model.restore", json!({})).await;
+    let why = "This team's WIP folder has a model named tower now. Rename one of them, then \
+               restore this one.";
+    assert_eq!(restored, Err(why.to_owned()));
+    assert_eq!(stack.bin().await.len(), 1);
+    let args = json!({ "name": "Second", "package": "P" });
+    stack
+        .edit("anna", "second", "model.rename", args)
+        .await
+        .unwrap();
+    stack
+        .edit("bo", "tower", "model.restore", json!({}))
+        .await
+        .unwrap();
     assert_eq!(stack.bin().await, NOTHING);
 }
 

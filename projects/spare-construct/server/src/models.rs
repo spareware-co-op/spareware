@@ -5,25 +5,24 @@
 //! `model.delete`, `model.restore`) sent through the project's log in the person's name, so Cedar
 //! answers for each (access.cedar: the team's say) and the log says who did what.
 //!
-//! These routes ask Cedar first, then refuse in words what the commands leave to their callers: a
-//! name that is blank or too long, a name another model in the team's WIP folder has, a template
-//! there isn't, and restoring a model whose name another has taken meanwhile. Every route refuses
-//! a request another site's page sent (`crate::http::from_here_only`) and one bigger than a few
-//! KiB.
+//! These routes ask Cedar first. The commands themselves refuse a name that is blank or too long,
+//! a name another model in the team's WIP folder has, and restoring a model whose name another has
+//! taken meanwhile, in their own transaction (`construct_api::cloud::names`), so two people at
+//! once, or an edit sent over the project's socket, meet the same rules; a refusal is the
+//! command's words. A template there isn't is refused here. A new model is made in a task of its
+//! own ([`make`]), which a page closed part way doesn't stop. Every route refuses a request another
+//! site's page sent (`crate::http::from_here_only`) and one bigger than a few KiB.
 
 use crate::administration::{fresh_id, name_of};
 use crate::http::{ApiError, Me, Shared, from_here_only, id};
-use crate::listing;
 use crate::service::Refusal;
 use crate::templates;
 use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::routing::{get, post};
 use axum::{Json, Router, middleware};
 use construct_api::cloud::Target;
-use construct_model::keys::{Place, list};
-use construct_model::rows::Model;
 use kit_core::Id;
-use kit_store::{Kv, read_row, scan_rows};
+use kit_store::StoreError;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -57,60 +56,17 @@ fn bad(why: impl Into<String>) -> ApiError {
     ApiError(Refusal::Bad(why.into()))
 }
 
-/// The starter templates, as the page lists them. Anyone signed in may read them.
-async fn listed(Me(_): Me) -> Result<Json<Value>, ApiError> {
-    Ok(Json(templates::listed().map_err(bad)?))
-}
-
-/// The model of `team`'s WIP folder (in the bin it is in no folder) other than `except` that is
-/// called `name`, compared without regard to case, if any.
-async fn named_in_wip<K: Kv>(
-    kv: &K,
-    project: &Id,
-    team: &Id,
-    name: &str,
-    except: &Id,
-) -> Result<Option<Model>, Refusal> {
-    let mut snapshot = kv.snapshot().await?;
-    let models: Vec<Model> = scan_rows(&mut snapshot, &list::models(project)).await?;
-    let in_bin = listing::models_in_bin(&mut snapshot, project).await?;
-    let name = name.to_lowercase();
-    Ok(models.into_iter().find(|model| {
-        model.team == *team
-            && model.id != *except
-            && !in_bin.contains_key(&model.id)
-            && model.name.to_lowercase() == name
-    }))
-}
-
-/// Refuses a name another model of the team's WIP folder has.
-async fn no_clash<K: Kv>(
-    kv: &K,
-    project: &Id,
-    team: &Id,
-    name: &str,
-    except: &Id,
-) -> Result<(), ApiError> {
-    match named_in_wip(kv, project, team, name, except).await? {
-        Some(other) => Err(bad(format!(
-            "This team's WIP folder has a model named {} already.",
-            other.name
-        ))),
-        None => Ok(()),
+/// A command turned back, as a refusal of the request in the command's words.
+fn said(refusal: Refusal) -> ApiError {
+    match refusal {
+        Refusal::Refused(why) => bad(why),
+        other => ApiError(other),
     }
 }
 
-/// A model's header.
-async fn header<K: Kv>(kv: &K, project: &Id, model: &Id) -> Result<Model, ApiError> {
-    let mut snapshot = kv.snapshot().await.map_err(Refusal::from)?;
-    let place = Place::Model {
-        project: project.clone(),
-        model: model.clone(),
-    };
-    let row: Option<Model> = read_row(&mut snapshot, &place.key())
-        .await
-        .map_err(Refusal::from)?;
-    row.ok_or(ApiError(Refusal::NotFound))
+/// The starter templates, as the page lists them. Anyone signed in may read them.
+async fn listed(Me(_): Me) -> Result<Json<Value>, ApiError> {
+    Ok(Json(templates::listed().map_err(bad)?))
 }
 
 #[derive(Deserialize)]
@@ -120,9 +76,9 @@ struct NewModel {
     template: String,
 }
 
-/// A new model in a team's WIP folder, from a starter template: `model.add`, then each of the
-/// template's edits, then letting go of what they claimed, all in the maker's name. Answers the
-/// model's header.
+/// A new model in a team's WIP folder, from a starter template, made by [`make`] in a task of its
+/// own: a page closed or a connection dropped part way doesn't stop it half made. Answers the
+/// model's header, which the page opens.
 async fn add(
     State(app): State<Shared>,
     Me(me): Me,
@@ -130,8 +86,7 @@ async fn add(
     Json(asked): Json<NewModel>,
 ) -> Result<Json<Value>, ApiError> {
     let (project, team) = (id(&project)?, id(&team)?);
-    let service = &app.service;
-    service
+    app.service
         .require(&me, "model.add", Target::Team(&project, &team))
         .await?;
     let name = name_of(&asked.name, "model")?;
@@ -139,28 +94,99 @@ async fn add(
     let edits = templates::edits(&asked.template)
         .map_err(bad)?
         .ok_or_else(|| bad("There's no such starter template."))?;
-    let model = fresh_id(&app);
-    no_clash(&service.kv, &project, &team, &name, &model).await?;
+    let making = Making {
+        model: fresh_id(&app),
+        project,
+        team,
+        name,
+        package,
+        edits,
+    };
+    let made = tokio::spawn(make(app, me, making)).await.map_err(|e| {
+        let why = format!("The model's making stopped: {e}");
+        ApiError(Refusal::Failed(StoreError::Unavailable(why)))
+    })?;
+    Ok(Json(made?))
+}
+
+/// A model to make: its project, team and ID, its names, and its template's edits.
+pub struct Making {
+    /// The project it is made in.
+    pub project: Id,
+    /// The team whose WIP folder it goes in.
+    pub team: Id,
+    /// Its ID, a new one.
+    pub model: Id,
+    /// Its name.
+    pub name: String,
+    /// The name of the packages it makes.
+    pub package: String,
+    /// The edits it starts with, each a command and its arguments, in order.
+    pub edits: Vec<(String, Value)>,
+}
+
+/// Makes a model in `me`'s name: `model.add`, then each of its template's edits, then letting go
+/// of what the edits claimed, so a teammate isn't turned back by them. A step turned back, or one
+/// that fails, stops it: what the steps made so far is let go of all the same, and the half-made
+/// model goes to its team's bin, where it is in no folder and its name is free, so asking again
+/// works. Answers the model's header.
+///
+/// # Errors
+///
+/// `model.add` turned back, in its words, with nothing made; a step turned back or failed, saying
+/// which step and why, and that the model is in the bin; letting go or binning failed.
+pub async fn make(app: Shared, me: Id, making: Making) -> Result<Value, ApiError> {
+    let service = &app.service;
+    let Making {
+        project,
+        team,
+        model,
+        name,
+        package,
+        edits,
+    } = making;
     let args = json!({ "team": team.as_str(), "name": name, "package": package });
     service
         .edit(&me, &project, &model, "model.add", args)
-        .await?;
-    for (step, (cmd, args)) in (1_usize..).zip(&edits) {
+        .await
+        .map_err(said)?;
+    for (done, (cmd, args)) in edits.iter().enumerate() {
         if let Err(refusal) = service.edit(&me, &project, &model, cmd, args.clone()).await {
+            let made = edits.get(..done).unwrap_or_default();
+            let released = let_go(&app, &me, &project, &model, made).await;
+            let binned = service
+                .edit(&me, &project, &model, "model.delete", json!({}))
+                .await;
+            released?;
+            binned?;
+            let step = done.saturating_add(1);
             return Err(bad(format!(
-                "The model is made, but its template stopped at step {step} ({cmd}): {refusal}"
+                "{name} wasn't made: its template stopped at step {step} ({cmd}): {refusal} What \
+                 was made of it is in the team's bin; make it again to start afresh."
             )));
         }
     }
-    for piece in templates::claimed(&edits) {
+    let_go(&app, &me, &project, &model, &edits).await?;
+    Ok(json!({
+        "id": model.as_str(), "name": name, "team": team.as_str(), "package": package,
+    }))
+}
+
+/// Lets go of what `edits` claimed ([`templates::claimed`]).
+async fn let_go(
+    app: &Shared,
+    me: &Id,
+    project: &Id,
+    model: &Id,
+    edits: &[(String, Value)],
+) -> Result<(), ApiError> {
+    for piece in templates::claimed(edits) {
         let args = json!({ "element": piece });
-        service
-            .edit(&me, &project, &model, "element.release", args)
+        app.service
+            .edit(me, project, model, "element.release", args)
             .await?;
     }
-    Ok(Json(json!({
-        "id": model.as_str(), "name": name, "team": team.as_str(), "package": package,
-    })))
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -181,14 +207,11 @@ async fn rename(
     service
         .require(&me, "model.edit", Target::Model(&project, &model))
         .await?;
-    let name = name_of(&asked.name, "model")?;
-    let package = name_of(&asked.package, "package")?;
-    let row = header(&service.kv, &project, &model).await?;
-    no_clash(&service.kv, &project, &row.team, &name, &model).await?;
-    let args = json!({ "name": name, "package": package });
+    let args = json!({ "name": asked.name, "package": asked.package });
     service
         .edit(&me, &project, &model, "model.rename", args)
-        .await?;
+        .await
+        .map_err(said)?;
     Ok(Json(json!({ "renamed": true })))
 }
 
@@ -220,15 +243,9 @@ async fn restore(
     service
         .require(&me, "model.restore", Target::Model(&project, &model))
         .await?;
-    let row = header(&service.kv, &project, &model).await?;
-    if let Some(other) = named_in_wip(&service.kv, &project, &row.team, &row.name, &model).await? {
-        return Err(bad(format!(
-            "This team's WIP folder has a model named {} now. Rename one of them, then restore this one.",
-            other.name
-        )));
-    }
     service
         .edit(&me, &project, &model, "model.restore", json!({}))
-        .await?;
+        .await
+        .map_err(said)?;
     Ok(Json(json!({ "restored": true })))
 }

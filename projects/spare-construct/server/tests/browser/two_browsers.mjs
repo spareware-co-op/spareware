@@ -14625,6 +14625,8 @@ await np.fill('#dlg-b [data-key="rm-name"]', 'Spire');
 await np.fill('#dlg-b [data-key="rm-package"]', 'Spire package');
 await np.click('#dlg-f [data-act="stackrenamedmodel"]');
 await np2.waitForFunction((leaf) => document.querySelector(leaf)?.textContent === 'Spire', npLeaf(npModel));
+// Her own page reads the folders again on its own time too: wait on it as well.
+await np.waitForFunction((leaf) => document.querySelector(leaf)?.textContent === 'Spire' && window.spare.model?.name === 'Spire', npLeaf(npModel));
 check((await np.textContent(npLeaf(npModel))) === 'Spire' && (await np.evaluate(() => window.spare.model.name)) === 'Spire', 'she renames Tower Spire, and both pages show Spire at once');
 
 await np2.click(`#browser [data-act="stackdeletemodel"][data-a="${npModel}"]`);
