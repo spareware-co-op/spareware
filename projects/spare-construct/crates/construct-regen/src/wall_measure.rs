@@ -30,7 +30,7 @@
 //! is its reference arc's (its radius times its sweep, the nearest step); its area that times its
 //! height, less each opening's width (in its frame, square to the arc at its middle) times its
 //! height; its volume the sum of the cells its builder makes of each layer round its openings
-//! ([`crate::arc::cells`]), each cell's plan area times its height. Its facets are interim (the
+//! (`crate::arc::cells`), each cell's plan area times its height. Its facets are interim (the
 //! interim register's row), so its layers' volumes are the facets' (a hair under the true
 //! annulus's, by at most the chords' stray).
 //!

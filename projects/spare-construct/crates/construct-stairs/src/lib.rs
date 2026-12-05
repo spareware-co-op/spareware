@@ -16,12 +16,12 @@
 //! - [`stair`]: [`Stair`] and its [`Settings`]: the rule set and category, start, [`Direction`],
 //!   width, going, waist, runs ([`RunSpec`]) and landings ([`LandingSpec`], [`Turn`]); every check
 //!   of its own shape, and its stored arguments.
-//! - [`layout`]: [`layout`] and [`layout_with`] give a stair's [`Layout`] for a rise: the count of
-//!   risers and each one's height, the going, each run ([`RunLayout`]) and landing
+//! - [`mod@layout`]: [`fn@layout`] and [`layout_with`] give a stair's [`Layout`] for a rise: the
+//!   count of risers and each one's height, the going, each run ([`RunLayout`]) and landing
 //!   ([`LandingLayout`]), the total run; a rise no count lays out within the limits is refused
 //!   naming the limits and the nearest heights that work.
-//! - [`shape`]: [`shape`] gives a stair's [`Shape`]: each [`Piece`] ([`PieceKind`]) with its plan
-//!   outline and its [`Solid`] (a run lofted across its width, a landing extruded up), and the
+//! - [`mod@shape`]: [`fn@shape`] gives a stair's [`Shape`]: each [`Piece`] ([`PieceKind`]) with its
+//!   plan outline and its [`Solid`] (a run lofted across its width, a landing extruded up), and the
 //!   headroom where one piece passes over another.
 //! - [`measure`]: [`read_only`]: the rise, risers, riser height, treads, going, total run, pitch
 //!   and width as read-only parameters.

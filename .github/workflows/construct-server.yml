@@ -303,6 +303,15 @@ jobs:
         env:
           CRATES: ${{ steps.crates.outputs.all }}
         run: cargo clippy --locked --no-deps $CRATES --all-features --all-targets -- -D warnings
+      # The crates' documentation builds, and any rustdoc warning fails the step: a link to nothing
+      # or to a private item a reader of the documentation cannot open, a bare URL, an unclosed HTML
+      # tag (#1535: two crates' documentation did not build on main, and no check had built it).
+      - name: Documentation, with no rustdoc warning
+        if: steps.crates.outputs.all != ''
+        env:
+          CRATES: ${{ steps.crates.outputs.all }}
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --locked --no-deps $CRATES --all-features
       - name: Tests, with the shapes run on two generators
         if: steps.crates.outputs.tests != ''
         env:
@@ -459,6 +468,13 @@ jobs:
             cargo clippy --locked --manifest-path ../../kit/services/Cargo.toml \
               $(for n in $PLAN_SERVICES; do printf -- '-p %s ' "$n"; done) --all-targets -- -D warnings
           fi
+      # The server's documentation builds, and any rustdoc warning fails the step (#1535), as for
+      # the crates.
+      - name: The server's documentation, with no rustdoc warning
+        if: env.PLAN_SERVER != ''
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --locked --no-deps
       - name: Tests that need no database
         run: |
           if [ -n "$PLAN_SERVER" ]; then cargo test --locked; fi

@@ -570,7 +570,7 @@ impl RoundFace {
     /// A torus's face is seen along the axis, and the picture puts `point` where the line along
     /// the axis through it meets the face's half of the torus. The carrier's point `point` stands
     /// for has its picture within `bound` of `point`'s; every point of the half with its picture
-    /// there lies within a reach of `point` ([`Graph::reach`]), so when every boundary edge is
+    /// there lies within a reach of `point` (`Graph::reach`), so when every boundary edge is
     /// proven further than that, no boundary edge's picture comes within `bound` of `point`'s,
     /// and the two pictures lie on one side of the boundary's. The point stood for must lie in the
     /// face's half, proven when `point`'s height from the middle plane is more than its bound;

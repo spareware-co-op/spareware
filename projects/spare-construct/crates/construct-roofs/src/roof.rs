@@ -27,7 +27,7 @@
 //! for falls to outlets, a point raised or lowered, a point added on an edge to split it; the
 //! roof then is not flat but "low-slope", its form still [`Form::Flat`] (no edge has a pitch).
 //!
-//! Every corner a roof makes is on the kernel's grid; [`crate::shape`] says where each is.
+//! Every corner a roof makes is on the kernel's grid; [`mod@crate::shape`] says where each is.
 
 use crate::error::RoofError;
 use crate::pitch::Pitch;
@@ -112,7 +112,7 @@ impl Form {
 
 /// A roof: its footprint and its edges, and, on a flat roof, its top face's shape edits (piece
 /// A121). Every value of this type has passed every check, so its shape can be worked out for any
-/// layers ([`crate::shape`]).
+/// layers ([`fn@crate::shape`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Roof {
     footprint: Boundary,
@@ -172,7 +172,7 @@ impl Roof {
     /// The same roof with its top face shape-edited by `edits` (piece A121), or its edits taken
     /// away with `None` or edits with nothing in them (a reset shape). Only a flat roof is
     /// edited: its points and split lines are put on its eaves outline and checked by
-    /// construct-slabs' own rules ([`crate::edited`]), so a roof that rises from an edge at a
+    /// construct-slabs' own rules (`crate::edited`), so a roof that rises from an edge at a
     /// pitch is refused (one or the other: a pitch is one plane, edits are many).
     ///
     /// # Errors

@@ -1,7 +1,7 @@
 //! Every part of a laid-out railing as a solid on the kernel's grid, in the railing's frame (its
 //! base at `z = 0`): each an extrusion of a flat profile along a vector (`Engine::extrude`), so the
 //! builders need nothing else. Every corner is worked out exactly and rounded once
-//! ([`crate::exact`]).
+//! (`crate::exact`).
 //!
 //! - **A post** at every vertex: its profile in plan, square to the piece of line that leaves the
 //!   vertex (at the last vertex, the one that comes in), from the height under the line as it comes

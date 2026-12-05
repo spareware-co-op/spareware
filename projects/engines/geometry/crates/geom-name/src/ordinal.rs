@@ -6,9 +6,9 @@
 //! [`ordinals`] puts the entities in 20.2's order and gives each its [`Ordinal`]; [`weak_names`]
 //! makes their `Weak` names. The order is the rule's table, step by step:
 //!
-//! 1. **Reference**: what the entities are ordered on. [`reference`] picks, from the parent faces
-//!    and edges every colliding entity touches, the one whose `NameId` sorts lowest; with none,
-//!    the body's own frame. The operation computes each entity's keys on it.
+//! 1. **Reference**: what the entities are ordered on. [`fn@reference`] picks, from the parent
+//!    faces and edges every colliding entity touches, the one whose `NameId` sorts lowest; with
+//!    none, the body's own frame. The operation computes each entity's keys on it.
 //! 2. **Key**: each entity's least point on the reference ([`WeakOrder::least_point`]).
 //! 3. **Ties**: entities sharing their least point are compared by their vertices, each list
 //!    sorted the same way, like words in a dictionary ([`WeakOrder::vertices`]), then in a

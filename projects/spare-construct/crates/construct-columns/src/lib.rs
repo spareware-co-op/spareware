@@ -13,8 +13,8 @@
 //!   the builders extrude, turned about the centre, each rounded once) and [`Section::area`].
 //! - [`stored`], [`column_type`]: [`ColumnSpec`], the text a type's system block holds, and
 //!   [`new_column_type`], [`with_spec`], [`spec_of`].
-//! - [`column`]: [`Column`], [`Position`] (a point, or two grid lines' crossing), [`Top`] (a level
-//!   and an offset, or an unconnected height), the element record ([`column_record`],
+//! - [`mod@column`]: [`Column`], [`Position`] (a point, or two grid lines' crossing), [`Top`] (a
+//!   level and an offset, or an unconnected height), the element record ([`column_record`],
 //!   [`column_of`], [`with_column`]), the recipe, [`filled_by_type`] and [`finish`] (what the
 //!   builders take), [`released`] (a column let go of grids that were deleted keeps its place as a
 //!   point, with a note the warnings read), [`height_between`] and [`check_height`] (a top below its base is refused by

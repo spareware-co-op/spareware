@@ -146,4 +146,5 @@ tool::tools! {
     profiles::ProfileTool,
     spots::SpotTool,
     site::SiteTool,
+    dimensions::AutoDimensionTool,
 }
