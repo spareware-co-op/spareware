@@ -1423,3 +1423,59 @@ fn an_inside_cell_beside_the_edge_asks_for_the_outline() {
     assert!(second.outline);
     assert!(second.cells.is_empty());
 }
+
+/// A breakline's end at a point's place but at another elevation: the records disagree, and the
+/// tile refuses them rather than keep either.
+#[test]
+fn a_breakline_end_at_a_point_s_place_and_another_elevation_is_refused() {
+    let at = [
+        [0, 0, 0],
+        [20_000, 0, 500],
+        [20_000, 20_000, 900],
+        [0, 20_000, 300],
+    ];
+    let points = points_mm(&at);
+    let mut settings = defaults();
+    settings.cell = mm(10_000);
+    let site = Site::of_points(settings, &points).unwrap();
+    let across = segment([0, 0, 100 * MM], [20_000 * MM, 20_000 * MM, 900 * MM]);
+    let records = Records::with(&site, &points, &Breaks::new(vec![across]).unwrap());
+    assert_eq!(
+        work(&records, Cell { i: 0, j: 0 }).map(|_| ()),
+        Err(SiteError::Triangulation(
+            "a breakline's end and a point stand at one place at two elevations".to_owned()
+        ))
+    );
+}
+
+/// A breakline passing just outside a cell's corner: it leaves the cell through the top half a
+/// millimetre short of the corner, and its line meets the right side's line less than half a step
+/// past the corner, a place that rounds onto the corner. It ends in the cell only where it truly
+/// crosses a side, so the tile holds its part from its end inside to the top, and nothing more.
+#[test]
+fn a_breakline_just_outside_a_cell_corner_ends_where_it_crosses() {
+    let at = [
+        [0, 0, 0],
+        [20_000, 0, 500],
+        [20_000, 20_000, 900],
+        [0, 20_000, 300],
+        [3_599, 9_999, 200],
+        [16_400, 10_001, 700],
+    ];
+    let breaks = kept_breaks(&at, &[vec![[3_599, 9_999], [16_400, 10_001]]], 10_000);
+    assert_eq!(breaks.len(), 1);
+    holds_breaks(&at, &breaks, 10_000, 100);
+    let points = points_mm(&at);
+    let mut settings = defaults();
+    settings.cell = mm(10_000);
+    let site = Site::of_points(settings, &points).unwrap();
+    let records = Records::with(&site, &points, &breaks);
+    let (tile, _) = work(&records, Cell { i: 0, j: 0 }).unwrap();
+    assert_eq!(
+        tile.breaks,
+        [[
+            [3_599 * MM, 9_999 * MM],
+            [10_000 * MM - MM / 2, 10_000 * MM]
+        ]]
+    );
+}
