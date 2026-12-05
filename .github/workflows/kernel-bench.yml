@@ -94,13 +94,18 @@ name: Kernel benchmarks
 # report, never fail the job: the steps before them are the gates.
 
 on:
-  # Anything that can change a count: the kernel, Cargo.lock (a dependency bump), the workspace
-  # manifest, the toolchain files, Cargo's configuration and this workflow; the first job checks the
-  # same list again. Like kernel.yml's, these checks run only for such changes, so branch protection
-  # must not require them of every pull request: a required check that never runs never passes.
+  # Anything that can change a count: the kernel, the two crates outside it that geom-bench builds
+  # on (the facade `engine-geometry` and `kit-core`; a test reads geom-bench's whole path-dependency
+  # closure from `cargo metadata` and fails when a folder of it is missing from either list),
+  # Cargo.lock (a dependency bump), the workspace manifest, the toolchain files, Cargo's
+  # configuration and this workflow; the first job checks the same list again. Like kernel.yml's,
+  # these checks run only for such changes, so branch protection must not require them of every
+  # pull request: a required check that never runs never passes.
   pull_request:
     paths:
       - "projects/engines/geometry/**"
+      - "projects/engines/crates/engine-geometry/**"
+      - "projects/kit/crates/kit-core/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "rust-toolchain"
@@ -113,6 +118,8 @@ on:
     branches: [main]
     paths:
       - "projects/engines/geometry/**"
+      - "projects/engines/crates/engine-geometry/**"
+      - "projects/kit/crates/kit-core/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "rust-toolchain"
@@ -180,20 +187,23 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # The count gates measure only a change that reaches what geom-bench's benchmarks build, and
-      # that is decided on one list of files: those of the change that can change a count (the
-      # `relevant` list below, the path filters' list). On a pull request and in the merge queue,
-      # geom-test's `kernel-quality test-scope --build-of geom-bench` takes those files alone and
-      # says whether one of them is in a crate geom-bench's benchmarks link, among geom-bench's
-      # own, or in no crate (Cargo.lock, the toolchain, this file), or is an entry of MAP.json or
-      # the quality ledger that geom-bench names (read against the merge base). A file the filters
-      # let in that no benchmark builds (geom-solidcore's tests, the one folder the workspace
-      # excludes) reaches nothing, and a file outside the filters (a Construct document, which is
-      # in no crate) makes no other file reach: #1588's run measured, and overran its 30 minutes,
-      # on a change whose only kernel file was geom-solidcore's tests/interim.json, because a
-      # Construct document beside it had been taken to reach every build. A push to main and a
-      # release tag measure whenever a kernel file changed, as below. geom-test's
-      # tests/test_scope.rs runs this very step on planted changes.
+      # The count gates measure only a change that reaches what geom-bench's benchmarks build. On a
+      # pull request and in the merge queue, geom-test's `kernel-quality test-scope --build-of
+      # geom-bench` is given every file the change touched, and with `--keep-outside` the list of
+      # those that can change a count (the `relevant` list below, the path filters' list). It
+      # places each file in the crate graph and says whether one is in a crate geom-bench's
+      # benchmarks link (geom-bench's own, the kernel's, and the crates outside the kernel that it
+      # builds on: `engine-geometry` and `kit-core`), or is in no crate and listed (Cargo.lock, the
+      # toolchain, this file), or is an entry of MAP.json or the quality ledger that geom-bench
+      # names (read against the merge base). A file in a crate no benchmark builds, or in the one
+      # folder the workspace excludes (geom-solidcore's tests), reaches nothing, and a file in no
+      # crate that the list leaves out (a Construct document) makes no other file reach: #1588's
+      # run measured, and overran its 30 minutes, on a change whose only kernel file was
+      # geom-solidcore's tests/interim.json, because a Construct document beside it had been
+      # taken to reach every build. A push to main and a release tag measure whenever a listed
+      # file changed, as below. geom-test's tests/test_scope.rs runs this very step on planted
+      # changes, and reads geom-bench's path dependencies from `cargo metadata` to keep every
+      # folder of them in the path filters above and in the list below.
       # The runner's rustup installs the workspace's pinned compiler from rust-toolchain.toml.
       - name: Decide what to measure
         id: scope
@@ -213,16 +223,17 @@ jobs:
           echo "merge_base=$merge_base" >> "$GITHUB_OUTPUT"
           # A rename counts as a removed and an added file.
           changed=$(git diff --no-ext-diff --no-renames --name-only "$merge_base" "$HEAD_SHA")
-          # Anything that can change a count.
+          # Anything that can change a count: the path filters' list.
           relevant=$(printf '%s\n' "$changed" \
-            | grep -E '^(projects/engines/geometry/|Cargo\.lock$|Cargo\.toml$|rust-toolchain(\.toml)?$|\.cargo/|\.github/workflows/kernel-bench\.yml$)' \
+            | grep -E '^(projects/engines/geometry/|projects/engines/crates/engine-geometry/|projects/kit/crates/kit-core/|Cargo\.lock$|Cargo\.toml$|rust-toolchain(\.toml)?$|\.cargo/|\.github/workflows/kernel-bench\.yml$)' \
             || true)
-          # Whether one of those files reaches what geom-bench builds. Only a pull request and the
-          # merge queue ask; a push to main and a release tag measure whenever a file is relevant.
+          # Whether the change reaches what geom-bench builds. Only a pull request and the merge
+          # queue ask; a push to main and a release tag measure whenever a file is relevant.
           reached=true
           if [ -n "$relevant" ] && { [ "$GITHUB_EVENT_NAME" = pull_request ] || [ "$GITHUB_EVENT_NAME" = merge_group ]; }; then
-            printf '%s\n' "$relevant" > "$RUNNER_TEMP/changed.txt"
-            cargo run --locked -q -p geom-test --bin kernel-quality -- test-scope --changed "$RUNNER_TEMP/changed.txt" --base "$merge_base" --build-of geom-bench --github-output "$RUNNER_TEMP/reach.txt" | tee -a "$GITHUB_STEP_SUMMARY"
+            printf '%s\n' "$changed" > "$RUNNER_TEMP/changed.txt"
+            printf '%s\n' "$relevant" > "$RUNNER_TEMP/relevant.txt"
+            cargo run --locked -q -p geom-test --bin kernel-quality -- test-scope --changed "$RUNNER_TEMP/changed.txt" --base "$merge_base" --build-of geom-bench --keep-outside "$RUNNER_TEMP/relevant.txt" --github-output "$RUNNER_TEMP/reach.txt" | tee -a "$GITHUB_STEP_SUMMARY"
             reached=$(sed -n 's/^reached=//p' "$RUNNER_TEMP/reach.txt")
             case "$reached" in
               true | false) ;;
@@ -254,7 +265,8 @@ jobs:
           # A toolchain bump is a pull request of its own, so its effect is all the comparison shows
           # (chapter 23.13, "Toolchain bumps"; the geom-bench documentation has the procedure).
           if [ "$base_toolchain" != "$head_toolchain" ]; then
-            others=$(printf '%s\n' "$changed" | grep -E '^projects/engines/geometry/' \
+            others=$(printf '%s\n' "$changed" \
+              | grep -E '^(projects/engines/geometry/|projects/engines/crates/engine-geometry/|projects/kit/crates/kit-core/)' \
               | grep -vxF "$BENCH/toolchain.txt" || true)
             if [ -n "$others" ]; then
               echo "::error::This pull request changes the pinned toolchain ($base_toolchain to $head_toolchain) and kernel files too. Bump the toolchain in a pull request of its own."
@@ -270,8 +282,10 @@ jobs:
           else
             echo "base_gate=false" >> "$GITHUB_OUTPUT"
           fi
+          # The fuel gate builds the merge base's `geom-bench-guest` (the job `fuel`), so a merge base
+          # needs the fuel host and that binary; the guest's first name, `guest`, is not built.
           if git cat-file -e "$merge_base:$BENCH/fuel/Cargo.toml" 2>/dev/null \
-            && { git cat-file -e "$merge_base:$BENCH/src/bin/geom-bench-guest.rs" 2>/dev/null \n              || git cat-file -e "$merge_base:$BENCH/src/bin/guest.rs" 2>/dev/null; }; then
+            && git cat-file -e "$merge_base:$BENCH/src/bin/geom-bench-guest.rs" 2>/dev/null; then
             echo "base_fuel=true" >> "$GITHUB_OUTPUT"
           else
             echo "base_fuel=false" >> "$GITHUB_OUTPUT"

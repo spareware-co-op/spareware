@@ -40,10 +40,28 @@
 //!   "Decide what to measure" is run, as the runner runs it, on planted changes in a scratch
 //!   repository, with the real `kernel-quality` on the real crate graph: a change to
 //!   geom-solidcore's `tests/interim.json` alone, or beside a Construct document, measures
-//!   nothing; a file geom-bench builds (its own, a crate it links, `Cargo.lock`, the workflow)
-//!   measures, alone or among files that do not. The merge queue asks the same, and a push to main
-//!   measures whenever a kernel file changed. Planted: the tool given every changed file, its
-//!   answer unused, the merge queue not asked.
+//!   nothing; a file geom-bench builds (its own, a crate it links, among them the crates outside
+//!   the kernel's folder, `engine-geometry` and `kit-core`, `Cargo.lock`, the workflow) measures,
+//!   alone or among files that do not, and a file of a crate it does not build does not. The merge
+//!   queue asks the same, and a push to main measures whenever a kernel file changed. Planted: the
+//!   tool not told which files in no crate count, the two folders left out of the list of files
+//!   that can change a count, the answer unused, the merge queue not asked.
+//! - `every_crate_geom_bench_builds_on_is_in_both_path_filters`: from `cargo metadata`, the folder
+//!   of every path dependency in geom-bench's whole closure (not only the direct ones) is matched
+//!   by the `pull_request` and the `push` path filters of `kernel-bench.yml`, so a new dependency
+//!   cannot fall out of them. Planted: a folder out of one filter, out of the other, out of both,
+//!   and a new folder.
+//! - `the_fuel_compare_runs_when_the_merge_base_has_the_guest`: the step's `base_fuel` output is
+//!   `true` when the merge base has the fuel host and `geom-bench-guest.rs`, and `false` without
+//!   either or with the guest's first name; the fuel job's "Compare the fuel with the merge base"
+//!   step runs on it. Planted: the line continuation written as the two characters `\n`, as it was,
+//!   which made `git cat-file` ask for an object `n` too and the comparison never run.
+//! - `a_toolchain_bump_is_refused_beside_a_change_to_any_crate_that_geom_bench_builds_on`: the step
+//!   refuses a pinned-toolchain bump beside a change in the kernel, `engine-geometry` or
+//!   `kit-core`. Planted: only the kernel's folder looked at.
+//! - `a_file_in_no_crate_counts_only_when_the_caller_lists_it`: `Scope::without_unlisted_outsiders`
+//!   keeps the files in a crate or in the folder the workspace excludes, and of those in no crate
+//!   only the listed ones.
 //! - `the_wasm_dev_parts_run_every_unit_once`: `kernel-dev.yml`'s `wasm` job's matrix is exactly
 //!   what `wasm_dev_matrix` writes for the development crates' test units (from `cargo metadata`)
 //!   by `wasm-dev-times.tsv`, every unit is in exactly one part, the table lists exactly those
@@ -1132,12 +1150,20 @@ fn git_in(dir: &Path, args: &[&str]) -> String {
 }
 
 /// What the step "Decide what to measure" of `kernel-bench.yml`'s job `scope` (in the text
-/// `workflow`) outputs as `measure` when the runner runs it for `event` on a change that edits
-/// `changed`: the step's own script, in `bash -e`, in a scratch repository whose base commit holds
-/// the files and whose head edits each of them. The step's `cargo run ... kernel-quality` runs the
-/// repository's own `kernel-quality`, which reads the real workspace, so the decision is the
-/// tool's on the real crate graph; any other `cargo` call goes to the real `cargo`.
-fn decided(case: &str, workflow: &str, event: &str, changed: &[&str]) -> String {
+/// `workflow`) does when the runner runs it for `event`: the step's own script, in `bash -e`, in a
+/// scratch repository whose base commit holds the files `base` names (the pinned toolchain `1.99.0`
+/// and whatever else they hold) and whose head commit adds or edits the files `head` names, as the
+/// pull request's change. The step's `cargo run ... kernel-quality` runs the repository's own
+/// `kernel-quality`, which reads the real workspace, so the decision is the tool's on the real crate
+/// graph; any other `cargo` call goes to the real `cargo`. It returns what the step wrote to
+/// `$GITHUB_OUTPUT`, or, when the step failed, what it printed.
+fn scope_step(
+    case: &str,
+    workflow: &str,
+    event: &str,
+    base: &[(&str, &str)],
+    head: &[(&str, &str)],
+) -> Result<String, String> {
     let scratch = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("count-gates-{case}"));
     let _ = std::fs::remove_dir_all(&scratch);
     let (repo, runner_temp, shim) = (
@@ -1149,17 +1175,18 @@ fn decided(case: &str, workflow: &str, event: &str, changed: &[&str]) -> String 
     let bench = parse(workflow)["env"]["BENCH"].as_str().unwrap().to_owned();
     git_in(&scratch, &["init", "-q", "repo"]);
     put(&repo.join(&bench).join("toolchain.txt"), "1.99.0\n");
-    for file in changed {
-        put(&repo.join(file), "one\n");
+    for (file, text) in base {
+        put(&repo.join(file), text);
     }
     git_in(&repo, &["add", "-A"]);
     git_in(&repo, &["commit", "-q", "-m", "base"]);
-    let base = git_in(&repo, &["rev-parse", "HEAD"]);
-    for file in changed {
-        put(&repo.join(file), "two\n");
+    let base_commit = git_in(&repo, &["rev-parse", "HEAD"]);
+    for (file, text) in head {
+        put(&repo.join(file), text);
     }
-    git_in(&repo, &["commit", "-q", "-a", "-m", "head"]);
-    let head = git_in(&repo, &["rev-parse", "HEAD"]);
+    git_in(&repo, &["add", "-A"]);
+    git_in(&repo, &["commit", "-q", "--allow-empty", "-m", "head"]);
+    let head_commit = git_in(&repo, &["rev-parse", "HEAD"]);
     // `cargo run ... -- <arguments>` runs the tool on the real workspace; `cargo metadata` and
     // the rest are the real cargo's.
     let cargo = shim.join("cargo");
@@ -1184,8 +1211,8 @@ fn decided(case: &str, workflow: &str, event: &str, changed: &[&str]) -> String 
         .arg(&script)
         .current_dir(&repo)
         .env("PATH", path)
-        .env("BASE_SHA", &base)
-        .env("HEAD_SHA", &head)
+        .env("BASE_SHA", &base_commit)
+        .env("HEAD_SHA", &head_commit)
         .env("GITHUB_EVENT_NAME", event)
         .env("GITHUB_OUTPUT", &output)
         .env("GITHUB_STEP_SUMMARY", &summary)
@@ -1199,20 +1226,36 @@ fn decided(case: &str, workflow: &str, event: &str, changed: &[&str]) -> String 
         )
         .output()
         .unwrap();
-    assert!(
-        out.status.success(),
-        "{case}: the step failed:\n{}\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let outputs = std::fs::read_to_string(&output).unwrap();
-    let measure = outputs
-        .lines()
-        .find_map(|l| l.strip_prefix("measure="))
-        .unwrap_or_else(|| panic!("{case}: the step wrote no measure: {outputs:?}"))
-        .to_owned();
+    let outputs = std::fs::read_to_string(&output).unwrap_or_default();
     let _ = std::fs::remove_dir_all(&scratch);
-    measure
+    if out.status.success() {
+        Ok(outputs)
+    } else {
+        Err(format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ))
+    }
+}
+
+/// The value the step wrote for the output `key`, in the `outputs` [`scope_step`] returns.
+fn output_of(case: &str, outputs: &str, key: &str) -> String {
+    outputs
+        .lines()
+        .find_map(|l| l.strip_prefix(&format!("{key}=")))
+        .unwrap_or_else(|| panic!("{case}: the step wrote no {key}: {outputs:?}"))
+        .to_owned()
+}
+
+/// What the step outputs as `measure` when the runner runs it for `event` on a change that edits
+/// `changed` (each file exists in the base, and the head edits it).
+fn decided(case: &str, workflow: &str, event: &str, changed: &[&str]) -> String {
+    let base: Vec<(&str, &str)> = changed.iter().map(|f| (*f, "one\n")).collect();
+    let head: Vec<(&str, &str)> = changed.iter().map(|f| (*f, "two\n")).collect();
+    let outputs = scope_step(case, workflow, event, &base, &head)
+        .unwrap_or_else(|failed| panic!("{case}: the step failed:\n{failed}"));
+    output_of(case, &outputs, "measure")
 }
 
 /// Makes the script at `path` runnable.
@@ -1226,6 +1269,21 @@ fn make_executable(path: &Path) {
     let _ = path;
 }
 
+/// A source file of a workspace crate that geom-bench does not build, outside the kernel's folder
+/// and so outside the path filters: the tool places it in its crate, and it reaches nothing.
+fn a_file_of_a_crate_geom_bench_does_not_build() -> String {
+    let graph = metadata();
+    let builds = geom_bench_folders(&graph);
+    let folder = members(&graph)
+        .into_values()
+        .map(|folder| folder.trim_end_matches('/').to_owned())
+        .find(|folder| {
+            !builds.contains(folder) && !folder.starts_with("projects/engines/geometry/")
+        })
+        .expect("a workspace crate geom-bench does not build, outside the kernel");
+    format!("{folder}/src/lib.rs")
+}
+
 #[cfg_attr(
     any(target_family = "wasm", not(unix)),
     ignore = "runs the workflow's step with bash and git, on the real workspace, which a WebAssembly or Windows test run does not"
@@ -1235,10 +1293,12 @@ fn the_count_gates_measure_only_a_file_that_reaches_geom_bench() {
     let bench = read(".github/workflows/kernel-bench.yml");
     let solidcore = "projects/engines/geometry/geom-solidcore/tests/interim.json";
     let document = "projects/spare-construct/ARCHITECTURE.md";
-    let own = "projects/engines/geometry/crates/geom-bench/src/lib.rs";
     let linked = "projects/engines/geometry/crates/geom-num/src/lib.rs";
-    let kernel_lock = "Cargo.lock";
+    // The two crates outside the kernel that geom-bench builds on (the second through the first).
+    let facade = "projects/engines/crates/engine-geometry/src/lib.rs";
+    let kit = "projects/kit/crates/kit-core/src/lib.rs";
     let workflow = ".github/workflows/kernel-bench.yml";
+    let unrelated = a_file_of_a_crate_geom_bench_does_not_build();
     for (case, event, files, measures) in [
         // #1588: geom-solidcore's tests are in the path filters and in no benchmark's build.
         ("solidcore", "pull_request", vec![solidcore], "false"),
@@ -1251,32 +1311,48 @@ fn the_count_gates_measure_only_a_file_that_reaches_geom_bench() {
             "false",
         ),
         ("document", "pull_request", vec![document], "false"),
-        // What geom-bench builds, or reads: its own code, a crate it links, the lock file, this file.
-        ("own", "pull_request", vec![own], "true"),
-        ("linked", "pull_request", vec![linked], "true"),
-        ("lock", "pull_request", vec![kernel_lock], "true"),
-        ("workflow", "pull_request", vec![workflow], "true"),
-        // One file that reaches among others that do not.
+        // What geom-bench builds, or reads, among files that do not: a crate it links (its own
+        // here), and a file in no crate that can change a count (this workflow).
         (
-            "mixed",
+            "linked",
             "pull_request",
-            vec![solidcore, document, own],
+            vec![solidcore, document, linked],
             "true",
+        ),
+        ("workflow", "pull_request", vec![workflow], "true"),
+        // The crates geom-bench builds on outside the kernel's folder (the first version of the
+        // fix did not hand either to the tool, nor name either folder in the path filters): the
+        // facade beside geom-solidcore's file, as #1588's pull request had it, and each alone.
+        (
+            "facade-solidcore",
+            "pull_request",
+            vec![facade, solidcore],
+            "true",
+        ),
+        ("facade", "pull_request", vec![facade], "true"),
+        ("kit", "pull_request", vec![kit], "true"),
+        // A crate no benchmark builds reaches nothing, even beside a file that is not in a crate.
+        (
+            "unrelated-crate",
+            "pull_request",
+            vec![unrelated.as_str(), solidcore, document],
+            "false",
         ),
         // The merge queue asks the same; a push to main measures whenever a kernel file changed.
         ("queue-solidcore", "merge_group", vec![solidcore], "false"),
-        ("queue-own", "merge_group", vec![own], "true"),
+        (
+            "queue-facade",
+            "merge_group",
+            vec![facade, solidcore],
+            "true",
+        ),
         ("push-solidcore", "push", vec![solidcore], "true"),
     ] {
         assert_eq!(decided(case, &bench, event, &files), measures, "{case}");
     }
-    // Planted: the tool is given every changed file, not those that can change a count, so a
-    // Construct document makes the pair reach (the pull request that measured for nothing).
-    let all_files = bench.replacen(
-        "printf '%s\\n' \"$relevant\" > \"$RUNNER_TEMP/changed.txt\"",
-        "printf '%s\\n' \"$changed\" > \"$RUNNER_TEMP/changed.txt\"",
-        1,
-    );
+    // Planted: the tool is not told which files in no crate count, so a Construct document makes
+    // the pair reach (the pull request that measured for nothing).
+    let all_files = bench.replacen(" --keep-outside \"$RUNNER_TEMP/relevant.txt\"", "", 1);
     assert_ne!(all_files, bench, "the planted edit applies");
     assert_eq!(
         decided(
@@ -1284,6 +1360,29 @@ fn the_count_gates_measure_only_a_file_that_reaches_geom_bench() {
             &all_files,
             "pull_request",
             &[solidcore, document]
+        ),
+        "true"
+    );
+    // Planted: the facade's and kit-core's folders left out of the list of the files that can
+    // change a count: a change to either alone measures nothing, though the tool, given every file
+    // of a crate, still finds the facade beside a file that is listed.
+    let forgotten = bench
+        .replacen("projects/engines/crates/engine-geometry/|", "", 1)
+        .replacen("projects/kit/crates/kit-core/|", "", 1);
+    assert_ne!(forgotten, bench, "the planted edit applies");
+    for file in [facade, kit] {
+        assert_eq!(
+            decided("planted-forgotten", &forgotten, "pull_request", &[file]),
+            "false",
+            "{file}"
+        );
+    }
+    assert_eq!(
+        decided(
+            "planted-forgotten-beside",
+            &forgotten,
+            "pull_request",
+            &[facade, solidcore]
         ),
         "true"
     );
@@ -1300,5 +1399,298 @@ fn the_count_gates_measure_only_a_file_that_reaches_geom_bench() {
     assert_eq!(
         decided("planted-queue", &unasked, "merge_group", &[solidcore]),
         "true"
+    );
+}
+
+/// The folders, from the repository root and without a closing `/`, of every path dependency
+/// geom-bench builds on, itself included, read from `cargo metadata`: geom-bench, its development
+/// dependencies, and, through the whole graph, what each of them depends on normally or at build
+/// time (the crates its library, binaries, tests and benchmarks link, as `Scope` reads them).
+fn geom_bench_folders(metadata: &Value) -> BTreeSet<String> {
+    let packages = metadata["packages"].as_array().unwrap();
+    let by_id: BTreeMap<&str, &Value> = packages
+        .iter()
+        .map(|p| (p["id"].as_str().unwrap(), p))
+        .collect();
+    let nodes: BTreeMap<&str, &Value> = metadata["resolve"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| (n["id"].as_str().unwrap(), n))
+        .collect();
+    // What `id` depends on through development dependencies (`dev`) or through the others.
+    let edges = |id: &str, dev: bool| -> Vec<&str> {
+        nodes[id]["deps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|d| {
+                d["dep_kinds"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|k| (k["kind"].as_str() == Some("dev")) == dev)
+            })
+            .map(|d| d["pkg"].as_str().unwrap())
+            .collect()
+    };
+    let bench = packages
+        .iter()
+        .find(|p| p["name"].as_str() == Some("geom-bench"))
+        .and_then(|p| p["id"].as_str())
+        .unwrap();
+    let mut seen = BTreeSet::new();
+    let mut stack = vec![bench];
+    stack.extend(edges(bench, true));
+    while let Some(id) = stack.pop() {
+        if seen.insert(id) {
+            stack.extend(edges(id, false));
+        }
+    }
+    let root = format!(
+        "{}/",
+        metadata["workspace_root"]
+            .as_str()
+            .unwrap()
+            .replace('\\', "/")
+            .trim_end_matches('/')
+    );
+    seen.into_iter()
+        .filter_map(|id| {
+            let package = by_id[id];
+            // A path dependency has no source; a registry or git one is Cargo.lock's.
+            if !package["source"].is_null() {
+                return None;
+            }
+            let manifest = package["manifest_path"]
+                .as_str()
+                .unwrap()
+                .replace('\\', "/");
+            let folder = manifest.strip_suffix("/Cargo.toml")?;
+            folder.strip_prefix(&root).map(str::to_owned)
+        })
+        .collect()
+}
+
+/// GitHub's filter-pattern match for the forms the workflows use: `**` matches any characters,
+/// `*` any characters except `/`, everything else itself (the matcher `dependency_rule.rs` reads
+/// `kernel-dev.yml`'s filters with).
+fn glob(p: &[u8], s: &[u8]) -> bool {
+    match p {
+        [] => s.is_empty(),
+        [b'*', b'*', rest @ ..] => (0..=s.len()).any(|i| glob(rest, &s[i..])),
+        [b'*', rest @ ..] => {
+            let mut i = 0;
+            loop {
+                if glob(rest, &s[i..]) {
+                    return true;
+                }
+                if i == s.len() || s[i] == b'/' {
+                    return false;
+                }
+                i += 1;
+            }
+        }
+        [c, rest @ ..] => s.first() == Some(c) && glob(rest, &s[1..]),
+    }
+}
+
+/// What is wrong with the path filters of the workflow text `workflow`: for each of `pull_request`
+/// and `push`, each folder of `folders` in which neither its manifest nor its library's source is
+/// matched by one of the event's filters, so that a change to it would not run the workflow.
+fn filter_problems(workflow: &str, folders: &BTreeSet<String>) -> Vec<String> {
+    let y = parse(workflow);
+    let mut found = Vec::new();
+    for event in ["pull_request", "push"] {
+        let patterns: Vec<&str> = y["on"][event]["paths"]
+            .as_vec()
+            .into_iter()
+            .flatten()
+            .map(|p| p.as_str().unwrap())
+            .collect();
+        if patterns.is_empty() {
+            found.push(format!("{event} has no path filters"));
+        }
+        for folder in folders {
+            for file in ["Cargo.toml", "src/lib.rs"] {
+                let path = format!("{folder}/{file}");
+                if !patterns.iter().any(|p| glob(p.as_bytes(), path.as_bytes())) {
+                    found.push(format!("{event}: no filter matches {path}"));
+                }
+            }
+        }
+    }
+    found
+}
+
+#[cfg_attr(
+    any(target_family = "wasm", not(unix)),
+    ignore = "reads the repository and runs cargo metadata, which a WebAssembly test cannot"
+)]
+#[test]
+fn every_crate_geom_bench_builds_on_is_in_both_path_filters() {
+    let bench = read(".github/workflows/kernel-bench.yml");
+    let folders = geom_bench_folders(&metadata());
+    // The whole closure is read, not only the direct dependencies: kit-core is geom-bench's
+    // dependency's dependency, and geom-num is a kernel crate.
+    for folder in [
+        "projects/engines/geometry/crates/geom-bench",
+        "projects/engines/geometry/crates/geom-num",
+        "projects/engines/crates/engine-geometry",
+        "projects/kit/crates/kit-core",
+    ] {
+        assert!(folders.contains(folder), "{folder} is not in {folders:?}");
+    }
+    let found = filter_problems(&bench, &folders);
+    assert!(found.is_empty(), "{found:#?}");
+    // Planted: a folder out of the push filter, out of the pull request's, and out of both.
+    let line = "      - \"projects/kit/crates/kit-core/**\"\n";
+    assert_eq!(bench.matches(line).count(), 2, "one for each event");
+    let first = bench.replacen(line, "", 1);
+    let both = bench.replace(line, "");
+    let last = {
+        let at = bench.rfind(line).unwrap();
+        format!("{}{}", &bench[..at], &bench[at + line.len()..])
+    };
+    for (planted, said) in [
+        (
+            first,
+            "pull_request: no filter matches projects/kit/crates/kit-core/Cargo.toml",
+        ),
+        (
+            last,
+            "push: no filter matches projects/kit/crates/kit-core/Cargo.toml",
+        ),
+        (
+            both,
+            "push: no filter matches projects/kit/crates/kit-core/src/lib.rs",
+        ),
+    ] {
+        let found = filter_problems(&planted, &folders);
+        assert!(found.iter().any(|f| f == said), "{said}: {found:#?}");
+    }
+    // Planted: a dependency of geom-bench in a folder the filters do not name.
+    let mut more = folders.clone();
+    more.insert("projects/new-folder/crates/new-crate".to_owned());
+    let found = filter_problems(&bench, &more);
+    let said = "push: no filter matches projects/new-folder/crates/new-crate/Cargo.toml";
+    assert!(found.iter().any(|f| f == said), "{said}: {found:#?}");
+}
+
+#[cfg_attr(
+    any(target_family = "wasm", not(unix)),
+    ignore = "runs the workflow's step with bash and git, on the real workspace, which a WebAssembly or Windows test run does not"
+)]
+#[test]
+fn the_fuel_compare_runs_when_the_merge_base_has_the_guest() {
+    let bench = read(".github/workflows/kernel-bench.yml");
+    let dir = "projects/engines/geometry/crates/geom-bench";
+    let own = format!("{dir}/src/lib.rs");
+    let fuel = format!("{dir}/fuel/Cargo.toml");
+    let guest = format!("{dir}/src/bin/geom-bench-guest.rs");
+    let first_name = format!("{dir}/src/bin/guest.rs");
+    // The base_fuel the step writes for a change whose merge base holds `has`, and whose head
+    // changes geom-bench's library. The event is a push to main, which asks the tool nothing, so
+    // the crate graph is not read here (the decision after it is the same for every event).
+    let base_fuel = |case: &str, workflow: &str, has: &[&str]| -> String {
+        let mut base: Vec<(&str, &str)> = has.iter().map(|f| (*f, "one\n")).collect();
+        base.push((own.as_str(), "one\n"));
+        let outputs = scope_step(case, workflow, "push", &base, &[(own.as_str(), "two\n")])
+            .unwrap_or_else(|failed| panic!("{case}: the step failed:\n{failed}"));
+        assert_eq!(output_of(case, &outputs, "measure"), "true", "{case}");
+        output_of(case, &outputs, "base_fuel")
+    };
+    let (fuel, guest, first_name) = (fuel.as_str(), guest.as_str(), first_name.as_str());
+    // The merge base builds `geom-bench-guest` with its fuel host: the fuel gate compares.
+    assert_eq!(base_fuel("fuel-both", &bench, &[fuel, guest]), "true");
+    // Without either, or with only the guest's first name (which the job's build of
+    // `geom-bench-guest` cannot build), there is nothing to compare with.
+    assert_eq!(base_fuel("fuel-host-only", &bench, &[fuel]), "false");
+    assert_eq!(base_fuel("fuel-guest-only", &bench, &[guest]), "false");
+    assert_eq!(
+        base_fuel("fuel-first-name", &bench, &[fuel, first_name]),
+        "false"
+    );
+    assert_eq!(base_fuel("fuel-none", &bench, &[]), "false");
+    // Planted: the continuation is the two characters `\n`, as it was: git is asked for the
+    // object `n` too, the test fails, and the comparison is never made.
+    let joined = "2>/dev/null \\\n            && git cat-file -e \"$merge_base:$BENCH/src/bin/geom-bench-guest.rs\"";
+    let broken = "2>/dev/null \\n            && git cat-file -e \"$merge_base:$BENCH/src/bin/geom-bench-guest.rs\"";
+    assert!(bench.contains(joined), "the step holds the continuation");
+    let literal = bench.replacen(joined, broken, 1);
+    assert_eq!(
+        base_fuel("planted-literal-n", &literal, &[fuel, guest]),
+        "false"
+    );
+}
+
+#[cfg_attr(
+    any(target_family = "wasm", not(unix)),
+    ignore = "runs the workflow's step with bash and git, on the real workspace, which a WebAssembly or Windows test run does not"
+)]
+#[test]
+fn a_toolchain_bump_is_refused_beside_a_change_to_any_crate_that_geom_bench_builds_on() {
+    let bench = read(".github/workflows/kernel-bench.yml");
+    let toolchain = "projects/engines/geometry/crates/geom-bench/toolchain.txt";
+    let facade = "projects/engines/crates/engine-geometry/src/lib.rs";
+    let kit = "projects/kit/crates/kit-core/src/lib.rs";
+    let own = "projects/engines/geometry/crates/geom-bench/src/lib.rs";
+    // The bump: the head pins another release; the files beside it are edited. The event is a
+    // push to main, which asks the tool nothing (the check after it is the same for every event).
+    let bump = |case: &str, workflow: &str, beside: &[&str]| -> Result<String, String> {
+        let base: Vec<(&str, &str)> = beside.iter().map(|f| (*f, "one\n")).collect();
+        let mut head: Vec<(&str, &str)> = beside.iter().map(|f| (*f, "two\n")).collect();
+        head.push((toolchain, "2.0.0\n"));
+        scope_step(case, workflow, "push", &base, &head)
+    };
+    let refused = "in a pull request of its own";
+    for (case, beside) in [
+        ("bump-own", own),
+        ("bump-facade", facade),
+        ("bump-kit", kit),
+    ] {
+        let failed = bump(case, &bench, &[beside]).unwrap_err();
+        assert!(failed.contains(refused), "{case}: {failed}");
+    }
+    // Alone, the bump is measured.
+    let outputs = bump("bump-alone", &bench, &[]).unwrap();
+    assert_eq!(output_of("bump-alone", &outputs, "measure"), "true");
+    // Planted: the folders outside the kernel are not looked at, so the bump passes beside them.
+    let narrow = bench.replacen(
+        "'^(projects/engines/geometry/|projects/engines/crates/engine-geometry/|projects/kit/crates/kit-core/)'",
+        "'^projects/engines/geometry/'",
+        1,
+    );
+    assert_ne!(narrow, bench, "the planted edit applies");
+    assert!(bump("planted-bump-facade", &narrow, &[facade]).is_ok());
+}
+
+#[cfg_attr(
+    any(target_family = "wasm", not(unix)),
+    ignore = "reads the repository and runs cargo metadata, which a WebAssembly test cannot"
+)]
+#[test]
+fn a_file_in_no_crate_counts_only_when_the_caller_lists_it() {
+    let scope = Scope::read(&metadata()).unwrap();
+    let in_crate = "projects/engines/geometry/crates/geom-num/src/lib.rs".to_owned();
+    let outside = "projects/spare-construct/ARCHITECTURE.md".to_owned();
+    let lock = "Cargo.lock".to_owned();
+    let apart = "projects/engines/geometry/geom-solidcore/tests/interim.json".to_owned();
+    let files = [
+        in_crate.clone(),
+        outside.clone(),
+        lock.clone(),
+        apart.clone(),
+        String::new(),
+    ];
+    // A listed file in no crate stays (however it is spelled), an unlisted one goes, and the files
+    // in a crate or in the folder the workspace excludes stay: the decision places those.
+    assert_eq!(
+        scope.without_unlisted_outsiders(&files, &["./Cargo.lock".to_owned()]),
+        [in_crate.clone(), lock, apart.clone()]
+    );
+    assert_eq!(
+        scope.without_unlisted_outsiders(&files, &[]),
+        [in_crate, apart]
     );
 }
