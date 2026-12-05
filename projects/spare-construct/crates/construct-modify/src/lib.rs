@@ -30,8 +30,8 @@
 //!   turns and mirrors with its wall, and a floor opening with its floor; one moved alone slides
 //!   along its host or is refused by name. Copies get new IDs from the key their command names,
 //!   keep their types and parameters, and a copy's hosted elements are hosted on the copy.
-//! - **Arrays** ([`array`]): the motions of a linear array (by a spacing or a span) and a radial
-//!   one (by an angle or a sweep, any count), each copy a plain element worked out from the
+//! - **Arrays** ([`mod@array`]): the motions of a linear array (by a spacing or a span) and a
+//!   radial one (by an angle or a sweep, any count), each copy a plain element worked out from the
 //!   originals; an associated array, kept together and edited as one, is a later part of CON-A3-F4.
 //! - **Refused by name only what cannot be built**: a point past the model's limit (2^40 - 1 steps,
 //!   171.8 km), a block or an older box off the axes or off whole millimetres, an arc by a motion

@@ -472,7 +472,7 @@ fn turn_labels(geo: &Geo, a: &Arm, mv: &[Mv], has_a: bool, has_b: bool) -> Optio
 /// One turn a junction allows or bans (`moves`).
 #[derive(Clone, Debug)]
 pub struct MoveRow {
-    /// "<from link id>><to link id>": the key the node's ban list holds.
+    /// `<from link id>><to link id>`: the key the node's ban list holds.
     pub key: String,
     /// The arm traffic comes in along.
     pub from: Arm,

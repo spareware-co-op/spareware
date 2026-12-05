@@ -1,7 +1,7 @@
 //! A section or an elevation drawn from the stored model (job 8.1): what the page shows when a
 //! person opens one, as [`crate::plan`] draws a floor plan.
 //!
-//! What it does: [`draw`] takes a section's or an elevation's line (construct-views' `CutLine`:
+//! What it does: `draw` takes a section's or an elevation's line (construct-views' `CutLine`:
 //! its two ends, the side it looks to, how far it sees), whether it cuts, its scale, the elements
 //! it cuts or sees (each its category, placement and filled recipe, as
 //! [`Service::section`](crate::service::Service::section) reads them at the log's head) and the

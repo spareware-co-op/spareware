@@ -21,7 +21,7 @@
 //! | `dimension.reference.remove` | `dimension`, `at` | The dimension, one reference fewer (it keeps two) |
 //! | `dimension.move` | `dimension`, and `line` (a horizontal or vertical one), `through` (an aligned one) or `place` (an angular, radial, diameter or arc length one) | The dimension, its line or arc moved |
 //! | `dimension.equal` | `dimension`, `groups`: lists of segment numbers from 0 to be equal (none clears) | The dimension, its equalities stored as data and reported; nothing moves |
-//! | `dimension.equalize` | `dimension`, `groups` (as `dimension.equal`) | The references' elements moved so the segments of each group are equal, and the equalities stored: one step ([`equalize`]) |
+//! | `dimension.equalize` | `dimension`, `groups` (as `dimension.equal`) | The references' elements moved so the segments of each group are equal, and the equalities stored: one step (`equalize`) |
 //! | `dimension.style` | `dimension`, `style` (an ID; null: the first built-in style) | The dimension, in that style |
 //! | `dimension.override` | `dimension`, and any of `text`, `prefix`, `suffix` (each left out or null: none) | The dimension's overrides of its shown text, all three as given; the true value is still worked out and listed |
 //! | `dimension.delete` | `dimension` | Its pointer goes |

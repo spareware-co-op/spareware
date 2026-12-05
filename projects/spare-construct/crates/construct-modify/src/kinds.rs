@@ -790,7 +790,7 @@ pub fn follower(
 /// whatever the motion was: a wall turned by 30 degrees and then by 60 more runs along y again, and
 /// what it hosts must say so (a quarter turn is handled by [`follower`]; this is every other way to
 /// land on an axis). A host at an angle leaves the record as it is: what is seated at an angle
-/// runs along its wall whatever axis it names. `host_after` is [`host_direction`] of the moved host.
+/// runs along its wall whatever axis it names. `host_after` is `host_direction` of the moved host.
 /// `None` when nothing changes.
 ///
 /// # Errors

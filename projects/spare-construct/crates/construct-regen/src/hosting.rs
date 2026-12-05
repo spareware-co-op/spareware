@@ -29,15 +29,15 @@
 //! note `projects/spare-construct/notes/CON-A4-F3-P1-hosting.md`.
 //!
 //! Depends on construct-model (records), construct-params (lengths and their stored text),
-//! construct-families (a [`Seat`]) and this crate's builders' face names ([`crate::face_names`]).
-//! A layered wall (`wall.layered`, job 4.1) hosts as the box does: along its line from its start,
-//! the way it runs, flush with the side its element is on, each to the nearest millimetre where a
-//! layer face is not on one ([`crate::wall_plan`]). A plain opening through a wall
-//! (construct-openings' `opening.wall`, job 4.2) is hosted as a door is, as thick as its wall. A
-//! floor opening (`opening.floor`) is hosted in its floor's plan ([`Hosting::InPlan`]): a face
-//! reference to the floor's top and no offsets, its outline in the floor's own frame, so it sits
-//! where its floor does. Interim: only a wall hosts on a face, only on its two sides, and a box
-//! door sits flush with its side.
+//! construct-families (a [`Seat`](construct_families::evaluate::Seat)) and this crate's builders'
+//! face names ([`crate::face_names`]). A layered wall (`wall.layered`, job 4.1) hosts as the box
+//! does: along its line from its start, the way it runs, flush with the side its element is on,
+//! each to the nearest millimetre where a layer face is not on one ([`crate::wall_plan`]). A plain
+//! opening through a wall (construct-openings' `opening.wall`, job 4.2) is hosted as a door is, as
+//! thick as its wall. A floor opening (`opening.floor`) is hosted in its floor's plan
+//! ([`Hosting::InPlan`]): a face reference to the floor's top and no offsets, its outline in the
+//! floor's own frame, so it sits where its floor does. Interim: only a wall hosts on a face, only
+//! on its two sides, and a box door sits flush with its side.
 //!
 //! A curtain wall embedded in a wall (construct-curtain's embedded recipe, job 14.1) is hosted as
 //! a plain opening is, on a side of a layered wall along x or y, `along` its line from its start to
@@ -69,20 +69,21 @@
 //! worked out exactly (a door's box from the side it is flush with, a plain opening through the
 //! wall's thickness, a family's origin on the centre plane). A frame point lands in plan at
 //! `start + (a * d + s * d') / |d|`, `d` the line's direction and `d'` it turned a quarter to the
-//! left, each coordinate rounded once to the nearest grid step (construct-families' [`Seat`]): the
-//! same one rounding the wall's own layer faces take ([`crate::wall_plan`]). [`seat`] hands the
-//! builder each such element with its seat ([`SEAT_ARG`], derived and never stored): the wall's
-//! start from the element's placement, the way its own x runs (the wall's direction, or its
-//! opposite for a family facing the line's right) and its origin in that frame; its placement is
-//! the nearest whole millimetre to its origin, a reference for its record and its bounds only. Its
-//! own shape and the opening its wall cuts for it are both worked out from that one frame, every
-//! corner the nearest grid step to its true place (within half a step, 78.125 nm, on each axis),
-//! so the door stands in its hole as the grid allows, never a millimetre apart. A wall along x or
-//! y hosts as it always has, byte for byte; no seat is written for it.
-//! A family whose recipe is hosted on a face (a wall cabinet, a basin: [`families::sits_on_face`])
-//! is seated on that side's face instead: its origin on the face, so its back is against the wall
-//! and its `+y` out into the room, and the wall cuts nothing for it. A family that is hosted on
-//! nothing is not seated here: it stands where its own record puts it ([`crate::families`]).
+//! left, each coordinate rounded once to the nearest grid step (construct-families'
+//! [`Seat`](construct_families::evaluate::Seat)): the same one rounding the wall's own layer faces
+//! take ([`crate::wall_plan`]). [`seat`] hands the builder each such element with its seat
+//! ([`SEAT_ARG`], derived and never stored): the wall's start from the element's placement, the way
+//! its own x runs (the wall's direction, or its opposite for a family facing the line's right) and
+//! its origin in that frame; its placement is the nearest whole millimetre to its origin, a
+//! reference for its record and its bounds only. Its own shape and the opening its wall cuts for it
+//! are both worked out from that one frame, every corner the nearest grid step to its true place
+//! (within half a step, 78.125 nm, on each axis), so the door stands in its hole as the grid
+//! allows, never a millimetre apart. A wall along x or y hosts as it always has, byte for byte; no
+//! seat is written for it. A family whose recipe is hosted on a face (a wall cabinet, a basin:
+//! [`families::sits_on_face`]) is seated on that side's face instead: its origin on the face, so
+//! its back is against the wall and its `+y` out into the room, and the wall cuts nothing for it. A
+//! family that is hosted on nothing is not seated here: it stands where its own record puts it
+//! ([`crate::families`]).
 //!
 //! **A family on a floor or a ceiling** (piece A146, job 14.17; [`Hosting::AtPoint`]). A family
 //! whose recipe is hosted on a floor (a floor waste) sits on the top face of a floor, and one

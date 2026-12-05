@@ -307,7 +307,7 @@ fn coord_max() -> Result<u128, GenError> {
 ///
 /// # Errors
 ///
-/// [`GenError::Generator`] if the walk does not end within [`MAX_STEPS`] steps, a name is not
+/// [`GenError::Generator`] if the walk does not end within `MAX_STEPS` steps, a name is not
 /// `Q<rung>`, or a step is not exactly 25 times finer than the one above.
 pub fn steps() -> Result<Vec<(String, GridStep)>, GenError> {
     let mut coarsest = GridStep::Q0;
