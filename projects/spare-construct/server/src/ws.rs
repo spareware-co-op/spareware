@@ -32,7 +32,7 @@ pub async fn upgrade(
 ) -> Result<Response, ApiError> {
     // A browser always sends Origin, so this stops another website opening a socket as its visitor.
     let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok());
-    if origin.is_some_and(|o| o != app.settings.public_url) {
+    if origin.is_some_and(|o| o != app.settings.public_url()) {
         return Err(ApiError(Refusal::Refused("Wrong site.".to_owned())));
     }
     let project = id(&project)?;

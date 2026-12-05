@@ -16,6 +16,7 @@ use kit_store_tikv::Files;
 use kit_sync::{Clock, Orderers, SystemClock, verify_log};
 use spare_server::directory::DirectoryCommands;
 use spare_server::http::{self, App, Shared};
+use spare_server::local_accounts::{self, AccountAction};
 use spare_server::report::Reports;
 use spare_server::service::{Access, Service};
 use spare_server::settings::Settings;
@@ -65,6 +66,12 @@ enum Command {
         #[command(subcommand)]
         action: ReportAction,
     },
+    /// The accounts this server keeps itself, with the `sign_in` setting at `password`: add one,
+    /// set a password, set a role, turn one off, list them. Makes the first administrator.
+    Account {
+        #[command(subcommand)]
+        action: AccountAction,
+    },
 }
 
 #[derive(Subcommand)]
@@ -108,7 +115,7 @@ fn build(
         issuer: settings.oidc_issuer.clone(),
         client_id: settings.oidc_client_id.clone(),
         client_secret: settings.oidc_client_secret.clone(),
-        public_url: settings.public_url.clone(),
+        public_url: settings.public_url().to_owned(),
     };
     let accounts = Accounts::new(kv.clone(), clock.clone(), sign_in, directory);
     let commands = ProjectCommands::new(
@@ -153,9 +160,7 @@ async fn serve(app: Shared, kv: Store) -> Result<(), String> {
     // in the background and a project at a time: a big store, a busy project or a damaged row
     // never delays or stops the server, and a project that lacks one answers that on its own route.
     app.service.keep_display_indexes();
-    axum::serve(listener, http::routes(app))
-        .await
-        .map_err(plain)
+    http::serve(listener, app).await.map_err(plain)
 }
 
 /// Checks the directory's log and every project's, and rebuilds every shape to compare it.
@@ -237,6 +242,10 @@ async fn run(cli: Cli) -> Result<(), String> {
         Command::Report { action } => {
             let app = build(settings, kv, files, geometry).map_err(plain)?;
             report(&app.service.reports, action).await
+        }
+        Command::Account { action } => {
+            let app = build(settings, kv, files, geometry).map_err(plain)?;
+            local_accounts::command(&app, action, local_accounts::password_from_stdin).await
         }
     }
 }
