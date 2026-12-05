@@ -3,101 +3,106 @@
 //! whole angle units (1/9,000,000 of a degree). Reading is strict: a field this does not know is
 //! refused, not passed over.
 //!
-//! - [`kinds_json`]: `{"kinds": [{"id", "name", "keys", "glyph"}], "increments": {"lengths": [..],
-//!   "angles": [..]}, "min_pixels": n}`: what the settings dialog lists and the glyphs drawn; the
+//! - [`kinds_json`]: `{"kinds": [{"id", "name", "keys", "rank", "glyph"}], "reserved_keys": [..],
+//!   "increments": {"lengths": [..], "angles": [..]}, "min_pixels": n}`: what the settings dialog
+//!   lists and the glyphs drawn, in the order of the kinds' ranks; the keys no kind may take; the
 //!   default ladders.
-//! - [`find_json`]: `{"items": [{"of": "element" | "grid" | "level" | "reference-plane", "shape":
-//!   {"point": [x, y]} | {"segment": [[x, y], [x, y]]} | {"arc": {"centre", "radius", "start",
-//!   "end"}} | {"circle": {"centre", "radius"}}}], "pointer": [x, y], "reach": n, "from": [x, y]
-//!   (optional), "tracks": [{"through": [x, y], "direction": [dx, dy]}] (optional), "kinds":
-//!   [ids]}` gives `{"snaps": [{"kind", "name", "point": [x, y], "class": "point" | "along",
-//!   "items": [..], "tracks": [..]}]}`, best first. [`scene_json`] and [`ask_json`] split the same
-//!   question in two, so a view's items are read once and asked many times.
-//! - [`increment_json`]: `{"from": [x, y] (optional), "pointer": [x, y], "pixel": n, "increments":
-//!   {"lengths", "angles"} (optional)}` gives `{"point": [x, y] | null, "length": n, "angle": n}`:
-//!   the increments chosen at this zoom and where the pointer goes by them (on the grid of the
-//!   length increment when there is no point to draw from).
+//! - [`find_json`]: `{"items": [item], "pointer": [x, y], "reach": n, "from": [x, y], "first":
+//!   [x, y], "tracks": [track], "paused": [..], "hovered": "element", "turn": n, "increment": n,
+//!   "links_off": [..], "kinds": [ids]}` (all but the items, the pointer, the reach and the kinds
+//!   optional) gives `{"snaps": [{"kind", "name", "also": [ids], "point": [x, y], "class": "point"
+//!   | "along", "items": [..], "tracks": [..], "links": [..], "hovered": bool}]}`, best first. An
+//!   item is `{"of": "element" | "grid" | "level" | "reference-plane" | a pack's own, "shape":
+//!   {"<shape>": ...}, "element": "id" (optional), "link": {"id", "turn", "by": [x, y]}
+//!   (optional)}`, each shape read by its own file under `shapes/` (`{"point": [x, y]}`,
+//!   `{"segment": [[x, y], [x, y]]}`, `{"line": {"through", "direction"}}`, `{"arc": {"centre",
+//!   "radius", "start", "end", "sweep", "frame"}}`, `{"circle": {"centre", "radius", "frame"}}`);
+//!   a track is `{"through": [x, y], "direction": [dx, dy]}` or `{"through": [x, y], "turn": n}`.
+//!   [`scene_json`] and [`ask_json`] split the same question in two, so a view's items are read
+//!   once and asked many times.
+//! - [`increment_json`]: `{"from": [x, y], "before": [x, y], "turn": n, "pointer": [x, y],
+//!   "pixel": n, "increments": {"lengths", "angles"}}` (the point drawn from, the one before it,
+//!   the view's turn and the ladders optional) gives `{"point": [x, y] | null, "length": n,
+//!   "angle": n}`: the increments chosen at this zoom and where the pointer goes by them, angles
+//!   stepped from the view's x axis and from the last segment (`before` to `from`); the pointer
+//!   itself when there is no point to draw from.
 //!
 //! A question that cannot be answered gives `{"failed": {"code", "message"}}`: the code of the
-//! [`SnapError`], or `BadQuestion` for JSON that is not a question.
+//! [`SnapError`] (`BadQuestion` for JSON that is not a question).
 
 use crate::find::{Ask, Scene};
-use crate::increments::{Increments, MIN_PIXELS};
-use crate::item::{Item, Of, Shape, Track};
-use crate::kind::Stroke;
-use crate::kinds::KINDS;
+use crate::increments::{Increments, MIN_PIXELS, direction};
+use crate::item::{Item, Link, Of, Track};
+use crate::kind::{Kinds, RESERVED_KEYS, Stroke};
+use crate::shape::point;
+use crate::shapes::SHAPES;
 use crate::{Class, SnapError};
 use construct_grids::Point;
 use construct_params::{Angle, Length};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
-
-fn point(at: [i64; 2]) -> Point {
-    let [x, y] = at;
-    Point::new(Length::from_steps(x), Length::from_steps(y))
-}
+use serde_json::{Value, json};
 
 fn steps(at: Point) -> [i64; 2] {
     [at.x.steps(), at.y.steps()]
 }
 
-fn failed(code: &str, message: &str) -> String {
-    json!({ "failed": { "code": code, "message": message } }).to_string()
+fn refused(error: &SnapError) -> String {
+    json!({ "failed": { "code": error.code(), "message": error.to_string() } }).to_string()
 }
 
-fn refused(error: &SnapError) -> String {
-    failed(error.code(), &error.to_string())
+fn bad(error: &serde_json::Error) -> SnapError {
+    SnapError::BadQuestion(error.to_string())
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "lowercase")]
-enum ShapeJson {
-    Point([i64; 2]),
-    Segment([[i64; 2]; 2]),
-    Arc {
-        centre: [i64; 2],
-        radius: i64,
-        start: [i64; 2],
-        end: [i64; 2],
-    },
-    Circle {
-        centre: [i64; 2],
-        radius: i64,
-    },
+#[serde(deny_unknown_fields)]
+struct LinkJson {
+    id: String,
+    #[serde(default)]
+    turn: i64,
+    by: [i64; 2],
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ItemJson {
     of: Of,
-    shape: ShapeJson,
+    shape: Value,
+    #[serde(default)]
+    element: Option<String>,
+    #[serde(default)]
+    link: Option<LinkJson>,
 }
 
 impl ItemJson {
     fn item(self) -> Result<Item, SnapError> {
-        let shape = match self.shape {
-            ShapeJson::Point(at) => Shape::Point(point(at)),
-            ShapeJson::Segment([from, to]) => Shape::Segment {
-                from: point(from),
-                to: point(to),
-            },
-            ShapeJson::Arc {
-                centre,
-                radius,
-                start,
-                end,
-            } => Shape::Arc {
-                centre: point(centre),
-                radius: Length::from_steps(radius),
-                start: point(start),
-                end: point(end),
-            },
-            ShapeJson::Circle { centre, radius } => Shape::Circle {
-                centre: point(centre),
-                radius: Length::from_steps(radius),
-            },
+        let Value::Object(map) = self.shape else {
+            return Err(SnapError::BadQuestion(
+                "a shape is an object with one field, its name".to_owned(),
+            ));
         };
-        Item::new(self.of, shape)
+        let mut fields = map.into_iter();
+        let (Some((name, value)), None) = (fields.next(), fields.next()) else {
+            return Err(SnapError::BadQuestion(
+                "a shape is an object with one field, its name".to_owned(),
+            ));
+        };
+        let reader = SHAPES
+            .iter()
+            .find(|reader| reader.name == name)
+            .ok_or_else(|| SnapError::BadQuestion(format!("there is no shape called {name:?}")))?;
+        let mut item = Item::shared(self.of, (reader.read)(value)?);
+        if let Some(element) = self.element {
+            item = item.of_element(element);
+        }
+        if let Some(link) = self.link {
+            item = item.in_link(&Link {
+                id: link.id,
+                turn: Angle::from_units(link.turn),
+                by: point(link.by),
+            })?;
+        }
+        Ok(item)
     }
 }
 
@@ -105,7 +110,22 @@ impl ItemJson {
 #[serde(deny_unknown_fields)]
 struct TrackJson {
     through: [i64; 2],
-    direction: [i64; 2],
+    #[serde(default)]
+    direction: Option<[i64; 2]>,
+    #[serde(default)]
+    turn: Option<i64>,
+}
+
+impl TrackJson {
+    fn track(self) -> Result<Track, SnapError> {
+        match (self.direction, self.turn) {
+            (Some(direction), None) => Track::new(point(self.through), direction),
+            (None, Some(turn)) => Track::at(point(self.through), Angle::from_units(turn)),
+            _ => Err(SnapError::BadQuestion(
+                "a track has a direction or a turn, not both and not neither".to_owned(),
+            )),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -116,7 +136,19 @@ struct AskJson {
     #[serde(default)]
     from: Option<[i64; 2]>,
     #[serde(default)]
+    first: Option<[i64; 2]>,
+    #[serde(default)]
     tracks: Vec<TrackJson>,
+    #[serde(default)]
+    paused: Vec<usize>,
+    #[serde(default)]
+    hovered: Option<String>,
+    #[serde(default)]
+    turn: i64,
+    #[serde(default)]
+    increment: Option<i64>,
+    #[serde(default)]
+    links_off: Vec<String>,
     kinds: Vec<String>,
 }
 
@@ -125,39 +157,35 @@ impl AskJson {
         let tracks = self
             .tracks
             .into_iter()
-            .map(|track| Track::new(point(track.through), track.direction))
+            .map(TrackJson::track)
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Ask {
             pointer: point(self.pointer),
             reach: Length::from_steps(self.reach),
             from: self.from.map(point),
+            first: self.first.map(point),
             tracks,
+            paused: self.paused,
+            hovered: self.hovered,
+            turn: Angle::from_units(self.turn),
+            increment: self.increment.map(Length::from_steps),
+            links_off: self.links_off,
             kinds: self.kinds,
         })
     }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FindJson {
-    items: Vec<ItemJson>,
-    pointer: [i64; 2],
-    reach: i64,
-    #[serde(default)]
-    from: Option<[i64; 2]>,
-    #[serde(default)]
-    tracks: Vec<TrackJson>,
-    kinds: Vec<String>,
 }
 
 #[derive(Serialize)]
 struct SnapJson<'a> {
     kind: &'a str,
     name: &'a str,
+    also: &'a [&'a str],
     point: [i64; 2],
     class: Class,
     items: &'a [usize],
     tracks: &'a [usize],
+    links: &'a [String],
+    hovered: bool,
 }
 
 fn answer(scene: &Scene, ask: &Ask) -> String {
@@ -168,10 +196,13 @@ fn answer(scene: &Scene, ask: &Ask) -> String {
                 .map(|snap| SnapJson {
                     kind: snap.kind,
                     name: snap.name,
+                    also: &snap.also,
                     point: steps(snap.point),
                     class: snap.class,
                     items: &snap.items,
                     tracks: &snap.tracks,
+                    links: &snap.links,
+                    hovered: snap.hovered,
                 })
                 .collect();
             json!({ "snaps": snaps }).to_string()
@@ -200,19 +231,23 @@ pub fn scene_json(text: &str) -> Result<Scene, String> {
     struct ItemsJson {
         items: Vec<ItemJson>,
     }
-    let read: ItemsJson =
-        serde_json::from_str(text).map_err(|e| failed("BadQuestion", &e.to_string()))?;
+    let read: ItemsJson = serde_json::from_str(text).map_err(|e| refused(&bad(&e)))?;
     items(read.items).map_err(|e| refused(&e))
+}
+
+fn ask_of(value: Value) -> Result<Ask, SnapError> {
+    serde_json::from_value::<AskJson>(value)
+        .map_err(|e| bad(&e))?
+        .ask()
 }
 
 /// The snaps of a scene for a question without its items (the module's header).
 #[must_use]
 pub fn ask_json(scene: &Scene, text: &str) -> String {
-    let read: AskJson = match serde_json::from_str(text) {
-        Ok(read) => read,
-        Err(e) => return failed("BadQuestion", &e.to_string()),
-    };
-    match read.ask() {
+    let asked = serde_json::from_str::<Value>(text)
+        .map_err(|e| bad(&e))
+        .and_then(ask_of);
+    match asked {
         Ok(ask) => answer(scene, &ask),
         Err(error) => refused(&error),
     }
@@ -221,23 +256,21 @@ pub fn ask_json(scene: &Scene, text: &str) -> String {
 /// The snaps for a question with its items (the module's header).
 #[must_use]
 pub fn find_json(text: &str) -> String {
-    let read: FindJson = match serde_json::from_str(text) {
-        Ok(read) => read,
-        Err(e) => return failed("BadQuestion", &e.to_string()),
-    };
-    let scene = match items(read.items) {
-        Ok(scene) => scene,
-        Err(error) => return refused(&error),
-    };
-    let ask = AskJson {
-        pointer: read.pointer,
-        reach: read.reach,
-        from: read.from,
-        tracks: read.tracks,
-        kinds: read.kinds,
-    };
-    match ask.ask() {
-        Ok(ask) => answer(&scene, &ask),
+    let found = serde_json::from_str::<Value>(text)
+        .map_err(|e| bad(&e))
+        .and_then(|value| {
+            let Value::Object(mut fields) = value else {
+                return Err(SnapError::BadQuestion("a question is an object".to_owned()));
+            };
+            let list = fields
+                .remove("items")
+                .ok_or_else(|| SnapError::BadQuestion("missing field `items`".to_owned()))?;
+            let list: Vec<ItemJson> = serde_json::from_value(list).map_err(|e| bad(&e))?;
+            let scene = items(list)?;
+            Ok((scene, ask_of(Value::Object(fields))?))
+        });
+    match found {
+        Ok((scene, ask)) => answer(&scene, &ask),
         Err(error) => refused(&error),
     }
 }
@@ -270,23 +303,28 @@ struct KindJson {
     id: &'static str,
     name: &'static str,
     keys: &'static str,
+    rank: u16,
     glyph: &'static [Stroke],
 }
 
-/// Every kind of snap and the default ladders of increments (the module's header).
+/// Every kind of snap built in, in the order of their ranks, the keys no kind may take, and the
+/// default ladders of increments (the module's header).
 #[must_use]
 pub fn kinds_json() -> String {
-    let kinds: Vec<KindJson> = KINDS
+    let kinds: Vec<KindJson> = Kinds::built_in()
+        .list()
         .iter()
         .map(|kind| KindJson {
             id: kind.id,
             name: kind.name,
             keys: kind.keys,
+            rank: kind.rank,
             glyph: kind.glyph,
         })
         .collect();
     json!({
         "kinds": kinds,
+        "reserved_keys": RESERVED_KEYS,
         "increments": LaddersJson::of(&Increments::default()),
         "min_pixels": MIN_PIXELS,
     })
@@ -298,6 +336,10 @@ pub fn kinds_json() -> String {
 struct IncrementJson {
     #[serde(default)]
     from: Option<[i64; 2]>,
+    #[serde(default)]
+    before: Option<[i64; 2]>,
+    #[serde(default)]
+    turn: i64,
     pointer: [i64; 2],
     pixel: i64,
     #[serde(default)]
@@ -309,10 +351,17 @@ fn increment(read: IncrementJson) -> Result<String, SnapError> {
         Some(ladders) => ladders.increments()?,
         None => Increments::default(),
     };
+    let mut bases = vec![Angle::from_units(read.turn)];
+    if let (Some(before), Some(from)) = (read.before, read.from)
+        && let Some(last) = direction(point(before), point(from))?
+    {
+        bases.push(last);
+    }
     let stepped = ladders.step(
         read.from.map(point),
         point(read.pointer),
         Length::from_steps(read.pixel),
+        &bases,
     )?;
     Ok(json!({
         "point": stepped.point.map(steps),
@@ -327,6 +376,6 @@ fn increment(read: IncrementJson) -> Result<String, SnapError> {
 pub fn increment_json(text: &str) -> String {
     match serde_json::from_str::<IncrementJson>(text) {
         Ok(read) => increment(read).unwrap_or_else(|e| refused(&e)),
-        Err(e) => failed("BadQuestion", &e.to_string()),
+        Err(e) => refused(&bad(&e)),
     }
 }

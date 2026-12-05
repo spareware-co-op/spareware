@@ -48,7 +48,7 @@ fn a_crossing_off_the_grid_is_its_nearest_step_a_half_rounding_up() {
     // y = x / 3 meets x = 1 at y = 1/3 -> 0; x = 2 at y = 2/3 -> 1. Lines in steps.
     let slope = wall(st(0, 0), st(30, 10));
     assert_eq!(
-        crossings(vec![slope, wall(st(1, -5), st(1, 5))], st(1, 0), 10),
+        crossings(vec![slope.clone(), wall(st(1, -5), st(1, 5))], st(1, 0), 10),
         vec![[1, 0]]
     );
     assert_eq!(
@@ -58,7 +58,7 @@ fn a_crossing_off_the_grid_is_its_nearest_step_a_half_rounding_up() {
     // y = x / 2 meets x = 3 at y = 1.5 -> 2, and x = -3 at y = -1.5 -> -1.
     let half = wall(st(-30, -15), st(30, 15));
     assert_eq!(
-        crossings(vec![half, wall(st(3, -5), st(3, 5))], st(3, 2), 10),
+        crossings(vec![half.clone(), wall(st(3, -5), st(3, 5))], st(3, 2), 10),
         vec![[3, 2]]
     );
     assert_eq!(
@@ -98,7 +98,7 @@ fn parallel_and_overlapping_segments_cross_nowhere() {
 fn a_wall_crosses_a_grid_line() {
     let items = vec![
         wall(mm(0, 0), mm(6000, 0)),
-        segment(Of::Grid, mm(3000, -2000), mm(3000, 2000)),
+        segment(Of::GRID, mm(3000, -2000), mm(3000, 2000)),
     ];
     assert_eq!(
         crossings(items, mm(3010, 10), 50 * MM),
@@ -111,26 +111,26 @@ fn a_segment_meets_a_circle_twice_and_touches_it_once() {
     let r = 5 * MM;
     // Through the centre: (-r, 0) and (r, 0), exact.
     let across = vec![
-        circle(Of::Element, st(0, 0), r),
+        circle(Of::ELEMENT, st(0, 0), r),
         wall(st(-2 * r, 0), st(2 * r, 0)),
     ];
     assert_eq!(crossings(across, st(0, 0), 2 * r), vec![[-r, 0], [r, 0]]);
     // Touching the top: one point.
     let touch = vec![
-        circle(Of::Element, st(0, 0), r),
+        circle(Of::ELEMENT, st(0, 0), r),
         wall(st(-2 * r, r), st(2 * r, r)),
     ];
     assert_eq!(crossings(touch, st(0, r), r), vec![[0, r]]);
     // Above the circle: none.
     let above = vec![
-        circle(Of::Element, st(0, 0), r),
+        circle(Of::ELEMENT, st(0, 0), r),
         wall(st(-2 * r, r + 1), st(2 * r, r + 1)),
     ];
     assert_eq!(crossings(above, st(0, r), r), common::NO_POINTS);
     // A line at y = 1 m through a circle of radius 2 m: x = +- sqrt(3) m, irrational.
     let r = 2000 * MM;
     let chord = vec![
-        circle(Of::Element, st(0, 0), r),
+        circle(Of::ELEMENT, st(0, 0), r),
         wall(st(-r, 1000 * MM), st(r, 1000 * MM)),
     ];
     let got = crossings(chord, st(0, 1000 * MM), r);
@@ -144,7 +144,7 @@ fn a_segment_meets_a_circle_twice_and_touches_it_once() {
 fn a_segment_that_stops_inside_a_circle_meets_it_once() {
     let r = 1000 * MM;
     let items = vec![
-        circle(Of::Element, st(0, 0), r),
+        circle(Of::ELEMENT, st(0, 0), r),
         wall(st(0, 0), st(2 * r, 0)),
     ];
     assert_eq!(crossings(items, st(r, 0), r), vec![[r, 0]]);
@@ -155,7 +155,7 @@ fn a_segment_meets_only_the_part_of_a_circle_an_arc_keeps() {
     let r = 1000 * MM;
     // The upper half arc, crossed by a vertical line at x = 0: only the top.
     let items = vec![
-        arc(Of::Element, st(0, 0), r, st(r, 0), st(-r, 0)),
+        arc(Of::ELEMENT, st(0, 0), r, st(r, 0), st(-r, 0)),
         wall(st(0, -2 * r), st(0, 2 * r)),
     ];
     assert_eq!(crossings(items, st(0, 0), 2 * r), vec![[0, r]]);
@@ -166,8 +166,8 @@ fn two_circles_meet_twice_touch_once_or_not_at_all() {
     let r = 5 * MM;
     // Centres 6 mm apart, radius 5 mm: meet at x = 3 mm, y = +- 4 mm.
     let two = vec![
-        circle(Of::Element, mm(0, 0), r),
-        circle(Of::Element, mm(6, 0), r),
+        circle(Of::ELEMENT, mm(0, 0), r),
+        circle(Of::ELEMENT, mm(6, 0), r),
     ];
     assert_eq!(
         crossings(two, mm(3, 0), 5 * MM),
@@ -175,24 +175,24 @@ fn two_circles_meet_twice_touch_once_or_not_at_all() {
     );
     // Centres 10 mm apart: touch at (5, 0).
     let touch = vec![
-        circle(Of::Element, mm(0, 0), r),
-        circle(Of::Element, mm(10, 0), r),
+        circle(Of::ELEMENT, mm(0, 0), r),
+        circle(Of::ELEMENT, mm(10, 0), r),
     ];
     assert_eq!(crossings(touch, mm(5, 0), 5 * MM), vec![[5 * MM, 0]]);
     // Apart, one inside the other, and one centre: none.
     let apart = vec![
-        circle(Of::Element, mm(0, 0), r),
-        circle(Of::Element, mm(11, 0), r),
+        circle(Of::ELEMENT, mm(0, 0), r),
+        circle(Of::ELEMENT, mm(11, 0), r),
     ];
     assert_eq!(crossings(apart, mm(5, 0), 10 * MM), common::NO_POINTS);
     let inside = vec![
-        circle(Of::Element, mm(0, 0), r),
-        circle(Of::Element, mm(1, 0), MM),
+        circle(Of::ELEMENT, mm(0, 0), r),
+        circle(Of::ELEMENT, mm(1, 0), MM),
     ];
     assert_eq!(crossings(inside, mm(0, 0), 10 * MM), common::NO_POINTS);
     let one_centre = vec![
-        circle(Of::Element, mm(0, 0), r),
-        circle(Of::Element, mm(0, 0), 2 * MM),
+        circle(Of::ELEMENT, mm(0, 0), r),
+        circle(Of::ELEMENT, mm(0, 0), 2 * MM),
     ];
     assert_eq!(crossings(one_centre, mm(0, 0), 10 * MM), common::NO_POINTS);
 }
@@ -201,8 +201,8 @@ fn two_circles_meet_twice_touch_once_or_not_at_all() {
 fn an_arc_meets_a_circle_only_where_the_arc_is() {
     let r = 5 * MM;
     let items = vec![
-        arc(Of::Element, mm(0, 0), r, mm(5, 0), mm(-5, 0)),
-        circle(Of::Element, mm(6, 0), r),
+        arc(Of::ELEMENT, mm(0, 0), r, mm(5, 0), mm(-5, 0)),
+        circle(Of::ELEMENT, mm(6, 0), r),
     ];
     assert_eq!(crossings(items, mm(3, 0), 5 * MM), vec![[3 * MM, 4 * MM]]);
 }
@@ -242,7 +242,7 @@ fn generated_crossings_are_the_nearest_steps_to_the_true_ones() {
         }
         let centre = p(&mut g);
         let r = 1 + g.next(span);
-        let items = vec![wall(a, b), wall(c, d), circle(Of::Element, centre, r)];
+        let items = vec![wall(a, b), wall(c, d), circle(Of::ELEMENT, centre, r)];
         let [ax, ay] = xy(a).map(|v| v as f64);
         let [bx, by] = xy(b).map(|v| v as f64);
         let [cx, cy] = xy(c).map(|v| v as f64);
@@ -303,8 +303,8 @@ fn generated_circles_cross_at_the_nearest_steps_to_the_true_points() {
             continue;
         }
         let items = vec![
-            circle(Of::Element, st(c1[0], c1[1]), r1),
-            circle(Of::Element, st(c2[0], c2[1]), r2),
+            circle(Of::ELEMENT, st(c1[0], c1[1]), r1),
+            circle(Of::ELEMENT, st(c2[0], c2[1]), r2),
         ];
         let [x1, y1] = c1.map(|v| v as f64);
         let [x2, y2] = c2.map(|v| v as f64);

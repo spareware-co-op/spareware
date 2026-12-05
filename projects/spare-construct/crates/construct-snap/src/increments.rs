@@ -2,19 +2,23 @@
 //!
 //! While a person draws from a point, the pointer is moved to the nearest whole number of a length
 //! increment from that point, in the nearest whole number of an angle increment of direction
-//! ([`incremented`]); before the first point, each coordinate goes to the nearest whole number of
-//! the length increment ([`on_grid`]). The increments come from ladders ([`Increments`]) by zoom:
-//! the finest length whose size on screen is at least [`MIN_PIXELS`] pixels, and the finest angle
-//! whose arc at the pointer's distance is; zoomed in, the steps are finer.
+//! measured from each of the directions angles step from (the view's x axis, and the last
+//! segment drawn): the one nearest the pointer's own direction ([`incremented`]). The first point
+//! of a drawing is free: it goes where the pointer is. The increments come from ladders
+//! ([`Increments`]) by zoom: the finest length whose size on screen is at least [`MIN_PIXELS`]
+//! pixels, and the finest angle whose arc at the pointer's distance is; zoomed in, the steps are
+//! finer. Points along walls and tracking lines step by the same length increment from the last
+//! point (`crate::Look::stepped`).
 //!
 //! **Exact.** A length increment is a whole number of grid steps, and the distance from the point
 //! to the pointer is a square root: its nearest whole number of increments is found exactly
-//! (`crate::exact`). The pointer's direction is worked out by construct-dimensions' `trig` to the
-//! nearest angle unit (1/9,000,000 of a degree), then the nearest whole increment, a half rounding
-//! up; the point at that angle and distance is the nearest grid step to the true one, within the
-//! bound `trig` proves (half a step and 2^-70 of one), and exactly the true point at every whole
-//! quarter turn. Whether an arc is long enough on screen is a comparison of whole numbers in
-//! `trig`'s fixed point. No float, nothing that differs between machines.
+//! (`crate::exact`). The pointer's direction, and the last segment's, are worked out by
+//! construct-dimensions' `trig` to the nearest angle unit (1/9,000,000 of a degree), then the
+//! nearest whole increment from each, a half rounding up; the point at that angle and distance is
+//! the nearest grid step to the true one, within the bound `trig` proves (half a step and 2^-70 of
+//! one), and exactly the true point at every whole quarter turn. Whether an arc is long enough on
+//! screen is a comparison of whole numbers in `trig`'s fixed point. No float, nothing that differs
+//! between machines.
 //!
 //! The ladders are this program's own: lengths of 1, 5, 10, 50, 100, 500, 1,000 and 5,000 mm;
 //! angles of 1, 5, 15, 45 and 90 degrees. A person may set others (the page's settings).
@@ -26,7 +30,7 @@
 
 use crate::SnapError;
 use crate::exact::{self, big};
-use crate::item::steps;
+use crate::shape::steps;
 use construct_dimensions::trig;
 use construct_grids::{LIMIT, Point};
 use construct_params::{Angle, Length};
@@ -191,22 +195,26 @@ pub struct Stepped {
 impl Increments {
     /// Where the pointer goes by the increments at a zoom where a screen pixel is `pixel` long in
     /// the model: with a point drawn from, [`incremented`] by the length and angle increments
-    /// chosen for the pointer's distance from it ([`Increments::length`], [`Increments::angle`]);
-    /// without one, [`on_grid`] by the length increment.
+    /// chosen for the pointer's distance from it ([`Increments::length`], [`Increments::angle`]),
+    /// the angle stepped from each of `bases` (none is the view's x axis); without one, the
+    /// pointer itself, free.
     ///
     /// # Errors
     ///
-    /// As [`Increments::length`], [`on_grid`] and [`incremented`].
+    /// [`SnapError::OutOfRange`] for a point past the kernel's limit; otherwise as
+    /// [`Increments::length`] and [`incremented`].
     pub fn step(
         &self,
         from: Option<Point>,
         pointer: Point,
         pixel: Length,
+        bases: &[Angle],
     ) -> Result<Stepped, SnapError> {
         let length = self.length(pixel)?;
         let Some(from) = from else {
+            steps(pointer)?;
             return Ok(Stepped {
-                point: Some(on_grid(pointer, length)?),
+                point: Some(pointer),
                 length,
                 angle: self.angle(pixel, Length::from_steps(0))?,
             });
@@ -219,7 +227,7 @@ impl Increments {
         let distance = i64::try_from(&floor).map_err(|_| SnapError::OutOfRange)?;
         let angle = self.angle(pixel, Length::from_steps(distance))?;
         Ok(Stepped {
-            point: incremented(from, pointer, length, angle)?,
+            point: incremented(from, pointer, length, angle, bases)?,
             length,
             angle,
         })
@@ -232,33 +240,35 @@ fn nearest_multiple(value: i64, step: i64) -> Option<i64> {
     count.checked_mul(step)
 }
 
-/// The pointer with each coordinate the nearest whole number of `step`, a half rounding up: where
-/// the first point of a drawing lands when no snap is within reach.
+/// How far apart two directions are, either way round, in angle units: both within a turn.
+fn apart(a: i64, b: i64) -> i64 {
+    let d = (a - b).rem_euclid(trig::FULL_TURN);
+    d.min(trig::FULL_TURN - d)
+}
+
+/// The direction of the segment from `before` to `from`, in angle units from the view's x axis,
+/// the nearest unit: a base for [`incremented`], so that angles also step from the last segment
+/// drawn. `None` for two points that are one.
 ///
 /// # Errors
 ///
-/// [`SnapError::OutOfRange`] for a pointer past the kernel's limit or an answer past it;
-/// [`SnapError::Increments`] for a step that is not a usable length increment.
-pub fn on_grid(pointer: Point, step: Length) -> Result<Point, SnapError> {
-    if !usable_length(step) {
-        return Err(SnapError::Increments(
-            "a length is not above zero or is past 171.8 km",
-        ));
-    }
-    let [x, y] = steps(pointer)?;
-    let s = step.steps();
-    let to = |v: i64| nearest_multiple(v, s).map(Length::from_steps);
-    let point = Point::new(
-        to(x).ok_or(SnapError::OutOfRange)?,
-        to(y).ok_or(SnapError::OutOfRange)?,
-    );
-    steps(point)?;
-    Ok(point)
+/// [`SnapError::OutOfRange`] for a point past the kernel's limit.
+pub fn direction(before: Point, from: Point) -> Result<Option<Angle>, SnapError> {
+    let [bx, by] = steps(before)?;
+    let [fx, fy] = steps(from)?;
+    // Both within the limit, so the differences fit.
+    let d = [fx.saturating_sub(bx), fy.saturating_sub(by)];
+    Ok(trig::direction_of(d)
+        .and_then(|theta| trig::units_of(&theta))
+        .map(|units| Angle::from_units(units.rem_euclid(trig::FULL_TURN))))
 }
 
 /// The pointer moved, from the point drawn from, to the nearest whole number of `length` away in
-/// the nearest whole number of `angle` of direction (the module's header); `None` when that is no
-/// distance at all (the pointer within half an increment of the point drawn from).
+/// the nearest whole number of `angle` of direction from one of `bases` (none is the view's x
+/// axis alone): from each base, the nearest whole number of increments to the pointer's
+/// direction, and of those the nearest the pointer's direction (the first base on a tie). `None`
+/// when that is no distance at all (the pointer within half an increment of the point drawn
+/// from).
 ///
 /// # Errors
 ///
@@ -269,6 +279,7 @@ pub fn incremented(
     pointer: Point,
     length: Length,
     angle: Angle,
+    bases: &[Angle],
 ) -> Result<Option<Point>, SnapError> {
     if !usable_length(length) {
         return Err(SnapError::Increments(
@@ -302,9 +313,20 @@ pub fn incremented(
     let distance = i64::try_from(count * inc).map_err(|_| SnapError::OutOfRange)?;
     let direction = trig::direction_of(d).and_then(|theta| trig::units_of(&theta));
     let units = direction.ok_or(SnapError::OutOfRange)?;
-    let turn = nearest_multiple(units, angle.units())
-        .and_then(|whole| whole.checked_rem_euclid(trig::FULL_TURN))
-        .ok_or(SnapError::OutOfRange)?;
+    let x_axis = [Angle::from_units(0)];
+    let bases = if bases.is_empty() { &x_axis[..] } else { bases };
+    let mut best: Option<(i64, i64)> = None;
+    for base in bases {
+        let base = base.units().rem_euclid(trig::FULL_TURN);
+        let turn = nearest_multiple((units - base).rem_euclid(trig::FULL_TURN), angle.units())
+            .map(|whole| (whole + base).rem_euclid(trig::FULL_TURN))
+            .ok_or(SnapError::OutOfRange)?;
+        let off = apart(turn, units);
+        if best.is_none_or(|(least, _)| off < least) {
+            best = Some((off, turn));
+        }
+    }
+    let (_, turn) = best.ok_or(SnapError::OutOfRange)?;
     let [x, y] = trig::point_at(start, distance, turn).ok_or(SnapError::OutOfRange)?;
     let point = Point::new(Length::from_steps(x), Length::from_steps(y));
     steps(point)?;

@@ -1,9 +1,10 @@
-//! The finder: which kinds are asked, what is within reach, how snaps are ranked and merged, and
-//! what is refused.
+//! The finder: which kinds are asked, what is looked at, how snaps are merged a place at a time and
+//! ranked, and what is refused; and the kinds a caller adds.
 
 #![allow(
     clippy::unwrap_used,
     clippy::arithmetic_side_effects,
+    clippy::cast_possible_wrap,
     reason = "test code; the rules are for the crate's own code"
 )]
 
@@ -11,8 +12,63 @@ mod common;
 
 use common::{MM, circle, find, found, mm, segment, st, wall, with_from};
 use construct_grids::LIMIT;
-use construct_params::Length;
-use construct_snap::{Ask, Class, KINDS, Of, Scene, SnapError};
+use construct_params::{Angle, Length};
+use construct_snap::shapes::Dot;
+use construct_snap::{
+    Ask, Class, Exact, Found, Item, KINDS, Kind, Kinds, Link, Look, Of, RESERVED_KEYS, Scene,
+    SnapError, Stroke, Track,
+};
+
+/// A kind of the tests': one point at the pointer on every item the finder looked at.
+fn near_items(look: &Look<'_>, found: &mut Found) {
+    let near: Vec<usize> = look.near().map(|(i, _)| i).collect();
+    found.add(&Exact::at(look.pointer()), Class::Point, &near, &[]);
+}
+
+/// A kind of the tests': for each pair the finder offers for crossings, a point beside the
+/// pointer (a step further along x for each) on the two items.
+fn pairs_of_items(look: &Look<'_>, found: &mut Found) {
+    let [x, y] = look.pointer();
+    for (k, (i, j)) in look.pairs().into_iter().enumerate() {
+        found.add(&Exact::at([x + k as i64, y]), Class::Point, &[i, j], &[]);
+    }
+}
+
+const PROBE: Kind = Kind {
+    id: "probe",
+    name: "Probe",
+    keys: "sj",
+    rank: 1000,
+    glyph: &[Stroke::Line(&[[0, 0], [1, 1]])],
+    find: near_items,
+};
+
+const PAIRS: Kind = Kind {
+    id: "pairs",
+    name: "Pairs",
+    keys: "sv",
+    rank: 1001,
+    glyph: &[Stroke::Line(&[[0, 0], [1, 1]])],
+    find: pairs_of_items,
+};
+
+/// What the probe kind says was looked at for a question at `pointer` within `reach`.
+fn looked_at(items: &[Item], pointer: construct_grids::Point, reach: i64) -> Vec<usize> {
+    let kinds = Kinds::built_in().with(PROBE).unwrap();
+    let ask = common::ask(pointer, reach, &["probe"]);
+    let snaps = Scene::new(items.to_vec()).find_among(&ask, &kinds).unwrap();
+    assert_eq!(snaps.len(), 1);
+    snaps.first().unwrap().items.clone()
+}
+
+/// The pairs the pairs kind is offered for a question at `pointer` within `reach`.
+fn paired(items: &[Item], pointer: construct_grids::Point, reach: i64) -> Vec<Vec<usize>> {
+    let kinds = Kinds::built_in().with(PAIRS).unwrap();
+    let ask = common::ask(pointer, reach, &["pairs"]);
+    let mut snaps = Scene::new(items.to_vec()).find_among(&ask, &kinds).unwrap();
+    snaps.sort_by_key(|s| s.point.x.steps());
+    snaps.into_iter().map(|s| s.items).collect()
+}
 
 #[test]
 fn a_particular_point_wins_over_a_nearer_point_along_a_wall() {
@@ -42,22 +98,33 @@ fn the_nearer_of_two_particular_points_wins() {
 }
 
 #[test]
-fn at_one_place_the_list_s_order_names_it_and_both_items_are_kept() {
-    // Two walls meeting at a corner: the end of each, and their crossing, at the same point.
+fn one_place_is_one_snap_named_by_its_best_kind_with_the_others_listed() {
+    // Two walls meeting at a corner: the end of each, their crossing and the nearest point of
+    // each, all at one place.
     let items = vec![
         wall(mm(0, 0), mm(3000, 0)),
         wall(mm(3000, 0), mm(3000, 3000)),
     ];
     let snaps = find(
+        items.clone(),
+        &common::ask(mm(3000, 0), 50 * MM, &["nearest", "intersection", "end"]),
+    );
+    assert_eq!(found(&snaps), vec![("end", [3000 * MM, 0])]);
+    assert_eq!(snaps[0].also, vec!["intersection", "nearest"]);
+    assert_eq!(snaps[0].items, vec![0, 1]);
+    assert_eq!(snaps[0].class, Class::Point);
+    assert_eq!(snaps[0].name, "Endpoint");
+    // Off the corner, the nearest point of the first wall is a place of its own: Tab steps from
+    // the corner to it.
+    let snaps = find(
         items,
-        &common::ask(mm(2990, 10), 50 * MM, &["intersection", "end"]),
+        &common::ask(mm(2990, 0), 50 * MM, &["nearest", "intersection", "end"]),
     );
     assert_eq!(
         found(&snaps),
-        vec![("end", [3000 * MM, 0]), ("intersection", [3000 * MM, 0])]
+        vec![("end", [3000 * MM, 0]), ("nearest", [2990 * MM, 0])]
     );
-    assert_eq!(snaps[0].items, vec![0, 1]);
-    assert_eq!(snaps[1].items, vec![0, 1]);
+    assert_eq!(snaps[1].also, Vec::<&str>::new());
 }
 
 #[test]
@@ -76,10 +143,29 @@ fn only_the_kinds_asked_for_are_found() {
 
 #[test]
 fn an_item_out_of_reach_is_not_looked_at() {
+    // Two walls 100 mm apart; within 50 mm of the pointer only the first is looked at.
     let items = vec![wall(mm(0, 0), mm(4000, 0)), wall(mm(0, 100), mm(4000, 100))];
-    let snaps = find(items, &common::ask(mm(2000, 10), 50 * MM, &["nearest"]));
-    assert_eq!(found(&snaps), vec![("nearest", [2000 * MM, 0])]);
-    assert_eq!(snaps[0].items, vec![0]);
+    assert_eq!(looked_at(&items, mm(2000, 10), 50 * MM), vec![0]);
+    assert_eq!(looked_at(&items, mm(2000, 90), 50 * MM), vec![1]);
+    assert_eq!(looked_at(&items, mm(2000, 50), 50 * MM), vec![0, 1]);
+    assert_eq!(
+        looked_at(&items, mm(5000, 50), 50 * MM),
+        Vec::<usize>::new()
+    );
+}
+
+#[test]
+fn a_box_just_within_reach_on_each_side_is_looked_at() {
+    // The pointer sits just outside a short wall's box on each side in turn.
+    let items = vec![wall(st(0, 0), st(10, 0))];
+    for pointer in [st(-3, 0), st(13, 0), st(5, -3), st(5, 3)] {
+        assert_eq!(looked_at(&items, pointer, 3), vec![0], "{pointer:?}");
+        assert_eq!(
+            looked_at(&items, pointer, 2),
+            Vec::<usize>::new(),
+            "{pointer:?}"
+        );
+    }
 }
 
 #[test]
@@ -110,55 +196,43 @@ fn the_reach_is_measured_from_the_pointer_to_the_rounded_point() {
 }
 
 #[test]
-fn a_box_just_within_reach_on_each_side_is_looked_at() {
-    // The pointer sits just outside a short wall's box on each side in turn.
-    let items = vec![wall(st(0, 0), st(10, 0))];
-    for (pointer, end) in [
-        (st(-3, 0), [0, 0]),
-        (st(13, 0), [10, 0]),
-        (st(0, -3), [0, 0]),
-        (st(10, 3), [10, 0]),
-    ] {
-        let snaps = find(items.clone(), &common::ask(pointer, 3, &["end"]));
-        assert_eq!(found(&snaps), vec![("end", end)], "{pointer:?}");
-        assert_eq!(
-            find(items.clone(), &common::ask(pointer, 2, &["end"])),
-            common::NO_SNAPS,
-            "{pointer:?}"
-        );
-    }
-}
-
-#[test]
-fn a_crossing_is_found_only_where_both_boxes_meet_the_reach() {
-    // Two long walls crossing at the origin; the pointer near the crossing finds it, a pointer near
-    // only one of them does not look for crossings away from it.
+fn items_are_paired_only_where_both_boxes_meet_the_reach() {
+    // Two long walls crossing at the origin and a third far along the first: near the crossing
+    // the first two are paired; near the third, which shares no box with the second there, only
+    // the first and the third.
     let items = vec![
         wall(mm(-5000, 0), mm(5000, 0)),
         wall(mm(0, -5000), mm(0, 5000)),
+        wall(mm(4000, -100), mm(4000, 100)),
     ];
+    assert_eq!(paired(&items, mm(10, 10), 50 * MM), vec![vec![0, 1]]);
+    assert_eq!(paired(&items, mm(-10, -10), 50 * MM), vec![vec![0, 1]]);
+    assert_eq!(paired(&items, mm(4000, 10), 50 * MM), vec![vec![0, 2]]);
+    // Near the first wall alone, away from both others: no pairs.
+    assert_eq!(
+        paired(&items, mm(2000, 10), 50 * MM),
+        Vec::<Vec<usize>>::new()
+    );
+    // The crossing itself is found where the pairs are.
     let snaps = find(
         items.clone(),
         &common::ask(mm(10, 10), 50 * MM, &["intersection"]),
     );
     assert_eq!(found(&snaps), vec![("intersection", [0, 0])]);
-    let snaps = find(
-        items.clone(),
-        &common::ask(mm(-10, 10), 50 * MM, &["intersection"]),
-    );
-    assert_eq!(found(&snaps), vec![("intersection", [0, 0])]);
-    let snaps = find(
-        items.clone(),
-        &common::ask(mm(10, -10), 50 * MM, &["intersection"]),
-    );
-    assert_eq!(found(&snaps), vec![("intersection", [0, 0])]);
     assert_eq!(
         find(
             items,
-            &common::ask(mm(4000, 10), 50 * MM, &["intersection"])
+            &common::ask(mm(2000, 10), 50 * MM, &["intersection"])
         ),
         common::NO_SNAPS
     );
+}
+
+/// The square of a snap's distance from a pointer.
+fn d2(snap: &construct_snap::Snap, pointer: construct_grids::Point) -> i128 {
+    let dx = i128::from(snap.point.x.steps() - pointer.x.steps());
+    let dy = i128::from(snap.point.y.steps() - pointer.y.steps());
+    dx * dx + dy * dy
 }
 
 #[test]
@@ -166,58 +240,307 @@ fn snaps_by_tab_come_in_one_order_every_time() {
     let items = vec![
         wall(mm(0, 0), mm(1000, 0)),
         wall(mm(1000, 0), mm(1000, 1000)),
-        circle(Of::Element, mm(1000, 0), 100 * MM),
-        segment(Of::Grid, mm(-2000, 20), mm(2000, 20)),
+        circle(Of::ELEMENT, mm(1000, 0), 100 * MM),
+        segment(Of::GRID, mm(-2000, 20), mm(2000, 20)),
     ];
-    let ask = with_from(Ask::new(mm(990, 15), Length::from_mm(150)), mm(500, 500));
+    let pointer = mm(990, 15);
+    let ask = with_from(Ask::new(pointer, Length::from_mm(150)), mm(500, 500));
     let first = Scene::new(items.clone()).find(&ask).unwrap();
     let again = Scene::new(items).find(&ask).unwrap();
     assert_eq!(first, again);
     assert!(first.len() > 5);
-    // Every particular point before every point along a curve, and within a class by distance.
-    let classes: Vec<Class> = first.iter().map(|s| s.class).collect();
-    let mut sorted = classes.clone();
-    sorted.sort();
-    assert_eq!(classes, sorted);
+    // Every particular point before every point along a curve, and within a class by distance:
+    // the order is that of (class, distance), with more than one distance in each class.
+    let keys: Vec<(Class, i128)> = first.iter().map(|s| (s.class, d2(s, pointer))).collect();
+    let mut sorted = keys.clone();
+    sorted.sort_unstable();
+    assert_eq!(keys, sorted);
+    for class in [Class::Point, Class::Along] {
+        let mut distances: Vec<i128> = keys
+            .iter()
+            .filter(|(c, _)| *c == class)
+            .map(|(_, d)| *d)
+            .collect();
+        distances.dedup();
+        assert!(distances.len() > 1, "{class:?}");
+    }
 }
 
 #[test]
-fn every_kind_is_asked_by_default_and_named_once() {
-    let ask = Ask::new(mm(0, 0), Length::from_mm(1));
-    let ids: Vec<&str> = KINDS.iter().map(|k| k.id).collect();
-    assert_eq!(ask.kinds, ids);
+fn the_hovered_element_s_snaps_come_first_within_a_class() {
+    // The pointer is on the first wall near its end; the second wall's end is nearer than the
+    // first's, but the first is hovered.
+    let items = vec![
+        wall(mm(0, 0), mm(1000, 0)).of_element("w1"),
+        wall(mm(997, 6), mm(2000, 6)).of_element("w2"),
+    ];
+    let mut ask = common::ask(mm(995, 2), 50 * MM, &["end", "nearest"]);
+    let snaps = find(items.clone(), &ask);
+    assert_eq!(
+        found(&snaps),
+        vec![
+            ("end", [997 * MM, 6 * MM]),
+            ("end", [1000 * MM, 0]),
+            ("nearest", [995 * MM, 0])
+        ]
+    );
+    assert!(snaps.iter().all(|s| !s.hovered));
+    ask.hovered = Some("w1".to_owned());
+    let snaps = find(items.clone(), &ask);
+    assert_eq!(
+        found(&snaps),
+        vec![
+            ("end", [1000 * MM, 0]),
+            ("end", [997 * MM, 6 * MM]),
+            ("nearest", [995 * MM, 0])
+        ]
+    );
+    assert_eq!(
+        snaps.iter().map(|s| s.hovered).collect::<Vec<_>>(),
+        vec![true, false, true]
+    );
+    // An element no item is part of changes nothing.
+    ask.hovered = Some("w9".to_owned());
+    assert_eq!(find(items, &ask)[0].items, vec![1]);
+}
+
+#[test]
+fn a_link_s_snaps_say_where_they_came_from_and_can_be_switched_off() {
+    let link = Link {
+        id: "site".to_owned(),
+        turn: Angle::from_units(0),
+        by: mm(1000, 0),
+    };
+    let items = vec![
+        wall(mm(0, 0), mm(1000, 0)),
+        wall(mm(0, 0), mm(0, 1000)).in_link(&link).unwrap(),
+    ];
+    let mut ask = common::ask(mm(1000, 0), 50 * MM, &["end"]);
+    let snaps = find(items.clone(), &ask);
+    assert_eq!(found(&snaps), vec![("end", [1000 * MM, 0])]);
+    assert_eq!(snaps[0].items, vec![0, 1]);
+    assert_eq!(snaps[0].links, vec!["site".to_owned()]);
+    ask.links_off = vec!["site".to_owned()];
+    let snaps = find(items.clone(), &ask);
+    assert_eq!(snaps[0].items, vec![0]);
+    assert_eq!(snaps[0].links, Vec::<String>::new());
+    // A link's item paused on is left out too: the line through the last point parallel to the
+    // linked wall is found, then not.
+    let mut ask = with_from(common::ask(mm(10, 600), 50 * MM, &["parallel"]), mm(0, 300));
+    ask.paused = vec![1];
+    let snaps = find(items.clone(), &ask);
+    assert_eq!(found(&snaps), vec![("parallel", [0, 600 * MM])]);
+    assert_eq!(snaps[0].links, vec!["site".to_owned()]);
+    ask.links_off = vec!["site".to_owned()];
+    assert_eq!(find(items, &ask), common::NO_SNAPS);
+}
+
+#[test]
+fn the_kinds_built_in_are_each_usable_and_none_shares_an_id_keys_or_rank() {
+    let kinds = Kinds::built_in();
+    assert!(kinds.check().is_ok());
+    assert_eq!(kinds.list().len(), KINDS.len());
+    let ids: Vec<&str> = kinds.list().iter().map(|k| k.id).collect();
     assert_eq!(
         ids,
         vec![
+            "close",
             "end",
             "middle",
             "centre",
             "quadrant",
             "intersection",
+            "apparent-intersection",
             "perpendicular",
             "tangent",
             "point",
             "tracking",
+            "parallel",
+            "extension",
             "nearest",
             "grid",
             "level",
             "reference-plane"
         ]
     );
-    let mut keys: Vec<&str> = KINDS.iter().map(|k| k.keys).collect();
-    keys.sort_unstable();
-    keys.dedup();
-    assert_eq!(keys.len(), KINDS.len());
+    // The keys architects type for the kinds other programs have, and the program's own for the
+    // rest; none of those kept for switching snaps off.
+    let keys: Vec<(&str, &str)> = kinds.list().iter().map(|k| (k.id, k.keys)).collect();
+    for (id, key) in [
+        ("close", "sz"),
+        ("end", "se"),
+        ("middle", "sm"),
+        ("centre", "sc"),
+        ("quadrant", "sq"),
+        ("intersection", "si"),
+        ("perpendicular", "sp"),
+        ("tangent", "st"),
+        ("point", "sx"),
+        ("nearest", "sn"),
+        ("extension", "sr"),
+    ] {
+        assert!(keys.contains(&(id, key)), "{id} {key}");
+    }
+    assert_eq!(RESERVED_KEYS, &["so", "ss"]);
     assert!(
-        KINDS
+        kinds
+            .list()
             .iter()
-            .all(|k| k.keys.len() == 2 && k.keys.starts_with('s'))
+            .all(|k| !RESERVED_KEYS.contains(&k.keys))
     );
-    let mut names: Vec<&str> = KINDS.iter().map(|k| k.name).collect();
-    names.sort_unstable();
-    names.dedup();
-    assert_eq!(names.len(), KINDS.len());
-    assert!(KINDS.iter().all(|k| !k.glyph.is_empty()));
+    // Asked with every kind on by default, in rank order.
+    assert_eq!(Ask::new(mm(0, 0), Length::from_mm(1)).kinds, ids);
+    let ranks: Vec<u16> = kinds.list().iter().map(|k| k.rank).collect();
+    assert!(ranks.windows(2).all(|w| w[0] < w[1]));
+}
+
+#[test]
+fn a_set_of_kinds_refuses_one_that_shares_an_id_keys_or_rank() {
+    let end = *KINDS.iter().find(|k| k.id == "end").unwrap();
+    let clash = |kind: Kind| Kinds::built_in().with(kind).unwrap_err();
+    for kind in [
+        Kind {
+            keys: "sj",
+            rank: 1,
+            ..end
+        },
+        Kind {
+            id: "corner",
+            rank: 1,
+            ..end
+        },
+        Kind {
+            id: "corner",
+            keys: "sj",
+            ..end
+        },
+    ] {
+        assert_eq!(
+            clash(kind),
+            SnapError::BadKind(format!("{} has the id, keys or rank of end", kind.id))
+        );
+    }
+    for (kind, words) in [
+        (
+            Kind {
+                id: "Corner",
+                ..PROBE
+            },
+            "\"Corner\" is not lower case letters, digits and single dashes",
+        ),
+        (
+            Kind {
+                id: "corner-",
+                ..PROBE
+            },
+            "\"corner-\" is not lower case letters, digits and single dashes",
+        ),
+        (
+            Kind {
+                id: "a--b",
+                ..PROBE
+            },
+            "\"a--b\" is not lower case letters, digits and single dashes",
+        ),
+        (
+            Kind { id: "", ..PROBE },
+            "\"\" is not lower case letters, digits and single dashes",
+        ),
+        (
+            Kind { id: "2d", ..PROBE },
+            "\"2d\" is not lower case letters, digits and single dashes",
+        ),
+        (
+            Kind { id: "a_b", ..PROBE },
+            "\"a_b\" is not lower case letters, digits and single dashes",
+        ),
+        (
+            Kind {
+                keys: "so",
+                ..PROBE
+            },
+            "probe's keys \"so\" are not s and a letter, or are kept for another use",
+        ),
+        (
+            Kind {
+                keys: "ss",
+                ..PROBE
+            },
+            "probe's keys \"ss\" are not s and a letter, or are kept for another use",
+        ),
+        (
+            Kind {
+                keys: "xj",
+                ..PROBE
+            },
+            "probe's keys \"xj\" are not s and a letter, or are kept for another use",
+        ),
+        (
+            Kind { keys: "s", ..PROBE },
+            "probe's keys \"s\" are not s and a letter, or are kept for another use",
+        ),
+        (
+            Kind {
+                keys: "sjk",
+                ..PROBE
+            },
+            "probe's keys \"sjk\" are not s and a letter, or are kept for another use",
+        ),
+        (
+            Kind {
+                keys: "s1",
+                ..PROBE
+            },
+            "probe's keys \"s1\" are not s and a letter, or are kept for another use",
+        ),
+        (Kind { name: " ", ..PROBE }, "probe has no name or no glyph"),
+        (
+            Kind {
+                glyph: &[],
+                ..PROBE
+            },
+            "probe has no name or no glyph",
+        ),
+    ] {
+        assert_eq!(
+            Kinds::built_in().with(kind).unwrap_err(),
+            SnapError::BadKind(words.to_owned())
+        );
+    }
+    // A kind with digits and dashes is fine, and so is a rank between two of the built in.
+    assert!(
+        Kinds::built_in()
+            .with(Kind {
+                id: "a-2",
+                rank: 15,
+                ..PROBE
+            })
+            .is_ok()
+    );
+    // The built in and two of a caller's pass the check together.
+    let mut set = Kinds::built_in();
+    for kind in [PROBE, PAIRS] {
+        set = set.with(kind).unwrap();
+    }
+    assert!(set.check().is_ok());
+    assert_eq!(set.list().iter().filter(|k| k.rank >= 1000).count(), 2);
+    assert_eq!(Kinds::default().list().len(), KINDS.len());
+}
+
+#[test]
+fn a_caller_s_kind_is_found_among_the_built_in_and_ranked_with_them() {
+    let items = vec![wall(mm(0, 0), mm(1000, 0))];
+    let kinds = Kinds::built_in().with(PROBE).unwrap();
+    let ask = common::ask(mm(1000, 0), 50 * MM, &["end", "probe"]);
+    let snaps = Scene::new(items.clone()).find_among(&ask, &kinds).unwrap();
+    // At the wall's end the probe's point is the end: named by the end, ranked first.
+    assert_eq!(found(&snaps), vec![("end", [1000 * MM, 0])]);
+    assert_eq!(snaps[0].also, vec!["probe"]);
+    // The built in alone do not know it.
+    assert_eq!(
+        Scene::new(items).find(&ask),
+        Err(SnapError::UnknownKind("probe".to_owned()))
+    );
 }
 
 #[test]
@@ -238,6 +561,14 @@ fn a_question_that_cannot_be_answered_is_refused_in_words() {
         assert_eq!(scene.find(&ask), Err(SnapError::NoReach), "{reach}");
     }
     assert!(scene.find(&Ask::new(mm(0, 0), LIMIT)).is_ok());
+    for increment in [0, -1, LIMIT.steps() + 1] {
+        let mut ask = Ask::new(mm(0, 0), Length::from_mm(10));
+        ask.increment = Some(Length::from_steps(increment));
+        assert_eq!(scene.find(&ask), Err(SnapError::NoReach), "{increment}");
+    }
+    let mut ask = Ask::new(mm(0, 0), Length::from_mm(10));
+    ask.increment = Some(LIMIT);
+    assert!(scene.find(&ask).is_ok());
     let ask = Ask::new(st(LIMIT.steps() + 1, 0), Length::from_mm(10));
     assert_eq!(scene.find(&ask), Err(SnapError::OutOfRange));
     let ask = with_from(
@@ -245,6 +576,14 @@ fn a_question_that_cannot_be_answered_is_refused_in_words() {
         st(0, -LIMIT.steps() - 1),
     );
     assert_eq!(scene.find(&ask), Err(SnapError::OutOfRange));
+    let mut ask = Ask::new(mm(0, 0), Length::from_mm(10));
+    ask.first = Some(st(0, LIMIT.steps() + 1));
+    assert_eq!(scene.find(&ask), Err(SnapError::OutOfRange));
+    let mut ask = Ask::new(mm(0, 0), Length::from_mm(10));
+    ask.paused = vec![0, 1];
+    assert_eq!(scene.find(&ask), Err(SnapError::NoItem(1)));
+    ask.paused = vec![0];
+    assert!(scene.find(&ask).is_ok());
 }
 
 #[test]
@@ -257,8 +596,8 @@ fn a_snap_beyond_the_limit_is_left_out() {
     // Two tracking lines crossing 3 steps past the limit, and the foot on the slanted one past it
     // too, within reach of a pointer at the limit: only the foot on the level one is kept.
     let tracks = vec![
-        construct_snap::Track::across(st(0, 0)).unwrap(),
-        construct_snap::Track::new(st(edge, 3), [1, -1]).unwrap(),
+        Track::across(st(0, 0)).unwrap(),
+        Track::new(st(edge, 3), [1, -1]).unwrap(),
     ];
     let ask = common::with_tracks(common::ask(st(edge, 0), 10, &["tracking"]), tracks);
     let snaps = find(Vec::new(), &ask);
@@ -266,8 +605,8 @@ fn a_snap_beyond_the_limit_is_left_out() {
     assert_eq!(snaps[0].tracks, vec![0]);
     // The same on the other side and along y.
     let tracks = vec![
-        construct_snap::Track::up(st(0, -edge)).unwrap(),
-        construct_snap::Track::new(st(3, -edge), [1, 1]).unwrap(),
+        Track::up(st(0, -edge)).unwrap(),
+        Track::new(st(3, -edge), [1, 1]).unwrap(),
     ];
     let ask = common::with_tracks(common::ask(st(0, -edge), 10, &["tracking"]), tracks);
     let snaps = find(Vec::new(), &ask);
@@ -282,4 +621,7 @@ fn the_best_is_the_first() {
     let far = Ask::new(mm(3970, 900), Length::from_mm(50));
     assert_eq!(scene.best(&far).unwrap(), None);
     assert_eq!(scene.items().len(), 1);
+    // A point item has no box but its point, and is looked at there.
+    let dot = Item::new(Of::ELEMENT, Dot::new(mm(5, 5)).unwrap());
+    assert_eq!(looked_at(&[dot], mm(5, 6), MM), vec![0]);
 }

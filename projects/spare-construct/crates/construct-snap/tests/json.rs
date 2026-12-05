@@ -22,15 +22,20 @@ fn the_kinds_are_listed_with_names_keys_and_glyphs() {
     let list = kinds["kinds"].as_array().unwrap();
     assert_eq!(list.len(), KINDS.len());
     assert_eq!(
-        list[0],
-        json!({ "id": "end", "name": "Endpoint", "keys": "se",
+        list[1],
+        json!({ "id": "end", "name": "Endpoint", "keys": "se", "rank": 20,
                 "glyph": [{ "loop": [[-6, -6], [6, -6], [6, 6], [-6, 6]] }] })
     );
     assert_eq!(
-        list[2]["glyph"][0],
+        list[3]["glyph"][0],
         json!({ "ring": { "centre": [0, 0], "radius": 7 } })
     );
-    assert_eq!(list[4]["glyph"][0], json!({ "line": [[-7, -7], [7, 7]] }));
+    assert_eq!(list[5]["glyph"][0], json!({ "line": [[-7, -7], [7, 7]] }));
+    // In the order of their ranks, close first; the keys kept for other uses listed.
+    let ranks: Vec<i64> = list.iter().map(|k| k["rank"].as_i64().unwrap()).collect();
+    assert!(ranks.windows(2).all(|w| w[0] < w[1]), "{ranks:?}");
+    assert_eq!(list[0]["id"], json!("close"));
+    assert_eq!(kinds["reserved_keys"], json!(["so", "ss"]));
     assert_eq!(kinds["increments"]["lengths"][0], json!(MM));
     assert_eq!(kinds["increments"]["angles"][4], json!(90 * 9_000_000));
     assert_eq!(kinds["min_pixels"], json!(10));
@@ -55,12 +60,12 @@ fn a_question_with_its_items_is_answered_best_first() {
     assert_eq!(
         answer,
         json!({ "snaps": [
-            { "kind": "intersection", "name": "Intersection", "point": [2000 * MM, 0],
-              "class": "point", "items": [0, 1], "tracks": [] },
-            { "kind": "nearest", "name": "Nearest", "point": [1990 * MM, 0],
-              "class": "along", "items": [0], "tracks": [] },
-            { "kind": "grid", "name": "Grid", "point": [2000 * MM, 10 * MM],
-              "class": "along", "items": [1], "tracks": [] }
+            { "kind": "intersection", "name": "Intersection", "also": [], "point": [2000 * MM, 0],
+              "class": "point", "items": [0, 1], "tracks": [], "links": [], "hovered": false },
+            { "kind": "nearest", "name": "Nearest", "also": [], "point": [1990 * MM, 0],
+              "class": "along", "items": [0], "tracks": [], "links": [], "hovered": false },
+            { "kind": "grid", "name": "Grid", "also": [], "point": [2000 * MM, 10 * MM],
+              "class": "along", "items": [1], "tracks": [], "links": [], "hovered": false }
         ] })
     );
 }
@@ -69,11 +74,11 @@ fn a_question_with_its_items_is_answered_best_first() {
 fn a_question_split_in_two_gives_the_same_answer() {
     let items = json!({ "items": [
         { "of": "element", "shape": { "segment": [[0, 0], [100, 0]] } },
-        { "of": "level", "shape": { "segment": [[50, -100], [50, 100]] } }
+        { "of": "level", "shape": { "segment": [[50, -100], [50, 1000]] } }
     ] });
     let scene = scene_json(&items.to_string()).unwrap();
     let ask = json!({
-        "pointer": [52, 3], "reach": 10, "from": [50, 40],
+        "pointer": [52, 3], "reach": 10, "from": [50, 400],
         "tracks": [{ "through": [0, 3], "direction": [1, 0] }],
         "kinds": ["perpendicular", "tracking", "end"]
     });
@@ -176,12 +181,13 @@ fn unknown_fields_and_bad_items_are_refused_in_words() {
 
 #[test]
 fn the_increments_are_chosen_and_applied() {
+    // The first point is free: the pointer itself, the increments still chosen for the page.
     let first = read(&increment_json(
-        &json!({ "pointer": [1234 * MM, 0], "pixel": MM }).to_string(),
+        &json!({ "pointer": [1234 * MM + 1, 0], "pixel": MM }).to_string(),
     ));
     assert_eq!(
         first,
-        json!({ "point": [1230 * MM, 0], "length": 10 * MM, "angle": 90 * 9_000_000 })
+        json!({ "point": [1234 * MM + 1, 0], "length": 10 * MM, "angle": 90 * 9_000_000 })
     );
     let from = read(&increment_json(
         &json!({ "from": [0, 0], "pointer": [0, 1234 * MM], "pixel": MM,
@@ -209,17 +215,14 @@ fn the_increments_are_chosen_and_applied() {
     assert_eq!(bad["failed"]["code"], json!("BadQuestion"));
 }
 
-#[test]
-fn every_kind_s_glyph_is_drawn_as_designed_within_its_box() {
-    let kinds = read(&kinds_json());
-    let glyphs: Vec<(&str, Value)> = kinds["kinds"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|k| (k["id"].as_str().unwrap(), k["glyph"].clone()))
-        .collect();
-    let ring = |x: i64, y: i64, r: i64| json!({ "ring": { "centre": [x, y], "radius": r } });
-    let want = vec![
+fn ring(x: i64, y: i64, r: i64) -> Value {
+    json!({ "ring": { "centre": [x, y], "radius": r } })
+}
+
+/// Each kind's glyph as designed, in the order of the kinds' ranks.
+fn designed() -> Vec<(&'static str, Value)> {
+    vec![
+        ("close", json!([ring(0, 0, 7), ring(0, 0, 3)])),
         (
             "end",
             json!([{ "loop": [[-6, -6], [6, -6], [6, 6], [-6, 6]] }]),
@@ -236,6 +239,14 @@ fn every_kind_s_glyph_is_drawn_as_designed_within_its_box() {
         (
             "intersection",
             json!([{ "line": [[-7, -7], [7, 7]] }, { "line": [[-7, 7], [7, -7]] }]),
+        ),
+        (
+            "apparent-intersection",
+            json!([
+                { "loop": [[-7, -7], [7, -7], [7, 7], [-7, 7]] },
+                { "line": [[-4, -4], [4, 4]] },
+                { "line": [[-4, 4], [4, -4]] }
+            ]),
         ),
         (
             "perpendicular",
@@ -258,6 +269,19 @@ fn every_kind_s_glyph_is_drawn_as_designed_within_its_box() {
             json!([{ "line": [[-7, 0], [7, 0]] }, { "line": [[0, -7], [0, 7]] }]),
         ),
         (
+            "parallel",
+            json!([{ "line": [[-7, -7], [3, 7]] }, { "line": [[-3, -7], [7, 7]] }]),
+        ),
+        (
+            "extension",
+            json!([
+                { "line": [[-8, -3], [-8, 3]] },
+                { "line": [[-5, 0], [-2, 0]] },
+                { "line": [[1, 0], [4, 0]] },
+                { "line": [[7, 0], [8, 0]] }
+            ]),
+        ),
+        (
             "nearest",
             json!([{ "loop": [[-7, 7], [7, 7], [-7, -7], [7, -7]] }]),
         ),
@@ -277,8 +301,19 @@ fn every_kind_s_glyph_is_drawn_as_designed_within_its_box() {
                 { "line": [[3, 3], [8, 8]] }
             ]),
         ),
-    ];
-    assert_eq!(glyphs, want);
+    ]
+}
+
+#[test]
+fn every_kind_s_glyph_is_drawn_as_designed_within_its_box() {
+    let kinds = read(&kinds_json());
+    let glyphs: Vec<(&str, Value)> = kinds["kinds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|k| (k["id"].as_str().unwrap(), k["glyph"].clone()))
+        .collect();
+    assert_eq!(glyphs, designed());
     // Every stroke within the box from -8 to 8: a line of two points or more, a loop of three.
     for (id, glyph) in &glyphs {
         for stroke in glyph.as_array().unwrap() {
@@ -306,5 +341,142 @@ fn every_kind_s_glyph_is_drawn_as_designed_within_its_box() {
                 "{id}"
             );
         }
+    }
+}
+
+/// `base` with each field of `extra` set in it.
+fn with(mut base: Value, extra: &Value) -> Value {
+    let fields = base.as_object_mut().unwrap();
+    for (key, value) in extra.as_object().unwrap() {
+        fields.insert(key.clone(), value.clone());
+    }
+    base
+}
+
+const DEG: i64 = 9_000_000;
+
+#[test]
+fn every_sort_of_shape_is_read_with_its_way_round_and_frame() {
+    let r = 1000 * MM;
+    // r / sqrt(2) is 4,525,483.4 steps.
+    let half = 4_525_483;
+    let ask = |items: Value, pointer: [i64; 2], extra: &Value| {
+        let question = json!({ "items": items, "pointer": pointer, "reach": 2 * r, "kinds": [] });
+        read(&find_json(&with(question, extra).to_string()))
+    };
+    let points = |answer: &Value| -> Vec<Value> {
+        answer["snaps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["point"].clone())
+            .collect()
+    };
+    // A grid line drawn whole: the point of it nearest the pointer, however far along.
+    let line = json!([{ "of": "grid",
+        "shape": { "line": { "through": [500 * MM, 0], "direction": [0, 1] } } }]);
+    let answer = ask(
+        line,
+        [505 * MM, 20_000 * MM],
+        &json!({ "kinds": ["grid"], "reach": 10 * MM }),
+    );
+    assert_eq!(points(&answer), vec![json!([500 * MM, 20_000 * MM])]);
+    // An arc clockwise from the top to the right: its middle at 45 degrees, not 225.
+    let clockwise = json!([{ "of": "element", "shape": { "arc": { "centre": [0, 0], "radius": r,
+        "start": [0, r], "end": [r, 0], "sweep": "clockwise" } } }]);
+    let answer = ask(clockwise, [0, 0], &json!({ "kinds": ["middle"] }));
+    assert_eq!(points(&answer), vec![json!([half, half])]);
+    // An arc of a family turned 45 degrees: the quadrant of its own frame between its ends as well
+    // as the view's at them.
+    let turned = json!([{ "of": "element", "shape": { "arc": { "centre": [0, 0], "radius": r,
+        "start": [r, 0], "end": [0, r], "frame": 45 * DEG } } }]);
+    let answer = ask(turned, [half, half], &json!({ "kinds": ["quadrant"] }));
+    assert_eq!(
+        points(&answer),
+        vec![json!([half, half]), json!([0, r]), json!([r, 0])]
+    );
+    // A circle in a view turned 45 degrees, and one turned in its own frame.
+    let plain =
+        json!([{ "of": "element", "shape": { "circle": { "centre": [0, 0], "radius": r } } }]);
+    let near = json!({ "kinds": ["quadrant"], "reach": 10 * MM });
+    let answer = ask(
+        plain,
+        [half, half],
+        &with(near.clone(), &json!({ "turn": 45 * DEG })),
+    );
+    assert_eq!(points(&answer), vec![json!([half, half])]);
+    let framed = json!([{ "of": "element",
+        "shape": { "circle": { "centre": [0, 0], "radius": r, "frame": 45 * DEG } } }]);
+    let answer = ask(framed, [half, half], &near);
+    assert_eq!(points(&answer), vec![json!([half, half])]);
+    // A way round that is not one, and a shape with two names, are refused.
+    let sideways = json!([{ "of": "element", "shape": { "arc": { "centre": [0, 0], "radius": r,
+        "start": [r, 0], "end": [0, r], "sweep": "sideways" } } }]);
+    assert_eq!(
+        ask(sideways, [0, 0], &json!({}))["failed"]["code"],
+        json!("BadQuestion")
+    );
+    let two = json!([{ "of": "element", "shape": { "point": [0, 0], "line": { "through": [0, 0],
+        "direction": [1, 0] } } }]);
+    assert_eq!(
+        ask(two, [0, 0], &json!({}))["failed"]["code"],
+        json!("BadQuestion")
+    );
+}
+
+#[test]
+fn links_hovering_the_chain_and_tracks_by_turn_are_read() {
+    // A wall, and a linked model's wall turned a quarter about the origin: both start there.
+    let items = json!({ "items": [
+        { "of": "element", "element": "w1", "shape": { "segment": [[0, 0], [1000 * MM, 0]] } },
+        { "of": "element", "element": "w2", "link": { "id": "site", "turn": 90 * DEG, "by": [0, 0] },
+          "shape": { "segment": [[0, 0], [1000 * MM, 0]] } }
+    ] });
+    let scene = scene_json(&items.to_string()).unwrap();
+    let ask = |extra: &Value| {
+        let question = json!({ "pointer": [5 * MM, 5 * MM], "reach": 50 * MM, "kinds": ["end"] });
+        read(&ask_json(&scene, &with(question, extra).to_string()))
+    };
+    let first = |answer: &Value| answer["snaps"][0].clone();
+    let corner = first(&ask(&json!({})));
+    assert_eq!(corner["point"], json!([0, 0]));
+    assert_eq!(corner["items"], json!([0, 1]));
+    assert_eq!(corner["links"], json!(["site"]));
+    assert_eq!(corner["hovered"], json!(false));
+    // The linked wall runs up: its far end is at (0, 1) m.
+    let far = first(&ask(&json!({ "pointer": [5 * MM, 995 * MM] })));
+    assert_eq!(far["point"], json!([0, 1000 * MM]));
+    assert_eq!(far["items"], json!([1]));
+    assert_eq!(
+        first(&ask(&json!({ "hovered": "w2" })))["hovered"],
+        json!(true)
+    );
+    let off = first(&ask(&json!({ "links_off": ["site"] })));
+    assert_eq!(
+        (off["items"].clone(), off["links"].clone()),
+        (json!([0]), json!([]))
+    );
+    // The chain began at the corner: close, with the end named.
+    let close = first(&ask(&json!({ "first": [0, 0], "kinds": ["end", "close"] })));
+    assert_eq!(
+        (close["kind"].clone(), close["also"].clone()),
+        (json!("close"), json!(["end"]))
+    );
+    // Paused on the wall, from (0, 0.3) m: the parallel line; stepped by 100 mm from there.
+    let parallel = first(&ask(
+        &json!({ "pointer": [1234 * MM, 310 * MM], "from": [0, 300 * MM],
+        "paused": [0], "increment": 100 * MM, "kinds": ["parallel"] }),
+    ));
+    assert_eq!(parallel["point"], json!([1200 * MM, 300 * MM]));
+    // A tracking line given by its turn; one with a turn and a direction, or neither, is refused.
+    let tracked = first(&ask(&json!({ "pointer": [300 * MM, 505 * MM],
+        "tracks": [{ "through": [0, 500 * MM], "turn": 0 }], "kinds": ["tracking"] })));
+    assert_eq!(tracked["point"], json!([300 * MM, 500 * MM]));
+    for track in [
+        json!({ "through": [0, 0], "turn": 0, "direction": [1, 0] }),
+        json!({ "through": [0, 0] }),
+    ] {
+        let answer = ask(&json!({ "tracks": [track] }));
+        assert_eq!(answer["failed"]["code"], json!("BadQuestion"));
     }
 }

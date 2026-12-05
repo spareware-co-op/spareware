@@ -103,10 +103,12 @@ pub(crate) fn nearest(a: &BigInt, b: &BigInt, d: &BigInt, c: &BigInt) -> Option<
     i64::try_from(&rounded).ok()
 }
 
-/// A point whose coordinates share one square root: `x = (x[0] + x[1] sqrt(d)) / c`,
-/// `y = (y[0] + y[1] sqrt(d)) / c`, with `c > 0` and `d >= 0`.
+/// A point found by a snap, exactly, before it is rounded once to the grid ([`Exact::round`]): a
+/// point of whole steps, a rational point, or a point whose two coordinates share one square root
+/// (the module's header). A kind is handed these by the shapes it asks and hands them on to
+/// [`crate::Found`]; it can make one of whole steps itself ([`Exact::at`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Exact {
+pub struct Exact {
     x: [BigInt; 2],
     y: [BigInt; 2],
     d: BigInt,
@@ -115,7 +117,8 @@ pub(crate) struct Exact {
 
 impl Exact {
     /// A point of whole steps.
-    pub(crate) fn at(point: [i64; 2]) -> Self {
+    #[must_use]
+    pub fn at(point: [i64; 2]) -> Self {
         let [x, y] = point;
         Self {
             x: [big(x), BigInt::ZERO],
@@ -162,8 +165,26 @@ impl Exact {
         sign(&a, &b, &self.d)
     }
 
+    /// Whether this point is no further than `reach` steps from `p`: `|q - p|^2 <= reach^2`,
+    /// exactly. With `q - p = ((xa - px c) + xb sqrt(d), (ya - py c) + yb sqrt(d)) / c`, the
+    /// square of the distance times `c^2` is `P + Q sqrt(d)`, `P = (xa - px c)^2 + xb^2 d +
+    /// (ya - py c)^2 + yb^2 d` and `Q = 2 ((xa - px c) xb + (ya - py c) yb)`; the point is within
+    /// reach when `P - reach^2 c^2 + Q sqrt(d)` is not above zero.
+    pub(crate) fn within(&self, p: [i64; 2], reach: i64) -> bool {
+        let [xa, xb] = &self.x;
+        let [ya, yb] = &self.y;
+        let [px, py] = p;
+        let u = xa - big(px) * &self.c;
+        let v = ya - big(py) * &self.c;
+        let rc = big(reach) * &self.c;
+        let plain = &u * &u + xb * xb * &self.d + &v * &v + yb * yb * &self.d - &rc * &rc;
+        let root = (u * xb + v * yb) * big(2);
+        sign(&plain, &root, &self.d) != Ordering::Greater
+    }
+
     /// The nearest grid step to each coordinate, a half rounding up; `None` past 64 bits.
-    pub(crate) fn round(&self) -> Option<[i64; 2]> {
+    #[must_use]
+    pub fn round(&self) -> Option<[i64; 2]> {
         let [xa, xb] = &self.x;
         let [ya, yb] = &self.y;
         Some([
@@ -304,6 +325,33 @@ mod tests {
             Some([2, -2])
         );
         assert_eq!(Exact::at([7, -9]).round(), Some([7, -9]));
+    }
+
+    #[test]
+    fn a_point_is_within_a_reach_of_another_exactly() {
+        // (3, 4) is 5 from the origin: within 5, not within 4.
+        assert!(Exact::at([3, 4]).within([0, 0], 5));
+        assert!(!Exact::at([3, 4]).within([0, 0], 4));
+        assert!(Exact::over(b(7), b(9), b(1)).unwrap().within([4, 5], 5));
+        assert!(!Exact::over(b(7), b(9), b(1)).unwrap().within([4, 5], 4));
+        // (sqrt(2), sqrt(2)) is 2 from the origin, 2.0000001 squared is past it.
+        let root = Exact::with_root([b(0), b(1)], [b(0), b(1)], b(2), b(1)).unwrap();
+        assert!(root.within([0, 0], 2));
+        assert!(!root.within([0, 0], 1));
+        // From (1, 0): sqrt((sqrt 2 - 1)^2 + 2) = sqrt(5 - 2 sqrt 2) = 1.47..., within 2, not 1.
+        assert!(root.within([1, 0], 2));
+        assert!(!root.within([1, 0], 1));
+        // From (3, 3): (3 - sqrt 2) sqrt 2 = 2.24...; and from (-1, -1) it is 3.41...
+        assert!(root.within([3, 3], 3));
+        assert!(!root.within([3, 3], 2));
+        assert!(root.within([-1, -1], 4));
+        assert!(!root.within([-1, -1], 3));
+        // A point over a divisor: (5/2, 0) is 2.5 from the origin.
+        let half = Exact::over(b(5), b(0), b(2)).unwrap();
+        assert!(half.within([0, 0], 3));
+        assert!(!half.within([0, 0], 2));
+        assert!(half.within([5, 0], 3));
+        assert!(!half.within([0, 1], 2));
     }
 
     #[test]

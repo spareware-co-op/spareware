@@ -1,14 +1,14 @@
 //! Grid: the point of a grid line nearest the pointer, so that a point can be put on it anywhere
-//! along it (`kinds/along.rs`).
+//! along it ([`crate::Look::find_along`]).
 
-use crate::item::Of;
-use crate::kind::{Found, Kind, Look, Stroke};
+use crate::{Found, Kind, Look, Of, Stroke};
 
 /// The grid snap.
 pub(crate) const KIND: Kind = Kind {
     id: "grid",
     name: "Grid",
     keys: "sg",
+    rank: 150,
     glyph: &[
         Stroke::Ring {
             centre: [0, 4],
@@ -20,5 +20,5 @@ pub(crate) const KIND: Kind = Kind {
 };
 
 fn find(look: &Look<'_>, found: &mut Found) {
-    super::along::find(look, found, Of::Grid);
+    look.find_along(&Of::GRID, found);
 }

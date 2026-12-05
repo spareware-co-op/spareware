@@ -8,15 +8,15 @@
 
 mod common;
 
-use common::{MM, arc, circle, find, found, mm, point, wall};
+use common::{MM, arc, circle, find, found, mm, point, st, wall};
 use construct_snap::{Class, Of};
 
 #[test]
 fn circles_and_arcs_have_their_centres() {
     let items = vec![
-        circle(Of::Element, mm(100, 200), 300 * MM),
+        circle(Of::ELEMENT, mm(100, 200), 300 * MM),
         arc(
-            Of::Grid,
+            Of::GRID,
             mm(5000, 0),
             1000 * MM,
             mm(6000, 0),
@@ -36,18 +36,44 @@ fn circles_and_arcs_have_their_centres() {
 }
 
 #[test]
-fn a_centre_is_found_only_within_reach_of_it() {
-    // The circle passes near the pointer, but its centre is 1 m away.
-    let items = vec![circle(Of::Element, mm(0, 0), 1000 * MM)];
+fn a_centre_is_offered_when_the_pointer_is_on_its_circle_or_near_it() {
+    // The pointer on the circle, its centre 1 m away: the centre is offered, ranked by how near
+    // the pointer is to the circle, before the circle's nearest point.
+    let r = 1000 * MM;
+    let items = vec![circle(Of::ELEMENT, mm(0, 0), r)];
+    let snaps = find(
+        items.clone(),
+        &common::ask(mm(1000, 20), 50 * MM, &["centre", "nearest"]),
+    );
+    assert_eq!(found(&snaps)[0], ("centre", [0, 0]));
+    assert_eq!(snaps[1].kind, "nearest");
+    // Just within reach of the circle, and just out of it.
+    let on = |x: i64| find(items.clone(), &common::ask(st(r + x, 0), 50, &["centre"]));
+    assert_eq!(found(&on(50)), vec![("centre", [0, 0])]);
+    assert_eq!(on(51), common::NO_SNAPS);
+    assert_eq!(found(&on(-50)), vec![("centre", [0, 0])]);
+    assert_eq!(on(-51), common::NO_SNAPS);
+    // Half way between the circle and its centre: neither is within reach.
     assert_eq!(
-        find(items, &common::ask(mm(1000, 0), 50 * MM, &["centre"])),
+        find(items, &common::ask(mm(500, 0), 50 * MM, &["centre"])),
+        common::NO_SNAPS
+    );
+    // On an arc, and on its circle where the arc is not: offered, then not.
+    let quarter = vec![arc(Of::ELEMENT, mm(0, 0), r, mm(1000, 0), mm(0, 1000))];
+    let snaps = find(
+        quarter.clone(),
+        &common::ask(mm(707, 707), 50 * MM, &["centre"]),
+    );
+    assert_eq!(found(&snaps), vec![("centre", [0, 0])]);
+    assert_eq!(
+        find(quarter, &common::ask(mm(-707, -707), 50 * MM, &["centre"])),
         common::NO_SNAPS
     );
 }
 
 #[test]
 fn segments_and_points_have_no_centre() {
-    let items = vec![wall(mm(-10, 0), mm(10, 0)), point(Of::Element, mm(0, 0))];
+    let items = vec![wall(mm(-10, 0), mm(10, 0)), point(Of::ELEMENT, mm(0, 0))];
     assert_eq!(
         find(items, &common::ask(mm(0, 0), 50 * MM, &["centre"])),
         common::NO_SNAPS

@@ -12,7 +12,8 @@
 
 use construct_grids::Point;
 use construct_params::Length;
-use construct_snap::{Ask, Item, Of, Scene, Shape, Snap, Track};
+use construct_snap::shapes::{Arc, Circle, Dot, Segment};
+use construct_snap::{Ask, Item, Of, Scene, Snap, Sweep, Track};
 
 /// Grid steps in a millimetre.
 pub const MM: i64 = 6_400;
@@ -39,39 +40,47 @@ pub fn xy(point: Point) -> [i64; 2] {
 }
 
 pub fn segment(of: Of, from: Point, to: Point) -> Item {
-    Item::new(of, Shape::Segment { from, to }).unwrap()
+    Item::new(of, Segment::new(from, to).unwrap())
 }
 
 pub fn wall(from: Point, to: Point) -> Item {
-    segment(Of::Element, from, to)
+    segment(Of::ELEMENT, from, to)
 }
 
 pub fn circle(of: Of, centre: Point, radius: i64) -> Item {
-    Item::new(
-        of,
-        Shape::Circle {
-            centre,
-            radius: Length::from_steps(radius),
-        },
-    )
-    .unwrap()
+    Item::new(of, Circle::new(centre, Length::from_steps(radius)).unwrap())
 }
 
 pub fn arc(of: Of, centre: Point, radius: i64, start: Point, end: Point) -> Item {
     Item::new(
         of,
-        Shape::Arc {
+        Arc::new(
             centre,
-            radius: Length::from_steps(radius),
+            Length::from_steps(radius),
             start,
             end,
-        },
+            Sweep::Anticlockwise,
+        )
+        .unwrap(),
     )
-    .unwrap()
+}
+
+pub fn clockwise(of: Of, centre: Point, radius: i64, start: Point, end: Point) -> Item {
+    Item::new(
+        of,
+        Arc::new(
+            centre,
+            Length::from_steps(radius),
+            start,
+            end,
+            Sweep::Clockwise,
+        )
+        .unwrap(),
+    )
 }
 
 pub fn point(of: Of, at: Point) -> Item {
-    Item::new(of, Shape::Point(at)).unwrap()
+    Item::new(of, Dot::new(at).unwrap())
 }
 
 /// A question at `pointer` within `reach` steps with only `kinds` on.

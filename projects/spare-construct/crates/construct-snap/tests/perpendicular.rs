@@ -38,12 +38,13 @@ fn the_foot_on_a_segment_is_exact() {
 
 #[test]
 fn the_foot_on_a_slanted_segment_is_its_nearest_step() {
-    // From (0, 10) to the line y = x: the foot is (5, 5); from (0, 1): (0.5, 0.5) -> (1, 1).
-    let items = vec![wall(st(-100, -100), st(100, 100))];
-    let snaps = perpendicular(items.clone(), st(5, 5), 3, st(0, 10));
-    assert_eq!(found(&snaps), vec![("perpendicular", [5, 5])]);
-    let snaps = perpendicular(items, st(1, 1), 3, st(0, 1));
-    assert_eq!(found(&snaps), vec![("perpendicular", [1, 1])]);
+    // From (0, 1000) to the line y = x: the foot is (500, 500); from (0, 1001): (500.5, 500.5)
+    // -> (501, 501), a half rounding up.
+    let items = vec![wall(st(-1000, -1000), st(1000, 1000))];
+    let snaps = perpendicular(items.clone(), st(500, 500), 3, st(0, 1000));
+    assert_eq!(found(&snaps), vec![("perpendicular", [500, 500])]);
+    let snaps = perpendicular(items, st(501, 501), 3, st(0, 1001));
+    assert_eq!(found(&snaps), vec![("perpendicular", [501, 501])]);
 }
 
 #[test]
@@ -74,15 +75,15 @@ fn nothing_without_a_last_point_or_from_a_point_on_the_line() {
 #[test]
 fn a_circle_has_a_near_and_a_far_point_in_line_with_its_centre() {
     let r = 1000 * MM;
-    let items = vec![circle(Of::Element, mm(0, 0), r)];
+    let items = vec![circle(Of::ELEMENT, mm(0, 0), r)];
     let snaps = perpendicular(items, mm(0, 0), 2 * r, mm(3000, 0));
     assert_eq!(points(&snaps), vec![[-r, 0], [r, 0]]);
     // At an angle: from (3, 4) m, the near point is (0.6, 0.8) m.
-    let items = vec![circle(Of::Element, mm(0, 0), r)];
+    let items = vec![circle(Of::ELEMENT, mm(0, 0), r)];
     let snaps = perpendicular(items, mm(600, 800), 10 * MM, mm(3000, 4000));
     assert_eq!(found(&snaps), vec![("perpendicular", [600 * MM, 800 * MM])]);
     // From (1, 1) m: (sqrt(1/2), sqrt(1/2)) m, irrational.
-    let items = vec![circle(Of::Element, mm(0, 0), r)];
+    let items = vec![circle(Of::ELEMENT, mm(0, 0), r)];
     let snaps = perpendicular(items, mm(707, 707), 10 * MM, mm(1000, 1000));
     let v = (0.5f64).sqrt() * r as f64;
     assert_eq!(snaps.len(), 1);
@@ -93,7 +94,7 @@ fn a_circle_has_a_near_and_a_far_point_in_line_with_its_centre() {
 fn an_arc_keeps_only_its_own_points_and_none_from_its_centre() {
     let r = 1000 * MM;
     // The upper half arc, from below the centre: only the top, not the bottom.
-    let items = vec![arc(Of::Element, mm(0, 0), r, st(r, 0), st(-r, 0))];
+    let items = vec![arc(Of::ELEMENT, mm(0, 0), r, st(r, 0), st(-r, 0))];
     let snaps = perpendicular(items.clone(), mm(0, 0), 2 * r, mm(0, -3000));
     assert_eq!(points(&snaps), vec![[0, r]]);
     assert_eq!(
@@ -105,14 +106,14 @@ fn an_arc_keeps_only_its_own_points_and_none_from_its_centre() {
 #[test]
 fn from_a_point_on_a_circle_only_the_far_side_is_found() {
     let r = 1000 * MM;
-    let items = vec![circle(Of::Element, mm(0, 0), r)];
+    let items = vec![circle(Of::ELEMENT, mm(0, 0), r)];
     let snaps = perpendicular(items, mm(0, 0), 2 * r, st(r, 0));
     assert_eq!(points(&snaps), vec![[-r, 0]]);
 }
 
 #[test]
 fn points_have_no_perpendicular() {
-    let items = vec![point(Of::Element, mm(0, 0))];
+    let items = vec![point(Of::ELEMENT, mm(0, 0))];
     assert_eq!(
         perpendicular(items, mm(0, 0), 50 * MM, mm(100, 100)),
         common::NO_SNAPS
@@ -125,7 +126,7 @@ fn a_circle_away_from_the_origin_has_its_points_in_line_with_its_centre() {
         [3000.0 * MM as f64, -2000.0 * MM as f64],
         1000.0 * MM as f64,
     );
-    let items = vec![circle(Of::Element, mm(3000, -2000), 1000 * MM)];
+    let items = vec![circle(Of::ELEMENT, mm(3000, -2000), 1000 * MM)];
     let from = [5000.0 * MM as f64, 1000.0 * MM as f64];
     let (wx, wy) = (from[0] - c[0], from[1] - c[1]);
     let size = wx.hypot(wy);
@@ -139,4 +140,31 @@ fn a_circle_away_from_the_origin_has_its_points_in_line_with_its_centre() {
             "{side}: {snaps:?}"
         );
     }
+}
+
+#[test]
+fn a_last_point_within_the_tolerance_of_an_item_counts_as_on_it() {
+    // One step outside a circle of 1 m: only the far side; just past the tolerance, both sides.
+    let r = 1000 * MM;
+    let t = construct_snap::TOLERANCE.steps();
+    let items = vec![circle(Of::ELEMENT, mm(0, 0), r)];
+    let snaps = perpendicular(items.clone(), mm(0, 0), 2 * r, st(r + 1, 0));
+    assert_eq!(points(&snaps), vec![[-r, 0]]);
+    let snaps = perpendicular(items, mm(0, 0), 2 * r, st(r + t + 1, 0));
+    assert_eq!(points(&snaps), vec![[-r, 0], [r, 0]]);
+    // One step off a wall: none; just past the tolerance, the foot.
+    let items = vec![wall(mm(0, 0), mm(4000, 0))];
+    assert_eq!(
+        perpendicular(items.clone(), mm(1000, 0), 50 * MM, st(1000 * MM, 1)),
+        common::NO_SNAPS
+    );
+    assert_eq!(
+        found(&perpendicular(
+            items,
+            mm(1000, 0),
+            50 * MM,
+            st(1000 * MM, t + 1)
+        )),
+        vec![("perpendicular", [1000 * MM, 0])]
+    );
 }

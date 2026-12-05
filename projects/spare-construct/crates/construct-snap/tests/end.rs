@@ -30,7 +30,7 @@ fn a_segment_has_two_ends() {
 fn an_arc_s_ends_are_its_stored_points_even_a_little_off_its_circle() {
     // A quarter arc of radius 1 m about the origin whose start is 30 steps outside its circle.
     let start = st(1000 * MM + 30, 0);
-    let items = vec![arc(Of::Element, mm(0, 0), 1000 * MM, start, mm(0, 1000))];
+    let items = vec![arc(Of::ELEMENT, mm(0, 0), 1000 * MM, start, mm(0, 1000))];
     let snaps = find(items.clone(), &common::ask(mm(1001, 1), 10 * MM, &["end"]));
     assert_eq!(found(&snaps), vec![("end", [1000 * MM + 30, 0])]);
     let snaps = find(items, &common::ask(mm(2, 999), 10 * MM, &["end"]));
@@ -40,8 +40,8 @@ fn an_arc_s_ends_are_its_stored_points_even_a_little_off_its_circle() {
 #[test]
 fn circles_and_points_have_no_ends() {
     let items = vec![
-        circle(Of::Element, mm(0, 0), 1000 * MM),
-        point(Of::Element, mm(1000, 0)),
+        circle(Of::ELEMENT, mm(0, 0), 1000 * MM),
+        point(Of::ELEMENT, mm(1000, 0)),
     ];
     assert_eq!(
         find(items, &common::ask(mm(1000, 0), 50 * MM, &["end"])),
@@ -66,7 +66,17 @@ fn an_end_exactly_at_the_reach_is_found_and_one_step_further_is_not() {
 
 #[test]
 fn ends_of_any_sort_of_item_are_found() {
-    let items = vec![common::segment(Of::Grid, mm(0, 0), mm(0, 5000))];
+    let items = vec![common::segment(Of::GRID, mm(0, 0), mm(0, 5000))];
     let snaps = find(items, &common::ask(mm(3, 4995), 20 * MM, &["end"]));
     assert_eq!(found(&snaps), vec![("end", [0, 5000 * MM])]);
+}
+
+#[test]
+fn an_arc_s_stored_end_outside_its_circle_s_box_is_looked_at() {
+    // A quarter arc of radius 1 m whose start is 60 steps outside its circle: the pointer 20
+    // steps past that start is 80 steps from the circle's box, out of a reach of 30.
+    let start = st(1000 * MM + 60, 0);
+    let items = vec![arc(Of::ELEMENT, mm(0, 0), 1000 * MM, start, mm(0, 1000))];
+    let snaps = find(items, &common::ask(st(1000 * MM + 80, 0), 30, &["end"]));
+    assert_eq!(found(&snaps), vec![("end", [1000 * MM + 60, 0])]);
 }

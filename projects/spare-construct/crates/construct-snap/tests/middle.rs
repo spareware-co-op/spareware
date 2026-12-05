@@ -62,7 +62,7 @@ fn arc_at(r: i64, from_deg: f64, to_deg: f64) -> (construct_snap::Item, [f64; 2]
             .rem_euclid(360.0)
     };
     let truth = true_middle(middle, r as f64, direction(start), direction(finish));
-    (arc(Of::Element, centre, r, start, finish), truth)
+    (arc(Of::ELEMENT, centre, r, start, finish), truth)
 }
 
 #[test]
@@ -92,7 +92,7 @@ fn an_arc_s_middle_is_half_way_round_from_its_start_to_its_end() {
 #[test]
 fn a_half_circle_s_middle_is_exactly_at_the_top() {
     let items = vec![arc(
-        Of::Element,
+        Of::ELEMENT,
         mm(0, 0),
         2000 * MM,
         mm(2000, 0),
@@ -104,9 +104,32 @@ fn a_half_circle_s_middle_is_exactly_at_the_top() {
 
 #[test]
 fn a_circle_has_no_middle() {
-    let items = vec![circle(Of::Element, mm(0, 0), 1000 * MM)];
+    let items = vec![circle(Of::ELEMENT, mm(0, 0), 1000 * MM)];
     assert_eq!(
         find(items, &common::ask(mm(0, 1000), 2000 * MM, &["middle"])),
         common::NO_SNAPS
     );
+}
+
+#[test]
+fn an_arc_s_middle_is_half_way_round_whichever_way_it_runs() {
+    // From the top to the right: anticlockwise the long way, its middle at 225 degrees;
+    // clockwise the short way, at 45.
+    let r = 1000 * MM;
+    let half = (0.5f64).sqrt() * r as f64;
+    let near = |x: f64, y: f64| st(x as i64, y as i64);
+    let long = vec![arc(Of::ELEMENT, mm(0, 0), r, st(0, r), st(r, 0))];
+    let snaps = find(long, &common::ask(near(-half, -half), 10 * MM, &["middle"]));
+    assert_eq!(snaps.len(), 1);
+    assert!(rounds_to(xy(snaps[0].point), [-half, -half]), "{snaps:?}");
+    let short = vec![common::clockwise(
+        Of::ELEMENT,
+        mm(0, 0),
+        r,
+        st(0, r),
+        st(r, 0),
+    )];
+    let snaps = find(short, &common::ask(near(half, half), 10 * MM, &["middle"]));
+    assert_eq!(snaps.len(), 1);
+    assert!(rounds_to(xy(snaps[0].point), [half, half]), "{snaps:?}");
 }

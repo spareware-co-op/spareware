@@ -45,7 +45,7 @@ fn a_tracking_line_crosses_a_wall_and_a_circle() {
     let tracks = vec![Track::across(mm(-9000, 1000)).unwrap()];
     let items = vec![
         wall(mm(2000, 0), mm(2000, 4000)),
-        circle(Of::Element, mm(0, 0), 1000 * MM),
+        circle(Of::ELEMENT, mm(0, 0), 1000 * MM),
     ];
     let snaps = tracking(items.clone(), mm(2010, 1010), 50 * MM, tracks.clone());
     assert_eq!(found(&snaps)[0], ("tracking", [2000 * MM, 1000 * MM]));
@@ -101,4 +101,73 @@ fn a_tracking_line_needs_a_direction_and_a_place_within_the_limit() {
     let track = Track::up(mm(7, 8)).unwrap();
     assert_eq!(track.through(), mm(7, 8));
     assert_eq!(track.direction(), [0, 1]);
+}
+
+#[test]
+fn along_a_tracking_line_the_point_steps_by_the_increment_from_the_last_point() {
+    let tracks = vec![Track::across(mm(0, 500)).unwrap()];
+    let mut ask = with_tracks(
+        common::with_from(
+            common::ask(mm(1234, 505), 100 * MM, &["tracking"]),
+            mm(0, 500),
+        ),
+        tracks,
+    );
+    ask.increment = Some(construct_params::Length::from_mm(100));
+    assert_eq!(
+        found(&find(vec![], &ask)),
+        vec![("tracking", [1200 * MM, 500 * MM])]
+    );
+}
+
+#[test]
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    reason = "test code; the rules are for the crate's own code"
+)]
+fn tracking_lines_across_and_up_a_turned_frame() {
+    let deg = |d: i64| construct_params::Angle::from_units(d * 9_000_000);
+    let long = (1i64 << 39) as f64;
+    // Whole quarter turns are exact.
+    assert_eq!(
+        Track::at(mm(0, 0), deg(0)).unwrap().direction(),
+        [1 << 39, 0]
+    );
+    assert_eq!(
+        Track::at(mm(0, 0), deg(90)).unwrap().direction(),
+        [0, 1 << 39]
+    );
+    assert_eq!(
+        Track::at(mm(0, 0), deg(180)).unwrap().direction(),
+        [-(1 << 39), 0]
+    );
+    // A frame turned 30 degrees: across at 30 and up at 120, each the nearest steps to 2^39 long.
+    let [across, up] = Track::frame(mm(1000, 0), deg(30)).unwrap();
+    let (c, s) = (30f64.to_radians().cos(), 30f64.to_radians().sin());
+    let near = |got: [i64; 2], want: [f64; 2]| {
+        got.iter()
+            .zip(want)
+            .all(|(&g, w)| (g as f64 - w).abs() <= 1.0)
+    };
+    assert!(near(across.direction(), [long * c, long * s]), "{across:?}");
+    assert!(near(up.direction(), [-long * s, long * c]), "{up:?}");
+    assert_eq!(across.through(), mm(1000, 0));
+    // The pointer a little off the across line 2 m along it lands on the line.
+    let [dx, dy] = across.direction().map(|v| v as f64);
+    let along = 2000.0 * MM as f64;
+    let pointer = [1000.0 * MM as f64 + along * c, along * s + 10.0];
+    let t = ((pointer[0] - 1000.0 * MM as f64) * dx + pointer[1] * dy) / (dx * dx + dy * dy);
+    let truth = [1000.0 * MM as f64 + t * dx, t * dy];
+    let snaps = tracking(
+        vec![],
+        st(pointer[0] as i64, pointer[1] as i64),
+        10 * MM,
+        vec![across, up],
+    );
+    assert_eq!(snaps.len(), 1);
+    assert!(
+        common::rounds_to(common::xy(snaps[0].point), truth),
+        "{snaps:?}"
+    );
 }
