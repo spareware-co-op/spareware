@@ -8,7 +8,7 @@
 //! of their ranks; each point, already the nearest grid step, is kept if it is within the kernel's
 //! limit and within reach (its distance from the pointer, worked out in whole numbers, not above
 //! the reach; for a point brought within reach by another, such as a centre by its circle under
-//! the pointer, that other's distance).
+//! the pointer, or a point stepped along a curve by where it was found, that other's distance).
 //!
 //! **One snap a place.** Every kind's points at one place are one snap: named by the kind that
 //! ranks first there (its class, then its rank), with the others listed after it ([`Snap::also`]),
@@ -19,9 +19,11 @@
 //! **Ranking.** Every particular point ([`Class::Point`]) comes before every point along a curve
 //! ([`Class::Along`]): a corner within reach wins over the wall's nearest point, wherever the
 //! pointer is. Within a class, the hovered element's snaps come first ([`Ask::hovered`]); then the
-//! nearer to the pointer; then the naming kind's rank; then the point (x, then y), so the answer
-//! is the same on every machine and run. The page draws the first and steps through the rest
-//! (Tab).
+//! points found where they are, before those offered through another (a centre through its circle
+//! under the pointer, [`crate::Found::add_by`]), so a corner within reach comes before a centre far
+//! off; then the nearer to the pointer (by the point that brought it within reach); then the
+//! naming kind's rank; then the point (x, then y), so the answer is the same on every machine and
+//! run. The page draws the first and steps through the rest (Tab).
 
 use crate::SnapError;
 use crate::item::{Item, Track};
@@ -161,15 +163,16 @@ fn distance2(a: P, b: P) -> Option<u128> {
 struct Place {
     /// Each kind there: its class, its rank, its id and its name.
     kinds: Vec<(Class, u16, &'static str, &'static str)>,
-    /// The square of the least distance from the pointer by which it was reached.
-    d2: u128,
+    /// How it was reached at best: whether only through another point, and the square of the
+    /// least distance from the pointer (a place found where it is counts that way first).
+    reached: (bool, u128),
     items: BTreeSet<usize>,
     tracks: BTreeSet<usize>,
 }
 
 /// Every point the kinds asked find within reach and within the kernel's limit, a place at a
-/// time: the kinds there with their classes, the least distance it was reached by, and the items
-/// and tracking lines it is on.
+/// time: the kinds there with their classes, how it was reached at best, and the items and
+/// tracking lines it is on.
 fn gather<'a>(
     look: &Look<'_>,
     kinds: impl Iterator<Item = &'a Kind>,
@@ -190,11 +193,12 @@ fn gather<'a>(
             if d2 > reach2 {
                 continue;
             }
+            let reached = (candidate.through, d2);
             let place = places.entry(candidate.point).or_insert_with(|| Place {
-                d2,
+                reached,
                 ..Place::default()
             });
-            place.d2 = place.d2.min(d2);
+            place.reached = place.reached.min(reached);
             match place.kinds.iter_mut().find(|(_, _, id, _)| *id == kind.id) {
                 Some(entry) => entry.0 = entry.0.min(candidate.class),
                 None => place
@@ -311,7 +315,7 @@ impl Scene {
 
     /// One snap for each place, best first (the module's header).
     fn ranked(&self, ask: &Ask, places: BTreeMap<P, Place>) -> Vec<Snap> {
-        let mut snaps: Vec<(u128, u16, P, Snap)> = places
+        let mut snaps: Vec<((bool, u128), u16, P, Snap)> = places
             .into_iter()
             .filter_map(|(at, mut place)| {
                 place.kinds.sort_unstable();
@@ -327,7 +331,7 @@ impl Scene {
                     .filter_map(|item| item.link().map(str::to_owned))
                     .collect();
                 Some((
-                    place.d2,
+                    place.reached,
                     rank,
                     at,
                     Snap {

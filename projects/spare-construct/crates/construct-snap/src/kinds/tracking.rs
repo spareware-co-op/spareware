@@ -35,7 +35,8 @@ fn find(look: &Look<'_>, found: &mut Found) {
             }
         }
         if let Some(point) = line.nearest(look.pointer()) {
-            found.add(&look.stepped(line, point), Class::Along, &[], &[t]);
+            let stepped = look.stepped(line, point.clone());
+            found.add_stepped(&stepped, &point, Class::Along, &[], &[t]);
         }
     }
 }

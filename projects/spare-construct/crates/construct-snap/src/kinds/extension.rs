@@ -50,8 +50,8 @@ fn find(look: &Look<'_>, found: &mut Found) {
                 point.sign_of(dx, dy, &-(dx * &ex + dy * &ey)) == Ordering::Greater
             };
             let stepped = look.stepped(&line, foot.clone());
-            let point = if past_end(&stepped) { stepped } else { foot };
-            found.add(&point, Class::Along, &[i], &[]);
+            let point = if past_end(&stepped) { &stepped } else { &foot };
+            found.add_stepped(point, &foot, Class::Along, &[i], &[]);
         }
     }
 }

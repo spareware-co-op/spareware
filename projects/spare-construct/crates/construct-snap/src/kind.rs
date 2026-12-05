@@ -272,14 +272,15 @@ impl<'a> Look<'a> {
     }
 
     /// Each two items near the pointer whose boxes share some of the box within reach of the
-    /// pointer, where a point both hold could be, by their places: the earlier first.
+    /// pointer, where a point both hold could be, by their places: the earlier first. A whole line
+    /// has no box; it is near only where it passes within reach, so the box within reach stands
+    /// for its box.
     #[must_use]
     pub fn pairs(&self) -> Vec<(usize, usize)> {
         let reach = self.reach_box();
         let shared = |a: &Item, b: &Item| {
-            let (Some(a), Some(b)) = (a.bounds(), b.bounds()) else {
-                return false;
-            };
+            let a = a.bounds().unwrap_or(reach);
+            let b = b.bounds().unwrap_or(reach);
             let [ax0, ay0, ax1, ay1] = a;
             let [bx0, by0, bx1, by1] = b;
             let [rx0, ry0, rx1, ry1] = reach;
@@ -336,16 +337,16 @@ impl<'a> Look<'a> {
 
     /// What the nearest, grid, level and reference-plane snaps share: the point nearest the
     /// pointer of each item near it that is part of `of` ([`crate::Shape::nearest`]), stepped
-    /// from the last point ([`Look::stepped`]). A pack's own kind for its own items calls this
-    /// with its own [`Of`].
+    /// from the last point ([`Look::stepped`], [`Found::add_stepped`]). A pack's own kind for its
+    /// own items calls this with its own [`Of`].
     pub fn find_along(&self, of: &Of, found: &mut Found) {
         for (i, item) in self.near() {
             if item.of() != of {
                 continue;
             }
             if let Some(point) = item.shape().nearest(self.pointer) {
-                let point = self.stepped(item.shape(), point);
-                found.add(&point, Class::Along, &[i], &[]);
+                let stepped = self.stepped(item.shape(), point.clone());
+                found.add_stepped(&stepped, &point, Class::Along, &[i], &[]);
             }
         }
     }
@@ -357,8 +358,12 @@ pub(crate) struct Candidate {
     /// The nearest grid step to the point found.
     pub(crate) point: P,
     /// The point that brought it within reach, when that is not the point itself: a centre is
-    /// offered when the pointer is on its circle.
+    /// offered when the pointer is on its circle, and a point stepped along a curve where it was
+    /// found.
     pub(crate) by: Option<P>,
+    /// Whether it is offered through another point ([`Found::add_by`]): it comes after the points
+    /// of its class found where they are.
+    pub(crate) through: bool,
     /// How it was found.
     pub(crate) class: Class,
     /// The items it is on, by their place in the view's list.
@@ -382,6 +387,7 @@ impl Found {
             self.found.push(Candidate {
                 point,
                 by: None,
+                through: false,
                 class,
                 items: items.to_vec(),
                 tracks: tracks.to_vec(),
@@ -389,16 +395,42 @@ impl Found {
         }
     }
 
-    /// A point found that is within reach when `by` is: ranked by how near `by` is to the pointer,
-    /// as a circle's centre is when the pointer is on the circle.
+    /// A point offered through another, `by`, as a circle's centre is when the pointer is on the
+    /// circle: within reach when `by` is, ranked by how near `by` is to the pointer, and after
+    /// every point of its class found where it is, so a centre far off never comes before a
+    /// corner within reach.
     pub fn add_by(&mut self, at: &Exact, by: &Exact, class: Class, items: &[usize]) {
         if let (Some(point), Some(by)) = (at.round(), by.round()) {
             self.found.push(Candidate {
                 point,
                 by: Some(by),
+                through: true,
                 class,
                 items: items.to_vec(),
                 tracks: Vec::new(),
+            });
+        }
+    }
+
+    /// A point found along a curve, at `found`, and stepped from the last point to `stepped`
+    /// ([`Look::stepped`]): within reach, and ranked, by where it was found, so a step never takes
+    /// a point out of reach.
+    pub fn add_stepped(
+        &mut self,
+        stepped: &Exact,
+        found: &Exact,
+        class: Class,
+        items: &[usize],
+        tracks: &[usize],
+    ) {
+        if let (Some(point), Some(by)) = (stepped.round(), found.round()) {
+            self.found.push(Candidate {
+                point,
+                by: Some(by),
+                through: false,
+                class,
+                items: items.to_vec(),
+                tracks: tracks.to_vec(),
             });
         }
     }
