@@ -721,7 +721,7 @@ async fn the_lowest_and_highest_are_found_across_cells() {
 
 /// `site.set` changes what it is sent and keeps the rest: the thickness, the material, the
 /// interval and the major count each write the site's record alone. A new name writes every
-/// record of the site under it; a new cell size makes every record again in cells of that size,
+/// record of the site under it, the site's other records before its tiles; a new cell size makes every record again in cells of that size,
 /// the site's other records before its tiles: the big grid in 100 m cells is 4 records of 100
 /// points, one block's marks and 4 tiles, the other 24 taken away.
 #[tokio::test]
@@ -764,6 +764,14 @@ async fn site_set_changes_what_it_is_sent_and_keeps_the_rest() {
     let seq = stack.edit("site.set", renamed).await.unwrap();
     let changed = stack.changed(seq).await;
     assert_eq!(changed.len(), 36, "{changed:?}");
+    let tiles = changed.iter().filter(|id| id.contains(".t.")).count();
+    assert!(tiles > 0, "{changed:?}");
+    assert!(
+        changed[changed.len() - tiles..]
+            .iter()
+            .all(|id| id.contains(".t.")),
+        "{changed:?}"
+    );
     assert_eq!(
         stored(&stack).await,
         by_id(expected("Lot", settings.clone(), big_points()))

@@ -5,7 +5,7 @@
 //! What it promises: [`hull`] is the outline [`crate::Surface::of`] gives the same points,
 //! anticlockwise from the least point (by `x`, then `y`), every point on an edge kept, worked
 //! without a triangulation, so a command keeps it in step with a site's points cheaply. Every
-//! answer is a sign or a fraction of whole numbers ([`crate::exact`]), never a float.
+//! answer is a sign or a fraction of whole numbers (`crate::exact`), never a float.
 //!
 //! Method: Andrew's monotone chain, keeping the points on an edge (a turn is dropped only when it
 //! is clockwise); the textbook way to a hull in O(n log n). A square meets a convex outline unless

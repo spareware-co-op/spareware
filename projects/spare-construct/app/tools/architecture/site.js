@@ -435,12 +435,13 @@ function tileInPlan(piece, data, scale) {
   return `<g ${data} data-site="${esc(site)}" data-tile="${esc(e.id)}">${group}</g>`;
 }
 
-/** The ribbon: the Site tool in a Site panel of the Architecture tab, after Room and area. */
+/** The ribbon: the Site tool on a Site tab of its own, after Architecture, so the Architecture
+ * tab keeps its width and none of its panels folds in a narrow window. */
 function siteRibbon(config) {
-  const arch = config.tabs?.find((tab) => tab.id === 'arch');
-  if (!arch || arch.panels.some((panel) => panel.label === 'Site')) return;
-  const rooms = arch.panels.findIndex((panel) => panel.label === 'Room and area');
-  arch.panels.splice(rooms + 1, 0, { label: 'Site', items: [DT_('architecture', 'site')] });
+  const tabs = config.tabs || [];
+  const arch = tabs.findIndex((tab) => tab.id === 'arch');
+  if (arch < 0 || tabs.some((tab) => tab.id === 'topo')) return;
+  tabs.splice(arch + 1, 0, { id: 'topo', label: 'Site', panels: [{ label: 'Site', items: [DT_('architecture', 'site')] }] });
 }
 
 // What this tool plugs into the core with (core/registry.js; note A96-tool-architecture.md).

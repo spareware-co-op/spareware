@@ -13,7 +13,7 @@
 //!
 //! **Its outline** ([`outline_record`]): kind [`OUTLINE_KIND`], ID `<site>.o`, op [`OUTLINE_OP`],
 //! args [`SITE_ARG`] and [`OUTLINE_ARG`] (its points' convex hull, every point on its edges kept,
-//! [`crate::hull`]). Only a tile near the site's edge reads it, so a change to the outline builds
+//! [`fn@crate::hull`]). Only a tile near the site's edge reads it, so a change to the outline builds
 //! again the tiles along the edge, not the site.
 //!
 //! **Its summary** ([`summary_record`]): kind [`SUMMARY_KIND`], ID `<site>.s`, op [`SUMMARY_OP`],
@@ -38,7 +38,7 @@
 //!
 //! **Filled** ([`fill`]): what the builder takes for a tile is worked from the site's record and
 //! the blocks, points, and where it needs them the outline and the summary, near the tile
-//! ([`crate::tile`]), read as [`Fill::Need`] asks: [`FACES_ARG`] (each triangle as `[[x,y,z] x3]`
+//! ([`mod@crate::tile`]), read as [`Fill::Need`] asks: [`FACES_ARG`] (each triangle as `[[x,y,z] x3]`
 //! in grid steps, in the surface's order), [`OUTLINE_ARG`] (the tile's outline), [`BOTTOM_ARG`]
 //! (the site's flat bottom, its lowest point less its thickness, the same under every tile),
 //! [`MATERIAL_ARG`], [`CONTOURS_ARG`] (the site's contours in the cell, each
@@ -1048,7 +1048,7 @@ pub enum Fill {
 
 /// The recipe the builder takes for the tile of `recipe`, of the site whose own record is
 /// `site_id` and holds `base`, from what it has read so far, `loaded`, as the module header says;
-/// or the records it needs first ([`crate::tile`] says which). It never asks for nothing, nor for a
+/// or the records it needs first ([`mod@crate::tile`] says which). It never asks for nothing, nor for a
 /// record read already, so reading what it asks for until it is built ends.
 ///
 /// # Errors

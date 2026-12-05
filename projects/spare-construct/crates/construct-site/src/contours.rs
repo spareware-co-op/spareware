@@ -318,7 +318,7 @@ pub fn contours(surface: &Surface, rule: &ContourRule) -> Result<Vec<Contour>, S
 }
 
 /// The contours of a site's ground that fall in one cell of its grid, for its tile
-/// ([`crate::tile`]): the contours of the ground `faces` (the site's triangles that meet the
+/// ([`mod@crate::tile`]): the contours of the ground `faces` (the site's triangles that meet the
 /// cell's square `[x0, y0, x1, y1]`) worked as [`contours`] works them, with no contour along the
 /// site's `outline`, each segment rounded and then cut to the cell. A cell holds the places
 /// `x0 <= x < x1`, `y0 <= y < y1`: a piece along the cell's left or bottom edge is its own, one

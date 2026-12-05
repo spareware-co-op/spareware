@@ -34,7 +34,7 @@
 //! tie rule above is ours: it is a choice the library does not make, so it cannot be taken from
 //! it. Its circle test is the robust crate's (Shewchuk's adaptive predicate, the one spade uses,
 //! exact in sign on doubles), and its lifted comparison is worked in 128-bit whole numbers (see
-//! [`lifted`] for the bound). It walks the triangles through their neighbours, as spade numbers
+//! `lifted` for the bound). It walks the triangles through their neighbours, as spade numbers
 //! them, so it costs in step with the triangles it looks at.
 //!
 //! Cost: O(n log n) for n points: the library's bulk load, then the tie rule, the order (a heap of

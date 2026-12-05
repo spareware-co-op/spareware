@@ -10,7 +10,7 @@
 //! for a command's change, the second for a whole site at once, in step with its cells.
 //!
 //! **Stored** ([`block_record`]): kind [`BLOCK_KIND`], no shape, ID `<site>.b.<i>_<j>`
-//! ([`crate::cells::block_id`]), op [`BLOCK_OP`], args [`SITE_ARG`], [`BLOCK_ARG`] `[i, j]` and
+//! ([`crate::cells::block_id`]), op [`BLOCK_OP`], args [`crate::site::SITE_ARG`], [`BLOCK_ARG`] `[i, j]` and
 //! [`MARKS_ARG`]: the block's rows of cells from its least, each a text of one letter a cell from
 //! its least column: `.` outside, `e` on the edge, `i` inside, and `E` and `I` on the edge and
 //! inside holding points. A block whose every cell is outside has no record. Read strictly
