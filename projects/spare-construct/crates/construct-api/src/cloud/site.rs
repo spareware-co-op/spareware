@@ -52,7 +52,7 @@
 
 use crate::cloud::elements::{ElementTool, write_record};
 use crate::cloud::levels::LevelTool;
-use crate::cloud::modify::ModifyTool;
+use crate::cloud::modify::{self, ModifyTool};
 use crate::cloud::tool::Tool;
 use construct_levels::parse_length;
 use construct_materials::{MaterialId, Materials};
@@ -1312,7 +1312,7 @@ pub async fn generic_rules<T: Txn>(
         "element.move" | "element.set" | "element.delete" | "level.tie" | "level.top" => {
             args.element.into_iter().collect()
         }
-        _ if crate::cloud::modify::is_command(cmd) => args
+        modify::MOVE | modify::COPY | modify::ROTATE | modify::MIRROR | modify::ARRAY => args
             .elements
             .iter()
             .filter_map(|text| Id::parse(text).ok())
