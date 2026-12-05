@@ -132,10 +132,10 @@ html:not([data-stack="signin"]) #stack-signin { display: none; }
 .dw .room-tag .room-name { font-weight: 650; fill: var(--ink); }
 .dw .room-tag .room-state { fill: var(--danger); }
 
-/* A site (job 14.16): the ground's edge and its contours as the server filled them, under
-   everything, picked along its edge only, so a click inside it still reaches what stands on it; a
-   major contour thicker and labelled with its elevation; selected, its points with theirs. */
-.dw .site-hit { fill: none; stroke: transparent; stroke-width: 10px; vector-effect: non-scaling-stroke; pointer-events: stroke; cursor: pointer; }
+/* A site (job 14.16): each tile's ground edge and contours as the server filled them, under
+   everything, picked by its ground, so what stands on it is drawn over it and picked first; a
+   major contour thicker and labelled with its elevation; selected, its cell's points with theirs. */
+.dw .site-hit { fill: transparent; stroke: transparent; stroke-width: 10px; vector-effect: non-scaling-stroke; pointer-events: all; cursor: pointer; }
 .dw .site-outline { fill: none; stroke: var(--ink-2); stroke-width: 1.5px; vector-effect: non-scaling-stroke; pointer-events: none; }
 .dw .site-outline.sel { stroke: var(--app-strong); stroke-width: 2px; }
 .dw .site-contour { fill: none; stroke: var(--ink-3); stroke-width: .6px; vector-effect: non-scaling-stroke; pointer-events: none; }
