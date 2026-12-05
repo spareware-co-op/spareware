@@ -14340,5 +14340,457 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   if (mismatched.length) console.log(`      bodies that differ on ${name}'s page: ${JSON.stringify(mismatched).slice(0, 2000)}`);
   check(mismatched.length === 0, `every body ${name}'s page built, after the auto dimensions, matches the server's`);
 }
+console.log('\n   Select many');
+// Covers: app/core/selection.js app/core/frame.js app/core/plan.js app/core/registry.js app/core/channel.js
+//   app/core/undo.js app/tools/modify/common.js app/tools/architecture/grid.js app/connect.css
+//   crates/construct-api/src/cloud/deleting.rs crates/construct-api/src/cloud/tool.rs
+//   crates/construct-api/src/cloud/grids.rs crates/construct-api/src/cloud/modify.rs
+// Anna makes a level of her own (the select deck, 50 m up, so its plan is clear ground whatever the
+// sections before drew), its plan, four walls on it (two across, one up, one at 45 degrees) and a grid
+// line; both pages open that plan. She clicks a wall, adds a second with Ctrl and a click and the grid
+// line the same way (the grid's tool registers its mark), and takes the first away with Shift and a
+// click: the palette counts what is chosen by kind, the ribbon shows one Multi-select tab, and each is
+// marked in her plan. A box drawn left to right (a window) chooses the two walls wholly inside it; the
+// same box drawn right to left (a crossing) chooses what it touches; a crossing in the empty corner of
+// the slanted wall's bounds chooses nothing, and one across its line chooses it. With Ctrl a box adds.
+// The Move tool moves the three walls she has chosen by a typed distance in one entry, and both pages
+// draw them moved; one undo takes all three back in both. Delete deletes the three walls in one
+// entry, and both pages lose them; one undo brings all three back in both. Last, the slanted wall and
+// the grid line deleted together: each by its own kind's command on the server, one step, and one
+// undo brings both back in both pages.
+const smLevel = { level: 'SM-L', name: 'Select deck', elevation: '50000 mm' };
+const smPlan = 'VP-sm';
+const smWalls = {
+  'W-sa': [['1000', '1000'], ['5000', '1000']],
+  'W-sb': [['1000', '4000'], ['5000', '4000']],
+  'W-sc': [['8000', '1000'], ['8000', '5000']],
+  'W-sd': [['10000', '1000'], ['13000', '4000']],
+};
+const smGrid = 'G-sm';
+const smMine = [...Object.keys(smWalls), smGrid];
+// What the page has chosen, sorted.
+const smChosen = (page) =>
+  page.evaluate(() => (S.sel ? (window.spare.selection.includes(S.sel) ? [...window.spare.selection] : [S.sel]) : []).sort());
+const smWaitChosen = async (page, want, what) => {
+  const wanted = [...want].sort().join();
+  await page.waitForFunction((w) => (S.sel ? (window.spare.selection.includes(S.sel) ? [...window.spare.selection] : [S.sel]) : []).sort().join() === w, wanted).catch(() => {});
+  const got = (await smChosen(page)).join();
+  check(got === wanted, `${what} (chosen: ${got || 'nothing'})`);
+};
+// A point of the model, in millimetres, where a press in the page's plan reaches `wanted` (an
+// element or a grid by its ID), or reaches nothing drawn at all (null): the first of `points`.
+const smWhere = (page, wanted, points) =>
+  page.evaluate(
+    ([id, tries]) => {
+      const svg = document.querySelector('#pv-canvas svg');
+      for (const [x, y] of tries) {
+        const point = svg.createSVGPoint();
+        point.x = x;
+        point.y = y;
+        const at = point.matrixTransform(svg.getScreenCTM());
+        const hit = document.elementFromPoint(at.x, at.y);
+        if (!hit || !svg.contains(hit)) continue;
+        const mark = hit.closest('g.element[data-id], g.datum.own, g.dim, g.note, g.spot-mark, g.secmark, g.dtl');
+        const found = mark?.dataset.id ?? mark?.dataset.datum ?? null;
+        if (id ? found === id : !mark) return [x, y];
+      }
+      return null;
+    },
+    [wanted, points],
+  );
+// Every mark of the plan, other than this section's own, whose drawing meets the model rectangle from
+// `a` to `b`: none may, so what a box chooses here is this section's alone.
+const smOthers = (page, a, b, mine) =>
+  page.evaluate(
+    ([from, to, own]) => {
+      const svg = document.querySelector('#pv-canvas svg');
+      const screen = ([x, y]) => {
+        const point = svg.createSVGPoint();
+        point.x = x;
+        point.y = y;
+        return point.matrixTransform(svg.getScreenCTM());
+      };
+      const [p, q] = [screen(from), screen(to)];
+      const box = { left: Math.min(p.x, q.x), right: Math.max(p.x, q.x), top: Math.min(p.y, q.y), bottom: Math.max(p.y, q.y) };
+      const found = [];
+      for (const node of document.querySelectorAll('#pv-canvas :is(g.element[data-id], g.datum.own, g.dim.own, g.note.own, g.spot-mark, g.secmark, g.dtl.own)')) {
+        const id = node.dataset.id ?? node.dataset.datum ?? node.dataset.dim ?? node.dataset.note ?? node.dataset.spot ?? node.dataset.section ?? node.dataset.detail;
+        const r = node.getBoundingClientRect();
+        const meets = r.left <= box.right && r.right >= box.left && r.top <= box.bottom && r.bottom >= box.top;
+        if (meets && !own.includes(id)) found.push(id);
+      }
+      return found;
+    },
+    [a, b, mine],
+  );
+// A click at a point of the model, with a key held (Control adds, Shift takes away) or none.
+const smClick = async (page, at, key) => {
+  const [x, y] = await onScreen(page, ...at);
+  if (key) await page.keyboard.down(key);
+  await page.mouse.click(x, y);
+  if (key) await page.keyboard.up(key);
+};
+// A box dragged from one point of the model to another, with a key held or none.
+const smBox = async (page, from, to, key) => {
+  const [ax, ay] = await onScreen(page, ...from);
+  const [bx, by] = await onScreen(page, ...to);
+  if (key) await page.keyboard.down(key);
+  await page.mouse.move(ax, ay);
+  await page.mouse.down();
+  await page.mouse.move((ax + bx) / 2, (ay + by) / 2, { steps: 3 });
+  await page.mouse.move(bx, by, { steps: 3 });
+  await page.waitForSelector('#pv-canvas rect.sel-box', { state: 'attached' });
+  await page.mouse.up();
+  if (key) await page.keyboard.up(key);
+};
+// A wall's line as a page holds it, in millimetres from the model's origin: [x0, y0, x1, y1].
+const smLine = (page, id) =>
+  page.evaluate((wall) => {
+    const el = window.spare.elements.get(wall)?.el;
+    if (!el) return null;
+    const mm = (text) => Number(String(text).split(':').pop()) / 6400;
+    const { x, y } = el.placement;
+    return [x + mm(el.recipe.args.start[0]), y + mm(el.recipe.args.start[1]), x + mm(el.recipe.args.end[0]), y + mm(el.recipe.args.end[1])];
+  }, id);
+const smLinesAre = async (want, what) => {
+  for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+    for (const [id, line] of Object.entries(want)) {
+      await page.waitForFunction(
+        ([wall, w]) => {
+          const el = window.spare.elements.get(wall)?.el;
+          if (!el) return false;
+          const mm = (text) => Number(String(text).split(':').pop()) / 6400;
+          const { x, y } = el.placement;
+          const got = [x + mm(el.recipe.args.start[0]), y + mm(el.recipe.args.start[1]), x + mm(el.recipe.args.end[0]), y + mm(el.recipe.args.end[1])];
+          return got.every((v, i) => Math.abs(v - w[i]) < 0.01);
+        },
+        [id, line],
+      ).catch(() => {});
+      const got = await smLine(page, id);
+      check(Boolean(got) && got.every((v, i) => Math.abs(v - line[i]) < 0.01), `${what}: ${name}'s page holds ${id} at ${JSON.stringify(got)}`);
+    }
+  }
+};
+const smGone = async (ids, gone, what) => {
+  for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+    for (const id of ids) {
+      const at = id === smGrid ? `#pv-canvas g.datum.own[data-datum="${id}"]` : `#pv-canvas g.element[data-id="${id}"]`;
+      await page.waitForSelector(at, { state: gone ? 'detached' : 'attached' });
+    }
+    pass(`${what}, in ${name}'s plan`);
+  }
+};
+
+for (const page of [anna, ben]) {
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => ACT.seltool());
+  await page.waitForFunction(() => S.tool === 'select');
+}
+await anna.evaluate((args) => window.spare.edit('level.create', args), smLevel);
+await until(() => asAnna('levels'), (all) => all.some((l) => l.id === smLevel.level), 'the select deck level is made');
+await anna.evaluate(([view, level]) => window.spare.edit('view.create', { view, kind: 'floor_plan', name: 'Select deck plan', level }), [smPlan, smLevel.level]);
+await until(() => asAnna('views'), (all) => all.some((v) => v.id === smPlan), "the select deck's plan is made");
+for (const page of [anna, ben]) {
+  await page.click(`#browser [data-act="stackview"]:has(span:text-is("Select deck plan"))`);
+  await page.waitForFunction((view) => window.spare.openView === view, smPlan);
+}
+await anna.evaluate(
+  ([walls, level]) => {
+    for (const [element, [start, end]] of Object.entries(walls)) {
+      window.spare.edit('wall.draw', { element, type: 'wall-concrete-200', level, start, end, height: '2700 mm' });
+    }
+  },
+  [smWalls, smLevel.level],
+);
+await anna.evaluate((grid) => window.spare.edit('grid.create', { grid, name: 'SM', x0: '6500', y0: '0', x1: '6500', y1: '5000' }), smGrid);
+for (const page of [anna, ben]) {
+  for (const id of Object.keys(smWalls)) await page.waitForSelector(`#pv-canvas g.element[data-id="${id}"]`, { state: 'attached' });
+  await page.waitForSelector(`#pv-canvas g.datum.own[data-datum="${smGrid}"]`, { state: 'attached' });
+}
+await anna.waitForFunction(() => window.spare.pending.length === 0);
+const smOn = {};
+for (const [id, [[x0, y0], [x1, y1]]] of Object.entries(smWalls)) {
+  const [mx, my] = [(Number(x0) + Number(x1)) / 2, (Number(y0) + Number(y1)) / 2];
+  smOn[id] = await smWhere(anna, id, [[mx, my], [mx, my + 50], [mx, my - 50], [mx + 50, my], [mx - 50, my], [mx, my + 100], [mx, my - 100]]);
+}
+smOn[smGrid] = await smWhere(anna, smGrid, [[6500, 2500], [6500, 3000], [6500, 2000], [6500, 1500], [6500, 3500]]);
+check(Object.values(smOn).every(Boolean), `a press reaches each wall and the grid line in Anna's plan (${JSON.stringify(smOn)})`);
+
+// Clicks: one, then Ctrl adds, then Shift takes away.
+await smClick(anna, smOn['W-sa']);
+await smWaitChosen(anna, ['W-sa'], 'a plain click chooses one wall');
+await smClick(anna, smOn['W-sc'], 'Control');
+await smWaitChosen(anna, ['W-sa', 'W-sc'], 'Ctrl and a click adds a second wall');
+await smClick(anna, smOn[smGrid], 'Control');
+await smWaitChosen(anna, ['W-sa', 'W-sc', smGrid], 'Ctrl and a click adds the grid line, whose tool registers its mark');
+await anna.waitForSelector('#pv-side [data-selection-count="3"]');
+const smRows = await anna.locator('#pv-side table[data-selection] tr').evaluateAll((rows) => rows.map((r) => `${r.dataset.selectionKind} ${r.querySelector('td').textContent}`));
+check(smRows.join(', ') === 'grid 1, wall 2', `the palette counts what is chosen by kind (${smRows.join(', ')})`);
+await anna.waitForFunction(() => document.querySelectorAll('#pv-canvas .sel-many').length === 3);
+pass('each of the three is marked in her plan');
+check((await anna.locator('#ribbon [role="tab"]', { hasText: 'Multi-select' }).count()) === 1, 'the ribbon shows one Multi-select tab');
+check((await smChosen(ben)).length === 0, "Ben's page chooses nothing of Anna's");
+await shot(anna, 'anna-select-many');
+await smClick(anna, smOn['W-sa'], 'Shift');
+await smWaitChosen(anna, ['W-sc', smGrid], 'Shift and a click takes the first wall away');
+await smClick(anna, smOn['W-sb'], 'Shift');
+await smWaitChosen(anna, ['W-sc', smGrid], 'Shift and a click on a wall not chosen changes nothing');
+
+// Boxes: first a click on empty paper lets go of everything.
+const smEmpty = await smWhere(anna, null, [[3000, 6500], [3000, 7000], [4000, 6500], [2000, 7000], [6000, 7000]]);
+check(smEmpty !== null, `a press at ${JSON.stringify(smEmpty)} reaches nothing drawn`);
+await smClick(anna, smEmpty);
+await smWaitChosen(anna, [], 'a click on empty paper chooses nothing');
+const smWindow = [[500, 500], [5500, 4500]];
+check((await smOthers(anna, ...smWindow, smMine)).length === 0, 'nothing of the sections before is drawn where the boxes go');
+await smBox(anna, smWindow[0], smWindow[1]);
+await smWaitChosen(anna, ['W-sa', 'W-sb'], 'a box left to right (a window) chooses the two walls wholly inside it');
+// The same rectangle, but only part of the upright wall: inside it, nothing whole; crossing it, the wall.
+const smAcross = [[7500, 2500], [8500, 3500]];
+check((await smOthers(anna, ...smAcross, smMine)).length === 0, 'nothing else is drawn across the upright wall');
+await smBox(anna, smAcross[0], smAcross[1]);
+await smWaitChosen(anna, [], 'a window over part of the upright wall chooses nothing: no wall is wholly inside it');
+await smBox(anna, smAcross[1], smAcross[0]);
+await smWaitChosen(anna, ['W-sc'], 'the same box right to left (a crossing) chooses the wall it touches');
+// The slanted wall's bounds run from 10 m to 13 m both ways; their corner at 12.5 m, 1.5 m is empty.
+const smCorner = [[12900, 1100], [12300, 1700]];
+const smOnLine = [[11800, 2200], [11200, 2800]];
+check((await smOthers(anna, ...smCorner, smMine)).length === 0, 'nothing else is drawn in the slanted wall\'s corner');
+await smBox(anna, smCorner[0], smCorner[1]);
+await smWaitChosen(anna, [], "a crossing in the empty corner of the slanted wall's bounds chooses nothing: what is drawn counts, not its bounds");
+await smBox(anna, smOnLine[0], smOnLine[1]);
+await smWaitChosen(anna, ['W-sd'], 'a crossing across its line chooses it');
+await smBox(anna, smAcross[1], smAcross[0], 'Control');
+await smWaitChosen(anna, ['W-sc', 'W-sd'], 'with Ctrl a box adds to what is chosen');
+await smBox(anna, smOnLine[0], smOnLine[1], 'Shift');
+await smWaitChosen(anna, ['W-sc'], 'with Shift a box takes away');
+
+// The Move tool moves all three chosen walls in one entry; one undo takes them back.
+await smBox(anna, smWindow[0], smWindow[1]);
+await smClick(anna, smOn['W-sc'], 'Control');
+await smWaitChosen(anna, ['W-sa', 'W-sb', 'W-sc'], 'a window and a Ctrl click choose three walls');
+const smMoveButton = () => anna.locator('#ribbon [data-act="dtool"][data-a="architecture:move"]').filter({ visible: true }).first();
+if (!(await smMoveButton().count())) await anna.locator('#ribbon [role="tab"]', { hasText: 'Multi-select' }).first().click();
+await smMoveButton().click();
+await anna.waitForSelector('#pv-side [data-modify-tool="move"] [data-modify-count="3"]');
+pass("the Move tool's panel says three are chosen");
+await anna.locator('#pv-side [data-key="modify-distance"]').fill('1000 mm');
+await anna.locator('#pv-side [data-key="modify-angle"]').fill('90');
+await anna.click('#pv-side [data-act="stackmodifyapply"]');
+const smMoved = {
+  'W-sa': [1000, 0, 5000, 0],
+  'W-sb': [1000, 3000, 5000, 3000],
+  'W-sc': [8000, 0, 8000, 4000],
+};
+await smLinesAre(smMoved, 'the three walls moved 1 m up the plan');
+await anna.waitForFunction(() => window.spare.pending.length === 0 && window.spare.steps.undo?.cmd === 'modify.move');
+pass('her next undo is the move of all three: one entry of the log');
+await anna.evaluate(() => ACT.stackundo());
+const smBack = {
+  'W-sa': [1000, 1000, 5000, 1000],
+  'W-sb': [1000, 4000, 5000, 4000],
+  'W-sc': [8000, 1000, 8000, 5000],
+};
+await smLinesAre(smBack, 'one undo takes all three back');
+
+// Delete: the three walls in one entry; one undo brings all three back.
+await anna.evaluate(() => ACT.seltool());
+await anna.waitForFunction(() => S.tool === 'select');
+await smBox(anna, smWindow[0], smWindow[1]);
+await smClick(anna, smOn['W-sc'], 'Control');
+await smWaitChosen(anna, ['W-sa', 'W-sb', 'W-sc'], 'the three walls chosen again');
+await anna.keyboard.press('Delete');
+await smGone(['W-sa', 'W-sb', 'W-sc'], true, 'Delete takes the three walls away');
+await anna.waitForFunction(() => window.spare.pending.length === 0 && window.spare.steps.undo?.cmd === 'modify.delete');
+pass('her next undo is the delete of all three: one entry of the log');
+await smWaitChosen(anna, [], 'what was deleted is no longer chosen');
+await anna.evaluate(() => ACT.stackundo());
+await smGone(['W-sa', 'W-sb', 'W-sc'], false, 'one undo brings all three back');
+await smLinesAre(smBack, 'each where it was');
+
+// The slanted wall and the grid line, each deleted by its own kind's command, in one step.
+await smClick(anna, smOn['W-sd']);
+await smClick(anna, smOn[smGrid], 'Control');
+await smWaitChosen(anna, ['W-sd', smGrid], 'the slanted wall and the grid line chosen');
+await anna.click('#pv-side [data-act="stackdeletemany"]');
+await smGone(['W-sd', smGrid], true, "the palette's Delete takes the wall and the grid line away");
+await anna.waitForFunction(() => window.spare.pending.length === 0 && window.spare.steps.undo?.cmd === 'modify.delete');
+await anna.evaluate(() => ACT.stackundo());
+await smGone(['W-sd', smGrid], false, 'one undo brings both back');
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  const mismatched = await page.evaluate(() => window.spare.mismatches);
+  if (mismatched.length) console.log(`      bodies that differ on ${name}'s page: ${JSON.stringify(mismatched).slice(0, 2000)}`);
+  check(mismatched.length === 0, `every body ${name}'s page built, after the selections, matches the server's`);
+}
+console.log('\n   Select many: hover, Tab, the filter, all instances, select previous');
+// Covers: app/core/selection.js app/core/registry.js app/tools/architecture/wall.js
+//   app/tools/architecture/grid.js app/connect.css server/src/service.rs server/src/http.rs
+// On the select deck (the section before), Anna draws two walls more, joined end to end with the
+// upright wall W-sc into a chain of three, a grid line across one of them, and, on a level of its
+// own, one more wall of the same type. What is under her pointer is lit in her plan, and nothing in
+// Ben's. Over the chain's middle wall, Tab offers the chain: all three are lit, and a click chooses
+// all three. Where the grid line crosses that wall, Tab offers the wall, then its chain, then the grid
+// line drawn under it, and a click chooses the grid line. With two walls and both grid lines chosen,
+// unticking "grid" in the palette holds the grid lines aside, and ticking it brings them back. With
+// one wall chosen, Select all instances in view chooses every wall of its type drawn on the deck, and
+// in the model those and the wall on the other level too. Ctrl and the left arrow chooses again what
+// was chosen before.
+const smMore = {
+  'W-se': [['8000', '5000'], ['11000', '5000']],
+  'W-sf': [['11000', '5000'], ['11000', '7000']],
+};
+const smChain = ['W-sc', 'W-se', 'W-sf'];
+const smGrid2 = 'G-sm2';
+const smLevel2 = { level: 'SM-L2', name: 'Select deck 2', elevation: '53000 mm' };
+const smAway = 'W-sg';
+const smType = 'wall-concrete-200';
+// The IDs lit under the pointer in a page's plan, sorted.
+const smLit = (page) =>
+  page.evaluate(() =>
+    [...new Set([...document.querySelectorAll('#pv-canvas .sel-hover')].map((n) => n.dataset.id ?? n.dataset.datum ?? '?'))].sort(),
+  );
+const smWaitLit = async (page, want, what) => {
+  const wanted = [...want].sort().join();
+  await page
+    .waitForFunction(
+      (w) => [...new Set([...document.querySelectorAll('#pv-canvas .sel-hover')].map((n) => n.dataset.id ?? n.dataset.datum ?? '?'))].sort().join() === w,
+      wanted,
+    )
+    .catch(() => {});
+  const got = (await smLit(page)).join();
+  check(got === wanted, `${what} (lit: ${got || 'nothing'})`);
+};
+const smPoint = async (page, at) => {
+  const [x, y] = await onScreen(page, ...at);
+  await page.mouse.move(x, y, { steps: 2 });
+};
+
+for (const page of [anna, ben]) {
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => ACT.seltool());
+  await page.waitForFunction(() => S.tool === 'select');
+}
+await anna.evaluate(
+  ([walls, level]) => {
+    for (const [element, [start, end]] of Object.entries(walls)) {
+      window.spare.edit('wall.draw', { element, type: 'wall-concrete-200', level, start, end, height: '2700 mm' });
+    }
+  },
+  [smMore, smLevel.level],
+);
+await anna.evaluate((grid) => window.spare.edit('grid.create', { grid, name: 'SN', x0: '9500', y0: '4000', x1: '9500', y1: '6000' }), smGrid2);
+await anna.evaluate((args) => window.spare.edit('level.create', args), smLevel2);
+await until(() => asAnna('levels'), (all) => all.some((l) => l.id === smLevel2.level), 'the second select deck level is made');
+await anna.evaluate(
+  ([element, level]) => window.spare.edit('wall.draw', { element, type: 'wall-concrete-200', level, start: ['1000', '1000'], end: ['4000', '1000'], height: '2700 mm' }),
+  [smAway, smLevel2.level],
+);
+for (const page of [anna, ben]) {
+  for (const id of Object.keys(smMore)) await page.waitForSelector(`#pv-canvas g.element[data-id="${id}"]`, { state: 'attached' });
+  await page.waitForSelector(`#pv-canvas g.datum.own[data-datum="${smGrid2}"]`, { state: 'attached' });
+}
+await anna.waitForFunction(() => window.spare.pending.length === 0);
+await until(() => asAnna('kind/wall'), (seen) => smAway in (seen.pieces ?? {}), 'the wall on the second deck is made');
+// The server joins the three walls end to end: the middle one with both others.
+await anna
+  .waitForFunction(() => {
+    const joined = window.spare.elements.get('W-se')?.fill?.recipe?.args?.joins?.with ?? [];
+    return joined.includes('W-sc') && joined.includes('W-sf');
+  })
+  .catch(() => {});
+const smJoined = await anna.evaluate(() => window.spare.elements.get('W-se')?.fill?.recipe?.args?.joins?.with ?? []);
+check(smJoined.includes('W-sc') && smJoined.includes('W-sf'), `the server joins the middle wall with both others (${smJoined.join(', ')})`);
+const smOnMiddle = await smWhere(anna, 'W-se', [[10300, 5000], [10300, 5050], [10300, 4950], [10500, 5000]]);
+const smCrossing = await smWhere(anna, 'W-se', [[9500, 5000], [9500, 5030], [9500, 4970]]);
+const smOnGrid2 = await smWhere(anna, smGrid2, [[9500, 4400], [9500, 5600], [9500, 4300], [9500, 5700]]);
+const smOnB = await smWhere(anna, 'W-sb', [[3000, 4000], [3000, 4050], [3000, 3950]]);
+const smNothing = await smWhere(anna, null, [[3000, 2500], [3500, 2500], [2500, 2500]]);
+check([smOnMiddle, smCrossing, smOnGrid2, smOnB, smNothing].every(Boolean), 'a press reaches the middle wall, the crossing, the new grid line, a wall, and nothing');
+await anna.evaluate(() => document.activeElement?.blur());
+
+// Hover: what is under the pointer is lit, in her plan alone.
+await smPoint(anna, smOn['W-sa']);
+await smWaitLit(anna, ['W-sa'], 'the wall under her pointer is lit');
+check((await smLit(ben)).length === 0, "nothing is lit in Ben's plan");
+await smPoint(anna, smNothing);
+await smWaitLit(anna, [], 'over empty paper nothing is lit');
+
+// Tab: the chain of joined walls, then a click chooses it.
+await smPoint(anna, smOnMiddle);
+await smWaitLit(anna, ['W-se'], 'the middle wall is lit');
+await anna.keyboard.press('Tab');
+await smWaitLit(anna, smChain, 'Tab lights the chain of walls joined to it end to end');
+await shot(anna, 'anna-select-chain');
+await smClick(anna, smOnMiddle);
+await smWaitChosen(anna, smChain, 'a click then chooses the whole chain');
+check((await smChosen(ben)).length === 0, "Ben's page chooses nothing of Anna's");
+
+// Tab where the grid line crosses the wall: the wall, its chain, then the grid line under it.
+await smPoint(anna, smNothing);
+await smPoint(anna, smCrossing);
+await smWaitLit(anna, ['W-se'], 'where the grid line crosses the wall, the wall drawn over it is lit');
+await anna.keyboard.press('Tab');
+await smWaitLit(anna, smChain, 'Tab offers its chain');
+await anna.keyboard.press('Tab');
+await smWaitLit(anna, [smGrid2], 'Tab again offers the grid line under the wall');
+await anna.keyboard.press('Shift+Tab');
+await smWaitLit(anna, smChain, 'Shift and Tab goes back to the chain');
+await anna.keyboard.press('Tab');
+await smWaitLit(anna, [smGrid2], 'and Tab to the grid line again');
+await smClick(anna, smCrossing);
+await smWaitChosen(anna, [smGrid2], 'a click chooses the grid line that Tab offered');
+
+// The filter: a kind unticked is held aside, and ticked again it comes back.
+await smClick(anna, smOn['W-sa']);
+await smClick(anna, smOnB, 'Control');
+await smClick(anna, smOn[smGrid], 'Control');
+await smClick(anna, smOnGrid2, 'Control');
+await smWaitChosen(anna, ['W-sa', 'W-sb', smGrid, smGrid2], 'two walls and two grid lines chosen');
+await anna.waitForSelector('#pv-side [data-selection-count="4"]');
+await anna.locator('#pv-side input[data-chg="stackselectionfilter"][data-kind="grid"]').click();
+await smWaitChosen(anna, ['W-sa', 'W-sb'], 'unticking grid in the palette holds the grid lines aside');
+await anna.waitForSelector('#pv-side input[data-kind="grid"]:not(:checked)');
+const smHeld = await anna.locator('#pv-side tr[data-selection-kind="grid"] td').textContent();
+check(smHeld === '2', `the palette still shows the two grid lines held aside, unticked (${smHeld})`);
+await anna.waitForFunction(() => document.querySelectorAll('#pv-canvas .sel-many').length === 2);
+pass('only the two walls are marked in her plan');
+await anna.locator('#pv-side input[data-chg="stackselectionfilter"][data-kind="grid"]').click();
+await smWaitChosen(anna, ['W-sa', 'W-sb', smGrid, smGrid2], 'ticking grid again brings them back');
+
+// Select all instances: in the view, then in the model.
+await smClick(anna, smOn['W-sa']);
+await smWaitChosen(anna, ['W-sa'], 'one wall chosen');
+const smInView = anna.locator('#ribbon [data-act="stackselectinview"]').filter({ visible: true }).first();
+if (!(await smInView.count())) await anna.locator('#ribbon [role="tab"]', { hasText: 'Walls' }).first().click();
+await smInView.click();
+const smDeckWalls = ['W-sa', 'W-sb', 'W-sc', 'W-sd', 'W-se', 'W-sf'];
+await smWaitChosen(anna, smDeckWalls, 'Select all instances in view chooses every wall of its type drawn on the deck');
+// Every wall of that type in the model, from each wall's own record as the server gives it.
+const smOfType = [];
+for (const [id, hash] of Object.entries((await asAnna('kind/wall')).pieces)) {
+  if ((await asAnna(`record/${hash}`)).props?.['@type'] === smType) smOfType.push(id);
+}
+check(smOfType.includes(smAway) && smDeckWalls.every((id) => smOfType.includes(id)), `the model holds walls of that type on other levels too (${smOfType.length})`);
+const smInModel = anna.locator('#ribbon [data-act="stackselectinmodel"]').filter({ visible: true }).first();
+if (!(await smInModel.count())) await anna.locator('#ribbon [role="tab"]', { hasText: 'Multi-select' }).first().click();
+await smInModel.click();
+await smWaitChosen(anna, smOfType, 'Select all instances in the model chooses every wall of its type, on every level');
+await anna.waitForSelector(`#pv-side [data-selection-count="${smOfType.length}"]`);
+const smAllRows = await anna.locator('#pv-side table[data-selection] tr').evaluateAll((rows) => rows.map((r) => `${r.dataset.selectionKind} ${r.querySelector('td').textContent}`));
+check(smAllRows.join(', ') === `wall ${smOfType.length}`, `the palette counts all of them as walls, those on other levels too (${smAllRows.join(', ')})`);
+
+// Select previous.
+await anna.click('#pv-side [data-act="deselect"]');
+await smWaitChosen(anna, [], 'Deselect all lets go of them');
+await anna.evaluate(() => document.activeElement?.blur());
+await anna.keyboard.press('Control+ArrowLeft');
+await smWaitChosen(anna, smOfType, 'Ctrl and the left arrow chooses them all again');
+await anna.click('#pv-side [data-act="deselect"]');
+await smWaitChosen(anna, [], 'and Deselect all lets go of them again');
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  const mismatched = await page.evaluate(() => window.spare.mismatches);
+  if (mismatched.length) console.log(`      bodies that differ on ${name}'s page: ${JSON.stringify(mismatched).slice(0, 2000)}`);
+  check(mismatched.length === 0, `every body ${name}'s page built, after hover, Tab and the filter, matches the server's`);
+}
 await browser.close();
 console.log('\nThe browser checks passed.');

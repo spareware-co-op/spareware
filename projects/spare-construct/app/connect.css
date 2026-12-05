@@ -185,3 +185,10 @@ html:not([data-stack="signin"]) #stack-signin { display: none; }
 .sched-table td.editing input { width: 100%; min-width: 80px; }
 .sched-table td.sched-count { text-align: right; }
 .stack-sched svg.sched-sheet { width: 100%; max-height: 260px; margin: 4px 0 8px; border: 1px solid var(--hairline); color: var(--ink, currentColor); }
+
+/* More than one chosen in the plan (core/selection.js): each marked, and the box being drawn, solid
+   for a window (what lies wholly inside), dashed for a crossing (what it touches). */
+.dw .sel-hover { filter: drop-shadow(0 0 2px var(--app)) drop-shadow(0 0 1px var(--app)); }
+.dw .sel-many { filter: drop-shadow(0 0 1.5px var(--app-strong)) drop-shadow(0 0 1.5px var(--app-strong)); }
+.dw .sel-box { fill: var(--app); fill-opacity: 0.08; stroke: var(--app-strong); stroke-width: 1px; vector-effect: non-scaling-stroke; pointer-events: none; }
+.dw .sel-box.crossing { stroke-dasharray: 6 4; }

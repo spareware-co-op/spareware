@@ -76,7 +76,7 @@ function leaveView() {
 
 /** An entry of the log arrived for the open model: what it changes of views and of the plan. */
 function viewsChanged(entry) {
-  if (/^view\.|^level\.|^edit\.(undo|redo)$/.test(entry.cmd)) loadViews();
+  if (/^view\.|^level\.|^edit\.(undo|redo)$|^modify\.delete$/.test(entry.cmd)) loadViews();
   else if (!/^element\.(claim|release)$/.test(entry.cmd)) planChanged();
   if (!/^element[.](claim|release)$/.test(entry.cmd)) late.dimsChanged();
 }
