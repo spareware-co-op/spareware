@@ -132,6 +132,7 @@ mod seated;
 mod stacked;
 mod stair;
 
+pub use floor::SHAPED_FLOOR_CUT;
 pub use opening::Hosted;
 
 use crate::arc::{self, ArcWall};
@@ -935,7 +936,7 @@ pub fn fits_with(
         (units, units.band_over(std::iter::empty()))
     };
     if crate::floor_plan::is_floor(host) {
-        return floor::fits(host, &on_grid(units, hosted)?, units);
+        return floor::fits(host, &on_grid(units, hosted)?, units, families);
     }
     if arc::is_arc(host) {
         return arc_wall::fits(

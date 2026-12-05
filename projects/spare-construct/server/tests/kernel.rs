@@ -240,6 +240,37 @@ fn an_opening_in_a_floor_is_refused_by_name() {
 }
 
 #[test]
+fn a_family_cuts_a_hole_or_a_recess_in_each_layer_it_reaches() {
+    kernel_suite::families_on_floors::a_family_cuts_a_hole_or_a_recess_in_each_layer_it_reaches(
+        engine,
+    );
+}
+
+#[test]
+fn a_familys_cuts_are_asked_of_each_layer_it_reaches_and_named() {
+    kernel_suite::families_on_floors::a_familys_cuts_are_asked_of_each_layer_it_reaches_and_named(
+        engine,
+    );
+}
+
+#[test]
+fn a_familys_void_under_a_floor_cuts_the_slab_edges_it_meets() {
+    kernel_suite::families_on_floors::a_familys_void_under_a_floor_cuts_the_slab_edges_it_meets(
+        engine,
+    );
+}
+
+#[test]
+fn a_family_whose_voids_miss_the_floor_cuts_nothing() {
+    kernel_suite::families_on_floors::a_family_whose_voids_miss_the_floor_cuts_nothing(engine);
+}
+
+#[test]
+fn a_family_void_a_floor_cannot_take_is_refused_by_name() {
+    kernel_suite::families_on_floors::a_family_void_a_floor_cannot_take_is_refused_by_name(engine);
+}
+
+#[test]
 fn a_shaped_floor_that_is_cut_is_refused_by_name() {
     kernel_suite::a_shaped_floor_that_is_cut_is_refused_by_name(engine);
 }

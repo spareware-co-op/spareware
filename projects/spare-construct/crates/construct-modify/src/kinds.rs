@@ -23,7 +23,11 @@
 //! placed family's hand (an instance choice of left or right, [`hands_of`]) changes in a mirror,
 //! because a family is seated turned and never mirrored, so the mirror image of a left-hinged door
 //! is the right-hinged one. A floor opening's outline is in its floor's plan, so it is moved with
-//! its floor by the same motion.
+//! its floor by the same motion. So is a placed family at a point on a floor or a ceiling (piece
+//! A146, construct-regen's `Hosting::AtPoint`): its point is in its host's plan and is moved as
+//! one, alone or with its host, and its heading changes as the motion changes angles; in a mirror
+//! its hand changes as a family's on a wall does, and it is turned half round more, so its `+y`
+//! points where the mirror takes it ([`at_point`]).
 //!
 //! A record's points are in its own frame, the plan less its placement (every kind here but the
 //! boxes keeps its placement at the origin): each is moved as the plan point it is and put back in
@@ -162,6 +166,8 @@ pub(crate) enum What {
     OnFace(Hosting),
     /// A floor opening, hosted in the plan of its floor.
     InPlan(Hosting),
+    /// A placed family at a point on a floor or a ceiling.
+    AtPoint(Hosting),
 }
 
 /// The owner of Spare Construct's own operations.
@@ -193,6 +199,7 @@ pub(crate) fn what(record: &Element) -> Result<What, ModifyError> {
         }
         Some(on @ Hosting::OnFace { .. }) => return Ok(What::OnFace(on)),
         Some(in_plan @ Hosting::InPlan { .. }) => return Ok(What::InPlan(in_plan)),
+        Some(at @ Hosting::AtPoint { .. }) => return Ok(What::AtPoint(at)),
         None => {}
     }
     let recipe = &record.recipe;
@@ -285,6 +292,7 @@ pub fn moved(record: &Element, motion: &Motion, sense: &dyn Sense) -> Result<Ele
         What::Roof => roof(record, motion),
         What::Room => room(record, motion),
         What::Outline | What::InPlan(_) => outline(record, motion),
+        What::AtPoint(at) => at_point(record, &at, motion, sense),
         What::Grid => grid(record, motion),
         What::Plane => plane(record, motion),
         What::Block => block(record, motion),
@@ -499,6 +507,67 @@ fn room(record: &Element, motion: &Motion) -> Result<Element, ModifyError> {
             .map_err(|e| refused(record)(&e))?;
     Ok(out)
 }
+
+/// A placed family at a point on a floor or a ceiling, under `motion`: its point moved as the plan
+/// point it is (a floor or a ceiling keeps its placement at the origin, so its frame is the plan),
+/// and its heading changed as the motion changes angles. In a mirror its hand changes
+/// ([`follower`]) and it is turned half round more: the mirror image of a family turned by `a` is
+/// its other hand turned by the mirrored angle and a half turn, so its `+y` points where the
+/// mirror takes it. Its placement is kept, as a family's on a wall is: where it sits is read from
+/// its host.
+///
+/// # Errors
+/// [`ModifyError::PastLimit`] for a point past the model's limit; [`ModifyError::Refused`] for a
+/// heading that is not a stored angle, a motion that turns by no whole number of angle units, and
+/// [`follower`]'s refusals.
+fn at_point(
+    record: &Element,
+    at: &Hosting,
+    motion: &Motion,
+    sense: &dyn Sense,
+) -> Result<Element, ModifyError> {
+    let refused = |why: String| ModifyError::Refused {
+        element: record.name.clone(),
+        why,
+    };
+    let Hosting::AtPoint { x, y, .. } = at else {
+        return Err(ModifyError::NotMoved {
+            element: record.name.clone(),
+            kind: record.kind.clone(),
+        });
+    };
+    let [mx, my] = moved_point(motion, [0, 0], [x.steps(), y.steps()], &record.name)?;
+    let angles = motion.angles().ok_or_else(|| {
+        refused(
+            "a family on a floor or a ceiling is turned by a whole number of angle units"
+                .to_owned(),
+        )
+    })?;
+    let heading = families::Heading::read(record).map_err(refused)?;
+    let mut turned = angles.angle(heading.angle());
+    if angles.mirrored {
+        turned = Angle::from_units(
+            turned
+                .units()
+                .saturating_add(HALF_TURN)
+                .rem_euclid(HALF_TURN.saturating_mul(2)),
+        );
+    }
+    let mut out = follower(record, motion, sense)?.unwrap_or_else(|| record.clone());
+    out.props.insert(
+        hosting::X_KEY.to_owned(),
+        Value::Length(Length::from_steps(mx)).stored(),
+    );
+    out.props.insert(
+        hosting::Y_KEY.to_owned(),
+        Value::Length(Length::from_steps(my)).stored(),
+    );
+    families::Heading::of(turned).write(&mut out.props);
+    Ok(out)
+}
+
+/// Half a turn, in angle units.
+const HALF_TURN: i64 = 180 * Angle::UNITS_PER_DEGREE;
 
 fn outline(record: &Element, motion: &Motion) -> Result<Element, ModifyError> {
     let key = record.id.as_str();

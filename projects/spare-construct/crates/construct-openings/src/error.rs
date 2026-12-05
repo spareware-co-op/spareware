@@ -13,6 +13,8 @@ pub enum What {
     Opening,
     /// A shaft.
     Shaft,
+    /// A placed family, by what its voids cut from a floor (piece A146): fitted as an opening is.
+    Family,
 }
 
 /// An element a refusal names: what it is and its permanent ID, shown `opening O-1`.
@@ -42,6 +44,15 @@ impl Named {
             key: key.to_owned(),
         }
     }
+
+    /// The placed family `key`.
+    #[must_use]
+    pub fn family(key: &str) -> Self {
+        Self {
+            what: What::Family,
+            key: key.to_owned(),
+        }
+    }
 }
 
 impl fmt::Display for Named {
@@ -51,6 +62,7 @@ impl fmt::Display for Named {
         let what = match self.what {
             What::Opening => "opening",
             What::Shaft => "shaft",
+            What::Family => "family",
         };
         if self.key.is_empty() {
             write!(f, "this {what}")
