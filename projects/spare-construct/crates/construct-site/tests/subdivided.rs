@@ -506,3 +506,94 @@ fn a_longest_side_is_held_to_the_grounds_own_triangles() {
         assert!(t.regions.iter().all(Option::is_some), "{cell:?}");
     }
 }
+
+/// A tile clear of the site's edge, cut along a sub-division, whose triangles reach past the nine
+/// cells round it (points every 25 m, cells of 10 m) reads the site's outline, as a part's corner
+/// could be outside it, and its faces still cover its cell exactly, the tiles side by side putting
+/// the same corners along their edges.
+#[test]
+fn far_corners_of_the_cut_read_the_outline_and_cover_the_cell() {
+    let at = grid(9, 25_000, |i, j| (i * 37 + j * 11) % 7 * 100);
+    let (site, points) = site_of(&at, 10_000, None);
+    let records = Records::of(
+        &site,
+        &points,
+        &[("Bed", rectangle(91_300, 92_100, 108_700, 107_900))],
+    );
+    let mut tiles = BTreeMap::new();
+    for i in 8..=11 {
+        for j in 8..=11 {
+            let cell = Cell { i, j };
+            let worked = work(&records, cell, true).unwrap();
+            let [x0, y0, x1, y1] = worked.0.square.map(i128::from);
+            assert_eq!(
+                twice_area(worked.0.faces.iter().map(|f| &f.corners)),
+                2 * (x1 - x0) * (y1 - y0),
+                "{cell:?}"
+            );
+            tiles.insert(cell, worked);
+        }
+    }
+    assert!(
+        tiles
+            .values()
+            .any(|(t, _)| t.regions.iter().any(Option::is_some))
+    );
+    meet_along_edges(&tiles);
+}
+
+/// With a longest side kept, a sub-divided tile draws the plain tile's contours: over the ground's
+/// own triangles that meet its cell and are short enough, never over the long ones across the
+/// notch of an L (elevations to 3 m, a contour every metre).
+#[test]
+fn a_sub_divided_tile_draws_the_plain_tile_s_contours() {
+    let mut at = Vec::new();
+    for i in 0..=16 {
+        for j in 0..=16 {
+            if i > 8 && j > 8 {
+                continue;
+            }
+            at.push([i * 2_500, j * 2_500, (i * 37 + j * 11) % 7 * 500]);
+        }
+    }
+    let (site, points) = site_of(&at, 10_000, Some(4_000));
+    let records = Records::of(
+        &site,
+        &points,
+        &[("All", rectangle(-1_000, -1_000, 41_000, 41_000))],
+    );
+    let plain = tiles(&records, false);
+    let cut = tiles(&records, true);
+    assert!(plain.values().any(|(t, _)| !t.contours.is_empty()));
+    for (cell, (t, _)) in &cut {
+        assert_eq!(t.contours, plain[cell].0.contours, "{cell:?}");
+    }
+}
+
+/// A wide triangle reads only the listed blocks inside its box on both axes: on a site of two
+/// kilometre squares, one above the other, a tile in the lower square reads the pond near it and
+/// not the bed above the lower square, in its columns but not its rows.
+#[test]
+fn a_wide_triangle_reads_only_the_blocks_in_its_box() {
+    let at = [
+        [0, 0, 0],
+        [1_000_000, 0, 1_000],
+        [1_000_000, 1_000_000, 2_000],
+        [0, 1_000_000, 500],
+        [1_000_000, 2_000_000, 1_500],
+        [0, 2_000_000, 700],
+    ];
+    let (site, points) = site_of(&at, 10_000, None);
+    let records = Records::of(
+        &site,
+        &points,
+        &[
+            ("Pond", rectangle(500_300, 400_700, 520_100, 430_900)),
+            ("Bed", rectangle(500_300, 1_500_700, 520_100, 1_530_900)),
+        ],
+    );
+    let (t, read) = work(&records, Cell { i: 50, j: 41 }, true).unwrap();
+    assert!(read.listing);
+    assert_eq!(read.subdivisions, 1, "{read:?}");
+    assert_eq!(t.subdivisions, vec![id("Pond")]);
+}

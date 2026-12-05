@@ -2828,4 +2828,126 @@ mod tests {
             Err(broken("a tile's outline moves a point's elevation"))
         );
     }
+
+    /// A triangle in plan lifted to elevation zero.
+    fn at_zero(t: [[i64; 2]; 3]) -> [[i64; 3]; 3] {
+        t.map(|[x, y]| [x, y, 0])
+    }
+
+    /// A place is near a segment within two steps of its box and of its line measured by its
+    /// spans: at the box's edge and its corner it counts; a step further off it does not, nor does
+    /// one inside the box but far from a slanting line.
+    #[test]
+    fn a_place_is_near_a_segment_within_two_steps() {
+        let (a, b) = ([0, 0], [10, 0]);
+        for (c, a, b, want) in [
+            ([5, 2], a, b, true),
+            ([5, 3], a, b, false),
+            ([13, 0], a, b, false),
+            ([-3, 0], a, b, false),
+            ([10, 0], a, [10, 10], false),
+            ([12, 2], a, b, true),
+            ([5, -3], a, b, false),
+            ([-2, -2], a, b, true),
+        ] {
+            assert_eq!(near_point(c, a, b), want, "{c:?} {a:?} {b:?}");
+        }
+    }
+
+    /// Two segments are close when they cross, touch or run in line within two steps, or an end of
+    /// one is within two steps of the other, whichever is given first; three steps off, or in line
+    /// further off, they are not.
+    #[test]
+    fn segments_within_two_steps_are_close() {
+        let (a, b) = ([0, 0], [10, 0]);
+        for (a, b, p, q, want) in [
+            (a, b, [5, -5], [5, 5], true),
+            (a, b, [0, 3], [10, 3], false),
+            (a, b, [0, 2], [10, 2], true),
+            (a, b, [13, 0], [20, 0], false),
+            (a, b, [20, 0], [30, 0], false),
+            ([20, 0], [30, 0], a, b, false),
+            (a, [0, 10], [0, 20], [0, 30], false),
+            (a, [0, 10], [0, 12], [0, 30], true),
+            (a, b, [12, 0], [20, 0], true),
+            (a, [10, 10], [10, 0], [20, -10], false),
+            (a, b, [5, 1], [6, 30], true),
+            (a, b, [5, 30], [6, 1], true),
+            ([5, 1], [6, 30], a, b, true),
+            ([5, 30], [6, 1], a, b, true),
+            (a, b, [5, 5], [15, -5], true),
+            (a, b, [15, -5], [5, 5], true),
+            (a, b, [5, -5], [15, 5], true),
+            (a, b, [15, 5], [5, -5], true),
+            (a, b, [5, 3], [5, 8], false),
+        ] {
+            assert_eq!(sides_close(a, b, p, q), want, "{a:?} {b:?} {p:?} {q:?}");
+        }
+    }
+
+    /// A segment is close to a triangle with an end inside it or on it, even far from its sides,
+    /// or passing within two steps of a side; three steps off it is not.
+    #[test]
+    fn a_segment_near_a_triangle_is_close_to_it() {
+        let f = at_zero([[0, 0], [10, 0], [0, 10]]);
+        let big = at_zero([[0, 0], [100, 0], [0, 100]]);
+        for (f, p, q, want) in [
+            (f, [2, 2], [50, 50], true),
+            (f, [0, 5], [-50, 5], true),
+            (f, [12, 0], [40, 0], true),
+            (f, [13, 1], [40, 1], false),
+            (f, [20, 20], [40, 40], false),
+            (f, [-30, 3], [-3, 3], false),
+            (f, [-30, 2], [-2, 2], true),
+            (big, [20, 20], [30, 20], true),
+        ] {
+            assert_eq!(close_side(f, p, q), want, "{f:?} {p:?} {q:?}");
+        }
+    }
+
+    /// A triangle is close to another round its first corner or touching it there, within two
+    /// steps of it, inside it or round it whole; three steps off it is not.
+    #[test]
+    fn a_triangle_near_another_is_close_to_it() {
+        let f = at_zero([[0, 0], [10, 0], [0, 10]]);
+        for (f, t, want) in [
+            (f, [[-1, -1], [5, -1], [-1, 5]], true),
+            (f, [[0, 0], [-5, 1], [-5, -1]], true),
+            (f, [[12, 0], [30, 0], [30, 5]], true),
+            (f, [[13, 0], [30, 0], [30, 5]], false),
+            (f, [[1, 1], [3, 1], [1, 3]], true),
+            (
+                at_zero([[5, 5], [6, 5], [5, 6]]),
+                [[0, 0], [100, 0], [0, 100]],
+                true,
+            ),
+        ] {
+            assert_eq!(close(f, at_zero(t)), want, "{f:?} {t:?}");
+        }
+    }
+
+    /// The triangles meeting the grown square are near it; on a sub-divided site those that do not
+    /// but come close to one that does are around it, and none further off; with no sub-division
+    /// none is around. Three squares 10 steps across, each two triangles: the square's corner is
+    /// in the first, the second touches it, the third is 10 steps off.
+    #[test]
+    fn around_are_the_triangles_close_to_the_near_ones() {
+        let at: Vec<[i64; 3]> = [0, 10, 20, 30]
+            .into_iter()
+            .flat_map(|x| [[x, 0, 0], [x, 10, 0]])
+            .collect();
+        // Points 0, 2, 4, 6 along the bottom and 1, 3, 5, 7 along the top: each square's diagonal
+        // from its lower left.
+        let mesh = surface::constrained(&at, vec![[0, 3], [2, 5], [4, 7]]).unwrap();
+        let (near, around) = near_and_around(&mesh, &at, [0, 0, 3, 3], true);
+        assert_eq!(near.len(), 2, "{near:?}");
+        assert!(near.iter().flatten().all(|p| p[0] <= 10), "{near:?}");
+        assert_eq!(around.len(), 2, "{around:?}");
+        assert!(
+            around.iter().flatten().all(|p| (10..=20).contains(&p[0])),
+            "{around:?}"
+        );
+        let (_, none) = near_and_around(&mesh, &at, [0, 0, 3, 3], false);
+        assert_eq!(none, Vec::<[[i64; 3]; 3]>::new());
+    }
 }
