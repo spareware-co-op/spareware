@@ -11,10 +11,11 @@
 //! - [`pitch`]: [`Pitch`] (a slope or an angle, held as given), [`MOST_SLOPE`], [`ANGLE_RUN`].
 //! - [`roof`]: [`Roof`], [`EdgeSpec`], [`Form`]: every check and refusal of a footprint and its
 //!   edges, the stored and the plain (command) forms.
-//! - [`shape`]: [`shape`] gives a roof's [`Shape`] for its layers: the eaves outline, each face's
-//!   height, each layer's [`Solid`] ([`LayerSolid`]), a gable's [`Ridge`], its [`Plane`]s and
-//!   [`Line`]s ([`LineKind`]: ridge, hip, valley, eave, verge), the exact areas; [`bottom_shape`]
-//!   the same of its bottom face with no layers, which sloped glazing is laid on (CON-A4-F6-P2).
+//! - [`mod@shape`]: [`fn@shape`] gives a roof's [`Shape`] for its layers: the eaves outline, each
+//!   face's height, each layer's [`Solid`] ([`LayerSolid`]), a gable's [`Ridge`], its [`Plane`]s
+//!   and [`Line`]s ([`LineKind`]: ridge, hip, valley, eave, verge), the exact areas;
+//!   [`bottom_shape`] the same of its bottom face with no layers, which sloped glazing is laid on
+//!   (CON-A4-F6-P2).
 //! - [`solve`]: roof solving (job 6.2): where the planes of a roof with a slope per edge meet,
 //!   worked in exact fractions after the straight skeleton of a polygon, then put on the grid.
 //! - `edited` (piece A121): a flat roof's top face shape-edited by construct-slabs' points and
@@ -34,12 +35,12 @@
 //!
 //! Promises: every [`Roof`] has passed every check, so its shape is made for any layers; every
 //! length is a whole number of construct-params' grid steps and every corner a point of the
-//! kernel's grid, each rounded once by one rule ([`shape`]'s header); areas and volumes are exact;
-//! the same data gives the same bytes; reading refuses anything writing would not give; nothing
-//! panics. No float is stored; the one float computed is the tangent of a pitch given as an angle
-//! ([`pitch`]'s header says why it is exact enough). Depends on construct-slabs, construct-solver,
-//! construct-types, construct-params, construct-materials, construct-levels, construct-model,
-//! construct-categories, kit-core, libm, num-bigint, num-rational and num-traits.
+//! kernel's grid, each rounded once by one rule ([`mod@shape`]'s header); areas and volumes are
+//! exact; the same data gives the same bytes; reading refuses anything writing would not give;
+//! nothing panics. No float is stored; the one float computed is the tangent of a pitch given as an
+//! angle ([`pitch`]'s header says why it is exact enough). Depends on construct-slabs,
+//! construct-solver, construct-types, construct-params, construct-materials, construct-levels,
+//! construct-model, construct-categories, kit-core, libm, num-bigint, num-rational and num-traits.
 //!
 //! Not here, each refused in words: an overhang on a footprint with an edge off the axes; a sloped
 //! roof on a footprint that is not right-angled; slopes of different pitch that meet at a hip or a

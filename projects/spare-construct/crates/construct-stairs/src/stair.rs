@@ -1,6 +1,6 @@
 //! What a stair is, as a person sets it out: its rule set and category, where it starts and which
 //! way it runs, how wide it is, its going and waist, and its runs with the landings between them.
-//! Every check here is of the stair's own shape; the code's limits are [`crate::layout`]'s.
+//! Every check here is of the stair's own shape; the code's limits are [`mod@crate::layout`]'s.
 //!
 //! - **Start and direction.** `start` is the point in plan at the foot of the first riser, on the
 //!   stair's right-hand side going up; the first run goes the way `direction` says, along one of

@@ -10,7 +10,7 @@
 //! reference chord, `phi` the band's angle, the nearest step), its own choices and its wrapping.
 //! Its pieces from the rule are then cut on the radius through `F`, the part on the joint's side
 //! kept, every corner on that radius put on the face arc's own point there, so the facets of the
-//! rest of the wall ([`super::ArcWall::facets_between`]) start on the same grid points. The band
+//! rest of the wall (`super::ArcWall::facets_between`) start on the same grid points. The band
 //! is what the joint reaches: the rule is asked first with a stub on the end's tangent, and the
 //! band is the farthest any corner of the joint lies along it, 1 mm more. Every wall at the joint
 //! reaches the same stub from the same records: a straight wall sees a curved one as that stub, and

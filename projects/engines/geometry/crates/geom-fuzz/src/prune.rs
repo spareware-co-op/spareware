@@ -6,7 +6,7 @@
 //! canonical encoding.
 //!
 //! What it does: [`decode`] turns a fuzzer's bytes into a [`Case`]: an element as the
-//! [`references`](crate::references) target reads one (a chain of histories over first faces,
+//! [`references`] target reads one (a chain of histories over first faces,
 //! some weak, its body and carriers, sometimes a stretch pruned earlier in a linked version), two
 //! sets of held names drawn from every name it had, a step to prune again from, and an edit to
 //! make to the record's payload: one byte replaced and the rest cut. The bytes after the case are

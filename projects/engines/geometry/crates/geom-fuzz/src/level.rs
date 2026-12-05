@@ -370,7 +370,7 @@ pub fn check(case: &Case) -> Result<Outcome, Finding> {
     with_function(*case, hold)
 }
 
-/// What one trace of the case's function answers at [`WORK`], and the work its meter counts:
+/// What one trace of the case's function answers at `WORK`, and the work its meter counts:
 /// held by count (never by a clock) in the target's tests.
 ///
 /// # Errors

@@ -593,8 +593,8 @@ fn state_field(state: State) -> String {
 ///
 /// # Errors
 ///
-/// The line, if one is not three tab-separated fields, its state not one [`parse_state`] reads, a
-/// name not [`plain`], or a test listed twice or in both states.
+/// The line, if one is not three tab-separated fields, its state not one `parse_state` reads, a
+/// name not `plain`, or a test listed twice or in both states.
 pub fn parse_table(text: &str) -> Result<Vec<Row>, String> {
     let mut out = Vec::new();
     let mut seen: BTreeMap<(&str, &str), State> = BTreeMap::new();
@@ -991,7 +991,7 @@ pub fn parse_old(text: &str) -> Result<OldTable, String> {
 ///
 /// Every test the report shows failing or killed under Miri, named, and no table: a fault Miri
 /// found, or a test that ran out of memory, is looked at, never recorded as slow. Also a row left at
-/// the budget, a test the report names twice, and a name [`plain`] refuses.
+/// the budget, a test the report names twice, and a name `plain` refuses.
 pub fn write_table(
     old: &str,
     report: &[Reported],

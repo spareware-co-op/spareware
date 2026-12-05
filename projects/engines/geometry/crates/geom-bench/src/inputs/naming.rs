@@ -2,7 +2,7 @@
 //! G87, G88, G89 and G109, decision 32.46): names of every kind, an element's history over two
 //! operations, references into it, and that history pruned.
 //!
-//! What it does: [`a_chain`] builds one element's history, as an operation log records it: five
+//! What it does: `a_chain` builds one element's history, as an operation log records it: five
 //! faces made by a first operation, then a cut that keeps one face, modifies one, splits one in
 //! two by a tool, deletes one while generating a cap from it and keeps the last, then a step that
 //! modifies the modified face again and deletes the last; every name is interned in the element's

@@ -184,7 +184,7 @@ pub fn chapter_of(name: &str, title: &str) -> String {
     found.map_or("4".to_string(), |ch| ch.id.to_string())
 }
 
-/// `fixTables(h)`: a table without a head gets a <thead> from its first row when that row has header cells, so headers
+/// `fixTables(h)`: a table without a head gets a `<thead>` from its first row when that row has header cells, so headers
 /// repeat on every printed page.
 #[must_use]
 pub fn fix_tables(h: &str) -> String {
@@ -393,8 +393,8 @@ fn tail_matches(t: &str) -> Option<()> {
     Some(())
 }
 
-/// `numberForeign(body, title)`: table and figure numbers in another feature's section: a bare <table> takes the heading just
-/// above it (or the section title) as its caption, and a <figcaption> without a number gets one.
+/// `numberForeign(body, title)`: table and figure numbers in another feature's section: a bare `<table>` takes the heading just
+/// above it (or the section title) as its caption, and a `<figcaption>` without a number gets one.
 pub fn number_foreign(body: &str, title: &str) -> String {
     // split on `<table\b[^>]*>`, `</table>` and `%%TNO(?::[^%]*)?%%`, keeping the separators
     let mut parts: Vec<&str> = Vec::new();

@@ -51,7 +51,7 @@
 //! a layer's thickness, square to two slopes of different pitch, stands each face at a different
 //! height, so the hip between them moves from face to face off any line this method holds; an
 //! uneven gable on a rectangle along the axes is the one exception, built by
-//! [`crate::shape`]); an edge that does not slope on a footprint with a corner of 270 degrees
+//! [`fn@crate::shape`]); an edge that does not slope on a footprint with a corner of 270 degrees
 //! ([`RoofError::VergeOnReflex`]); overhangs that differ there ([`RoofError::OverhangsDiffer`]);
 //! an overhang on a footprint off the axes ([`RoofError::OverhangOffAxis`], whose eaves would be
 //! irrational); and any piece the rounding folds ([`RoofError::NotExact`]).
