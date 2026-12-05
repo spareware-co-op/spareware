@@ -33,10 +33,12 @@ const KINDS = {
   // A kind of element: which elements are its own (`owns`), how the plan draws one (`inPlan`, and
   // `unbuilt` to draw it before it has a shape), and how it is picked and dragged (`pickOnly`: picked,
   // never claimed by a drag; `drags(el, hosted)`: false keeps it still; `move`: the command a hosted one
-  // is moved along its host with).
+  // is moved along its host with; `everyPlan`: the kind of record it is when it stands on no level, as
+  // a site does, at its points' elevations from the project's zero: every floor plan holds it, and the
+  // page lists it by that kind with each level's elements).
   elements: {
     req: { id: 's', owns: 'f' },
-    opt: { order: 'n', inPlan: 'f', unbuilt: 'b', pickOnly: 'b', drags: 'f', move: 's' },
+    opt: { order: 'n', inPlan: 'f', unbuilt: 'b', pickOnly: 'b', drags: 'f', move: 's', everyPlan: 's' },
   },
   // How the plan stacks the elements: the first answer for an element, else walls over the rest.
   drawOrders: { req: { id: 's', drawOrder: 'f' }, opt: { order: 'n' } },

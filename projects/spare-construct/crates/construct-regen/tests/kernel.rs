@@ -21,8 +21,8 @@
 mod kernel_suite;
 
 use engine_geometry::value::engine::{
-    Answer, Cut, DisplayMesh, Edition, Engine, EngineError, GridPlane, Profile, Section, Tolerance,
-    Volume,
+    Answer, Cut, DisplayMesh, Edition, Engine, EngineError, Facet, GridPlane, Profile, Section,
+    Tolerance, Volume,
 };
 use engine_geometry::value::grid::GridStep;
 use std::sync::{Arc, Mutex};
@@ -112,6 +112,10 @@ impl Engine for Cuboids {
 
     fn loft(&mut self, _: &[Section]) -> Result<Cuboid, EngineError> {
         Err(unsupported("loft"))
+    }
+
+    fn polyhedron(&mut self, _: &[Facet]) -> Result<Cuboid, EngineError> {
+        Err(unsupported("polyhedron"))
     }
 
     fn unite(&mut self, _: &Cuboid, _: &Cuboid) -> Result<Cuboid, EngineError> {
@@ -230,6 +234,22 @@ fn a_shaped_floor_the_engine_cannot_build_is_refused() {
     assert!(k.build(&edged).is_err());
 }
 
+/// A site (job 14.16) on an engine that takes only level boxes is the engine's refusal of its
+/// polyhedron: the server's engine builds it (its tests/kernel.rs runs the suite's
+/// `a_site_is_its_ground_over_a_flat_bottom`).
+#[test]
+fn a_site_the_engine_cannot_build_is_refused() {
+    use construct_model::geometry::Geometry;
+    let k = construct_regen::kernel::Kernel::new(Cuboids).unwrap();
+    let refused = k.build(&kernel_suite::hill_site()).unwrap_err();
+    assert_eq!(refused.code, "EngineUnsupported", "{}", refused.message);
+    assert!(
+        refused.message.starts_with("polyhedron"),
+        "{}",
+        refused.message
+    );
+}
+
 /// A shape-edited floor (job 14.15) on an engine that takes only level boxes is the engine's
 /// refusal too, followed or variable: the server's engine builds it (its tests/kernel.rs runs the
 /// suite's `a_shape_edited_floor_is_its_triangles`).
@@ -315,6 +335,10 @@ impl Engine for Recording {
 
     fn loft(&mut self, sections: &[Section]) -> Result<Cuboid, EngineError> {
         Cuboids.loft(sections)
+    }
+
+    fn polyhedron(&mut self, facets: &[Facet]) -> Result<Cuboid, EngineError> {
+        Cuboids.polyhedron(facets)
     }
 
     fn unite(&mut self, a: &Cuboid, b: &Cuboid) -> Result<Cuboid, EngineError> {
@@ -565,6 +589,10 @@ impl Engine for Prisms {
         Err(unsupported("loft"))
     }
 
+    fn polyhedron(&mut self, _: &[Facet]) -> Result<Prism, EngineError> {
+        Err(unsupported("polyhedron"))
+    }
+
     fn unite(&mut self, _: &Prism, _: &Prism) -> Result<Prism, EngineError> {
         Err(unsupported("unite"))
     }
@@ -628,6 +656,10 @@ fn an_engines_refusal_is_a_recipe_that_cant_build() {
         }
         fn loft(&mut self, _: &[Section]) -> Result<Cuboid, EngineError> {
             Err(unsupported("loft"))
+        }
+
+        fn polyhedron(&mut self, _: &[Facet]) -> Result<Cuboid, EngineError> {
+            Err(unsupported("polyhedron"))
         }
         fn unite(&mut self, _: &Cuboid, _: &Cuboid) -> Result<Cuboid, EngineError> {
             Err(unsupported("unite"))
@@ -898,6 +930,10 @@ impl Engine for Lofts {
             return Err(unsupported("loft"));
         }
         Ok(Lofted::Prism { section: a, by })
+    }
+
+    fn polyhedron(&mut self, _: &[Facet]) -> Result<Lofted, EngineError> {
+        Err(unsupported("polyhedron"))
     }
 
     fn unite(&mut self, _: &Lofted, _: &Lofted) -> Result<Lofted, EngineError> {
@@ -1224,6 +1260,10 @@ impl Engine for Pieces {
         self.extrude(&profile, by)
     }
 
+    fn polyhedron(&mut self, _: &[Facet]) -> Result<Signed, EngineError> {
+        Err(unsupported("polyhedron"))
+    }
+
     fn unite(&mut self, a: &Signed, b: &Signed) -> Result<Signed, EngineError> {
         // Pieces that only share sides: kept side by side, as a solved roof's are.
         Ok(Signed {
@@ -1445,6 +1485,10 @@ impl Engine for Seated {
 
     fn loft(&mut self, _: &[Section]) -> Result<Prism, EngineError> {
         Err(unsupported("loft"))
+    }
+
+    fn polyhedron(&mut self, _: &[Facet]) -> Result<Prism, EngineError> {
+        Err(unsupported("polyhedron"))
     }
 
     fn unite(&mut self, a: &Prism, _: &Prism) -> Result<Prism, EngineError> {

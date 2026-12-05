@@ -43,6 +43,11 @@
 //!   box.
 //! - [`rooms`]: how a room's recipe finds its loop from the walls of its level (construct-rooms)
 //!   as regeneration has reached them, and which rooms a changed wall or room builds again.
+//! - [`site_plan`]: a site (`site`) as both builders read it: its filled recipe's ground
+//!   triangles, outline, bottom and material in grid steps (job 14.16). The kernel builds it as
+//!   one solid; the stand-in does not build it.
+//! - [`sites`]: how a site's recipe has its ground and contours worked out from its own points
+//!   (construct-site), filled by [`parameters::recipe_at`].
 //!
 //! - [`stair_plan`]: a stair (`stair`) as both builders read it: its filled recipe's material and
 //!   each piece with its solid in grid steps (job 6.7). The kernel builds one solid per piece (a
@@ -170,6 +175,9 @@ pub mod room_plan;
 #[cfg(feature = "server")]
 pub mod rooms;
 pub mod seating;
+pub mod site_plan;
+#[cfg(feature = "server")]
+pub mod sites;
 #[cfg(feature = "server")]
 pub mod slabs;
 pub mod stack;

@@ -2,7 +2,7 @@
 
 import { late } from './late.js';
 import { entries } from './registry.js';
-import { C, api, fileUrl, levelIdOf, levelOf, modelUrl, say } from './state.js';
+import { C, api, fileUrl, inThisPlan, levelOf, modelUrl, say } from './state.js';
 import { showPackage } from './open.js';
 import { letGo, send, watchSince } from './channel.js';
 import { hasShape, refreshSide } from './parameters.js';
@@ -593,6 +593,13 @@ async function loadPieces(model = C.model?.id, into = C.elements) {
   const [x, y, w, h] = VB[S.view];
   const area = `level=${encodeURIComponent(level)}&x0=${x}&y0=${y}&x1=${x + w}&y1=${y + h}`;
   const seen = await api(`${modelUrl(model)}/area?${area}`);
+  // A kind every plan holds (register.elements, `everyPlan`: a site) stands on no level, so it is
+  // listed by its kind; what came after the older of the two listings is asked for again.
+  for (const kind of new Set(entries('elements').map((entry) => entry.everyPlan).filter(Boolean))) {
+    const listed = await api(`${modelUrl(model)}/kind/${encodeURIComponent(kind)}`);
+    Object.assign(seen.pieces, listed.pieces);
+    seen.through = Math.min(seen.through, listed.through);
+  }
   if (!wanted()) return;
   // Regeneration can be behind the log, so ask for what came after what this shows.
   if (seen.through < C.head) watchSince(model, seen.through);
@@ -655,7 +662,7 @@ async function loadPiece(model, id, hash, seq, into, mine = false) {
   // A hosted element is built as its wall seats it once the wall is here (`seatFamilies`): a
   // placed family turned to stand in it, anything in a wall at an angle with its seat.
   const unseated = into === C.elements && (late.isFamily(record) || hostIdOf(record) !== null);
-  if (levelIdOf(record) === levelOf()) {
+  if (inThisPlan(record)) {
     const piece = { el: record, ...answer, hash, seq, fill, ...(unseated ? { stale: true } : {}) };
     into.set(id, piece);
     // An entry applied while this load was on its way asked again for what this piece is filled

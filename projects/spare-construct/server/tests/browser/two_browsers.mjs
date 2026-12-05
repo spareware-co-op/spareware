@@ -13845,5 +13845,211 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   if (mismatched.length) console.log(`      bodies that differ on ${name}'s page: ${JSON.stringify(mismatched).slice(0, 2000)}`);
   check(mismatched.length === 0, `every body ${name}'s page built, after the spots, matches the server's`);
 }
+
+console.log('\n   Site from points and its contours');
+// Covers: app/tools/architecture/site.js crates/construct-site/ crates/construct-api/src/cloud/site.rs
+//   crates/construct-regen/src/site_plan.rs crates/construct-regen/src/kernel/site.rs
+//   crates/construct-regen/src/parameters.rs app/core/registry.js app/core/state.js app/core/shapes.js
+// Anna makes a level of her own (60 m up, so its plan is clear ground whatever the sections before
+// drew) and its plan; Ben stays on the plan he has, another level's. With the Site tool Anna clicks
+// four corners of a 6 m square at elevation 0 and its middle at 3 m, and Enter makes the site: both
+// pages draw its edge and its contours, each at the elevation the server filled it with, the major
+// ones marked, on her plan and on his, as a site stands on no level. Her undo takes it away in both
+// pages and her redo puts it back. She picks it by its edge: her palette shows the server's count of
+// its triangles. A halved contour interval (site.set) gives both pages the server's new contours; a
+// point's new elevation (site.point) and a point added and taken off again (site.point.delete) are
+// seen in both; a thickness of zero is refused, in the server's words beside the fields; a new name
+// is kept. Delete takes the site away in both pages and her undo puts it back; a fresh load draws
+// the same contours; and the site is deleted so every plan ends as it began. Ben only watches, so no
+// claim of his is in her way.
+const stLevel = { level: 'ST-L', name: 'Site check', elevation: '60000 mm' };
+const stPlan = 'VP-st';
+const stLeaf = (name) => `#browser [data-act="stackview"]:has(span:text-is("${name}"))`;
+const stHeld = () => [...window.spare.elements.values()].find((p) => p.el.kind === 'site')?.el.id;
+const stGroup = (id) => `#pv-canvas g.element[data-id="${id}"]`;
+const stField = (key) => `#pv-side input[data-key="${key}"]`;
+// The contours the server filled the site with: their elevations in its order, the major ones, and
+// how many triangles the ground has.
+const stFilled = async (id) => {
+  const filled = await asAnna(`filled/${id}`);
+  const contours = filled.recipe?.args?.contours ?? [];
+  return {
+    all: contours.map((c) => c.elevation),
+    major: contours.filter((c) => c.major).map((c) => c.elevation),
+    faces: filled.recipe?.args?.faces?.length,
+  };
+};
+// Waits until a page draws the site's edge, and exactly the contours the server filled it with.
+const stAgrees = (page, id, want) =>
+  page.waitForFunction(
+    ([selector, all, major]) => {
+      const lines = [...document.querySelectorAll(`${selector} .site-contour`)];
+      return (
+        document.querySelector(`${selector} .site-outline`) !== null &&
+        lines.map((l) => l.dataset.elevation).join() === all.join() &&
+        lines.filter((l) => l.classList.contains('major')).map((l) => l.dataset.elevation).join() === major.join()
+      );
+    },
+    [stGroup(id), want.all, want.major],
+  );
+const stPoint = (page, id, test) =>
+  page.waitForFunction(
+    ([site, source]) => {
+      const points = window.spare.elements.get(site)?.el.recipe.args.points;
+      // eslint-disable-next-line no-eval
+      return Boolean(points) && eval(source)(points);
+    },
+    [id, test],
+  );
+const stType = async (key, value) => {
+  await anna.locator(stField(key)).fill(value);
+  await anna.locator(stField(key)).press('Enter');
+};
+
+for (const page of [anna, ben]) {
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(() => S.tool === 'select');
+}
+await anna.evaluate((args) => window.spare.edit('level.create', args), stLevel);
+await until(() => asAnna('levels'), (all) => all.some((l) => l.id === stLevel.level), 'the site check level is made');
+await anna.evaluate(
+  ([view, level]) => window.spare.edit('view.create', { view, kind: 'floor_plan', name: 'Site check plan', level }),
+  [stPlan, stLevel.level],
+);
+await until(() => asAnna('views'), (all) => all.some((v) => v.id === stPlan), "the site check level's plan is made");
+await anna.click(stLeaf('Site check plan'));
+await anna.waitForFunction((view) => window.spare.openView === view, stPlan);
+check(await ben.evaluate((view) => window.spare.openView !== view && S.screen === 'plan', stPlan), "Ben's page shows a plan of another level");
+
+// The middle of Anna's plan on screen, to the nearest metre: the site's 6 m square is round it.
+const [stX, stY] = await anna.evaluate(() => {
+  const svg = document.querySelector('#pv-canvas svg');
+  const frame = document.querySelector('#pv-canvas').getBoundingClientRect();
+  const point = svg.createSVGPoint();
+  point.x = frame.left + frame.width / 2;
+  point.y = frame.top + frame.height / 2;
+  const at = point.matrixTransform(svg.getScreenCTM().inverse());
+  return [Math.round(at.x / 1000) * 1000, Math.round(at.y / 1000) * 1000];
+});
+const stCorners = [[stX - 3000, stY - 3000], [stX + 3000, stY - 3000], [stX + 3000, stY + 3000], [stX - 3000, stY + 3000]];
+
+await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
+await anna.click('#ribbon [data-act="dtool"][data-a="architecture:site"]');
+await anna.waitForSelector(stField('site-tool-elevation'));
+await stType('site-tool-name', 'Ground');
+await stType('site-tool-major', '2');
+await stType('site-tool-elevation', '0');
+for (const [x, y] of stCorners) await clickModel(anna, x, y);
+await stType('site-tool-elevation', '3 m');
+await clickModel(anna, stX, stY);
+await anna.waitForFunction(() => window.spare.siteTool.picks.length === 5);
+check((await anna.locator('#pv-canvas circle.site-sketch').count()) === 5, "Anna's five clicks are drawn as points before the site is made");
+await anna.waitForFunction(() => !document.activeElement?.closest('input,textarea,select'));
+await anna.keyboard.press('Enter');
+await ben.waitForFunction(stHeld);
+const stId = await ben.evaluate(stHeld);
+const stFirst = await until(() => stFilled(stId), (got) => got.all.length > 0, 'the server fills the site with its contours');
+check(stFirst.major.length > 0, `the server fills the site with ${stFirst.all.length} contours, ${stFirst.major.length} of them major`);
+await stAgrees(anna, stId, stFirst);
+await stAgrees(ben, stId, stFirst);
+pass("Enter makes the site: both pages draw its edge and the server's contours, Ben's on another level's plan");
+check(
+  (await anna.evaluate((id) => window.spare.elements.get(id).el.recipe.args.points.map((p) => `${p.id}@${p.elevation}`).join(), stId)) ===
+    'p1@length:q0:0,p2@length:q0:0,p3@length:q0:0,p4@length:q0:0,p5@length:q0:19200000',
+  'the site holds the five points at the elevations typed, the middle 3 m up',
+);
+await shot(ben, 'ben-site');
+
+// Her undo takes the site away in both pages, and her redo puts it back.
+await anna.waitForFunction(() => window.spare.pending.length === 0 && window.spare.steps.undo?.cmd === 'site.create');
+await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
+for (const page of [anna, ben]) await page.waitForFunction((id) => !window.spare.elements.has(id), stId);
+pass("Anna's undo takes the site away, in both pages");
+await anna.click('#qat [data-act="stackredo"]:not([aria-disabled="true"])');
+await stAgrees(anna, stId, stFirst);
+await stAgrees(ben, stId, stFirst);
+pass('her redo puts it back, with the same contours, in both pages');
+
+// She leaves the tool and picks the site by the middle of an edge.
+await anna.keyboard.press('Escape');
+await anna.waitForFunction(() => S.tool === 'select');
+await clickModel(anna, stX, stY - 3000);
+await anna.waitForSelector(stField('site-thickness'));
+check(
+  Number(await anna.locator('#pv-side [data-site-triangles]').textContent()) === stFirst.faces,
+  `a click on its edge picks the site: Anna's palette shows the server's ${stFirst.faces} triangles`,
+);
+
+// A halved interval: both pages draw the server's new contours.
+await stType('site-interval', '500 mm');
+const stHalf = await until(() => stFilled(stId), (got) => got.all.length > stFirst.all.length, 'the server fills the site with the halved interval');
+await stAgrees(anna, stId, stHalf);
+await stAgrees(ben, stId, stHalf);
+pass(`Anna halves the contour interval: both pages draw the server's ${stHalf.all.length} contours`);
+
+// The middle point lowered to 2 m: both pages hold it and draw the server's contours.
+await anna.waitForSelector(stField('site-point:p5:elevation'));
+await stType('site-point:p5:elevation', '2000 mm');
+for (const page of [anna, ben]) await stPoint(page, stId, '(points) => points.find((p) => p.id === "p5")?.elevation === "length:q0:12800000"');
+const stLow = await until(() => stFilled(stId), (got) => got.all.length < stHalf.all.length, 'the server fills the site with its lower middle');
+await stAgrees(anna, stId, stLow);
+await stAgrees(ben, stId, stLow);
+pass("Anna lowers the middle point to 2 m: both pages hold it, and draw the server's contours");
+
+// A point added in the palette's last row, and taken off again by its Delete.
+await anna.waitForSelector(stField('site-new:x'));
+check((await anna.locator(stField('site-new:id')).inputValue()) === 'p6', 'the new point row offers the next free ID, p6');
+await anna.locator(stField('site-new:x')).fill(`${stX + 1500} mm`);
+await anna.locator(stField('site-new:y')).fill(`${stY} mm`);
+await anna.locator(stField('site-new:elevation')).fill('1 m');
+await anna.click('#pv-side [data-act="stacksitepointadd"]');
+for (const page of [anna, ben]) await stPoint(page, stId, '(points) => points.some((p) => p.id === "p6" && p.elevation === "length:q0:6400000")');
+pass('Anna adds point p6 at 1 m from the palette, and both pages hold it');
+await anna.click('#pv-side [data-act="stacksitepointdelete"][data-a="p6"]');
+for (const page of [anna, ben]) await stPoint(page, stId, '(points) => points.length === 5');
+await stAgrees(anna, stId, stLow);
+await stAgrees(ben, stId, stLow);
+pass('her Delete on its row takes p6 off again: both pages hold five points and draw the contours as before');
+
+// A thickness of zero is refused, in the server's words beside the fields, and nothing changes.
+await stType('site-thickness', '0');
+await anna.waitForSelector(`#pv-side [data-problem="site:${stId}"]`);
+const stRefused = await anna.locator(`#pv-side [data-problem="site:${stId}"]`).textContent();
+check(stRefused === "Ground: a site's thickness is above zero and at most 1000000 mm", `a thickness of zero is refused in the server's words: "${stRefused}"`);
+check(
+  (await anna.evaluate((id) => window.spare.elements.get(id).el.recipe.args.thickness, stId)) === 'length:q0:6400000',
+  'and the site keeps its thickness of 1 m',
+);
+
+// A new name is kept.
+await stType('site-name', 'Lot 7');
+for (const page of [anna, ben]) await page.waitForFunction((id) => window.spare.elements.get(id)?.el.name === 'Lot 7', stId);
+pass('Anna renames the site, and both pages hold the new name');
+
+// Delete takes it away in both pages, and her undo puts it back.
+await anna.click('#pv-side [data-act="stackdelete"][data-key="site-delete"]');
+for (const page of [anna, ben]) await page.waitForFunction((id) => !window.spare.elements.has(id), stId);
+pass("Anna's Delete takes the site away, in both pages");
+await anna.waitForFunction(() => window.spare.pending.length === 0 && window.spare.steps.undo?.cmd === 'element.delete');
+await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
+await stAgrees(anna, stId, stLow);
+await stAgrees(ben, stId, stLow);
+pass('her undo puts it back, with the same contours, in both pages');
+
+// A fresh load, on the plan it opens on, draws the same contours.
+const stFresh = await signIn('anna');
+await stAgrees(stFresh, stId, stLow);
+pass('a fresh load draws the site with the same contours, on the plan it opens on');
+await stFresh.context().close();
+await ben.waitForTimeout(1500);
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  const mismatched = await page.evaluate(() => window.spare.mismatches);
+  if (mismatched.length) console.log(`      bodies that differ on ${name}'s page: ${JSON.stringify(mismatched).slice(0, 2000)}`);
+  check(mismatched.length === 0, `every body ${name}'s page built, the site's included, matches the server's`);
+}
+
+// Every plan ends as it began.
+await anna.evaluate((id) => window.spare.edit('element.delete', { element: id }), stId);
+for (const page of [anna, ben]) await page.waitForFunction((id) => !window.spare.elements.has(id), stId);
 await browser.close();
 console.log('\nThe browser checks passed.');

@@ -683,6 +683,7 @@ dependencies = [
  "construct-rooms",
  "construct-schedules",
  "construct-sheets",
+ "construct-site",
  "construct-slabs",
  "construct-stairs",
  "construct-styles",
@@ -1033,6 +1034,7 @@ dependencies = [
  "construct-rooms",
  "construct-schedules",
  "construct-sheets",
+ "construct-site",
  "construct-slabs",
  "construct-stairs",
  "construct-text",
@@ -1122,6 +1124,22 @@ dependencies = [
  "construct-params",
  "construct-styles",
  "kit-core",
+]
+
+[[package]]
+name = "construct-site"
+version = "0.0.0"
+dependencies = [
+ "construct-categories",
+ "construct-materials",
+ "construct-model",
+ "construct-params",
+ "construct-solver",
+ "construct-types",
+ "kit-core",
+ "num-bigint",
+ "serde_json",
+ "spade",
 ]
 
 [[package]]

@@ -855,7 +855,8 @@ pub async fn read_document<R: Reader>(
 /// ([`crate::roofs::filled`]), a curtain wall's grid and parts from its curtain wall type
 /// ([`crate::curtains::filled`]), and a stacked wall's parts from its stacked wall type and its
 /// parts' types ([`crate::stack::fill`]), and a member made from the document's profiles with
-/// them ([`crate::profiles::filled`]). A recipe that reads none of them needs no read. The
+/// them ([`crate::profiles::filled`]). A site's ground is worked out from its own points
+/// ([`crate::sites::filled`]). A recipe that reads none of them needs no read. The
 /// regenerator builds with it [`At::Regenerated`]; a command checks with it [`At::Now`].
 ///
 /// # Errors
@@ -876,6 +877,10 @@ pub async fn recipe_at<R: Reader>(
                 Err(why) => Err(failure("FamilyMissing", why)),
             },
         );
+    }
+    // A site's ground is worked out from its own points, reading no other record.
+    if crate::sites::is_site(&element.recipe) {
+        return Ok(crate::sites::filled(&element.recipe));
     }
     if !reads_records(&element.recipe) {
         return Ok(Ok(element.recipe.clone()));

@@ -1,0 +1,66 @@
+[package]
+name = "construct-site"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+# The topography category. Same workspace.
+construct-categories = { path = "../construct-categories" }
+# A site's material is a material ID of the library. Same workspace.
+construct-materials = { path = "../construct-materials" }
+# A site's record and its recipe are construct-model's, unchanged. Same workspace.
+construct-model = { path = "../construct-model" }
+# Lengths in grid steps and their stored spelling. Same workspace.
+construct-params = { path = "../construct-params" }
+# A point in plan is the solver's point, in grid steps, within its coordinate limit. Same workspace.
+construct-solver = { path = "../construct-solver" }
+# The record's category key. Same workspace.
+construct-types = { path = "../construct-types" }
+kit-core = { path = "../../../kit/crates/kit-core" }
+# The contours' crossing points and the triangulation's tie rule compare products too long for
+# 128 bits exactly. The version the workspace already locks (construct-slabs pins it). MIT OR
+# Apache-2.0.
+num-bigint = "=0.4.8"
+# The stored text is JSON. MIT OR Apache-2.0.
+serde_json = "1.0.154"
+# The Delaunay triangulation of a site's points (src/surface.rs): exact orientation and circle
+# tests on its double coordinates (Shewchuk's adaptive predicates, through the robust crate), no
+# randomness, O(n log n) bulk loading. A site's grid points are whole numbers below 2^41, held
+# exactly by a double. MIT OR Apache-2.0.
+spade = "=2.15.1"
+
+[dev-dependencies]
+# Reader fuzz targets, as in construct-model's and construct-slabs' tests. MIT.
+bolero = "0.13.7"
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+# Spare Construct's lint posture: the geometry kernel's [lints] tables (geom-num's Cargo.toml), so
+# that nothing here crashes (AGENTS.md, rule 8). The crate is written to clippy's pedantic idioms;
+# CI denies every warning. projects/spare-construct/clippy.toml lets tests use what is denied here.
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+# The kernel's chapter 21 bans live in its own clippy.toml and are not Spare Construct's; these two
+# stay denied so a ban added to projects/spare-construct/clippy.toml is an error at once.
+disallowed_methods = "deny"
+disallowed_types = "deny"
+# The panics clippy::panic does not name.
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+# Every fixed-width arithmetic step is a checked method, and no cast loses a value silently. Tests
+# may use native arithmetic and casts: each test file allows these four.
+arithmetic_side_effects = "deny"
+cast_possible_truncation = "deny"
+cast_possible_wrap = "deny"
+cast_sign_loss = "deny"
+# No float is stored or compared here; a float comparison is an error.
+float_cmp = "deny"
