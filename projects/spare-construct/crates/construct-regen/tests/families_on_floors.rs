@@ -13,7 +13,7 @@
 )]
 
 use construct_families::{Key, Recipe as FamilyRecipe};
-use construct_model::element::{Element, Placement};
+use construct_model::element::{DocRef, Element, Placement, Reference, Want};
 use construct_model::geometry::{Edition, FaceName, Geometry, GeometryError, Recipe};
 use construct_params::{Angle, Length, Value};
 use construct_regen::families::{self, Heading};
@@ -134,6 +134,8 @@ fn a_family_at_a_point_reads_as_it_was_written() {
     );
     assert_eq!(waste.references.len(), 1);
     assert_eq!(hosting::host_of(&waste), Some(i("F-1")));
+    let read = hosting::read(&waste).unwrap().unwrap();
+    assert_eq!((read.host(), read.face()), (&i("F-1"), top.name.as_str()));
     hosting::write(&mut waste, &floor.id, &top, mm(5), mm(6));
     assert!(!waste.props.contains_key(hosting::X_KEY));
     assert!(!waste.props.contains_key(hosting::Y_KEY));
@@ -145,6 +147,37 @@ fn a_family_at_a_point_reads_as_it_was_written() {
     assert!(!waste.props.contains_key(hosting::ALONG_KEY));
     assert!(!waste.props.contains_key(hosting::UP_KEY));
     assert_eq!(waste.references.len(), 1);
+}
+
+/// Writing a family at a point replaces only its one face reference in this document: a
+/// reference of another kind, and a face of an element in a linked document, stay as they were.
+#[test]
+fn writing_a_point_keeps_every_other_reference() {
+    let floor = element("F-1", "floor", slab("floor", &[200]));
+    let top = face(&Boxes.edition(), &floor.recipe, "top");
+    let mut waste = family("W-1", WASTE);
+    let other = |doc: Option<DocRef>, kind: &str| Reference {
+        doc,
+        element: i("E-9"),
+        name: "n".to_owned(),
+        kind: kind.to_owned(),
+        want: Want::One,
+        signature: None,
+    };
+    let linked = other(
+        Some(DocRef {
+            id: i("D-2"),
+            version: 1,
+        }),
+        hosting::FACE_KIND,
+    );
+    let edge = other(None, "edge");
+    waste.references = vec![linked.clone(), edge.clone()];
+    hosting::write_at_point(&mut waste, &floor.id, &top, mm(1000), mm(2000));
+    hosting::write_at_point(&mut waste, &floor.id, &top, mm(1500), mm(2000));
+    assert_eq!(waste.references.len(), 3);
+    assert_eq!(waste.references[..2], [linked, edge]);
+    assert_eq!(waste.references[2].element, i("F-1"));
 }
 
 /// A point half written, a point and offsets both, a point with no face or two, and a point that is
