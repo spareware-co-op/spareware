@@ -36,11 +36,14 @@ import { inBox, pointsIdOf, tileOf } from './site-cells.js';
 // longest side kept may be several pieces with holes, drawn from its rings) and each major contour
 // thicker, with its elevation. A refusal is the server's words, beside the tool or the field that
 // caused it. Import survey makes a site from a survey file or drawing instead of clicks (below),
-// and the Breakline tool keeps runs of a site's points as breaklines the ground follows (below).
+// the Breakline tool keeps runs of a site's points as breaklines the ground follows (below), and
+// the Sub-division tool draws paths, lawns and beds on a site's ground, each of its own material
+// (below).
 
 const SITE_KIND = 'site';
 const TILE_KIND = 'site.tile';
 const POINTS_KIND = 'site.points';
+const SUBDIVISION_KIND = 'site.subdivision';
 const isTile = (record) => record?.kind === TILE_KIND;
 
 // The tool's options, as typed, and the points clicked so far ({ x, y } in millimetres, and the
@@ -50,6 +53,9 @@ C.siteTool = SITE; // the browser test reads this
 // Each site's own record by its ID, with its hash: { hash, record }.
 const SITES = new Map();
 C.sites = SITES; // the browser test reads this
+// Each sub-division's own record by its ID, with its hash: { hash, record }.
+const SUBS = new Map();
+C.siteSubs = SUBS; // the browser test reads this
 // The points of the selected tile's cell: its tile, its points record's ID, and its points as
 // stored ([x, y, z] in grid steps), and the segments of breaklines its record holds
 // ([[x, y, z], [x, y, z]]), null until they are in.
@@ -65,6 +71,8 @@ Object.assign(WORDS, {
   'site.point.delete': 'took a point off a site',
   'site.breaklines': 'added breaklines to a site',
   'site.breaklines.delete': 'took breaklines off a site',
+  'site.subdivision': 'drew a sub-division of a site',
+  'site.subdivision.delete': 'took a sub-division off a site',
   'site.set': 'changed a site',
   'site.delete': 'deleted a site',
 });
@@ -75,6 +83,8 @@ Object.assign(STEP_WORDS, {
   'site.point.delete': 'taking a point off a site',
   'site.breaklines': 'adding breaklines to a site',
   'site.breaklines.delete': 'taking breaklines off a site',
+  'site.subdivision': 'drawing a sub-division of a site',
+  'site.subdivision.delete': 'taking a sub-division off a site',
   'site.set': 'changing a site',
   'site.delete': 'deleting a site',
 });
@@ -94,7 +104,18 @@ const cellSteps = (site) => {
   return record ? steps(record.recipe.args.cell) : undefined;
 };
 
-/** Every site's own record, listed by its kind; only the newest ask's answer is kept. */
+/** The records of `kind` listed, each `{ hash, record }` by ID, those `known` holds at the same hash kept. */
+async function listedRecords(model, kind, known) {
+  const listed = await api(`${modelUrl(model)}/kind/${kind}`);
+  return Promise.all(
+    Object.entries(listed.pieces).map(async ([id, hash]) => {
+      const held = known.get(id);
+      return [id, held?.hash === hash ? held : { hash, record: await api(`${modelUrl(model)}/record/${hash}`) }];
+    }),
+  );
+}
+
+/** Every site's own record and every sub-division's, listed by their kinds; only the newest ask's answer is kept. */
 let sitesAsked = 0;
 async function loadSites() {
   if (!C.model) return;
@@ -102,21 +123,18 @@ async function loadSites() {
   sitesAsked += 1;
   const asked = sitesAsked;
   const still = () => asked === sitesAsked && C.model?.id === model;
-  let listed;
+  let records;
+  let subs;
   try {
-    listed = await api(`${modelUrl(model)}/kind/${SITE_KIND}`);
+    [records, subs] = await Promise.all([listedRecords(model, SITE_KIND, SITES), listedRecords(model, SUBDIVISION_KIND, SUBS)]);
   } catch {
     return;
   }
-  const records = await Promise.all(
-    Object.entries(listed.pieces).map(async ([id, hash]) => {
-      const known = SITES.get(id);
-      return [id, known?.hash === hash ? known : { hash, record: await api(`${modelUrl(model)}/record/${hash}`) }];
-    }),
-  );
   if (!still()) return;
   SITES.clear();
   for (const [id, held] of records) SITES.set(id, held);
+  SUBS.clear();
+  for (const [id, held] of subs) SUBS.set(id, held);
   queueDraw();
   refreshSide();
 }
@@ -160,7 +178,7 @@ function near(id, box) {
 /** After an entry that may change a site (a site command, an undo, a redo, a site's own record). */
 function siteEntry(entry) {
   const changed = new Set(entry.changes.map((change) => String(change.piece)));
-  if (!/^site\./.test(entry.cmd) && !UNDOING.has(entry.cmd) && ![...changed].some((id) => SITES.has(id))) return;
+  if (!/^site\./.test(entry.cmd) && !UNDOING.has(entry.cmd) && ![...changed].some((id) => SITES.has(id) || SUBS.has(id))) return;
   loadSites();
   BREAK.listed = null;
   const points = entry.changes.find((change) => String(change.piece) === PANEL.id);
@@ -665,6 +683,7 @@ function tileProperties(piece) {
     html += prow(String(n), cells + remove);
   }
   html += '</table>';
+  html += subdivisionsHtml(filled, off);
   html += '<div class="sec"><span class="lbl">Breaklines in this cell</span></div>';
   if (!PANEL.breaks.length) html += '<p class="pad small muted" data-site-breaks="0">None.</p>';
   else {
@@ -719,6 +738,29 @@ ACT.stacksitepointadd = () => {
   sendSite('site.point', { x: typed('x'), y: typed('y'), elevation: typed('elevation') });
 };
 ACT.stacksitedelete = () => sendSite('site.delete', {});
+/** The sub-divisions in a tile's cell (its filled `grounds`), each with its name and material to change and Delete. */
+function subdivisionsHtml(filled, off) {
+  const grounds = filled?.grounds ?? [];
+  let html = '<div class="sec"><span class="lbl">Sub-divisions in this cell</span></div>';
+  if (!grounds.length) return `${html}<p class="pad small muted" data-site-subs="0">None.</p>`;
+  html += `<table class="props" data-site-subs="${grounds.length}">`;
+  for (const [k, ground] of grounds.entries()) {
+    const name = SUBS.get(ground.id)?.record.name ?? ground.id;
+    const typed = (part, value, words) =>
+      `<input class="inp" size="10" data-chg="stacksitesub" data-key="site-sub:${k}:${part}" data-a="${esc(ground.id)}" value="${esc(value)}" aria-label="${words}"${off}>`;
+    const remove = canEdit() ? ` <button class="btn sm" data-act="stacksitesubdelete" data-a="${esc(ground.id)}" data-key="site-sub-delete:${k}">Delete</button>` : '';
+    html += prow(String(k + 1), `<span data-site-sub="${esc(ground.id)}">${typed('name', name, `Sub-division ${k + 1} name`)} ${typed('material', ground.material, `Sub-division ${k + 1} material`)}</span>${remove}`);
+  }
+  return `${html}</table>`;
+}
+
+/** A sub-division's name or material changed in a tile's palette. */
+CHG.stacksitesub = (input) => {
+  const [, , part] = input.dataset.key.split(':');
+  sendSite('site.subdivision', { subdivision: input.dataset.a, [part]: input.value });
+};
+ACT.stacksitesubdelete = (button) => sendSite('site.subdivision.delete', { subdivision: button.dataset.a });
+
 /** A segment of the cell's breaklines taken away, sent by its two corners. */
 ACT.stacksitebreakdelete = (button) => {
   const [p, q] = PANEL.breaks[Number(button.dataset.a)];
@@ -748,7 +790,8 @@ function siteAt(at) {
     const size = cellSteps(site);
     return size === undefined ? null : { site, i: Math.floor((at.x * 6400) / size), j: Math.floor((at.y * 6400) / size) };
   };
-  if (BREAK.site) return cellOf(BREAK.site);
+  const held = S.tool === 'sitesub' ? SUB.site : BREAK.site;
+  if (held) return cellOf(held);
   for (const site of [...SITES.keys()].sort()) {
     const cell = cellOf(site);
     if (cell && C.elements.has(`${site}.t.${cell.i}_${cell.j}`)) return cell;
@@ -858,10 +901,111 @@ document.addEventListener('keydown', (event) => {
   }
 });
 
+// --- Sub-divisions: paths, lawns and beds on a site's ground, each of its own material ---
+// The Sub-division tool takes a click at each corner of an outline on a site (the site the first
+// click's tile belongs to), and Enter keeps it as a sub-division of that site (`site.subdivision`)
+// with the name and the material typed in its palette: the server builds the ground inside it of
+// that material, and refuses in its words an outline that crosses itself or overlaps another
+// sub-division of the site. Esc starts again. Each tile is filled with which of its triangles are
+// a sub-division's (`regions`, each naming one of `grounds`, the sub-division's ID and material),
+// drawn shaded over its ground; a picked tile lists the sub-divisions in its cell.
+
+const SUB = { site: null, corners: [], name: 'Path', material: 'concrete-regular' };
+C.siteSub = SUB; // the browser test reads this
+
+DTOOLS.architecture.push(['sitesub', 'Sub-division', 'shape', 'Click the corners of a path, a lawn or a bed on a site, then press Enter to give that ground the material typed.']);
+TOOLNAME.sitesub = 'sub-division';
+
+/** A click with the Sub-division tool: the outline's next corner, on the first click's site. */
+function placeSubCorner(at) {
+  if (!canEdit()) {
+    say('Open a model in your team’s WIP to add to it.');
+    return;
+  }
+  if (!SUB.site) {
+    const found = siteAt(at);
+    if (!found) {
+      say('Click on a site’s ground.');
+      return;
+    }
+    SUB.site = found.site;
+  }
+  SUB.corners.push([snap(at.x), snap(at.y)]);
+  $('#hint').innerHTML = hint();
+  refreshSide();
+  queueDraw();
+}
+
+/** The outline started again. */
+function clearSub() {
+  Object.assign(SUB, { site: null, corners: [] });
+  $('#hint').innerHTML = hint();
+  refreshSide();
+  queueDraw();
+}
+
+/** The corners clicked are sent as one sub-division of their site. */
+function keepSub() {
+  if (SUB.corners.length < 3) {
+    say('A sub-division needs three corners or more.');
+    return;
+  }
+  const rings = [SUB.corners.map(([x, y]) => ({ x: `${x} mm`, y: `${y} mm` }))];
+  const args = { element: SUB.site, subdivision: newId('D'), name: SUB.name, material: SUB.material, rings };
+  manage('site.subdivision', args, 'site-sub', () => clearSub());
+}
+
+function subHint() {
+  const n = SUB.corners.length;
+  return n < 3
+    ? `<b>Sub-division:</b> click ${n ? 'the next corner' : 'the first corner, on a site'}${n ? ` (${n} clicked)` : ''}. Esc to stop.`
+    : `<b>Sub-division:</b> ${n} corners. Click another, or press Enter to keep it. Esc to start again.`;
+}
+
+/** The options while the Sub-division tool is in hand: its name and material, its site and corners. */
+function subToolHtml() {
+  let html = typeSel('shape', 'Sub-division', '<b>New sub-division</b>');
+  const site = SUB.site ? (SITES.get(SUB.site)?.record.name ?? SUB.site) : 'The first corner’s';
+  html += '<table class="props" data-site-sub-tool>';
+  html += field('Name', 'site-sub-name', 'stacksitesubtool', SUB.name, 'Name of the sub-division');
+  html += field('Material', 'site-sub-material', 'stacksitesubtool', SUB.material, 'Material of the sub-division’s ground');
+  html += prow('Site', esc(site));
+  html += prow('Corners', `<span data-site-sub-corners>${SUB.corners.length || 'None yet'}</span>`);
+  html += '</table>';
+  html += '<p class="pad small muted">Click each corner of the path, lawn or bed on the site. Enter keeps it.</p>';
+  return html + problem('site-sub');
+}
+
+CHG.stacksitesubtool = (input) => {
+  SUB[input.dataset.key === 'site-sub-name' ? 'name' : 'material'] = input.value;
+};
+
+/** The corners clicked so far, joined and closed. */
+function subSketch(scale) {
+  if (S.tool !== 'sitesub') {
+    if (SUB.site || SUB.corners.length) Object.assign(SUB, { site: null, corners: [] });
+    return '';
+  }
+  const at = SUB.corners.map(([x, y]) => [n0(x), n0(y)]);
+  let svg = at.length > 1 ? `<polygon class="apf site-sketch site-sub-sketch" points="${at.map((p) => p.join(',')).join(' ')}"/>` : '';
+  for (const [k, [x, y]] of at.entries()) svg += `<circle class="apf site-sketch" data-site-sub-corner="${k}" cx="${x}" cy="${y}" r="${n0(60 * scale)}"/>`;
+  return svg;
+}
+
+document.addEventListener('keydown', (event) => {
+  if (S.tool !== 'sitesub' || !SUB.corners.length || event.target.closest?.('input,textarea,select,button')) return;
+  if (event.key === 'Escape') clearSub();
+  else if (event.key === 'Enter') {
+    event.preventDefault();
+    keepSub();
+  }
+});
+
 /** The palette's site part: the tool's options, or a selected tile; '' for anything else. */
 function sitePalette(piece) {
   if (S.tool === 'site' && canEdit()) return siteToolHtml();
   if (S.tool === 'sitebreak' && canEdit()) return breakToolHtml();
+  if (S.tool === 'sitesub' && canEdit()) return subToolHtml();
   if (piece && isTile(piece.el) && S.tool === 'select') return tileProperties(piece);
   return '';
 }
@@ -903,6 +1047,18 @@ function tileInPlan(piece, data, scale) {
         if (!along(p, q)) edge += `M${nearestMm(p[0])} ${nearestMm(p[1])}L${nearestMm(q[0])} ${nearestMm(q[1])}`;
       }
     }
+    // Each sub-division's ground in the cell, one shaded shape of its triangles.
+    const grounds = filled.grounds ?? [];
+    if (grounds.length) {
+      const shapes = grounds.map(() => '');
+      for (const [k, face] of filled.faces.entries()) {
+        const r = filled.regions[k];
+        if (r !== null && r !== undefined) shapes[r] += `M${face.map(([x, y]) => `${nearestMm(x)} ${nearestMm(y)}`).join('L')}Z`;
+      }
+      for (const [r, ground] of grounds.entries()) {
+        if (shapes[r]) group += `<path class="site-ground${sel}" data-ground="${esc(ground.id)}" data-material="${esc(ground.material)}" d="${shapes[r]}"/>`;
+      }
+    }
     if (edge) group += `<path class="site-outline${sel}" d="${edge}"/>`;
     const breaks = filled.breaks ?? [];
     if (breaks.length) {
@@ -938,15 +1094,20 @@ function siteRibbon(config) {
   tabs.splice(arch + 1, 0, {
     id: 'topo',
     label: 'Site',
-    panels: [{ label: 'Site', items: [DT_('architecture', 'site'), DT_('architecture', 'sitebreak')] }],
+    panels: [{ label: 'Site', items: [DT_('architecture', 'site'), DT_('architecture', 'sitebreak'), DT_('architecture', 'sitesub')] }],
   });
 }
 
 // What this tool plugs into the core with (core/registry.js; note A96-tool-architecture.md).
 register.tools({ id: 'site', discipline: 'architecture', order: 45, place: (at) => placePoint(at) });
 register.tools({ id: 'sitebreak', discipline: 'architecture', order: 46, place: (at) => pickCorner(at) });
+register.tools({ id: 'sitesub', discipline: 'architecture', order: 47, place: (at) => placeSubCorner(at) });
 register.ribbons({ id: 'site', order: 12, ribbon: siteRibbon });
-register.hints({ id: 'site', order: 55, hint: () => (S.tool === 'site' ? siteHint() : S.tool === 'sitebreak' ? breakHint() : undefined) });
+register.hints({
+  id: 'site',
+  order: 55,
+  hint: () => (S.tool === 'site' ? siteHint() : S.tool === 'sitebreak' ? breakHint() : S.tool === 'sitesub' ? subHint() : undefined),
+});
 register.palettes({ id: 'site', order: 55, always: true, palette: (piece) => sitePalette(piece) || undefined });
 register.elements({
   id: 'site',
@@ -959,7 +1120,7 @@ register.elements({
   near: (id, box) => near(id, box),
 });
 register.drawOrders({ id: 'site', order: 15, drawOrder: (el) => (isTile(el) ? -2 : undefined) });
-register.layers({ id: 'site-sketch', order: 52, over: (scale) => siteSketch(scale) + breakSketch(scale) });
+register.layers({ id: 'site-sketch', order: 52, over: (scale) => siteSketch(scale) + breakSketch(scale) + subSketch(scale) });
 register.logs({ id: 'site', order: 30, entry: (entry) => siteEntry(entry) });
 // The points clicked and the sites held belong to the model they were in: leaving it forgets them.
 register.models({
@@ -969,6 +1130,8 @@ register.models({
   forget: () => {
     SITE.picks = [];
     SITES.clear();
+    SUBS.clear();
+    Object.assign(SUB, { site: null, corners: [] });
     Object.assign(BREAK, { site: null, corners: [], busy: Promise.resolve(), listed: null, records: new Map() });
     IMPORT.asked += 1;
     Object.assign(IMPORT, { file: null, choices: {}, keep: new Set(), fresh: true, reading: null, error: null, asking: false, sending: null });

@@ -12,7 +12,7 @@
 
 mod common;
 
-use common::{MM, defaults, id, mm, points_mm, s3, site, stored};
+use common::{MM, defaults, id, material, mm, points_mm, s3, site, stored};
 use construct_categories::TOPOGRAPHY;
 use construct_model::element::{Element, Placement};
 use construct_model::geometry::Recipe;
@@ -27,6 +27,7 @@ use construct_site::{
     site_recipe, site_record, summary_of, summary_record, tile_of, tile_reads, tile_recipe,
     tile_record, with_site,
 };
+use construct_site::{GROUNDS_ARG, REGIONS_ARG, SUBDIVIDED_ARG, Subdivision, with_subdivided};
 use construct_types::CATEGORY_KEY;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -1286,4 +1287,116 @@ fn only_a_tiles_recipe_is_a_tiles() {
     assert!(is_tile_recipe(&tile_recipe(&id("s1"), Cell { i: 0, j: 0 })));
     let record = site_record(&id("s1"), &id("doc"), "Hill", &site(&hill())).unwrap();
     assert!(!is_tile_recipe(&record.recipe));
+}
+
+/// A site's own record holds the sub-divided mark only while it is set, `true`; a change of its
+/// settings keeps it, taking it away leaves the record as it was, and any other value is refused.
+#[test]
+fn a_sites_sub_divided_mark_is_kept_and_read_strictly() {
+    let points = hill();
+    let one = site(&points);
+    let record = site_record(&id("s1"), &id("doc"), "Hill", &one).unwrap();
+    assert!(!record.recipe.args.contains_key(SUBDIVIDED_ARG));
+    assert!(!site_of_record(&record).unwrap().subdivided());
+    let marked = with_subdivided(record.clone(), true).unwrap();
+    assert_eq!(marked.recipe.args[SUBDIVIDED_ARG], json!(true));
+    assert!(site_of_record(&marked).unwrap().subdivided());
+    assert_eq!(with_site(marked.clone(), &one).unwrap(), marked);
+    assert_eq!(with_subdivided(marked.clone(), false).unwrap(), record);
+    let mut wrong = marked;
+    wrong
+        .recipe
+        .args
+        .insert(SUBDIVIDED_ARG.to_owned(), json!(false));
+    assert!(matches!(
+        site_of_record(&wrong),
+        Err(SiteError::Malformed(_))
+    ));
+    let mut wall = record;
+    wall.kind = "wall".to_owned();
+    assert!(matches!(
+        with_subdivided(wall, true),
+        Err(SiteError::NotASite(_))
+    ));
+}
+
+/// The tile of a sub-divided site is filled from the blocks' lists of sub-divisions and the
+/// sub-divisions they name, read as it asks: each face's sub-division and each sub-division's ID
+/// and material are written, and what it read is listed. The same site unmarked reads no list and
+/// is filled as before.
+#[test]
+fn a_sub_divided_tile_is_filled_with_its_grounds() {
+    let points = hill();
+    let one = site(&points);
+    let record = site_record(&id("s1"), &id("doc"), "Hill", &one).unwrap();
+    let marked = site_of_record(&with_subdivided(record, true).unwrap()).unwrap();
+    let ring: Vec<[i64; 2]> = [
+        [1_000, 1_000],
+        [2_500, 1_000],
+        [2_500, 5_000],
+        [1_000, 5_000],
+    ]
+    .into_iter()
+    .map(|p| p.map(|v| v * MM))
+    .collect();
+    let path = Subdivision::new(id("s1"), material("concrete-regular"), vec![ring]).unwrap();
+    let listing: BTreeSet<Block> = path
+        .blocks(one.cell().steps())
+        .unwrap()
+        .into_iter()
+        .collect();
+    let cells: BTreeSet<Cell> = [Cell { i: 0, j: 0 }].into_iter().collect();
+    let marks = one.marks(&cells);
+    let recipe = tile_recipe(&id("s1"), Cell { i: 0, j: 0 });
+    let mut loaded = Loaded::default();
+    let mut asked: Vec<String> = Vec::new();
+    let full = loop {
+        match fill(&recipe, &id("s1"), &marked, &loaded).unwrap() {
+            Fill::Built(full) => break full,
+            Fill::Need(wants) => {
+                if wants.outline.is_some() {
+                    loaded.outline = Some(one.outline().to_vec());
+                }
+                for (block, name) in wants.blocks {
+                    asked.push(name.to_string());
+                    let found = marks.get(&block).cloned();
+                    loaded
+                        .blocks
+                        .insert(block, found.unwrap_or_else(|| Marks::outside(block)));
+                }
+                for cell in wants.points.keys() {
+                    loaded.points.insert(*cell, points.clone());
+                }
+                for (block, name) in wants.index {
+                    asked.push(name.to_string());
+                    let listed = if listing.contains(&block) {
+                        [id("D-1")].into_iter().collect()
+                    } else {
+                        BTreeSet::new()
+                    };
+                    loaded.index.insert(block, listed);
+                }
+                assert!(wants.listing.is_none(), "a small tile reads no listing");
+                for sub in wants.subdivisions {
+                    asked.push(sub.to_string());
+                    loaded.subdivisions.insert(sub, path.clone());
+                }
+            }
+        }
+    };
+    assert!(asked.contains(&"s1.d.0_0".to_owned()), "{asked:?}");
+    assert!(asked.contains(&"D-1".to_owned()), "{asked:?}");
+    assert_eq!(
+        full.args[GROUNDS_ARG],
+        json!([{ "id": "D-1", "material": "concrete-regular" }])
+    );
+    let faces = full.args["faces"].as_array().unwrap().len();
+    let regions = full.args[REGIONS_ARG].as_array().unwrap();
+    assert_eq!(regions.len(), faces);
+    assert!(regions.contains(&json!(0)) && regions.contains(&Value::Null));
+    let reads = filled_reads(&full);
+    assert!(reads.contains(&"s1.d.0_0".to_owned()) && reads.contains(&"D-1".to_owned()));
+    let (_, plain) = fill_all(&recipe, &one, &points).unwrap();
+    assert!(!plain.args.contains_key(REGIONS_ARG) && !plain.args.contains_key(GROUNDS_ARG));
+    assert!(filled_reads(&plain).iter().all(|r| !r.starts_with("s1.d")));
 }

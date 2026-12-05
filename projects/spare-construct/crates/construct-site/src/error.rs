@@ -107,6 +107,31 @@ pub enum SiteError {
     /// The triangulation library refused the points, or a tile could not be cut: neither
     /// happens for records a command wrote; kept so a refusal is a value, never a crash.
     Triangulation(String),
+    /// A ring of a sub-division's outline with fewer than three corners, a corner twice, or all
+    /// on one line, or an outline with no ring.
+    RingShort,
+    /// A sub-division's outline of more than [`crate::MOST_CORNERS`] corners.
+    CornersFull,
+    /// A corner of a sub-division's outline beyond the grid's reach in plan.
+    CornerFar {
+        /// The place, as [`crate::points::place`] writes it.
+        at: String,
+    },
+    /// Two sides of a sub-division's outline meeting other than neighbours at their corner, or
+    /// two of its rings meeting.
+    RingsMeet {
+        /// The start of one of the two sides, as [`crate::points::place`] writes it.
+        at: String,
+    },
+    /// A sub-division reaching more than [`crate::MOST_BLOCKS`] blocks of its site's cells.
+    TooManyBlocks,
+    /// More than [`crate::MOST_IN_BLOCK`] sub-divisions reaching one block.
+    BlockFull,
+    /// A sub-division overlapping another of its site.
+    Overlaps {
+        /// The other's name.
+        other: String,
+    },
 }
 
 impl fmt::Display for SiteError {
@@ -215,6 +240,38 @@ impl fmt::Display for SiteError {
             ),
             Self::NoGround => write!(f, "the site's ground does not reach into that cell"),
             Self::Triangulation(why) => write!(f, "the points could not be joined up: {why}"),
+            Self::RingShort => write!(
+                f,
+                "each ring of a sub-division's outline needs three corners or more, each once, \
+                 not all on one line"
+            ),
+            Self::CornersFull => write!(
+                f,
+                "a sub-division's outline has at most {} corners",
+                crate::MOST_CORNERS
+            ),
+            Self::CornerFar { at } => {
+                write!(f, "the outline's corner at {at} is too far from the origin")
+            }
+            Self::RingsMeet { at } => write!(
+                f,
+                "the outline's side from {at} meets another side: each side meets only its two \
+                 neighbours, at their corners, and rings do not meet"
+            ),
+            Self::TooManyBlocks => write!(
+                f,
+                "the outline reaches more than {} blocks of the site's cells: draw it in parts",
+                crate::MOST_BLOCKS
+            ),
+            Self::BlockFull => write!(
+                f,
+                "more than {} sub-divisions reach one block of the site's cells",
+                crate::MOST_IN_BLOCK
+            ),
+            Self::Overlaps { other } => write!(
+                f,
+                "it overlaps {other}: sub-divisions of one site may share sides but no ground"
+            ),
         }
     }
 }

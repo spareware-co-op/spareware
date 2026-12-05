@@ -117,6 +117,10 @@ fn work(records: &Records<'_>, cell: Cell) -> Result<(Tile, Worked), SiteError> 
             blocks: &blocks,
             outline: outline.as_deref(),
             held: held.as_ref(),
+            subdivided: false,
+            index: &BTreeMap::new(),
+            listed: None,
+            subdivisions: &BTreeMap::new(),
         };
         match tile(
             &known,
@@ -1348,6 +1352,10 @@ fn an_edge_cell_asks_for_the_outline_first() {
             blocks,
             outline: None,
             held: None,
+            subdivided: false,
+            index: &BTreeMap::new(),
+            listed: None,
+            subdivisions: &BTreeMap::new(),
         };
         tile(&known, site.cell().steps(), cell, site.contour_rule(), None).unwrap()
     };
@@ -1394,6 +1402,10 @@ fn an_inside_cell_beside_the_edge_asks_for_the_outline() {
             blocks,
             outline: None,
             held: None,
+            subdivided: false,
+            index: &BTreeMap::new(),
+            listed: None,
+            subdivisions: &BTreeMap::new(),
         };
         tile(&known, width, cell, site.contour_rule(), None).unwrap()
     };
