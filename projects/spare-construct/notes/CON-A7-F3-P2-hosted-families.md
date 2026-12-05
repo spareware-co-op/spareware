@@ -34,4 +34,5 @@ A family recipe declares what it is hosted on and the opening it cuts (the door 
 ## Not done here
 
 - Retiring the box door tool and the seed's box doors in favour of the library door; families stored in the document, loaded and reloaded (job 7.6).
+- What a family cuts from a floor, a ceiling or a face, and families that are only a cut: the recipe's voids ([note CON-A7-F3-P2-voids](CON-A7-F3-P2-voids.md), job 14.17).
 - A family's own faces named for dimensions and tags; its coarse symbols drawn in place of its solids (the views).

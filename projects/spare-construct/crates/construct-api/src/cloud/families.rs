@@ -467,6 +467,10 @@ async fn place<T: Txn>(txn: &mut T, project: &Id, edit: &Edit, args: Args) -> An
             "{} is hosted on a floor, which is not placed yet.",
             prepared.recipe.name
         ))),
+        FamilyHosting::Ceiling => Ok(Err(format!(
+            "{} is hosted on a ceiling, which is not placed yet.",
+            prepared.recipe.name
+        ))),
     }
 }
 
@@ -1175,6 +1179,7 @@ fn hosting_name(hosting: &FamilyHosting) -> &'static str {
         FamilyHosting::Unhosted => "unhosted",
         FamilyHosting::Wall { .. } => "wall",
         FamilyHosting::Floor => "floor",
+        FamilyHosting::Ceiling => "ceiling",
         FamilyHosting::Face => "face",
     }
 }

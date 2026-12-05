@@ -11,8 +11,9 @@
 //! host's whole thickness, whatever the plane's offset. No engine is asked.
 //!
 //! Refused, each as an [`EvalError`] at [`Place::Hosting`] unless the sketch names its own place:
-//! a recipe that declares no host ([`Reason::NotHosted`]); a host with no opening to cut, a floor
-//! or any face ([`Reason::NoOpening`]); an opening on a sketch that is not on an `xz` plane
+//! a recipe that declares no host ([`Reason::NotHosted`]); a host with no opening to cut, a floor,
+//! a ceiling or any face ([`Reason::NoOpening`]: what a family cuts there is its voids', the
+//! `voids` module); an opening on a sketch that is not on an `xz` plane
 //! ([`Reason::NotOnWallPlane`]); an outline that is not one closed loop ([`Reason::NotALoop`]);
 //! and whatever refuses the sketch itself (a missing sketch, a value or formula refused, a sketch
 //! the solver cannot solve at these values, a limit reached).
@@ -81,6 +82,12 @@ pub fn opening_within(
             return Err(EvalError::new(
                 Place::Hosting,
                 Reason::NoOpening { host: "floor" },
+            ));
+        }
+        Hosting::Ceiling => {
+            return Err(EvalError::new(
+                Place::Hosting,
+                Reason::NoOpening { host: "ceiling" },
             ));
         }
         Hosting::Face => {

@@ -9,7 +9,7 @@
 //! - [`read_text`] and [`loadable`]: what a recipe must pass before a document takes it: no more
 //!   than [`MOST_RECIPE_BYTES`] of text, the reader, the checker against the project's
 //!   categories and materials, and every type it names evaluated within [`Limits`] (its solids'
-//!   boxes, without an engine, and for a hosted family its opening), so a family that would not
+//!   boxes, without an engine, for a hosted family its opening, and each void), so a family that would not
 //!   build is refused when it is loaded, naming the type, never later at a placed copy.
 //! - [`LoadRefusal`]: each refusal, in words.
 //!
@@ -20,7 +20,7 @@
 
 use crate::{
     ContentId, EvalError, Hosting, Key, Library, Limits, Problem, ReadError, Recipe, Turn,
-    TypeValues, extents, opening_within,
+    TypeValues, extents, opening_within, voids_within,
 };
 use kit_core::Id;
 use std::fmt;
@@ -213,7 +213,8 @@ pub fn read_text(text: &str) -> Result<Recipe, LoadRefusal> {
 
 /// Whether a document takes `recipe`: its written form within [`MOST_RECIPE_BYTES`], the
 /// checker's rules against `library`, at least one type, and every type it names evaluated
-/// within `limits` (each solid's box, and for a family hosted in a wall its opening).
+/// within `limits` (each solid's box, for a family hosted in a wall its opening, and each of
+/// its voids, solved and as the upright prisms it is cut as).
 ///
 /// # Errors
 /// The first [`LoadRefusal`] in that order.
@@ -237,6 +238,13 @@ pub fn loadable(recipe: &Recipe, library: &Library<'_>, limits: Limits) -> Resul
         extents(recipe, &values, limits, Turn::None).map_err(refused)?;
         if matches!(recipe.hosting, Hosting::Wall { .. }) {
             opening_within(recipe, &values, limits).map_err(refused)?;
+        }
+        for void in voids_within(recipe, &values, limits)
+            .map_err(refused)?
+            .voids
+        {
+            void.upright()
+                .map_err(|reason| refused(EvalError::at_void(&void.key, reason)))?;
         }
     }
     Ok(())

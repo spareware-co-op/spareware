@@ -101,8 +101,8 @@ fn every_template_type_opens_its_wall_to_the_outside_of_its_frame() {
     }
 }
 
-/// Each refusal names its place and why: a family that is not hosted, one hosted on a floor or a
-/// face (no opening to cut), an outline that is not a closed loop, a sketch that cannot be solved
+/// Each refusal names its place and why: a family that is not hosted, one hosted on a floor, a
+/// ceiling or a face (no opening to cut), an outline that is not a closed loop, a sketch that cannot be solved
 /// at its values (two fixed points held at another distance), a sketch that is missing, and an
 /// opening drawn on a plan.
 #[test]
@@ -122,7 +122,11 @@ fn an_opening_that_cannot_be_cut_says_what_and_why() {
         e.to_string(),
         "hosting: the family is not hosted, so it cuts no opening"
     );
-    for (host, name) in [(Hosting::Floor, "floor"), (Hosting::Face, "face")] {
+    for (host, name) in [
+        (Hosting::Floor, "floor"),
+        (Hosting::Ceiling, "ceiling"),
+        (Hosting::Face, "face"),
+    ] {
         let mut on = door.clone();
         on.hosting = host;
         let e = refused(&on);
