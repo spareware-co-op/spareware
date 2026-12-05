@@ -39,7 +39,7 @@
 //!
 //! Speed is measured, not assumed: `tests/speed.rs` times 100,000 elements and prints the numbers.
 //!
-//! - [`tree`] (private): the R-tree.
+//! - `tree` (private): the R-tree.
 
 mod tree;
 

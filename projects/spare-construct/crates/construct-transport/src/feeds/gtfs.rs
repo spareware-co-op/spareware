@@ -996,7 +996,7 @@ pub fn hash_str(s: &str) -> String {
 pub struct GtfsRoute {
     /// Route id, "gtfs-" and a hash of the route, direction and waypoints.
     pub id: String,
-    /// Name, "<number> to <headsign>".
+    /// Name, `<number> to <headsign>`.
     pub name: String,
     /// Map colour.
     pub color: String,

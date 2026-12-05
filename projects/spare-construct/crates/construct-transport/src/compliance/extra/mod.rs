@@ -74,7 +74,7 @@ pub fn report(id: &str, p: &V, ctx: Option<&dyn ReportCtx>) -> Option<String> {
     None
 }
 
-/// The text of a Compliance+ export (`EXPORTS`, id "compliance-extra-<id>"), None when no part has an export with that id.
+/// The text of a Compliance+ export (`EXPORTS`, id `compliance-extra-<id>`), None when no part has an export with that id.
 #[must_use]
 pub fn export_build(id: &str, p: &V) -> Option<String> {
     if let Some(t) = lint::export_build(id, p) {

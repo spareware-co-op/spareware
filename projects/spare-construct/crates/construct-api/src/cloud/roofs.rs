@@ -29,7 +29,7 @@
 //! | `roof.level` | `element`, `level`, `offset` | The roof: the level its base is tied to, as `level.tie` |
 //! | `roof.retype` | `element`, `type` | The roof: its type, as `element.type`; refused, as `roof.create` is, when the builders would refuse the roof of that type |
 //! | `roof.delete` | `element` | The roof goes, as `element.delete` |
-//! | `roof.shape.*` | see [`shape`] | The flat roof: its top face shape-edited by points, split lines and supports, or reset, for falls to outlets (piece A121) |
+//! | `roof.shape.*` | see `shape` | The flat roof: its top face shape-edited by points, split lines and supports, or reset, for falls to outlets (piece A121) |
 //!
 //! `layers` is as the floor commands take it (`[{"function":"structure","thickness":"200 mm",
 //! "material":"concrete-regular"}, ...]`, from the outer face down, each thickness typed text,

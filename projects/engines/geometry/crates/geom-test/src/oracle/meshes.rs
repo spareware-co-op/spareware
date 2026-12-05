@@ -485,7 +485,7 @@ fn copy_offset(grid: &Grid) -> [i64; 3] {
 }
 
 /// Manifold's stored models (the corpus `manifold-models`, [`crate::polyhedral::MODELS`]) of at
-/// most [`MODEL_FACES`] faces, each with its copy moved by [`copy_offset`], under each boolean in
+/// most [`MODEL_FACES`] faces, each with its copy moved by `copy_offset`, under each boolean in
 /// turn: union, intersection and difference. A job's family is the set's name and the model's.
 ///
 /// # Errors
@@ -1357,7 +1357,7 @@ pub fn hausdorff(a: &[Triangle], b: &[Triangle]) -> f64 {
 }
 
 /// How far `p` is from `triangle`, as the comparison measures it: for tests of the measure, which
-/// is a certified lower bound on the true distance ([`distance`]).
+/// is a certified lower bound on the true distance (`distance`).
 #[must_use]
 pub fn triangle_distance(p: [f64; 3], triangle: &Triangle) -> f64 {
     distance(p, triangle)

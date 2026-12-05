@@ -3,9 +3,9 @@
 //!
 //! What it does: [`analyse`] reads every crate that ships (the kernel crates under
 //! `projects/engines/geometry/crates` and the facade `engine-geometry` and its binding crates,
-//! [`sources`]) with `syn` ([`model`], [`resolve`], [`macros`], [`cfg`]), together with a model of
-//! the standard library and `libm` written as Rust ([`stdlib`]), and builds the call graph of the
-//! program as the compiler copies it: one instance for each instantiation of each generic
+//! [`sources`]) with `syn` ([`model`], [`resolve`], [`macros`], [`mod@cfg`]), together with a model
+//! of the standard library and `libm` written as Rust ([`stdlib`]), and builds the call graph of
+//! the program as the compiler copies it: one instance for each instantiation of each generic
 //! function, closures as types of their own ([`mono`]), each body type-checked as rustc does it,
 //! with inference variables ([`typeck`], over [`index`], [`ty`] and [`infer`]), so every call
 //! reaches what the compiler would call. It finds the graph's recursive cycles, named by the
