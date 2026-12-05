@@ -227,6 +227,32 @@ async fn first_home<T: Txn>(txn: &mut T, person: &Id, hub: &Id) -> Result<(), St
     Ok(())
 }
 
+/// Someone joins a hub once, in one place. `hub.user` and `hub.external` put them in whatever they
+/// were, and stay so for the logs already written; this is checked here, in the log's own order, so
+/// two asks at once can't both join, the second changing the first one's place. A change of place
+/// is not a join.
+async fn join_hub<T: Txn>(txn: &mut T, edit: &Edit) -> Result<Result<(), String>, StoreError> {
+    let args = args!(edit, HubJoin);
+    if !has(txn, Place::Hub(args.hub.clone())).await? {
+        return Ok(Err("There's no such hub.".to_owned()));
+    }
+    if !is_person(txn, &args.person).await? {
+        return Ok(Err("There's no such person.".to_owned()));
+    }
+    let member = Place::MemberOfHub {
+        person: args.person.clone(),
+        hub: args.hub.clone(),
+    };
+    if has(txn, member).await? {
+        return Ok(Err("That person is already in this hub.".to_owned()));
+    }
+    add_to_hub(txn, &args.hub, &args.person, args.role).await?;
+    if args.role == HubRole::User {
+        first_home(txn, &args.person, &args.hub).await?;
+    }
+    Ok(Ok(()))
+}
+
 /// People are added to a project from its hub's users and external users, and no other way.
 async fn add_to_project<T: Txn>(
     txn: &mut T,
@@ -443,28 +469,9 @@ pub async fn apply<T: Txn>(
             }
             add_to_hub(txn, &args.hub, &args.person, HubRole::External).await?;
         }
-        // Someone joins a hub once, in one place. `hub.user` and `hub.external` put them in
-        // whatever they were, and stay so for the logs already written; this one is checked here,
-        // in the log's own order, so two asks at once can't both join, the second changing the
-        // first one's place. A change of place is not a join.
         "hub.join" => {
-            let args = args!(edit, HubJoin);
-            if !has(txn, Place::Hub(args.hub.clone())).await? {
-                return Ok(Err("There's no such hub.".to_owned()));
-            }
-            if !is_person(txn, &args.person).await? {
-                return Ok(Err("There's no such person.".to_owned()));
-            }
-            let member = Place::MemberOfHub {
-                person: args.person.clone(),
-                hub: args.hub.clone(),
-            };
-            if has(txn, member).await? {
-                return Ok(Err("That person is already in this hub.".to_owned()));
-            }
-            add_to_hub(txn, &args.hub, &args.person, args.role).await?;
-            if args.role == HubRole::User {
-                first_home(txn, &args.person, &args.hub).await?;
+            if let Err(reason) = join_hub(txn, edit).await? {
+                return Ok(Err(reason));
             }
         }
         "hub.permit" => {
