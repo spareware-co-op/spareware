@@ -301,7 +301,8 @@ pub(super) fn cells(rings: &[&[[i64; 2]]], meter: &mut Meter) -> Result<Vec<Rect
         .flat_map(|ring| {
             ring.iter().enumerate().filter_map(|(i, a)| {
                 let b = after(i, ring.len()).and_then(|n| ring.get(n))?;
-                (a[1] == b[1] && a[0] != b[0]).then(|| [a[0].min(b[0]), a[0].max(b[0]), a[1]])
+                // An upright edge, or one of no length, is across no stretch.
+                (a[1] == b[1]).then(|| [a[0].min(b[0]), a[0].max(b[0]), a[1]])
             })
         })
         .collect();
@@ -342,15 +343,13 @@ pub(super) fn cells(rings: &[&[[i64; 2]]], meter: &mut Meter) -> Result<Vec<Rect
     let mut taken = vec![false; runs.len()];
     let mut reach = BTreeSet::new();
     for first in 0..runs.len() {
-        if taken.get(first).copied().unwrap_or(true) {
-            continue;
+        // Each run is taken as it is first reached, so none is reached twice.
+        match taken.get_mut(first) {
+            Some(seen) if !*seen => *seen = true,
+            _ => continue,
         }
         reach.insert(first);
         while let Some(next) = reach.pop_first() {
-            match taken.get_mut(next) {
-                Some(seen) if !*seen => *seen = true,
-                _ => continue,
-            }
             let Some(&(i, cell)) = runs.get(next) else {
                 continue;
             };
@@ -375,7 +374,10 @@ pub(super) fn cells(rings: &[&[[i64; 2]]], meter: &mut Meter) -> Result<Vec<Rect
                     let Some(at) = from.checked_add(j) else {
                         continue;
                     };
-                    if taken.get(at) == Some(&false) {
+                    if let Some(seen) = taken.get_mut(at)
+                        && !*seen
+                    {
+                        *seen = true;
                         reach.insert(at);
                     }
                 }

@@ -37,7 +37,7 @@
 //! side is not one of its sides, the family or type is not in the library, an offset or an
 //! instance value is not what it takes (the type's own values are changed by changing the type),
 //! the element is not a placed family or is not there, another person is working on it, the
-//! family has voids its host does not cut yet ([`voids_cut`]: a wall, a face or nothing, until
+//! family has voids its host does not cut yet (`voids_cut`: a wall, a face or nothing, until
 //! the pieces of job 14.17 that cut them land), or the family would not fit its wall, in the
 //! kernel builder's own words naming it (`"family F-1: it lies outside its wall: ..."`), on every
 //! edition. Nothing is written by a refused command.
