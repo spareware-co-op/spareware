@@ -4,7 +4,7 @@
 //!
 //! **What it is** ([`Breaks`]): segments, each from one point of the site to another, its ends
 //! `[x, y, z]` in grid steps, the lesser end (by `x`, then `y`) first, the segments in order, none
-//! twice. The ground keeps each as an edge of its triangles ([`crate::surface`], [`crate::tile`]),
+//! twice. The ground keeps each as an edge of its triangles ([`crate::surface`], [`mod@crate::tile`]),
 //! so between its two points it runs straight, and no triangle lies across it.
 //!
 //! **Where they are kept** ([`cells_of_segment`]): in the record of every cell the segment's line

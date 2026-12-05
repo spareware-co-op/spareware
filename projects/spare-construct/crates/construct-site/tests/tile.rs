@@ -444,6 +444,90 @@ fn holds(at: &[[i64; 3]], cell_mm: i64, interval_mm: i64) {
             );
         }
     }
+    // Each tile passes through the ground's crossings of its sides: where an edge of the ground
+    // not along the outline crosses a side strictly inside the cell, the tile's outline has a
+    // corner at the crossing rounded to the nearest step, at the ground's elevation there rounded
+    // too, wherever no point, other crossing or end of the run is put at that place.
+    let mut edges: BTreeSet<([i64; 3], [i64; 3])> = BTreeSet::new();
+    for f in ground.faces() {
+        for k in 0..3 {
+            let (p, q) = (f.corners[k], f.corners[(k + 1) % 3]);
+            edges.insert((p.min(q), p.max(q)));
+        }
+    }
+    let rim = site.outline();
+    let along_rim = |p: [i64; 3], q: [i64; 3]| {
+        (0..rim.len()).any(|k| {
+            let (a, b) = (rim[k], rim[(k + 1) % rim.len()]);
+            orient(a, b, p) == 0 && orient(a, b, q) == 0
+        })
+    };
+    let places: BTreeSet<[i64; 2]> = points
+        .points()
+        .iter()
+        .map(|p| {
+            let [x, y, _] = p.corner();
+            [x, y]
+        })
+        .collect();
+    for (cell, t) in &tiles {
+        let [x0, y0, x1, y1] = t.square;
+        for (on, line, lo, hi) in [
+            (0, x0, y0, y1),
+            (0, x1, y0, y1),
+            (1, y0, x0, x1),
+            (1, y1, x0, x1),
+        ] {
+            let other = 1 - on;
+            let l = i128::from(line);
+            let mut found: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
+            for &(u, v) in &edges {
+                let (ua, va) = (i128::from(u[on]), i128::from(v[on]));
+                if along_rim(u, v) || !((ua < l && l < va) || (va < l && l < ua)) {
+                    continue;
+                }
+                let mut d = va - ua;
+                let mut n = i128::from(u[other]) * d
+                    + (i128::from(v[other]) - i128::from(u[other])) * (l - ua);
+                let mut nz =
+                    i128::from(u[2]) * d + (i128::from(v[2]) - i128::from(u[2])) * (l - ua);
+                if d < 0 {
+                    (d, n, nz) = (-d, -n, -nz);
+                }
+                if n <= i128::from(lo) * d || n >= i128::from(hi) * d {
+                    continue;
+                }
+                found.entry(nearest(n, d)).or_default().push(nearest(nz, d));
+            }
+            let mine: BTreeMap<i64, i64> = t
+                .outline
+                .iter()
+                .filter(|p| p[on] == line)
+                .map(|p| (p[other], p[2]))
+                .collect();
+            let ends = (mine.keys().next().copied(), mine.keys().last().copied());
+            for (along, zs) in &found {
+                let place = if on == 0 {
+                    [line, *along]
+                } else {
+                    [*along, line]
+                };
+                let z = mine.get(along);
+                assert!(
+                    z.is_some(),
+                    "{cell:?}: no corner where the ground crosses its side, at {place:?}"
+                );
+                let end = ends.0 == Some(*along) || ends.1 == Some(*along);
+                if zs.len() == 1 && !end && !places.contains(&place) {
+                    assert_eq!(
+                        z,
+                        Some(&zs[0]),
+                        "{cell:?}: the crossing at {place:?} is not at the ground's elevation"
+                    );
+                }
+            }
+        }
+    }
     // The tiles' contours are the site's, cut at the cells.
     let whole = contours(&ground, site.contour_rule()).unwrap();
     for (cell, t) in &tiles {
@@ -1239,4 +1323,91 @@ fn any_points_with_breaklines_keep_every_promise() {
             let breaks = kept_breaks(&at, &lines, 10_000);
             holds_breaks(&at, &breaks, 10_000, 100);
         });
+}
+
+/// A cell the site's edge passes through asks for the outline before any points, even where no
+/// cell round it is on the edge: a site wholly inside one cell, the blocks round it read, asks for
+/// its outline and nothing else.
+#[test]
+fn an_edge_cell_asks_for_the_outline_first() {
+    let at = [
+        [1000, 1000, 0],
+        [6000, 2000, 500],
+        [3000, 7000, 900],
+        [4000, 4000, 300],
+    ];
+    let points = points_mm(&at);
+    let site = Site::of_points(defaults(), &points).unwrap();
+    let records = Records::of(&site, &points);
+    let cell = Cell { i: 0, j: 0 };
+    let none: BTreeMap<Cell, Points> = BTreeMap::new();
+    let ask = |blocks: &BTreeMap<Block, Marks>| {
+        let known = Known {
+            points: &none,
+            breaks: &BTreeMap::new(),
+            blocks,
+            outline: None,
+            held: None,
+        };
+        tile(&known, site.cell().steps(), cell, site.contour_rule(), None).unwrap()
+    };
+    let mut blocks: BTreeMap<Block, Marks> = BTreeMap::new();
+    let Step::Need(first) = ask(&blocks) else {
+        panic!("built from nothing");
+    };
+    for block in first.blocks {
+        let marks = records.marks.get(&block).cloned();
+        blocks.insert(block, marks.unwrap_or_else(|| Marks::outside(block)));
+    }
+    let Step::Need(second) = ask(&blocks) else {
+        panic!("built with no points");
+    };
+    assert!(second.outline);
+    assert!(second.cells.is_empty());
+    assert!(second.blocks.is_empty());
+    assert!(!second.summary);
+}
+
+#[test]
+fn an_inside_cell_beside_the_edge_asks_for_the_outline() {
+    let mut at = Vec::new();
+    for j in 0..4 {
+        for i in 0..4 {
+            at.push([i * 10_000, j * 10_000, (i + j) * 100]);
+        }
+    }
+    let points = points_mm(&at);
+    let mut settings = defaults();
+    settings.cell = mm(10_000);
+    let site = Site::of_points(settings, &points).unwrap();
+    let records = Records::of(&site, &points);
+    let width = site.cell().steps();
+    let cell = Cell { i: 1, j: 1 };
+    assert_eq!(class_of(site.outline(), width, cell), Class::Inside);
+    let beside = cell.beside(-1, -1).unwrap();
+    assert_eq!(class_of(site.outline(), width, beside), Class::Edge);
+    let none: BTreeMap<Cell, Points> = BTreeMap::new();
+    let ask = |blocks: &BTreeMap<Block, Marks>| {
+        let known = Known {
+            points: &none,
+            breaks: &BTreeMap::new(),
+            blocks,
+            outline: None,
+            held: None,
+        };
+        tile(&known, width, cell, site.contour_rule(), None).unwrap()
+    };
+    let mut blocks: BTreeMap<Block, Marks> = BTreeMap::new();
+    let Step::Need(first) = ask(&blocks) else {
+        panic!("built from nothing");
+    };
+    for block in first.blocks {
+        let marks = records.marks.get(&block).cloned();
+        blocks.insert(block, marks.unwrap_or_else(|| Marks::outside(block)));
+    }
+    let Step::Need(second) = ask(&blocks) else {
+        panic!("built with no points");
+    };
+    assert!(second.outline);
+    assert!(second.cells.is_empty());
 }

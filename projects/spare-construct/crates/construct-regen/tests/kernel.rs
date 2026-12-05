@@ -2060,3 +2060,22 @@ fn a_stacked_walls_part_within_the_engines_tolerance_is_refused() {
         assert_eq!(fits.code, "PartTooThin");
     }
 }
+
+/// Nothing is hosted on a site: a tile built with an element hosted on it is refused, before the
+/// engine is asked.
+#[test]
+fn nothing_is_hosted_on_a_site() {
+    use construct_model::geometry::{Geometry, Hosted};
+    let k = construct_regen::kernel::Kernel::new(Cuboids).unwrap();
+    let site = kernel_suite::hill_site();
+    let on = Hosted {
+        key: "D-1",
+        recipe: &site,
+        at: construct_model::element::Placement { x: 0, y: 0, z: 0 },
+    };
+    let refused = Geometry::build_hosting(&k, &site, &[on]).unwrap_err();
+    assert_eq!(
+        (refused.code.as_str(), refused.message.as_str()),
+        ("NotAHost", "nothing is hosted on a site")
+    );
+}

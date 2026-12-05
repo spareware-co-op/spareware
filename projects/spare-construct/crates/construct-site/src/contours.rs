@@ -194,10 +194,10 @@ fn point_of(at: &[[i64; 3]], key: Key, k: i64) -> Option<[i64; 2]> {
 
 /// `num / den` rounded to the nearest whole number, a half to the even; `None` for a zero `den`.
 fn nearest(num: i128, den: i128) -> Option<i128> {
-    let (num, den) = if den < 0 {
-        (num.checked_neg()?, den.checked_neg()?)
-    } else {
-        (num, den)
+    let (num, den) = match den.cmp(&0) {
+        Ordering::Less => (num.checked_neg()?, den.checked_neg()?),
+        Ordering::Equal => return None,
+        Ordering::Greater => (num, den),
     };
     let floor = num.checked_div_euclid(den)?;
     let rest = num.checked_rem_euclid(den)?;
@@ -265,7 +265,7 @@ fn joined<K: Ord + Copy>(segments: Vec<(K, K)>) -> Vec<(Vec<K>, bool)> {
         let Some(mut line) = follow(&mut out_of, start) else {
             break;
         };
-        if line.last() == Some(&start) && line.len() > 1 {
+        if line.last() == Some(&start) {
             line.pop();
         }
         lines.push((line, true));
@@ -318,7 +318,7 @@ pub fn contours(surface: &Surface, rule: &ContourRule) -> Result<Vec<Contour>, S
 }
 
 /// The contours of a site's ground that fall in one cell of its grid, for its tile
-/// ([`crate::tile`]): the contours of the ground `faces` (the site's triangles that meet the
+/// ([`mod@crate::tile`]): the contours of the ground `faces` (the site's triangles that meet the
 /// cell's square `[x0, y0, x1, y1]`) worked as [`contours`] works them, with no contour along the
 /// site's `outline`, each segment rounded and then cut to the cell. A cell holds the places
 /// `x0 <= x < x1`, `y0 <= y < y1`: a piece along the cell's left or bottom edge is its own, one
@@ -512,7 +512,7 @@ fn finished(lines: Vec<(Vec<[i64; 2]>, bool)>, n: i64, rule: &ContourRule) -> Ve
         .into_iter()
         .filter_map(|(mut points, closed)| {
             points.dedup();
-            if closed && points.len() > 1 && points.first() == points.last() {
+            if closed && points.first() == points.last() {
                 points.pop();
             }
             (points.len() > 1).then_some(Contour {
@@ -545,5 +545,49 @@ fn ceil_div(n: i64, d: i64) -> Option<i64> {
         Some(floor)
     } else {
         floor.checked_add(1)
+    }
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "test code; the rules are for the crate's own code"
+)]
+mod tests {
+    use super::*;
+
+    /// Two open lines leaving one key are both open; a loop closes without repeating its start.
+    #[test]
+    fn joined_keeps_every_open_line_from_one_start() {
+        assert_eq!(
+            joined(vec![(0, 1), (1, 2), (0, 3), (3, 4)]),
+            vec![(vec![0, 1, 2], false), (vec![0, 3, 4], false)]
+        );
+        assert_eq!(
+            joined(vec![(0, 1), (1, 2), (2, 0)]),
+            vec![(vec![0, 1, 2], true)]
+        );
+    }
+
+    /// A segment and its reverse go together; the rest stay.
+    #[test]
+    fn cancelled_takes_a_segment_and_its_reverse_away() {
+        assert_eq!(cancelled(vec![(1, 2), (3, 4), (2, 1)]), vec![(3, 4)]);
+    }
+
+    /// A closed line given with its first point repeated at its end keeps it once.
+    #[test]
+    fn a_closed_line_keeps_its_first_point_once() {
+        let rule = ContourRule::new(Length::from_steps(640_000), 5).unwrap();
+        let out = finished(
+            vec![(vec![[0, 0], [10, 0], [0, 10], [0, 0]], true)],
+            1,
+            &rule,
+        );
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].points, vec![[0, 0], [10, 0], [0, 10]]);
+        assert!(out[0].closed);
     }
 }
