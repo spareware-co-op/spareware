@@ -150,6 +150,13 @@ pub enum Place {
         /// The link.
         link: Id,
     },
+    /// A model in its team's bin: out of the WIP folder, kept until someone restores it.
+    ModelBinned {
+        /// The project.
+        project: Id,
+        /// The model.
+        model: Id,
+    },
     /// A hub.
     Hub(Id),
     /// A project of a hub.
@@ -161,6 +168,10 @@ pub enum Place {
     },
     /// A project.
     Project(Id),
+    /// A project's number, as its firm numbers its jobs: text, kept apart from the project's row.
+    ProjectNumber(Id),
+    /// A project in the bin: closed to everyone until an administrator restores it.
+    ProjectBinned(Id),
     /// A person's home hub.
     Home(Id),
     /// A person belongs to a hub.
@@ -214,6 +225,11 @@ fn id(text: &str) -> Option<Id> {
 fn number<T: std::str::FromStr + ToString>(text: &str) -> Option<T> {
     let value = text.parse::<T>().ok()?;
     (value.to_string() == text).then_some(value)
+}
+
+/// The key of a project's table that holds one row a model.
+fn of_model(project: &Id, name: &str, model: &Id) -> Key {
+    in_project(project).table(name, &[model.as_str()])
 }
 
 impl Place {
@@ -286,11 +302,14 @@ impl Place {
                 model,
                 link,
             } => in_project(project).table("link", &[model.as_str(), link.as_str()]),
+            Self::ModelBinned { project, model } => of_model(project, "bin", model),
             Self::Hub(id) => table("dir", "hub", &[id.as_str()]),
             Self::HubProject { hub, project } => {
                 table("dir", "hub", &[hub.as_str(), "project", project.as_str()])
             }
             Self::Project(id) => table("dir", "project", &[id.as_str()]),
+            Self::ProjectNumber(id) => table("dir", "number", &[id.as_str()]),
+            Self::ProjectBinned(id) => table("dir", "bin", &[id.as_str()]),
             Self::Home(person) => table("dir", "home", &[person.as_str()]),
             Self::MemberOfHub { person, hub } => {
                 table("acl", "person", &[person.as_str(), "hub", hub.as_str()])
@@ -329,6 +348,8 @@ impl Place {
                 project: id(project)?,
             },
             ["dir", "project", project] => Self::Project(id(project)?),
+            ["dir", "number", project] => Self::ProjectNumber(id(project)?),
+            ["dir", "bin", project] => Self::ProjectBinned(id(project)?),
             ["dir", "home", person] => Self::Home(id(person)?),
             ["acl", "person", person, "hub", hub] => Self::MemberOfHub {
                 person: id(person)?,
@@ -426,6 +447,10 @@ impl Place {
                 model: id(model)?,
                 link: id(link)?,
             },
+            ["bin", model] => Self::ModelBinned {
+                project,
+                model: id(model)?,
+            },
             _ => return None,
         })
     }
@@ -515,10 +540,20 @@ pub mod list {
     pub fn links(project: &Id, model: &Id) -> Prefix {
         in_project(project).table_prefix("link", &[model.as_str()])
     }
+    /// Every model of a project in its team's bin.
+    #[must_use]
+    pub fn binned_models(project: &Id) -> Prefix {
+        in_project(project).table_prefix("bin", &[])
+    }
     /// Every project.
     #[must_use]
     pub fn projects() -> Prefix {
         table_prefix("dir", "project", &[])
+    }
+    /// Every project in the bin.
+    #[must_use]
+    pub fn binned_projects() -> Prefix {
+        table_prefix("dir", "bin", &[])
     }
     /// Every project of a hub.
     #[must_use]
@@ -741,5 +776,50 @@ mod tests {
         };
         assert!(!within(&users, list::all_memberships()));
         assert!(!within(&Place::Hub(i("h")), list::all_memberships()));
+    }
+
+    #[test]
+    fn a_projects_number_and_the_bins_read_back_and_only_their_own_lists_hold_them() {
+        let i = |text: &str| Id::parse(text).unwrap();
+        let within = |place: &Place, prefix: Prefix| {
+            let (start, end) = prefix.bounds();
+            place.key().as_bytes() >= &start[..] && place.key().as_bytes() < &end[..]
+        };
+        let number = Place::ProjectNumber(i("p"));
+        let binned = Place::ProjectBinned(i("p"));
+        let model = Place::ModelBinned {
+            project: i("p"),
+            model: i("m"),
+        };
+        for (place, key) in [
+            (&number, "dir/number/p"),
+            (&binned, "dir/bin/p"),
+            (&model, "p:p/bin/m"),
+        ] {
+            assert_eq!(place.key().as_str(), key);
+            assert_eq!(Place::parse(&place.key()).as_ref(), Some(place));
+        }
+        assert!(within(&binned, list::binned_projects()));
+        assert!(within(
+            &Place::ProjectBinned(i("other")),
+            list::binned_projects()
+        ));
+        for place in [&number, &Place::Project(i("p")), &Place::Hub(i("p"))] {
+            assert!(!within(place, list::binned_projects()), "{place:?}");
+        }
+        assert!(!within(&number, list::projects()));
+        assert!(!within(&binned, list::projects()));
+        assert!(within(&model, list::binned_models(&i("p"))));
+        let elsewhere = Place::ModelBinned {
+            project: i("q"),
+            model: i("m"),
+        };
+        assert!(!within(&elsewhere, list::binned_models(&i("p"))));
+        let header = Place::Model {
+            project: i("p"),
+            model: i("m"),
+        };
+        assert!(!within(&header, list::binned_models(&i("p"))));
+        assert!(!within(&model, list::models(&i("p"))));
     }
 }

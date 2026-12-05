@@ -328,9 +328,12 @@ fn all_routes(app: Shared) -> Router {
             get(package_file),
         )
         .route("/ws/{project}", get(ws::upgrade))
+        .route("/ws/directory", get(crate::directory_live::upgrade))
         .merge(crate::report::routes())
         .merge(crate::local_accounts::routes(&app))
         .merge(crate::administration::routes(&app))
+        .merge(crate::projects::routes(&app))
+        .merge(crate::models::routes(&app))
         .merge(crate::scene_cells::routes())
         .merge(crate::scene_display::routes())
         .merge(crate::scene_displays::routes())

@@ -61,7 +61,8 @@ pub fn routes(app: &Shared) -> Router<Shared> {
 }
 
 /// What a member asking to read or change the directory is told.
-const DIRECTORY_ONLY: &str = "Only an administrator can manage hubs, projects and teams.";
+pub(crate) const DIRECTORY_ONLY: &str =
+    "Only an administrator can manage hubs, projects and teams.";
 
 /// What putting the server's own account anywhere is told: it makes the directory's own edits and
 /// is no one's colleague.
@@ -77,7 +78,7 @@ fn person_of(asked: &str) -> Result<Id, ApiError> {
 }
 
 /// A name as given, without the spaces around it, or why it can't be one.
-fn name_of(text: &str, what: &str) -> Result<String, ApiError> {
+pub(crate) fn name_of(text: &str, what: &str) -> Result<String, ApiError> {
     let name = text.trim();
     if name.is_empty() {
         return Err(ApiError(Refusal::Bad(format!("A {what} needs a name."))));
@@ -91,13 +92,13 @@ fn name_of(text: &str, what: &str) -> Result<String, ApiError> {
 }
 
 /// Sends one directory command in `me`'s name; a command turned back is its own words.
-async fn edit(app: &Shared, me: &Id, cmd: &str, args: Value) -> Result<(), ApiError> {
+pub(crate) async fn edit(app: &Shared, me: &Id, cmd: &str, args: Value) -> Result<(), ApiError> {
     let said = app.service.accounts.try_directory(me, cmd, args).await?;
     said.map_err(|why| ApiError(Refusal::Bad(why)))
 }
 
 /// A new ID for a hub, project or team, as the server makes one for a person.
-fn fresh_id(app: &Shared) -> Id {
+pub(crate) fn fresh_id(app: &Shared) -> Id {
     crate::shapes::fresh_client(app.service.clock.now_ms())
 }
 
@@ -315,7 +316,7 @@ async fn project_person(
 }
 
 /// Whether `place` is in the store now.
-async fn there<K: Kv>(kv: &K, place: Place) -> Result<bool, Refusal> {
+pub(crate) async fn there<K: Kv>(kv: &K, place: Place) -> Result<bool, Refusal> {
     let mut snapshot = kv.snapshot().await?;
     Ok(snapshot.get(&place.key()).await?.is_some())
 }

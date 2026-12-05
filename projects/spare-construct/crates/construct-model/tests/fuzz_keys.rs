@@ -81,6 +81,12 @@ fn construct_keys_read_back() {
                     hub: a.clone(),
                     other: b.clone(),
                 },
+                Place::ProjectNumber(a.clone()),
+                Place::ProjectBinned(b.clone()),
+                Place::ModelBinned {
+                    project: a.clone(),
+                    model: b.clone(),
+                },
             ];
             for place in places {
                 assert_eq!(Place::parse(&place.key()).as_ref(), Some(&place));

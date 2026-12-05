@@ -1,5 +1,8 @@
 //! The socket behind the live channel. The rules are in `kit_sync::live` and `Service`; this file
-//! only moves messages.
+//! only moves messages. Besides the entries of the models a page watches, it says
+//! `{"t":"folders"}` when an entry changes what the project's folders hold (a model made, renamed,
+//! put in the bin or restored, a package moved), so the page reads them again under its own
+//! access, and once more after falling behind.
 
 use crate::http::{ApiError, Me, Shared, id};
 use crate::service::Refusal;
@@ -7,6 +10,7 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, header};
 use axum::response::Response;
+use construct_api::cloud::spaces::changes_folders;
 use futures::{SinkExt, StreamExt};
 use kit_core::Id;
 use kit_ops::Edit;
@@ -116,8 +120,16 @@ impl Live {
                     }
                 }
                 entry = bus.recv() => match entry {
-                    Ok(entry) => out.extend(self.watcher.next(&entry)),
-                    Err(RecvError::Lagged(_)) => self.catch_up(&mut out).await?,
+                    Ok(entry) => {
+                        out.extend(self.watcher.next(&entry));
+                        if entry.failed.is_none() && changes_folders(&entry.cmd) {
+                            out.push(json!({ "t": "folders" }));
+                        }
+                    }
+                    Err(RecvError::Lagged(_)) => {
+                        self.catch_up(&mut out).await?;
+                        out.push(json!({ "t": "folders" }));
+                    }
                     Err(RecvError::Closed) => return Ok(()),
                 },
                 done = replies.recv() => {

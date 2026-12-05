@@ -2,6 +2,9 @@
 //! request. Each check reads the rows fresh, so taking someone off a project works at once. A row
 //! that isn't there means no: the answer to an outsider is never an error.
 //!
+//! A project in the bin is a project whose `binned` is true; a model in its team's bin sits in the
+//! team's `bin` folder rather than its WIP folder. The policy says what each may do.
+//!
 //! This file knows hubs, teams and folders, and turns them into a question. The answer comes
 //! through [`Decider`], which is Cedar on the server: `kit-accounts` holds it, because Cedar is too
 //! heavy for the crates a browser builds.
@@ -132,7 +135,11 @@ impl Slice {
         let row: Option<Project> = read_row(reader, &Place::Project(project.clone()).key()).await?;
         let Some(row) = row else { return Ok(false) };
         self.add_hub(reader, &row.hub).await?;
-        let attrs = json!({ "hub": entity_ref("Hub", row.hub.as_str()) });
+        let binned = reader
+            .get(&Place::ProjectBinned(project.clone()).key())
+            .await?
+            .is_some();
+        let attrs = json!({ "hub": entity_ref("Hub", row.hub.as_str()), "binned": binned });
         self.add("Project", project.as_str(), attrs, vec![]);
         Ok(true)
     }
@@ -232,9 +239,18 @@ impl<K: Kv, D: Decider> Access<K, D> {
                 let id = format!("{project}/{model}");
                 match row {
                     Some(row) => {
-                        let wip = Id::parse("wip").map_err(fault)?;
-                        let found = slice.add_folder(reader, project, &row.team, &wip).await?;
-                        let folder = format!("{project}/{}/wip", row.team);
+                        let binned = Place::ModelBinned {
+                            project: project.clone(),
+                            model: model.clone(),
+                        };
+                        let kind = if reader.get(&binned.key()).await?.is_some() {
+                            "bin"
+                        } else {
+                            "wip"
+                        };
+                        let kind = Id::parse(kind).map_err(fault)?;
+                        let found = slice.add_folder(reader, project, &row.team, &kind).await?;
+                        let folder = format!("{project}/{}/{kind}", row.team);
                         let attrs = json!({ "folder": entity_ref("Folder", &folder) });
                         slice.add("Model", &id, attrs, vec![]);
                         ("Model", id, found)
