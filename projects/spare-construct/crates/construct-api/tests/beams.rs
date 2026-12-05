@@ -36,7 +36,7 @@ use construct_regen::regenerator::Regenerator;
 use construct_regen::stand_in::Boxes;
 use construct_types::ElementType;
 use kit_core::Id;
-use kit_ops::{Decider, Edit, Question};
+use kit_ops::{Decider, Edit, Entry, Question};
 use kit_store::memory::{Memory, MemoryFiles};
 use kit_store::{Kv, Reader, Scope, Txn, read_row, to_row};
 use kit_sync::{Clock, Orderers, Reply, read_log};
@@ -175,6 +175,17 @@ impl Stack {
 
     async fn edit(&self, cmd: &str, args: Value) -> Result<u64, String> {
         self.edit_as("anna", cmd, args).await
+    }
+
+    /// The log's entry `seq`.
+    async fn entry(&self, seq: u64) -> Entry {
+        let mut snapshot = self.store.snapshot().await.unwrap();
+        read_log(&mut snapshot, &Scope::Project(i("p")), 0, seq)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|entry| entry.seq == seq)
+            .unwrap()
     }
 
     /// Lets every claim run out.
@@ -396,6 +407,17 @@ async fn refusals_are_in_words_and_change_nothing() {
     of_a_column_type["type"] = json!("column-concrete-400x400");
     let mut many = beam("B-9", &at(0, 2000), &at(3000, 2000));
     many["elements"] = json!((0..2001).map(|n| format!("B-{n}")).collect::<Vec<_>>());
+    let mut no_bays = bays();
+    no_bays["beams"] = json!([]);
+    let mut too_many_bays = bays();
+    too_many_bays["beams"] = json!(
+        (0..2001)
+            .map(
+                |n| json!({ "element": format!("B-{n}"), "start": on("G-1", "G-A"),
+                             "end": on("G-2", "G-A") })
+            )
+            .collect::<Vec<_>>()
+    );
     for (cmd, args, words) in [
         (
             "beam.place",
@@ -435,6 +457,21 @@ async fn refusals_are_in_words_and_change_nothing() {
             many,
             "This command takes at most 2000 beams, and 2001 were sent.",
         ),
+        (
+            "beam.delete",
+            json!({ "elements": ["G-1"] }),
+            "G-1 is not a beam.",
+        ),
+        (
+            "beam.place.grids",
+            no_bays,
+            "This command needs at least one beam.",
+        ),
+        (
+            "beam.place.grids",
+            too_many_bays,
+            "This command takes at most 2000 beams, and 2001 were sent.",
+        ),
     ] {
         assert_eq!(stack.edit(cmd, args).await.unwrap_err(), words, "{cmd}");
     }
@@ -470,7 +507,31 @@ async fn refusals_are_in_words_and_change_nothing() {
         stack.edit("beam.levels", most).await.unwrap_err(),
         "This command needs a base (`level`, `offset`) or a `rise`."
     );
+    let most_bays = json!({ "level": "L-1", "beams": (0..2000)
+        .map(|n| json!({ "element": format!("B-{n}"), "start": on("G-1", "G-A"),
+                         "end": on("G-2", "G-A") }))
+        .collect::<Vec<_>>() });
+    assert_eq!(
+        stack.edit("beam.place.grids", most_bays).await.unwrap_err(),
+        "This command needs a beam type."
+    );
     assert_eq!(stack.rows("piece").await, before);
+}
+
+/// The default beam types are made only where the document lacks them: the one whose name a beam
+/// type of the document already has is not made again under its own ID; the other two are.
+#[tokio::test]
+async fn a_default_beam_type_whose_name_is_taken_is_not_made_again() {
+    let stack = Stack::bare().await;
+    let args = json!({ "team": "t", "name": "Doc", "package": "Doc package" });
+    stack.edit("model.add", args).await.unwrap();
+    let mine = json!({ "type": "T-mine", "name": "Concrete 300 x 600", "material": "concrete-regular",
+                       "section": { "kind": "rect", "width": "300 mm", "depth": "600 mm" } });
+    stack.edit("beam.type.create", mine).await.unwrap();
+    stack.edit("beam.defaults", json!({})).await.unwrap();
+    assert!(stack.record(BEAM).await.is_none());
+    assert!(stack.record(DEEP).await.is_some());
+    assert!(stack.record("beam-timber-90x290").await.is_some());
 }
 
 /// A beam type made by the beams' own commands lists every parameter bound to beams, as
@@ -545,6 +606,18 @@ async fn beams_are_retyped_retied_moved_and_deleted() {
     assert_eq!(
         stack.built("B-1").await.elevation,
         Some("length:q0:0".to_owned())
+    );
+    // A level and an offset together: 250 mm above First, 3250 mm in steps of 1/6400 mm.
+    stack
+        .edit(
+            "beam.levels",
+            json!({ "elements": ["B-1"], "level": "L-1", "offset": "250 mm" }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        stack.built("B-1").await.elevation,
+        Some("length:q0:20800000".to_owned())
     );
     stack
         .edit(
@@ -701,7 +774,8 @@ async fn a_grid_moved_or_deleted_under_a_beam() {
     assert!(!moved.props.contains_key("released_from"));
 }
 
-/// The generic commands do not go behind the beam commands.
+/// The generic commands do not go behind the beam commands, nor make a beam of another element by
+/// its recipe; a beam's name is still set by `element.set`.
 #[tokio::test]
 async fn the_generic_commands_are_refused_where_a_beams_own_exist() {
     let stack = Stack::new().await;
@@ -720,6 +794,11 @@ async fn the_generic_commands_are_refused_where_a_beams_own_exist() {
             "element.set",
             json!({ "element": "B-1", "recipe": record.recipe }),
             "B-1 is changed with the beam commands, which checks it as a beam.",
+        ),
+        (
+            "element.set",
+            json!({ "element": "G-1", "recipe": record.recipe }),
+            "A beam is made with beam.place, which checks it as a beam.",
         ),
         (
             "element.move",
@@ -748,6 +827,39 @@ async fn the_generic_commands_are_refused_where_a_beams_own_exist() {
         ),
     ] {
         assert_eq!(stack.edit(cmd, args).await.unwrap_err(), words, "{cmd}");
+    }
+    // A beam's name is set as any element's is: element.set with no recipe is not the beam commands'.
+    stack
+        .edit(
+            "element.set",
+            json!({ "element": "B-1", "name": "Ridge beam" }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(stack.record("B-1").await.unwrap().name, "Ridge beam");
+    // A type that is not a beam type is renamed, copied and deleted by the type commands as before.
+    stack
+        .edit(
+            "type.create",
+            json!({ "type": "T-door", "name": "Door", "category": 300 }),
+        )
+        .await
+        .unwrap();
+    for (cmd, args) in [
+        (
+            "type.rename",
+            json!({ "type": "T-door", "name": "Front door" }),
+        ),
+        (
+            "type.duplicate",
+            json!({ "type": "T-door", "new": "T-door2", "name": "Back door" }),
+        ),
+        ("type.delete", json!({ "type": "T-door2" })),
+    ] {
+        stack
+            .edit(cmd, args)
+            .await
+            .unwrap_or_else(|why| panic!("{cmd}: {why}"));
     }
     // The beam type commands are the type commands, once it is known to be a beam type: a type in
     // use is not deleted, one that is not a beam type is not theirs.
@@ -785,7 +897,9 @@ async fn the_generic_commands_are_refused_where_a_beams_own_exist() {
     assert!(stack.record("B-1").await.is_none());
 }
 
-/// Another person's claim turns a change back; once it has run out the change goes through.
+/// A change claims the beam for the person who sent it, for as long as a claim lasts, and the
+/// log's entry says so; another person's claim turns a change back; once it has run out the
+/// change goes through; a delete's entry names the beam it lets go of.
 #[tokio::test]
 async fn another_persons_claim_turns_a_change_back() {
     let stack = Stack::new().await;
@@ -794,7 +908,13 @@ async fn another_persons_claim_turns_a_change_back() {
         .await
         .unwrap();
     let rise = |r: &str| json!({ "elements": ["B-1"], "rise": r });
-    stack.edit("beam.levels", rise("100 mm")).await.unwrap();
+    let changed = stack.edit("beam.levels", rise("100 mm")).await.unwrap();
+    let entry = stack.entry(changed).await;
+    assert_eq!(entry.claims.len(), 1);
+    assert_eq!(entry.claims[0].piece, i("B-1"));
+    let claim = entry.claims[0].claim.clone().unwrap();
+    assert_eq!(claim.person, i("anna"));
+    assert_eq!(claim.until_ms, entry.orderer_ms + CLAIM_MS);
     let refused = stack
         .edit_as("ben", "beam.levels", rise("200 mm"))
         .await
@@ -805,6 +925,13 @@ async fn another_persons_claim_turns_a_change_back() {
         .edit_as("ben", "beam.levels", rise("200 mm"))
         .await
         .unwrap();
+    let gone = stack
+        .edit_as("ben", "beam.delete", json!({ "elements": ["B-1"] }))
+        .await
+        .unwrap();
+    let entry = stack.entry(gone).await;
+    assert_eq!(entry.claims.len(), 1);
+    assert_eq!(entry.claims[0].piece, i("B-1"));
 }
 
 /// Runs a command, undoes it and redoes it: the undo puts every piece back as it was before the
