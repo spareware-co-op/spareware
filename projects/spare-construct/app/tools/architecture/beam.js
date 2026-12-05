@@ -337,8 +337,8 @@ function beamProperties(piece) {
       html += prow('Level', esc(levelName(e)));
       html += prow('Rise', esc(info.rise));
     }
-    html += prow('Starts at', endWords(info.start));
-    html += prow('Ends at', endWords(info.end));
+    html += prow('Starts at', `<span data-beam-end="start">${endWords(info.start)}</span>`);
+    html += prow('Ends at', `<span data-beam-end="end">${endWords(info.end)}</span>`);
   }
   if (!shape) html += prow('Shape', esc(info?.words || failed?.message || 'Not built yet'));
   html += `${prow('Claimed by', claim ? esc(claim.name) : 'Nobody')}</table>`;

@@ -149,7 +149,7 @@ impl Reach {
 /// The datums of the grid lines `ids`, as `plan` holds them; the ones it lacks are left out (what
 /// stands on them does not resolve).
 fn datums_of(plan: &Plan, ids: &[Id]) -> Result<Datums, GeometryError> {
-    Datums::from_records(ids.iter().filter_map(|id| plan.grids.get(id)))
+    Datums::from_records(ids.iter().filter_map(|id| plan.framing.grids.get(id)))
         .map_err(|e| failure("BadGrid", e.to_string()))
 }
 
@@ -298,7 +298,7 @@ pub async fn finished<R: Reader>(
         return Ok(Ok(recipe));
     }
     let own = construct_beams::grids_read(&recipe);
-    if let Some(id) = own.iter().find(|id| plan.grids.get(id).is_none()) {
+    if let Some(id) = own.iter().find(|id| plan.framing.grids.get(id).is_none()) {
         return Ok(Err(failure(
             "BadGrid",
             format!("the beam ends on grid {id}, which is not in this model"),
@@ -320,7 +320,7 @@ pub async fn finished<R: Reader>(
     let near = plan
         .columns
         .all()
-        .chain(plan.beams.all().filter(|beam| beam.id != *element));
+        .chain(plan.framing.beams.all().filter(|beam| beam.id != *element));
     for record in near {
         let Some((reach, grids)) = reach_of(plan, record) else {
             continue;
@@ -360,7 +360,8 @@ pub fn meeting(plan: &Plan, record: &Element) -> Vec<Id> {
     let Some((reach, _)) = reach_of(plan, record) else {
         return Vec::new();
     };
-    plan.beams
+    plan.framing
+        .beams
         .all()
         .filter(|beam| beam.id != record.id)
         .filter(|beam| ends_of(plan, beam).is_some_and(|ends| ends.iter().any(|&e| reach.holds(e))))

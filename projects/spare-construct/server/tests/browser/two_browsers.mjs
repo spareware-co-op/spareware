@@ -14069,9 +14069,13 @@ await anna.evaluate(() => ACT.seltool());
 await anna.waitForFunction(() => S.tool === 'select');
 const bmFirstBox = await box(anna, bmFirst);
 await anna.mouse.click(bmFirstBox.x + bmFirstBox.width / 2, bmFirstBox.y + bmFirstBox.height / 2);
-await anna.waitForSelector('#pv-side [data-beam-element]');
+// The palette is drawn at the pick; its ends come with the page's read of the beams and its
+// quantities with its read of the beam's parameters, each answered after the pick: wait for both.
+await anna.waitForSelector('#pv-side [data-beam-element] [data-beam-end="start"]');
+await anna.waitForSelector('#pv-side [data-read-only="beam.length"]');
 check(
-  (await anna.locator('#pv-side [data-beam-element]').textContent()).includes('Bm1 and BmA') && (await anna.locator('#pv-side').textContent()).includes('3600 mm'),
+  (await anna.locator('#pv-side [data-beam-end="start"]').textContent()) === 'Bm1 and BmA' &&
+    (await anna.locator('#pv-side [data-read-only="beam.length"]').textContent()) === '3600 mm',
   "Anna's palette shows where the beam starts, by its grid lines, and its cut length",
 );
 await anna.locator(bmField('own-type')).selectOption('beam-concrete-400x800');

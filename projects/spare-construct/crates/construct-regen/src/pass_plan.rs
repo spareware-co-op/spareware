@@ -349,6 +349,17 @@ pub enum Loop {
     Failed(String),
 }
 
+/// A plan's beams and grid lines ([`Plan::framing`]). Kept on the heap: a plan is held by value
+/// across awaits in the futures every pass awaits (a room's filling holds one), which clippy keeps
+/// under a size bound, so what beams added to a plan is one pointer.
+#[derive(Clone, Debug, Default)]
+pub struct Framing {
+    /// Its beams, which another beam's end frames into ([`crate::beams`], job 18.1).
+    pub beams: Listing,
+    /// Its grid lines, which a column's or a beam's position is read from ([`crate::beams`]).
+    pub grids: Listing,
+}
+
 /// One document's walls and rooms, and what was worked out of them (the module header).
 #[derive(Clone, Debug, Default)]
 pub struct Plan {
@@ -361,10 +372,8 @@ pub struct Plan {
     /// Its columns, which a room reads by their section when they bound rooms and a beam's end
     /// meets (job 18.1).
     pub columns: Listing,
-    /// Its beams, which another beam's end frames into ([`crate::beams`], job 18.1).
-    pub beams: Listing,
-    /// Its grid lines, which a column's or a beam's position is read from ([`crate::beams`]).
-    pub grids: Listing,
+    /// Its beams and grid lines, which a beam's ends are read among ([`crate::beams`], job 18.1).
+    pub framing: Box<Framing>,
     /// Each type's room bounding, when a person set it on the type ([`ROOM_BOUNDING_KEY`]).
     pub types: BTreeMap<Id, Option<bool>>,
     /// The tools' room bounding defaults it was read with.
@@ -495,14 +504,14 @@ impl Plan {
             self.columns.remove(&record.id);
         }
         if record.kind == BEAM_KIND {
-            self.beams.put(record.clone());
+            self.framing.beams.put(record.clone());
         } else {
-            self.beams.remove(&record.id);
+            self.framing.beams.remove(&record.id);
         }
         if record.kind == GRID_KIND {
-            self.grids.put(record.clone());
+            self.framing.grids.put(record.clone());
         } else {
-            self.grids.remove(&record.id);
+            self.framing.grids.remove(&record.id);
         }
         if record.kind == TYPE_KIND {
             let set = record
@@ -534,8 +543,8 @@ impl Plan {
         self.lines.remove(id);
         self.curtains.remove(id);
         self.columns.remove(id);
-        self.beams.remove(id);
-        self.grids.remove(id);
+        self.framing.beams.remove(id);
+        self.framing.grids.remove(id);
         self.types.remove(id);
         self.levels.remove(id);
         self.outlines.forget(id);

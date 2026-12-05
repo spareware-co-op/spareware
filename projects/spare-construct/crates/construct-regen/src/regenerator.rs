@@ -1278,7 +1278,10 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
             let readers = readers_of(txn, project, document, element_id).await?;
             let plan = Box::pin(walls.plan(txn, project, document)).await?;
             for reader in &readers {
-                let record = plan.columns.get(reader).or_else(|| plan.beams.get(reader));
+                let record = plan
+                    .columns
+                    .get(reader)
+                    .or_else(|| plan.framing.beams.get(reader));
                 if let Some(record) = record {
                     hosts.extend(crate::beams::meeting(plan, record));
                 }
@@ -2254,8 +2257,25 @@ async fn input_of<R: Reader>(
                 }
                 Err(e) => Err(e),
             };
-            // A room's loop is found from the walls of its level once its height is read.
+            // A room's loop is found from the walls of its level once its height is read. A beam's
+            // line is worked out here too, in an arm of its own (neither rooms nor columns change a
+            // beam's recipe): asking for `element` and `walls` in this match alone, and awaiting
+            // its own future on the heap, keeps this future, which every pass awaits, the size it
+            // was without beams.
             let recipe = match recipe {
+                Ok(recipe) if construct_beams::is_beam_recipe(&recipe) => {
+                    Box::pin(beam_finished(
+                        reader,
+                        project,
+                        document,
+                        element,
+                        walls,
+                        recipe,
+                        placed.elevation,
+                        at,
+                    ))
+                    .await?
+                }
                 Ok(recipe) if construct_rooms::reads_walls(&recipe) => {
                     let plan = walls.plan(reader, project, document).await?;
                     rooms::filled_among(
@@ -2291,26 +2311,6 @@ async fn input_of<R: Reader>(
                 }
                 Err(e) => Err(e),
             };
-            // A beam's line is worked out from its section and the grid lines its ends stand on,
-            // and cut back where its ends meet the columns and beams of the document's plan. Its
-            // reads are kept on the heap, so the pass awaiting every element's inputs stays small.
-            let recipe = match recipe {
-                Ok(recipe) if construct_beams::is_beam_recipe(&recipe) => {
-                    let plan = walls.plan(reader, project, document).await?;
-                    Box::pin(crate::beams::finished(
-                        reader,
-                        project,
-                        document,
-                        &element.id,
-                        recipe,
-                        placed.elevation,
-                        plan,
-                        at,
-                    ))
-                    .await?
-                }
-                other => other,
-            };
             let elevation = placed.stored_elevation();
             (
                 recipe,
@@ -2345,6 +2345,38 @@ async fn recipe_of<R: Reader>(
     element: &Element,
 ) -> Result<Result<Recipe, GeometryError>, StoreError> {
     parameters::recipe_at(reader, project, document, element, At::Regenerated).await
+}
+
+/// A beam's recipe once its height is read: its line worked out from its section and the grid
+/// lines its ends stand on, and cut back where its ends meet the columns and beams of the
+/// document's plan as this pass holds it ([`crate::beams::finished`]). Its own future, which
+/// [`input_of`] keeps on the heap.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "finished's arguments, with the pass's plans in place of the plan read from them"
+)]
+async fn beam_finished<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    document: &Id,
+    element: &Element,
+    walls: &mut Documents,
+    recipe: Recipe,
+    elevation: Option<Length>,
+    at: At,
+) -> Result<Result<Recipe, GeometryError>, StoreError> {
+    let plan = walls.plan(reader, project, document).await?;
+    crate::beams::finished(
+        reader,
+        project,
+        document,
+        &element.id,
+        recipe,
+        elevation,
+        plan,
+        at,
+    )
+    .await
 }
 
 /// The edition a document records.
