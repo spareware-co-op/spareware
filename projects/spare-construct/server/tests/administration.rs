@@ -508,6 +508,13 @@ async fn the_directory_refuses_another_sites_page_and_a_big_ask() {
         .await;
     assert_eq!(made.status, StatusCode::PAYLOAD_TOO_LARGE);
     assert_eq!(boss.directory().await["hubs"], json!([]));
+    // An ask of a few KiB is still read: the longest name in characters that take the most room,
+    // with more the route doesn't read.
+    let roomy = json!({
+        "name": "\u{1F3E0}".repeat(LONGEST_NAME),
+        "more": "x".repeat(6 * 1024),
+    });
+    boss.post("/api/directory/hubs", roomy).await.id();
     // From the server's own page it is made.
     let made = boss
         .post_from(
