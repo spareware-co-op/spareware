@@ -354,7 +354,7 @@ pub(super) fn build<E: Engine>(
 /// along it), `top` where it ends, and `side.<k>` for each edge of its outline and then of its
 /// holes in order, facing out of the solid (each ring turns anticlockwise seen from where the
 /// sweep points, each hole the other way).
-fn swept_faces(
+pub(super) fn swept_faces(
     profile: &Profile,
     by: [i64; 3],
     named: &dyn Fn(&str) -> Result<FaceName, GeometryError>,

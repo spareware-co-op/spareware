@@ -1,7 +1,7 @@
 //! The commands that shape-edit a slab's top face, once for every kind of slab that has one: a
 //! floor's (job 14.15, CON-A4-F4), and a ceiling's and a flat roof's (piece A121). Points with
-//! heights, split lines, a wall picked as a support, and a reset, through the same edit log,
-//! access check and claims as the other commands of the slab ([`super::floors`]). Each is one
+//! heights, split lines, a wall or a beam picked as a support, and a reset, through the same edit
+//! log, access check and claims as the other commands of the slab ([`super::floors`]). Each is one
 //! entry, so one undo takes back all it wrote ([`crate::cloud::undo`]). The rules are
 //! construct-slabs' ([`construct_slabs::top`]): a refusal is its words after the slab's name, and
 //! changes nothing.
@@ -17,7 +17,7 @@
 //! | `<kind>.shape.height` | `element`, `point` or `split`, `height` (typed) | The slab: that point's height, or both ends of that split line |
 //! | `<kind>.shape.split` | `element`, `from` and `to` (each `[x, y]` typed), `split` (its ID; left out: `s<n>`) | The slab: a split line between the points at those places, each end a new point at the top's height there when no point is there yet |
 //! | `<kind>.shape.edge` | `element`, `edge` (the ID of an edge of the slab's outline or of a hole), `height` (typed) | The slab: the edge raised or lowered, every point on it (a new one at each end where there is none) set to that height |
-//! | `<kind>.shape.support` | `element`, `wall` (a wall's ID) | The slab: a split line along the wall's location line where it crosses the slab, its ends at the top's height there, so the top folds over the wall |
+//! | `<kind>.shape.support` | `element`, `wall` (a wall's or a beam's ID) | The slab: a split line along the wall's location line (or the beam's line in plan) where it crosses the slab, its ends at the top's height there, so the top folds over it |
 //! | `<kind>.shape.remove` | `element`, `point` or `split` | The slab: that point, with every split line ending at it, or that split line, taken away |
 //! | `<kind>.shape.reset` | `element` | The slab: every point and split line taken away, its top plain again |
 //!
@@ -27,8 +27,8 @@
 //! face's height there now, to the nearest grid step, a half away from zero (the one rounding), so
 //! a point or a split line added changes nothing until a height is set. A slab that cannot be
 //! shape-edited (a floor that slopes by an arrow or has slab edges, a roof with a pitch) is
-//! refused by name: one or the other. Beams are not in the model yet, so only a wall is picked as
-//! a support.
+//! refused by name: one or the other. A support is a layered wall or a beam (job 18.1): a beam's
+//! line is where its ends stand in plan now, its grid ends where their grid lines cross.
 
 use super::floors::{Answer, Run, length, need};
 use construct_levels::Length;
@@ -77,7 +77,7 @@ struct Args {
     /// A split line's ends, typed.
     from: Option<[String; 2]>,
     to: Option<[String; 2]>,
-    /// A wall picked as a support: its ID.
+    /// A wall or a beam picked as a support: its ID.
     #[serde(default, with = "kit_ops::id::option")]
     wall: Option<Id>,
     /// An edge of the slab's outline or of a hole: its ID.
@@ -367,11 +367,12 @@ fn at_fraction(a: Point, b: Point, (num, den): (i128, i128)) -> Option<Point> {
     })
 }
 
-/// A wall picked as a support: a split line along its location line over the slab, between the
-/// two places it crosses the slab's outer loop, or from one of them to the wall's end on the
-/// slab, or the whole line when the wall stands wholly on it. Each end where the line crosses an
-/// edge is rounded once to the nearest grid step (on an edge along x or y it lands on the edge
-/// exactly); a line the slab's rules refuse (it leaves the slab) is refused in their words.
+/// A wall or a beam picked as a support: a split line along the wall's location line (the beam's
+/// line in plan, [`super::beams::plan_ends`]) over the slab, between the two places it crosses the
+/// slab's outer loop, or from one of them to its end on the slab, or the whole line when it
+/// stands wholly on the slab. Each end where the line crosses an edge is rounded once to the
+/// nearest grid step (on an edge along x or y it lands on the edge exactly); a line the slab's
+/// rules refuse (it leaves the slab) is refused in their words.
 async fn support<T: Txn, K: Slab>(
     run: &mut Run<'_, T>,
     record: &Element,
@@ -384,30 +385,38 @@ async fn support<T: Txn, K: Slab>(
     let Some((_, wall)) = run.current(&wall_id).await? else {
         return Ok(Err("That wall no longer exists.".to_owned()));
     };
-    let Some(([sx, sy], [ex, ey])) = line_of(&wall.recipe) else {
-        return Ok(Err(format!(
-            "{} is not a layered wall: only a wall is picked as a support (beams are not in the \
-             model yet)",
-            wall.name
-        )));
+    let (line, what) = if construct_beams::is_beam(&wall) {
+        // A beam's ends stand in the model's plan: its record has no placement.
+        match super::beams::plan_ends(run.txn, run.project, run.document, &wall).await? {
+            Ok([[sx, sy], [ex, ey]]) => ((Point { x: sx, y: sy }, Point { x: ex, y: ey }), "beam"),
+            Err(refusal) => return Ok(Err(refusal)),
+        }
+    } else {
+        let Some(([sx, sy], [ex, ey])) = line_of(&wall.recipe) else {
+            return Ok(Err(format!(
+                "{} is neither a layered wall nor a beam: only a wall or a beam is picked as a \
+                 support",
+                wall.name
+            )));
+        };
+        // The line is in the wall's frame: the model's plan less its placement (whole millimetres).
+        let (Some(px), Some(py)) = (
+            Length::checked_from_mm(wall.placement.x),
+            Length::checked_from_mm(wall.placement.y),
+        ) else {
+            return Ok(Err("the wall's place is beyond the grid".to_owned()));
+        };
+        let moved = |x: i64, y: i64| Point {
+            x: x.saturating_add(px.steps()),
+            y: y.saturating_add(py.steps()),
+        };
+        ((moved(sx, sy), moved(ex, ey)), "wall")
     };
-    // The line is in the wall's frame: the model's plan less its placement (whole millimetres).
-    let (Some(px), Some(py)) = (
-        Length::checked_from_mm(wall.placement.x),
-        Length::checked_from_mm(wall.placement.y),
-    ) else {
-        return Ok(Err("the wall's place is beyond the grid".to_owned()));
-    };
-    let moved = |x: i64, y: i64| Point {
-        x: x.saturating_add(px.steps()),
-        y: y.saturating_add(py.steps()),
-    };
-    let line = (moved(sx, sy), moved(ex, ey));
     let shape = match K::shape(record) {
         Ok(shape) => shape,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    let mut last = Err(format!("the wall does not cross the {}", K::NAME));
+    let mut last = Err(format!("the {what} does not cross the {}", K::NAME));
     for (from, to) in support_lines(&shape, line) {
         let made = (|| {
             let (mut points, mut splits) = edits_of(&shape);
@@ -427,7 +436,7 @@ async fn support<T: Txn, K: Slab>(
     Ok(last)
 }
 
-/// The candidate parts of a wall's location line `a`-`b` (grid steps in the model's plan) over the
+/// The candidate parts of a support's line `a`-`b` (grid steps in the model's plan) over the
 /// slab, as [`support`] says, the likeliest first.
 fn support_lines(shape: &Shape, (a, b): (Point, Point)) -> Vec<(Point, Point)> {
     let outer: Vec<Point> = shape

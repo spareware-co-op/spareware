@@ -87,6 +87,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527"
 
 [[package]]
+name = "construct-beams"
+version = "0.0.0"
+dependencies = [
+ "construct-categories",
+ "construct-grids",
+ "construct-levels",
+ "construct-materials",
+ "construct-model",
+ "construct-params",
+ "construct-profiles",
+ "construct-types",
+ "kit-core",
+ "num-bigint",
+ "num-rational",
+ "num-traits",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "construct-categories"
 version = "0.0.0"
 dependencies = [
@@ -247,6 +267,7 @@ dependencies = [
 name = "construct-regen"
 version = "0.0.0"
 dependencies = [
+ "construct-beams",
  "construct-curtain",
  "construct-dimensions",
  "construct-families",

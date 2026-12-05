@@ -316,17 +316,20 @@ async fn undone_and_redone(stack: &Stack, cmd: &str, args: Value) {
 async fn an_element_of_a_kind_with_no_category_is_kept_but_never_made_anew() {
     let stack = Stack::new().await;
     stack.edit("element.create", wall("W-1")).await.unwrap();
-    of_kind(&stack, "W-1", "beam").await;
+    of_kind(&stack, "W-1", "mystery").await;
     stack.edit("element.move", at("W-1", 500)).await.unwrap();
     let moved = stack.record("W-1").await;
-    assert_eq!((moved.recipe.op.as_str(), moved.placement.x), ("beam", 500));
+    assert_eq!(
+        (moved.recipe.op.as_str(), moved.placement.x),
+        ("mystery", 500)
+    );
     stack
         .edit("element.delete", json!({ "element": "W-1" }))
         .await
         .unwrap();
     assert_eq!(
         stack.undo("anna").await.unwrap_err(),
-        "W-1 can't be made: its kind, beam, is in no category."
+        "W-1 can't be made: its kind, mystery, is in no category."
     );
     assert!(!stack.exists("W-1").await);
 }
@@ -385,7 +388,7 @@ async fn every_command_that_changes_a_model_is_undone_and_redone() {
         ),
         (
             "type.create",
-            json!({ "type": "T-column", "name": "Basic", "category": 1200 }),
+            json!({ "type": "T-column", "name": "Basic", "category": 2600 }),
         ),
         (
             "type.create",
@@ -458,7 +461,7 @@ async fn one_step_is_one_change_as_a_person_thinks_of_it() {
         )
         .await
         .unwrap();
-    for (ty, category) in [("T-a", 300), ("T-b", 300), ("T-c", 1200)] {
+    for (ty, category) in [("T-a", 300), ("T-b", 300), ("T-c", 2600)] {
         stack
             .edit(
                 "type.create",
@@ -472,7 +475,7 @@ async fn one_step_is_one_change_as_a_person_thinks_of_it() {
     let bind = stack
         .edit(
             "parameter.bind",
-            json!({ "parameter": "P-fire", "categories": [1200, 300] }),
+            json!({ "parameter": "P-fire", "categories": [2600, 300] }),
         )
         .await
         .unwrap();
@@ -580,7 +583,7 @@ async fn a_value_changed_since_by_someone_else_turns_the_whole_undo_back() {
             .await
             .unwrap();
     }
-    for (ty, category) in [("T-door", 300), ("T-column", 1200)] {
+    for (ty, category) in [("T-door", 300), ("T-column", 2600)] {
         stack
             .edit(
                 "type.create",
@@ -592,7 +595,7 @@ async fn a_value_changed_since_by_someone_else_turns_the_whole_undo_back() {
     stack
         .edit(
             "parameter.bind",
-            json!({ "parameter": "P-fire", "categories": [1200, 300] }),
+            json!({ "parameter": "P-fire", "categories": [2600, 300] }),
         )
         .await
         .unwrap();

@@ -69,6 +69,11 @@
 //! Interim, as every stand-in
 //! shape: its solids are the kernel's to build (the interim register's row).
 //!
+//! A beam (`beam`, job 18.1, [`crate::beam_plan`]) is drawn as the kernel builds it: each convex
+//! piece of its section, stood at its line's start by construct-beams' one rule, swept along its
+//! line as a prism, each point the nearest millimetre; its outline is its footprint in plan. Its
+//! faces are named `sweep.<role>`.
+//!
 //! An opening or a shaft (construct-openings' three operations) is drawn by [`crate::voids`], as on
 //! the kernel's edition, with no solid and no face.
 //!
@@ -82,6 +87,7 @@
 //! ([`Geometry::build_hosting`]) is built alone, as it was before hosting, and says so; the
 //! kernel's builder ([`crate::kernel`]) cuts them. The interim register has the row.
 
+use crate::beam_plan::{self, BeamPlan};
 use crate::column_plan::{self, ColumnPlan};
 use crate::curtain_plan::{self, CurtainPlan, DOOR_HEIGHT, DOOR_WIDTH};
 use crate::families::{self, Instance};
@@ -1389,6 +1395,90 @@ fn column(recipe: &Recipe) -> Result<Built, GeometryError> {
     })
 }
 
+/// A beam's body bytes: what was drawn, in grid steps.
+#[derive(Serialize)]
+struct BeamBody<'a> {
+    kind: &'static str,
+    pieces: &'a [Vec<[i64; 3]>],
+    by: [i64; 3],
+}
+
+/// A beam as the prisms of its section's convex pieces swept along its line ([`crate::beam_plan`]),
+/// every point the nearest millimetre, as the module header says. Its outline is its footprint,
+/// each corner the nearest millimetre; its deviation is 1 mm where anything was rounded, else 0. It
+/// has one part, of its material.
+fn beam(recipe: &Recipe) -> Result<Built, GeometryError> {
+    let plan = BeamPlan::of(recipe)?;
+    let mut rounded = false;
+    let mut near = |steps: i64| {
+        let (mm, exact) = wall_plan::nearest_mm(steps);
+        rounded |= !exact;
+        mm
+    };
+    let mut mesh = Mesh {
+        positions: Vec::new(),
+        indices: Vec::new(),
+    };
+    let triangles = {
+        let mut near3 = |p: [i64; 3]| p.map(&mut near);
+        part_count(prisms(
+            &mut mesh,
+            &plan.sweep.pieces,
+            plan.sweep.by,
+            &mut near3,
+        )?)?
+    };
+    let outline: Vec<[i64; 2]> = plan
+        .sweep
+        .footprint
+        .iter()
+        .map(|&[x, y]| [near(x), near(y)])
+        .collect();
+    let (lo, hi) = plan.extent();
+    let bounds = Bounds {
+        min: lo.map(floor_plan::floor_mm),
+        max: hi.map(floor_plan::ceil_mm),
+    };
+    let body = BeamBody {
+        kind: "beam",
+        pieces: &plan.sweep.pieces,
+        by: plan.sweep.by,
+    };
+    let part = Part {
+        material: plan.material.clone(),
+        function: "structure".to_owned(),
+        triangles: [0, triangles],
+        outline: outline.clone(),
+    };
+    let deviation = i64::from(rounded);
+    let displays = (0..2)
+        .map(|lod| Display {
+            lod,
+            deviation,
+            mesh: mesh.clone(),
+            outline: outline.clone(),
+            parts: vec![part.clone()],
+        })
+        .collect();
+    Ok(Built {
+        body: serde_json::to_vec(&body).unwrap_or_default(),
+        bounds,
+        names: beam_names(&plan),
+        displays,
+    })
+}
+
+/// A beam's face names: `sweep.<role>` for each of [`BeamPlan::roles`].
+fn beam_names(plan: &BeamPlan) -> Vec<FaceName> {
+    plan.roles()
+        .into_iter()
+        .map(|role| FaceName {
+            name: format!("sweep.{role}"),
+            role,
+        })
+        .collect()
+}
+
 /// A column's face names: `box.<role>` for each of [`ColumnPlan::roles`].
 fn column_names(plan: &ColumnPlan) -> Vec<FaceName> {
     plan.roles()
@@ -1436,6 +1526,9 @@ pub fn names(recipe: &Recipe) -> Result<Vec<FaceName>, GeometryError> {
     }
     if column_plan::is_column(recipe) {
         return Ok(column_names(&ColumnPlan::of(recipe)?));
+    }
+    if beam_plan::is_beam(recipe) {
+        return Ok(beam_names(&BeamPlan::of(recipe)?));
     }
     if stair_plan::is_stair(recipe) {
         return Ok(stair_names(&StairPlan::of(recipe)?));
@@ -1831,6 +1924,9 @@ impl Geometry for Boxes {
         }
         if column_plan::is_column(recipe) {
             return column(recipe);
+        }
+        if beam_plan::is_beam(recipe) {
+            return beam(recipe);
         }
         if stair_plan::is_stair(recipe) {
             return stair(recipe);

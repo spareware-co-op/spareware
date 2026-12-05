@@ -4065,6 +4065,96 @@ async fn columns_placed_on_a_grid_are_listed_with_their_quantities() {
     );
 }
 
+/// Through the server's commands on the stand-in (job 18.1): the default beam types made, a beam
+/// placed between two grid crossings on level 1, 3 m up, where two 3 m columns stand; built cut
+/// back 200 mm at each column's face; the page is handed that very line (`/filled`); the read-only
+/// view lists the types and the beam with what it reads back in units, as its properties view
+/// does; a person off the team can't place or read.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_beam_between_columns_is_listed_and_handed_cut_back() {
+    let stack = seeded().await;
+    let s = &stack.service;
+    let (anna, dan, project, model) = (i("anna"), i("dan"), i("example-1"), i("arch-model"));
+    let none = s.beams(&anna, &project, &model).await.unwrap();
+    assert!(none.types.is_empty() && none.beams.is_empty());
+    assert!(refused(s.beams(&dan, &project, &model).await));
+    for cmd in ["column.defaults", "beam.defaults"] {
+        s.edit(&anna, &project, &model, cmd, json!({}))
+            .await
+            .unwrap();
+    }
+    for (id, x) in [("GX-1", "70 m"), ("GX-2", "76 m")] {
+        let args = json!({ "grid": id, "name": id, "x0": x, "y0": "-1 m", "x1": x, "y1": "9 m" });
+        s.edit(&anna, &project, &model, "grid.create", args)
+            .await
+            .unwrap();
+    }
+    let args = json!({ "grid": "GY-A", "name": "GY-A", "x0": "69 m", "y0": "0", "x1": "83 m",
+                       "y1": "0" });
+    s.edit(&anna, &project, &model, "grid.create", args)
+        .await
+        .unwrap();
+    let columns = json!({ "type": "column-concrete-400x400", "level": "1", "height": "3 m",
+                          "columns": [{ "element": "CX-1", "first": "GX-1", "second": "GY-A" },
+                                      { "element": "CX-2", "first": "GX-2", "second": "GY-A" }] });
+    s.edit(&anna, &project, &model, "column.place.grids", columns)
+        .await
+        .unwrap();
+    let place = json!({ "element": "BX-1", "type": "beam-concrete-300x600", "level": "1",
+                        "offset": "3 m", "start": { "first": "GX-1", "second": "GY-A" },
+                        "end": { "first": "GX-2", "second": "GY-A" } });
+    assert!(refused(
+        s.edit(&dan, &project, &model, "beam.place", place.clone())
+            .await
+    ));
+    s.edit(&anna, &project, &model, "beam.place", place)
+        .await
+        .unwrap();
+    assert_eq!(
+        wall_bounds(s, &project, &model, "BX-1").await,
+        ([70_200, -150, -600], [75_800, 150, 0])
+    );
+    let filled = s.filled(&anna, &project, &model, &i("BX-1")).await.unwrap();
+    assert!(filled.failed.is_none());
+    assert_eq!(
+        filled.recipe.unwrap().args["line"],
+        json!([[70_200 * 6400, 0, 0], [75_800 * 6400, 0, 0]])
+    );
+    let view = serde_json::to_value(s.beams(&anna, &project, &model).await.unwrap()).unwrap();
+    assert_eq!(view["types"].as_array().unwrap().len(), 3);
+    let one = &view["beams"][0];
+    assert_eq!(one["id"], "BX-1");
+    assert_eq!(one["state"], "built");
+    assert_eq!(
+        one["start"],
+        json!({ "on": "grids", "first": "GX-1", "second": "GY-A", "cross": 0 })
+    );
+    let length = one["quantities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|q| q["id"] == "beam.length")
+        .unwrap();
+    assert_eq!(length["shown"], "5600 mm");
+    // The properties view of a beam carries the same read-only rows.
+    let params = serde_json::to_value(
+        s.parameters(&anna, &project, &model, &i("BX-1"))
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(params["category"], json!({ "id": 1200, "name": "Beams" }));
+    assert!(
+        params["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["id"] == "beam.length"
+                && p["shown"] == "5600 mm"
+                && p["from"] == "read-only")
+    );
+}
+
 /// Test metrics: every character is 600 thousandths of the size wide, a line 1,200 high.
 struct Fixed;
 
