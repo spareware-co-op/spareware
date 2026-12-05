@@ -84,10 +84,12 @@ function drawing(rings) {
 }
 
 /**
- * How a size that is not a length is shown and typed, by what it holds (`corners`): each added by
- * the tool that draws it. `shown(m, profile, size, off)` is its part of a listed profile, under the
- * profile's fields; `drafted(m, size, off)` its part of the new profile form; `typed(m, size)` what
- * the form sends for it; and `made(m)` is told once the form's profile is made, to start afresh.
+ * How a size that is not a length is shown and drafted, by what it holds (`corners`): each added by
+ * the tool that draws it. `shown(m, profile, size, off)` is its part of a listed profile of its
+ * kind, under the profile's fields; `drafted(m, key, size, off, start)` its part of a profile to be
+ * made, the new profile form's (`key` '') or a listed profile's changed to its kind (`kind:<ID>`,
+ * started from `start(profile)`, what that profile is now); `typed(m, key)` what is sent for it; and
+ * `made(m, key)` is told once that profile is made or changed, to start afresh.
  */
 const sizeEditors = new Map();
 
@@ -119,7 +121,7 @@ function insteadHtml(m, profile, off) {
 function sizesHtml(m, profile, off) {
   const id = esc(profile.id);
   const label = esc(profile.name);
-  const kinds = m.data.kinds.filter((kind) => kind.sizes.every((size) => size.holds === 'length'));
+  const kinds = typedKinds(m.data.kinds);
   const own = kindOf(m, profile.shape.shape);
   const offered = kinds.includes(own) ? kinds : [own, ...kinds].filter(Boolean);
   const picked = kindOf(m, m.form.kindOf?.[profile.id]) ?? own;
@@ -127,12 +129,19 @@ function sizesHtml(m, profile, off) {
   let html = '<table class="props">';
   html += prow('Kind', `<select class="inp" data-chg="stackprofilekindof" data-profile="${id}" data-key="profile-kind:${id}" aria-label="${label}: its kind"${off}>${options.join('')}</select>`);
   if (picked !== own) {
-    // Another kind, drafted: its sizes, each of a name the profile has carried over.
+    // Another kind, drafted: its sizes, each of a name the profile has carried over; a size a tool
+    // draws starts from what the profile is now.
+    let drawn = '';
     for (const size of picked.sizes) {
+      if (size.holds !== 'length') {
+        const editor = sizeEditors.get(size.holds);
+        drawn += editor.drafted(m, `kind:${profile.id}`, size, off, editor.start(profile));
+        continue;
+      }
       const carried = typeof profile.shape[size.name] === 'string' ? profile.shape[size.name] : '';
       html += prow(esc(words(size.name)), `<input class="inp" data-draft data-enter="stackprofilerekind" data-profile="${id}" data-key="profile-rekind-size:${id}:${esc(size.name)}" value="${esc(carried)}" placeholder="50 mm" aria-label="${label}: ${esc(size.name)}, as a ${esc(picked.name)}"${off}>`);
     }
-    html += '</table>';
+    html += `</table>${drawn}`;
     html += `<div class="stack-line" data-profile-rekind><button class="btn pri sm" data-act="stackprofilerekind" data-profile="${id}" data-key="profile-rekind:${id}"${off}>Change it to a ${esc(picked.name)}</button>`;
     html += `<button class="btn sm" data-act="stackprofilekeepkind" data-a="${id}" data-key="profile-keepkind:${id}">Keep it a ${esc(own?.name ?? profile.shape.shape)}</button></div>`;
     return html;
@@ -193,7 +202,7 @@ function newProfile(m, off) {
     if (size.holds === 'length') {
       html += `<label class="fld"><span>${esc(words(size.name))}</span><input class="inp" data-draft data-enter="stacknewprofile" data-new-profile-size="${esc(size.name)}" data-key="new-profile-size:${esc(size.name)}" placeholder="50 mm"${off}></label>`;
     } else {
-      drawn += sizeEditors.get(size.holds).drafted(m, size, off);
+      drawn += sizeEditors.get(size.holds).drafted(m, '', size, off);
     }
   }
   html += `</div>${drawn}`;
@@ -280,9 +289,12 @@ ACT.stackprofilerekind = (el) => {
   const kind = profile && kindOf(C.manage, C.manage.form.kindOf?.[id]);
   if (!kind) return;
   const shape = { shape: kind.shape };
-  for (const size of kind.sizes) shape[size.name] = manageField(`profile-rekind-size:${id}:${size.name}`).value;
+  for (const size of kind.sizes) {
+    shape[size.name] = size.holds === 'length' ? manageField(`profile-rekind-size:${id}:${size.name}`).value : sizeEditors.get(size.holds).typed(C.manage, `kind:${id}`);
+  }
   manage('profile.change', { profile: id, shape }, 'profile-edit', () => {
     if (C.manage?.form.kindOf) delete C.manage.form.kindOf[id];
+    for (const size of kind.sizes) sizeEditors.get(size.holds)?.made?.(C.manage, `kind:${id}`);
   });
 };
 ACT.stackprofileletgo = (button) => letGo(button.dataset.a);
@@ -298,11 +310,11 @@ ACT.stacknewprofile = () => {
   if (!kind) return;
   const shape = { shape: kind.shape };
   for (const size of kind.sizes) {
-    shape[size.name] = size.holds === 'length' ? manageField(`new-profile-size:${size.name}`).value : sizeEditors.get(size.holds).typed(m, size);
+    shape[size.name] = size.holds === 'length' ? manageField(`new-profile-size:${size.name}`).value : sizeEditors.get(size.holds).typed(m, '');
   }
   manage('profile.create', { profile: newId('PF'), name: manageField('new-profile-name').value, shape }, 'new-profile', () => {
     for (const field of $$('#stack-manage [data-key="new-profile-name"], #stack-manage [data-new-profile-size]')) field.value = '';
-    for (const size of kind.sizes) sizeEditors.get(size.holds)?.made?.(m);
+    for (const size of kind.sizes) sizeEditors.get(size.holds)?.made?.(m, '');
     renderManage();
   });
 };

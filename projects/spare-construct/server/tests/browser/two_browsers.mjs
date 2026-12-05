@@ -14663,17 +14663,26 @@ console.log("\n   A person's own outline, drawn in the Profiles dialog");
 // Covers: app/tools/project/profile-outline.js app/tools/project/profiles.js server/src/profiles.rs
 //   crates/construct-profiles/ crates/construct-api/src/cloud/profiles.rs crates/construct-curtain/
 //   crates/construct-api/src/cloud/curtains.rs
-// A person's own outline, drawn on the sheet in the Profiles dialog. The New profile form now
-// offers every kind the server lists, the person's own outline among them, and choosing it shows
-// an empty sheet. Anna clicks six corners of an ell on it: each lands on a whole millimetre and
-// has its row of two fields, and the sheet draws the outline closed. She types one corner's place
-// exactly, names the profile and makes it: the server lists it with her six corners as typed and
-// its box, and both dialogs draw it on its own sheet. She drags a corner and sets the outline;
-// takes a corner out and sets it again; the server holds each. An outline of two corners is
-// refused in the server's words in the profile's own part, and As it is listed draws it again as
-// the server holds it; so does a corner added and not sent. A curtain wall whose mullions are
-// made from the outline is built by both pages as the server builds it. Only Anna changes
-// anything here.
+// A person's own outline, drawn on the sheet in the Profiles dialog. The New profile form offers
+// every kind the server lists, the person's own outline among them, and choosing it shows an empty
+// sheet. Anna clicks six corners of an ell on it: each lands on a whole millimetre and has its row
+// of two fields, and the sheet draws the outline closed. She types corners' places: the server
+// reads each as a size is read, `-12.5` and `0.03 m` coming back in its spelling, and words that
+// are no length are refused in the server's words with the corner left where it was. She names
+// the profile and makes it: the server lists it with her six corners and its box, and both dialogs
+// draw it on its own sheet. A new outline started from the ell is the ell's corners; Clear, Undo
+// and Redo work on the sheet alone. She drags a corner: only the sheet and the corner's fields are
+// drawn again while it moves; she sets the outline, and dragging a corner away and back leaves
+// Set outline off. She takes a corner out and sets it again; an outline of two corners is refused
+// in the server's words. Two corners typed 12.7 mm and 25.4 mm across, a corner added between
+// them lands at 19.05 mm exactly. The sheet zooms by its buttons and by the wheel. A draft not
+// sent is kept when the dialog closes, the page asks before it is left, and As it is listed asks
+// before letting it go. With no tool drawing corners, the form does not offer an own outline and
+// the ell says it is not changed here. A square clicked clockwise away from the middle is set, and
+// the draft comes back as the server keeps it, moved to its middle and anticlockwise. A rectangle
+// changed to an own outline starts from its own corners. A curtain wall whose mullions are made
+// from the outline is built by both pages as the server builds it, body and finest display. Only
+// Anna changes anything here.
 const owHome = async (page) => {
   await page.click('#b-disc');
   await page.click('#disc-menu [data-a="architecture"]');
@@ -14750,9 +14759,17 @@ const owUntilDrawn = async (page, key, ok, label) => {
   }
   throw new Error(`FAILED: ${label}`);
 };
+const owKey = (page, key) => page.locator(`${manager} [data-key="${key}"]`);
+const owType = async (key, text) => {
+  await owKey(anna, key).fill(text);
+  await owKey(anna, key).press('Enter');
+};
+// The server's own words for text that is no length, read as the page's corners are.
+const owWordsFor = (text) =>
+  anna.evaluate(([url, typed]) => fetch(`${url}/profiles/length?typed=${encodeURIComponent(typed)}`).then((r) => r.json()).then((v) => v.error ?? null), [model, text]);
 
 // Her own outline chosen: an empty sheet, 100 mm across.
-await anna.locator(`${manager} [data-key="new-profile-kind"]`).selectOption('own');
+await owKey(anna, 'new-profile-kind').selectOption('own');
 await anna.waitForSelector(owSheet(''));
 const owEmpty = await owDrawn(anna, '');
 check(
@@ -14773,23 +14790,28 @@ check(
   'Anna clicks six corners of an ell: each lands on a whole millimetre, has its row of two fields, and the sheet draws the outline closed',
 );
 
-// One corner's place, typed exactly.
-await anna.locator(`${manager} [data-key="outline-u::3"]`).fill('-12.5');
-await anna.locator(`${manager} [data-key="outline-u::3"]`).press('Enter');
+// Corners' places, typed and read by the server as a size is.
+await owType('outline-u::3', '-12.5');
 const owTyped = owEll.map(([u, v], i) => (i === 3 || i === 4 ? [-12.5, v] : [u, v]));
-await owUntilDrawn(anna, '', (drawn) => drawn.rows[3][0] === '-12.5 mm', "the fourth corner's row shows what she typed, in millimetres");
-await anna.locator(`${manager} [data-key="outline-u::4"]`).fill('-12.5 mm');
-await anna.locator(`${manager} [data-key="outline-u::4"]`).press('Enter');
+await owUntilDrawn(anna, '', (drawn) => drawn.rows[3][0] === '-12.5 mm', "the fourth corner's row shows the server's reading of what she typed");
+await owType('outline-u::4', '-12.5 mm');
 const owExact = await owUntilDrawn(anna, '', (drawn) => drawn.rows[4][0] === '-12.5 mm', "the fifth corner's row shows what she typed");
 check(owSame(owExact.rows, owRows(owTyped)) && owExact.path === owPath(owTyped), 'she types two corners 12.5 mm from the middle: their rows and the sheet show them there');
-await anna.locator(`${manager} [data-key="outline-u::4"]`).fill('a long way');
-await anna.locator(`${manager} [data-key="outline-u::4"]`).press('Enter');
-await owUntilDrawn(anna, '', (drawn) => drawn.rows[4][0] === '-12.5 mm', 'words that are no place in millimetres leave the corner where it was');
-pass('words that are no place in millimetres leave the corner where it was');
+await owType('outline-u::1', '0.03 m');
+await owUntilDrawn(anna, '', (drawn) => drawn.rows[1][0] === '30 mm', "the second corner's row shows 0.03 m as the server spells it");
+pass('a place typed in metres is read by the server: 0.03 m is the 30 mm it was, and the corner stays');
+await owType('outline-u::4', 'a long way');
+const owNewProblem = `${manager} [data-problem="new-profile"]`;
+await anna.waitForSelector(owNewProblem);
+const owRefusedWords = await owWordsFor('a long way');
+check(
+  Boolean(owRefusedWords) && (await anna.locator(owNewProblem).textContent()).includes(owRefusedWords) && owSame((await owDrawn(anna, '')).rows, owRows(owTyped)),
+  "words that are no length are refused in the server's words under the form, and the corner stays where it was",
+);
 
 // Named and made: the server lists it with her corners, and both dialogs draw it on its sheet.
-await anna.locator(`${manager} [data-key="new-profile-name"]`).fill('Deck ell');
-await anna.locator(`${manager} [data-key="new-profile-make"]`).click();
+await owKey(anna, 'new-profile-name').fill('Deck ell');
+await owKey(anna, 'new-profile-make').click();
 const owOf = (listing) => listing.profiles.find((p) => p.name === 'Deck ell');
 const owMade = owOf(await until(owListing, (listing) => owOf(listing), 'the server lists the ell'));
 check(
@@ -14804,43 +14826,90 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   check(owSame(drawn.rows, owRows(owTyped)) && drawn.path === owPath(owTyped) && drawn.sheet === 100, `${name}'s dialog draws the ell on its own sheet, 100 mm across, with a row for each corner`);
 }
 const owNew = await owDrawn(anna, '');
-check(owNew.rows.length === 0 && (await anna.locator(`${manager} [data-key="new-profile-name"]`).inputValue()) === '', "Anna's form is empty again, its sheet too");
-check(await anna.locator(`${manager} [data-key="outline-set:${owId}"]`).isDisabled(), 'Set outline waits until the outline differs from what is listed');
+check(owNew.rows.length === 0 && (await owKey(anna, 'new-profile-name').inputValue()) === '', "Anna's form is empty again, its sheet too");
+check(await owKey(anna, `outline-set:${owId}`).isDisabled(), 'Set outline waits until the outline differs from what is listed');
 
-// A corner dragged, then the outline set.
+// A new outline started from the ell's, then cleared, the clearing undone and done again.
+const owCount = (await owListing()).profiles.length;
+const owEllRing = owMade.outline[0].map(([u, v]) => [`${u / 6400} mm`, `${v / 6400} mm`]);
+await owKey(anna, 'outline-from:').selectOption(owId);
+await owUntilDrawn(anna, '', (drawn) => drawn.rows.length === 6, "the form's sheet starts from the ell");
+check(owSame((await owDrawn(anna, '')).rows, owEllRing), "a new outline started from the ell is the ell's six corners, as the server lists its outline");
+await owKey(anna, 'outline-clear:').click();
+await owUntilDrawn(anna, '', (drawn) => drawn.rows.length === 0, 'Clear takes every corner out');
+await owKey(anna, 'outline-undo:').click();
+await owUntilDrawn(anna, '', (drawn) => owSame(drawn.rows, owEllRing), 'Undo puts the six corners back');
+await owKey(anna, 'outline-redo:').click();
+await owUntilDrawn(anna, '', (drawn) => drawn.rows.length === 0, 'Redo clears them again');
+check(
+  (await owKey(anna, 'outline-redo:').isDisabled()) && !(await owKey(anna, 'outline-undo:').isDisabled()) && (await owListing()).profiles.length === owCount,
+  "Clear, Undo and Redo work on the sheet's draft alone: the corners come back and go again, and nothing is sent",
+);
+
+// A corner dragged: only the sheet and its fields are drawn again while it moves; then set.
 const owFrom = await owAt(anna, owId, [30, -10]);
 const owTo = await owAt(anna, owId, [30, -20]);
 await anna.mouse.move(owFrom[0], owFrom[1]);
 await anna.mouse.down();
+await anna.evaluate((key) => {
+  document.querySelector(`#stack-manage [data-key="${key}"]`).dataset.mark = 'kept';
+}, `profile-name:${owId}`);
 await anna.mouse.move((owFrom[0] + owTo[0]) / 2, (owFrom[1] + owTo[1]) / 2, { steps: 4 });
 await anna.mouse.move(owTo[0], owTo[1], { steps: 4 });
+const owMidDrag = await anna.evaluate(
+  ([name, field, sheet]) => ({
+    mark: document.querySelector(`#stack-manage [data-key="${name}"]`)?.dataset.mark ?? null,
+    field: document.querySelector(`#stack-manage [data-key="${field}"]`)?.value ?? null,
+    handle: Number(document.querySelector(`${sheet} [data-outline-corner="2"]`)?.getAttribute('cy')),
+  }),
+  [`profile-name:${owId}`, `outline-v:${owId}:2`, owSheet(owId)],
+);
 await anna.mouse.up();
+check(
+  owMidDrag.mark === 'kept' && owMidDrag.field === '-20 mm' && owMidDrag.handle === 20,
+  "while she drags the third corner the sheet and its two fields follow, and the rest of the dialog is not drawn again",
+);
 const owDragged = owTyped.map(([u, v], i) => (i === 2 ? [30, -20] : [u, v]));
 await owUntilDrawn(anna, owId, (drawn) => owSame(drawn.rows, owRows(owDragged)), 'the third corner is where she dragged it');
 check((await owListing()).profiles.find((p) => p.id === owId).shape.outline[2][1] === '-10 mm', 'Anna drags the third corner 10 mm down: its row follows, and nothing is sent yet');
-await anna.locator(`${manager} [data-key="outline-set:${owId}"]`).click();
+await owKey(anna, `outline-set:${owId}`).click();
 await until(owListing, (listing) => owSame(listing.profiles.find((p) => p.id === owId).shape.outline, owRows(owDragged)), 'the server holds the dragged outline');
 await owUntilDrawn(ben, owId, (drawn) => owSame(drawn.rows, owRows(owDragged)) && drawn.path === owPath(owDragged), "Ben's sheet shows the dragged outline");
 pass("Set outline sends it: the server holds the corner where she dragged it, and Ben's sheet shows it");
 
-// A corner taken out, then the outline set.
+// A corner dragged away and back: the draft is what is listed, so Set outline stays off.
 await anna.waitForFunction((set) => document.querySelector(set)?.disabled === true && window.spare.pending.length === 0, `${manager} [data-key="outline-set:${owId}"]`);
-await anna.locator(`${manager} [data-key="outline-remove:${owId}:3"]`).click();
+const owCorner0 = await owAt(anna, owId, [-30, -30]);
+const owAway = await owAt(anna, owId, [-20, -20]);
+for (const [from, to] of [[owCorner0, owAway], [owAway, owCorner0]]) {
+  await anna.mouse.move(from[0], from[1]);
+  await anna.mouse.down();
+  await anna.mouse.move(to[0], to[1], { steps: 4 });
+  await anna.mouse.up();
+}
+await owUntilDrawn(anna, owId, (drawn) => owSame(drawn.rows, owRows(owDragged)), 'the first corner is back where it was');
+check(
+  (await owKey(anna, `outline-set:${owId}`).isDisabled()) && (await owKey(anna, `outline-again:${owId}`).isDisabled()) && !(await owKey(anna, `outline-undo:${owId}`).isDisabled()),
+  'a corner dragged away and back leaves the outline as listed: Set outline and As it is listed stay off, and Undo has both drags',
+);
+
+// A corner taken out, then the outline set.
+await owKey(anna, `outline-remove:${owId}:3`).click();
 const owFive = owDragged.filter((_, i) => i !== 3);
 await owUntilDrawn(anna, owId, (drawn) => owSame(drawn.rows, owRows(owFive)), 'the sheet has five corners');
-await anna.locator(`${manager} [data-key="outline-set:${owId}"]`).click();
+await owKey(anna, `outline-set:${owId}`).click();
 const owHeld = (await until(owListing, (listing) => listing.profiles.find((p) => p.id === owId).shape.outline.length === 5, 'the server holds five corners')).profiles.find((p) => p.id === owId);
 check(owHeld.outline[0].length === 5 && owHeld.width === '60 mm' && owHeld.depth === '60 mm', 'she takes the fourth corner out and sets the outline: the server holds its five corners');
 const owKept = owHeld.shape.outline;
 await owUntilDrawn(ben, owId, (drawn) => owSame(drawn.rows, owKept), "Ben's sheet shows the five corners");
 
-// Two corners: refused in the server's words, and drawn again as it is listed.
+// Two corners: refused in the server's words; As it is listed asks, then draws it as listed.
 await anna.waitForFunction((set) => document.querySelector(set)?.disabled === true && window.spare.pending.length === 0, `${manager} [data-key="outline-set:${owId}"]`);
 for (const left of [4, 3, 2]) {
-  await anna.locator(`${manager} [data-key="outline-remove:${owId}:0"]`).click();
+  await owKey(anna, `outline-remove:${owId}:0`).click();
   await owUntilDrawn(anna, owId, (drawn) => drawn.rows.length === left, `the sheet has ${left} corners`);
 }
-await anna.locator(`${manager} [data-key="outline-set:${owId}"]`).click();
+await owKey(anna, `outline-set:${owId}`).click();
 const owProblem = `${manager} section[data-profile="${owId}"] [data-problem="profile-edit"]`;
 await anna.waitForSelector(owProblem);
 check(
@@ -14848,31 +14917,130 @@ check(
     owSame((await owListing()).profiles.find((p) => p.id === owId).shape.outline, owKept),
   "an outline of two corners is refused in the server's words, in the profile's own part, and the server holds it as it was",
 );
-await anna.locator(`${manager} [data-key="outline-again:${owId}"]`).click();
-await owUntilDrawn(anna, owId, (drawn) => owSame(drawn.rows, owKept), 'As it is listed draws the five corners again');
-pass('As it is listed draws it again as the server holds it');
+const owLetGo = async () => {
+  await owKey(anna, `outline-again:${owId}`).click();
+  await anna.waitForSelector(`${manager} [data-outline-asking]`);
+  await owKey(anna, `outline-lose:${owId}`).click();
+  await owUntilDrawn(anna, owId, (drawn) => owSame(drawn.rows, owKept), 'the draft is let go, and the five corners drawn again');
+};
+await owKey(anna, `outline-again:${owId}`).click();
+await anna.waitForSelector(`${manager} [data-outline-asking]`);
+await owKey(anna, `outline-keep:${owId}`).click();
+await anna.waitForSelector(`${manager} [data-outline-asking]`, { state: 'detached' });
+check((await owDrawn(anna, owId)).rows.length === 2, 'As it is listed asks first: Keep it keeps her two corners');
+await owLetGo();
+pass('As it is listed asks first, and Lose it draws it again as the server holds it');
 
-// A corner added after the one picked, halfway to the next, and not sent; a wider sheet.
-await anna.locator(`${manager} [data-key="outline-pick:${owId}:0"]`).click();
-await anna.locator(`${manager} [data-key="outline-add:${owId}"]`).click();
+// Two corners typed 12.7 mm and 25.4 mm across, and one added between them: on the grid, exactly.
+await owType(`outline-u:${owId}:0`, '12.7 mm');
+await owUntilDrawn(anna, owId, (drawn) => drawn.rows[0][0] === '12.7 mm', 'the first corner is 12.7 mm across');
+await owType(`outline-u:${owId}:1`, '25.4 mm');
+await owUntilDrawn(anna, owId, (drawn) => drawn.rows[1][0] === '25.4 mm', 'the second corner is 25.4 mm across');
+await owKey(anna, `outline-pick:${owId}:0`).click();
+await owKey(anna, `outline-add:${owId}`).click();
 const owAdded = await owUntilDrawn(anna, owId, (drawn) => drawn.rows.length === 6, 'a corner is added');
-const owMm = (text) => Number.parseFloat(text);
 check(
-  owMm(owAdded.rows[1][0]) === (owMm(owKept[0][0]) + owMm(owKept[1][0])) / 2 && owMm(owAdded.rows[1][1]) === (owMm(owKept[0][1]) + owMm(owKept[1][1])) / 2,
-  'Add a corner puts one after the corner picked, halfway to the next',
+  owSame(owAdded.rows[1], ['19.05 mm', owKept[0][1]]),
+  'Add a corner puts one after the corner picked, halfway to the next on the grid: between 12.7 mm and 25.4 mm it is 19.05 mm exactly',
 );
-await anna.locator(`${manager} [data-key="outline-sheet:${owId}"]`).selectOption('500');
-const owWide = await owUntilDrawn(anna, owId, (drawn) => drawn.sheet === 500, 'the sheet is 500 mm across');
-check(owWide.view === '-250 -250 500 500' && owWide.rows.length === 6, 'a sheet 500 mm across draws the same corners smaller');
-await anna.locator(`${manager} [data-key="outline-again:${owId}"]`).click();
-await owUntilDrawn(anna, owId, (drawn) => owSame(drawn.rows, owKept), 'the added corner is let go');
-check((await owListing()).profiles.find((p) => p.id === owId).shape.outline.length === 5, 'and the corner added and not sent is let go: the server holds five');
+
+// The sheet zoomed, by its buttons and by the wheel.
+const owSheetIs = (across) => owUntilDrawn(anna, owId, (drawn) => drawn.sheet === across, `the sheet is ${across} mm across`);
+await owKey(anna, `outline-zoom-out:${owId}`).click();
+await owSheetIs(200);
+await owKey(anna, `outline-zoom-in:${owId}`).click();
+await owSheetIs(100);
+check(await owKey(anna, `outline-zoom-in:${owId}`).isDisabled(), 'Zoom out shows 200 mm across and Zoom in 100 mm again, the nearest');
+const owMiddle = await owAt(anna, owId, [0, 0]);
+await anna.mouse.move(owMiddle[0], owMiddle[1]);
+await anna.mouse.wheel(0, 120);
+await owSheetIs(200);
+await anna.mouse.wheel(0, 120);
+const owWide = await owSheetIs(500);
+check(owWide.view === '-250 -250 500 500' && owWide.rows.length === 6, 'the wheel over the sheet zooms it out, to 500 mm across, with the same corners drawn smaller');
+
+// A draft not sent: kept when the dialog closes, asked about before the page is left.
+await owCloseDialog(anna);
+await owOpenDialog(anna);
+await anna.waitForSelector(`${manager} section[data-profile="${owId}"] [data-outline-unsent]`);
+check(owSame((await owDrawn(anna, owId)).rows, owAdded.rows), 'closing the dialog loses nothing: opened again, the draft is there, saying it is not set');
+const owLeaving = () =>
+  anna.evaluate(() => {
+    const leaving = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(leaving);
+    return leaving.defaultPrevented;
+  });
+check(await owLeaving(), 'leaving the page with a draft not sent is asked about first');
+await owLetGo();
+check(!(await owLeaving()), 'with the draft let go, the page is left without asking');
+
+// With no tool drawing corners: no own outline is offered, and the ell is not changed here.
+const owUndrawn = await anna.evaluate(async (id) => {
+  const tool = await import('/tools/project/profiles.js');
+  const { renderManage } = await import('/core/dialogs.js');
+  const kept = tool.sizeEditors.get('corners');
+  tool.sizeEditors.delete('corners');
+  renderManage();
+  const seen = {
+    offered: [...document.querySelectorAll('#stack-manage [data-key="new-profile-kind"] option')].map((o) => o.value),
+    kinds: [...document.querySelectorAll(`#stack-manage [data-key="profile-kind:${id}"] option`)].map((o) => o.value),
+    undrawn: document.querySelector(`#stack-manage section[data-profile="${id}"] [data-profile-undrawn]`)?.textContent ?? null,
+    sheet: Boolean(document.querySelector(`#stack-manage svg[data-outline-sheet="${id}"]`)),
+  };
+  tool.sizeEditors.set('corners', kept);
+  renderManage();
+  return seen;
+}, owId);
+check(
+  !owUndrawn.offered.includes('own') && owUndrawn.offered.length === owBefore.kinds.length - 1 && owUndrawn.undrawn === 'Not changed here' && !owUndrawn.sheet && owSame(owUndrawn.kinds.filter((k) => k === 'own'), ['own']),
+  'with no tool drawing corners, the form offers every kind but the own outline, and the ell is listed with its corners not changed here',
+);
+await anna.waitForSelector(owSheet(owId));
+
+// A square clicked clockwise away from the middle: set, and drawn again as the server keeps it.
+await owKey(anna, `outline-clear:${owId}`).click();
+await owUntilDrawn(anna, owId, (drawn) => drawn.rows.length === 0, "the ell's sheet is cleared");
+const owClockwise = [[0, 0], [0, 20], [40, 20], [40, 0]];
+for (const [index, corner] of owClockwise.entries()) {
+  const [x, y] = await owAt(anna, owId, corner);
+  await anna.mouse.click(x, y);
+  await owUntilDrawn(anna, owId, (drawn) => drawn.rows.length === index + 1, `the cleared sheet has ${index + 1} corners`);
+}
+await owKey(anna, `outline-set:${owId}`).click();
+const owSquare = (await until(owListing, (listing) => listing.profiles.find((p) => p.id === owId).shape.outline.length === 4, 'the server holds the square')).profiles.find((p) => p.id === owId);
+const owMoved = owRows([[-20, -10], [-20, 10], [20, 10], [20, -10]]);
+const owTwice = (ring) => ring.reduce((sum, [u, v], n) => sum + u * ring[(n + 1) % ring.length][1] - ring[(n + 1) % ring.length][0] * v, 0);
+check(
+  !owSame(owSquare.shape.outline, owRows(owClockwise)) &&
+    owSame([...owSquare.shape.outline].sort(), [...owMoved].sort()) &&
+    owTwice(owSquare.outline[0]) > 0 &&
+    owSquare.width === '40 mm' && owSquare.depth === '20 mm',
+  'a square clicked clockwise away from the middle is kept by the server about its middle and anticlockwise',
+);
+await owUntilDrawn(anna, owId, (drawn) => owSame(drawn.rows, owSquare.shape.outline), "the draft is drawn again as the server keeps it");
+check(await owKey(anna, `outline-set:${owId}`).isDisabled(), "after Set outline the sheet shows the server's outline, moved and turned the other way, and Set outline is off again");
+
+// A rectangle changed to an own outline starts from its own corners.
+const owCopySection = `${manager} section[data-profile="${pfCopy.id}"]`;
+await anna.locator(`${owCopySection} [data-key="profile-kind:${pfCopy.id}"]`).selectOption('own');
+await anna.waitForSelector(owSheet(`kind:${pfCopy.id}`));
+const owRectangle = (await owListing()).profiles.find((p) => p.id === pfCopy.id);
+const owStart = owRectangle.outline[0].map(([u, v]) => [`${u / 6400} mm`, `${v / 6400} mm`]);
+check(
+  owSame((await owDrawn(anna, `kind:${pfCopy.id}`)).rows, owStart) && owRectangle.shape.shape === 'rectangle',
+  "picking an own outline for the rectangle copy drafts its four corners, the rectangle's own, and sends nothing yet",
+);
+await anna.locator(`${owCopySection} [data-key="profile-rekind:${pfCopy.id}"]`).click();
+const owNowOwn = (await until(owListing, (listing) => listing.profiles.find((p) => p.id === pfCopy.id)?.shape.shape === 'own', 'the server holds the copy as an own outline')).profiles.find((p) => p.id === pfCopy.id);
+check(owSame(owNowOwn.shape.outline, owStart) && owNowOwn.width === '60 mm' && owNowOwn.depth === '160 mm', 'changed to an own outline, the copy keeps the rectangle\'s corners, 60 mm by 160 mm');
+await anna.waitForSelector(owSheet(pfCopy.id));
+check(!(await owLeaving()), 'no draft is left unsent');
 await shot(anna, 'anna-outline');
 await owCloseDialog(anna);
 await owCloseDialog(ben);
 
 // A curtain wall whose mullions are made from the outline: both pages build it as the server does.
-const owType = {
+const owCurtainType = {
   type: 'OW-type',
   name: 'Ell mullions',
   spec: {
@@ -14882,29 +15050,40 @@ const owType = {
     mullions: { 'interior-vertical': { profile: owId, material: 'timber-douglas-fir' } },
   },
 };
-await anna.evaluate((args) => window.spare.edit('curtain.type.create', args), owType);
-await until(() => asAnna('curtain-types'), (view) => view.types.some((t) => t.id === owType.type), 'the curtain wall type made from the ell is listed');
+await anna.evaluate((args) => window.spare.edit('curtain.type.create', args), owCurtainType);
+await until(() => asAnna('curtain-types'), (view) => view.types.some((t) => t.id === owCurtainType.type), 'the curtain wall type made from the outline is listed');
 const owWall = 'OW-wall';
 await anna.evaluate(
   ([element, type, level]) =>
     window.spare.edit('curtain.draw', { element, type, level, start: ['2000 mm', '2000 mm'], end: ['5000 mm', '2000 mm'], height: '3000 mm' }),
-  [owWall, owType.type, owLevel.level],
+  [owWall, owCurtainType.type, owLevel.level],
 );
 const owParts = ([id, panels, mullions]) => {
   const parts = window.spare.elements.get(id)?.shape?.displays?.[0]?.parts ?? [];
   return parts.filter((p) => p.function === 'panel.glazed').length === panels && parts.filter((p) => p.function === 'mullion').length === mullions;
 };
 for (const page of [anna, ben]) await page.waitForFunction(owParts, [owWall, 3, 2]);
-const owServerBody = () =>
-  anna.evaluate((url) => fetch(url).then((r) => (r.ok ? r.json() : null)).then((v) => v?.built?.result?.shape?.body ?? null), `${model}/shape/${owWall}?lod=0`);
+// The server's build and each page's own, the body and the finest display, as the profiles section compares them.
+const owServerBuild = async () => {
+  const view = await anna.evaluate((url) => fetch(url).then((r) => (r.ok ? r.json() : null)), `${model}/shape/${owWall}?lod=0`);
+  const body = view?.built?.result?.shape?.body;
+  return body && view.display ? pfCanon({ body, display: view.display }) : null;
+};
+const owPageBuild = async (page) => {
+  const built = await page.evaluate((id) => {
+    const shape = window.spare.elements.get(id)?.shape;
+    return shape ? { body: shape.body, display: shape.displays?.find((d) => d.lod === 0) ?? null } : null;
+  }, owWall);
+  return built?.body && built.display ? pfCanon(built) : null;
+};
 for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   let same = false;
   for (let tries = 0; tries < 300 && !same; tries += 1) {
-    const here = await page.evaluate((id) => window.spare.elements.get(id)?.shape?.body ?? null, owWall);
-    same = here !== null && here === (await owServerBody());
+    const here = await owPageBuild(page);
+    same = here !== null && here === (await owServerBuild());
     if (!same) await page.waitForTimeout(200);
   }
-  check(same, `${name}'s page builds a curtain wall whose two mullions are made from the outline as the server does`);
+  check(same, `${name}'s page builds a curtain wall whose two mullions are made from the outline as the server does, its body and its finest display`);
   const mismatched = await page.evaluate(() => window.spare.mismatches);
   if (mismatched.length) console.log(`      bodies that differ on ${name}'s page: ${JSON.stringify(mismatched).slice(0, 2000)}`);
   check(mismatched.length === 0, `every body ${name}'s page built, after the outline, matches the server's`);
