@@ -51,6 +51,5 @@ arithmetic_side_effects = "deny"
 cast_possible_truncation = "deny"
 cast_possible_wrap = "deny"
 cast_sign_loss = "deny"
-# As in the kernel: doubles are compared exactly. Here a comparison asks whether a stored input
-# changed, never whether two computed values are close.
-float_cmp = "allow"
+# No double is in the crate's own code; one compared exactly would be a mistake here.
+float_cmp = "deny"

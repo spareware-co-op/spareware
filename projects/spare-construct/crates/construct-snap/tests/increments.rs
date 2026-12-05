@@ -1,0 +1,262 @@
+//! Length and angle increments by zoom, and where the pointer lands by them.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::arithmetic_side_effects,
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    reason = "test code; the rules are for the crate's own code"
+)]
+
+mod common;
+
+use common::{MM, mm, rounds_to, st, xy};
+use construct_grids::LIMIT;
+use construct_params::{Angle, Length};
+use construct_snap::{Increments, MIN_PIXELS, SnapError, Stepped, incremented, on_grid};
+
+fn deg(d: i64) -> Angle {
+    Angle::from_units(d * Angle::UNITS_PER_DEGREE)
+}
+
+fn len(steps: i64) -> Length {
+    Length::from_steps(steps)
+}
+
+#[test]
+fn the_default_ladders_are_this_program_s_own() {
+    let ladders = Increments::default();
+    let mms: Vec<i64> = ladders.lengths().iter().map(|l| l.steps() / MM).collect();
+    assert_eq!(mms, vec![1, 5, 10, 50, 100, 500, 1000, 5000]);
+    let degrees: Vec<i64> = ladders
+        .angles()
+        .iter()
+        .map(|a| a.units() / Angle::UNITS_PER_DEGREE)
+        .collect();
+    assert_eq!(degrees, vec![1, 5, 15, 45, 90]);
+    assert_eq!(MIN_PIXELS, 10);
+}
+
+#[test]
+fn the_length_is_the_finest_at_least_ten_pixels_long() {
+    let ladders = Increments::default();
+    let at = |pixel: i64| ladders.length(len(pixel)).unwrap().steps();
+    assert_eq!(at(MM), 10 * MM);
+    assert_eq!(at(MM / 2), 5 * MM);
+    assert_eq!(at(MM * 6 / 10), 10 * MM);
+    assert_eq!(at(64), MM);
+    // Exactly ten pixels long is long enough; a step more is not.
+    assert_eq!(at(5 * MM), 50 * MM);
+    assert_eq!(at(5 * MM + 1), 100 * MM);
+    // Too far out for any: the coarsest.
+    assert_eq!(at(1000 * MM), 5000 * MM);
+    assert_eq!(ladders.length(len(0)), Err(SnapError::NoReach));
+    assert_eq!(ladders.length(len(-1)), Err(SnapError::NoReach));
+}
+
+#[test]
+fn the_angle_is_the_finest_whose_arc_is_at_least_ten_pixels_long() {
+    let ladders = Increments::default();
+    let at = |pixel: i64, distance: i64| {
+        ladders.angle(len(pixel), len(distance)).unwrap().units() / Angle::UNITS_PER_DEGREE
+    };
+    // A pixel of 1 mm: 1 degree at 1 m is 17.5 mm; at 300 mm 5.2 mm, so 5 degrees (26 mm).
+    assert_eq!(at(MM, 1000 * MM), 1);
+    assert_eq!(at(MM, 300 * MM), 5);
+    // 45 degrees at 10 mm is 7.9 mm: 90 degrees.
+    assert_eq!(at(MM, 10 * MM), 90);
+    // 1 degree is just over 10 mm at 573 mm (10.0007) and just under at 572.9 mm (9.999).
+    assert_eq!(at(MM, 573 * MM), 1);
+    assert_eq!(at(MM, 572 * MM + 5_760), 5);
+    // No distance, or too short for any: the coarsest.
+    assert_eq!(at(MM, 0), 90);
+    assert_eq!(at(MM, 5 * MM), 90);
+    assert_eq!(ladders.angle(len(0), len(MM)), Err(SnapError::NoReach));
+}
+
+#[test]
+fn ladders_must_rise_and_be_usable() {
+    let lengths = || vec![len(MM), len(10 * MM)];
+    let angles = || vec![deg(5), deg(45)];
+    assert!(Increments::new(lengths(), angles()).is_ok());
+    let refused = |l: Vec<Length>, a: Vec<Angle>| Increments::new(l, a).unwrap_err();
+    assert_eq!(
+        refused(vec![], angles()),
+        SnapError::Increments("a ladder is empty")
+    );
+    assert_eq!(
+        refused(lengths(), vec![]),
+        SnapError::Increments("a ladder is empty")
+    );
+    assert_eq!(
+        refused(vec![len(10 * MM), len(MM)], angles()),
+        SnapError::Increments("a ladder does not rise")
+    );
+    assert_eq!(
+        refused(vec![len(MM), len(MM)], angles()),
+        SnapError::Increments("a ladder does not rise")
+    );
+    assert_eq!(
+        refused(lengths(), vec![deg(45), deg(5)]),
+        SnapError::Increments("a ladder does not rise")
+    );
+    let bad_length = SnapError::Increments("a length is not above zero or is past 171.8 km");
+    assert_eq!(refused(vec![len(0), len(MM)], angles()), bad_length);
+    assert_eq!(
+        refused(vec![len(MM), len(LIMIT.steps() + 1)], angles()),
+        bad_length
+    );
+    assert!(Increments::new(vec![LIMIT], angles()).is_ok());
+    let bad_angle = SnapError::Increments(
+        "an angle is not above zero, is past a half turn or is not a whole part of a turn",
+    );
+    assert_eq!(refused(lengths(), vec![Angle::from_units(0)]), bad_angle);
+    assert_eq!(refused(lengths(), vec![deg(7)]), bad_angle);
+    assert_eq!(refused(lengths(), vec![deg(360)]), bad_angle);
+    assert!(Increments::new(lengths(), vec![deg(180)]).is_ok());
+    assert!(Increments::new(lengths(), vec![Angle::from_units(1)]).is_ok());
+}
+
+#[test]
+fn on_the_grid_each_coordinate_goes_to_the_nearest_increment_a_half_up() {
+    let p = on_grid(st(12 * MM + MM / 2, -12 * MM - MM / 2), len(5 * MM)).unwrap();
+    assert_eq!(xy(p), [15 * MM, -10 * MM]);
+    assert_eq!(xy(on_grid(st(7, -7), len(5)).unwrap()), [5, -5]);
+    assert_eq!(xy(on_grid(st(8, -8), len(5)).unwrap()), [10, -10]);
+    assert_eq!(
+        on_grid(st(0, 0), len(0)).unwrap_err(),
+        SnapError::Increments("a length is not above zero or is past 171.8 km")
+    );
+    assert_eq!(
+        on_grid(st(LIMIT.steps() + 1, 0), len(5)),
+        Err(SnapError::OutOfRange)
+    );
+    // Rounded past the limit.
+    let half = 1 << 39;
+    assert_eq!(
+        on_grid(st(LIMIT.steps(), 0), len(half)),
+        Err(SnapError::OutOfRange)
+    );
+    assert_eq!(
+        on_grid(st(0, -LIMIT.steps()), len(half)),
+        Err(SnapError::OutOfRange)
+    );
+    assert_eq!(
+        xy(on_grid(st(LIMIT.steps(), 0), LIMIT).unwrap()),
+        [LIMIT.steps(), 0]
+    );
+}
+
+#[test]
+fn from_a_point_the_pointer_goes_whole_increments_away_at_whole_angles() {
+    let along = incremented(mm(0, 0), mm(1234, 10), len(100 * MM), deg(15))
+        .unwrap()
+        .unwrap();
+    assert_eq!(xy(along), [1200 * MM, 0]);
+    // Up the view, exactly.
+    let up = incremented(mm(500, 500), mm(510, 1764), len(100 * MM), deg(15))
+        .unwrap()
+        .unwrap();
+    assert_eq!(xy(up), [500 * MM, 1800 * MM]);
+    // At 45 degrees: 1,400 mm along the diagonal, irrational.
+    let diagonal = incremented(mm(0, 0), mm(1000, 1010), len(100 * MM), deg(15))
+        .unwrap()
+        .unwrap();
+    let v = 1400.0 * MM as f64 / 2f64.sqrt();
+    assert!(rounds_to(xy(diagonal), [v, v]), "{diagonal:?}");
+    // Just below the start of the turn: 359 degrees goes to 0.
+    let wrap = incremented(mm(0, 0), mm(1000, -17), len(100 * MM), deg(15))
+        .unwrap()
+        .unwrap();
+    assert_eq!(xy(wrap), [1000 * MM, 0]);
+    // Down and to the left.
+    let back = incremented(mm(0, 0), mm(-990, -20), len(100 * MM), deg(90))
+        .unwrap()
+        .unwrap();
+    assert_eq!(xy(back), [-1000 * MM, 0]);
+}
+
+#[test]
+fn half_an_increment_away_goes_to_one_and_less_goes_nowhere() {
+    let one = incremented(mm(0, 0), mm(50, 0), len(100 * MM), deg(90)).unwrap();
+    assert_eq!(one.map(xy), Some([100 * MM, 0]));
+    assert_eq!(
+        incremented(mm(0, 0), st(50 * MM - 1, 0), len(100 * MM), deg(90)).unwrap(),
+        None
+    );
+    assert_eq!(
+        incremented(mm(3, 3), mm(3, 3), len(100 * MM), deg(90)).unwrap(),
+        None
+    );
+    // 1.5 increments goes to 2.
+    let two = incremented(mm(0, 0), mm(0, 150), len(100 * MM), deg(90)).unwrap();
+    assert_eq!(two.map(xy), Some([0, 200 * MM]));
+}
+
+#[test]
+fn an_unusable_increment_or_a_point_past_the_limit_is_refused() {
+    let length = SnapError::Increments("a length is not above zero or is past 171.8 km");
+    let angle = SnapError::Increments(
+        "an angle is not above zero, is past a half turn or is not a whole part of a turn",
+    );
+    assert_eq!(
+        incremented(mm(0, 0), mm(1, 1), len(0), deg(15)),
+        Err(length)
+    );
+    assert_eq!(incremented(mm(0, 0), mm(1, 1), len(MM), deg(7)), Err(angle));
+    let edge = LIMIT.steps();
+    assert_eq!(
+        incremented(st(edge + 1, 0), mm(1, 1), len(MM), deg(15)),
+        Err(SnapError::OutOfRange)
+    );
+    assert_eq!(
+        incremented(mm(0, 0), st(0, edge + 1), len(MM), deg(15)),
+        Err(SnapError::OutOfRange)
+    );
+    // 10 steps of a 15-step increment is one increment, which ends past the limit.
+    assert_eq!(
+        incremented(st(edge - 10, 0), st(edge, 0), len(15), deg(90)),
+        Err(SnapError::OutOfRange)
+    );
+}
+
+#[test]
+fn a_step_chooses_its_increments_by_zoom_and_distance() {
+    let ladders = Increments::default();
+    // No point drawn from: the grid of the length increment (10 mm at a 1 mm pixel).
+    let first = ladders.step(None, mm(1234, -1236), len(MM)).unwrap();
+    assert_eq!(
+        first,
+        Stepped {
+            point: Some(mm(1230, -1240)),
+            length: len(10 * MM),
+            angle: deg(90),
+        }
+    );
+    // From a point 1 m away: 1 degree, 10 mm.
+    let from = ladders.step(Some(mm(0, 0)), mm(997, 30), len(MM)).unwrap();
+    assert_eq!(from.length, len(10 * MM));
+    assert_eq!(from.angle, deg(1));
+    let p = from.point.unwrap();
+    let t = 2f64.to_radians();
+    assert!(rounds_to(
+        xy(p),
+        [1000.0 * MM as f64 * t.cos(), 1000.0 * MM as f64 * t.sin()]
+    ));
+    // From a point 300 mm away the angle is 5 degrees.
+    let near = ladders.step(Some(mm(0, 0)), mm(300, 0), len(MM)).unwrap();
+    assert_eq!(near.angle, deg(5));
+    assert_eq!(near.point, Some(mm(300, 0)));
+    assert_eq!(
+        ladders.step(Some(st(LIMIT.steps() + 1, 0)), mm(0, 0), len(MM)),
+        Err(SnapError::OutOfRange)
+    );
+    assert_eq!(
+        ladders.step(Some(mm(0, 0)), st(0, LIMIT.steps() + 1), len(MM)),
+        Err(SnapError::OutOfRange)
+    );
+    assert_eq!(
+        ladders.step(None, mm(0, 0), len(0)),
+        Err(SnapError::NoReach)
+    );
+}

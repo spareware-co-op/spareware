@@ -5,8 +5,8 @@
 //! grid line, a level or a reference plane, by [`Of`]) are made into a [`Scene`] once; as the
 //! pointer moves the page asks it ([`Ask`]: the pointer, the reach, the last point picked, the
 //! tracking lines, the kinds switched on) and is given every [`Snap`] within reach, best first.
-//! Map: projects/spare-construct/ARCHITECTURE.md, "Geometry kernel"; the choices are in
-//! notes/CON-A3-F3-P1-object-snaps.md.
+//! Map: projects/spare-construct/ARCHITECTURE.md, "Rendering and front end" (picking and
+//! snapping); the choices are in notes/CON-A3-F3-P1-object-snaps.md.
 //!
 //! - The kinds ([`KINDS`], [`Kind`]): endpoint, midpoint, centre, quadrant, intersection,
 //!   perpendicular, tangent, point, tracking, nearest, grid, level and reference plane. Each lives
@@ -35,7 +35,7 @@
 //! browser (no store, no threads). Depends on construct-grids (points in plan, the limit),
 //! construct-params (lengths, angles), construct-dimensions (its `trig`), num-bigint and
 //! num-integer (MIT OR Apache-2.0, pinned) for whole numbers of any size, and serde with
-//! serde_json for the JSON.
+//! `serde_json` for the JSON.
 //!
 //! Not here: what is drawn, the keys typed and the settings kept (the page's snap service, the next
 //! piece of job 25.2); where each element's items come from (each tool gives its own); the work

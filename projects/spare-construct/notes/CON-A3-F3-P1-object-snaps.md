@@ -1,0 +1,30 @@
+# CON-A3-F3-P1: object snaps
+
+Part CON-A3-F3-P1 (snapping) of [FEATURES.md](../FEATURES.md), plan job 25.2. Piece A143. Status: the crate is built (`crates/construct-snap`); the page's snap service, which uses it, is the next piece.
+
+## The question
+
+The page snaps every point a person draws, picks or moves to a fixed 50 mm grid (`snap()` in `app/core/plan.js`). A person drawing a building needs the points already there: the end of a wall, where two walls cross, the centre of a column, the foot of a line from the last point, a point along a grid line. Each must be a point on the model's grid (1/6,400 mm) that is the nearest grid point to the true one, found the same way on every machine, and the choice between several snaps within reach must be one a person can predict.
+
+## Decisions
+
+1. **The page hands over what it shows.** A snap is asked of a view's items: a point, a segment, an arc or a circle, each marked as part of an element, a grid line, a level or a reference plane (`Item`, `Of`). The page gives the items of what is on screen, as each tool already knows them; the crate does not read the model. Items are made into a `Scene` once and asked many times as the pointer moves.
+2. **Exact, then one rounding.** Every snap is the nearest grid step to its true point in each coordinate, a half rounding up, as construct-grids and construct-dimensions round. Crossings of lines are fractions; where a line meets a circle, two circles meet, a circle's point nearest a point and a tangent from a point each share one square root, so each coordinate is `(a + b * sqrt(d)) / c` in whole numbers, and its sign and floor are found exactly with num-bigint (`exact.rs`). No float decides anything. The one point found through angles is an arc's middle, through construct-dimensions' proved `trig`, within half a step and 2^-60 of a step of the true point.
+3. **An arc is its centre, radius and two stored ends, anticlockwise.** Each end must lie within 0.01 mm (64 steps) of the circle and not at the centre, and the two ends must point two ways from the centre (`OffCircle`, `EmptyArc`). What is on the arc is decided by the directions of the stored ends, so a rounded end never leaves a sliver of the arc out or in.
+4. **Every kind of snap is a file of its own.** Each holds one `Kind`: its id, its name, its two override keys (`s` and a letter), its glyph as strokes in a box from -8 to 8, and the one function that finds its points. `kinds/mod.rs` has its `mod` line and its place in the ordered list `KINDS`; the page reads the list for its settings, keys and glyphs. Adding a kind is a file and two lines.
+5. **The kinds.** Endpoint (a segment's or an arc's ends), midpoint (a segment's, and an arc's half way round), centre (an arc's or circle's), quadrant (the four points of a circle at the axes that are on it), intersection (where two items cross or touch), perpendicular (the foot of the line from the point drawn from, on a segment, and both points of a circle in line with it), tangent (where a line from the point drawn from touches a circle or arc), point (a point item), tracking (where tracking lines cross each other or an item, and the pointer's place on one), nearest (the point of an element's item nearest the pointer), and grid, level and reference plane (the same for those items). Every particular kind looks at every item, so a grid line's end is an endpoint.
+6. **Ranking a person can predict.** Within reach, a particular point (an end, a crossing) comes before any point along a curve, then the nearer to the pointer, then the list's order; so the order of `KINDS` decides only between snaps of one class at one distance, as an end that is also a crossing is named an end. One kind's snaps at one point are one snap that lists every item and tracking line it came from. Reach is measured exactly to the rounded point; an item whose box is out of reach is not looked at, and only pairs whose boxes meet each other and the reach are crossed.
+7. **Tracking lines are the page's.** Which lines to track (through a point a person paused on, along a line) and when to draw them is the page's; the crate is handed each as a point and a whole direction and finds where they cross each other and the items within reach, and the pointer's place on each.
+8. **Increments by zoom, this program's own.** When nothing is within reach the pointer moves by increments: lengths 1, 5, 10, 50, 100, 500, 1,000 and 5,000 mm and angles 1, 5, 15, 45 and 90 degrees, the finest at least 10 pixels long on screen (an angle by its arc at the pointer's distance). With no point drawn from, each coordinate goes to the nearest whole length increment; from a point, the pointer goes a whole number of length increments (a half rounding up, less than a half going nowhere) at a whole number of angle increments. A person's own ladders must rise, each length within the limit and each angle a whole part of a turn.
+9. **Questions and answers in JSON.** `find_json` (items and question), `scene_json` with `ask_json` (the same split in two), `kinds_json` (the list and the default ladders) and `increment_json`, all strict: a field not known is refused, and every refusal is a code and words (`SnapError`, or `BadQuestion`).
+
+## Not done here, in order
+
+1. The page's snap service (the next piece of job 25.2): the browser package's export, one service replacing the fixed 50 mm `snap()` at all its call sites, the glyph and name drawn at the snap, tracking lines, key overrides and a settings dialog, with a browser section.
+2. Temporary dimensions while drawing (job 25.3).
+3. Snapping to a work plane's grid (job 25.10) and in 3D, to faces (job 25.11).
+
+## Risks
+
+- The page gives the items of a whole view: a dense view asked on every pointer move costs a pass over every item's box. If that is slow, a spatial index over the boxes goes in `Scene::new`, changing nothing else.
+- A grid line or level drawn very long makes every pointer near it check its crossings with every other long item in reach; the box test keeps that to the items near the pointer.

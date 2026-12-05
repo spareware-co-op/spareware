@@ -30,6 +30,10 @@
     clippy::arithmetic_side_effects,
     reason = "whole numbers of any size cannot overflow, and every divisor here is above zero"
 )]
+#![allow(
+    clippy::many_single_char_names,
+    reason = "the names are those of the formulas in the module's header: a, b, c, d, s"
+)]
 
 use num_bigint::{BigInt, Sign};
 use num_integer::Integer;
@@ -83,7 +87,7 @@ pub(crate) fn floor(a: &BigInt, b: &BigInt, d: &BigInt, c: &BigInt) -> BigInt {
         return (a + root).div_floor(c);
     }
     if negative {
-        (a - s - 1).div_floor(c)
+        (a - s - BigInt::from(1)).div_floor(c)
     } else {
         (a + s).div_floor(c)
     }
@@ -237,7 +241,11 @@ mod tests {
                         let want = value.floor() as i64;
                         // Far from a whole number, a float's floor is right.
                         if (value - value.round()).abs() > 1e-9 {
-                            assert_eq!(floor(&b(a), &b(bb), &b(d), &b(c)), b(want), "{a} {bb} {d} {c}");
+                            assert_eq!(
+                                floor(&b(a), &b(bb), &b(d), &b(c)),
+                                b(want),
+                                "{a} {bb} {d} {c}"
+                            );
                         }
                     }
                 }
@@ -267,9 +275,15 @@ mod tests {
         // A denominator below zero turns round with its numerators.
         let turned = Exact::with_root([b(-10), b(-3)], [b(-10), b(3)], b(2), b(-4)).unwrap();
         assert_eq!(turned, point);
-        assert_eq!(Exact::with_root([b(1), b(0)], [b(1), b(0)], b(-1), b(1)), None);
+        assert_eq!(
+            Exact::with_root([b(1), b(0)], [b(1), b(0)], b(-1), b(1)),
+            None
+        );
         assert_eq!(Exact::over(b(1), b(1), b(0)), None);
-        assert_eq!(Exact::over(b(-3), b(5), b(-2)).unwrap().round(), Some([2, -2]));
+        assert_eq!(
+            Exact::over(b(-3), b(5), b(-2)).unwrap().round(),
+            Some([2, -2])
+        );
         assert_eq!(Exact::at([7, -9]).round(), Some([7, -9]));
     }
 

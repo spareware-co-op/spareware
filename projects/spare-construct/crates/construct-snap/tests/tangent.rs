@@ -1,0 +1,101 @@
+//! Tangent: from the last point picked, where a line from it touches a circle or an arc.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::arithmetic_side_effects,
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    reason = "test code; the rules are for the crate's own code"
+)]
+
+mod common;
+
+use common::{MM, arc, circle, find, mm, points, rounds_to, st, wall, with_from, xy};
+use construct_snap::{Class, Item, Of, Snap};
+
+fn tangent(
+    items: Vec<Item>,
+    pointer: construct_grids::Point,
+    reach: i64,
+    from: construct_grids::Point,
+) -> Vec<Snap> {
+    find(
+        items,
+        &with_from(common::ask(pointer, reach, &["tangent"]), from),
+    )
+}
+
+#[test]
+fn from_outside_a_circle_two_lines_touch_it() {
+    // A circle of radius 3 about the origin, from (5, 0): the tangent points are (9/5, +-12/5),
+    // which in millimetres times 1,000 are whole: (1,800, +-2,400) mm.
+    let items = vec![circle(Of::Element, mm(0, 0), 3000 * MM)];
+    let snaps = tangent(items, mm(0, 0), 4000 * MM, mm(5000, 0));
+    assert_eq!(
+        points(&snaps),
+        vec![[1800 * MM, -2400 * MM], [1800 * MM, 2400 * MM]]
+    );
+    assert!(
+        snaps
+            .iter()
+            .all(|s| s.class == Class::Point && s.name == "Tangent")
+    );
+}
+
+#[test]
+fn tangent_points_off_the_grid_are_their_nearest_steps() {
+    let r = 1_234_567;
+    let from = [9_876_543_i64, -3_456_789];
+    let items = vec![circle(Of::Element, st(0, 0), r)];
+    let snaps = tangent(items, st(0, 0), 2 * r, st(from[0], from[1]));
+    assert_eq!(snaps.len(), 2);
+    let (px, py, r) = (from[0] as f64, from[1] as f64, r as f64);
+    let q = px * px + py * py;
+    let t = (q - r * r).sqrt();
+    for sign in [-1.0, 1.0] {
+        let truth = [
+            (r * r * px - sign * r * py * t) / q,
+            (r * r * py + sign * r * px * t) / q,
+        ];
+        assert!(
+            snaps.iter().any(|s| rounds_to(xy(s.point), truth)),
+            "{truth:?}"
+        );
+    }
+}
+
+#[test]
+fn from_on_or_inside_a_circle_no_line_touches_it() {
+    let items = vec![circle(Of::Element, mm(0, 0), 3000 * MM)];
+    assert_eq!(
+        tangent(items.clone(), mm(0, 0), 4000 * MM, mm(3000, 0)),
+        common::NO_SNAPS
+    );
+    assert_eq!(
+        tangent(items, mm(0, 0), 4000 * MM, mm(1000, 0)),
+        common::NO_SNAPS
+    );
+}
+
+#[test]
+fn an_arc_keeps_the_touching_point_it_has() {
+    // The upper half arc: from (5, 0) m only the upper tangent point.
+    let r = 3000 * MM;
+    let items = vec![arc(Of::Element, mm(0, 0), r, st(r, 0), st(-r, 0))];
+    let snaps = tangent(items, mm(0, 0), 4000 * MM, mm(5000, 0));
+    assert_eq!(points(&snaps), vec![[1800 * MM, 2400 * MM]]);
+}
+
+#[test]
+fn nothing_without_a_last_point_and_nothing_on_a_segment() {
+    let items = vec![circle(Of::Element, mm(0, 0), 3000 * MM)];
+    assert_eq!(
+        find(items, &common::ask(mm(1800, 2400), 50 * MM, &["tangent"])),
+        common::NO_SNAPS
+    );
+    let items = vec![wall(mm(0, 0), mm(1000, 0))];
+    assert_eq!(
+        tangent(items, mm(500, 0), 600 * MM, mm(500, 1000)),
+        common::NO_SNAPS
+    );
+}

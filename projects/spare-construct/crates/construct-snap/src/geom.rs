@@ -126,7 +126,9 @@ impl Curve {
     pub(crate) fn bounds(&self) -> Option<[i64; 4]> {
         match *self {
             Self::Point([x, y]) => Some([x, y, x, y]),
-            Self::Segment([ax, ay], [bx, by]) => Some([ax.min(bx), ay.min(by), ax.max(bx), ay.max(by)]),
+            Self::Segment([ax, ay], [bx, by]) => {
+                Some([ax.min(bx), ay.min(by), ax.max(bx), ay.max(by)])
+            }
             Self::Line { .. } => None,
             // Checked where the item is made to lie within the kernel's limit, so nothing saturates.
             Self::Arc {
@@ -171,11 +173,9 @@ impl Curve {
 /// Which half turn anticlockwise from `u` a direction is in, from the signs of `u x v` and
 /// `u . v`: 0 from `u` itself up to (not including) the opposite direction, 1 from there round.
 fn half(cross: Ordering, dot: Ordering) -> u8 {
-    if cross == Ordering::Greater || (cross == Ordering::Equal && dot == Ordering::Greater) {
-        0
-    } else {
-        1
-    }
+    let first =
+        cross == Ordering::Greater || (cross == Ordering::Equal && dot == Ordering::Greater);
+    u8::from(!first)
 }
 
 /// Whether the point `q` of a circle about `centre` lies on its arc anticlockwise from the
@@ -192,7 +192,10 @@ fn on_arc(centre: P, start: P, end: P, q: &Exact) -> bool {
     let q_cross = q.sign_of(&-uy, ux, &(uy * &cx - ux * &cy));
     let q_dot = q.sign_of(ux, uy, &-(ux * &cx + uy * &cy));
     let q_half = half(q_cross, q_dot);
-    let end_half = half(cross(&u, &w).cmp(&BigInt::ZERO), dot(&u, &w).cmp(&BigInt::ZERO));
+    let end_half = half(
+        cross(&u, &w).cmp(&BigInt::ZERO),
+        dot(&u, &w).cmp(&BigInt::ZERO),
+    );
     if q_half == end_half {
         // (q - c) x w = wy x - wx y + (wx cy - wy cx), not below zero.
         q.sign_of(wy, &-wx, &(wx * &cy - wy * &cx)) != Ordering::Less
@@ -228,7 +231,12 @@ fn line_circle(a: P, d: &[BigInt; 2], c: P, r: i64) -> Vec<Exact> {
         Ordering::Less => Vec::new(),
         Ordering::Equal => Exact::over(xa, ya, dd).into_iter().collect(),
         Ordering::Greater => [
-            Exact::with_root([xa.clone(), dx.clone()], [ya.clone(), dy.clone()], disc.clone(), dd.clone()),
+            Exact::with_root(
+                [xa.clone(), dx.clone()],
+                [ya.clone(), dy.clone()],
+                disc.clone(),
+                dd.clone(),
+            ),
             Exact::with_root([xa, -dx], [ya, -dy], disc, dd),
         ]
         .into_iter()
@@ -256,7 +264,12 @@ fn circle_circle(c1: P, r1: i64, c2: P, r2: i64) -> Vec<Exact> {
         Ordering::Less => Vec::new(),
         Ordering::Equal => Exact::over(xa, ya, two_l).into_iter().collect(),
         Ordering::Greater => [
-            Exact::with_root([xa.clone(), -ey], [ya.clone(), ex.clone()], disc.clone(), two_l.clone()),
+            Exact::with_root(
+                [xa.clone(), -ey],
+                [ya.clone(), ex.clone()],
+                disc.clone(),
+                two_l.clone(),
+            ),
             Exact::with_root([xa, ey.clone()], [ya, -ex], disc, two_l),
         ]
         .into_iter()
@@ -313,7 +326,12 @@ pub(crate) fn radial(p: P, c: P, r: i64) -> Option<[Exact; 2]> {
     let rb = big(r);
     let xa = &cx * &q;
     let ya = &cy * &q;
-    let near = Exact::with_root([xa.clone(), &rb * wx], [ya.clone(), &rb * wy], q.clone(), q.clone())?;
+    let near = Exact::with_root(
+        [xa.clone(), &rb * wx],
+        [ya.clone(), &rb * wy],
+        q.clone(),
+        q.clone(),
+    )?;
     let far = Exact::with_root([xa, -(&rb * wx)], [ya, -(&rb * wy)], q.clone(), q)?;
     Some([near, far])
 }
@@ -334,7 +352,12 @@ pub(crate) fn tangents(p: P, c: P, r: i64) -> Vec<Exact> {
     let xa = &cx * &q + &rr * wx;
     let ya = &cy * &q + &rr * wy;
     [
-        Exact::with_root([xa.clone(), -(&rb * wy)], [ya.clone(), &rb * wx], t.clone(), q.clone()),
+        Exact::with_root(
+            [xa.clone(), -(&rb * wy)],
+            [ya.clone(), &rb * wx],
+            t.clone(),
+            q.clone(),
+        ),
         Exact::with_root([xa, &rb * wy], [ya, -(&rb * wx)], t, q),
     ]
     .into_iter()

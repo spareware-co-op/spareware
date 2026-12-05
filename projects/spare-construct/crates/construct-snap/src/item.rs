@@ -229,7 +229,10 @@ impl Track {
         if direction == [0, 0] {
             return Err(SnapError::ZeroLength);
         }
-        if direction.iter().any(|part| part.unsigned_abs() > MOST_DIRECTION.unsigned_abs()) {
+        if direction
+            .iter()
+            .any(|part| part.unsigned_abs() > MOST_DIRECTION.unsigned_abs())
+        {
             return Err(SnapError::OutOfRange);
         }
         Ok(Self {

@@ -607,6 +607,7 @@ The interface is HTML; the 3D and 2D views come from a GPU renderer fed straight
 - Precision: positions relative to the camera, so city coordinates never jitter.
 - 2D views: lines at true weights at any zoom, with patterns as GPU fills, all from the drawing engine's output.
 - Picking and snapping: a GPU ID buffer for picking; snapping against exact kernel geometry, not triangles.
+  Built so far (piece A143, note [CON-A3-F3-P1-object-snaps](notes/CON-A3-F3-P1-object-snaps.md)): `crates/construct-snap` finds the snaps within reach of the pointer in plan, each the nearest grid step to its exact point: ends, middles, centres, quadrants, intersections, perpendiculars, tangents, points, tracking lines, nearest points, and grids, levels and reference planes, ranked particular points first; and length and angle increments by zoom. Each kind is a file of its own in one ordered list. The page's snap service, replacing the fixed 50 mm snap, is the next piece; snapping on work planes and in 3D is not built.
 - Styles: shaded, hidden line, realistic, sun and shadows. Real-time photo rendering and VR are built in (see Third-party features built in).
 
 **Discuss**

@@ -49,7 +49,10 @@ impl Default for Increments {
         let degrees = |values: &[i64]| {
             values
                 .iter()
-                .filter_map(|&v| v.checked_mul(Angle::UNITS_PER_DEGREE).map(Angle::from_units))
+                .filter_map(|&v| {
+                    v.checked_mul(Angle::UNITS_PER_DEGREE)
+                        .map(Angle::from_units)
+                })
                 .collect()
         };
         Self {
@@ -125,7 +128,11 @@ impl Increments {
         }
         // Under 2^63 times 10: it fits, and cannot saturate.
         let need = i128::from(pixel.steps()).saturating_mul(i128::from(MIN_PIXELS));
-        let last = self.lengths.last().copied().ok_or(SnapError::Increments("a ladder is empty"))?;
+        let last = self
+            .lengths
+            .last()
+            .copied()
+            .ok_or(SnapError::Increments("a ladder is empty"))?;
         Ok(self
             .lengths
             .iter()
@@ -144,7 +151,11 @@ impl Increments {
         if pixel.steps() <= 0 {
             return Err(SnapError::NoReach);
         }
-        let last = self.angles.last().copied().ok_or(SnapError::Increments("a ladder is empty"))?;
+        let last = self
+            .angles
+            .last()
+            .copied()
+            .ok_or(SnapError::Increments("a ladder is empty"))?;
         if distance.steps() <= 0 {
             return Ok(last);
         }

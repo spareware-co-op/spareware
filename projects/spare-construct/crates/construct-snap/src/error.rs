@@ -50,11 +50,13 @@ impl fmt::Display for SnapError {
             Self::OutOfRange => f.write_str("a point is further from the origin than 171.8 km"),
             Self::ZeroLength => f.write_str("a line's two points are one point"),
             Self::NoRadius => f.write_str("a circle's radius is not above zero"),
-            Self::OffCircle => {
-                f.write_str("an arc's end is not on its circle (within 0.01 mm) or is at its centre")
-            }
+            Self::OffCircle => f.write_str(
+                "an arc's end is not on its circle (within 0.01 mm) or is at its centre",
+            ),
             Self::EmptyArc => f.write_str("an arc's two ends lie in one direction from its centre"),
-            Self::NoReach => f.write_str("the reach or the size of a pixel is not above zero, or too far"),
+            Self::NoReach => {
+                f.write_str("the reach or the size of a pixel is not above zero, or too far")
+            }
             Self::UnknownKind(name) => write!(f, "there is no snap called {name:?}"),
             Self::Increments(words) => write!(f, "the increments are not usable: {words}"),
         }

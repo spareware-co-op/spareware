@@ -104,6 +104,10 @@ fn distance2(a: P, b: P) -> Option<u128> {
     dx.checked_mul(dx)?.checked_add(dy.checked_mul(dy)?)
 }
 
+/// A snap as it is ranked: its class, the square of its distance from the pointer, its kind's
+/// place in the list, its point, its items and its tracking lines.
+type Ranked = (Class, u128, usize, P, Vec<usize>, Vec<usize>);
+
 /// What one kind found at one place, before ranking.
 struct Merged {
     class: Class,
@@ -199,7 +203,7 @@ impl Scene {
                 entry.tracks.extend(candidate.tracks);
             }
         }
-        let mut ranked: Vec<(Class, u128, usize, P, Vec<usize>, Vec<usize>)> = merged
+        let mut ranked: Vec<Ranked> = merged
             .into_iter()
             .map(|((place, point), m)| {
                 (

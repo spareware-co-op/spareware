@@ -1,0 +1,120 @@
+//! Perpendicular: from the last point picked, the foot on a segment and the points of a circle or
+//! an arc in line with its centre.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::arithmetic_side_effects,
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    reason = "test code; the rules are for the crate's own code"
+)]
+
+mod common;
+
+use common::{MM, arc, circle, find, found, mm, point, points, rounds_to, st, wall, with_from};
+use construct_snap::{Class, Of};
+
+fn perpendicular(
+    items: Vec<construct_snap::Item>,
+    pointer: construct_grids::Point,
+    reach: i64,
+    from: construct_grids::Point,
+) -> Vec<construct_snap::Snap> {
+    find(
+        items,
+        &with_from(common::ask(pointer, reach, &["perpendicular"]), from),
+    )
+}
+
+#[test]
+fn the_foot_on_a_segment_is_exact() {
+    let items = vec![wall(mm(0, 0), mm(4000, 0))];
+    let snaps = perpendicular(items, mm(1010, 20), 50 * MM, mm(1000, 3000));
+    assert_eq!(found(&snaps), vec![("perpendicular", [1000 * MM, 0])]);
+    assert_eq!(snaps[0].class, Class::Point);
+    assert_eq!(snaps[0].name, "Perpendicular");
+    assert_eq!(snaps[0].items, vec![0]);
+}
+
+#[test]
+fn the_foot_on_a_slanted_segment_is_its_nearest_step() {
+    // From (0, 10) to the line y = x: the foot is (5, 5); from (0, 1): (0.5, 0.5) -> (1, 1).
+    let items = vec![wall(st(-100, -100), st(100, 100))];
+    let snaps = perpendicular(items.clone(), st(5, 5), 3, st(0, 10));
+    assert_eq!(found(&snaps), vec![("perpendicular", [5, 5])]);
+    let snaps = perpendicular(items, st(1, 1), 3, st(0, 1));
+    assert_eq!(found(&snaps), vec![("perpendicular", [1, 1])]);
+}
+
+#[test]
+fn a_foot_beyond_the_segment_is_not_found() {
+    let items = vec![wall(mm(0, 0), mm(1000, 0))];
+    assert_eq!(
+        perpendicular(items, mm(1500, 0), 600 * MM, mm(1500, 1000)),
+        common::NO_SNAPS
+    );
+}
+
+#[test]
+fn nothing_without_a_last_point_or_from_a_point_on_the_line() {
+    let items = vec![wall(mm(0, 0), mm(4000, 0))];
+    assert_eq!(
+        find(
+            items.clone(),
+            &common::ask(mm(1000, 0), 50 * MM, &["perpendicular"])
+        ),
+        common::NO_SNAPS
+    );
+    assert_eq!(
+        perpendicular(items, mm(1000, 0), 50 * MM, mm(1000, 0)),
+        common::NO_SNAPS
+    );
+}
+
+#[test]
+fn a_circle_has_a_near_and_a_far_point_in_line_with_its_centre() {
+    let r = 1000 * MM;
+    let items = vec![circle(Of::Element, mm(0, 0), r)];
+    let snaps = perpendicular(items, mm(0, 0), 2 * r, mm(3000, 0));
+    assert_eq!(points(&snaps), vec![[-r, 0], [r, 0]]);
+    // At an angle: from (3, 4) m, the near point is (0.6, 0.8) m.
+    let items = vec![circle(Of::Element, mm(0, 0), r)];
+    let snaps = perpendicular(items, mm(600, 800), 10 * MM, mm(3000, 4000));
+    assert_eq!(found(&snaps), vec![("perpendicular", [600 * MM, 800 * MM])]);
+    // From (1, 1) m: (sqrt(1/2), sqrt(1/2)) m, irrational.
+    let items = vec![circle(Of::Element, mm(0, 0), r)];
+    let snaps = perpendicular(items, mm(707, 707), 10 * MM, mm(1000, 1000));
+    let v = (0.5f64).sqrt() * r as f64;
+    assert_eq!(snaps.len(), 1);
+    assert!(rounds_to(common::xy(snaps[0].point), [v, v]));
+}
+
+#[test]
+fn an_arc_keeps_only_its_own_points_and_none_from_its_centre() {
+    let r = 1000 * MM;
+    // The upper half arc, from below the centre: only the top, not the bottom.
+    let items = vec![arc(Of::Element, mm(0, 0), r, st(r, 0), st(-r, 0))];
+    let snaps = perpendicular(items.clone(), mm(0, 0), 2 * r, mm(0, -3000));
+    assert_eq!(points(&snaps), vec![[0, r]]);
+    assert_eq!(
+        perpendicular(items, mm(0, 0), 2 * r, mm(0, 0)),
+        common::NO_SNAPS
+    );
+}
+
+#[test]
+fn from_a_point_on_a_circle_only_the_far_side_is_found() {
+    let r = 1000 * MM;
+    let items = vec![circle(Of::Element, mm(0, 0), r)];
+    let snaps = perpendicular(items, mm(0, 0), 2 * r, st(r, 0));
+    assert_eq!(points(&snaps), vec![[-r, 0]]);
+}
+
+#[test]
+fn points_have_no_perpendicular() {
+    let items = vec![point(Of::Element, mm(0, 0))];
+    assert_eq!(
+        perpendicular(items, mm(0, 0), 50 * MM, mm(100, 100)),
+        common::NO_SNAPS
+    );
+}

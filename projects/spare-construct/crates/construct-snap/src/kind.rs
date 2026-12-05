@@ -75,6 +75,9 @@ pub(crate) struct Look<'a> {
     pub(crate) tracks: &'a [Curve],
 }
 
+/// Two items, each by its place in the view's list and its curve.
+pub(crate) type Pair<'a> = ((usize, &'a Curve), (usize, &'a Curve));
+
 impl Look<'_> {
     /// Each item within reach: its place in the view's list, what it is part of, and its curve.
     pub(crate) fn near(&self) -> impl Iterator<Item = (usize, Of, &Curve)> + '_ {
@@ -97,7 +100,7 @@ impl Look<'_> {
 
     /// Each two items within reach whose boxes share some of the box within reach of the pointer,
     /// where a point both hold could be: the earlier item of the list first.
-    pub(crate) fn pairs(&self) -> Vec<((usize, &Curve), (usize, &Curve))> {
+    pub(crate) fn pairs(&self) -> Vec<Pair<'_>> {
         let reach = self.reach_box();
         let shared = |i: usize, j: usize| {
             let (Some(Some(a)), Some(Some(b))) = (self.bounds.get(i), self.bounds.get(j)) else {
@@ -106,7 +109,8 @@ impl Look<'_> {
             let [ax0, ay0, ax1, ay1] = *a;
             let [bx0, by0, bx1, by1] = *b;
             let [rx0, ry0, rx1, ry1] = reach;
-            ax0.max(bx0).max(rx0) <= ax1.min(bx1).min(rx1) && ay0.max(by0).max(ry0) <= ay1.min(by1).min(ry1)
+            ax0.max(bx0).max(rx0) <= ax1.min(bx1).min(rx1)
+                && ay0.max(by0).max(ry0) <= ay1.min(by1).min(ry1)
         };
         let near: Vec<(usize, &Curve)> = self.near().map(|(i, _, curve)| (i, curve)).collect();
         let mut pairs = Vec::new();
