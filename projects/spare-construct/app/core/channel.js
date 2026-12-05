@@ -5,7 +5,7 @@ import { entries } from './registry.js';
 import { C, api, modelUrl, named, say, spent } from './state.js';
 import { setStatus } from './frame.js';
 import {
-  applying, buildHostAgain, compareCheckpoint, cutsIn, fillAgain, hostIdOf, loadPiece, noteChange,
+  applying, buildHostAgain, compareCheckpoint, cutsIn, fillAgain, hostIdOf, loadPiece, noteChange, outOfView,
 } from './shapes.js';
 import { UNDOING, loadSteps } from './undo.js';
 import { refreshSide } from './parameters.js';
@@ -150,6 +150,9 @@ function apply(entry, sent, got) {
     if (late.datumChange(entry, change)) continue; // a grid or a plane this page holds
     const piece = into.get(change.piece);
     if (piece && piece.seq >= entry.seq) continue;
+    // A piece this page does not hold and that cannot be in its view (register.elements, `near`: a
+    // site's tile far off) is not loaded: a site of thousands of cells costs the page what it shows.
+    if (!piece && change.after && outOfView(change.piece)) continue;
     noteChange(entry.target, change.piece, entry.seq); // a load of an older record of it, still on its way, is dropped
     const stillMine = C.pending.some((edit) => edit.args.element === change.piece);
     // A host is built with what is hosted in it: while what it hosts changes here, it is not

@@ -18,9 +18,12 @@
 //!   closed forms (`crate::curved`); a pair none of these separates, and every pair with an
 //!   ellipse, is reported unchecked.
 //! - **Two faces meet only along shared edges and at shared vertices.** Every pair of faces is
-//!   tested. Two faces exactly on integer planes, or on planes their grid corners fix, are tested
-//!   exactly by `crate::planar`, whatever their shape. Two integer planes are compared exactly, in
-//!   320-bit integers, and other planes by certified intervals. Faces on parallel planes cannot
+//!   tested, save on a body of at least 256 faces, every one an outline of grid corners: there the
+//!   pairs whose stored boxes do not meet, which lie in their boxes and so are apart, are left out,
+//!   found by `geom-bvh`'s box tree (a site's ground, job 14.16). Two faces exactly on integer
+//!   planes, or on planes their grid corners fix, are tested exactly by `crate::planar`, whatever
+//!   their shape. Two integer planes are compared exactly, in 320-bit integers, and other planes
+//!   by certified intervals. Faces on parallel planes cannot
 //!   meet when the planes are certainly farther apart than the two faces may stray from them:
 //!   nothing for a face whose corners and edges lie on its plane exactly, and the body's bound
 //!   for any other, since group 2 held it no nearer. Nearer planes say nothing of where their
@@ -64,10 +67,14 @@
 //! fast robust geometric predicates", Discrete & Computational Geometry 18 (1997),
 //! <https://doi.org/10.1007/PL00009321>) and the segment tests built on them (J. O'Rourke,
 //! *Computational Geometry in C*, 2nd ed., Cambridge University Press 1998,
-//! <https://doi.org/10.1017/CBO9780511804120>).
+//! <https://doi.org/10.1017/CBO9780511804120>). The pairs of a body of many plain faces come from
+//! the kernel's one box tree, `geom-bvh` (chapter 19.9), whose pairs are exactly those whose boxes
+//! meet, sorted, so the faults come in the order every pair gives.
 //!
-//! Cost: one meter unit per face, per pair of a face's edges and per pair of faces, and
-//! `crate::planar`'s; quadratic in a face's edges and in the faces. Recursion: none.
+//! Cost: one meter unit per face, per pair of a face's edges and per pair of faces tested, and
+//! `crate::planar`'s; quadratic in a face's edges, and in the faces except on a body of many plain
+//! faces, where it is the tree's build and walk, about n log n, and a unit per pair of boxes that
+//! meet. Recursion: none.
 
 #![allow(
     clippy::many_single_char_names,
@@ -76,12 +83,13 @@
 
 use alloc::vec::Vec;
 
+use geom_bvh::{Aabb, BoxTree, Entry};
 use geom_curve::{Circle, ParamCurve};
 use geom_num::plane::Plane;
 use geom_num::predicate::orient3d;
 use geom_num::{Coord, Exactness, P3, Sign};
 use geom_op::run::reserve;
-use geom_run::Stopped;
+use geom_run::{Exec, Stopped};
 use geom_topo::BodyKind;
 use geom_topo::Sense;
 use geom_topo::entity::{Edge, Face, Vertex};
@@ -141,43 +149,125 @@ pub(crate) fn check(
         }
     }
     let cells = body.kind() == BodyKind::General;
-    for (i, f) in rows::<Face>(faces).enumerate() {
-        for g in rows::<Face>(faces).skip(i).skip(1) {
-            sink.charge()?;
-            if cells && back_to_back(a, f, g) {
-                continue;
-            }
-            let found = match (read(f), read(g)) {
-                (Read::Bare, Read::Plain(q)) => {
-                    bare_meets_plain(a, f, (g, &q), (exact, reach), sink)?
-                }
-                (Read::Plain(p), Read::Bare) => {
-                    bare_meets_plain(a, g, (f, &p), (exact, reach), sink)?
-                }
-                (Read::Bare, _) | (_, Read::Bare) => other_faces_meet(a, f, g, exact, reach),
-                (Read::Plain(p), Read::Plain(q)) => {
-                    match planar::look(a, (f, &p), (g, &q), sink)? {
-                        Look::Found(found) => found,
-                        Look::Left(left) => {
-                            let slots = keep(&mut kept, a, (reads, exact), sink)?;
-                            planar::finish(left, pieces(slots, f), pieces(slots, g), sink)?
-                        }
-                    }
-                }
-                _ => {
+    let mut pair = |f: Ix<Face>, g: Ix<Face>, sink: &mut Sink<'_, '_>| -> Result<(), Stopped> {
+        sink.charge()?;
+        if cells && back_to_back(a, f, g) {
+            return Ok(());
+        }
+        let found = match (read(f), read(g)) {
+            (Read::Bare, Read::Plain(q)) => bare_meets_plain(a, f, (g, &q), (exact, reach), sink)?,
+            (Read::Plain(p), Read::Bare) => bare_meets_plain(a, g, (f, &p), (exact, reach), sink)?,
+            (Read::Bare, _) | (_, Read::Bare) => other_faces_meet(a, f, g, exact, reach),
+            (Read::Plain(p), Read::Plain(q)) => match planar::look(a, (f, &p), (g, &q), sink)? {
+                Look::Found(found) => found,
+                Look::Left(left) => {
                     let slots = keep(&mut kept, a, (reads, exact), sink)?;
-                    let (first, second) = (pieces(slots, f), pieces(slots, g));
-                    if first.is_empty() || second.is_empty() {
-                        other_faces_meet(a, f, g, exact, reach)
-                    } else {
-                        planar::slots_meet(a, first, second, sink)?
-                    }
+                    planar::finish(left, pieces(slots, f), pieces(slots, g), sink)?
                 }
-            };
-            report(sink, found, Entity::Face(f), Entity::Face(g));
+            },
+            _ => {
+                let slots = keep(&mut kept, a, (reads, exact), sink)?;
+                let (first, second) = (pieces(slots, f), pieces(slots, g));
+                if first.is_empty() || second.is_empty() {
+                    other_faces_meet(a, f, g, exact, reach)
+                } else {
+                    planar::slots_meet(a, first, second, sink)?
+                }
+            }
+        };
+        report(sink, found, Entity::Face(f), Entity::Face(g));
+        Ok(())
+    };
+    walk(a, reads, faces, sink, &mut pair)
+}
+
+/// Tests each pair of `faces` faces with `pair`, in row order: every pair, or on a body of many
+/// faces, all plain, the pairs whose stored boxes meet ([`near`]). The pairs left out are the ones
+/// [`planar::look`] would find apart first, so nothing they would report is lost, and the faults
+/// come in the same order.
+fn walk(
+    a: &Arenas,
+    reads: &[Read],
+    faces: u32,
+    sink: &mut Sink<'_, '_>,
+    pair: &mut impl FnMut(Ix<Face>, Ix<Face>, &mut Sink<'_, '_>) -> Result<(), Stopped>,
+) -> Result<(), Stopped> {
+    let Some(near) = near(a, reads, faces, sink)? else {
+        for (i, f) in rows::<Face>(faces).enumerate() {
+            for g in rows::<Face>(faces).skip(i).skip(1) {
+                pair(f, g, sink)?;
+            }
+        }
+        return Ok(());
+    };
+    for (f, g) in near {
+        let row = |key: u64| u32::try_from(key).ok().and_then(Ix::new);
+        if let (Some(f), Some(g)) = (row(f), row(g)) {
+            pair(f, g, sink)?;
         }
     }
     Ok(())
+}
+
+/// The fewest faces a body has for [`near`] to find its pairs by box tree; a body of fewer walks
+/// every pair. Below it, walking every pair costs about what building the tree and walking it
+/// does: 256 faces make 32,640 pairs.
+const TREE_FROM: usize = 256;
+
+/// The logical size of a box tree entry: its key and its two corners.
+const ENTRY_BYTES: u64 = 56;
+
+/// The logical size of a pair the tree gives: two keys.
+const PAIR_BYTES: u64 = 16;
+
+/// The pairs of a body of at least [`TREE_FROM`] faces, every one plain ([`Read::Plain`]): their
+/// stored boxes put in `geom-bvh`'s box tree, and the pairs whose boxes meet read from it, as
+/// (smaller row, larger row), ascending. `None` for any other body, whose pairs are all walked.
+///
+/// Why the pairs left out are apart. Group 2 has held each face's vertices to its stored box, and
+/// a plain face is the polygon of its grid corners, so it lies in its box: two whose boxes do not
+/// meet do not meet, and [`planar::look`] answers so before anything else. A body with any face
+/// that is not plain is walked whole: such a face's carrier is not held to its box. A site's ground
+/// is one body of this kind: thousands of triangles, each meeting a few neighbours (job 14.16).
+///
+/// Why the tree. Its pairs are exactly the pairs whose boxes meet, sorted, whatever its shape
+/// (`geom_bvh::query`), so the faults come in the order walking every pair gives. A tree that
+/// cannot be built or walked (the meter stopped it, memory was refused, or, as cannot happen, it
+/// refused its entries, whose keys are distinct rows and whose boxes are a body's) leaves every
+/// pair to be walked, which needs no more memory, and whose first charge stops a stopped meter.
+fn near(
+    a: &Arenas,
+    reads: &[Read],
+    faces: u32,
+    sink: &mut Sink<'_, '_>,
+) -> Result<Option<Vec<(u64, u64)>>, Stopped> {
+    let count = to_usize(faces);
+    if count < TREE_FROM {
+        return Ok(None);
+    }
+    let logical = u64::from(faces).saturating_mul(ENTRY_BYTES);
+    sink.meter().reserve(logical)?;
+    let mut entries: Vec<Entry<3>> = Vec::new();
+    if entries.try_reserve_exact(count).is_err() {
+        return Err(sink.out_of_memory());
+    }
+    for f in rows::<Face>(faces) {
+        let plain = matches!(reads.get(f.to_usize()), Some(Read::Plain(_)));
+        let Some(&bound) = a.faces.bound.get(f).filter(|_| plain) else {
+            return Ok(None);
+        };
+        entries.push(Entry {
+            key: u64::from(f.row()),
+            bbox: Aabb::from(bound),
+        });
+    }
+    let tree = BoxTree::build(&entries, &Exec::serial(), sink.meter());
+    let Ok(pairs) = tree.and_then(|tree| tree.pairs(sink.meter())) else {
+        return Ok(None);
+    };
+    let held = u64::try_from(pairs.len()).unwrap_or(u64::MAX);
+    sink.meter().reserve(held.saturating_mul(PAIR_BYTES))?;
+    Ok(Some(pairs))
 }
 
 /// How many faces' reads ([`Read`]) a check holds on the stack; a body of more reserves a list

@@ -1,0 +1,194 @@
+//! Group 3 on bodies of many faces: a body of at least 256 faces, every one plain, has its face
+//! pairs found by the box tree, and any other body has every pair walked (job 14.16, a site's
+//! ground solid). The answers are the same either way; only the work differs.
+//!
+//! The terrain's rows, as [`terrain`] builds them: the top points first, row by row (point
+//! `i·n + j` at `[i·STEP, j·STEP, height]`), then the outline's foot points; faces: two triangles a
+//! cell, cell `(i, j)` giving faces `2·(i·(n − 1) + j)` and the one after, then the bottom, then
+//! one upright quad under each outline edge.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    clippy::many_single_char_names,
+    reason = "test code: a failure should stop loudly; rows and corners named as in the builder"
+)]
+
+mod common;
+
+use common::{Rows, cylinder_into, ix, polyhedron};
+use geom_check::{Entity, Fault, FaultKind, Level, check};
+use geom_num::Exactness;
+use geom_run::{Budget, WorkMeter};
+use geom_topo::BodyKind;
+
+/// Grid steps between neighbouring survey points.
+const STEP: i64 = 1_000;
+
+/// The faults of a full check of `rows` as an exact solid, and the work it charged.
+fn run(rows: &Rows) -> (Vec<Fault>, u128) {
+    let mut meter = WorkMeter::new(Budget::UNLIMITED);
+    let report = check(
+        &rows.body(BodyKind::Solid),
+        Exactness::Exact,
+        Level::Full,
+        &mut meter,
+    );
+    (report.unwrap().faults().to_vec(), meter.used().work)
+}
+
+/// The outline of an `n` by `n` grid, counter-clockwise from above, as `(i, j)`.
+fn ring(n: usize) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    out.extend((0..n - 1).map(|i| (i, 0)));
+    out.extend((0..n - 1).map(|j| (n - 1, j)));
+    out.extend((1..n).rev().map(|i| (i, n - 1)));
+    out.extend((1..n).rev().map(|j| (0, j)));
+    out
+}
+
+/// A terrain solid on an `n` by `n` grid of points [`STEP`] apart, at `height(i, j)`: two
+/// triangles a cell, a flat bottom at 0 and an upright quad under each outline edge.
+fn terrain(n: usize, height: impl Fn(usize, usize) -> i64) -> Rows {
+    let at = |i: usize, j: usize| i * n + j;
+    let mut points: Vec<[i64; 3]> = Vec::new();
+    for i in 0..n {
+        for j in 0..n {
+            points.push([i as i64 * STEP, j as i64 * STEP, height(i, j)]);
+        }
+    }
+    let outline = ring(n);
+    let foot = |k: usize| (n * n + k) as u32;
+    for &(i, j) in &outline {
+        points.push([i as i64 * STEP, j as i64 * STEP, 0]);
+    }
+    let mut faces: Vec<Vec<u32>> = Vec::new();
+    for i in 0..n - 1 {
+        for j in 0..n - 1 {
+            let (a, b) = (at(i, j) as u32, at(i + 1, j) as u32);
+            let (c, d) = (at(i + 1, j + 1) as u32, at(i, j + 1) as u32);
+            faces.push(vec![a, b, c]);
+            faces.push(vec![a, c, d]);
+        }
+    }
+    faces.push((0..outline.len()).rev().map(foot).collect());
+    for k in 0..outline.len() {
+        let next = (k + 1) % outline.len();
+        let (p, q) = (outline[k], outline[next]);
+        faces.push(vec![
+            foot(k),
+            foot(next),
+            at(q.0, q.1) as u32,
+            at(p.0, p.1) as u32,
+        ]);
+    }
+    let faces: Vec<&[u32]> = faces.iter().map(Vec::as_slice).collect();
+    polyhedron(&points, &faces)
+}
+
+/// A rolling ground, 1,000 to 1,500 steps up.
+fn rolling(i: usize, j: usize) -> i64 {
+    1_000 + ((i * 7 + j * 13) % 11) as i64 * 50
+}
+
+/// A prism on a convex polygon of `k` corners, on the parabola `y = x²` (in hundreds of steps) and
+/// closed by the chord back to its first: `k + 2` plain faces.
+fn prism(k: usize) -> Rows {
+    let mut points = Vec::new();
+    for z in [0, 50_000] {
+        for t in 0..k as i64 {
+            points.push([t * 1_000, t * t * 100, z]);
+        }
+    }
+    let mut faces: Vec<Vec<u32>> = vec![
+        (0..k as u32).rev().collect(),
+        (k as u32..2 * k as u32).collect(),
+    ];
+    for t in 0..k {
+        let next = (t + 1) % k;
+        faces.push(vec![
+            t as u32,
+            next as u32,
+            (k + next) as u32,
+            (k + t) as u32,
+        ]);
+    }
+    let faces: Vec<&[u32]> = faces.iter().map(Vec::as_slice).collect();
+    polyhedron(&points, &faces)
+}
+
+#[test]
+fn a_terrain_costs_in_step_with_its_faces_not_their_pairs() {
+    // 97 faces, every pair walked (4,656 pairs), against 1,921 found by the tree: walking all of
+    // the larger one's 1,844,160 pairs would cost several times as much a face.
+    let (small, large) = (terrain(7, rolling), terrain(31, rolling));
+    let ((small_faults, small_work), (large_faults, large_work)) = (run(&small), run(&large));
+    assert_eq!((small_faults, large_faults), (vec![], vec![]));
+    let (few, many) = (small.faces.len() as u128, large.faces.len() as u128);
+    assert!(
+        large_work * few < 2 * small_work * many,
+        "{small_work} for {few} faces, {large_work} for {many}"
+    );
+}
+
+#[test]
+fn a_body_with_a_face_that_is_not_plain_walks_every_pair() {
+    let plain = terrain(13, rolling);
+    let mut mixed = terrain(13, rolling);
+    cylinder_into(&mut mixed);
+    let ((_, alone), (faults, work)) = (run(&plain), run(&mixed));
+    let faces = mixed.faces.len() as u128;
+    // A unit for each of its pairs, beyond the terrain's own work, give or take the terrain's own
+    // pairs, which are far fewer than half.
+    assert!(work > alone + faces * (faces - 1) / 4, "{alone} {work}");
+    // The cylinder's faces are the last three; the pairs a plane and a cylinder leave unsettled
+    // are reported against them.
+    let cylinder = (faces - 3) as u32;
+    assert!(faults.iter().any(|f| f.kind == FaultKind::PairUnchecked
+        && f.with.is_some_and(|w| w == Entity::Face(ix(cylinder)))));
+}
+
+#[test]
+fn a_point_below_the_bottom_crosses_it_from_each_of_its_triangles_in_row_order() {
+    let n = 13;
+    let rows = terrain(n, |i, j| {
+        if (i, j) == (6, 6) {
+            -500
+        } else {
+            rolling(i, j)
+        }
+    });
+    let (faults, _) = run(&rows);
+    let cell = |i: usize, j: usize| 2 * (i * (n - 1) + j) as u32;
+    let bottom = (2 * (n - 1) * (n - 1)) as u32;
+    // The triangles round point (6, 6), by row: both of cell (5, 5), the first of (5, 6), the
+    // second of (6, 5), and both of (6, 6).
+    let crossing = [
+        cell(5, 5),
+        cell(5, 5) + 1,
+        cell(5, 6),
+        cell(6, 5) + 1,
+        cell(6, 6),
+        cell(6, 6) + 1,
+    ];
+    let expected: Vec<Fault> = crossing
+        .iter()
+        .map(|&t| {
+            Fault::at(FaultKind::FacesCross, Entity::Face(ix(t))).with(Entity::Face(ix(bottom)))
+        })
+        .collect();
+    assert_eq!(faults, expected);
+}
+
+#[test]
+fn the_tree_starts_at_256_faces() {
+    // A prism of 256 faces costs less than one of 255: its pairs come from the tree.
+    let (walked, walked_work) = run(&prism(253));
+    let (treed, treed_work) = run(&prism(254));
+    assert_eq!((walked, treed), (vec![], vec![]));
+    assert!(treed_work < walked_work, "{treed_work} {walked_work}");
+}

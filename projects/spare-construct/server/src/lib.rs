@@ -25,4 +25,5 @@ pub mod settings;
 pub mod shapes;
 pub mod spots;
 pub mod store;
+pub mod survey;
 mod ws;
