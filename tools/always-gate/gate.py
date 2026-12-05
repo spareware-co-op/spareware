@@ -27,13 +27,21 @@ When it runs (see always-gate.yml):
   skipped; a head that already has a final status is skipped (an event judges it again when something changes), but
   for one thing: a head whose status is success while the rollup of its checks says failure or error is judged again
   and set to failure when the rules below say so, so a success that nothing re-reads (a forged or stale status)
-  does not stand. The grace time counts from the first workflow run on the commit (not the gate's own), or, with
-  none, from the pull request's last update. This replaces the `pull_request_target` judging that GitHub stopped
+  does not stand. A head whose status is pending while a workflow run of it is still going is skipped too: that
+  run's own finish judges it (nothing but its list of runs is read). The sweep makes one attempt to set a status
+  and never retries it: a retry after a wait would set a verdict older than the runs (a check that appeared or
+  ended during the wait), and a failure is final, so nothing would read it again; a head whose status could not
+  be set has no final status, so the next sweep judges it fresh (this run ends red and names the head). The grace
+  time counts from the first workflow run on the commit (not the gate's own), or, with none, from the pull
+  request's last update. This replaces the `pull_request_target` judging that GitHub stopped
   allowing on public repositories on 2 Dec 2026 (issue #1548): a pull request never starts the gate, so a pull
   request cannot change it.
 - Every day (`--audit`): fails when an open pull request into the base branch is past the grace time plus
   AUDIT_SLACK with no final status, which is what a sweep that has stopped working looks like (a pending status is
-  fine while a workflow really is still going or waiting for approval: the audit judges once more to see).
+  fine while a workflow really is still going or waiting for approval: the audit judges once more to see). It
+  also fails on a head whose status is failure when the rules, applied to the runs it reads, now say success (a
+  check was re-run and passed, and the judging that should have followed never came: a failure is final, so the
+  sweep does not read it again). The audit only reads, and shares the sweep's workflow and schedule.
 
 The verdict:
 - pending while any other workflow run on the commit has not finished (a run with no jobs yet, or one waiting for
@@ -89,8 +97,11 @@ Requests: the workflow's token may make 1000 requests an hour for the whole repo
 (a run finished well while others go on) to about 5, plus 1 to set the status and 1 to find the pull request;
 the count is printed ("Requests to GitHub"). A sweep is 1 request for its own run, 1 GraphQL query for each 50
 open pull requests (one point of GitHub's GraphQL allowance, which is not the 1000 requests), and for each head
-that is not final and past the grace time, or whose success the rollup doubts, about 4 more; a head that is final
-costs nothing, however many pull requests are open.
+that is not final and past the grace time, or whose success the rollup doubts, 4 to 10 more (its runs; one for
+every 100 of its check runs; its statuses; its runs again before it sets the status; the status), 1 when a run of it
+is going and its status is pending; a head that is final costs nothing, however many pull requests are open.
+One pull request that GitHub could not read (an error for it in the answer, or a last commit that is not its
+head) is named and skipped, and the others are judged.
 
 It changes no repository setting: making the status required is the owner's. A check re-run after its workflow
 finished judges again when that re-run finishes (an event). It sets no status on GitHub's merge queue commits and
@@ -101,7 +112,7 @@ older success: all reads of one judging share a budget of READ_BUDGET seconds (r
 the job's 15 minutes, which leaves room to set it. `error` blocks a merge like a failure, but it is not final: it
 says nothing about the checks, so the sweep judges the head again after the grace time and a good pull request does
 not stay red until a person acts. A sweep sets no status for a head it could not read (it would be a made-up
-verdict): it goes on with the others, names the head, and ends with exit 1, so its run is red.
+verdict) or could not set: it goes on with the others, names the head, and ends with exit 1, so its run is red.
 
 Depends on: Python 3.11 or newer (the standard library only) and `gh` with a token that may read actions, checks
 and pull requests and write commit statuses (the job's own token). Tests: tools/always-gate/tests/test_gate.py.
@@ -376,11 +387,51 @@ GQL_PULLS = """query($owner: String!, $name: String!, $base: String!, $after: St
 }""".replace("@CONTEXT@", CONTEXT)
 
 
-def fetch_pulls(repo: str, base: str, gh: Gh = run_gh) -> list[Pull]:
+def _named(node: object, index: int) -> str:
+    """How a pull request of an answer is named in a message, with what the answer gives of it."""
+    number = node.get("number") if isinstance(node, dict) else None
+    head = node.get("headRefOid") if isinstance(node, dict) else None
+    parts = [f"#{number}" if number is not None else f"pull request {index + 1} of a page"]
+    if isinstance(head, str):
+        parts.append(head[:7])
+    return one_line(" ".join(parts))
+
+
+def _pull_of(node: dict, base: str) -> Pull | None:
+    """One pull request of the answer; None when it is not one the query asked for (not trusted: checked here)."""
+    if node["state"] != "OPEN" or node["baseRefName"] != base:
+        return None
+    commit = node["commits"]["nodes"][0]["commit"]
+    if commit["oid"] != node["headRefOid"]:
+        raise GateError(f"the last commit is not the head ({one_line(commit['oid'][:7])} and {one_line(node['headRefOid'][:7])})")
+    posted = ((commit["status"] or {}).get("context") or {}).get("state")
+    rollup = (commit["statusCheckRollup"] or {}).get("state")
+    return Pull(int(node["number"]), node["headRefOid"], node["updatedAt"], posted.lower() if posted else None, rollup.lower() if rollup else None)
+
+
+def _errors_by_pull(doc: dict) -> dict[int, str]:
+    """The errors of an answer, by the place in the page of the pull request each is about (GraphQL gives an error its
+    `path`: repository, pullRequests, nodes, the index, ...). An error that is not about one pull request is an error
+    of the whole answer: GateError."""
+    found: dict[int, str] = {}
+    for error in doc.get("errors") or []:
+        path = error.get("path") if isinstance(error, dict) else None
+        if isinstance(path, list) and path[:3] == ["repository", "pullRequests", "nodes"] and len(path) > 3 and isinstance(path[3], int):
+            found.setdefault(path[3], str(error.get("message"))[:120])  # one_line() is applied where it is named
+        else:
+            raise GateError(f"GitHub answered the pull request query with errors: {one_line(json.dumps(doc['errors']))[:200]}")
+    return found
+
+
+def fetch_pulls(repo: str, base: str, gh: Gh = run_gh) -> tuple[list[Pull], list[str]]:
     """Every open pull request into `base` in one GraphQL query for each 50 (the cursor of one page starts the next): the
-    head commit, the state of the gate's own status on it and the state of the commit's checks and statuses together."""
+    head commit, the state of the gate's own status on it and the state of the commit's checks and statuses together.
+    Returns them and the problems: a pull request the answer has an error for, or lacks a field of, or whose last
+    commit is not its head, is named there and left out, and the others are kept. An answer that is wrong as a whole
+    (an error that is not about one pull request, no data) is a GateError."""
     owner, _, name = repo.partition("/")
     pulls: list[Pull] = []
+    problems: list[str] = []
     after = ""
     for _ in range(MAX_PULL_PAGES):
         args = ["api", "graphql", "-f", f"query={GQL_PULLS}", "-f", f"owner={owner}", "-f", f"name={name}", "-f", f"base={base}"]
@@ -388,20 +439,23 @@ def fetch_pulls(repo: str, base: str, gh: Gh = run_gh) -> list[Pull]:
             args += ["-f", f"after={after}"]
         try:
             doc = json.loads(gh(args))
-            if doc.get("errors"):
-                raise GateError(f"GitHub answered the pull request query with errors: {one_line(json.dumps(doc['errors'])[:200])}")
+            bad = _errors_by_pull(doc)
             page = doc["data"]["repository"]["pullRequests"]
-            for node in page["nodes"]:
-                if node["state"] != "OPEN" or node["baseRefName"] != base:  # the query asks for these only: not trusted
+            for index, node in enumerate(page["nodes"]):
+                try:
+                    if index in bad:
+                        raise GateError(f"GitHub could not read it: {bad[index]}")
+                    pull = _pull_of(node, base)
+                except GateError as error:
+                    problems.append(f"{_named(node, index)}: {one_line(error)}")
                     continue
-                commit = node["commits"]["nodes"][0]["commit"]
-                if commit["oid"] != node["headRefOid"]:
-                    raise GateError(f"#{int(node['number'])}: the last commit is not the head ({one_line(commit['oid'][:7])} and {one_line(node['headRefOid'][:7])})")
-                posted = ((commit["status"] or {}).get("context") or {}).get("state")
-                rollup = (commit["statusCheckRollup"] or {}).get("state")
-                pulls.append(Pull(int(node["number"]), node["headRefOid"], node["updatedAt"], posted.lower() if posted else None, rollup.lower() if rollup else None))
+                except (ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
+                    problems.append(f"{_named(node, index)}: its answer lacks a field: {one_line(repr(error))}")
+                    continue
+                if pull is not None:
+                    pulls.append(pull)
             if not page["pageInfo"]["hasNextPage"]:
-                return pulls
+                return pulls, problems
             after = page["pageInfo"]["endCursor"]
         except (ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
             raise GateError(f"an answer from GitHub lacks a field: {one_line(repr(error))}") from error
@@ -684,7 +738,13 @@ def _judge_final(
     # it with an older verdict, the next sweep looks again. Every field of a run counts (a re-run keeps its id).
     if _others(read(lambda: fetch_runs(repo, pull.head, gh)), own) != _others(runs, own):
         return f"{where}: a workflow run changed while it was judged, left to the next judging"
-    read(lambda: post_status(repo, pull.head, verdict.state, describe(verdict), url, gh))
+    # One attempt, not `read`: a retry after a wait would set a verdict older than the runs (a check that appears or ends
+    # during the wait) and a failure is final, so nothing would read it again. A head whose status could not be set has
+    # no final status: the next sweep judges it fresh, and this run ends red and names it.
+    try:
+        post_status(repo, pull.head, verdict.state, describe(verdict), url, gh)
+    except GateError as error:
+        raise GateError(f"the status could not be set and is not tried again, the next sweep judges the head again: {one_line(error)}") from error
     return f"{where}: set {verdict.state} (it was {pull.posted or 'not set'}): {describe(verdict)}"
 
 
@@ -703,6 +763,8 @@ def sweep_head(
     left = grace - (now - grace_started(runs, own, pull))
     if left > 0:
         return f"{where}: within the grace time ({left:.0f} s left), skipped"
+    if pull.posted == "pending" and any(r.status != "completed" for r in _others(runs, own)):
+        return f"{where}: pending, and a workflow run of it is going: its own finish judges it, its checks are not read"
     return _judge_final(repo, pull, own, required, runs, now=now, grace=grace, url=url, gh=gh, read=read)
 
 
@@ -712,8 +774,8 @@ def sweep(
     """Judge every open pull request into `base` that is past the grace time and not yet final. Returns what was done
     for each and the problems (a head that could not be read does not stop the others)."""
     lines: list[str] = []
-    problems: list[str] = []
-    for pull in read(lambda: fetch_pulls(repo, base, gh)):
+    pulls, problems = read(lambda: fetch_pulls(repo, base, gh))
+    for pull in pulls:
         try:
             lines.append(sweep_head(repo, pull, own, required, now=now, grace=grace, url=url, gh=gh, read=read))
         except BudgetSpent as error:
@@ -728,16 +790,24 @@ def sweep(
 
 def audit_head(repo: str, pull: Pull, own: Own, required: list[Required], *, now: float, grace: float, gh: Gh, read: Callable) -> tuple[str, bool]:
     """Whether the late judging has run for the head of one open pull request: (a line, ok). A head has had it when it
-    has a final status, or is still young (grace time plus AUDIT_SLACK), or is pending and a judging now says pending
-    too (a workflow really is still going or waiting for approval)."""
+    has a success, or is still young (grace time plus AUDIT_SLACK), or is pending and a judging now says pending too
+    (a workflow really is still going or waiting for approval), or has a failure that a judging now agrees with (a
+    failure is final: a check re-run since that passed would never be read by a sweep). Only reads."""
     where = _where(pull)
     posted = pull.posted
-    if posted in FINAL:
+    if posted in FINAL and posted != "failure":
         return f"{where}: {posted}", True
     runs = read(lambda: fetch_runs(repo, pull.head, gh))
     waited = now - grace_started(runs, own, pull)
     if waited < grace + AUDIT_SLACK:
         return f"{where}: young ({waited:.0f} s), not due", True
+    if posted == "failure":
+        # A failure is final: no sweep reads it again. A check that was re-run and passed, whose judging never came (an
+        # incident at GitHub), leaves the head red with everything green: only this read can say so.
+        verdict = read(lambda: evaluate(repo, pull.head, own, required, conclusion="", grace=grace, grace_over=True, now=now, gh=gh, runs=runs))
+        if verdict.state == "success":
+            return f"{where}: failure, but a judging now says success ({verdict.passed} passed): the judging after a re-run has not run", False
+        return f"{where}: failure", True
     if posted is None:
         return f"{where}: no status `{CONTEXT}` {waited / 60:.0f} minutes after its first workflow run (or its last update): the late judging has not run", False
     verdict = read(lambda: evaluate(repo, pull.head, own, required, conclusion="", grace=grace, grace_over=True, now=now, gh=gh, runs=runs))
@@ -749,8 +819,8 @@ def audit_head(repo: str, pull: Pull, own: Own, required: list[Required], *, now
 def audit(repo: str, base: str, own: Own, required: list[Required], *, now: float, grace: float, gh: Gh, read: Callable) -> tuple[list[str], list[str]]:
     """Check every open pull request into `base` (see audit_head). Returns a line for each and the problems."""
     lines: list[str] = []
-    problems: list[str] = []
-    for pull in read(lambda: fetch_pulls(repo, base, gh)):
+    pulls, problems = read(lambda: fetch_pulls(repo, base, gh))
+    for pull in pulls:
         try:
             line, ok = audit_head(repo, pull, own, required, now=now, grace=grace, gh=gh, read=read)
         except BudgetSpent as error:

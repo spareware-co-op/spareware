@@ -497,6 +497,34 @@ def pr_row(number: int = 7, state: str = "open", base: str = "main", head: str =
     return {"number": number, "state": state, "base": base, "head": head, "updated": updated, "rollup": rollup}
 
 
+NODE = ["repository", "pullRequests", "nodes"]
+
+
+def node_error(index: int, message: str = "Something went wrong while executing your query") -> dict:
+    """The error GitHub gives for the rollup of the pull request at `index` of a page (it leaves the field null)."""
+    return {"type": "INTERNAL", "path": [*NODE, index, "commits", "nodes", 0, "commit", "statusCheckRollup"], "message": message}
+
+
+def changed_answer(gh, change, only_call: int | None = None):
+    """A `gh` that gives what `gh` gives, with the answer to a pull request query changed by `change(doc)` (a GraphQL
+    document); `only_call` counts the queries from 1 and changes that one only. The `gh` it wraps is its `.base`."""
+    queries = [0]
+
+    def wrapped(args: list[str]) -> str:
+        out = gh(args)
+        if args[1] != "graphql":
+            return out
+        queries[0] += 1
+        if only_call is not None and queries[0] != only_call:
+            return out
+        doc = json.loads(out)
+        change(doc)
+        return json.dumps(doc)
+
+    wrapped.base = gh  # type: ignore[attr-defined]
+    return wrapped
+
+
 class Evaluate(unittest.TestCase):
     NEED = [Required("Kernel", "Kernel checks pass")]
 
@@ -879,7 +907,46 @@ class Sweep(GateCase):
         code, text = self.go(base, now=self.PAST)
         self.assertEqual(code, 0, text)
         self.assertEqual(base.posts, [])
+        self.assertIn("its own finish judges it", text)
+
+    def test_a_pending_head_with_a_run_going_reads_its_runs_and_nothing_else(self) -> None:
+        # Its checks cost one request for each 100 and the head may stay pending for hours: the run that is going judges it
+        # when it ends, so the sweep only looks at the list of runs (and does not read the checks or the statuses).
+        for status in ("in_progress", "queued", "waiting"):
+            quality = run(201, "Kernel quality", 3, status, None, created=T0)
+            gh = self.passing(pulls=[pr_row()], statuses=[Status(GATE_JOB, "pending")])
+            gh.runs.append(quality)
+            code, text = self.go(gh, now=self.PAST)
+            self.assertEqual(code, 0, text)
+            self.assertEqual(gh.posts, [], status)
+            self.assertEqual(len(gh.paths()), 3, status)  # its own run, the query, the runs of the head
+            self.assertNotIn("/check-runs", " ".join(gh.paths()))
+            self.assertNotIn("/status?", " ".join(gh.paths()))
+        # Only a pending head, and only a run that is going: no status or an error is judged, and a pending head whose
+        # one other run is over (waiting for approval) is judged too.
+        for posted in (None, "error"):
+            gh = self.passing(pulls=[pr_row()], statuses=[Status(GATE_JOB, posted)] if posted else [])
+            gh.runs.append(run(201, "Kernel quality", 3, "in_progress", None, created=T0))
+            gh.checks.append(check(2010, "Plan", gh.runs[-1], "in_progress"))
+            self.go(gh, now=self.PAST)
+            self.assertEqual([p["state"] for p in gh.posts], ["pending"], posted)
+        gh = self.passing(pulls=[pr_row()], statuses=[Status(GATE_JOB, "pending")])
+        gh.runs.append(run(201, "Kernel quality", 3, "completed", "action_required", created=T0))
+        code, text = self.go(gh, now=self.PAST)
+        self.assertEqual(gh.posts, [])
         self.assertIn("still pending", text)
+        self.assertIn("/check-runs", " ".join(gh.paths()))
+
+    def test_a_pending_head_whose_run_has_ended_is_judged_at_the_next_sweep(self) -> None:
+        quality = run(201, "Kernel quality", 3, "in_progress", None, created=T0)
+        gh = self.passing(pulls=[pr_row()], statuses=[Status(GATE_JOB, "pending")])
+        gh.runs.append(quality)
+        self.go(gh, now=self.PAST)
+        self.assertEqual(gh.posts, [])
+        gh.runs[-1] = replace(quality, status="completed", conclusion="success")
+        gh.checks.append(check(2010, "Plan", gh.runs[-1]))
+        self.go(gh, now=self.PAST + 600)
+        self.assertEqual([p["state"] for p in gh.posts], ["success"])
 
     def test_a_head_with_no_status_and_a_workflow_still_going_is_set_pending(self) -> None:
         quality = run(201, "Kernel quality", 3, "in_progress", None, created=T0)
@@ -925,6 +992,34 @@ class Sweep(GateCase):
         self.assertEqual(code, 0, text)
         self.assertEqual(base.posts, [])
         self.assertIn("left to the next judging", text)
+
+    def test_a_status_that_could_not_be_set_is_not_set_again_and_the_next_sweep_judges_the_head_fresh(self) -> None:
+        # Kernel is missing: the verdict is failure, which is final and which no sweep would read again. The post gets a 502,
+        # and while a retry would wait, Kernel appears and passes. The verdict is not tried again; the head has no final
+        # status, so the next sweep judges it fresh.
+        base = self.site_only(pulls=[pr_row()])
+        attempts: list[list[str]] = []
+
+        def gh(args: list[str]) -> str:
+            if any("/statuses/" in a for a in args):
+                attempts.append(args)
+                if len(attempts) == 1:
+                    kernel = run(200, "Kernel", 2, created=T0)
+                    base.runs = base.runs + [kernel]
+                    base.checks = base.checks + [check(2000, "Kernel checks pass", kernel)]
+                    raise GateError("502 Bad Gateway")
+            return base(args)
+
+        code, text = self.go(gh, now=self.PAST)
+        self.assertEqual(code, 1, text)  # red, and it names the head
+        self.assertIn("::error::#7 abc", text)
+        self.assertIn("not tried again", text)
+        self.assertEqual(len(attempts), 1, "a retry would set a verdict older than the runs")
+        self.assertEqual(base.posts, [])
+        code, text = self.go(gh, now=self.PAST + 600)
+        self.assertEqual(code, 0, text)
+        self.assertEqual([(p["sha"], p["state"]) for p in base.posts], [("abc", "success")])  # the fresh verdict
+        self.assertEqual(len(attempts), 2)
 
     def test_one_head_that_cannot_be_read_does_not_stop_the_others(self) -> None:
         base = self.passing(pulls=[pr_row(7, head="abc"), pr_row(8, head="def")], statuses=[Status(GATE_JOB, "pending")])
@@ -1022,7 +1117,7 @@ class Sweep(GateCase):
         self.assertEqual(gh.posts, [])  # within the grace time it waits like any other head
 
     def test_a_success_that_its_checks_contradict_is_set_to_failure(self) -> None:
-        # A success that nothing re-reads (forged, or stale) while a required check failed. Not held to the grace time.
+        # A success that nothing re-reads (forged, or stale) while a required check failed.
         kernel = run(200, "Kernel", 2, conclusion="failure", created=T0)
         gh = FakeGh(pulls=[pr_row(rollup="failure")], runs=[kernel], checks=[check(2000, "Kernel checks pass", kernel, conclusion="failure")], statuses=[Status(GATE_JOB, "success")])
         code, text = self.go(gh, now=T0_EPOCH + 60)
@@ -1033,6 +1128,18 @@ class Sweep(GateCase):
         gh = FakeGh(pulls=[pr_row(rollup="error")], runs=[kernel], checks=[check(2000, "Kernel checks pass", kernel, conclusion="failure")], statuses=[Status(GATE_JOB, "success")])
         self.go(gh, now=T0_EPOCH + 60)
         self.assertEqual([p["state"] for p in gh.posts], ["failure"])
+
+    def test_a_doubted_success_is_not_held_to_the_grace_time(self) -> None:
+        # Nothing here fails but a required check that is missing, and the head is inside the grace time: a new head would
+        # wait (pending), a success the rollup doubts is set to failure at once (it is judged as final, not waited for).
+        gh = self.site_only(pulls=[pr_row(rollup="failure")], statuses=[Status(GATE_JOB, "success")])
+        code, text = self.go(gh, now=T0_EPOCH + 60)
+        self.assertEqual(code, 0, text)
+        self.assertEqual([p["state"] for p in gh.posts], ["failure"])
+        self.assertIn("Kernel: Kernel checks pass", gh.posts[0]["description"])
+        gh = self.site_only(pulls=[pr_row(rollup=None)], statuses=[Status(GATE_JOB, "pending")])
+        self.go(gh, now=T0_EPOCH + 60)
+        self.assertEqual(gh.posts, [])  # and a head that is only waiting for its first judging is skipped, as ever
 
     def test_a_success_that_its_checks_do_not_contradict_is_not_read_again(self) -> None:
         for rollup in ("success", "pending", "expected", None):
@@ -1086,6 +1193,31 @@ class Sweep(GateCase):
             self.assertFalse([path for path in gh.paths() if settled in path], settled)
         self.assertEqual(sum(1 for path in gh.paths() if path == "graphql"), 2)
 
+    def test_a_pull_request_the_answer_is_wrong_about_is_named_and_the_others_are_judged(self) -> None:
+        # An error for one pull request's rollup (GitHub leaves it null, which would read as "nothing ran"), a last commit that
+        # is not the head, a field that is missing: each is that pull request's problem; the sweep is red and judges the rest.
+        def change(doc: dict) -> None:
+            nodes = doc["data"]["repository"]["pullRequests"]["nodes"]
+            doc["errors"] = [node_error(0)]
+            nodes[0]["commits"]["nodes"][0]["commit"]["statusCheckRollup"] = None
+            nodes[2]["commits"]["nodes"][0]["commit"]["oid"] = "zzzzzzz"
+            del nodes[3]["updatedAt"]
+
+        rows = [pr_row(7, head="abc"), pr_row(8, head="def"), pr_row(9, head="ghi"), pr_row(10, head="jkl")]
+        base = self.site_only(pulls=rows)
+        code, text = self.go(changed_answer(base, change), now=self.PAST)
+        self.assertEqual(code, 1, text)
+        for named in ("::error::#7 abc", "::error::#9 ghi", "::error::#10 jkl"):
+            self.assertIn(named, text)
+        self.assertEqual([(p["sha"], p["state"]) for p in base.posts], [("def", "failure")])
+        self.assertNotIn("::error::#8", text)
+
+    def test_an_answer_that_is_wrong_as_a_whole_still_ends_the_sweep(self) -> None:
+        base = self.site_only(pulls=[pr_row()])
+        code, text = self.go(changed_answer(base, lambda doc: doc.update(errors=[{"message": "Something went wrong"}])), now=self.PAST)
+        self.assertEqual(code, 1, text)
+        self.assertEqual(base.posts, [])
+
     def test_the_summary_lists_what_was_done(self) -> None:
         gh = self.site_only(pulls=[pr_row()])
         path = Path(self.tmp.name) / "summary.md"
@@ -1109,7 +1241,8 @@ class Pulls(unittest.TestCase):
 
     def test_a_recorded_answer_is_read(self) -> None:
         gh = FakeGh(graphql=RECORDED_PULLS)
-        pulls = gate.fetch_pulls("spareware-co-op/spareware", "main", gh)
+        pulls, problems = gate.fetch_pulls("spareware-co-op/spareware", "main", gh)
+        self.assertEqual(problems, [])
         self.assertEqual(
             [(p.number, p.posted, p.rollup) for p in pulls],
             [(463, None, "failure"), (465, None, None), (723, None, "success"), (1497, "failure", "failure"), (1540, "pending", "pending"), (1549, "success", "success"), (1553, "success", "success")],
@@ -1136,26 +1269,60 @@ class Pulls(unittest.TestCase):
 
     def test_the_pages_of_a_long_list_are_all_read(self) -> None:
         gh = FakeGh(pulls=[pr_row(n, head=f"h{n}", rollup="success") for n in range(1, 8)], page_size=3)
-        self.assertEqual([p.number for p in gate.fetch_pulls("o/r", "main", gh)], [1, 2, 3, 4, 5, 6, 7])
+        self.assertEqual([p.number for p in gate.fetch_pulls("o/r", "main", gh)[0]], [1, 2, 3, 4, 5, 6, 7])
         self.assertEqual(len(gh.calls), 3)
 
     def test_what_the_query_did_not_ask_for_is_dropped(self) -> None:
         rows = [pr_row(1, head="h1"), pr_row(2, state="closed", head="h2"), pr_row(3, base="other", head="h3")]
-        self.assertEqual([p.number for p in gate.fetch_pulls("o/r", "main", FakeGh(pulls=rows))], [1])
+        pulls, problems = gate.fetch_pulls("o/r", "main", FakeGh(pulls=rows))
+        self.assertEqual(([p.number for p in pulls], problems), ([1], []))
 
-    def test_an_answer_with_errors_or_a_missing_field_or_a_wrong_commit_is_an_error_not_a_pass(self) -> None:
+    def test_an_answer_that_is_wrong_as_a_whole_is_an_error_not_a_pass(self) -> None:
         good = json.loads(FakeGh(pulls=[pr_row(1, head="h1", rollup="success")])(["api", "graphql"]))
         cases = {
             "errors": {**good, "errors": [{"message": "Something went wrong"}]},
+            "an error of no pull request": {**good, "errors": [{"message": "x", "path": ["repository", "pullRequests", "pageInfo"]}]},
+            "an error of the list": {**good, "errors": [{"message": "x", "path": [*NODE, "first"]}]},
+            "an error of another list": {**good, "errors": [{"message": "x", "path": ["repository", "issues", "nodes", 0, "title"]}]},
+            "one error of one pull request and one of none": {**good, "errors": [node_error(0), {"message": "rate limit"}]},
             "no data": {"errors": None},
-            "no state": {"data": {"repository": {"pullRequests": {"pageInfo": {"hasNextPage": False, "endCursor": "x"}, "nodes": [{"number": 1}]}}}},
-            "wrong commit": json.loads(json.dumps(good).replace('"oid": "h1"', '"oid": "h9"')),
+            "no page": {"data": {"repository": None}},
+            "not a document": [],
         }
         for what, doc in cases.items():
             with self.assertRaises(GateError, msg=what):
                 gate.fetch_pulls("o/r", "main", lambda args, doc=doc: json.dumps(doc))
         with self.assertRaises(GateError):
             gate.fetch_pulls("o/r", "main", lambda args: "not json")
+
+    def test_a_pull_request_the_answer_is_wrong_about_is_left_out_and_named_and_the_others_are_kept(self) -> None:
+        def change(doc: dict) -> None:
+            nodes = doc["data"]["repository"]["pullRequests"]["nodes"]
+            doc["errors"] = [node_error(0, "boom\n::error::made up")]
+            nodes[0]["commits"]["nodes"][0]["commit"]["statusCheckRollup"] = None
+            nodes[1]["commits"]["nodes"][0]["commit"]["oid"] = "h9"
+            nodes[1]["headRefOid"] = "h" + chr(10) + "::error::made up"
+            del nodes[2]["updatedAt"]
+            nodes[3]["commits"]["nodes"] = []
+
+        gh = FakeGh(pulls=[pr_row(n, head=f"h{n}", rollup="success") for n in (1, 2, 3, 4, 5)])
+        pulls, problems = gate.fetch_pulls("o/r", "main", changed_answer(gh, change))
+        self.assertEqual([p.number for p in pulls], [5])
+        self.assertEqual(len(problems), 4, problems)
+        self.assertEqual(problems[0], "#1 h1: GitHub could not read it: boom ::error::made up")
+        self.assertEqual(problems[1], "#2 h ::err: the last commit is not the head (h9 and h ::err)")  # one line, whatever the answer holds
+        self.assertTrue(problems[2].startswith("#3 h3: its answer lacks a field: KeyError('updatedAt')"), problems[2])
+        self.assertTrue(problems[3].startswith("#4 h4: its answer lacks a field: IndexError"), problems[3])
+        self.assertFalse([p for p in problems if "\n" in p])
+
+    def test_the_place_of_an_error_is_its_place_in_its_own_page(self) -> None:
+        gh = FakeGh(pulls=[pr_row(n, head=f"h{n}", rollup="success") for n in (1, 2, 3, 4)], page_size=2)
+        pulls, problems = gate.fetch_pulls("o/r", "main", changed_answer(gh, lambda doc: doc.update(errors=[node_error(1)]), only_call=2))
+        self.assertEqual([p.number for p in pulls], [1, 2, 3])
+        self.assertEqual([p.split(":")[0] for p in problems], ["#4 h4"])
+        pulls, problems = gate.fetch_pulls("o/r", "main", changed_answer(gh, lambda doc: doc.update(errors=[node_error(1)])))  # in each page
+        self.assertEqual([p.number for p in pulls], [1, 3])
+        self.assertEqual([p.split(":")[0] for p in problems], ["#2 h2", "#4 h4"])
 
     def test_a_list_that_never_ends_is_an_error(self) -> None:
         endless = json.dumps({"data": {"repository": {"pullRequests": {"pageInfo": {"hasNextPage": True, "endCursor": "c"}, "nodes": []}}}})
@@ -1231,15 +1398,69 @@ class Audit(GateCase):
         base = self.site_only(pulls=[pr_row(7, head="abc"), pr_row(8, head="def")])
 
         def gh(args: list[str]) -> str:
-            if any("/abc/" in a for a in args):
+            if any("/abc/" in a or "head_sha=abc" in a for a in args):  # the audit's only read of a head is its list of runs
                 raise GateError("API rate limit exceeded")
             return base(args)
 
         code, text = self.go(gh, now=self.DUE)
         self.assertEqual(code, 1, text)
-        self.assertIn("::error::#7 abc", text)
+        self.assertIn("::error::#7 abc: could not be checked", text)  # not "no status": it could not be read
+        self.assertNotIn("no status `All checks pass` 0 minutes", text)
         self.assertIn("#8 def", text)  # still looked at
         self.assertIn("::error::#8 def", text)  # and it has no status either
+
+    def test_a_failure_that_a_judging_now_says_is_a_success_fails_the_audit(self) -> None:
+        # A check was re-run and passed, but the judging that follows it never came: the failure is final, no sweep reads it.
+        gh = self.passing(pulls=[pr_row()], statuses=[Status(GATE_JOB, "failure")])
+        code, text = self.go(gh, now=self.DUE)
+        self.assertEqual(code, 1, text)
+        self.assertIn("::error::#7 abc: failure, but a judging now says success", text)
+        self.assertEqual(gh.posts, [])  # an audit only reads
+
+    def test_a_failure_that_a_judging_now_agrees_with_or_cannot_settle_is_fine(self) -> None:
+        for what, gh in {
+            "still failing": self.site_only(pulls=[pr_row()], statuses=[Status(GATE_JOB, "failure")]),  # the required workflow never ran
+        }.items():
+            code, text = self.go(gh, now=self.DUE)
+            self.assertEqual(code, 0, f"{what}: {text}")
+            self.assertIn("#7 abc: failure", text)
+        # A re-run that is going: the judging says pending, and its own finish judges it.
+        gh = self.passing(pulls=[pr_row()], statuses=[Status(GATE_JOB, "failure")])
+        gh.runs.append(run(201, "Kernel quality", 3, "in_progress", None, created=T0))
+        gh.checks.append(check(2010, "Plan", gh.runs[-1], "in_progress"))
+        code, text = self.go(gh, now=self.DUE)
+        self.assertEqual(code, 0, text)
+        # A failure that is still young is not read again (the event that set it may be judging the next change).
+        gh = self.passing(pulls=[pr_row()], statuses=[Status(GATE_JOB, "failure")])
+        code, text = self.go(gh, now=T0_EPOCH + gate.GRACE + gate.AUDIT_SLACK - 1)
+        self.assertEqual(code, 0, text)
+        self.assertNotIn("/check-runs", " ".join(gh.paths()))
+
+    def test_a_success_is_not_read_again_by_the_audit(self) -> None:
+        gh = self.passing(pulls=[pr_row()], statuses=[Status(GATE_JOB, "success")])
+        code, text = self.go(gh, now=self.DUE)
+        self.assertEqual(code, 0, text)
+        self.assertEqual(gh.paths(), ["repos/o/r/actions/runs/100", "graphql"])
+
+    def test_a_pull_request_the_answer_is_wrong_about_is_named_and_the_others_are_audited(self) -> None:
+        def change(doc: dict) -> None:
+            nodes = doc["data"]["repository"]["pullRequests"]["nodes"]
+            doc["errors"] = [node_error(0)]
+            nodes[0]["commits"]["nodes"][0]["commit"]["statusCheckRollup"] = None
+            nodes[2]["commits"]["nodes"][0]["commit"]["oid"] = "zzzzzzz"
+
+        base = self.site_only(pulls=[pr_row(7, head="abc", rollup="success"), pr_row(8, head="def"), pr_row(9, head="ghi")], statuses=[])
+        code, text = self.go(changed_answer(base, change), now=self.DUE)
+        self.assertEqual(code, 1, text)
+        self.assertIn("::error::#7 abc: GitHub could not read it", text)
+        self.assertIn("::error::#9 ghi: the last commit is not the head", text)
+        self.assertIn("::error::#8 def: no status", text)  # and the one that is fine was audited
+        self.assertEqual(base.posts, [])
+
+    def test_an_answer_that_is_wrong_as_a_whole_fails_the_audit(self) -> None:
+        base = self.site_only(pulls=[pr_row()])
+        code, text = self.go(changed_answer(base, lambda doc: doc.update(errors=[{"message": "Something went wrong"}])), now=self.DUE)
+        self.assertEqual(code, 1, text)
 
 
 class Reading(unittest.TestCase):

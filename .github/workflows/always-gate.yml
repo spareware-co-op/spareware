@@ -14,10 +14,14 @@ name: Gate - all checks
 #     lists the open pull requests (one GraphQL query for each 50, which also gives each head's status and the state
 #     of its checks) and judges, as final, each head that has no final status and is past the grace time (10 minutes
 #     from its first workflow run). A head within the grace time, or that already has a final status, is skipped,
-#     but a success that its checks contradict is judged again and set to failure. `error`, which the gate sets
-#     when it could not read the checks, is not final: the sweep judges that head again.
+#     but a success that its checks contradict is judged again and set to failure, and a pending head with a run
+#     going is left to that run's finish. `error`, which the gate sets when it could not read the checks, is not
+#     final: the sweep judges that head again. The sweep tries to set a status once: a retry would set a verdict
+#     older than the runs, so a head it could not set is judged again by the next sweep (and this run is red).
 # Once a day (`schedule`, the job `audit`) it also fails when an open pull request is past the grace time with no
-# final status: the sweep has stopped working. A failed run of this workflow on main is then the signal.
+# final status: the sweep has stopped working; or when a head's failure is one the rules now call a success (a
+# re-run passed and its judging never came: a failure is final, so no sweep reads it). A failed run of this
+# workflow on main is then the signal.
 # A workflow that takes an hour is judged again when it finishes; nothing polls; no job runs for more than a few
 # minutes. A closed pull request is not judged. Two pull requests on one commit share the status. The rules, and the
 # required list (tools/always-gate/required.json), are in tools/always-gate/gate.py.
