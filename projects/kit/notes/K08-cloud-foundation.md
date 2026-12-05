@@ -76,7 +76,7 @@ The first entry of a new directory creates its first administrator, and it is re
 
 Three things are deliberately outside the logs:
 
-- **Sign-in state** (`auth/`): sessions are secrets and expire. A log kept forever is the wrong home for them.
+- **Sign-in state** (`auth/`): sessions are secrets and expire, and an office server's password hashes are secrets that change (note [CON-A23-F2-P1-office-server](../../spare-construct/notes/CON-A23-F2-P1-office-server.md)). A log kept forever is the wrong home for them.
 - **Claims' expiry:** a claim ends by the clock, with no entry. Taking and releasing claims are entries.
 - **Derived shapes:** bodies, displays, built rows and the area index are rebuilt from the log, so they aren't in it. Deleting them loses nothing.
 - **Operator tools:** `backup`, `restore`, `digest`, `verify`, `regenerate` and `collect` run on the server with the database's own credentials. They are maintenance of the store, not a path for users; `restore` takes a store that holds nothing, or only what an earlier restore of the same backup put there, and finishes that restore; it refuses a store holding anything else. It never overwrites a key or file written beside it with other bytes, but it puts back what was taken away: a key written and deleted again beside it before its commit, and a key or file deleted from a finished restore's store, if nothing else changed, when it is run again ([backup.rs](../../spare-construct/server/src/backup.rs) says how).
