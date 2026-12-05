@@ -11,7 +11,7 @@
 
 use crate::model::{
     BuiltInType, Constraint, FORMAT_VERSION, Hosting, MaterialRef, Operation, Parameter,
-    ParameterValue, Plane, Recipe, Sketch, Step, Symbol, TypeTable, View, Visibility,
+    ParameterValue, Plane, Recipe, Sketch, Step, Symbol, TypeTable, View, Visibility, Void,
 };
 use construct_params::Holder;
 use construct_solver::{Side, Touch};
@@ -132,11 +132,14 @@ fn tree(recipe: &Recipe) -> Tree {
             Tree::List(recipe.symbols.iter().map(symbol).collect()),
         ),
         ("hosting", hosting(&recipe.hosting)),
-        (
-            "types",
-            Tree::List(recipe.types.iter().map(built_in_type).collect()),
-        ),
     ];
+    if !recipe.voids.is_empty() {
+        members.push(("voids", Tree::List(recipe.voids.iter().map(void).collect())));
+    }
+    members.push((
+        "types",
+        Tree::List(recipe.types.iter().map(built_in_type).collect()),
+    ));
     if let Some(table) = &recipe.type_table {
         members.push(("type_table", type_table(table)));
     }
@@ -428,6 +431,7 @@ fn hosting(h: &Hosting) -> Tree {
     match h {
         Hosting::Unhosted => Tree::Members(vec![("host", text("unhosted"))]),
         Hosting::Floor => Tree::Members(vec![("host", text("floor"))]),
+        Hosting::Ceiling => Tree::Members(vec![("host", text("ceiling"))]),
         Hosting::Face => Tree::Members(vec![("host", text("face"))]),
         Hosting::Wall { opening } => Tree::Members(vec![
             ("host", text("wall")),
@@ -440,6 +444,16 @@ fn hosting(h: &Hosting) -> Tree {
             ),
         ]),
     }
+}
+
+fn void(v: &Void) -> Tree {
+    Tree::Members(vec![
+        ("key", text(v.key.as_str())),
+        ("sketch", text(v.sketch.as_str())),
+        ("profile", keys(&v.profile)),
+        ("start", text(&v.start)),
+        ("end", text(&v.end)),
+    ])
 }
 
 fn built_in_type(t: &BuiltInType) -> Tree {

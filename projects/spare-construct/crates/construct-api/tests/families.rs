@@ -1354,6 +1354,59 @@ async fn the_document_lists_its_families_then_the_librarys() {
     assert!(all[2..].iter().all(|f| f.source.is_empty()));
 }
 
+/// A family that stands on a floor or hangs from a ceiling (job 14.17, piece A141) is loaded and
+/// listed with what it is hosted on, and placing one is refused in words, naming the host, until
+/// the piece that cuts its voids places it; nothing is written by the refusal.
+#[tokio::test]
+async fn a_family_on_a_floor_or_a_ceiling_is_listed_and_not_placed_yet() {
+    for (host, word, id, name) in [
+        (
+            construct_families::Hosting::Floor,
+            "floor",
+            "office.waste",
+            "Office waste",
+        ),
+        (
+            construct_families::Hosting::Ceiling,
+            "ceiling",
+            "office.downlight",
+            "Office downlight",
+        ),
+    ] {
+        let stack = Stack::new(Arc::new(Cutter)).await;
+        let text = window_text(|recipe| {
+            recipe.id = i(id);
+            name.clone_into(&mut recipe.name);
+            recipe.hosting = host;
+        });
+        stack
+            .edit("family.load", json!({ "recipe": text }))
+            .await
+            .unwrap();
+        let mut snapshot = stack.store.snapshot().await.unwrap();
+        let all =
+            construct_api::cloud::loading::read_families(&mut snapshot, &i("p"), &i(DOCUMENT))
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(all[0].id, id);
+        assert!(all[0].in_document);
+        assert_eq!(all[0].hosting, word);
+        let refused = stack
+            .edit(
+                "family.place",
+                json!({ "element": "F-1", "family": id, "type": "w1200x1200" }),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(
+            refused,
+            format!("{name} is hosted on a {word}, which is not placed yet.")
+        );
+        assert!(stack.record("F-1").await.is_none());
+    }
+}
+
 // Families that stand on a level, and casework and fixtures hung on a wall's face (job 14.9,
 // piece A90): the library's furniture, lighting, casework and plumbing, placed as the page places
 // them.

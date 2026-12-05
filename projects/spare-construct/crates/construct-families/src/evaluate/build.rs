@@ -256,7 +256,7 @@ fn seated<E: Engine>(
 
 /// A rectangle of an upright profile: from `u0` to `u1` along the sketch's first coordinate and
 /// from `v0` to `v1` up, in steps, as `[u0, u1, v0, v1]`.
-type Rectangle = [i64; 4];
+pub(super) type Rectangle = [i64; 4];
 
 /// The corner after corner `i` of a loop of `len` corners.
 fn after(i: usize, len: usize) -> Option<usize> {
@@ -264,7 +264,7 @@ fn after(i: usize, len: usize) -> Option<usize> {
 }
 
 /// Whether every edge of `ring` (its corners in loop order) runs along one of its two axes.
-fn square(ring: &[[i64; 2]]) -> bool {
+pub(super) fn square(ring: &[[i64; 2]]) -> bool {
     ring.iter().enumerate().all(|(i, a)| {
         after(i, ring.len())
             .and_then(|n| ring.get(n))
@@ -298,7 +298,7 @@ fn inside(rings: &[&[[i64; 2]]], [u2, v2]: [i128; 2]) -> bool {
 /// shares part of a side with one already taken (a neighbouring stretch, overlapping heights), so
 /// the union stays one solid and no cell touches the rest only along an edge; a cell none reaches
 /// comes after, least first. The same region always gives the same cells in the same order.
-fn cells(rings: &[&[[i64; 2]]]) -> Vec<Rectangle> {
+pub(super) fn cells(rings: &[&[[i64; 2]]]) -> Vec<Rectangle> {
     let breaks = |pick: usize| {
         let mut at: Vec<i64> = rings
             .iter()

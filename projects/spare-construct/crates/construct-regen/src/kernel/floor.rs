@@ -43,9 +43,30 @@
 //!   that an opening or a shaft would cut is refused by name instead (job 5.2: the cutters are
 //!   level outlines and the slope's layers and the edges' pieces are not, so a cut through them is
 //!   not built until it is built exactly; [`SHAPED_FLOOR_CUT`], the interim register's row).
+//! - Placed families (piece A146, job 14.17): each family on the floor's top face or its underside
+//!   (construct-regen's `Hosting::AtPoint`) cuts from the layers what its voids reach
+//!   (construct-families' `voids`, each an upright prism, turned as the family stands and put at
+//!   its point): a void through the whole thickness is a hole, one that ends inside it a recess
+//!   (a floor waste's sump, a recessed light's pocket). Each layer it reaches is cut by
+//!   [`Engine::subtract`] of its outline extruded from a grid step under the layer's bottom face
+//!   (or the void's own lower face where that is inside the layer) to a step over its top face (or
+//!   the void's upper face), so no face of a cutter lies on a face of the layer, before the lowest
+//!   layer's slab edges are united with it; a void that goes on under the floor's underside cuts
+//!   each slab edge whose plan it meets the same way, between the edge's foot and its top, before
+//!   the edge is united. A void that misses the floor's thickness cuts nothing. Its
+//!   outline is fitted first by construct-openings' `fit_in_floor`, one void at a time against
+//!   the floor's boundary and its openings and shafts, so it lies inside the floor and meets no
+//!   hole: each refusal names the family. A family's own voids, and two families' voids, may
+//!   meet. Their faces are named as a tool's, `tool(<key>).<void>.<n>.side.<i>` (`n` the prism of
+//!   the void, `i` the side) and `.bottom` or `.top` for its own lower or upper face where a cut
+//!   leaves it inside a layer or a slab edge (a void that ends on a layer's face leaves that
+//!   face, the layer's own). A
+//!   sloped or shape-edited floor with a family's void reaching it is refused by name, as an
+//!   opening through one is ([`SHAPED_FLOOR_CUT`]).
 //! - The body's bytes: what the engine was asked for each layer (its function, its material, its
 //!   outer loop and holes and the vector, in the engine's steps, and the lowest layer's slab
-//!   edges, each its extrusion or its loft), and the keys of what was cut.
+//!   edges, each its extrusion or its loft, and each family's recess or hole in a layer or an
+//!   edge: its outline, from where and how far it was extruded), and the keys of what was cut.
 //! - Displays: levels 0 and 1 the same mesh, its openings cut, the layers' meshes one
 //!   after another, in whole millimetres, each coordinate the nearest millimetre to the engine's
 //!   grid point (a corner at 12.5 mm is not on one); a level that rounded anything strays by 1 mm.
@@ -69,11 +90,12 @@ mod edited;
 
 use super::opening::{Hosted, tool_names};
 use super::{Kernel, Units, as_steps, fault, from_engine, name, op_id, too_big};
+use crate::families::{self, FamilySource};
 use crate::floor_plan::{self, FloorPlan, PlanCorner};
 use construct_model::geometry::{
     Bounds, Built, Display, FaceName, GeometryError, Mesh, Part, Recipe,
 };
-use construct_openings::{Cutter, OpeningError, fit_in_floor, is_floor_opening, is_shaft};
+use construct_openings::{Cutter, Named, OpeningError, fit_in_floor, is_floor_opening, is_shaft};
 use edited::Stand;
 use engine_geometry::value::engine::{DisplayMesh, Engine, Profile, Section};
 use engine_geometry::value::grid::P3;
@@ -100,8 +122,47 @@ struct FloorCut {
     ring: Vec<[i64; 2]>,
 }
 
+/// A void of a placed family cut from the layers it reaches: the family's key, what a refusal
+/// calls it, its operation, the role its faces are named under (`<void>.<n>`), its corners in the
+/// engine's steps in the floor's frame, anticlockwise seen from above, and the heights of its lower
+/// and upper faces in that frame.
+struct FamilyCut {
+    key: String,
+    who: String,
+    op: OpId,
+    role: String,
+    ring: Vec<[i64; 2]>,
+    low: i64,
+    high: i64,
+}
+
+/// The voids, by index, whose own lower or upper face a cut left inside a solid of the floor (a
+/// layer or a slab edge): a recess's floor, a pocket's top. A void that ends on a face of a layer
+/// leaves that face, which is the layer's, not the void's.
+#[derive(Default)]
+struct Inside {
+    bottoms: Vec<usize>,
+    tops: Vec<usize>,
+}
+
+/// What cuts a floor: the outlines cut through every layer, and the families' voids.
+struct Cuts {
+    through: Vec<FloorCut>,
+    families: Vec<FamilyCut>,
+}
+
+/// One family's recess or hole in one layer as the engine was asked for it: its outline where the
+/// extrusion starts and how far it goes.
+#[derive(Serialize)]
+struct AskedRecess {
+    key: String,
+    extrude: Vec<[i64; 3]>,
+    by: [i64; 3],
+}
+
 /// The code of the refusal of an opening or a shaft that would cut a sloped floor or one with slab
-/// edges (the interim register's row).
+/// edges, and of a family's void that would cut a sloped or shape-edited floor (the interim
+/// register's rows); the server's `hosting` refuses a family put on such a floor with it too.
 pub const SHAPED_FLOOR_CUT: &str = "ShapedFloorCut";
 
 /// What the floor's refusals call it: the builder is handed its recipe, not its record.
@@ -145,21 +206,30 @@ fn twice_area(ring: &[[i64; 2]]) -> i128 {
 /// shaft's is moved by its place), checked by construct-openings' [`fit_in_floor`], which also
 /// passes over a shaft beside the floor in plan.
 ///
+/// A placed family's voids are found in `families` ([`family_cuts`]) and fitted one at a time.
+///
 /// # Errors
-/// `NotAnOpening` for anything hosted on a floor that is neither; construct-openings' refusals of
-/// an outline and of its fit, each naming the element and why.
+/// `NotAnOpening` for anything hosted on a floor that is none of these; construct-openings'
+/// refusals of an outline and of its fit, each naming the element and why; [`family_cuts`]'s.
 fn floor_cuts(
     plan: &FloorPlan,
     hosted: &[Hosted<'_>],
     units: Units,
-) -> Result<Vec<FloorCut>, GeometryError> {
+    families: &dyn FamilySource,
+) -> Result<Cuts, GeometryError> {
     let mut cutters = Vec::with_capacity(hosted.len());
+    let mut voids = Vec::new();
     for h in hosted {
+        if families::is_instance(h.recipe) {
+            voids.extend(family_cuts(plan, h, units, families)?);
+            continue;
+        }
         if !is_floor_opening(h.recipe) && !is_shaft(h.recipe) {
             return Err(fault(
                 "NotAnOpening",
                 format!(
-                    "{}: a {} is not cut through a floor; only an opening.floor or a shaft is",
+                    "{}: a {} is not cut through a floor; only an opening.floor, a shaft or a \
+                     placed family is",
                     super::opening::who(h.recipe, h.key),
                     h.recipe.op
                 ),
@@ -182,8 +252,11 @@ fn floor_cuts(
         }
         cutters.push(Cutter { element, corners });
     }
-    if cutters.is_empty() {
-        return Ok(Vec::new());
+    if cutters.is_empty() && voids.is_empty() {
+        return Ok(Cuts {
+            through: Vec::new(),
+            families: Vec::new(),
+        });
     }
     let outer = engine_ring(plan.outer(), units)?;
     let holes = plan
@@ -192,6 +265,7 @@ fn floor_cuts(
         .map(|hole| engine_ring(hole, units))
         .collect::<Result<Vec<_>, _>>()?;
     let cutting = fit_in_floor(THIS_FLOOR, &outer, &holes, &cutters).map_err(|e| refusal(&e))?;
+    let families = fit_voids(plan, &outer, &holes, &cutters, &cutting, voids)?;
     // Job 5.2: a cutter is a level outline cut straight through every layer, and a sloped floor's
     // layers and a slab edge's piece are not level: a cut through either is refused by name, never
     // built wrongly, until it is built exactly.
@@ -231,10 +305,126 @@ fn floor_cuts(
             ring,
         });
     }
+    Ok(Cuts {
+        through: cuts,
+        families,
+    })
+}
+
+/// The voids of the placed family `h` that reach a floor of `plan`, each an upright prism of
+/// construct-families' `voids` turned (or seated) as the family stands and put at its place in
+/// the floor's frame, in the engine's steps. A prism that misses the floor's thickness, wholly
+/// above its top face or below its bottom, is passed over.
+///
+/// # Errors
+/// [`families::Instance::of`]'s and [`families::resolve`]'s refusals; `FamilyRefused` for voids
+/// that do not solve or a void that is not cut as upright prisms, naming the family and the void;
+/// `TooBig` beyond the engine's range.
+fn family_cuts(
+    plan: &FloorPlan,
+    h: &Hosted<'_>,
+    units: Units,
+    families: &dyn FamilySource,
+) -> Result<Vec<FamilyCut>, GeometryError> {
+    let instance = families::Instance::of(h.recipe)?;
+    let resolved = families::resolve(families, &instance)?;
+    let solved = construct_families::voids(&resolved.recipe, &resolved.values)
+        .map_err(|e| families::evaluation_refused(&resolved.recipe, &e))?;
+    let bottom = units
+        .from_q0(plan.total().ok_or_else(too_big)?)?
+        .checked_neg()
+        .ok_or_else(too_big)?;
+    let at = |c: i64, by: i64| c.checked_add(by).ok_or_else(too_big);
+    let mut cuts = Vec::new();
+    for void in &solved.voids {
+        let refused = |why: construct_families::Reason| {
+            fault(
+                "FamilyRefused",
+                format!("family {}: void {}: {why}", resolved.recipe.name, void.key),
+            )
+        };
+        for (n, prism) in void.upright().map_err(refused)?.iter().enumerate() {
+            let put = match &instance.seat {
+                Some(seat) => prism.seated(seat),
+                None => prism.turned(instance.turn),
+            }
+            .map_err(refused)?;
+            let low = at(units.from_q0(put.low.steps())?, h.at.z.get())?;
+            let high = at(units.from_q0(put.high.steps())?, h.at.z.get())?;
+            if high <= bottom || low >= 0 {
+                continue;
+            }
+            let mut ring = Vec::with_capacity(put.plan.len());
+            for [x, y] in &put.plan {
+                ring.push([
+                    at(units.from_q0(x.steps())?, h.at.x.get())?,
+                    at(units.from_q0(y.steps())?, h.at.y.get())?,
+                ]);
+            }
+            cuts.push(FamilyCut {
+                key: h.key.to_owned(),
+                who: Named::family(h.key).to_string(),
+                op: op_id(h.recipe)?,
+                role: format!("{}.{n}", void.key),
+                ring,
+                low,
+                high,
+            });
+        }
+    }
     Ok(cuts)
 }
 
-/// Whether the openings and shafts `hosted` cut a floor of `recipe` by this builder's rules,
+/// `voids`, each fitted in a floor of `plan` (loops `outer` and `holes`, engine steps) with the
+/// openings and shafts that cut it (`cutting` of `cutters`) by construct-openings' `fit_in_floor`:
+/// one void at a time, so a family's voids may meet each other and another family's, never the
+/// floor's edge, its holes or its openings. A sloped or shape-edited floor is refused by name.
+///
+/// # Errors
+/// construct-openings' refusals, each naming the family; [`SHAPED_FLOOR_CUT`].
+fn fit_voids(
+    plan: &FloorPlan,
+    outer: &[[i64; 2]],
+    holes: &[Vec<[i64; 2]>],
+    cutters: &[Cutter],
+    cutting: &[usize],
+    mut voids: Vec<FamilyCut>,
+) -> Result<Vec<FamilyCut>, GeometryError> {
+    // In the order of their families' keys, as openings are cut, each family's in its own order.
+    voids.sort_by(|a, b| a.key.cmp(&b.key));
+    if let Some(first) = voids.first()
+        && (!plan.tops.is_empty() || !plan.faces.is_empty())
+    {
+        return Err(fault(
+            SHAPED_FLOOR_CUT,
+            format!(
+                "{}: its voids would cut a sloped or shape-edited floor, and such a floor is not \
+                 cut by a family yet: put the family on a flat floor",
+                first.who
+            ),
+        ));
+    }
+    let mut with: Vec<Cutter> = cutting
+        .iter()
+        .filter_map(|&at| cutters.get(at))
+        .map(|c| Cutter {
+            element: c.element.clone(),
+            corners: c.corners.clone(),
+        })
+        .collect();
+    for void in &voids {
+        with.push(Cutter {
+            element: Named::family(&void.key),
+            corners: void.ring.clone(),
+        });
+        fit_in_floor(THIS_FLOOR, outer, holes, &with).map_err(|e| refusal(&e))?;
+        with.pop();
+    }
+    Ok(voids)
+}
+
+/// Whether the openings, shafts and placed families `hosted` cut a floor of `recipe` by this
+/// builder's rules (a placed family's recipe found in `families`),
 /// asked without the engine: what [`Kernel::build_hosting`] would refuse, in its words.
 ///
 /// # Errors
@@ -243,8 +433,9 @@ pub(super) fn fits(
     recipe: &Recipe,
     hosted: &[Hosted<'_>],
     units: Units,
+    families: &dyn FamilySource,
 ) -> Result<(), GeometryError> {
-    floor_cuts(&FloorPlan::of(recipe)?, hosted, units).map(|_| ())
+    floor_cuts(&FloorPlan::of(recipe)?, hosted, units, families).map(|_| ())
 }
 
 /// One layer as the engine was asked for it. A floor without holes writes no `holes`.
@@ -270,6 +461,9 @@ struct AskedLayer {
     /// triangle's loft, its lower and upper sections, united in order (job 14.15).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     faces: Vec<[Vec<[i64; 3]>; 2]>,
+    /// Each family's void that reaches the layer, subtracted from it in order (piece A146).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    recesses: Vec<AskedRecess>,
 }
 
 /// The low and high grid points a mesh reaches, in the engine's steps.
@@ -445,7 +639,8 @@ fn corners(plan: &[[i64; 3]; 4], units: Units) -> Result<Vec<P3>, GeometryError>
 }
 
 /// A slab edge as the engine was asked for it: a downturn's foot extruded up (`extrude`, `by`),
-/// a thickened edge's foot lofted to its top (`loft`).
+/// a thickened edge's foot lofted to its top (`loft`), and what the families' voids cut from it
+/// (`recesses`, written only when one does, so an edge's bytes are as they were).
 #[derive(Serialize)]
 struct AskedEdge {
     id: String,
@@ -456,16 +651,22 @@ struct AskedEdge {
     by: Option<[i64; 3]>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     loft: Vec<Vec<[i64; 3]>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    recesses: Vec<AskedRecess>,
 }
 
 /// Each slab edge of `plan` as a solid united with `layer` (the lowest layer's solid), in order,
-/// each asked as `asked` records.
+/// each asked as `asked` records: first less what each of `voids` that goes on under the floor's
+/// underside cuts from it ([`less_voids`], between its foot and its top, where its plan meets
+/// the edge's), the faces it leaves inside an edge added to `inside`.
 fn with_edges<E: Engine>(
     engine: &mut E,
     plan: &FloorPlan,
     units: Units,
     mut layer: E::Solid,
+    voids: &[FamilyCut],
     asked: &mut Vec<AskedEdge>,
+    inside: &mut Inside,
 ) -> Result<E::Solid, GeometryError> {
     for edge in &plan.edges {
         let (top, foot) = (corners(&edge.top, units)?, corners(&edge.foot, units)?);
@@ -475,7 +676,18 @@ fn with_edges<E: Engine>(
             extrude: Vec::new(),
             by: None,
             loft: Vec::new(),
+            recesses: Vec::new(),
         };
+        let all = as_steps(&top).into_iter().chain(as_steps(&foot));
+        let (mut lo, mut hi) = ([i64::MAX; 3], [i64::MIN; 3]);
+        for point in all {
+            for (axis, &c) in point.iter().enumerate() {
+                if let (Some(l), Some(h)) = (lo.get_mut(axis), hi.get_mut(axis)) {
+                    *l = (*l).min(c);
+                    *h = (*h).max(c);
+                }
+            }
+        }
         let piece = if edge.top.map(|p| [p[0], p[1]]) == edge.foot.map(|p| [p[0], p[1]]) {
             let rise = edge.top[0][2]
                 .checked_sub(edge.foot[0][2])
@@ -493,15 +705,91 @@ fn with_edges<E: Engine>(
             entry.loft = sections.iter().map(|s| as_steps(&s.corners)).collect();
             engine.loft(&sections).map_err(from_engine)?
         };
+        let reach = Reach {
+            heights: [lo[2], hi[2]],
+            plan: Some([[lo[0], lo[1]], [hi[0], hi[1]]]),
+        };
+        let piece = less_voids(engine, piece, voids, &reach, &mut entry.recesses, inside)?;
         asked.push(entry);
         layer = engine.unite(&layer, &piece).map_err(from_engine)?;
     }
     Ok(layer)
 }
 
+/// Whether `ring` lies beside the box `[lo, hi]` in plan, or touches it only: wholly on one side
+/// of one of its four sides.
+fn beside(ring: &[[i64; 2]], [lo, hi]: [[i64; 2]; 2]) -> bool {
+    ring.iter().all(|&[x, _]| x <= lo[0])
+        || ring.iter().all(|&[x, _]| x >= hi[0])
+        || ring.iter().all(|&[_, y]| y <= lo[1])
+        || ring.iter().all(|&[_, y]| y >= hi[1])
+}
+
+/// What a solid holds, for [`less_voids`]: the heights of its lowest and highest level faces, and
+/// the box round its plan where it is not the whole floor's.
+struct Reach {
+    heights: [i64; 2],
+    plan: Option<[[i64; 2]; 2]>,
+}
+
+/// `solid` less each of `voids` that reaches it ([`Reach`]): its outline extruded from a grid step
+/// under the solid's bottom face where the void passes it (or the void's own lower face where that
+/// lies above it) to a step over its top face (or the void's upper face), so no face of a cutter
+/// lies on a level face of the solid, each asked of the engine as `asked` records. A void beside
+/// the box round the solid's plan, or touching it only, is passed over. Each void whose own lower
+/// or upper face is cut inside the solid is added to `inside`.
+fn less_voids<E: Engine>(
+    engine: &mut E,
+    mut solid: E::Solid,
+    voids: &[FamilyCut],
+    reach: &Reach,
+    asked: &mut Vec<AskedRecess>,
+    inside: &mut Inside,
+) -> Result<E::Solid, GeometryError> {
+    let [bottom, top] = reach.heights;
+    for (at, void) in voids.iter().enumerate() {
+        if void.low >= top || void.high <= bottom {
+            continue;
+        }
+        if reach.plan.is_some_and(|plan| beside(&void.ring, plan)) {
+            continue;
+        }
+        let from = if void.low <= bottom {
+            bottom.checked_sub(1).ok_or_else(too_big)?
+        } else {
+            inside.bottoms.push(at);
+            void.low
+        };
+        let to = if void.high >= top {
+            top.checked_add(1).ok_or_else(too_big)?
+        } else {
+            inside.tops.push(at);
+            void.high
+        };
+        let mut outer = Vec::with_capacity(void.ring.len());
+        for &[x, y] in &void.ring {
+            outer.push(P3::new(x, y, from).map_err(|_| too_big())?);
+        }
+        let by = [0, 0, to.checked_sub(from).ok_or_else(too_big)?];
+        asked.push(AskedRecess {
+            key: void.key.clone(),
+            extrude: as_steps(&outer),
+            by,
+        });
+        let profile = Profile {
+            outer,
+            holes: Vec::new(),
+        };
+        let cutter = engine.extrude(&profile, by).map_err(from_engine)?;
+        solid = engine.subtract(&solid, &cutter).map_err(from_engine)?;
+    }
+    Ok(solid)
+}
+
 impl<E: Engine> Kernel<E> {
     /// Builds a filled floor recipe with the openings and shafts `hosted` cut through every layer,
-    /// as the module header says.
+    /// and what the placed families `hosted` on it cut from the layers they reach, as the module
+    /// header says.
     ///
     /// # Errors
     ///
@@ -519,17 +807,27 @@ impl<E: Engine> Kernel<E> {
     ) -> Result<Built, GeometryError> {
         let plan = FloorPlan::of(recipe)?;
         let units = self.units;
-        let cuts = floor_cuts(&plan, hosted, units)?;
+        let Cuts {
+            through: cuts,
+            families: recesses,
+        } = floor_cuts(&plan, hosted, units, &*self.families)?;
         let op = op_id(recipe)?;
+        let mut cut: Vec<String> = cuts.iter().map(|c| c.key.clone()).collect();
+        let mut through: Vec<&str> = cuts.iter().map(|c| c.who.as_str()).collect();
+        for recess in &recesses {
+            if !cut.contains(&recess.key) {
+                cut.push(recess.key.clone());
+                through.push(&recess.who);
+            }
+        }
         let mut asked = Asked {
             layers: Vec::new(),
-            cut: cuts.iter().map(|c| c.key.clone()).collect(),
+            cut,
         };
         let named = |error: GeometryError| {
-            if cuts.is_empty() {
+            if through.is_empty() {
                 return error;
             }
-            let through: Vec<&str> = cuts.iter().map(|c| c.who.as_str()).collect();
             fault(
                 &error.code,
                 format!(
@@ -554,6 +852,7 @@ impl<E: Engine> Kernel<E> {
             })
             .collect();
         let mut parts = Vec::new();
+        let mut inside = Inside::default();
         {
             let mut engine = self
                 .engine
@@ -576,6 +875,7 @@ impl<E: Engine> Kernel<E> {
                         lofted: Some(true),
                         edges: Vec::new(),
                         faces: Vec::new(),
+                        recesses: Vec::new(),
                     };
                     let solid = edited::layer(
                         &mut *engine,
@@ -621,6 +921,7 @@ impl<E: Engine> Kernel<E> {
                     lofted: sloped.then_some(true),
                     edges: Vec::new(),
                     faces: Vec::new(),
+                    recesses: Vec::new(),
                 };
                 let mut solid = if sloped {
                     sloped_layer(&mut *engine, &outer, &holes, by)?
@@ -630,8 +931,29 @@ impl<E: Engine> Kernel<E> {
                         .extrude(&profile, by)
                         .map_err(|e| named(from_engine(e)))?
                 };
+                let reach = Reach {
+                    heights: [z, z.checked_add(up).ok_or_else(too_big)?],
+                    plan: None,
+                };
+                solid = less_voids(
+                    &mut *engine,
+                    solid,
+                    &recesses,
+                    &reach,
+                    &mut entry.recesses,
+                    &mut inside,
+                )
+                .map_err(named)?;
                 if n == last {
-                    solid = with_edges(&mut *engine, &plan, units, solid, &mut entry.edges)?;
+                    solid = with_edges(
+                        &mut *engine,
+                        &plan,
+                        units,
+                        solid,
+                        &recesses,
+                        &mut entry.edges,
+                        &mut inside,
+                    )?;
                 }
                 asked.layers.push(entry);
                 let shown = engine.mesh(&solid).map_err(|e| named(from_engine(e)))?;
@@ -666,6 +988,24 @@ impl<E: Engine> Kernel<E> {
             let roles = (0..cut.ring.len()).map(|i| format!("side.{i}"));
             faces.extend(tool_names(&cut.who, &cut.key, cut.op, op, roles)?);
         }
+        for (at, recess) in recesses.iter().enumerate() {
+            let mut roles: Vec<String> = (0..recess.ring.len())
+                .map(|i| format!("{}.side.{i}", recess.role))
+                .collect();
+            if inside.bottoms.contains(&at) {
+                roles.push(format!("{}.bottom", recess.role));
+            }
+            if inside.tops.contains(&at) {
+                roles.push(format!("{}.top", recess.role));
+            }
+            faces.extend(tool_names(
+                &recess.who,
+                &recess.key,
+                recess.op,
+                op,
+                roles.iter(),
+            )?);
+        }
         faces.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(Built {
             body: serde_json::to_vec(&asked).unwrap_or_default(),
@@ -673,5 +1013,31 @@ impl<E: Engine> Kernel<E> {
             names: faces,
             displays,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A void's outline is beside a slab edge's box when it lies wholly on the far side of any one
+    /// of the box's four sides, touching it or not; one that crosses into it by a step, or holds
+    /// it, is not.
+    #[test]
+    fn a_void_beside_a_box_or_touching_it_only_is_beside_it() {
+        let square = |x: i64, y: i64, side: i64| {
+            vec![[x, y], [x + side, y], [x + side, y + side], [x, y + side]]
+        };
+        let edge = [[0, 0], [100, 50]];
+        for (x, y) in [(-10, 10), (100, 10), (20, -10), (20, 50)] {
+            assert!(beside(&square(x, y, 10), edge), "touching at {x}, {y}");
+        }
+        for (x, y) in [(-20, 10), (110, 10), (20, -30), (20, 60)] {
+            assert!(beside(&square(x, y, 10), edge), "apart at {x}, {y}");
+        }
+        for (x, y) in [(-9, 10), (99, 10), (20, -9), (20, 49), (40, 20)] {
+            assert!(!beside(&square(x, y, 10), edge), "meeting at {x}, {y}");
+        }
+        assert!(!beside(&square(-10, -10, 200), edge), "round the box");
     }
 }

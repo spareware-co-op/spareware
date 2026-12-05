@@ -1906,7 +1906,9 @@ async fn placement_of<R: Reader>(
 ) -> Result<Result<(Placement, Option<Recipe>), GeometryError>, StoreError> {
     let what = hosting::noun(own);
     let hosting = match hosting::read(element) {
-        Ok(Some(hosting @ (Hosting::OnFace { .. } | Hosting::InPlan { .. }))) => hosting,
+        Ok(Some(
+            hosting @ (Hosting::OnFace { .. } | Hosting::InPlan { .. } | Hosting::AtPoint { .. }),
+        )) => hosting,
         Ok(_) => return Ok(standing(element, own)),
         Err(why) => {
             return Ok(Err(GeometryError {

@@ -84,6 +84,19 @@
 //! its back is against the wall and its `+y` out into the room, and the wall cuts nothing for it. A
 //! family that is hosted on nothing is not seated here: it stands where its own record puts it
 //! ([`crate::families`]).
+//!
+//! **A family on a floor or a ceiling** (piece A146, job 14.17; [`Hosting::AtPoint`]). A family
+//! whose recipe is hosted on a floor (a floor waste) sits on the top face of a floor, and one
+//! hosted on a ceiling (a recessed light) on the underside of a floor or a ceiling. Its record
+//! names that face by one face reference, as a door names its side, and holds where its origin is
+//! in its host's own frame in plan, [`X_KEY`] and [`Y_KEY`] (stored lengths, whole millimetres as
+//! a placement is), and its turn about its z axis, as a family that stands on a level holds it
+//! ([`families::TURN_KEY`]). [`seat`] puts its origin at that point on that face: `z = 0` on the
+//! top face and `z` the host's whole thickness below it on the underside, its z up either way, so
+//! it moves with its host and its record is not rewritten. Its host cuts from its layers what its
+//! voids reach (the kernel's floor builder). Interim: a sloped floor and a shape-edited one are
+//! not hosts yet (`ShapedFloorCut`, the interim register's floor row): the point under a family
+//! on a slope is not on the slope's grid, and their layers are not cut yet.
 
 use crate::families;
 use crate::seating;
@@ -99,6 +112,13 @@ use kit_core::Id;
 pub const ALONG_KEY: &str = "@host.along";
 /// The `props` key of a hosted element's offset up its host's face.
 pub const UP_KEY: &str = "@host.up";
+/// The `props` key of where a family on a floor or a ceiling stands along its host's x axis.
+pub const X_KEY: &str = "@host.x";
+/// The `props` key of where a family on a floor or a ceiling stands along its host's y axis.
+pub const Y_KEY: &str = "@host.y";
+/// The roles of the faces of a floor or a ceiling a family sits on: the top for one hosted on a
+/// floor, the underside for one hosted on a ceiling.
+pub const FLOOR_FACES: [&str; 2] = ["top", "bottom"];
 /// The kind of reference a hosted element names its host's face by.
 pub const FACE_KIND: &str = "face";
 /// The old box wall's operation, which hosts.
@@ -143,6 +163,18 @@ pub enum Hosting {
         /// The floor's top face, by its persistent name.
         face: String,
     },
+    /// A placed family on a floor or a ceiling: on its host's top face or its underside, its
+    /// origin at a point in its host's own frame in plan.
+    AtPoint {
+        /// The floor or the ceiling.
+        host: Id,
+        /// The face it sits on, by its persistent name.
+        face: String,
+        /// Where its origin is along its host's x axis.
+        x: Length,
+        /// Where its origin is along its host's y axis.
+        y: Length,
+    },
 }
 
 impl Hosting {
@@ -152,7 +184,8 @@ impl Hosting {
         match self {
             Hosting::OnFace { host, .. }
             | Hosting::ByPosition { host, .. }
-            | Hosting::InPlan { host, .. } => host,
+            | Hosting::InPlan { host, .. }
+            | Hosting::AtPoint { host, .. } => host,
         }
     }
 
@@ -162,7 +195,8 @@ impl Hosting {
         match self {
             Hosting::OnFace { face, .. }
             | Hosting::ByPosition { face, .. }
-            | Hosting::InPlan { face, .. } => face,
+            | Hosting::InPlan { face, .. }
+            | Hosting::AtPoint { face, .. } => face,
         }
     }
 }
@@ -172,7 +206,8 @@ impl Hosting {
 /// # Errors
 ///
 /// Why its record does not read as hosted, in words: one offset without the other, an offset that
-/// is not a stored length, or offsets with no face, or more than one, to sit on.
+/// is not a stored length, or offsets with no face, or more than one, to sit on; the same of a
+/// point ([`X_KEY`], [`Y_KEY`]), and a point and offsets both.
 pub fn read(element: &Element) -> Result<Option<Hosting>, String> {
     let faces: Vec<&Reference> = element
         .references
@@ -181,6 +216,36 @@ pub fn read(element: &Element) -> Result<Option<Hosting>, String> {
         .collect();
     let name = &element.name;
     let (along, up) = (element.props.get(ALONG_KEY), element.props.get(UP_KEY));
+    let (x, y) = (element.props.get(X_KEY), element.props.get(Y_KEY));
+    let one_face = || match faces.as_slice() {
+        [face] => Ok((face.element.clone(), face.name.clone())),
+        _ => Err(format!(
+            "{name}: a hosted element names one face of its host, not {}",
+            faces.len()
+        )),
+    };
+    let length = |key: &str, text: &str| match Value::from_stored(text) {
+        Some(Value::Length(length)) => Ok(length),
+        _ => Err(format!("{name}: {key} is {text}, not a stored length")),
+    };
+    if x.is_some() || y.is_some() {
+        if along.is_some() || up.is_some() {
+            return Err(format!(
+                "{name}: it is written as at a point on its host and at offsets on its face, not \
+                 one of the two"
+            ));
+        }
+        let (Some(x), Some(y)) = (x, y) else {
+            return Err(format!("{name}: its point on its host is half written"));
+        };
+        let (host, face) = one_face()?;
+        return Ok(Some(Hosting::AtPoint {
+            host,
+            face,
+            x: length(X_KEY, x)?,
+            y: length(Y_KEY, y)?,
+        }));
+    }
     if along.is_none() && up.is_none() {
         let own = element.recipe.owner == OWN;
         let opening = own && element.recipe.op == OPENING_OP;
@@ -200,19 +265,10 @@ pub fn read(element: &Element) -> Result<Option<Hosting>, String> {
     let (Some(along), Some(up)) = (along, up) else {
         return Err(format!("{name}: its offset on its host is half written"));
     };
-    let [face] = faces.as_slice() else {
-        return Err(format!(
-            "{name}: a hosted element names one face of its host, not {}",
-            faces.len()
-        ));
-    };
-    let length = |key: &str, text: &str| match Value::from_stored(text) {
-        Some(Value::Length(length)) => Ok(length),
-        _ => Err(format!("{name}: {key} is {text}, not a stored length")),
-    };
+    let (host, face) = one_face()?;
     Ok(Some(Hosting::OnFace {
-        host: face.element.clone(),
-        face: face.name.clone(),
+        host,
+        face,
         along: length(ALONG_KEY, along)?,
         up: length(UP_KEY, up)?,
     }))
@@ -236,17 +292,7 @@ pub fn host_of(element: &Element) -> Option<Id> {
 /// Writes `element` as hosted on `face` of `host` at `along` and `up`: its one face reference and
 /// its two offsets. Its other references and `props` stay.
 pub fn write(element: &mut Element, host: &Id, face: &FaceName, along: Length, up: Length) {
-    element
-        .references
-        .retain(|r| !(r.kind == FACE_KIND && r.doc.is_none()));
-    element.references.push(Reference {
-        doc: None,
-        element: host.clone(),
-        name: face.name.clone(),
-        kind: FACE_KIND.to_owned(),
-        want: Want::Carrier,
-        signature: Some(face.role.clone()),
-    });
+    on_face(element, host, face);
     element
         .props
         .insert(ALONG_KEY.to_owned(), Value::Length(along).stored());
@@ -258,11 +304,31 @@ pub fn write(element: &mut Element, host: &Id, face: &FaceName, along: Length, u
 /// Writes `element`, a floor opening, as in the plan of the floor `host`, on its top face `face`:
 /// its one face reference, and no offsets. Its other references and `props` stay.
 pub fn write_in_plan(element: &mut Element, host: &Id, face: &FaceName) {
+    on_face(element, host, face);
+}
+
+/// Writes `element`, a placed family, as on `face` of the floor or ceiling `host` with its origin
+/// at `x` and `y` in its host's frame ([`Hosting::AtPoint`]): its one face reference and its
+/// point. Its other references and `props` stay, its turn among them.
+pub fn write_at_point(element: &mut Element, host: &Id, face: &FaceName, x: Length, y: Length) {
+    on_face(element, host, face);
+    element
+        .props
+        .insert(X_KEY.to_owned(), Value::Length(x).stored());
+    element
+        .props
+        .insert(Y_KEY.to_owned(), Value::Length(y).stored());
+}
+
+/// `element`'s one face reference made `face` of `host`, and every offset and point it held taken
+/// away: what each way of writing it as hosted starts from.
+fn on_face(element: &mut Element, host: &Id, face: &FaceName) {
     element
         .references
         .retain(|r| !(r.kind == FACE_KIND && r.doc.is_none()));
-    element.props.remove(ALONG_KEY);
-    element.props.remove(UP_KEY);
+    for key in [ALONG_KEY, UP_KEY, X_KEY, Y_KEY] {
+        element.props.remove(key);
+    }
     element.references.push(Reference {
         doc: None,
         element: host.clone(),
@@ -386,6 +452,15 @@ pub fn seat(
                 ));
             }
             return Ok((Placement { x: 0, y: 0, z: 0 }, hosted_recipe.clone()));
+        }
+        Hosting::AtPoint { face, x, y, .. } => {
+            let on = OnFloor {
+                host,
+                host_recipe,
+                face,
+                at: [*x, *y],
+            };
+            return on_floor(edition, &on, hosted, hosted_recipe, &refuse);
         }
         Hosting::OnFace {
             along, up, face, ..
@@ -514,6 +589,130 @@ pub fn seat(
         }
     };
     Ok((at, hosted_recipe.clone()))
+}
+
+/// The code of the refusal of a family put on a sloped or a shape-edited floor: the code the
+/// kernel's floor builder refuses a cut through one with (the interim register's floor rows).
+pub const SHAPED_HOST: &str = crate::kernel::SHAPED_FLOOR_CUT;
+
+/// A floor or a ceiling, and the point on one of its faces a family is put at.
+struct OnFloor<'a> {
+    host: &'a Element,
+    host_recipe: &'a Recipe,
+    face: &'a str,
+    at: [Length; 2],
+}
+
+/// Where a placed family on a floor or a ceiling sits in its host's frame ([`Hosting::AtPoint`],
+/// this module's header), and its recipe turned as its record says: its origin at its point, on
+/// the host's top face (`z = 0`) for a family hosted on a floor, on its underside (the host's
+/// whole thickness under it) for one hosted on a ceiling.
+fn on_floor(
+    edition: &Edition,
+    on: &OnFloor<'_>,
+    hosted: &Element,
+    hosted_recipe: &Recipe,
+    refuse: &impl Fn(&str, String) -> GeometryError,
+) -> Result<(Placement, Recipe), GeometryError> {
+    let (host, host_recipe, face) = (on.host, on.host_recipe, on.face);
+    if !crate::floor_plan::is_floor(host_recipe) {
+        return Err(refuse(
+            "NotAHost",
+            format!(
+                "{} is a {}, not a floor or a ceiling: a family is put at a point only on a floor \
+                 or a ceiling",
+                host.name, host_recipe.op
+            ),
+        ));
+    }
+    if !families::is_instance(hosted_recipe) {
+        return Err(refuse(
+            "NotAHost",
+            format!("only a placed family is put at a point on {}", host.name),
+        ));
+    }
+    let ceiling = host_recipe.op == crate::floor_plan::CEILING_OP;
+    let wants = match families::hosting_of(&*families::baked(), hosted_recipe)
+        .map_err(|e| refuse(&e.code, e.message))?
+    {
+        construct_families::Hosting::Floor if !ceiling => FLOOR_FACES[0],
+        construct_families::Hosting::Ceiling => FLOOR_FACES[1],
+        construct_families::Hosting::Floor => {
+            return Err(refuse(
+                "NotAHost",
+                format!(
+                    "{} is a ceiling: a family hosted on a floor sits on the top of a floor",
+                    host.name
+                ),
+            ));
+        }
+        _ => {
+            return Err(refuse(
+                "NotAHost",
+                "its family is hosted on neither a floor nor a ceiling, so it is not put at a \
+                 point on one"
+                    .to_owned(),
+            ));
+        }
+    };
+    let names = crate::face_names(edition, host_recipe).map_err(|e| refuse(&e.code, e.message))?;
+    if !names.iter().any(|n| n.name == face && n.role == wants) {
+        let which = if wants == FLOOR_FACES[0] {
+            "a family hosted on a floor sits on its host's top"
+        } else {
+            "a family hosted on a ceiling sits on its host's underside"
+        };
+        return Err(refuse(
+            "NotASide",
+            format!(
+                "the face {face} is not {}'s {wants} face: {which}",
+                host.name
+            ),
+        ));
+    }
+    let plan =
+        crate::floor_plan::FloorPlan::of(host_recipe).map_err(|e| refuse(&e.code, e.message))?;
+    if !plan.tops.is_empty() || !plan.faces.is_empty() {
+        return Err(refuse(
+            SHAPED_HOST,
+            format!(
+                "{} is sloped or its shape is edited, and a family is not put on such a floor yet: \
+                 put it on a flat one",
+                host.name
+            ),
+        ));
+    }
+    let whole = |what: &str, length: Length| {
+        length.whole_mm().ok_or_else(|| {
+            refuse(
+                "NotWholeMillimetres",
+                format!("{what} is {length}, not a whole number of millimetres, as a placement is"),
+            )
+        })
+    };
+    let [x, y] = on.at;
+    let z = if wants == FLOOR_FACES[0] {
+        0
+    } else {
+        let total = plan
+            .total()
+            .map(Length::from_steps)
+            .ok_or_else(|| refuse("TooBig", "its host is too thick".to_owned()))?;
+        whole("its host's thickness", total)?
+            .checked_neg()
+            .ok_or_else(|| refuse("TooBig", "its host is too thick".to_owned()))?
+    };
+    let turn = families::Heading::read(hosted)
+        .and_then(families::Heading::quarter_turn)
+        .map_err(|why| refuse("BadTurn", why))?;
+    Ok((
+        Placement {
+            x: whole("its point's x", x)?,
+            y: whole("its point's y", y)?,
+            z,
+        },
+        families::turned(hosted_recipe, turn),
+    ))
 }
 
 /// Where an embedded curtain wall stands in its layered host (its filled recipe), `along` the

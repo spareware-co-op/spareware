@@ -285,7 +285,8 @@
       "known_faults": [
         "a corner not on a whole millimetre is drawn at the nearest one, its display's deviation 1",
         "slab edges under a sloped floor are refused, not built",
-        "an opening or a shaft that would cut a sloped floor or one with slab edges is refused by name (ShapedFloorCut), not cut"
+        "an opening or a shaft that would cut a sloped floor or one with slab edges is refused by name (ShapedFloorCut), not cut",
+        "a placed family on a sloped floor, or whose voids would cut one, is refused by name (ShapedFloorCut), not cut"
       ],
       "replaced_by": "the kernel's own exact extrusion, loft and union behind the same trait"
     },
@@ -302,6 +303,7 @@
         "a corner not on a whole millimetre is drawn at the nearest one, its display's deviation 1",
         "each triangle is its own piece of every following layer, so a floor of many triangles is many unions",
         "an opening or a shaft that would cut a shape-edited floor is refused by name (ShapedFloorCut), not cut",
+        "a placed family on a shape-edited floor, or whose voids would cut one, is refused by name (ShapedFloorCut), not cut",
         "a shape-edited floor with slab edges is refused, not built"
       ],
       "replaced_by": "the kernel's own exact extrusion, loft and union behind the same trait"
@@ -502,7 +504,8 @@
         "test": "a_family_is_seated_on_its_walls_centre_plane_facing_out_of_its_side"
       },
       "known_faults": [
-        "a family's frame, leaf or sash is drawn as its box, and its wall has no opening, on the stand-in's edition"
+        "a family's frame, leaf or sash is drawn as its box, and its wall has no opening, on the stand-in's edition",
+        "a floor or a ceiling shows no hole or recess where a family on it cuts, on the stand-in's edition"
       ],
       "replaced_by": "construct_regen::kernel::Kernel's family builder, as the stand-in's own row says, once the browser's build can link the engine"
     },
