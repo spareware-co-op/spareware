@@ -25,14 +25,18 @@ import { inBox, pointsIdOf, tileOf } from './site-cells.js';
 // The Site tool takes a click for each point, at the elevation typed in the properties palette,
 // and Enter, or Make site, sends one `site.create` with the points, the cell size, the thickness
 // under the lowest point, the material and the contour rule (an interval, and how many contours
-// make a major one). A selected tile's palette changes its site's name and settings (`site.set`),
+// make a major one), and the longest side a triangle of the ground may have when one is typed (a
+// longer one is not ground, so the edge follows the survey; blank keeps every side). A selected
+// tile's palette changes its site's name and settings (`site.set`, a blank longest side clearing it),
 // and each point of the tile's cell by its place (`site.point`, which also adds one, and
 // `site.point.delete`); Delete site removes every record of it (`site.delete`). The page works out
 // nothing: the server fills each tile (`/filled/<tile>`) with its ground's outline in the cell and
 // the site's contours there, each at its elevation and marked major or not, and the plan draws
-// those, the site's own edge (not the cell's sides) as the ground's edge and each major contour
+// those, the site's own edge (not the cell's sides) as the ground's edge (a tile of a site with a
+// longest side kept may be several pieces with holes, drawn from its rings) and each major contour
 // thicker, with its elevation. A refusal is the server's words, beside the tool or the field that
-// caused it. Import survey makes a site from a survey file or drawing instead of clicks (below).
+// caused it. Import survey makes a site from a survey file or drawing instead of clicks (below),
+// and the Breakline tool keeps runs of a site's points as breaklines the ground follows (below).
 
 const SITE_KIND = 'site';
 const TILE_KIND = 'site.tile';
@@ -41,14 +45,15 @@ const isTile = (record) => record?.kind === TILE_KIND;
 
 // The tool's options, as typed, and the points clicked so far ({ x, y } in millimetres, and the
 // elevation typed when each was clicked).
-const SITE = { name: 'Site', elevation: '0', cell: '50 m', thickness: '1 m', material: 'earth-average', interval: '1 m', major: '5', picks: [] };
+const SITE = { name: 'Site', elevation: '0', cell: '50 m', thickness: '1 m', material: 'earth-average', interval: '1 m', major: '5', longest: '', picks: [] };
 C.siteTool = SITE; // the browser test reads this
 // Each site's own record by its ID, with its hash: { hash, record }.
 const SITES = new Map();
 C.sites = SITES; // the browser test reads this
 // The points of the selected tile's cell: its tile, its points record's ID, and its points as
-// stored ([x, y, z] in grid steps), null until they are in.
-const PANEL = { tile: null, id: null, points: null };
+// stored ([x, y, z] in grid steps), and the segments of breaklines its record holds
+// ([[x, y, z], [x, y, z]]), null until they are in.
+const PANEL = { tile: null, id: null, points: null, breaks: null };
 C.sitePanel = PANEL; // the browser test reads this
 
 DTOOLS.architecture.push(['site', 'Site', 'pin', 'Click each survey point at the elevation typed in the properties palette, then press Enter to make the ground.']);
@@ -58,6 +63,8 @@ Object.assign(WORDS, {
   'site.point': 'changed a point of a site',
   'site.points': 'added points to a site',
   'site.point.delete': 'took a point off a site',
+  'site.breaklines': 'added breaklines to a site',
+  'site.breaklines.delete': 'took breaklines off a site',
   'site.set': 'changed a site',
   'site.delete': 'deleted a site',
 });
@@ -66,6 +73,8 @@ Object.assign(STEP_WORDS, {
   'site.point': 'a point of a site',
   'site.points': 'adding points to a site',
   'site.point.delete': 'taking a point off a site',
+  'site.breaklines': 'adding breaklines to a site',
+  'site.breaklines.delete': 'taking breaklines off a site',
   'site.set': 'changing a site',
   'site.delete': 'deleting a site',
 });
@@ -75,6 +84,8 @@ const sketching = () => S.tool === 'site' && SITE.picks.length > 0;
 const typedSteps = (value) => `${value / 6400} mm`;
 /** A major count as sent: a whole number as a number, anything else as typed, for the server to refuse. */
 const count = (text) => (/^\d+$/.test(text.trim()) ? Number(text.trim()) : text);
+/** The longest side kept as sent: left out when blank, so every side is kept. */
+const longestArg = () => (SITE.longest.trim() ? { longest: SITE.longest.trim() } : {});
 /** The site of the selected tile, if a tile is selected. */
 const selectedSite = () => (S.sel ? tileOf(S.sel)?.site : undefined);
 /** A site's cell size in grid steps, once its record is in. */
@@ -110,16 +121,17 @@ async function loadSites() {
   refreshSide();
 }
 
-/** The selected tile's cell's points: the record `hash` names (none: the cell holds no point). */
+/** The selected tile's cell's points and breaklines: the record `hash` names (none: the cell holds neither). */
 async function loadPanelPoints(hash) {
   const { tile, id } = PANEL;
-  let points = [];
+  let [points, breaks] = [[], []];
   if (hash) {
     const record = await api(`${modelUrl(C.model.id)}/record/${hash}`);
     points = record.recipe.args.points;
+    breaks = record.recipe.args.breaks ?? [];
   }
   if (PANEL.tile !== tile || PANEL.id !== id) return;
-  PANEL.points = points;
+  Object.assign(PANEL, { points, breaks });
   refreshSide();
   queueDraw();
 }
@@ -128,7 +140,7 @@ async function loadPanelPoints(hash) {
 function panelFor(tile) {
   if (PANEL.tile === tile) return;
   const at = tileOf(tile);
-  Object.assign(PANEL, { tile, id: pointsIdOf(at.site, at.i, at.j), points: null });
+  Object.assign(PANEL, { tile, id: pointsIdOf(at.site, at.i, at.j), points: null, breaks: null });
   const { id } = PANEL;
   api(`${modelUrl(C.model.id)}/kind/${POINTS_KIND}`)
     .then((listed) => (PANEL.id === id ? loadPanelPoints(listed.pieces[id]) : undefined))
@@ -150,6 +162,7 @@ function siteEntry(entry) {
   const changed = new Set(entry.changes.map((change) => String(change.piece)));
   if (!/^site\./.test(entry.cmd) && !UNDOING.has(entry.cmd) && ![...changed].some((id) => SITES.has(id))) return;
   loadSites();
+  BREAK.listed = null;
   const points = entry.changes.find((change) => String(change.piece) === PANEL.id);
   if (points) {
     PANEL.points = null;
@@ -196,6 +209,7 @@ function makeSite() {
     material: SITE.material,
     interval: SITE.interval,
     major: count(SITE.major),
+    ...longestArg(),
   };
   manage('site.create', args, 'site-create', () => {
     SITE.picks = [];
@@ -258,18 +272,22 @@ document.addEventListener('keydown', (event) => {
 // far, and shows the answer: a text file's first rows to pick the east, north, elevation and code
 // columns from, the unit, every group (a code, a surface, a drawing's layer) with its points and
 // lines to keep or leave, the lines not read and why, and the kept points on the plan as the
-// server placed them through the survey point, drawn small. Each change asks again, so what is
+// server placed them through the survey point, drawn small, with the edge the ground would have at
+// the longest side kept typed beside them (the server works it out), to tighten or loosen it before
+// the site is made. Each change asks again, so what is
 // shown is always the server's. With no survey point set and nothing in reach, it offers to put
-// the survey point at the survey's middle (`spot.survey`). Make site sends the kept points as
-// `site.create` (the first 50,000, with the tool's settings) and a `site.points` for each 50,000
-// more, one after another, each one undo step; a refusal stops it, in the server's words beside
+// the survey point at the survey's middle (`spot.survey`). The kept groups' breaklines are placed
+// with their points, drawn over them, and those the server left out listed with why. Make site
+// sends the kept points as `site.create` (the first 50,000, with the tool's settings) and a
+// `site.points` for each 50,000 more, then the breaklines as a `site.breaklines` for each 50,000
+// segments, one after another, each one undo step; a refusal stops it, in the server's words beside
 // the tool. The page works out nothing.
 
 const IMPORT = { file: null, choices: {}, keep: new Set(), fresh: true, reading: null, error: null, asked: 0, asking: false, sending: null };
 C.siteImport = IMPORT; // the browser test reads this
 /** The largest file the server reads (server/src/survey.rs). */
 const LARGEST_FILE = 256 * 1024 * 1024;
-/** The most points one `site.create` or `site.points` sends (construct-api's MOST_SENT). */
+/** The most points one `site.create` or `site.points` sends, and segments one `site.breaklines` sends (construct-api's MOST_SENT). */
 const MOST_SENT = 50000;
 const UNITS = ['mm', 'cm', 'm', 'km', 'in', 'ft', 'usft'];
 const UNIT_WORDS = { mm: 'millimetres', cm: 'centimetres', m: 'metres', km: 'kilometres', in: 'inches', ft: 'feet', usft: 'US survey feet' };
@@ -295,6 +313,7 @@ async function askSurvey() {
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(IMPORT.choices)) if (value) query.set(key, value);
   if (IMPORT.keep.size) query.set('keep', [...IMPORT.keep].sort((a, b) => a - b).join(','));
+  if (SITE.longest.trim()) query.set('longest', SITE.longest.trim());
   IMPORT.asked += 1;
   const asked = IMPORT.asked;
   Object.assign(IMPORT, { asking: true, error: null });
@@ -357,6 +376,15 @@ function importBody() {
   if (r?.placed) {
     const placed = r.placed;
     html += `<div class="sec"><span class="lbl">On the plan</span></div><p class="small" data-import-placed="${placed.points.length}">${placed.points.length} points placed through the survey point${r.survey_set ? '' : ' (not set: the model’s origin, north and east zero)'}.</p>`;
+    html += `<table class="props">${field('Longest side kept', 'import-longest', 'stacksiteimportlongest', SITE.longest, 'Longest side a triangle of the ground may have; blank keeps every side')}</table>`;
+    const breaks = placed.breaks.length;
+    if (breaks) html += `<p class="small" data-import-breaks="${breaks}">${breaks} breakline segment${breaks === 1 ? '' : 's'} placed with them, drawn over them.</p>`;
+    if (placed.lines_skipped) html += linesSkippedHtml(placed.lines_skipped, placed.first_lines_skipped);
+    const edge = r.edge;
+    if (edge) {
+      const words = edge.sides.length || !edge.count ? `The ground’s edge has ${edge.count} side${edge.count === 1 ? '' : 's'}.` : `The ground’s edge has ${edge.count} sides: too many to draw here.`;
+      html += `<p class="small" data-import-edge="${edge.count}">${words}</p>`;
+    }
     html += '<canvas class="site-preview" width="440" height="260" data-import-preview aria-label="The kept points on the plan"></canvas>';
     if (placed.skipped) html += skippedHtml(placed.skipped, placed.first_skipped, r.numbering, 'data-import-left', 'were left out');
   }
@@ -406,7 +434,14 @@ function skippedHtml(count, first, numbering, mark, what) {
   return `<details class="small" ${mark}="${count}"><summary>${count} ${plural(count)} ${what}</summary><ul>${items}${more}</ul></details>`;
 }
 
-/** The kept points drawn small, north up, each a dot, darker as it is higher. */
+/** How many times a kept breakline was left out, in part or whole, and the first of them with why. */
+function linesSkippedHtml(count, first) {
+  const items = first.map((s) => `<li>${esc(s.group)}, breakline ${s.breakline}: ${esc(s.why)}</li>`).join('');
+  const more = count > first.length ? `<li class="faint">and ${count - first.length} more</li>` : '';
+  return `<details class="small" data-import-lines-left="${count}"><summary>${count} time${count === 1 ? '' : 's'} a breakline was left out, in part or whole</summary><ul>${items}${more}</ul></details>`;
+}
+
+/** The kept points drawn small, north up, each a dot, darker as it is higher, the kept breaklines dashed over them. */
 function drawPreview() {
   const canvas = $('#dlg-b canvas[data-import-preview]');
   const points = IMPORT.reading?.placed?.points;
@@ -426,12 +461,33 @@ function drawPreview() {
     g.fillRect(pad + (x - x0) * fit, canvas.height - pad - (y - y0) * fit, 1.5, 1.5);
   }
   g.globalAlpha = 1;
+  g.strokeStyle = g.fillStyle;
+  g.lineWidth = 1;
+  const breaks = IMPORT.reading.placed.breaks ?? [];
+  if (breaks.length) {
+    g.setLineDash([3, 2]);
+    g.beginPath();
+    for (const [[ax, ay], [bx, by]] of breaks) {
+      g.moveTo(pad + (ax - x0) * fit, canvas.height - pad - (ay - y0) * fit);
+      g.lineTo(pad + (bx - x0) * fit, canvas.height - pad - (by - y0) * fit);
+    }
+    g.stroke();
+    g.setLineDash([]);
+  }
+  const sides = IMPORT.reading.edge?.sides ?? [];
+  if (!sides.length) return;
+  g.beginPath();
+  for (const [[ax, ay], [bx, by]] of sides) {
+    g.moveTo(pad + (ax - x0) * fit, canvas.height - pad - (ay - y0) * fit);
+    g.lineTo(pad + (bx - x0) * fit, canvas.height - pad - (by - y0) * fit);
+  }
+  g.stroke();
 }
 
 /** The dialog's buttons: Make site once the server has placed three points or more. */
 function importFoot() {
   const placed = IMPORT.reading?.placed?.points.length ?? 0;
-  const parts = Math.ceil(placed / MOST_SENT);
+  const parts = Math.ceil(placed / MOST_SENT) + Math.ceil((IMPORT.reading?.placed?.breaks.length ?? 0) / MOST_SENT);
   const make = placed >= 3 && canEdit() && !IMPORT.asking
     ? `<button class="btn pri" data-act="stacksiteimportmake" data-key="import-make">Make site${parts > 1 ? ` (${parts} parts)` : ''}</button>`
     : '';
@@ -451,6 +507,11 @@ CHG.stacksiteimportchoice = (select) => {
     drawImport();
     return;
   }
+  askSurvey();
+};
+/** The longest side kept typed in the dialog: the tool's, so Make site sends it; asked again. */
+CHG.stacksiteimportlongest = (input) => {
+  SITE.longest = input.value;
   askSurvey();
 };
 CHG.stacksiteimportkeep = (box) => {
@@ -474,23 +535,32 @@ ACT.stacksiteimportsurvey = () => {
   drawImport();
 };
 
-/** Make site: the kept points as one `site.create` and a `site.points` for each 50,000 more. */
+/**
+ * Make site: the kept points as one `site.create` and a `site.points` for each 50,000 more, then
+ * the kept breaklines, each segment a line of its two corners, as a `site.breaklines` for each
+ * 50,000 segments.
+ */
 ACT.stacksiteimportmake = () => {
   const points = IMPORT.reading?.placed?.points;
   if (!points || points.length < 3 || !canEdit()) return;
   const typed = ([x, y, z]) => ({ x: typedSteps(x), y: typedSteps(y), elevation: typedSteps(z) });
   const parts = [];
   for (let k = 0; k < points.length; k += MOST_SENT) parts.push(points.slice(k, k + MOST_SENT).map(typed));
+  const corner = ([x, y]) => ({ x: typedSteps(x), y: typedSteps(y) });
+  const breaks = IMPORT.reading.placed.breaks ?? [];
+  const lines = [];
+  for (let k = 0; k < breaks.length; k += MOST_SENT) lines.push(breaks.slice(k, k + MOST_SENT).map(([p, q]) => [corner(p), corner(q)]));
   const site = newId('S');
-  const sending = { site, sent: 0, parts: parts.length };
+  const sending = { site, sent: 0, parts: parts.length + lines.length };
   IMPORT.sending = sending;
   closeDlg();
   const next = () => {
     sending.sent += 1;
     if (sending.sent < parts.length) manage('site.points', { element: site, points: parts[sending.sent] }, 'site-import', next);
+    else if (sending.sent < sending.parts) manage('site.breaklines', { element: site, lines: lines[sending.sent - parts.length] }, 'site-import', next);
     refreshSide();
   };
-  manage('site.create', { element: site, name: SITE.name, points: parts[0], cell: SITE.cell, thickness: SITE.thickness, material: SITE.material, interval: SITE.interval, major: count(SITE.major) }, 'site-import', next);
+  manage('site.create', { element: site, name: SITE.name, points: parts[0], cell: SITE.cell, thickness: SITE.thickness, material: SITE.material, interval: SITE.interval, major: count(SITE.major), ...longestArg() }, 'site-import', next);
   refreshSide();
 };
 
@@ -522,6 +592,7 @@ function siteToolHtml() {
   html += field('Material', 'site-tool-material', 'stacksitetool', SITE.material, 'Material of the site');
   html += field('Contour interval', 'site-tool-interval', 'stacksitetool', SITE.interval, 'Contour interval');
   html += field('Major every', 'site-tool-major', 'stacksitetool', SITE.major, 'How many contours make a major contour');
+  html += field('Longest side kept', 'site-tool-longest', 'stacksitetool', SITE.longest, 'Longest side a triangle of the ground may have; blank keeps every side');
   html += prow('Points', `<span data-site-picks>${SITE.picks.length || 'None yet'}</span>`);
   html += '</table>';
   html += '<p class="pad small muted">Type the elevation, then click each point. Enter makes the site.</p>';
@@ -539,6 +610,7 @@ const TOOL_KEYS = {
   'site-tool-material': 'material',
   'site-tool-interval': 'interval',
   'site-tool-major': 'major',
+  'site-tool-longest': 'longest',
 };
 CHG.stacksitetool = (input) => {
   SITE[TOOL_KEYS[input.dataset.key]] = input.value;
@@ -569,6 +641,7 @@ function tileProperties(piece) {
   html += field('Material', 'site-material', 'stacksiteset', args.material, 'Material of the site', off);
   html += field('Contour interval', 'site-interval', 'stacksiteset', `${storedMm(args.contours.interval)} mm`, 'Contour interval', off);
   html += field('Major every', 'site-major', 'stacksiteset', String(args.contours.major), 'How many contours make a major contour', off);
+  html += field('Longest side kept', 'site-longest', 'stacksiteset', args.longest ? `${storedMm(args.longest)} mm` : '', 'Longest side a triangle of the ground may have; blank keeps every side', off);
   html += prow('Claimed by', claim ? esc(claim.name) : 'Nobody');
   html += '</table>';
   html += `<table class="props" data-site-made>${prow('Cell', `<span data-site-cell>${at.i}, ${at.j}</span>`)}`;
@@ -592,6 +665,16 @@ function tileProperties(piece) {
     html += prow(String(n), cells + remove);
   }
   html += '</table>';
+  html += '<div class="sec"><span class="lbl">Breaklines in this cell</span></div>';
+  if (!PANEL.breaks.length) html += '<p class="pad small muted" data-site-breaks="0">None.</p>';
+  else {
+    html += `<table class="props" data-site-breaks="${PANEL.breaks.length}">`;
+    for (const [k, [[ax, ay], [bx, by]]] of PANEL.breaks.entries()) {
+      const remove = canEdit() ? ` <button class="btn sm" data-act="stacksitebreakdelete" data-a="${k}" data-key="site-break-delete:${k}">Delete</button>` : '';
+      html += prow(String(k + 1), `<span data-site-break="${k}">from x ${nearestMm(ax)}, y ${nearestMm(ay)} to x ${nearestMm(bx)}, y ${nearestMm(by)}</span>${remove}`);
+    }
+    html += '</table>';
+  }
   if (canEdit()) {
     const fresh = (axis, words) => `<input class="inp" size="8" data-key="site-new:${axis}" value="" aria-label="${words}">`;
     html += '<table class="props" data-site-add>';
@@ -614,10 +697,11 @@ const SET_KEYS = {
   'site-material': 'material',
   'site-interval': 'interval',
   'site-major': 'major',
+  'site-longest': 'longest',
 };
 CHG.stacksiteset = (input) => {
   const key = SET_KEYS[input.dataset.key];
-  sendSite('site.set', { [key]: key === 'major' ? count(input.value) : input.value });
+  sendSite('site.set', { [key]: key === 'major' ? count(input.value) : key === 'longest' ? input.value.trim() : input.value });
 };
 /** A point's row changed: the point is sent from where it stood, with its three values as the row shows them. */
 CHG.stacksitepoint = (input) => {
@@ -635,10 +719,149 @@ ACT.stacksitepointadd = () => {
   sendSite('site.point', { x: typed('x'), y: typed('y'), elevation: typed('elevation') });
 };
 ACT.stacksitedelete = () => sendSite('site.delete', {});
+/** A segment of the cell's breaklines taken away, sent by its two corners. */
+ACT.stacksitebreakdelete = (button) => {
+  const [p, q] = PANEL.breaks[Number(button.dataset.a)];
+  sendSite('site.breaklines.delete', { lines: [[p, q].map(([x, y]) => ({ x: typedSteps(x), y: typedSteps(y) }))] });
+};
+
+// --- Breaklines: runs of a site's points the ground's triangles follow ---
+// The Breakline tool takes a click on each of a site's points in turn (the nearest point of the
+// site within 1 m of the click, read from the records of the cells round it, the run's site the
+// first click's) and Enter keeps the run as a breakline (`site.breaklines`): the server keeps each
+// segment as an edge of the ground's triangles, and refuses in its words a segment that crosses
+// another or passes over a point. Esc starts again. Each tile is filled with the parts of the
+// breaklines in its cell (`breaks`), drawn dashed over its ground; a picked tile lists the
+// segments its cell's record holds, each to take away (`site.breaklines.delete`).
+
+const BREAK = { site: null, corners: [], busy: Promise.resolve(), listed: null, records: new Map() };
+C.siteBreak = BREAK; // the browser test reads this
+/** How far from a site's point a click picks it, in millimetres. */
+const PICK_MM = 1000;
+
+DTOOLS.architecture.push(['sitebreak', 'Breakline', 'detail', 'Click a site’s points one after another, then press Enter to keep them as a breakline the ground follows.']);
+TOOLNAME.sitebreak = 'breakline';
+
+/** The cell under `at` (millimetres) of the run's site, or of the first site with a tile there. */
+function siteAt(at) {
+  const cellOf = (site) => {
+    const size = cellSteps(site);
+    return size === undefined ? null : { site, i: Math.floor((at.x * 6400) / size), j: Math.floor((at.y * 6400) / size) };
+  };
+  if (BREAK.site) return cellOf(BREAK.site);
+  for (const site of [...SITES.keys()].sort()) {
+    const cell = cellOf(site);
+    if (cell && C.elements.has(`${site}.t.${cell.i}_${cell.j}`)) return cell;
+  }
+  return null;
+}
+
+/** The points of cell `i`, `j` of `site` as stored ([x, y, z] in grid steps); none for a cell with no record. */
+async function cellPoints(site, i, j) {
+  if (!BREAK.listed) BREAK.listed = (await api(`${modelUrl(C.model.id)}/kind/${POINTS_KIND}`)).pieces;
+  const hash = BREAK.listed[pointsIdOf(site, i, j)];
+  if (!hash) return [];
+  if (!BREAK.records.has(hash)) BREAK.records.set(hash, (await api(`${modelUrl(C.model.id)}/record/${hash}`)).recipe.args.points);
+  return BREAK.records.get(hash);
+}
+
+/** A click with the Breakline tool, taken after the clicks before it. */
+function pickCorner(at) {
+  if (!canEdit()) {
+    say('Open a model in your team’s WIP to add to it.');
+    return;
+  }
+  BREAK.busy = BREAK.busy.then(() => nextCorner(at)).catch(() => {});
+}
+
+/** The site's point nearest `at`, within PICK_MM, is the run's next corner. */
+async function nextCorner(at) {
+  const found = siteAt(at);
+  if (!found) {
+    say('Click on one of a site’s points.');
+    return;
+  }
+  const model = C.model?.id;
+  const near = [];
+  for (let di = -1; di <= 1; di += 1) {
+    for (let dj = -1; dj <= 1; dj += 1) near.push(...(await cellPoints(found.site, found.i + di, found.j + dj)));
+  }
+  if (C.model?.id !== model || S.tool !== 'sitebreak') return;
+  let best = null;
+  for (const [x, y] of near) {
+    const d = Math.hypot(x / 6400 - at.x, y / 6400 - at.y);
+    if (d <= PICK_MM && (best === null || d < best.d)) best = { x, y, d };
+  }
+  if (best === null) {
+    say('Click on one of the site’s points: none is within 1 m of the click.');
+    return;
+  }
+  BREAK.site = found.site;
+  BREAK.corners.push([best.x, best.y]);
+  $('#hint').innerHTML = hint();
+  refreshSide();
+  queueDraw();
+}
+
+/** The run started again. */
+function clearBreak() {
+  Object.assign(BREAK, { site: null, corners: [] });
+  $('#hint').innerHTML = hint();
+  refreshSide();
+  queueDraw();
+}
+
+/** The corners clicked are sent as one breakline of their site. */
+function keepBreakline() {
+  if (BREAK.corners.length < 2) {
+    say('A breakline needs two points or more.');
+    return;
+  }
+  const lines = [BREAK.corners.map(([x, y]) => ({ x: typedSteps(x), y: typedSteps(y) }))];
+  manage('site.breaklines', { element: BREAK.site, lines }, 'site-break', () => clearBreak());
+}
+
+function breakHint() {
+  const n = BREAK.corners.length;
+  return n < 2
+    ? `<b>Breakline:</b> click ${n ? 'the next point of the site' : 'a point of a site'}. Esc to stop.`
+    : `<b>Breakline:</b> ${n} points. Click another, or press Enter to keep the breakline. Esc to start again.`;
+}
+
+/** The options while the Breakline tool is in hand: the run's site and how many corners it has. */
+function breakToolHtml() {
+  let html = typeSel('detail', 'Breakline', '<b>New breakline</b>');
+  const name = BREAK.site ? (SITES.get(BREAK.site)?.record.name ?? BREAK.site) : 'The first point’s';
+  html += `<table class="props" data-site-break-tool>${prow('Site', esc(name))}${prow('Points', `<span data-site-break-corners>${BREAK.corners.length || 'None yet'}</span>`)}</table>`;
+  html += '<p class="pad small muted">Click each point of the site the ground should follow, a kerb or the top of a bank, in turn. Enter keeps the breakline.</p>';
+  return html + problem('site-break');
+}
+
+/** The corners clicked so far, joined. */
+function breakSketch(scale) {
+  if (S.tool !== 'sitebreak') {
+    if (BREAK.site || BREAK.corners.length) Object.assign(BREAK, { site: null, corners: [] });
+    return '';
+  }
+  const at = BREAK.corners.map(([x, y]) => [nearestMm(x), nearestMm(y)]);
+  let svg = at.length > 1 ? `<polyline class="apf site-sketch site-break-sketch" points="${at.map((p) => p.join(',')).join(' ')}"/>` : '';
+  for (const [k, [x, y]] of at.entries()) svg += `<circle class="apf site-sketch" data-site-corner="${k}" cx="${x}" cy="${y}" r="${n0(60 * scale)}"/>`;
+  return svg;
+}
+
+document.addEventListener('keydown', (event) => {
+  if (S.tool !== 'sitebreak' || !BREAK.corners.length || event.target.closest?.('input,textarea,select,button')) return;
+  if (event.key === 'Escape') clearBreak();
+  else if (event.key === 'Enter') {
+    event.preventDefault();
+    BREAK.busy = BREAK.busy.then(() => keepBreakline());
+  }
+});
 
 /** The palette's site part: the tool's options, or a selected tile; '' for anything else. */
 function sitePalette(piece) {
   if (S.tool === 'site' && canEdit()) return siteToolHtml();
+  if (S.tool === 'sitebreak' && canEdit()) return breakToolHtml();
   if (piece && isTile(piece.el) && S.tool === 'select') return tileProperties(piece);
   return '';
 }
@@ -660,20 +883,32 @@ function tileInPlan(piece, data, scale) {
   const filled = piece.fill?.recipe?.args;
   const size = cellSteps(site);
   let group = '';
-  if (filled?.outline) {
-    const ring = filled.outline;
-    group += `<polygon class="site-hit${sel}" points="${pointsOf(ring)}"/>`;
+  const rings = filled?.outline ? [filled.outline] : filled?.rings;
+  if (rings) {
+    if (filled.outline) group += `<polygon class="site-hit${sel}" points="${pointsOf(filled.outline)}"/>`;
+    else if (rings.length) {
+      // Pieces and holes in one shape, a hole left out by the even-odd rule.
+      const d = rings.map((ring) => `M${ring.map(([x, y]) => `${nearestMm(x)} ${nearestMm(y)}`).join('L')}Z`).join('');
+      group += `<path class="site-hit${sel}" fill-rule="evenodd" d="${d}"/>`;
+    }
     // The cell's square in grid steps, once the site's record is in: an edge along one of its
     // sides is the tile beside it's too.
     const square = size === undefined || !at ? null : [at.i * size, at.j * size, (at.i + 1) * size, (at.j + 1) * size];
     const along = (p, q) =>
       square !== null && ((p[0] === q[0] && (p[0] === square[0] || p[0] === square[2])) || (p[1] === q[1] && (p[1] === square[1] || p[1] === square[3])));
     let edge = '';
-    for (const [k, p] of ring.entries()) {
-      const q = ring[(k + 1) % ring.length];
-      if (!along(p, q)) edge += `M${nearestMm(p[0])} ${nearestMm(p[1])}L${nearestMm(q[0])} ${nearestMm(q[1])}`;
+    for (const ring of rings) {
+      for (const [k, p] of ring.entries()) {
+        const q = ring[(k + 1) % ring.length];
+        if (!along(p, q)) edge += `M${nearestMm(p[0])} ${nearestMm(p[1])}L${nearestMm(q[0])} ${nearestMm(q[1])}`;
+      }
     }
     if (edge) group += `<path class="site-outline${sel}" d="${edge}"/>`;
+    const breaks = filled.breaks ?? [];
+    if (breaks.length) {
+      const d = breaks.map(([[ax, ay], [bx, by]]) => `M${nearestMm(ax)} ${nearestMm(ay)}L${nearestMm(bx)} ${nearestMm(by)}`).join('');
+      group += `<path class="site-break${sel}" data-site-breaks="${breaks.length}" d="${d}"/>`;
+    }
     for (const contour of filled.contours) {
       const tag = contour.closed ? 'polygon' : 'polyline';
       group += `<${tag} class="site-contour${contour.major ? ' major' : ''}" data-elevation="${contour.elevation}" points="${pointsOf(contour.points)}"/>`;
@@ -687,8 +922,8 @@ function tileInPlan(piece, data, scale) {
     group += TX(middle(at.i), middle(at.j), scale, esc(piece.fill.failed.message), 'site-words', 220);
   }
   const claim = heldClaim(site);
-  if (claim && claim.person !== C.me.person.id && filled?.outline) {
-    const [x, y] = filled.outline[0];
+  if (claim && claim.person !== C.me.person.id && rings?.[0]) {
+    const [x, y] = rings[0][0];
     group += TX(nearestMm(x), nearestMm(y) - 500, scale, `${claim.name} editing`, 'claimt', 260);
   }
   return `<g ${data} data-site="${esc(site)}" data-tile="${esc(e.id)}">${group}</g>`;
@@ -699,13 +934,14 @@ function siteRibbon(config) {
   const arch = config.tabs?.find((tab) => tab.id === 'arch');
   if (!arch || arch.panels.some((panel) => panel.label === 'Site')) return;
   const rooms = arch.panels.findIndex((panel) => panel.label === 'Room and area');
-  arch.panels.splice(rooms + 1, 0, { label: 'Site', items: [DT_('architecture', 'site')] });
+  arch.panels.splice(rooms + 1, 0, { label: 'Site', items: [DT_('architecture', 'site'), DT_('architecture', 'sitebreak')] });
 }
 
 // What this tool plugs into the core with (core/registry.js; note A96-tool-architecture.md).
 register.tools({ id: 'site', discipline: 'architecture', order: 45, place: (at) => placePoint(at) });
+register.tools({ id: 'sitebreak', discipline: 'architecture', order: 46, place: (at) => pickCorner(at) });
 register.ribbons({ id: 'site', order: 12, ribbon: siteRibbon });
-register.hints({ id: 'site', order: 55, hint: () => (S.tool === 'site' ? siteHint() : undefined) });
+register.hints({ id: 'site', order: 55, hint: () => (S.tool === 'site' ? siteHint() : S.tool === 'sitebreak' ? breakHint() : undefined) });
 register.palettes({ id: 'site', order: 55, always: true, palette: (piece) => sitePalette(piece) || undefined });
 register.elements({
   id: 'site',
@@ -718,7 +954,7 @@ register.elements({
   near: (id, box) => near(id, box),
 });
 register.drawOrders({ id: 'site', order: 15, drawOrder: (el) => (isTile(el) ? -2 : undefined) });
-register.layers({ id: 'site-sketch', order: 52, over: (scale) => siteSketch(scale) });
+register.layers({ id: 'site-sketch', order: 52, over: (scale) => siteSketch(scale) + breakSketch(scale) });
 register.logs({ id: 'site', order: 30, entry: (entry) => siteEntry(entry) });
 // The points clicked and the sites held belong to the model they were in: leaving it forgets them.
 register.models({
@@ -728,9 +964,10 @@ register.models({
   forget: () => {
     SITE.picks = [];
     SITES.clear();
+    Object.assign(BREAK, { site: null, corners: [], busy: Promise.resolve(), listed: null, records: new Map() });
     IMPORT.asked += 1;
     Object.assign(IMPORT, { file: null, choices: {}, keep: new Set(), fresh: true, reading: null, error: null, asking: false, sending: null });
-    Object.assign(PANEL, { tile: null, id: null, points: null });
+    Object.assign(PANEL, { tile: null, id: null, points: null, breaks: null });
   },
 });
 

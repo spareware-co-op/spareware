@@ -6092,3 +6092,210 @@ pub fn a_site_is_its_ground_over_a_flat_bottom<E: Engine + Send + 'static>(make:
     let refused = k.build_hosting(&site, &hosted).unwrap_err();
     assert_eq!(refused.code, "NotAHost");
 }
+
+/// A point of a site's ground `x`, `y`, `z` millimetres from the origin, in grid steps.
+fn ground(x: i64, y: i64, z: i64) -> [i64; 3] {
+    [x * 6400, y * 6400, z * 6400]
+}
+
+/// A frame of ground 6 m square round a 2 m square hole, its outside at 0 and the rim round the
+/// hole at 1 m, as eight triangles from the top.
+fn frame() -> Vec<[[i64; 3]; 3]> {
+    let (o, i) = (|x, y| ground(x, y, 0), |x, y| ground(x, y, 1000));
+    vec![
+        [o(0, 0), o(6000, 0), i(4000, 2000)],
+        [o(0, 0), i(4000, 2000), i(2000, 2000)],
+        [o(6000, 0), o(6000, 6000), i(4000, 4000)],
+        [o(6000, 0), i(4000, 4000), i(4000, 2000)],
+        [o(6000, 6000), o(0, 6000), i(2000, 4000)],
+        [o(6000, 6000), i(2000, 4000), i(4000, 4000)],
+        [o(0, 6000), o(0, 0), i(2000, 2000)],
+        [o(0, 6000), i(2000, 2000), i(2000, 4000)],
+    ]
+}
+
+/// A filled tile of pieces (job 14.16, a site with a longest side kept): `faces` in a cell 20 m
+/// square at the origin, 1 m thick under its lowest point, of average earth, as construct-site
+/// fills it.
+pub fn pieces_site(faces: &[[[i64; 3]; 3]]) -> Recipe {
+    recipe(
+        "site.tile",
+        json!({
+            "bottom": -1000 * 6400,
+            "contours": [],
+            "faces": faces,
+            "material": "earth-average",
+            "square": [0, 0, 20_000 * 6400, 20_000 * 6400],
+        }),
+    )
+}
+
+/// A tile of pieces is a solid for each piece: a frame round a hole (its bottom its eight
+/// triangles laid flat), and two triangles beside it that touch at a corner (each its bottom one
+/// facet), each the engine's polyhedron. The frame's triangles hold 136/3 m3 over the bottom 1 m
+/// under the outside (four of 6 m2 at a mean depth of 4/3 m, four of 2 m2 at 5/3 m), each small
+/// triangle 2 m3, held exactly by the mesh; the faces are named `bottom`, `top` and
+/// `side.<r>.<k>` for each edge of each ring, as `names` gives them without building; it draws a
+/// part for each solid, its outline its outside, and the display's outline is the frame's; and
+/// the body lists each solid's facets, solid after solid.
+pub fn a_tile_of_pieces_is_its_solids<E: Engine + Send + 'static>(make: impl Fn() -> E) {
+    let k = kernel(make());
+    let o = |x, y| ground(x, y, 0);
+    let mut faces = frame();
+    faces.push([o(8000, 0), o(10_000, 0), o(8000, 2000)]);
+    faces.push([o(10_000, 0), o(12_000, 0), o(10_000, 2000)]);
+    let site = pieces_site(&faces);
+    let b = built(&k, &site);
+    assert_eq!(
+        (b.bounds.min, b.bounds.max),
+        ([0, 0, -1000], [12_000, 6000, 1000])
+    );
+    assert_eq!(
+        signed_six_volume(&b.displays[0].mesh),
+        272_000_000_000 + 2 * 12_000_000_000_i128
+    );
+    let mut roles: Vec<String> = vec!["bottom".to_owned(), "top".to_owned()];
+    for (r, sides) in [(0, 4), (1, 4), (2, 3), (3, 3)] {
+        roles.extend((0..sides).map(|k| format!("side.{r}.{k}")));
+    }
+    roles.sort();
+    assert_eq!(by_role(&b).into_keys().collect::<Vec<_>>(), roles);
+    assert_eq!(construct_regen::kernel::names(&site).unwrap(), b.names);
+    let outsides = [
+        vec![[0, 0], [6000, 0], [6000, 6000], [0, 6000]],
+        vec![[8000, 0], [10_000, 0], [8000, 2000]],
+        vec![[10_000, 0], [12_000, 0], [10_000, 2000]],
+    ];
+    assert_eq!(b.displays.len(), 2);
+    for display in &b.displays {
+        assert_eq!(display.outline, outsides[0]);
+        assert_eq!(
+            display.parts.iter().map(|p| &p.outline).collect::<Vec<_>>(),
+            outsides.iter().collect::<Vec<_>>()
+        );
+        let mut next = 0;
+        for part in &display.parts {
+            assert_eq!(
+                (part.material.as_str(), part.function.as_str()),
+                ("earth-average", "ground")
+            );
+            assert_eq!(part.triangles[0], next);
+            next += part.triangles[1];
+        }
+        assert_eq!(next, u32::try_from(display.mesh.indices.len() / 3).unwrap());
+        assert_eq!(display.deviation, 0);
+    }
+    let body: Value = serde_json::from_slice(&b.body).unwrap();
+    let step = |mm: i64| k.units().from_q0(mm * 6400).unwrap();
+    let p = |x: i64, y: i64, z: i64| json!([step(x), step(y), step(z)]);
+    let low = |x: i64, y: i64| p(x, y, -1000);
+    let laid = body["facets"].as_array().unwrap();
+    // The frame: eight triangles, eight laid flat, eight sides; each small one: one, one, three.
+    assert_eq!(laid.len(), 24 + 5 + 5);
+    assert_eq!(
+        laid[0],
+        json!([p(0, 0, 0), p(6000, 0, 0), p(4000, 2000, 1000)])
+    );
+    assert_eq!(laid[8], json!([low(4000, 2000), low(6000, 0), low(0, 0)]));
+    // The frame's sides: its outside from (0,0), then its hole from (2,2), clockwise.
+    assert_eq!(
+        laid[16],
+        json!([low(0, 0), low(6000, 0), p(6000, 0, 0), p(0, 0, 0)])
+    );
+    assert_eq!(
+        laid[20],
+        json!([
+            low(2000, 2000),
+            low(2000, 4000),
+            p(2000, 4000, 1000),
+            p(2000, 2000, 1000)
+        ])
+    );
+    // The first small triangle: itself, its bottom one facet, its three sides.
+    assert_eq!(
+        laid[24..29],
+        [
+            json!([p(8000, 0, 0), p(10_000, 0, 0), p(8000, 2000, 0)]),
+            json!([low(8000, 2000), low(10_000, 0), low(8000, 0)]),
+            json!([low(8000, 0), low(10_000, 0), p(10_000, 0, 0), p(8000, 0, 0)]),
+            json!([
+                low(10_000, 0),
+                low(8000, 2000),
+                p(8000, 2000, 0),
+                p(10_000, 0, 0)
+            ]),
+            json!([
+                low(8000, 2000),
+                low(8000, 0),
+                p(8000, 0, 0),
+                p(8000, 2000, 0)
+            ]),
+        ]
+    );
+}
+
+/// A piece of a tile that meets itself at a corner (a frame whose hole reaches its outside at
+/// one corner, where the sides under it would meet twice each way, which no solid can) gives up
+/// the two faces at that corner, each a solid of its own, and the rest is one solid: the engine
+/// builds all three, which together hold the frame's 30 m2 at 1 m deep.
+pub fn a_piece_meeting_itself_is_split_at_the_corner<E: Engine + Send + 'static>(
+    make: impl Fn() -> E,
+) {
+    let k = kernel(make());
+    let o = |x, y| ground(x, y, 0);
+    let faces = [
+        [o(0, 0), o(6000, 0), o(4000, 2000)],
+        [o(0, 0), o(4000, 2000), o(2000, 2000)],
+        [o(6000, 0), o(6000, 4000), o(4000, 2000)],
+        [o(6000, 4000), o(6000, 6000), o(4000, 4000)],
+        [o(6000, 6000), o(0, 6000), o(2000, 4000)],
+        [o(6000, 6000), o(2000, 4000), o(4000, 4000)],
+        [o(0, 6000), o(0, 0), o(2000, 2000)],
+        [o(0, 6000), o(2000, 2000), o(2000, 4000)],
+    ];
+    let b = built(&k, &pieces_site(&faces));
+    assert_eq!(
+        signed_six_volume(&b.displays[0].mesh),
+        6 * 30_000_000_000_i128
+    );
+    let parts = &b.displays[0].parts;
+    assert_eq!(
+        parts.iter().map(|p| p.outline.clone()).collect::<Vec<_>>(),
+        [
+            vec![
+                [0, 0],
+                [6000, 0],
+                [4000, 2000],
+                [2000, 2000],
+                [2000, 4000],
+                [4000, 4000],
+                [6000, 6000],
+                [0, 6000],
+            ],
+            vec![[4000, 2000], [6000, 0], [6000, 4000]],
+            vec![[4000, 4000], [6000, 4000], [6000, 6000]],
+        ]
+    );
+}
+
+/// A tile left with no ground (job 14.16, a site with a longest side kept) asks the engine
+/// nothing and draws nothing: no names, two displays with no triangles, no outline and no part,
+/// its bounds its cell's square at the bottom, and a body that lists no facet.
+pub fn a_tile_with_no_ground_builds_nothing<E: Engine + Send + 'static>(make: impl Fn() -> E) {
+    let k = kernel(make());
+    let site = pieces_site(&[]);
+    let b = built(&k, &site);
+    assert_eq!(
+        (b.bounds.min, b.bounds.max),
+        ([0, 0, -1000], [20_000, 20_000, -1000])
+    );
+    assert_eq!(b.names, Vec::new());
+    assert_eq!(construct_regen::kernel::names(&site).unwrap(), b.names);
+    assert_eq!(b.displays.len(), 2);
+    for display in &b.displays {
+        assert!(display.mesh.indices.is_empty() && display.mesh.positions.is_empty());
+        assert!(display.outline.is_empty() && display.parts.is_empty());
+    }
+    let body: Value = serde_json::from_slice(&b.body).unwrap();
+    assert_eq!(body, json!({ "facets": [] }));
+}

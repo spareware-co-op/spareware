@@ -31,8 +31,8 @@ use crate::parameters::{At, read_at};
 use construct_model::element::Element;
 use construct_model::geometry::{GeometryError, Recipe};
 use construct_site::{
-    BLOCK_KIND, Base, Fill, Loaded, Marks, OUTLINE_KIND, POINTS_KIND, Points, SITE_KIND,
-    SUMMARY_KIND, SiteError, Wants, fill, filled_reads, marks_of, outline_of, points_of,
+    BLOCK_KIND, Base, Breaks, Fill, Loaded, Marks, OUTLINE_KIND, POINTS_KIND, Points, SITE_KIND,
+    SUMMARY_KIND, SiteError, Wants, cell_of_record, fill, filled_reads, marks_of, outline_of,
     site_of_record, summary_of, tile_of, tile_reads,
 };
 use kit_core::Id;
@@ -383,14 +383,18 @@ async fn load<R: Reader>(
     }
     for (cell, id) in wants.points {
         asked.push(id.as_str().to_owned());
-        let points = match read_at(reader, project, document, POINTS_KIND, &id, at).await? {
-            None => Points::default(),
-            Some(record) => match points_of(&record, site_id, width, cell) {
-                Ok(points) => points,
-                Err(why) => return Ok(Err(refusal(&why))),
-            },
-        };
+        let (points, breaks) =
+            match read_at(reader, project, document, POINTS_KIND, &id, at).await? {
+                None => (Points::default(), Breaks::default()),
+                Some(record) => match cell_of_record(&record, site_id, width, cell) {
+                    Ok(read) => read,
+                    Err(why) => return Ok(Err(refusal(&why))),
+                },
+            };
         loaded.points.insert(cell, points);
+        if !breaks.is_empty() {
+            loaded.breaks.insert(cell, breaks);
+        }
     }
     Ok(Ok(()))
 }

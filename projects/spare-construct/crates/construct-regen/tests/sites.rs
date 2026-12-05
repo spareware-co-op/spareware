@@ -73,6 +73,7 @@ fn settings() -> Settings {
         thickness: Length::from_mm(1000),
         material: MaterialId::parse("earth-average").unwrap(),
         contours: ContourRule::DEFAULT,
+        longest: None,
     }
 }
 

@@ -14,7 +14,8 @@
 //!   ([`curve`]), 3D faces and meshes, block references, and levels written as text or in block
 //!   attributes.
 //! - [`place()`]: the groups a person keeps, put on the plan through the document's survey point
-//!   and checked as a site's points are ([`mod@place`]).
+//!   and checked as a site's points are ([`mod@place`]); [`place_ground`] their breaklines too,
+//!   checked as a site's breaklines are.
 //! - [`Unit`] and [`number`]: a number as a file writes it, or a drawing's double, read exactly to
 //!   grid steps.
 //! - [`text`]: a file written in UTF-16, as a spreadsheet's "Unicode text" and some survey
@@ -44,5 +45,5 @@ pub mod text;
 
 pub use error::SurveyError;
 pub use number::Unit;
-pub use place::{Placed, place};
+pub use place::{Ground, LineSkipped, Placed, place, place_ground};
 pub use survey::{Group, LandPoint, Numbering, Shot, Skipped, Survey};

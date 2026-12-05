@@ -12,7 +12,8 @@
 
 use cadkit_core::{Document, Entity, LengthUnit, Point3};
 use construct_api::cloud::survey::{
-    Choices, FIRST_SKIPPED, GroupView, MOST_PLACED, Middle, SkippedView, read,
+    Choices, FIRST_SKIPPED, GroupView, LineSkippedView, MOST_EDGE_SHOWN, MOST_PLACED, Middle,
+    SkippedView, read,
 };
 use construct_dimensions::SurveyPoint;
 use construct_grids::Point;
@@ -494,6 +495,200 @@ fn at_most_so_many_points_are_placed() {
         read(file.as_bytes(), &choices(&picked), origin()).unwrap_err(),
         format!(
             "{} points are kept, and one read places at most {MOST_PLACED}: keep fewer groups.",
+            MOST_PLACED + 1
+        )
+    );
+}
+
+/// A 10 m square of points 5 m apart with none at its middle, in metres, all at 1 m.
+fn holed_square() -> String {
+    let mut csv = String::from("P,N,E,Z,D\n");
+    let mut k = 0;
+    for north in [0, 5, 10] {
+        for east in [0, 5, 10] {
+            if (north, east) != (5, 5) {
+                k += 1;
+                writeln!(csv, "{k},{north},{east},1,GROUND").unwrap();
+            }
+        }
+    }
+    csv
+}
+
+/// With a longest side kept chosen, the answer holds the edge the site's ground would have
+/// (construct-site's `kept_edge`, note CON-A17-F1-P4), each side with the ground on its left, in
+/// order: the holed square keeps its four corner triangles at 8 m (the two across its middle have
+/// a side of 10 m), so its edge is the square and the diamond between them; at 12 m every triangle
+/// is kept and the edge is the square alone. Left out, there is none; out of range, refused in
+/// construct-site's words.
+#[test]
+fn a_longest_side_kept_gives_the_edge_the_ground_would_have() {
+    let csv = holed_square();
+    let plain = read(csv.as_bytes(), &with(&PICKED, &[("keep", "0")]), origin()).unwrap();
+    assert_eq!(plain.edge, None);
+    let asked = |longest: &str| {
+        read(
+            csv.as_bytes(),
+            &with(&PICKED, &[("keep", "0"), ("longest", longest)]),
+            origin(),
+        )
+    };
+    let p = |x: i64, y: i64| [x * M, y * M];
+    let square = [
+        [p(0, 0), p(5, 0)],
+        [p(5, 0), p(10, 0)],
+        [p(10, 0), p(10, 5)],
+        [p(10, 5), p(10, 10)],
+        [p(10, 10), p(5, 10)],
+        [p(5, 10), p(0, 10)],
+        [p(0, 10), p(0, 5)],
+        [p(0, 5), p(0, 0)],
+    ];
+    let diamond = [
+        [p(5, 0), p(0, 5)],
+        [p(10, 5), p(5, 0)],
+        [p(5, 10), p(10, 5)],
+        [p(0, 5), p(5, 10)],
+    ];
+    let sorted = |sides: Vec<[[i64; 2]; 2]>| {
+        let mut sides = sides;
+        sides.sort_unstable();
+        sides
+    };
+    let tight = asked("8 m").unwrap().edge.unwrap();
+    assert_eq!(tight.count, 12);
+    assert_eq!(tight.sides, sorted([&square[..], &diamond[..]].concat()));
+    let loose = asked("12 m").unwrap().edge.unwrap();
+    assert_eq!((loose.count, loose.sides), (8, sorted(square.to_vec())));
+    assert_eq!(
+        asked("5 mm").unwrap_err(),
+        "a site's longest side kept is from 10 mm to 100000000 mm"
+    );
+    assert!(
+        asked("far")
+            .unwrap_err()
+            .starts_with("Its longest side kept: ")
+    );
+}
+
+/// An edge of more than so many sides is counted and not listed: 34,225 small triangles 10 m apart,
+/// each kept alone at 2 m, are 102,675 sides.
+#[test]
+fn an_edge_of_too_many_sides_is_only_counted() {
+    let mut csv = String::from("P,N,E,Z,D\n");
+    let mut k = 0;
+    for a in 0..185 {
+        for b in 0..185 {
+            for (north, east) in [(0, 0), (0, 1), (1, 0)] {
+                k += 1;
+                writeln!(csv, "{k},{},{},0,GROUND", a * 10 + north, b * 10 + east).unwrap();
+            }
+        }
+    }
+    let edge = read(
+        csv.as_bytes(),
+        &with(&PICKED, &[("keep", "0"), ("longest", "2 m")]),
+        origin(),
+    )
+    .unwrap()
+    .edge
+    .unwrap();
+    assert_eq!(edge.count, 102_675);
+    assert!(edge.count > MOST_EDGE_SHOWN && edge.sides.is_empty());
+}
+
+/// A `LandXML` surface G of a kite, north, east and elevation in metres: A (0, 0), B (6, -2),
+/// C (12, 0) and D (6, 2), all at 1 m, with the breaklines `lines` (each its `PntList3D`).
+fn kite(lines: &[&str]) -> String {
+    let mut xml = String::from(
+        "<LandXML><Units><Metric linearUnit=\"meter\"/></Units><Surfaces><Surface name=\"G\">\
+         <SourceData><Breaklines>",
+    );
+    for line in lines {
+        write!(xml, "<Breakline><PntList3D>{line}</PntList3D></Breakline>").unwrap();
+    }
+    xml.push_str(
+        "</Breaklines></SourceData><Definition><Pnts><P>0 0 1</P><P>-2 6 1</P><P>0 12 1</P>\
+         <P>2 6 1</P></Pnts></Definition></Surface></Surfaces></LandXML>",
+    );
+    xml
+}
+
+/// The kept groups' breaklines are placed with their points, each segment between two of them,
+/// and the edge the ground would have follows them: the kite's ground is triangles A B D and
+/// B C D, every side under 10 m, its edge the kite's four sides; with the breakline A C its
+/// triangles are A B C and A C D, each with a side of 12 m, so at 10 m none is kept and the edge
+/// has no side, and at 13 m it is the kite again. A breakline crossing one placed before it is
+/// left out, listed with its group, its number in the group and why.
+#[test]
+fn breaklines_are_placed_and_the_edge_follows_them() {
+    let keep = |file: &str, more: &[(&str, &str)]| {
+        read(file.as_bytes(), &with(&[("keep", "0")], more), origin()).unwrap()
+    };
+    let plain = kite(&[]);
+    let along = kite(&["0 0 1 0 12 1", "-2 6 1 2 6 1"]);
+    let placed = keep(&along, &[]).placed.unwrap();
+    assert_eq!(placed.points.len(), 4);
+    assert_eq!(placed.breaks, [[[0, 0], [12 * M, 0]]]);
+    assert_eq!(placed.lines_skipped, 1);
+    assert_eq!(
+        placed.first_lines_skipped,
+        [LineSkippedView {
+            group: "G".to_owned(),
+            breakline: 2,
+            why: "the breakline from x 6000 mm, y -2000 mm to x 6000 mm, y 2000 mm crosses the \
+                  breakline from x 0 mm, y 0 mm to x 12000 mm, y 0 mm: breaklines meet only at \
+                  their corners"
+                .to_owned(),
+        }]
+    );
+    let none = keep(&plain, &[]).placed.unwrap();
+    assert_eq!(none.breaks, Vec::<[[i64; 2]; 2]>::new());
+    assert_eq!((none.lines_skipped, none.first_lines_skipped), (0, vec![]));
+    let p = |x: i64, y: i64| [x * M, y * M];
+    let sides = vec![
+        [p(0, 0), p(6, -2)],
+        [p(6, -2), p(12, 0)],
+        [p(6, 2), p(0, 0)],
+        [p(12, 0), p(6, 2)],
+    ];
+    let edge = |file: &str, longest: &str| keep(file, &[("longest", longest)]).edge.unwrap();
+    let free = edge(&plain, "10 m");
+    assert_eq!((free.count, free.sides), (4, sides.clone()));
+    let followed = edge(&along, "10 m");
+    assert_eq!((followed.count, followed.sides), (0, vec![]));
+    let loose = edge(&along, "13 m");
+    assert_eq!((loose.count, loose.sides), (4, sides));
+}
+
+/// More than so many breakline corners are refused before they are placed; so many are placed.
+/// Every corner here stands at one place, so there is no segment to check.
+#[test]
+fn at_most_so_many_breakline_corners_are_placed() {
+    let file = |corners: usize| {
+        let mut xml = String::with_capacity(corners * 6 + 300);
+        xml.push_str(
+            "<LandXML><Units><Metric linearUnit=\"meter\"/></Units><Surfaces><Surface name=\"G\">\
+             <SourceData><Breaklines><Breakline><PntList3D>",
+        );
+        for _ in 0..corners {
+            xml.push_str("0 0 1 ");
+        }
+        xml.push_str(
+            "</PntList3D></Breakline></Breaklines></SourceData><Definition><Pnts><P>0 0 1</P>\
+             </Pnts></Definition></Surface></Surfaces></LandXML>",
+        );
+        xml
+    };
+    let keep = choices(&[("keep", "0")]);
+    let most = read(file(MOST_PLACED).as_bytes(), &keep, origin()).unwrap();
+    let placed = most.placed.unwrap();
+    assert_eq!((placed.points.len(), placed.breaks.len()), (1, 0));
+    assert_eq!(
+        read(file(MOST_PLACED + 1).as_bytes(), &keep, origin()).unwrap_err(),
+        format!(
+            "{} breakline corners are kept, and one read places at most {MOST_PLACED}: keep \
+             fewer groups.",
             MOST_PLACED + 1
         )
     );
