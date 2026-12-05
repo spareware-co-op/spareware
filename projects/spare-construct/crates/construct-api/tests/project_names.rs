@@ -65,7 +65,8 @@ async fn one(store: &Memory, cmd: &str, args: Value) -> Result<(), String> {
     batch(store, &[("system", cmd, args)]).await.pop().unwrap()
 }
 
-/// A store with hubs h and g, Anna in h, Dan in g, and h's project p, Harbour, numbered 24-017.
+/// A store with hubs h and g, Anna in h, Dan in g, and h's project p, Harbour, numbered 24-017,
+/// made by the commands the logs already hold.
 async fn office() -> Memory {
     let store = Memory::new();
     let mut txn = store.begin().await.unwrap();
@@ -79,16 +80,10 @@ async fn office() -> Memory {
     for (cmd, args) in [
         ("hub.add", json!({ "id": "h", "name": "Office" })),
         ("hub.add", json!({ "id": "g", "name": "Other" })),
+        ("hub.user", json!({ "hub": "h", "person": "anna" })),
+        ("hub.user", json!({ "hub": "g", "person": "dan" })),
         (
-            "hub.join",
-            json!({ "hub": "h", "person": "anna", "role": "user" }),
-        ),
-        (
-            "hub.join",
-            json!({ "hub": "g", "person": "dan", "role": "user" }),
-        ),
-        (
-            "project.create",
+            "project.add",
             json!({ "id": "p", "hub": "h", "name": "Harbour", "number": "24-017" }),
         ),
     ] {
@@ -308,7 +303,8 @@ fn rename(project: &str, name: &str, number: &str) -> Value {
 #[tokio::test]
 async fn a_rename_keeps_the_rules_and_never_takes_another_projects_name_or_number() {
     let store = office().await;
-    one(&store, "project.create", quay(|_| {})).await.unwrap();
+    let args = json!({ "id": "quay", "hub": "h", "name": "Quay", "number": "7" });
+    one(&store, "project.add", args).await.unwrap();
     let too_long = "x".repeat(LONGEST_NAME + 1);
     let long_number = "9".repeat(LONGEST_NUMBER + 1);
     for (args, why) in [
