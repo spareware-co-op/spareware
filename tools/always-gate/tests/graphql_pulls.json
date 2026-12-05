@@ -1,0 +1,184 @@
+[
+ {
+  "data": {
+   "repository": {
+    "pullRequests": {
+     "pageInfo": {
+      "hasNextPage": true,
+      "endCursor": "Y3Vyc29yOnYyOpHPAAAAAUP9k2c="
+     },
+     "nodes": [
+      {
+       "number": 463,
+       "state": "OPEN",
+       "baseRefName": "main",
+       "headRefOid": "44a00edffc048db7149371780b341296f32de2df",
+       "updatedAt": "2026-11-16T05:22:44Z",
+       "commits": {
+        "nodes": [
+         {
+          "commit": {
+           "oid": "44a00edffc048db7149371780b341296f32de2df",
+           "status": null,
+           "statusCheckRollup": {
+            "state": "FAILURE"
+           }
+          }
+         }
+        ]
+       }
+      },
+      {
+       "number": 465,
+       "state": "OPEN",
+       "baseRefName": "main",
+       "headRefOid": "a55ea760b2308f3c1a892f1f93ee2bd7a293ce2d",
+       "updatedAt": "2026-11-06T12:02:23Z",
+       "commits": {
+        "nodes": [
+         {
+          "commit": {
+           "oid": "a55ea760b2308f3c1a892f1f93ee2bd7a293ce2d",
+           "status": null,
+           "statusCheckRollup": null
+          }
+         }
+        ]
+       }
+      },
+      {
+       "number": 723,
+       "state": "OPEN",
+       "baseRefName": "main",
+       "headRefOid": "52ffe57035138c9ce4181b5dd8b9330b9ad6d329",
+       "updatedAt": "2026-11-09T18:45:45Z",
+       "commits": {
+        "nodes": [
+         {
+          "commit": {
+           "oid": "52ffe57035138c9ce4181b5dd8b9330b9ad6d329",
+           "status": null,
+           "statusCheckRollup": {
+            "state": "SUCCESS"
+           }
+          }
+         }
+        ]
+       }
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "data": {
+   "repository": {
+    "pullRequests": {
+     "pageInfo": {
+      "hasNextPage": false,
+      "endCursor": "Y3Vyc29yOnYyOpHPAAAAAVEpAU4="
+     },
+     "nodes": [
+      {
+       "number": 1497,
+       "state": "OPEN",
+       "baseRefName": "main",
+       "headRefOid": "760005873fc646a0be65074d48706f2556b9e420",
+       "updatedAt": "2026-12-02T15:12:41Z",
+       "commits": {
+        "nodes": [
+         {
+          "commit": {
+           "oid": "760005873fc646a0be65074d48706f2556b9e420",
+           "status": {
+            "context": {
+             "state": "FAILURE"
+            }
+           },
+           "statusCheckRollup": {
+            "state": "FAILURE"
+           }
+          }
+         }
+        ]
+       }
+      },
+      {
+       "number": 1540,
+       "state": "OPEN",
+       "baseRefName": "main",
+       "headRefOid": "2b44ab2a85fa3aa1a45f3edce554f464cb178774",
+       "updatedAt": "2026-12-05T00:25:51Z",
+       "commits": {
+        "nodes": [
+         {
+          "commit": {
+           "oid": "2b44ab2a85fa3aa1a45f3edce554f464cb178774",
+           "status": {
+            "context": {
+             "state": "PENDING"
+            }
+           },
+           "statusCheckRollup": {
+            "state": "PENDING"
+           }
+          }
+         }
+        ]
+       }
+      },
+      {
+       "number": 1549,
+       "state": "OPEN",
+       "baseRefName": "main",
+       "headRefOid": "e07acec119fc828851fa7bf6e4d9349275f82b8d",
+       "updatedAt": "2026-12-04T21:19:02Z",
+       "commits": {
+        "nodes": [
+         {
+          "commit": {
+           "oid": "e07acec119fc828851fa7bf6e4d9349275f82b8d",
+           "status": {
+            "context": {
+             "state": "SUCCESS"
+            }
+           },
+           "statusCheckRollup": {
+            "state": "SUCCESS"
+           }
+          }
+         }
+        ]
+       }
+      },
+      {
+       "number": 1553,
+       "state": "OPEN",
+       "baseRefName": "main",
+       "headRefOid": "a46f459a0d85a628630d9aa486d1f101f0bddeac",
+       "updatedAt": "2026-12-05T00:16:59Z",
+       "commits": {
+        "nodes": [
+         {
+          "commit": {
+           "oid": "a46f459a0d85a628630d9aa486d1f101f0bddeac",
+           "status": {
+            "context": {
+             "state": "SUCCESS"
+            }
+           },
+           "statusCheckRollup": {
+            "state": "SUCCESS"
+           }
+          }
+         }
+        ]
+       }
+      }
+     ]
+    }
+   }
+  }
+ }
+]
