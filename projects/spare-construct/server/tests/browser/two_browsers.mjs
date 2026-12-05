@@ -14340,5 +14340,1129 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   if (mismatched.length) console.log(`      bodies that differ on ${name}'s page: ${JSON.stringify(mismatched).slice(0, 2000)}`);
   check(mismatched.length === 0, `every body ${name}'s page built, after the auto dimensions, matches the server's`);
 }
+
+console.log('\n   Profiles, made and changed in a dialog');
+// Covers: app/tools/project/profiles.js app/tools/project/profile-outline.js server/src/profiles.rs
+//   crates/construct-profiles/ crates/construct-api/src/cloud/profiles.rs crates/construct-curtain/
+//   crates/construct-api/src/cloud/curtains.rs crates/construct-regen/src/curtain_corners.rs
+// The model's profiles, in a dialog. The server lists the kinds of profile, each with its sizes,
+// and Anna's Manage, Profiles dialog offers a new profile of each kind the server lists, with a
+// field for each size the server names that is a length. A tee whose flange is as deep as the tee is refused
+// in the server's words under the form and nothing is made; with its depth put right the tee is
+// made, the server lists it, and both dialogs show it with a drawing of the outline the server
+// gave, what it is and its sizes. Anna makes a curtain wall type whose mullions are made from the
+// tee and draws a curtain wall of it on a level of her own (the profile deck, 90 m up, so its plan
+// is clear ground whatever the sections before drew): both pages build its two tees and three
+// panels as the server does, and both dialogs say the type's mullions are made from the tee. She
+// changes the tee's depth in the dialog: the server lists the new depth, Ben's dialog shows it and
+// that Anna is working on the tee, its fields closed to him, and both pages build the wall again
+// as the server now does. She lets go; Ben renames the tee, and his undo takes the name back, in
+// both dialogs. Anna copies the tee and changes the copy to a rectangle, its width and depth
+// carried over. Taking the tee out asks for a profile in its place: with the copy there, the
+// server takes the tee out and makes the type's mullions from the copy, and both pages build the
+// wall again; her undo puts the tee and the type back. Each kind is shown by its own name.
+const pfHome = async (page) => {
+  await page.click('#b-disc');
+  await page.click('#disc-menu [data-a="architecture"]');
+  await page.waitForSelector('#pv-canvas svg');
+};
+await pfHome(anna);
+await pfHome(ben);
+const pfLevel = { level: 'PF-L', name: 'Profile deck', elevation: '90000 mm' };
+await anna.evaluate((args) => window.spare.edit('level.create', args), pfLevel);
+await until(() => asAnna('levels'), (all) => all.some((l) => l.id === pfLevel.level), 'the profile deck level is made');
+const pfCloseDialog = async (page) => {
+  await page.locator('#dlg .dlg-f [data-act="dgclose"]').click();
+  await page.waitForSelector('#dlg', { state: 'hidden' });
+};
+// A page shows the profile deck's plan from the levels dialog.
+const pfShowLevel = async (page) => {
+  await page.locator('#ribbon [role="tab"]', { hasText: 'Manage' }).click();
+  await page.locator('#ribbon [data-act="stacklevels"]').click();
+  await page.locator(`${manager} [data-key="level-show:${pfLevel.level}"]`).click();
+  await pfCloseDialog(page);
+  await page.waitForFunction((name) => document.getElementById('h-view').textContent === `${name} plan`, pfLevel.name);
+  await page.waitForFunction((want) => window.spare.level === want && window.spare.pending.length === 0, pfLevel.level);
+  await page.waitForSelector('#pv-canvas svg');
+};
+await pfShowLevel(anna);
+await pfShowLevel(ben);
+
+// The kinds, from the server.
+const pfListing = () => asAnna('profiles');
+const pfBefore = await pfListing();
+const pfSame = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+check(
+  pfBefore.kinds.length === 11 &&
+    pfSame(pfBefore.kinds.find((k) => k.shape === 'tee')?.sizes, ['width', 'depth', 'flange', 'web'].map((name) => ({ name, holds: 'length' }))) &&
+    pfSame(pfBefore.kinds.find((k) => k.shape === 'own')?.sizes, [{ name: 'outline', holds: 'corners' }]),
+  "the server lists the eleven kinds of profile, each with its sizes: a tee's width, depth, flange and web are lengths, a person's own outline is corners",
+);
+const pfKinds = pfBefore.kinds.map((k) => k.shape);
+
+// The dialog's form offers those kinds, and a field for each size of the one chosen.
+const pfOpenDialog = async (page) => {
+  await page.locator('#ribbon [role="tab"]', { hasText: 'Manage' }).click();
+  await page.locator('#ribbon [data-act="stackprofiles"]').click();
+  await page.waitForSelector(`${manager} [data-key="new-profile-kind"]`);
+};
+const pfField = (key) => anna.locator(`${manager} [data-key="${key}"]`);
+await pfOpenDialog(anna);
+if (pfBefore.profiles.length === 0) {
+  check((await anna.locator(`${manager} [data-profiles="none"]`).count()) === 1, 'the Profiles dialog says the model has no profiles yet');
+}
+const pfOffered = await anna.locator(`${manager} [data-key="new-profile-kind"] option`).evaluateAll((options) => options.map((o) => o.value));
+check(
+  pfSame(pfOffered, pfKinds) && pfOffered.length === 11 && pfOffered.includes('own'),
+  "its form offers the server's eleven kinds, in the server's order, a person's own outline among them (it is drawn on a sheet)",
+);
+const pfOfferedWords = await anna.locator(`${manager} [data-key="new-profile-kind"] option`).evaluateAll((options) => options.map((o) => o.textContent));
+check(
+  pfSame(pfOfferedWords, pfKinds.map((word) => pfBefore.kinds.find((k) => k.shape === word).name)) && pfOfferedWords.includes('I section') && pfOfferedWords.includes('Corner angle'),
+  "each kind is offered by the name the server gives it, as a person reads it (I section, Corner angle)",
+);
+await pfField('new-profile-kind').selectOption('tee');
+await anna.waitForSelector(`${manager} [data-key="new-profile-size:web"]`);
+const pfSizes = await anna.locator(`${manager} [data-new-profile-size]`).evaluateAll((fields) => fields.map((f) => f.dataset.newProfileSize));
+check(pfSame(pfSizes, ['width', 'depth', 'flange', 'web']), 'choosing the tee shows a field for each size the server names for it, in its order');
+
+// A tee whose flange is as deep as the tee: refused in the server's words, nothing made.
+await pfField('new-profile-name').fill('Deck tee');
+for (const [size, value] of [['width', '60 mm'], ['depth', '10 mm'], ['flange', '10 mm'], ['web', '8 mm']]) {
+  await pfField(`new-profile-size:${size}`).fill(value);
+}
+await pfField('new-profile-make').click();
+await anna.waitForSelector(`${manager} [data-problem="new-profile"]`);
+const pfRefusal = await anna.locator(`${manager} [data-problem="new-profile"]`).textContent();
+check(
+  /the flange must be thinner than the tee is deep/.test(pfRefusal) && (await pfListing()).profiles.length === pfBefore.profiles.length,
+  "a tee whose flange is as deep as the tee is refused in the server's words under the form, and nothing is made",
+);
+check((await pfField('new-profile-size:width').inputValue()) === '60 mm', 'what she typed stays in the form');
+
+// Its depth put right, with Enter in the field: made.
+await pfField('new-profile-size:depth').fill('120 mm');
+await pfField('new-profile-size:depth').press('Enter');
+const pfOf = (listing) => listing.profiles.find((p) => p.name === 'Deck tee');
+const pfTee = pfOf(await until(pfListing, (listing) => pfOf(listing), 'the server lists the tee'));
+check(
+  pfSame(pfTee.shape, { shape: 'tee', width: '60 mm', depth: '120 mm', flange: '10 mm', web: '8 mm' }) &&
+    pfTee.width === '60 mm' &&
+    pfTee.depth === '120 mm' &&
+    pfTee.corner === false &&
+    pfTee.outline.length === 1 &&
+    pfTee.outline[0].length === 8,
+  'the server lists the tee with its sizes as typed, its box 60 mm by 120 mm and its outline of eight corners',
+);
+const pfSection = `${manager} section[data-profile="${pfTee.id}"]`;
+const pfSize = (name) => `${pfSection} [data-key="profile-size:${pfTee.id}:${name}"]`;
+// What a dialog shows of the tee: its name, what it is, its sizes and the path its drawing draws.
+const pfShown = (page) =>
+  page.evaluate(
+    ([section, id]) => {
+      const root = document.querySelector(section);
+      const value = (key) => root.querySelector(`[data-key="${key}"]`)?.value;
+      return {
+        name: value(`profile-name:${id}`),
+        summary: root.querySelector('[data-profile-summary]')?.textContent,
+        sizes: ['width', 'depth', 'flange', 'web'].map((size) => value(`profile-size:${id}:${size}`)),
+        path: root.querySelector('[data-profile-drawing] svg path')?.getAttribute('d'),
+      };
+    },
+    [pfSection, pfTee.id],
+  );
+const pfPath = (profile) => profile.outline.map((ring) => `M${ring.map(([u, v]) => `${u} ${-v}`).join('L')}Z`).join('');
+await pfOpenDialog(ben);
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  await page.waitForSelector(pfSize('web'));
+  const shown = await pfShown(page);
+  check(
+    shown.name === 'Deck tee' && shown.summary === 'Tee, 60 mm by 120 mm' && pfSame(shown.sizes, ['60 mm', '120 mm', '10 mm', '8 mm']),
+    `${name}'s dialog shows the tee: its name, what it is and its four sizes`,
+  );
+  check(shown.path === pfPath(pfTee), "and draws the outline the server gave, corner for corner");
+}
+check(
+  (await pfField('new-profile-name').inputValue()) === '' && (await pfField('new-profile-size:depth').inputValue()) === '',
+  "Anna's form is empty again for the next profile",
+);
+await shot(anna, 'anna-profiles');
+
+// A curtain wall type whose mullions are made from the tee, and a curtain wall of it on the deck.
+await pfCloseDialog(anna);
+const pfType = {
+  type: 'PF-type',
+  name: 'Tee mullions',
+  spec: {
+    vertical: { layout: 'spacing', spacing: '1000 mm' },
+    horizontal: { layout: 'none' },
+    panel: { kind: 'glazed', thickness: '24 mm', material: 'glass-plate' },
+    mullions: { 'interior-vertical': { profile: pfTee.id, material: 'timber-douglas-fir' } },
+  },
+};
+await anna.evaluate((args) => window.spare.edit('curtain.type.create', args), pfType);
+await until(() => asAnna('curtain-types'), (view) => view.types.some((t) => t.id === pfType.type), 'the curtain wall type made from the tee is listed');
+const pfWall = 'PF-wall';
+await anna.evaluate(
+  ([element, type, level]) =>
+    window.spare.edit('curtain.draw', { element, type, level, start: ['2000 mm', '2000 mm'], end: ['5000 mm', '2000 mm'], height: '3000 mm' }),
+  [pfWall, pfType.type, pfLevel.level],
+);
+const pfParts = ([id, panels, mullions]) => {
+  const parts = window.spare.elements.get(id)?.shape?.displays?.[0]?.parts ?? [];
+  return parts.filter((p) => p.function === 'panel.glazed').length === panels && parts.filter((p) => p.function === 'mullion').length === mullions;
+};
+for (const page of [anna, ben]) await page.waitForFunction(pfParts, [pfWall, 3, 2]);
+pass('Anna draws a curtain wall 3 m long whose type has a tee on each line 1 m apart: both pages build its three panels and two tees');
+// A build of the wall as text: its body and its finest display, each object's keys in order. On
+// the default engine the body is the one box round the whole wall, so a mullion's own shape (a
+// tee or a rectangle as deep) shows in the display only.
+const pfCanon = (value) =>
+  JSON.stringify(value, (_, v) =>
+    v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : v,
+  );
+const pfServerBuild = async () => {
+  const view = await anna.evaluate((url) => fetch(url).then((r) => (r.ok ? r.json() : null)), `${model}/shape/${pfWall}?lod=0`);
+  const body = view?.built?.result?.shape?.body;
+  return body && view.display ? pfCanon({ body, display: view.display }) : null;
+};
+const pfPageBuild = async (page) => {
+  const built = await page.evaluate((id) => {
+    const shape = window.spare.elements.get(id)?.shape;
+    return shape ? { body: shape.body, display: shape.displays?.find((d) => d.lod === 0) ?? null } : null;
+  }, pfWall);
+  return built?.body && built.display ? pfCanon(built) : null;
+};
+// Each page's own build of the wall, its body and its finest display, is the server's, and is not
+// `not`: read until it is.
+const pfBuiltAsServer = async (not, words) => {
+  let built = null;
+  for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+    let same = false;
+    for (let tries = 0; tries < 300 && !same; tries += 1) {
+      const here = await pfPageBuild(page);
+      built = await pfServerBuild();
+      same = here !== null && here === built && built !== not;
+      if (!same) await page.waitForTimeout(200);
+    }
+    check(same, `${name}'s page builds ${words} as the server does`);
+  }
+  return built;
+};
+const pfFirstBody = await pfBuiltAsServer(null, 'the wall with its tees 120 mm deep');
+
+// What is made from the tee, in both dialogs.
+const pfUsed = `${pfSection} [data-profile-used] li`;
+const pfTypeUse = 'The curtain wall type Tee mullions: its interior vertical mullions';
+await pfOpenDialog(anna);
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  await page.waitForFunction(([used, words]) => [...document.querySelectorAll(used)].map((li) => li.textContent).join('|') === words, [pfUsed, pfTypeUse]);
+  pass(`${name}'s dialog says what is made from the tee: the type's interior vertical mullions`);
+}
+
+// The tee's depth, changed in the dialog: the wall is built again from it, in both pages, and
+// Ben's dialog shows that Anna is working on the tee.
+await anna.waitForSelector(pfSize('depth'));
+await anna.locator(pfSize('depth')).fill('160 mm');
+await anna.locator(pfSize('depth')).press('Enter');
+await until(pfListing, (listing) => listing.profiles.find((p) => p.id === pfTee.id)?.depth === '160 mm', 'the server lists the tee 160 mm deep');
+const pfDeeper = (await pfListing()).profiles.find((p) => p.id === pfTee.id);
+check(pfDeeper.shape.depth === '160 mm' && pfDeeper.shape.width === '60 mm' && pfDeeper.shape.web === '8 mm', 'Anna changes its depth to 160 mm in the dialog: the server holds it, its other sizes as they were');
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  await page.waitForFunction(
+    ([field, summary]) => document.querySelector(field)?.value === '160 mm' && document.querySelector(summary)?.textContent === 'Tee, 60 mm by 160 mm',
+    [pfSize('depth'), `${pfSection} [data-profile-summary]`],
+  );
+  check((await pfShown(page)).path === pfPath(pfDeeper), `${name}'s dialog shows the tee 160 mm deep and draws its new outline`);
+}
+const pfSecondBody = await pfBuiltAsServer(pfFirstBody, 'the wall again, with its tees 160 mm deep,');
+await ben.waitForFunction(
+  ([section, depth]) => document.querySelector(`${section} [data-profile-held]`)?.textContent === 'Anna is working on this.' && document.querySelector(depth)?.disabled === true,
+  [pfSection, pfSize('depth')],
+);
+pass("Ben's dialog says Anna is working on the tee, and its fields are closed to him");
+await anna.waitForSelector(`${pfSection} [data-profile-mine]`);
+pass("Anna's says she is working on it, and offers to let go");
+
+// She lets go: Ben renames it, and his undo takes the name back.
+await anna.locator(`${pfSection} [data-key="profile-letgo:${pfTee.id}"]`).click();
+await ben.waitForFunction(
+  ([section, name]) => !document.querySelector(`${section} [data-profile-held]`) && document.querySelector(name)?.disabled === false,
+  [pfSection, `${pfSection} [data-key="profile-name:${pfTee.id}"]`],
+);
+await anna.waitForFunction((section) => !document.querySelector(`${section} [data-profile-mine]`), pfSection);
+pass("Anna lets go of the tee: Ben's dialog no longer says she is working on it, and its fields are open to him");
+await ben.locator(`${pfSection} [data-key="profile-name:${pfTee.id}"]`).fill('Deck tee 160');
+await ben.locator(`${pfSection} [data-key="profile-name:${pfTee.id}"]`).press('Enter');
+await until(pfListing, (listing) => listing.profiles.find((p) => p.id === pfTee.id)?.name === 'Deck tee 160', 'the server lists the tee by its new name');
+await anna.waitForFunction(([section, id]) => document.querySelector(`${section} [data-key="profile-name:${id}"]`)?.value === 'Deck tee 160', [pfSection, pfTee.id]);
+pass("Ben renames it in his dialog: the server and Anna's dialog show the new name");
+await pfCloseDialog(ben);
+await ben.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
+await until(pfListing, (listing) => listing.profiles.find((p) => p.id === pfTee.id)?.name === 'Deck tee', 'the undo gives the tee its first name back');
+await anna.waitForFunction(([section, id]) => document.querySelector(`${section} [data-key="profile-name:${id}"]`)?.value === 'Deck tee', [pfSection, pfTee.id]);
+pass("Ben's undo takes the new name back: the server and Anna's dialog show the first");
+await pfOpenDialog(ben);
+await ben.locator(`${pfSection} [data-key="profile-letgo:${pfTee.id}"]`).click();
+await anna.waitForFunction(([section, name]) => !document.querySelector(`${section} [data-profile-held]`) && document.querySelector(name)?.disabled === false, [pfSection, `${pfSection} [data-key="profile-name:${pfTee.id}"]`]);
+pass('and he lets go of it, so it is open to Anna again');
+
+// A copy of the tee, changed to a rectangle with its width and depth carried over.
+await anna.locator(`${pfSection} [data-key="profile-copy:${pfTee.id}"]`).click();
+const pfCopyOf = (listing) => listing.profiles.find((p) => p.name === 'Deck tee copy');
+const pfCopy = pfCopyOf(await until(pfListing, (listing) => pfCopyOf(listing), 'the server lists the copy'));
+check(pfCopy.id !== pfTee.id && pfSame(pfCopy.shape, pfDeeper.shape) && pfCopy.used.length === 0, 'Anna copies the tee: the server lists "Deck tee copy" of the same shape, nothing made from it');
+const pfCopySection = `${manager} section[data-profile="${pfCopy.id}"]`;
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  await page.waitForSelector(`${pfCopySection} [data-profile-used="none"]`);
+  pass(`${name}'s dialog lists the copy, with nothing made from it yet`);
+}
+await anna.locator(`${pfCopySection} [data-key="profile-kind:${pfCopy.id}"]`).selectOption('rectangle');
+await anna.waitForSelector(`${pfCopySection} [data-key="profile-rekind-size:${pfCopy.id}:depth"]`);
+const pfCarried = await anna.evaluate(
+  ([section, id]) => ['width', 'depth'].map((size) => document.querySelector(`${section} [data-key="profile-rekind-size:${id}:${size}"]`)?.value),
+  [pfCopySection, pfCopy.id],
+);
+check(pfSame(pfCarried, ['60 mm', '160 mm']) && pfSame((await pfListing()).profiles.find((p) => p.id === pfCopy.id).shape, pfDeeper.shape), "picking a rectangle drafts its width and depth, carried over from the tee's, and sends nothing yet");
+await anna.locator(`${pfCopySection} [data-key="profile-rekind:${pfCopy.id}"]`).click();
+await until(pfListing, (listing) => listing.profiles.find((p) => p.id === pfCopy.id)?.shape.shape === 'rectangle', 'the server lists the copy as a rectangle');
+check(
+  pfSame((await pfListing()).profiles.find((p) => p.id === pfCopy.id).shape, { shape: 'rectangle', width: '60 mm', depth: '160 mm' }),
+  'Anna changes it to a rectangle: the server holds a rectangle 60 mm by 160 mm',
+);
+await ben.waitForFunction((summary) => document.querySelector(summary)?.textContent === 'Rectangle, 60 mm by 160 mm', `${pfCopySection} [data-profile-summary]`);
+pass("Ben's dialog shows the copy as a rectangle");
+
+// The tee taken out with the copy in its place: the type is made from the copy, in one entry.
+await anna.locator(`${pfSection} [data-key="profile-delete:${pfTee.id}"]`).click();
+await anna.waitForSelector(`${pfSection} [data-profile-instead]`);
+check((await pfListing()).profiles.some((p) => p.id === pfTee.id), 'deleting the tee, which a type is made from, asks for a profile in its place and sends nothing yet');
+await anna.locator(`${pfSection} [data-key="profile-instead:${pfTee.id}"]`).selectOption(pfCopy.id);
+await anna.locator(`${pfSection} [data-key="profile-delete-instead:${pfTee.id}"]`).click();
+const pfAfter = await until(pfListing, (listing) => !listing.profiles.some((p) => p.id === pfTee.id), 'the server takes the tee out');
+check(pfSame(pfAfter.profiles.find((p) => p.id === pfCopy.id).used, [pfTypeUse]), "with the copy in its place: the server takes the tee out and makes the type's mullions from the copy");
+await ben.waitForFunction(([section, used, words]) => !document.querySelector(section) && [...document.querySelectorAll(used)].map((li) => li.textContent).join('|') === words, [pfSection, `${pfCopySection} [data-profile-used] li`, pfTypeUse]);
+pass("Ben's dialog no longer lists the tee, and says the type is made from the copy");
+const pfRectBody = await pfBuiltAsServer(pfSecondBody, 'the wall again, with rectangles where the tees stood,');
+
+// Her undo puts the tee and the type back.
+await pfCloseDialog(anna);
+await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
+await until(pfListing, (listing) => listing.profiles.find((p) => p.id === pfTee.id)?.used.join('|') === pfTypeUse, 'the undo puts the tee back, the type made from it');
+await ben.waitForFunction((used) => [...document.querySelectorAll(used)].map((li) => li.textContent).join('|') === 'The curtain wall type Tee mullions: its interior vertical mullions', pfUsed);
+pass("Anna's undo puts the tee back and the type made from it: the server and Ben's dialog show it");
+await pfCloseDialog(ben);
+check((await pfBuiltAsServer(pfRectBody, 'the wall again, with its tees,')) === pfSecondBody, 'the wall is as it was built for the deeper tee');
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  check(await page.evaluate((id) => !window.spare.elements.has(id), pfTee.id), `${name}'s page holds the profile as no element of the plan`);
+  const mismatched = await page.evaluate(() => window.spare.mismatches);
+  if (mismatched.length) console.log(`      bodies that differ on ${name}'s page: ${JSON.stringify(mismatched).slice(0, 2000)}`);
+  check(mismatched.length === 0, `every body ${name}'s page built, after the profiles, matches the server's`);
+}
+console.log("\n   A person's own outline, drawn in the Profiles dialog");
+// Covers: app/tools/project/profile-outline.js app/tools/project/profiles.js server/src/profiles.rs
+//   crates/construct-profiles/ crates/construct-api/src/cloud/profiles.rs crates/construct-curtain/
+//   crates/construct-api/src/cloud/curtains.rs
+// A person's own outline, drawn on the sheet in the Profiles dialog. The New profile form offers
+// every kind the server lists, the person's own outline among them, and choosing it shows an empty
+// sheet. Anna clicks six corners of an ell on it: each lands on a whole millimetre and has its row
+// of two fields, and the sheet draws the outline closed. She types corners' places: the server
+// reads each as a size is read, `-12.5` and `0.03 m` coming back in its spelling, and words that
+// are no length are refused in the server's words with the corner left where it was. She names
+// the profile and makes it: the server lists it with her six corners and its box, and both dialogs
+// draw it on its own sheet. A new outline started from the ell is the ell's corners; Clear, Undo
+// and Redo work on the sheet alone. She drags a corner: only the sheet and the corner's fields are
+// drawn again while it moves; she sets the outline, and dragging a corner away and back leaves
+// Set outline off. She takes a corner out and sets it again; an outline of two corners is refused
+// in the server's words. Two corners typed 12.7 mm and 25.4 mm across, a corner added between
+// them lands at 19.05 mm exactly. The sheet zooms by its buttons and by the wheel. A draft not
+// sent is kept when the dialog closes, the page asks before it is left, and As it is listed asks
+// before letting it go. With no tool drawing corners, the form does not offer an own outline and
+// the ell says it is not changed here. A square clicked clockwise away from the middle is set, and
+// the draft comes back as the server keeps it, moved to its middle and anticlockwise. A rectangle
+// changed to an own outline starts from its own corners. A curtain wall whose mullions are made
+// from the outline is built by both pages as the server builds it, body and finest display. Only
+// Anna changes anything here.
+const owHome = async (page) => {
+  await page.click('#b-disc');
+  await page.click('#disc-menu [data-a="architecture"]');
+  await page.waitForSelector('#pv-canvas svg');
+};
+await owHome(anna);
+await owHome(ben);
+const owLevel = { level: 'OW-L', name: 'Outline deck', elevation: '100000 mm' };
+await anna.evaluate((args) => window.spare.edit('level.create', args), owLevel);
+await until(() => asAnna('levels'), (all) => all.some((l) => l.id === owLevel.level), 'the outline deck level is made');
+const owCloseDialog = async (page) => {
+  await page.locator('#dlg .dlg-f [data-act="dgclose"]').click();
+  await page.waitForSelector('#dlg', { state: 'hidden' });
+};
+const owShowLevel = async (page) => {
+  await page.locator('#ribbon [role="tab"]', { hasText: 'Manage' }).click();
+  await page.locator('#ribbon [data-act="stacklevels"]').click();
+  await page.locator(`${manager} [data-key="level-show:${owLevel.level}"]`).click();
+  await owCloseDialog(page);
+  await page.waitForFunction((name) => document.getElementById('h-view').textContent === `${name} plan`, owLevel.name);
+  await page.waitForFunction((want) => window.spare.level === want && window.spare.pending.length === 0, owLevel.level);
+  await page.waitForSelector('#pv-canvas svg');
+};
+await owShowLevel(anna);
+await owShowLevel(ben);
+
+const owSame = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const owListing = () => asAnna('profiles');
+const owBefore = await owListing();
+const owOpenDialog = async (page) => {
+  await page.locator('#ribbon [role="tab"]', { hasText: 'Manage' }).click();
+  await page.locator('#ribbon [data-act="stackprofiles"]').click();
+  await page.waitForSelector(`${manager} [data-key="new-profile-kind"]`);
+};
+await owOpenDialog(anna);
+const owOffered = await anna.locator(`${manager} [data-key="new-profile-kind"] option`).evaluateAll((options) => options.map((o) => o.value));
+check(
+  owSame(owOffered, owBefore.kinds.map((k) => k.shape)) && owOffered.includes('own'),
+  "the New profile form offers every kind the server lists, a person's own outline among them",
+);
+
+// What a dialog shows of the outline drafted under `key` ('' is the new profile form's).
+const owSheet = (key) => `${manager} svg[data-outline-sheet="${key}"]`;
+const owDrawn = (page, key) =>
+  page.evaluate(
+    ([sheet, key]) => {
+      const svg = document.querySelector(sheet);
+      const root = document.querySelector(`#stack-manage [data-outline="${key}"]`);
+      if (!svg || !root) return null;
+      return {
+        sheet: Number(svg.dataset.sheet),
+        view: svg.getAttribute('viewBox'),
+        handles: [...svg.querySelectorAll('[data-outline-corner]')].map((c) => [Number(c.getAttribute('cx')), Number(c.getAttribute('cy'))]),
+        path: svg.querySelector('[data-outline-path]')?.getAttribute('d') ?? null,
+        rows: [...root.querySelectorAll('[data-outline-row]')].map((row) => [...row.querySelectorAll('input')].map((input) => input.value)),
+      };
+    },
+    [owSheet(key), key],
+  );
+// The place on the screen of a point of the sheet, in millimetres from its middle.
+const owAt = async (page, key, [u, v]) => {
+  await page.locator(owSheet(key)).scrollIntoViewIfNeeded();
+  const found = await boxOf(page.locator(owSheet(key)), 'the sheet');
+  const sheet = Number(await page.locator(owSheet(key)).getAttribute('data-sheet'));
+  return [found.x + (u / sheet + 0.5) * found.width, found.y + (0.5 - v / sheet) * found.height];
+};
+const owRows = (corners) => corners.map(([u, v]) => [`${u} mm`, `${v} mm`]);
+const owPath = (corners) => `M${corners.map(([u, v]) => `${u} ${-v}`).join('L')}Z`;
+const owUntilDrawn = async (page, key, ok, label) => {
+  for (let tries = 0; tries < 300; tries += 1) {
+    const drawn = await owDrawn(page, key);
+    if (drawn && ok(drawn)) return drawn;
+    await page.waitForTimeout(100);
+  }
+  throw new Error(`FAILED: ${label}`);
+};
+const owKey = (page, key) => page.locator(`${manager} [data-key="${key}"]`);
+const owType = async (key, text) => {
+  await owKey(anna, key).fill(text);
+  await owKey(anna, key).press('Enter');
+};
+// The server's own words for text that is no length, read as the page's corners are.
+const owWordsFor = (text) =>
+  anna.evaluate(([url, typed]) => fetch(`${url}/profiles/length?typed=${encodeURIComponent(typed)}`).then((r) => r.json()).then((v) => v.error ?? null), [model, text]);
+
+// Her own outline chosen: an empty sheet, 100 mm across.
+await owKey(anna, 'new-profile-kind').selectOption('own');
+await anna.waitForSelector(owSheet(''));
+const owEmpty = await owDrawn(anna, '');
+check(
+  owEmpty.sheet === 100 && owEmpty.view === '-50 -50 100 100' && owEmpty.handles.length === 0 && owEmpty.rows.length === 0 && owEmpty.path === null,
+  'choosing it shows an empty sheet 100 mm across, with no corner yet',
+);
+
+// Six corners of an ell, clicked in turn.
+const owEll = [[-30, -30], [30, -30], [30, -10], [-10, -10], [-10, 30], [-30, 30]];
+for (const [index, corner] of owEll.entries()) {
+  const [x, y] = await owAt(anna, '', corner);
+  await anna.mouse.click(x, y);
+  await owUntilDrawn(anna, '', (drawn) => drawn.rows.length === index + 1, `the sheet has ${index + 1} corners after as many clicks`);
+}
+const owClicked = await owDrawn(anna, '');
+check(
+  owSame(owClicked.rows, owRows(owEll)) && owSame(owClicked.handles, owEll.map(([u, v]) => [u, -v])) && owClicked.path === owPath(owEll),
+  'Anna clicks six corners of an ell: each lands on a whole millimetre, has its row of two fields, and the sheet draws the outline closed',
+);
+
+// Corners' places, typed and read by the server as a size is.
+await owType('outline-u::3', '-12.5');
+const owTyped = owEll.map(([u, v], i) => (i === 3 || i === 4 ? [-12.5, v] : [u, v]));
+await owUntilDrawn(anna, '', (drawn) => drawn.rows[3][0] === '-12.5 mm', "the fourth corner's row shows the server's reading of what she typed");
+await owType('outline-u::4', '-12.5 mm');
+const owExact = await owUntilDrawn(anna, '', (drawn) => drawn.rows[4][0] === '-12.5 mm', "the fifth corner's row shows what she typed");
+check(owSame(owExact.rows, owRows(owTyped)) && owExact.path === owPath(owTyped), 'she types two corners 12.5 mm from the middle: their rows and the sheet show them there');
+await owType('outline-u::1', '0.03 m');
+await owUntilDrawn(anna, '', (drawn) => drawn.rows[1][0] === '30 mm', "the second corner's row shows 0.03 m as the server spells it");
+pass('a place typed in metres is read by the server: 0.03 m is the 30 mm it was, and the corner stays');
+await owType('outline-u::4', 'a long way');
+const owNewProblem = `${manager} [data-problem="new-profile"]`;
+await anna.waitForSelector(owNewProblem);
+const owRefusedWords = await owWordsFor('a long way');
+check(
+  Boolean(owRefusedWords) && (await anna.locator(owNewProblem).textContent()).includes(owRefusedWords) && owSame((await owDrawn(anna, '')).rows, owRows(owTyped)),
+  "words that are no length are refused in the server's words under the form, and the corner stays where it was",
+);
+
+// Named and made: the server lists it with her corners, and both dialogs draw it on its sheet.
+await owKey(anna, 'new-profile-name').fill('Deck ell');
+await owKey(anna, 'new-profile-make').click();
+const owOf = (listing) => listing.profiles.find((p) => p.name === 'Deck ell');
+const owMade = owOf(await until(owListing, (listing) => owOf(listing), 'the server lists the ell'));
+check(
+  owMade.shape.shape === 'own' && owSame(owMade.shape.outline, owRows(owTyped)) && owMade.width === '60 mm' && owMade.depth === '60 mm' && owMade.outline[0].length === 6,
+  'she names it and makes it: the server lists it with her six corners as typed, 60 mm by 60 mm',
+);
+const owId = owMade.id;
+await owOpenDialog(ben);
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  await page.waitForSelector(owSheet(owId));
+  const drawn = await owDrawn(page, owId);
+  check(owSame(drawn.rows, owRows(owTyped)) && drawn.path === owPath(owTyped) && drawn.sheet === 100, `${name}'s dialog draws the ell on its own sheet, 100 mm across, with a row for each corner`);
+}
+const owNew = await owDrawn(anna, '');
+check(owNew.rows.length === 0 && (await owKey(anna, 'new-profile-name').inputValue()) === '', "Anna's form is empty again, its sheet too");
+check(await owKey(anna, `outline-set:${owId}`).isDisabled(), 'Set outline waits until the outline differs from what is listed');
+
+// A new outline started from the ell's, then cleared, the clearing undone and done again.
+const owCount = (await owListing()).profiles.length;
+const owEllRing = owMade.outline[0].map(([u, v]) => [`${u / 6400} mm`, `${v / 6400} mm`]);
+await owKey(anna, 'outline-from:').selectOption(owId);
+await owUntilDrawn(anna, '', (drawn) => drawn.rows.length === 6, "the form's sheet starts from the ell");
+check(owSame((await owDrawn(anna, '')).rows, owEllRing), "a new outline started from the ell is the ell's six corners, as the server lists its outline");
+await owKey(anna, 'outline-clear:').click();
+await owUntilDrawn(anna, '', (drawn) => drawn.rows.length === 0, 'Clear takes every corner out');
+await owKey(anna, 'outline-undo:').click();
+await owUntilDrawn(anna, '', (drawn) => owSame(drawn.rows, owEllRing), 'Undo puts the six corners back');
+await owKey(anna, 'outline-redo:').click();
+await owUntilDrawn(anna, '', (drawn) => drawn.rows.length === 0, 'Redo clears them again');
+check(
+  (await owKey(anna, 'outline-redo:').isDisabled()) && !(await owKey(anna, 'outline-undo:').isDisabled()) && (await owListing()).profiles.length === owCount,
+  "Clear, Undo and Redo work on the sheet's draft alone: the corners come back and go again, and nothing is sent",
+);
+
+// A corner dragged: only the sheet and its fields are drawn again while it moves; then set.
+const owFrom = await owAt(anna, owId, [30, -10]);
+const owTo = await owAt(anna, owId, [30, -20]);
+await anna.mouse.move(owFrom[0], owFrom[1]);
+await anna.mouse.down();
+await anna.evaluate((key) => {
+  document.querySelector(`#stack-manage [data-key="${key}"]`).dataset.mark = 'kept';
+}, `profile-name:${owId}`);
+await anna.mouse.move((owFrom[0] + owTo[0]) / 2, (owFrom[1] + owTo[1]) / 2, { steps: 4 });
+await anna.mouse.move(owTo[0], owTo[1], { steps: 4 });
+const owMidDrag = await anna.evaluate(
+  ([name, field, sheet]) => ({
+    mark: document.querySelector(`#stack-manage [data-key="${name}"]`)?.dataset.mark ?? null,
+    field: document.querySelector(`#stack-manage [data-key="${field}"]`)?.value ?? null,
+    handle: Number(document.querySelector(`${sheet} [data-outline-corner="2"]`)?.getAttribute('cy')),
+  }),
+  [`profile-name:${owId}`, `outline-v:${owId}:2`, owSheet(owId)],
+);
+await anna.mouse.up();
+check(
+  owMidDrag.mark === 'kept' && owMidDrag.field === '-20 mm' && owMidDrag.handle === 20,
+  "while she drags the third corner the sheet and its two fields follow, and the rest of the dialog is not drawn again",
+);
+const owDragged = owTyped.map(([u, v], i) => (i === 2 ? [30, -20] : [u, v]));
+await owUntilDrawn(anna, owId, (drawn) => owSame(drawn.rows, owRows(owDragged)), 'the third corner is where she dragged it');
+check((await owListing()).profiles.find((p) => p.id === owId).shape.outline[2][1] === '-10 mm', 'Anna drags the third corner 10 mm down: its row follows, and nothing is sent yet');
+await owKey(anna, `outline-set:${owId}`).click();
+await until(owListing, (listing) => owSame(listing.profiles.find((p) => p.id === owId).shape.outline, owRows(owDragged)), 'the server holds the dragged outline');
+await owUntilDrawn(ben, owId, (drawn) => owSame(drawn.rows, owRows(owDragged)) && drawn.path === owPath(owDragged), "Ben's sheet shows the dragged outline");
+pass("Set outline sends it: the server holds the corner where she dragged it, and Ben's sheet shows it");
+
+// A corner dragged away and back: the draft is what is listed, so Set outline stays off.
+await anna.waitForFunction((set) => document.querySelector(set)?.disabled === true && window.spare.pending.length === 0, `${manager} [data-key="outline-set:${owId}"]`);
+const owCorner0 = await owAt(anna, owId, [-30, -30]);
+const owAway = await owAt(anna, owId, [-20, -20]);
+for (const [from, to] of [[owCorner0, owAway], [owAway, owCorner0]]) {
+  await anna.mouse.move(from[0], from[1]);
+  await anna.mouse.down();
+  await anna.mouse.move(to[0], to[1], { steps: 4 });
+  await anna.mouse.up();
+}
+await owUntilDrawn(anna, owId, (drawn) => owSame(drawn.rows, owRows(owDragged)), 'the first corner is back where it was');
+check(
+  (await owKey(anna, `outline-set:${owId}`).isDisabled()) && (await owKey(anna, `outline-again:${owId}`).isDisabled()) && !(await owKey(anna, `outline-undo:${owId}`).isDisabled()),
+  'a corner dragged away and back leaves the outline as listed: Set outline and As it is listed stay off, and Undo has both drags',
+);
+
+// A corner taken out, then the outline set.
+await owKey(anna, `outline-remove:${owId}:3`).click();
+const owFive = owDragged.filter((_, i) => i !== 3);
+await owUntilDrawn(anna, owId, (drawn) => owSame(drawn.rows, owRows(owFive)), 'the sheet has five corners');
+await owKey(anna, `outline-set:${owId}`).click();
+const owHeld = (await until(owListing, (listing) => listing.profiles.find((p) => p.id === owId).shape.outline.length === 5, 'the server holds five corners')).profiles.find((p) => p.id === owId);
+check(owHeld.outline[0].length === 5 && owHeld.width === '60 mm' && owHeld.depth === '60 mm', 'she takes the fourth corner out and sets the outline: the server holds its five corners');
+const owKept = owHeld.shape.outline;
+await owUntilDrawn(ben, owId, (drawn) => owSame(drawn.rows, owKept), "Ben's sheet shows the five corners");
+
+// Two corners: refused in the server's words; As it is listed asks, then draws it as listed.
+await anna.waitForFunction((set) => document.querySelector(set)?.disabled === true && window.spare.pending.length === 0, `${manager} [data-key="outline-set:${owId}"]`);
+for (const left of [4, 3, 2]) {
+  await owKey(anna, `outline-remove:${owId}:0`).click();
+  await owUntilDrawn(anna, owId, (drawn) => drawn.rows.length === left, `the sheet has ${left} corners`);
+}
+await owKey(anna, `outline-set:${owId}`).click();
+const owProblem = `${manager} section[data-profile="${owId}"] [data-problem="profile-edit"]`;
+await anna.waitForSelector(owProblem);
+check(
+  /it has 2 corners, and an outline has at least 3/.test(await anna.locator(owProblem).textContent()) &&
+    owSame((await owListing()).profiles.find((p) => p.id === owId).shape.outline, owKept),
+  "an outline of two corners is refused in the server's words, in the profile's own part, and the server holds it as it was",
+);
+const owLetGo = async () => {
+  await owKey(anna, `outline-again:${owId}`).click();
+  await anna.waitForSelector(`${manager} [data-outline-asking]`);
+  await owKey(anna, `outline-lose:${owId}`).click();
+  await owUntilDrawn(anna, owId, (drawn) => owSame(drawn.rows, owKept), 'the draft is let go, and the five corners drawn again');
+};
+await owKey(anna, `outline-again:${owId}`).click();
+await anna.waitForSelector(`${manager} [data-outline-asking]`);
+await owKey(anna, `outline-keep:${owId}`).click();
+await anna.waitForSelector(`${manager} [data-outline-asking]`, { state: 'detached' });
+check((await owDrawn(anna, owId)).rows.length === 2, 'As it is listed asks first: Keep it keeps her two corners');
+await owLetGo();
+pass('As it is listed asks first, and Lose it draws it again as the server holds it');
+
+// Two corners typed 12.7 mm and 25.4 mm across, and one added between them: on the grid, exactly.
+await owType(`outline-u:${owId}:0`, '12.7 mm');
+await owUntilDrawn(anna, owId, (drawn) => drawn.rows[0][0] === '12.7 mm', 'the first corner is 12.7 mm across');
+await owType(`outline-u:${owId}:1`, '25.4 mm');
+await owUntilDrawn(anna, owId, (drawn) => drawn.rows[1][0] === '25.4 mm', 'the second corner is 25.4 mm across');
+await owKey(anna, `outline-pick:${owId}:0`).click();
+await owKey(anna, `outline-add:${owId}`).click();
+const owAdded = await owUntilDrawn(anna, owId, (drawn) => drawn.rows.length === 6, 'a corner is added');
+check(
+  owSame(owAdded.rows[1], ['19.05 mm', owKept[0][1]]),
+  'Add a corner puts one after the corner picked, halfway to the next on the grid: between 12.7 mm and 25.4 mm it is 19.05 mm exactly',
+);
+
+// The sheet zoomed, by its buttons and by the wheel.
+const owSheetIs = (across) => owUntilDrawn(anna, owId, (drawn) => drawn.sheet === across, `the sheet is ${across} mm across`);
+await owKey(anna, `outline-zoom-out:${owId}`).click();
+await owSheetIs(200);
+await owKey(anna, `outline-zoom-in:${owId}`).click();
+await owSheetIs(100);
+check(await owKey(anna, `outline-zoom-in:${owId}`).isDisabled(), 'Zoom out shows 200 mm across and Zoom in 100 mm again, the nearest');
+const owMiddle = await owAt(anna, owId, [0, 0]);
+await anna.mouse.move(owMiddle[0], owMiddle[1]);
+await anna.mouse.wheel(0, 120);
+await owSheetIs(200);
+await anna.mouse.wheel(0, 120);
+const owWide = await owSheetIs(500);
+check(owWide.view === '-250 -250 500 500' && owWide.rows.length === 6, 'the wheel over the sheet zooms it out, to 500 mm across, with the same corners drawn smaller');
+
+// A draft not sent: kept when the dialog closes, asked about before the page is left.
+await owCloseDialog(anna);
+await owOpenDialog(anna);
+await anna.waitForSelector(`${manager} section[data-profile="${owId}"] [data-outline-unsent]`);
+check(owSame((await owDrawn(anna, owId)).rows, owAdded.rows), 'closing the dialog loses nothing: opened again, the draft is there, saying it is not set');
+const owLeaving = () =>
+  anna.evaluate(() => {
+    const leaving = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(leaving);
+    return leaving.defaultPrevented;
+  });
+check(await owLeaving(), 'leaving the page with a draft not sent is asked about first');
+await owLetGo();
+check(!(await owLeaving()), 'with the draft let go, the page is left without asking');
+
+// With no tool drawing corners: no own outline is offered, and the ell is not changed here.
+const owUndrawn = await anna.evaluate(async (id) => {
+  const tool = await import('/tools/project/profiles.js');
+  const { renderManage } = await import('/core/dialogs.js');
+  const kept = tool.sizeEditors.get('corners');
+  tool.sizeEditors.delete('corners');
+  renderManage();
+  const seen = {
+    offered: [...document.querySelectorAll('#stack-manage [data-key="new-profile-kind"] option')].map((o) => o.value),
+    kinds: [...document.querySelectorAll(`#stack-manage [data-key="profile-kind:${id}"] option`)].map((o) => o.value),
+    undrawn: document.querySelector(`#stack-manage section[data-profile="${id}"] [data-profile-undrawn]`)?.textContent ?? null,
+    sheet: Boolean(document.querySelector(`#stack-manage svg[data-outline-sheet="${id}"]`)),
+  };
+  tool.sizeEditors.set('corners', kept);
+  renderManage();
+  return seen;
+}, owId);
+check(
+  !owUndrawn.offered.includes('own') && owUndrawn.offered.length === owBefore.kinds.length - 1 && owUndrawn.undrawn === 'Not changed here' && !owUndrawn.sheet && owSame(owUndrawn.kinds.filter((k) => k === 'own'), ['own']),
+  'with no tool drawing corners, the form offers every kind but the own outline, and the ell is listed with its corners not changed here',
+);
+await anna.waitForSelector(owSheet(owId));
+
+// A square clicked clockwise away from the middle: set, and drawn again as the server keeps it.
+await owKey(anna, `outline-clear:${owId}`).click();
+await owUntilDrawn(anna, owId, (drawn) => drawn.rows.length === 0, "the ell's sheet is cleared");
+const owClockwise = [[0, 0], [0, 20], [40, 20], [40, 0]];
+for (const [index, corner] of owClockwise.entries()) {
+  const [x, y] = await owAt(anna, owId, corner);
+  await anna.mouse.click(x, y);
+  await owUntilDrawn(anna, owId, (drawn) => drawn.rows.length === index + 1, `the cleared sheet has ${index + 1} corners`);
+}
+await owKey(anna, `outline-set:${owId}`).click();
+const owSquare = (await until(owListing, (listing) => listing.profiles.find((p) => p.id === owId).shape.outline.length === 4, 'the server holds the square')).profiles.find((p) => p.id === owId);
+const owMoved = owRows([[-20, -10], [-20, 10], [20, 10], [20, -10]]);
+const owTwice = (ring) => ring.reduce((sum, [u, v], n) => sum + u * ring[(n + 1) % ring.length][1] - ring[(n + 1) % ring.length][0] * v, 0);
+check(
+  !owSame(owSquare.shape.outline, owRows(owClockwise)) &&
+    owSame([...owSquare.shape.outline].sort(), [...owMoved].sort()) &&
+    owTwice(owSquare.outline[0]) > 0 &&
+    owSquare.width === '40 mm' && owSquare.depth === '20 mm',
+  'a square clicked clockwise away from the middle is kept by the server about its middle and anticlockwise',
+);
+await owUntilDrawn(anna, owId, (drawn) => owSame(drawn.rows, owSquare.shape.outline), "the draft is drawn again as the server keeps it");
+check(await owKey(anna, `outline-set:${owId}`).isDisabled(), "after Set outline the sheet shows the server's outline, moved and turned the other way, and Set outline is off again");
+
+// A rectangle changed to an own outline starts from its own corners.
+const owCopySection = `${manager} section[data-profile="${pfCopy.id}"]`;
+await anna.locator(`${owCopySection} [data-key="profile-kind:${pfCopy.id}"]`).selectOption('own');
+await anna.waitForSelector(owSheet(`kind:${pfCopy.id}`));
+const owRectangle = (await owListing()).profiles.find((p) => p.id === pfCopy.id);
+const owStart = owRectangle.outline[0].map(([u, v]) => [`${u / 6400} mm`, `${v / 6400} mm`]);
+check(
+  owSame((await owDrawn(anna, `kind:${pfCopy.id}`)).rows, owStart) && owRectangle.shape.shape === 'rectangle',
+  "picking an own outline for the rectangle copy drafts its four corners, the rectangle's own, and sends nothing yet",
+);
+await anna.locator(`${owCopySection} [data-key="profile-rekind:${pfCopy.id}"]`).click();
+const owNowOwn = (await until(owListing, (listing) => listing.profiles.find((p) => p.id === pfCopy.id)?.shape.shape === 'own', 'the server holds the copy as an own outline')).profiles.find((p) => p.id === pfCopy.id);
+check(owSame(owNowOwn.shape.outline, owStart) && owNowOwn.width === '60 mm' && owNowOwn.depth === '160 mm', 'changed to an own outline, the copy keeps the rectangle\'s corners, 60 mm by 160 mm');
+await anna.waitForSelector(owSheet(pfCopy.id));
+check(!(await owLeaving()), 'no draft is left unsent');
+await shot(anna, 'anna-outline');
+await owCloseDialog(anna);
+await owCloseDialog(ben);
+
+// A curtain wall whose mullions are made from the outline: both pages build it as the server does.
+const owCurtainType = {
+  type: 'OW-type',
+  name: 'Ell mullions',
+  spec: {
+    vertical: { layout: 'spacing', spacing: '1000 mm' },
+    horizontal: { layout: 'none' },
+    panel: { kind: 'glazed', thickness: '24 mm', material: 'glass-plate' },
+    mullions: { 'interior-vertical': { profile: owId, material: 'timber-douglas-fir' } },
+  },
+};
+await anna.evaluate((args) => window.spare.edit('curtain.type.create', args), owCurtainType);
+await until(() => asAnna('curtain-types'), (view) => view.types.some((t) => t.id === owCurtainType.type), 'the curtain wall type made from the outline is listed');
+const owWall = 'OW-wall';
+await anna.evaluate(
+  ([element, type, level]) =>
+    window.spare.edit('curtain.draw', { element, type, level, start: ['2000 mm', '2000 mm'], end: ['5000 mm', '2000 mm'], height: '3000 mm' }),
+  [owWall, owCurtainType.type, owLevel.level],
+);
+const owParts = ([id, panels, mullions]) => {
+  const parts = window.spare.elements.get(id)?.shape?.displays?.[0]?.parts ?? [];
+  return parts.filter((p) => p.function === 'panel.glazed').length === panels && parts.filter((p) => p.function === 'mullion').length === mullions;
+};
+for (const page of [anna, ben]) await page.waitForFunction(owParts, [owWall, 3, 2]);
+// The server's build and each page's own, the body and the finest display, as the profiles section compares them.
+const owServerBuild = async () => {
+  const view = await anna.evaluate((url) => fetch(url).then((r) => (r.ok ? r.json() : null)), `${model}/shape/${owWall}?lod=0`);
+  const body = view?.built?.result?.shape?.body;
+  return body && view.display ? pfCanon({ body, display: view.display }) : null;
+};
+const owPageBuild = async (page) => {
+  const built = await page.evaluate((id) => {
+    const shape = window.spare.elements.get(id)?.shape;
+    return shape ? { body: shape.body, display: shape.displays?.find((d) => d.lod === 0) ?? null } : null;
+  }, owWall);
+  return built?.body && built.display ? pfCanon(built) : null;
+};
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  let same = false;
+  for (let tries = 0; tries < 300 && !same; tries += 1) {
+    const here = await owPageBuild(page);
+    same = here !== null && here === (await owServerBuild());
+    if (!same) await page.waitForTimeout(200);
+  }
+  check(same, `${name}'s page builds a curtain wall whose two mullions are made from the outline as the server does, its body and its finest display`);
+  const mismatched = await page.evaluate(() => window.spare.mismatches);
+  if (mismatched.length) console.log(`      bodies that differ on ${name}'s page: ${JSON.stringify(mismatched).slice(0, 2000)}`);
+  check(mismatched.length === 0, `every body ${name}'s page built, after the outline, matches the server's`);
+}
+console.log('\n   Mullions of a curtain wall type, picked in a dialog');
+// Covers: app/tools/architecture/curtain-mullions.js app/tools/project/profiles.js
+//   server/src/profiles.rs crates/construct-api/src/cloud/curtains.rs crates/construct-curtain/
+//   crates/construct-profiles/ crates/construct-regen/src/curtain_corners.rs
+// What a curtain wall or sloped glazing type's mullions are made of, picked in a dialog. Anna has a
+// box profile and a corner profile, a curtain wall type with no mullions and a curtain wall of it
+// on a level of her own (the mullion deck, 95 m up, clear ground whatever the sections before
+// drew), and a sloped glazing type with none. The Mullions button stands in the Manage tab's
+// Profiles panel whatever order the two tools register in. Her Mullions dialog lists the curtain
+// wall type with its six places, each offering none, a rectangle and the model's profiles as the
+// server lists them. She picks the box for the vertical lines: the server holds the type with that
+// place made from the profile, and both pages build the wall's two box mullions as the server does.
+// The corner profile there is refused in the server's words in the type's own part, and the picker
+// shows the box again. A rectangle there takes the box's width and depth; she narrows it, moves it
+// across the wall and changes its material, each held by the server. Each border is its own: a
+// rectangle at the start alone is the server's default mullion there with none at the end; at the
+// end too, the two are listed as one pair; the end narrowed, each on its own again; the foot alone
+// with none at the head; then none at each again. The sloped glazing type is listed with the same
+// six places in a face's words: a rectangle on its eaves alone is held, and a profile there refused
+// in the server's words. Ben's dialog follows each change. Only Anna changes anything here.
+const muHome = async (page) => {
+  await page.click('#b-disc');
+  await page.click('#disc-menu [data-a="architecture"]');
+  await page.waitForSelector('#pv-canvas svg');
+};
+await muHome(anna);
+await muHome(ben);
+
+// The Mullions button is in the Profiles panel, after the Profiles button, the panel found by its
+// ID: the two tools' ribbons give the same panel in either order.
+const muRibbon = await anna.evaluate(async () => {
+  const { entries } = await import('/core/registry.js');
+  const mine = entries('ribbons').filter((entry) => entry.id === 'profiles' || entry.id === 'mullions');
+  const built = (order) => {
+    const config = { tabs: [{ id: 'man', panels: [] }] };
+    for (const entry of order) entry.ribbon(config);
+    return config.tabs[0].panels.map((panel) => [panel.id ?? null, panel.label, panel.items.map((item) => item.act)]);
+  };
+  return [mine.length, built(mine), built([...mine].reverse())];
+});
+const muPanel = [['profiles', 'Profiles', ['stackprofiles', 'stackmullions']]];
+check(
+  muRibbon[0] === 2 && JSON.stringify(muRibbon[1]) === JSON.stringify(muPanel) && JSON.stringify(muRibbon[2]) === JSON.stringify(muPanel),
+  `the Profiles and Mullions buttons stand in one Profiles panel, found by its ID, in either order the tools register (${JSON.stringify(muRibbon)})`,
+);
+
+const muLevel = { level: 'MU-L', name: 'Mullion deck', elevation: '95000 mm' };
+await anna.evaluate((args) => window.spare.edit('level.create', args), muLevel);
+await until(() => asAnna('levels'), (all) => all.some((l) => l.id === muLevel.level), 'the mullion deck level is made');
+const muCloseDialog = async (page) => {
+  await page.locator('#dlg .dlg-f [data-act="dgclose"]').click();
+  await page.waitForSelector('#dlg', { state: 'hidden' });
+};
+const muShowLevel = async (page) => {
+  await page.locator('#ribbon [role="tab"]', { hasText: 'Manage' }).click();
+  await page.locator('#ribbon [data-act="stacklevels"]').click();
+  await page.locator(`${manager} [data-key="level-show:${muLevel.level}"]`).click();
+  await muCloseDialog(page);
+  await page.waitForFunction((name) => document.getElementById('h-view').textContent === `${name} plan`, muLevel.name);
+  await page.waitForFunction((want) => window.spare.level === want && window.spare.pending.length === 0, muLevel.level);
+  await page.waitForSelector('#pv-canvas svg');
+};
+await muShowLevel(anna);
+await muShowLevel(ben);
+
+// Her profiles, her type with no mullions, a curtain wall of it, and her sloped glazing type.
+const muBox = { profile: 'MU-box', name: 'Deck box', shape: { shape: 'box', width: '80 mm', depth: '80 mm', wall: '5 mm' } };
+const muCorner = { profile: 'MU-corner', name: 'Deck corner', shape: { shape: 'corner-angle', width: '100 mm', depth: '100 mm', thickness: '10 mm' } };
+for (const profile of [muBox, muCorner]) await anna.evaluate((args) => window.spare.edit('profile.create', args), profile);
+const muProfiles = await until(
+  () => asAnna('profiles'),
+  (listing) => [muBox, muCorner].every((made) => listing.profiles.some((p) => p.id === made.profile)),
+  'the box and the corner profile are listed',
+);
+const muType = {
+  type: 'MU-type',
+  name: 'Picked mullions',
+  spec: {
+    vertical: { layout: 'spacing', spacing: '1000 mm' },
+    horizontal: { layout: 'none' },
+    panel: { kind: 'glazed', thickness: '24 mm', material: 'glass-plate' },
+    mullions: {},
+  },
+};
+await anna.evaluate((args) => window.spare.edit('curtain.type.create', args), muType);
+const muListed = (view) => view.types.find((t) => t.id === muType.type);
+const muTypes = await until(() => asAnna('curtain-types'), (view) => muListed(view), 'the curtain wall type with no mullions is listed');
+const muGlazing = {
+  type: 'MU-glazing',
+  name: 'Picked glazing',
+  sloped: true,
+  spec: {
+    vertical: { layout: 'spacing', spacing: '1200 mm' },
+    horizontal: { layout: 'none' },
+    panel: { kind: 'glazed', thickness: '24 mm', material: 'glass-plate' },
+    mullions: {},
+  },
+};
+await anna.evaluate((args) => window.spare.edit('curtain.type.create', args), muGlazing);
+const muGlazingListed = (view) => view.types.find((t) => t.id === muGlazing.type)?.glazing ?? null;
+await until(() => asAnna('roof-types'), (view) => muGlazingListed(view), 'the sloped glazing type with no mullions is listed');
+const muWall = 'MU-wall';
+await anna.evaluate(
+  ([element, type, level]) =>
+    window.spare.edit('curtain.draw', { element, type, level, start: ['2000 mm', '2000 mm'], end: ['5000 mm', '2000 mm'], height: '3000 mm' }),
+  [muWall, muType.type, muLevel.level],
+);
+const muParts = ([id, panels, mullions]) => {
+  const parts = window.spare.elements.get(id)?.shape?.displays?.[0]?.parts ?? [];
+  return parts.filter((p) => p.function === 'panel.glazed').length === panels && parts.filter((p) => p.function === 'mullion').length === mullions;
+};
+for (const page of [anna, ben]) await page.waitForFunction(muParts, [muWall, 3, 0]);
+// A build of the wall as text: its body and its finest display, each object's keys in order. On
+// the default engine the body is the one box round the whole wall, so a mullion's own shape (a
+// box's walls or a rectangle, its width, its material) shows in the display only.
+const muCanon = (value) =>
+  JSON.stringify(value, (_, v) =>
+    v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : v,
+  );
+const muServerBuild = async () => {
+  const view = await anna.evaluate((url) => fetch(url).then((r) => (r.ok ? r.json() : null)), `${model}/shape/${muWall}?lod=0`);
+  const body = view?.built?.result?.shape?.body;
+  return body && view.display ? muCanon({ body, display: view.display }) : null;
+};
+const muPageBuild = async (page) => {
+  const built = await page.evaluate((id) => {
+    const shape = window.spare.elements.get(id)?.shape;
+    return shape ? { body: shape.body, display: shape.displays?.find((d) => d.lod === 0) ?? null } : null;
+  }, muWall);
+  return built?.body && built.display ? muCanon(built) : null;
+};
+// Each page's own build of the wall, its body and its finest display, is the server's, and is not
+// `not`: read until it is.
+const muBuiltAsServer = async (not, words) => {
+  let built = null;
+  for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+    let same = false;
+    for (let tries = 0; tries < 300 && !same; tries += 1) {
+      const here = await muPageBuild(page);
+      built = await muServerBuild();
+      same = here !== null && here === built && built !== not;
+      if (!same) await page.waitForTimeout(200);
+    }
+    check(same, `${name}'s page builds ${words} as the server does`);
+  }
+  return built;
+};
+const muBare = await muBuiltAsServer(null, 'the wall of three panels and no mullions');
+
+// The dialog: the type's six places, each offering none, a rectangle and the model's profiles.
+const muSame = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const muSection = `${manager} section[data-mullion-type="${muType.type}"]`;
+const muKey = (what, place, type = muType.type) => `${manager} section[data-mullion-type="${type}"] [data-key="mullion-${what}:${type}:${place}"]`;
+const muOpenDialog = async (page) => {
+  await page.locator('#ribbon [role="tab"]', { hasText: 'Manage' }).click();
+  await page.locator('#ribbon [data-act="stackmullions"]').click();
+  await page.waitForSelector(muKey('made', 'border-head'));
+};
+await muOpenDialog(anna);
+await muOpenDialog(ben);
+const muPlaces = ['interior-vertical', 'interior-horizontal', 'border-start', 'border-end', 'border-foot', 'border-head'];
+const muMade = (page, type = muType.type) =>
+  page.evaluate(
+    ([places, id, manage]) => places.map((place) => document.querySelector(`${manage} section[data-mullion-type="${id}"] [data-key="mullion-made:${id}:${place}"]`)?.value),
+    [muPlaces, type, manager],
+  );
+check(muSame(await muMade(anna), Array(6).fill('none')), "Anna's Mullions dialog lists her type with its six places, each with no mullion");
+const muOffered = await anna.locator(`${muKey('made', 'interior-vertical')} option`).evaluateAll((options) => options.map((o) => [o.value, o.textContent]));
+check(
+  muSame(
+    muOffered,
+    [['none', 'None'], ['rectangle', 'A rectangle'], ...muProfiles.profiles.map((p) => [`profile:${p.id}`, `${p.name}${p.corner ? ', for a corner' : ''}`])],
+  ) &&
+    muOffered.some(([value, words]) => value === 'profile:MU-box' && words === 'Deck box') &&
+    muOffered.some(([value, words]) => value === 'profile:MU-corner' && words === 'Deck corner, for a corner'),
+  "each place offers none, a rectangle and the model's profiles as the server lists them, a corner profile said to be one",
+);
+
+// What the server holds at a place of the type: a pair it lists once stands at both its places.
+const muPair = { 'border-start': 'border-vertical', 'border-end': 'border-vertical', 'border-foot': 'border-horizontal', 'border-head': 'border-horizontal' };
+const muAt = (mullions, place) => mullions[place] ?? mullions[muPair[place]] ?? null;
+const muListedMullions = async () => muListed(await asAnna('curtain-types')).spec.mullions;
+const muHeld = async (place) => muAt(await muListedMullions(), place);
+const muUntilHeld = (place, ok, label) => until(() => muHeld(place), ok, label);
+const muDefault = (place) => muTypes.defaults.map((d) => muAt(d.spec.mullions ?? {}, place)).find((s) => s?.width);
+// Anna's page has sent everything and her dialog shows `value` at the place: the listing it
+// changes from next is the server's after her last change.
+const muSettled = (place, value, what = 'made') =>
+  anna.waitForFunction(([field, want]) => document.querySelector(field)?.value === want && window.spare.pending.length === 0, [muKey(what, place), value]);
+
+// The box, picked for the vertical lines.
+await anna.locator(muKey('made', 'interior-vertical')).selectOption('profile:MU-box');
+const muBoxed = await muUntilHeld('interior-vertical', (held) => held?.profile === 'MU-box', 'the server holds the vertical lines made from the box');
+check(
+  muSame(muBoxed, { profile: 'MU-box', offset: '0 mm', material: muDefault('interior-vertical').material }),
+  "Anna picks the box for the vertical lines: the server holds that place made from it, of the default mullion's material",
+);
+for (const page of [anna, ben]) await page.waitForFunction(muParts, [muWall, 3, 2]);
+const muWithBoxes = await muBuiltAsServer(muBare, 'the wall again, with a box mullion on each of its two lines,');
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  await page.waitForFunction((made) => document.querySelector(made)?.value === 'profile:MU-box', muKey('made', 'interior-vertical'));
+  const shown = await page.evaluate(
+    (section) => {
+      const root = document.querySelector(`${section} table[data-mullion-place="interior-vertical"]`);
+      return { box: root.querySelector('[data-mullion-box]')?.textContent, path: root.querySelector('[data-mullion-drawing] svg path')?.getAttribute('d') };
+    },
+    muSection,
+  );
+  const outline = muProfiles.profiles.find((p) => p.id === 'MU-box').outline;
+  check(
+    shown.box === '80 mm by 80 mm' && shown.path === outline.map((ring) => `M${ring.map(([u, v]) => `${u} ${-v}`).join('L')}Z`).join(''),
+    `${name}'s dialog shows the place made from the box, with its box and a drawing of its outline`,
+  );
+}
+
+// The corner profile there: refused in the server's words, and the picker shows the box again.
+await anna.locator(muKey('made', 'interior-vertical')).selectOption('profile:MU-corner');
+await anna.waitForSelector(`${muSection} [data-problem="mullion-edit"]`);
+const muRefusal = await anna.locator(`${muSection} [data-problem="mullion-edit"]`).textContent();
+check(
+  /is a corner profile: it stands where a curtain wall ends, on its start border or its end border mullions/.test(muRefusal) &&
+    muSame(await muHeld('interior-vertical'), muBoxed),
+  "the corner profile on the vertical lines is refused in the server's words, in the type's own part, and the type is as it was",
+);
+await muSettled('interior-vertical', 'profile:MU-box');
+pass('and the picker shows the box again');
+
+// A rectangle there: the box's width and depth.
+await anna.locator(muKey('made', 'interior-vertical')).selectOption('rectangle');
+const muRect = await muUntilHeld('interior-vertical', (held) => held?.width, 'the server holds the vertical lines as a rectangle');
+check(
+  muSame(muRect, { width: '80 mm', depth: '80 mm', offset: '0 mm', material: muBoxed.material }),
+  "a rectangle there takes the box's width and depth, its offset and material kept",
+);
+const muRectBuilt = await muBuiltAsServer(muWithBoxes, 'the wall again, with a rectangle on each line,');
+
+// Its width, its offset and its material, each changed in its field.
+await anna.waitForSelector(muKey('width', 'interior-vertical'));
+await anna.locator(muKey('width', 'interior-vertical')).fill('50 mm');
+await anna.locator(muKey('width', 'interior-vertical')).press('Enter');
+await muUntilHeld('interior-vertical', (held) => held?.width === '50 mm' && held.depth === '80 mm', 'the server holds the rectangle 50 mm wide');
+await muSettled('interior-vertical', '50 mm', 'width');
+await anna.locator(muKey('offset', 'interior-vertical')).fill('20 mm');
+await anna.locator(muKey('offset', 'interior-vertical')).press('Enter');
+await muUntilHeld('interior-vertical', (held) => held?.offset === '20 mm' && held.width === '50 mm', 'the server holds the rectangle 20 mm across the wall');
+const muOther = muTypes.materials.find((mat) => mat.id !== muBoxed.material).id;
+await muSettled('interior-vertical', '20 mm', 'offset');
+await anna.locator(muKey('material', 'interior-vertical')).selectOption(muOther);
+const muChanged = await muUntilHeld('interior-vertical', (held) => held?.material === muOther, 'the server holds the rectangle of the other material');
+check(
+  muSame(muChanged, { width: '50 mm', depth: '80 mm', offset: '20 mm', material: muOther }),
+  'Anna narrows it to 50 mm, moves it 20 mm across the wall and changes its material: the server holds each, the rest as it was',
+);
+await ben.waitForFunction(
+  ([width, offset, material, other]) =>
+    document.querySelector(width)?.value === '50 mm' && document.querySelector(offset)?.value === '20 mm' && document.querySelector(material)?.value === other,
+  [muKey('width', 'interior-vertical'), muKey('offset', 'interior-vertical'), muKey('material', 'interior-vertical'), muOther],
+);
+pass("Ben's dialog shows the rectangle as she left it");
+const muNarrow = await muBuiltAsServer(muRectBuilt, 'the wall again, with its narrower rectangles moved across it,');
+await muSettled('interior-vertical', muOther, 'material');
+
+// Each border is its own. A rectangle at the start alone, where nothing stood: the server's default
+// mullion for that place, and none at the end.
+const muEndDefault = muDefault('border-start');
+const muDefaultRect = muEndDefault && { width: muEndDefault.width, depth: muEndDefault.depth, offset: '0 mm', material: muEndDefault.material };
+await anna.locator(muKey('made', 'border-start')).selectOption('rectangle');
+await muUntilHeld('border-start', (held) => held?.width, 'the server holds a rectangle at the start');
+const muStartOnly = await muListedMullions();
+check(
+  muDefaultRect && muSame(muStartOnly['border-start'], muDefaultRect) && !('border-end' in muStartOnly) && !('border-vertical' in muStartOnly),
+  "a rectangle at the start, where nothing stood, is the server's default mullion there, listed at the start alone, with none at the end",
+);
+for (const page of [anna, ben]) await page.waitForFunction(muParts, [muWall, 3, 3]);
+const muStarted = await muBuiltAsServer(muNarrow, 'the wall again, with a mullion at its start and none at its end,');
+await muSettled('border-start', 'rectangle');
+check(muSame(await muMade(anna), ['rectangle', 'none', 'rectangle', 'none', 'none', 'none']), "Anna's dialog shows the start's rectangle and nothing at the end");
+
+// A rectangle at the end too: the two alike, listed as one pair.
+await anna.locator(muKey('made', 'border-end')).selectOption('rectangle');
+await until(muListedMullions, (m) => m['border-vertical'], 'the server lists the two ends as one pair');
+const muBothEnds = await muListedMullions();
+check(
+  muSame(muBothEnds['border-vertical'], muDefaultRect) && !('border-start' in muBothEnds) && !('border-end' in muBothEnds),
+  'a rectangle at the end too: the two ends alike, the server lists them as one pair',
+);
+for (const page of [anna, ben]) await page.waitForFunction(muParts, [muWall, 3, 4]);
+const muFramed = await muBuiltAsServer(muStarted, 'the wall again, with a mullion at each end,');
+await muSettled('border-end', 'rectangle');
+
+// The end narrowed: each on its own again, the start as it was.
+await anna.waitForSelector(muKey('width', 'border-end'));
+await anna.locator(muKey('width', 'border-end')).fill('40 mm');
+await anna.locator(muKey('width', 'border-end')).press('Enter');
+await until(muListedMullions, (m) => m['border-end']?.width === '40 mm', 'the server holds the end 40 mm wide');
+const muNarrowEnd = await muListedMullions();
+check(
+  muSame(muNarrowEnd['border-start'], muDefaultRect) && muSame(muNarrowEnd['border-end'], { ...muDefaultRect, width: '40 mm' }) && !('border-vertical' in muNarrowEnd),
+  'Anna narrows the end to 40 mm: the server holds each end on its own, the start as it was',
+);
+await ben.waitForFunction(
+  ([start, end, was]) => document.querySelector(start)?.value === was && document.querySelector(end)?.value === '40 mm',
+  [muKey('width', 'border-start'), muKey('width', 'border-end'), muDefaultRect.width],
+);
+pass("Ben's dialog shows the start's width as it was and the end's 40 mm");
+const muEnds = await muBuiltAsServer(muFramed, 'the wall again, with its narrower end mullion,');
+await muSettled('border-end', '40 mm', 'width');
+
+// A rectangle at the foot alone: none at the head.
+await anna.locator(muKey('made', 'border-foot')).selectOption('rectangle');
+await until(muListedMullions, (m) => m['border-foot']?.width, 'the server holds a rectangle at the foot');
+const muFooted = await muListedMullions();
+check(
+  muSame(muFooted['border-foot'], { width: muDefault('border-foot').width, depth: muDefault('border-foot').depth, offset: '0 mm', material: muDefault('border-foot').material }) &&
+    !('border-head' in muFooted) &&
+    !('border-horizontal' in muFooted),
+  "a rectangle at the foot alone is the server's default there, with none at the head",
+);
+for (const page of [anna, ben]) await page.waitForFunction(muParts, [muWall, 3, 7]);
+const muFoot = await muBuiltAsServer(muEnds, 'the wall again, with a mullion along its foot under each panel and none at its head,');
+await muSettled('border-foot', 'rectangle');
+
+// None at the start, the end and the foot: taken away again, one at a time.
+for (const place of ['border-start', 'border-end', 'border-foot']) {
+  await anna.locator(muKey('made', place)).selectOption('none');
+  await muUntilHeld(place, (held) => held === null, `the server holds no mullion at the ${place.slice('border-'.length)}`);
+  await muSettled(place, 'none');
+}
+for (const page of [anna, ben]) await page.waitForFunction(muParts, [muWall, 3, 2]);
+await muBuiltAsServer(muFoot, 'the wall again, with no border mullion,');
+await ben.waitForFunction(
+  (fields) => fields.every((field) => document.querySelector(field)?.value === 'none'),
+  ['border-start', 'border-end', 'border-foot', 'border-head'].map((place) => muKey('made', place)),
+);
+pass("none at the start, the end and the foot takes each away again: the server holds none there, and Ben's dialog shows none");
+check(muSame(await muMade(anna), ['rectangle', 'none', 'none', 'none', 'none', 'none']), "Anna's dialog shows the type as the server holds it: a rectangle on the vertical lines and nothing else");
+
+// The sloped glazing type: the same six places, in a face's words.
+const muGlazingSection = `${manager} section[data-mullion-type="${muGlazing.type}"][data-mullion-kind="glazing"]`;
+await anna.waitForSelector(muGlazingSection);
+const muGlazingWords = await anna.locator(`${muGlazingSection} .lbl`).allTextContents();
+check(
+  muSame(await muMade(anna, muGlazing.type), Array(6).fill('none')) &&
+    muSame(muGlazingWords, ['On the bars up the slope', 'On the transoms along the slope', "On a verge at the eaves' start", "On a verge at the eaves' end", 'On the eaves', 'On the ridge, the hips and any other edge']),
+  "the sloped glazing type is listed with the same six places, in a face's words, each with no mullion",
+);
+const muGlazingHeld = async () => (await asAnna('roof-types')).types.find((t) => t.id === muGlazing.type).glazing.mullions;
+await anna.locator(muKey('made', 'border-foot', muGlazing.type)).selectOption('rectangle');
+await until(muGlazingHeld, (m) => m['border-foot']?.width, 'the server holds a rectangle on the glazing\'s eaves');
+const muEaves = await muGlazingHeld();
+check(
+  muSame(muEaves['border-foot'], { width: muDefault('border-foot').width, depth: muDefault('border-foot').depth, offset: '0 mm', material: muDefault('border-foot').material }) &&
+    !('border-head' in muEaves),
+  "a rectangle on the sloped glazing type's eaves alone: the server holds it there and none on its ridge and hips",
+);
+await ben.waitForFunction((made) => document.querySelector(made)?.value === 'rectangle', muKey('made', 'border-foot', muGlazing.type));
+pass("Ben's dialog shows the glazing's eaves made of a rectangle");
+await anna.waitForFunction(
+  (made) => document.querySelector(made)?.value === 'rectangle' && window.spare.pending.length === 0,
+  muKey('made', 'border-foot', muGlazing.type),
+);
+await anna.locator(muKey('made', 'border-foot', muGlazing.type)).selectOption('profile:MU-box');
+await anna.waitForSelector(`${muGlazingSection} [data-problem="mullion-edit"]`);
+const muGlazingRefusal = await anna.locator(`${muGlazingSection} [data-problem="mullion-edit"]`).textContent();
+check(
+  /take rectangular mullions for now/.test(muGlazingRefusal) && muSame(await muGlazingHeld(), muEaves),
+  "the box on the glazing's eaves is refused in the server's words, in the type's own part, and the type is as it was",
+);
+await shot(anna, 'anna-mullions');
+await muCloseDialog(anna);
+await muCloseDialog(ben);
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  const mismatched = await page.evaluate(() => window.spare.mismatches);
+  if (mismatched.length) console.log(`      bodies that differ on ${name}'s page: ${JSON.stringify(mismatched).slice(0, 2000)}`);
+  check(mismatched.length === 0, `every body ${name}'s page built, after the mullions, matches the server's`);
+}
 await browser.close();
 console.log('\nThe browser checks passed.');
