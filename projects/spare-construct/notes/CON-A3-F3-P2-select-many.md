@@ -1,6 +1,6 @@
 # CON-A3-F3-P2: selecting many elements, and deleting a selection in one step
 
-Parts CON-A3-F3-P2 (picking) and CON-A20-F3-P3 (selection tools) of [FEATURES.md](../FEATURES.md). Piece A147 (job 25.1). Status: the server's half is built, `modify.delete` in `construct-api` (`src/cloud/deleting.rs`, and one `Tool::deletion` answer in each tool whose kind has a delete command of its own). The command form is in [construct-model's FORMAT.md](../crates/construct-model/FORMAT.md), "Commands" and "Modify". The page's half (a selection of many elements, window and crossing boxes, Tab cycling, hover, the count and the filter by category, select all instances, select previous) is the next pieces of the job.
+Parts CON-A3-F3-P2 (picking) and CON-A20-F3-P3 (selection tools) of [FEATURES.md](../FEATURES.md). Piece A147 (job 25.1). Status: the server's half is built, `modify.delete` in `construct-api` (`src/cloud/deleting.rs`, and one `Tool::deletion` answer in each tool whose kind has a delete command of its own). The command form is in [construct-model's FORMAT.md](../crates/construct-model/FORMAT.md), "Commands" and "Modify". The page's selection of many elements in a plan is piece A147a (`app/core/selection.js`): Ctrl and Shift clicks, window and crossing boxes, the count by kind, Delete and the Modify tools on the whole selection. Tab cycling, chains of joined walls, hover, the filter by category, select all instances and select previous are piece A147b.
 
 ## The question
 
@@ -16,11 +16,22 @@ A person selects many elements and acts on them at once: moves, turns, mirrors, 
 6. **The entry's record is one change per piece**: its first before and its last after, in the order first changed; a piece put back as it was is left out; the last claim of each piece. Undo puts each piece back from that.
 7. **Limits.** At most 10,000 elements at once, as a modify copy; no elements named, a name that is no ID, and an element not in the model are refused in words.
 
+## The page's selection (piece A147a)
+
+8. **A list beside the one the page always had.** `C.selection` holds what is chosen, in the order chosen; `S.sel` stays the one the palette, the ribbon and each tool's own drawing read, the last chosen. A plain click still goes through each tool's own pick and `select`, which sets the list to that one thing (`followSelect`), so no tool changes to keep working with one.
+9. **Ctrl (or Cmd) adds, Shift takes away.** A press with either key in the plan, with the Select tool, is the selection's alone: it is taken before any tool's own press (a window listener in the capture phase, added before the tools'), so a tool never moves or drags what is clicked with a key.
+10. **Window and crossing.** A press on empty paper that moves more than 4 screen pixels draws a box. Left to right is a window: it chooses a mark when every line, outline and area the mark draws is inside the box. Right to left is a crossing, drawn dashed: it chooses a mark when any of them touches the box as drawn, not its bounding box: a corner of the box inside an area it fills, or a point along a line or outline in the box (read every 2 screen pixels, at most 4,000 points a part). Its words, the halo of the one chosen, a claim and grips are not read. With Ctrl the box adds, with Shift it takes away, and with either it may start on an element.
+11. **What can be chosen registers itself.** The core's elements are drawn as `g.element[data-id]`; a tool that draws a kind with a mark of its own registers it (`register.picks`: a selector and the data attribute holding the ID; grids and reference planes, text notes, spots, dimensions, section marks and detail items do). The selection code names no kind.
+12. **What many chosen shows.** Each is marked in the plan (`.sel-many`); the palette counts them by kind, with Delete and Deselect all; the ribbon shows one Multi-select tab in place of the one kind's tab, and the Modify tools add their panel to it as they do to any. Delete (the key or the button) sends `modify.delete` for all of them; one thing chosen is still deleted by its own tool. The Modify tools send every one chosen, as one entry.
+13. **The selection keeps only what is drawn.** After each drawing of the plan, a chosen thing the plan no longer draws (deleted by anyone, or on another level) leaves the selection.
+
 ## Shared lists touched
 
-The tool list in `src/cloud/mod.rs` (the new module and its tool, last), and the `Tool` trait and the list's macro in `src/cloud/tool.rs` (the `deletion` answer). Each tool's answer is in its own file.
+The tool list in `src/cloud/mod.rs` (the new module and its tool, last), and the `Tool` trait and the list's macro in `src/cloud/tool.rs` (the `deletion` answer). Each tool's answer is in its own file. On the page: the `picks` kind in `app/core/registry.js`; `modify.delete` added to the commands that change what walls meet, the words of the log and the commands whose refusals are shown in place (`app/core/channel.js`), and to the words of an undo step (`app/core/undo.js`). Each tool's mark is registered in its own file.
 
 ## Not covered yet
 
 - `element.delete` reads the document to check what an element hosts, once per element, so a selection of thousands is slow; a host check that reads once per entry is for job 25 when the page sends such selections.
-- Picking in the 3D view, and the page's selection itself, are the next pieces of job 25.1.
+- Picking in the 3D view: the 3D view picks nothing yet, so its selection waits for picking there.
+- Dragging a selection of many by the mouse; the Move tool moves them.
+- Tab cycling, chains of joined walls, hover, the filter by category, select all instances and select previous (piece A147b).
