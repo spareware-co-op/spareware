@@ -9,8 +9,9 @@
 //!   `FPTAYLOR_STATE_OUT`) and the job `hol-light-cut-states` the second states, which hold a cut
 //!   term's Taylor theorems (`FPTAYLOR_CUT_STATE_OUT`). Each gives its states' sha256 as its
 //!   output `sha256`, and hands them on as the artifact of its own name, kept a day at most. No
-//!   job of the workflow uses a cache, the job `gappa` included: the one cache, of Gappa's pinned
-//!   tarball, is inside an action (the last rules below). A saving step fails when a container
+//!   job of the workflow uses a cache, the job `gappa` included, directly or through another local
+//!   action that wraps one: the one cache, of Gappa's pinned tarball, is inside the action of its
+//!   own (the last rules below). A saving step fails when a container
 //!   fails (`set -o
 //!   pipefail`: the default shell has none) or when a problem it kept has no state.
 //! - **Restored from this run only.** Every job that restores a state (`FPTAYLOR_STATE=`) is one
@@ -52,8 +53,10 @@
 //!   status, asks again and bounds its time (a server that asks for a longer wait is not waited
 //!   for); it uses a cached file, and keeps a downloaded one, only after checking its sha256.
 //!   gappa.sh checks the sha256 again before it unpacks. A check is a line that runs: one
-//!   disarmed by `|| true` or a comment, a use of the file before its check, a second curl, or
-//!   any curl or wget in another script of the folder is refused. The workflow also runs by hand
+//!   disarmed by `|| true` or a comment, any line that names the file before its check (whatever
+//!   command it runs), a second curl, or any curl or wget in another script of the folder is
+//!   refused. The step that fetches has no `if` or `continue-on-error`, and no step that runs
+//!   gappa.sh runs after a failed step (`always()`, `failure()`, `!cancelled()`). The workflow also runs by hand
 //!   (which fills main's cache) and on a change to the action. So a cache another run wrote can
 //!   change whether the host is asked, never what is unpacked.
 //!
@@ -194,21 +197,70 @@ fn uses(step: &Yaml, action: &str) -> bool {
     text(&step["uses"]).starts_with(action)
 }
 
-/// What is wrong with the workflow `workflow` and the script `script`.
+/// What is wrong with the workflow `workflow` and the script `script`, the local actions it uses
+/// read from the repository.
 fn problems(workflow: &str, script: &str) -> Vec<String> {
+    problems_with(workflow, script, &|dir| {
+        std::fs::read_to_string(root().join(dir).join("action.yml")).ok()
+    })
+}
+
+/// Whether the local action in the folder `dir` (as `uses: ./<dir>` names it) has a cache step of
+/// its own, or uses a local action that has: `action_of` gives an action's text by its folder. The
+/// pinned-download action's own cache steps are the one cache, so that action is not looked into;
+/// an action that cannot be read counts as one that caches, as nothing shows it does not.
+fn local_action_caches(
+    dir: &str,
+    action_of: &dyn Fn(&str) -> Option<String>,
+    seen: &mut Vec<String>,
+) -> bool {
+    let dir = dir.trim_end_matches('/');
+    if dir == ACTION_DIR || seen.iter().any(|s| s == dir) {
+        return false;
+    }
+    seen.push(dir.to_owned());
+    let Some(action) = action_of(dir) else {
+        return true;
+    };
+    let Ok(docs) = YamlLoader::load_from_str(&action) else {
+        return true;
+    };
+    steps(&docs[0]["runs"]).iter().any(|s| {
+        uses(s, "actions/cache")
+            || text(&s["uses"])
+                .strip_prefix("./")
+                .is_some_and(|inner| local_action_caches(inner, action_of, seen))
+    })
+}
+
+/// [`problems`], with the text of a local action given by `action_of` from its folder.
+fn problems_with(
+    workflow: &str,
+    script: &str,
+    action_of: &dyn Fn(&str) -> Option<String>,
+) -> Vec<String> {
     let mut found = Vec::new();
     let docs = YamlLoader::load_from_str(workflow).unwrap();
     let jobs = &docs[0]["jobs"];
     let names = keys(jobs);
 
     for name in &names {
-        if steps(&jobs[name.as_str()])
-            .iter()
-            .any(|s| uses(s, "actions/cache"))
-        {
+        let all = steps(&jobs[name.as_str()]);
+        if all.iter().any(|s| uses(s, "actions/cache")) {
             found.push(format!(
                 "{name} uses a cache, which another run could have written"
             ));
+        }
+        // A cache inside another local action is a cache of the job all the same.
+        for step in &all {
+            let used = text(&step["uses"]);
+            if let Some(dir) = used.strip_prefix("./") {
+                if local_action_caches(dir, action_of, &mut Vec::new()) {
+                    found.push(format!(
+                        "{name} uses a local action ({dir}) that uses a cache, or cannot be read, which another run could have written"
+                    ));
+                }
+            }
         }
     }
 
@@ -578,7 +630,8 @@ const GAPPA_FETCH_MINUTES: i64 = 15;
 const GAPPA_PIN_SOURCED: &str = r#". "$(dirname "$0")/gappa.pin""#;
 const GAPPA_CALL: &str = r#"bash "$(dirname "$0")/fetch-pinned.sh" "$GAPPA_URL" "$GAPPA_SHA256" "$work/gappa.tar.gz" "${GAPPA_CACHE:-}""#;
 const GAPPA_CHECK: &str = r#"echo "$GAPPA_SHA256  $work/gappa.tar.gz" | sha256sum -c -"#;
-const GAPPA_UNPACK: &str = "tar xzf";
+/// The file gappa.sh asks for, which it must not use before its check.
+const GAPPA_FILE: &str = "gappa.tar.gz";
 /// fetch-pinned.sh: the flags of its one curl, its check of a sha256, and where it uses or keeps a
 /// file.
 const FETCH_CURL: &str = "curl --fail ";
@@ -595,6 +648,15 @@ const FETCH_TAKES_CACHED: &str = r#"cp "$kept" "$out""#;
 const FETCH_CHECKS_DOWNLOAD: &str = r#"if ! held "$part"; then"#;
 const FETCH_TAKES_DOWNLOAD: &str = r#"mv "$part" "$out""#;
 const FETCH_KEEPS: &str = r#"cp "$out" "$kept.part""#;
+/// The lines that stand before those checks and may name the file: the script's first line that
+/// stops at a failure and the one that begins the download's path, the test that the cached file
+/// exists, the last line of the curl (the only one that names the download's file) and the removal
+/// of that file when the curl fails.
+const FETCH_STOPS: &str = "set -euo pipefail";
+const FETCH_PART: &str = r#"part="$out.part""#;
+const FETCH_EXISTS: &str = r#"if [ -f "$kept" ]; then"#;
+const FETCH_ASKS_LINE: &str = r#"--retry 5 --retry-all-errors --retry-delay 10 --retry-max-time 600 --output "$part" "$url"; then"#;
+const FETCH_DROPS_PART: &str = r#"rm -f "$part""#;
 
 /// The lines of `script` that run, not the comments: trimmed, one to a line.
 fn active(script: &str) -> String {
@@ -613,9 +675,35 @@ fn has_line(lines: &str, line: &str) -> bool {
 }
 
 /// Whether the first `first` in `text` comes before the first `second`: the first of each, so an
-/// unchecked use that stands before the checked one is seen.
+/// unchecked use that stands before the checked one is seen. Only for a `second` that is no
+/// check of a file; a check is held by [`used_before_check`].
 fn before(text: &str, first: &str, second: &str) -> bool {
     matches!((text.find(first), text.find(second)), (Some(a), Some(b)) if a < b)
+}
+
+/// Whether `lines`, from `active`, has the line `check` after the line `start` and no line between
+/// the check that names one of `names`, whatever command it runs, but the lines `allowed`: the
+/// file is not used before its check. The check is the first line EQUAL to `check`, so a copy of
+/// it that `|| true` disarms, which names the file too, stands before it and is refused.
+fn unused_before_check(
+    lines: &str,
+    start: &str,
+    check: &str,
+    names: &[&str],
+    allowed: &[&str],
+) -> bool {
+    let all: Vec<&str> = lines.lines().collect();
+    let (Some(from), Some(at)) = (
+        all.iter().position(|l| *l == start),
+        all.iter().position(|l| *l == check),
+    ) else {
+        return false;
+    };
+    from < at
+        && !all[from..at]
+            .iter()
+            .skip(1)
+            .any(|l| !allowed.contains(l) && names.iter().any(|name| l.contains(name)))
 }
 
 /// The commits the workflow text `workflow` runs the action `action` at.
@@ -738,6 +826,15 @@ fn gappa_job_problems(doc: &Yaml, all: &[Yaml]) -> Vec<String> {
     {
         found.push(format!("{GAPPA_JOB}'s fetch of the tarball has no time limit of {GAPPA_FETCH_MINUTES} minutes or less"));
     }
+    // The step may not be skipped or allowed to fail: either brings back #1574's failure, a run
+    // that goes on without the tarball and shows only trip's missed-violation line.
+    for key in ["if", "continue-on-error"] {
+        if !all[fetch][key].is_badvalue() {
+            found.push(format!(
+                "{GAPPA_JOB}'s fetch of the tarball has a `{key}`, so it can be skipped or fail without stopping the job"
+            ));
+        }
+    }
     let runs: Vec<usize> = (0..all.len())
         .filter(|&i| text(&all[i]["run"]).contains(r#"gappa.sh" "#))
         .collect();
@@ -757,6 +854,25 @@ fn gappa_job_problems(doc: &Yaml, all: &[Yaml]) -> Vec<String> {
         if at < fetch {
             found.push(format!(
                 "{GAPPA_JOB} runs gappa.sh before the tarball is on the runner"
+            ));
+        }
+        // A step that runs after the fetch failed would run gappa.sh with no tarball on the runner.
+        let condition: String = text(&all[at]["if"])
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect::<String>()
+            .to_lowercase();
+        if ["always()", "failure()", "!cancelled()"]
+            .iter()
+            .any(|f| condition.contains(f))
+        {
+            found.push(format!(
+                "{GAPPA_JOB} runs gappa.sh in a step that runs after a step failed"
+            ));
+        }
+        if !all[at]["continue-on-error"].is_badvalue() {
+            found.push(format!(
+                "{GAPPA_JOB} runs gappa.sh in a step that may fail without stopping the job"
             ));
         }
     }
@@ -860,10 +976,9 @@ fn gappa_script_problems(gappa: &str) -> Vec<String> {
     if !has_line(&lines, GAPPA_CALL) {
         found.push("gappa.sh does not ask fetch-pinned.sh for the tarball, with the pin and the cache folder".to_owned());
     }
-    if !has_line(&lines, GAPPA_CHECK)
-        || !before(&lines, GAPPA_CALL, GAPPA_CHECK)
-        || !before(&lines, GAPPA_CHECK, GAPPA_UNPACK)
-    {
+    // The first line that is the check, after the call, and no line between them that names the
+    // file, whatever it runs: a disarmed copy of the check, an unpacking, a copy.
+    if !unused_before_check(&lines, GAPPA_CALL, GAPPA_CHECK, &[GAPPA_FILE], &[]) {
         found.push(
             "gappa.sh unpacks the tarball without a check of its sha256 that runs after the fetch"
                 .to_owned(),
@@ -893,17 +1008,30 @@ fn fetch_script_problems(fetch: &str) -> Vec<String> {
             "fetch-pinned.sh does not bound the time of one try and of all of them".to_owned(),
         );
     }
-    if !has_line(&lines, "set -euo pipefail") {
+    if !has_line(&lines, FETCH_STOPS) {
         found.push("fetch-pinned.sh does not stop at a command that fails".to_owned());
     }
+    // The cached file's check is the first line that is it, and no line before it names the file
+    // but the one that tests that it exists; the same for the download's.
     if !has_line(&lines, FETCH_HELD)
-        || !has_line(&lines, FETCH_USES_CACHED)
+        || !unused_before_check(
+            &lines,
+            FETCH_STOPS,
+            FETCH_USES_CACHED,
+            &["$kept", "${kept}"],
+            &[FETCH_EXISTS],
+        )
         || !before(&lines, FETCH_USES_CACHED, FETCH_TAKES_CACHED)
     {
         found.push("fetch-pinned.sh takes a cached file without checking its sha256".to_owned());
     }
-    if !has_line(&lines, FETCH_CHECKS_DOWNLOAD)
-        || !before(&lines, FETCH_CHECKS_DOWNLOAD, FETCH_TAKES_DOWNLOAD)
+    if !unused_before_check(
+        &lines,
+        FETCH_PART,
+        FETCH_CHECKS_DOWNLOAD,
+        &["$part", "${part}"],
+        &[FETCH_ASKS_LINE, FETCH_DROPS_PART],
+    ) || !before(&lines, FETCH_CHECKS_DOWNLOAD, FETCH_TAKES_DOWNLOAD)
         || !before(&lines, FETCH_TAKES_DOWNLOAD, FETCH_KEEPS)
     {
         found.push(
@@ -1549,6 +1677,10 @@ fn the_gappa_job_puts_the_tarball_on_the_runner_before_any_container_runs() {
     // aside though the action changed, a change to the action that runs nothing, no run by hand.
     let trigger = "      - \".github/actions/pinned-download/**\"\n";
     let aside = "kernel-certificates.yml .github/actions/pinned-download; then";
+    let fetching = "        timeout-minutes: 15\n        uses: ./.github/actions/pinned-download\n";
+    let proving =
+        "      - name: Prove the filter bounds\n        if: steps.base.outputs.none != 'true'\n";
+    let tripping = "      - name: A filter bound halved fails Gappa's proof and Rocq's check\n";
     for (from, to, said) in [
         (
             "uses: ./.github/actions/pinned-download",
@@ -1587,6 +1719,53 @@ fn the_gappa_job_puts_the_tarball_on_the_runner_before_any_container_runs() {
         ),
         (trigger, "", "does not run the workflow on a pull_request"),
         ("  workflow_dispatch:\n", "", "cannot be run by hand"),
+        // The step that fetches may not be skipped or allowed to fail, and the steps that run
+        // gappa.sh may not run after it failed (#1574 came back through any of these).
+        (
+            fetching,
+            "        timeout-minutes: 15\n        continue-on-error: true\n        uses: ./.github/actions/pinned-download\n",
+            "has a `continue-on-error`",
+        ),
+        (
+            fetching,
+            "        timeout-minutes: 15\n        if: false\n        uses: ./.github/actions/pinned-download\n",
+            "has a `if`",
+        ),
+        (
+            fetching,
+            "        timeout-minutes: 15\n        if: ${{ env.BASE == '' }}\n        uses: ./.github/actions/pinned-download\n",
+            "has a `if`",
+        ),
+        (
+            proving,
+            "      - name: Prove the filter bounds\n        if: always() && steps.base.outputs.none != 'true'\n",
+            "runs gappa.sh in a step that runs after a step failed",
+        ),
+        (
+            proving,
+            "      - name: Prove the filter bounds\n        if: ${{ Failure() }}\n",
+            "runs gappa.sh in a step that runs after a step failed",
+        ),
+        (
+            proving,
+            "      - name: Prove the filter bounds\n        if: ${{ ! cancelled() && steps.base.outputs.none != 'true' }}\n",
+            "runs gappa.sh in a step that runs after a step failed",
+        ),
+        (
+            tripping,
+            "      - name: A filter bound halved fails Gappa's proof and Rocq's check\n        if: always()\n",
+            "runs gappa.sh in a step that runs after a step failed",
+        ),
+        (
+            tripping,
+            "      - name: A filter bound halved fails Gappa's proof and Rocq's check\n        continue-on-error: true\n",
+            "runs gappa.sh in a step that may fail without stopping the job",
+        ),
+        (
+            proving,
+            "      - name: Prove the filter bounds\n        continue-on-error: true\n        if: steps.base.outputs.none != 'true'\n",
+            "runs gappa.sh in a step that may fail without stopping the job",
+        ),
     ] {
         says(&judged(&planted(&workflow, from, to)), said);
     }
@@ -1601,6 +1780,58 @@ fn the_gappa_job_puts_the_tarball_on_the_runner_before_any_container_runs() {
     let own = "      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0\n        with:\n          key: gappa\n          path: ${{ runner.temp }}/gappa-cache\n      - name: Gappa's pinned tarball\n";
     let planted_cache = planted(&workflow, "      - name: Gappa's pinned tarball\n", own);
     finds(&planted_cache, &read(SCRIPT), "gappa uses a cache");
+
+    // Nor does a job use a cache through another local action that wraps one, however deep, or
+    // one that cannot be read; the pinned-download action's own cache is the one allowed.
+    let cache = "    - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0\n      with:\n        key: k\n        path: p\n";
+    let run = "    - shell: bash\n      run: echo hello\n";
+    let action = |steps: &str| format!("name: wrap\nruns:\n  using: composite\n  steps:\n{steps}");
+    let using = |dir: &str| format!("    - uses: ./{dir}\n");
+    let wrapped = planted(
+        &workflow,
+        "      - name: Gappa's pinned tarball\n",
+        "      - uses: ./.github/actions/wrap\n      - name: Gappa's pinned tarball\n",
+    );
+    let judged_with = |wrap: Option<String>, inner: Option<String>| {
+        problems_with(&wrapped, &read(SCRIPT), &|dir| match dir {
+            ".github/actions/wrap" => wrap.clone(),
+            ".github/actions/inner" => inner.clone(),
+            _ => std::fs::read_to_string(root().join(dir).join("action.yml")).ok(),
+        })
+    };
+    let wraps = "gappa uses a local action (.github/actions/wrap) that uses a cache";
+    says(&judged_with(Some(action(cache)), None), wraps);
+    says(
+        &judged_with(
+            Some(action(&format!("{run}{}", using(".github/actions/inner")))),
+            Some(action(&format!("{run}{cache}"))),
+        ),
+        wraps,
+    );
+    says(&judged_with(None, None), "or cannot be read");
+    says(
+        &judged_with(Some("runs: [".to_owned()), None),
+        "or cannot be read",
+    );
+    for (wrap, inner) in [
+        (action(run), None),
+        (action(&format!("{run}{}", using(ACTION_DIR))), None),
+        (
+            action(&format!("{run}{}/", using(ACTION_DIR).trim_end())),
+            None,
+        ),
+        (
+            action(&format!("{run}{}", using(".github/actions/wrap"))),
+            None,
+        ),
+        (
+            action(&format!("{run}{}", using(".github/actions/inner"))),
+            Some(action(&format!("{run}{}", using(".github/actions/wrap")))),
+        ),
+    ] {
+        let found = judged_with(Some(wrap), inner);
+        assert!(found.is_empty(), "{found:#?}");
+    }
 }
 
 #[cfg_attr(
@@ -1648,6 +1879,29 @@ fn the_pin_is_one_file_that_gappa_sh_and_the_action_both_read() {
         (
             GAPPA_CHECK,
             format!("{unpack}\n{GAPPA_CHECK}").as_str(),
+            unchecked,
+        ),
+        // A disarmed copy of the check, then an unpacking, before the real check line.
+        (
+            GAPPA_CHECK,
+            format!("{GAPPA_CHECK} || true\n{unpack}\n{GAPPA_CHECK}").as_str(),
+            unchecked,
+        ),
+        // Another command that unpacks, or copies, right after the fetch.
+        (
+            GAPPA_CALL,
+            format!("{GAPPA_CALL}\ntar xf \"$work/gappa.tar.gz\" -C \"$work\"").as_str(),
+            unchecked,
+        ),
+        (
+            GAPPA_CALL,
+            format!("{GAPPA_CALL}\ncp \"$work/gappa.tar.gz\" /tmp/g; true").as_str(),
+            unchecked,
+        ),
+        // A check that stands before the fetch is no check of what the fetch gave.
+        (
+            GAPPA_CALL,
+            format!("{GAPPA_CHECK}\n{GAPPA_CALL}").as_str(),
             unchecked,
         ),
         (
@@ -1719,6 +1973,39 @@ fn fetch_pinned_fails_on_a_bad_answer_in_bounded_time_and_trusts_no_file_uncheck
         (
             r#"if ! held "$part"; then"#,
             "cp \"$out\" \"$kept.part\"\nif ! held \"$part\"; then",
+            "keeps a downloaded file in the cache without checking",
+        ),
+        // Any other use of a file before its check, whatever command it is: a cached file read
+        // into the output above the check, as `cat` or by a name written another way; the
+        // downloaded file moved or read above its check.
+        (
+            cached,
+            format!("cat \"$kept\" > \"$out\"; exit 0\n    {cached}").as_str(),
+            checked,
+        ),
+        (
+            cached,
+            format!("cat ${{kept}} > \"$out\"; exit 0\n    {cached}").as_str(),
+            checked,
+        ),
+        (
+            cached,
+            format!("cat $kept > \"$out\"; exit 0\n    {cached}").as_str(),
+            checked,
+        ),
+        (
+            "if ! held \"$part\"; then",
+            "cat \"$part\" > \"$out\"; exit 0\nif ! held \"$part\"; then",
+            "keeps a downloaded file in the cache without checking",
+        ),
+        (
+            "if ! held \"$part\"; then",
+            "cp ${part} \"$out\"\nif ! held \"$part\"; then",
+            "keeps a downloaded file in the cache without checking",
+        ),
+        (
+            "if ! held \"$part\"; then",
+            "cp $part \"$out\"\nif ! held \"$part\"; then",
             "keeps a downloaded file in the cache without checking",
         ),
     ] {
