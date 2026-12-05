@@ -14353,11 +14353,14 @@ console.log('\n   Profiles, made and changed in a dialog');
 // gave, what it is and its sizes. Anna makes a curtain wall type whose mullions are made from the
 // tee and draws a curtain wall of it on a level of her own (the profile deck, 90 m up, so its plan
 // is clear ground whatever the sections before drew): both pages build its two tees and three
-// panels as the server does. She changes the tee's depth in the dialog: the server lists the new
-// depth, Ben's dialog shows it, and both pages build the wall again as the server now does. She
-// renames it, and Ben's dialog shows the name. A deletion is refused in the server's words in the
-// tee's own section while the type is made from it, and her undo takes the new name back in both.
-// Only Anna changes anything here.
+// panels as the server does, and both dialogs say the type's mullions are made from the tee. She
+// changes the tee's depth in the dialog: the server lists the new depth, Ben's dialog shows it and
+// that Anna is working on the tee, its fields closed to him, and both pages build the wall again
+// as the server now does. She lets go; Ben renames the tee, and his undo takes the name back, in
+// both dialogs. Anna copies the tee and changes the copy to a rectangle, its width and depth
+// carried over. Taking the tee out asks for a profile in its place: with the copy there, the
+// server takes the tee out and makes the type's mullions from the copy, and both pages build the
+// wall again; her undo puts the tee and the type back. Each kind is shown by its own name.
 const pfHome = async (page) => {
   await page.click('#b-disc');
   await page.click('#disc-menu [data-a="architecture"]');
@@ -14412,6 +14415,11 @@ const pfOffered = await anna.locator(`${manager} [data-key="new-profile-kind"] o
 check(
   pfSame(pfOffered, pfTyped) && pfOffered.length === 10 && !pfOffered.includes('own'),
   "its form offers the server's ten kinds whose sizes are lengths, in the server's order",
+);
+const pfOfferedWords = await anna.locator(`${manager} [data-key="new-profile-kind"] option`).evaluateAll((options) => options.map((o) => o.textContent));
+check(
+  pfSame(pfOfferedWords, pfTyped.map((word) => pfBefore.kinds.find((k) => k.shape === word).name)) && pfOfferedWords.includes('I section') && pfOfferedWords.includes('Corner angle'),
+  "each kind is offered by the name the server gives it, as a person reads it (I section, Corner angle)",
 );
 await pfField('new-profile-kind').selectOption('tee');
 await anna.waitForSelector(`${manager} [data-key="new-profile-size:web"]`);
@@ -14506,27 +14514,54 @@ const pfParts = ([id, panels, mullions]) => {
 };
 for (const page of [anna, ben]) await page.waitForFunction(pfParts, [pfWall, 3, 2]);
 pass('Anna draws a curtain wall 3 m long whose type has a tee on each line 1 m apart: both pages build its three panels and two tees');
-const pfServerBody = () =>
-  anna.evaluate((url) => fetch(url).then((r) => (r.ok ? r.json() : null)).then((v) => v?.built?.result?.shape?.body ?? null), `${model}/shape/${pfWall}?lod=0`);
-// Each page's own build of the wall is the server's copy, and is not `not`: read until it is.
+// A build of the wall as text: its body and its finest display, each object's keys in order. On
+// the default engine the body is the one box round the whole wall, so a mullion's own shape (a
+// tee or a rectangle as deep) shows in the display only.
+const pfCanon = (value) =>
+  JSON.stringify(value, (_, v) =>
+    v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : v,
+  );
+const pfServerBuild = async () => {
+  const view = await anna.evaluate((url) => fetch(url).then((r) => (r.ok ? r.json() : null)), `${model}/shape/${pfWall}?lod=0`);
+  const body = view?.built?.result?.shape?.body;
+  return body && view.display ? pfCanon({ body, display: view.display }) : null;
+};
+const pfPageBuild = async (page) => {
+  const built = await page.evaluate((id) => {
+    const shape = window.spare.elements.get(id)?.shape;
+    return shape ? { body: shape.body, display: shape.displays?.find((d) => d.lod === 0) ?? null } : null;
+  }, pfWall);
+  return built?.body && built.display ? pfCanon(built) : null;
+};
+// Each page's own build of the wall, its body and its finest display, is the server's, and is not
+// `not`: read until it is.
 const pfBuiltAsServer = async (not, words) => {
-  let body = null;
+  let built = null;
   for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
     let same = false;
     for (let tries = 0; tries < 300 && !same; tries += 1) {
-      const here = await page.evaluate((id) => window.spare.elements.get(id)?.shape?.body ?? null, pfWall);
-      body = await pfServerBody();
-      same = here !== null && here === body && body !== not;
+      const here = await pfPageBuild(page);
+      built = await pfServerBuild();
+      same = here !== null && here === built && built !== not;
       if (!same) await page.waitForTimeout(200);
     }
     check(same, `${name}'s page builds ${words} as the server does`);
   }
-  return body;
+  return built;
 };
 const pfFirstBody = await pfBuiltAsServer(null, 'the wall with its tees 120 mm deep');
 
-// The tee's depth, changed in the dialog: the wall is built again from it, in both pages.
+// What is made from the tee, in both dialogs.
+const pfUsed = `${pfSection} [data-profile-used] li`;
+const pfTypeUse = 'The curtain wall type Tee mullions: its interior vertical mullions';
 await pfOpenDialog(anna);
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  await page.waitForFunction(([used, words]) => [...document.querySelectorAll(used)].map((li) => li.textContent).join('|') === words, [pfUsed, pfTypeUse]);
+  pass(`${name}'s dialog says what is made from the tee: the type's interior vertical mullions`);
+}
+
+// The tee's depth, changed in the dialog: the wall is built again from it, in both pages, and
+// Ben's dialog shows that Anna is working on the tee.
 await anna.waitForSelector(pfSize('depth'));
 await anna.locator(pfSize('depth')).fill('160 mm');
 await anna.locator(pfSize('depth')).press('Enter');
@@ -14541,32 +14576,83 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   check((await pfShown(page)).path === pfPath(pfDeeper), `${name}'s dialog shows the tee 160 mm deep and draws its new outline`);
 }
 const pfSecondBody = await pfBuiltAsServer(pfFirstBody, 'the wall again, with its tees 160 mm deep,');
-
-// Its name, changed in the dialog.
-await anna.locator(`${pfSection} [data-key="profile-name:${pfTee.id}"]`).fill('Deck tee 160');
-await anna.locator(`${pfSection} [data-key="profile-name:${pfTee.id}"]`).press('Enter');
-await until(pfListing, (listing) => listing.profiles.find((p) => p.id === pfTee.id)?.name === 'Deck tee 160', 'the server lists the tee by its new name');
-await ben.waitForFunction(([section, id]) => document.querySelector(`${section} [data-key="profile-name:${id}"]`)?.value === 'Deck tee 160', [pfSection, pfTee.id]);
-pass("Anna renames it in the dialog: the server and Ben's dialog show the new name");
-
-// A deletion while the type is made from it: the server's words, in the tee's own section.
-await anna.locator(`${pfSection} [data-key="profile-delete:${pfTee.id}"]`).click();
-await anna.waitForSelector(`${pfSection} [data-problem="profile-edit"]`);
-const pfKept = await anna.locator(`${pfSection} [data-problem="profile-edit"]`).textContent();
-check(
-  pfKept === 'The mullions of Tee mullions are made from this profile: make them of another first.' &&
-    (await pfListing()).profiles.some((p) => p.id === pfTee.id),
-  "its deletion is refused in the server's words, in its own section, while the type is made from it, and it stays",
+await ben.waitForFunction(
+  ([section, depth]) => document.querySelector(`${section} [data-profile-held]`)?.textContent === 'Anna is working on this.' && document.querySelector(depth)?.disabled === true,
+  [pfSection, pfSize('depth')],
 );
+pass("Ben's dialog says Anna is working on the tee, and its fields are closed to him");
+await anna.waitForSelector(`${pfSection} [data-profile-mine]`);
+pass("Anna's says she is working on it, and offers to let go");
 
-// Her undo takes the new name back.
+// She lets go: Ben renames it, and his undo takes the name back.
+await anna.locator(`${pfSection} [data-key="profile-letgo:${pfTee.id}"]`).click();
+await ben.waitForFunction(
+  ([section, name]) => !document.querySelector(`${section} [data-profile-held]`) && document.querySelector(name)?.disabled === false,
+  [pfSection, `${pfSection} [data-key="profile-name:${pfTee.id}"]`],
+);
+await anna.waitForFunction((section) => !document.querySelector(`${section} [data-profile-mine]`), pfSection);
+pass("Anna lets go of the tee: Ben's dialog no longer says she is working on it, and its fields are open to him");
+await ben.locator(`${pfSection} [data-key="profile-name:${pfTee.id}"]`).fill('Deck tee 160');
+await ben.locator(`${pfSection} [data-key="profile-name:${pfTee.id}"]`).press('Enter');
+await until(pfListing, (listing) => listing.profiles.find((p) => p.id === pfTee.id)?.name === 'Deck tee 160', 'the server lists the tee by its new name');
+await anna.waitForFunction(([section, id]) => document.querySelector(`${section} [data-key="profile-name:${id}"]`)?.value === 'Deck tee 160', [pfSection, pfTee.id]);
+pass("Ben renames it in his dialog: the server and Anna's dialog show the new name");
+await pfCloseDialog(ben);
+await ben.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
+await until(pfListing, (listing) => listing.profiles.find((p) => p.id === pfTee.id)?.name === 'Deck tee', 'the undo gives the tee its first name back');
+await anna.waitForFunction(([section, id]) => document.querySelector(`${section} [data-key="profile-name:${id}"]`)?.value === 'Deck tee', [pfSection, pfTee.id]);
+pass("Ben's undo takes the new name back: the server and Anna's dialog show the first");
+await pfOpenDialog(ben);
+await ben.locator(`${pfSection} [data-key="profile-letgo:${pfTee.id}"]`).click();
+await anna.waitForFunction(([section, name]) => !document.querySelector(`${section} [data-profile-held]`) && document.querySelector(name)?.disabled === false, [pfSection, `${pfSection} [data-key="profile-name:${pfTee.id}"]`]);
+pass('and he lets go of it, so it is open to Anna again');
+
+// A copy of the tee, changed to a rectangle with its width and depth carried over.
+await anna.locator(`${pfSection} [data-key="profile-copy:${pfTee.id}"]`).click();
+const pfCopyOf = (listing) => listing.profiles.find((p) => p.name === 'Deck tee copy');
+const pfCopy = pfCopyOf(await until(pfListing, (listing) => pfCopyOf(listing), 'the server lists the copy'));
+check(pfCopy.id !== pfTee.id && pfSame(pfCopy.shape, pfDeeper.shape) && pfCopy.used.length === 0, 'Anna copies the tee: the server lists "Deck tee copy" of the same shape, nothing made from it');
+const pfCopySection = `${manager} section[data-profile="${pfCopy.id}"]`;
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  await page.waitForSelector(`${pfCopySection} [data-profile-used="none"]`);
+  pass(`${name}'s dialog lists the copy, with nothing made from it yet`);
+}
+await anna.locator(`${pfCopySection} [data-key="profile-kind:${pfCopy.id}"]`).selectOption('rectangle');
+await anna.waitForSelector(`${pfCopySection} [data-key="profile-rekind-size:${pfCopy.id}:depth"]`);
+const pfCarried = await anna.evaluate(
+  ([section, id]) => ['width', 'depth'].map((size) => document.querySelector(`${section} [data-key="profile-rekind-size:${id}:${size}"]`)?.value),
+  [pfCopySection, pfCopy.id],
+);
+check(pfSame(pfCarried, ['60 mm', '160 mm']) && pfSame((await pfListing()).profiles.find((p) => p.id === pfCopy.id).shape, pfDeeper.shape), "picking a rectangle drafts its width and depth, carried over from the tee's, and sends nothing yet");
+await anna.locator(`${pfCopySection} [data-key="profile-rekind:${pfCopy.id}"]`).click();
+await until(pfListing, (listing) => listing.profiles.find((p) => p.id === pfCopy.id)?.shape.shape === 'rectangle', 'the server lists the copy as a rectangle');
+check(
+  pfSame((await pfListing()).profiles.find((p) => p.id === pfCopy.id).shape, { shape: 'rectangle', width: '60 mm', depth: '160 mm' }),
+  'Anna changes it to a rectangle: the server holds a rectangle 60 mm by 160 mm',
+);
+await ben.waitForFunction((summary) => document.querySelector(summary)?.textContent === 'Rectangle, 60 mm by 160 mm', `${pfCopySection} [data-profile-summary]`);
+pass("Ben's dialog shows the copy as a rectangle");
+
+// The tee taken out with the copy in its place: the type is made from the copy, in one entry.
+await anna.locator(`${pfSection} [data-key="profile-delete:${pfTee.id}"]`).click();
+await anna.waitForSelector(`${pfSection} [data-profile-instead]`);
+check((await pfListing()).profiles.some((p) => p.id === pfTee.id), 'deleting the tee, which a type is made from, asks for a profile in its place and sends nothing yet');
+await anna.locator(`${pfSection} [data-key="profile-instead:${pfTee.id}"]`).selectOption(pfCopy.id);
+await anna.locator(`${pfSection} [data-key="profile-delete-instead:${pfTee.id}"]`).click();
+const pfAfter = await until(pfListing, (listing) => !listing.profiles.some((p) => p.id === pfTee.id), 'the server takes the tee out');
+check(pfSame(pfAfter.profiles.find((p) => p.id === pfCopy.id).used, [pfTypeUse]), "with the copy in its place: the server takes the tee out and makes the type's mullions from the copy");
+await ben.waitForFunction(([section, used, words]) => !document.querySelector(section) && [...document.querySelectorAll(used)].map((li) => li.textContent).join('|') === words, [pfSection, `${pfCopySection} [data-profile-used] li`, pfTypeUse]);
+pass("Ben's dialog no longer lists the tee, and says the type is made from the copy");
+const pfRectBody = await pfBuiltAsServer(pfSecondBody, 'the wall again, with rectangles where the tees stood,');
+
+// Her undo puts the tee and the type back.
 await pfCloseDialog(anna);
 await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
-await until(pfListing, (listing) => listing.profiles.find((p) => p.id === pfTee.id)?.name === 'Deck tee', 'the undo gives the tee its first name back');
-await ben.waitForFunction(([section, id]) => document.querySelector(`${section} [data-key="profile-name:${id}"]`)?.value === 'Deck tee', [pfSection, pfTee.id]);
-pass("Anna's undo takes the new name back: the server and Ben's dialog show the first");
+await until(pfListing, (listing) => listing.profiles.find((p) => p.id === pfTee.id)?.used.join('|') === pfTypeUse, 'the undo puts the tee back, the type made from it');
+await ben.waitForFunction((used) => [...document.querySelectorAll(used)].map((li) => li.textContent).join('|') === 'The curtain wall type Tee mullions: its interior vertical mullions', pfUsed);
+pass("Anna's undo puts the tee back and the type made from it: the server and Ben's dialog show it");
 await pfCloseDialog(ben);
-check((await pfServerBody()) === pfSecondBody, 'the wall is as it was built for the deeper tee');
+check((await pfBuiltAsServer(pfRectBody, 'the wall again, with its tees,')) === pfSecondBody, 'the wall is as it was built for the deeper tee');
 for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   check(await page.evaluate((id) => !window.spare.elements.has(id), pfTee.id), `${name}'s page holds the profile as no element of the plan`);
   const mismatched = await page.evaluate(() => window.spare.mismatches);

@@ -2,7 +2,7 @@
 
 import { register } from '../../core/registry.js';
 import { C, say } from '../../core/state.js';
-import { WORDS } from '../../core/channel.js';
+import { WORDS, letGo } from '../../core/channel.js';
 import { STEP_WORDS } from '../../core/undo.js';
 import { loadManage, manageField, openManage, renderManage } from '../../core/dialogs.js';
 import { canEdit, capital, manage, newId, plural, problem } from '../../core/problems.js';
@@ -16,11 +16,19 @@ import { canEdit, capital, manage, newId, plural, problem } from '../../core/pro
 // and makes a new one of a chosen kind. Everything is one of four commands through the log:
 // `profile.create`, `profile.change` (the profile's whole shape as the server listed it, with the
 // one size changed), `profile.rename` and `profile.delete`. The page names no kind and no size: a
-// kind's word and its sizes are read from the server's list, so a kind added there is listed, made
-// and changed here with nothing written here. It checks nothing either: a refusal is the server's
-// words in the profile's own section. A kind with a size that is not a length (a person's own
-// outline, its corners) is listed and renamed and deleted here, and drawn by its own part of this
-// tool.
+// kind's word, its name as a person reads it and its sizes are read from the server's list, so a
+// kind added there is listed, made and changed here with nothing written here. It checks nothing
+// either: a refusal is the server's words in the profile's own section. A kind with a size that is
+// not a length (a person's own outline, its corners) is listed and renamed and deleted here, and
+// drawn by its own part of this tool.
+//
+// Each profile also shows what is made from it, as the server lists it, before it is changed or
+// taken out; one in use is taken out only with another profile in its place, which every member
+// made from it is then made from (`profile.delete` with `instead`, one entry). A profile is copied
+// (`profile.create` with its shape, named as a type's copy is), and changed to another kind: the
+// new kind's sizes are drafted, those of the same name carried over, and sent as its whole shape.
+// A profile another person is working on (their claim, from a change of theirs in the last 30 s)
+// says so and cannot be changed here until they let go; one this person holds offers to let go.
 
 Object.assign(WORDS, {
   'profile.create': 'made a profile',
@@ -37,8 +45,26 @@ Object.assign(STEP_WORDS, {
 
 ACT.stackprofiles = () => openManage('profiles');
 
-/** A kind's word or a size's name as a person reads it: `corner-angle` is "Corner angle". */
+/** A size's name as a person reads it: `wall` is "Wall". */
 const words = (name) => capital(name.replaceAll('-', ' '));
+
+/** The kind whose word is `word`, as the server listed it, or undefined. */
+const kindOf = (m, word) => m.data.kinds.find((kind) => kind.shape === word);
+
+/** A kind as a person reads it: its own name, as the server listed it ("I section", "Own outline"). */
+const kindName = (m, word) => kindOf(m, word)?.name ?? word;
+
+/** The claim another person holds on the profile `id` now, or null. */
+function heldByOther(id) {
+  const claim = C.claims.get(id);
+  return claim && claim.until_ms > Date.now() && claim.person !== C.me.person.id ? claim : null;
+}
+
+/** Whether this person holds the profile `id` now. */
+function heldByMe(id) {
+  const claim = C.claims.get(id);
+  return Boolean(claim && claim.until_ms > Date.now() && claim.person === C.me.person.id);
+}
 
 /**
  * A drawing of an outline the server listed: its rings in grid steps, the outer one first and then
@@ -57,34 +83,82 @@ function drawing(rings) {
 }
 
 /** What a profile is, in a line: its kind, whether it is for a corner, and its box. */
-function summary(profile) {
+function summary(m, profile) {
   const corner = profile.corner ? ', for a corner' : '';
-  return `${words(profile.shape.shape)}${corner}, ${profile.width} by ${profile.depth}`;
+  return `${kindName(m, profile.shape.shape)}${corner}, ${profile.width} by ${profile.depth}`;
 }
 
-/** One profile: its drawing, its name, what it is, and a field for each size of its kind. */
-function section(m, profile, off) {
+/** What is made from a profile, as the server listed it: each member, in words. */
+function usedHtml(profile) {
+  if (!profile.used?.length) return '<p class="small faint" data-profile-used="none">Nothing is made from it yet.</p>';
+  return `<ul class="small" data-profile-used>${profile.used.map((use) => `<li>${esc(use)}</li>`).join('')}</ul>`;
+}
+
+/** Taking out a profile in use: which profile its members are made from instead. */
+function insteadHtml(m, profile, off) {
+  const id = esc(profile.id);
+  const others = m.data.profiles.filter((other) => other.id !== profile.id && other.shape);
+  const options = others.map((other) => `<option value="${esc(other.id)}">${esc(other.name)}</option>`);
+  let html = `<div class="stack-line" data-profile-instead><span class="small">Every member made from it is made from another profile instead:</span>`;
+  html += `<select class="inp" data-draft data-key="profile-instead:${id}" aria-label="The profile in its place"${off}>${options.join('')}</select>`;
+  html += `<button class="btn sm" data-act="stackprofiledeleteinstead" data-a="${id}" data-key="profile-delete-instead:${id}"${others.length ? off : ' disabled'}>Delete, with that one in its place</button>`;
+  html += `<button class="btn sm" data-act="stackprofilekeep" data-a="${id}" data-key="profile-keep:${id}">Keep it</button></div>`;
+  return html;
+}
+
+/** A listed profile's kind, and its sizes: the kind it has, or the one picked for it, drafted. */
+function sizesHtml(m, profile, off) {
   const id = esc(profile.id);
   const label = esc(profile.name);
+  const kinds = typedKinds(m.data.kinds);
+  const own = kindOf(m, profile.shape.shape);
+  const offered = kinds.includes(own) ? kinds : [own, ...kinds].filter(Boolean);
+  const picked = kindOf(m, m.form.kindOf?.[profile.id]) ?? own;
+  const options = offered.map((kind) => `<option value="${esc(kind.shape)}"${kind === picked ? ' selected' : ''}>${esc(kind.name)}</option>`);
+  let html = '<table class="props">';
+  html += prow('Kind', `<select class="inp" data-chg="stackprofilekindof" data-profile="${id}" data-key="profile-kind:${id}" aria-label="${label}: its kind"${off}>${options.join('')}</select>`);
+  if (picked !== own) {
+    // Another kind, drafted: its sizes, each of a name the profile has carried over.
+    for (const size of picked.sizes) {
+      const carried = typeof profile.shape[size.name] === 'string' ? profile.shape[size.name] : '';
+      html += prow(esc(words(size.name)), `<input class="inp" data-draft data-enter="stackprofilerekind" data-profile="${id}" data-key="profile-rekind-size:${id}:${esc(size.name)}" value="${esc(carried)}" placeholder="50 mm" aria-label="${label}: ${esc(size.name)}, as a ${esc(picked.name)}"${off}>`);
+    }
+    html += '</table>';
+    html += `<div class="stack-line" data-profile-rekind><button class="btn pri sm" data-act="stackprofilerekind" data-profile="${id}" data-key="profile-rekind:${id}"${off}>Change it to a ${esc(picked.name)}</button>`;
+    html += `<button class="btn sm" data-act="stackprofilekeepkind" data-a="${id}" data-key="profile-keepkind:${id}">Keep it a ${esc(own?.name ?? profile.shape.shape)}</button></div>`;
+    return html;
+  }
+  for (const size of own?.sizes ?? []) {
+    const held = profile.shape[size.name];
+    const field = size.holds === 'length'
+      ? `<input class="inp" data-chg="stackprofilesize" data-profile="${id}" data-a="${esc(size.name)}" data-key="profile-size:${id}:${esc(size.name)}" value="${esc(held)}" aria-label="${label}: ${esc(size.name)}"${off}>`
+      : `<span data-profile-corners>${plural(held.length, 'corner')}</span>`;
+    html += prow(esc(words(size.name)), field);
+  }
+  return `${html}</table>`;
+}
+
+/**
+ * One profile: its drawing, its name, what it is, what is made from it, its kind and a field for
+ * each size of that kind; who else is working on it, or that this person is.
+ */
+function section(m, profile, everyone) {
+  const id = esc(profile.id);
+  const label = esc(profile.name);
+  const other = heldByOther(profile.id);
+  const off = other ? ' disabled' : everyone;
   let html = `<section data-profile="${id}"><div class="stack-line">`;
   html += `<span class="profile-drawing" data-profile-drawing>${profile.outline ? drawing(profile.outline) : ''}</span>`;
   html += `<input class="inp" data-chg="stackprofilerename" data-profile="${id}" data-key="profile-name:${id}" value="${label}" aria-label="Name of the profile ${label}"${off}>`;
-  if (profile.shape) html += `<span class="small faint" data-profile-summary>${esc(summary(profile))}</span>`;
+  if (profile.shape) html += `<span class="small faint" data-profile-summary>${esc(summary(m, profile))}</span>`;
+  if (profile.shape) html += `<button class="btn sm" data-act="stackprofilecopy" data-a="${id}" data-key="profile-copy:${id}" aria-label="Copy the profile ${label}"${everyone}>Copy</button>`;
   html += `<button class="btn sm" data-act="stackprofiledelete" data-a="${id}" data-key="profile-delete:${id}" aria-label="Delete the profile ${label}"${off}>Delete</button></div>`;
-  if (profile.shape) {
-    const kind = m.data.kinds.find((k) => k.shape === profile.shape.shape);
-    html += '<table class="props">';
-    for (const size of kind?.sizes ?? []) {
-      const held = profile.shape[size.name];
-      const field = size.holds === 'length'
-        ? `<input class="inp" data-chg="stackprofilesize" data-profile="${id}" data-a="${esc(size.name)}" data-key="profile-size:${id}:${esc(size.name)}" value="${esc(held)}" aria-label="${label}: ${esc(size.name)}"${off}>`
-        : `<span data-profile-corners>${plural(held.length, 'corner')}</span>`;
-      html += prow(esc(words(size.name)), field);
-    }
-    html += '</table>';
-  } else {
-    html += `<div class="note bad small" data-profile-unread>${esc(profile.refusal)}</div>`;
-  }
+  if (other) html += `<div class="note small" data-profile-held>${esc(other.name)} is working on this.</div>`;
+  else if (heldByMe(profile.id)) html += `<div class="stack-line small" data-profile-mine><span class="faint">You are working on this.</span><button class="btn sm" data-act="stackprofileletgo" data-a="${id}" data-key="profile-letgo:${id}">Let go</button></div>`;
+  html += usedHtml(profile);
+  if (m.form.deleting === profile.id) html += insteadHtml(m, profile, off);
+  if (profile.shape) html += sizesHtml(m, profile, off);
+  else html += `<div class="note bad small" data-profile-unread>${esc(profile.refusal)}</div>`;
   if (m.form.at === profile.id) html += problem('profile-edit');
   return `${html}</section>`;
 }
@@ -97,7 +171,7 @@ function newProfile(m, off) {
   const kinds = typedKinds(m.data.kinds);
   const chosen = kinds.find((kind) => kind.shape === m.form.kind) ?? kinds[0];
   if (!chosen) return '';
-  const options = kinds.map((kind) => `<option value="${esc(kind.shape)}"${kind === chosen ? ' selected' : ''}>${esc(words(kind.shape))}</option>`);
+  const options = kinds.map((kind) => `<option value="${esc(kind.shape)}"${kind === chosen ? ' selected' : ''}>${esc(kind.name)}</option>`);
   let html = '<h3 class="mt2">New profile</h3><div class="grid2">';
   html += `<label class="fld"><span>Name</span><input class="inp" data-draft data-enter="stacknewprofile" data-key="new-profile-name"${off}></label>`;
   html += `<label class="fld"><span>Kind</span><select class="inp" data-chg="stackprofilekind" data-key="new-profile-kind"${off}>${options.join('')}</select></label>`;
@@ -144,10 +218,56 @@ CHG.stackprofilesize = (input) => {
   if (!profile?.shape) return;
   manage('profile.change', { profile: profile.id, shape: { ...profile.shape, [input.dataset.a]: input.value } }, 'profile-edit');
 };
+// A profile something is made from is taken out only with another in its place: the dialog asks which.
 ACT.stackprofiledelete = (button) => {
   const profile = listed(button.dataset.a);
-  if (profile) manage('profile.delete', { profile: profile.id }, 'profile-edit');
+  if (!profile) return;
+  if (profile.used?.length) {
+    C.manage.form.deleting = profile.id;
+    renderManage();
+    return;
+  }
+  manage('profile.delete', { profile: profile.id }, 'profile-edit');
 };
+ACT.stackprofiledeleteinstead = (button) => {
+  const profile = listed(button.dataset.a);
+  const instead = manageField(`profile-instead:${button.dataset.a}`)?.value;
+  if (!profile || !instead) return;
+  manage('profile.delete', { profile: profile.id, instead }, 'profile-edit', () => {
+    if (C.manage?.form.deleting === profile.id) C.manage.form.deleting = null;
+  });
+};
+ACT.stackprofilekeep = () => {
+  C.manage.form.deleting = null;
+  renderManage();
+};
+// A copy: the same shape, named as a type's copy is.
+ACT.stackprofilecopy = (button) => {
+  const profile = listed(button.dataset.a);
+  if (profile?.shape) manage('profile.create', { profile: newId('PF'), name: `${profile.name} copy`, shape: profile.shape }, 'profile-edit');
+};
+// Another kind for a listed profile: its sizes drafted, then sent as its whole shape.
+CHG.stackprofilekindof = (select) => {
+  const m = C.manage;
+  m.form.kindOf = { ...(m.form.kindOf ?? {}), [select.dataset.profile]: select.value };
+  renderManage();
+};
+ACT.stackprofilekeepkind = (button) => {
+  if (C.manage.form.kindOf) delete C.manage.form.kindOf[button.dataset.a];
+  renderManage();
+};
+ACT.stackprofilerekind = (el) => {
+  const id = el.dataset.profile;
+  const profile = listed(id);
+  const kind = profile && kindOf(C.manage, C.manage.form.kindOf?.[id]);
+  if (!kind) return;
+  const shape = { shape: kind.shape };
+  for (const size of kind.sizes) shape[size.name] = manageField(`profile-rekind-size:${id}:${size.name}`).value;
+  manage('profile.change', { profile: id, shape }, 'profile-edit', () => {
+    if (C.manage?.form.kindOf) delete C.manage.form.kindOf[id];
+  });
+};
+ACT.stackprofileletgo = (button) => letGo(button.dataset.a);
 CHG.stackprofilekind = (select) => {
   C.manage.form.kind = select.value;
   renderManage();
@@ -179,6 +299,16 @@ register.dialogs({
   html: (m) => profilesHtml(m),
 });
 register.holds({ id: 'profiles', order: 20, where: ['profile-edit'], reread: () => loadManage() });
+// A claim taken or let go of on a listed profile: the dialog shows who holds it now.
+register.logs({
+  id: 'profiles',
+  order: 20,
+  entry: (entry) => {
+    const m = C.manage;
+    if (m?.which !== 'profiles' || !m.data) return;
+    if (entry.claims.some((change) => m.data.profiles.some((profile) => profile.id === change.piece))) renderManage();
+  },
+});
 register.ribbons({
   id: 'profiles',
   order: 87,
