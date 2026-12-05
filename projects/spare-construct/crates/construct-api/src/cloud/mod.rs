@@ -32,6 +32,8 @@
 //!   through the same log.
 //! - [`curtains`]: curtain wall types (their grid and parts) and curtain walls, drawn on their own
 //!   line or embedded in a wall, their grid lines, segments and panels, through the same log.
+//! - [`profiles`]: the document's profiles, the cross-sections mullions are made from, made,
+//!   changed, renamed and taken out, through the same log.
 //! - [`rooms`]: placing and changing rooms (a point, a name, a number, an upper limit), through the
 //!   same log.
 //! - [`areas`]: area schemes, area boundary lines and areas, and the area plan views that show them,
@@ -84,6 +86,7 @@ pub mod loading;
 pub mod modify;
 pub mod openings;
 pub mod params;
+pub mod profiles;
 pub mod railings;
 pub mod roofs;
 pub mod rooms;
@@ -139,6 +142,7 @@ tool::tools! {
     areas::AreaTool,
     modify::ModifyTool,
     bounding::BoundingTool,
+    profiles::ProfileTool,
     spots::SpotTool,
     dimensions::AutoDimensionTool,
 }

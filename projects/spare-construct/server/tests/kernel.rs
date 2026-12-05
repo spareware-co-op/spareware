@@ -2165,6 +2165,36 @@ fn a_curtain_wall_is_its_panels_and_mullions() {
 }
 
 #[test]
+fn a_profiled_mullion_is_its_section_swept() {
+    kernel_suite::a_profiled_mullion_is_its_section_swept(engine);
+}
+
+#[test]
+fn a_round_mullion_is_its_48_corner_polygon_swept() {
+    kernel_suite::a_round_mullion_is_its_48_corner_polygon_swept(engine);
+}
+
+#[test]
+fn an_own_outline_with_corners_on_a_line_is_swept() {
+    kernel_suite::an_own_outline_with_corners_on_a_line_is_swept(engine);
+}
+
+#[test]
+fn a_mirrored_corner_profile_is_swept() {
+    kernel_suite::a_mirrored_corner_profile_is_swept(engine);
+}
+
+#[test]
+fn an_embedded_curtain_wall_of_profiles_is_swept() {
+    kernel_suite::an_embedded_curtain_wall_of_profiles_is_swept(engine);
+}
+
+#[test]
+fn a_curtain_corner_is_one_member_swept() {
+    kernel_suite::a_curtain_corner_is_one_member_swept(engine);
+}
+
+#[test]
 fn sloped_glazing_is_its_panels_and_mullions() {
     kernel_suite::sloped_glazing_is_its_panels_and_mullions(engine);
 }

@@ -13,12 +13,20 @@
 //! - [`SPEC_ARG`]: `{"type":"curtain"}` ([`type_arg`]), filled with its type's grid and parts (the
 //!   type's block text, [`filled`]) before it is built.
 //! - [`GRID_ARG`]: its own edits ([`Edits::to_json`]); left out when it has none.
+//! - [`crate::CORNERS_ARG`] (job 14.1c): its corners with the curtain walls that meet it
+//!   ([`crate::with_corners`]), derived and never stored.
+//! - construct-profiles' `PROFILES_ARG` (job 14.1c): when its type's mullions are made from the
+//!   document's profiles, [`filled`] names each of them there with no text yet (construct-profiles'
+//!   `with_profiles`, each `null`); the regenerator then hands the filled recipe each profile it
+//!   names as the document stands, by those names alone (it knows no member that names profiles),
+//!   and [`spec_in`] reads them in; derived and never stored.
 //!
 //! A **curtain system** on a face of a wall (CON-A4-F6-P2, piece A124) is a record of the same
 //! kind whose recipe holds [`SYSTEM_ARG`] `"face"` in place of a line and a height: it covers its
 //! host's face, so its line is that face's and its height its host's, written into the recipe its
 //! builder is handed ([`with_face`]), derived and never stored.
 
+use crate::corner::Corners;
 use crate::edits::Edits;
 use crate::error::CurtainError;
 use crate::layout::Curtain;
@@ -26,8 +34,9 @@ use crate::length;
 use crate::spec::CurtainSpec;
 use construct_model::geometry::Recipe;
 use construct_params::Length;
+use kit_core::Id;
 use serde_json::{Value as Json, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The kind of a curtain wall's record.
 pub const CURTAIN_KIND: &str = "curtain";
@@ -193,8 +202,10 @@ pub fn edits_of(recipe: &Recipe) -> Result<Edits, CurtainError> {
     Edits::from_json(recipe.args.get(GRID_ARG))
 }
 
-/// The recipe a curtain wall is built from: its type's grid and parts `spec` read in. A recipe
-/// that reads no type ([`reads_type`]) is returned as it is.
+/// The recipe a curtain wall is built from: its type's grid and parts `spec` read in, and each of
+/// the document's profiles its mullions are made from named under construct-profiles'
+/// `PROFILES_ARG` with no text yet, for the regenerator to hand it. A recipe that reads no type
+/// ([`reads_type`]) is returned as it is.
 ///
 /// # Errors
 /// [`CurtainError::Malformed`] only if the spec does not write, which it does.
@@ -205,7 +216,48 @@ pub fn filled(recipe: &Recipe, spec: &CurtainSpec) -> Result<Recipe, CurtainErro
     let mut out = recipe.clone();
     out.args
         .insert(SPEC_ARG.to_owned(), Json::String(spec.to_text()?));
-    Ok(out)
+    let named: BTreeMap<Id, Option<String>> = spec
+        .profiles_named()
+        .into_iter()
+        .map(|id| (id, None))
+        .collect();
+    Ok(construct_profiles::with_profiles(&out, &named))
+}
+
+/// The document's profiles a filled curtain wall recipe's type makes its mullions from: none for
+/// a recipe that is not a curtain wall's, whose type is not read in yet, or does not read.
+#[must_use]
+pub fn profiles_named(recipe: &Recipe) -> BTreeSet<Id> {
+    if !is_curtain(recipe) {
+        return BTreeSet::new();
+    }
+    recipe
+        .args
+        .get(SPEC_ARG)
+        .and_then(Json::as_str)
+        .and_then(|text| CurtainSpec::from_text(text).ok())
+        .map(|spec| spec.profiles_named())
+        .unwrap_or_default()
+}
+
+/// The grid and parts a filled curtain wall recipe holds, with every profile its mullions are made
+/// from read in from the profiles the recipe was handed (construct-profiles' `profile_in`).
+///
+/// # Errors
+/// [`CurtainError::Malformed`] for a type's grid and parts not read in yet; the refusals of
+/// [`CurtainSpec::from_text`] and [`CurtainSpec::read_in`] (a profile the document does not hold
+/// is [`CurtainError::Profile`]).
+pub fn spec_in(recipe: &Recipe) -> Result<CurtainSpec, CurtainError> {
+    let text = recipe
+        .args
+        .get(SPEC_ARG)
+        .and_then(Json::as_str)
+        .ok_or_else(|| {
+            CurtainError::Malformed(format!(
+                "{SPEC_ARG} must hold its type's grid and parts, read in before it is built"
+            ))
+        })?;
+    CurtainSpec::from_text(text)?.read_in(|id| construct_profiles::profile_in(recipe, id))
 }
 
 /// The same embedded curtain wall's recipe on the line from `start` to `end` (in the frame it is
@@ -343,7 +395,7 @@ impl Filled {
     /// [`CurtainError::NotACurtainWall`] for another operation's recipe;
     /// [`CurtainError::Malformed`] for an argument that does not read, a type's grid and parts not
     /// read in yet, or an embedded wall not yet seated on its host's line; and the refusals of
-    /// [`line_length`], [`Curtain::new`], [`CurtainSpec::from_text`] and [`Edits::from_json`].
+    /// [`line_length`], [`Curtain::new`], [`spec_in`], [`Edits::from_json`] and [`Corners::of`].
     pub fn of(recipe: &Recipe) -> Result<Filled, CurtainError> {
         if !is_curtain(recipe) {
             return Err(CurtainError::NotACurtainWall(recipe.op.clone()));
@@ -363,18 +415,11 @@ impl Filled {
         let start = point_arg(recipe, START_ARG)?;
         let end = point_arg(recipe, END_ARG)?;
         let height = height_of(recipe)?;
-        let text = recipe
-            .args
-            .get(SPEC_ARG)
-            .and_then(Json::as_str)
-            .ok_or_else(|| {
-                CurtainError::Malformed(format!(
-                    "{SPEC_ARG} must hold its type's grid and parts, read in before it is built"
-                ))
-            })?;
-        let spec = CurtainSpec::from_text(text)?;
+        let spec = spec_in(recipe)?;
         let edits = edits_of(recipe)?;
-        let curtain = Curtain::new(line_length(start, end)?, height, spec, edits)?;
+        let corners = Corners::of(recipe)?;
+        let curtain =
+            Curtain::new(line_length(start, end)?, height, spec, edits)?.with_corners(corners);
         Ok(Filled {
             start,
             end,

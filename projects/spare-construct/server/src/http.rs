@@ -1,13 +1,16 @@
 //! The web layer: pages and the JSON API, nothing else. Each handler turns a request into one
 //! call on [`Service`], which holds every rule. There is no store in reach here.
 
+use crate::local_accounts::SignIn;
 use crate::service::{Refusal, Service, View};
 use crate::settings::Settings;
 use crate::store::{Store, StoreFiles};
 use crate::ws;
-use axum::extract::{FromRequestParts, Path, Query, State};
+use axum::extract::{FromRequestParts, Path, Query, Request, State};
 use axum::http::request::Parts;
-use axum::http::{StatusCode, header};
+use axum::http::uri::Authority;
+use axum::http::{HeaderMap, StatusCode, Uri, header};
+use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -19,7 +22,9 @@ use kit_accounts::SignInError;
 use kit_core::Id;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::net::SocketAddr;
 use std::sync::{Arc, LazyLock};
+use url::Url;
 
 /// What every handler reaches: the service and the settings.
 pub struct App {
@@ -32,8 +37,21 @@ pub struct App {
 /// The app, shared between handlers.
 pub type Shared = Arc<App>;
 
-const COOKIE: &str = "spare_session";
+/// The cookie that names a browser's session.
+pub(crate) const COOKIE: &str = "spare_session";
 const SESSION_DAYS: i64 = 14;
+
+/// The cookie a new session is given: kept from scripts, sent only to this server, and over https
+/// only when the server is reached by https.
+pub(crate) fn session_cookie(settings: &Settings, token: String) -> Cookie<'static> {
+    Cookie::build((COOKIE, token))
+        .path("/")
+        .http_only(true)
+        .same_site(SameSite::Lax)
+        .secure(settings.public_url().starts_with("https://"))
+        .max_age(time::Duration::days(SESSION_DAYS))
+        .build()
+}
 
 /// A refusal, answered as an HTTP status and a message a person can read.
 pub struct ApiError(pub Refusal);
@@ -61,6 +79,64 @@ impl IntoResponse for ApiError {
             refusal => refusal.to_string(),
         };
         (status, Json(json!({ "error": message }))).into_response()
+    }
+}
+
+/// Refuses a request a page from another site sent: one whose `Origin` names somewhere other than
+/// this server ([`from_here`]), so another site can't sign a browser in or out, or change an
+/// account, in its person's name. A browser names the origin of every post; a request without one
+/// is no browser's page's, and goes on.
+pub(crate) async fn from_here_only(
+    State(app): State<Shared>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if from_here(
+        request.headers(),
+        request.uri(),
+        app.settings.public_url.as_deref(),
+    ) {
+        return next.run(request).await;
+    }
+    let refused = Refusal::Refused("This came from another site, so it was refused.".to_owned());
+    ApiError(refused).into_response()
+}
+
+/// Whether a request's `Origin`, when it has one, is this server. With the address people type
+/// named (`public_url`), it must be that address's origin: the same scheme, host and port, whatever
+/// the request's `Host` says, so it holds behind a proxy that rewrites `Host`, and a page on another
+/// name made to lead here (DNS rebinding), whose `Host` is its own name, is refused. Unnamed, it
+/// must be the server as the request reached it: the same host and port, which the `Host` header
+/// names, or under HTTP/2 the request's own address.
+fn from_here(headers: &HeaderMap, uri: &Uri, public_url: Option<&str>) -> bool {
+    let Some(origin) = headers.get(header::ORIGIN) else {
+        return true;
+    };
+    if let Some(public_url) = public_url {
+        let origin_of = |url: &str| Url::parse(url).ok().map(|url| url.origin());
+        return origin
+            .to_str()
+            .ok()
+            .and_then(origin_of)
+            .zip(origin_of(public_url))
+            .is_some_and(|(there, here)| there == here);
+    }
+    let here = headers
+        .get(header::HOST)
+        .and_then(|host| host.to_str().ok())
+        .and_then(|host| host.parse::<Authority>().ok())
+        .or_else(|| uri.authority().cloned());
+    let there = origin
+        .to_str()
+        .ok()
+        .and_then(|origin| origin.parse::<Uri>().ok())
+        .filter(|origin| origin.scheme().is_some())
+        .and_then(|origin| origin.authority().cloned());
+    match (here, there) {
+        (Some(here), Some(there)) => {
+            here.host().eq_ignore_ascii_case(there.host()) && here.port_u16() == there.port_u16()
+        }
+        _ => false,
     }
 }
 
@@ -125,6 +201,17 @@ pub fn routes(app: Shared) -> Router {
     crate::recent::with_request_ids(all_routes(app))
 }
 
+/// Serves every route on `listener`, each request knowing the address it came from, by which the
+/// sign-in rations tries per computer (`crate::local_accounts`).
+///
+/// # Errors
+///
+/// The listener's.
+pub async fn serve(listener: tokio::net::TcpListener, app: Shared) -> std::io::Result<()> {
+    let routes = routes(app).into_make_service_with_connect_info::<SocketAddr>();
+    axum::serve(listener, routes).await
+}
+
 #[allow(clippy::too_many_lines, reason = "one entry per route")]
 fn all_routes(app: Shared) -> Router {
     Router::new()
@@ -155,7 +242,10 @@ fn all_routes(app: Shared) -> Router {
         .route("/health", get(health))
         .route("/auth/login", get(login))
         .route("/auth/callback", get(callback))
-        .route("/auth/logout", post(logout))
+        .route(
+            "/auth/logout",
+            post(logout).layer(middleware::from_fn_with_state(app.clone(), from_here_only)),
+        )
         .route("/api/me", get(me))
         .route("/api/hubs/{hub}", get(hub))
         .route("/api/projects/{project}", get(project))
@@ -239,6 +329,7 @@ fn all_routes(app: Shared) -> Router {
         )
         .route("/ws/{project}", get(ws::upgrade))
         .merge(crate::report::routes())
+        .merge(crate::local_accounts::routes(&app))
         .merge(crate::scene_cells::routes())
         .merge(crate::scene_display::routes())
         .merge(crate::scene_displays::routes())
@@ -597,6 +688,11 @@ async fn login(
     State(app): State<Shared>,
     Query(query): Query<LoginQuery>,
 ) -> Result<Response, ApiError> {
+    // With the accounts this server keeps itself, its own page signs people in, and no outside
+    // sign-in is asked anything.
+    if app.settings.sign_in == SignIn::Password {
+        return Ok(crate::local_accounts::sign_in_page(None).into_response());
+    }
     let url = app
         .service
         .accounts
@@ -626,13 +722,7 @@ async fn callback(
         .finish(code, &state)
         .await
         .map_err(sign_in_failed)?;
-    let cookie = Cookie::build((COOKIE, token))
-        .path("/")
-        .http_only(true)
-        .same_site(SameSite::Lax)
-        .secure(app.settings.public_url.starts_with("https://"))
-        .max_age(time::Duration::days(SESSION_DAYS))
-        .build();
+    let cookie = session_cookie(&app.settings, token);
     Ok((jar.add(cookie), Redirect::to("/")).into_response())
 }
 
@@ -1283,4 +1373,132 @@ async fn add_link(
         )
         .await?;
     Ok(Json(json!({ "ok": true })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    #[derive(Parser)]
+    struct Cli {
+        #[command(flatten)]
+        settings: Settings,
+    }
+
+    #[test]
+    fn the_session_cookie_is_lax_always_and_https_only_when_the_server_is_reached_by_https() {
+        for (public_url, secure) in [
+            ("http://office-server:8080", false),
+            ("https://construct.example", true),
+        ] {
+            let args = ["spare-server", "--public-url", public_url];
+            let settings = Cli::try_parse_from(args).unwrap().settings;
+            let cookie = session_cookie(&settings, "token".to_owned());
+            assert_eq!(cookie.same_site(), Some(SameSite::Lax), "{public_url}");
+            assert_eq!(cookie.secure(), Some(secure), "{public_url}");
+            assert_eq!(cookie.http_only(), Some(true), "{public_url}");
+            assert_eq!(cookie.path(), Some("/"), "{public_url}");
+            assert_eq!((cookie.name(), cookie.value()), (COOKIE, "token"));
+        }
+    }
+
+    fn asked(host: Option<&str>, origin: Option<&str>) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        for (name, value) in [(header::HOST, host), (header::ORIGIN, origin)] {
+            if let Some(value) = value {
+                headers.insert(name, value.parse().unwrap());
+            }
+        }
+        headers
+    }
+
+    #[test]
+    fn a_request_is_from_here_when_its_origin_is_this_server_as_reached_or_it_has_none() {
+        let path = Uri::from_static("/auth/password");
+        let here =
+            |host: &str, origin: Option<&str>| from_here(&asked(Some(host), origin), &path, None);
+        assert!(here("office:8080", None));
+        assert!(here("office:8080", Some("http://office:8080")));
+        assert!(here("Office:8080", Some("http://OFFICE:8080")));
+        assert!(here("construct.example", Some("https://construct.example")));
+        assert!(here("[::1]:8080", Some("http://[::1]:8080")));
+        for elsewhere in [
+            "http://elsewhere.test",
+            "http://office:8081",
+            "http://office",
+            "http://office.elsewhere.test:8080",
+            "null",
+            "office:8080",
+            "",
+        ] {
+            assert!(!here("office:8080", Some(elsewhere)), "{elsewhere}");
+        }
+        // Under HTTP/2 there is no Host: the request's own address names the server.
+        let reached = Uri::from_static("http://office:8080/auth/password");
+        assert!(from_here(
+            &asked(None, Some("http://office:8080")),
+            &reached,
+            None
+        ));
+        assert!(!from_here(
+            &asked(None, Some("http://elsewhere.test")),
+            &reached,
+            None
+        ));
+        // With neither, nothing says where the request reached, so an origin can't be here.
+        assert!(!from_here(
+            &asked(None, Some("http://office:8080")),
+            &path,
+            None
+        ));
+    }
+
+    #[test]
+    fn with_the_address_people_type_named_a_request_is_from_here_when_its_origin_is_that_address() {
+        let path = Uri::from_static("/auth/password");
+        let named = |host: Option<&str>, origin: Option<&str>, public_url: &str| {
+            from_here(&asked(host, origin), &path, Some(public_url))
+        };
+        let office = "https://construct.office.test";
+        assert!(named(Some("anything"), None, office));
+        for same in [
+            "https://construct.office.test",
+            "https://CONSTRUCT.office.test",
+            "https://construct.office.test:443",
+        ] {
+            // Whatever the Host, as a proxy that rewrites it sends, or none.
+            for host in [Some("127.0.0.1:8080"), Some("construct.office.test"), None] {
+                assert!(named(host, Some(same), office), "{same} {host:?}");
+            }
+        }
+        assert!(named(
+            None,
+            Some("http://office:8080"),
+            "http://office:8080/start"
+        ));
+        assert!(named(None, Some("http://office"), "http://office:80"));
+        // A page on another name made to lead here names itself as both Origin and Host.
+        let rebound = "http://rebound.test:8080";
+        assert!(!named(
+            Some("rebound.test:8080"),
+            Some(rebound),
+            "http://office:8080"
+        ));
+        for elsewhere in [
+            "http://construct.office.test",
+            "https://construct.office.test:8443",
+            "https://office.test",
+            "null",
+            "construct.office.test",
+            "",
+        ] {
+            assert!(
+                !named(Some("construct.office.test"), Some(elsewhere), office),
+                "{elsewhere}"
+            );
+        }
+        // A named address that isn't one is no page's origin.
+        assert!(!named(None, Some(office), "construct.office.test"));
+    }
 }

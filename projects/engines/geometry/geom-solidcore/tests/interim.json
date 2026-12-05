@@ -820,6 +820,36 @@
         "only prisms with a convex outline and cylinders have triangles; a body the builder does not make has none"
       ],
       "replaced_by": "the kernel's display mesh (edge-first certified tessellation, piece G288) through the engine seam's Engine::mesh, taken in mesh_of alone; the page and its tests do not change"
+    },
+    {
+      "program": "spare-construct",
+      "place": "construct-profiles' round module, a circle or a corner quarter round profile",
+      "operation": "profile with a round edge, swept along a member (a mullion today, a beam from job 18.1)",
+      "answered_by": "a polygon of 48 corners on the circle (12 to the quarter turn), each the nearest grid step to its exact place by construct-dimensions' whole-number trigonometry, every quarter-turn corner exact so the box is exactly the diameter: the engine seam's extrusion takes polygons only",
+      "pinned_by": {
+        "file": "projects/spare-construct/crates/construct-profiles/tests/shapes.rs",
+        "test": "a_circle"
+      },
+      "known_faults": [
+        "a round profile's area reads 0.28 per cent under the true circle's",
+        "a round member's faces are flat sides (48 to the circle), not one curved face"
+      ],
+      "replaced_by": "the circle itself, taken in construct-profiles' round module alone, once the engine seam's extrusion takes an arc edge (the kernel's exact sweep, geom-sweep, chapter 13.4); the stored text holds the diameter or the radius, never the corners, so no stored profile changes"
+    },
+    {
+      "program": "spare-construct",
+      "place": "construct-profiles' ring module, the convex pieces of a profile that is not convex",
+      "operation": "convex pieces covering a profile exactly, for the stand-in shape's builder, which takes convex rings only",
+      "answered_by": "ear cutting on exact whole-number signs in Spare Construct's own code: triangles that cover the outline exactly, no two overlapping (a convex outline is its own piece and a box its four sides); the kernel builder sweeps the whole outline with its holes and does not use them",
+      "pinned_by": {
+        "file": "projects/spare-construct/crates/construct-profiles/tests/shapes.rs",
+        "test": "a_persons_own_outline"
+      },
+      "known_faults": [
+        "the stand-in draws a profile that is not convex as several prisms that meet face to face, with faces inside the member",
+        "ear cutting may give long thin triangles"
+      ],
+      "replaced_by": "the kernel's own triangulation or convex pieces through the engine seam, taken in construct-profiles' ring module alone"
     }
 
   ]

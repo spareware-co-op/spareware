@@ -85,10 +85,16 @@
 //! - [`curtain_plan`]: a curtain wall (`wall.curtain`, job 14.1) in plan: every panel and mullion
 //!   a quadrilateral on the kernel's grid rising between two heights, and every door panel where
 //!   its family stands, read from its filled recipe. The kernel builds one solid per panel and
-//!   mullion, the stand-in one box with each drawn as a part.
+//!   mullion, the stand-in one box with each drawn as a part. A mullion made from one of the
+//!   document's profiles (job 14.1c) carries that profile's outline swept along it.
+//! - [`curtain_corners`]: a curtain wall's corners with the curtain walls that meet it (piece
+//!   A126): their recipes filled as they are built and handed to construct-curtain's rule, so one
+//!   corner member stands where two meet; the walls met are listed as joined.
 //! - [`curtains`]: how a curtain wall's recipe reads its grid and parts from its curtain wall
 //!   type, filled with the parameters by [`parameters::recipe_at`], its read-only quantities, and
 //!   [`curtains::CurtainView`], the grid a page edits by (every line and panel as laid out).
+//! - [`profiles`]: the document's profiles a member is made from (job 14.1c), handed to its recipe
+//!   by [`parameters::recipe_at`] and listed among what it reads.
 //!
 //! - [`voids`]: the display shape of an opening and a shaft (job 4.2), which have no solid; both
 //!   builders hand a void's recipe to it first, as a datum's. What one cuts is its host's builder's.
@@ -122,6 +128,8 @@ pub mod catalog;
 pub mod column_plan;
 #[cfg(feature = "server")]
 pub mod columns;
+#[cfg(feature = "server")]
+pub mod curtain_corners;
 pub mod curtain_plan;
 #[cfg(feature = "server")]
 pub mod curtains;
@@ -146,6 +154,8 @@ pub mod levels;
 pub mod parameters;
 #[cfg(feature = "server")]
 pub mod pass_plan;
+#[cfg(feature = "server")]
+pub mod profiles;
 pub mod railing_plan;
 #[cfg(feature = "server")]
 pub mod railings;

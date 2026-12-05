@@ -9,6 +9,7 @@ use crate::length;
 use crate::spec::{Crossing, CurtainSpec, DoorPanel, Infill, Mullions, Panel, Profile};
 use construct_materials::MaterialId;
 use construct_params::Value;
+use kit_core::Id;
 use serde::{Deserialize, Serialize};
 
 /// The owner tag of a curtain wall type's system block: its props key is `@system.curtain`.
@@ -22,6 +23,12 @@ pub const FORMAT_VERSION: u32 = 1;
 /// curtain systems, CON-A4-F6-P2): version 1's fields and the turn after them. A grid that is not
 /// turned is written as version 1, so every type written before is the same bytes.
 pub const TURNED_VERSION: u32 = 2;
+
+/// The version of the text this crate writes for a type with a mullion made from one of the
+/// document's profiles (job 14.1c): version 1's fields, or version 2's for a turned grid, where a
+/// mullion may name a profile. A type whose mullions are all rectangles is written as version 1 or
+/// 2, so every type written before is the same bytes.
+pub const PROFILES_VERSION: u32 = 3;
 
 /// The text, field for field, in the order it is written.
 #[derive(Serialize, Deserialize)]
@@ -81,20 +88,22 @@ struct StoredMullions {
     border_horizontal: Option<StoredProfile>,
 }
 
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-enum Shape {
-    Rectangle,
-}
-
+/// A mullion profile as it is stored: a rectangle, or (version 3) made from one of the document's
+/// profiles, named by its id.
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StoredProfile {
-    shape: Shape,
-    width: String,
-    depth: String,
-    offset: String,
-    material: MaterialId,
+#[serde(tag = "shape", rename_all = "lowercase", deny_unknown_fields)]
+enum StoredProfile {
+    Rectangle {
+        width: String,
+        depth: String,
+        offset: String,
+        material: MaterialId,
+    },
+    Profile {
+        profile: String,
+        offset: String,
+        material: MaterialId,
+    },
 }
 
 /// A stored length, or the refusal naming what it is.
@@ -180,26 +189,62 @@ pub(crate) fn panel_from_stored(stored: &StoredPanel) -> Result<Panel, CurtainEr
 }
 
 fn profile_to_stored(profile: Option<&Profile>) -> Option<StoredProfile> {
-    profile.map(|p| StoredProfile {
-        shape: Shape::Rectangle,
-        width: length::write(p.width()),
-        depth: length::write(p.depth()),
-        offset: length::write(p.offset()),
-        material: p.material().clone(),
+    profile.map(|p| match p.profile_id() {
+        None => StoredProfile::Rectangle {
+            width: length::write(p.width()),
+            depth: length::write(p.depth()),
+            offset: length::write(p.offset()),
+            material: p.material().clone(),
+        },
+        Some(id) => StoredProfile::Profile {
+            profile: id.as_str().to_owned(),
+            offset: length::write(p.offset()),
+            material: p.material().clone(),
+        },
     })
 }
 
 fn profile_from_stored(stored: Option<&StoredProfile>) -> Result<Option<Profile>, CurtainError> {
     stored
-        .map(|p| match p.shape {
-            Shape::Rectangle => Profile::rectangle(
-                read(&p.width, "mullion width")?,
-                read(&p.depth, "mullion depth")?,
-                read(&p.offset, "mullion offset")?,
-                p.material.clone(),
+        .map(|p| match p {
+            StoredProfile::Rectangle {
+                width,
+                depth,
+                offset,
+                material,
+            } => Profile::rectangle(
+                read(width, "mullion width")?,
+                read(depth, "mullion depth")?,
+                read(offset, "mullion offset")?,
+                material.clone(),
+            ),
+            StoredProfile::Profile {
+                profile,
+                offset,
+                material,
+            } => Profile::made_from(
+                Id::parse(profile).map_err(|e| {
+                    CurtainError::Malformed(format!("the profile {profile:?}: {e}"))
+                })?,
+                read(offset, "mullion offset")?,
+                material.clone(),
             ),
         })
         .transpose()
+}
+
+/// A mullion profile as it is stored in a type, as JSON: what a corner carries of the member its
+/// owner's type gives it (`crate::corner`).
+pub(crate) fn profile_json(profile: &Profile) -> Result<serde_json::Value, CurtainError> {
+    serde_json::to_value(profile_to_stored(Some(profile)))
+        .map_err(|e| CurtainError::Malformed(e.to_string()))
+}
+
+/// A mullion profile read from the JSON [`profile_json`] writes, checked; not yet read in.
+pub(crate) fn profile_of_json(json: &serde_json::Value) -> Result<Profile, CurtainError> {
+    let stored: StoredProfile = serde_json::from_value(json.clone())
+        .map_err(|e| CurtainError::Malformed(format!("a corner's member: {e}")))?;
+    profile_from_stored(Some(&stored))?.ok_or(CurtainError::OutOfRange)
 }
 
 impl CurtainSpec {
@@ -233,6 +278,14 @@ impl CurtainSpec {
         } else {
             stored
         };
+        let stored = if self.profiles_named().is_empty() {
+            stored
+        } else {
+            Stored {
+                version: PROFILES_VERSION,
+                ..stored
+            }
+        };
         serde_json::to_string(&stored).map_err(|e| CurtainError::Malformed(e.to_string()))
     }
 
@@ -247,8 +300,8 @@ impl CurtainSpec {
         let stored: Stored =
             serde_json::from_str(text).map_err(|e| CurtainError::Malformed(e.to_string()))?;
         let turn = match (stored.version, stored.angle.as_deref()) {
-            (FORMAT_VERSION, None) => None,
-            (TURNED_VERSION, Some(text)) => match Value::from_stored(text) {
+            (FORMAT_VERSION | PROFILES_VERSION, None) => None,
+            (TURNED_VERSION | PROFILES_VERSION, Some(text)) => match Value::from_stored(text) {
                 Some(Value::Angle(turn)) => Some(turn),
                 _ => {
                     return Err(CurtainError::Malformed(format!(
