@@ -209,25 +209,25 @@ test('a section ends, and keeps its state, without a page the started run never 
   const sections = pathToFileURL(path.resolve(here, process.env.SECTIONS_UNDER_TEST ?? './sections.mjs')).href;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sections-end-'));
   try {
-    // A made-up test: the first section signs `viewer` in; the second never names that page.
+    // A made-up test, laid out as the real one is (parts.mjs): the first section signs `viewer` in;
+    // the second never names that page.
     const madeUp = path.join(dir, 'made_up.mjs');
+    fs.writeFileSync(madeUp, `await (await import(${JSON.stringify(sections)})).runSections(${JSON.stringify(dir)});\nprocess.exit(0);\n`);
     fs.writeFileSync(
-      madeUp,
+      path.join(dir, 'helpers.mjs'),
       [
-        'if (!globalThis.__sectionsChild && (process.env.SAVE_SECTIONS || process.env.START_AT)) {',
-        `  await (await import(${JSON.stringify(sections)})).runSections(import.meta.url);`,
-        '  process.exit(0);',
-        '}',
         "const signIn = async (who) => ({ who, isClosed: () => false, evaluate: async () => ({ openView: null, screen: 'plan', view: 'l1' }) });",
-        "console.log('\\nSign one person in');",
-        "const viewer = await signIn('viewer');",
-        'const count = 1;',
-        "console.log('\\nA later section');",
-        'const total = count + 1;',
-        "console.log('\\nThe browser checks passed');",
+        'const browser = { close: async () => {} };',
+        'export { signIn, browser };',
         '',
       ].join('\n'),
     );
+    fs.mkdirSync(path.join(dir, 'sections'));
+    fs.writeFileSync(
+      path.join(dir, 'sections', '0010-sign-one-person-in.mjs'),
+      ["console.log('\\nSign one person in');", "const viewer = await signIn('viewer');", 'const count = 1;', ''].join('\n'),
+    );
+    fs.writeFileSync(path.join(dir, 'sections', '0020-a-later-section.mjs'), ["console.log('\\nA later section');", 'const total = count + 1;', ''].join('\n'));
     const states = path.join(dir, 'states');
     const run = (more) =>
       spawnSync(process.execPath, [madeUp], {

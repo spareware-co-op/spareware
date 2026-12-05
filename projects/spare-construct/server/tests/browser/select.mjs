@@ -21,8 +21,8 @@
 // says why each section was chosen.
 //
 // A section is chosen when the change
-//   - changes its own text in two_browsers.mjs (from its heading to the next), or it is new, or the
-//     section before it is another than it was (one was added, removed or moved), or
+//   - changes its own text (its file in sections/, from its heading to its end), or it is new, or
+//     the section before it is another than it was (one was added, removed or moved), or
 //   - changes a top-level name the section uses (a helper declared in another section, in the test
 //     before or after the change, or a helper that calls one, at any depth), or
 //   - touches a path its "// Covers:" lines name, or a Rust crate that path is in, or a crate that
@@ -53,12 +53,15 @@ import { parse } from 'acorn';
 import { init as lexerReady, parse as parseModule } from 'es-module-lexer';
 import picomatch from 'picomatch';
 import YAML from 'yaml';
+import { HELPERS, SECTIONS_DIR, assemble, fromDisk, sectionFiles } from './parts.mjs';
 import { heading, stateName } from './sections.mjs';
 
 await lexerReady();
 
 export const CONSTRUCT = 'projects/spare-construct/';
+// The test's runner; the test itself is helpers.mjs and the files in SECTIONS (parts.mjs).
 export const TEST = `${CONSTRUCT}server/tests/browser/two_browsers.mjs`;
+export const SECTIONS = `${CONSTRUCT}server/tests/browser/${SECTIONS_DIR}/`;
 export const WORKFLOW = '.github/workflows/construct-server.yml';
 // The Rust workspaces the server, its examples and the kernel's browser package are built from, the
 // repository's root workspace first (cratesFromMetadata takes its folder as the repository's).
@@ -76,6 +79,30 @@ export const BUILT = [`${CONSTRUCT}server/`, `${CONSTRUCT}server/shapes-kernel/`
 export const MODULE_ROOTS = [`${CONSTRUCT}app/`, `${CONSTRUCT}demo/`, 'design/'];
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '../../../../..');
+
+// The test as one module (parts.mjs assemble), as it is in this folder now.
+export const testText = () => fromDisk(here).text;
+
+// The test as one module at a commit: from its helpers.mjs and sections there, or, at a commit from
+// before the test was split, its one file; null when it is at neither.
+export function testTextAt(commit) {
+  const show = (file) => execFileSync('git', ['show', `${commit}:${file}`], { cwd: root, encoding: 'utf8', maxBuffer: 64 << 20 });
+  const listed = execFileSync('git', ['ls-tree', '-r', '--name-only', commit, '--', SECTIONS], { cwd: root, encoding: 'utf8' })
+    .split('\n')
+    .filter(Boolean);
+  if (listed.length) {
+    const names = sectionFiles(listed.map((f) => f.slice(SECTIONS.length)));
+    return assemble(
+      show(`${CONSTRUCT}server/tests/browser/${HELPERS}`),
+      names.map((name) => ({ name, text: show(`${SECTIONS}${name}`) })),
+    ).text;
+  }
+  try {
+    return show(TEST);
+  } catch {
+    return null;
+  }
+}
 
 // Every section runs on these. Paths as a Covers line writes them (from projects/spare-construct/; a
 // leading '/' is from the repository's root; a trailing '/' is a folder).
@@ -137,6 +164,9 @@ export const NO_SECTION = [
   'projects/**/benches/**',
   `${CONSTRUCT}server/tests/browser/*.test.mjs`,
   `${CONSTRUCT}server/tests/browser/rust_targets.mjs`,
+  // The script that cut the test into its files (and moves a branch's sections): no run uses it,
+  // and the plan job runs its tests (split.test.mjs).
+  `${CONSTRUCT}server/tests/browser/split.mjs`,
 ];
 
 const fromRoot = (p) => (p.startsWith('/') ? p.slice(1) : `${CONSTRUCT}${p}`);
@@ -416,7 +446,7 @@ export function choose(base, head, changed, context = {}) {
   for (const c of crates) if (STACK.some((p) => reaches(p, c.dir))) stackCrates.add(c.dir);
   const byPath = new Map();
   for (const file of changed) {
-    if (file === TEST || !inWorkflow(file) || noSection(file)) continue;
+    if (file.startsWith(SECTIONS) || !inWorkflow(file) || noSection(file)) continue;
     if (STACK.some((p) => touches(file, p))) {
       all.push(file);
       continue;
@@ -442,7 +472,7 @@ export function choose(base, head, changed, context = {}) {
     if (!claimed.length) all.push(`${file} (no section's Covers names it)`);
     else byPath.set(file, claimed);
   }
-  if (base && base.prelude !== head.prelude) all.push(`${TEST} (its prelude)`);
+  if (base && base.prelude !== head.prelude) all.push(`the test's prelude (${HELPERS})`);
   if (all.length) {
     for (const s of head.sections) add(s, `every section: ${all.slice(0, 3).join(', ')}${all.length > 3 ? ', ...' : ''}`);
   }
@@ -515,7 +545,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     writeMetadata(arg('--write-metadata'));
     process.exit(0);
   }
-  const head = read(fs.readFileSync(path.join(root, TEST), 'utf8'));
+  const head = read(testText());
   if (process.argv.includes('--state-names')) {
     console.log(stateNames(head.sections).join('\n'));
     process.exit(0);
@@ -541,12 +571,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       console.error('usage: node select.mjs --base <commit> --changed <file> --metadata <file> [--states <folder>] | --every | --state-names');
       process.exit(2);
     }
-    let baseText = null;
-    try {
-      baseText = execFileSync('git', ['show', `${baseCommit}:${TEST}`], { cwd: root, encoding: 'utf8', maxBuffer: 64 << 20 });
-    } catch {
-      console.error(`(the test is not at ${baseCommit}: every section is new)`);
-    }
+    const baseText = testTextAt(baseCommit);
+    if (baseText === null) console.error(`(the test is not at ${baseCommit}: every section is new)`);
     const crates = cratesFromMetadata(fs.readFileSync(metadataFile, 'utf8').split('\n'));
     const list = (dir) => fs.readdirSync(path.join(root, dir), { recursive: true }).map((f) => `${dir}${f.split(path.sep).join('/')}`);
     const readText = (f) => fs.readFileSync(path.join(root, f), 'utf8');
