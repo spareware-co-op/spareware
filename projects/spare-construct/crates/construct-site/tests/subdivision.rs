@@ -13,8 +13,8 @@ mod common;
 
 use common::{id, material};
 use construct_site::{
-    Block, MOST_BLOCKS, MOST_CORNERS, Rings, SiteError, Subdivision, listing_of, listing_record,
-    subdivision_of, subdivision_record,
+    Block, MOST_BLOCKS, MOST_CORNERS, Rings, SiteError, Subdivision, index_record,
+    is_subdivision_part, listing_of, listing_record, subdivision_of, subdivision_record,
 };
 use std::collections::BTreeSet;
 
@@ -309,4 +309,99 @@ fn any_two_outlines_overlap_as_their_ground_does() {
                 }
             }
         });
+}
+
+/// An outline of exactly the most corners is kept, as are corners at construct-solver's reach on
+/// either axis; a corner past it on the y axis is refused, as on the x axis.
+#[test]
+fn outlines_at_their_limits_are_kept() {
+    let most: Vec<[i64; 2]> = (0..i64::try_from(MOST_CORNERS).unwrap())
+        .map(|k| [k, k * k])
+        .collect();
+    assert_eq!(sub(vec![most]).unwrap().rings()[0].len(), MOST_CORNERS);
+    let reach = construct_solver::COORD_LIMIT;
+    assert!(sub(vec![rect(0, 0, reach, reach)]).is_ok());
+    assert!(sub(vec![rect(-reach, -reach, 0, 0)]).is_ok());
+    assert!(matches!(
+        sub(vec![rect(0, 0, 10, reach + 1)]),
+        Err(SiteError::CornerFar { .. })
+    ));
+}
+
+/// Exactly the most blocks are kept, whether all near the outline (a strip 2,045 blocks long
+/// inside two rows of blocks reaches the 2,048 columns from -1 to 2,046 in the four rows from -1
+/// to 2) or most of them inside it (64 columns by 128 rows); a strip one row high whose outline
+/// alone comes near 2,731 columns of three blocks is refused, and one a column shorter, 8,190
+/// blocks, is not.
+#[test]
+fn exactly_the_most_blocks_are_kept() {
+    // Cells of 10 steps, blocks of 40.
+    let strip = sub(vec![rect(5, 5, 2045 * 40 + 5, 75)]).unwrap();
+    assert_eq!(strip.blocks(10).unwrap().len(), MOST_BLOCKS);
+    let field = sub(vec![rect(5, 5, 61 * 40 + 5, 125 * 40 + 5)]).unwrap();
+    assert_eq!(field.blocks(10).unwrap().len(), MOST_BLOCKS);
+    let long = sub(vec![rect(5, 5, 2728 * 40 + 5, 35)]).unwrap();
+    assert_eq!(long.blocks(10), Err(SiteError::TooManyBlocks));
+    let shorter = sub(vec![rect(5, 5, 2727 * 40 + 5, 35)]).unwrap();
+    assert_eq!(shorter.blocks(10).unwrap().len(), 3 * 2730);
+}
+
+/// The blocks inside a hole, away from its sides, are not reached; every other block of the
+/// outline's square is.
+#[test]
+fn the_blocks_inside_a_hole_are_not_reached() {
+    let holed = sub(vec![rect(0, 0, 400, 400), rect(100, 100, 300, 300)]).unwrap();
+    let blocks: BTreeSet<Block> = holed.blocks(10).unwrap().into_iter().collect();
+    for i in 0..10 {
+        for j in 0..10 {
+            let in_hole = (4..=5).contains(&i) && (4..=5).contains(&j);
+            assert_eq!(blocks.contains(&Block { i, j }), !in_hole, "{i}, {j}");
+        }
+    }
+}
+
+/// A sub-division, a block's list of them and the site's listing are the records only the
+/// sub-division commands write; a record of another kind is not one of them.
+#[test]
+fn a_sub_division_s_records_are_told_apart() {
+    let s = sub(vec![rect(0, 0, 10, 10)]).unwrap();
+    let block = Block { i: 0, j: 0 };
+    let ids: BTreeSet<_> = [id("D-1")].into_iter().collect();
+    let blocks: BTreeSet<Block> = [block].into_iter().collect();
+    let mut record = subdivision_record(&id("D-1"), &id("doc"), "Path", &s);
+    assert!(is_subdivision_part(&record));
+    let index = index_record(&id("S-1"), &id("doc"), "Lot", block, &ids).unwrap();
+    assert!(is_subdivision_part(&index));
+    let listing = listing_record(&id("S-1"), &id("doc"), "Lot", &blocks).unwrap();
+    assert!(is_subdivision_part(&listing));
+    record.kind = "wall".to_owned();
+    assert!(!is_subdivision_part(&record));
+}
+
+/// Outlines sharing a side or a corner overlap exactly when ground beside a shared piece is in
+/// both: two sharing the side from 0, 1 to 5, 5 with both on its left do; a triangle and a four
+/// that share a corner, a rectangle and a triangle meeting at the rectangle's corner, and a
+/// rectangle beside a thin triangle whose upright side is in line with the rectangle's but above
+/// it, do not.
+#[test]
+fn overlaps_along_shared_sides_and_corners_are_exact() {
+    let cases = [
+        (
+            vec![[0, 1], [5, 5], [3, 4]],
+            vec![[0, 1], [5, 5], [4, 5], [0, 4]],
+            true,
+        ),
+        (
+            vec![[0, 4], [2, 2], [5, 1]],
+            vec![[0, 0], [2, 1], [1, 3], [0, 4]],
+            false,
+        ),
+        (rect(3, 0, 5, 3), vec![[-1, 9], [5, 3], [8, 1]], false),
+        (rect(1, 1, 4, 2), vec![[0, 1], [1, 4], [1, 5]], false),
+    ];
+    for (a, b, want) in cases {
+        let (sa, sb) = (sub(vec![a.clone()]).unwrap(), sub(vec![b.clone()]).unwrap());
+        assert_eq!(sa.overlaps(&sb), want, "{a:?} {b:?}");
+        assert_eq!(sb.overlaps(&sa), want, "{a:?} {b:?} the other way");
+    }
 }
