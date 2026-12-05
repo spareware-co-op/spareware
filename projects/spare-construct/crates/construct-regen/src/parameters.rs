@@ -104,6 +104,9 @@ pub fn has_shape(element: &Element) -> bool {
         && element.kind != construct_dimensions::STYLE_KIND
         // A spot and the survey point (job 14.12) are annotations with no shape.
         && !construct_dimensions::is_spot_record(element)
+        // A site's own record and its cells' points (job 14.16) have no shape: its tiles do.
+        && element.kind != construct_site::SITE_KIND
+        && element.kind != construct_site::POINTS_KIND
         // A detail item (a line, a region, a component, a spot slope or a line style) belongs to one
         // view and is no shape. Its kinds all begin `detail.` (construct-detailing's `KIND_PREFIX`): the
         // crate cannot be named here, because construct-detailing depends on construct-modify, which
@@ -855,8 +858,9 @@ pub async fn read_document<R: Reader>(
 /// ([`crate::roofs::filled`]), a curtain wall's grid and parts from its curtain wall type
 /// ([`crate::curtains::filled`]), and a stacked wall's parts from its stacked wall type and its
 /// parts' types ([`crate::stack::fill`]), and a member made from the document's profiles with
-/// them ([`crate::profiles::filled`]). A site's ground is worked out from its own points
-/// ([`crate::sites::filled`]). A recipe that reads none of them needs no read. The
+/// them ([`crate::profiles::filled`]). A site's tile is worked out from its site's record and the
+/// points of the cells round it ([`crate::sites::filled`]). A recipe that reads none of them needs
+/// no read. The
 /// regenerator builds with it [`At::Regenerated`]; a command checks with it [`At::Now`].
 ///
 /// # Errors
@@ -878,9 +882,9 @@ pub async fn recipe_at<R: Reader>(
             },
         );
     }
-    // A site's ground is worked out from its own points, reading no other record.
-    if crate::sites::is_site(&element.recipe) {
-        return Ok(crate::sites::filled(&element.recipe));
+    // A site's tile is worked out from its site's record and the points of the cells round it.
+    if crate::sites::is_tile(&element.recipe) {
+        return crate::sites::filled(reader, project, document, &element.recipe, at).await;
     }
     if !reads_records(&element.recipe) {
         return Ok(Ok(element.recipe.clone()));

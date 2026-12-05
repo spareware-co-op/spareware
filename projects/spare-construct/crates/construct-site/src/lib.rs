@@ -1,14 +1,18 @@
 //! Spare Construct: the site (plan job 14.16, CON-A17-F1): the ground as a solid built from its
-//! survey points, and the contours drawn on it in plan.
+//! survey points, and the contours drawn on it in plan, for sites of a few points to millions.
 //!
 //! What it offers:
-//! - [`Points`]: a site's points, each an ID, a place in plan and an elevation from the project's
-//!   zero, checked ([`points`]).
+//! - [`Points`]: points, each a place in plan and an elevation from the project's zero, checked
+//!   ([`points`]).
 //! - [`Surface`]: the ground through them, triangles of the points' Delaunay triangulation, one
 //!   surface for one set of points whatever their order ([`surface`]).
 //! - [`contours()`]: the lines on the ground at every interval of elevation, major ones counted
 //!   from the zero ([`mod@contours`]).
-//! - [`Site`], its record, its recipe and the recipe the builder takes ([`site`]).
+//! - [`Cell`]: the square cells a site is cut into, a record of points and a tile of ground each
+//!   ([`cells`]); [`hull()`], its outline ([`mod@hull`]); [`tile()`], the ground over one cell,
+//!   worked from the cells near it, meeting the tiles beside it with no gap ([`mod@tile`]).
+//! - [`Site`], its records (the site, a cell's points, a tile), and the recipe the builder takes
+//!   for a tile ([`site`]).
 //! - [`SiteError`]: every refusal, in words a person can act on.
 //!
 //! What it promises: exact (every corner a grid point at a whole grid step of elevation, every
@@ -17,26 +21,39 @@
 //!
 //! Depends on construct-model (records and recipes), construct-params (lengths), construct-solver
 //! (points), construct-categories, construct-materials, construct-types and kit-core; the spade
-//! crate triangulates (its use and why are in [`surface`]). Wiring into the commands is
-//! construct-api's (`cloud/site.rs`), building is construct-regen's (`site_plan.rs`,
-//! `kernel/site.rs`). The stored forms are in FORMAT.md beside this crate.
+//! crate triangulates and the robust crate decides four points on one circle (their use and why
+//! are in [`surface`]). Wiring into the commands is construct-api's (`cloud/site.rs`), building is
+//! construct-regen's (`sites.rs`, `site_plan.rs`, `kernel/site.rs`). The stored forms are in
+//! FORMAT.md beside this crate.
 
+pub mod cells;
 pub mod contours;
 pub mod error;
+mod exact;
+pub mod hull;
 pub mod points;
 pub mod site;
 pub mod surface;
+pub mod tile;
 
+pub use cells::{Cell, DEFAULT_CELL, LEAST_CELL, MOST_CELL, MOST_SITE_ID, points_id, tile_id};
 /// A point in plan, as a site point's place is written ([`SitePoint::at`]).
 pub use construct_solver::Point;
 pub use contours::{
     Contour, ContourRule, LEAST_INTERVAL, MOST_CONTOURS, MOST_INTERVAL, MOST_MAJOR, contours,
+    contours_in,
 };
 pub use error::SiteError;
-pub use points::{ELEVATION_LIMIT, MOST, Points, SitePoint};
+pub use hull::hull;
+pub use points::{ELEVATION_LIMIT, Points, SitePoint, place};
 pub use site::{
-    BOTTOM_ARG, CONTOURS_ARG, DEFAULT_MATERIAL, DEFAULT_THICKNESS, FACES_ARG, MATERIAL_ARG,
-    MOST_THICKNESS, OP_VERSION, OUTLINE_ARG, POINTS_ARG, SITE_KIND, SITE_OP, Site, THICKNESS_ARG,
-    filled, is_site, is_site_recipe, site_of, site_of_record, site_recipe, site_record, with_site,
+    BOTTOM_ARG, CELL_ARG, CONTOURS_ARG, DEFAULT_MATERIAL, DEFAULT_THICKNESS, FACES_ARG, Fill,
+    HELD_ARG, HIGH_ARG, LOW_ARG, MATERIAL_ARG, MOST_IN_CELL, MOST_THICKNESS, MOST_TILES,
+    OP_VERSION, OUTLINE_ARG, POINTS_ARG, POINTS_KIND, POINTS_OP, READS_ARG, SITE_ARG, SITE_KIND,
+    SITE_OP, Settings, Site, THICKNESS_ARG, TILE_KIND, TILE_OP, cells_of_triangle, fill,
+    filled_reads, is_site, is_site_part, is_tile_recipe, outline_hole, outline_with,
+    outline_without, points_of, points_record, site_of, site_of_record, site_recipe, site_record,
+    tile_of, tile_reads, tile_recipe, tile_record, with_site,
 };
 pub use surface::{Face, Surface};
+pub use tile::{Step, Tile, first_cells, tile};

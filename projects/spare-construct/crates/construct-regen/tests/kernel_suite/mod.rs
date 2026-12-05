@@ -6006,7 +6006,7 @@ pub fn hill_site() -> Recipe {
     let at = |x: i64, y: i64, z: i64| [x * 6400, y * 6400, z * 6400];
     let top = at(3000, 3000, 3000);
     recipe(
-        "site",
+        "site.tile",
         json!({
             "bottom": -1000 * 6400,
             "contours": [],

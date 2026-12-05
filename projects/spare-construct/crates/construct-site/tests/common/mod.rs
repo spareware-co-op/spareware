@@ -9,7 +9,10 @@
 
 use construct_materials::MaterialId;
 use construct_params::{Length, Value as Param};
-use construct_site::{ContourRule, DEFAULT_MATERIAL, DEFAULT_THICKNESS, Points, Site, SitePoint};
+use construct_site::{
+    ContourRule, DEFAULT_CELL, DEFAULT_MATERIAL, DEFAULT_THICKNESS, Points, Settings, Site,
+    SitePoint,
+};
 use construct_solver::Point;
 use kit_core::Id;
 
@@ -31,10 +34,9 @@ pub fn stored(length: Length) -> String {
     Param::Length(length).stored()
 }
 
-/// A point `name` at `x`, `y` millimetres in plan and `z` millimetres of elevation.
-pub fn pt(name: &str, x: i64, y: i64, z: i64) -> SitePoint {
+/// A point at `x`, `y` millimetres in plan and `z` millimetres of elevation.
+pub fn pt(x: i64, y: i64, z: i64) -> SitePoint {
     SitePoint {
-        id: id(name),
         at: Point {
             x: x * MM,
             y: y * MM,
@@ -43,35 +45,22 @@ pub fn pt(name: &str, x: i64, y: i64, z: i64) -> SitePoint {
     }
 }
 
-/// A point `name` at `x`, `y`, `z` grid steps.
-pub fn steps(name: &str, x: i64, y: i64, z: i64) -> SitePoint {
+/// A point at `x`, `y`, `z` grid steps.
+pub fn steps(x: i64, y: i64, z: i64) -> SitePoint {
     SitePoint {
-        id: id(name),
         at: Point { x, y },
         elevation: Length::from_steps(z),
     }
 }
 
-/// Points of `[x, y, z]` millimetres, named `p0`, `p1`, ... in order.
+/// Points of `[x, y, z]` millimetres.
 pub fn points_mm(at: &[[i64; 3]]) -> Points {
-    Points::new(
-        at.iter()
-            .enumerate()
-            .map(|(n, [x, y, z])| pt(&format!("p{n}"), *x, *y, *z))
-            .collect(),
-    )
-    .unwrap()
+    Points::new(at.iter().map(|[x, y, z]| pt(*x, *y, *z)).collect()).unwrap()
 }
 
-/// Points of `[x, y, z]` grid steps, named `p0`, `p1`, ... in order.
+/// Points of `[x, y, z]` grid steps.
 pub fn points_steps(at: &[[i64; 3]]) -> Points {
-    Points::new(
-        at.iter()
-            .enumerate()
-            .map(|(n, [x, y, z])| steps(&format!("p{n}"), *x, *y, *z))
-            .collect(),
-    )
-    .unwrap()
+    Points::new(at.iter().map(|[x, y, z]| steps(*x, *y, *z)).collect()).unwrap()
 }
 
 /// `[x, y, z]` millimetres as grid steps.
@@ -89,16 +78,20 @@ pub fn material(text: &str) -> MaterialId {
     MaterialId::parse(text).unwrap()
 }
 
-/// A site of these points with the defaults: 1 m thick, average earth, a contour every metre and
-/// every fifth major.
-pub fn site(points: Points) -> Site {
-    Site::new(
-        points,
-        DEFAULT_THICKNESS,
-        material(DEFAULT_MATERIAL),
-        ContourRule::DEFAULT,
-    )
-    .unwrap()
+/// The settings a new site takes: cells 50 m across, 1 m thick, average earth, a contour every
+/// metre and every fifth major.
+pub fn defaults() -> Settings {
+    Settings {
+        cell: DEFAULT_CELL,
+        thickness: DEFAULT_THICKNESS,
+        material: material(DEFAULT_MATERIAL),
+        contours: ContourRule::DEFAULT,
+    }
+}
+
+/// A site of these points with the defaults ([`defaults`]).
+pub fn site(points: &Points) -> Site {
+    Site::of_points(defaults(), points).unwrap()
 }
 
 /// A square grid of `n` by `n` points `spacing` millimetres apart, the point at column `i`, row

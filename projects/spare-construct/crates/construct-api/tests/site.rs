@@ -1,11 +1,11 @@
 //! The site commands through the edit log, on the test store (CON-A17-F1-P1, job 14.16): a site
-//! made from its points, with its defaults and with its settings; a point added, moved and taken
-//! away; its settings changed, each kept where a change leaves it out; every command and its
-//! refusals by name, each changing nothing; the generic commands refused where they would go
-//! behind a site, and a level's move leaving the ground where it stands; another person's claim
-//! and the claim each command takes; undo and redo of every command; what the regenerator makes of
-//! a site on the stand-in; and the log replayed from empty.
-//! Every expected value is worked by hand in the comment beside it.
+//! made from its points, with its defaults and with its settings, kept a cell at a time; a point
+//! added, given another elevation, moved and taken away, each writing only what it changes; its
+//! settings, name and cell size changed; the site taken away; every command and its refusals by
+//! name, each changing nothing; the generic commands refused where they would go behind a site,
+//! and a level's move leaving the ground where it stands; another person's claim and the claim
+//! each command takes; undo and redo of every command; every tile filled by the regenerator; and
+//! the log replayed from empty. Every expected value is worked by hand in the comment beside it.
 
 // The crate denies these outside tests (Cargo.toml); clippy.toml's allow-*-in-tests settings don't
 // reach helpers outside `#[test]` functions, and a broken helper must stop the test loudly.
@@ -18,7 +18,7 @@
     reason = "test code; the rules are for the crate's own code"
 )]
 
-use construct_api::cloud::site;
+use construct_api::cloud::site::{self, MOST_SENT};
 use construct_api::cloud::undo::{self, State};
 use construct_api::cloud::{Access, ProjectCommands};
 use construct_levels::parse_length;
@@ -31,8 +31,9 @@ use construct_params::{Length, Units};
 use construct_regen::regenerator::Regenerator;
 use construct_regen::stand_in::Boxes;
 use construct_site::{
-    ContourRule, ELEVATION_LIMIT, LEAST_INTERVAL, MOST, MOST_CONTOURS, MOST_INTERVAL, MOST_MAJOR,
-    MOST_THICKNESS, Point, Points, Site, SitePoint, site_of_record, site_record,
+    Cell, ContourRule, DEFAULT_CELL, ELEVATION_LIMIT, LEAST_INTERVAL, MOST_CONTOURS, MOST_INTERVAL,
+    MOST_MAJOR, MOST_THICKNESS, Point, Points, Settings, Site, SitePoint, points_record,
+    site_of_record, site_record, tile_record,
 };
 use kit_core::Id;
 use kit_ops::{Decider, Edit, Entry, Question};
@@ -40,7 +41,7 @@ use kit_store::memory::{Memory, MemoryFiles};
 use kit_store::{Kv, Reader, Scope, Txn, read_row, to_row};
 use kit_sync::{Clock, Orderers, Reply, read_log};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -136,6 +137,14 @@ impl Stack {
         stack
     }
 
+    /// A document with the big grid made as the site `S-1`, named Site.
+    async fn with_big() -> Self {
+        let stack = Self::new().await;
+        let made = json!({ "element": "S-1", "name": "Site", "points": big() });
+        stack.edit("site.create", made).await.unwrap();
+        stack
+    }
+
     async fn run(&self, edit: Edit) -> Result<u64, String> {
         match self
             .orderers
@@ -180,6 +189,16 @@ impl Stack {
             .unwrap()
     }
 
+    /// The pieces the command of entry `seq` wrote or took away, in its order.
+    async fn changed(&self, seq: u64) -> Vec<String> {
+        self.entry(seq)
+            .await
+            .changes
+            .iter()
+            .map(|change| change.piece.to_string())
+            .collect()
+    }
+
     /// Lets every claim run out.
     fn later(&self) {
         self.clock.0.fetch_add(CLAIM_MS + 1, Ordering::SeqCst);
@@ -222,6 +241,17 @@ impl Stack {
             .collect()
     }
 
+    /// The IDs of the document's pieces that begin with `start`.
+    async fn pieces(&self, start: &str) -> BTreeSet<String> {
+        self.rows("piece")
+            .await
+            .keys()
+            .filter_map(|key| key.rsplit('/').next())
+            .filter(|id| id.starts_with(start))
+            .map(str::to_owned)
+            .collect()
+    }
+
     async fn derived(&self) -> BTreeMap<String, Vec<u8>> {
         let mut rows = BTreeMap::new();
         for table in ["body", "display", "built", "area", "kind", "reads"] {
@@ -254,134 +284,292 @@ impl Stack {
 }
 
 /// A point as a command sends it, each length typed.
-fn pt(id: &str, x: &str, y: &str, elevation: &str) -> Value {
-    json!({ "id": id, "x": x, "y": y, "elevation": elevation })
+fn pt(x: &str, y: &str, elevation: &str) -> Value {
+    json!({ "x": x, "y": y, "elevation": elevation })
+}
+
+/// A point at `x`, `y` millimetres, `elevation` millimetres up, as a command sends it.
+fn at(x: i64, y: i64, elevation: i64) -> Value {
+    pt(&x.to_string(), &y.to_string(), &elevation.to_string())
 }
 
 /// A 6 m square at 0 with a 3 m hill at its middle, as typed, in whole millimetres.
 fn hill() -> Value {
     json!([
-        pt("p1", "0", "0", "0"),
-        pt("p2", "6000", "0", "0"),
-        pt("p3", "6 m", "6 m", "0"),
-        pt("p4", "0", "6000", "0"),
-        pt("p5", "3000", "3000", "3000"),
+        pt("0", "0", "0"),
+        pt("6000", "0", "0"),
+        pt("6 m", "6 m", "0"),
+        pt("0", "6000", "0"),
+        pt("3000", "3000", "3000"),
     ])
 }
 
 /// A point as construct-site holds it, at whole millimetres.
-fn held(id: &str, x: i32, y: i32, elevation: i32) -> SitePoint {
+fn held(x: i64, y: i64, elevation: i64) -> SitePoint {
     SitePoint {
-        id: i(id),
         at: Point {
-            x: Length::from_mm(x).steps(),
-            y: Length::from_mm(y).steps(),
+            x: Length::checked_from_mm(x).unwrap().steps(),
+            y: Length::checked_from_mm(y).unwrap().steps(),
         },
-        elevation: Length::from_mm(elevation),
+        elevation: Length::checked_from_mm(elevation).unwrap(),
     }
 }
 
 /// The hill's points as construct-site holds them.
 fn hill_points() -> Vec<SitePoint> {
     vec![
-        held("p1", 0, 0, 0),
-        held("p2", 6000, 0, 0),
-        held("p3", 6000, 6000, 0),
-        held("p4", 0, 6000, 0),
-        held("p5", 3000, 3000, 3000),
+        held(0, 0, 0),
+        held(6000, 0, 0),
+        held(6000, 6000, 0),
+        held(0, 6000, 0),
+        held(3000, 3000, 3000),
     ]
 }
 
-/// The site of `points` with its thickness, material, contour interval and major count.
-fn expected(
-    points: Vec<SitePoint>,
-    thickness: i32,
-    material: &str,
-    interval: i32,
-    major: u32,
-) -> Site {
-    Site::new(
-        Points::new(points).unwrap(),
-        Length::from_mm(thickness),
-        MaterialId::parse(material).unwrap(),
-        ContourRule::new(Length::from_mm(interval), major).unwrap(),
-    )
-    .unwrap()
+/// The big grid's elevation at column `a`, row `b`: from 0 to 1 m.
+fn rise(a: i64, b: i64) -> i64 {
+    (a * 7 + b * 3) % 11 * 100
+}
+
+/// 20 by 20 points 10 m apart from 5 m, so 4 by 4 cells of 50 m with 25 points well inside each.
+fn big_points() -> Vec<SitePoint> {
+    let mut out = Vec::new();
+    for a in 0..20 {
+        for b in 0..20 {
+            out.push(held(5000 + a * 10_000, 5000 + b * 10_000, rise(a, b)));
+        }
+    }
+    out
+}
+
+/// The big grid as typed.
+fn big() -> Value {
+    let mut out = Vec::new();
+    for a in 0..20 {
+        for b in 0..20 {
+            out.push(at(5000 + a * 10_000, 5000 + b * 10_000, rise(a, b)));
+        }
+    }
+    Value::Array(out)
+}
+
+/// The settings `site.create` takes when it is sent none.
+fn defaults() -> Settings {
+    Settings {
+        cell: DEFAULT_CELL,
+        thickness: Length::from_mm(1000),
+        material: MaterialId::parse("earth-average").unwrap(),
+        contours: ContourRule::DEFAULT,
+    }
+}
+
+/// Every record construct-site writes for the site `S-1` named `name` of `points`: its own, its
+/// cells' points, its tiles.
+fn expected(name: &str, settings: Settings, points: Vec<SitePoint>) -> Vec<Element> {
+    let points = Points::new(points).unwrap();
+    let site = Site::of_points(settings, &points).unwrap();
+    let (s, d) = (i("S-1"), i(DOCUMENT));
+    let width = site.cell().steps();
+    let mut by_cell: BTreeMap<Cell, Vec<SitePoint>> = BTreeMap::new();
+    for p in points.points() {
+        by_cell.entry(site.cell_of(p.at)).or_default().push(*p);
+    }
+    let mut out = vec![site_record(&s, &d, name, &site).unwrap()];
+    for (cell, list) in by_cell {
+        let list = Points::new(list).unwrap();
+        out.push(points_record(&s, &d, name, width, cell, &list).unwrap());
+    }
+    for cell in site.tiles().unwrap() {
+        out.push(tile_record(&s, &d, name, cell).unwrap());
+    }
+    out
+}
+
+/// Every record of `S-1` as the store holds it, by ID.
+async fn stored(stack: &Stack) -> BTreeMap<String, Element> {
+    let mut out = BTreeMap::new();
+    for id in stack.pieces("S-1").await {
+        out.insert(id.clone(), stack.record(&id).await);
+    }
+    out
+}
+
+/// Records by ID.
+fn by_id(records: Vec<Element>) -> BTreeMap<String, Element> {
+    records
+        .into_iter()
+        .map(|record| (record.id.to_string(), record))
+        .collect()
 }
 
 // ---------------------------------------------------------------------------------------------
 // Making and changing a site
 
-/// `site.create` writes the record construct-site writes for the site: kind `site`, tied to no
-/// level, of the topography category, its recipe the points as sent. Left out, the name is the
-/// ID, the thickness 1 m, the material average earth and the contours every 1 m, every fifth
+/// `site.create` writes the records construct-site writes for the site: its own (kind `site`,
+/// tied to no level, no shape), its one cell's points and its one tile (of the topography
+/// category), in one entry that lists them in that order. Left out, the name is the ID, the cells
+/// 50 m, the thickness 1 m, the material average earth and the contours every 1 m, every fifth
 /// major.
 #[tokio::test]
 async fn a_site_is_made_from_its_points_with_its_defaults() {
     let stack = Stack::new().await;
-    stack
+    let seq = stack
         .edit("site.create", json!({ "element": "S-1", "points": hill() }))
         .await
         .unwrap();
-    let record = stack.record("S-1").await;
-    let site = expected(hill_points(), 1000, "earth-average", 1000, 5);
-    assert_eq!(record, site_record(&i("S-1"), &i(DOCUMENT), "S-1", &site));
-    assert_eq!(record.kind, "site");
     assert_eq!(
-        construct_categories::category_of_kind(&record.kind),
+        stored(&stack).await,
+        by_id(expected("S-1", defaults(), hill_points()))
+    );
+    assert_eq!(stack.changed(seq).await, ["S-1", "S-1.p.0_0", "S-1.t.0_0"]);
+    let site = stack.record("S-1").await;
+    assert_eq!(site.kind, "site");
+    assert!(!construct_regen::parameters::has_shape(&site));
+    let tile = stack.record("S-1.t.0_0").await;
+    assert!(construct_regen::parameters::has_shape(&tile));
+    assert_eq!(
+        construct_categories::category_of_kind(&tile.kind),
         Ok(construct_categories::TOPOGRAPHY)
     );
-    assert!(construct_regen::parameters::has_shape(&record));
 }
 
-/// Each setting sent is the site's: named Ground, 2 m thick, of regular concrete, contours every
-/// 500 mm and every second one major.
+/// Each setting sent is the site's: named Ground, cells 20 m, 2 m thick, of regular concrete,
+/// contours every 500 mm and every second one major.
 #[tokio::test]
 async fn a_site_is_made_with_the_settings_sent() {
     let stack = Stack::new().await;
-    let made = json!({ "element": "S-1", "name": "Ground", "points": hill(),
+    let made = json!({ "element": "S-1", "name": "Ground", "points": hill(), "cell": "20 m",
         "thickness": "2 m", "material": "concrete-regular", "interval": "500 mm", "major": 2 });
     stack.edit("site.create", made).await.unwrap();
-    let site = expected(hill_points(), 2000, "concrete-regular", 500, 2);
+    let settings = Settings {
+        cell: Length::from_mm(20_000),
+        thickness: Length::from_mm(2000),
+        material: MaterialId::parse("concrete-regular").unwrap(),
+        contours: ContourRule::new(Length::from_mm(500), 2).unwrap(),
+    };
     assert_eq!(
-        stack.record("S-1").await,
-        site_record(&i("S-1"), &i(DOCUMENT), "Ground", &site)
+        stored(&stack).await,
+        by_id(expected("Ground", settings, hill_points()))
     );
 }
 
-/// `site.point` adds a point the site lacks after the others, and moves one it has in its place
-/// in the order; `site.point.delete` takes one away. The rest stay as they were.
+/// A site over many cells is kept a cell at a time: the big grid's 400 points in 16 records of 25,
+/// and 16 tiles.
 #[tokio::test]
-async fn a_point_is_added_moved_and_taken_away() {
-    let stack = Stack::with_hill().await;
-    let add =
-        json!({ "element": "S-1", "point": "p6", "x": "6 m", "y": "3 m", "elevation": "500" });
-    stack.edit("site.point", add).await.unwrap();
-    let mut points = hill_points();
-    points.push(held("p6", 6000, 3000, 500));
-    assert_eq!(stack.site("S-1").await.points().points(), points.as_slice());
-    let moved =
-        json!({ "element": "S-1", "point": "p1", "x": "-1000", "y": "0", "elevation": "-200" });
-    stack.edit("site.point", moved).await.unwrap();
-    points[0] = held("p1", -1000, 0, -200);
-    assert_eq!(stack.site("S-1").await.points().points(), points.as_slice());
-    let gone = json!({ "element": "S-1", "point": "p6" });
-    stack.edit("site.point.delete", gone).await.unwrap();
-    points.pop();
-    assert_eq!(stack.site("S-1").await.points().points(), points.as_slice());
-    // Its settings and name are untouched throughout.
-    let site = expected(points, 1000, "earth-average", 1000, 5);
-    assert_eq!(
-        stack.record("S-1").await,
-        site_record(&i("S-1"), &i(DOCUMENT), "Site", &site)
-    );
+async fn a_big_site_is_kept_a_cell_at_a_time() {
+    let stack = Stack::with_big().await;
+    let wanted = expected("Site", defaults(), big_points());
+    assert_eq!(wanted.len(), 1 + 16 + 16);
+    assert_eq!(stored(&stack).await, by_id(wanted));
+    let width = DEFAULT_CELL.steps();
+    let one = construct_site::points_of(
+        &stack.record("S-1.p.1_2").await,
+        &i("S-1"),
+        width,
+        Cell { i: 1, j: 2 },
+    )
+    .unwrap();
+    assert_eq!(one.len(), 25);
 }
 
-/// `site.set` changes the settings it is sent and keeps the rest: the thickness alone, then the
-/// material, then the interval (the major count kept), then the major count (the interval kept).
+/// A point command writes only what it changes. On the big grid: a point added inside the cell
+/// from 50 m, 50 m (neither on the outline nor the lowest or highest) writes that cell's record
+/// alone; given another elevation, the same; moved into the cell from 150 m, 150 m, the two cells';
+/// taken away, its cell's. A point added beyond the outline, at 250 m, 100 m, writes the site's
+/// record (its outline and cells holding points), its new cell's record, and the four tiles of the
+/// column of cells from 200 m that the outline comes to reach; taken away again, every record is
+/// as it was.
+#[tokio::test]
+async fn a_point_command_writes_only_what_it_changes() {
+    let stack = Stack::with_big().await;
+    let made = stack.rows("piece").await;
+    let original = stored(&stack).await;
+    let add = json!({ "element": "S-1", "x": "60 m", "y": "60 m", "elevation": "500" });
+    let seq = stack.edit("site.point", add).await.unwrap();
+    assert_eq!(stack.changed(seq).await, ["S-1.p.1_1"]);
+    let mut points = big_points();
+    points.push(held(60_000, 60_000, 500));
+    assert_eq!(
+        stored(&stack).await,
+        by_id(expected("Site", defaults(), points.clone()))
+    );
+    let higher = json!({ "element": "S-1", "x": "60 m", "y": "60 m", "elevation": "700" });
+    let seq = stack.edit("site.point", higher).await.unwrap();
+    assert_eq!(stack.changed(seq).await, ["S-1.p.1_1"]);
+    let moved = json!({ "element": "S-1", "x": "160 m", "y": "160 m", "elevation": "800",
+                        "from_x": "60 m", "from_y": "60 m" });
+    let seq = stack.edit("site.point", moved).await.unwrap();
+    assert_eq!(stack.changed(seq).await, ["S-1.p.1_1", "S-1.p.3_3"]);
+    points.pop();
+    points.push(held(160_000, 160_000, 800));
+    assert_eq!(
+        stored(&stack).await,
+        by_id(expected("Site", defaults(), points))
+    );
+    let gone = json!({ "element": "S-1", "x": "160 m", "y": "160 m" });
+    let seq = stack.edit("site.point.delete", gone).await.unwrap();
+    assert_eq!(stack.changed(seq).await, ["S-1.p.3_3"]);
+    assert_eq!(stack.rows("piece").await, made);
+    // Beyond the outline.
+    let reach = [
+        "S-1",
+        "S-1.p.5_2",
+        "S-1.t.4_0",
+        "S-1.t.4_1",
+        "S-1.t.4_2",
+        "S-1.t.4_3",
+    ];
+    let out = json!({ "element": "S-1", "x": "250 m", "y": "100 m", "elevation": "300" });
+    let seq = stack.edit("site.point", out).await.unwrap();
+    assert_eq!(stack.changed(seq).await, reach);
+    let mut points = big_points();
+    points.push(held(250_000, 100_000, 300));
+    assert_eq!(
+        stored(&stack).await,
+        by_id(expected("Site", defaults(), points))
+    );
+    let back = json!({ "element": "S-1", "x": "250 m", "y": "100 m" });
+    let seq = stack.edit("site.point.delete", back).await.unwrap();
+    assert_eq!(stack.changed(seq).await, reach);
+    assert_eq!(stored(&stack).await, original);
+}
+
+/// Taking away or lowering the highest point, or the lowest, finds the new one from every cell: a
+/// 10 m square at 0 (one corner 100 mm up) with a point 500 mm down and one 2 m up inside it.
+#[tokio::test]
+async fn the_lowest_and_highest_follow_the_points() {
+    let stack = Stack::new().await;
+    let points = json!([
+        at(0, 0, 0),
+        at(10_000, 0, 0),
+        at(10_000, 10_000, 100),
+        at(0, 10_000, 0),
+        at(2000, 2000, -500),
+        at(7000, 7000, 2000)
+    ]);
+    let made = json!({ "element": "S-1", "points": points });
+    stack.edit("site.create", made).await.unwrap();
+    let mm = Length::from_mm;
+    assert_eq!(stack.site("S-1").await.range(), (mm(-500), mm(2000)));
+    let gone = json!({ "element": "S-1", "x": "2000", "y": "2000" });
+    stack.edit("site.point.delete", gone).await.unwrap();
+    assert_eq!(stack.site("S-1").await.range(), (mm(0), mm(2000)));
+    let lower = json!({ "element": "S-1", "x": "7000", "y": "7000", "elevation": "50" });
+    stack.edit("site.point", lower).await.unwrap();
+    assert_eq!(stack.site("S-1").await.range(), (mm(0), mm(100)));
+    let deeper = json!({ "element": "S-1", "x": "0", "y": "0", "elevation": "-80" });
+    stack.edit("site.point", deeper).await.unwrap();
+    assert_eq!(stack.site("S-1").await.range(), (mm(-80), mm(100)));
+}
+
+/// `site.set` changes what it is sent and keeps the rest: the thickness, the material, the
+/// interval and the major count each write the site's record alone. A new name writes every
+/// record of the site under it; a new cell size makes every record again in cells of that size,
+/// the site's record and its points before its tiles: the big grid in 100 m cells is 4 records of
+/// 100 points and 4 tiles, the other 24 taken away.
 #[tokio::test]
 async fn site_set_changes_what_it_is_sent_and_keeps_the_rest() {
-    let stack = Stack::with_hill().await;
+    let stack = Stack::with_big().await;
     let steps = [
         (
             json!({ "thickness": "1500 mm" }),
@@ -397,33 +585,85 @@ async fn site_set_changes_what_it_is_sent_and_keeps_the_rest() {
         ),
         (json!({ "major": 10 }), (1500, "concrete-regular", 250, 10)),
     ];
+    let mut settings = defaults();
     for (sent, (thickness, material, interval, major)) in steps {
         let mut args = sent.clone();
         args["element"] = json!("S-1");
-        stack.edit("site.set", args).await.unwrap();
+        let seq = stack.edit("site.set", args).await.unwrap();
+        assert_eq!(stack.changed(seq).await, ["S-1"], "{sent}");
+        settings = Settings {
+            cell: DEFAULT_CELL,
+            thickness: Length::from_mm(thickness),
+            material: MaterialId::parse(material).unwrap(),
+            contours: ContourRule::new(Length::from_mm(interval), major).unwrap(),
+        };
         assert_eq!(
-            stack.site("S-1").await,
-            expected(hill_points(), thickness, material, interval, major),
+            stored(&stack).await,
+            by_id(expected("Site", settings.clone(), big_points())),
             "{sent}"
         );
     }
+    let renamed = json!({ "element": "S-1", "name": "Lot" });
+    let seq = stack.edit("site.set", renamed).await.unwrap();
+    let changed = stack.changed(seq).await;
+    assert_eq!(changed.len(), 33, "{changed:?}");
+    assert_eq!(
+        stored(&stack).await,
+        by_id(expected("Lot", settings.clone(), big_points()))
+    );
+    let wider = json!({ "element": "S-1", "cell": "100 m" });
+    let seq = stack.edit("site.set", wider).await.unwrap();
+    // The site's record, the four cells' points written again and the other 12 taken away, the
+    // other 12 tiles taken away: the four kept keep their bytes (a tile's record names only its
+    // site and its cell) and are built again as their site's record changed.
+    let changed = stack.changed(seq).await;
+    assert_eq!(changed.len(), 1 + 4 + 12 + 12, "{changed:?}");
+    assert!(
+        changed[..17].iter().all(|id| !id.contains(".t.")),
+        "{changed:?}"
+    );
+    settings.cell = Length::from_mm(100_000);
+    let wanted = expected("Lot", settings, big_points());
+    assert_eq!(wanted.len(), 9);
+    assert_eq!(stored(&stack).await, by_id(wanted));
+}
+
+/// `site.delete` takes every record of the site away, in one entry, and lets its claim go.
+#[tokio::test]
+async fn site_delete_takes_every_record_away() {
+    let stack = Stack::with_big().await;
+    let seq = stack
+        .edit("site.delete", json!({ "element": "S-1" }))
+        .await
+        .unwrap();
+    assert_eq!(stack.changed(seq).await.len(), 33);
+    assert_eq!(stack.pieces("S-1").await, BTreeSet::new());
+    let entry = stack.entry(seq).await;
+    assert_eq!(entry.claims.len(), 1);
+    assert_eq!(entry.claims[0].piece, i("S-1"));
+    assert_eq!(entry.claims[0].claim, None);
 }
 
 // ---------------------------------------------------------------------------------------------
 // Refusals
 
 /// Every refusal of every command, by name, each leaving every piece as it was. The hill `S-1`
-/// (named Site) and a three-point site `S-3` (named Tri) stand in the model.
+/// (named Site), a three-point site `S-3` (named Tri) and a site `S-4` (named Full) with 10,000
+/// points in one cell stand in the model, with a block under the ID of `S-2`'s first tile.
 #[tokio::test]
 async fn every_site_command_refuses_what_it_cannot_do_by_name() {
     let stack = Stack::with_hill().await;
-    let tri = json!([
-        pt("p1", "0", "0", "0"),
-        pt("p2", "1 m", "0", "0"),
-        pt("p3", "0", "1 m", "0")
-    ]);
+    let tri = json!([pt("0", "0", "0"), pt("1 m", "0", "0"), pt("0", "1 m", "0")]);
     let made = json!({ "element": "S-3", "name": "Tri", "points": tri });
     stack.edit("site.create", made).await.unwrap();
+    // 100 by 100 points 400 mm apart: a 39.6 m square in the cell at the origin.
+    let crowd = |n: i64| -> Vec<Value> {
+        (0..n)
+            .map(|k| at(k % 100 * 400, k / 100 * 400, 0))
+            .collect()
+    };
+    let full = json!({ "element": "S-4", "name": "Full", "points": crowd(10_000) });
+    stack.edit("site.create", full).await.unwrap();
     let lot = |points: Value| json!({ "element": "S-2", "name": "Lot", "points": points });
     let with = |key: &str, value: Value| {
         let mut args = lot(hill());
@@ -431,13 +671,12 @@ async fn every_site_command_refuses_what_it_cannot_do_by_name() {
         args
     };
     let typed = |text: &str| parse_length(text, &Units::metric()).unwrap_err();
-    // 2,001 points on a 1 m grid, 50 a row.
-    let crowd: Vec<Value> = (0..=MOST)
-        .map(|n| {
-            let (x, y) = (n % 50 * 1000, n / 50 * 1000);
-            pt(&format!("q{n}"), &x.to_string(), &y.to_string(), "0")
-        })
-        .collect();
+    let too_many: Vec<Value> = (0..=MOST_SENT).map(|_| pt("0", "0", "0")).collect();
+    let block = json!({ "element": "S-2.t.0_0", "kind": "block", "level": 0,
+        "placement": { "x": 0, "y": 0, "z": 0 },
+        "recipe": { "owner": "construct", "schema": 1, "op": "block", "op_version": 1,
+                    "args": { "width": 900, "depth": 900, "height": 900 } } });
+    stack.edit("element.create", block).await.unwrap();
     let refused: Vec<(&str, Value, String)> = vec![
         // site.create
         (
@@ -452,74 +691,75 @@ async fn every_site_command_refuses_what_it_cannot_do_by_name() {
         ),
         (
             "site.create",
-            lot(json!([{ "x": "0", "y": "0", "elevation": "0" }])),
-            "This command needs a point's ID.".to_owned(),
+            lot(json!([{ "y": "0", "elevation": "0" }])),
+            "This command needs point 1's x.".to_owned(),
         ),
         (
             "site.create",
-            lot(json!([{ "id": "p1", "y": "0", "elevation": "0" }])),
-            "This command needs point p1's x.".to_owned(),
+            lot(json!([pt("0", "0", "0"), { "x": "0", "elevation": "0" }])),
+            "This command needs point 2's y.".to_owned(),
         ),
         (
             "site.create",
-            lot(json!([{ "id": "p1", "x": "0", "elevation": "0" }])),
-            "This command needs point p1's y.".to_owned(),
+            lot(json!([{ "x": "0", "y": "0" }])),
+            "This command needs point 1's elevation.".to_owned(),
         ),
         (
             "site.create",
-            lot(json!([{ "id": "p1", "x": "0", "y": "0" }])),
-            "This command needs point p1's elevation.".to_owned(),
+            lot(json!([pt("abc", "0", "0")])),
+            format!("Its point 1's x: {}.", typed("abc")),
         ),
         (
             "site.create",
-            lot(json!([pt("p1", "abc", "0", "0")])),
-            format!("Its point p1's x: {}.", typed("abc")),
-        ),
-        (
-            "site.create",
-            lot(json!([pt("p1", "0", "0", "0"), pt("p1", "1 m", "0", "0")])),
-            "Lot: two points share the ID p1".to_owned(),
-        ),
-        (
-            "site.create",
-            lot(json!([pt("p1", "0", "0", "0"), pt("p2", "0", "0", "1 m")])),
-            "Lot: points p1 and p2 stand at one place".to_owned(),
+            lot(json!([pt("0", "0", "0"), pt("0", "0", "1 m")])),
+            "Lot: two points stand at x 0 mm, y 0 mm".to_owned(),
         ),
         // 200 km is 1.28e12 steps, beyond 2^40 - 1 (about 1.1e12).
         (
             "site.create",
-            lot(json!([pt("p1", "200000000", "0", "0")])),
-            "Lot: point p1 is too far from the origin".to_owned(),
+            lot(json!([pt("200000000", "0", "0")])),
+            "Lot: the point at x 200000000 mm, y 0 mm is too far from the origin".to_owned(),
         ),
         (
             "site.create",
-            lot(json!([pt("p1", "0", "0", "21000000")])),
+            lot(json!([pt("0", "0", "21000000")])),
             format!(
-                "Lot: point p1 is more than {ELEVATION_LIMIT} above or below the project's zero"
+                "Lot: the point at x 0 mm, y 0 mm is more than {ELEVATION_LIMIT} above or below \
+                 the project's zero"
             ),
         ),
         (
             "site.create",
-            lot(Value::Array(crowd)),
+            lot(Value::Array(too_many)),
             format!(
-                "Lot: a site holds at most {MOST} points, and this one has {}",
-                MOST + 1
+                "Lot: one site.create sends at most {MOST_SENT} points, and this one sends {}",
+                MOST_SENT + 1
             ),
         ),
         (
             "site.create",
-            lot(json!([pt("p1", "0", "0", "0"), pt("p2", "1 m", "0", "0")])),
+            lot(json!([pt("0", "0", "0"), pt("1 m", "0", "0")])),
             "Lot: a site needs at least three points, and this one has 2".to_owned(),
         ),
         (
             "site.create",
             lot(json!([
-                pt("p1", "0", "0", "0"),
-                pt("p2", "1 m", "0", "0"),
-                pt("p3", "2 m", "0", "5")
+                pt("0", "0", "0"),
+                pt("1 m", "0", "0"),
+                pt("2 m", "0", "5")
             ])),
             "Lot: the points all lie on one line, so they enclose no ground: add a point off it"
                 .to_owned(),
+        ),
+        (
+            "site.create",
+            with("cell", json!("1 m")),
+            "Lot: a site's cells are from 10000 mm to 300000 mm across".to_owned(),
+        ),
+        (
+            "site.create",
+            with("cell", json!("big")),
+            format!("Its cell size: {}.", typed("big")),
         ),
         (
             "site.create",
@@ -559,11 +799,33 @@ async fn every_site_command_refuses_what_it_cannot_do_by_name() {
         (
             "site.create",
             json!({ "element": "S-2", "name": "Lot", "thickness": "1000000", "points": [
-                pt("p1", "0", "0", "-19500000"), pt("p2", "1 m", "0", "0"), pt("p3", "0", "1 m", "0")] }),
+                pt("0", "0", "-19500000"), pt("1 m", "0", "0"), pt("0", "1 m", "0")] }),
             format!(
                 "Lot: the site's bottom, its thickness under its lowest point, is more than \
                  {ELEVATION_LIMIT} below the project's zero"
             ),
+        ),
+        // 10,001 points in the cell at the origin.
+        (
+            "site.create",
+            lot(Value::Array(crowd(10_001))),
+            "Lot: the cell from x 0 mm, y 0 mm would hold more than 10000 points: make the site \
+             with smaller cells"
+                .to_owned(),
+        ),
+        // A strip 163.85 km long in 10 m cells: 16,385 of them.
+        (
+            "site.create",
+            json!({ "element": "S-2", "name": "Lot", "cell": "10 m", "points": [
+                at(0, 0, 0), at(163_850_000, 0, 0), at(163_850_000, 5000, 0), at(0, 5000, 0)] }),
+            "Lot: the site's outline reaches 16385 cells, and the most is 16384: make the site \
+             with larger cells"
+                .to_owned(),
+        ),
+        (
+            "site.create",
+            json!({ "element": "s".repeat(47), "name": "Lot", "points": hill() }),
+            "Lot: a site's ID is at most 46 characters".to_owned(),
         ),
         (
             "site.create",
@@ -580,65 +842,123 @@ async fn every_site_command_refuses_what_it_cannot_do_by_name() {
             json!({ "element": "L-g", "points": hill() }),
             "That element already exists.".to_owned(),
         ),
+        // A block stands under the ID S-2's tile would take.
+        (
+            "site.create",
+            lot(hill()),
+            "That element already exists.".to_owned(),
+        ),
         // site.point
         (
             "site.point",
-            json!({ "point": "p6", "x": "0", "y": "0", "elevation": "0" }),
+            json!({ "x": "0", "y": "0", "elevation": "0" }),
             "This command needs a site.".to_owned(),
         ),
         (
             "site.point",
-            json!({ "element": "NOPE", "point": "p6", "x": "0", "y": "0", "elevation": "0" }),
+            json!({ "element": "NOPE", "x": "0", "y": "0", "elevation": "0" }),
             "There is no element NOPE.".to_owned(),
         ),
         (
             "site.point",
-            json!({ "element": "L-g", "point": "p6", "x": "0", "y": "0", "elevation": "0" }),
+            json!({ "element": "L-g", "x": "0", "y": "0", "elevation": "0" }),
             "Ground is not a site.".to_owned(),
         ),
         (
             "site.point",
-            json!({ "element": "S-1", "x": "0", "y": "0", "elevation": "0" }),
-            "This command needs a point's ID.".to_owned(),
+            json!({ "element": "S-1.t.0_0", "x": "0", "y": "0", "elevation": "0" }),
+            "S-1.t.0_0 is part of the site S-1: send the site's own ID.".to_owned(),
         ),
         (
             "site.point",
-            json!({ "element": "S-1", "point": "p6", "y": "0", "elevation": "0" }),
-            "This command needs point p6's x.".to_owned(),
+            json!({ "element": "S-1", "y": "0", "elevation": "0" }),
+            "This command needs x.".to_owned(),
         ),
         (
             "site.point",
-            json!({ "element": "S-1", "point": "p6", "x": "0", "y": "0", "elevation": "1 m" }),
-            "Site: points p1 and p6 stand at one place".to_owned(),
+            json!({ "element": "S-1", "x": "0", "y": "0" }),
+            "This command needs elevation.".to_owned(),
         ),
-        // Tri's corner p3 moved onto the line through the other two.
         (
             "site.point",
-            json!({ "element": "S-3", "point": "p3", "x": "2 m", "y": "0", "elevation": "0" }),
+            json!({ "element": "S-1", "x": "0", "y": "0", "elevation": "high" }),
+            format!("Its elevation: {}.", typed("high")),
+        ),
+        (
+            "site.point",
+            json!({ "element": "S-1", "x": "200000000", "y": "0", "elevation": "0" }),
+            "Site: the point at x 200000000 mm, y 0 mm is too far from the origin".to_owned(),
+        ),
+        (
+            "site.point",
+            json!({ "element": "S-1", "x": "1", "y": "1", "elevation": "0", "from_x": "2" }),
+            "This command needs from_y.".to_owned(),
+        ),
+        (
+            "site.point",
+            json!({ "element": "S-1", "x": "1", "y": "1", "elevation": "0",
+                    "from_x": "2", "from_y": "2" }),
+            "Site: the site has no point at x 2 mm, y 2 mm".to_owned(),
+        ),
+        // The hill's corner at 0, 0 moved onto its corner at 6 m, 0.
+        (
+            "site.point",
+            json!({ "element": "S-1", "x": "6 m", "y": "0", "elevation": "0",
+                    "from_x": "0", "from_y": "0" }),
+            "Site: two points stand at x 6000 mm, y 0 mm".to_owned(),
+        ),
+        // A point 1,100 m up over a site from 0: 1,101 contours at every metre.
+        (
+            "site.point",
+            json!({ "element": "S-1", "x": "1 m", "y": "1 m", "elevation": "1100 m" }),
+            format!(
+                "Site: that interval draws 1101 contours over the site's rise, and the most is \
+                 {MOST_CONTOURS}: choose a wider interval"
+            ),
+        ),
+        // Tri's corner at 0, 1 m moved onto the line through the other two.
+        (
+            "site.point",
+            json!({ "element": "S-3", "x": "2 m", "y": "0", "elevation": "0",
+                    "from_x": "0", "from_y": "1 m" }),
             "Tri: the points all lie on one line, so they enclose no ground: add a point off it"
+                .to_owned(),
+        ),
+        (
+            "site.point",
+            json!({ "element": "S-4", "x": "1", "y": "1", "elevation": "0" }),
+            "Full: the cell from x 0 mm, y 0 mm would hold more than 10000 points: make the site \
+             with smaller cells"
                 .to_owned(),
         ),
         // site.point.delete
         (
             "site.point.delete",
-            json!({ "element": "S-1" }),
-            "This command needs a point.".to_owned(),
+            json!({ "element": "S-1", "y": "0" }),
+            "This command needs x.".to_owned(),
         ),
         (
             "site.point.delete",
-            json!({ "element": "S-1", "point": "p9" }),
-            "Site has no point p9.".to_owned(),
+            json!({ "element": "S-1", "x": "1", "y": "1" }),
+            "Site: the site has no point at x 1 mm, y 1 mm".to_owned(),
         ),
         (
             "site.point.delete",
-            json!({ "element": "S-3", "point": "p1" }),
+            json!({ "element": "S-3", "x": "0", "y": "0" }),
             "Tri: a site needs at least three points, and this one has 2".to_owned(),
+        ),
+        (
+            "site.point.delete",
+            json!({ "element": "L-g", "x": "0", "y": "0" }),
+            "Ground is not a site.".to_owned(),
         ),
         // site.set
         (
             "site.set",
             json!({ "element": "S-1" }),
-            "This command needs a thickness, a material, an interval or a major count.".to_owned(),
+            "This command needs a name, a cell size, a thickness, a material, an interval or a \
+             major count."
+                .to_owned(),
         ),
         (
             "site.set",
@@ -660,6 +980,11 @@ async fn every_site_command_refuses_what_it_cannot_do_by_name() {
         ),
         (
             "site.set",
+            json!({ "element": "S-1", "cell": "1 m" }),
+            "Site: a site's cells are from 10000 mm to 300000 mm across".to_owned(),
+        ),
+        (
+            "site.set",
             json!({ "element": "S-1", "material": "granite" }),
             "There is no material granite.".to_owned(),
         ),
@@ -668,15 +993,33 @@ async fn every_site_command_refuses_what_it_cannot_do_by_name() {
             json!({ "element": "L-g", "major": 2 }),
             "Ground is not a site.".to_owned(),
         ),
+        // site.delete
+        (
+            "site.delete",
+            json!({}),
+            "This command needs a site.".to_owned(),
+        ),
+        (
+            "site.delete",
+            json!({ "element": "NOPE" }),
+            "There is no element NOPE.".to_owned(),
+        ),
+        (
+            "site.delete",
+            json!({ "element": "L-g" }),
+            "Ground is not a site.".to_owned(),
+        ),
     ];
     for (cmd, args, words) in refused {
         let before = stack.rows("piece").await;
+        let text = args.to_string();
+        let shown = &text[..text.len().min(200)];
         assert_eq!(
-            stack.edit(cmd, args.clone()).await.unwrap_err(),
+            stack.edit(cmd, args).await.unwrap_err(),
             words,
-            "{cmd} {args}"
+            "{cmd} {shown}"
         );
-        assert_eq!(stack.rows("piece").await, before, "{cmd} {args}");
+        assert_eq!(stack.rows("piece").await, before, "{cmd} {shown}");
     }
     for cmd in site::COMMANDS {
         let unread = stack.edit(cmd, json!({ "element": 5 })).await.unwrap_err();
@@ -688,13 +1031,13 @@ async fn every_site_command_refuses_what_it_cannot_do_by_name() {
 }
 
 /// The generic commands do not go behind a site: it is made by `site.create` alone, whatever the
-/// kind or recipe `element.create` or `element.set` is sent, its recipe is changed by the site
-/// commands alone, and it is tied to no level. It is renamed and deleted as any element, and a
-/// level's move leaves it where it stands.
+/// kind or recipe `element.create` or `element.set` is sent; none of its records is moved,
+/// changed or deleted by `element.*` or `modify.*`; and it is tied to no level. A level's move
+/// leaves it where it stands.
 #[tokio::test]
 async fn the_generic_commands_do_not_go_behind_a_site() {
     let stack = Stack::with_hill().await;
-    let record = stack.record("S-1").await;
+    let records = stored(&stack).await;
     let block = json!({ "owner": "construct", "schema": 1, "op": "block", "op_version": 1,
                         "args": { "width": 900, "depth": 900, "height": 900 } });
     let made = |kind: &str, recipe: &Value| {
@@ -702,8 +1045,15 @@ async fn the_generic_commands_do_not_go_behind_a_site() {
                 "placement": { "x": 0, "y": 0, "z": 0 }, "recipe": recipe })
     };
     let by_site_create = "A site is made with site.create, which checks it as a site.";
-    let site_recipe = serde_json::to_value(&record.recipe).unwrap();
-    for args in [made("site", &block), made("block", &site_recipe)] {
+    let recipe_of = |id: &str| serde_json::to_value(&records[id].recipe).unwrap();
+    for args in [
+        made("site", &block),
+        made("site.points", &block),
+        made("site.tile", &block),
+        made("block", &recipe_of("S-1")),
+        made("block", &recipe_of("S-1.p.0_0")),
+        made("block", &recipe_of("S-1.t.0_0")),
+    ] {
         assert_eq!(
             stack
                 .edit("element.create", args.clone())
@@ -714,18 +1064,59 @@ async fn the_generic_commands_do_not_go_behind_a_site() {
         );
     }
     assert!(!stack.exists("S-9").await);
-    let reset = json!({ "element": "S-1", "recipe": site_recipe });
-    assert_eq!(
-        stack.edit("element.set", reset).await.unwrap_err(),
-        "Site's points are changed with site.point and site.point.delete, and its thickness, \
-         material and contours with site.set, which check it as a site."
-    );
+    let site_words = "Site is a site: its points are changed with site.point and \
+                      site.point.delete, its name and settings with site.set, and it is deleted \
+                      with site.delete, which keep its ground in step.";
+    let part_words = "Site is part of a site, changed and deleted only with the site's own \
+                      commands, which keep its ground in step.";
+    let moved = |id: &str| json!({ "element": id, "placement": { "x": 1000, "y": 0, "z": 0 } });
+    for (cmd, args, words) in [
+        (
+            "element.set",
+            json!({ "element": "S-1", "name": "Lot" }),
+            site_words,
+        ),
+        (
+            "element.set",
+            json!({ "element": "S-1.t.0_0", "name": "Lot" }),
+            part_words,
+        ),
+        ("element.move", moved("S-1"), site_words),
+        ("element.move", moved("S-1.p.0_0"), part_words),
+        ("element.delete", json!({ "element": "S-1" }), site_words),
+        (
+            "element.delete",
+            json!({ "element": "S-1.t.0_0" }),
+            part_words,
+        ),
+        (
+            "element.delete",
+            json!({ "element": "S-1.p.0_0" }),
+            part_words,
+        ),
+        (
+            "modify.move",
+            json!({ "elements": ["S-1.t.0_0"], "by": ["1000", "0"] }),
+            part_words,
+        ),
+        (
+            "modify.copy",
+            json!({ "elements": ["S-1"], "by": ["1000", "0"] }),
+            site_words,
+        ),
+    ] {
+        assert_eq!(
+            stack.edit(cmd, args.clone()).await.unwrap_err(),
+            words,
+            "{cmd} {args}"
+        );
+    }
     // A block is made and changed as ever, but not turned into a site by its recipe.
     stack
         .edit("element.create", made("block", &block))
         .await
         .unwrap();
-    let turned = json!({ "element": "S-9", "recipe": site_recipe });
+    let turned = json!({ "element": "S-9", "recipe": recipe_of("S-1") });
     assert_eq!(
         stack.edit("element.set", turned).await.unwrap_err(),
         by_site_create
@@ -733,22 +1124,17 @@ async fn the_generic_commands_do_not_go_behind_a_site() {
     let tied = "Site stands at its points' elevations from the project's zero, so it is tied to \
                 no level.";
     for cmd in ["level.tie", "level.top"] {
-        let args = json!({ "element": "S-1", "level": "L-1" });
-        assert_eq!(stack.edit(cmd, args).await.unwrap_err(), tied, "{cmd}");
+        for id in ["S-1", "S-1.t.0_0"] {
+            let args = json!({ "element": id, "level": "L-1" });
+            assert_eq!(stack.edit(cmd, args).await.unwrap_err(), tied, "{cmd} {id}");
+        }
     }
-    assert_eq!(stack.record("S-1").await, record);
-    // Ground moved up 1 m: the site is not written, and its ground stays where its points are.
+    assert_eq!(stored(&stack).await, records);
+    // Ground moved up 1 m: no record of the site is written, and its ground stays where its
+    // points are.
     let up = json!({ "level": "L-g", "elevation": "1 m" });
     stack.edit("level.elevation", up).await.unwrap();
-    assert_eq!(stack.record("S-1").await, record);
-    let renamed = json!({ "element": "S-1", "name": "Lot" });
-    stack.edit("element.set", renamed).await.unwrap();
-    assert_eq!(stack.record("S-1").await.name, "Lot");
-    stack
-        .edit("element.delete", json!({ "element": "S-1" }))
-        .await
-        .unwrap();
-    assert!(!stack.exists("S-1").await);
+    assert_eq!(stored(&stack).await, records);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -758,20 +1144,26 @@ async fn the_generic_commands_do_not_go_behind_a_site() {
 async fn another_persons_claim_turns_a_change_back() {
     let stack = Stack::with_hill().await;
     let change = json!({ "element": "S-1", "major": 2 });
-    assert_eq!(
-        stack
-            .edit_as("ben", "site.set", change.clone())
-            .await
-            .unwrap_err(),
-        "anna is working on this."
-    );
+    let point = json!({ "element": "S-1", "x": "1 m", "y": "1 m", "elevation": "0" });
+    for (cmd, args) in [
+        ("site.set", change.clone()),
+        ("site.point", point),
+        ("site.delete", json!({ "element": "S-1" })),
+    ] {
+        assert_eq!(
+            stack.edit_as("ben", cmd, args).await.unwrap_err(),
+            "anna is working on this.",
+            "{cmd}"
+        );
+    }
     stack.later();
     stack.edit_as("ben", "site.set", change).await.unwrap();
     assert_eq!(stack.site("S-1").await.contour_rule().major_every(), 2);
 }
 
 /// Each site command holds the site it writes for the person who sent it, for as long as a claim
-/// lasts: the log's entry says so, for every page to show who is at work on what.
+/// lasts, and `site.delete` lets it go: the log's entry says so, for every page to show who is at
+/// work on what.
 #[tokio::test]
 async fn a_site_command_claims_the_site_it_writes() {
     let stack = Stack::new().await;
@@ -780,6 +1172,10 @@ async fn a_site_command_claims_the_site_it_writes() {
         let entry = stack.entry(seq).await;
         assert_eq!(entry.claims.len(), 1, "{cmd}");
         assert_eq!(entry.claims[0].piece, i("S-1"), "{cmd}");
+        if cmd == "site.delete" {
+            assert_eq!(entry.claims[0].claim, None);
+            continue;
+        }
         let claim = entry.claims[0].claim.clone().unwrap();
         assert_eq!(claim.person, i("anna"), "{cmd}");
         assert_eq!(claim.until_ms, entry.orderer_ms + CLAIM_MS, "{cmd}");
@@ -806,7 +1202,9 @@ async fn undone_and_redone(stack: &Stack, cmd: &str, args: Value) {
     assert_eq!(stack.rows("piece").await, after, "{cmd} redone");
 }
 
-/// Every command, in an order that gives each something to work on.
+/// Every command, in an order that gives each something to work on: the hill made, a point added
+/// on its edge, moved inside it and taken away, its settings and name changed, a point 120 m off
+/// adding tiles, its cells made 20 m (every record made again), and the site taken away.
 fn every_command() -> Vec<(&'static str, Value)> {
     vec![
         (
@@ -815,21 +1213,29 @@ fn every_command() -> Vec<(&'static str, Value)> {
         ),
         (
             "site.point",
-            json!({ "element": "S-1", "point": "p6", "x": "6 m", "y": "3 m", "elevation": "500" }),
+            json!({ "element": "S-1", "x": "6 m", "y": "3 m", "elevation": "500" }),
         ),
         (
             "site.point",
-            json!({ "element": "S-1", "point": "p6", "x": "5 m", "y": "1 m", "elevation": "750" }),
+            json!({ "element": "S-1", "x": "5 m", "y": "1 m", "elevation": "750",
+                    "from_x": "6 m", "from_y": "3 m" }),
         ),
         (
             "site.point.delete",
-            json!({ "element": "S-1", "point": "p6" }),
+            json!({ "element": "S-1", "x": "5 m", "y": "1 m" }),
         ),
         (
             "site.set",
             json!({ "element": "S-1", "thickness": "2 m", "material": "concrete-regular",
                     "interval": "500 mm", "major": 2 }),
         ),
+        ("site.set", json!({ "element": "S-1", "name": "Ground" })),
+        (
+            "site.point",
+            json!({ "element": "S-1", "x": "120 m", "y": "3 m", "elevation": "0" }),
+        ),
+        ("site.set", json!({ "element": "S-1", "cell": "20 m" })),
+        ("site.delete", json!({ "element": "S-1" })),
     ]
 }
 
@@ -846,15 +1252,24 @@ async fn every_site_command_is_undone_and_redone() {
     }
 }
 
-/// The regenerator builds a site with the builder it has: the stand-in builds none, and says so
-/// as it does for any operation it does not know; the kernel's site is the kernel suite's
-/// (construct-regen's `tests/kernel_suite`), run on the server's engine.
+/// The regenerator fills every tile of a site the commands make and change: the stand-in then
+/// refuses the operation, as it does any it does not know, and never with `BadSite`, which a tile
+/// it could not fill would give. The kernel's tile is the kernel suite's (construct-regen's
+/// `tests/kernel_suite`), run on the server's engine.
 #[tokio::test]
-async fn the_stand_in_builds_no_site_and_says_so() {
-    let stack = Stack::with_hill().await;
-    match stack.built("S-1").await.result {
-        BuiltResult::Failed { code, .. } => assert_eq!(code, "UnknownOperation"),
-        BuiltResult::Shape { .. } => panic!("the stand-in built a site"),
+async fn every_tile_is_filled_and_the_stand_in_builds_none() {
+    let stack = Stack::with_big().await;
+    let out = json!({ "element": "S-1", "x": "250 m", "y": "100 m", "elevation": "300" });
+    stack.edit("site.point", out).await.unwrap();
+    let tiles = stack.pieces("S-1.t.").await;
+    assert_eq!(tiles.len(), 20);
+    for id in tiles {
+        match stack.built(&id).await.result {
+            BuiltResult::Failed { code, message } => {
+                assert_eq!(code, "UnknownOperation", "{id}: {message}");
+            }
+            BuiltResult::Shape { .. } => panic!("the stand-in built a site"),
+        }
     }
     assert!(stack.regen.verify(&i("p")).await.is_ok());
 }
@@ -869,7 +1284,7 @@ async fn replaying_the_log_from_empty_gives_the_same_bytes() {
         ("edit.redo", json!({})),
         (
             "site.point.delete",
-            json!({ "element": "S-1", "point": "NOPE" }),
+            json!({ "element": "S-1", "x": "1", "y": "1" }),
         ),
     ]);
     for (cmd, args) in all {

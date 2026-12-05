@@ -1,16 +1,18 @@
-//! A site (`site`, job 14.16, CON-A17-F1-P1) as both builders read it: its filled recipe's
-//! ground, outline, bottom and material, in the steps of construct-params' length grid, checked
-//! for what a builder needs and nothing more.
+//! A site's tile (`site.tile`, job 14.16, CON-A17-F1-P1), the part of a site's ground in one cell
+//! of its grid, as both builders read it: its filled recipe's ground, outline, bottom and
+//! material, in the steps of construct-params' length grid, checked for what a builder needs and
+//! nothing more.
 //!
-//! What it reads: the recipe construct-site's `filled` writes, which the regenerator builds from
-//! ([`crate::sites`]): `faces`, each triangle of the ground as `[[x,y,z] x3]`, anticlockwise seen
-//! from above, each after the first sharing an edge with one before it; `outline`, the ground's
-//! edge, each corner `[x,y,z]`, anticlockwise; `bottom`, the flat bottom's elevation; and
-//! `material`, its material's ID. Every length is in grid steps, and every elevation is from the
-//! project's zero, the height its built row holds being 0. The contour lines it also holds (under
-//! `contours`) are for the plan; no builder reads them. The site's solid is bounded by its
+//! What it reads: the recipe construct-site's `fill` writes, which the regenerator builds from
+//! ([`crate::sites`]): `faces`, each triangle of the tile's ground as `[[x,y,z] x3]`,
+//! anticlockwise seen from above, each after the first sharing an edge with one before it;
+//! `outline`, the tile's ground edge, each corner `[x,y,z]`, anticlockwise; `bottom`, the flat
+//! bottom's elevation; and `material`, its material's ID. Every length is in grid steps, and every
+//! elevation is from the project's zero, the height its built row holds being 0. The contour
+//! lines it also holds (under `contours`) are for the plan, and what it was worked from (under
+//! `reads`) is the regenerator's; no builder reads them. The tile's solid is bounded by its
 //! triangles, its bottom (the outline flat at the bottom's elevation) and an upright side under
-//! each edge of the outline.
+//! each edge of the outline; tiles side by side meet along the cells' edges.
 //!
 //! What it promises: a recipe it reads has at least one face and an outline of at least three
 //! corners, every corner on the kernel's grid (within 2^40 - 1 steps of the origin), every face
@@ -25,8 +27,8 @@
 use construct_model::geometry::{GeometryError, Recipe};
 use serde_json::Value;
 
-/// A site's recipe operation (construct-site's `SITE_OP`).
-pub const OP: &str = "site";
+/// A site's tile's recipe operation (construct-site's `TILE_OP`).
+pub const OP: &str = "site.tile";
 /// The version of a site's recipe this module reads (construct-site's `OP_VERSION`).
 pub const OP_VERSION: u32 = 1;
 /// The owner of Spare Construct's own operations.
@@ -41,7 +43,7 @@ fn fault(code: &str, message: impl Into<String>) -> GeometryError {
     }
 }
 
-/// Whether `recipe` is a site's.
+/// Whether `recipe` is a site's tile.
 #[must_use]
 pub fn is_site(recipe: &Recipe) -> bool {
     recipe.owner == OWN && recipe.op == OP

@@ -89,6 +89,15 @@
 //! to is the same as building every room of the level would give: construct-api's
 //! `tests/replay_work.rs` holds each to its loop found among every wall after a run of edits.
 //!
+//! A site (job 14.16) has no shape but its tiles ([`crate::sites`]): its own record and the points
+//! of each of its cells are listed by kind and read, and each tile's `reads` row lists its site's
+//! record and every points record it was filled from. A command that changes a site writes many of
+//! its records in one entry, so its tiles are built again once that whole entry is in, never
+//! between two of its changes: once each, however many of the records it reads the entry changed,
+//! and not at all when the tile was built for its own change after the last of them ([`Later`]).
+//! One scan of the `reads` rows finds them for the whole entry, so making a site of thousands of
+//! cells scans once, not once a cell.
+//!
 //! The walls a wall's joints and a room's loop are found among are read from the kind index once
 //! for a pass and kept in step with every kind row the pass writes ([`Documents`]), so a build
 //! reads the walls near it and not every wall of the document; when a pass commits, they are kept
@@ -686,10 +695,21 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
         let to = head.min(through.saturating_add(BATCH));
         let entries = read_log(txn, &scope, through, to).await?;
         for entry in &entries {
+            let mut later = Later::default();
             for change in &entry.changes {
-                self.regenerate_with_readers(txn, project, &entry.target, change, built, walls)
-                    .await?;
+                self.regenerate_with_readers(
+                    txn,
+                    project,
+                    &entry.target,
+                    change,
+                    built,
+                    &mut later,
+                    walls,
+                )
+                .await?;
             }
+            self.tiles_again(txn, project, &entry.target, &later, built, walls)
+                .await?;
         }
         // The display index's marker moves with the cursor, in this transaction, when the index
         // was complete where the cursor stood: every built row this step wrote has its index rows.
@@ -700,8 +720,13 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
 
     /// Rebuilds the element a change names, and then what reads it: if it is a record with no
     /// shape (a type, the parameter table, a level), every element listed as reading it; if it has
-    /// a shape, the hosts it had and has, and the elements hosted on it. Each body built goes on
-    /// `built`.
+    /// a shape, the hosts it had and has, and the elements hosted on it. A site's record or a
+    /// cell's points go on `later`, their tiles built again once the whole entry is in
+    /// ([`Regenerator::tiles_again`]). Each body built goes on `built`.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the change, and the pass's bodies, site records and walls"
+    )]
     async fn regenerate_with_readers(
         &self,
         txn: &mut K::Txn,
@@ -709,6 +734,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
         document: &Id,
         change: &kit_ops::Change,
         built: &mut Vec<(Id, Id, Option<Id>)>,
+        later: &mut Later,
         walls: &mut Documents,
     ) -> Result<(), StoreError> {
         let (body, fed) = self
@@ -762,6 +788,10 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
                     )
                     .await;
             }
+            Some(Fed::Site(read)) => {
+                later.add(&read, built.len());
+                return Ok(());
+            }
             Some(Fed::Read(read)) => read,
         };
         // The rooms of every level a wall or room built again here stands on are found again
@@ -807,6 +837,47 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
         };
         self.rooms_around(txn, project, document, &read, &rooms, false, built, walls)
             .await
+    }
+
+    /// Builds again, once and in key order, every element whose `reads` row lists one of the site
+    /// records the entry changed (`later`): only a site's tiles read them, and a tile feeds
+    /// nothing. Not one built for its own change after the last of them, from the whole entry
+    /// already.
+    async fn tiles_again(
+        &self,
+        txn: &mut K::Txn,
+        project: &Id,
+        document: &Id,
+        later: &Later,
+        built: &mut Vec<(Id, Id, Option<Id>)>,
+        walls: &mut Documents,
+    ) -> Result<(), StoreError> {
+        if later.reads.is_empty() {
+            return Ok(());
+        }
+        let fresh: BTreeSet<&Id> = built
+            .get(later.mark..)
+            .unwrap_or_default()
+            .iter()
+            .filter(|(at, _, _)| at == document)
+            .map(|(_, element, _)| element)
+            .collect();
+        let mut again = Vec::new();
+        for (key, row) in txn.scan(&list::reads(project, document)).await? {
+            let Some(Place::Reads { element, .. }) = Place::parse(&key) else {
+                continue;
+            };
+            let reads: Reads = from_row(&row)?;
+            if !fresh.contains(&element) && reads.records.iter().any(|r| later.reads.contains(r)) {
+                again.push(element);
+            }
+        }
+        for element in again {
+            if let Some((body, _)) = self.again(txn, project, document, &element, walls).await? {
+                built.push((document.clone(), element, body));
+            }
+        }
+        Ok(())
     }
 
     /// Builds again, one step deep, in key order, every room other than `changed` that stands on
@@ -1098,14 +1169,19 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
                 spaces.push(level);
             }
             if !parameters::has_shape(&before) {
-                was_read = Some(before.id);
+                was_read = Some((crate::sites::is_part(&before), before.id));
             }
         }
         let Some(after) = after else {
             txn.delete(place.key()).await?;
             // Whatever read a record that is gone reads what stands in its place now.
-            if let Some(read) = was_read {
-                return Ok((None, Some(Fed::Read(read))));
+            if let Some((site, read)) = was_read {
+                let fed = if site {
+                    Fed::Site(read)
+                } else {
+                    Fed::Read(read)
+                };
+                return Ok((None, Some(fed)));
             }
             if let Some(host) = &old_host {
                 list_hosted(txn, project, document, host, element_id, false).await?;
@@ -1153,7 +1229,13 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
         }
         if !parameters::has_shape(&element) {
             txn.delete(place.key()).await?;
-            return Ok((None, Some(Fed::Read(element.id.clone()))));
+            let read = element.id.clone();
+            let fed = if crate::sites::is_part(&element) {
+                Fed::Site(read)
+            } else {
+                Fed::Read(read)
+            };
+            return Ok((None, Some(fed)));
         }
         let new_host = hosting::host_of(&element);
         if let Some(host) = &old_host
@@ -1177,6 +1259,13 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
         if let Ok(recipe) = &inputs.recipe {
             records.extend(rooms::walls_read(recipe));
             records.extend(crate::profiles::read(recipe));
+        }
+        // A site's tile reads its site and the points of the cells round it, filled or not.
+        if crate::sites::is_tile(&element.recipe) {
+            records.extend(crate::sites::read(
+                &element.recipe,
+                inputs.recipe.as_ref().ok(),
+            ));
         }
         // A railing on a stair reads the stair and the stair's levels.
         records.extend(
@@ -1368,6 +1457,9 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
 /// what is hosted on it.
 enum Fed {
     Read(Id),
+    /// A site's own record or the points of one of its cells: its tiles are built again once the
+    /// whole entry is in ([`Later`]).
+    Site(Id),
     Shape {
         /// The elements it was or is hosted on.
         hosts: Vec<Id>,
@@ -1388,6 +1480,26 @@ enum Fed {
         /// rooms of every level found at a height it stood or stands at are built again too.
         across: Across,
     },
+}
+
+/// The site records an entry changed (a site's own, a cell's points), whose tiles are built again
+/// once the whole entry is in: from it all, however the command ordered its changes, and once,
+/// however many of them a tile reads.
+#[derive(Default)]
+struct Later {
+    /// Their IDs.
+    reads: BTreeSet<String>,
+    /// How many bodies the pass had built when the last of them was changed: a tile built after
+    /// that for its own change was built from the whole entry already.
+    mark: usize,
+}
+
+impl Later {
+    /// Adds `read`, changed when the pass had built `mark` bodies.
+    fn add(&mut self, read: &Id, mark: usize) {
+        self.reads.insert(read.to_string());
+        self.mark = mark;
+    }
 }
 
 /// The levels a changed element's rooms are found again on: those it was and is on, and those

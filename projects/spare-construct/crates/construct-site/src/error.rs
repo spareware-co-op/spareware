@@ -2,7 +2,6 @@
 //! read, and words a person can act on ([`SiteError`]'s `Display`), which construct-api hands back
 //! beside the tool that asked.
 
-use kit_core::Id;
 use std::fmt;
 
 /// Why a site was refused.
@@ -12,40 +11,47 @@ pub enum SiteError {
     Malformed(String),
     /// A record that is not a site's.
     NotASite(String),
-    /// Two points share one ID.
-    IdTwice {
-        /// The ID.
-        id: Id,
-    },
     /// Two points stand at one place in plan.
     PointsMeet {
-        /// The earlier point.
-        first: Id,
-        /// The later point.
-        second: Id,
+        /// The place, as [`crate::points::place`] writes it.
+        at: String,
     },
     /// A point lies beyond the grid's reach in plan.
     PointFar {
-        /// The point.
-        point: Id,
+        /// The place, as [`crate::points::place`] writes it.
+        at: String,
     },
     /// A point's elevation is beyond [`crate::ELEVATION_LIMIT`] above or below the project's zero.
     ElevationFar {
-        /// The point.
-        point: Id,
+        /// The point's place, as [`crate::points::place`] writes it.
+        at: String,
+    },
+    /// No point of the site stands at a place a command names.
+    NoPoint {
+        /// The place, as [`crate::points::place`] writes it.
+        at: String,
     },
     /// Fewer than three points: no ground.
     TooFew {
         /// How many there are.
         count: usize,
     },
-    /// More than [`crate::MOST`] points.
-    TooMany {
-        /// How many there are.
-        count: usize,
-    },
     /// Every point lies on one line, so they enclose no ground.
     OnOneLine,
+    /// A cell would hold more than [`crate::MOST_IN_CELL`] points.
+    CellFull {
+        /// The cell's least corner, as [`crate::points::place`] writes it.
+        at: String,
+    },
+    /// The site's outline would reach more than [`crate::MOST_TILES`] cells.
+    TooManyTiles {
+        /// How many it would reach.
+        count: u64,
+    },
+    /// A cell size below [`crate::LEAST_CELL`] or above [`crate::MOST_CELL`].
+    CellSize,
+    /// A site's ID longer than [`crate::MOST_SITE_ID`] characters.
+    IdLong,
     /// A thickness that is not above zero, or more than [`crate::MOST_THICKNESS`].
     Thickness,
     /// A contour interval below [`crate::LEAST_INTERVAL`] or above [`crate::MOST_INTERVAL`].
@@ -60,8 +66,10 @@ pub enum SiteError {
     },
     /// The site's lowest point less its thickness is beyond the elevation limit.
     TooDeep,
-    /// The triangulation library refused the points: it does not, for points that pass the
-    /// checks above; kept so a refusal is a value, never a crash.
+    /// A tile asked of a cell the site's outline does not reach into.
+    NoGround,
+    /// The triangulation library refused the points, or a tile could not be cut: neither
+    /// happens for records a command wrote; kept so a refusal is a value, never a crash.
     Triangulation(String),
 }
 
@@ -70,28 +78,44 @@ impl fmt::Display for SiteError {
         match self {
             Self::Malformed(why) => write!(f, "the site's stored form does not read: {why}"),
             Self::NotASite(what) => write!(f, "{what}, not a site"),
-            Self::IdTwice { id } => write!(f, "two points share the ID {id}"),
-            Self::PointsMeet { first, second } => {
-                write!(f, "points {first} and {second} stand at one place")
-            }
-            Self::PointFar { point } => write!(f, "point {point} is too far from the origin"),
-            Self::ElevationFar { point } => write!(
+            Self::PointsMeet { at } => write!(f, "two points stand at {at}"),
+            Self::PointFar { at } => write!(f, "the point at {at} is too far from the origin"),
+            Self::ElevationFar { at } => write!(
                 f,
-                "point {point} is more than {} above or below the project's zero",
+                "the point at {at} is more than {} above or below the project's zero",
                 crate::ELEVATION_LIMIT
             ),
+            Self::NoPoint { at } => write!(f, "the site has no point at {at}"),
             Self::TooFew { count } => write!(
                 f,
                 "a site needs at least three points, and this one has {count}"
             ),
-            Self::TooMany { count } => write!(
-                f,
-                "a site holds at most {} points, and this one has {count}",
-                crate::MOST
-            ),
             Self::OnOneLine => write!(
                 f,
                 "the points all lie on one line, so they enclose no ground: add a point off it"
+            ),
+            Self::CellFull { at } => write!(
+                f,
+                "the cell from {at} would hold more than {} points: make the site with smaller \
+                 cells",
+                crate::MOST_IN_CELL
+            ),
+            Self::TooManyTiles { count } => write!(
+                f,
+                "the site's outline reaches {count} cells, and the most is {}: make the site with \
+                 larger cells",
+                crate::MOST_TILES
+            ),
+            Self::CellSize => write!(
+                f,
+                "a site's cells are from {} to {} across",
+                crate::LEAST_CELL,
+                crate::MOST_CELL
+            ),
+            Self::IdLong => write!(
+                f,
+                "a site's ID is at most {} characters",
+                crate::MOST_SITE_ID
             ),
             Self::Thickness => write!(
                 f,
@@ -121,6 +145,7 @@ impl fmt::Display for SiteError {
                  the project's zero",
                 crate::ELEVATION_LIMIT
             ),
+            Self::NoGround => write!(f, "the site's ground does not reach into that cell"),
             Self::Triangulation(why) => write!(f, "the points could not be joined up: {why}"),
         }
     }

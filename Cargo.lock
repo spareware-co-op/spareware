@@ -1049,7 +1049,7 @@ dependencies = [
  "construct-solver",
  "construct-types",
  "kit-core",
- "num-bigint",
+ "robust",
  "serde_json",
  "spade",
 ]

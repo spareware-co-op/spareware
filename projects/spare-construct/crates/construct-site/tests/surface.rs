@@ -228,20 +228,10 @@ fn the_outline_holds_every_hull_point() {
     assert_eq!(surface.faces().len(), 8);
 }
 
-/// Points of other names and order give the same surface: only places and elevations count.
+/// Points in another order give the same surface: only places and elevations count.
 #[test]
-fn names_do_not_count() {
-    let one = Points::new(vec![
-        pt("a", 0, 0, 0),
-        pt("b", 1000, 0, 5),
-        pt("c", 0, 1000, 9),
-    ])
-    .unwrap();
-    let two = Points::new(vec![
-        pt("z", 0, 1000, 9),
-        pt("y", 0, 0, 0),
-        pt("x", 1000, 0, 5),
-    ])
-    .unwrap();
+fn order_does_not_count() {
+    let one = Points::new(vec![pt(0, 0, 0), pt(1000, 0, 5), pt(0, 1000, 9)]).unwrap();
+    let two = Points::new(vec![pt(0, 1000, 9), pt(0, 0, 0), pt(1000, 0, 5)]).unwrap();
     assert_eq!(Surface::of(&one), Surface::of(&two));
 }
