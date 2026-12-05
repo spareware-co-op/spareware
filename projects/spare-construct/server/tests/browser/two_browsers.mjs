@@ -2694,11 +2694,19 @@ await anna.evaluate(() => {
 });
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
 await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+// Each point is clicked on the plan itself, so the click waits until nothing else is over it. For
+// 3.8 s after the floors section turns Anna's crossing boundary back, its notice is over the plan's
+// lower middle with a "Send a report" button that takes clicks. On a fast run the second wall's end
+// landed on that button, never reached the plan, and the wall was never drawn (#1530).
+const onThePlan = async (page, x, y) => {
+  const at = await onPlan(page, x, y);
+  const plan = page.locator('#pv-canvas');
+  const box = await plan.boundingBox();
+  await plan.click({ position: { x: at.x - box.x, y: at.y - box.y } });
+};
 for (const x of [7000, 11000]) {
-  const from = await onPlan(anna, x, 8700);
-  const to = await onPlan(anna, x, 10100);
-  await anna.mouse.click(from.x, from.y);
-  await anna.mouse.click(to.x, to.y);
+  await onThePlan(anna, x, 8700);
+  await onThePlan(anna, x, 10100);
 }
 await anna.keyboard.press('Escape');
 // Where each of Anna's walls stands on a page whose wait timed out. On her page: each wall.draw
@@ -4748,13 +4756,88 @@ const angInside = (page, id, whole) =>
     [id, angWall, whole],
   );
 
-// The door tool: the click is the middle of the door.
+// The door tool: the click is the middle of the door. The tool finds the wall on Anna's page, as her
+// page has built it from the server's filling (tools/architecture/opening.js, wallAt; wall.js,
+// onWall: a wall at an angle is the line of its filled recipe), and a click before that places
+// nothing: it says so in a notice. So her page, not only Ben's, holds the wall filled and built
+// before she clicks (issue #1551).
+const angBuilt = (id) => Boolean(window.spare.elements.get(id)?.fill?.recipe?.args?.layers && window.spare.elements.get(id).shape);
+await anna.waitForFunction(angBuilt, angWall);
+// Each hosted.place edit Anna's page makes from here, what the server said of it and the entry it
+// came back as, for a wait below that times out (as the Dimensions section follows her walls).
+await anna.evaluate(() => {
+  const places = new Map();
+  const sockets = [];
+  const hear = (event) => {
+    const message = JSON.parse(event.data);
+    const place = places.get(message.t === 'entry' ? message.entry.counter : message.counter);
+    if (!place || (message.t === 'entry' && message.entry.client !== window.spare.client)) return;
+    if (message.t === 'ack') place.ack = message.seq;
+    else if (message.t === 'rejected') place.refused = message.reason;
+    else if (message.t === 'entry') place.entry = message.entry.failed ? `#${message.entry.seq}, turned back: ${message.entry.failed}` : `#${message.entry.seq}`;
+  };
+  const send = WebSocket.prototype.send;
+  WebSocket.prototype.send = function (data) {
+    const message = JSON.parse(data);
+    if (message.t === 'op' && message.cmd === 'hosted.place') {
+      const place = places.get(message.counter) ?? { element: message.args.element, sent: 0 };
+      place.sent += 1;
+      places.set(message.counter, place);
+    }
+    if (!sockets.includes(this)) {
+      sockets.push(this);
+      this.addEventListener('message', hear);
+    }
+    return send.call(this, data);
+  };
+  window.angPlaces = {
+    places,
+    done: () => {
+      WebSocket.prototype.send = send;
+      for (const socket of sockets) socket.removeEventListener('message', hear);
+    },
+  };
+});
 await anna.click('#ribbon [data-act="dtool"][data-a="architecture:door"]');
 const angDoorClick = await onPlan(anna, ...angPoint(angLength * 0.15));
+// What is under the click, as her page has it when the click comes.
+const angUnder = await anna.evaluate(([x, y]) => {
+  const at = document.elementFromPoint(x, y);
+  const control = at?.closest('button,[data-act]');
+  if (at?.closest('#pv-canvas')) return 'the plan';
+  return control ? `${control.tagName.toLowerCase()}[data-act=${control.dataset.act}]` : at?.id || at?.tagName || 'nothing';
+}, [angDoorClick.x, angDoorClick.y]);
 await anna.mouse.click(angDoorClick.x, angDoorClick.y);
 const angDoorOn = (wall) =>
   [...window.spare.elements.values()].find((p) => p.el.recipe.op === 'door.single' && p.el.references?.[0]?.element === wall)?.el.id;
-await ben.waitForFunction(angDoorOn, angWall);
+// Where Anna's door stands when Ben's page does not hold it: her page's notice, each hosted.place
+// edit it made (one made while the page was not connected waits in window.spare.pending and never
+// reaches the socket) and what came of it, and the wall as her page holds it.
+const angDoorStanding = (wall) => {
+  const places = [...window.angPlaces.places.values()];
+  for (const edit of window.spare.pending) {
+    if (edit.cmd === 'hosted.place' && !places.some((place) => place.element === edit.args.element)) places.push({ element: edit.args.element, sent: 0 });
+  }
+  const words = places.map((place) => {
+    const parts = [place.sent === 0 ? 'not sent' : place.sent > 1 ? `sent ${place.sent} times` : 'sent'];
+    if (window.spare.pending.some((edit) => edit.args?.element === place.element)) parts.push('still pending on the page');
+    if (place.refused) parts.push(`turned back: ${place.refused}`);
+    else if (place.sent) parts.push(place.ack ? `acknowledged as #${place.ack}` : 'not acknowledged');
+    if (place.entry) parts.push(`its entry ${place.entry} came`);
+    else if (place.sent) parts.push('no entry came');
+    parts.push(window.spare.elements.has(place.element) ? 'held on the page' : 'not held on the page');
+    return `${place.element}: ${parts.join(', ')}`;
+  });
+  const piece = window.spare.elements.get(wall);
+  const held = piece ? `holds ${wall}, ${piece.fill?.recipe?.args?.layers ? 'filled with layers' : 'not filled with layers'}, ${piece.shape ? 'built' : 'not built'}` : `does not hold ${wall}`;
+  const made = places.length ? `made ${places.length === 1 ? 'one hosted.place edit' : `${places.length} hosted.place edits`}: ${words.join('; ')}` : 'made no hosted.place edit';
+  return `Anna's page says "${document.getElementById('toast-m')?.textContent ?? ''}", ${made}, and ${held}`;
+};
+await ben.waitForFunction(angDoorOn, angWall).catch(async (error) => {
+  const standing = await anna.evaluate(angDoorStanding, angWall).catch(() => 'where the door stands could not be read');
+  throw new Error(`FAILED: Ben's page holds no door in Anna's angled wall (${error.message.split('\n')[0]}). Under her click was ${angUnder}. ${standing}`);
+});
+await anna.evaluate(() => window.angPlaces.done());
 const angDoor = await ben.evaluate(angDoorOn, angWall);
 await anna.keyboard.press('Escape');
 const angDoorDrawn = (id) => document.querySelector(`g.element[data-id="${id}"] polygon.body`);
@@ -12581,9 +12664,20 @@ await la.context().close();
 // record: that older load, its shape built, is then dropped, not put over his move (core/shapes.js,
 // loadPiece: a load a later change has overtaken). What he holds is read once his page applies no
 // entry (`spare.applying`): every load of the wall has ended, built or dropped.
-const laBenListing = ben.waitForResponse((response) => response.url().includes('/models/arch-model/area?level=1&'), { timeout: 15000 });
+// He draws only once his page has the listing in hand, not just on its way in: a page that reads a
+// listing from before the log's head (regeneration behind it) asks the server for the log since
+// then (core/shapes.js, loadPieces; core/channel.js, watchSince), and the server sends again every
+// entry since then it has sent. Asked after the draw, that would bring the draw's entry a second
+// time, and his page, its first load of the wall held at its filling, would load the drawn wall
+// again: that load's filling, not his move's, would be the second let through, and his move's held
+// (issue #1522). A read is in `spare.asking` once his page has it, and by then it has asked.
+const laBenListed = await ben.evaluate(() => window.spare.asking.filter((a) => a.path.startsWith('arch-model/area?level=1&')).length);
 for (const page of [anna, ben]) await page.click('#browser [data-act="view"][data-a="l1"]');
-await laBenListing;
+await ben.waitForFunction(
+  (n) => window.spare.asking.filter((a) => a.path.startsWith('arch-model/area?level=1&')).length > n,
+  laBenListed,
+  { timeout: 15000 },
+);
 const laBenFill = await laHold(ben, '**/models/arch-model/filled/LA-W');
 try {
   await ben.evaluate(() =>
