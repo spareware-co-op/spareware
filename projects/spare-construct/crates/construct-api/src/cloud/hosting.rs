@@ -34,7 +34,7 @@ use construct_model::geometry::{Edition, FaceName, Hosted, Recipe};
 use construct_model::keys::Place as ModelPlace;
 use construct_model::rows::Model;
 use construct_params::{Definition, Holder, Kind, Length, Units, Value};
-use construct_regen::hosting::{self, Hosting};
+use construct_regen::hosting::{self, Hosting, point};
 use construct_regen::kernel;
 use construct_regen::levels;
 use construct_regen::parameters::{self as records, At, CATEGORY_KEY};
@@ -134,11 +134,12 @@ pub(crate) struct Host {
     pub(crate) edition: Edition,
 }
 
-/// How a host's side is named to [`host_for`]: by the face's persistent name, or by its role.
+/// How a host's face is named to [`host_for`], [`point_for`] and [`seat_for`]: by the face's
+/// persistent name, or by its role.
 pub(crate) enum Which<'a> {
-    /// The persistent name of one of the host's sides.
+    /// The persistent name of one of the host's faces.
     Name(&'a str),
-    /// A side's role: `exterior` or `interior`.
+    /// A face's role: a wall side's `exterior` or `interior`; a floor's `top` or `bottom`.
     Role(&'a str),
 }
 
@@ -282,6 +283,50 @@ pub(crate) async fn point_for<T: Txn>(
             "There is no element {host} in this model to hold it."
         )));
     };
+    built_at(txn, project, document, record, Which::Name(face)).await
+}
+
+/// The host `host` a family hosted on `wants` is put at a point on (piece A148), and the face such
+/// a family sits on there: in this document, a kind of host a family is put at a point on
+/// (construct-regen's `hosting::point`), built, and the face the one that kind seats such a family
+/// on (a floor waste on a floor's top, a downlight on a floor's or a ceiling's underside). `what`
+/// is the family and how it sits, for a refusal (`Floor waste sits on a floor`). The inner error
+/// is the refusal, in words.
+pub(crate) async fn seat_for<T: Txn>(
+    txn: &mut T,
+    project: &Id,
+    document: &Id,
+    (host, wants): (&Id, construct_families::Hosting),
+    what: &str,
+) -> Result<Result<Host, String>, StoreError> {
+    let Some((_, record)) = records::read_element(txn, project, document, host).await? else {
+        return Ok(Err(format!(
+            "There is no element {host} in this model: {what}."
+        )));
+    };
+    let Some(kind) = point::point_host(&record.recipe) else {
+        return Ok(Err(format!(
+            "{} is not {}: {what}.",
+            record.name,
+            point::every_kind()
+        )));
+    };
+    let sits = match kind.face(&record.name, &record.recipe, wants) {
+        Ok(sits) => sits,
+        Err(why) => return Ok(Err(format!("{why}."))),
+    };
+    built_at(txn, project, document, record, Which::Role(sits.role)).await
+}
+
+/// `record` as the host of an element at a point: built, and `face` one of its own faces. The
+/// inner error is the refusal, in words.
+async fn built_at<T: Txn>(
+    txn: &mut T,
+    project: &Id,
+    document: &Id,
+    record: Element,
+    face: Which<'_>,
+) -> Result<Result<Host, String>, StoreError> {
     let recipe = match levels::recipe_at(txn, project, document, &record, At::Now).await? {
         Ok(recipe) => recipe,
         Err(e) => {
@@ -298,11 +343,21 @@ pub(crate) async fn point_for<T: Txn>(
         Ok(names) => names,
         Err(e) => return Ok(Err(format!("{}: {}", record.name, e.message))),
     };
-    let Some(face) = names.into_iter().find(|n| n.name == face) else {
-        return Ok(Err(format!(
-            "{} has no face {face}: what stood on it has lost its place.",
-            record.name
-        )));
+    let found = match face {
+        Which::Name(name) => names.into_iter().find(|n| n.name == name).ok_or_else(|| {
+            format!(
+                "{} has no face {name}: what stood on it has lost its place.",
+                record.name
+            )
+        }),
+        Which::Role(role) => names
+            .into_iter()
+            .find(|n| n.role == role)
+            .ok_or_else(|| format!("{} has no {role} face.", record.name)),
+    };
+    let face = match found {
+        Ok(face) => face,
+        Err(why) => return Ok(Err(why)),
     };
     Ok(Ok(Host {
         record,

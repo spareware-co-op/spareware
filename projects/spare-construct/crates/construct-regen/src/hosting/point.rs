@@ -120,7 +120,8 @@ pub fn kinds() -> impl Iterator<Item = &'static str> {
 }
 
 /// Every kind of host a family is put at a point on, for a refusal: `a floor or a ceiling`.
-fn every_kind() -> String {
+#[must_use]
+pub fn every_kind() -> String {
     HOSTS
         .iter()
         .map(|kind| kind.noun())

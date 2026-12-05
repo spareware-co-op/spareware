@@ -1,13 +1,18 @@
-//! A family at a point on a floor, through the edit log on the test store (piece A146's review): a
-//! floor opening, a shaft or a move that would meet a family's void is refused in words where it is
+//! Families at a point on floors and ceilings, through the edit log on the test store (pieces A146
+//! and A148, job 14.17). A floor waste is put at any point of the model on a floor's top
+//! (`family.place`), moved on it and onto another floor (`family.move`), turned to any angle
+//! (`family.turn`), retyped and given its own values, each undone and redone; a recessed light
+//! hangs from the underside of a floor and of a ceiling; every refusal is in words. A floor
+//! opening, a shaft or a move that would meet a family's void is refused in words where it is
 //! made, never as a floor that fails to build; a floor turned under a family, or the family moved
 //! past the floor's edge, is checked before it is kept; the generic commands name the command that
 //! moves one; and a floor's quantities in a schedule are net of the voids of the families on it,
 //! each layer less what the voids take from it.
 //!
-//! Putting a family at a point is the next piece's command (`family.place` on floors and ceilings),
-//! so the family and its copy are written here as that command will write them. The builder is the
-//! stand-in; the fit each command asks is the kernel builder's own rules, asked without an engine.
+//! The builder is the stand-in, which cuts nothing; what the kernel's builder cuts on the same
+//! records is measured in construct-regen's kernel suite and the server's `tests/kernel.rs`. The
+//! fit each command asks is the builder's own rules, asked without an engine, so what is refused
+//! here is refused on both.
 
 // The crate denies these outside tests (Cargo.toml); clippy.toml's allow-*-in-tests settings don't
 // reach helpers outside `#[test]` functions, and a broken helper must stop the test loudly.
@@ -16,21 +21,19 @@
     clippy::panic,
     clippy::arithmetic_side_effects,
     clippy::indexing_slicing,
+    clippy::too_many_lines,
     reason = "test code; the rules are for the crate's own code"
 )]
 
 use construct_api::cloud::schedules::{ScheduleTable, read_table};
-use construct_api::cloud::{Access, ProjectCommands};
+use construct_api::cloud::{Access, ProjectCommands, openings, walls};
 use construct_categories::FLOORS;
-use construct_families::Key;
-use construct_model::element::{Element, Placement};
+use construct_model::element::Element;
 use construct_model::geometry::Geometry;
 use construct_model::keys::Place;
 use construct_model::rows::{BuiltElement, BuiltResult, Project, Team};
 use construct_params::{Area, Length, Value as Quantity, Volume};
-use construct_regen::families;
-use construct_regen::hosting;
-use construct_regen::parameters::{self as records, At};
+use construct_regen::parameters as records;
 use construct_regen::regenerator::Regenerator;
 use construct_regen::stand_in::Boxes;
 use kit_core::Id;
@@ -47,10 +50,13 @@ const DOCUMENT: &str = "doc";
 const CLAIM_MS: u64 = 30_000;
 const CONCRETE: &str = "floor-concrete-200";
 const SCREED: &str = "floor-concrete-150-screed-50";
+const PLASTER: &str = "ceiling-plaster-13";
 /// The example floor waste's recipe (construct-families' `recipes`).
 const WASTE: &str = include_str!("../../construct-families/recipes/floor-waste.json");
 /// Its ID.
 const WASTE_ID: &str = "01KAXF3M1Y0F100RWASTE00004";
+/// The floor waste made a recessed light ([`light_text`]).
+const LIGHT: &str = "office.downlight";
 
 fn i(text: &str) -> Id {
     Id::parse(text).unwrap()
@@ -160,27 +166,6 @@ impl Stack {
             .map(|(_, record)| record)
     }
 
-    /// Writes `record` into the document as it is, by no command.
-    async fn put(&self, record: &Element) {
-        let bytes = to_row(record).unwrap();
-        let hash = kit_ops::sha256_hex(&bytes);
-        let mut txn = self.store.begin().await.unwrap();
-        let place = kit_store::Place::Record {
-            project: i("p"),
-            hash: i(&hash),
-        };
-        txn.put(place.key(), bytes).await.unwrap();
-        let pointer = kit_store::Place::Piece {
-            project: i("p"),
-            document: i(DOCUMENT),
-            piece: record.id.clone(),
-        };
-        txn.put(pointer.key(), to_row(&hash.as_str()).unwrap())
-            .await
-            .unwrap();
-        txn.commit().await.unwrap();
-    }
-
     async fn built(&self, id: &str) -> BuiltElement {
         self.regen.catch_up(&i("p")).await.unwrap();
         let place = Place::Built {
@@ -201,6 +186,14 @@ impl Stack {
             BuiltResult::Shape { .. } => Ok(()),
             BuiltResult::Failed { code, message } => Err(format!("{code}: {message}")),
         }
+    }
+
+    /// `cmd` refused in `words`, and FW-1 as it was.
+    async fn refuses(&self, cmd: &str, args: Value, words: &str) {
+        let before = self.record("FW-1").await;
+        let refused = self.edit(cmd, args.clone()).await.unwrap_err();
+        assert_eq!(refused, words, "{cmd} {args}");
+        assert_eq!(self.record("FW-1").await, before, "{cmd} {args} wrote");
     }
 
     async fn table(&self, id: &str) -> ScheduleTable {
@@ -227,9 +220,8 @@ fn rect(x0: i64, y0: i64, x1: i64, y1: i64) -> Value {
     ])
 }
 
-/// Ground at 0, First at 3 m, Second at 6 m; a floor F-1 of type `ty` on First, 8 m by 6 m; the
-/// floor waste loaded, and a 100 mm one, P-1, at (2000, 3000) on F-1's top face, cut `depth`
-/// millimetres into it, written by no command (`family.place` on a floor is the next piece).
+/// Ground at 0, First at 3 m, Second at 6 m; a floor F-1 of type `ty` on First, 8 m by 6 m; and a
+/// 100 mm floor waste, P-1, put at (2000, 3000) on F-1's top face, cut `depth` millimetres into it.
 async fn a_waste_in_a_floor(ty: &str, depth: i64) -> Stack {
     let stack = Stack::new().await;
     for (id, name, elevation) in [
@@ -250,37 +242,76 @@ async fn a_waste_in_a_floor(ty: &str, depth: i64) -> Stack {
         .edit("family.load", json!({ "recipe": WASTE }))
         .await
         .unwrap();
-    let waste = families::read_record(&stack.record(WASTE_ID).await.unwrap()).unwrap();
-    let floor = stack.record("F-1").await.unwrap();
-    let mut snapshot = stack.store.snapshot().await.unwrap();
-    let filled = records::recipe_at(&mut snapshot, &i("p"), &i(DOCUMENT), &floor, At::Now)
-        .await
-        .unwrap()
-        .unwrap();
-    let top = construct_regen::face_names(&Boxes.edition(), &filled)
-        .unwrap()
-        .into_iter()
-        .find(|n| n.role == "top")
-        .unwrap();
-    let ty_key = Key::parse("w100").unwrap();
-    let recipe = families::with_value(
-        &families::of_family(&families::recipe(&waste.content, &ty_key), &waste),
-        &Key::parse("cut_depth").unwrap(),
-        &format!("length:q0:{}", depth * 6400),
-    );
-    let mut family = Element {
-        id: i("P-1"),
-        document: i(DOCUMENT),
-        kind: "family".to_owned(),
-        name: "P-1".to_owned(),
-        level: 0,
-        placement: Placement { x: 0, y: 0, z: 0 },
-        recipe,
-        props: BTreeMap::new(),
-        references: Vec::new(),
-    };
-    hosting::write_at_point(&mut family, &i("F-1"), &top, mm(2000), mm(3000));
-    stack.put(&family).await;
+    let mut args = place("P-1", "F-1", "2000 mm", "3000 mm");
+    args["values"] = json!({ "cut_depth": format!("{depth} mm") });
+    stack.edit("family.place", args).await.unwrap();
+    stack
+}
+
+/// `family.place`'s arguments for a 100 mm floor waste `id` on `host` at (`x`, `y`).
+fn place(id: &str, host: &str, x: &str, y: &str) -> Value {
+    json!({ "element": id, "family": WASTE_ID, "type": "w100", "host": host, "x": x, "y": y })
+}
+
+/// The floor waste's recipe made a recessed light: hosted on a ceiling, its void the same square
+/// from the underside it hangs from up `cut_depth` into its host.
+fn light_text() -> String {
+    let mut recipe: Value = serde_json::from_str(WASTE).unwrap();
+    recipe["id"] = json!(LIGHT);
+    recipe["name"] = json!("Downlight");
+    recipe["hosting"] = json!({ "host": "ceiling" });
+    recipe["voids"][0]["start"] = json!("0 mm");
+    recipe["voids"][0]["end"] = json!("cut_depth");
+    for parameter in recipe["parameters"].as_array_mut().unwrap() {
+        let id = parameter["definition"]["id"]
+            .as_str()
+            .unwrap()
+            .replace(WASTE_ID, LIGHT);
+        parameter["definition"]["id"] = json!(id);
+    }
+    recipe.to_string()
+}
+
+/// Ground at 0, First at 3 m, Second at 6 m; concrete floors (200 mm) F-1 on First and F-2 on
+/// Second, each 8 m by 6 m; a wall W-1 on First; a plasterboard ceiling C-1 (13 mm) 2.7 m over
+/// Ground, 8 m by 6 m; the floor waste and the downlight loaded.
+async fn a_storey() -> Stack {
+    let stack = Stack::new().await;
+    for (id, name, elevation) in [
+        ("L-g", "Ground", "0"),
+        ("L-1", "First", "3 m"),
+        ("L-2", "Second", "6 m"),
+    ] {
+        let args = json!({ "level": id, "name": name, "elevation": elevation });
+        stack.edit("level.create", args).await.unwrap();
+    }
+    stack.edit("floor.defaults", json!({})).await.unwrap();
+    for (id, level) in [("F-1", "L-1"), ("F-2", "L-2")] {
+        let boundary = json!({ "outer": [at("r0", 0, 0), at("r1", 8000, 0), at("r2", 8000, 6000),
+                                         at("r3", 0, 6000)] });
+        let floor = json!({ "element": id, "type": CONCRETE, "level": level,
+                            "boundary": boundary });
+        stack.edit("floor.create", floor).await.unwrap();
+    }
+    let partition = walls::default_type_args().unwrap().remove(0);
+    let ty = partition["type"].clone();
+    stack.edit("wall.type.create", partition).await.unwrap();
+    let draw = json!({ "element": "W-1", "type": ty, "start": ["1000 mm", "2000 mm"],
+                       "end": ["5000 mm", "2000 mm"], "level": "L-1", "height": "2700 mm" });
+    stack.edit("wall.draw", draw).await.unwrap();
+    stack.edit("ceiling.defaults", json!({})).await.unwrap();
+    let corner = |x: i64, y: i64| json!({ "at": [format!("{x} mm"), format!("{y} mm")] });
+    let outline = json!({ "outer": [corner(0, 0), corner(8000, 0), corner(8000, 6000),
+                                    corner(0, 6000)] });
+    let ceiling = json!({ "element": "C-1", "type": PLASTER, "level": "L-g",
+                          "offset": "2700 mm", "boundary": outline });
+    stack.edit("ceiling.create", ceiling).await.unwrap();
+    for recipe in [WASTE.to_owned(), light_text()] {
+        stack
+            .edit("family.load", json!({ "recipe": recipe }))
+            .await
+            .unwrap();
+    }
     stack
 }
 
@@ -367,7 +398,8 @@ async fn the_generic_commands_name_the_one_that_moves_a_family_at_a_point() {
     ] {
         assert_eq!(
             stack.edit(cmd, args).await.unwrap_err(),
-            "P-1 is a placed family at a point on its host: move it with modify.move.",
+            "P-1 is a placed family: move it to another point, or onto another floor or \
+             ceiling, with family.move.",
             "{cmd}"
         );
     }
@@ -438,4 +470,386 @@ async fn a_floor_schedule_is_net_of_a_familys_voids() {
     }
     assert_ne!(net["floor.layer-2.mass"], whole["floor.layer-2.mass"]);
     assert!(net["floor.layer-2.mass"].is_some());
+}
+
+/// A floor waste is put at a point on a floor's top: its record names the floor's top face, holds
+/// its point in the floor's frame and its turn, has its family's category and its floor's level,
+/// and sits at that point of the model. A point need not be whole millimetres, nor a turn a
+/// quarter turn. It is moved on its floor (a coordinate alone keeps the other) and onto the floor
+/// above at the same point of the model (in that floor's frame, on its level), turned, retyped and
+/// given its own depth, each undone and redone to the same record; deleted and put back.
+#[tokio::test]
+async fn a_floor_waste_is_put_on_a_floor_moved_turned_and_deleted_with_undo() {
+    let stack = a_storey().await;
+    let mut args = place("FW-1", "F-1", "2 m", "3 m");
+    args["turn"] = json!("30");
+    stack.edit("family.place", args).await.unwrap();
+    let placed = stack.record("FW-1").await.unwrap();
+    assert_eq!(placed.kind, "family");
+    assert_eq!(placed.props["@host.x"], "length:q0:12800000");
+    assert_eq!(placed.props["@host.y"], "length:q0:19200000");
+    assert_eq!(placed.props["@place.turn"], "angle:270000000");
+    assert_eq!(placed.references.len(), 1);
+    assert_eq!(placed.references[0].element.as_str(), "F-1");
+    assert_eq!(placed.references[0].signature.as_deref(), Some("top"));
+    assert_eq!(
+        [placed.placement.x, placed.placement.y, placed.placement.z],
+        [2000, 3000, 0]
+    );
+    let tie = construct_levels::base_of(&placed).unwrap().unwrap();
+    assert_eq!(tie.level, i("L-1"));
+    stack.builds("F-1").await.unwrap();
+    stack.builds("FW-1").await.unwrap();
+
+    // Moved on its floor, a quarter of a millimetre past 2.5 m: x alone keeps y; where it already
+    // is, refused.
+    stack
+        .edit("family.move", json!({ "element": "FW-1", "x": "2500.25 mm" }))
+        .await
+        .unwrap();
+    let moved = stack.record("FW-1").await.unwrap();
+    assert_eq!(moved.props["@host.x"], "length:q0:16001600");
+    assert_eq!(moved.props["@host.y"], "length:q0:19200000");
+    assert_eq!([moved.placement.x, moved.placement.y], [2500, 3000]);
+    stack
+        .refuses(
+            "family.move",
+            json!({ "element": "FW-1", "x": "2500.25 mm" }),
+            "FW-1 is already there.",
+        )
+        .await;
+    stack
+        .edit("family.move", json!({ "element": "FW-1", "y": "3500 mm" }))
+        .await
+        .unwrap();
+    let moved = stack.record("FW-1").await.unwrap();
+    assert_eq!(moved.props["@host.x"], "length:q0:16001600");
+    assert_eq!(moved.props["@host.y"], "length:q0:22400000");
+
+    // Onto the floor above, moved a metre out of line, at the same point of the model: in that
+    // floor's frame, on its level.
+    let shift = json!({ "elements": ["F-2"], "by": ["-1000 mm", "0"] });
+    stack.edit("modify.move", shift).await.unwrap();
+    assert_eq!(stack.record("F-2").await.unwrap().placement.x, -1000);
+    stack
+        .edit("family.move", json!({ "element": "FW-1", "host": "F-2" }))
+        .await
+        .unwrap();
+    let above = stack.record("FW-1").await.unwrap();
+    assert_eq!(above.references.len(), 1);
+    assert_eq!(above.references[0].element.as_str(), "F-2");
+    assert_eq!(above.references[0].signature.as_deref(), Some("top"));
+    assert_eq!(above.props["@host.x"], "length:q0:22401600");
+    assert_eq!(above.props["@host.y"], "length:q0:22400000");
+    assert_eq!([above.placement.x, above.placement.y], [2500, 3500]);
+    let tie = construct_levels::base_of(&above).unwrap().unwrap();
+    assert_eq!(tie.level, i("L-2"));
+    stack.builds("F-2").await.unwrap();
+    // And back, the point given in the model.
+    stack
+        .edit(
+            "family.move",
+            json!({ "element": "FW-1", "host": "F-1", "x": "3 m" }),
+        )
+        .await
+        .unwrap();
+    let back = stack.record("FW-1").await.unwrap();
+    assert_eq!(back.references[0].element.as_str(), "F-1");
+    assert_eq!(back.props["@host.x"], "length:q0:19200000");
+    assert_eq!(back.props["@host.y"], "length:q0:22400000");
+    stack
+        .edit("family.move", json!({ "element": "FW-1", "host": "F-2" }))
+        .await
+        .unwrap();
+
+    // Turned to any angle; a turn it has, or the same less a whole turn, is refused.
+    stack
+        .edit("family.turn", json!({ "element": "FW-1", "turn": "200" }))
+        .await
+        .unwrap();
+    assert_eq!(
+        stack.record("FW-1").await.unwrap().props["@place.turn"],
+        "angle:1800000000"
+    );
+    stack.builds("FW-1").await.unwrap();
+    for turn in ["200", "-160"] {
+        stack
+            .refuses(
+                "family.turn",
+                json!({ "element": "FW-1", "turn": turn }),
+                "FW-1 already faces that way.",
+            )
+            .await;
+    }
+
+    // Retyped, and given its own depth.
+    stack
+        .edit(
+            "family.retype",
+            json!({ "element": "FW-1", "type": "w150" }),
+        )
+        .await
+        .unwrap();
+    stack
+        .edit(
+            "family.set",
+            json!({ "element": "FW-1", "values": { "cut_depth": "50 mm" } }),
+        )
+        .await
+        .unwrap();
+    let last = stack.record("FW-1").await.unwrap();
+    assert_eq!(last.recipe.args["type"], "w150");
+
+    // Undo steps back through every change to the placing, and redo forward again.
+    for _ in 0..9 {
+        stack.edit("edit.undo", json!({})).await.unwrap();
+    }
+    assert_eq!(stack.record("FW-1").await.unwrap(), placed);
+    for _ in 0..9 {
+        stack.edit("edit.redo", json!({})).await.unwrap();
+    }
+    assert_eq!(stack.record("FW-1").await.unwrap(), last);
+
+    // Deleted, and put back.
+    stack
+        .edit("family.delete", json!({ "element": "FW-1" }))
+        .await
+        .unwrap();
+    assert!(stack.record("FW-1").await.is_none());
+    stack.edit("edit.undo", json!({})).await.unwrap();
+    assert_eq!(stack.record("FW-1").await.unwrap(), last);
+}
+
+/// A recessed light hangs from the underside of a floor (the floor's whole thickness under its
+/// top) and of a ceiling, naming that face; it moves from the one to the other at the same point.
+#[tokio::test]
+async fn a_recessed_light_hangs_from_the_underside_of_a_floor_or_a_ceiling() {
+    let stack = a_storey().await;
+    let args = json!({ "element": "DL-1", "family": LIGHT, "type": "w100", "host": "F-1",
+                       "x": "1 m", "y": "1 m" });
+    stack.edit("family.place", args).await.unwrap();
+    let light = stack.record("DL-1").await.unwrap();
+    assert_eq!(light.references[0].element.as_str(), "F-1");
+    assert_eq!(light.references[0].signature.as_deref(), Some("bottom"));
+    assert_eq!(
+        [light.placement.x, light.placement.y, light.placement.z],
+        [1000, 1000, -200]
+    );
+    stack
+        .edit("family.move", json!({ "element": "DL-1", "host": "C-1" }))
+        .await
+        .unwrap();
+    let light = stack.record("DL-1").await.unwrap();
+    assert_eq!(light.references[0].element.as_str(), "C-1");
+    assert_eq!(light.references[0].signature.as_deref(), Some("bottom"));
+    assert_eq!(
+        [light.placement.x, light.placement.y, light.placement.z],
+        [1000, 1000, -13]
+    );
+    let tie = construct_levels::base_of(&light).unwrap().unwrap();
+    assert_eq!(tie.level, i("L-g"));
+    stack.builds("C-1").await.unwrap();
+    stack.builds("DL-1").await.unwrap();
+}
+
+/// Every refusal of putting a family on a floor or a ceiling, and of changing one there, in words;
+/// nothing is written by one.
+#[tokio::test]
+async fn a_family_on_a_floor_is_refused_in_words() {
+    let stack = a_storey().await;
+    let mut cases: Vec<(Value, String)> = Vec::new();
+    let mut no_host = place("FW-1", "F-1", "1 m", "1 m");
+    no_host.as_object_mut().unwrap().remove("host");
+    cases.push((
+        no_host,
+        "Floor waste sits on a floor: which one? Name it as its host.".to_owned(),
+    ));
+    let mut no_point = place("FW-1", "F-1", "1 m", "1 m");
+    no_point.as_object_mut().unwrap().remove("y");
+    cases.push((
+        no_point,
+        "Floor waste needs the point it is put at: x and y.".to_owned(),
+    ));
+    for (key, value) in [
+        ("side", "exterior"),
+        ("along", "1 m"),
+        ("up", "1 m"),
+        ("level", "L-1"),
+    ] {
+        let mut wrong = place("FW-1", "F-1", "1 m", "1 m");
+        wrong[key] = json!(value);
+        cases.push((
+            wrong,
+            "Floor waste sits on a floor: it takes the one it is on (host), a point (x and y) \
+             and a turn, not a side, a position along a wall, a height or a level."
+                .to_owned(),
+        ));
+    }
+    cases.push((
+        place("FW-1", "F-9", "1 m", "1 m"),
+        "There is no element F-9 in this model: Floor waste sits on a floor.".to_owned(),
+    ));
+    cases.push((
+        place("FW-1", "W-1", "1 m", "1 m"),
+        "W-1 is not a floor or a ceiling: Floor waste sits on a floor.".to_owned(),
+    ));
+    cases.push((
+        place("FW-1", "C-1", "1 m", "1 m"),
+        "C-1 is a ceiling: a family hosted on a floor sits on the top of a floor.".to_owned(),
+    ));
+    let mut odd = place("FW-1", "F-1", "1 m", "1 m");
+    odd["turn"] = json!("north");
+    let words = stack
+        .edit("family.place", odd.clone())
+        .await
+        .unwrap_err();
+    cases.push((odd, words));
+    // Its void would cross the floor's edge: the builder's words, naming it.
+    let edge = stack
+        .edit("family.place", place("FW-1", "F-1", "0", "1 m"))
+        .await
+        .unwrap_err();
+    assert!(edge.starts_with("family FW-1: "), "{edge}");
+    for (args, words) in cases {
+        stack.refuses("family.place", args, &words).await;
+    }
+
+    // Placed, then each change it is refused.
+    stack
+        .edit("family.place", place("FW-1", "F-1", "1 m", "1 m"))
+        .await
+        .unwrap();
+    stack
+        .refuses(
+            "family.move",
+            json!({ "element": "FW-1" }),
+            "A move needs a point (x and y) or another floor or ceiling (host).",
+        )
+        .await;
+    stack
+        .refuses(
+            "family.move",
+            json!({ "element": "FW-1", "along": "1 m" }),
+            "FW-1 is on a floor or a ceiling: move it to another point (x and y) or onto another \
+             (host), not along a wall, up it or to a level.",
+        )
+        .await;
+    stack
+        .refuses(
+            "family.move",
+            json!({ "element": "FW-1", "host": "W-1" }),
+            "W-1 is not a floor or a ceiling: Floor waste sits on a floor.",
+        )
+        .await;
+    stack
+        .refuses(
+            "family.move",
+            json!({ "element": "FW-1", "host": "C-1" }),
+            "C-1 is a ceiling: a family hosted on a floor sits on the top of a floor.",
+        )
+        .await;
+    let past = stack
+        .edit("family.move", json!({ "element": "FW-1", "x": "8000 mm" }))
+        .await
+        .unwrap_err();
+    assert!(past.starts_with("family FW-1: "), "{past}");
+    stack
+        .refuses(
+            "family.flip",
+            json!({ "element": "FW-1" }),
+            "FW-1 is on a floor or a ceiling, which has no other side for it: turn it with \
+             family.turn.",
+        )
+        .await;
+    // The floor it sits on is not deleted under it.
+    let refused = stack
+        .edit("element.delete", json!({ "element": "F-1" }))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        refused,
+        "F-1 still hosts 1 element: delete them, or host them elsewhere, first."
+    );
+}
+
+/// A family's void is fitted with the floor's openings and the shafts through it: a family put or
+/// moved where its void would meet an opening or a shaft is refused in the floor builder's words
+/// naming the family and the other, and nothing is written; so is an opening or a shaft redrawn
+/// over its void.
+#[tokio::test]
+async fn a_familys_void_and_an_opening_or_a_shaft_keep_apart() {
+    let stack = a_storey().await;
+    let draw = json!({ "element": "O-1", "host": "F-1", "outline": rect(1000, 1000, 2000, 2000) });
+    stack.edit("opening.draw", draw).await.unwrap();
+    let make = json!({ "element": "S-1", "outline": rect(5000, 1000, 6000, 2000),
+                       "level": "L-g", "top": "L-2" });
+    stack.edit("shaft.create", make).await.unwrap();
+    for (x, y, what) in [
+        ("1950 mm", "1500 mm", "opening O-1"),
+        ("5000 mm", "1500 mm", "shaft S-1"),
+    ] {
+        let refused = stack
+            .edit("family.place", place("FW-1", "F-1", x, y))
+            .await
+            .unwrap_err();
+        assert!(refused.contains("family FW-1"), "{refused}");
+        assert!(refused.contains(what), "{refused}");
+        assert!(stack.record("FW-1").await.is_none());
+    }
+    stack
+        .edit("family.place", place("FW-1", "F-1", "3 m", "3 m"))
+        .await
+        .unwrap();
+    for (x, y, what) in [
+        ("1950 mm", "1500 mm", "opening O-1"),
+        ("5000 mm", "1500 mm", "shaft S-1"),
+    ] {
+        let before = stack.record("FW-1").await;
+        let refused = stack
+            .edit(
+                "family.move",
+                json!({ "element": "FW-1", "x": x, "y": y }),
+            )
+            .await
+            .unwrap_err();
+        assert!(refused.contains("family FW-1"), "{refused}");
+        assert!(refused.contains(what), "{refused}");
+        assert_eq!(stack.record("FW-1").await, before);
+    }
+    let outline = json!({ "element": "O-1", "outline": rect(2500, 2500, 3200, 3200) });
+    let refused = stack.edit("opening.outline", outline).await.unwrap_err();
+    assert!(refused.contains("family FW-1"), "{refused}");
+    let outline = json!({ "element": "S-1", "outline": rect(2800, 2800, 3200, 3200) });
+    let refused = stack.edit("shaft.outline", outline).await.unwrap_err();
+    assert!(refused.contains("shaft S-1"), "{refused}");
+    // Beside it, an opening is drawn as before, and both openings cut the floor.
+    let beside = json!({ "element": "O-2", "host": "F-1", "outline": rect(4000, 4000, 4500, 4500) });
+    stack.edit("opening.draw", beside).await.unwrap();
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    let floor = stack.record("F-1").await.unwrap();
+    let (cuts, recesses) = openings::floor_takes(&mut snapshot, &i("p"), &i(DOCUMENT), &floor)
+        .await
+        .unwrap();
+    assert_eq!((cuts.len(), recesses.len()), (2, 1));
+}
+
+/// A family is not put on a sloped floor, in the builder's words (`ShapedFloorCut`), as an opening
+/// through one is not made.
+#[tokio::test]
+async fn a_family_is_not_put_on_a_sloped_floor() {
+    let stack = a_storey().await;
+    let fall = json!({ "element": "F-1", "slope": { "tail": ["0", "0"], "head": ["8000", "0"],
+                       "at_tail": "0", "at_head": "-40 mm" } });
+    stack.edit("floor.slope", fall).await.unwrap();
+    let refused = stack
+        .edit("family.place", place("FW-1", "F-1", "2 m", "2 m"))
+        .await
+        .unwrap_err();
+    assert!(
+        refused.contains(
+            "is sloped or its shape is edited, and a family is not put on such a floor yet"
+        ),
+        "{refused}"
+    );
+    assert!(stack.record("FW-1").await.is_none());
 }
