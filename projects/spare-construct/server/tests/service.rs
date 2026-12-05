@@ -303,6 +303,9 @@ async fn grids_and_planes_are_elements_made_by_their_own_commands_and_found_by_k
 #[tokio::test(flavor = "multi_thread")]
 async fn the_elements_of_a_kind_and_a_type_are_listed_on_every_level() {
     let stack = seeded().await;
+    // The shape keeper's checkpoints go on landing in the log after the seed; once they stop,
+    // the kind's list and the list by type are read at the same point of the log.
+    quiet(&stack).await;
     let s = &stack.service;
     let (ben, dan, project, model) = (i("ben"), i("dan"), i("example-1"), i("arch-model"));
     // What the walls' own records say: each wall's type, and the levels (`@level`) of each type.
