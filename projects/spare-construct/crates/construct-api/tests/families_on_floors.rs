@@ -504,7 +504,10 @@ async fn a_floor_waste_is_put_on_a_floor_moved_turned_and_deleted_with_undo() {
     // Moved on its floor, a quarter of a millimetre past 2.5 m: x alone keeps y; where it already
     // is, refused.
     stack
-        .edit("family.move", json!({ "element": "FW-1", "x": "2500.25 mm" }))
+        .edit(
+            "family.move",
+            json!({ "element": "FW-1", "x": "2500.25 mm" }),
+        )
         .await
         .unwrap();
     let moved = stack.record("FW-1").await.unwrap();
@@ -699,10 +702,7 @@ async fn a_family_on_a_floor_is_refused_in_words() {
     ));
     let mut odd = place("FW-1", "F-1", "1 m", "1 m");
     odd["turn"] = json!("north");
-    let words = stack
-        .edit("family.place", odd.clone())
-        .await
-        .unwrap_err();
+    let words = stack.edit("family.place", odd.clone()).await.unwrap_err();
     cases.push((odd, words));
     // Its void would cross the floor's edge: the builder's words, naming it.
     let edge = stack
@@ -806,10 +806,7 @@ async fn a_familys_void_and_an_opening_or_a_shaft_keep_apart() {
     ] {
         let before = stack.record("FW-1").await;
         let refused = stack
-            .edit(
-                "family.move",
-                json!({ "element": "FW-1", "x": x, "y": y }),
-            )
+            .edit("family.move", json!({ "element": "FW-1", "x": x, "y": y }))
             .await
             .unwrap_err();
         assert!(refused.contains("family FW-1"), "{refused}");
@@ -823,7 +820,8 @@ async fn a_familys_void_and_an_opening_or_a_shaft_keep_apart() {
     let refused = stack.edit("shaft.outline", outline).await.unwrap_err();
     assert!(refused.contains("shaft S-1"), "{refused}");
     // Beside it, an opening is drawn as before, and both openings cut the floor.
-    let beside = json!({ "element": "O-2", "host": "F-1", "outline": rect(4000, 4000, 4500, 4500) });
+    let beside =
+        json!({ "element": "O-2", "host": "F-1", "outline": rect(4000, 4000, 4500, 4500) });
     stack.edit("opening.draw", beside).await.unwrap();
     let mut snapshot = stack.store.snapshot().await.unwrap();
     let floor = stack.record("F-1").await.unwrap();
