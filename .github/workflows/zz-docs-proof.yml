@@ -1,0 +1,187 @@
+# Scratch, never merged (#1535, #1549): each documentation step's own command, with its own crate
+# list and RUSTDOCFLAGS, passes on the branch's tree and fails once a private link is planted in one
+# crate of its list. Runs only on its own scratch branch.
+name: Docs steps proof (scratch, #1549)
+on:
+  push:
+    branches: [scratch/flakes-docs-proof]
+permissions:
+  contents: read
+env:
+  RUSTDOCFLAGS: -D warnings
+  CARGO_TERM_COLOR: never
+  # plant <package>: a public function whose documentation links a private one, in the package's
+  # library. expect_fail <command>: the command must fail, on that link.
+  HELPERS: |
+    plant() {
+      src=$(cargo metadata --locked --no-deps --format-version 1 | jq -r --arg p "$1" \
+        '.packages[] | select(.name == $p) | .targets[] | select(.kind | index("lib")) | .src_path')
+      test -f "$src"
+      printf '\n%s\n' \
+        '/// Planted by the scratch run: links [`planted_private`], a private function.' \
+        'pub fn planted_public() {}' '#[allow(dead_code)]' 'fn planted_private() {}' >> "$src"
+      echo "planted in $src"
+    }
+    expect_fail() {
+      set +e; "$@" > "$RUNNER_TEMP/planted.log" 2>&1; code=$?; set -e
+      grep -E '^(error|warning)|-->' "$RUNNER_TEMP/planted.log" | head -20
+      if [ "$code" -eq 0 ]; then echo "::error::$* passed with the planted link"; exit 1; fi
+      if ! grep -q 'links to private item `planted_private`' "$RUNNER_TEMP/planted.log"; then
+        tail -60 "$RUNNER_TEMP/planted.log"; echo "::error::$* failed, not on the planted link"; exit 1
+      fi
+      echo "PROOF: $* failed on the planted link (exit $code)"
+    }
+jobs:
+  construct-crates:
+    name: construct-server.yml, the crates' documentation
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        with:
+          toolchain: "1.99.0"
+      - name: Every Construct crate, as the plan would choose them all
+        run: |
+          set -euo pipefail
+          CRATES=$(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[]
+            | select(.manifest_path | contains("/projects/spare-construct/crates/")) | .name' \
+            | sort | while read -r n; do printf -- '-p %s ' "$n"; done)
+          echo "CRATES=$CRATES" >> "$GITHUB_ENV"
+          echo "$CRATES"
+      - name: The step's command on the branch passes
+        run: cargo doc --locked --no-deps $CRATES --all-features
+      - name: The step's command fails on a planted private link
+        run: |
+          set -euo pipefail
+          eval "$HELPERS"
+          plant construct-profiles
+          expect_fail cargo doc --locked --no-deps $CRATES --all-features
+
+  server:
+    name: construct-server.yml, the server's documentation
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: projects/spare-construct/server
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        with:
+          toolchain: "1.99.0"
+      - name: The step's command on the branch passes
+        run: cargo doc --locked --no-deps
+      - name: The step's command fails on a planted private link
+        run: |
+          set -euo pipefail
+          eval "$HELPERS"
+          plant spare-server
+          expect_fail cargo doc --locked --no-deps
+
+  kernel:
+    name: kernel.yml, the kernel's documentation
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        with:
+          toolchain: "1.99.0"
+      - name: List the kernel's crates
+        run: echo "KERNEL_CRATES=$(for d in projects/engines/geometry/crates/*/; do printf -- '-p %s ' "$(basename "$d")"; done)" >> "$GITHUB_ENV"
+      - name: The step's command on the branch passes
+        run: cargo doc $KERNEL_CRATES --no-deps --locked
+      - name: The step's command fails on a planted private link
+        run: |
+          set -euo pipefail
+          eval "$HELPERS"
+          plant geom-num
+          expect_fail cargo doc $KERNEL_CRATES --no-deps --locked
+
+  kit:
+    name: kit.yml, the kit's documentation
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      KIT_CRATES: -p kit-core -p kit-ops -p kit-store -p kit-sync
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        with:
+          toolchain: "1.99.0"
+      - name: The step's commands on the branch pass
+        run: |
+          cargo doc --locked --no-deps $KIT_CRATES
+          cargo doc --locked --no-deps $KIT_CRATES --all-features
+      - name: The step's commands each fail on a planted private link
+        run: |
+          set -euo pipefail
+          eval "$HELPERS"
+          plant kit-core
+          expect_fail cargo doc --locked --no-deps $KIT_CRATES
+          expect_fail cargo doc --locked --no-deps $KIT_CRATES --all-features
+
+  kernel-build:
+    name: kernel-build.yml, the lints job's documentation
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        with:
+          toolchain: "1.99.0"
+      - name: The list job's list, then the lints job's outside list
+        run: |
+          set -euo pipefail
+          cargo test --locked --package engine-geometry --test scaffold -- \
+            --ignored --exact kernel_build_list --nocapture --test-threads 1 > list.txt
+          all=$(sed -n 's/^kernel-build: \(no_std\|std\) //p' list.txt | tr '\n' ' ')
+          outside=""
+          for package in $all; do
+            if [ ! -d "projects/engines/geometry/crates/$package" ]; then outside="$outside $package"; fi
+          done
+          test -n "$outside"
+          echo "PACKAGES=$outside" >> "$GITHUB_ENV"
+          echo "outside the kernel's folder ($(echo $outside | wc -w)):$outside"
+      - name: The step's command on the branch passes
+        run: |
+          set -euo pipefail
+          args=()
+          for package in $PACKAGES; do args+=(--package "$package"); done
+          test "${#args[@]}" -gt 0
+          cargo doc --locked --no-deps "${args[@]}"
+      - name: The step's command fails on a planted private link
+        run: |
+          set -euo pipefail
+          eval "$HELPERS"
+          args=()
+          for package in $PACKAGES; do args+=(--package "$package"); done
+          first=$(echo $PACKAGES | cut -d' ' -f1)
+          plant "$first"
+          expect_fail cargo doc --locked --no-deps "${args[@]}"
+      - name: The test that reads kernel-build.yml's lints job
+        run: git checkout -- . && cargo test --locked --package engine-geometry --test attack_g09 -- kernel_build_yml
+
+  map:
+    name: MAP.json is current
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        with:
+          toolchain: "1.99.0"
+      - run: cargo run --locked -p geom-test --bin map -- check
