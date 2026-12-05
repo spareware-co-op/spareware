@@ -100,7 +100,12 @@ async fn binned(store: &Memory) -> Option<Binned> {
 
 #[test]
 fn the_directory_runs_the_project_commands_and_not_the_models() {
-    for cmd in ["project.add", "project.rename", "project.bin", "project.restore"] {
+    for cmd in [
+        "project.add",
+        "project.rename",
+        "project.bin",
+        "project.restore",
+    ] {
         assert!(handles(cmd), "{cmd}");
     }
     for cmd in ["model.rename", "model.delete", "model.restore", "wall.draw"] {
@@ -190,7 +195,7 @@ impl Recorder {
         };
         let project = json!({ "type": "Spare::Project", "id": "p" });
         let found = entities.iter().find(|entity| entity["uid"] == project);
-        found.unwrap()["attrs"]["binned"].clone()
+        found.unwrap().pointer("/attrs/binned").unwrap().clone()
     }
 }
 
@@ -202,12 +207,27 @@ async fn the_access_check_finds_no_project_there_isnt_and_tells_cedar_of_the_bin
     let anna = i("anna");
     let (p, q) = (i("p"), i("q"));
     let open = "project.open";
-    assert!(!access.allowed(&anna, open, Target::Project(&q), None).await.unwrap());
-    assert!(access.allowed(&anna, open, Target::Project(&p), None).await.unwrap());
+    assert!(
+        !access
+            .allowed(&anna, open, Target::Project(&q), None)
+            .await
+            .unwrap()
+    );
+    assert!(
+        access
+            .allowed(&anna, open, Target::Project(&p), None)
+            .await
+            .unwrap()
+    );
     assert_eq!(recorder.binned(), json!(false));
     run(&store, "project.bin", json!({ "project": "p" }))
         .await
         .unwrap();
-    assert!(access.allowed(&anna, open, Target::Project(&p), None).await.unwrap());
+    assert!(
+        access
+            .allowed(&anna, open, Target::Project(&p), None)
+            .await
+            .unwrap()
+    );
     assert_eq!(recorder.binned(), json!(true));
 }
