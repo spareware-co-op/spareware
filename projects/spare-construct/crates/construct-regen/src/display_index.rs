@@ -2,7 +2,7 @@
 //! built rows so the server can say whether a model uses a display without reading the model.
 //!
 //! What it promises:
-//! - [`write`] puts one row for each distinct display a built row names, and [`clear`] deletes
+//! - [`fn@write`] puts one row for each distinct display a built row names, and [`clear`] deletes
 //!   exactly the rows a built row's displays would have written. The regenerator calls them in the
 //!   transaction that writes or replaces the built row and in the one that deletes it, so a row
 //!   the regenerator wrote is never without its index rows: either both are committed or neither
@@ -598,7 +598,7 @@ struct Failing {
 
 /// What a server runs in the background, one at a time: each sweep builds the index of every
 /// project that lacks one, except those still waiting after a failure. A project that fails waits
-/// [`FIRST_WAIT`], then twice as long each time, to [`LONGEST_WAIT`]. Every call to the store is
+/// `FIRST_WAIT`, then twice as long each time, to `LONGEST_WAIT`. Every call to the store is
 /// under the sweeper's [`Limit`].
 #[derive(Default)]
 pub struct Sweeper<L = Unlimited> {

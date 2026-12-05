@@ -1,11 +1,11 @@
 //! The dependency rule: no kernel crate depends, normally or at build time, on a development crate.
 //!
-//! What it does: [`check`] reads the output of `cargo metadata` (which [`cargo_metadata`] runs with
-//! every feature of every workspace member on and every platform's dependencies in) and follows
-//! every kernel crate's normal and build dependencies through the whole dependency graph, reporting
-//! every chain that reaches `geom-test`, `geom-fuzz`, `geom-gen` or `geom-bench`. It also lists every
-//! manifest of this repository the answer depends on ([`Report::manifests`]), so CI can check that a
-//! change to any of them reruns the rule.
+//! What it does: [`check`] reads the output of `cargo metadata` (which [`fn@cargo_metadata`] runs
+//! with every feature of every workspace member on and every platform's dependencies in) and
+//! follows every kernel crate's normal and build dependencies through the whole dependency graph,
+//! reporting every chain that reaches `geom-test`, `geom-fuzz`, `geom-gen` or `geom-bench`. It also
+//! lists every manifest of this repository the answer depends on ([`Report::manifests`]), so CI can
+//! check that a change to any of them reruns the rule.
 //!
 //! Why: the development crates are "development only" (chapter 27, the crate table; 28.1: "No
 //! kernel crate has a normal dependency on any of them"). They hold oracles, multiprecision
@@ -50,8 +50,8 @@
 //!   order and resolved ones in name order; the report lists violations in that order.
 //! - **Every chain is shown** from the kernel crate to the development crate, with the kind of each
 //!   edge, so the fix is obvious.
-//! - **It changes nothing.** [`cargo_metadata`] runs cargo with `--locked`, so it fails rather than
-//!   write a `Cargo.lock`.
+//! - **It changes nothing.** [`fn@cargo_metadata`] runs cargo with `--locked`, so it fails rather
+//!   than write a `Cargo.lock`.
 //!
 //! Method: breadth-first search (Cormen, Leiserson, Rivest and Stein, *Introduction to Algorithms*,
 //! 3rd edition, section 22.2) over the union of the declared and resolved graphs from each kernel

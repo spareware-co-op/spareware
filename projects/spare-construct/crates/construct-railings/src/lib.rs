@@ -24,8 +24,8 @@
 //! - [`layout`]: [`lay_out`] gives a railing's [`Layout`]: every baluster ([`Baluster`]), every
 //!   piece of line ([`Segment`]) with its rail length and its openings ([`Opening`]), its
 //!   handrail, and its counts.
-//! - [`shape`]: [`shape`] gives every [`Piece`] ([`Part`]), each a flat profile swept along a
-//!   vector.
+//! - [`mod@shape`]: [`fn@shape`] gives every [`Piece`] ([`Part`]), each a flat profile swept along
+//!   a vector.
 //! - [`warning`]: [`warnings`], each a [`Warning`] by name ([`LOW`], [`OPENING`],
 //!   [`HANDRAIL`]), construct-warnings' own type; its `RULES` lists the same three kinds.
 //! - [`measure`]: [`read_only`]: rail and handrail lengths, balusters, posts and height as
@@ -37,7 +37,7 @@
 //! Promises: every [`Railing`] has passed every check of its own shape; every length is a whole
 //! number of construct-params' grid steps and every point a point of the kernel's grid, worked out
 //! exactly and rounded once to the nearest step, a half away from zero (main's any-angle rule, in
-//! [`exact`]); a limit broken is a warning, never a refusal; the same data gives the same bytes;
+//! `exact`); a limit broken is a warning, never a refusal; the same data gives the same bytes;
 //! reading refuses anything writing would not give; nothing panics. No float is stored or
 //! computed here. Depends on construct-categories, construct-levels, construct-materials,
 //! construct-model, construct-params, construct-stairs, construct-types, construct-warnings, kit-core and
@@ -50,7 +50,7 @@
 //! commands that make railings are construct-api's `cloud::railings`, the regenerator fills and
 //! builds them (construct-regen's `railings`, `railing_plan` and the kernel's `railing`), and the
 //! page's railing tool is `app/tools/architecture/railing.js`. Interim: a round profile is a twelve-sided polygon
-//! ([`kind`], [`shape`]), until the kernel's own swept circle answers behind the same pieces.
+//! ([`kind`], [`mod@shape`]), until the kernel's own swept circle answers behind the same pieces.
 
 pub mod error;
 mod exact;

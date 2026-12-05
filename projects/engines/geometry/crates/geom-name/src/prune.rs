@@ -15,12 +15,13 @@
 //! Guarantees:
 //!
 //! - **Every held reference resolves the same.** A walk follows a step's modified images of the
-//!   names it holds and asks whether they were deleted, nothing else (see [`resolve`]). The set a
-//!   walk from a held name can hold entering a step, made at any step of its history, lies in the
-//!   set kept there: every held name, and the images of the set kept at the step before. Each kept
-//!   step holds every record with an image of that set and every deletion in it, so the walk meets
-//!   what the full history gives it and [`resolve`] answers as before. `tests/prune.rs` checks it
-//!   on generated chains from every step and for every want.
+//!   names it holds and asks whether they were deleted, nothing else (see
+//!   [`resolve`](fn@crate::resolve)). The set a walk from a held name can hold entering a step,
+//!   made at any step of its history, lies in the set kept there: every held name, and the images
+//!   of the set kept at the step before. Each kept step holds every record with an image of that
+//!   set and every deletion in it, so the walk meets what the full history gives it and
+//!   [`resolve`](fn@crate::resolve) answers as before. `tests/prune.rs` checks it on generated
+//!   chains from every step and for every want.
 //! - **Pruned is never Deleted.** A walk from a name the set does not hold answers `HistoryPruned`
 //!   with the operation's path as soon as it meets a kept step, whatever the step keeps (24.4).
 //! - **Inside its budget.** It charges [`CHARGES`], and a run stopped by its budget or by

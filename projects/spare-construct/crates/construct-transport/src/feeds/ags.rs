@@ -264,7 +264,7 @@ pub fn existing_zone(z: &Zone) -> bool {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgsRow {
-    /// Row id, "<scenario>|<zone>".
+    /// Row id, `<scenario>|<zone>`.
     pub id: String,
     /// Scenario id.
     pub sc: String,

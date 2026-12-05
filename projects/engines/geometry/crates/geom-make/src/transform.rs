@@ -2,7 +2,7 @@
 //! their names, its geometry changing kind only as chapter 7's typed transforms say.
 //!
 //! What it does: each function turns its input into a `geom_math::TypedTransform` and hands it to
-//! [`moved_copy`], which copies every row of the body with its points, curves, surfaces and face
+//! `moved_copy`, which copies every row of the body with its points, curves, surfaces and face
 //! boxes moved, publishes the copy under the same names, checks it and records each entity as
 //! modified from itself (20.2: a one-to-one change keeps the name). [`Motion`], in the result, says
 //! which of the four it was, for the attribute event `Transformed` (8.4).

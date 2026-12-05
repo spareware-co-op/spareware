@@ -22,12 +22,12 @@ pub enum Side {
     Interior,
 }
 
-/// An edge of a door, a window or an opening in a wall.
+/// An edge of a door, a window or an opening in a wall; or an end of a wall's reference line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Edge {
-    /// The edge nearer the wall's start.
+    /// The edge nearer the wall's start; the wall's start.
     Start,
-    /// The edge nearer the wall's end.
+    /// The edge nearer the wall's end; the wall's end.
     End,
 }
 
@@ -46,16 +46,23 @@ pub enum Feature {
     Centre,
     /// One edge of a door, a window or an opening in a wall.
     Edge(Edge),
+    /// A wall's centre line: halfway between its two finish faces (piece A131, auto dimensions).
+    WallCentre,
+    /// An end of a wall's reference line, as a line square to the wall through it (piece A131).
+    WallEnd(Edge),
 }
 
 impl Feature {
     /// Every feature, in the order their keys sort.
-    pub const ALL: [Feature; 8] = [
+    pub const ALL: [Feature; 11] = [
         Feature::Centre,
         Feature::Edge(Edge::End),
         Feature::Edge(Edge::Start),
         Feature::GridLine,
         Feature::Level,
+        Feature::WallCentre,
+        Feature::WallEnd(Edge::End),
+        Feature::WallEnd(Edge::Start),
         Feature::WallFace(Side::Exterior),
         Feature::WallFace(Side::Interior),
         Feature::WallLine,
@@ -68,6 +75,9 @@ impl Feature {
             Self::WallFace(Side::Exterior) => "wall.face.exterior",
             Self::WallFace(Side::Interior) => "wall.face.interior",
             Self::WallLine => "wall.line",
+            Self::WallCentre => "wall.centre",
+            Self::WallEnd(Edge::Start) => "wall.end.start",
+            Self::WallEnd(Edge::End) => "wall.end.end",
             Self::GridLine => "grid.line",
             Self::Level => "level",
             Self::Centre => "centre",
@@ -86,7 +96,7 @@ impl Feature {
     #[must_use]
     pub const fn noun(self) -> &'static str {
         match self {
-            Self::WallFace(_) | Self::WallLine => "wall",
+            Self::WallFace(_) | Self::WallLine | Self::WallCentre | Self::WallEnd(_) => "wall",
             Self::GridLine => "grid",
             Self::Level => "level",
             Self::Centre | Self::Edge(_) => "opening",
@@ -100,6 +110,9 @@ impl Feature {
             Self::WallFace(Side::Exterior) => "the exterior face of",
             Self::WallFace(Side::Interior) => "the interior face of",
             Self::WallLine => "the reference line of",
+            Self::WallCentre => "the centre line of",
+            Self::WallEnd(Edge::Start) => "the start of",
+            Self::WallEnd(Edge::End) => "the end of",
             Self::GridLine => "the grid line",
             Self::Level => "the level",
             Self::Centre => "the centre of",

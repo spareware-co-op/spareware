@@ -1,10 +1,10 @@
 //! Mesh modelling on triangle meshes: decimation and remeshing inside a two-way envelope (19.6).
 //!
-//! What it does: [`decimate`] collapses edges by quadric error until a triangle count is reached,
-//! and [`remesh`] splits, collapses, flips and smooths toward a target edge length. Both edit a
-//! triangle mesh on grid points one local operation at a time. Each operation is applied, checked
-//! and rolled back if a check fails, the pattern of wildmeshing-toolkit that 19.6 names. A
-//! [`Modelled`] mesh is what remains.
+//! What it does: [`fn@decimate`] collapses edges by quadric error until a triangle count is
+//! reached, and [`fn@remesh`] splits, collapses, flips and smooths toward a target edge length.
+//! Both edit a triangle mesh on grid points one local operation at a time. Each operation is
+//! applied, checked and rolled back if a check fails, the pattern of wildmeshing-toolkit that 19.6
+//! names. A [`Modelled`] mesh is what remains.
 //!
 //! Guarantees:
 //!
@@ -36,7 +36,7 @@
 //! invariant checks and rollback, as wildmeshing-toolkit builds them, under the exact envelope
 //! test of 19.8 (`projects/engines/geometry/architecture/19-meshes-spatial-clash.md`). A collapse
 //! keeps the link condition of Dey, Edelsbrunner, Guha and Nekhayev (1999), with the boundary
-//! rule of the PMP library's remeshing (the module [`remesh`]).
+//! rule of the PMP library's remeshing (the module [`mod@remesh`]).
 //!
 //! Cost: each operation costs its envelope tests: one [`crate::envelope::covers`] per new triangle
 //! against the input bodies near it, and one [`covers_within`] per input triangle and removed body

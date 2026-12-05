@@ -27,7 +27,7 @@
 //! | `floor.slope.clear` | `element` | The floor: its slope taken away |
 //! | `floor.edge` | `element`, `edge` (a boundary edge's ID), `profile`: `{"kind":"thickened","width","foot","depth"}` or `{"kind":"downturn","width","depth"}` | The floor: a slab edge on that edge, added or changed |
 //! | `floor.edge.remove` | `element`, `edge` | The floor: the slab edge on that edge taken away |
-//! | `floor.shape.*` | see [`shape`] | The floor: its top face shape-edited by points, split lines and supports, or reset (job 14.15) |
+//! | `floor.shape.*` | see `shape` | The floor: its top face shape-edited by points, split lines and supports, or reset (job 14.15) |
 //!
 //! A floor type's layer may be its variable one (job 14.15): `"variable": true` on one layer of
 //! `floor.type.create` and `floor.type.layers`; a roof type's may not.
