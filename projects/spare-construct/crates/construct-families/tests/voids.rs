@@ -2,7 +2,8 @@
 //! solved at each type's values to its outline between its two heights; the checker refuses a
 //! void that names what is not there; each evaluation refusal names the void and why; a void is
 //! given as the upright prisms it is cut as, one for a level outline and a box for each cell of
-//! an upright one, anticlockwise whichever way it was drawn; a prism turned is the prism turned
+//! an upright one, anticlockwise whichever way it was drawn, its cells and the work of cutting
+//! it into them counted against the limits; a prism turned is the prism turned
 //! exactly, and one seated at any angle has each corner the nearest grid step to where the exact
 //! turn puts it; and a document takes a family only if its voids solve and stand upright. Judged
 //! through this crate's own types; no engine is asked.
@@ -182,7 +183,7 @@ fn a_voids_heights_are_from_its_plane_the_lower_first() {
 #[test]
 fn a_level_void_is_one_prism_anticlockwise_however_it_was_drawn() {
     let cut = solved(&one_void("xy", "0 mm", &RECTANGLE, "0 mm - 40 mm", "0 mm"));
-    let prisms = cut.upright().unwrap();
+    let prisms = cut.upright();
     assert_eq!(
         prisms,
         [Prism {
@@ -196,7 +197,7 @@ fn a_level_void_is_one_prism_anticlockwise_however_it_was_drawn() {
     let clockwise: Vec<(i64, i64)> = RECTANGLE.iter().rev().copied().collect();
     let cut = solved(&one_void("xy", "0 mm", &clockwise, "0 mm - 40 mm", "0 mm"));
     assert_eq!(cut.outline, [at(0, 4), at(10, 4), at(10, 0), at(0, 0)]);
-    let turned_round = cut.upright().unwrap();
+    let turned_round = cut.upright();
     assert_eq!(turned_round.len(), 1);
     assert_eq!(
         turned_round[0].plan,
@@ -216,7 +217,7 @@ fn a_level_void_is_one_prism_anticlockwise_however_it_was_drawn() {
         "0 mm",
         "25 mm",
     ));
-    let prism = &triangle.upright().unwrap()[0];
+    let prism = &triangle.upright()[0];
     assert_eq!(prism.plan, [at(0, 0), at(10, 0), at(3, 7)]);
     assert_eq!((prism.low, prism.high), (mm(0), mm(25)));
 }
@@ -230,7 +231,7 @@ fn an_upright_void_with_square_edges_is_its_upright_boxes() {
     let cut = solved(&one_void("xz", "0 mm", &RECTANGLE, "0 mm - 40 mm", "0 mm"));
     assert_eq!(cut.base, Base::Xz);
     assert_eq!(
-        cut.upright().unwrap(),
+        cut.upright(),
         [Prism {
             plan: vec![at(0, -40), at(10, -40), at(10, 0), at(0, 0)],
             low: mm(0),
@@ -240,7 +241,7 @@ fn an_upright_void_with_square_edges_is_its_upright_boxes() {
     let side = solved(&one_void("yz", "0 mm", &RECTANGLE, "0 mm - 40 mm", "0 mm"));
     assert_eq!(side.base, Base::Yz);
     assert_eq!(
-        side.upright().unwrap(),
+        side.upright(),
         [Prism {
             plan: vec![at(-40, 0), at(0, 0), at(0, 10), at(-40, 10)],
             low: mm(0),
@@ -250,14 +251,14 @@ fn an_upright_void_with_square_edges_is_its_upright_boxes() {
     // On a plane 30 mm out, the box is 30 mm further along the plane's normal.
     let out = solved(&one_void("xz", "30 mm", &RECTANGLE, "0 mm - 40 mm", "0 mm"));
     assert_eq!(
-        out.upright().unwrap()[0].plan,
+        out.upright()[0].plan,
         [at(0, -10), at(10, -10), at(10, 30), at(0, 30)]
     );
     // An L is two boxes that share part of a side: its upright leg, 4 wide and 9 high, then its
     // foot, the 6 beyond it and 3 high. Drawn the other way round it is the same two.
     for corners in [L.to_vec(), L.iter().rev().copied().collect::<Vec<_>>()] {
         let l = solved(&one_void("xz", "0 mm", &corners, "0 mm", "25 mm"));
-        let boxes = l.upright().unwrap();
+        let boxes = l.upright();
         assert_eq!(
             boxes,
             [
@@ -273,20 +274,29 @@ fn an_upright_void_with_square_edges_is_its_upright_boxes() {
                 },
             ]
         );
-        for b in &boxes {
+        for b in boxes {
             assert!(twice_area(&b.plan) > 0);
         }
     }
 }
 
-/// What cannot stand upright is refused with its reason: a void on an upright plane with a sloped
-/// edge, on either upright plane, and an outline whose corners lie along one line, on any plane.
+/// Why the one void of [`one_void`] is refused, at the void.
+fn unsolved(value: &Value) -> Reason {
+    let recipe = Recipe::from_value(value).unwrap();
+    let e = voids(&recipe, &TypeValues::of(&recipe, &key("only")).unwrap()).unwrap_err();
+    assert_eq!(e.place(), &Place::Void(key("cut")), "{e}");
+    e.reason().clone()
+}
+
+/// What cannot stand upright is refused, at the void, with its reason: a void on an upright plane
+/// with a sloped edge, on either upright plane, and an outline whose corners lie along one line,
+/// on any plane.
 #[test]
 fn a_void_that_cannot_stand_upright_says_why() {
     let sloped = [(0, 0), (10, 0), (10, 4), (3, 7)];
     for base in ["xz", "yz"] {
-        let cut = solved(&one_void(base, "0 mm", &sloped, "0 mm", "25 mm"));
-        assert_eq!(cut.upright(), Err(Reason::VoidNotSquare), "{base}");
+        let why = unsolved(&one_void(base, "0 mm", &sloped, "0 mm", "25 mm"));
+        assert_eq!(why, Reason::VoidNotSquare, "{base}");
     }
     assert_eq!(
         Reason::VoidNotSquare.to_string(),
@@ -296,10 +306,97 @@ fn a_void_that_cannot_stand_upright_says_why() {
     );
     let line = [(0, 0), (5, 0), (10, 0)];
     for base in ["xy", "xz", "yz"] {
-        let cut = solved(&one_void(base, "0 mm", &line, "0 mm", "25 mm"));
-        assert_eq!(cut.upright(), Err(Reason::NoArea), "{base}");
+        let why = unsolved(&one_void(base, "0 mm", &line, "0 mm", "25 mm"));
+        assert_eq!(why, Reason::NoArea, "{base}");
     }
     assert_eq!(Reason::NoArea.to_string(), "its outline has no area");
+}
+
+/// A comb on its back, in millimetres: a bar `teeth` times two and one long and 1 high, and a
+/// tooth up from every other millimetre of it, each `1 + n % 4` high.
+fn comb(teeth: i64) -> Vec<(i64, i64)> {
+    let mut ring = vec![(0, 0), (2 * teeth + 1, 0), (2 * teeth + 1, 1)];
+    for n in (0..teeth).rev() {
+        let (left, right, top) = (2 * n + 1, 2 * n + 2, 2 + n % 4);
+        ring.extend([(right, 1), (right, top), (left, top), (left, 1)]);
+    }
+    ring.push((0, 1));
+    ring
+}
+
+/// The comb of `teeth` as the one void of [`one_void`] on the `xz` plane, its corners where they
+/// are drawn and held by nothing.
+fn comb_void(teeth: i64) -> Recipe {
+    let mut value = one_void("xz", "0 mm", &comb(teeth), "0 mm", "25 mm");
+    value["sketches"][0]["constraints"] = json!([]);
+    Recipe::from_value(&value).unwrap()
+}
+
+/// An upright void's cells count against the result size, four corners each, after its outline's,
+/// as a seated upright profile's boxes do, and cutting it into cells is counted before it is
+/// done: an L on the `xz` plane uses its six corners, two cells' eight and six tests (two
+/// stretches, three level edges), and one corner fewer is refused at the void; the same L on the
+/// level plane is one prism and uses its six corners and no test. A comb's cells and tests are
+/// counted the same way, and past the limit it is refused at the void, before any cell is made,
+/// and by the document, in words (the build module's own tests refuse a comb of 4,004 corners at
+/// the default limit).
+#[test]
+fn an_upright_voids_cells_are_counted_against_the_limits() {
+    let l = Recipe::from_value(&one_void("xz", "0 mm", &L, "0 mm", "25 mm")).unwrap();
+    let values = TypeValues::of(&l, &key("only")).unwrap();
+    let all = voids(&l, &values).unwrap();
+    assert_eq!(all.voids[0].upright().len(), 2);
+    assert_eq!((all.used.corners, all.used.cell_tests), (14, 6));
+    let mut tight = Limits::DEFAULT;
+    tight.corners = 13;
+    let e = voids_within(&l, &values, tight).unwrap_err();
+    assert_eq!(
+        (e.place(), e.reason()),
+        (
+            &Place::Void(key("cut")),
+            &Reason::LimitReached {
+                limit: Limit::ResultSize,
+                allowed: 13
+            }
+        )
+    );
+    tight.corners = 14;
+    assert!(voids_within(&l, &values, tight).is_ok());
+    let level = Recipe::from_value(&one_void("xy", "0 mm", &L, "0 mm", "25 mm")).unwrap();
+    let used = voids(&level, &values).unwrap().used;
+    assert_eq!((used.corners, used.cell_tests), (6, 0));
+
+    // A comb of 404 corners: 201 stretches, 202 level edges, 201 cells. Past a limit of fewer
+    // tests it is refused at the void, before any cell is made.
+    let small = comb_void(100);
+    let values = TypeValues::of(&small, &key("only")).unwrap();
+    let all = voids(&small, &values).unwrap();
+    assert_eq!(all.voids[0].upright().len(), 201);
+    assert_eq!(
+        (all.used.corners, all.used.cell_tests),
+        (404 + 201 * 4, 201 * 202)
+    );
+    tight = Limits::DEFAULT;
+    tight.cell_tests = 201 * 202 - 1;
+    let e = voids_within(&small, &values, tight).unwrap_err();
+    assert_eq!(
+        (e.place(), e.reason()),
+        (
+            &Place::Void(key("cut")),
+            &Reason::LimitReached {
+                limit: Limit::CellTests,
+                allowed: 201 * 202 - 1
+            }
+        )
+    );
+    let fixture = Fixture::new();
+    loadable(&small, &fixture.library(), Limits::DEFAULT).unwrap();
+    let e = loadable(&small, &fixture.library(), tight).unwrap_err();
+    assert_eq!(
+        e.to_string(),
+        "its type only does not build: void cut: evaluating it would pass the limit of 40601 tests \
+         cutting an upright outline into cells for one type"
+    );
 }
 
 /// A prism turned is the prism turned, corner for corner, its heights kept: a quarter turn takes
@@ -308,7 +405,7 @@ fn a_void_that_cannot_stand_upright_says_why() {
 #[test]
 fn a_prism_turned_is_the_prism_turned_exactly() {
     let cut = solved(&one_void("xy", "0 mm", &RECTANGLE, "0 mm - 40 mm", "0 mm"));
-    let prism = cut.upright().unwrap().remove(0);
+    let prism = cut.upright()[0].clone();
     let by_hand = |turn: Turn| -> Vec<[Length; 2]> {
         RECTANGLE
             .iter()
@@ -347,7 +444,7 @@ fn a_prism_turned_is_the_prism_turned_exactly() {
 #[test]
 fn a_prism_seated_has_each_corner_rounded_once_to_the_nearest_step() {
     let cut = solved(&one_void("xy", "0 mm", &RECTANGLE, "0 mm - 40 mm", "0 mm"));
-    let prism = cut.upright().unwrap().remove(0);
+    let prism = cut.upright()[0].clone();
 
     // Along +y, its origin 3 mm along and 2 mm to the left of a base at (100, 200) mm.
     let step = |v: i64| v * 6400;

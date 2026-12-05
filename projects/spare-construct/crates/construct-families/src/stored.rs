@@ -239,13 +239,7 @@ pub fn loadable(recipe: &Recipe, library: &Library<'_>, limits: Limits) -> Resul
         if matches!(recipe.hosting, Hosting::Wall { .. }) {
             opening_within(recipe, &values, limits).map_err(refused)?;
         }
-        for void in voids_within(recipe, &values, limits)
-            .map_err(refused)?
-            .voids
-        {
-            void.upright()
-                .map_err(|reason| refused(EvalError::at_void(&void.key, reason)))?;
-        }
+        voids_within(recipe, &values, limits).map_err(refused)?;
     }
     Ok(())
 }
