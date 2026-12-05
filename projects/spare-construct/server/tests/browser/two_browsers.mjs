@@ -14418,7 +14418,7 @@ check(
 );
 const pfOfferedWords = await anna.locator(`${manager} [data-key="new-profile-kind"] option`).evaluateAll((options) => options.map((o) => o.textContent));
 check(
-  pfSame(pfOfferedWords, pfTyped.map((word) => pfBefore.kinds.find((k) => k.shape === word).name)) && pfOfferedWords.includes('I section') && pfOfferedWords.includes('Corner angle'),
+  pfSame(pfOfferedWords, pfKinds.map((word) => pfBefore.kinds.find((k) => k.shape === word).name)) && pfOfferedWords.includes('I section') && pfOfferedWords.includes('Corner angle'),
   "each kind is offered by the name the server gives it, as a person reads it (I section, Corner angle)",
 );
 await pfField('new-profile-kind').selectOption('tee');
