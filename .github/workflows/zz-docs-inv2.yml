@@ -1,0 +1,52 @@
+# Scratch, never merged: every rustdoc warning (at rustdoc's default levels, which `-D warnings`
+# denies) in the root workspace's crates and the Construct server, on #1535's branch merged with
+# main, for #1549's review.
+name: Docs inventory 2 (scratch, #1549)
+on:
+  push:
+    branches: [scratch/flakes-docs-inv2]
+permissions:
+  contents: read
+jobs:
+  docs:
+    name: Docs warnings, ${{ matrix.what }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - what: workspace, default features
+            dir: .
+            flags: --workspace
+          - what: workspace, all features
+            dir: .
+            flags: --workspace --all-features
+          - what: Construct server
+            dir: projects/spare-construct/server
+            flags: ""
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        with:
+          toolchain: "1.99.0"
+      - name: cargo doc, every warning listed
+        working-directory: ${{ matrix.dir }}
+        env:
+          CARGO_TERM_COLOR: never
+          FLAGS: ${{ matrix.flags }}
+        run: |
+          set +e
+          cargo doc --locked --no-deps --keep-going $FLAGS > "$RUNNER_TEMP/doc.log" 2>&1
+          echo "cargo doc exit $?"
+          echo "== warnings by lint"
+          grep -oE '#\[(warn|deny)\(([a-z_:]+)\)\]' "$RUNNER_TEMP/doc.log" | sort | uniq -c
+          echo "== each warning and where"
+          awk '/^(warning|error)/{w=$0} /^ *--> /{print w " @ " $2}' "$RUNNER_TEMP/doc.log" | sort -u
+          echo "== failed crates"
+          grep -E '^error: could not document' "$RUNNER_TEMP/doc.log"
+          echo "== the log, without progress lines"
+          grep -vE '^ +(Compiling|Checking|Documenting|Downloaded|Downloading|Generated|Finished|Updating|Locking|Blocking|Adding|Fresh)' "$RUNNER_TEMP/doc.log"
+          exit 0
