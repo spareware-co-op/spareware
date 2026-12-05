@@ -9,9 +9,17 @@ name: Kernel certificates
 #
 # - Gappa proves the claim for binary64 rounding on whole-number inputs scaled by their axis
 #   maxima, so one proof covers every scale, and Rocq checks Gappa's proof (with Gappa's support
-#   library over Flocq), listing every axiom it rests on. Gappa's release tarball is held to its
-#   sha256 (gappa.sh) and kept in the Actions cache under that sha256, so a run still finds it
-#   when the release host is down; the only cache of this workflow (#1574, see the job `gappa`).
+#   library over Flocq), listing every axiom it rests on. Gappa's release tarball is pinned by URL
+#   and sha256 (certificates/gappa.pin) and put on the runner before any container runs, by the
+#   local action pinned-download: taken from the Actions cache when a run kept it there, else
+#   fetched (curl fails on an HTTP error status and asks again, for ten minutes at most), and
+#   checked against the sha256 either way. A release host that is down fails that step with the
+#   download's own message (#1574). A file fetched is kept in the cache: an entry a pull request's
+#   run saves serves that pull request's runs only, one a run on main saves serves every run, and
+#   an entry goes after 7 days unused or, oldest first, when the repository's caches pass 10 GB;
+#   so a run by hand on main (workflow_dispatch) refills main's. The containers mount the folder
+#   read-only, and gappa.sh checks the sha256 again before it unpacks. The action holds the
+#   workflow's only cache; no job has a cache of its own (geom-test's certificates_workflow).
 # - FPTaylor bounds each filter's normalised problem (each step divided by its scale, with a ratio
 #   parameter where a sum's operand has a smaller scale) with a proof certificate, HOL Light checks
 #   the certificate, one job per problem, and each job reports whether its bound is within the K
@@ -63,6 +71,7 @@ on:
       - "projects/engines/geometry/crates/geom-gen/**"
       - "projects/engines/geometry/crates/geom-num/src/generated/**"
       - ".github/workflows/kernel-certificates.yml"
+      - ".github/actions/pinned-download/**"
   # A push to main that changes a problem, a script or this workflow proves what it changed.
   push:
     branches: [main]
@@ -70,7 +79,9 @@ on:
       - "projects/engines/geometry/crates/geom-gen/**"
       - "projects/engines/geometry/crates/geom-num/src/generated/**"
       - ".github/workflows/kernel-certificates.yml"
-  # By hand: every problem.
+      - ".github/actions/pinned-download/**"
+  # By hand: every problem; on main, it also fills main's cache of Gappa's tarball (the
+  # pinned-download action saves it right after the fetch, before any proof runs).
   workflow_dispatch:
   # Run whole by kernel-release.yml on a release tag, with every other kernel workflow (28.17).
   workflow_call:
@@ -105,34 +116,28 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
-      # Gappa's release tarball is fetched by gappa.sh (fetch-pinned.sh: curl fails on an error
-      # page and asks again, and the sha256 is checked), or taken from the folder mounted at
-      # /gappa-cache, which holds the tarball of an earlier run under its sha256 (#1574: the
-      # release host answered 503, its error page was taken for the tarball, and the check failed
-      # before any proof ran). The cache is keyed by the sha256 gappa.sh pins and holds one file,
-      # which fetch-pinned.sh puts there only after it has the pinned sha256 and gappa.sh checks
-      # again before it unpacks it, so a cache another run wrote can change nothing but the
-      # download.
-      - name: The pinned tarball's sha256, and a folder for it
-        id: pin
-        run: |
-          sha256=$(sed -n 's/^GAPPA_SHA256=//p' "$SCRIPTS/gappa.sh")
-          [[ $sha256 =~ ^[0-9a-f]{64}$ ]] || { echo "gappa.sh pins no sha256"; exit 1; }
-          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
-          mkdir -m 777 "$RUNNER_TEMP/gappa-cache"
-      - name: Restore the pinned tarball
-        id: cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Gappa's release tarball, pinned in certificates/gappa.pin, is put on the runner before any
+      # container runs: taken from the Actions cache when a run kept it there, else fetched, and
+      # checked against its sha256 either way. A release host that is down (#1574: it answered
+      # 503, the old fetch took its error page for the tarball, and the failure showed only as
+      # trip's missed-violation line) fails this step with the download's own message, and nothing
+      # after it runs. The containers mount the folder read-only, and gappa.sh checks the sha256
+      # once more before it unpacks.
+      - name: Gappa's pinned tarball
+        timeout-minutes: 15
+        uses: ./.github/actions/pinned-download
         with:
-          path: ${{ runner.temp }}/gappa-cache
-          key: gappa-tarball-${{ steps.pin.outputs.sha256 }}
+          pin: ${{ env.SCRIPTS }}/gappa.pin
+          name: GAPPA
+          fetch: ${{ env.SCRIPTS }}/fetch-pinned.sh
+          folder: ${{ runner.temp }}/gappa-cache
       # The trip binary builds outside the checkout, which the container mounts.
       - name: A filter bound halved fails Gappa's proof and Rocq's check
         env:
           CARGO_TARGET_DIR: ${{ runner.temp }}/target
         run: |
           mkdir -m 777 "$RUNNER_TEMP/proofs"
-          cargo run --locked -q -p geom-test --bin trip -- gappa -- docker run --rm -v "$PWD:/work:ro" -v "$RUNNER_TEMP/proofs:/out" -v "$RUNNER_TEMP/gappa-cache:/gappa-cache" -e OUT=/out -e GAPPA_CACHE=/gappa-cache -w /work "$ROCQ_IMAGE" bash "$SCRIPTS/gappa.sh" "$PROBLEMS"/gappa-*.g
+          cargo run --locked -q -p geom-test --bin trip -- gappa -- docker run --rm -v "$PWD:/work:ro" -v "$RUNNER_TEMP/proofs:/out" -v "$RUNNER_TEMP/gappa-cache:/gappa-cache:ro" -e OUT=/out -e GAPPA_CACHE=/gappa-cache -w /work "$ROCQ_IMAGE" bash "$SCRIPTS/gappa.sh" "$PROBLEMS"/gappa-*.g
       # After the planted run, which needs orient2d's problem whatever the base holds. The next
       # step's command is unchanged: a problem set aside is no longer in the checkout, and the
       # planted run's file for it is removed, so no unchecked file is kept as a proof.
@@ -142,7 +147,7 @@ jobs:
         run: |
           git fetch -q --no-tags --depth 1 origin "$BASE"
           for problem in "$PROBLEMS"/gappa-*.g; do
-            if git diff --quiet "$BASE" HEAD -- "$problem" "$SCRIPTS" .github/workflows/kernel-certificates.yml; then
+            if git diff --quiet "$BASE" HEAD -- "$problem" "$SCRIPTS" .github/workflows/kernel-certificates.yml .github/actions/pinned-download; then
               echo "$(basename "$problem"): same problem as $BASE, proved there"
               rm "$problem"
               rm -f "$RUNNER_TEMP/proofs/$(basename "$problem" .g | tr - _)_gappa.v"
@@ -154,7 +159,7 @@ jobs:
         run: |
           # The planted run's files are each replaced here.
           mkdir -p -m 777 "$RUNNER_TEMP/proofs"
-          docker run --rm -v "$PWD:/work:ro" -v "$RUNNER_TEMP/proofs:/out" -v "$RUNNER_TEMP/gappa-cache:/gappa-cache" \
+          docker run --rm -v "$PWD:/work:ro" -v "$RUNNER_TEMP/proofs:/out" -v "$RUNNER_TEMP/gappa-cache:/gappa-cache:ro" \
             -e OUT=/out -e GAPPA_CACHE=/gappa-cache -w /work "$ROCQ_IMAGE" bash "$SCRIPTS/gappa.sh" "$PROBLEMS"/gappa-*.g
       - name: Keep the Rocq proofs
         if: always() && steps.base.outputs.none != 'true'
@@ -162,21 +167,6 @@ jobs:
         with:
           name: gappa-rocq-proofs
           path: ${{ runner.temp }}/proofs
-      # Only when a run fetched the tarball (the folder holds its file) and no earlier run had: an
-      # empty folder is never saved, as an entry under this key could not be replaced.
-      - name: Is there a fetched tarball to keep
-        id: fetched
-        if: always() && steps.cache.outputs.cache-hit != 'true'
-        env:
-          SHA256: ${{ steps.pin.outputs.sha256 }}
-        run: |
-          if [ -f "$RUNNER_TEMP/gappa-cache/$SHA256" ]; then echo "found=true" >> "$GITHUB_OUTPUT"; fi
-      - name: Keep the pinned tarball
-        if: always() && steps.fetched.outputs.found == 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/gappa-cache
-          key: gappa-tarball-${{ steps.pin.outputs.sha256 }}
 
   # The problems that name no shards, one `fptaylor` job each; the shards of those that do, each
   # problem with the shards its `// hol-light-shards:` line names: a shard of whole terms is one

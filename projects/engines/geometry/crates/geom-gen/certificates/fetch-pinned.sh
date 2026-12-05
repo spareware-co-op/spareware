@@ -4,13 +4,18 @@
 # Writes <output> from <url>, or from the cache folder when that holds the file for this sha256.
 # It exits 0 only when <output> has the sha256 it was given. Exit 1: the download failed, and
 # <output> does not exist (curl fails on every HTTP error status, so an error page is never taken
-# for the file; it asks again 5 times, 10 s apart, on a timeout, a refused connection or any
-# failed answer). Exit 2: the arguments are wrong. Exit 3: the download came, but its sha256 is
-# another one; <output> does not exist and the cache folder is left as it was.
+# for the file; it asks again, up to 5 times 10 s apart, on a timeout, a refused connection or any
+# failed answer, for 10 minutes at most, and a server that asks it to wait longer is not waited
+# for; one try takes 2 minutes at most). Exit 2: the arguments are wrong. Exit 3: the download
+# came, but its sha256 is another one; <output> does not exist and the cache folder is left as it
+# was.
 #
-# The cache folder (gappa.sh's GAPPA_CACHE, which kernel-certificates.yml keeps in the Actions
-# cache under the same sha256) holds one file, named by its sha256, and only a file whose sha256
-# was just checked is put there. A cached file whose digest is not its name is not used, and is
+# The cache folder holds one file, named by its sha256, and only a file whose sha256 was just
+# checked is put there. kernel-certificates.yml's pinned-download action runs this on the runner
+# with the folder it keeps in the Actions cache. That cache is the Actions cache's: an entry a pull
+# request's run saves is read by that pull request's runs only, one a run on main saves by every
+# run of the repository, and an entry goes after 7 days unused or, oldest first, when the
+# repository's caches pass 10 GB. A cached file whose digest is not its name is not used, and is
 # fetched again: a cache another run could have written decides nothing here. The caller still
 # checks <output> before it uses it (gappa.sh's own check, unchanged).
 set -euo pipefail
@@ -40,8 +45,8 @@ if [ -n "$cache" ]; then
 fi
 
 part="$out.part"
-if ! curl --fail --silent --show-error --location --connect-timeout 30 --max-time 300 \
-  --retry 5 --retry-all-errors --retry-delay 10 --output "$part" "$url"; then
+if ! curl --fail --silent --show-error --location --connect-timeout 30 --max-time 120 \
+  --retry 5 --retry-all-errors --retry-delay 10 --retry-max-time 600 --output "$part" "$url"; then
   rm -f "$part"
   echo "fetch-pinned: the download of $url failed (curl's message is above); no file was taken, and no cache held one for $sha256" >&2
   exit 1

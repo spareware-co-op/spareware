@@ -1,0 +1,84 @@
+name: Pinned download
+description: >-
+  Puts a file the repository pins into a folder on the runner: the file its pin file names by URL
+  and sha256, taken from the Actions cache when a run kept it there, else fetched from the URL, and
+  checked against the sha256 either way. A host that does not answer fails this step, with the
+  download's own message, and nothing after it runs. A file that was fetched is kept in the cache,
+  by the runs of pull requests for that pull request only and by runs on main for every run; the
+  cache drops an entry after 7 days unused, or oldest first when the repository's caches pass
+  10 GB. The tests that read kernel-certificates.yml (geom-test's certificates_workflow) hold the
+  order of the steps below and what each checks.
+
+inputs:
+  pin:
+    description: >-
+      A file of NAME=value lines, sourced as shell, that gives <name>_URL and <name>_SHA256
+      (certificates/gappa.pin).
+    required: true
+  name:
+    description: The prefix of the pin's names, GAPPA for GAPPA_URL and GAPPA_SHA256.
+    required: true
+  fetch:
+    description: >-
+      The script that fetches a file by its URL and sha256, and keeps it in a folder under its
+      sha256 (certificates/fetch-pinned.sh).
+    required: true
+  folder:
+    description: The folder the file goes in, as a file named by its sha256; it is also what is cached.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: The pin, and the folder
+      id: pin
+      shell: bash
+      env:
+        PIN: ${{ inputs.pin }}
+        NAME: ${{ inputs.name }}
+        FOLDER: ${{ inputs.folder }}
+      run: |
+        url_of=${NAME}_URL
+        sha256_of=${NAME}_SHA256
+        . "$PIN"
+        url=${!url_of}
+        sha256=${!sha256_of}
+        [[ $sha256 =~ ^[0-9a-f]{64}$ ]] || { echo "$PIN pins no sha256 as $sha256_of"; exit 1; }
+        [[ $url == https://* ]] || { echo "$PIN pins no https URL as $url_of"; exit 1; }
+        { echo "url=$url"; echo "sha256=$sha256"; } >> "$GITHUB_OUTPUT"
+        mkdir -p "$FOLDER"
+    - name: Restore what an earlier run kept
+      id: cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ inputs.folder }}
+        key: pinned-download-${{ inputs.name }}-${{ steps.pin.outputs.sha256 }}
+    - name: Take the file from the cache, or fetch it
+      id: fetch
+      shell: bash
+      env:
+        FETCH: ${{ inputs.fetch }}
+        URL: ${{ steps.pin.outputs.url }}
+        SHA256: ${{ steps.pin.outputs.sha256 }}
+        FOLDER: ${{ inputs.folder }}
+      run: |
+        bash "$FETCH" "$URL" "$SHA256" "$RUNNER_TEMP/pinned-download.$SHA256" "$FOLDER"
+    # Whatever the cache restored and whatever fetch-pinned.sh did, the folder's file is the pinned
+    # one before it is kept, or mounted anywhere.
+    - name: The file in the folder is the pinned one
+      id: check
+      shell: bash
+      env:
+        SHA256: ${{ steps.pin.outputs.sha256 }}
+        FOLDER: ${{ inputs.folder }}
+      run: |
+        echo "$SHA256  $FOLDER/$SHA256" | sha256sum --check -
+    # An entry under a key cannot be replaced, so only a file that was just fetched is saved (not
+    # one the cache gave), and only after the check above passed: a failed step stops the action.
+    - name: Keep the file for later runs
+      id: keep
+      if: steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ inputs.folder }}
+        key: pinned-download-${{ inputs.name }}-${{ steps.pin.outputs.sha256 }}
