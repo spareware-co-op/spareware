@@ -14063,7 +14063,15 @@ if (!stMade) {
     focus: document.activeElement?.tagName,
   }));
   const sites = await asAnna('kind/site');
-  check(false, `Enter makes the site (Anna's page: ${JSON.stringify(seen)}; the server's sites: ${JSON.stringify(sites.pieces ?? sites)})`);
+  const named = await Promise.all(
+    Object.entries(sites.pieces ?? {}).map(async ([id, hash]) => [id, (await asAnna(`record/${hash}`))?.name]),
+  );
+  const holding = (page) =>
+    page.evaluate(() => ({ head: window.spare.head, sites: [...window.spare.sites.entries()].map(([id, h]) => [id, h.record?.name]) }));
+  check(
+    false,
+    `Enter makes the site (Anna's page: ${JSON.stringify(seen)}, holding ${JSON.stringify(await holding(anna))}; Ben's page holding ${JSON.stringify(await holding(ben))}; the server's sites by name: ${JSON.stringify(named)})`,
+  );
 }
 const stId = await ben.evaluate(stHeld);
 const [stTile] = await until(() => stServerTiles(stId), (got) => got.length === 1, 'the server keeps the site as one tile');
