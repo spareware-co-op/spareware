@@ -119,5 +119,16 @@ fn an_arc_away_from_the_origin_keeps_the_quadrants_between_its_ends() {
             common::NO_POINTS.to_vec(),
             "{centre:?}"
         );
+        // An arc that starts at a quadrant keeps it: the start's own direction is on the arc.
+        assert_eq!(
+            quadrants(0.0, 90.0),
+            vec![[x, y + r], [x + r, y]],
+            "{centre:?}"
+        );
+        assert_eq!(
+            quadrants(90.0, 200.0),
+            vec![[x - r, y], [x, y + r]],
+            "{centre:?}"
+        );
     }
 }
