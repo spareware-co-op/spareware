@@ -14497,22 +14497,40 @@ const muParts = ([id, panels, mullions]) => {
   return parts.filter((p) => p.function === 'panel.glazed').length === panels && parts.filter((p) => p.function === 'mullion').length === mullions;
 };
 for (const page of [anna, ben]) await page.waitForFunction(muParts, [muWall, 3, 0]);
-const muServerBody = () =>
-  anna.evaluate((url) => fetch(url).then((r) => (r.ok ? r.json() : null)).then((v) => v?.built?.result?.shape?.body ?? null), `${model}/shape/${muWall}?lod=0`);
-// Each page's own build of the wall is the server's copy, and is not `not`: read until it is.
+// A build of the wall as text: its body and its finest display, each object's keys in order. On
+// the default engine the body is the one box round the whole wall, so a mullion's own shape (a
+// box's walls or a rectangle, its width, its material) shows in the display only.
+const muCanon = (value) =>
+  JSON.stringify(value, (_, v) =>
+    v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : v,
+  );
+const muServerBuild = async () => {
+  const view = await anna.evaluate((url) => fetch(url).then((r) => (r.ok ? r.json() : null)), `${model}/shape/${muWall}?lod=0`);
+  const body = view?.built?.result?.shape?.body;
+  return body && view.display ? muCanon({ body, display: view.display }) : null;
+};
+const muPageBuild = async (page) => {
+  const built = await page.evaluate((id) => {
+    const shape = window.spare.elements.get(id)?.shape;
+    return shape ? { body: shape.body, display: shape.displays?.find((d) => d.lod === 0) ?? null } : null;
+  }, muWall);
+  return built?.body && built.display ? muCanon(built) : null;
+};
+// Each page's own build of the wall, its body and its finest display, is the server's, and is not
+// `not`: read until it is.
 const muBuiltAsServer = async (not, words) => {
-  let body = null;
+  let built = null;
   for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
     let same = false;
     for (let tries = 0; tries < 300 && !same; tries += 1) {
-      const here = await page.evaluate((id) => window.spare.elements.get(id)?.shape?.body ?? null, muWall);
-      body = await muServerBody();
-      same = here !== null && here === body && body !== not;
+      const here = await muPageBuild(page);
+      built = await muServerBuild();
+      same = here !== null && here === built && built !== not;
       if (!same) await page.waitForTimeout(200);
     }
     check(same, `${name}'s page builds ${words} as the server does`);
   }
-  return body;
+  return built;
 };
 const muBare = await muBuiltAsServer(null, 'the wall of three panels and no mullions');
 
@@ -14589,7 +14607,7 @@ check(
   muSame(muRect, { width: '80 mm', depth: '80 mm', offset: '0 mm', material: muBoxed.material }),
   "a rectangle there takes the box's width and depth, its offset and material kept",
 );
-const muRectBody = await muBuiltAsServer(muWithBoxes, 'the wall again, with a rectangle on each line,');
+const muRectBuilt = await muBuiltAsServer(muWithBoxes, 'the wall again, with a rectangle on each line,');
 
 // Its width, its offset and its material, each changed in its field.
 await anna.waitForSelector(muKey('width', 'interior-vertical'));
@@ -14614,7 +14632,7 @@ await ben.waitForFunction(
   [muKey('width', 'interior-vertical'), muKey('offset', 'interior-vertical'), muKey('material', 'interior-vertical'), muOther],
 );
 pass("Ben's dialog shows the rectangle as she left it");
-const muNarrow = await muBuiltAsServer(muRectBody, 'the wall again, with its narrower rectangles moved across it,');
+const muNarrow = await muBuiltAsServer(muRectBuilt, 'the wall again, with its narrower rectangles moved across it,');
 
 // A rectangle at the two ends, where nothing stood: the server's default mullion for that place.
 await anna.locator(muKey('made', 'border-vertical')).selectOption('rectangle');
