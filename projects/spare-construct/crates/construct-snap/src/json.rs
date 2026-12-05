@@ -397,7 +397,7 @@ mod tests {
         // unread; the build lists the files, and this sees that each names its own shape.
         let names: Vec<&str> = SHAPES.iter().map(|reader| reader.name).collect();
         assert_eq!(first_shared(&names), None, "{names:?}");
-        assert!(!names.is_empty());
+        assert!(names.len() > 1, "{names:?}");
         // Which sees a shared one.
         assert_eq!(first_shared(&["point", "segment", "point"]), Some("point"));
     }

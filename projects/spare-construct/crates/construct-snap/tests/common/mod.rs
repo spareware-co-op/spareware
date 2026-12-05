@@ -90,16 +90,15 @@ pub fn whole_line(of: Of, through: Point, direction: [i64; 2]) -> Item {
     Item::new(of, Line::new(through, direction).unwrap())
 }
 
-/// A kind as the page reads it ([`kinds_json`]): found by its id, not by its place in the list.
+/// A kind as the page reads it ([`kinds_json`]): found by its id, not by its place in the list;
+/// null when there is none.
 pub fn kind_json(id: &str) -> Value {
     let all: Value = serde_json::from_str(&kinds_json()).unwrap();
-    all["kinds"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|kind| kind["id"] == id)
+    all.get("kinds")
+        .and_then(Value::as_array)
+        .and_then(|kinds| kinds.iter().find(|kind| kind.get("id") == Some(&json!(id))))
         .cloned()
-        .unwrap_or_else(|| panic!("no kind {id}"))
+        .unwrap_or(Value::Null)
 }
 
 /// A glyph's stroke through these points, in order.
