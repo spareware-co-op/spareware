@@ -1072,7 +1072,8 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
         let mut was_shaft = false;
         let mut was_grid = false;
         // A column or a beam as it stood before: the beams it met had an end within its reach. Kept
-        // on the heap: it is held across every await below, so this step's future stays small.
+        // on the heap: it is held across every await below, so this step's future stays small; so
+        // is the reading of the document's plan the beams it met are found in (`Box::pin` below).
         let mut was_member: Option<Box<Element>> = None;
         let mut spaces: Vec<Id> = Vec::new();
         // Nothing stood here before: no outline, no point.
@@ -1132,7 +1133,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
             }
             // A beam cut back where it met a column or a beam that is gone runs on to its end.
             if let Some(before) = &was_member {
-                let plan = walls.plan(txn, project, document).await?;
+                let plan = Box::pin(walls.plan(txn, project, document)).await?;
                 hosts.extend(crate::beams::meeting(plan, before));
             }
             return Ok((
@@ -1275,7 +1276,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
         // deep, with the beams whose ends they now stand at.
         if was_grid || element.kind == construct_grids::GRID_KIND {
             let readers = readers_of(txn, project, document, element_id).await?;
-            let plan = walls.plan(txn, project, document).await?;
+            let plan = Box::pin(walls.plan(txn, project, document)).await?;
             for reader in &readers {
                 let record = plan.columns.get(reader).or_else(|| plan.beams.get(reader));
                 if let Some(record) = record {
@@ -1290,7 +1291,7 @@ impl<K: Kv, F: FileStore> Regenerator<K, F> {
         // its reach before and stand within it now, so their cut-backs follow it.
         let stood = was_member.filter(|before| **before != element);
         if stood.is_some() || is_member(&element) {
-            let plan = walls.plan(txn, project, document).await?;
+            let plan = Box::pin(walls.plan(txn, project, document)).await?;
             for member in stood.as_deref().into_iter().chain([&element]) {
                 hosts.extend(crate::beams::meeting(plan, member));
             }
