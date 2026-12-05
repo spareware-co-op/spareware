@@ -7,9 +7,9 @@
 //! - The walls a wall meets are found from the stored walls of its document on its base level,
 //!   as of the state read ([`At`]): each layered wall's line in the model's plan (its recipe's
 //!   `start` and `end` plus its placement), tested exactly with construct-walls'
-//!   [`lines_meet`]; the walls it meets and the walls they meet are filled as they would be
-//!   built and handed, in the order of their IDs, to construct-walls' join rule ([`join`]). So
-//!   the same model gives the same joints in the same order on every machine.
+//!   [`lines_meet`](construct_walls::lines_meet); the walls it meets and the walls they meet are
+//!   filled as they would be built and handed, in the order of their IDs, to construct-walls' join
+//!   rule ([`join`]). So the same model gives the same joints in the same order on every machine.
 //! - The recipe's `joins` argument ([`wall_plan::JOINS`]) is then what the rule gave: each
 //!   layer's pieces and the whole outline (each corner a stored length, in the element's frame),
 //!   the walls it is joined with, and why each wall that meets it is not joined with it. A wall
@@ -190,9 +190,9 @@ async fn neighbour<R: Reader>(
 }
 
 /// How the layered walls `a` and `b` of a document meet, as it is `at` that state: construct-walls'
-/// [`meeting`] of their lines in the model's plan, each filled as it is built; `None` when either
-/// does not read as a layered wall, they stand on different levels, or they do not meet. What a
-/// command checks a joint's choice against.
+/// [`meeting`](construct_walls::meeting) of their lines in the model's plan, each filled as it is
+/// built; `None` when either does not read as a layered wall, they stand on different levels, or
+/// they do not meet. What a command checks a joint's choice against.
 ///
 /// # Errors
 /// A [`StoreError`] when the store fails.
@@ -216,7 +216,7 @@ pub async fn meeting_of<R: Reader>(
     Ok(arc_joins::meeting_of(&one, &two))
 }
 
-/// The neighbours a pass has filled ([`neighbour`]), each kept with the rows it read
+/// The neighbours a pass has filled (`neighbour`), each kept with the rows it read
 /// ([`crate::read_memo`]): a wall near many that are built in one pass is filled once.
 pub type Fills = Memo<Option<Of>>;
 

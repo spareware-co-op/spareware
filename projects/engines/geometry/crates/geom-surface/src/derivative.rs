@@ -1,12 +1,12 @@
 //! Certified bounds on a surface's second partials and on its unit normal's partials over a
 //! parameter box, for every kind, from the kind's partials there (piece G68).
 //!
-//! What it does: [`second_partials`] reads `S_uu`, `S_uv` and `S_vv` over a box from a kind's
+//! What it does: `second_partials` reads `S_uu`, `S_uv` and `S_vv` over a box from a kind's
 //! partials to order 2 ([`crate::ParamSurface::partials_over`]) as boxes, and
 //! [`SecondPartials::chord`] gives chapter 19.3's M = max(`M_uu`, `M_vv`) + `M_uv`, each M an upper
 //! bound on its box's Euclidean norm: M bounds ‖`d_u`²·`S_uu` + 2·`d_u`·`d_v`·`S_uv` + `d_v`²·`S_vv`‖
 //! for every unit direction (`d_u`, `d_v`), because 2·|`d_u`·`d_v`| ≤ 1, and so the chord bound
-//! ½·M·r² of tessellation. [`normal_partials`] bounds the partials `N_u` and `N_v` of the unit
+//! ½·M·r² of tessellation. `normal_partials` bounds the partials `N_u` and `N_v` of the unit
 //! normal N = n/|n|, n = `S_u` × `S_v`: from the partials to order 2, the jets of `S_u` and `S_v` (order
 //! 1), their cross product's jet, its length's by the root recurrence and N's by the quotient
 //! recurrence, N's value cut to [−1, 1] in each coordinate since N is a unit vector. Each of

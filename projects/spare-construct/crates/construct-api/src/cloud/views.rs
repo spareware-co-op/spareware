@@ -827,7 +827,7 @@ fn lifted(shaped: &Shaped) -> Result<Bounds, String> {
 ///
 /// Interim: elements carry no phase or design option in their records yet, so each is read as
 /// created in [`NEW_PHASE`], in no option, until the job that stores staging on every element
-/// replaces this one function ([`new_staging`]).
+/// replaces this one function (`new_staging`).
 ///
 /// # Errors
 /// The crate's words for a view that does not stand in the document or a box it cannot test.

@@ -39,7 +39,8 @@
 //!   ([`DecimalPoint`]), into frame grid coordinates and back, each rounded once, correctly, in
 //!   `geom_num::dd`'s double-double arithmetic settled by exact integer signs.
 //! - [`decimal`]: [`Decimal`], an exact decimal number read from text with no rounding.
-//! - [`unit`]: [`LinearUnit`], metres per unit of a coordinate reference system, as an exact ratio.
+//! - [`mod@unit`]: [`LinearUnit`], metres per unit of a coordinate reference system, as an exact
+//!   ratio.
 //! - [`epoch`]: [`DecimalYear`], a coordinate epoch, and [`ModelRef`], a deformation model named by
 //!   its content.
 //! - [`rounded`]: [`Rounded`], the report every rounding to the grid returns: the value and whether

@@ -129,7 +129,7 @@ impl Tbl {
     }
 }
 
-/// `tbl(o)`: a table with a <thead> (it repeats on every printed page).
+/// `tbl(o)`: a table with a `<thead>` (it repeats on every printed page).
 #[must_use]
 pub fn tbl(o: &Tbl) -> String {
     let th = if o.head.is_empty() {

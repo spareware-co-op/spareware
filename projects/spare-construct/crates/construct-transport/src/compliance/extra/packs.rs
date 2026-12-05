@@ -248,7 +248,7 @@ pub fn report(id: &str, p: &V, _ctx: Option<&dyn ReportCtx>) -> Option<String> {
     ))
 }
 
-/// The exports of this part (`EXPORTS`, ids as the prototype registers them: "compliance-extra-<id>").
+/// The exports of this part (`EXPORTS`, ids as the prototype registers them: `compliance-extra-<id>`).
 pub const EXPORT_IDS: &[&str] = &[
     "compliance-extra-anop-inputs",
     "compliance-extra-tsdg",

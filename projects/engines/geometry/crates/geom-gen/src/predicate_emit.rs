@@ -1535,7 +1535,7 @@ fn spec_expression(step: &Step, d: &Derivation) -> Result<String, EmitError> {
 /// twin (`wide`). The module holds the description's value over the integers (`spec_value`), each
 /// factor's and operation's certified bound (`bound_of_<step>`), and `value` exactly as the
 /// shipped module (`shipped`, a repository path) writes it, with its annotations
-/// ([`value_item`]).
+/// (`value_item`).
 ///
 /// # Errors
 ///
@@ -1678,7 +1678,7 @@ pub fn verus_twin(d: &Derivation, generator: &str, shipped: &str) -> Result<Stri
 /// # Errors
 ///
 /// An [`EmitError`] for [`Style::WidthAware`], for a description [`predicate_module`] refuses, or
-/// for a line of code past [`WIDTH`] columns.
+/// for a line of code past `WIDTH` columns.
 pub fn variant_module(
     derivations: &[&Derivation],
     generator: &str,
