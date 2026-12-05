@@ -114,7 +114,7 @@ function markChosen(canvas, replaced) {
   if (kept.length < ids.length) setTimeout(() => choose(kept.filter((id) => selected().includes(id)), S.sel));
 }
 
-// --- Boxes ---
+// --- Window and crossing ---
 
 /** A rectangle of the screen from two points. */
 const rectOf = (a, b) => ({ left: Math.min(a.x, b.x), right: Math.max(a.x, b.x), top: Math.min(a.y, b.y), bottom: Math.max(a.y, b.y) });
