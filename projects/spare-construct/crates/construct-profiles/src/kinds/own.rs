@@ -21,6 +21,10 @@ impl Kind for Own {
         "own"
     }
 
+    fn name(&self) -> &'static str {
+        "Own outline"
+    }
+
     fn fields(&self) -> &'static [Field] {
         FIELDS
     }

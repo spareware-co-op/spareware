@@ -5,8 +5,8 @@
 //! dialog and makes and changes them through the edit log (`profile.*`).
 //!
 //! What it promises: every profile record of the document as of the log's head, by name then ID,
-//! read as the builders read it; a record that does not read is listed with why. Nothing is
-//! stored or worked out here.
+//! read as the builders read it, with what is made from it; a record that does not read is listed
+//! with why. Nothing is stored or worked out here.
 //!
 //! Behind the same sign-in and the same `model.read` right as the model's types. Depends on
 //! [`crate::service`] and construct-api's profiles. Not interim.
@@ -27,7 +27,8 @@ impl<K: Kv, F: FileStore> Service<K, F> {
     ///
     /// # Errors
     ///
-    /// A [`Refusal`] when this person may not read the model or the store fails.
+    /// A [`Refusal`] when this person may not read the model or the store fails;
+    /// [`Refusal::Bad`] when what may be made from a profile does not read, saying why.
     pub async fn profiles(
         &self,
         person: &Id,
@@ -37,7 +38,9 @@ impl<K: Kv, F: FileStore> Service<K, F> {
         self.require(person, "model.read", Target::Model(project, model))
             .await?;
         let mut snapshot = self.kv.snapshot().await?;
-        Ok(read_profiles(&mut snapshot, project, model).await?)
+        read_profiles(&mut snapshot, project, model)
+            .await?
+            .map_err(Refusal::Bad)
     }
 }
 

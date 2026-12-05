@@ -17,7 +17,7 @@
 //!
 //! **What is derived, rounded once.** Every point on a face is the point at its angle on that
 //! face's circle, each coordinate the nearest even number of grid steps to the true one, within a
-//! step and radius (1/2 + 2^-70) / 2^40 of a step more ([`exact::lattice_point`], on `trig`'s
+//! step and radius (1/2 + 2^-70) / 2^40 of a step more (`exact::lattice_point`, on `trig`'s
 //! bound): the two-step lattice, so that a room's loop against the wall has an area of whole square steps. Distances along the wall are along its reference arc:
 //! a point `s` along it is at the start angle turned by `s / radius`. The wall's length is its
 //! radius times its sweep, the nearest step.
@@ -164,7 +164,7 @@ fn round_sqrt(n: i128) -> Option<i64> {
 
 /// A curved wall's reference line: an arc of the circle about `centre` of `radius` grid steps,
 /// from the direction of its start to the direction of its end, the way it turns. Its angles are
-/// held exactly ([`exact`]); every point it gives is rounded once.
+/// held exactly (`exact`); every point it gives is rounded once.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ArcLine {
     centre: [i64; 2],
@@ -566,7 +566,7 @@ pub struct ArcWall {
     /// Its layers, from the exterior face to the interior face; one face of each is the next's.
     pub layers: Vec<Strip>,
     /// Its layers' pieces as the regenerator filled them, its joints with the walls it meets
-    /// made ([`crate::arc_joins`]); `None` builds them as [`ArcWall::facetted`] makes them.
+    /// made ([`crate::arc::joins`]); `None` builds them as [`ArcWall::facetted`] makes them.
     pub joined: Option<Joints>,
     /// Its wrapping, when it wraps anything.
     pub wrap: Option<Wrap>,

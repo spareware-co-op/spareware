@@ -7,7 +7,7 @@
 //! tangent to a plane along a known line (G174), marched crossings to fit as intersection curves
 //! (G175), swept loops crossing themselves (G176) and a sphere resting on a plane (G171).
 //!
-//! Class `typical` only: each list is [`ITEMS`] disjoint points in a shuffled order, each circle,
+//! Class `typical` only: each list is `ITEMS` disjoint points in a shuffled order, each circle,
 //! line, sphere and point within ±2^20 grid steps of the origin, so every call succeeds. Refusals are tested in
 //! `geom-intersect` itself. The general searches, traces and marches are sized so that a batch of
 //! 64 runs inside the count gates' jobs, each still on the path it measures: the spheres projected
@@ -84,7 +84,7 @@ fn item(place: u32, xyz: Box3) -> Option<Item> {
     })
 }
 
-/// Lists of [`ITEMS`] disjoint points, shuffled, for `Intersection::new`.
+/// Lists of `ITEMS` disjoint points, shuffled, for `Intersection::new`.
 #[must_use]
 pub fn items(class: Class) -> Vec<Vec<Item>> {
     if class != Class::Typical {

@@ -29,7 +29,7 @@ pub const SELECT_LABEL: &str =
 /// What travel and isochrone need from a network graph: engine.js `buildGraph`, `spt` and the
 /// arc fields they read. Implemented for the graph port's [`Graph`]; tests use small graphs of their own.
 pub trait RouteGraph {
-    /// `G.idx.get(id)`: a node's index; zone centroids are "z:<zone id>".
+    /// `G.idx.get(id)`: a node's index; zone centroids are `z:<zone id>`.
     fn node_index(&self, id: &str) -> Option<usize>;
     /// `G.N`: nodes, zone centroids included.
     fn node_count(&self) -> usize;
@@ -143,7 +143,7 @@ pub fn query_graph(sc: &Scenario, s: &Settings, res: Option<&Res>) -> Graph {
     build_graph(sc, s, period)
 }
 
-/// `Engine.travel(sc, res, fromId, toId)`: the quickest route between two node ids (zone centroids are "z:<zone id>") on the result's times, under the project settings s; None when either id is not a node.
+/// `Engine.travel(sc, res, fromId, toId)`: the quickest route between two node ids (zone centroids are `z:<zone id>`) on the result's times, under the project settings s; None when either id is not a node.
 #[must_use]
 pub fn travel(
     sc: &Scenario,

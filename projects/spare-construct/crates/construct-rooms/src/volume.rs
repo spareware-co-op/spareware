@@ -28,7 +28,7 @@
 //! are holes in its loops, so what is cut out of a floor takes nothing.
 //!
 //! This is our own exact geometry, for the reason [`crate::plane`] gives, on the rationals of
-//! [`crate::exact`]. Ceilings are not built yet (job 6.8), so a room is bounded by its levels and
+//! `crate::exact`. Ceilings are not built yet (job 6.8), so a room is bounded by its levels and
 //! the floors only; when ceilings land, a ceiling's underside is one more surface that bounds a
 //! room from above, read by the same integral.
 

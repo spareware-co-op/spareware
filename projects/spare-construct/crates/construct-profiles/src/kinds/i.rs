@@ -20,6 +20,10 @@ impl Kind for I {
         "i"
     }
 
+    fn name(&self) -> &'static str {
+        "I section"
+    }
+
     fn fields(&self) -> &'static [Field] {
         FIELDS
     }

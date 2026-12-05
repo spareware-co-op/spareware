@@ -5,7 +5,7 @@
 //! server broke are the lines the page draws in the font that was measured.
 //!
 //! Today that is Roboto (Apache-2.0, bundled by `engine-text` with its licence and notice, the
-//! owner's call of 29 Nov 2026). Another family is one more entry of [`files`] and one more in
+//! owner's call of 29 Nov 2026). Another family is one more entry of [`fn@file`] and one more in
 //! [`bundled`]; nothing else names a font. Simple Latin text only: the engine does not shape yet.
 
 use construct_text::Fonts;
