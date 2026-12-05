@@ -1,0 +1,49 @@
+[package]
+name = "construct-survey"
+version = "0.0.0"
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+# A survey's north and east go to the plan through the document's survey point. Same workspace.
+construct-dimensions = { path = "../construct-dimensions" }
+# Lengths in grid steps. Same workspace.
+construct-params = { path = "../construct-params" }
+# What the points become: a site's points, checked as a site checks them. Same workspace.
+construct-site = { path = "../construct-site" }
+# Columns of delimited text (src/columns.rs): quoting, and the line each record starts on, as the
+# crate's reader gives them. Unlicense OR MIT.
+csv = "=1.4.0"
+# A LandXML file's line numbers, its newlines counted fast (src/landxml.rs): the version csv and
+# quick-xml already lock. MIT OR Unlicense.
+memchr = "=2.8.3"
+# LandXML (src/landxml.rs): a streaming reader, so a large file is read without a tree of it in
+# memory. MIT.
+quick-xml = "=0.42.0"
+
+[dev-dependencies]
+# The survey point is placed in plan by a grid point. Same workspace.
+construct-grids = { path = "../construct-grids" }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+# Spare Construct's lint posture, as construct-site's Cargo.toml has it.
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+disallowed_methods = "deny"
+disallowed_types = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
+arithmetic_side_effects = "deny"
+cast_possible_truncation = "deny"
+cast_possible_wrap = "deny"
+cast_sign_loss = "deny"
+float_cmp = "deny"
