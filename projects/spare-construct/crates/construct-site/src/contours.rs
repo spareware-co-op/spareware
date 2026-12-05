@@ -547,3 +547,47 @@ fn ceil_div(n: i64, d: i64) -> Option<i64> {
         floor.checked_add(1)
     }
 }
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "test code; the rules are for the crate's own code"
+)]
+mod tests {
+    use super::*;
+
+    /// Two open lines leaving one key are both open; a loop closes without repeating its start.
+    #[test]
+    fn joined_keeps_every_open_line_from_one_start() {
+        assert_eq!(
+            joined(vec![(0, 1), (1, 2), (0, 3), (3, 4)]),
+            vec![(vec![0, 1, 2], false), (vec![0, 3, 4], false)]
+        );
+        assert_eq!(
+            joined(vec![(0, 1), (1, 2), (2, 0)]),
+            vec![(vec![0, 1, 2], true)]
+        );
+    }
+
+    /// A segment and its reverse go together; the rest stay.
+    #[test]
+    fn cancelled_takes_a_segment_and_its_reverse_away() {
+        assert_eq!(cancelled(vec![(1, 2), (3, 4), (2, 1)]), vec![(3, 4)]);
+    }
+
+    /// A closed line given with its first point repeated at its end keeps it once.
+    #[test]
+    fn a_closed_line_keeps_its_first_point_once() {
+        let rule = ContourRule::new(Length::from_steps(640_000), 5).unwrap();
+        let out = finished(
+            vec![(vec![[0, 0], [10, 0], [0, 10], [0, 0]], true)],
+            1,
+            &rule,
+        );
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].points, vec![[0, 0], [10, 0], [0, 10]]);
+        assert!(out[0].closed);
+    }
+}

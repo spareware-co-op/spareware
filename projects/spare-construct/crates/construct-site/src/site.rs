@@ -1190,3 +1190,52 @@ pub fn outline_without(outline: &[[i64; 3]], at: [i64; 2], found: &[[i64; 3]]) -
 pub fn cells_of_triangle(t: [[i64; 3]; 3], size: i64) -> Vec<Cell> {
     cells_meeting(&t, size, false, u64::MAX).unwrap_or_default()
 }
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    reason = "test code; the rules are for the crate's own code"
+)]
+mod tests {
+    use super::*;
+
+    use crate::cells::{Block, summary_id};
+
+    /// An outline corner at exactly the elevation limit, either way, is within it; a step past
+    /// is not.
+    #[test]
+    fn an_outline_corner_at_the_limit_is_within_it() {
+        let limit = ELEVATION_LIMIT.steps();
+        for z in [limit, -limit] {
+            assert_eq!(
+                checked_outline(&[[0, 0, z], [6400, 0, 0], [0, 6400, 0]]),
+                Ok(())
+            );
+        }
+        assert_eq!(
+            checked_outline(&[[0, 0, limit + 1], [6400, 0, 0], [0, 6400, 0]]),
+            Err(SiteError::Malformed(
+                "an outline corner's elevation is not within the limit".to_owned()
+            ))
+        );
+    }
+
+    /// A summary whose highest elevation is exactly the limit reads back.
+    #[test]
+    fn a_summary_at_the_limit_reads_back() {
+        let site = Id::parse("s1").unwrap();
+        let held: BTreeSet<Block> = [Block { i: 0, j: 0 }].into();
+        let record = summary_record(
+            &site,
+            &Id::parse("doc").unwrap(),
+            "Site 1",
+            ELEVATION_LIMIT,
+            &held,
+        )
+        .unwrap();
+        assert!(summary_id(&site).is_some());
+        assert_eq!(summary_of(&record, &site), Ok((ELEVATION_LIMIT, held)));
+    }
+}
