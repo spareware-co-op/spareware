@@ -18,15 +18,18 @@ mod common;
 
 use common::{MM, defaults, grid, id, material, mm, orient, points_mm};
 use construct_site::{
-    Block, Cell, Known, Marks, Points, Rings, Site, SiteError, Step, Subdivision, Tile, tile,
+    Block, Breaks, Cell, Known, Marks, Point, Points, Rings, Segment, Site, SiteError, SitePoint,
+    Step, Subdivision, Tile, cells_of_segment, check_breaks, tile,
 };
 use kit_core::Id;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// A site's records as its tiles read them, with its sub-divisions and the blocks listing each.
+/// A site's records as its tiles read them, with its sub-divisions and the blocks listing each,
+/// and each cell's breaklines.
 struct Records<'a> {
     site: &'a Site,
     chunks: BTreeMap<Cell, Points>,
+    breaks: BTreeMap<Cell, Breaks>,
     marks: BTreeMap<Block, Marks>,
     held: BTreeSet<Block>,
     index: BTreeMap<Block, BTreeSet<Id>>,
@@ -37,15 +40,33 @@ impl<'a> Records<'a> {
     /// The records of `site` of `points`, with the sub-divisions `named`, each `(ID, rings)` in
     /// millimetres.
     fn of(site: &'a Site, points: &Points, named: &[(&str, Rings)]) -> Self {
+        Self::with(site, points, named, &Breaks::default())
+    }
+
+    /// With the breaklines `breaks` too, each segment in every cell its line meets.
+    fn with(site: &'a Site, points: &Points, named: &[(&str, Rings)], breaks: &Breaks) -> Self {
         let width = site.cell().steps();
         let mut by_cell: BTreeMap<Cell, Vec<_>> = BTreeMap::new();
         for p in points.points() {
             by_cell.entry(Cell::of(p.at, width)).or_default().push(*p);
         }
-        let chunks: BTreeMap<Cell, Points> = by_cell
+        let mut chunks: BTreeMap<Cell, Points> = by_cell
             .into_iter()
             .map(|(cell, list)| (cell, Points::new(list).unwrap()))
             .collect();
+        let mut lines: BTreeMap<Cell, Vec<Segment>> = BTreeMap::new();
+        for s in breaks.segments() {
+            for cell in cells_of_segment(*s, width) {
+                lines.entry(cell).or_default().push(*s);
+            }
+        }
+        let breaks: BTreeMap<Cell, Breaks> = lines
+            .into_iter()
+            .map(|(cell, list)| (cell, Breaks::new(list).unwrap()))
+            .collect();
+        for cell in breaks.keys() {
+            chunks.entry(*cell).or_default();
+        }
         let cells: BTreeSet<Cell> = chunks.keys().copied().collect();
         let mut index: BTreeMap<Block, BTreeSet<Id>> = BTreeMap::new();
         let mut subdivisions = BTreeMap::new();
@@ -65,6 +86,7 @@ impl<'a> Records<'a> {
             marks: site.marks(&cells),
             held: cells.iter().map(|c| Block::of(*c)).collect(),
             chunks,
+            breaks,
             index,
             subdivisions,
         }
@@ -84,7 +106,7 @@ struct Read {
 fn work(records: &Records<'_>, cell: Cell, subdivided: bool) -> Result<(Tile, Read), SiteError> {
     let site = records.site;
     let mut points = BTreeMap::new();
-    let breaks = BTreeMap::new();
+    let mut breaks = BTreeMap::new();
     let mut blocks = BTreeMap::new();
     let mut outline: Option<Vec<[i64; 3]>> = None;
     let mut held: Option<BTreeSet<Block>> = None;
@@ -128,6 +150,9 @@ fn work(records: &Records<'_>, cell: Cell, subdivided: bool) -> Result<(Tile, Re
         for near in need.cells {
             assert!(!points.contains_key(&near), "{near:?} asked for twice");
             points.insert(near, records.chunks.get(&near).cloned().unwrap());
+            if let Some(held) = records.breaks.get(&near) {
+                breaks.insert(near, held.clone());
+            }
         }
         for block in need.blocks {
             assert!(!blocks.contains_key(&block), "{block:?} asked for twice");
@@ -596,4 +621,57 @@ fn a_wide_triangle_reads_only_the_blocks_in_its_box() {
     assert!(read.listing);
     assert_eq!(read.subdivisions, 1, "{read:?}");
     assert_eq!(t.subdivisions, vec![id("Pond")]);
+}
+
+/// A breakline through a sub-division is kept in the cut tiles wherever the plain tiles keep it,
+/// bent where the outline crosses it and never off its own line (a crossing rounded to the grid
+/// at most a step away): from the survey's point at 12.5 m, 25 m to the one at 50 m, 37.5 m,
+/// through a bed it enters on the west and leaves on the east.
+#[test]
+fn breaklines_through_a_sub_division_stay_on_their_line() {
+    let at = survey();
+    let (site, points) = site_of(&at, 10_000, None);
+    let corner = |x: i64, y: i64| {
+        points
+            .at(Point {
+                x: x * MM,
+                y: y * MM,
+            })
+            .unwrap()
+            .corner()
+    };
+    let (a, b) = (corner(12_500, 25_000), corner(50_000, 37_500));
+    let line: Segment = [a, b];
+    let all: Vec<[i64; 3]> = points.points().iter().map(SitePoint::corner).collect();
+    assert!(check_breaks(&[line], &[], &all, 10_000 * MM).is_ok());
+    let records = Records::with(
+        &site,
+        &points,
+        &[("Bed", rectangle(20_300, 21_100, 33_700, 33_900))],
+        &Breaks::new(vec![line]).unwrap(),
+    );
+    let plain = tiles(&records, false);
+    let cut = tiles(&records, true);
+    assert!(plain.values().any(|(t, _)| !t.breaks.is_empty()));
+    let [dx, dy] = [b[0] - a[0], b[1] - a[1]].map(i128::from);
+    let mut through = 0;
+    for (cell, (t, _)) in &cut {
+        assert_eq!(
+            t.breaks.is_empty(),
+            plain[cell].0.breaks.is_empty(),
+            "{cell:?}"
+        );
+        for p in t.breaks.iter().flatten() {
+            let off = dx * i128::from(p[1] - a[1]) - dy * i128::from(p[0] - a[0]);
+            assert!(
+                off * off <= dx * dx + dy * dy,
+                "{cell:?}: {p:?} is off the line"
+            );
+            assert!((a[0] - 1..=b[0] + 1).contains(&p[0]), "{cell:?}: {p:?}");
+        }
+        if !t.breaks.is_empty() && t.regions.iter().any(Option::is_some) {
+            through += 1;
+        }
+    }
+    assert!(through > 0);
 }
