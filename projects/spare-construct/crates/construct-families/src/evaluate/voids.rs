@@ -276,13 +276,18 @@ impl Prism {
 
     /// The prism as the family stands seated by `seat` (piece A83): every corner put through the
     /// seat, each the nearest grid step to where the exact turn puts it, rounded once; its
-    /// heights kept. Its faces stay flat and its outline anticlockwise whatever the seat.
+    /// heights raised by the seat's lift ([`Seat::lift`]). Its faces stay flat and its outline
+    /// anticlockwise whatever the seat.
     ///
     /// # Errors
     ///
     /// [`Reason::OutOfRange`] beyond a 64-bit number of steps.
     pub fn seated(&self, seat: &Seat) -> Result<Prism, Reason> {
-        self.put(|p| seat.plan(p))
+        let mut seated = self.put(|p| seat.plan(p))?;
+        let lift = Length::from_steps(seat.lift());
+        seated.low = seated.low.checked_add(lift).ok_or(Reason::OutOfRange)?;
+        seated.high = seated.high.checked_add(lift).ok_or(Reason::OutOfRange)?;
+        Ok(seated)
     }
 
     /// The prism with every corner of its plan put through `put`.

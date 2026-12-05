@@ -89,14 +89,18 @@
 //! whose recipe is hosted on a floor (a floor waste) sits on the top face of a floor, and one
 //! hosted on a ceiling (a recessed light) on the underside of a floor or a ceiling. Its record
 //! names that face by one face reference, as a door names its side, and holds where its origin is
-//! in its host's own frame in plan, [`X_KEY`] and [`Y_KEY`] (stored lengths, whole millimetres as
-//! a placement is), and its turn about its z axis, as a family that stands on a level holds it
-//! ([`families::TURN_KEY`]). [`seat`] puts its origin at that point on that face: `z = 0` on the
-//! top face and `z` the host's whole thickness below it on the underside, its z up either way, so
-//! it moves with its host and its record is not rewritten. Its host cuts from its layers what its
-//! voids reach (the kernel's floor builder). Interim: a sloped floor and a shape-edited one are
-//! not hosts yet (`ShapedFloorCut`, the interim register's floor row): the point under a family
-//! on a slope is not on the slope's grid, and their layers are not cut yet.
+//! in its host's own frame in plan, [`X_KEY`] and [`Y_KEY`] (stored lengths, any grid step), and
+//! its turn about its z axis, any angle, as a family that stands on a level holds it
+//! ([`families::TURN_KEY`]). [`seat`] puts its origin at that point on that face, its z up, so it
+//! moves with its host and its record is not rewritten. Each kind of host a family is put at a
+//! point on registers itself in [`point`] (a floor and a ceiling are [`slab`]): which face a
+//! family sits on, how high it is and the layers its voids cut are the kind's own, and where a
+//! family sits there, any grid point and any turn rounded once through a seat, is [`point`]'s for
+//! every kind. Its host cuts from its layers what its voids reach (the kernel's floor builder).
+//! Interim: a sloped floor and a shape-edited one are not hosts yet ([`slab`]).
+
+pub mod point;
+pub mod slab;
 
 use crate::families;
 use crate::seating;
@@ -107,6 +111,7 @@ use construct_model::element::{Element, Placement, Reference, Want};
 use construct_model::geometry::{Edition, FaceName, GeometryError, Recipe};
 use construct_params::{Length, Value};
 use kit_core::Id;
+pub use point::{PointHost, point_host};
 
 /// The `props` key of a hosted element's offset along its host's face.
 pub const ALONG_KEY: &str = "@host.along";
@@ -116,9 +121,6 @@ pub const UP_KEY: &str = "@host.up";
 pub const X_KEY: &str = "@host.x";
 /// The `props` key of where a family on a floor or a ceiling stands along its host's y axis.
 pub const Y_KEY: &str = "@host.y";
-/// The roles of the faces of a floor or a ceiling a family sits on: the top for one hosted on a
-/// floor, the underside for one hosted on a ceiling.
-pub const FLOOR_FACES: [&str; 2] = ["top", "bottom"];
 /// The kind of reference a hosted element names its host's face by.
 pub const FACE_KIND: &str = "face";
 /// The old box wall's operation, which hosts.
@@ -454,13 +456,13 @@ pub fn seat(
             return Ok((Placement { x: 0, y: 0, z: 0 }, hosted_recipe.clone()));
         }
         Hosting::AtPoint { face, x, y, .. } => {
-            let on = OnFloor {
-                host,
-                host_recipe,
-                face,
-                at: [*x, *y],
-            };
-            return on_floor(edition, &on, hosted, hosted_recipe, &refuse);
+            return point::seat_at(
+                edition,
+                (host, host_recipe),
+                (hosted, hosted_recipe),
+                (face, [*x, *y]),
+                &refuse,
+            );
         }
         Hosting::OnFace {
             along, up, face, ..
@@ -589,130 +591,6 @@ pub fn seat(
         }
     };
     Ok((at, hosted_recipe.clone()))
-}
-
-/// The code of the refusal of a family put on a sloped or a shape-edited floor: the code the
-/// kernel's floor builder refuses a cut through one with (the interim register's floor rows).
-pub const SHAPED_HOST: &str = crate::kernel::SHAPED_FLOOR_CUT;
-
-/// A floor or a ceiling, and the point on one of its faces a family is put at.
-struct OnFloor<'a> {
-    host: &'a Element,
-    host_recipe: &'a Recipe,
-    face: &'a str,
-    at: [Length; 2],
-}
-
-/// Where a placed family on a floor or a ceiling sits in its host's frame ([`Hosting::AtPoint`],
-/// this module's header), and its recipe turned as its record says: its origin at its point, on
-/// the host's top face (`z = 0`) for a family hosted on a floor, on its underside (the host's
-/// whole thickness under it) for one hosted on a ceiling.
-fn on_floor(
-    edition: &Edition,
-    on: &OnFloor<'_>,
-    hosted: &Element,
-    hosted_recipe: &Recipe,
-    refuse: &impl Fn(&str, String) -> GeometryError,
-) -> Result<(Placement, Recipe), GeometryError> {
-    let (host, host_recipe, face) = (on.host, on.host_recipe, on.face);
-    if !crate::floor_plan::is_floor(host_recipe) {
-        return Err(refuse(
-            "NotAHost",
-            format!(
-                "{} is a {}, not a floor or a ceiling: a family is put at a point only on a floor \
-                 or a ceiling",
-                host.name, host_recipe.op
-            ),
-        ));
-    }
-    if !families::is_instance(hosted_recipe) {
-        return Err(refuse(
-            "NotAHost",
-            format!("only a placed family is put at a point on {}", host.name),
-        ));
-    }
-    let ceiling = host_recipe.op == crate::floor_plan::CEILING_OP;
-    let wants = match families::hosting_of(&*families::baked(), hosted_recipe)
-        .map_err(|e| refuse(&e.code, e.message))?
-    {
-        construct_families::Hosting::Floor if !ceiling => FLOOR_FACES[0],
-        construct_families::Hosting::Ceiling => FLOOR_FACES[1],
-        construct_families::Hosting::Floor => {
-            return Err(refuse(
-                "NotAHost",
-                format!(
-                    "{} is a ceiling: a family hosted on a floor sits on the top of a floor",
-                    host.name
-                ),
-            ));
-        }
-        _ => {
-            return Err(refuse(
-                "NotAHost",
-                "its family is hosted on neither a floor nor a ceiling, so it is not put at a \
-                 point on one"
-                    .to_owned(),
-            ));
-        }
-    };
-    let names = crate::face_names(edition, host_recipe).map_err(|e| refuse(&e.code, e.message))?;
-    if !names.iter().any(|n| n.name == face && n.role == wants) {
-        let which = if wants == FLOOR_FACES[0] {
-            "a family hosted on a floor sits on its host's top"
-        } else {
-            "a family hosted on a ceiling sits on its host's underside"
-        };
-        return Err(refuse(
-            "NotASide",
-            format!(
-                "the face {face} is not {}'s {wants} face: {which}",
-                host.name
-            ),
-        ));
-    }
-    let plan =
-        crate::floor_plan::FloorPlan::of(host_recipe).map_err(|e| refuse(&e.code, e.message))?;
-    if !plan.tops.is_empty() || !plan.faces.is_empty() {
-        return Err(refuse(
-            SHAPED_HOST,
-            format!(
-                "{} is sloped or its shape is edited, and a family is not put on such a floor yet: \
-                 put it on a flat one",
-                host.name
-            ),
-        ));
-    }
-    let whole = |what: &str, length: Length| {
-        length.whole_mm().ok_or_else(|| {
-            refuse(
-                "NotWholeMillimetres",
-                format!("{what} is {length}, not a whole number of millimetres, as a placement is"),
-            )
-        })
-    };
-    let [x, y] = on.at;
-    let z = if wants == FLOOR_FACES[0] {
-        0
-    } else {
-        let total = plan
-            .total()
-            .map(Length::from_steps)
-            .ok_or_else(|| refuse("TooBig", "its host is too thick".to_owned()))?;
-        whole("its host's thickness", total)?
-            .checked_neg()
-            .ok_or_else(|| refuse("TooBig", "its host is too thick".to_owned()))?
-    };
-    let turn = families::Heading::read(hosted)
-        .and_then(families::Heading::quarter_turn)
-        .map_err(|why| refuse("BadTurn", why))?;
-    Ok((
-        Placement {
-            x: whole("its point's x", x)?,
-            y: whole("its point's y", y)?,
-            z,
-        },
-        families::turned(hosted_recipe, turn),
-    ))
 }
 
 /// Where an embedded curtain wall stands in its layered host (its filled recipe), `along` the

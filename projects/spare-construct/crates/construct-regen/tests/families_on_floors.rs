@@ -36,6 +36,12 @@ fn mm(v: i32) -> Length {
 
 /// A slab of `op` (`floor` or `ceiling`), 4 m by 3 m, of layers `layers` millimetres thick.
 fn slab(op: &str, layers: &[i64]) -> Recipe {
+    let steps: Vec<i64> = layers.iter().map(|t| t * 6400).collect();
+    slab_steps(op, &steps)
+}
+
+/// A slab of `op`, 4 m by 3 m, of layers `layers` grid steps thick.
+fn slab_steps(op: &str, layers: &[i64]) -> Recipe {
     let at = |x: i64, y: i64| json!([x * 6400, y * 6400]);
     let corners = [(0, 0), (4000, 0), (4000, 3000), (0, 3000)];
     let ring: Vec<Json> = corners
@@ -45,7 +51,9 @@ fn slab(op: &str, layers: &[i64]) -> Recipe {
         .collect();
     let layers: Vec<Json> = layers
         .iter()
-        .map(|&t| json!({ "function": "structure", "material": "concrete-regular", "thickness": t * 6400 }))
+        .map(
+            |&t| json!({ "function": "structure", "material": "concrete-regular", "thickness": t }),
+        )
         .collect();
     Recipe::construct(
         op,
@@ -336,10 +344,79 @@ fn a_family_that_cannot_sit_at_its_point_is_refused_by_name() {
     );
 }
 
-/// A point finer than a millimetre, a turn that is no quarter turn, a sloped floor, a host that is
-/// no floor or ceiling and an element that is no placed family are each refused, naming it and why.
+/// A point on any grid step and a turn by any angle are taken (piece A146's review): a quarter turn
+/// on whole millimetres is handed a turn as before; a point half a millimetre off one is placed at
+/// the nearest millimetre (a half away from zero) and handed a seat along the axis holding the half
+/// back; a turn of 30 degrees is handed a seat along the turn's way. The seat reads back as
+/// written, and a point of the family put through it is the nearest grid point to where the exact
+/// turn puts it: (50, 0) mm lands at (25 root 3, 25) mm.
 #[test]
-fn a_point_turn_or_host_a_family_cannot_take_is_refused_by_name() {
+fn a_family_at_a_point_takes_any_grid_point_and_any_turn() {
+    let floor = element("F-1", "floor", slab("floor", &[200]));
+    let mut waste = family("W-1", WASTE);
+    let half = Length::from_steps(3200);
+    let (at, recipe) = seat(&floor, &mut waste, "top", [half, mm(-1)]).unwrap();
+    assert_eq!(at, Placement { x: 1, y: -1, z: 0 });
+    assert_eq!(recipe.args.get(families::TURN_ARG), None);
+    assert_eq!(
+        recipe.args[hosting::SEAT_ARG],
+        json!({ "way": [1, 0], "base": [-3200, 0], "at": [0, 0] })
+    );
+    let mut turned = family("W-2", WASTE);
+    let thirty = 30 * Angle::UNITS_PER_DEGREE;
+    Heading::of(Angle::from_units(thirty)).write(&mut turned.props);
+    let (at, recipe) = seat(&floor, &mut turned, "top", [mm(1000), mm(2000)]).unwrap();
+    assert_eq!(
+        at,
+        Placement {
+            x: 1000,
+            y: 2000,
+            z: 0
+        }
+    );
+    assert_eq!(recipe.args.get(families::TURN_ARG), None);
+    let held = hosting::seat_of(&recipe).unwrap().unwrap();
+    assert_eq!(held.way(), construct_families::trig::way_of(thirty));
+    assert_eq!((held.base(), held.at(), held.lift()), ([0, 0], [0, 0], 0));
+    let [x, y] = held.plan([320_000, 0]).unwrap();
+    assert_eq!(y, 160_000);
+    let root = 3 * 320_000_i64.pow(2);
+    assert!(
+        (2 * x - 1).pow(2) <= root && root <= (2 * x + 1).pow(2),
+        "{x}"
+    );
+}
+
+/// A ceiling need only be whole grid steps thick, not whole millimetres (piece A146's review): on
+/// the underside of a 12.5 mm board a downlight's origin is 80,000 steps down, placed at the nearest
+/// millimetre, 13 mm down, and its seat lifts it the half millimetre back, so what it is built and
+/// cuts from is the board's underside exactly.
+#[test]
+fn a_board_ceiling_of_whole_steps_takes_a_downlight() {
+    let board = element("C-1", "ceiling", slab_steps("ceiling", &[80_000]));
+    let mut light = family("L-1", &ceiling_text());
+    let (under, recipe) = seat(&board, &mut light, "bottom", [mm(10), mm(20)]).unwrap();
+    assert_eq!(
+        under,
+        Placement {
+            x: 10,
+            y: 20,
+            z: -13
+        }
+    );
+    assert_eq!(
+        recipe.args[hosting::SEAT_ARG],
+        json!({ "way": [1, 0], "base": [0, 0], "at": [0, 0], "lift": 3200 })
+    );
+    let held = hosting::seat_of(&recipe).unwrap().unwrap();
+    assert_eq!(held.lift(), 3200);
+    assert_eq!(held.plan([7, 9]), Some([7, 9]));
+}
+
+/// A sloped floor, a shape-edited floor, a host that is no floor or ceiling and an element that is
+/// no placed family are each refused, naming it and why.
+#[test]
+fn a_sloped_floor_a_wall_or_a_door_is_refused_by_name() {
     let edition = Boxes.edition();
     let floor = element("F-1", "floor", slab("floor", &[200]));
     let refused = |result: Result<(Placement, Recipe), GeometryError>| {
@@ -347,37 +424,6 @@ fn a_point_turn_or_host_a_family_cannot_take_is_refused_by_name() {
         (error.code, error.message)
     };
     let mut waste = family("W-1", WASTE);
-    // Not a whole millimetre.
-    let half = Length::from_steps(3200);
-    assert_eq!(
-        refused(seat(&floor, &mut waste, "top", [half, mm(1)])),
-        (
-            "NotWholeMillimetres".to_owned(),
-            format!(
-                "family W-1: its point's x is {half}, not a whole number of millimetres, as a \
-                 placement is"
-            )
-        )
-    );
-    assert_eq!(
-        refused(seat(&floor, &mut waste, "top", [mm(1), half])),
-        (
-            "NotWholeMillimetres".to_owned(),
-            format!(
-                "family W-1: its point's y is {half}, not a whole number of millimetres, as a \
-                 placement is"
-            )
-        )
-    );
-    // A turn that is not a quarter turn.
-    let mut turned = family("W-2", WASTE);
-    Heading::of(Angle::from_units(30 * Angle::UNITS_PER_DEGREE)).write(&mut turned.props);
-    let (code, words) = refused(seat(&floor, &mut turned, "top", [mm(1), mm(1)]));
-    assert_eq!(code, "BadTurn");
-    assert!(
-        words.starts_with("family W-2: a turn of 30 degrees"),
-        "{words}"
-    );
     // A sloped floor (construct-slabs' filled form, version 2: its corners' tops and its layers'
     // depths square to the slope).
     let mut sloped = slab("floor", &[200]);
@@ -392,8 +438,34 @@ fn a_point_turn_or_host_a_family_cannot_take_is_refused_by_name() {
     assert_eq!(
         refused(seat(&sloped, &mut waste, "top", [mm(1), mm(1)])),
         (
-            hosting::SHAPED_HOST.to_owned(),
+            construct_regen::kernel::SHAPED_FLOOR_CUT.to_owned(),
             "family W-1: F-2 is sloped or its shape is edited, and a family is not put on such a \
+             floor yet: put it on a flat one"
+                .to_owned()
+        )
+    );
+    // A shape-edited floor (version 3: its top's triangles, one corner a step down, and the depth
+    // of each layer face under each corner).
+    let mut edited = slab("floor", &[200]);
+    edited.op_version = 3;
+    let (x, y) = (4000 * 6400, 3000 * 6400);
+    edited.args.insert(
+        "faces".to_owned(),
+        json!([
+            [[0, 0, 0], [x, 0, 0], [x, y, 0]],
+            [[0, 0, 0], [x, y, 0], [0, y, -6400]]
+        ]),
+    );
+    let under = json!([[0, 1_280_000], [0, 1_280_000], [0, 1_280_000]]);
+    edited
+        .args
+        .insert("face_depths".to_owned(), json!([under.clone(), under]));
+    let edited = element("F-3", "floor", edited);
+    assert_eq!(
+        refused(seat(&edited, &mut waste, "top", [mm(1), mm(1)])),
+        (
+            construct_regen::kernel::SHAPED_FLOOR_CUT.to_owned(),
+            "family W-1: F-3 is sloped or its shape is edited, and a family is not put on such a \
              floor yet: put it on a flat one"
                 .to_owned()
         )

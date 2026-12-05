@@ -592,12 +592,12 @@ fn a_family_at_a_point_moves_and_turns_with_its_floor() {
         mirrored.changed[1].recipe, family.recipe,
         "its hand is the other"
     );
-    // Turned a quarter more after a half turn, a whole turn is no turn.
-    let mut half = family.clone();
-    construct_regen::families::Heading::of_quarters(3).write(&mut half.props);
+    // Turned a quarter more after three quarters, a whole turn is no turn.
+    let mut three = family.clone();
+    construct_regen::families::Heading::of_quarters(3).write(&mut three.props);
     let round = document(vec![
         floor("F-1", &[[0, 0], [4000, 0], [4000, 3000], [0, 3000]]),
-        half,
+        three,
     ]);
     let whole = plan(
         &round,

@@ -39,6 +39,9 @@
 //! - [`stored`]: a family as a document holds it ([`StoredFamily`]: the recipe, its content id
 //!   and its [`Source`]) and what a recipe must pass before a document takes it ([`read_text`],
 //!   [`loadable`], [`LoadRefusal`]; CON-A7-F2-P3, job 7.6).
+//! - [`trig`]: a turn by any angle in whole numbers, the half-tangent construct-modify's exact
+//!   turn is made from and the way a family turned by any angle is seated along
+//!   ([`trig::way_of`], piece A146).
 //!
 //! What it builds on, by name: a parameter is a construct-params definition (the same five
 //! fields as its own JSON, made by its own reader) with a default in its stored text, or a
@@ -55,7 +58,7 @@
 //! random number, no hash-map order; nothing panics. Depends on kit-core, construct-params,
 //! construct-types, construct-categories, construct-materials, construct-formulas,
 //! construct-solver, engine-geometry (the kernel's interface, for evaluation only), `serde_json`,
-//! sha2 and hex. Nothing here is interim. The commands that load a recipe into a document through
+//! sha2, hex, num-bigint and num-traits. Nothing here is interim. The commands that load a recipe into a document through
 //! the edit log are construct-api's, and the record it sits in is construct-regen's.
 //!
 //! Not built here, with its place: cutting a hosted family's opening in its host, cutting its
@@ -69,6 +72,7 @@ pub mod instance;
 pub mod model;
 pub mod read;
 pub mod stored;
+pub mod trig;
 pub mod write;
 
 pub use check::{Library, Problem, ProblemKind, Sort};

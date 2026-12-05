@@ -266,6 +266,16 @@ fn a_family_whose_voids_miss_the_floor_cuts_nothing() {
 }
 
 #[test]
+fn a_void_beside_a_thickened_edge_cuts_no_edge() {
+    kernel_suite::families_on_floors::a_void_beside_a_thickened_edge_cuts_no_edge(engine);
+}
+
+#[test]
+fn voids_that_meet_are_cut_as_one() {
+    kernel_suite::families_on_floors::voids_that_meet_are_cut_as_one(engine);
+}
+
+#[test]
 fn a_family_void_a_floor_cannot_take_is_refused_by_name() {
     kernel_suite::families_on_floors::a_family_void_a_floor_cannot_take_is_refused_by_name(engine);
 }

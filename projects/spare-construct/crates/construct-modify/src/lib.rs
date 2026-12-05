@@ -53,7 +53,9 @@ pub mod error;
 pub mod exact;
 pub mod kinds;
 pub mod select;
-pub mod trig;
+/// The half-tangent of a turn by any angle: construct-families' (it seats a family turned by any
+/// angle by the same rule), kept at this path.
+pub use construct_families::trig;
 
 pub use error::ModifyError;
 pub use exact::{Angles, Motion, Square, Steps, Turn};

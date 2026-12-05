@@ -32,6 +32,9 @@ hex = "0.4.3"
 # rounded once (src/evaluate/seat.rs): the products pass what an i128 holds. The version already in
 # the lock files. MIT OR Apache-2.0.
 num-bigint = { version = "0.4.8", default-features = false, features = ["std"] }
+# Their traits (zero, one, sign), for the half-tangent of a turn by any angle (src/trig.rs).
+# MIT OR Apache-2.0; 0.2.19, as the workspace already locks it.
+num-traits = { version = "0.2.19", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 # The published schema is checked with a JSON Schema validator (draft 2020-12), with no network

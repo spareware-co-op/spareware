@@ -1,9 +1,11 @@
 //! The half-tangent of an angle, in whole numbers: the nearest whole number to `tan(θ/2)` times
-//! 2^[`PRECISION`], for a turn `θ` by any angle. [`crate::exact::Turn`] makes the turn it holds from
-//! it: the turn whose cosine and sine are `(1 - t^2) / (1 + t^2)` and `2t / (1 + t^2)` for that
-//! half-tangent `t`, fractions whose squares add to exactly one, so what is held is a true rotation,
-//! and it differs from the angle asked by less than 2^-159 of a radian (the decision note
-//! `notes/CON-A3-F4-P1-modify-tools.md`, decision 2).
+//! 2^[`PRECISION`], for a turn `θ` by any angle. construct-modify's exact `Turn` makes the turn it
+//! holds from it: the turn whose cosine and sine are `(1 - t^2) / (1 + t^2)` and `2t / (1 + t^2)`
+//! for that half-tangent `t`, fractions whose squares add to exactly one, so what is held is a true
+//! rotation, and it differs from the angle asked by less than 2^-159 of a radian (the decision note
+//! `notes/CON-A3-F4-P1-modify-tools.md`, decision 2). A family turned by any angle takes the way
+//! its [`Seat`](crate::Seat) runs along from the same rotation ([`way_of`], piece A146): it is here,
+//! under construct-modify and construct-regen both, so the two turn by one rule.
 //!
 //! How, all on whole numbers of any size (num-bigint), in fixed point with [`WORK`] bits after the
 //! point, every division rounding down:
@@ -32,10 +34,13 @@
     reason = "whole numbers of any size cannot overflow, and every divisor here is above zero"
 )]
 
-use crate::exact::FULL;
+use construct_params::Angle;
 use num_bigint::BigInt;
 use num_traits::{One, Zero};
 use std::sync::OnceLock;
+
+/// A whole turn in construct-params' angle units ([`Angle`]).
+const FULL: i64 = 360 * Angle::UNITS_PER_DEGREE;
 
 /// Bits after the point of a half-tangent: `tan(θ/2)` is held as `n / 2^PRECISION`.
 pub const PRECISION: u32 = 160;
@@ -140,4 +145,124 @@ pub fn half_tangent_between(cross: &BigInt, dot: &BigInt, product: &BigInt) -> B
     let magnitude = num_traits::Signed::abs(cross);
     let tangent = (magnitude << (2 * WORK)) / denominator;
     nearest_shift(&tangent, GUARD)
+}
+
+/// Bits of a family's way ([`way_of`]): its length is about 2^52, under 2^53, so each of its two
+/// numbers is a whole number a page's JSON reader holds exactly.
+pub const WAY_BITS: u32 = 52;
+
+/// The way a family turned by `units` construct-params angle units anticlockwise runs along (its
+/// [`Seat`](crate::Seat)'s way): for a whole number of quarter turns the unit vector its `x` axis
+/// is turned to, `[1, 0]`, `[0, 1]`, `[-1, 0]` or `[0, -1]`, exactly; for any other turn the nearest
+/// whole numbers to 2^[`WAY_BITS`] times the cosine and the sine of the true rotation held for it
+/// (the nearest quarter turn and the half-tangent of the rest, [`half_tangent`], within 2^-159 of a
+/// radian of the angle), so the way points within 2^-52 of a radian of the angle, and a point a
+/// seat turns along it lands within half a step and 2^-11 of a step of the exact turn's place
+/// anywhere on the kernel's grid (2^41 steps from the origin at most).
+#[must_use]
+pub fn way_of(units: i64) -> [i64; 2] {
+    let full = i128::from(FULL);
+    let quarter = full / 4;
+    let turned = i128::from(units).rem_euclid(full);
+    // The nearest quarter turn, a half rounding down: what is left is more than minus an eighth of
+    // a turn and at most an eighth.
+    let mut quarters = turned / quarter;
+    let mut rest = turned % quarter;
+    if rest > quarter / 2 {
+        quarters += 1;
+        rest -= quarter;
+    }
+    let mut way = if rest == 0 {
+        [1, 0]
+    } else {
+        let n = half_tangent(rest.unsigned_abs(), 1);
+        let n = if rest < 0 { -n } else { n };
+        let scale = BigInt::one() << PRECISION;
+        let square = &scale * &scale;
+        let nn = &n * &n;
+        let whole = &square + &nn;
+        let cosine = nearest_ratio(&((&square - &nn) << WAY_BITS), &whole);
+        let sine = nearest_ratio(&((&n * &scale) << (WAY_BITS + 1)), &whole);
+        // Each is at most 2^52 in size, so it is held.
+        [
+            i64::try_from(&cosine).unwrap_or(0),
+            i64::try_from(&sine).unwrap_or(0),
+        ]
+    };
+    for _ in 0..quarters.rem_euclid(4) {
+        way = [-way[1], way[0]];
+    }
+    way
+}
+
+/// The nearest whole number to `numerator / denominator`, a half away from zero, for a
+/// `denominator` above zero.
+fn nearest_ratio(numerator: &BigInt, denominator: &BigInt) -> BigInt {
+    let size =
+        ((num_traits::Signed::abs(numerator) << 1_u32) + denominator) / (denominator << 1_u32);
+    if numerator < &BigInt::zero() {
+        -size
+    } else {
+        size
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, reason = "tests")]
+mod tests {
+    use super::*;
+
+    /// Degrees in angle units.
+    fn degrees(d: i64) -> i64 {
+        d * Angle::UNITS_PER_DEGREE
+    }
+
+    /// `m` is the nearest whole number to `root(square) / 2`: `(2m - 1)^2 <= square <= (2m + 1)^2`.
+    fn nearest_half_root(m: i64, square: i128) -> bool {
+        let m = i128::from(m);
+        (2 * m - 1).pow(2) <= square && square <= (2 * m + 1).pow(2)
+    }
+
+    /// A whole number of quarter turns is the axis it takes `x` to, exactly, however many whole
+    /// turns are in it and whichever way round.
+    #[test]
+    fn a_quarter_turn_is_an_axis_exactly() {
+        for (d, way) in [
+            (0, [1, 0]),
+            (90, [0, 1]),
+            (180, [-1, 0]),
+            (270, [0, -1]),
+            (-90, [0, -1]),
+            (450, [0, 1]),
+            (-720, [1, 0]),
+        ] {
+            assert_eq!(way_of(degrees(d)), way, "{d} degrees");
+        }
+    }
+
+    /// Any other turn is 2^52 times its cosine and its sine, each the nearest whole number: at 30
+    /// degrees `(2^51 root 3, 2^51)`, at 45 `(2^51 root 2, 2^51 root 2)`, checked on whole numbers by
+    /// squaring; a quarter turn more turns the way a quarter, and the opposite turn mirrors it.
+    #[test]
+    fn any_other_turn_is_its_cosine_and_sine_to_the_nearest_whole_number() {
+        let half = 1_i64 << 51;
+        let [x, y] = way_of(degrees(30));
+        assert_eq!(y, half);
+        assert!(nearest_half_root(x, 3 << 104), "{x}");
+        assert_eq!(way_of(degrees(120)), [-half, x]);
+        assert_eq!(way_of(degrees(-30)), [x, -half]);
+        assert_eq!(way_of(degrees(330)), [x, -half]);
+        let [x, y] = way_of(degrees(45));
+        assert_eq!(x, y);
+        assert!(nearest_half_root(x, 1 << 105), "{x}");
+        let [x, y] = way_of(degrees(60));
+        assert_eq!(x, half);
+        assert!(nearest_half_root(y, 3 << 104), "{y}");
+        // One angle unit off a quarter turn is still a way of length 2^52.
+        let [x, y] = way_of(degrees(90) + 1);
+        assert_eq!(x.signum(), -1);
+        assert_eq!(y, 1 << 52);
+        let length = i128::from(x).pow(2) + i128::from(y).pow(2);
+        assert!((length - (1 << 104)).abs() < 1 << 54, "{length}");
+    }
 }

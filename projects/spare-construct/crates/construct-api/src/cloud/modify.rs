@@ -564,6 +564,14 @@ async fn buildable<T: Txn>(
         .map_err(|failed| format!("{}: {}", record.name, failed.message)))
 }
 
+/// How [`seat`] reads a host: by the face something hosted by offsets sits on, as the floor an
+/// opening is drawn in, or by the face a family at a point sits on.
+enum Ask {
+    Face(String),
+    Plan,
+    Point(String),
+}
+
 /// Asks whether everything hosted on `host` still fits it, by the kernel builder's rules, and
 /// seats each of them that this command `rewrote` where it fits: the content ID of each record
 /// whose placement that changed, rewritten. The inner error is the refusal, in the builder's
@@ -585,17 +593,22 @@ async fn seat<T: Txn>(
         })
         .map(|(id, (_, record))| (id, record))
         .collect();
-    // The host is named by the face the first element hosted by offsets sits on; one hosted by
-    // its position is still asked with the rest, by its position.
+    // The host is named by the face the first element hosted by offsets or at a point sits on,
+    // or by the floor an opening is drawn in; one hosted by its position is still asked with the
+    // rest, by its position.
     let mut asked = None;
     for (id, record) in &on {
         match seated::read(record) {
             Ok(Some(Hosting::OnFace { face, .. })) => {
-                asked = Some((id.clone(), Some(face)));
+                asked = Some((id.clone(), Ask::Face(face)));
                 break;
             }
             Ok(Some(Hosting::InPlan { .. })) => {
-                asked = Some((id.clone(), None));
+                asked = Some((id.clone(), Ask::Plan));
+                break;
+            }
+            Ok(Some(Hosting::AtPoint { face, .. })) => {
+                asked = Some((id.clone(), Ask::Point(face)));
                 break;
             }
             Ok(_) => {}
@@ -606,10 +619,11 @@ async fn seat<T: Txn>(
         return Ok(Ok(Vec::new()));
     };
     let found = match &face {
-        Some(face) => {
+        Ask::Face(face) => {
             hosting::host_for(txn, project, document, host, Which::Name(face), "a door").await?
         }
-        None => hosting::floor_for(txn, project, document, host).await?,
+        Ask::Plan => hosting::floor_for(txn, project, document, host).await?,
+        Ask::Point(face) => hosting::point_for(txn, project, document, host, face).await?,
     };
     let found = match found {
         Ok(found) => found,
