@@ -393,7 +393,7 @@ jobs:
           # geom-test's release test build on Linux x86-64: kernel.yml's large-models builds the
           # same dependencies and restores it (decision 32.90).
           save-if: ${{ github.ref == 'refs/heads/main' }}
-          shared-key: geom-test-release-tests-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml') }}
+          shared-key: geom-test-release-tests-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
           add-rust-environment-hash-key: false
       - name: The test, in release
         run: |

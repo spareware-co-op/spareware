@@ -837,7 +837,7 @@ Twenty-two choices to settle, each with my lean; change the status as they are a
 | Revit import depth | Editable elements; reference geometry | Reference first, then editable walls, floors and doors | Open |
 | DWG | ODA licence; our own writer; DXF only | DXF first, DWG decided later | Open |
 | Hosting | One co-op cloud holds every firm's hub and project | One co-op cloud | Decided (K08) |
-| With no internet | The same server on an office's network or one computer, its store one file there | One file behind the same store traits, chosen by a setting; the cloud stays the default | Decided ([CON-A23-F2-P1](notes/CON-A23-F2-P1-local-store.md)) |
+| With no internet | The same server on an office's network or one computer, its store one file there | One file behind the same store traits, chosen by a setting; the cloud stays the default. On an office's network the server signs people in with accounts it keeps itself, chosen by a setting too | Decided ([CON-A23-F2-P1](notes/CON-A23-F2-P1-local-store.md), [office server](notes/CON-A23-F2-P1-office-server.md)) |
 | Python bindings | At launch; later | Later (the C interface makes it cheap) | Open |
 | Licence | MPL-2.0 core with Apache-2.0 SDK; Apache-2.0 for all; MIT | Apache-2.0 for all (2026-11-05) | Decided |
 | Visibility and ownership | Public now; private until firm sign-off and the first spike | Private until the firm signs off, then public | Open |

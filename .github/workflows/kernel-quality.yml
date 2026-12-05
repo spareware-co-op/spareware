@@ -418,7 +418,7 @@ jobs:
           # kernel-gate.yml's job rules saves, and saves none: this job builds the same
           # dependencies (decision 32.90).
           save-if: false
-          shared-key: geom-test-dev-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', '**/rust-toolchain.toml', '**/.cargo/config.toml') }}
+          shared-key: geom-test-dev-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'projects/*/crates/*/Cargo.toml', 'projects/engines/geometry/crates/*/Cargo.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
           add-rust-environment-hash-key: false
       # A push to main: the files its full mutation run covers, and the crates Miri runs. With no
       # base (a first push), every mutant and every crate.

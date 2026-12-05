@@ -7,6 +7,11 @@
 //! A new store has nobody who could say yes, so the first entry is special: `directory.start`
 //! creates the format record and the first administrator, and is turned back once the log isn't
 //! empty. There is no other way in, for the seed data or anything else.
+//!
+//! `person.admin` makes someone an administrator, or takes it away: the one role the kit knows. An
+//! office's own server needs people who run it (plan job 22.2); where else someone belongs is the
+//! program's. Nobody takes their own role away, so whoever takes one away is still one, and the
+//! server's own account keeps its role, since it is the author of what the server itself does.
 
 use crate::rows::Person;
 use kit_core::Id;
@@ -24,7 +29,7 @@ pub const SYSTEM: &str = "system";
 pub fn handles(cmd: &str) -> bool {
     matches!(
         cmd,
-        "directory.start" | "person.add" | "person.email" | "login.bind"
+        "directory.start" | "person.add" | "person.email" | "login.bind" | "person.admin"
     )
 }
 
@@ -44,6 +49,14 @@ struct SetEmail {
     person: Id,
     #[serde(with = "kit_ops::id")]
     email_hash: Id,
+}
+
+#[derive(Deserialize)]
+struct SetAdmin {
+    #[serde(with = "kit_ops::id")]
+    person: Id,
+    /// Whether the person is to be an administrator.
+    admin: bool,
 }
 
 #[derive(Deserialize)]
@@ -116,6 +129,28 @@ pub async fn apply<T: Txn>(
                 return Ok(Err("That address belongs to someone else.".to_owned()));
             }
             put(txn, Place::Login(args.login), &edit.person.as_str()).await?;
+        }
+        "person.admin" => {
+            let args = args!(edit, SetAdmin);
+            if args.person.as_str() == SYSTEM {
+                return Ok(Err("The server's own account keeps its role.".to_owned()));
+            }
+            if !args.admin && args.person == edit.person {
+                return Ok(Err(
+                    "You can't take away your own administrator role; another administrator can."
+                        .to_owned(),
+                ));
+            }
+            let person = Place::Person(args.person.clone());
+            if txn.get(&person.key()).await?.is_none() {
+                return Ok(Err("There's no such person.".to_owned()));
+            }
+            let admin = Place::Admin(args.person);
+            if args.admin {
+                put(txn, admin, &true).await?;
+            } else {
+                txn.delete(admin.key()).await?;
+            }
         }
         other => return Ok(Err(format!("Unknown command {other}."))),
     }
