@@ -13860,7 +13860,11 @@ console.log('\n   Auto dimensions');
 // Her two undos take the strings away in both pages. With a second wall beside the first and two
 // grid lines across both: a press on the door picks its wall; one wall by its reference line is
 // refused, the server's words shown beside the tool and the pick kept; the two walls side by side,
-// the openings with the grid lines ticked, and the grid lines alone each make their string.
+// the openings with the grid lines ticked, and the grid lines alone each make their string. Last,
+// with a column and a grid line at an angle across the first wall: a press on the column picks
+// nothing and says why, and nothing is sent; a double click on an empty place makes one string and
+// one entry of the log; and the note on what that string left out (the grid line at an angle) is
+// shown in the tool's palette until the picks change or the tool is put down.
 const adLevel = { level: 'AD-L', name: 'Auto deck', elevation: '40000 mm' };
 const adPlan = 'VP-ad';
 const adListed = async () => (await asAnna(`views/${adPlan}/dimensions`)).dimensions;
@@ -14137,6 +14141,105 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   );
   check((await adTexts(page, adAlongGrids.id)).join() === adAlongGrids.segments.map((s) => s.text).join(), `${name}'s plan draws the string of grid lines with the server's values`);
 }
+
+// The tool's own presses. A column, and a grid line AD3 at an angle across the first wall at x 7000,
+// where no string drawn above lies.
+if (!(await asAnna('columns')).types.some((t) => t.id === 'column-concrete-400x400')) {
+  await anna.evaluate(() => window.spare.edit('column.defaults', {}));
+  await until(() => asAnna('columns'), (view) => view.types.some((t) => t.id === 'column-concrete-400x400'), 'the default column types are made');
+}
+await anna.evaluate((level) => {
+  window.spare.edit('column.place', { element: 'AD-col', type: 'column-concrete-400x400', level, at: ['7600', '1500'], height: '2700 mm' });
+  window.spare.edit('grid.create', { grid: 'G-ad3', name: 'AD3', x0: '6600', y0: '3000', x1: '7400', y1: '5000' });
+}, adLevel.level);
+for (const page of [anna, ben]) {
+  await page.waitForFunction(() => window.spare.elements.get('AD-col')?.shape);
+  await page.waitForSelector('#pv-canvas g.datum.own[data-datum="G-ad3"]', { state: 'attached' });
+}
+await anna.waitForFunction(() => window.spare.pending.length === 0);
+const adOnColumn = await adWhere(anna, 'AD-col', [[7600, 1500], [7500, 1400], [7700, 1600], [7500, 1600], [7700, 1400]]);
+const adOnWallLast = () => adWhere(anna, 'W-ad', [[3600, 4000], [4000, 4000], [2500, 4000], [4400, 4000], [5800, 4000], [6600, 4000]]);
+// An empty place in Anna's plan as it is now, among more than adFree tries: the strings above take
+// some of those.
+const adRoom = () =>
+  adWhere(anna, null, [[5000, 6300], [3600, 6300], [7000, 6300], [5000, 3200], [4000, 1200], [5000, 1200], [2600, 3200], [5000, 9500], [4000, 8500], [5800, 8500], [4000, 5500], [5800, 5500]]);
+check(
+  adOnColumn !== null && (await adOnWallLast()) !== null && (await adRoom()) !== null,
+  `presses at ${JSON.stringify([adOnColumn, await adOnWallLast()])} reach Anna's column and her first wall, and ${JSON.stringify(await adRoom())} nothing drawn`,
+);
+// Anna's page's socket is listened to from here: each dimension.auto it sends, and each entry of one
+// of hers that comes back.
+await anna.evaluate(() => {
+  const heard = { sent: 0, entries: 0 };
+  const listened = new WeakSet();
+  const send = WebSocket.prototype.send;
+  WebSocket.prototype.send = function (data) {
+    const message = JSON.parse(data);
+    if (message.t === 'op' && message.cmd === 'dimension.auto') heard.sent += 1;
+    if (!listened.has(this)) {
+      listened.add(this);
+      this.addEventListener('message', (event) => {
+        const got = JSON.parse(event.data);
+        if (got.t === 'entry' && got.entry.cmd === 'dimension.auto' && got.entry.client === window.spare.client) heard.entries += 1;
+      });
+    }
+    return send.call(this, data);
+  };
+  window.adHeard = heard;
+});
+const adHeardNow = () => anna.evaluate(() => ({ ...window.adHeard, pending: window.spare.pending.length, picks: window.spare.autoDimensions.picks.map((pick) => pick.id), says: document.querySelector('#toast-m')?.textContent ?? '' }));
+
+// A press on something that is not a wall picks nothing, says why in words, and sends nothing.
+await anna.locator('#pv-side select[data-key="auto-dim-what"]').selectOption('openings');
+await anna.waitForFunction(() => window.spare.autoDimensions.what === 'openings' && window.spare.autoDimensions.picks.length === 0);
+const adNotAWall = `${await anna.evaluate(() => window.spare.elements.get('AD-col').el.name || 'AD-col')} is not a wall, nor a door, window or opening in one: pick walls.`;
+await clickModel(anna, ...adOnColumn);
+const adColumnPressed = await adHeardNow();
+check(adColumnPressed.picks.length === 0 && adColumnPressed.says === adNotAWall, `a press on the column picks nothing, and says why (${JSON.stringify(adColumnPressed)})`);
+await clickModel(anna, ...(await adRoom()));
+const adNothingPicked = await adHeardNow();
+check(
+  adNothingPicked.sent === 0 && adNothingPicked.pending === 0 && adNothingPicked.says === 'Pick a wall first.' && (await adListed()).length === 3,
+  `so a press on an empty place then sends nothing and asks for a wall first (${JSON.stringify(adNothingPicked)})`,
+);
+await clickModel(anna, ...(await adOnWallLast()));
+await clickModel(anna, ...adOnColumn);
+const adWallKept = await adHeardNow();
+check(adWallKept.picks.join() === 'W-ad' && adWallKept.says === adNotAWall && adWallKept.sent === 0, `with her wall picked, a press on the column leaves the pick as it was (${JSON.stringify(adWallKept)})`);
+
+// A double click on an empty place is one action: one string, one entry of the log, never two.
+// The grid line at an angle is left out of it, and the tool's palette shows the server's note.
+const [adDoubleX, adDoubleY] = await onScreen(anna, ...(await adRoom()));
+await anna.mouse.dblclick(adDoubleX, adDoubleY);
+await anna.waitForFunction(() => window.adHeard.entries >= 1 && window.spare.pending.length === 0);
+await adHeld(ben, '(l) => l.length >= 4');
+const adDoubled = await adHeardNow();
+const adWithNote = (await adListed()).filter((d) => ![adAcross.id, adWithGrids.id, adAlongGrids.id].includes(d.id));
+check(
+  adDoubled.sent === 1 && adDoubled.entries === 1 && adWithNote.length === 1,
+  `a double click on an empty place sends one string and the log takes one entry (${JSON.stringify(adDoubled)}; ${adWithNote.length} new strings)`,
+);
+const adNote = adWithNote[0].note;
+await anna.waitForSelector('#pv-side [data-auto-dim-note]');
+check(
+  typeof adNote === 'string' && adNote.includes('grid G-ad3 crosses W-ad at an angle') && (await anna.locator('#pv-side [data-auto-dim-note]').textContent()) === adNote,
+  `the grid line at an angle is left out, and the tool's palette shows the server's note on it (${adNote})`,
+);
+
+// The note is on the string just made: it goes when the picks change, and when the tool is put down.
+await clickModel(anna, ...(await adOnWallLast()));
+await anna.waitForSelector('#pv-canvas g.auto-dim-pick[data-pick="0"][data-element="W-ad"]');
+check((await anna.locator('#pv-side [data-auto-dim-note]').count()) === 0, 'once she picks a wall again, the note on the last string goes from the palette');
+await clickModel(anna, ...(await adRoom()));
+await adHeld(ben, '(l) => l.length === 5');
+await anna.waitForSelector('#pv-side [data-auto-dim-note]');
+await anna.evaluate(() => ACT.seltool());
+await anna.waitForFunction(() => S.tool === 'select');
+await anna.locator('#ribbon [role="tab"]', { hasText: 'Annotate' }).click();
+await anna.locator('#ribbon [data-act="dtool"][data-a="architecture:auto-dim"]').first().click();
+await anna.waitForFunction(() => S.tool === 'auto-dim');
+await anna.waitForSelector('#pv-side select[data-key="auto-dim-what"]');
+check((await anna.locator('#pv-side [data-auto-dim-note]').count()) === 0, 'put down and taken up again, the tool shows no note of a string made before');
 await anna.evaluate(() => ACT.seltool());
 for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   const mismatched = await page.evaluate(() => window.spare.mismatches);
