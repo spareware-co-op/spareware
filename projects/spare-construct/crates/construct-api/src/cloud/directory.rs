@@ -365,13 +365,33 @@ async fn create_project<T: Txn>(
     Ok(Ok(()))
 }
 
-/// Renames or renumbers a project, or puts it in the bin or takes it out.
+/// Makes, renames or renumbers a project, or puts it in the bin or takes it out.
 async fn change_project<T: Txn>(
     txn: &mut T,
     context: &Context<'_>,
     edit: &Edit,
 ) -> Result<Result<(), String>, StoreError> {
     match edit.cmd.as_str() {
+        // As it always was, so the logs already written replay as they did: it checks no name.
+        "project.add" => {
+            let args = args!(edit, AddProject);
+            if !has(txn, Place::Hub(args.hub.clone())).await? {
+                return Ok(Err("There's no such hub.".to_owned()));
+            }
+            let row = Project {
+                id: args.id.clone(),
+                name: args.name,
+                hub: args.hub.clone(),
+            };
+            put(txn, Place::Project(args.id.clone()), &row).await?;
+            put_number(txn, &args.id, args.number.trim()).await?;
+            let place = Place::HubProject {
+                hub: args.hub,
+                project: args.id,
+            };
+            put(txn, place, &true).await?;
+        }
+        "project.create" => return create_project(txn, edit).await,
         "project.rename" => {
             let args = args!(edit, RenameProject);
             let place = Place::Project(args.project.clone());
@@ -482,30 +502,7 @@ pub async fn apply<T: Txn>(
             };
             put(txn, place, &true).await?;
         }
-        "project.add" => {
-            let args = args!(edit, AddProject);
-            if !has(txn, Place::Hub(args.hub.clone())).await? {
-                return Ok(Err("There's no such hub.".to_owned()));
-            }
-            let row = Project {
-                id: args.id.clone(),
-                name: args.name,
-                hub: args.hub.clone(),
-            };
-            put(txn, Place::Project(args.id.clone()), &row).await?;
-            put_number(txn, &args.id, args.number.trim()).await?;
-            let place = Place::HubProject {
-                hub: args.hub,
-                project: args.id,
-            };
-            put(txn, place, &true).await?;
-        }
-        "project.create" => {
-            if let Err(reason) = create_project(txn, edit).await? {
-                return Ok(Err(reason));
-            }
-        }
-        "project.rename" | "project.bin" | "project.restore" => {
+        "project.add" | "project.create" | "project.rename" | "project.bin" | "project.restore" => {
             if let Err(reason) = change_project(txn, context, edit).await? {
                 return Ok(Err(reason));
             }
