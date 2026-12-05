@@ -94,6 +94,18 @@ fn parallel_walls_curves_and_whole_lines_have_none() {
 }
 
 #[test]
+fn a_line_just_beyond_reach_whose_rounded_crossing_is_within_it_is_looked_at() {
+    // y = 0 from x = 10 to 20 steps, and the wall from (1, 1) to (2, 3), whose line crosses it at
+    // (0.5, 0), a half rounding up to (1, 0): one step from the pointer at (2, 0), within a reach
+    // of 1, though that line passes 3 / sqrt(5) = 1.34 steps from the pointer.
+    let items = vec![wall(st(10, 0), st(20, 0)), wall(st(1, 1), st(2, 3))];
+    assert_eq!(
+        found(&apparent(items, st(2, 0), 1)),
+        vec![("apparent-intersection", [1, 0])]
+    );
+}
+
+#[test]
 fn walls_far_from_the_pointer_are_reached_along_their_lines() {
     // Both walls end 10 m or more from the crossing their lines make.
     let items = vec![

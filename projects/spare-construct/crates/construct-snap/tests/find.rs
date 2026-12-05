@@ -337,8 +337,14 @@ fn a_link_s_snaps_say_where_they_came_from_and_can_be_switched_off() {
 
 #[test]
 fn the_kinds_built_in_are_each_usable_and_none_shares_an_id_keys_or_rank() {
+    // Each added in turn to no kinds: each usable, none sharing an id, keys or a rank, and the
+    // set the same as the built in, in the order of their ranks.
+    let mut added = Kinds::none();
+    for kind in KINDS {
+        added = added.with(*kind).unwrap();
+    }
     let kinds = Kinds::built_in();
-    assert!(kinds.check().is_ok());
+    assert_eq!(added.list(), kinds.list());
     assert_eq!(kinds.list().len(), KINDS.len());
     let ids: Vec<&str> = kinds.list().iter().map(|k| k.id).collect();
     assert_eq!(
@@ -515,23 +521,28 @@ fn a_kind_without_a_usable_id_keys_name_or_glyph_is_refused_in_words() {
 
 #[test]
 fn a_caller_s_kinds_that_share_nothing_are_added() {
-    // A kind with digits and dashes is fine, and so is a rank between two of the built in.
-    assert!(
-        Kinds::built_in()
-            .with(Kind {
-                id: "a-2",
-                rank: 15,
-                ..PROBE
-            })
-            .is_ok()
-    );
-    // The built in and two of a caller's pass the check together.
+    // A kind with digits and dashes is fine, and so is a rank between two of the built in: it
+    // goes between them.
+    let between = Kinds::built_in()
+        .with(Kind {
+            id: "a-2",
+            rank: 15,
+            ..PROBE
+        })
+        .unwrap();
+    let ids: Vec<&str> = between.list().iter().take(3).map(|k| k.id).collect();
+    assert_eq!(ids, ["close", "a-2", "end"]);
+    // Two of a caller's go after the built in, in the order of their ranks, whichever is added
+    // first; no kinds and a caller's own are just those.
     let mut set = Kinds::built_in();
-    for kind in [PROBE, PAIRS] {
+    for kind in [PAIRS, PROBE] {
         set = set.with(kind).unwrap();
     }
-    assert!(set.check().is_ok());
-    assert_eq!(set.list().iter().filter(|k| k.rank >= 1000).count(), 2);
+    let last: Vec<&str> = set.list().iter().rev().take(2).map(|k| k.id).collect();
+    assert_eq!(last, [PAIRS.id, PROBE.id]);
+    let own = Kinds::none().with(PAIRS).unwrap().with(PROBE).unwrap();
+    let ids: Vec<&str> = own.list().iter().map(|k| k.id).collect();
+    assert_eq!(ids, [PROBE.id, PAIRS.id]);
     assert_eq!(Kinds::default().list().len(), KINDS.len());
 }
 

@@ -205,6 +205,7 @@ impl Shape for Arc {
         Some(Carrier::Circle {
             centre: self.centre,
             radius: self.radius,
+            frame: self.frame,
         })
     }
 
@@ -252,10 +253,6 @@ impl Shape for Arc {
     fn middle(&self) -> Option<Exact> {
         let (first, last) = self.anticlockwise();
         middle(self.centre, self.radius, first, last).map(Exact::at)
-    }
-
-    fn frame(&self) -> i64 {
-        self.frame
     }
 }
 

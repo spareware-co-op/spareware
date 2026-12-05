@@ -118,6 +118,12 @@ fn along_a_tracking_line_the_point_steps_by_the_increment_from_the_last_point() 
         found(&find(vec![], &ask)),
         vec![("tracking", [1200 * MM, 500 * MM])]
     );
+    // The other way along it: the step on that side, not the one on this.
+    ask.pointer = mm(-1234, 505);
+    assert_eq!(
+        found(&find(vec![], &ask)),
+        vec![("tracking", [-1200 * MM, 500 * MM])]
+    );
 }
 
 #[test]

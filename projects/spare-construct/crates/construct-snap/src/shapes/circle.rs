@@ -80,6 +80,7 @@ impl Shape for Circle {
         Some(Carrier::Circle {
             centre: self.centre,
             radius: self.radius,
+            frame: self.frame,
         })
     }
 
@@ -97,10 +98,6 @@ impl Shape for Circle {
                 .rem_euclid(trig::FULL_TURN),
             ..placed
         }))
-    }
-
-    fn frame(&self) -> i64 {
-        self.frame
     }
 }
 

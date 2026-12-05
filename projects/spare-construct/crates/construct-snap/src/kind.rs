@@ -113,8 +113,14 @@ pub struct Kinds {
 }
 
 impl Kinds {
+    /// No kinds: for a caller that offers only its own ([`Kinds::with`]).
+    #[must_use]
+    pub fn none() -> Self {
+        Self { list: Vec::new() }
+    }
+
     /// The crate's own kinds ([`crate::KINDS`]), in the order of their ranks. The crate's tests
-    /// check that each is usable and that no two share a name, keys or a rank.
+    /// add each to [`Kinds::none`], so each is usable and no two share an id, keys or a rank.
     #[must_use]
     pub fn built_in() -> Self {
         static BUILT_IN: OnceLock<Kinds> = OnceLock::new();
@@ -145,7 +151,10 @@ impl Kinds {
                 kind.id, other.id
             )));
         }
-        let place = self.list.partition_point(|other| other.rank < kind.rank);
+        // No two ranks are the same (refused above), so the search gives the place it goes.
+        let (Ok(place) | Err(place)) = self
+            .list
+            .binary_search_by_key(&kind.rank, |other| other.rank);
         self.list.insert(place, kind);
         Ok(self)
     }
@@ -154,20 +163,6 @@ impl Kinds {
     #[must_use]
     pub fn list(&self) -> &[Kind] {
         &self.list
-    }
-
-    /// Whether every kind here is usable ([`Kind`]) and no two share an id, keys or a rank: what
-    /// the crate's tests ask of its own.
-    ///
-    /// # Errors
-    ///
-    /// [`SnapError::BadKind`] naming the first that is not.
-    pub fn check(&self) -> Result<(), SnapError> {
-        let mut seen = Self { list: Vec::new() };
-        for kind in &self.list {
-            seen = seen.with(*kind)?;
-        }
-        Ok(())
     }
 }
 

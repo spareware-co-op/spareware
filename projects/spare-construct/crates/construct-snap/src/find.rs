@@ -3,7 +3,8 @@
 //!
 //! **How the answer is found.** The items within reach of the pointer are found first (a shape's
 //! box, its stored ends included, grown by the reach; a whole line, which has no box, when it
-//! passes within reach), leaving out the items of links switched off; every kind the question switches on is asked for its points, in the order
+//! passes within reach and a step, for the rounding), leaving out the items of links switched
+//! off; every kind the question switches on is asked for its points, in the order
 //! of their ranks; each point, already the nearest grid step, is kept if it is within the kernel's
 //! limit and within reach (its distance from the pointer, worked out in whole numbers, not above
 //! the reach; for a point brought within reach by another, such as a centre by its circle under
@@ -25,7 +26,7 @@
 use crate::SnapError;
 use crate::item::{Item, Track};
 use crate::kind::{Class, Found, Kind, Kinds, Look};
-use crate::shape::{Carrier, P, in_limit, line_within, point, steps};
+use crate::shape::{Carrier, P, in_limit, line_near, point, steps};
 use construct_grids::{LIMIT, Point};
 use construct_params::{Angle, Length};
 use std::collections::{BTreeMap, BTreeSet};
@@ -122,13 +123,14 @@ pub struct Snap {
     pub hovered: bool,
 }
 
-/// Whether an item comes within `reach` of `pointer`: its box, or the whole line of a shape with
-/// none.
+/// Whether an item comes within `reach` of `pointer`: its box (whose corners are whole steps, so a
+/// point in it rounds to a step in it), or the whole line of a shape with none, within the reach
+/// and a step.
 fn within_reach(item: &Item, pointer: P, reach: i64) -> bool {
     match (item.bounds(), item.shape().carrier()) {
         (Some(bounds), _) => within_box(bounds, pointer, reach),
         (None, Some(Carrier::Line { through, direction })) => {
-            line_within(through, direction, pointer, reach)
+            line_near(through, direction, pointer, reach)
         }
         (None, Some(Carrier::Circle { .. }) | None) => false,
     }
@@ -309,7 +311,7 @@ impl Scene {
 
     /// One snap for each place, best first (the module's header).
     fn ranked(&self, ask: &Ask, places: BTreeMap<P, Place>) -> Vec<Snap> {
-        let mut snaps: Vec<(u128, u16, Snap)> = places
+        let mut snaps: Vec<(u128, u16, P, Snap)> = places
             .into_iter()
             .filter_map(|(at, mut place)| {
                 place.kinds.sort_unstable();
@@ -327,6 +329,7 @@ impl Scene {
                 Some((
                     place.d2,
                     rank,
+                    at,
                     Snap {
                         kind,
                         name,
@@ -341,16 +344,10 @@ impl Scene {
                 ))
             })
             .collect();
-        snaps.sort_by(|(ad, ar, a), (bd, br, b)| {
-            (a.class, !a.hovered, ad, ar, steps_of(a.point)).cmp(&(
-                b.class,
-                !b.hovered,
-                bd,
-                br,
-                steps_of(b.point),
-            ))
+        snaps.sort_by(|(ad, ar, at_a, a), (bd, br, at_b, b)| {
+            (a.class, !a.hovered, ad, ar, at_a).cmp(&(b.class, !b.hovered, bd, br, at_b))
         });
-        snaps.into_iter().map(|(_, _, snap)| snap).collect()
+        snaps.into_iter().map(|(_, _, _, snap)| snap).collect()
     }
 
     /// The best snap within reach of the pointer, if there is one.
@@ -361,11 +358,6 @@ impl Scene {
     pub fn best(&self, ask: &Ask) -> Result<Option<Snap>, SnapError> {
         Ok(self.find(ask)?.into_iter().next())
     }
-}
-
-/// A point's steps, for ordering.
-fn steps_of(at: Point) -> [i64; 2] {
-    [at.x.steps(), at.y.steps()]
 }
 
 #[cfg(test)]
@@ -399,10 +391,11 @@ mod tests {
     #[test]
     fn a_whole_line_is_within_reach_where_it_passes_within_it() {
         let at = |x, y| Point::new(Length::from_steps(x), Length::from_steps(y));
-        // The line x = y: (0, 4) is 2.83 steps from it.
+        // The line x = y: (0, 4) is 2.83 steps from it, within a reach of 2 and the step for the
+        // rounding, not of 1.
         let line = Item::new(Of::GRID, Line::new(at(0, 0), [1, 1]).unwrap());
-        assert!(within_reach(&line, [0, 4], 3));
-        assert!(!within_reach(&line, [0, 4], 2));
+        assert!(within_reach(&line, [0, 4], 2));
+        assert!(!within_reach(&line, [0, 4], 1));
         assert!(within_reach(&line, [9_000, 9_000], 0));
         // A circle's box, its centre to its edge grown by the reach.
         let circle = Item::new(

@@ -47,6 +47,19 @@ fn circles_and_points_have_no_ends() {
         find(items, &common::ask(mm(1000, 0), 50 * MM, &["end"])),
         common::NO_SNAPS
     );
+    // Nor do a circle, a point or a whole line at the origin, with the pointer there.
+    let items = vec![
+        circle(Of::ELEMENT, mm(0, 0), 1000 * MM),
+        point(Of::ELEMENT, mm(0, 0)),
+        construct_snap::Item::new(
+            Of::GRID,
+            construct_snap::shapes::Line::new(mm(0, 0), [1, 0]).unwrap(),
+        ),
+    ];
+    assert_eq!(
+        find(items, &common::ask(mm(0, 0), 2, &["end"])),
+        common::NO_SNAPS
+    );
 }
 
 #[test]

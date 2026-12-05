@@ -1,15 +1,15 @@
 //! Extension: past the end of a straight item (a wall's line, a line), along its line, wherever the
 //! item is: the point of the ray past its end nearest the pointer, stepped by the length increment
 //! from the last point when it stays past the end. Each item whose line passes within reach of the
-//! pointer is looked at, so this is the one kind that reaches items far from the pointer; the
-//! architects' remote-objects key.
+//! pointer (and a step, for the rounding) is looked at, so this kind reaches items far from the
+//! pointer; the architects' remote-objects key.
 
 #![allow(
     clippy::arithmetic_side_effects,
     reason = "whole numbers of any size cannot overflow"
 )]
 
-use crate::shape::{foot_at, line_within, wide};
+use crate::shape::{foot_at, line_near, wide};
 use crate::shapes::Line;
 use crate::{Class, Found, Kind, Look, Stroke};
 use std::cmp::Ordering;
@@ -33,7 +33,7 @@ fn find(look: &Look<'_>, found: &mut Found) {
     let pointer = look.pointer();
     for (i, item) in look.all() {
         for ray in item.shape().extensions() {
-            if !line_within(ray.from, ray.direction, pointer, look.reach()) {
+            if !line_near(ray.from, ray.direction, pointer, look.reach()) {
                 continue;
             }
             let d = wide(ray.direction);

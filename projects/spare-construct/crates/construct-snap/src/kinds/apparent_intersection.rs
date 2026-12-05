@@ -1,9 +1,9 @@
 //! Apparent intersection: where the lines of two straight items cross when at least one of them
 //! does not reach the crossing, so that a point can be put where two walls would meet if they
-//! were drawn on. Each item whose line passes within reach of the pointer is looked at, wherever
-//! the item itself is; the crossing is rational, exact.
+//! were drawn on. Each item whose line passes within reach of the pointer (and a step, for the
+//! rounding) is looked at, wherever the item itself is; the crossing is rational, exact.
 
-use crate::shape::{Carrier, line_within, meet};
+use crate::shape::{Carrier, line_near, meet};
 use crate::{Class, Found, Kind, Look, Stroke};
 
 /// The apparent intersection snap.
@@ -27,7 +27,7 @@ fn find(look: &Look<'_>, found: &mut Found) {
         .filter(|(_, item)| !item.shape().extensions().is_empty())
         .filter_map(|(i, item)| match item.shape().carrier()? {
             line @ Carrier::Line { through, direction }
-                if line_within(through, direction, pointer, look.reach()) =>
+                if line_near(through, direction, pointer, look.reach()) =>
             {
                 Some((i, line))
             }

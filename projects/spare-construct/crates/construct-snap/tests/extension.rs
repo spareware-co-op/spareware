@@ -54,6 +54,16 @@ fn a_slanted_wall_s_extension_is_the_nearest_step() {
 }
 
 #[test]
+fn a_line_just_beyond_reach_whose_rounded_point_is_within_it_is_looked_at() {
+    // The wall from (2, -4) to (3, -9) runs along 5x + y = 6, 1.18 steps from the origin; past
+    // its end at (2, -4), the point nearest the origin is (30, 6) / 26, which rounds to (1, 0),
+    // within a reach of 1.
+    let items = vec![wall(st(2, -4), st(3, -9))];
+    let snaps = find(items, &common::ask(st(0, 0), 1, &["extension"]));
+    assert_eq!(found(&snaps), vec![("extension", [1, 0])]);
+}
+
+#[test]
 fn the_extension_steps_from_the_last_point_while_it_stays_past_the_end() {
     let items = vec![wall(mm(0, 0), mm(1000, 0))];
     let mut ask = with_from(common::ask(mm(1234, 10), 50 * MM, &["extension"]), mm(0, 0));

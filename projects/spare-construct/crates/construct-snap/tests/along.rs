@@ -187,6 +187,18 @@ fn nearest_on_a_clockwise_arc_is_on_it_or_at_its_nearer_end() {
 }
 
 #[test]
+fn a_whole_grid_line_just_beyond_reach_whose_rounded_point_is_within_it_is_found() {
+    // The line 5x + y = 6 through (1, 1) is 1.18 steps from the origin; its point nearest the
+    // origin, (30, 6) / 26, rounds to (1, 0), within a reach of 1.
+    let items = vec![construct_snap::Item::new(
+        Of::GRID,
+        construct_snap::shapes::Line::new(st(1, 1), [1, -5]).unwrap(),
+    )];
+    let snaps = find(items, &common::ask(st(0, 0), 1, &["grid"]));
+    assert_eq!(found(&snaps), vec![("grid", [1, 0])]);
+}
+
+#[test]
 fn along_a_wall_the_point_steps_by_the_increment_from_the_last_point() {
     let items = vec![wall(mm(0, 0), mm(4000, 0))];
     let mut ask = common::with_from(common::ask(mm(1234, 10), 100 * MM, &["nearest"]), mm(0, 0));

@@ -303,7 +303,14 @@ fn a_linked_model_s_items_are_placed_in_the_host() {
         .in_link(&link)
         .unwrap();
     assert_eq!(ring.shape().centre(), Some([1000 * MM, 10 * MM]));
-    assert_eq!(ring.shape().frame(), 90 * Angle::UNITS_PER_DEGREE);
+    assert_eq!(
+        ring.shape().carrier(),
+        Some(Carrier::Circle {
+            centre: [1000 * MM, 10 * MM],
+            radius: 5 * MM,
+            frame: 90 * Angle::UNITS_PER_DEGREE
+        })
+    );
     // 30 degrees: each point the nearest step to the true one.
     let thirty = Link {
         id: "b".to_owned(),

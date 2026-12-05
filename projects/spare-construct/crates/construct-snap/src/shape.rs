@@ -78,6 +78,9 @@ pub enum Carrier {
         centre: [i64; 2],
         /// Its radius, above zero.
         radius: i64,
+        /// The turn of its own frame, in angle units anticlockwise from the view's x axis: a
+        /// turned family's circle has its own across and up, and its quadrants lie along them.
+        frame: i64,
     },
 }
 
@@ -145,12 +148,6 @@ pub trait Shape: fmt::Debug + Send + Sync {
         None
     }
 
-    /// The turn of its own frame, in angle units anticlockwise from the view's x axis: a turned
-    /// family's circle has its own across and up, and its quadrants lie along them.
-    fn frame(&self) -> i64 {
-        0
-    }
-
     /// The rays past its ends, along its line: a straight shape's two; none for others.
     fn extensions(&self) -> Vec<Ray> {
         Vec::new()
@@ -164,15 +161,20 @@ pub trait Shape: fmt::Debug + Send + Sync {
         }
     }
 
-    /// Its quadrants: the points of its circle straight across and up from the centre in its own
-    /// frame ([`Shape::frame`]) and in each frame of `turns` (angle units), those on the shape,
-    /// each once.
+    /// Its quadrants: the points of its circle straight across and up from the centre in the
+    /// circle's own frame ([`Carrier::Circle`]) and in each frame of `turns` (angle units), those
+    /// on the shape, each once.
     fn quadrants(&self, turns: &[i64]) -> Vec<Exact> {
-        let Some(Carrier::Circle { centre, radius }) = self.carrier() else {
+        let Some(Carrier::Circle {
+            centre,
+            radius,
+            frame,
+        }) = self.carrier()
+        else {
             return Vec::new();
         };
         let mut points: Vec<P> = Vec::new();
-        for turn in std::iter::once(self.frame()).chain(turns.iter().copied()) {
+        for turn in std::iter::once(frame).chain(turns.iter().copied()) {
             for quarter in 0..4_i64 {
                 let Some(at) = quarter
                     .checked_mul(QUARTER)
@@ -200,7 +202,7 @@ pub trait Shape: fmt::Debug + Send + Sync {
     fn nearest(&self, p: [i64; 2]) -> Option<Exact> {
         let on = match self.carrier()? {
             Carrier::Line { through, direction } => foot(p, through, &wide(direction))?,
-            Carrier::Circle { centre, radius } => {
+            Carrier::Circle { centre, radius, .. } => {
                 let [near, _] = radial(p, centre, radius)?;
                 near
             }
@@ -226,7 +228,7 @@ pub trait Shape: fmt::Debug + Send + Sync {
             Some(Carrier::Line { through, direction }) => {
                 foot(from, through, &wide(direction)).into_iter().collect()
             }
-            Some(Carrier::Circle { centre, radius }) => {
+            Some(Carrier::Circle { centre, radius, .. }) => {
                 radial(from, centre, radius).map_or_else(Vec::new, Vec::from)
             }
             None => Vec::new(),
@@ -238,7 +240,7 @@ pub trait Shape: fmt::Debug + Send + Sync {
     /// the two points of tangents (none for `from` not outside it by more than [`TOLERANCE`]).
     fn tangents(&self, from: [i64; 2]) -> Vec<Exact> {
         match self.carrier() {
-            Some(Carrier::Circle { centre, radius }) => tangents(from, centre, radius)
+            Some(Carrier::Circle { centre, radius, .. }) => tangents(from, centre, radius)
                 .into_iter()
                 .filter(|t| self.holds(t))
                 .collect(),
@@ -420,12 +422,14 @@ pub(crate) fn distance2(a: P, b: P) -> BigInt {
     dot(&d, &d)
 }
 
-/// Whether the whole line through `through` along `direction` passes within `reach` of `p`:
-/// `((p - a) x D)^2 <= reach^2 (D.D)`.
-pub(crate) fn line_within(through: P, direction: P, p: P, reach: i64) -> bool {
+/// Whether the whole line through `through` along `direction` passes within `reach` of `p` and one
+/// step more: `((p - a) x D)^2 <= (reach + 1)^2 (D.D)`. A point of a line rounds to a step at most
+/// half a step away each way, under one step, so a line whose rounded point is within reach
+/// passes within this; whether that point is within reach is decided on the point itself.
+pub(crate) fn line_near(through: P, direction: P, p: P, reach: i64) -> bool {
     let d = wide(direction);
     let c = cross(&minus(p, through), &d);
-    let r = big(reach);
+    let r = big(reach) + 1;
     &c * &c <= &r * &r * dot(&d, &d)
 }
 
@@ -517,18 +521,20 @@ pub(crate) fn meet(a: &Carrier, b: &Carrier) -> Vec<Exact> {
                 direction: e,
             },
         ) => line_line(p, &wide(d), q, &wide(e)).into_iter().collect(),
-        (Carrier::Line { through, direction }, Carrier::Circle { centre, radius })
-        | (Carrier::Circle { centre, radius }, Carrier::Line { through, direction }) => {
+        (Carrier::Line { through, direction }, Carrier::Circle { centre, radius, .. })
+        | (Carrier::Circle { centre, radius, .. }, Carrier::Line { through, direction }) => {
             line_circle(through, &wide(direction), centre, radius)
         }
         (
             Carrier::Circle {
                 centre: c1,
                 radius: r1,
+                ..
             },
             Carrier::Circle {
                 centre: c2,
                 radius: r2,
+                ..
             },
         ) => circle_circle(c1, r1, c2, r2),
     }
