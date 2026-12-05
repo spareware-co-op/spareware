@@ -1,7 +1,7 @@
 //! A standalone `.skgf` file: the label, the header record, the records and the END record (24.2),
 //! written, read from any source however it splits its reads, and salvaged when damaged.
 //!
-//! What it does: [`write`] lays out RFC 9277's 12-byte label (`d9 d9 f8`, the protocol tag
+//! What it does: [`fn@write`] lays out RFC 9277's 12-byte label (`d9 d9 f8`, the protocol tag
 //! `da 53 4b 47 46`, "SKGF", owner action G77, 32.18, and the byte string `43 42 4f 52`), the
 //! header record, the records, and an END record whose payload is `[count, h'sha256']`: how many
 //! records came before it, the header's included, and the SHA-256 of every byte before it, the label
@@ -30,7 +30,7 @@
 //! Sequence, <https://www.rfc-editor.org/rfc/rfc9277>, and RFC 8742's CBOR Sequences,
 //! <https://www.rfc-editor.org/rfc/rfc8742>; the item lengths of RFC 8949 section 3.
 //!
-//! Cost: linear in the file for [`write`] and [`read`], one SHA-256 pass over it; [`salvage`]
+//! Cost: linear in the file for [`fn@write`] and [`read`], one SHA-256 pass over it; [`salvage`]
 //! tries a record at each byte of a damaged span, so a span of `d` bytes costs up to `d` attempts,
 //! each charged to the meter.
 

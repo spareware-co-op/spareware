@@ -1,9 +1,9 @@
 //! Plane slices of closed exact meshes (19.5): layers for 3D printing, and plan cuts.
 //!
-//! What it does: [`slice`] cuts a mesh by parallel planes in rising order. Each plane gives closed
-//! contours, each a ring of [`Cut`]s: a vertex of the mesh on the plane, or a half-edge that crosses
-//! it. [`point`] gives a cut's exact point, and nothing is rounded before someone asks for a grid
-//! point with [`Point::to_grid`].
+//! What it does: [`fn@slice`] cuts a mesh by parallel planes in rising order. Each plane gives
+//! closed contours, each a ring of [`Cut`]s: a vertex of the mesh on the plane, or a half-edge that
+//! crosses it. [`point`] gives a cut's exact point, and nothing is rounded before someone asks for
+//! a grid point with [`Point::to_grid`].
 //!
 //! Guarantees:
 //!

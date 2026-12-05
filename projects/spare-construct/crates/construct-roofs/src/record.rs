@@ -23,7 +23,7 @@
 //!   `{"extrude":[[x,y,z], ...],"by":[x,y,z]}`, `{"loft":[[[x,y,z], ...],[[x,y,z], ...]]}` or
 //!   `{"unite":[[[x,y,z], ...], ...],"by":[x,y,z]}` in grid steps ([`crate::Solid`]).
 //!
-//! A flat roof whose top face is shape-edited (piece A121, [`crate::edited`]) is op version
+//! A flat roof whose top face is shape-edited (piece A121, `crate::edited`) is op version
 //! [`EDITED_VERSION`], its args holding [`TOP_ARG`] (construct-slabs' stored points and split
 //! lines, as a floor's) beside the footprint, edges and layers; a roof whose edits are reset is
 //! version [`OP_VERSION`] again, byte for byte as before. Filled, it also holds [`FACES_ARG`]
@@ -145,7 +145,7 @@ fn points(points: &[[i64; 3]]) -> Value {
 /// The recipe the builder takes, as the module header says.
 ///
 /// # Errors
-/// Any refusal of [`roof_of`] or [`crate::shape`]; [`RoofError::Malformed`] only if the JSON
+/// Any refusal of [`roof_of`] or [`fn@crate::shape`]; [`RoofError::Malformed`] only if the JSON
 /// writer fails, which it does not for this data.
 pub fn filled(recipe: &Recipe, layers: &Layers) -> Result<Recipe, RoofError> {
     let roof = roof_of(recipe)?;

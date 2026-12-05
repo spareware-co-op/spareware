@@ -12,12 +12,12 @@
 //! - [`plane`]: [`Bound`] and [`Outline`] (a wall's outline in plan), [`find`] (the loop round a
 //!   point, exactly), [`check`] (whether it takes an outline), [`Found`] and [`Corner`],
 //!   [`LIMIT`]. The search is our own exact geometry; its header says why.
-//! - [`measure`]: [`Measures`] and [`measure`](measure::measure); [`Outcome`] and [`assess`],
+//! - [`mod@measure`]: [`Measures`] and [`measure`](measure::measure); [`Outcome`] and [`assess`],
 //!   with [`Neighbour`] for the other rooms of a level.
 //! - [`room`]: the element record and its recipe ([`room_record`], [`room_recipe`], [`Limit`],
 //!   [`at_of`], [`limit_of`], [`number_of`], [`next_number`], [`walls_arg`], [`reads_walls`]) and
 //!   the recipe the builders take ([`filled`]).
-//! - [`line`]: room separation lines and area boundary lines as records (job 6.3, job 14.6):
+//! - [`mod@line`]: room separation lines and area boundary lines as records (job 6.3, job 14.6):
 //!   [`room_line_record`], [`area_line_record`], [`ends_of`], [`LineKind`]; the search reads them
 //!   as [`Outline::Line`].
 //! - [`area`]: area schemes and areas as records (job 14.6): [`scheme_record`], [`Measure`],

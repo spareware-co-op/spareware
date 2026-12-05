@@ -5,7 +5,7 @@
 //! degrees of saturation, peak flow factor, back of queue, convergence, signal to noise,
 //! MBCM discounting and update factors, IPM efficiency bands, bus PCU, gap acceptance,
 //! roundabout lane capacities, the extent test, difference plots, TMDG, MSM and design
-//! years. The truth tests compare it with expected/<name>.json "standards".
+//! years. The truth tests compare it with `expected/<name>.json` "standards".
 //! Port of engine.js, Engine.STANDARDS, with the constants derived from it (`LOS_SIG`,
 //! `LOS_UNSIG`, `LOS_VC`, losOf, losLt) and the settings readers that fall back on it
 //! (junctionSet, capMethodOf, convSet), together with the other small settings readers of
@@ -793,7 +793,7 @@ fn gap(g: &Gap) -> Value {
 }
 
 impl Standards {
-    /// The table as JSON, as tools/transport-truth writes `Engine.STANDARDS` (expected/<name>.json "standards").
+    /// The table as JSON, as tools/transport-truth writes `Engine.STANDARDS` (`expected/<name>.json` "standards").
     ///
     /// That is `JSON.stringify(Engine.STANDARDS)` except for the one non-finite number: the top
     /// IPM bands' `below: Infinity` is written "Infinity" (JSON.stringify writes null). The extent

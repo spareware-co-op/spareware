@@ -1,6 +1,6 @@
 //! A railing laid out along its lines: where every baluster stands, how long its rails are, where
 //! its handrail runs, and how wide every opening is, each worked out exactly and rounded once
-//! ([`crate::exact`]).
+//! (`crate::exact`).
 //!
 //! The rule ([`lay_out`]), for each piece of line between two vertices (two posts):
 //!

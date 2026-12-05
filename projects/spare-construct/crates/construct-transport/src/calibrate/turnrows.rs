@@ -514,7 +514,7 @@ pub fn furness(ins: &[f64], outs: &[f64], seed: &[Vec<f64>], tol: f64, max_it: u
 /// Turn volumes for a site and period: counted movements, or Furness estimates from leg totals (`siteVolumes`).
 #[derive(Clone, Debug)]
 pub struct SiteVolumes {
-    /// Veh/h by "<leg>-<movement>".
+    /// Veh/h by `<leg>-<movement>`.
     pub mv: OrderedMap<f64>,
     /// Estimated from leg totals.
     pub estimated: bool,
@@ -605,7 +605,7 @@ pub struct TurnCheckRow {
     pub leg: String,
     /// Movement ("L", "T", "R", "U", "L1" ...).
     pub mv: String,
-    /// "<leg>-<movement>".
+    /// `<leg>-<movement>`.
     pub key: String,
     /// Counted volume in the peak hour (veh/h).
     pub obs: f64,

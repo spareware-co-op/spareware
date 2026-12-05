@@ -5,10 +5,10 @@
 //! corpus's are doubles in units of their own. [`place`] maps a case by 2^k steps to the unit, which
 //! is exact in doubles, and rounds each point and length to a whole step. Directions, angles, knots
 //! and weights are not grid data and stay as they are. It tries k upward from the first scale at
-//! which the tolerance is at least `ε_fit`, and takes the smallest that passes [`kept`]'s checks, so
+//! which the tolerance is at least `ε_fit`, and takes the smallest that passes `kept`'s checks, so
 //! a case is never scaled further than it needs: thresholds in steps stay as small as they can.
 //!
-//! Guarantees: what [`kept`] holds, for the case's two surfaces together:
+//! Guarantees: what `kept` holds, for the case's two surfaces together:
 //!
 //! - **`ε_fit`**: the case's tolerance is at least [`FIT_STEPS`] steps at this scale: [`place`]
 //!   starts there.

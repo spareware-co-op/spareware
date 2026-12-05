@@ -1,7 +1,7 @@
 //! The box tree's construction: top-down, by the binned surface-area heuristic with whole-number
 //! costs, in parallel only through `geom-run`'s helper.
 //!
-//! What it does: [`build`] takes the entries sorted by key and returns the tree's nodes and the
+//! What it does: `build` takes the entries sorted by key and returns the tree's nodes and the
 //! order of the entries along its leaves. Each node's entries are split by the plane, among
 //! b − 1 planes per axis between b bins of their boxes' centres (b = min(entries, [`BINS`])), that
 //! minimises

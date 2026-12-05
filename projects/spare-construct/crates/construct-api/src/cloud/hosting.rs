@@ -20,7 +20,7 @@
 //! hosts others is refused, naming how many; a hosted element moves along its host, not by
 //! `element.move`, and its host is not changed through its references ([`element_rules`], asked
 //! before every `element.*` command runs); and an undo that would leave a hosted element without
-//! its host is turned back whole ([`undo_rules`], asked by the undo once it has written).
+//! its host is turned back whole (`undo_rules`, asked by the undo once it has written).
 //!
 //! Nothing here builds a shape or reads a derived row: the fit is the builder's rules asked
 //! without the engine, from the records as they are now. Nothing reads a clock or a random number:
