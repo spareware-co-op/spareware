@@ -418,9 +418,7 @@ async fn curtain_types_are_made_and_changed_by_their_own_commands() {
 async fn each_border_of_a_type_is_sent_and_listed_on_its_own() {
     let stack = Stack::new().await;
     let rect = |width: &str| json!({ "width": width, "depth": "150 mm", "material": "timber-douglas-fir" });
-    let listed = |width: &str| {
-        json!({ "width": width, "depth": "150 mm", "offset": "0 mm", "material": "timber-douglas-fir" })
-    };
+    let listed = |width: &str| json!({ "width": width, "depth": "150 mm", "offset": "0 mm", "material": "timber-douglas-fir" });
     let with = |mullions: Value| {
         let mut spec = four_columns();
         spec["mullions"] = mullions;
@@ -489,7 +487,13 @@ async fn each_border_of_a_type_is_sent_and_listed_on_its_own() {
         own.spec["mullions"],
         json!({ "border-vertical": listed("50 mm"), "border-horizontal": listed("60 mm") })
     );
-    let text = stack.type_of("CW-own").await.system().unwrap().data().to_owned();
+    let text = stack
+        .type_of("CW-own")
+        .await
+        .system()
+        .unwrap()
+        .data()
+        .to_owned();
     assert!(text.starts_with(r#"{"version":1,"#), "{text}");
 }
 
