@@ -15,7 +15,8 @@ import { typedPoint } from './detail.js';
 // line), sets what the string takes in the tool's options, and clicks where the string goes; the
 // server chooses the references, puts them in order, and writes one linear dimension bound to them,
 // so it is drawn, picked, changed and undone as any other dimension (tools/architecture/dimension.js
-// draws it from the view's listing). Nothing is checked or worked out here: what to take, and a
+// draws it from the view's listing). Here only a press is told apart: a wall, or a door, window or
+// opening in one, picks that wall, and anything else picks nothing and says so. What to take, and a
 // refusal (a curved, stacked or curtain wall; walls that do not run one way), is the server's.
 //
 // Along walls (`openings`): each wall's doors, windows and openings (their centres or edges), its
@@ -65,7 +66,15 @@ function autoClick(at, event) {
     else if (grids()) AD.picks = [{ ...hit, at: [at.x, at.y] }];
     else AD.picks.push({ ...hit, at: [at.x, at.y] });
   } else if (datum || element) {
-    say(grids() ? 'Pick a grid line: the string runs across it and every straight grid line that runs with it.' : 'Pick walls: the string measures them.');
+    // Anything else pressed picks nothing, so nothing is sent for it: the words say why.
+    const id = element?.dataset.id;
+    say(
+      grids()
+        ? 'Pick a grid line: the string runs across it and every straight grid line that runs with it.'
+        : id
+          ? `${C.elements.get(id)?.el.name || id} is not a wall, nor a door, window or opening in one: pick walls.`
+          : 'Pick walls: the string measures them.',
+    );
     return;
   } else if (!AD.picks.length) {
     say(grids() ? 'Pick a grid line first.' : 'Pick a wall first.');
@@ -90,11 +99,12 @@ function autoClick(at, event) {
   queueDraw();
 }
 
-/** The wall a click on `id` picks: the element itself, or the wall a door, window or opening in it is hosted on. */
+/** The wall a click on `id` picks: the element itself if it is a wall, or the wall a door, window or opening in it is hosted on; null for anything else (a column, a floor), which picks nothing. */
 function hostWall(id) {
   const el = C.elements.get(id)?.el;
-  if (!el || el.kind === 'wall') return id;
-  return (el.references || []).find((ref) => C.elements.get(ref.element)?.el.kind === 'wall')?.element ?? id;
+  if (!el) return null;
+  if (el.kind === 'wall') return id;
+  return (el.references || []).find((ref) => C.elements.get(ref.element)?.el.kind === 'wall')?.element ?? null;
 }
 
 /** What the tool has picked, numbered where each was clicked; the plan's drawing calls this. */
