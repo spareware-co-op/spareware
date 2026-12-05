@@ -3,7 +3,7 @@
 //! gable's ridge height, its volume and its mass, and each layer's volume and mass, also as
 //! read-only parameters a page shows and a schedule lists.
 //!
-//! Every figure is the shape's ([`crate::shape`]): the areas and volumes exactly those of the
+//! Every figure is the shape's ([`fn@crate::shape`]): the areas and volumes exactly those of the
 //! solids built, the slope area the plan area times `sqrt(1 + s^2)`, exact when that is a whole
 //! number of half square steps and otherwise the nearest square step.
 //! Mass is construct-materials' one function ([`Materials::mass_grams`]) on each layer's volume,
@@ -17,7 +17,7 @@
 //! `k` from 1 at the top, `roof.layer-<k>.volume` and `roof.layer-<k>.mass`, named with the
 //! layer's function and material, as a floor's are.
 //!
-//! A flat roof whose top face is shape-edited (piece A121, [`crate::edited`]) reads back [`HIGHEST`]
+//! A flat roof whose top face is shape-edited (piece A121, `crate::edited`) reads back [`HIGHEST`]
 //! and [`LOWEST`], its top face's highest and lowest points above its base, in place of
 //! [`SLOPE_AREA`]: its triangles' true areas are not summed, so no slope area is claimed. Each
 //! layer's volume is the sum over its triangles' lofts, exactly.

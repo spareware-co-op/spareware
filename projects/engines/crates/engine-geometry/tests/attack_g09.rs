@@ -1592,8 +1592,8 @@ mod repository {
         }
         // None of kernel.yml's tests or lints is run again: no list of the kernel's folder, no test
         // but the facade's own (the scaffold check and the pieces' attack tests, which kernel.yml's
-        // list of the kernel's folder never names; G10), and formatting and clippy only for the
-        // table's crates outside the kernel's folder.
+        // list of the kernel's folder never names; G10), and formatting, clippy and the
+        // documentation only for the table's crates outside the kernel's folder.
         if yml.contains("KERNEL_CRATES") {
             wrong.push("repeats kernel.yml's list of the kernel's folder".to_owned());
         }
@@ -1620,6 +1620,7 @@ mod repository {
             "PACKAGES: ${{ steps.outside.outputs.packages }}",
             "cargo fmt --check \"${args[@]}\"",
             "cargo clippy --locked --all-targets \"${args[@]}\" -- -D warnings",
+            "cargo doc --locked --no-deps \"${args[@]}\"",
         ] {
             if !yml.contains(needle) {
                 wrong.push(format!("missing {needle:?}"));
@@ -1628,9 +1629,12 @@ mod repository {
         if yml
             .matches("PACKAGES: ${{ steps.outside.outputs.packages }}")
             .count()
-            != 2
+            != 3
         {
-            wrong.push("formatting and clippy do not both take the outside list".to_owned());
+            wrong.push(
+                "formatting, clippy and the documentation do not all take the outside list"
+                    .to_owned(),
+            );
         }
         // What moved to kernel.yml is there: every crate of the kernel's folder tested natively on
         // six runners and on wasm32-wasip1, formatted and linted. On wasm32-wasip1 the suite (in

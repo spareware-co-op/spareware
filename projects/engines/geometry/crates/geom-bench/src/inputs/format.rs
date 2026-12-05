@@ -81,7 +81,7 @@ pub fn cache_key(class: Class) -> Vec<(u64, u64)> {
     batch_of(|_| Some((g.next_u64() & 3, g.next_u64())))
 }
 
-/// A store of [`STORED`] answers, each the row of its key.
+/// A store of `STORED` answers, each the row of its key.
 #[must_use]
 pub fn store() -> MemoStore<u64> {
     let mut held = MemoStore::new(STORED);
@@ -107,7 +107,7 @@ pub fn memo_get(class: Class) -> Vec<CacheKey> {
     batch_of(|_| key(g.next_u64() % STORED))
 }
 
-/// A body of [`FACES`] faces, as geom-topo's arena tests build one: a `next` chain through a shell
+/// A body of `FACES` faces, as geom-topo's arena tests build one: a `next` chain through a shell
 /// and two planes, so a face can move to the other.
 #[must_use]
 pub fn faces() -> Option<Body> {

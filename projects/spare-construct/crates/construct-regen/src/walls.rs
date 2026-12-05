@@ -125,7 +125,7 @@ pub(crate) fn wrap_arg(assembly: &Assembly, own: OwnWrap) -> Option<Json> {
 ///
 /// # Errors
 /// A build failure, which is model state like any other: `NoWallType` for an element that names
-/// no type, `BadWallType` as [`layers`] says.
+/// no type, `BadWallType` as `layers` says.
 pub fn filled(
     recipe: &Recipe,
     context: &Context,

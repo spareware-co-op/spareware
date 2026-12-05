@@ -28,8 +28,8 @@
 //!
 //! - [`ix`]: [`Ix`], the typed 32-bit index of one row of one arena, the [`Kind`] of row each arena
 //!   holds and the [`Arena`]s' names.
-//! - [`column`]: [`Column`], one field of one arena, cut into chunks of [`CHUNK_ROWS`] rows that
-//!   body versions share until written to, and [`Memory`], what chunks hold, for measurement.
+//! - [`mod@column`]: [`Column`], one field of one arena, cut into chunks of [`CHUNK_ROWS`] rows
+//!   that body versions share until written to, and [`Memory`], what chunks hold, for measurement.
 //! - [`entity`]: the rows of chapter 8.1, [`Region`] to [`Vertex`], each with its arena of columns
 //!   ([`Regions`] to [`Vertices`]), and [`Link`], every column that holds an index.
 //! - [`arenas`]: [`Arenas`], every arena of one body with its four geometry [`Pool`]s.

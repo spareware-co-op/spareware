@@ -6,7 +6,7 @@
 //! parameter of the domain. For an operation that is exact in real arithmetic (insertion,
 //! refinement, Bezier extraction, degree elevation) the deviation is only the rounding of the new
 //! control points; for an approximation (knot removal, degree reduction) it also holds the
-//! approximation's own error. [`rounding`] turns the interval run of an operation (`crate::arith`)
+//! approximation's own error. `rounding` turns the interval run of an operation (`crate::arith`)
 //! into the rounding part: chapter 7's rule that a conversion "returns the NURBS, whether it is
 //! exact, and its maximum error".
 //!
@@ -27,7 +27,7 @@
 //! ed., Springer (1997), properties P2.4, P3.4 and P4.4, <https://doi.org/10.1007/978-3-642-59223-2>),
 //! with interval arithmetic for every bound (`crate::arith`).
 //!
-//! Cost: linear in the number of control points; [`homs`] and [`split`] make one allocation each.
+//! Cost: linear in the number of control points; `homs` and `split` make one allocation each.
 
 use alloc::vec::Vec;
 

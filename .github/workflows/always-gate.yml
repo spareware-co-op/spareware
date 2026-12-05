@@ -5,45 +5,63 @@ name: Gate - all checks
 # did not), pending until then (piece A120, issue #1441, plan job 16.2). Making that status required on main is the
 # owner's setting in the repository's rules; nothing here changes a setting.
 #
-# It is event driven and never waits. It judges the commit once when
-#   - a pull request into main is opened, pushed to, reopened, edited, labelled or made ready (it sets the status
-#     pending, judges, and judges once more when the grace time for a required workflow to appear is over: the jobs
-#     `judge` and `late`), and
+# It never waits. It judges a commit when
 #   - ANY other workflow finishes (`workflow_run`; the pattern list below is every name but this workflow's: it must
-#     not start itself, and a test reads the workflow files and fails when a name is neither matched nor this one).
-# Then it finds the open pull requests into main whose head is that commit and judges it. A workflow that takes an
-# hour is judged again when it finishes; nothing polls; no job runs for more than a few minutes. A closed pull request
-# is not judged. Two pull requests on one commit share the status. The rules, and the required list
-# (tools/always-gate/required.json), are in tools/always-gate/gate.py.
+#     not start itself, and a test reads the workflow files and fails when a name is neither matched nor this one):
+#     it finds the open pull requests into main whose head is that commit, sets the status pending, and judges; and
+#   - every 10 minutes (`schedule`, the job `sweep`): a workflow that must run on every pull request but is never
+#     created, or a pull request on which no workflow runs at all (a conflicting one), raises no event, so the sweep
+#     lists the open pull requests (one GraphQL query for each 50, which also gives each head's status and the state
+#     of its checks) and judges, as final, each head that has no final status and is past the grace time (10 minutes
+#     from its first workflow run). A head within the grace time, or that already has a final status, is skipped,
+#     but a success that its checks contradict is judged again and set to failure, and a pending head with a run
+#     going is left to that run's finish. `error`, which the gate sets when it could not read the checks, is not
+#     final: the sweep judges that head again. The sweep tries to set a status once: a retry would set a verdict
+#     older than the runs, so a head it could not set is judged again by the next sweep (and this run is red).
+# Once a day (`schedule`, the job `audit`) it also fails when an open pull request is past the grace time with no
+# final status: the sweep has stopped working; or when a head's failure is one the rules now call a success (a
+# re-run passed and its judging never came: a failure is final, so no sweep reads it). A failed run of this
+# workflow on main is then the signal.
+# A workflow that takes an hour is judged again when it finishes; nothing polls; no job runs for more than a few
+# minutes. A closed pull request is not judged. Two pull requests on one commit share the status. The rules, and the
+# required list (tools/always-gate/required.json), are in tools/always-gate/gate.py.
 #
-# A pull request cannot change this gate. Both triggers run the workflow file and the script as they are on main
-# (`pull_request_target` and `workflow_run` use the base repository's default branch), the job checks out main only
-# (no `ref`), runs no code of the pull request, and no text of a pull request is put in a shell command: values
-# reach the script through `env:` as data (a commit name, a number, the finished run's conclusion and event). The
-# token can read the repository, actions, checks and pull requests, and write commit statuses, nothing else; the job
-# uses no secret. A pull request that edits this file or the script changes nothing about its own gate; the edit takes
-# effect once it is on main. A test reads this file and fails when the checkout names a ref, a `run:` step holds an
-# expression, the permissions change, or the event types change.
+# Why no `pull_request_target`: GitHub restricts that event on public repositories by default (enforced 2 Dec 2026:
+# "To allow the event trigger, configure an Actions policy"), so every run of it from 3 Dec ended startup_failure
+# with no job (issue #1548). The sweep replaces its `late` judging. Nothing is lost that mattered: a pull request's
+# own checks start workflows, and finishing any of them judges the commit.
 #
-# IT ONLY STARTS WORKING ONCE THIS FILE IS ON MAIN: both triggers read the workflow from the default branch, so no gate
-# runs on the pull request that adds it. Not checked before that: that the pattern list (glob patterns, documented for
-# `workflows`) matches every workflow name, that a finished run's commit is found for a pull request from a fork.
+# A pull request cannot change this gate. `workflow_run` and `schedule` run the workflow file and the script as they
+# are on main (the default branch), the jobs check out main only (no `ref`), run no code of the pull request, and no
+# text of a pull request is put in a shell command: values reach the script through `env:` as data (a commit name,
+# the finished run's conclusion and event). The token can read the repository, actions, checks and pull requests,
+# and write commit statuses, nothing else (the audit only reads: a block of its own); the jobs use no secret. A pull request that edits this file or the script
+# changes nothing about its own gate; the edit takes effect once it is on main. A test reads this file and fails
+# when a checkout names a ref, a `run:` step holds an expression, the permissions change, or the event types change.
+#
+# IT ONLY STARTS WORKING ONCE THIS FILE IS ON MAIN: both triggers read the workflow from the default branch, and a
+# schedule starts only from there, so no gate runs on the pull request that adds it, and the first sweep comes within
+# about 10 minutes of the merge (GitHub may start a scheduled run late). Not checked before that: that the pattern
+# list (glob patterns, documented for `workflows`) matches every workflow name, that a finished run's commit is
+# found for a pull request from a fork.
 #
 # GitHub's merge queue commits get no status and are not judged here (the queue keeps its own named required checks).
-# A check that is re-run judges again when the re-run finishes. When GitHub cannot be read the status is set to failure
-# ("re-run this"), never left at an older success.
+# A check that is re-run judges again when the re-run finishes. When GitHub cannot be read the status is set to
+# `error` ("re-run this"), never left at an older success.
 #
 # Outside code: one pinned checkout action (the one the other workflows use), Python's standard library and the runner's
 # own `gh`.
 
 on:
-  pull_request_target:
-    branches: [main]
-    types: [opened, synchronize, reopened, edited, labeled, ready_for_review]
   workflow_run:
     # Every workflow name except this one (which begins with G): see the test that reads the workflow files.
     workflows: ["[A-F]*", "[H-Z]*", "[a-z]*", "[0-9]*"]
     types: [completed]
+  schedule:
+    # The sweep, every 10 minutes (off the hour, where GitHub's scheduled runs start latest); a job below names its cron.
+    - cron: "7,17,27,37,47,57 * * * *"
+    # The audit, once a day.
+    - cron: "41 3 * * *"
 
 permissions:
   contents: read
@@ -55,11 +73,11 @@ permissions:
 jobs:
   judge:
     name: Judge the checks
-    if: github.event_name == 'pull_request_target' || github.event.workflow_run.name != 'Gate - all checks'
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.name != 'Gate - all checks'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:
-      group: all-checks-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
+      group: all-checks-${{ github.event.workflow_run.head_sha }}
       cancel-in-progress: false
     steps:
       # No `ref`: the default for these events is the default branch (main), which is the point.
@@ -73,52 +91,61 @@ jobs:
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
           BASE: main
-          SHA: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
-          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
           CONCLUSION: ${{ github.event.workflow_run.conclusion }}
           RUN_EVENT: ${{ github.event.workflow_run.event }}
         run: |
           set -euo pipefail
           python3 -I tools/always-gate/gate.py --repo "$REPO" --sha "$SHA" --run-id "$RUN_ID" --base "$BASE" \
-            --pr "$PR" --conclusion "$CONCLUSION" --run-event "$RUN_EVENT" --summary "$GITHUB_STEP_SUMMARY"
+            --conclusion "$CONCLUSION" --run-event "$RUN_EVENT" --summary "$GITHUB_STEP_SUMMARY"
 
-  grace:
-    name: Wait out the grace time
-    if: github.event_name == 'pull_request_target'
+  sweep:
+    name: Judge the pull requests with no verdict
+    if: github.event_name == 'schedule' && github.event.schedule == '7,17,27,37,47,57 * * * *'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:
-      group: all-checks-grace-${{ github.event.pull_request.number }}
-      cancel-in-progress: true
-    steps:
-      # A required workflow that is never created raises no event of its own: judge once more when the time to create it is over.
-      - run: sleep 630
-
-  late:
-    name: Judge the checks again
-    needs: grace
-    if: github.event_name == 'pull_request_target'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    concurrency:
-      # Its own group: in the commit's group a queued `late` would be dropped by a newer `judge`, which does not apply the
-      # final rule.
-      group: all-checks-late-${{ github.event.pull_request.head.sha }}
+      # One sweep at a time; a sweep that is still going when the next is due makes the next wait (a third replaces it).
+      group: all-checks-sweep
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: tools/always-gate
           persist-credentials: false
-      - name: Judge the checks of this commit, the grace time being over
+      - name: Judge the open pull requests that are past the grace time and not yet final
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
           BASE: main
-          SHA: ${{ github.event.pull_request.head.sha }}
-          PR: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
-          python3 -I tools/always-gate/gate.py --repo "$REPO" --sha "$SHA" --run-id "$RUN_ID" --base "$BASE" \
-            --pr "$PR" --late --summary "$GITHUB_STEP_SUMMARY"
+          python3 -I tools/always-gate/gate.py --sweep --repo "$REPO" --run-id "$RUN_ID" --base "$BASE" --summary "$GITHUB_STEP_SUMMARY"
+
+  audit:
+    name: Check that the late judging has run
+    if: github.event_name == 'schedule' && github.event.schedule == '41 3 * * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # It sets no status, so it has no token that could: this block replaces the workflow's for this job alone.
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      pull-requests: read
+      statuses: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: tools/always-gate
+          persist-credentials: false
+      - name: Fail when an open pull request is past the grace time with no final status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          BASE: main
+        run: |
+          set -euo pipefail
+          python3 -I tools/always-gate/gate.py --audit --repo "$REPO" --run-id "$RUN_ID" --base "$BASE" --summary "$GITHUB_STEP_SUMMARY"

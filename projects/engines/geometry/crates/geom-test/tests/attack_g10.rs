@@ -47,8 +47,10 @@ const RELEASE: &str = "kernel-release.yml";
 const CHAPTER: &str = "projects/engines/geometry/architecture/28-testing.md";
 
 /// The only workflows that may run on a timer: housekeeping that tests nothing (the pieces bot,
-/// which releases idle pieces, and the build cache's pruning).
-const HOUSEKEEPING: [&str; 2] = ["pieces.yml", "cache-prune.yml"];
+/// which releases idle pieces, the build cache's pruning, and the always-run gate, whose sweep sets
+/// the status `All checks pass` on a pull request that no workflow finishing would ever judge,
+/// since GitHub no longer allows `pull_request_target` on a public repository: issue 1548).
+const HOUSEKEEPING: [&str; 3] = ["pieces.yml", "cache-prune.yml", "always-gate.yml"];
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))

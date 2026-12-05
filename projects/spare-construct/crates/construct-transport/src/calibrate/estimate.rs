@@ -34,7 +34,7 @@ pub fn eligible(z: Option<&Zone>) -> bool {
     z.is_some_and(|z| z.kind.is("gateway") || z.existing.is_true())
 }
 
-/// `keyOf(a, b)`: the key of an OD pair in the factors, "<origin id>><destination id>".
+/// `keyOf(a, b)`: the key of an OD pair in the factors, `<origin id>><destination id>`.
 #[must_use]
 pub fn key_of(a: &str, b: &str) -> String {
     format!("{a}>{b}")

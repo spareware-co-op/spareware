@@ -525,7 +525,8 @@ pub mod list {
     pub fn hub_projects(hub: &Id) -> Prefix {
         table_prefix("dir", "hub", &[hub.as_str(), "project"])
     }
-    /// Every hub, each followed by its projects' rows ([`Place::HubProject`]).
+    /// Every hub, each followed by its projects' rows
+    /// ([`Place::HubProject`](super::Place::HubProject)).
     #[must_use]
     pub fn hubs() -> Prefix {
         table_prefix("dir", "hub", &[])
