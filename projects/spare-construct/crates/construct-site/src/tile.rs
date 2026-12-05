@@ -2821,6 +2821,7 @@ mod tests {
             at: &at,
             near: Vec::new(),
             breaks: Vec::new(),
+            seams: Vec::new(),
         };
         assert_eq!(
             cut.corners_and_edges(&ring, &[]).map(|_| ()),
