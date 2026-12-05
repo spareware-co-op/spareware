@@ -214,4 +214,4 @@ register.ribbons({
   },
 });
 
-export { listed, sizeEditors };
+export { drawing, listed, sizeEditors };
