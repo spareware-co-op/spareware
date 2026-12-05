@@ -1,6 +1,6 @@
-//! A site's records: the site, a cell's points and a tile, each in its one stored spelling, every
-//! refusal in words, the outline kept in step as points come and go, and the recipe the builder
-//! takes for a tile.
+//! A site's records: the site, its outline, its summary, a cell's points and a tile, each in its
+//! one stored spelling, every refusal in words, the outline kept in step as points come and go,
+//! and the recipe the builder takes for a tile. A block's record is in `blocks.rs`.
 
 #![allow(
     clippy::unwrap_used,
@@ -14,14 +14,16 @@ mod common;
 
 use common::{MM, defaults, id, mm, points_mm, s3, site, stored};
 use construct_categories::TOPOGRAPHY;
-use construct_model::element::Placement;
+use construct_model::element::{Element, Placement};
+use construct_model::geometry::Recipe;
 use construct_params::Length;
 use construct_site::{
-    Cell, ContourRule, DEFAULT_CELL, ELEVATION_LIMIT, Fill, LEAST_CELL, MOST_CELL, MOST_IN_CELL,
-    MOST_SITE_ID, MOST_THICKNESS, MOST_TILES, Point, Points, Site, SiteError, SitePoint,
-    cells_of_triangle, fill, filled_reads, hull, is_site, is_site_part, is_tile_recipe,
-    outline_hole, outline_with, outline_without, points_of, points_record, site_of, site_of_record,
-    site_recipe, site_record, tile_of, tile_reads, tile_recipe, tile_record, with_site,
+    Block, Cell, ContourRule, DEFAULT_CELL, ELEVATION_LIMIT, Fill, LEAST_CELL, Loaded, MOST_CELL,
+    MOST_IN_CELL, MOST_SITE_ID, MOST_THICKNESS, MOST_TILES, Marks, Point, Points, Site, SiteError,
+    SitePoint, base_of, cells_of_triangle, fill, filled_reads, hull, is_site, is_site_part,
+    is_tile_recipe, outline_hole, outline_of, outline_record, outline_with, outline_without,
+    points_of, points_record, site_of_record, site_of_records, site_recipe, site_record,
+    summary_of, summary_record, tile_of, tile_reads, tile_recipe, tile_record, with_site,
 };
 use construct_types::CATEGORY_KEY;
 use serde_json::{Value, json};
@@ -38,8 +40,8 @@ fn hill() -> Points {
     ])
 }
 
-/// A site's recipe: op `site` version 1, its settings, outline, elevations and the cells holding
-/// points, each in its one spelling.
+/// A site's own recipe: op `site` version 1, its settings and lowest elevation, each in its one
+/// spelling: what every tile reads of it.
 #[test]
 fn a_sites_recipe_is_in_one_spelling() {
     let recipe = site_recipe(&site(&hill()));
@@ -52,30 +54,20 @@ fn a_sites_recipe_is_in_one_spelling() {
             "contours",
             json!({"interval": stored(mm(1000)), "major": 5}),
         ),
-        ("held", json!([[0, 0]])),
-        ("high", json!(stored(mm(3000)))),
         ("low", json!(stored(mm(0)))),
         ("material", json!("earth-average")),
-        (
-            "outline",
-            json!([
-                s3([0, 0, 0]),
-                s3([6000, 0, 0]),
-                s3([6000, 6000, 0]),
-                s3([0, 6000, 0])
-            ]),
-        ),
         ("thickness", json!(stored(mm(1000)))),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_owned(), v))
     .collect();
     assert_eq!(recipe.args, expected);
-    assert_eq!(site_of(&recipe), Ok(site(&hill())));
+    assert_eq!(base_of(&recipe), Ok(site(&hill()).base()));
 }
 
 /// A site holds its settings, its points' outline (every point on its edges) and their lowest
-/// and highest elevations, and its bottom under the lowest.
+/// and highest elevations, and its bottom under the lowest; its blocks' marks say which cells
+/// hold points.
 #[test]
 fn a_site_holds_its_parts() {
     let one = site(&hill());
@@ -84,17 +76,32 @@ fn a_site_holds_its_parts() {
     assert_eq!(one.material().as_str(), "earth-average");
     assert_eq!(*one.contour_rule(), ContourRule::DEFAULT);
     assert_eq!(one.range(), (mm(0), mm(3000)));
-    assert_eq!(one.bottom(), Ok(mm(-1000)));
+    assert_eq!(one.base().bottom(), Ok(mm(-1000)));
+    assert_eq!(one.base().low(), mm(0));
+    assert_eq!(*one.base().settings(), defaults());
     assert_eq!(one.settings(), defaults());
-    assert_eq!(one.held(), &BTreeSet::from([Cell { i: 0, j: 0 }]));
     let spread = points_mm(&[[-1, 0, 0], [60_000, 0, 0], [0, 120_000, 0], [1, 1, 0]]);
+    let held = BTreeSet::from([
+        Cell { i: -1, j: 0 },
+        Cell { i: 0, j: 0 },
+        Cell { i: 0, j: 2 },
+        Cell { i: 1, j: 0 },
+    ]);
+    let wide = site(&spread);
+    let marks = wide.marks(&held);
+    let marked: BTreeSet<Cell> = marks.values().flat_map(Marks::held).collect();
+    assert_eq!(marked, held);
     assert_eq!(
-        site(&spread).held(),
-        &BTreeSet::from([
-            Cell { i: -1, j: 0 },
-            Cell { i: 0, j: 0 },
-            Cell { i: 0, j: 2 },
-            Cell { i: 1, j: 0 }
+        marks.keys().copied().collect::<BTreeSet<Block>>(),
+        wide.blocks()
+    );
+    assert_eq!(
+        wide.blocks(),
+        BTreeSet::from([
+            Block { i: -1, j: -1 },
+            Block { i: -1, j: 0 },
+            Block { i: 0, j: -1 },
+            Block { i: 0, j: 0 }
         ])
     );
     let edge = points_mm(&[[0, 0, 0], [3000, 0, 7], [6000, 0, 0], [0, 6000, 0]]);
@@ -199,23 +206,24 @@ fn the_bottom_contours_and_tiles_are_limited() {
         Site::of_points(fine, &tall),
         Err(SiteError::TooManyContours { count: 1001 })
     );
-    // A strip 10 m deep along the x axis, a cell to every 10 m of length.
-    let long = |cells: i64| {
+    // A rectangle 256 cells across, a cell to every 10 m.
+    let rectangle = |rows: i64| {
         points_mm(&[
             [0, 0, 0],
-            [cells * 10_000, 0, 0],
-            [cells * 10_000, 5_000, 0],
-            [0, 5_000, 0],
+            [2_560_000, 0, 0],
+            [2_560_000, rows * 10_000, 0],
+            [0, rows * 10_000, 0],
         ])
     };
     let mut small = defaults();
     small.cell = LEAST_CELL;
-    let most = i64::try_from(MOST_TILES).unwrap();
-    let ok = Site::of_points(small.clone(), &long(most)).unwrap();
-    assert_eq!(ok.tiles().unwrap().len(), 16_384);
+    let rows = i64::try_from(MOST_TILES).unwrap() / 256;
+    let ok = Site::of_points(small.clone(), &rectangle(rows)).unwrap();
+    assert_eq!(ok.tiles().unwrap().len(), 131_072);
+    // Counted only to the first past the most.
     assert_eq!(
-        Site::of_points(small, &long(most + 1)),
-        Err(SiteError::TooManyTiles { count: 16_385 })
+        Site::of_points(small, &rectangle(rows + 1)),
+        Err(SiteError::TooManyTiles { count: 131_073 })
     );
 }
 
@@ -245,7 +253,7 @@ fn a_sites_tiles_and_cells() {
     );
 }
 
-/// Anything but a site's recipe of this version in its one spelling is refused, never
+/// Anything but a site's own recipe of this version in its one spelling is refused, never
 /// repaired, with its words.
 #[test]
 fn other_site_recipes_are_refused_in_words() {
@@ -259,29 +267,20 @@ fn other_site_recipes_are_refused_in_words() {
     let mut other_op = good.clone();
     other_op.op = "wall.straight".to_owned();
     assert_eq!(
-        site_of(&other_op),
+        base_of(&other_op),
         malformed("a wall.straight recipe of version 1 is not a site recipe of version 1")
     );
     let mut later = good.clone();
     later.op_version = 2;
     assert_eq!(
-        site_of(&later),
+        base_of(&later),
         malformed("a site recipe of version 2 is not a site recipe of version 1")
     );
-    for key in [
-        "cell",
-        "contours",
-        "held",
-        "high",
-        "low",
-        "material",
-        "outline",
-        "thickness",
-    ] {
+    for key in ["cell", "contours", "low", "material", "thickness"] {
         let mut without = good.clone();
         without.args.remove(key);
         assert_eq!(
-            site_of(&without),
+            base_of(&without),
             malformed(&format!("the recipe has no {key}")),
             "{key}"
         );
@@ -300,10 +299,6 @@ fn other_site_recipes_are_refused_in_words() {
             "its lowest elevation is not a stored length",
         ),
         (
-            with("high", json!(null)),
-            "its highest elevation is not a stored length",
-        ),
-        (
             with("material", json!("")),
             "its material is not a material's ID",
         ),
@@ -319,15 +314,107 @@ fn other_site_recipes_are_refused_in_words() {
             "its major contour count is not a count",
         ),
         (
-            with("outline", json!([[0, 0]])),
+            with("note", json!("x")),
+            "the site's recipe is not in its one spelling",
+        ),
+    ] {
+        assert_eq!(base_of(&recipe), malformed(why), "{:?}", recipe.args);
+    }
+    assert_eq!(
+        base_of(&with("thickness", json!(stored(mm(0))))),
+        Err(SiteError::Thickness)
+    );
+    assert_eq!(
+        base_of(&with(
+            "low",
+            json!(stored(Length::from_steps(-ELEVATION_LIMIT.steps() + 1)))
+        )),
+        Err(SiteError::TooDeep)
+    );
+}
+
+/// A site's outline and summary records: kinds `site.outline` and `site.summary`, named
+/// `<site>.o` and `<site>.s`, each read back strictly; with the site's own record, the site and
+/// the blocks holding points, its outline's elevations held to its lowest and highest.
+#[test]
+fn a_sites_outline_and_summary() {
+    let one = site(&hill());
+    let doc = id("doc");
+    let outline = outline_record(&id("s1"), &doc, "Site 1", &one).unwrap();
+    assert_eq!(outline.id, id("s1.o"));
+    assert_eq!(outline.kind, "site.outline");
+    assert_eq!(outline.name, "Site 1");
+    assert_eq!(outline.level, 0);
+    assert!(is_site_part(&outline));
+    assert!(!is_site(&outline));
+    assert_eq!(outline.recipe.op, "site.outline");
+    assert_eq!(
+        outline.recipe.args,
+        [
+            ("outline".to_owned(), json!(one.outline())),
+            ("site".to_owned(), json!("s1")),
+        ]
+        .into_iter()
+        .collect()
+    );
+    assert_eq!(outline_of(&outline, &id("s1")), Ok(one.outline().to_vec()));
+    let held = BTreeSet::from([Block { i: 0, j: 0 }, Block { i: -1, j: 2 }]);
+    let summary = summary_record(&id("s1"), &doc, "Site 1", mm(3000), &held).unwrap();
+    assert_eq!(summary.id, id("s1.s"));
+    assert_eq!(summary.kind, "site.summary");
+    assert!(is_site_part(&summary));
+    assert_eq!(summary.recipe.op, "site.summary");
+    assert_eq!(
+        summary.recipe.args,
+        [
+            ("held".to_owned(), json!([[-1, 2], [0, 0]])),
+            ("high".to_owned(), json!(stored(mm(3000)))),
+            ("site".to_owned(), json!("s1")),
+        ]
+        .into_iter()
+        .collect()
+    );
+    assert_eq!(
+        summary_of(&summary, &id("s1")),
+        Ok((mm(3000), held.clone()))
+    );
+    let own = site_record(&id("s1"), &doc, "Site 1", &one).unwrap();
+    assert_eq!(
+        site_of_records(&own, &outline, &summary),
+        Ok((one.clone(), held.clone()))
+    );
+    // Another site's, or not in its spelling: refused.
+    let malformed = |why: &str| SiteError::Malformed(why.to_owned());
+    assert_eq!(
+        outline_of(&outline, &id("s2")),
+        Err(malformed("s1.o is another site's outline"))
+    );
+    assert_eq!(
+        summary_of(&summary, &id("s2")),
+        Err(malformed("s1.s is another site's summary"))
+    );
+    let with = |record: &Element, key: &str, value: Value| {
+        let mut changed = record.clone();
+        changed.recipe.args.insert(key.to_owned(), value);
+        changed
+    };
+    let mut raised = outline.clone();
+    raised.level = 3;
+    let mut wider = summary.clone();
+    wider.level = 3;
+    for (bad, why) in [
+        (raised, "s1.o is not in its one spelling"),
+        (
+            with(&outline, "outline", json!([[0, 0]])),
             "its outline is not a list of [x, y, z]",
         ),
         (
-            with("outline", json!({})),
+            with(&outline, "outline", json!({})),
             "its outline is not a list of [x, y, z]",
         ),
         (
             with(
+                &outline,
                 "outline",
                 json!([
                     s3([6000, 0, 0]),
@@ -339,61 +426,121 @@ fn other_site_recipes_are_refused_in_words() {
             "the outline is not the convex hull of its corners, from its least",
         ),
         (
-            with(
+            with(&outline, "note", json!("x")),
+            "s1.o is not in its one spelling",
+        ),
+    ] {
+        assert_eq!(
+            outline_of(&bad, &id("s1")),
+            Err(malformed(why)),
+            "{:?}",
+            bad.recipe.args
+        );
+    }
+    assert_eq!(
+        outline_of(
+            &with(
+                &outline,
                 "outline",
-                json!([
-                    s3([0, 0, 0]),
-                    s3([6000, 0, 0]),
-                    s3([6000, 6000, 0]),
-                    s3([0, 6000, 9000])
-                ]),
+                json!([s3([0, 0, 0]), s3([1000, 0, 0])])
             ),
-            "the lowest and highest elevations are not within the limit, in order, round the \
-             outline's",
+            &id("s1")
+        ),
+        Err(SiteError::TooFew { count: 2 })
+    );
+    let beyond = stored(Length::from_steps(ELEVATION_LIMIT.steps() + 1));
+    for (bad, why) in [
+        (wider, "s1.s is not in its one spelling"),
+        (
+            with(&summary, "held", json!({})),
+            "its blocks holding points are not a list",
         ),
         (
-            with("low", json!(stored(mm(4000)))),
-            "the lowest and highest elevations are not within the limit, in order, round the \
-             outline's",
+            with(&summary, "held", json!([[0]])),
+            "its cell is not [i, j]",
         ),
         (
-            with("note", json!("x")),
-            "the site's recipe is not in its one spelling",
+            with(&summary, "high", json!(0)),
+            "its highest elevation is not a stored length",
         ),
         (
-            with("held", json!({})),
-            "its cells holding points are not a list",
-        ),
-        (with("held", json!([[0]])), "its cell is not [i, j]"),
-        (
-            with("held", json!([])),
-            "the cells holding points leave out a corner of the outline's, or lie where the \
-             outline does not reach",
-        ),
-        (
-            with("held", json!([[0, 0], [1, 0]])),
-            "the cells holding points leave out a corner of the outline's, or lie where the \
-             outline does not reach",
+            with(&summary, "high", json!(beyond)),
+            "the highest elevation is not within the limit",
         ),
         // Out of order, or twice: refused, not sorted.
         (
-            with("held", json!([[0, 0], [-1, 0]])),
-            "the site's recipe is not in its one spelling",
+            with(&summary, "held", json!([[0, 0], [-1, 2]])),
+            "s1.s is not in its one spelling",
         ),
         (
-            with("held", json!([[0, 0], [0, 0]])),
-            "the site's recipe is not in its one spelling",
+            with(&summary, "held", json!([[0, 0], [0, 0]])),
+            "s1.s is not in its one spelling",
         ),
     ] {
-        assert_eq!(site_of(&recipe), malformed(why), "{:?}", recipe.args);
+        assert_eq!(
+            summary_of(&bad, &id("s1")),
+            Err(malformed(why)),
+            "{:?}",
+            bad.recipe.args
+        );
     }
+    // A highest elevation under the lowest, or under a corner of the outline.
+    for high in [mm(-1), mm(0)] {
+        let low = summary_record(&id("s1"), &doc, "Site 1", high, &held).unwrap();
+        let read = site_of_records(&own, &outline, &low);
+        if high == mm(0) {
+            assert!(read.is_ok());
+        } else {
+            assert_eq!(
+                read,
+                Err(malformed(
+                    "the lowest and highest elevations are not within the limit, in order, round \
+                     the outline's"
+                ))
+            );
+        }
+    }
+    let raised = outline_record(
+        &id("s1"),
+        &doc,
+        "Site 1",
+        &site(&points_mm(&[
+            [0, 0, 0],
+            [6000, 0, 0],
+            [6000, 6000, 4000],
+            [0, 6000, 0],
+        ])),
+    )
+    .unwrap();
     assert_eq!(
-        site_of(&with("outline", json!([s3([0, 0, 0]), s3([1000, 0, 0])]))),
-        Err(SiteError::TooFew { count: 2 })
+        site_of_records(&own, &raised, &summary),
+        Err(malformed(
+            "the lowest and highest elevations are not within the limit, in order, round the \
+             outline's"
+        ))
+    );
+    // Records of another kind, or of another site's records.
+    assert_eq!(
+        outline_of(&summary, &id("s1")),
+        Err(SiteError::NotASite("Site 1 is a site.summary".to_owned()))
     );
     assert_eq!(
-        site_of(&with("thickness", json!(stored(mm(0))))),
-        Err(SiteError::Thickness)
+        summary_of(&outline, &id("s1")),
+        Err(SiteError::NotASite("Site 1 is a site.outline".to_owned()))
+    );
+    let theirs = outline_record(&id("s2"), &doc, "Site 2", &one).unwrap();
+    assert_eq!(
+        site_of_records(&own, &theirs, &summary),
+        Err(malformed("s2.o is another site's outline"))
+    );
+    let long = id(&"s".repeat(MOST_SITE_ID + 1));
+    assert_eq!(
+        outline_record(&long, &doc, "x", &one),
+        Err(SiteError::IdLong)
+    );
+    assert_eq!(
+        summary_record(&long, &doc, "x", mm(0), &held),
+        Err(SiteError::IdLong)
     );
 }
 
@@ -410,7 +557,7 @@ fn a_sites_record_holds_its_recipe() {
     assert_eq!(record.references, []);
     assert!(is_site(&record));
     assert!(is_site_part(&record));
-    assert_eq!(site_of_record(&record), Ok(one.clone()));
+    assert_eq!(site_of_record(&record), Ok(one.base()));
     let mut thicker = defaults();
     thicker.thickness = mm(2000);
     let two = one.with_settings(thicker).unwrap();
@@ -628,7 +775,8 @@ fn a_tiles_record() {
     );
 }
 
-/// What a tile's fill reads before it reads anything: its site and the nine cells round it.
+/// What a tile's fill reads before it reads anything: its site, the blocks of the nine cells round
+/// it, and those cells' points.
 #[test]
 fn a_tile_reads_its_site_and_the_cells_round_it() {
     let reads = tile_reads(&tile_recipe(&id("s1"), Cell { i: 0, j: 0 }));
@@ -636,6 +784,10 @@ fn a_tile_reads_its_site_and_the_cells_round_it() {
         reads,
         [
             "s1",
+            "s1.b.-1_-1",
+            "s1.b.-1_0",
+            "s1.b.0_-1",
+            "s1.b.0_0",
             "s1.p.-1_-1",
             "s1.p.-1_0",
             "s1.p.-1_1",
@@ -647,28 +799,80 @@ fn a_tile_reads_its_site_and_the_cells_round_it() {
             "s1.p.1_1"
         ]
     );
+    // Inside one block, the nine cells read one.
+    let inner = tile_reads(&tile_recipe(&id("s1"), Cell { i: 5, j: 6 }));
+    assert_eq!(inner.iter().filter(|r| r.starts_with("s1.b.")).count(), 1);
     let mut broken = tile_recipe(&id("s1"), Cell { i: 0, j: 0 });
     broken.args.clear();
     assert_eq!(tile_reads(&broken), Vec::<String>::new());
 }
 
-/// Filling a tile: first the cells round it that hold points, then the recipe the builder takes,
-/// listing what it read; a tile of another site, or of a cell with no ground, is refused.
+/// The site `one` of `points` (ID `s1`) filled for the tile of `recipe` as the regenerator fills
+/// it: each round what [`fill`] asks for, read from the site's records, until it is built. The
+/// names asked each round, and the recipe.
+fn fill_all(
+    recipe: &Recipe,
+    one: &Site,
+    points: &Points,
+) -> Result<(Vec<Vec<String>>, Recipe), SiteError> {
+    let mut by_cell: BTreeMap<Cell, Vec<SitePoint>> = BTreeMap::new();
+    for p in points.points() {
+        by_cell.entry(one.cell_of(p.at)).or_default().push(*p);
+    }
+    let cells: BTreeSet<Cell> = by_cell.keys().copied().collect();
+    let marks = one.marks(&cells);
+    let held: BTreeSet<Block> = cells.iter().map(|c| Block::of(*c)).collect();
+    let mut loaded = Loaded::default();
+    let mut asked = Vec::new();
+    loop {
+        match fill(recipe, &id("s1"), &one.base(), &loaded)? {
+            Fill::Built(full) => return Ok((asked, full)),
+            Fill::Need(wants) => {
+                let mut names = Vec::new();
+                if let Some(outline) = wants.outline {
+                    names.push(outline.to_string());
+                    loaded.outline = Some(one.outline().to_vec());
+                }
+                if let Some(summary) = wants.summary {
+                    names.push(summary.to_string());
+                    loaded.held = Some(held.clone());
+                }
+                for (block, name) in wants.blocks {
+                    names.push(name.to_string());
+                    let found = marks.get(&block).cloned();
+                    loaded
+                        .blocks
+                        .insert(block, found.unwrap_or_else(|| Marks::outside(block)));
+                }
+                for (cell, name) in wants.points {
+                    names.push(name.to_string());
+                    let found = by_cell.get(&cell).cloned().unwrap_or_default();
+                    loaded.points.insert(cell, Points::new(found).unwrap());
+                }
+                assert!(!names.is_empty(), "a fill asked for nothing");
+                asked.push(names);
+            }
+        }
+    }
+}
+
+/// Filling a tile: first the blocks round it, then the outline (its cell is on the edge), then the
+/// cells round it that hold points, then the recipe the builder takes, listing what it read; a
+/// tile of another site, or of a cell with no ground, is refused.
 #[test]
 fn filling_a_tile() {
     let points = hill();
     let one = site(&points);
     let recipe = tile_recipe(&id("s1"), Cell { i: 0, j: 0 });
-    let first = fill(&recipe, &id("s1"), &one, &BTreeMap::new()).unwrap();
-    let Fill::Need(cells) = first else {
-        panic!("a first fill reads nothing yet");
-    };
-    let names: Vec<&str> = cells.values().map(kit_core::Id::as_str).collect();
-    assert_eq!(names, ["s1.p.0_0"]);
-    let loaded = BTreeMap::from([(Cell { i: 0, j: 0 }, points.clone())]);
-    let Fill::Built(full) = fill(&recipe, &id("s1"), &one, &loaded).unwrap() else {
-        panic!("the cells round it are enough");
-    };
+    let (asked, full) = fill_all(&recipe, &one, &points).unwrap();
+    assert_eq!(
+        asked,
+        [
+            vec!["s1.b.-1_-1", "s1.b.-1_0", "s1.b.0_-1", "s1.b.0_0"],
+            vec!["s1.o"],
+            vec!["s1.p.0_0"]
+        ]
+    );
     assert_eq!(full.op, "site.tile");
     assert_eq!(full.op_version, 1);
     let keys: Vec<&str> = full.args.keys().map(String::as_str).collect();
@@ -684,61 +888,66 @@ fn filling_a_tile() {
     assert_eq!(full.args["faces"].as_array().unwrap().len(), 4);
     // At 1 m and 2 m: none at the peak's single point, nor along the outline at 0.
     assert_eq!(full.args["contours"].as_array().unwrap().len(), 2);
-    assert_eq!(filled_reads(&full), ["s1", "s1.p.0_0"]);
-    assert_eq!(filled_reads(&recipe), Vec::<String>::new());
     assert_eq!(
-        fill(&recipe, &id("s2"), &one, &loaded),
+        filled_reads(&full),
+        [
+            "s1",
+            "s1.o",
+            "s1.b.-1_-1",
+            "s1.b.-1_0",
+            "s1.b.0_-1",
+            "s1.b.0_0",
+            "s1.p.0_0"
+        ]
+    );
+    assert_eq!(filled_reads(&recipe), Vec::<String>::new());
+    let loaded = Loaded::default();
+    assert_eq!(
+        fill(&recipe, &id("s2"), &one.base(), &loaded),
         Err(SiteError::Malformed(
             "the tile is of s1, not of s2".to_owned()
         ))
     );
+    // A cell the outline does not reach: refused once its blocks are read, so a read loop ends.
     let far = tile_recipe(&id("s1"), Cell { i: 5, j: 5 });
     assert_eq!(
-        fill(&far, &id("s1"), &one, &loaded),
-        Err(SiteError::NoGround)
-    );
-    // Before anything is read too: it never asks for no cell, so a read loop always ends.
-    assert_eq!(
-        fill(&far, &id("s1"), &one, &BTreeMap::new()),
+        fill_all(&far, &one, &points).map(|_| ()),
         Err(SiteError::NoGround)
     );
 }
 
 /// A tile over wide empty ground asks straight away for the nearest cells holding points, ring by
 /// ring round it, never for a cell that holds none: a triangle 1 km across in 50 m cells, its
-/// middle tile ten rings from two corners and fifteen from the third.
+/// middle tile ten rings from two corners and fifteen from the third. Its cell and the eight round
+/// it are inside, so it reads the outline only to look past its empty neighbours, and the summary
+/// to find the blocks holding points.
 #[test]
 fn a_tile_over_empty_ground_asks_for_the_nearest_points() {
     let corners = [[0, 0, 0], [1_000_000, 0, 0], [0, 1_000_000, 0]];
     let points = points_mm(&corners);
     let one = site(&points);
     let recipe = tile_recipe(&id("s1"), Cell { i: 10, j: 5 });
-    let mut loaded = BTreeMap::new();
-    let mut asked = Vec::new();
-    let full = loop {
-        match fill(&recipe, &id("s1"), &one, &loaded).unwrap() {
-            Fill::Built(full) => break full,
-            Fill::Need(cells) => {
-                let names: Vec<String> = cells.values().map(ToString::to_string).collect();
-                asked.push(names);
-                for cell in cells.keys() {
-                    let held: Vec<SitePoint> = points
-                        .points()
-                        .iter()
-                        .filter(|p| one.cell_of(p.at) == *cell)
-                        .copied()
-                        .collect();
-                    loaded.insert(*cell, Points::new(held).unwrap());
-                }
-            }
-        }
-    };
-    assert_eq!(asked, [vec!["s1.p.0_0", "s1.p.20_0"], vec!["s1.p.0_20"]]);
+    let (asked, full) = fill_all(&recipe, &one, &points).unwrap();
+    let cells: Vec<Vec<String>> = asked
+        .iter()
+        .map(|round| {
+            round
+                .iter()
+                .filter(|n| n.starts_with("s1.p."))
+                .cloned()
+                .collect::<Vec<_>>()
+        })
+        .filter(|round| !round.is_empty())
+        .collect();
+    assert_eq!(cells, [vec!["s1.p.0_0", "s1.p.20_0"], vec!["s1.p.0_20"]]);
     assert_eq!(full.args["faces"].as_array().unwrap().len(), 2);
-    assert_eq!(
-        filled_reads(&full),
-        ["s1", "s1.p.0_0", "s1.p.0_20", "s1.p.20_0"]
-    );
+    let reads = filled_reads(&full);
+    assert!(reads.contains(&"s1.s".to_owned()), "{reads:?}");
+    assert!(reads.ends_with(&[
+        "s1.p.0_0".to_owned(),
+        "s1.p.0_20".to_owned(),
+        "s1.p.20_0".to_owned()
+    ]));
 }
 
 /// The outline kept in step as points come and go, point by point, is the hull of the points
@@ -821,8 +1030,8 @@ fn refusals_are_in_words() {
             "the site has no point at x 1 mm, y 2 mm",
         ),
         (
-            SiteError::TooManyTiles { count: 20_000 },
-            "the site's outline reaches 20000 cells, and the most is 16384: make the site with \
+            SiteError::TooManyTiles { count: 200_000 },
+            "the site's outline reaches 200000 cells, and the most is 131072: make the site with \
              larger cells",
         ),
         (SiteError::IdLong, "a site's ID is at most 46 characters"),

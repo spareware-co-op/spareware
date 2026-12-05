@@ -1,6 +1,7 @@
 //! A site (job 14.16) as the regenerator fills it and both builders read it: each tile filled from
-//! its site's record and the points of the cells round it, read from the store as it stands now
-//! and as regenerated; a change to a cell's points building again only the tiles round it; a tile
+//! its site's records round it (its own, the blocks and points of the cells round it, and where it
+//! needs them the outline and the summary), read from the store as it stands now and as
+//! regenerated; a change to a cell's points building again only the tiles round it; a tile
 //! that cannot be filled saying why, and built again once what it lacked is there; a tile built
 //! once from the whole entry that changes its site, never between two of its changes; on a site
 //! over a kilometre across, an edit building again only the tiles round it; the filled
@@ -24,7 +25,7 @@ use construct_materials::MaterialId;
 use construct_model::element::Element;
 use construct_model::geometry::{Bounds, Built, Edition, Geometry, GeometryError, Recipe};
 use construct_model::keys::Place;
-use construct_model::rows::{BuiltElement, BuiltResult, Model};
+use construct_model::rows::{BuiltElement, BuiltResult, Model, Reads};
 use construct_params::Length;
 use construct_regen::parameters::{self, At};
 use construct_regen::regenerator::Regenerator;
@@ -32,8 +33,9 @@ use construct_regen::site_plan::{OP, OP_VERSION, SitePlan, is_site};
 use construct_regen::stand_in::Boxes;
 use construct_regen::{joins, levels, sites};
 use construct_site::{
-    Cell, ContourRule, DEFAULT_CELL, Fill, Point, Points, Settings, Site, SitePoint, fill,
-    filled_reads, points_record, site_record, tile_recipe, tile_record,
+    Block, Cell, ContourRule, DEFAULT_CELL, Fill, Loaded, Marks, Point, Points, Settings, Site,
+    SitePoint, block_record, fill, filled_reads, outline_record, points_record, site_record,
+    summary_record, tile_recipe, tile_record,
 };
 use kit_core::Id;
 use kit_ops::{Change, Edit};
@@ -86,12 +88,30 @@ fn hill_points() -> Points {
     .unwrap()
 }
 
-/// A site of `points` with its records: the site's, one per cell's points, one per tile.
+/// A site of `points` with its records: the site's, its outline's, its summary's, one per block,
+/// one per cell's points, one per tile; and what they hold, to fill a tile from.
 struct Records {
     site: Site,
     record: Element,
+    outline: Element,
+    summary: Element,
+    blocks: BTreeMap<Block, Element>,
     points: BTreeMap<Cell, Element>,
     tiles: BTreeMap<Cell, Element>,
+    marks: BTreeMap<Block, Marks>,
+    held: BTreeSet<Block>,
+    by_cell: BTreeMap<Cell, Points>,
+}
+
+impl Records {
+    /// Every record but the tiles: the site's own, its outline, its summary, its blocks and its
+    /// cells' points.
+    fn parts(&self) -> Vec<&Element> {
+        let mut out = vec![&self.record, &self.outline, &self.summary];
+        out.extend(self.blocks.values());
+        out.extend(self.points.values());
+        out
+    }
 }
 
 fn records(points: &Points) -> Records {
@@ -102,14 +122,28 @@ fn records(points: &Points) -> Records {
     for p in points.points() {
         by_cell.entry(site.cell_of(p.at)).or_default().push(*p);
     }
-    let points = by_cell
+    let by_cell: BTreeMap<Cell, Points> = by_cell
         .into_iter()
+        .map(|(cell, held)| (cell, Points::new(held).unwrap()))
+        .collect();
+    let points = by_cell
+        .iter()
         .map(|(cell, held)| {
-            let held = Points::new(held).unwrap();
             (
-                cell,
-                points_record(&s, &d, "Site", width, cell, &held).unwrap(),
+                *cell,
+                points_record(&s, &d, "Site", width, *cell, held).unwrap(),
             )
+        })
+        .collect();
+    let cells: BTreeSet<Cell> = by_cell.keys().copied().collect();
+    let held: BTreeSet<Block> = cells.iter().map(|c| Block::of(*c)).collect();
+    let marks = site.marks(&cells);
+    let blocks = marks
+        .iter()
+        .filter_map(|(block, m)| {
+            block_record(&s, &d, "Site", m)
+                .unwrap()
+                .map(|record| (*block, record))
         })
         .collect();
     let tiles = site
@@ -120,9 +154,44 @@ fn records(points: &Points) -> Records {
         .collect();
     Records {
         record: site_record(&s, &d, "Site", &site).unwrap(),
+        outline: outline_record(&s, &d, "Site", &site).unwrap(),
+        summary: summary_record(&s, &d, "Site", site.range().1, &held).unwrap(),
         site,
+        blocks,
         points,
         tiles,
+        marks,
+        held,
+        by_cell,
+    }
+}
+
+/// The tile of `recipe` filled from `records` as construct-site asks for them: what the
+/// regenerator gives from a store holding every record.
+fn fill_all(records: &Records, recipe: &Recipe) -> Recipe {
+    let mut loaded = Loaded::default();
+    loop {
+        match fill(recipe, &i(SITE), &records.site.base(), &loaded).unwrap() {
+            Fill::Built(full) => return full,
+            Fill::Need(wants) => {
+                if wants.outline.is_some() {
+                    loaded.outline = Some(records.site.outline().to_vec());
+                }
+                if wants.summary.is_some() {
+                    loaded.held = Some(records.held.clone());
+                }
+                for block in wants.blocks.keys() {
+                    let found = records.marks.get(block).cloned();
+                    loaded
+                        .blocks
+                        .insert(*block, found.unwrap_or_else(|| Marks::outside(*block)));
+                }
+                for cell in wants.points.keys() {
+                    let found = records.by_cell.get(cell).cloned().unwrap_or_default();
+                    loaded.points.insert(*cell, found);
+                }
+            }
+        }
     }
 }
 
@@ -142,29 +211,10 @@ fn big() -> Points {
     Points::new(out).unwrap()
 }
 
-/// The hill's one tile, filled with its one cell's points.
+/// The hill's one tile, filled from its records.
 fn filled() -> Recipe {
     let records = records(&hill_points());
-    let cell = Cell { i: 0, j: 0 };
-    let mut loaded = BTreeMap::new();
-    loaded.insert(cell, hill_points());
-    for di in -1..=0 {
-        for dj in -1..=0 {
-            loaded
-                .entry(Cell { i: di, j: dj })
-                .or_insert_with(Points::default);
-        }
-    }
-    let Fill::Built(full) = fill(
-        &tile_recipe(&i(SITE), cell),
-        &i(SITE),
-        &records.site,
-        &loaded,
-    )
-    .unwrap() else {
-        panic!("the hill's cells are all loaded");
-    };
-    full
+    fill_all(&records, &tile_recipe(&i(SITE), Cell { i: 0, j: 0 }))
 }
 
 /// A recipe's code and words when it is refused.
@@ -383,6 +433,39 @@ impl Stack {
         }
     }
 
+    /// What the element `id` reads, as its reads row lists it.
+    async fn reads(&self, id: &Id) -> BTreeSet<String> {
+        self.regen.catch_up(&i(PROJECT)).await.unwrap();
+        let place = Place::Reads {
+            project: i(PROJECT),
+            document: i(DOCUMENT),
+            element: id.clone(),
+        };
+        let mut snapshot = self.store.snapshot().await.unwrap();
+        let row: Option<Reads> = read_row(&mut snapshot, &place.key()).await.unwrap();
+        row.unwrap().records
+    }
+
+    /// Each of `tiles` is built as it is when filled alone: its body the ground its fill alone
+    /// gives (the builder here keeps the filled recipe as the body) and what it reads what that
+    /// fill asks for.
+    async fn each_as_alone<'a>(&self, tiles: impl Iterator<Item = &'a Element>) {
+        for tile in tiles {
+            let alone = self.filled(tile, At::Regenerated).await.unwrap();
+            let body = kit_ops::sha256_hex(&serde_json::to_vec(&alone.args).unwrap());
+            match self.built(&tile.id).await.result {
+                BuiltResult::Shape { body: built, .. } => {
+                    assert_eq!(built.as_str(), body, "{}", tile.id);
+                }
+                BuiltResult::Failed { code, message } => panic!("{}: {code} {message}", tile.id),
+            }
+            let wanted: BTreeSet<String> = sites::read(&tile.recipe, Some(&alone))
+                .into_iter()
+                .collect();
+            assert_eq!(self.reads(&tile.id).await, wanted, "{}", tile.id);
+        }
+    }
+
     /// The tile `record`'s recipe filled from the store as it stands `at` that state.
     async fn filled(&self, record: &Element, at: At) -> Result<Recipe, GeometryError> {
         let mut snapshot = self.store.snapshot().await.unwrap();
@@ -407,58 +490,60 @@ fn ground_of(recipe: &Recipe) -> BTreeMap<String, Value> {
     args
 }
 
-/// Only the tiles have a shape: the site's own record and its cells' points are read, not built.
+/// Only the tiles have a shape: the site's own record, its outline, its summary, its blocks and
+/// its cells' points are read, not built.
 #[test]
 fn only_a_sites_tiles_have_a_shape() {
     let records = records(&hill_points());
-    assert!(!parameters::has_shape(&records.record));
-    assert!(!parameters::has_shape(
-        &records.points[&Cell { i: 0, j: 0 }]
-    ));
+    assert_eq!(records.parts().len(), 8);
+    for part in records.parts() {
+        assert!(!parameters::has_shape(part), "{}", part.id);
+        assert!(sites::is_part(part), "{}", part.id);
+    }
+    assert!(!sites::is_part(&records.tiles[&Cell { i: 0, j: 0 }]));
     assert!(parameters::has_shape(&records.tiles[&Cell { i: 0, j: 0 }]));
 }
 
-/// A tile is filled from its site's record and the points of the cells round it, read from the
-/// store, now and as regenerated alike, through the parameters, the levels and the joins: the
-/// same ground as with every cell's points loaded, having read only the cells it needed (a
-/// corner's four, a middle tile's nine), and listing them with its site in what it reads.
+/// A tile is filled from its site's records round it, read from the store, now and as regenerated
+/// alike, through the parameters, the levels and the joins: the same ground as construct-site
+/// works from every record, having read only the cells it needed (a corner's four, a middle
+/// tile's nine), the blocks round it and the outline (both are near the site's edge), and listing
+/// them with its site in what it reads.
 #[tokio::test]
 async fn a_tile_is_filled_from_its_site_and_the_cells_round_it() {
     let records = records(&big());
     assert_eq!(records.tiles.len(), 16);
     let stack = Stack::new().await;
-    stack.put(&records.record).await;
-    for record in records.points.values() {
+    for record in records.parts() {
         stack.put(record).await;
     }
-    let all: BTreeMap<Cell, Points> = records
-        .points
-        .iter()
-        .map(|(cell, record)| {
-            let width = records.site.cell().steps();
-            let held = construct_site::points_of(record, &i(SITE), width, *cell).unwrap();
-            (*cell, held)
-        })
-        .collect();
     let (p, d) = (i(PROJECT), i(DOCUMENT));
     for (cell, wanted) in [
         (
             Cell { i: 0, j: 0 },
-            vec!["s1", "s1.p.0_0", "s1.p.0_1", "s1.p.1_0", "s1.p.1_1"],
+            vec![
+                "s1",
+                "s1.o",
+                "s1.b.-1_-1",
+                "s1.b.-1_0",
+                "s1.b.0_-1",
+                "s1.b.0_0",
+                "s1.p.0_0",
+                "s1.p.0_1",
+                "s1.p.1_0",
+                "s1.p.1_1",
+            ],
         ),
         (
             Cell { i: 1, j: 2 },
             vec![
-                "s1", "s1.p.0_1", "s1.p.0_2", "s1.p.0_3", "s1.p.1_1", "s1.p.1_2", "s1.p.1_3",
-                "s1.p.2_1", "s1.p.2_2", "s1.p.2_3",
+                "s1", "s1.o", "s1.b.0_0", "s1.p.0_1", "s1.p.0_2", "s1.p.0_3", "s1.p.1_1",
+                "s1.p.1_2", "s1.p.1_3", "s1.p.2_1", "s1.p.2_2", "s1.p.2_3",
             ],
         ),
     ] {
         let tile = &records.tiles[&cell];
-        let Fill::Built(expected) = fill(&tile.recipe, &i(SITE), &records.site, &all).unwrap()
-        else {
-            panic!("every cell is loaded");
-        };
+        let expected = fill_all(&records, &tile.recipe);
         for when in [At::Now, At::Regenerated] {
             let full = stack.filled(tile, when).await.unwrap();
             assert_eq!(ground_of(&full), ground_of(&expected), "{cell:?}");
@@ -498,8 +583,7 @@ async fn a_tile_is_filled_from_its_site_and_the_cells_round_it() {
 async fn a_change_builds_again_only_the_tiles_it_reaches() {
     let records = records(&big());
     let stack = Stack::new().await;
-    stack.put(&records.record).await;
-    for record in records.points.values() {
+    for record in records.parts() {
         stack.put(record).await;
     }
     for record in records.tiles.values() {
@@ -564,12 +648,13 @@ async fn a_change_builds_again_only_the_tiles_it_reaches() {
 }
 
 /// A tile is built from the whole entry that changes its site, never between two of its changes,
-/// and once. The big grid made in one entry (its record, its cells' points, its tiles): each tile
-/// built once. Then a point added at 250 m, 100 m, in one entry that writes the site's record
-/// first (its outline now reaching the column of cells from 200 m), then the new cell's points,
-/// then that column's four tiles: the 16 tiles there were built again and the 4 new ones built,
-/// once each, every one standing. Built between the two changes, the tile from 150 m, 0 would read
-/// the new outline without the new point, and fail.
+/// and once. The big grid made in one entry (its records, its tiles): each tile built once. Then a
+/// point added at 250 m, 100 m, in one entry that writes the site's changed records first (its
+/// outline now reaching the column of cells from 200 m, its summary and blocks), then the new
+/// cell's points, then that column's four tiles: the 16 tiles there were built again (each reads
+/// the block whose cells the outline now reaches another way) and the 4 new ones built, once each,
+/// every one standing. Built between the two changes, the tile from 150 m, 0 would read the new
+/// outline without the new point, and fail.
 #[tokio::test]
 async fn a_tile_is_built_once_from_the_whole_entry() {
     let before = records(&big());
@@ -578,12 +663,18 @@ async fn a_tile_is_built_once_from_the_whole_entry() {
     let after = records(&Points::new(points).unwrap());
     assert_eq!(after.tiles.len(), 20);
     let stack = Stack::new().await;
-    let mut made = vec![&before.record];
-    made.extend(before.points.values());
+    let mut made = before.parts();
     made.extend(before.tiles.values());
     let every: BTreeSet<String> = before.tiles.values().map(|t| t.id.to_string()).collect();
     assert_eq!(stack.puts(&made).await, (every, 16));
-    let mut added = vec![&after.record, &after.points[&Cell { i: 5, j: 2 }]];
+    let old = before.parts();
+    let mut added: Vec<&Element> = after
+        .parts()
+        .into_iter()
+        .filter(|record| !old.contains(record))
+        .collect();
+    let names: Vec<String> = added.iter().map(|r| r.id.to_string()).collect();
+    assert_eq!(names, ["s1.o", "s1.s", "s1.b.0_0", "s1.b.1_0", "s1.p.5_2"]);
     added.extend((0..4).map(|j| &after.tiles[&Cell { i: 4, j }]));
     let every: BTreeSet<String> = after.tiles.values().map(|t| t.id.to_string()).collect();
     assert_eq!(stack.puts(&added).await, (every, 20));
@@ -669,8 +760,7 @@ async fn an_edit_on_a_wide_site_builds_again_only_the_tiles_round_it() {
     let records = records(&wide());
     assert!(records.tiles.len() >= 576, "{}", records.tiles.len());
     let stack = Stack::new().await;
-    let mut made = vec![&records.record];
-    made.extend(records.points.values());
+    let mut made = records.parts();
     made.extend(records.tiles.values());
     let every: BTreeSet<String> = records.tiles.values().map(|t| t.id.to_string()).collect();
     assert_eq!(stack.puts(&made).await, (every, records.tiles.len()));
@@ -685,10 +775,72 @@ async fn an_edit_on_a_wide_site_builds_again_only_the_tiles_round_it() {
     assert_eq!(stack.put(&edge).await, along);
 }
 
+/// A run of tiles written one after another in an entry, and the tiles one entry's change builds
+/// again, are filled and built together, side by side on the machine's cores, and each is what it
+/// is alone. Two of the big grid's tiles stored in one entry before their site: built together,
+/// both refused in construct-site's words, each reading the site it asked for. The site's other
+/// records in one entry: the two built again together, now standing. Its other 14 tiles in one
+/// entry: built together. A thicker site: all 16 built again together. Every tile's body is its
+/// ground filled alone and what it reads what that fill asks for. The hill's one tile, made in one
+/// entry with its site and built again for a thicker site, is built alone each time.
+#[tokio::test]
+async fn a_run_of_tiles_is_built_together_each_as_it_is_alone() {
+    let records = records(&big());
+    let stack = Stack::new().await;
+    let tiles: Vec<&Element> = records.tiles.values().collect();
+    let (first, rest) = tiles.split_at(2);
+    let (built, count) = stack.puts(first).await;
+    assert_eq!((built, count), (BTreeSet::new(), 0));
+    assert_eq!(stack.regen.built_together(), 2);
+    for tile in first {
+        assert_eq!(
+            stack.bounds(&tile.id).await,
+            Err("BadSite: site s1 is not in this document".to_owned())
+        );
+        assert!(stack.reads(&tile.id).await.contains(SITE), "{}", tile.id);
+    }
+    let named = |tiles: &[&Element]| -> BTreeSet<String> {
+        tiles.iter().map(|tile| tile.id.to_string()).collect()
+    };
+    assert_eq!(stack.puts(&records.parts()).await, (named(first), 2));
+    assert_eq!(stack.regen.built_together(), 4);
+    assert_eq!(stack.puts(rest).await, (named(rest), 14));
+    assert_eq!(stack.regen.built_together(), 18);
+    stack.each_as_alone(records.tiles.values()).await;
+    let thicker = records
+        .site
+        .with_settings(Settings {
+            thickness: Length::from_mm(2000),
+            ..settings()
+        })
+        .unwrap();
+    let record = construct_site::with_site(records.record.clone(), &thicker).unwrap();
+    assert_eq!(stack.put(&record).await, named(&tiles));
+    assert_eq!(stack.regen.built_together(), 34);
+    stack.each_as_alone(records.tiles.values()).await;
+    // One tile, alone each time.
+    let hill = self::records(&hill_points());
+    let alone = Stack::new().await;
+    let mut made = hill.parts();
+    made.extend(hill.tiles.values());
+    assert_eq!(alone.puts(&made).await.1, 1);
+    let thicker = hill
+        .site
+        .with_settings(Settings {
+            thickness: Length::from_mm(2000),
+            ..settings()
+        })
+        .unwrap();
+    let record = construct_site::with_site(hill.record.clone(), &thicker).unwrap();
+    assert_eq!(alone.put(&record).await.len(), 1);
+    assert_eq!(alone.regen.built_together(), 0);
+    alone.each_as_alone(hill.tiles.values()).await;
+}
+
 /// A tile that cannot be filled says why under `BadSite`, in construct-site's words: its site not
-/// in the document, a site record not in its one spelling, a cell's record holding another cell's
-/// points. It is built again once what it lacked is stored, missing records being among what it
-/// reads.
+/// in the document, its cell reached by no block, its outline or summary not in the document, a
+/// site record not in its one spelling, a cell's record holding another cell's points. It is built
+/// again once what it lacked is stored, missing records being among what it reads.
 #[tokio::test]
 async fn a_tile_that_cannot_be_filled_says_why_and_builds_once_it_can() {
     let records = records(&hill_points());
@@ -699,9 +851,25 @@ async fn a_tile_that_cannot_be_filled_says_why_and_builds_once_it_can() {
         stack.bounds(&tile.id).await,
         Err("BadSite: site s1 is not in this document".to_owned())
     );
-    // Built again, still failing, now for want of points (records out of step, as only a test
+    // Built again as each missing record comes, still failing (records out of step, as only a test
     // stores them): a failure has no body to list.
     assert_eq!(stack.put(&records.record).await, BTreeSet::new());
+    assert_eq!(
+        stack.bounds(&tile.id).await,
+        Err("BadSite: the site's ground does not reach into that cell".to_owned())
+    );
+    let blocks: Vec<&Element> = records.blocks.values().collect();
+    assert_eq!(stack.puts(&blocks).await, (BTreeSet::new(), 0));
+    assert_eq!(
+        stack.bounds(&tile.id).await,
+        Err("BadSite: site s1's outline is not in this document".to_owned())
+    );
+    assert_eq!(stack.put(&records.outline).await, BTreeSet::new());
+    assert_eq!(
+        stack.bounds(&tile.id).await,
+        Err("BadSite: site s1's summary is not in this document".to_owned())
+    );
+    assert_eq!(stack.put(&records.summary).await, BTreeSet::new());
     assert_eq!(
         stack.bounds(&tile.id).await,
         Err(

@@ -1,5 +1,6 @@
 //! The site commands through the edit log, on the test store (CON-A17-F1-P1, job 14.16): a site
-//! made from its points, with its defaults and with its settings, kept a cell at a time; a point
+//! made from its points, with its defaults and with its settings, in its own record, its outline,
+//! its summary, its blocks' marks, its cells' points and its tiles, kept a cell at a time; a point
 //! added, given another elevation, moved and taken away, each writing only what it changes; its
 //! settings, name and cell size changed; the site taken away; every command and its refusals by
 //! name, each changing nothing; the generic commands refused where they would go behind a site,
@@ -31,9 +32,10 @@ use construct_params::{Length, Units};
 use construct_regen::regenerator::Regenerator;
 use construct_regen::stand_in::Boxes;
 use construct_site::{
-    Cell, ContourRule, DEFAULT_CELL, ELEVATION_LIMIT, LEAST_INTERVAL, MOST_CONTOURS, MOST_INTERVAL,
-    MOST_MAJOR, MOST_THICKNESS, Point, Points, Settings, Site, SitePoint, points_record,
-    site_of_record, site_record, tile_record,
+    Block, Cell, ContourRule, DEFAULT_CELL, ELEVATION_LIMIT, LEAST_INTERVAL, MOST_CONTOURS,
+    MOST_INTERVAL, MOST_MAJOR, MOST_THICKNESS, Point, Points, Settings, Site, SitePoint,
+    block_record, outline_record, points_record, site_of_records, site_record, summary_record,
+    tile_record,
 };
 use kit_core::Id;
 use kit_ops::{Decider, Edit, Entry, Question};
@@ -213,9 +215,12 @@ impl Stack {
             .1
     }
 
-    /// The site `id` as its record holds it.
+    /// The site `id` as its own record, its outline and its summary hold it.
     async fn site(&self, id: &str) -> Site {
-        site_of_record(&self.record(id).await).unwrap()
+        let record = self.record(id).await;
+        let outline = self.record(&format!("{id}.o")).await;
+        let summary = self.record(&format!("{id}.s")).await;
+        site_of_records(&record, &outline, &summary).unwrap().0
     }
 
     async fn exists(&self, id: &str) -> bool {
@@ -364,7 +369,8 @@ fn defaults() -> Settings {
 }
 
 /// Every record construct-site writes for the site `S-1` named `name` of `points`: its own, its
-/// cells' points, its tiles.
+/// outline, its summary (its highest point and the blocks of the cells holding points), the marks
+/// of each of those blocks, its cells' points, its tiles.
 fn expected(name: &str, settings: Settings, points: Vec<SitePoint>) -> Vec<Element> {
     let points = Points::new(points).unwrap();
     let site = Site::of_points(settings, &points).unwrap();
@@ -374,7 +380,16 @@ fn expected(name: &str, settings: Settings, points: Vec<SitePoint>) -> Vec<Eleme
     for p in points.points() {
         by_cell.entry(site.cell_of(p.at)).or_default().push(*p);
     }
-    let mut out = vec![site_record(&s, &d, name, &site).unwrap()];
+    let cells: BTreeSet<Cell> = by_cell.keys().copied().collect();
+    let blocks: BTreeSet<Block> = cells.iter().map(|cell| Block::of(*cell)).collect();
+    let mut out = vec![
+        site_record(&s, &d, name, &site).unwrap(),
+        outline_record(&s, &d, name, &site).unwrap(),
+        summary_record(&s, &d, name, site.range().1, &blocks).unwrap(),
+    ];
+    for marks in site.marks(&cells).values() {
+        out.extend(block_record(&s, &d, name, marks).unwrap());
+    }
     for (cell, list) in by_cell {
         let list = Points::new(list).unwrap();
         out.push(points_record(&s, &d, name, width, cell, &list).unwrap());
@@ -406,8 +421,10 @@ fn by_id(records: Vec<Element>) -> BTreeMap<String, Element> {
 // Making and changing a site
 
 /// `site.create` writes the records construct-site writes for the site: its own (kind `site`,
-/// tied to no level, no shape), its one cell's points and its one tile (of the topography
-/// category), in one entry that lists them in that order. Left out, the name is the ID, the cells
+/// tied to no level, no shape), its outline, its summary, the marks of four blocks (its outline
+/// runs on the lines between cells at x 0 and y 0, so it meets the cells round the origin, one in
+/// each block there), its one cell's points (none of these with a shape) and its one tile (of the
+/// topography category), in one entry that lists them in that order. Left out, the name is the ID, the cells
 /// 50 m, the thickness 1 m, the material average earth and the contours every 1 m, every fifth
 /// major.
 #[tokio::test]
@@ -421,10 +438,26 @@ async fn a_site_is_made_from_its_points_with_its_defaults() {
         stored(&stack).await,
         by_id(expected("S-1", defaults(), hill_points()))
     );
-    assert_eq!(stack.changed(seq).await, ["S-1", "S-1.p.0_0", "S-1.t.0_0"]);
+    assert_eq!(
+        stack.changed(seq).await,
+        [
+            "S-1",
+            "S-1.o",
+            "S-1.s",
+            "S-1.b.-1_-1",
+            "S-1.b.-1_0",
+            "S-1.b.0_-1",
+            "S-1.b.0_0",
+            "S-1.p.0_0",
+            "S-1.t.0_0"
+        ]
+    );
     let site = stack.record("S-1").await;
     assert_eq!(site.kind, "site");
-    assert!(!construct_regen::parameters::has_shape(&site));
+    for id in ["S-1", "S-1.o", "S-1.s", "S-1.b.0_0", "S-1.p.0_0"] {
+        let record = stack.record(id).await;
+        assert!(!construct_regen::parameters::has_shape(&record), "{id}");
+    }
     let tile = stack.record("S-1.t.0_0").await;
     assert!(construct_regen::parameters::has_shape(&tile));
     assert_eq!(
@@ -454,12 +487,13 @@ async fn a_site_is_made_with_the_settings_sent() {
 }
 
 /// A site over many cells is kept a cell at a time: the big grid's 400 points in 16 records of 25,
-/// and 16 tiles.
+/// one block's marks (its 4 by 4 cells are one block) and 16 tiles, with its own record, its
+/// outline and its summary.
 #[tokio::test]
 async fn a_big_site_is_kept_a_cell_at_a_time() {
     let stack = Stack::with_big().await;
     let wanted = expected("Site", defaults(), big_points());
-    assert_eq!(wanted.len(), 1 + 16 + 16);
+    assert_eq!(wanted.len(), 3 + 1 + 16 + 16);
     assert_eq!(stored(&stack).await, by_id(wanted));
     let width = DEFAULT_CELL.steps();
     let one = construct_site::points_of(
@@ -476,9 +510,11 @@ async fn a_big_site_is_kept_a_cell_at_a_time() {
 /// from 50 m, 50 m (neither on the outline nor the lowest or highest) writes that cell's record
 /// alone; given another elevation, the same; moved into the cell from 150 m, 150 m, the two cells';
 /// taken away, its cell's. A point added beyond the outline, at 250 m, 100 m, writes the site's
-/// record (its outline and cells holding points), its new cell's record, and the four tiles of the
-/// column of cells from 200 m that the outline comes to reach; taken away again, every record is
-/// as it was.
+/// outline, its summary (a new block holds points), its new cell's points, the marks of the block
+/// from the origin (the cells from 150 m, 50 m and 150 m, 100 m, which the outline crossed, now
+/// inside it) and of the new block from 200 m, and the four tiles of the column of cells from
+/// 200 m that the outline comes to reach; the site's own record keeps its bytes, its settings and
+/// lowest point as they were. Taken away again, every record is as it was.
 #[tokio::test]
 async fn a_point_command_writes_only_what_it_changes() {
     let stack = Stack::with_big().await;
@@ -512,8 +548,11 @@ async fn a_point_command_writes_only_what_it_changes() {
     assert_eq!(stack.rows("piece").await, made);
     // Beyond the outline.
     let reach = [
-        "S-1",
+        "S-1.o",
+        "S-1.s",
         "S-1.p.5_2",
+        "S-1.b.0_0",
+        "S-1.b.1_0",
         "S-1.t.4_0",
         "S-1.t.4_1",
         "S-1.t.4_2",
@@ -565,8 +604,8 @@ async fn the_lowest_and_highest_follow_the_points() {
 /// `site.set` changes what it is sent and keeps the rest: the thickness, the material, the
 /// interval and the major count each write the site's record alone. A new name writes every
 /// record of the site under it; a new cell size makes every record again in cells of that size,
-/// the site's record and its points before its tiles: the big grid in 100 m cells is 4 records of
-/// 100 points and 4 tiles, the other 24 taken away.
+/// the site's other records before its tiles: the big grid in 100 m cells is 4 records of 100
+/// points, one block's marks and 4 tiles, the other 24 taken away.
 #[tokio::test]
 async fn site_set_changes_what_it_is_sent_and_keeps_the_rest() {
     let stack = Stack::with_big().await;
@@ -606,25 +645,29 @@ async fn site_set_changes_what_it_is_sent_and_keeps_the_rest() {
     let renamed = json!({ "element": "S-1", "name": "Lot" });
     let seq = stack.edit("site.set", renamed).await.unwrap();
     let changed = stack.changed(seq).await;
-    assert_eq!(changed.len(), 33, "{changed:?}");
+    assert_eq!(changed.len(), 36, "{changed:?}");
     assert_eq!(
         stored(&stack).await,
         by_id(expected("Lot", settings.clone(), big_points()))
     );
     let wider = json!({ "element": "S-1", "cell": "100 m" });
     let seq = stack.edit("site.set", wider).await.unwrap();
-    // The site's record, the four cells' points written again and the other 12 taken away, the
-    // other 12 tiles taken away: the four kept keep their bytes (a tile's record names only its
-    // site and its cell) and are built again as their site's record changed.
+    // The site's record, its block's marks (2 by 2 cells now), the four cells' points written
+    // again and the other 12 taken away, the other 12 tiles taken away. The outline and the
+    // summary keep their bytes (the same ring, highest point and one block), and so do the four
+    // tiles kept (a tile's record names only its site and its cell), built again as their site's
+    // record changed.
     let changed = stack.changed(seq).await;
-    assert_eq!(changed.len(), 1 + 4 + 12 + 12, "{changed:?}");
+    assert_eq!(changed.len(), 1 + 1 + 4 + 12 + 12, "{changed:?}");
+    assert!(!changed.contains(&"S-1.o".to_owned()), "{changed:?}");
+    assert!(!changed.contains(&"S-1.s".to_owned()), "{changed:?}");
     assert!(
-        changed[..17].iter().all(|id| !id.contains(".t.")),
+        changed[..18].iter().all(|id| !id.contains(".t.")),
         "{changed:?}"
     );
     settings.cell = Length::from_mm(100_000);
     let wanted = expected("Lot", settings, big_points());
-    assert_eq!(wanted.len(), 9);
+    assert_eq!(wanted.len(), 3 + 1 + 4 + 4);
     assert_eq!(stored(&stack).await, by_id(wanted));
 }
 
@@ -636,7 +679,7 @@ async fn site_delete_takes_every_record_away() {
         .edit("site.delete", json!({ "element": "S-1" }))
         .await
         .unwrap();
-    assert_eq!(stack.changed(seq).await.len(), 33);
+    assert_eq!(stack.changed(seq).await.len(), 36);
     assert_eq!(stack.pieces("S-1").await, BTreeSet::new());
     let entry = stack.entry(seq).await;
     assert_eq!(entry.claims.len(), 1);
@@ -813,12 +856,14 @@ async fn every_site_command_refuses_what_it_cannot_do_by_name() {
              with smaller cells"
                 .to_owned(),
         ),
-        // A strip 163.85 km long in 10 m cells: 16,385 of them.
+        // A field 2,560 m by 5,130 m in 10 m cells: 513 rows of 256, 131,328 cells, counted to the
+        // first past the most, 131,073.
         (
             "site.create",
             json!({ "element": "S-2", "name": "Lot", "cell": "10 m", "points": [
-                at(0, 0, 0), at(163_850_000, 0, 0), at(163_850_000, 5000, 0), at(0, 5000, 0)] }),
-            "Lot: the site's outline reaches 16385 cells, and the most is 16384: make the site \
+                at(0, 0, 0), at(2_560_000, 0, 0), at(2_560_000, 5_130_000, 0),
+                at(0, 5_130_000, 0)] }),
+            "Lot: the site's outline reaches 131073 cells, and the most is 131072: make the site \
              with larger cells"
                 .to_owned(),
         ),
@@ -868,6 +913,21 @@ async fn every_site_command_refuses_what_it_cannot_do_by_name() {
             "site.point",
             json!({ "element": "S-1.t.0_0", "x": "0", "y": "0", "elevation": "0" }),
             "S-1.t.0_0 is part of the site S-1: send the site's own ID.".to_owned(),
+        ),
+        (
+            "site.point",
+            json!({ "element": "S-1.o", "x": "0", "y": "0", "elevation": "0" }),
+            "S-1.o is part of the site S-1: send the site's own ID.".to_owned(),
+        ),
+        (
+            "site.set",
+            json!({ "element": "S-1.s", "major": 2 }),
+            "S-1.s is part of the site S-1: send the site's own ID.".to_owned(),
+        ),
+        (
+            "site.delete",
+            json!({ "element": "S-1.b.0_0" }),
+            "S-1.b.0_0 is part of the site S-1: send the site's own ID.".to_owned(),
         ),
         (
             "site.point",
@@ -1048,9 +1108,15 @@ async fn the_generic_commands_do_not_go_behind_a_site() {
     let recipe_of = |id: &str| serde_json::to_value(&records[id].recipe).unwrap();
     for args in [
         made("site", &block),
+        made("site.outline", &block),
+        made("site.summary", &block),
+        made("site.block", &block),
         made("site.points", &block),
         made("site.tile", &block),
         made("block", &recipe_of("S-1")),
+        made("block", &recipe_of("S-1.o")),
+        made("block", &recipe_of("S-1.s")),
+        made("block", &recipe_of("S-1.b.0_0")),
         made("block", &recipe_of("S-1.p.0_0")),
         made("block", &recipe_of("S-1.t.0_0")),
     ] {
@@ -1081,8 +1147,14 @@ async fn the_generic_commands_do_not_go_behind_a_site() {
             json!({ "element": "S-1.t.0_0", "name": "Lot" }),
             part_words,
         ),
+        (
+            "element.set",
+            json!({ "element": "S-1.o", "name": "Lot" }),
+            part_words,
+        ),
         ("element.move", moved("S-1"), site_words),
         ("element.move", moved("S-1.p.0_0"), part_words),
+        ("element.move", moved("S-1.s"), part_words),
         ("element.delete", json!({ "element": "S-1" }), site_words),
         (
             "element.delete",
@@ -1092,6 +1164,11 @@ async fn the_generic_commands_do_not_go_behind_a_site() {
         (
             "element.delete",
             json!({ "element": "S-1.p.0_0" }),
+            part_words,
+        ),
+        (
+            "element.delete",
+            json!({ "element": "S-1.b.0_0" }),
             part_words,
         ),
         (

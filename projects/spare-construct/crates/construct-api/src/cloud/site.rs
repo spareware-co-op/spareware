@@ -5,15 +5,21 @@
 //! entry listing every record it writes or takes away, so one undo takes back all of it
 //! ([`crate::cloud::undo`]).
 //!
-//! A site is many records (construct-site's FORMAT.md): its own (settings, outline, lowest and
-//! highest elevations, the cells holding points), one for the points of each cell that holds any,
-//! and one tile for each cell its outline reaches into. A command's work grows with what it
-//! changes, not with the site: a point added, moved or taken away reads and writes the cells it
-//! stands in (and, when it was a corner of the outline, the cells under the corner's triangle, to
-//! find the outline without it; when it was the lowest or highest, every cell, to find the new
-//! one), rewrites the site's record only when the outline, the elevations or the cells holding
-//! points change, and adds or takes away only the tiles the outline comes to reach or no longer
-//! reaches. The tiles are worked out by the regenerator (construct-regen's `sites`).
+//! A site is many records (construct-site's FORMAT.md): its own (settings and lowest elevation),
+//! its outline's, its summary's (highest elevation and the blocks holding points), one for each
+//! block of 4 by 4 cells its outline reaches (which cells hold points, and how the outline reaches
+//! each), one for the points of each cell that holds any, and one tile for each cell its outline
+//! reaches into. A command's work grows with what it changes, not with the site: a point added,
+//! moved or taken away reads and writes the cells it stands in and their blocks (and, when it was a
+//! corner of the outline, the cells under the corner's triangle, to find the outline without it;
+//! when it was the lowest or highest, every cell holding points, to find the new one). It rewrites
+//! the site's own record only when the lowest elevation changes, the outline's only when the
+//! outline does, the summary only when the highest elevation or the blocks holding points change,
+//! a block only when one of its cells comes to hold points or no longer does or the outline comes
+//! to reach it another way, and adds or takes away only the tiles the outline comes to reach or no
+//! longer reaches. The tiles are worked out by the regenerator (construct-regen's `sites`), each
+//! from the records round it, so a change to a point inside the outline builds again only the
+//! tiles near it.
 //!
 //! Each command checks the change with construct-site's own rules (the points, the settings, the
 //! contour count, the bottom, the cells' and the tiles' limits). That every tile of a site passing
@@ -24,7 +30,7 @@
 //!
 //! | Command | Arguments | What it writes |
 //! | --- | --- | --- |
-//! | `site.create` | `element`, `name` (default the ID), `points` (at most [`MOST_SENT`]), and any of `cell` (default 50 m), `thickness` (default 1 m), `material` (default `earth-average`), `interval` (default 1 m), `major` (default 5) | A new site: its record, its cells' points, its tiles |
+//! | `site.create` | `element`, `name` (default the ID), `points` (at most [`MOST_SENT`]), and any of `cell` (default 50 m), `thickness` (default 1 m), `material` (default `earth-average`), `interval` (default 1 m), `major` (default 5) | A new site: its record, its outline, its summary, its blocks, its cells' points, its tiles |
 //! | `site.point` | `element`, `x`, `y`, `elevation`, and `from_x` and `from_y` to move a point | A point added at its place, or the point there given that elevation; with `from_*`, the point there moved |
 //! | `site.point.delete` | `element`, `x`, `y` | The point there taken away |
 //! | `site.set` | `element` and any of `name`, `cell`, `thickness`, `material`, `interval`, `major` | Those changed; a new name or cell size rewrites every record of the site |
@@ -54,10 +60,13 @@ use construct_model::element::Element;
 use construct_params::{Length, Units};
 use construct_regen::parameters as records;
 use construct_site::{
-    Cell, ContourRule, DEFAULT_CELL, DEFAULT_MATERIAL, DEFAULT_THICKNESS, POINTS_OP, Point, Points,
-    SITE_KIND, SITE_OP, Settings, Site, SiteError, SitePoint, TILE_OP, cells_of_triangle, is_site,
-    is_site_part, is_tile_recipe, outline_hole, outline_with, outline_without, place, points_id,
-    points_of, points_record, site_of_record, site_record, tile_id, tile_record, with_site,
+    BLOCK_KIND, BLOCK_OP, Block, Cell, Class, ContourRule, DEFAULT_CELL, DEFAULT_MATERIAL,
+    DEFAULT_THICKNESS, Mark, Marks, OUTLINE_KIND, OUTLINE_OP, POINTS_KIND, POINTS_OP, Point,
+    Points, SITE_KIND, SITE_OP, SUMMARY_KIND, SUMMARY_OP, Settings, Site, SiteError, SitePoint,
+    TILE_KIND, TILE_OP, block_id, block_record, cells_meeting, cells_of_triangle, edge_cells,
+    is_site, is_site_part, is_tile_recipe, marks_of, outline_hole, outline_id, outline_record,
+    outline_with, outline_without, place, points_id, points_of, points_record, site_of_records,
+    site_record, summary_id, summary_record, tile_id, tile_record, with_site,
 };
 use kit_core::Id;
 use kit_ops::{Change, Claim, ClaimChange, Edit};
@@ -261,8 +270,9 @@ impl<T: Txn> Run<'_, T> {
         records::read_element(self.txn, self.project, self.document, id).await
     }
 
-    /// The site `element` names, as it is now: its record's hash, its record and its site.
-    async fn site(&mut self, element: Option<Id>) -> Read<(Id, Element, Site)> {
+    /// The site `element` names, as it is now, from its own record, its outline's and its
+    /// summary's.
+    async fn site(&mut self, element: Option<Id>) -> Read<Found> {
         let id = match need(element, "a site") {
             Ok(id) => id,
             Err(refusal) => return Ok(Err(refusal)),
@@ -282,9 +292,51 @@ impl<T: Txn> Run<'_, T> {
                 None => format!("{} is not a site.", record.name),
             }));
         }
-        Ok(site_of_record(&record)
-            .map(|site| (hash, record.clone(), site))
+        let (outline_hash, outline) =
+            match self.part(outline_id(&id), &record.name, "outline").await? {
+                Ok(found) => found,
+                Err(refusal) => return Ok(Err(refusal)),
+            };
+        let (summary_hash, summary) =
+            match self.part(summary_id(&id), &record.name, "summary").await? {
+                Ok(found) => found,
+                Err(refusal) => return Ok(Err(refusal)),
+            };
+        Ok(site_of_records(&record, &outline, &summary)
+            .map(|(site, held)| Found {
+                hash,
+                record: record.clone(),
+                site,
+                outline: outline_hash,
+                summary: summary_hash,
+                held,
+            })
             .map_err(|e| words(&record.name, &e)))
+    }
+
+    /// The record `id` of a site named `name` (its `what`), and its hash: one every site has.
+    async fn part(&mut self, id: Option<Id>, name: &str, what: &str) -> Read<(Id, Element)> {
+        let Some(id) = id else {
+            return Ok(Err(words(name, &SiteError::IdLong)));
+        };
+        Ok(self
+            .read(&id)
+            .await?
+            .ok_or_else(|| format!("{name}: its {what} is not in this document")))
+    }
+
+    /// The marks of block `block` of the site `site` (named `name`), and its record's hash; every
+    /// cell outside and holding none for a block with no record.
+    async fn marks(&mut self, site: &Id, block: Block, name: &str) -> Read<(Option<Id>, Marks)> {
+        let Some(id) = block_id(site, block) else {
+            return Ok(Err(words(name, &SiteError::IdLong)));
+        };
+        Ok(match self.read(&id).await? {
+            None => Ok((None, Marks::outside(block))),
+            Some((hash, record)) => marks_of(&record, site, block)
+                .map(|marks| (Some(hash), marks))
+                .map_err(|e| words(name, &e)),
+        })
     }
 
     /// The points of cell `cell` of the site `site` (cells `width` steps across, named `name`),
@@ -396,8 +448,19 @@ pub async fn apply<T: Txn>(
     }
 }
 
-/// Every record of a new site, or a site made again: its own, its cells' points, its tiles, each
-/// named `name`.
+/// A site as it is now: its own record and its hash, the site, its outline's and its summary's
+/// hashes, and the blocks holding points.
+struct Found {
+    hash: Id,
+    record: Element,
+    site: Site,
+    outline: Id,
+    summary: Id,
+    held: BTreeSet<Block>,
+}
+
+/// Every record of a new site, or a site made again: its own, its outline, its summary, its
+/// blocks, its cells' points, its tiles, each named `name`.
 fn every_record(
     id: &Id,
     document: &Id,
@@ -411,7 +474,17 @@ fn every_record(
     for p in points.points() {
         by_cell.entry(site.cell_of(p.at)).or_default().push(*p);
     }
-    let mut out = vec![site_record(id, document, name, site).map_err(fault)?];
+    let cells: BTreeSet<Cell> = by_cell.keys().copied().collect();
+    let blocks: BTreeSet<Block> = cells.iter().map(|cell| Block::of(*cell)).collect();
+    let (_, high) = site.range();
+    let mut out = vec![
+        site_record(id, document, name, site).map_err(fault)?,
+        outline_record(id, document, name, site).map_err(fault)?,
+        summary_record(id, document, name, high, &blocks).map_err(fault)?,
+    ];
+    for marks in site.marks(&cells).values() {
+        out.extend(block_record(id, document, name, marks).map_err(fault)?);
+    }
     for (cell, held) in by_cell {
         let held = Points::new(held).map_err(fault)?;
         out.push(points_record(id, document, name, width, cell, &held).map_err(fault)?);
@@ -478,46 +551,81 @@ async fn create<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
     }))
 }
 
-/// A site as a point command changes it: the cells read and changed, and the outline,
-/// elevations and cells holding points kept in step.
+/// A record a command writes, with its record's hash before (none: a new one), or takes away.
+enum Put {
+    Write(Box<Element>, Option<Id>),
+    Remove(Id),
+}
+
+/// A site as a point command changes it: the cells and blocks read, the cells changed, and the
+/// outline and elevations kept in step.
 struct Work {
     id: Id,
     name: String,
     width: i64,
-    hash: Id,
-    record: Element,
-    site: Site,
+    found: Found,
     /// Each cell read: its record's hash (none: no record) and its points.
     read: BTreeMap<Cell, (Option<Id>, Points)>,
     /// Each cell changed: its points now.
     now: BTreeMap<Cell, Points>,
+    /// Each block read: its record's hash (none: no record) and its marks.
+    blocks: BTreeMap<Block, (Option<Id>, Marks)>,
     outline: Vec<[i64; 3]>,
     low: Length,
     high: Length,
-    held: BTreeSet<Cell>,
-    /// Whether the lowest or highest point was taken away or moved, so every cell is read for
-    /// the new ones.
+    /// Whether the lowest or highest point was taken away or moved, so every cell holding points
+    /// is read for the new ones.
     rescan: bool,
 }
 
 impl Work {
-    fn of(hash: Id, record: Element, site: Site) -> Self {
-        let (low, high) = site.range();
+    fn of(found: Found) -> Self {
+        let (low, high) = found.site.range();
         Self {
-            id: record.id.clone(),
-            name: record.name.clone(),
-            width: site.cell().steps(),
-            hash,
-            outline: site.outline().to_vec(),
-            held: site.held().clone(),
-            record,
-            site,
+            id: found.record.id.clone(),
+            name: found.record.name.clone(),
+            width: found.site.cell().steps(),
+            outline: found.site.outline().to_vec(),
+            found,
             read: BTreeMap::new(),
             now: BTreeMap::new(),
+            blocks: BTreeMap::new(),
             low,
             high,
             rescan: false,
         }
+    }
+
+    /// The marks of `block` as they were before the command.
+    async fn marks<T: Txn>(&mut self, run: &mut Run<'_, T>, block: Block) -> Read<Marks> {
+        if !self.blocks.contains_key(&block) {
+            match run.marks(&self.id, block, &self.name).await? {
+                Ok(found) => {
+                    self.blocks.insert(block, found);
+                }
+                Err(refusal) => return Ok(Err(refusal)),
+            }
+        }
+        Ok(Ok(self.blocks.get(&block).map_or_else(
+            || Marks::outside(block),
+            |(_, marks)| marks.clone(),
+        )))
+    }
+
+    /// Whether `cell` holds points as the command has it so far: a block the summary does not
+    /// list holds none.
+    async fn held<T: Txn>(&mut self, run: &mut Run<'_, T>, cell: Cell) -> Read<bool> {
+        if let Some(points) = self.now.get(&cell) {
+            return Ok(Ok(!points.is_empty()));
+        }
+        let block = Block::of(cell);
+        if !self.found.held.contains(&block) {
+            return Ok(Ok(false));
+        }
+        Ok(self
+            .marks(run, block)
+            .await?
+            .map(|marks| marks.mark(cell).held))
     }
 
     /// The points of `cell` as the command has them so far.
@@ -561,16 +669,15 @@ impl Work {
             Ok(rest) => rest,
             Err(e) => return Ok(Err(words(&self.name, &e))),
         };
-        if rest.is_empty() {
-            self.held.remove(&cell);
-        }
         self.now.insert(cell, rest);
         let spot = [at.x, at.y];
         let mut found = Vec::new();
         if let Some(hole) = outline_hole(&self.outline, spot) {
             for near in cells_of_triangle(hole, self.width) {
-                if !self.held.contains(&near) {
-                    continue;
+                match self.held(run, near).await? {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(refusal) => return Ok(Err(refusal)),
                 }
                 match self.points(run, near).await? {
                     Ok(points) => found.extend(points.points().iter().map(SitePoint::corner)),
@@ -610,7 +717,6 @@ impl Work {
             Err(e) => return Ok(Err(words(&self.name, &e))),
         };
         self.now.insert(cell, points);
-        self.held.insert(cell);
         self.outline = outline_with(&self.outline, p.corner());
         if p.elevation.steps() < self.low.steps() {
             self.low = p.elevation;
@@ -621,10 +727,18 @@ impl Work {
         Ok(Ok(()))
     }
 
-    /// The lowest and highest elevations of every point, every cell holding points read.
+    /// The lowest and highest elevations of every point, every cell holding points read: those
+    /// of the blocks the summary lists, and those the command changed.
     async fn range<T: Txn>(&mut self, run: &mut Run<'_, T>) -> Read<Option<(Length, Length)>> {
+        let mut cells: BTreeSet<Cell> = self.now.keys().copied().collect();
+        for block in self.found.held.clone() {
+            match self.marks(run, block).await? {
+                Ok(marks) => cells.extend(marks.held()),
+                Err(refusal) => return Ok(Err(refusal)),
+            }
+        }
         let mut range: Option<(Length, Length)> = None;
-        for cell in self.held.clone() {
+        for cell in cells {
             let points = match self.points(run, cell).await? {
                 Ok(points) => points,
                 Err(refusal) => return Ok(Err(refusal)),
@@ -642,9 +756,148 @@ impl Work {
         Ok(Ok(range))
     }
 
-    /// Writes what the command changed, if construct-site takes the site it makes: the site's
-    /// record when it changed, each changed cell's points (taken away when it holds none), and
-    /// the tiles the outline comes to reach or no longer reaches; one claim on the site.
+    /// How the outline reaches each cell whose way may have changed with it, `site` the site the
+    /// command makes: the cells on the old or the new outline's edge, and those one outline meets
+    /// and the other does not ([`construct_site::site_marks`]'s reading); none when the outline is
+    /// the same.
+    fn classes(&self, site: &Site) -> BTreeMap<Cell, Class> {
+        let mut out = BTreeMap::new();
+        if site.outline() == self.found.site.outline() {
+            return out;
+        }
+        let meeting = |ring: &[[i64; 3]]| -> BTreeSet<Cell> {
+            cells_meeting(ring, self.width, false, u64::MAX)
+                .unwrap_or_default()
+                .into_iter()
+                .collect()
+        };
+        let (old_meet, new_meet) = (meeting(self.found.site.outline()), meeting(site.outline()));
+        let old_edge = edge_cells(self.found.site.outline(), self.width);
+        let new_edge = edge_cells(site.outline(), self.width);
+        for cell in old_edge
+            .iter()
+            .chain(&new_edge)
+            .chain(old_meet.symmetric_difference(&new_meet))
+        {
+            let class = if !new_meet.contains(cell) {
+                Class::Outside
+            } else if new_edge.contains(cell) {
+                Class::Edge
+            } else {
+                Class::Inside
+            };
+            out.insert(*cell, class);
+        }
+        out
+    }
+
+    /// The records of the blocks whose marks change, `site` being the site the command makes (a
+    /// block left with every cell outside and holding none taken away), and the blocks holding
+    /// points now.
+    async fn blocks_changed<T: Txn>(
+        &mut self,
+        run: &mut Run<'_, T>,
+        site: &Site,
+    ) -> Read<(Vec<Put>, BTreeSet<Block>)> {
+        let classes = self.classes(site);
+        let touched: BTreeSet<Block> = classes
+            .keys()
+            .chain(self.now.keys())
+            .map(|cell| Block::of(*cell))
+            .collect();
+        let mut held = self.found.held.clone();
+        let mut out = Vec::new();
+        for block in touched {
+            let old = match self.marks(run, block).await? {
+                Ok(marks) => marks,
+                Err(refusal) => return Ok(Err(refusal)),
+            };
+            let mut new = old.clone();
+            for cell in block.cells() {
+                let was = old.mark(cell);
+                new.set(
+                    cell,
+                    Mark {
+                        class: classes.get(&cell).copied().unwrap_or(was.class),
+                        held: self.now.get(&cell).map_or(was.held, |p| !p.is_empty()),
+                    },
+                );
+            }
+            if new.held().is_empty() {
+                held.remove(&block);
+            } else {
+                held.insert(block);
+            }
+            if new == old {
+                continue;
+            }
+            let before = self.blocks.get(&block).and_then(|(hash, _)| hash.clone());
+            match block_record(&self.id, run.document, &self.name, &new) {
+                Ok(Some(record)) => out.push(Put::Write(Box::new(record), before)),
+                Ok(None) => out.extend(block_id(&self.id, block).map(Put::Remove)),
+                Err(e) => return Ok(Err(words(&self.name, &e))),
+            }
+        }
+        Ok(Ok((out, held)))
+    }
+
+    /// The site's own record when its lowest elevation changed, the outline's when the outline
+    /// did, the summary when the highest elevation or the blocks holding points (`held`) did, and
+    /// each changed cell's points (taken away when it holds none), `site` being the site the
+    /// command makes.
+    fn records(
+        &self,
+        document: &Id,
+        site: &Site,
+        held: &BTreeSet<Block>,
+    ) -> Result<Vec<Put>, SiteError> {
+        let was = &self.found;
+        let mut out = Vec::new();
+        if site.base() != was.site.base() {
+            let record = with_site(was.record.clone(), site)?;
+            out.push(Put::Write(Box::new(record), Some(was.hash.clone())));
+        }
+        if site.outline() != was.site.outline() {
+            let record = outline_record(&self.id, document, &self.name, site)?;
+            out.push(Put::Write(Box::new(record), Some(was.outline.clone())));
+        }
+        if site.range().1 != was.site.range().1 || *held != was.held {
+            let record = summary_record(&self.id, document, &self.name, site.range().1, held)?;
+            out.push(Put::Write(Box::new(record), Some(was.summary.clone())));
+        }
+        for (cell, points) in &self.now {
+            let before = self.read.get(cell).and_then(|(hash, _)| hash.clone());
+            if points.is_empty() {
+                out.extend(points_id(&self.id, *cell).map(Put::Remove));
+            } else {
+                let record =
+                    points_record(&self.id, document, &self.name, self.width, *cell, points)?;
+                out.push(Put::Write(Box::new(record), before));
+            }
+        }
+        Ok(out)
+    }
+
+    /// The tiles the outline comes to reach, and those it no longer reaches, `site` being the site
+    /// the command makes.
+    fn tiles(&self, document: &Id, site: &Site) -> Result<(Vec<Element>, Vec<Put>), SiteError> {
+        let old: BTreeSet<Cell> = self.found.site.tiles()?.into_iter().collect();
+        let new: BTreeSet<Cell> = site.tiles()?.into_iter().collect();
+        let added = new
+            .difference(&old)
+            .map(|cell| tile_record(&self.id, document, &self.name, *cell))
+            .collect::<Result<Vec<Element>, SiteError>>()?;
+        let gone = old
+            .difference(&new)
+            .filter_map(|cell| tile_id(&self.id, *cell))
+            .map(Put::Remove)
+            .collect();
+        Ok((added, gone))
+    }
+
+    /// Writes what the command changed, if construct-site takes the site it makes: its records
+    /// ([`Work::records`]), each block whose marks changed, and the tiles the outline comes to
+    /// reach or no longer reaches; one claim on the site.
     async fn finish<T: Txn>(mut self, run: &mut Run<'_, T>) -> Answer {
         if self.rescan {
             match self.range(run).await? {
@@ -658,50 +911,30 @@ impl Work {
                 Err(refusal) => return Ok(Err(refusal)),
             }
         }
-        let name = self.name.clone();
-        let fault = |e: SiteError| words(&name, &e);
-        let site = match self.site.with_ground(
-            self.outline.clone(),
-            self.low,
-            self.high,
-            self.held.clone(),
-        ) {
+        let fault = |name: &str, e: SiteError| words(name, &e);
+        let site = match self
+            .found
+            .site
+            .with_ground(self.outline.clone(), self.low, self.high)
+        {
             Ok(site) => site,
-            Err(e) => return Ok(Err(fault(e))),
+            Err(e) => return Ok(Err(fault(&self.name, e))),
         };
-        let mut written = Vec::new();
-        for (cell, points) in &self.now {
-            let before = self.read.get(cell).and_then(|(hash, _)| hash.clone());
-            if points.is_empty() {
-                written.push((cell, None, before));
-                continue;
-            }
-            match points_record(
-                &self.id,
-                run.document,
-                &self.name,
-                self.width,
-                *cell,
-                points,
-            ) {
-                Ok(record) => written.push((cell, Some(record), before)),
-                Err(e) => return Ok(Err(fault(e))),
-            }
-        }
-        let (old_tiles, new_tiles) = match (self.site.tiles(), site.tiles()) {
-            (Ok(old), Ok(new)) => (
-                old.into_iter().collect::<BTreeSet<Cell>>(),
-                new.into_iter().collect::<BTreeSet<Cell>>(),
-            ),
-            (Err(e), _) | (_, Err(e)) => return Ok(Err(fault(e))),
+        let (blocks, held) = match self.blocks_changed(run, &site).await? {
+            Ok(changed) => changed,
+            Err(refusal) => return Ok(Err(refusal)),
         };
-        let mut added = Vec::new();
-        for cell in new_tiles.difference(&old_tiles) {
-            match tile_record(&self.id, run.document, &self.name, *cell) {
-                Ok(record) => added.push(record),
-                Err(e) => return Ok(Err(fault(e))),
-            }
-        }
+        let made = self
+            .records(run.document, &site, &held)
+            .and_then(|mut puts| {
+                let (added, gone) = self.tiles(run.document, &site)?;
+                puts.extend(blocks);
+                Ok((puts, added, gone))
+            });
+        let (puts, added, gone) = match made {
+            Ok(made) => made,
+            Err(e) => return Ok(Err(fault(&self.name, e))),
+        };
         let ids: Vec<Id> = added.iter().map(|record| record.id.clone()).collect();
         if let Err(refusal) = run.free(&ids).await? {
             return Ok(Err(refusal));
@@ -710,32 +943,14 @@ impl Work {
             Ok(claim) => claim,
             Err(refusal) => return Ok(Err(refusal)),
         };
+        let added = added
+            .into_iter()
+            .map(|record| Put::Write(Box::new(record), None));
         let mut changes = Vec::new();
-        if site != self.site {
-            match with_site(self.record.clone(), &site) {
-                Ok(record) => {
-                    run.write(&record, Some(self.hash.clone()), &mut changes)
-                        .await?;
-                }
-                Err(e) => return Ok(Err(fault(e))),
-            }
-        }
-        for (cell, record, before) in written {
-            match record {
-                Some(record) => run.write(&record, before, &mut changes).await?,
-                None => {
-                    if let Some(id) = points_id(&self.id, *cell) {
-                        run.remove(&id, &mut changes).await?;
-                    }
-                }
-            }
-        }
-        for record in &added {
-            run.write(record, None, &mut changes).await?;
-        }
-        for cell in old_tiles.difference(&new_tiles) {
-            if let Some(id) = tile_id(&self.id, *cell) {
-                run.remove(&id, &mut changes).await?;
+        for put in puts.into_iter().chain(added).chain(gone) {
+            match put {
+                Put::Write(record, before) => run.write(&record, before, &mut changes).await?,
+                Put::Remove(id) => run.remove(&id, &mut changes).await?,
             }
         }
         let claim = claims::take(run.txn, run.project, run.document, &self.id, claim).await?;
@@ -749,11 +964,11 @@ impl Work {
 
 /// `site.point` and `site.point.delete`.
 async fn point_change<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
-    let (hash, record, site) = match run.site(args.element.clone()).await? {
+    let found = match run.site(args.element.clone()).await? {
         Ok(found) => found,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    let mut work = Work::of(hash, record, site);
+    let mut work = Work::of(found);
     let name = work.name.clone();
     if run.edit.cmd == "site.point.delete" {
         let at = match place_of(args.x.as_deref(), args.y.as_deref(), "") {
@@ -807,17 +1022,32 @@ async fn point_change<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
     }
 }
 
-/// Every point of `site` (record `id`, named `name`), each cell holding points read.
-async fn every_point<T: Txn>(
-    run: &mut Run<'_, T>,
-    id: &Id,
-    site: &Site,
-    name: &str,
-) -> Read<Points> {
-    let width = site.cell().steps();
+/// The cells of the site `found` holding points, read from the blocks its summary lists.
+async fn held_cells<T: Txn>(run: &mut Run<'_, T>, found: &Found) -> Read<Vec<Cell>> {
+    let mut out = Vec::new();
+    for block in &found.held {
+        match run
+            .marks(&found.record.id, *block, &found.record.name)
+            .await?
+        {
+            Ok((_, marks)) => out.extend(marks.held()),
+            Err(refusal) => return Ok(Err(refusal)),
+        }
+    }
+    Ok(Ok(out))
+}
+
+/// Every point of the site `found`, each cell holding points read.
+async fn every_point<T: Txn>(run: &mut Run<'_, T>, found: &Found) -> Read<Points> {
+    let (id, name) = (&found.record.id, &found.record.name);
+    let width = found.site.cell().steps();
+    let cells = match held_cells(run, found).await? {
+        Ok(cells) => cells,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
     let mut all = Vec::new();
-    for cell in site.held() {
-        match run.cell(id, width, *cell, name).await? {
+    for cell in cells {
+        match run.cell(id, width, cell, name).await? {
             Ok((_, points)) => all.extend_from_slice(points.points()),
             Err(refusal) => return Ok(Err(refusal)),
         }
@@ -825,25 +1055,105 @@ async fn every_point<T: Txn>(
     Ok(Points::new(all).map_err(|e| words(name, &e)))
 }
 
-/// Every record ID of `site` (record `id`): its own, its cells' points and its tiles.
-fn every_id(id: &Id, site: &Site) -> Vec<Id> {
+/// Every record ID of the site `found`: its own, its outline's, its summary's, its blocks', its
+/// cells' points and its tiles.
+async fn every_id<T: Txn>(run: &mut Run<'_, T>, found: &Found) -> Read<Vec<Id>> {
+    let id = &found.record.id;
+    let cells = match held_cells(run, found).await? {
+        Ok(cells) => cells,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
     let mut out = vec![id.clone()];
-    out.extend(site.held().iter().filter_map(|cell| points_id(id, *cell)));
+    out.extend(outline_id(id));
+    out.extend(summary_id(id));
     out.extend(
-        site.tiles()
+        found
+            .site
+            .blocks()
+            .into_iter()
+            .filter_map(|block| block_id(id, block)),
+    );
+    out.extend(cells.into_iter().filter_map(|cell| points_id(id, cell)));
+    out.extend(
+        found
+            .site
+            .tiles()
             .unwrap_or_default()
             .into_iter()
             .filter_map(|cell| tile_id(id, cell)),
     );
-    out
+    Ok(Ok(out))
+}
+
+/// The site `found` made again from all its points with `settings`, named `name`: every record
+/// written, those it no longer has taken away, listed in `changes`.
+async fn remake<T: Txn>(
+    run: &mut Run<'_, T>,
+    found: &Found,
+    settings: Settings,
+    name: &str,
+    changes: &mut Vec<Change>,
+) -> Read<()> {
+    let id = &found.record.id;
+    let points = match every_point(run, found).await? {
+        Ok(points) => points,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let made = Site::of_points(settings, &points)
+        .map_err(|e| words(name, &e))
+        .and_then(|again| every_record(id, run.document, name, &again, &points));
+    let made = match made {
+        Ok(made) => made,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let kept: BTreeSet<Id> = made.iter().map(|record| record.id.clone()).collect();
+    let old = match every_id(run, found).await? {
+        Ok(old) => old,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let had: BTreeSet<&Id> = old.iter().collect();
+    let fresh: Vec<Id> = kept
+        .iter()
+        .filter(|new| !had.contains(new))
+        .cloned()
+        .collect();
+    if let Err(refusal) = run.free(&fresh).await? {
+        return Ok(Err(refusal));
+    }
+    // The site's other records first, old ones taken away, then its tiles: the regenerator
+    // builds a tile written after every other change once, from them all.
+    let old_tiles: BTreeSet<Id> = found
+        .site
+        .tiles()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|cell| tile_id(id, cell))
+        .collect();
+    for tiles in [false, true] {
+        for record in made
+            .iter()
+            .filter(|record| is_tile_recipe(&record.recipe) == tiles)
+        {
+            let before = run.read(&record.id).await?.map(|(hash, _)| hash);
+            run.write(record, before, changes).await?;
+        }
+        for gone in old
+            .iter()
+            .filter(|old| !kept.contains(*old) && old_tiles.contains(*old) == tiles)
+        {
+            run.remove(gone, changes).await?;
+        }
+    }
+    Ok(Ok(()))
 }
 
 /// `site.set`.
 async fn set<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
-    let (hash, record, site) = match run.site(args.element.clone()).await? {
+    let found = match run.site(args.element.clone()).await? {
         Ok(found) => found,
         Err(refusal) => return Ok(Err(refusal)),
     };
+    let (record, site) = (&found.record, &found.site);
     let id = record.id.clone();
     let none = [
         &args.name,
@@ -878,57 +1188,16 @@ async fn set<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
             Ok(next) => next,
             Err(e) => return Ok(Err(words(&name, &e))),
         };
-        match with_site(record, &next) {
-            Ok(record) => run.write(&record, Some(hash), &mut changes).await?,
+        match with_site(record.clone(), &next) {
+            Ok(record) => {
+                run.write(&record, Some(found.hash.clone()), &mut changes)
+                    .await?;
+            }
             Err(e) => return Ok(Err(words(&name, &e))),
         }
-    } else {
+    } else if let Err(refusal) = remake(run, &found, settings, &name, &mut changes).await? {
         // Another name or cell size: every record of the site made again.
-        let points = match every_point(run, &id, &site, &record.name).await? {
-            Ok(points) => points,
-            Err(refusal) => return Ok(Err(refusal)),
-        };
-        let made = Site::of_points(settings, &points)
-            .map_err(|e| words(&name, &e))
-            .and_then(|again| every_record(&id, run.document, &name, &again, &points));
-        let made = match made {
-            Ok(made) => made,
-            Err(refusal) => return Ok(Err(refusal)),
-        };
-        let kept: BTreeSet<Id> = made.iter().map(|record| record.id.clone()).collect();
-        let old = every_id(&id, &site);
-        let had: BTreeSet<&Id> = old.iter().collect();
-        let fresh: Vec<Id> = kept
-            .iter()
-            .filter(|new| !had.contains(new))
-            .cloned()
-            .collect();
-        if let Err(refusal) = run.free(&fresh).await? {
-            return Ok(Err(refusal));
-        }
-        // The site's record and its cells' points first, old ones taken away, then its tiles: the
-        // regenerator builds a tile written after every other change once, from them all.
-        let old_tiles: BTreeSet<Id> = site
-            .tiles()
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|cell| tile_id(&id, cell))
-            .collect();
-        for tiles in [false, true] {
-            for record in made
-                .iter()
-                .filter(|record| is_tile_recipe(&record.recipe) == tiles)
-            {
-                let before = run.read(&record.id).await?.map(|(hash, _)| hash);
-                run.write(record, before, &mut changes).await?;
-            }
-            for gone in old
-                .iter()
-                .filter(|old| !kept.contains(*old) && old_tiles.contains(*old) == tiles)
-            {
-                run.remove(gone, &mut changes).await?;
-            }
-        }
+        return Ok(Err(refusal));
     }
     let claim = claims::take(run.txn, run.project, run.document, &id, claim).await?;
     Ok(Ok(Applied {
@@ -940,19 +1209,23 @@ async fn set<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
 
 /// `site.delete`: every record of the site taken away, and its claim let go.
 async fn delete<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
-    let (_, record, site) = match run.site(args.element.clone()).await? {
+    let found = match run.site(args.element.clone()).await? {
         Ok(found) => found,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    if let Err(refusal) = run.claim(&record.id).await? {
+    if let Err(refusal) = run.claim(&found.record.id).await? {
         return Ok(Err(refusal));
     }
+    let ids = match every_id(run, &found).await? {
+        Ok(ids) => ids,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
     let mut changes = Vec::new();
-    for id in every_id(&record.id, &site) {
+    for id in ids {
         run.remove(&id, &mut changes).await?;
     }
     let claim: ClaimChange =
-        claims::release(run.txn, run.project, run.document, &record.id).await?;
+        claims::release(run.txn, run.project, run.document, &found.record.id).await?;
     Ok(Ok(Applied {
         changes,
         claims: vec![claim],
@@ -974,9 +1247,23 @@ struct GenericArgs {
 /// The words for a site made another way.
 const BY_SITE_CREATE: &str = "A site is made with site.create, which checks it as a site.";
 
+/// The kinds of a site's records.
+const SITE_KINDS: [&str; 6] = [
+    SITE_KIND,
+    OUTLINE_KIND,
+    SUMMARY_KIND,
+    BLOCK_KIND,
+    POINTS_KIND,
+    TILE_KIND,
+];
+
 /// Whether `recipe` is one of a site's records'.
 fn a_site_recipe(recipe: &construct_model::geometry::Recipe) -> bool {
-    recipe.owner == "construct" && [SITE_OP, POINTS_OP, TILE_OP].contains(&recipe.op.as_str())
+    recipe.owner == "construct"
+        && [
+            SITE_OP, OUTLINE_OP, SUMMARY_OP, BLOCK_OP, POINTS_OP, TILE_OP,
+        ]
+        .contains(&recipe.op.as_str())
 }
 
 /// The words refusing a generic command of the site record `record`, or one of its parts.
@@ -1018,14 +1305,10 @@ pub async fn generic_rules<T: Txn>(
     };
     let cmd = edit.cmd.as_str();
     if cmd == "element.create" {
-        let kind = args.kind.as_deref().is_some_and(|kind| {
-            [
-                SITE_KIND,
-                construct_site::POINTS_KIND,
-                construct_site::TILE_KIND,
-            ]
-            .contains(&kind)
-        });
+        let kind = args
+            .kind
+            .as_deref()
+            .is_some_and(|kind| SITE_KINDS.contains(&kind));
         return Ok(if kind || args.recipe.as_ref().is_some_and(a_site_recipe) {
             Err(BY_SITE_CREATE.to_owned())
         } else {

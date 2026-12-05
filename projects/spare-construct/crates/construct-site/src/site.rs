@@ -1,16 +1,29 @@
-//! A site's records (job 14.16, CON-A17-F1-P1): the site itself, its points a cell to a record,
-//! and its ground a cell to a tile, each an element record (construct-model's, unchanged), so a
-//! site of millions of points changes, builds and draws a cell at a time.
+//! A site's records (job 14.16, CON-A17-F1-P1): the site itself, its outline, a summary, its
+//! cells a block at a time, its points a cell to a record, and its ground a cell to a tile, each an
+//! element record (construct-model's, unchanged), so a site of millions of points changes, builds
+//! and draws a cell at a time, and no record that every tile reads changes when a point does.
 //!
-//! **The site** ([`site_record`]): kind [`SITE_KIND`], no shape. Its recipe (op [`SITE_OP`],
-//! version [`OP_VERSION`]) holds its settings, [`CELL_ARG`] (its cells' size), [`THICKNESS_ARG`]
-//! (how far its solid reaches below its lowest point), [`MATERIAL_ARG`] and [`CONTOURS_ARG`] (the
-//! contour rule, `{"interval":<length>,"major":<count>}`), and what its tiles need to know of all
-//! its points: [`OUTLINE_ARG`] (their convex hull, every point on its edges kept, [`crate::hull`]),
-//! [`LOW_ARG`] and [`HIGH_ARG`] (the lowest and highest elevations), and [`HELD_ARG`] (the cells
-//! that hold at least one point, each `[i, j]`, by `i`, then `j`, so a tile never reads a cell
-//! that holds none). A site is tied to no level: its points' elevations are from the project's
-//! zero, so moving a level never moves it.
+//! **The site** ([`site_record`]): kind [`SITE_KIND`], no shape, the ID the site is known by. Its
+//! recipe (op [`SITE_OP`], version [`OP_VERSION`]) holds what every tile needs and nothing more:
+//! its settings, [`CELL_ARG`] (its cells' size), [`THICKNESS_ARG`] (how far its solid reaches below
+//! its lowest point), [`MATERIAL_ARG`] and [`CONTOURS_ARG`] (the contour rule,
+//! `{"interval":<length>,"major":<count>}`), and [`LOW_ARG`] (its lowest elevation, which with the
+//! thickness sets the flat bottom under every tile) ([`Base`]). A site is tied to no level: its
+//! points' elevations are from the project's zero, so moving a level never moves it.
+//!
+//! **Its outline** ([`outline_record`]): kind [`OUTLINE_KIND`], ID `<site>.o`, op [`OUTLINE_OP`],
+//! args [`SITE_ARG`] and [`OUTLINE_ARG`] (its points' convex hull, every point on its edges kept,
+//! [`crate::hull`]). Only a tile near the site's edge reads it, so a change to the outline builds
+//! again the tiles along the edge, not the site.
+//!
+//! **Its summary** ([`summary_record`]): kind [`SUMMARY_KIND`], ID `<site>.s`, op [`SUMMARY_OP`],
+//! args [`SITE_ARG`], [`HIGH_ARG`] (its highest elevation, which the commands check the contour
+//! count against) and [`HELD_ARG`] (the blocks holding at least one point, each `[i, j]`, by `i`,
+//! then `j`). Only a tile that must look over a wide stretch of ground for points reads it.
+//!
+//! **Its blocks** ([`crate::blocks`]): kind [`crate::BLOCK_KIND`], ID `<site>.b.<i>_<j>`: for each
+//! block of 4 by 4 cells the outline reaches, which cells hold points and how the outline reaches
+//! each. A tile reads those round it.
 //!
 //! **Its points** ([`points_record`]): kind [`POINTS_KIND`], no shape, ID `<site>.p.<i>_<j>`
 //! ([`crate::cells::points_id`]): the points of one cell, at least one and at most
@@ -24,29 +37,32 @@
 //! the cell and nothing else, so a tile's record changes only when the tile comes or goes.
 //!
 //! **Filled** ([`fill`]): what the builder takes for a tile is worked from the site's record and
-//! the points of the cells near the tile ([`crate::tile`]), read as [`Fill::Need`] asks:
-//! [`FACES_ARG`] (each triangle as `[[x,y,z] x3]` in grid steps, in the surface's order),
-//! [`OUTLINE_ARG`] (the tile's outline), [`BOTTOM_ARG`] (the site's flat bottom, its lowest point
-//! less its thickness, the same under every tile), [`MATERIAL_ARG`], [`CONTOURS_ARG`] (the site's
-//! contours in the cell, each `{"closed":<bool>,"elevation":<steps>,"major":<bool>,"points":
-//! [[x,y], ...]}`), and [`READS_ARG`] (the records it was worked from: the site's and every cell's
-//! points record it read, missing ones too, so a change to any of them builds it again; a cell
-//! that comes to hold points, or holds none any more, changes the site's record). Nothing filled
-//! is stored.
+//! the blocks, points, and where it needs them the outline and the summary, near the tile
+//! ([`crate::tile`]), read as [`Fill::Need`] asks: [`FACES_ARG`] (each triangle as `[[x,y,z] x3]`
+//! in grid steps, in the surface's order), [`OUTLINE_ARG`] (the tile's outline), [`BOTTOM_ARG`]
+//! (the site's flat bottom, its lowest point less its thickness, the same under every tile),
+//! [`MATERIAL_ARG`], [`CONTOURS_ARG`] (the site's contours in the cell, each
+//! `{"closed":<bool>,"elevation":<steps>,"major":<bool>,"points":[[x,y], ...]}`), and
+//! [`READS_ARG`] (the records it was worked from, missing ones too, so a change to any of them
+//! builds it again). Nothing filled is stored.
 //!
-//! Every argument is read strictly ([`site_of`], [`points_of`], [`tile_of`]): a value not in its one
-//! spelling is refused, never repaired.
+//! Every argument is read strictly ([`base_of`], [`outline_of`], [`summary_of`], [`points_of`],
+//! [`tile_of`]): a value not in its one spelling is refused, never repaired.
 //!
 //! Depends on construct-model (records and recipes), construct-categories (the category),
 //! construct-materials (the material's ID), construct-params (lengths), kit-core (IDs) and this
-//! crate's points, cells, outline, tiles and contours.
+//! crate's points, cells, blocks, outline, tiles and contours.
 
-use crate::cells::{Cell, LEAST_CELL, MOST_CELL, MOST_SITE_ID, cells_meeting, points_id, tile_id};
+use crate::blocks::{Marks, site_marks};
+use crate::cells::{
+    Block, Cell, LEAST_CELL, MOST_CELL, MOST_SITE_ID, block_id, cells_meeting, outline_id,
+    points_id, summary_id, tile_id,
+};
 use crate::contours::{ContourRule, checked_count};
 use crate::error::SiteError;
 use crate::hull::{self, area, plan};
 use crate::points::{ELEVATION_LIMIT, Points, SitePoint, place, read_length, write_length};
-use crate::tile::{Step, first_cells, tile};
+use crate::tile::{Known, Step, tile};
 use construct_categories::TOPOGRAPHY;
 use construct_materials::MaterialId;
 use construct_model::element::{Element, Placement};
@@ -64,12 +80,20 @@ pub const SITE_KIND: &str = "site";
 pub const POINTS_KIND: &str = "site.points";
 /// A tile's element kind.
 pub const TILE_KIND: &str = "site.tile";
+/// A site's outline's element kind.
+pub const OUTLINE_KIND: &str = "site.outline";
+/// A site's summary's element kind.
+pub const SUMMARY_KIND: &str = "site.summary";
 /// A site's recipe operation.
 pub const SITE_OP: &str = "site";
 /// The recipe operation of the record holding one cell's points.
 pub const POINTS_OP: &str = "site.points";
 /// A tile's recipe operation.
 pub const TILE_OP: &str = "site.tile";
+/// A site's outline's recipe operation.
+pub const OUTLINE_OP: &str = "site.outline";
+/// A site's summary's recipe operation.
+pub const SUMMARY_OP: &str = "site.summary";
 /// The version of every recipe here this crate writes.
 pub const OP_VERSION: u32 = 1;
 /// The argument that holds a site's cells' size, or a cell `[i, j]`.
@@ -82,7 +106,7 @@ pub const MATERIAL_ARG: &str = "material";
 pub const CONTOURS_ARG: &str = "contours";
 /// The argument that holds the site's outline, and, filled, the tile's.
 pub const OUTLINE_ARG: &str = "outline";
-/// The argument that holds the cells that hold at least one of the site's points.
+/// The summary's argument that holds the blocks holding at least one of the site's points.
 pub const HELD_ARG: &str = "held";
 /// The argument that holds the site's lowest elevation.
 pub const LOW_ARG: &str = "low";
@@ -108,13 +132,14 @@ pub const DEFAULT_MATERIAL: &str = "earth-average";
 /// The most points one cell may hold: its record stays under half a megabyte, and a tile is worked
 /// from at most nine such cells in the common case.
 pub const MOST_IN_CELL: usize = 10_000;
-/// The most tiles a site may have: 41 km^2 of ground in cells 50 m across, 1,474 km^2 in cells
-/// 300 m across.
-pub const MOST_TILES: u64 = 16_384;
+/// The most tiles a site may have: a site 100 km square in cells 277 m across or more, or 18 km
+/// square in cells 50 m across. No record holds anything for every tile, so the limit is what one
+/// entry of the log that makes a site may list.
+pub const MOST_TILES: u64 = 131_072;
 
-/// A site: its settings, and its outline, lowest and highest elevations and the cells that hold
-/// points, which its commands keep in step with its points. Every value of this type has passed
-/// the checks of [`Site::new`].
+/// A site: its settings, and its outline and lowest and highest elevations, which its commands
+/// keep in step with its points. Which cells hold points is kept in its blocks ([`crate::blocks`]).
+/// Every value of this type has passed the checks of [`Site::new`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Site {
     cell: Length,
@@ -124,7 +149,6 @@ pub struct Site {
     outline: Vec<[i64; 3]>,
     low: Length,
     high: Length,
-    held: BTreeSet<Cell>,
 }
 
 /// A site's settings, as a command sets them.
@@ -141,51 +165,25 @@ pub struct Settings {
 }
 
 impl Site {
-    /// A site of these settings, outline, elevations and cells holding points.
+    /// A site of these settings, outline and elevations.
     ///
     /// # Errors
     /// [`SiteError::CellSize`] and [`SiteError::Thickness`] for settings out of their ranges;
     /// [`SiteError::TooFew`] for an outline of fewer than three points and
     /// [`SiteError::OnOneLine`] for one that encloses no ground; [`SiteError::Malformed`] for an
-    /// outline that is not its own hull from its least point, elevations past the limit, out of
-    /// order or that do not hold its corners, or cells holding points that leave out a corner's
-    /// cell or lie where the outline does not reach; [`SiteError::TooDeep`],
+    /// outline that is not its own hull from its least point, or elevations past the limit, out of
+    /// order or that do not hold its corners; [`SiteError::TooDeep`],
     /// [`SiteError::TooManyContours`] and [`SiteError::TooManyTiles`].
     pub fn new(
         settings: Settings,
         outline: Vec<[i64; 3]>,
         low: Length,
         high: Length,
-        held: BTreeSet<Cell>,
     ) -> Result<Self, SiteError> {
-        let Settings {
-            cell,
-            thickness,
-            material,
-            contours,
-        } = settings;
-        if cell.steps() < LEAST_CELL.steps() || cell.steps() > MOST_CELL.steps() {
-            return Err(SiteError::CellSize);
-        }
-        if thickness.steps() <= 0 || thickness.steps() > MOST_THICKNESS.steps() {
-            return Err(SiteError::Thickness);
-        }
-        if outline.len() < 3 {
-            return Err(SiteError::TooFew {
-                count: outline.len(),
-            });
-        }
-        if area(&outline) <= 0 {
-            return Err(SiteError::OnOneLine);
-        }
-        if hull::hull(&outline) != outline {
-            return Err(SiteError::Malformed(
-                "the outline is not the convex hull of its corners, from its least".to_owned(),
-            ));
-        }
+        let base = Base::new(settings, low)?;
+        checked_outline(&outline)?;
         let limit = ELEVATION_LIMIT.steps().unsigned_abs();
-        if low.steps().unsigned_abs() > limit
-            || high.steps().unsigned_abs() > limit
+        if high.steps().unsigned_abs() > limit
             || low.steps() > high.steps()
             || outline
                 .iter()
@@ -197,6 +195,12 @@ impl Site {
                     .to_owned(),
             ));
         }
+        let Settings {
+            cell,
+            thickness,
+            material,
+            contours,
+        } = base.settings;
         let site = Self {
             cell,
             thickness,
@@ -205,25 +209,9 @@ impl Site {
             outline,
             low,
             high,
-            held,
         };
-        site.bottom()?;
         checked_count(low.steps(), high.steps(), &site.contours)?;
         site.tiles()?;
-        let width = site.cell.steps();
-        let reached: BTreeSet<Cell> = site.cells().into_iter().collect();
-        if site.outline.iter().any(|p| {
-            !site
-                .held
-                .contains(&Cell::of(Point { x: p[0], y: p[1] }, width))
-        }) || !site.held.is_subset(&reached)
-        {
-            return Err(SiteError::Malformed(
-                "the cells holding points leave out a corner of the outline's, or lie where the \
-                 outline does not reach"
-                    .to_owned(),
-            ));
-        }
         Ok(site)
     }
 
@@ -240,13 +228,7 @@ impl Site {
             });
         }
         let corners: Vec<[i64; 3]> = points.points().iter().map(SitePoint::corner).collect();
-        let width = settings.cell.steps();
-        let held = points
-            .points()
-            .iter()
-            .map(|p| Cell::of(p.at, width))
-            .collect();
-        Self::new(settings, hull::hull(&corners), low, high, held)
+        Self::new(settings, hull::hull(&corners), low, high)
     }
 
     /// Its settings.
@@ -297,10 +279,20 @@ impl Site {
         (self.low, self.high)
     }
 
-    /// The cells that hold at least one of its points.
+    /// What every tile reads of it: its settings and its lowest elevation.
     #[must_use]
-    pub fn held(&self) -> &BTreeSet<Cell> {
-        &self.held
+    pub fn base(&self) -> Base {
+        Base {
+            settings: self.settings(),
+            low: self.low,
+        }
+    }
+
+    /// The marks of its blocks, `held` being the cells that hold its points: each block its
+    /// outline reaches ([`crate::blocks::site_marks`]).
+    #[must_use]
+    pub fn marks(&self, held: &BTreeSet<Cell>) -> BTreeMap<Block, Marks> {
+        site_marks(&self.outline, self.cell.steps(), held)
     }
 
     /// The same site with other settings, its cells the same size: cells of another size hold
@@ -315,16 +307,10 @@ impl Site {
                     .to_owned(),
             ));
         }
-        Self::new(
-            settings,
-            self.outline.clone(),
-            self.low,
-            self.high,
-            self.held.clone(),
-        )
+        Self::new(settings, self.outline.clone(), self.low, self.high)
     }
 
-    /// The same site over other points: their outline, elevations and the cells holding them.
+    /// The same site over other points: their outline and elevations.
     ///
     /// # Errors
     /// Any refusal of [`Site::new`].
@@ -333,24 +319,8 @@ impl Site {
         outline: Vec<[i64; 3]>,
         low: Length,
         high: Length,
-        held: BTreeSet<Cell>,
     ) -> Result<Self, SiteError> {
-        Self::new(self.settings(), outline, low, high, held)
-    }
-
-    /// Its bottom's elevation: its lowest point's less its thickness.
-    ///
-    /// # Errors
-    /// [`SiteError::TooDeep`] for a bottom beyond the elevation limit.
-    pub fn bottom(&self) -> Result<Length, SiteError> {
-        let bottom = self
-            .low
-            .checked_sub(self.thickness)
-            .ok_or(SiteError::TooDeep)?;
-        if bottom.steps() < ELEVATION_LIMIT.steps().saturating_neg() {
-            return Err(SiteError::TooDeep);
-        }
-        Ok(bottom)
+        Self::new(self.settings(), outline, low, high)
     }
 
     /// The cells its outline reaches into, by row, then column: one tile each.
@@ -375,6 +345,99 @@ impl Site {
     pub fn cell_of(&self, at: Point) -> Cell {
         Cell::of(at, self.cell.steps())
     }
+
+    /// The blocks its outline reaches: every block that may have a record.
+    #[must_use]
+    pub fn blocks(&self) -> BTreeSet<Block> {
+        self.cells().into_iter().map(Block::of).collect()
+    }
+}
+
+/// What every tile of a site reads: its settings and its lowest elevation, from the site's own
+/// record. Every value of this type has passed the checks of [`Base::new`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Base {
+    settings: Settings,
+    low: Length,
+}
+
+impl Base {
+    /// The settings and lowest elevation of a site.
+    ///
+    /// # Errors
+    /// [`SiteError::CellSize`] and [`SiteError::Thickness`] for settings out of their ranges;
+    /// [`SiteError::Malformed`] for a lowest elevation past the limit; [`SiteError::TooDeep`] for
+    /// a bottom past it.
+    pub fn new(settings: Settings, low: Length) -> Result<Self, SiteError> {
+        let cell = settings.cell.steps();
+        if cell < LEAST_CELL.steps() || cell > MOST_CELL.steps() {
+            return Err(SiteError::CellSize);
+        }
+        let thickness = settings.thickness.steps();
+        if thickness <= 0 || thickness > MOST_THICKNESS.steps() {
+            return Err(SiteError::Thickness);
+        }
+        if low.steps().unsigned_abs() > ELEVATION_LIMIT.steps().unsigned_abs() {
+            return Err(SiteError::Malformed(
+                "the lowest elevation is not within the limit".to_owned(),
+            ));
+        }
+        let base = Self { settings, low };
+        base.bottom()?;
+        Ok(base)
+    }
+
+    /// Its settings.
+    #[must_use]
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    /// Its lowest elevation.
+    #[must_use]
+    pub fn low(&self) -> Length {
+        self.low
+    }
+
+    /// Its bottom's elevation: its lowest point's less its thickness.
+    ///
+    /// # Errors
+    /// [`SiteError::TooDeep`] for a bottom beyond the elevation limit.
+    pub fn bottom(&self) -> Result<Length, SiteError> {
+        let bottom = self
+            .low
+            .checked_sub(self.settings.thickness)
+            .ok_or(SiteError::TooDeep)?;
+        if bottom.steps() < ELEVATION_LIMIT.steps().saturating_neg() {
+            return Err(SiteError::TooDeep);
+        }
+        Ok(bottom)
+    }
+}
+
+/// Refuses an outline that is not a site's: fewer than three corners, no ground inside, not its
+/// own hull from its least corner, or a corner's elevation past the limit.
+fn checked_outline(outline: &[[i64; 3]]) -> Result<(), SiteError> {
+    if outline.len() < 3 {
+        return Err(SiteError::TooFew {
+            count: outline.len(),
+        });
+    }
+    if area(outline) <= 0 {
+        return Err(SiteError::OnOneLine);
+    }
+    if hull::hull(outline) != outline {
+        return Err(SiteError::Malformed(
+            "the outline is not the convex hull of its corners, from its least".to_owned(),
+        ));
+    }
+    let limit = ELEVATION_LIMIT.steps().unsigned_abs();
+    if outline.iter().any(|p| p[2].unsigned_abs() > limit) {
+        return Err(SiteError::Malformed(
+            "an outline corner's elevation is not within the limit".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 /// A length argument in its stored spelling.
@@ -458,39 +521,40 @@ fn one_spelling(read: &Recipe, recipe: &Recipe, what: &str) -> Result<(), SiteEr
     Ok(())
 }
 
-/// A site's recipe.
+/// The recipe of a site's own record: its settings and lowest elevation.
 #[must_use]
 pub fn site_recipe(site: &Site) -> Recipe {
+    base_recipe(&site.base())
+}
+
+/// The recipe of the record holding `base`.
+fn base_recipe(base: &Base) -> Recipe {
+    let settings = &base.settings;
     let mut args = BTreeMap::new();
-    args.insert(CELL_ARG.to_owned(), length_value(site.cell));
-    args.insert(THICKNESS_ARG.to_owned(), length_value(site.thickness));
+    args.insert(CELL_ARG.to_owned(), length_value(settings.cell));
+    args.insert(THICKNESS_ARG.to_owned(), length_value(settings.thickness));
     args.insert(
         MATERIAL_ARG.to_owned(),
-        Value::String(site.material.as_str().to_owned()),
+        Value::String(settings.material.as_str().to_owned()),
     );
     let mut rule = Map::new();
     rule.insert(
         "interval".to_owned(),
-        length_value(site.contours.interval()),
+        length_value(settings.contours.interval()),
     );
-    rule.insert("major".to_owned(), json!(site.contours.major_every()));
+    rule.insert("major".to_owned(), json!(settings.contours.major_every()));
     args.insert(CONTOURS_ARG.to_owned(), Value::Object(rule));
-    args.insert(OUTLINE_ARG.to_owned(), json!(site.outline));
-    args.insert(LOW_ARG.to_owned(), length_value(site.low));
-    args.insert(HIGH_ARG.to_owned(), length_value(site.high));
-    args.insert(
-        HELD_ARG.to_owned(),
-        Value::Array(site.held.iter().map(|c| cell_value(*c)).collect()),
-    );
+    args.insert(LOW_ARG.to_owned(), length_value(base.low));
     recipe_of(SITE_OP, args)
 }
 
-/// A site's recipe read back: exactly [`site_recipe`]'s form, every argument in its one spelling.
+/// A site's own recipe read back: exactly [`site_recipe`]'s form, every argument in its one
+/// spelling.
 ///
 /// # Errors
 /// [`SiteError::Malformed`] for a recipe that is not a site's of this version or not in its one
-/// spelling; any refusal of [`ContourRule::new`] and [`Site::new`].
-pub fn site_of(recipe: &Recipe) -> Result<Site, SiteError> {
+/// spelling; any refusal of [`ContourRule::new`] and [`Base::new`].
+pub fn base_of(recipe: &Recipe) -> Result<Base, SiteError> {
     of_op(recipe, SITE_OP)?;
     let material = arg(recipe, MATERIAL_ARG)?
         .as_str()
@@ -506,30 +570,177 @@ pub fn site_of(recipe: &Recipe) -> Result<Site, SiteError> {
         .and_then(Value::as_u64)
         .and_then(|n| u32::try_from(n).ok())
         .ok_or_else(|| SiteError::Malformed("its major contour count is not a count".to_owned()))?;
-    let outline = arg(recipe, OUTLINE_ARG)?
-        .as_array()
-        .and_then(|list| list.iter().map(corner).collect::<Option<Vec<_>>>())
-        .ok_or_else(|| SiteError::Malformed("its outline is not a list of [x, y, z]".to_owned()))?;
-    let held = arg(recipe, HELD_ARG)?
-        .as_array()
-        .ok_or_else(|| SiteError::Malformed("its cells holding points are not a list".to_owned()))?
-        .iter()
-        .map(cell_of)
-        .collect::<Result<BTreeSet<Cell>, SiteError>>()?;
-    let site = Site::new(
+    let base = Base::new(
         Settings {
             cell: length_of(arg(recipe, CELL_ARG)?, "cell size")?,
             thickness: length_of(arg(recipe, THICKNESS_ARG)?, "thickness")?,
             material,
             contours: ContourRule::new(interval, major)?,
         },
-        outline,
         length_of(arg(recipe, LOW_ARG)?, "lowest elevation")?,
-        length_of(arg(recipe, HIGH_ARG)?, "highest elevation")?,
-        held,
     )?;
-    one_spelling(&site_recipe(&site), recipe, "site's")?;
-    Ok(site)
+    one_spelling(&base_recipe(&base), recipe, "site's")?;
+    Ok(base)
+}
+
+/// The record of a site's outline, of site `site` (named `name`, the site's).
+///
+/// # Errors
+/// [`SiteError::IdLong`] for a site ID longer than [`MOST_SITE_ID`].
+pub fn outline_record(
+    site: &Id,
+    document: &Id,
+    name: &str,
+    of: &Site,
+) -> Result<Element, SiteError> {
+    outline_element(site, document, name, &of.outline)
+}
+
+/// The record of the outline `outline` of site `site`, named `name`.
+fn outline_element(
+    site: &Id,
+    document: &Id,
+    name: &str,
+    outline: &[[i64; 3]],
+) -> Result<Element, SiteError> {
+    let id = part(outline_id(site))?;
+    let mut args = BTreeMap::new();
+    args.insert(SITE_ARG.to_owned(), Value::String(site.as_str().to_owned()));
+    args.insert(OUTLINE_ARG.to_owned(), json!(outline));
+    Ok(bare(
+        &id,
+        document,
+        OUTLINE_KIND,
+        name,
+        recipe_of(OUTLINE_OP, args),
+    ))
+}
+
+/// The outline a site's outline record holds, read strictly: of site `site`, exactly as
+/// [`outline_record`] writes it, its own convex hull from its least corner with ground inside.
+///
+/// # Errors
+/// [`SiteError::NotASite`] for a record of another kind; [`SiteError::Malformed`] for one of
+/// another site or not in its one spelling; [`SiteError::TooFew`] and [`SiteError::OnOneLine`] for
+/// an outline with no ground inside.
+pub fn outline_of(record: &Element, site: &Id) -> Result<Vec<[i64; 3]>, SiteError> {
+    kind_is(record, OUTLINE_KIND)?;
+    let recipe = &record.recipe;
+    of_op(recipe, OUTLINE_OP)?;
+    if id_of(arg(recipe, SITE_ARG)?)? != *site {
+        return Err(SiteError::Malformed(format!(
+            "{} is another site's outline",
+            record.id
+        )));
+    }
+    let outline = arg(recipe, OUTLINE_ARG)?
+        .as_array()
+        .and_then(|list| list.iter().map(corner).collect::<Option<Vec<_>>>())
+        .ok_or_else(|| SiteError::Malformed("its outline is not a list of [x, y, z]".to_owned()))?;
+    checked_outline(&outline)?;
+    let again = outline_element(site, &record.document, &record.name, &outline)?;
+    if again != *record {
+        return Err(SiteError::Malformed(format!(
+            "{} is not in its one spelling",
+            record.id
+        )));
+    }
+    Ok(outline)
+}
+
+/// The record of a site's summary, of site `site` (named `name`, the site's): its highest
+/// elevation `high` and the blocks `held` holding at least one point.
+///
+/// # Errors
+/// [`SiteError::IdLong`] for a site ID longer than [`MOST_SITE_ID`].
+pub fn summary_record(
+    site: &Id,
+    document: &Id,
+    name: &str,
+    high: Length,
+    held: &BTreeSet<Block>,
+) -> Result<Element, SiteError> {
+    let id = part(summary_id(site))?;
+    let mut args = BTreeMap::new();
+    args.insert(SITE_ARG.to_owned(), Value::String(site.as_str().to_owned()));
+    args.insert(HIGH_ARG.to_owned(), length_value(high));
+    args.insert(
+        HELD_ARG.to_owned(),
+        Value::Array(held.iter().map(|b| json!([b.i, b.j])).collect()),
+    );
+    Ok(bare(
+        &id,
+        document,
+        SUMMARY_KIND,
+        name,
+        recipe_of(SUMMARY_OP, args),
+    ))
+}
+
+/// The highest elevation and the blocks holding points a site's summary holds, read strictly: of
+/// site `site`, exactly as [`summary_record`] writes them.
+///
+/// # Errors
+/// [`SiteError::NotASite`] for a record of another kind; [`SiteError::Malformed`] for one of
+/// another site, an elevation past the limit, or one not in its one spelling.
+pub fn summary_of(record: &Element, site: &Id) -> Result<(Length, BTreeSet<Block>), SiteError> {
+    kind_is(record, SUMMARY_KIND)?;
+    let recipe = &record.recipe;
+    of_op(recipe, SUMMARY_OP)?;
+    if id_of(arg(recipe, SITE_ARG)?)? != *site {
+        return Err(SiteError::Malformed(format!(
+            "{} is another site's summary",
+            record.id
+        )));
+    }
+    let high = length_of(arg(recipe, HIGH_ARG)?, "highest elevation")?;
+    if high.steps().unsigned_abs() > ELEVATION_LIMIT.steps().unsigned_abs() {
+        return Err(SiteError::Malformed(
+            "the highest elevation is not within the limit".to_owned(),
+        ));
+    }
+    let held = arg(recipe, HELD_ARG)?
+        .as_array()
+        .ok_or_else(|| SiteError::Malformed("its blocks holding points are not a list".to_owned()))?
+        .iter()
+        .map(|v| cell_of(v).map(|c| Block { i: c.i, j: c.j }))
+        .collect::<Result<BTreeSet<Block>, SiteError>>()?;
+    let again = summary_record(site, &record.document, &record.name, high, &held)?;
+    if again != *record {
+        return Err(SiteError::Malformed(format!(
+            "{} is not in its one spelling",
+            record.id
+        )));
+    }
+    Ok((high, held))
+}
+
+/// The site its own record, its outline's and its summary's hold together, and the blocks holding
+/// points, each read strictly.
+///
+/// # Errors
+/// Any refusal of [`site_of_record`], [`outline_of`], [`summary_of`] and [`Site::new`].
+pub fn site_of_records(
+    record: &Element,
+    outline: &Element,
+    summary: &Element,
+) -> Result<(Site, BTreeSet<Block>), SiteError> {
+    let base = site_of_record(record)?;
+    let ring = outline_of(outline, &record.id)?;
+    let (high, held) = summary_of(summary, &record.id)?;
+    let site = Site::new(base.settings, ring, base.low, high)?;
+    Ok((site, held))
+}
+
+/// Refuses a record not of `kind`.
+fn kind_is(record: &Element, kind: &str) -> Result<(), SiteError> {
+    if record.kind != kind {
+        return Err(SiteError::NotASite(format!(
+            "{} is a {}",
+            record.name, record.kind
+        )));
+    }
+    Ok(())
 }
 
 /// `[x, y, z]` of whole numbers.
@@ -548,11 +759,19 @@ pub fn is_site(record: &Element) -> bool {
     record.kind == SITE_KIND
 }
 
-/// Whether a record is a site, one cell's points of a site, or a tile of one: the records only
-/// the site's own commands write.
+/// Whether a record is a site or one of its parts (its outline, summary, a block, one cell's
+/// points, a tile): the records only the site's own commands write.
 #[must_use]
 pub fn is_site_part(record: &Element) -> bool {
-    record.kind == SITE_KIND || record.kind == POINTS_KIND || record.kind == TILE_KIND
+    [
+        SITE_KIND,
+        OUTLINE_KIND,
+        SUMMARY_KIND,
+        crate::blocks::BLOCK_KIND,
+        POINTS_KIND,
+        TILE_KIND,
+    ]
+    .contains(&record.kind.as_str())
 }
 
 /// A record on the origin, on no level, with no references.
@@ -581,21 +800,22 @@ pub fn site_record(id: &Id, document: &Id, name: &str, site: &Site) -> Result<El
     Ok(bare(id, document, SITE_KIND, name, site_recipe(site)))
 }
 
-/// A site's record read: its site.
+/// A site's own record read: what every tile reads of it.
 ///
 /// # Errors
-/// [`SiteError::NotASite`] for a record of another kind; any refusal of [`site_of`].
-pub fn site_of_record(record: &Element) -> Result<Site, SiteError> {
+/// [`SiteError::NotASite`] for a record of another kind; any refusal of [`base_of`].
+pub fn site_of_record(record: &Element) -> Result<Base, SiteError> {
     if !is_site(record) {
         return Err(SiteError::NotASite(format!(
             "{} is a {}",
             record.name, record.kind
         )));
     }
-    site_of(&record.recipe)
+    base_of(&record.recipe)
 }
 
-/// A site's record with `site` in place of its own: its recipe changes, nothing else.
+/// A site's own record with `site`'s settings and lowest elevation in place of its own: its recipe
+/// changes, nothing else.
 ///
 /// # Errors
 /// [`SiteError::NotASite`] for a record of another kind.
@@ -747,21 +967,31 @@ pub fn tile_record(site: &Id, document: &Id, name: &str, cell: Cell) -> Result<E
 }
 
 /// The records a tile's fill reads even before any is read, so a tile that could not be filled is
-/// built again when they change: its site's record and the points of its cell and the eight round
-/// it.
+/// built again when they change: its site's record, the blocks of its cell and the eight round it,
+/// and those cells' points.
 #[must_use]
 pub fn tile_reads(recipe: &Recipe) -> Vec<String> {
     let Ok((site, cell)) = tile_of(recipe) else {
         return Vec::new();
     };
     let mut out = vec![site.as_str().to_owned()];
+    let mut blocks = BTreeSet::new();
+    let mut points = Vec::new();
     for di in -1..=1 {
         for dj in -1..=1 {
-            if let Some(id) = cell.beside(di, dj).and_then(|near| points_id(&site, near)) {
-                out.push(id.as_str().to_owned());
+            if let Some(near) = cell.beside(di, dj) {
+                blocks.insert(Block::of(near));
+                points.extend(points_id(&site, near));
             }
         }
     }
+    out.extend(
+        blocks
+            .into_iter()
+            .filter_map(|b| block_id(&site, b))
+            .map(|id| id.as_str().to_owned()),
+    );
+    out.extend(points.into_iter().map(|id| id.as_str().to_owned()));
     out
 }
 
@@ -780,32 +1010,56 @@ pub fn filled_reads(recipe: &Recipe) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// What [`fill`] gives: the filled recipe, or the cells whose points it needs next.
+/// What a tile has read so far: the points of cells, the marks of blocks (a block with no record
+/// marked as one), and, once read, the site's outline and the blocks its summary says hold points.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Loaded {
+    /// Each cell read, with its points (none for a cell with no record).
+    pub points: BTreeMap<Cell, Points>,
+    /// Each block read, with its marks.
+    pub blocks: BTreeMap<Block, Marks>,
+    /// The site's outline, once read.
+    pub outline: Option<Vec<[i64; 3]>>,
+    /// The blocks holding points, from the site's summary, once read.
+    pub held: Option<BTreeSet<Block>>,
+}
+
+/// The records a tile asks for next, each by its ID.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Wants {
+    /// Cells' points records (a missing record is a cell with no points).
+    pub points: BTreeMap<Cell, Id>,
+    /// Blocks' records (a missing record is a block whose every cell is outside).
+    pub blocks: BTreeMap<Block, Id>,
+    /// The site's outline record.
+    pub outline: Option<Id>,
+    /// The site's summary record.
+    pub summary: Option<Id>,
+}
+
+/// What [`fill`] gives: the filled recipe, or the records it needs next.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Fill {
     /// The recipe the builder takes.
     Built(Recipe),
-    /// The cells to read next, each by its points record's ID (a missing record is a cell with
-    /// no points).
-    Need(BTreeMap<Cell, Id>),
+    /// The records to read next.
+    Need(Wants),
 }
 
-/// The recipe the builder takes for the tile of `recipe`, of site `site` (its record's ID
-/// `site_id`), from the points of the cells `loaded`, as the module header says; or the cells it
-/// needs first (none loaded: those of the tile's own and the eight round it that hold points). It
-/// asks only for cells that hold points, never for none, nor for one loaded already, so reading
-/// what it asks for until it is built ends.
+/// The recipe the builder takes for the tile of `recipe`, of the site whose own record is
+/// `site_id` and holds `base`, from what it has read so far, `loaded`, as the module header says;
+/// or the records it needs first ([`crate::tile`] says which). It never asks for nothing, nor for a
+/// record read already, so reading what it asks for until it is built ends.
 ///
 /// # Errors
-/// [`SiteError::NoGround`] for a tile whose cell and the eight round it the outline does not
-/// reach; any refusal of [`tile_of`], of [`crate::tile::tile`] and of [`Site::bottom`];
+/// Any refusal of [`tile_of`], of [`crate::tile::tile`] and of [`Base::bottom`];
 /// [`SiteError::Malformed`] for a tile of another site; [`SiteError::IdLong`] for a site ID longer
 /// than [`MOST_SITE_ID`].
 pub fn fill(
     recipe: &Recipe,
     site_id: &Id,
-    site: &Site,
-    loaded: &BTreeMap<Cell, Points>,
+    base: &Base,
+    loaded: &Loaded,
 ) -> Result<Fill, SiteError> {
     let (of, cell) = tile_of(recipe)?;
     if of != *site_id {
@@ -813,35 +1067,30 @@ pub fn fill(
             "the tile is of {of}, not of {site_id}"
         )));
     }
-    let width = site.cell.steps();
-    let need = |cells: BTreeSet<Cell>| -> Result<Fill, SiteError> {
-        let mut out = BTreeMap::new();
-        for cell in cells {
-            out.insert(cell, part(points_id(site_id, cell))?);
-        }
-        Ok(Fill::Need(out))
+    let settings = &base.settings;
+    let known = Known {
+        points: &loaded.points,
+        blocks: &loaded.blocks,
+        outline: loaded.outline.as_deref(),
+        held: loaded.held.as_ref(),
     };
-    if loaded.is_empty() {
-        // A tile whose cell and the eight round it the outline does not reach has no ground.
-        let first = first_cells(&site.outline, width, cell);
-        if first.is_empty() {
-            return Err(SiteError::NoGround);
+    let built = match tile(&known, settings.cell.steps(), cell, &settings.contours)? {
+        Step::Need(need) => {
+            let mut out = Wants::default();
+            for cell in need.cells {
+                out.points.insert(cell, part(points_id(site_id, cell))?);
+            }
+            for block in need.blocks {
+                out.blocks.insert(block, part(block_id(site_id, block))?);
+            }
+            if need.outline {
+                out.outline = Some(part(outline_id(site_id))?);
+            }
+            if need.summary {
+                out.summary = Some(part(summary_id(site_id))?);
+            }
+            return Ok(Fill::Need(out));
         }
-        let held: BTreeSet<Cell> = first.intersection(&site.held).copied().collect();
-        if !held.is_empty() {
-            return need(held);
-        }
-        // None of them holds a point: the tile works out which cells to read from none.
-    }
-    let built = match tile(
-        &site.outline,
-        width,
-        cell,
-        loaded,
-        &site.held,
-        &site.contours,
-    )? {
-        Step::Need(cells) => return need(cells),
         Step::Built(built) => built,
     };
     let faces: Vec<Value> = built.faces.iter().map(|f| json!(f.corners)).collect();
@@ -857,11 +1106,21 @@ pub fn fill(
             })
         })
         .collect();
+    let id = |id: Option<Id>| -> Result<Value, SiteError> {
+        Ok(Value::String(part(id)?.as_str().to_owned()))
+    };
     let mut reads = vec![Value::String(site_id.as_str().to_owned())];
-    for near in loaded.keys() {
-        reads.push(Value::String(
-            part(points_id(site_id, *near))?.as_str().to_owned(),
-        ));
+    if loaded.outline.is_some() {
+        reads.push(id(outline_id(site_id))?);
+    }
+    if loaded.held.is_some() {
+        reads.push(id(summary_id(site_id))?);
+    }
+    for block in loaded.blocks.keys() {
+        reads.push(id(block_id(site_id, *block))?);
+    }
+    for near in loaded.points.keys() {
+        reads.push(id(points_id(site_id, *near))?);
     }
     let mut out = recipe.clone();
     out.args = BTreeMap::new();
@@ -869,10 +1128,10 @@ pub fn fill(
     out.args
         .insert(OUTLINE_ARG.to_owned(), json!(built.outline));
     out.args
-        .insert(BOTTOM_ARG.to_owned(), json!(site.bottom()?.steps()));
+        .insert(BOTTOM_ARG.to_owned(), json!(base.bottom()?.steps()));
     out.args.insert(
         MATERIAL_ARG.to_owned(),
-        Value::String(site.material.as_str().to_owned()),
+        Value::String(settings.material.as_str().to_owned()),
     );
     out.args
         .insert(CONTOURS_ARG.to_owned(), Value::Array(lines));

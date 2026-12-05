@@ -22,8 +22,8 @@ mod common;
 use bolero::check;
 use common::{MM, defaults, mm, orient, points_mm};
 use construct_site::{
-    Cell, ContourRule, LEAST_CELL, Points, Site, SiteError, Step, Surface, Tile, contours,
-    first_cells, tile,
+    Block, Cell, Class, ContourRule, Known, LEAST_CELL, Marks, Points, Site, SiteError, Step,
+    Surface, Tile, class_of, contours, tile,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -42,59 +42,114 @@ fn chunks(points: &Points, width: i64) -> BTreeMap<Cell, Points> {
         .collect()
 }
 
-/// Every tile of `site`, worked as the regenerator works it: from the cells [`first_cells`]
-/// names that hold points, then each round the cells [`tile`] asks for, none twice and each
-/// holding points. With how many rounds the most asking tile took, and how many cells it loaded.
-fn tiles(site: &Site, points: &Points) -> (BTreeMap<Cell, Tile>, usize, usize) {
-    let width = site.cell().steps();
-    let chunks = chunks(points, width);
-    let load = |loaded: &mut BTreeMap<Cell, Points>, cell: Cell| {
-        assert!(!loaded.contains_key(&cell), "{cell:?} asked for twice");
-        let held = chunks.get(&cell).cloned();
-        assert!(held.is_some(), "{cell:?} holds no point but was asked for");
-        loaded.insert(cell, held.unwrap_or_default());
-    };
-    let held: BTreeSet<Cell> = chunks.keys().copied().collect();
-    assert_eq!(&held, site.held());
-    let mut out = BTreeMap::new();
-    let mut most = 0;
-    let mut most_loaded = 0;
-    for cell in site.tiles().unwrap() {
-        let mut loaded = BTreeMap::new();
-        for near in first_cells(site.outline(), width, cell) {
-            if held.contains(&near) {
-                load(&mut loaded, near);
-            }
+/// A site's records as its tiles read them: each cell's points, each block's marks, the outline
+/// and the blocks holding points.
+struct Records<'a> {
+    site: &'a Site,
+    chunks: BTreeMap<Cell, Points>,
+    marks: BTreeMap<Block, Marks>,
+    held: BTreeSet<Block>,
+}
+
+impl<'a> Records<'a> {
+    fn of(site: &'a Site, points: &Points) -> Self {
+        let chunks = chunks(points, site.cell().steps());
+        let cells: BTreeSet<Cell> = chunks.keys().copied().collect();
+        Self {
+            site,
+            marks: site.marks(&cells),
+            held: cells.iter().map(|c| Block::of(*c)).collect(),
+            chunks,
         }
-        let mut rounds = 0;
-        loop {
-            rounds += 1;
-            match tile(
-                site.outline(),
-                width,
-                cell,
-                &loaded,
-                &held,
-                site.contour_rule(),
-            )
-            .unwrap_or_else(|e| panic!("{cell:?}: {e}"))
-            {
-                Step::Built(built) => {
-                    out.insert(cell, built);
-                    break;
-                }
-                Step::Need(cells) => {
-                    assert!(!cells.is_empty());
-                    for near in cells {
-                        load(&mut loaded, near);
-                    }
-                }
-            }
-        }
-        most = most.max(rounds);
-        most_loaded = most_loaded.max(loaded.len());
     }
-    (out, most, most_loaded)
+}
+
+/// How one tile was worked: in how many rounds, how many cells' points it read, whether it read
+/// a cell beyond the eight round its own, and whether it read the outline and the summary.
+#[derive(Clone, Copy, Debug, Default)]
+struct Worked {
+    rounds: usize,
+    cells: usize,
+    far: bool,
+    outline: bool,
+    summary: bool,
+}
+
+/// The tile of `cell`, worked as the regenerator works it: from nothing read, then each round
+/// what [`tile`] asks for, never anything twice, every cell asked for holding points; a block with
+/// no cell reached reads as every cell outside.
+fn work(records: &Records<'_>, cell: Cell) -> Result<(Tile, Worked), SiteError> {
+    let site = records.site;
+    let mut points: BTreeMap<Cell, Points> = BTreeMap::new();
+    let mut blocks: BTreeMap<Block, Marks> = BTreeMap::new();
+    let mut outline: Option<Vec<[i64; 3]>> = None;
+    let mut held: Option<BTreeSet<Block>> = None;
+    let mut rounds = 0;
+    loop {
+        rounds += 1;
+        let known = Known {
+            points: &points,
+            blocks: &blocks,
+            outline: outline.as_deref(),
+            held: held.as_ref(),
+        };
+        match tile(&known, site.cell().steps(), cell, site.contour_rule())? {
+            Step::Built(built) => {
+                let worked = Worked {
+                    rounds,
+                    cells: points.len(),
+                    far: points
+                        .keys()
+                        .any(|c| (c.i - cell.i).abs() > 1 || (c.j - cell.j).abs() > 1),
+                    outline: outline.is_some(),
+                    summary: held.is_some(),
+                };
+                return Ok((built, worked));
+            }
+            Step::Need(need) => {
+                assert!(!need.is_empty(), "{cell:?} asked for nothing");
+                for near in need.cells {
+                    assert!(!points.contains_key(&near), "{near:?} asked for twice");
+                    let found = records.chunks.get(&near).cloned();
+                    assert!(found.is_some(), "{near:?} holds no point but was asked for");
+                    points.insert(near, found.unwrap_or_default());
+                }
+                for block in need.blocks {
+                    assert!(!blocks.contains_key(&block), "{block:?} asked for twice");
+                    let found = records.marks.get(&block).cloned();
+                    blocks.insert(block, found.unwrap_or_else(|| Marks::outside(block)));
+                }
+                if need.outline {
+                    assert!(outline.is_none(), "the outline asked for twice");
+                    outline = Some(site.outline().to_vec());
+                }
+                if need.summary {
+                    assert!(held.is_none(), "the summary asked for twice");
+                    held = Some(records.held.clone());
+                }
+            }
+        }
+    }
+}
+
+/// Every tile of `site` ([`work`]), with how each was worked.
+fn tiles(site: &Site, points: &Points) -> BTreeMap<Cell, (Tile, Worked)> {
+    let records = Records::of(site, points);
+    site.tiles()
+        .unwrap()
+        .into_iter()
+        .map(|cell| {
+            let worked = work(&records, cell).unwrap_or_else(|e| panic!("{cell:?}: {e}"));
+            (cell, worked)
+        })
+        .collect()
+}
+
+/// The most rounds any tile took, and the most cells' points any read.
+fn most(tiles: &BTreeMap<Cell, (Tile, Worked)>) -> (usize, usize) {
+    tiles
+        .values()
+        .fold((0, 0), |(r, c), (_, w)| (r.max(w.rounds), c.max(w.cells)))
 }
 
 /// Twice the area of a ring in plan, above zero anticlockwise.
@@ -176,7 +231,10 @@ fn holds(at: &[[i64; 3]], cell_mm: i64, interval_mm: i64) {
     let ground = Surface::of(&points).unwrap();
     assert_eq!(site.outline(), ground.outline());
     let width = site.cell().steps();
-    let (tiles, _, _) = tiles(&site, &points);
+    let tiles: BTreeMap<Cell, Tile> = tiles(&site, &points)
+        .into_iter()
+        .map(|(cell, (t, _))| (cell, t))
+        .collect();
     assert_eq!(
         tiles.keys().copied().collect::<BTreeSet<_>>(),
         site.tiles().unwrap().into_iter().collect::<BTreeSet<_>>()
@@ -315,7 +373,8 @@ fn a_grid_over_cell_edges() {
     holds(&at, 10_000, 100);
 }
 
-/// A site wholly inside one cell is one tile, its outline the site's.
+/// A site wholly inside one cell is one tile, its outline the site's, worked in four rounds: the
+/// blocks round it, the outline (its cell is on the edge), the cell's points, then the tile.
 #[test]
 fn a_site_inside_one_cell() {
     let at = [
@@ -327,10 +386,12 @@ fn a_site_inside_one_cell() {
     holds(&at, 10_000, 100);
     let points = points_mm(&at);
     let site = Site::of_points(defaults(), &points).unwrap();
-    let (tiles, rounds, _) = tiles(&site, &points);
+    let tiles = tiles(&site, &points);
     assert_eq!(tiles.len(), 1);
-    assert_eq!(rounds, 1);
-    let only = tiles.values().next().unwrap();
+    let (only, worked) = tiles.values().next().unwrap();
+    assert_eq!(worked.rounds, 4);
+    assert!(worked.outline);
+    assert!(!worked.summary);
     assert_eq!(only.outline, site.outline());
 }
 
@@ -366,8 +427,8 @@ fn far_circles_ask_for_more_cells() {
     let mut settings = defaults();
     settings.cell = LEAST_CELL;
     let site = Site::of_points(settings, &points).unwrap();
-    let (_, rounds, _) = tiles(&site, &points);
-    assert!(rounds > 1, "no tile asked for more cells");
+    let far = tiles(&site, &points).values().any(|(_, worked)| worked.far);
+    assert!(far, "no tile asked for more cells");
 }
 
 /// A long, gently curved edge with a point a millimetre inside each pair of its corners, as a
@@ -399,9 +460,9 @@ fn slivers_along_an_edge_ask_only_for_cells_near_it() {
     let mut settings = defaults();
     settings.cell = LEAST_CELL;
     let site = Site::of_points(settings, &points).unwrap();
-    let all = site.held().len();
+    let all = Records::of(&site, &points).chunks.len();
     assert!(all >= 70, "{all}");
-    let (_, _, loaded) = tiles(&site, &points);
+    let (_, loaded) = most(&tiles(&site, &points));
     assert!(loaded <= 12, "a tile loaded {loaded} of the {all} cells");
 }
 
@@ -423,9 +484,49 @@ fn a_long_outline_edge_is_reached_in_one_step() {
     let mut settings = defaults();
     settings.cell = LEAST_CELL;
     let site = Site::of_points(settings, &points).unwrap();
-    let all = site.held().len();
-    let (_, _, loaded) = tiles(&site, &points);
+    let all = Records::of(&site, &points).chunks.len();
+    let (_, loaded) = most(&tiles(&site, &points));
     assert!(loaded <= 17, "a tile loaded {loaded} of the {all} cells");
+}
+
+/// A survey every 2.5 m over 200 m square in cells 10 m across: a tile whose cell and eight
+/// neighbours are clear of the outline's edge never reads the outline nor the summary, and is
+/// worked in three rounds (its blocks, its nine cells' points, the tile); those near the edge read
+/// the outline, and still never the summary.
+#[test]
+fn tiles_inside_never_read_the_outline() {
+    let mut at = Vec::new();
+    for i in 0..=80 {
+        for j in 0..=80 {
+            at.push([i * 2_500, j * 2_500, (i * 37 + j * 11) % 7 * 100]);
+        }
+    }
+    let points = points_mm(&at);
+    let mut settings = defaults();
+    settings.cell = LEAST_CELL;
+    let site = Site::of_points(settings, &points).unwrap();
+    let width = site.cell().steps();
+    let tiles = tiles(&site, &points);
+    assert_eq!(tiles.len(), 400);
+    let mut inner = 0;
+    for (cell, (_, worked)) in &tiles {
+        let clear = class_of(site.outline(), width, *cell) == Class::Inside
+            && (-1..=1).all(|dj| {
+                (-1..=1).all(|di| {
+                    let near = cell.beside(di, dj).unwrap();
+                    class_of(site.outline(), width, near) != Class::Edge
+                })
+            });
+        assert!(!worked.summary, "{cell:?} read the summary");
+        if clear {
+            inner += 1;
+            assert!(!worked.outline, "{cell:?} read the outline");
+            assert_eq!(worked.rounds, 3, "{cell:?}");
+            assert!(worked.cells <= 9, "{cell:?} read {} cells", worked.cells);
+        }
+    }
+    // The 16 by 16 cells whose neighbours are all inside too.
+    assert_eq!(inner, 16 * 16);
 }
 
 /// Points far either side of the origin, in cells of every sign.
@@ -463,16 +564,8 @@ fn points_along_a_cell_edge() {
 fn a_cell_with_no_ground_is_refused() {
     let points = points_mm(&[[1000, 1000, 0], [6000, 2000, 0], [3000, 7000, 0]]);
     let site = Site::of_points(defaults(), &points).unwrap();
-    let width = site.cell().steps();
-    let refused = tile(
-        site.outline(),
-        width,
-        Cell { i: 3, j: 3 },
-        &BTreeMap::new(),
-        site.held(),
-        site.contour_rule(),
-    );
-    assert_eq!(refused, Err(SiteError::NoGround));
+    let refused = work(&Records::of(&site, &points), Cell { i: 3, j: 3 });
+    assert_eq!(refused.map(|_| ()), Err(SiteError::NoGround));
     assert_eq!(
         SiteError::NoGround.to_string(),
         "the site's ground does not reach into that cell"

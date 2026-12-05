@@ -24,21 +24,29 @@
 //!
 //! **Worked from the cells near it** ([`Step`]): the ground of the points of the cells loaded so
 //! far is the site's ground inside the cell when every triangle meeting the cell has its circle in
-//! loaded cells or cells that hold no point (the site's record lists the cells that hold some: no
-//! other point can then be inside it, so it is a triangle of the whole site's ground, and four
-//! points on one circle settle the same way whatever else is near), and every edge of their outline
-//! that meets the cell is an edge of the site's outline (so the whole site's ground reaches no
-//! further into the cell); where it is not, the tile first asks for the cells holding the ends of
-//! the site's outline edges that meet the cell, then for those holding the part of the site's
-//! outline beyond each loaded edge short of it, so a long edge is reached in one step. The circle of a long thin triangle along the site's edge can be
-//! kilometres across while the ground inside it is a sliver along the edge, so a triangle asks only
-//! for the cells under the part of its circle a point of the site could stand in ([`reach`]),
-//! never every cell its circle's box spans. Otherwise [`tile`] names the cells holding points it needs next, and the
-//! caller loads them and asks again: it starts with those of the cell and the eight round it
-//! ([`first_cells`]); where that is not enough it takes the nearest cells holding points, ring by
-//! ring round the cell, so a tile over wide empty ground reaches its points in one step rather than
-//! a cell at a time; and a site's ground is reached in the end, at worst with every cell holding
-//! points loaded.
+//! loaded cells or cells that hold no point (no other point can then be inside it, so it is a
+//! triangle of the whole site's ground, and four points on one circle settle the same way whatever
+//! else is near), and every edge of their outline that meets the cell is an edge of the site's
+//! outline (so the whole site's ground reaches no further into the cell); where it is not, the
+//! tile first asks for the cells holding the ends of the site's outline edges that meet the cell,
+//! then for those holding the part of the site's outline beyond each loaded edge short of it, so a
+//! long edge is reached in one step. The circle of a long thin triangle along the site's edge can
+//! be kilometres across while the ground inside it is a sliver along the edge, so a triangle asks
+//! only for the cells under the part of its circle a point of the site could stand in
+//! ([`reach`]), never every cell its circle's box spans. Otherwise [`tile`] names what it needs
+//! next ([`Need`]), and the caller reads it and asks again: it starts with the blocks of the cell
+//! and the eight round it, then the points of those that hold some; where that is not enough it
+//! takes the nearest cells holding points, ring by ring round the cell, so a tile over wide empty
+//! ground reaches its points in one step rather than a cell at a time; and a site's ground is
+//! reached in the end, at worst with every cell holding points loaded.
+//!
+//! **Read only where it is needed.** Which cells hold points, and how the outline reaches each,
+//! come from the blocks of 4 by 4 cells round the tile ([`crate::blocks`]); a question over more
+//! than 64 blocks reads the site's summary of which blocks hold points first. A cell inside the
+//! outline whose eight neighbours are clear of its edge needs no outline: the outline is the box of
+//! the nine there, so such a tile reads the outline only if a triangle near it reaches the site's
+//! edge. So a point changed builds again the tiles round it, an outline changed only the tiles
+//! along the edge that read it, and no change to one cell reaches a record every tile reads.
 //!
 //! **Refused, in words** ([`SiteError`]): a cell that holds none of the site's ground; anything
 //! that cannot happen for a site whose records are in step (two kept edges crossing), kept as a
@@ -55,7 +63,8 @@
     reason = "points and triangles' corners named as geometry names them: a, b, c, k, p, q"
 )]
 
-use crate::cells::Cell;
+use crate::blocks::{Class, Mark, Marks};
+use crate::cells::{BLOCK, Block, Cell};
 use crate::contours::{Contour, ContourRule, contours_in};
 use crate::error::SiteError;
 use crate::exact::Ratio;
@@ -91,33 +100,65 @@ impl Tile {
     }
 }
 
-/// What [`tile`] gives: the tile, or the cells to load before it can be worked.
+/// What [`tile`] gives: the tile, or what to read before it can be worked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Step {
     /// The tile.
     Built(Tile),
-    /// The cells to load next.
-    Need(BTreeSet<Cell>),
+    /// What to read next.
+    Need(Need),
 }
 
-/// The cells a tile is first worked from: its own and the eight round it, those the outline
-/// reaches.
-#[must_use]
-pub fn first_cells(outline: &[[i64; 3]], size: i64, cell: Cell) -> BTreeSet<Cell> {
-    let mut out = BTreeSet::new();
-    for di in -1..=1 {
-        for dj in -1..=1 {
-            if let Some(near) = cell.beside(di, dj)
-                && near
-                    .square(size)
-                    .is_some_and(|square| hull::meets(outline, square, false))
-            {
-                out.insert(near);
-            }
-        }
-    }
-    out
+/// What a tile has read so far.
+#[derive(Clone, Copy, Debug)]
+pub struct Known<'a> {
+    /// Each cell read, with its points (none for a cell with no record).
+    pub points: &'a BTreeMap<Cell, Points>,
+    /// Each block read, with its marks (a block with no record marked as one).
+    pub blocks: &'a BTreeMap<Block, Marks>,
+    /// The site's outline, once read.
+    pub outline: Option<&'a [[i64; 3]]>,
+    /// The blocks holding points, from the site's summary, once read.
+    pub held: Option<&'a BTreeSet<Block>>,
 }
+
+impl Known<'_> {
+    /// `cell`'s mark, `None` while its block is not read.
+    fn mark(&self, cell: Cell) -> Option<Mark> {
+        self.blocks
+            .get(&Block::of(cell))
+            .map(|marks| marks.mark(cell))
+    }
+}
+
+/// What a tile asks for before it can be worked: never anything read already.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Need {
+    /// Cells whose points to read.
+    pub cells: BTreeSet<Cell>,
+    /// Blocks whose marks to read.
+    pub blocks: BTreeSet<Block>,
+    /// Whether to read the site's outline.
+    pub outline: bool,
+    /// Whether to read the site's summary.
+    pub summary: bool,
+}
+
+impl Need {
+    /// Whether it asks for nothing.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.cells.is_empty() && self.blocks.is_empty() && !self.outline && !self.summary
+    }
+}
+
+/// The most blocks a question about where points are reads one by one; over more, it reads the
+/// site's summary first and then only the blocks it lists.
+const WIDE: u64 = 64;
+
+/// Bounds within which every place of a site lies when its outline is not read: past 2^40 grid
+/// steps from the origin either way.
+const PLANE: [i64; 4] = [-(1 << 41), -(1 << 41), 1 << 41, 1 << 41];
 
 /// A tile's corners and edges, and the cell it is cut to.
 struct Cut<'a> {
@@ -129,30 +170,61 @@ struct Cut<'a> {
     near: Vec<[[i64; 3]; 3]>,
 }
 
-/// The tile over `cell` of a site whose outline is `outline` and whose cells are `size` grid
-/// steps across, from the points of the cells `loaded` (a cell loaded with no points holds none),
-/// as the module header says, with the site's contours in the cell by `rule`. `held` is every cell
-/// that holds one of the site's points: any other holds none, and is never asked for.
+/// The tile over `cell` of a site whose cells are `size` grid steps across, from what has been read
+/// so far, `known` (a cell loaded with no points holds none), as the module header says, with the
+/// site's contours in the cell by `rule`; or what to read first.
 ///
 /// # Errors
 /// [`SiteError::NoGround`] for a cell the outline does not reach into; [`SiteError::Malformed`]
 /// for a cell beyond the grid; [`SiteError::TooManyContours`] as [`contours_in`] gives it;
 /// [`SiteError::Triangulation`] for what cannot happen when the records are in step.
 pub fn tile(
-    outline: &[[i64; 3]],
+    known: &Known<'_>,
     size: i64,
     cell: Cell,
-    loaded: &BTreeMap<Cell, Points>,
-    held: &BTreeSet<Cell>,
     rule: &ContourRule,
 ) -> Result<Step, SiteError> {
     let square = cell
         .square(size)
         .ok_or_else(|| SiteError::Malformed("the cell is beyond the grid".to_owned()))?;
+    let mut want = Need::default();
+    let marks = nine_marks(known, cell, &mut want);
+    if !want.is_empty() {
+        return Ok(Step::Need(want));
+    }
+    let own = known.mark(cell).map_or(Class::Outside, |mark| mark.class);
+    if own == Class::Outside {
+        return Err(SiteError::NoGround);
+    }
+    let inside = own == Class::Inside && marks.iter().all(|(_, mark)| mark.class != Class::Edge);
+    let nine: Vec<[i64; 3]>;
+    let outline: &[[i64; 3]] = match known.outline {
+        Some(outline) => outline,
+        None if inside => {
+            nine = around(square, size)?;
+            &nine
+        }
+        None => {
+            want.outline = true;
+            return Ok(Step::Need(want));
+        }
+    };
     if !hull::meets(outline, square, true) {
         return Err(SiteError::NoGround);
     }
-    let mut at: Vec<[i64; 3]> = loaded
+    if known.points.is_empty() {
+        want.cells = marks
+            .iter()
+            .filter(|(_, mark)| mark.held)
+            .map(|(near, _)| *near)
+            .collect();
+        if !want.is_empty() {
+            return Ok(Step::Need(want));
+        }
+        // None of them holds a point: the tile works out which cells to read from none.
+    }
+    let mut at: Vec<[i64; 3]> = known
+        .points
         .values()
         .flat_map(|points| points.points().iter().map(SitePoint::corner))
         .collect();
@@ -164,40 +236,35 @@ pub fn tile(
         .map(|(_, corners, _)| corners.map(point))
         .filter(|t| triangle_meets(*t, square))
         .collect();
-    let mut need = BTreeSet::new();
-    let bounds = outline_box(outline);
+    let whole = known.outline;
+    let bounds = whole.map_or(PLANE, outline_box);
     for t in &near {
-        for wanted in circle_cells(*t, size, outline, bounds, held) {
-            if !loaded.contains_key(&wanted) {
-                need.insert(wanted);
+        match reach(*t, size, whole, bounds) {
+            Some(boxes) => {
+                for wanted in held_in(known, &boxes, size, &mut want) {
+                    if !known.points.contains_key(&wanted) {
+                        want.cells.insert(wanted);
+                    }
+                }
             }
+            None => want.outline = true,
         }
     }
-    let short = unreached(outline, &mesh, &at, square);
+    let short = unreached(whole, &mesh, &at, square);
     if near.is_empty() || !short.is_empty() {
-        let mut more = edge_ends(outline, size, square, loaded, held);
-        if more.is_empty() {
-            let beyond: Vec<[i64; 4]> = short
-                .iter()
-                .filter_map(|[p, q, r]| beyond_box(outline, *r, *p, *q, bounds))
-                .collect();
-            more = cells_in(&beyond, size, held)
-                .into_iter()
-                .filter(|c| !loaded.contains_key(c))
-                .collect();
+        match whole {
+            // Going further needs the site's edge.
+            None => want.outline = true,
+            Some(outline) => further(known, outline, cell, size, &short, &mut want),
         }
-        if more.is_empty() {
-            more = nearest(cell, loaded, held);
-        }
-        need.extend(more);
-        if need.is_empty() {
+        if want.is_empty() {
             return Err(SiteError::Triangulation(
                 "every cell is loaded and the ground still does not reach the cell".to_owned(),
             ));
         }
     }
-    if !need.is_empty() {
-        return Ok(Step::Need(need));
+    if !want.is_empty() {
+        return Ok(Step::Need(want));
     }
     let ground: Vec<Face> = near.iter().map(|t| Face { corners: *t }).collect();
     let contours = contours_in(&ground, outline, rule, square)?;
@@ -208,6 +275,77 @@ pub fn tile(
         near,
     };
     cut.tile(contours).map(Step::Built)
+}
+
+/// The marks of `cell` and the eight round it whose blocks are read; the blocks not read yet go to
+/// `want`.
+fn nine_marks(known: &Known<'_>, cell: Cell, want: &mut Need) -> Vec<(Cell, Mark)> {
+    let mut out = Vec::new();
+    for dj in -1..=1 {
+        for di in -1..=1 {
+            let Some(near) = cell.beside(di, dj) else {
+                continue;
+            };
+            match known.mark(near) {
+                Some(mark) => out.push((near, mark)),
+                None => {
+                    want.blocks.insert(Block::of(near));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Where to look next when the loaded points' ground falls short of the cell (`short` its edges
+/// short of the site's `outline`), into `want`: the cells holding the ends of the outline's edges
+/// meeting the cell, else those under the outline beyond each short edge, else the nearest cells
+/// holding points.
+fn further(
+    known: &Known<'_>,
+    outline: &[[i64; 3]],
+    cell: Cell,
+    size: i64,
+    short: &[[[i64; 2]; 3]],
+    want: &mut Need,
+) {
+    let Some(square) = cell.square(size) else {
+        return;
+    };
+    let mut more = edge_ends(outline, size, square, known.points);
+    if more.is_empty() {
+        let bounds = outline_box(outline);
+        let beyond: Vec<[i64; 4]> = short
+            .iter()
+            .filter_map(|[p, q, r]| beyond_box(outline, *r, *p, *q, bounds))
+            .collect();
+        more = held_in(known, &beyond, size, want)
+            .into_iter()
+            .filter(|c| !known.points.contains_key(c))
+            .collect();
+    }
+    if more.is_empty() && want.blocks.is_empty() && !want.summary {
+        more = nearest(cell, known, want);
+    }
+    want.cells.extend(more);
+}
+
+/// The box of the nine cells round the cell `square` (cells `size` steps across) as an outline,
+/// anticlockwise from its least corner: the site's outline there, for a cell inside it whose eight
+/// neighbours are clear of its edge. Its corners' elevations are never read: they lie a cell from
+/// the cell, where nothing of the tile is.
+fn around(square: [i64; 4], size: i64) -> Result<Vec<[i64; 3]>, SiteError> {
+    let far = || SiteError::Malformed("the cell is beyond the grid".to_owned());
+    let [x0, y0, x1, y1] = square;
+    let (a, b) = (
+        x0.checked_sub(size).ok_or_else(far)?,
+        y0.checked_sub(size).ok_or_else(far)?,
+    );
+    let (c, d) = (
+        x1.checked_add(size).ok_or_else(far)?,
+        y1.checked_add(size).ok_or_else(far)?,
+    );
+    Ok(vec![[a, b, 0], [c, b, 0], [c, d, 0], [a, d, 0]])
 }
 
 /// The outline's box `[x0, y0, x1, y1]`.
@@ -254,44 +392,53 @@ fn segment_meets(p: [i64; 2], q: [i64; 2], square: [i64; 4]) -> bool {
     sides.iter().any(|s| *s >= 0) && sides.iter().any(|s| *s <= 0)
 }
 
-/// The cells of `held` that may hold a point inside or on the circle through the triangle `t`
-/// (anticlockwise): those meeting a box of [`reach`].
-fn circle_cells(
-    t: [[i64; 3]; 3],
-    size: i64,
-    outline: &[[i64; 3]],
-    bounds: [i64; 4],
-    held: &BTreeSet<Cell>,
-) -> BTreeSet<Cell> {
-    let size = size.max(1);
-    cells_in(&reach(t, size, outline, bounds), size, held)
-}
-
-/// The cells of `held` meeting any of the `boxes` (`[x0, y0, x1, y1]`, cells `size` steps
-/// across), found by going through each box's cells or `held`, whichever is fewer.
-fn cells_in(boxes: &[[i64; 4]], size: i64, held: &BTreeSet<Cell>) -> BTreeSet<Cell> {
+/// The cells holding points that meet any of the `boxes` (`[x0, y0, x1, y1]`, cells `size` steps
+/// across), from the blocks read: a box over at most [`WIDE`] blocks goes through each of them, a
+/// wider one through the blocks the site's summary says hold points. What is not read yet goes to
+/// `want`; the cells found are those of the blocks read.
+fn held_in(known: &Known<'_>, boxes: &[[i64; 4]], size: i64, want: &mut Need) -> BTreeSet<Cell> {
     let size = size.max(1);
     let mut out = BTreeSet::new();
     for &[x0, y0, x1, y1] in boxes {
         let (i0, i1) = (x0.div_euclid(size), x1.div_euclid(size));
         let (j0, j1) = (y0.div_euclid(size), y1.div_euclid(size));
-        let within = |c: &&Cell| (i0..=i1).contains(&c.i) && (j0..=j1).contains(&c.j);
-        // Cells within the outline's box: well within u64 for coordinates within 2^40.
+        let (first, last) = (
+            Block::of(Cell { i: i0, j: j0 }),
+            Block::of(Cell { i: i1, j: j1 }),
+        );
+        // Blocks within the grid's reach: well within u64.
         let count = |lo: i64, hi: i64| {
             u64::try_from(hi.saturating_sub(lo)).map_or(0, |n| n.saturating_add(1))
         };
-        let in_box = count(i0, i1).saturating_mul(count(j0, j1));
-        if in_box > u64::try_from(held.len()).unwrap_or(u64::MAX) {
-            out.extend(held.iter().filter(within).copied());
-            continue;
-        }
-        for i in i0..=i1 {
-            for j in j0..=j1 {
-                let cell = Cell { i, j };
-                if held.contains(&cell) {
-                    out.insert(cell);
+        let blocks = count(first.i, last.i).saturating_mul(count(first.j, last.j));
+        let mut take = |block: Block, want: &mut Need| match known.blocks.get(&block) {
+            Some(marks) => out.extend(
+                marks
+                    .held()
+                    .into_iter()
+                    .filter(|c| (i0..=i1).contains(&c.i) && (j0..=j1).contains(&c.j)),
+            ),
+            None => {
+                want.blocks.insert(block);
+            }
+        };
+        if blocks <= WIDE {
+            for i in first.i..=last.i {
+                for j in first.j..=last.j {
+                    take(Block { i, j }, want);
                 }
             }
+            continue;
+        }
+        let Some(held) = known.held else {
+            want.summary = true;
+            continue;
+        };
+        for block in held
+            .iter()
+            .filter(|b| (first.i..=last.i).contains(&b.i) && (first.j..=last.j).contains(&b.j))
+        {
+            take(*block, want);
         }
     }
     out
@@ -310,13 +457,21 @@ fn cells_in(boxes: &[[i64; 4]], size: i64, held: &BTreeSet<Cell>) -> BTreeSet<Ce
 ///   line through `p` and `q` the circle is the cap over `p q`, in [`cap_box`]; on the other side,
 ///   or on the line, a point of the site can only stand in the outline beyond the line
 ///   ([`beyond_box`]) and in the circle's box.
-fn reach(t: [[i64; 3]; 3], size: i64, outline: &[[i64; 3]], bounds: [i64; 4]) -> Vec<[i64; 4]> {
+///
+/// `None` where it needs the site's outline and `outline` is `None` (not read).
+fn reach(
+    t: [[i64; 3]; 3],
+    size: i64,
+    outline: Option<&[[i64; 3]]>,
+    bounds: [i64; 4],
+) -> Option<Vec<[i64; 4]>> {
+    let size = size.max(1);
     let Some(disk) = meet(circle_box(t).unwrap_or(bounds), bounds) else {
-        return Vec::new();
+        return Some(Vec::new());
     };
     let span = |lo: i64, hi: i64| hi.div_euclid(size).saturating_sub(lo.div_euclid(size));
     if span(disk[0], disk[2]) <= 2 && span(disk[1], disk[3]) <= 2 {
-        return vec![disk];
+        return Some(vec![disk]);
     }
     let corners = t.map(plan);
     let wide = (0..3).find(|k| {
@@ -347,8 +502,9 @@ fn reach(t: [[i64; 3]; 3], size: i64, outline: &[[i64; 3]], bounds: [i64; 4]) ->
                 .max()
                 .map_or(i64::MAX, |v| v.saturating_add(longest)),
         ];
-        return meet(disk, grown).into_iter().collect();
+        return Some(meet(disk, grown).into_iter().collect());
     };
+    let outline = outline?;
     let [r, p, q] = turned(corners, k);
     let mut out = Vec::new();
     match cap_box(r, p, q) {
@@ -356,7 +512,7 @@ fn reach(t: [[i64; 3]; 3], size: i64, outline: &[[i64; 3]], bounds: [i64; 4]) ->
         None => out.push(disk),
     }
     out.extend(beyond_box(outline, r, p, q, bounds).and_then(|beyond| meet(beyond, disk)));
-    out
+    Some(out)
 }
 
 /// Where the boxes `a` and `b` meet, `None` where they do not.
@@ -522,17 +678,22 @@ fn circle_box(t: [[i64; 3]; 3]) -> Option<[i64; 4]> {
 }
 
 /// The edges of the loaded points' outline that meet the cell and are not edges of the site's
-/// outline, each `[p, q, r]`: from `p` to `q`, `r` the third corner of the triangle inside it.
-/// With none, the site's ground reaches no further into the cell than theirs.
+/// outline (all of them while the outline is not read: then the cell is clear of its edge), each
+/// `[p, q, r]`: from `p` to `q`, `r` the third corner of the triangle inside it. With none, the
+/// site's ground reaches no further into the cell than theirs.
 fn unreached(
-    outline: &[[i64; 3]],
+    outline: Option<&[[i64; 3]]>,
     mesh: &Mesh,
     at: &[[i64; 3]],
     square: [i64; 4],
 ) -> Vec<[[i64; 2]; 3]> {
-    let site: BTreeSet<([i64; 2], [i64; 2])> = hull::edges(outline)
-        .map(|(_, u, v)| (plan(u), plan(v)))
-        .collect();
+    let site: BTreeSet<([i64; 2], [i64; 2])> = outline
+        .map(|outline| {
+            hull::edges(outline)
+                .map(|(_, u, v)| (plan(u), plan(v)))
+                .collect()
+        })
+        .unwrap_or_default();
     let point = |v: usize| at.get(v).map_or([0, 0], |p| plan(*p));
     let mut out = Vec::new();
     for (_, corners, beside) in mesh.faces() {
@@ -547,16 +708,16 @@ fn unreached(
     out
 }
 
-/// The cells of `held` not loaded yet that hold an end of an edge of the site's outline meeting
-/// the closed `square`. With both ends of such an edge loaded it is an edge of the loaded points'
-/// outline too (every point on the site's outline is one of its corners), so a long edge is
-/// reached in one step, never ring by ring across the site.
+/// The cells not loaded yet that hold an end of an edge of the site's outline meeting the closed
+/// `square`: each end is a point of the site, so its cell holds points. With both ends of such an
+/// edge loaded it is an edge of the loaded points' outline too (every point on the site's outline
+/// is one of its corners), so a long edge is reached in one step, never ring by ring across the
+/// site.
 fn edge_ends(
     outline: &[[i64; 3]],
     size: i64,
     square: [i64; 4],
     loaded: &BTreeMap<Cell, Points>,
-    held: &BTreeSet<Cell>,
 ) -> BTreeSet<Cell> {
     let mut out = BTreeSet::new();
     for (_, u, v) in hull::edges(outline) {
@@ -571,7 +732,7 @@ fn edge_ends(
                 },
                 size,
             );
-            if held.contains(&cell) && !loaded.contains_key(&cell) {
+            if !loaded.contains_key(&cell) {
                 out.insert(cell);
             }
         }
@@ -579,16 +740,67 @@ fn edge_ends(
     out
 }
 
-/// The cells of `held` not loaded yet that are nearest `cell`: all of those on the least ring
+/// The cells holding points not loaded yet that are nearest `cell`: all of those on the least ring
 /// round it (the ring of a cell `di` columns and `dj` rows away being the greater of `|di|` and
-/// `|dj|`).
-fn nearest(cell: Cell, loaded: &BTreeMap<Cell, Points>, held: &BTreeSet<Cell>) -> BTreeSet<Cell> {
-    let ring = |c: &Cell| c.i.abs_diff(cell.i).max(c.j.abs_diff(cell.j));
-    let unloaded = || held.iter().filter(|c| !loaded.contains_key(c));
-    let Some(least) = unloaded().map(ring).min() else {
+/// `|dj|`), found from the blocks the site's summary says hold points, nearest first. What is not
+/// read yet goes to `want`, and then it gives none: the blocks no further than the first block not
+/// read are asked for, so a tile over wide empty ground reaches the nearest points in a step or
+/// two.
+fn nearest(cell: Cell, known: &Known<'_>, want: &mut Need) -> BTreeSet<Cell> {
+    let Some(held) = known.held else {
+        want.summary = true;
         return BTreeSet::new();
     };
-    unloaded().filter(|c| ring(c) == least).copied().collect()
+    let ring = |c: &Cell| c.i.abs_diff(cell.i).max(c.j.abs_diff(cell.j));
+    // The least ring any cell of block `b` is on.
+    let least = |b: &Block| -> u64 {
+        let Some(first) = b.first() else {
+            return u64::MAX;
+        };
+        let gap = |lo: i64, at: i64| {
+            let hi = lo.saturating_add(BLOCK.saturating_sub(1));
+            if at < lo {
+                lo.abs_diff(at)
+            } else if at > hi {
+                at.abs_diff(hi)
+            } else {
+                0
+            }
+        };
+        gap(first.i, cell.i).max(gap(first.j, cell.j))
+    };
+    let mut blocks: Vec<(u64, Block)> = held.iter().map(|b| (least(b), *b)).collect();
+    blocks.sort_unstable();
+    let mut best: Option<u64> = None;
+    let mut stop: Option<u64> = None;
+    let mut out = BTreeSet::new();
+    for (far, block) in blocks {
+        if best.is_some_and(|b| far > b) || stop.is_some_and(|s| far > s) {
+            break;
+        }
+        let Some(marks) = known.blocks.get(&block) else {
+            want.blocks.insert(block);
+            stop.get_or_insert(far);
+            continue;
+        };
+        for c in marks.held() {
+            if known.points.contains_key(&c) {
+                continue;
+            }
+            let r = ring(&c);
+            if best.is_none_or(|b| r < b) {
+                best = Some(r);
+                out.clear();
+            }
+            if best == Some(r) {
+                out.insert(c);
+            }
+        }
+    }
+    if stop.is_some() {
+        return BTreeSet::new();
+    }
+    out
 }
 
 /// What a corner on a cell's side is, in the order one wins over another at one place.
