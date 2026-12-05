@@ -1,6 +1,6 @@
 # CON-A23-F2-P1: The office's own server
 
-**Status, 2026-12-05:** In build (plan job 22.2). The first piece, the accounts the server keeps itself (piece A130), is built; the pieces after it are below. The cloud (note K08) stays the default: this is the same server and page, on the local store ([CON-A23-F2-P1-local-store](CON-A23-F2-P1-local-store.md)), run on one of an office's machines for the browsers on its network, with no internet.
+**Status, 2026-12-05:** In build (plan job 22.2). The first two pieces, the accounts the server keeps itself (piece A130) and the administrator's screens in the page (piece A139), are built; the pieces after them are below. The cloud (note K08) stays the default: this is the same server and page, on the local store ([CON-A23-F2-P1-local-store](CON-A23-F2-P1-local-store.md)), run on one of an office's machines for the browsers on its network, with no internet.
 
 ## The question
 
@@ -9,7 +9,7 @@ An office with no internet can't reach the outside sign-in the cloud uses, so it
 ## The pieces, in order, each whole before the next
 
 1. **Accounts the server keeps** (piece A130): its own sign-in page, passwords, the administrator role, the operator's `account` command.
-2. **The administrator's screens in the page**: accounts, and the hubs, projects and teams the directory's commands already keep.
+2. **The administrator's screens in the page** (piece A139): accounts, and the hubs, projects and teams the directory's commands already keep.
 3. **Backups to a chosen folder**: the running server backs itself up on a timer, keeping the last few (the `backup` command can't open a local store a server holds).
 4. **Found by name**: the server answers to a name on the office's network (multicast name lookup, through a well-used permissive crate).
 5. **One install**: the program, a service that starts it with the computer, its settings, the first administrator and the backup folder.
@@ -31,9 +31,22 @@ An office with no internet can't reach the outside sign-in the cloud uses, so it
 - **The sign-in page is the server's own,** with the design's tokens held in it. It loads nothing (its policy header is `default-src 'none'`), writes back nothing anyone typed, and posts only to its own server.
 - **Administrators manage accounts through `/api/accounts`:** list, add, give someone else a new password, set a role, turn off. Anyone the policy doesn't let edit the directory is refused. An administrator's own password changes as everyone's does, with the current one, so a session taken over can't take the account over. A server signing people in through its provider keeps no passwords: there those routes are refused, and setting a role still works.
 
+## The decisions (piece 2)
+
+- **An administrator's screens are the page's Office tab,** shown only to an administrator (`/api/me` says `administrator`, Cedar's `directory.edit`); the server refuses everyone else whatever they ask. Accounts lists everyone with their role, and on a server that keeps passwords (`/api/me` says `passwords`) adds an account, gives someone else a new password and turns one off; one's own row offers nothing, as one's own password changes under Your account and nobody takes their own role away. Hubs and projects shows every hub, project and team with who is in each, and adds them and their people. Both are dialogs of the page's own (`app/tools/office/`), the markup apart from the clicks so Node tests it with no browser.
+- **The directory's own commands do the work, unchanged,** sent in the administrator's name through the directory's log (`/api/directory`, `server/src/administration.rs`), so who added what is kept forever and existing logs replay as they did. The routes check what the commands leave to their callers: a name that is blank or longer than 200 characters, counted in characters, a team of a project that isn't there, and a person put in a hub or on a team that isn't there (`hub.external` and `team.person` take any ID). A new hub, project or team gets an ID the server makes, as it makes a person's.
+- **Someone is offered where the directory takes them:** a hub offers everyone not in it, as one of its own or external; a project and a team offer the hub's people not on them already, since the directory puts on a project only its hub's people. The first hub a person joins as one of its own people is their home (`hub.user`); joining as an external one (`hub.external`) gives no home, and the page of someone in hubs but with no home opens the first hub they are in. Someone in a hub already, in either place, is refused in words ("That person is already in this hub."): both commands would quietly change their place, and a change of role is not a join. The server's own account is put nowhere: every route that takes a person refuses it in words.
+- **A refusal is shown beside what it is about, in the server's words,** and what was typed stays; done, the field empties and the screen is read again. A change of the directory reads the person's own hubs again too: an administrator who puts herself in her first hub, or on a project of the hub she has open, sees her page open it at once. An open project is left as it is. If the page can't read her hubs again, the screen says so at its top and is read again all the same.
+- **A button waits while its request is out,** so a double click or a second Enter asks once; turning an account off asks first, in its row, since it ends the person's sessions and takes their password. A list keeps a choice only while it still offers it (core's `redraw`), so after someone is added it shows someone it does offer; Add with no one chosen sends nothing and says so.
+- **A person in no hub is told what to do next.** The page no longer asks for a hub it doesn't have: when the person's list of hubs is empty, the project browser says they are in no hub yet and, to an administrator, that she can add a hub and herself to it; to anyone else, that an administrator adds people to hubs. The words name no tool. A new server's first administrator starts so.
+- **Your account takes parts from the tools** (`register.accountParts`): on a server that keeps passwords, the Office tool's change of one's own password, with the current one; the other sessions end, as the route already does.
+- **The browser test runs on the provider's sign-in,** as the whole test does: Ada, an administrator in no hub, uses both screens there. The seed keeps no administrator: after a fresh seed the test's start (`server/scripts/browser-administrator.sh`) makes Ada with the operator's `account add`, as an office install makes its first administrator, with the password setting for that one command and a random password kept nowhere; she signs in through the provider by her address. The screens' password parts are checked in Node (`server/tests/browser/check_office_screens.mjs`) and their routes by the server's tests.
+
 ## What is not done yet
 
-- The page's own screens for the account routes and for changing one's own password: piece 2. Until then, the `account` command and the routes.
+- Taking someone off a hub, project or team, and renaming or removing one: the directory has no command for them yet, and adding one changes nothing that exists.
+- Bridges between hubs (`hub.permit`): not on the screens.
+- The password parts of the screens in a real browser: checked as markup and through the routes, not clicked.
 - https on the office's network, which needs the office's own certificate: until then a password crosses the office's network as the pages do.
 - Two administrators adding the same address at the same moment both pass the check that it is free; the later one then holds the address, and the earlier person can't sign in until given another. The directory's `person.add` keeps its present meaning, since changing it would change how existing logs replay.
 - A password is compared as typed: one typed in another Unicode form of the same letters doesn't match.
