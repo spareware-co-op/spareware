@@ -2,15 +2,17 @@
 //!
 //! A tool of a project's commands is one module of [`crate::cloud`] that implements [`Tool`]: its
 //! name, the commands it runs, the generic commands its guard is asked before, its undo rule, its
-//! warning rules, its schedule fields and the room bounding default of each category of element it
-//! makes (job 6.3b).
+//! warning rules, its schedule fields, the room bounding default of each category of element it
+//! makes (job 6.3b), and the command that deletes each of its records that `element.delete` does
+//! not (job 25.1).
 //! Each tool is named once, in the ordered `tools!` list in `cloud/mod.rs`, which expands to
 //! [`Tools`](crate::cloud::Tools): whether a command is a tool's, whether it is a step of undo,
-//! running it behind the guards of the tools that guard it, every tool's undo rule, and every
-//! tool's warning rules and schedule fields. So the orderer's commands
+//! running it behind the guards of the tools that guard it, every tool's undo rule, every
+//! tool's warning rules and schedule fields, and how a record is deleted. So the orderer's commands
 //! ([`commands`](crate::cloud::commands)), undo ([`undo`](crate::cloud::undo)), the warnings
-//! ([`warnings`](crate::cloud::warnings)) and the schedules
-//! ([`schedules`](crate::cloud::schedules)) name no tool.
+//! ([`warnings`](crate::cloud::warnings)), the schedules
+//! ([`schedules`](crate::cloud::schedules)) and deleting a selection
+//! ([`deleting`](crate::cloud::deleting)) name no tool.
 //!
 //! **Warnings and schedule fields** (note A96, step two). The warnings are worked out from one
 //! model, read once for each check ([`construct_warnings::Model`], by
@@ -48,6 +50,30 @@ use kit_core::Id;
 use kit_ops::Edit;
 use kit_store::{StoreError, Txn};
 use kit_sync::{Context, Outcome};
+use serde_json::{Map, Value};
+
+/// How a record is deleted when `element.delete` does not delete it: by one of its own tool's
+/// commands, with its arguments ([`Tool::deletion`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Deletion {
+    /// The command, one of the tool's own.
+    pub cmd: &'static str,
+    /// Its arguments.
+    pub args: Value,
+}
+
+impl Deletion {
+    /// `cmd`, naming `record` by its ID under `key`: `{"<key>": "<ID>"}`.
+    #[must_use]
+    pub fn by(cmd: &'static str, key: &str, record: &Element) -> Self {
+        let mut args = Map::new();
+        args.insert(key.to_owned(), Value::String(record.id.to_string()));
+        Self {
+            cmd,
+            args: Value::Object(args),
+        }
+    }
+}
 
 /// A tool of the command layer: its commands, its guard of the generic commands, its undo rule.
 ///
@@ -145,6 +171,17 @@ pub trait Tool {
         let _ = (txn, project, document, written, deleted, whole);
         async { Ok(Ok(())) }
     }
+
+    /// How `record` is deleted when it is one of its own that a command of its own deletes and
+    /// `element.delete` does not (its guard refuses that, naming the command): that command and
+    /// its arguments. `None` for every other record. `modify.delete` asks the tools in the list's
+    /// order ([`crate::cloud::deleting`]) and deletes a record no tool answers for with
+    /// `element.delete`, so a new kind is deleted with a selection once its tool answers here.
+    #[must_use]
+    fn deletion(record: &Element) -> Option<Deletion> {
+        let _ = record;
+        None
+    }
 }
 
 /// What the list says of one tool, as data: for the checks on the list, and for what reads the
@@ -237,6 +274,23 @@ macro_rules! tools {
             #[must_use]
             pub fn is_step(cmd: &str) -> bool {
                 Self::LISTED.iter().any(|tool| tool.steps.contains(&cmd))
+            }
+
+            /// How `record` is deleted: the first answer of a tool's
+            /// [`Tool::deletion`](crate::cloud::tool::Tool::deletion), in the list's order;
+            /// `None` when no tool answers, and `element.delete` deletes it.
+            #[must_use]
+            pub fn deletion(
+                record: &::construct_model::element::Element,
+            ) -> Option<$crate::cloud::tool::Deletion> {
+                $(
+                    if let Some(found) =
+                        <$module::$tool as $crate::cloud::tool::Tool>::deletion(record)
+                    {
+                        return Some(found);
+                    }
+                )+
+                None
             }
 
             /// The command a tool's command stands for ([`Tool::translate`]), from the tool whose
