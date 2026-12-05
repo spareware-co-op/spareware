@@ -36,11 +36,17 @@
 //! which every loop cut in it passes; an upright outline that does is cut by the even-odd rule,
 //! as a profile's cells are.
 //!
+//! Each void's prisms are worked out as it is solved, within the same [`Limits`]: a void's corners
+//! count against the result-size limit as a profile's do, and an upright void's cells four each,
+//! as a seated upright profile's boxes do; cutting an upright outline into cells is counted before
+//! it is done (the cell-tests limit), so an outline of thousands of corners is refused at once.
+//! A builder reads the prisms ([`SolvedVoid::upright`]) and works out nothing more.
+//!
 //! Refused, each as an [`EvalError`] at [`super::Place::Void`] unless the sketch names its own place: a
 //! key two voids share, a void that starts and ends at the same height, an outline that is not
-//! one closed loop, and whatever refuses the sketch itself (a missing sketch, a value or formula
-//! refused, a sketch the solver cannot solve at these values, a limit reached). A void's corners
-//! count against the result-size limit as a profile's do.
+//! one closed loop, an outline with no area, an upright void with a sloped edge, and whatever
+//! refuses the sketch itself (a missing sketch, a value or formula refused, a sketch the solver
+//! cannot solve at these values, a limit reached).
 
 use super::build::{cells, square};
 use super::error::{EvalError, Reason};
@@ -72,6 +78,8 @@ pub struct SolvedVoid {
     pub low: Length,
     /// Where it ends: the higher of the two.
     pub high: Length,
+    /// The upright prisms it is cut as, worked out as it was solved, within its limits.
+    prisms: Vec<Prism>,
 }
 
 /// A recipe's voids at one type's values, with what solving them used.
@@ -150,12 +158,19 @@ pub fn voids_within(
         };
         let outline = drawn.outline(&void.profile).map_err(at)?;
         meter.corners(outline.len()).map_err(at)?;
+        let (base, low, high) = (
+            drawn.base(),
+            from_plane(start.min(end))?,
+            from_plane(start.max(end))?,
+        );
+        let prisms = upright(base, &outline, [low, high], &mut meter).map_err(at)?;
         out.push(SolvedVoid {
             key: void.key.clone(),
-            base: drawn.base(),
+            base,
             outline,
-            low: from_plane(start.min(end))?,
-            high: from_plane(start.max(end))?,
+            low,
+            high,
+            prisms,
         });
     }
     Ok(SolvedVoids {
@@ -183,62 +198,69 @@ impl SolvedVoid {
     /// The void as the upright prisms it is cut as, in the family's own frame (this module's
     /// header): one for a void on a level plane; for one on an upright plane, an upright box for
     /// each cell of its outline, in the cells' order, each sharing part of a side with one before
-    /// it.
-    ///
-    /// # Errors
-    ///
-    /// [`Reason::NoArea`] for an outline with no area, [`Reason::VoidNotSquare`] for a void on an
-    /// upright plane with an edge along neither of its sketch's axes, and [`Reason::OutOfRange`]
-    /// beyond the numbers a ring within the engine's range has.
-    pub fn upright(&self) -> Result<Vec<Prism>, Reason> {
-        let ring: Vec<[i64; 2]> = self
-            .outline
-            .iter()
-            .map(|p| [p[0].steps(), p[1].steps()])
-            .collect();
-        let clockwise = match twice_area(&ring).ok_or(Reason::OutOfRange)?.cmp(&0) {
-            Ordering::Equal => return Err(Reason::NoArea),
-            Ordering::Less => true,
-            Ordering::Greater => false,
-        };
-        let side = match self.base {
-            Base::Xy => {
-                let mut plan = self.outline.clone();
-                if clockwise {
-                    plan.reverse();
-                }
-                return Ok(vec![Prism {
-                    plan,
-                    low: self.low,
-                    high: self.high,
-                }]);
-            }
-            Base::Xz => false,
-            Base::Yz => true,
-        };
-        if !square(&ring) {
-            return Err(Reason::VoidNotSquare);
-        }
-        let (w0, w1) = (self.low, self.high);
-        Ok(cells(&[ring.as_slice()])
-            .into_iter()
-            .map(|[u0, u1, v0, v1]| {
-                let (u0, u1) = (Length::from_steps(u0), Length::from_steps(u1));
-                // Anticlockwise from above: the sketch's first coordinate is the family's x on
-                // an xz plane and its y on a yz plane, and the void runs along the other.
-                let plan = if side {
-                    vec![[w0, u0], [w1, u0], [w1, u1], [w0, u1]]
-                } else {
-                    vec![[u0, w0], [u1, w0], [u1, w1], [u0, w1]]
-                };
-                Prism {
-                    plan,
-                    low: Length::from_steps(v0),
-                    high: Length::from_steps(v1),
-                }
-            })
-            .collect())
+    /// it. Worked out, and counted against the limits, when the void was solved.
+    #[must_use]
+    pub fn upright(&self) -> &[Prism] {
+        &self.prisms
     }
+}
+
+/// The upright prisms of a void on a `base` plane with corners `outline` between `heights`
+/// (`[low, high]`), each upright void's cells counted by `meter` ([`SolvedVoid::upright`]).
+///
+/// # Errors
+///
+/// [`Reason::NoArea`] for an outline with no area, [`Reason::VoidNotSquare`] for a void on an
+/// upright plane with an edge along neither of its sketch's axes, [`Reason::OutOfRange`] beyond
+/// the numbers a ring within the engine's range has, and [`Reason::LimitReached`] for cells past
+/// the limits.
+fn upright(
+    base: Base,
+    outline: &[Point2],
+    [low, high]: [Length; 2],
+    meter: &mut Meter,
+) -> Result<Vec<Prism>, Reason> {
+    let ring: Vec<[i64; 2]> = outline
+        .iter()
+        .map(|p| [p[0].steps(), p[1].steps()])
+        .collect();
+    let clockwise = match twice_area(&ring).ok_or(Reason::OutOfRange)?.cmp(&0) {
+        Ordering::Equal => return Err(Reason::NoArea),
+        Ordering::Less => true,
+        Ordering::Greater => false,
+    };
+    let side = match base {
+        Base::Xy => {
+            let mut plan = outline.to_vec();
+            if clockwise {
+                plan.reverse();
+            }
+            return Ok(vec![Prism { plan, low, high }]);
+        }
+        Base::Xz => false,
+        Base::Yz => true,
+    };
+    if !square(&ring) {
+        return Err(Reason::VoidNotSquare);
+    }
+    Ok(cells(&[ring.as_slice()], meter)?
+        .into_iter()
+        .map(|[u0, u1, v0, v1]| {
+            let (u0, u1) = (Length::from_steps(u0), Length::from_steps(u1));
+            // Anticlockwise from above: the sketch's first coordinate is the family's x on an xz
+            // plane and its y on a yz plane, and the void runs along the other.
+            let plan = if side {
+                vec![[low, u0], [high, u0], [high, u1], [low, u1]]
+            } else {
+                vec![[u0, low], [u1, low], [u1, high], [u0, high]]
+            };
+            Prism {
+                plan,
+                low: Length::from_steps(v0),
+                high: Length::from_steps(v1),
+            }
+        })
+        .collect())
 }
 
 impl Prism {

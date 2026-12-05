@@ -343,7 +343,7 @@ fn family_cuts(
                 format!("family {}: void {}: {why}", resolved.recipe.name, void.key),
             )
         };
-        for (n, prism) in void.upright().map_err(refused)?.iter().enumerate() {
+        for (n, prism) in void.upright().iter().enumerate() {
             let put = match &instance.seat {
                 Some(seat) => prism.seated(seat),
                 None => prism.turned(instance.turn),
