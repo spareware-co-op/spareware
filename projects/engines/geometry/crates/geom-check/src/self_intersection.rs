@@ -89,7 +89,7 @@ use geom_num::plane::Plane;
 use geom_num::predicate::orient3d;
 use geom_num::{Coord, Exactness, P3, Sign};
 use geom_op::run::reserve;
-use geom_run::{Exec, Stopped};
+use geom_run::{Exec, Stopped, WorkMeter};
 use geom_topo::BodyKind;
 use geom_topo::Sense;
 use geom_topo::entity::{Edge, Face, Vertex};
@@ -184,7 +184,7 @@ pub(crate) fn check(
 /// Tests each pair of `faces` faces with `pair`, in row order: every pair, or on a body of many
 /// faces, all plain, the pairs whose stored boxes meet ([`near`]). The pairs left out are the ones
 /// [`planar::look`] would find apart first, so nothing they would report is lost, and the faults
-/// come in the same order.
+/// come in the same order. Each pair the tree gives is two of the body's rows, its entries' keys.
 fn walk(
     a: &Arenas,
     reads: &[Read],
@@ -192,7 +192,7 @@ fn walk(
     sink: &mut Sink<'_, '_>,
     pair: &mut impl FnMut(Ix<Face>, Ix<Face>, &mut Sink<'_, '_>) -> Result<(), Stopped>,
 ) -> Result<(), Stopped> {
-    let Some(near) = near(a, reads, faces, sink)? else {
+    let Some(near) = near(a, reads, faces, sink.meter()) else {
         for (i, f) in rows::<Face>(faces).enumerate() {
             for g in rows::<Face>(faces).skip(i).skip(1) {
                 pair(f, g, sink)?;
@@ -200,11 +200,12 @@ fn walk(
         }
         return Ok(());
     };
-    for (f, g) in near {
-        let row = |key: u64| u32::try_from(key).ok().and_then(Ix::new);
-        if let (Some(f), Some(g)) = (row(f), row(g)) {
-            pair(f, g, sink)?;
-        }
+    let row = |key: u64| u32::try_from(key).ok().and_then(Ix::new);
+    for (f, g) in near
+        .into_iter()
+        .filter_map(|(f, g)| Some((row(f)?, row(g)?)))
+    {
+        pair(f, g, sink)?;
     }
     Ok(())
 }
@@ -232,42 +233,38 @@ const PAIR_BYTES: u64 = 16;
 ///
 /// Why the tree. Its pairs are exactly the pairs whose boxes meet, sorted, whatever its shape
 /// (`geom_bvh::query`), so the faults come in the order walking every pair gives. A tree that
-/// cannot be built or walked (the meter stopped it, memory was refused, or, as cannot happen, it
-/// refused its entries, whose keys are distinct rows and whose boxes are a body's) leaves every
-/// pair to be walked, which needs no more memory, and whose first charge stops a stopped meter.
+/// cannot be had (the meter refused the room for its entries, its build or its pairs, memory was
+/// refused, or, as cannot happen, the tree refused its entries, whose keys are distinct rows and
+/// whose boxes are a body's) leaves every pair to be walked, which needs no more memory; a meter
+/// that stopped stays stopped, so the walk's first charge stops the check for the same reason.
 fn near(
     a: &Arenas,
     reads: &[Read],
     faces: u32,
-    sink: &mut Sink<'_, '_>,
-) -> Result<Option<Vec<(u64, u64)>>, Stopped> {
+    meter: &mut WorkMeter<'_>,
+) -> Option<Vec<(u64, u64)>> {
     let count = to_usize(faces);
     if count < TREE_FROM {
-        return Ok(None);
+        return None;
     }
-    let logical = u64::from(faces).saturating_mul(ENTRY_BYTES);
-    sink.meter().reserve(logical)?;
+    meter
+        .reserve(u64::from(faces).saturating_mul(ENTRY_BYTES))
+        .ok()?;
     let mut entries: Vec<Entry<3>> = Vec::new();
-    if entries.try_reserve_exact(count).is_err() {
-        return Err(sink.out_of_memory());
-    }
+    entries.try_reserve_exact(count).ok()?;
     for f in rows::<Face>(faces) {
         let plain = matches!(reads.get(f.to_usize()), Some(Read::Plain(_)));
-        let Some(&bound) = a.faces.bound.get(f).filter(|_| plain) else {
-            return Ok(None);
-        };
+        let bound = a.faces.bound.get(f).filter(|_| plain)?;
         entries.push(Entry {
             key: u64::from(f.row()),
-            bbox: Aabb::from(bound),
+            bbox: Aabb::from(*bound),
         });
     }
-    let tree = BoxTree::build(&entries, &Exec::serial(), sink.meter());
-    let Ok(pairs) = tree.and_then(|tree| tree.pairs(sink.meter())) else {
-        return Ok(None);
-    };
+    let tree = BoxTree::build(&entries, &Exec::serial(), meter).ok()?;
+    let pairs = tree.pairs(meter).ok()?;
     let held = u64::try_from(pairs.len()).unwrap_or(u64::MAX);
-    sink.meter().reserve(held.saturating_mul(PAIR_BYTES))?;
-    Ok(Some(pairs))
+    meter.reserve(held.saturating_mul(PAIR_BYTES)).ok()?;
+    Some(pairs)
 }
 
 /// How many faces' reads ([`Read`]) a check holds on the stack; a body of more reserves a list
