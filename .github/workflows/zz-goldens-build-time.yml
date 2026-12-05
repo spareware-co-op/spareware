@@ -1,0 +1,66 @@
+# Scratch, never merged (#1538): where the build of solidcore's goldens crate's tests spends its
+# minutes on a GitHub runner, at solidcore c92e8770501afe59931f1f23926884b7168b12e8: cargo's
+# timings per unit, with incremental off (as the job builds) and on (the goldens profile's own
+# setting), twice each, and rustc's passes for the goldens crate's test build.
+name: zz goldens build time (scratch)
+on:
+  push:
+    branches: ['scratch/flakes-goldens-build*']
+permissions:
+  contents: read
+env:
+  RUST_TOOLCHAIN: "1.99.0"
+  PIN: c92e8770501afe59931f1f23926884b7168b12e8
+jobs:
+  build:
+    name: build ${{ matrix.v }} ${{ matrix.n }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        v: [off, on]
+        n: [1, 2]
+        include:
+          - v: passes
+            n: 1
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: spareware-co-op/solidcore
+          ref: ${{ env.PIN }}
+          persist-credentials: false
+      - name: Upstream's test files
+        uses: ./.github/actions/upstream
+      - run: echo "RUSTUP_TOOLCHAIN=$RUST_TOOLCHAIN" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - name: The machine
+        run: nproc; grep -m1 'model name' /proc/cpuinfo; free -g | head -2
+      - name: Build the goldens crate's tests, timed
+        env:
+          V: ${{ matrix.v }}
+        run: |
+          if [ "$V" != on ]; then export CARGO_INCREMENTAL=0; fi
+          start=$(date +%s)
+          cargo test --no-run --profile goldens -p goldens --lib --locked --timings
+          echo "BUILD SECONDS $(( $(date +%s) - start ))"
+          python3 - <<'PY'
+          import glob, json, re
+          h = open(glob.glob('target/cargo-timings/cargo-timing.html')[0]).read()
+          m = re.search(r'const UNIT_DATA = (\[.*?\]);', h, re.S)
+          units = json.loads(m.group(1))
+          for u in sorted(units, key=lambda u: -u['duration'])[:12]:
+              print(f"UNIT {u['duration']:7.1f}s from {u['start']:6.1f}s rmeta {u.get('rmeta_time')} {u['name']} {u.get('target', '')} {u.get('mode', '')}")
+          PY
+      - name: rustc's passes for the goldens crate's test build
+        if: matrix.v == 'passes'
+        run: |
+          export CARGO_INCREMENTAL=0
+          touch crates/goldens/src/lib.rs
+          RUSTC_BOOTSTRAP=1 cargo rustc --profile goldens -p goldens --lib --locked -- --test -Ztime-passes 2>&1 \
+            | awk '/^time:/ { t = $2; sub(";", "", t); if (t + 0 >= 3) print }' | cut -c1-160
