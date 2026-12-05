@@ -1386,7 +1386,8 @@ async fn every_site_command_refuses_what_it_cannot_do_by_name() {
 /// The generic commands do not go behind a site: it is made by `site.create` alone, whatever the
 /// kind or recipe `element.create` or `element.set` is sent; none of its records is moved,
 /// changed or deleted by `element.*` or `modify.*`; and it is tied to no level. A level's move
-/// leaves it where it stands.
+/// leaves it where it stands. Other elements are changed as ever, and an element not there is the
+/// element command's to answer unless it is sent a site's recipe.
 #[tokio::test]
 async fn the_generic_commands_do_not_go_behind_a_site() {
     let stack = Stack::with_hill().await;
@@ -1491,6 +1492,16 @@ async fn the_generic_commands_do_not_go_behind_a_site() {
         stack.edit("element.set", turned).await.unwrap_err(),
         by_site_create
     );
+    let renamed = json!({ "element": "S-9", "name": "Box" });
+    stack.edit("element.set", renamed).await.unwrap();
+    let absent = json!({ "element": "S-8", "recipe": recipe_of("S-1") });
+    assert_eq!(
+        stack.edit("element.set", absent).await.unwrap_err(),
+        by_site_create
+    );
+    let absent = json!({ "element": "S-8", "name": "Box" });
+    let answer = stack.edit("element.set", absent).await.unwrap_err();
+    assert_ne!(answer, by_site_create);
     let tied = "Site stands at its points' elevations from the project's zero, so it is tied to \
                 no level.";
     for cmd in ["level.tie", "level.top"] {
