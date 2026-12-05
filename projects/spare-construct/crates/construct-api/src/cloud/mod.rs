@@ -49,6 +49,8 @@
 //! - [`schedules`]: making and changing schedules (a category, fields, filters, sorting), and the
 //!   read of their rows, through the same log.
 //! - [`sheets`]: sheets, the viewports on them and their alignments, through the same log.
+//! - [`survey`]: a survey file or drawing read for the page, and its kept points on the plan
+//!   (read only; the page makes the site with `site.create` and `site.points`).
 //! - [`text`]: text styles, text notes and their leaders, through the same log.
 //! - [`dimensions`]: linear dimensions bound to references, and the listing of a view's dimensions
 //!   with their values worked out, through the same log.
@@ -97,6 +99,7 @@ mod slab_shape;
 pub mod spaces;
 pub mod spots;
 pub mod stairs;
+pub mod survey;
 pub mod text;
 pub mod tool;
 pub mod transaction;

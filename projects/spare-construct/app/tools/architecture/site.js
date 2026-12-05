@@ -32,7 +32,7 @@ import { inBox, pointsIdOf, tileOf } from './site-cells.js';
 // the site's contours there, each at its elevation and marked major or not, and the plan draws
 // those, the site's own edge (not the cell's sides) as the ground's edge and each major contour
 // thicker, with its elevation. A refusal is the server's words, beside the tool or the field that
-// caused it.
+// caused it. Import survey makes a site from a survey file or drawing instead of clicks (below).
 
 const SITE_KIND = 'site';
 const TILE_KIND = 'site.tile';
@@ -56,6 +56,7 @@ TOOLNAME.site = 'site';
 Object.assign(WORDS, {
   'site.create': 'made a site',
   'site.point': 'changed a point of a site',
+  'site.points': 'added points to a site',
   'site.point.delete': 'took a point off a site',
   'site.set': 'changed a site',
   'site.delete': 'deleted a site',
@@ -63,6 +64,7 @@ Object.assign(WORDS, {
 Object.assign(STEP_WORDS, {
   'site.create': 'making a site',
   'site.point': 'a point of a site',
+  'site.points': 'adding points to a site',
   'site.point.delete': 'taking a point off a site',
   'site.set': 'changing a site',
   'site.delete': 'deleting a site',
@@ -250,6 +252,261 @@ document.addEventListener('keydown', (event) => {
   }
 });
 
+// --- Importing a survey: a file read by the server, the groups kept, the site made in parts ---
+// The person picks a survey file (columns of text, LandXML, or a DXF or DWG drawing); the page
+// posts it to the server's survey read (`/survey`, server/src/survey.rs) with the choices made so
+// far, and shows the answer: a text file's first rows to pick the east, north, elevation and code
+// columns from, the unit, every group (a code, a surface, a drawing's layer) with its points and
+// lines to keep or leave, the lines not read and why, and the kept points on the plan as the
+// server placed them through the survey point, drawn small. Each change asks again, so what is
+// shown is always the server's. With no survey point set and nothing in reach, it offers to put
+// the survey point at the survey's middle (`spot.survey`). Make site sends the kept points as
+// `site.create` (the first 50,000, with the tool's settings) and a `site.points` for each 50,000
+// more, one after another, each one undo step; a refusal stops it, in the server's words beside
+// the tool. The page works out nothing.
+
+const IMPORT = { file: null, choices: {}, keep: new Set(), fresh: true, reading: null, error: null, asked: 0, asking: false, sending: null };
+C.siteImport = IMPORT; // the browser test reads this
+/** The largest file the server reads (server/src/survey.rs). */
+const LARGEST_FILE = 256 * 1024 * 1024;
+/** The most points one `site.create` or `site.points` sends (construct-api's MOST_SENT). */
+const MOST_SENT = 50000;
+const UNITS = ['mm', 'cm', 'm', 'km', 'in', 'ft', 'usft'];
+const UNIT_WORDS = { mm: 'millimetres', cm: 'centimetres', m: 'metres', km: 'kilometres', in: 'inches', ft: 'feet', usft: 'US survey feet' };
+const DELIMITERS = ['comma', 'tab', 'semicolon', 'spaces'];
+const megabytes = (bytes) => `${(bytes / 1048576).toFixed(1)} MB`;
+const importOpen = () => IMPORT.file !== null && !$('#dlg').hidden && $('#dlg-b [data-import]') !== null;
+
+/** A file picked: read by the server with no choices yet. */
+CHG.stacksitefile = (input) => {
+  const [file] = input.files;
+  input.value = '';
+  if (!file) return;
+  Object.assign(IMPORT, { file, choices: {}, keep: new Set(), fresh: true, reading: null, error: null, asking: false });
+  if (file.size > LARGEST_FILE) IMPORT.error = `The file is ${megabytes(file.size)}, and the most the server reads is ${megabytes(LARGEST_FILE)}.`;
+  openDlg('Import survey', importBody(), importFoot());
+  drawPreview();
+  if (!IMPORT.error) askSurvey();
+};
+
+/** The server's read of the file with the choices made and the groups kept; only the newest ask's answer is kept. */
+async function askSurvey() {
+  if (!C.model || !IMPORT.file) return;
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(IMPORT.choices)) if (value) query.set(key, value);
+  if (IMPORT.keep.size) query.set('keep', [...IMPORT.keep].sort((a, b) => a - b).join(','));
+  IMPORT.asked += 1;
+  const asked = IMPORT.asked;
+  Object.assign(IMPORT, { asking: true, error: null });
+  drawImport();
+  let reading = null;
+  let error = null;
+  try {
+    reading = await api(`${modelUrl(C.model.id)}/survey?${query}`, { method: 'POST', body: IMPORT.file });
+  } catch (failed) {
+    error = failed.message;
+  }
+  if (asked !== IMPORT.asked) return;
+  // The first listing of a file, or of new choices, with one group keeps it; after that the
+  // person says what is kept.
+  if (reading?.groups.length && IMPORT.fresh) {
+    IMPORT.fresh = false;
+    if (reading.groups.length === 1 && !IMPORT.keep.size) {
+      IMPORT.keep.add(0);
+      IMPORT.reading = reading;
+      askSurvey();
+      return;
+    }
+  }
+  Object.assign(IMPORT, { asking: false, error, reading: reading ?? IMPORT.reading });
+  drawImport();
+}
+
+/** The dialog drawn again from the person's choices and the server's last answer. */
+function drawImport() {
+  if (!importOpen()) return;
+  $('#dlg-b').innerHTML = importBody();
+  $('#dlg-f').innerHTML = importFoot();
+  drawPreview();
+}
+
+/** A pick list of `options` ([value, words]) for the choice `key`. */
+function choiceSelect(key, options, words) {
+  const now = IMPORT.choices[key] ?? '';
+  const list = options.map(([value, label]) => `<option value="${esc(value)}"${value === now ? ' selected' : ''}>${esc(label)}</option>`).join('');
+  return `<select class="inp" data-chg="stacksiteimportchoice" data-key="import:${key}" aria-label="${words}">${list}</select>`;
+}
+
+/** What the server says the file holds, and the choices left to make. */
+function importBody() {
+  const r = IMPORT.reading;
+  let html = `<div data-import><p class="small" data-import-file><b>${esc(IMPORT.file.name)}</b>, ${megabytes(IMPORT.file.size)}</p>`;
+  if (IMPORT.error) html += `<div class="note bad small" role="alert" data-import-words>${esc(IMPORT.error)}</div>`;
+  if (IMPORT.asking) html += '<p class="small faint" data-import-loading>Reading the file…</p>';
+  if (r?.kind === 'landxml') html += '<p class="small" data-import-kind="landxml">A LandXML file: its units are its own.</p>';
+  else {
+    const said = r?.kind === 'drawing' ? (r.drawn_in ? `As the drawing says (${r.drawn_in})` : 'Choose: the drawing does not say') : 'Choose';
+    html += '<table class="props">';
+    html += prow('Unit', choiceSelect('unit', [['', said], ...UNITS.map((u) => [u, UNIT_WORDS[u]])], 'Unit of the file’s lengths'));
+    if (r?.kind !== 'columns') html += prow('Levels written as text', choiceSelect('levels', UNITS.map((u) => [u, UNIT_WORDS[u]]).sort(([a], [b]) => (a === 'm' ? -1 : b === 'm' ? 1 : 0)), 'Unit of levels written as text'));
+    html += '</table>';
+  }
+  if (r?.kind === 'columns') html += columnsHtml(r);
+  if (r?.groups.length) html += groupsHtml(r);
+  if (r?.skipped) html += skippedHtml(r.skipped, r.first_skipped, r.numbering, 'data-import-skipped', 'were not read');
+  if (r?.placed) {
+    const placed = r.placed;
+    html += `<div class="sec"><span class="lbl">On the plan</span></div><p class="small" data-import-placed="${placed.points.length}">${placed.points.length} points placed through the survey point${r.survey_set ? '' : ' (not set: the model’s origin, north and east zero)'}.</p>`;
+    html += '<canvas class="site-preview" width="440" height="260" data-import-preview aria-label="The kept points on the plan"></canvas>';
+    if (placed.skipped) html += skippedHtml(placed.skipped, placed.first_skipped, r.numbering, 'data-import-left', 'were left out');
+  }
+  if (r?.unplaced) html += `<div class="note small" data-import-unplaced>${esc(r.unplaced)}</div>`;
+  if (r?.middle && !r.survey_set && (r.unplaced || !r.placed)) {
+    html += `<div class="pad"><button class="btn sm" data-act="stacksiteimportsurvey" data-key="import-survey">Put the survey point at the survey’s middle: north ${r.middle.north} m, east ${r.middle.east} m</button></div>`;
+    html += problem('import-survey');
+  } else if (r?.unplaced && r.middle) {
+    html += `<p class="small faint" data-import-move>The survey’s middle is north ${r.middle.north} m, east ${r.middle.east} m: move the survey point near it with a spot coordinate’s palette.</p>`;
+  }
+  return `${html}</div>`;
+}
+
+/** A text file's first rows, and the columns to read them by. */
+function columnsHtml(r) {
+  const rows = r.peek.rows;
+  const wide = Math.max(...rows.map((row) => row.length));
+  const numbers = Array.from({ length: wide }, (_, k) => [String(k + 1), `Column ${k + 1}`]);
+  let html = '<div class="sec"><span class="lbl">Columns</span></div><table class="props">';
+  html += prow('Separated by', choiceSelect('delimiter', DELIMITERS.map((d) => [d, d === r.peek.delimiter ? `${d} (found)` : d]).map(([d, w]) => [d === r.peek.delimiter ? '' : d, w]), 'What separates the columns'));
+  html += prow('East', choiceSelect('east', [['', 'Choose'], ...numbers], 'East column'));
+  html += prow('North', choiceSelect('north', [['', 'Choose'], ...numbers], 'North column'));
+  html += prow('Elevation', choiceSelect('elevation', [['', 'Choose'], ...numbers], 'Elevation column'));
+  html += prow('Code', choiceSelect('code', [['', 'None'], ...numbers], 'Code column'));
+  html += '</table><div class="site-peek"><table class="tbl small" data-import-peek>';
+  html += `<tr>${numbers.map(([n]) => `<th>${n}</th>`).join('')}</tr>`;
+  for (const row of rows) html += `<tr>${Array.from({ length: wide }, (_, k) => `<td>${esc(row[k] ?? '')}</td>`).join('')}</tr>`;
+  return `${html}</table></div>`;
+}
+
+/** Every group to keep or leave out, with its points and lines. */
+function groupsHtml(r) {
+  let html = `<div class="sec"><span class="lbl">Groups</span><span class="grow"></span><button class="btn sm" data-act="stacksiteimportall" data-key="import-all">All</button> <button class="btn sm" data-act="stacksiteimportnone" data-key="import-none">None</button></div><div data-import-groups>`;
+  for (const [k, group] of r.groups.entries()) {
+    const lines = group.lines ? `, ${group.lines} line${group.lines === 1 ? '' : 's'}` : '';
+    html += `<label class="chk"><input type="checkbox" data-chg="stacksiteimportkeep" data-a="${k}"${IMPORT.keep.has(k) ? ' checked' : ''}><span>${esc(group.name)} <span class="small faint">${group.points} point${group.points === 1 ? '' : 's'}${lines}</span></span></label>`;
+  }
+  return `${html}</div>`;
+}
+
+/** How many lines (or entities) `count` were skipped, and the first of them with why. */
+function skippedHtml(count, first, numbering, mark, what) {
+  const word = numbering === 'entity' ? 'entit' : 'line';
+  const plural = (n) => (numbering === 'entity' ? `${word}${n === 1 ? 'y' : 'ies'}` : `${word}${n === 1 ? '' : 's'}`);
+  const items = first.map((s) => `<li>${esc(numbering ?? 'line')} ${s.line}: ${esc(s.why)}</li>`).join('');
+  const more = count > first.length ? `<li class="faint">and ${count - first.length} more</li>` : '';
+  return `<details class="small" ${mark}="${count}"><summary>${count} ${plural(count)} ${what}</summary><ul>${items}${more}</ul></details>`;
+}
+
+/** The kept points drawn small, north up, each a dot, darker as it is higher. */
+function drawPreview() {
+  const canvas = $('#dlg-b canvas[data-import-preview]');
+  const points = IMPORT.reading?.placed?.points;
+  if (!canvas || !points?.length) return;
+  let [x0, y0, z0, x1, y1, z1] = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+  for (const [x, y, z] of points) {
+    [x0, y0, z0] = [Math.min(x0, x), Math.min(y0, y), Math.min(z0, z)];
+    [x1, y1, z1] = [Math.max(x1, x), Math.max(y1, y), Math.max(z1, z)];
+  }
+  const g = canvas.getContext('2d');
+  const pad = 6;
+  const fit = Math.min((canvas.width - 2 * pad) / (x1 - x0 || 1), (canvas.height - 2 * pad) / (y1 - y0 || 1));
+  g.clearRect(0, 0, canvas.width, canvas.height);
+  g.fillStyle = getComputedStyle(canvas).color;
+  for (const [x, y, z] of points) {
+    g.globalAlpha = 0.35 + (0.65 * (z - z0)) / (z1 - z0 || 1);
+    g.fillRect(pad + (x - x0) * fit, canvas.height - pad - (y - y0) * fit, 1.5, 1.5);
+  }
+  g.globalAlpha = 1;
+}
+
+/** The dialog's buttons: Make site once the server has placed three points or more. */
+function importFoot() {
+  const placed = IMPORT.reading?.placed?.points.length ?? 0;
+  const parts = Math.ceil(placed / MOST_SENT);
+  const make = placed >= 3 && canEdit() && !IMPORT.asking
+    ? `<button class="btn pri" data-act="stacksiteimportmake" data-key="import-make">Make site${parts > 1 ? ` (${parts} parts)` : ''}</button>`
+    : '';
+  return `<button class="btn" data-act="dgclose">Cancel</button>${make}`;
+}
+
+/** A choice changed: the groups are kept by their place, so another choice leaves them all out. */
+CHG.stacksiteimportchoice = (select) => {
+  const key = select.dataset.key.split(':')[1];
+  IMPORT.choices[key] = select.value;
+  IMPORT.keep.clear();
+  IMPORT.fresh = true;
+  const c = IMPORT.choices;
+  // Columns are read once east, north and elevation are all picked.
+  if (IMPORT.reading?.kind === 'columns' && ['east', 'north', 'elevation'].some((k) => c[k]) && !['east', 'north', 'elevation'].every((k) => c[k])) {
+    IMPORT.reading = { ...IMPORT.reading, groups: [], skipped: 0, first_skipped: [], placed: null, unplaced: null, middle: null };
+    drawImport();
+    return;
+  }
+  askSurvey();
+};
+CHG.stacksiteimportkeep = (box) => {
+  const k = Number(box.dataset.a);
+  if (box.checked) IMPORT.keep.add(k);
+  else IMPORT.keep.delete(k);
+  askSurvey();
+};
+ACT.stacksiteimportall = () => {
+  IMPORT.keep = new Set((IMPORT.reading?.groups ?? []).map((_, k) => k));
+  askSurvey();
+};
+ACT.stacksiteimportnone = () => {
+  IMPORT.keep.clear();
+  askSurvey();
+};
+ACT.stacksiteimportsurvey = () => {
+  const middle = IMPORT.reading?.middle;
+  if (!middle || !canEdit()) return;
+  manage('spot.survey', { at: { x: '0', y: '0' }, north: `${middle.north} m`, east: `${middle.east} m`, angle: '0' }, 'import-survey', () => askSurvey());
+  drawImport();
+};
+
+/** Make site: the kept points as one `site.create` and a `site.points` for each 50,000 more. */
+ACT.stacksiteimportmake = () => {
+  const points = IMPORT.reading?.placed?.points;
+  if (!points || points.length < 3 || !canEdit()) return;
+  const typed = ([x, y, z]) => ({ x: typedSteps(x), y: typedSteps(y), elevation: typedSteps(z) });
+  const parts = [];
+  for (let k = 0; k < points.length; k += MOST_SENT) parts.push(points.slice(k, k + MOST_SENT).map(typed));
+  const site = newId('S');
+  const sending = { site, sent: 0, parts: parts.length };
+  IMPORT.sending = sending;
+  closeDlg();
+  const next = () => {
+    sending.sent += 1;
+    if (sending.sent < parts.length) manage('site.points', { element: site, points: parts[sending.sent] }, 'site-import', next);
+    refreshSide();
+  };
+  manage('site.create', { element: site, name: SITE.name, points: parts[0], cell: SITE.cell, thickness: SITE.thickness, material: SITE.material, interval: SITE.interval, major: count(SITE.major) }, 'site-import', next);
+  refreshSide();
+};
+
+/** The palette's line on a survey being sent, part by part. */
+function sendingHtml() {
+  const sending = IMPORT.sending;
+  if (!sending) return problem('site-import') + problem('import-survey');
+  const stopped = C.problems.has('site-import');
+  const words = stopped
+    ? `Stopped after ${sending.sent} of ${sending.parts} part${sending.parts === 1 ? '' : 's'}:`
+    : sending.sent === sending.parts
+      ? `Made from the survey, in ${sending.parts} part${sending.parts === 1 ? '' : 's'}.`
+      : `Sending part ${sending.sent + 1} of ${sending.parts}…`;
+  return `<p class="pad small" data-site-import-sent="${sending.sent}" data-site-import-parts="${sending.parts}">${words}</p>${problem('site-import')}${problem('import-survey')}`;
+}
+
 /** One row of the palette: a typed field of the tool's or a site's. */
 const field = (label, key, change, value, words, off = '') =>
   prow(label, `<input class="inp" data-chg="${change}" data-key="${key}" value="${esc(value)}" aria-label="${words}"${off}>`);
@@ -269,7 +526,9 @@ function siteToolHtml() {
   html += '</table>';
   html += '<p class="pad small muted">Type the elevation, then click each point. Enter makes the site.</p>';
   if (SITE.picks.length >= 3) html += '<div class="pad"><button class="btn sm" data-act="stacksitemake" data-key="site-make">Make site</button></div>';
-  return html + problem('site-create');
+  html += '<p class="pad small muted">Or make it from a survey: a text file of columns, a LandXML file, or a DXF or DWG drawing.</p>';
+  html += '<div class="pad"><label class="btn sm">Import survey<input type="file" hidden accept=".csv,.txt,.xyz,.pts,.xml,.dxf,.dwg" data-chg="stacksitefile" data-key="site-file" aria-label="Survey file"></label></div>';
+  return html + sendingHtml() + problem('site-create');
 }
 
 const TOOL_KEYS = {
@@ -469,6 +728,8 @@ register.models({
   forget: () => {
     SITE.picks = [];
     SITES.clear();
+    IMPORT.asked += 1;
+    Object.assign(IMPORT, { file: null, choices: {}, keep: new Set(), fresh: true, reading: null, error: null, asking: false, sending: null });
     Object.assign(PANEL, { tile: null, id: null, points: null });
   },
 });

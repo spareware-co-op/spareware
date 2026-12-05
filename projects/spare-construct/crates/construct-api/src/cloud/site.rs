@@ -32,6 +32,7 @@
 //! | --- | --- | --- |
 //! | `site.create` | `element`, `name` (default the ID), `points` (at most [`MOST_SENT`]), and any of `cell` (default 50 m), `thickness` (default 1 m), `material` (default `earth-average`), `interval` (default 1 m), `major` (default 5) | A new site: its record, its outline, its summary, its blocks, its cells' points, its tiles |
 //! | `site.point` | `element`, `x`, `y`, `elevation`, and `from_x` and `from_y` to move a point | A point added at its place, or the point there given that elevation; with `from_*`, the point there moved |
+//! | `site.points` | `element`, `points` (at most [`MOST_SENT`]) | Each point added at its place, or the point there given its elevation: a survey of more than [`MOST_SENT`] points is one `site.create` and a `site.points` for each [`MOST_SENT`] more |
 //! | `site.point.delete` | `element`, `x`, `y` | The point there taken away |
 //! | `site.set` | `element` and any of `name`, `cell`, `thickness`, `material`, `interval`, `major` | Those changed; a new name or cell size rewrites every record of the site |
 //! | `site.delete` | `element` | Every record of the site taken away |
@@ -76,9 +77,10 @@ use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Every command here.
-pub const COMMANDS: [&str; 5] = [
+pub const COMMANDS: [&str; 6] = [
     "site.create",
     "site.point",
+    "site.points",
     "site.point.delete",
     "site.set",
     "site.delete",
@@ -442,6 +444,7 @@ pub async fn apply<T: Txn>(
     match edit.cmd.as_str() {
         "site.create" => create(&mut run, args).await,
         "site.point" | "site.point.delete" => point_change(&mut run, args).await,
+        "site.points" => points_added(&mut run, args).await,
         "site.set" => set(&mut run, args).await,
         "site.delete" => delete(&mut run, args).await,
         other => Ok(Err(format!("Unknown command {other}."))),
@@ -499,21 +502,7 @@ async fn create<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
     let made = (|| {
         let id = need(args.element.clone(), "a site")?;
         let name = args.name.clone().unwrap_or_else(|| id.to_string());
-        let sent = need(args.points.as_ref(), "the site's points")?;
-        if sent.len() > MOST_SENT {
-            return Err(format!(
-                "{name}: one site.create sends at most {MOST_SENT} points, and this one sends {}",
-                sent.len()
-            ));
-        }
-        let mut points = Vec::with_capacity(sent.len());
-        for (n, p) in sent.iter().enumerate() {
-            let what = format!("point {}'s ", n.saturating_add(1));
-            let at = place_of(p.x.as_deref(), p.y.as_deref(), &what)?;
-            let elevation = length(p.elevation.as_deref(), &format!("{what}elevation"))?;
-            points.push(SitePoint { at, elevation });
-        }
-        let points = Points::new(points).map_err(|e| words(&name, &e))?;
+        let points = sent_points(args.points.as_deref(), "site.create", &name)?;
         let plain = Settings {
             cell: DEFAULT_CELL,
             thickness: DEFAULT_THICKNESS,
@@ -1020,6 +1009,49 @@ async fn point_change<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
         Ok(()) => work.finish(run).await,
         Err(refusal) => Ok(Err(refusal)),
     }
+}
+
+/// The points `sent`, as `cmd` sends them (at most [`MOST_SENT`]), each read and all checked
+/// together, a refusal following the site's `name`.
+fn sent_points(sent: Option<&[PointArgs]>, cmd: &str, name: &str) -> Result<Points, String> {
+    let sent = need(sent, "the site's points")?;
+    if sent.len() > MOST_SENT {
+        return Err(format!(
+            "{name}: one {cmd} sends at most {MOST_SENT} points, and this one sends {}",
+            sent.len()
+        ));
+    }
+    let mut points = Vec::with_capacity(sent.len());
+    for (n, p) in sent.iter().enumerate() {
+        let what = format!("point {}'s ", n.saturating_add(1));
+        let at = place_of(p.x.as_deref(), p.y.as_deref(), &what)?;
+        let elevation = length(p.elevation.as_deref(), &format!("{what}elevation"))?;
+        points.push(SitePoint { at, elevation });
+    }
+    Points::new(points).map_err(|e| words(name, &e))
+}
+
+/// `site.points`: each point sent put at its place, in place of any point there, as `site.point`
+/// puts one, and the site's records written once for all of them.
+async fn points_added<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
+    let found = match run.site(args.element.clone()).await? {
+        Ok(found) => found,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    let mut work = Work::of(found);
+    let points = match sent_points(args.points.as_deref(), "site.points", &work.name) {
+        Ok(points) if points.is_empty() => {
+            return Ok(Err(format!("{}: site.points sends no point", work.name)));
+        }
+        Ok(points) => points,
+        Err(refusal) => return Ok(Err(refusal)),
+    };
+    for p in points.points() {
+        if let Err(refusal) = work.put(run, *p).await? {
+            return Ok(Err(refusal));
+        }
+    }
+    work.finish(run).await
 }
 
 /// The cells of the site `found` holding points, read from the blocks its summary lists.

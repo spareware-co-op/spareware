@@ -573,6 +573,56 @@ async fn a_point_command_writes_only_what_it_changes() {
     assert_eq!(stored(&stack).await, original);
 }
 
+/// `site.points` puts every point it sends as `site.point` puts one, in one entry writing each
+/// record once. On the big grid: a point inside the cell from 50 m, 50 m, one given another
+/// elevation in the cell from 150 m, 150 m, and one beyond the outline at 250 m, 100 m write the
+/// two cells' points and what the point beyond writes alone; the records are those of the site
+/// of every point, and the same as three `site.point` commands leave.
+#[tokio::test]
+async fn site_points_puts_each_point_and_writes_each_record_once() {
+    let stack = Stack::with_big().await;
+    let sent = json!({ "element": "S-1", "points": [
+        pt("60 m", "60 m", "500"), pt("155 m", "155 m", "900"), pt("250 m", "100 m", "300")] });
+    let seq = stack.edit("site.points", sent).await.unwrap();
+    assert_eq!(
+        stack.changed(seq).await,
+        [
+            "S-1.o",
+            "S-1.s",
+            "S-1.p.1_1",
+            "S-1.p.3_3",
+            "S-1.p.5_2",
+            "S-1.b.0_0",
+            "S-1.b.1_0",
+            "S-1.t.4_0",
+            "S-1.t.4_1",
+            "S-1.t.4_2",
+            "S-1.t.4_3",
+        ]
+    );
+    let mut points: Vec<SitePoint> = big_points()
+        .into_iter()
+        .filter(|p| p.at != held(155_000, 155_000, 0).at)
+        .collect();
+    points.extend([
+        held(60_000, 60_000, 500),
+        held(155_000, 155_000, 900),
+        held(250_000, 100_000, 300),
+    ]);
+    let all = stored(&stack).await;
+    assert_eq!(all, by_id(expected("Site", defaults(), points)));
+    let one_at_a_time = Stack::with_big().await;
+    for (x, y, elevation) in [
+        ("60 m", "60 m", "500"),
+        ("155 m", "155 m", "900"),
+        ("250 m", "100 m", "300"),
+    ] {
+        let one = json!({ "element": "S-1", "x": x, "y": y, "elevation": elevation });
+        one_at_a_time.edit("site.point", one).await.unwrap();
+    }
+    assert_eq!(stored(&one_at_a_time).await, all);
+}
+
 /// Taking away or lowering the highest point, or the lowest, finds the new one from every cell: a
 /// 10 m square at 0 (one corner 100 mm up) with a point 500 mm down and one 2 m up inside it.
 #[tokio::test]
@@ -773,7 +823,7 @@ async fn every_site_command_refuses_what_it_cannot_do_by_name() {
         ),
         (
             "site.create",
-            lot(Value::Array(too_many)),
+            lot(Value::Array(too_many.clone())),
             format!(
                 "Lot: one site.create sends at most {MOST_SENT} points, and this one sends {}",
                 MOST_SENT + 1
@@ -987,6 +1037,81 @@ async fn every_site_command_refuses_what_it_cannot_do_by_name() {
         (
             "site.point",
             json!({ "element": "S-4", "x": "1", "y": "1", "elevation": "0" }),
+            "Full: the cell from x 0 mm, y 0 mm would hold more than 10000 points: make the site \
+             with smaller cells"
+                .to_owned(),
+        ),
+        // site.points
+        (
+            "site.points",
+            json!({ "points": hill() }),
+            "This command needs a site.".to_owned(),
+        ),
+        (
+            "site.points",
+            json!({ "element": "NOPE", "points": hill() }),
+            "There is no element NOPE.".to_owned(),
+        ),
+        (
+            "site.points",
+            json!({ "element": "L-g", "points": hill() }),
+            "Ground is not a site.".to_owned(),
+        ),
+        (
+            "site.points",
+            json!({ "element": "S-1.p.0_0", "points": hill() }),
+            "S-1.p.0_0 is part of the site S-1: send the site's own ID.".to_owned(),
+        ),
+        (
+            "site.points",
+            json!({ "element": "S-1" }),
+            "This command needs the site's points.".to_owned(),
+        ),
+        (
+            "site.points",
+            json!({ "element": "S-1", "points": [] }),
+            "Site: site.points sends no point".to_owned(),
+        ),
+        (
+            "site.points",
+            json!({ "element": "S-1", "points": [pt("1 m", "1 m", "0"), { "x": "2 m", "y": "1 m" }] }),
+            "This command needs point 2's elevation.".to_owned(),
+        ),
+        (
+            "site.points",
+            json!({ "element": "S-1", "points": [pt("1 m", "1 m", "deep")] }),
+            format!("Its point 1's elevation: {}.", typed("deep")),
+        ),
+        (
+            "site.points",
+            json!({ "element": "S-1", "points": [pt("1 m", "1 m", "0"), pt("1000", "1000", "5")] }),
+            "Site: two points stand at x 1000 mm, y 1000 mm".to_owned(),
+        ),
+        (
+            "site.points",
+            json!({ "element": "S-1", "points": too_many }),
+            format!(
+                "Site: one site.points sends at most {MOST_SENT} points, and this one sends {}",
+                MOST_SENT + 1
+            ),
+        ),
+        // The second point refused, so the first is not kept either.
+        (
+            "site.points",
+            json!({ "element": "S-1", "points": [pt("1 m", "1 m", "0"), pt("200000000", "0", "0")] }),
+            "Site: the point at x 200000000 mm, y 0 mm is too far from the origin".to_owned(),
+        ),
+        (
+            "site.points",
+            json!({ "element": "S-1", "points": [pt("1 m", "1 m", "0"), pt("2 m", "1 m", "1100 m")] }),
+            format!(
+                "Site: that interval draws 1101 contours over the site's rise, and the most is \
+                 {MOST_CONTOURS}: choose a wider interval"
+            ),
+        ),
+        (
+            "site.points",
+            json!({ "element": "S-4", "points": [pt("1", "1", "0")] }),
             "Full: the cell from x 0 mm, y 0 mm would hold more than 10000 points: make the site \
              with smaller cells"
                 .to_owned(),
@@ -1280,7 +1405,8 @@ async fn undone_and_redone(stack: &Stack, cmd: &str, args: Value) {
 }
 
 /// Every command, in an order that gives each something to work on: the hill made, a point added
-/// on its edge, moved inside it and taken away, its settings and name changed, a point 120 m off
+/// on its edge, moved inside it and taken away, three points sent together (one new inside it, one
+/// lowering its top, one beyond its edge), its settings and name changed, a point 120 m off
 /// adding tiles, its cells made 20 m (every record made again), and the site taken away.
 fn every_command() -> Vec<(&'static str, Value)> {
     vec![
@@ -1300,6 +1426,11 @@ fn every_command() -> Vec<(&'static str, Value)> {
         (
             "site.point.delete",
             json!({ "element": "S-1", "x": "5 m", "y": "1 m" }),
+        ),
+        (
+            "site.points",
+            json!({ "element": "S-1", "points": [at(1000, 1000, 250), at(3000, 3000, 2500),
+                    at(9000, 3000, 100)] }),
         ),
         (
             "site.set",
