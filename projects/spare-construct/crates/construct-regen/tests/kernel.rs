@@ -1475,6 +1475,93 @@ fn a_beam_is_one_solid_with_its_faces_named() {
     assert_eq!(plane("top"), ([1, 0, 0], 6000 * 6400));
 }
 
+/// Both builders read a beam only from a beam's recipe of the version they know (job 18.1): one of
+/// another version, or another operation's of the same version, is `NotABeam`. A beam whose farthest
+/// corner is on the kernel's last grid step (2^40 - 1 steps from the origin) is read; one a step
+/// past it, on either side of the origin, is `TooBig`.
+#[test]
+fn a_beam_is_read_only_from_its_own_recipe_and_within_the_kernels_grid() {
+    use construct_regen::beam_plan::BeamPlan;
+    let code = |recipe: &construct_model::geometry::Recipe| {
+        BeamPlan::of(recipe).map(|_| ()).unwrap_err().code
+    };
+    let six_metres = || {
+        kernel_suite::beam_of(
+            [0, 0, 0],
+            [6000, 0, 0],
+            &kernel_suite::beam_rectangle(300, 600),
+        )
+    };
+    assert!(BeamPlan::of(&six_metres()).is_ok());
+    let mut later = six_metres();
+    later.op_version = 2;
+    assert_eq!(code(&later), "NotABeam");
+    let mut other = six_metres();
+    other.op = "column".to_owned();
+    assert_eq!(code(&other), "NotABeam");
+
+    let last: i64 = (1 << 40) - 1;
+    let run = 6000 * 6400;
+    let along = |x0: i64| {
+        let mut beam = six_metres();
+        beam.args.insert(
+            "line".to_owned(),
+            serde_json::json!([[x0, 0, 0], [x0 + run, 0, 0]]),
+        );
+        beam
+    };
+    let (lo, hi) = BeamPlan::of(&along(last - run)).unwrap().extent();
+    assert_eq!((lo[0], hi[0]), (last - run, last));
+    assert_eq!(code(&along(last - run + 1)), "TooBig");
+    let (lo, _) = BeamPlan::of(&along(-last)).unwrap().extent();
+    assert_eq!(lo[0], -last);
+    assert_eq!(code(&along(-last - 1)), "TooBig");
+}
+
+/// Nothing is hosted on a beam (job 18.1): built with a door on it, it is refused as `NotAHost`.
+#[test]
+fn a_beam_hosts_nothing() {
+    let k = construct_regen::kernel::Kernel::new(Pieces).unwrap();
+    let beam = kernel_suite::beam_of(
+        [0, 0, 0],
+        [6000, 0, 0],
+        &kernel_suite::beam_rectangle(300, 600),
+    );
+    assert!(k.build_hosting(&beam, &[]).is_ok());
+    let door = kernel_suite::door();
+    let on = [construct_model::geometry::Hosted {
+        key: "D-1",
+        recipe: &door,
+        at: construct_model::element::Placement {
+            x: 1000,
+            y: 0,
+            z: 0,
+        },
+    }];
+    assert_eq!(k.build_hosting(&beam, &on).unwrap_err().code, "NotAHost");
+}
+
+/// The stand-in says a beam was rounded only when it was (job 18.1): along x, 300 by 600 mm in
+/// whole millimetres, its deviation is 0; at 45 degrees in plan its corners stand 106.07 mm either
+/// side of the line along each axis, each the nearest millimetre, and its deviation is 1 mm.
+#[test]
+fn the_stand_in_says_a_beam_was_rounded_only_when_it_was() {
+    use construct_model::geometry::Geometry;
+    let section = kernel_suite::beam_rectangle(300, 600);
+    let deviation = |end: [i64; 3]| {
+        let built = construct_regen::geometry()
+            .build(&kernel_suite::beam_of([0, 0, 0], end, &section))
+            .unwrap();
+        built
+            .displays
+            .iter()
+            .map(|d| d.deviation)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(deviation([6000, 0, 0]), [0, 0]);
+    assert_eq!(deviation([3000, 3000, 0]), [1, 1]);
+}
+
 /// What one built shape is, for a pin: its body's content id, its bounds, its names and every
 /// display.
 fn shape_of(built: &construct_model::geometry::Built) -> serde_json::Value {

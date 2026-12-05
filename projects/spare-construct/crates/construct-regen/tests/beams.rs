@@ -703,7 +703,8 @@ async fn the_read_only_rows_are_the_cut_beams() {
 
 /// The recipe a page is handed for a beam read on its own is the one the regenerator builds: its
 /// line cut back at the columns, 200 to 5800 mm along x (in steps), its base on L-1; a column's
-/// recipe is handed back as it is, with no line.
+/// recipe is handed back as it is, with no line, and so is a beam's once its line is worked out.
+/// The beam's own recipe reads its type and the parameter table; the finished one reads neither.
 #[tokio::test]
 async fn a_beam_read_on_its_own_is_finished_as_it_is_built() {
     let stack = Stack::new().await;
@@ -727,6 +728,13 @@ async fn a_beam_read_on_its_own_is_finished_as_it_is_built() {
         (line.start, line.end),
         ([200 * 6400, 0, 0], [5800 * 6400, 0, 0])
     );
+    let again = beams::finished_at(&mut snapshot, &p, &d, &record, done.clone(), At::Now)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(again, done);
+    assert!(construct_regen::parameters::reads_records(&record.recipe));
+    assert!(!construct_regen::parameters::reads_records(&done));
     let own = post.recipe.clone();
     let kept = beams::finished_at(&mut snapshot, &p, &d, &post, own.clone(), At::Now)
         .await
