@@ -14795,7 +14795,9 @@ await owType('outline-u::3', '-12.5');
 const owTyped = owEll.map(([u, v], i) => (i === 3 || i === 4 ? [-12.5, v] : [u, v]));
 await owUntilDrawn(anna, '', (drawn) => drawn.rows[3][0] === '-12.5 mm', "the fourth corner's row shows the server's reading of what she typed");
 await owType('outline-u::4', '-12.5 mm');
-const owExact = await owUntilDrawn(anna, '', (drawn) => drawn.rows[4][0] === '-12.5 mm', "the fifth corner's row shows what she typed");
+// The field holds what she typed at once; the draft takes it when the server has read it, and the
+// sheet shows it there.
+const owExact = await owUntilDrawn(anna, '', (drawn) => drawn.rows[4][0] === '-12.5 mm' && drawn.handles[4][0] === -12.5, "the fifth corner's row shows what she typed, and the sheet draws it there");
 check(owSame(owExact.rows, owRows(owTyped)) && owExact.path === owPath(owTyped), 'she types two corners 12.5 mm from the middle: their rows and the sheet show them there');
 await owType('outline-u::1', '0.03 m');
 await owUntilDrawn(anna, '', (drawn) => drawn.rows[1][0] === '30 mm', "the second corner's row shows 0.03 m as the server spells it");
@@ -14933,9 +14935,9 @@ pass('As it is listed asks first, and Lose it draws it again as the server holds
 
 // Two corners typed 12.7 mm and 25.4 mm across, and one added between them: on the grid, exactly.
 await owType(`outline-u:${owId}:0`, '12.7 mm');
-await owUntilDrawn(anna, owId, (drawn) => drawn.rows[0][0] === '12.7 mm', 'the first corner is 12.7 mm across');
+await owUntilDrawn(anna, owId, (drawn) => drawn.rows[0][0] === '12.7 mm' && drawn.handles[0][0] === 12.7, 'the first corner is 12.7 mm across, on the sheet too');
 await owType(`outline-u:${owId}:1`, '25.4 mm');
-await owUntilDrawn(anna, owId, (drawn) => drawn.rows[1][0] === '25.4 mm', 'the second corner is 25.4 mm across');
+await owUntilDrawn(anna, owId, (drawn) => drawn.rows[1][0] === '25.4 mm' && drawn.handles[1][0] === 25.4, 'the second corner is 25.4 mm across, on the sheet too');
 await owKey(anna, `outline-pick:${owId}:0`).click();
 await owKey(anna, `outline-add:${owId}`).click();
 const owAdded = await owUntilDrawn(anna, owId, (drawn) => drawn.rows.length === 6, 'a corner is added');
