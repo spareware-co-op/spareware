@@ -118,3 +118,25 @@ fn points_have_no_perpendicular() {
         common::NO_SNAPS
     );
 }
+
+#[test]
+fn a_circle_away_from_the_origin_has_its_points_in_line_with_its_centre() {
+    let (c, r) = (
+        [3000.0 * MM as f64, -2000.0 * MM as f64],
+        1000.0 * MM as f64,
+    );
+    let items = vec![circle(Of::Element, mm(3000, -2000), 1000 * MM)];
+    let from = [5000.0 * MM as f64, 1000.0 * MM as f64];
+    let (wx, wy) = (from[0] - c[0], from[1] - c[1]);
+    let size = wx.hypot(wy);
+    for side in [1.0, -1.0] {
+        let truth = [c[0] + side * r * wx / size, c[1] + side * r * wy / size];
+        let pointer = st(truth[0].round() as i64, truth[1].round() as i64);
+        let snaps = perpendicular(items.clone(), pointer, 4, mm(5000, 1000));
+        assert_eq!(snaps.len(), 1, "{side}");
+        assert!(
+            rounds_to(common::xy(snaps[0].point), truth),
+            "{side}: {snaps:?}"
+        );
+    }
+}

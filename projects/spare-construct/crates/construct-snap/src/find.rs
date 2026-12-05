@@ -242,3 +242,25 @@ impl Scene {
         Ok(self.find(ask)?.into_iter().next())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::within_box;
+
+    #[test]
+    fn a_box_is_within_reach_up_to_the_reach_on_each_side_and_no_further() {
+        let bounds = [10, 20, 30, 40];
+        assert!(within_box(Some(&bounds), [20, 30], 0));
+        for (inside, outside) in [
+            ([7, 30], [6, 30]),
+            ([33, 30], [34, 30]),
+            ([20, 17], [20, 16]),
+            ([20, 43], [20, 44]),
+        ] {
+            assert!(within_box(Some(&bounds), inside, 3), "{inside:?}");
+            assert!(!within_box(Some(&bounds), outside, 3), "{outside:?}");
+        }
+        // A curve with no box (a tracking line's) is never near by its box.
+        assert!(!within_box(None, [20, 30], 3));
+    }
+}

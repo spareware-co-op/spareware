@@ -208,3 +208,103 @@ fn the_increments_are_chosen_and_applied() {
     let bad = read(&increment_json(r#"{"pointer": [0, 0]}"#));
     assert_eq!(bad["failed"]["code"], json!("BadQuestion"));
 }
+
+#[test]
+fn every_kind_s_glyph_is_drawn_as_designed_within_its_box() {
+    let kinds = read(&kinds_json());
+    let glyphs: Vec<(&str, Value)> = kinds["kinds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|k| (k["id"].as_str().unwrap(), k["glyph"].clone()))
+        .collect();
+    let ring = |x: i64, y: i64, r: i64| json!({ "ring": { "centre": [x, y], "radius": r } });
+    let want = vec![
+        (
+            "end",
+            json!([{ "loop": [[-6, -6], [6, -6], [6, 6], [-6, 6]] }]),
+        ),
+        ("middle", json!([{ "loop": [[-7, -5], [7, -5], [0, 7]] }])),
+        (
+            "centre",
+            json!([ring(0, 0, 7), { "line": [[-2, 0], [2, 0]] }, { "line": [[0, -2], [0, 2]] }]),
+        ),
+        (
+            "quadrant",
+            json!([{ "loop": [[0, -8], [8, 0], [0, 8], [-8, 0]] }]),
+        ),
+        (
+            "intersection",
+            json!([{ "line": [[-7, -7], [7, 7]] }, { "line": [[-7, 7], [7, -7]] }]),
+        ),
+        (
+            "perpendicular",
+            json!([
+                { "line": [[-7, -6], [7, -6]] },
+                { "line": [[0, -6], [0, 7]] },
+                { "line": [[0, -2], [4, -2], [4, -6]] }
+            ]),
+        ),
+        (
+            "tangent",
+            json!([ring(0, -2, 5), { "line": [[-8, 3], [8, 3]] }]),
+        ),
+        (
+            "point",
+            json!([{ "line": [[-5, -5], [5, 5]] }, { "line": [[-5, 5], [5, -5]] }, ring(0, 0, 7)]),
+        ),
+        (
+            "tracking",
+            json!([{ "line": [[-7, 0], [7, 0]] }, { "line": [[0, -7], [0, 7]] }]),
+        ),
+        (
+            "nearest",
+            json!([{ "loop": [[-7, 7], [7, 7], [-7, -7], [7, -7]] }]),
+        ),
+        (
+            "grid",
+            json!([ring(0, 4, 4), { "line": [[0, 0], [0, -8]] }]),
+        ),
+        (
+            "level",
+            json!([{ "line": [[-8, 0], [8, 0]] }, { "loop": [[-3, 0], [3, 0], [0, 5]] }]),
+        ),
+        (
+            "reference-plane",
+            json!([
+                { "line": [[-8, -8], [-3, -3]] },
+                { "line": [[-1, -1], [1, 1]] },
+                { "line": [[3, 3], [8, 8]] }
+            ]),
+        ),
+    ];
+    assert_eq!(glyphs, want);
+    // Every stroke within the box from -8 to 8: a line of two points or more, a loop of three.
+    for (id, glyph) in &glyphs {
+        for stroke in glyph.as_array().unwrap() {
+            let inside = |v: &Value| (-8..=8).contains(&v.as_i64().unwrap());
+            if let Some(ring) = stroke.get("ring") {
+                let r = ring["radius"].as_i64().unwrap();
+                for c in ring["centre"].as_array().unwrap() {
+                    let c = c.as_i64().unwrap();
+                    assert!(r > 0 && c - r >= -8 && c + r <= 8, "{id}");
+                }
+                continue;
+            }
+            let (points, least) = match (stroke.get("line"), stroke.get("loop")) {
+                (Some(line), None) => (line, 2),
+                (None, Some(outline)) => (outline, 3),
+                _ => panic!("{id}: {stroke}"),
+            };
+            let points = points.as_array().unwrap();
+            assert!(points.len() >= least, "{id}");
+            assert!(
+                points
+                    .iter()
+                    .flat_map(|p| p.as_array().unwrap())
+                    .all(inside),
+                "{id}"
+            );
+        }
+    }
+}

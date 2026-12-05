@@ -66,7 +66,8 @@ impl Default for Increments {
 /// of a turn, so the directions it gives are the same all the way round.
 fn usable_angle(angle: Angle) -> bool {
     let units = angle.units();
-    units > 0 && units <= trig::HALF_TURN && trig::FULL_TURN.checked_rem(units) == Some(0)
+    // Zero has no remainder (`checked_rem` gives none), so it is refused with the parts of a turn.
+    units.is_positive() && units <= trig::HALF_TURN && trig::FULL_TURN.checked_rem(units) == Some(0)
 }
 
 /// Whether `length` is a usable length increment: above zero and not past the kernel's limit.

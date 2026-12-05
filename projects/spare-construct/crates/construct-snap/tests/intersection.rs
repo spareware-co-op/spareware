@@ -289,3 +289,48 @@ fn generated_crossings_are_the_nearest_steps_to_the_true_ones() {
     }
     assert!(checked > 200, "only {checked} crossings were checked");
 }
+
+#[test]
+fn generated_circles_cross_at_the_nearest_steps_to_the_true_points() {
+    let mut g = Lcg(11);
+    let span = 40_000_000; // about 6 m
+    let mut checked = 0;
+    for _ in 0..600 {
+        let c1 = [g.next(2 * span) - span, g.next(2 * span) - span];
+        let c2 = [g.next(2 * span) - span, g.next(2 * span) - span];
+        let (r1, r2) = (1 + g.next(span), 1 + g.next(span));
+        if c1 == c2 {
+            continue;
+        }
+        let items = vec![
+            circle(Of::Element, st(c1[0], c1[1]), r1),
+            circle(Of::Element, st(c2[0], c2[1]), r2),
+        ];
+        let [x1, y1] = c1.map(|v| v as f64);
+        let [x2, y2] = c2.map(|v| v as f64);
+        let (r1, r2) = (r1 as f64, r2 as f64);
+        let (ex, ey) = (x2 - x1, y2 - y1);
+        let l = ex * ex + ey * ey;
+        let k = r1 * r1 - r2 * r2 + l;
+        let disc = 4.0 * r1 * r1 * l - k * k;
+        // Well clear of touching, where floats are good.
+        if disc <= 1e-6 * k * k {
+            continue;
+        }
+        let root = disc.sqrt();
+        for side in [-1.0, 1.0] {
+            let truth = [
+                x1 + (ex * k - side * ey * root) / (2.0 * l),
+                y1 + (ey * k + side * ex * root) / (2.0 * l),
+            ];
+            let pointer = st(truth[0].round() as i64, truth[1].round() as i64);
+            let got = crossings(items.clone(), pointer, 4);
+            assert!(
+                got.iter().any(|&g| rounds_to(g, truth)),
+                "{truth:?} not among {got:?} for {c1:?} {r1} {c2:?} {r2}"
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > 150, "only {checked} crossings were checked");
+}

@@ -196,11 +196,11 @@ fn on_arc(centre: P, start: P, end: P, q: &Exact) -> bool {
         cross(&u, &w).cmp(&BigInt::ZERO),
         dot(&u, &w).cmp(&BigInt::ZERO),
     );
-    if q_half == end_half {
+    match q_half.cmp(&end_half) {
+        Ordering::Less => true,
+        Ordering::Greater => false,
         // (q - c) x w = wy x - wx y + (wx cy - wy cx), not below zero.
-        q.sign_of(wy, &-wx, &(wx * &cy - wy * &cx)) != Ordering::Less
-    } else {
-        q_half < end_half
+        Ordering::Equal => q.sign_of(wy, &-wx, &(wx * &cy - wy * &cx)) != Ordering::Less,
     }
 }
 

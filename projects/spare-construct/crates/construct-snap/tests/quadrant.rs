@@ -75,3 +75,49 @@ fn segments_have_no_quadrants() {
         common::NO_SNAPS
     );
 }
+
+/// The point at `deg` degrees on the circle of radius `r` about `centre`, to the nearest step.
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+fn around(centre: [i64; 2], r: i64, deg: f64) -> construct_grids::Point {
+    let t = deg.to_radians();
+    st(
+        centre[0] + (r as f64 * t.cos()).round() as i64,
+        centre[1] + (r as f64 * t.sin()).round() as i64,
+    )
+}
+
+#[test]
+fn an_arc_away_from_the_origin_keeps_the_quadrants_between_its_ends() {
+    let r = 1000 * MM;
+    for centre in [
+        [5000 * MM, 3000 * MM],
+        [-7000 * MM, -2000 * MM],
+        [3000 * MM, -9000 * MM],
+    ] {
+        let [x, y] = centre;
+        let middle = st(x, y);
+        let quadrants = |from: f64, to: f64| {
+            let items = vec![arc(
+                Of::Element,
+                middle,
+                r,
+                around(centre, r, from),
+                around(centre, r, to),
+            )];
+            points(&find(items, &common::ask(middle, r + MM, &["quadrant"])))
+        };
+        assert_eq!(quadrants(30.0, 120.0), vec![[x, y + r]], "{centre:?}");
+        assert_eq!(
+            quadrants(120.0, 30.0),
+            vec![[x - r, y], [x, y - r], [x + r, y]],
+            "{centre:?}"
+        );
+        assert_eq!(quadrants(300.0, 30.0), vec![[x + r, y]], "{centre:?}");
+        assert_eq!(quadrants(200.0, 280.0), vec![[x, y - r]], "{centre:?}");
+        assert_eq!(
+            quadrants(100.0, 170.0),
+            common::NO_POINTS.to_vec(),
+            "{centre:?}"
+        );
+    }
+}

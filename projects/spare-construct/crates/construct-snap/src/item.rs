@@ -6,7 +6,7 @@ use crate::exact::big;
 use crate::geom::{Curve, P};
 use construct_grids::{LIMIT, Point};
 use construct_params::Length;
-use num_bigint::BigInt;
+use num_bigint::{BigInt, Sign};
 use serde::{Deserialize, Serialize};
 
 /// How far an arc's start or end may be from its circle: the model's tolerance, 0.01 mm (main's
@@ -136,7 +136,7 @@ fn one_direction(centre: P, start: P, end: P) -> bool {
     let (wx, wy) = (ex - &cx, ey - &cy);
     let cross = &ux * &wy - &uy * &wx;
     let dot = ux * wx + uy * wy;
-    cross == BigInt::ZERO && dot > BigInt::ZERO
+    cross == BigInt::ZERO && dot.sign() == Sign::Plus
 }
 
 impl Item {

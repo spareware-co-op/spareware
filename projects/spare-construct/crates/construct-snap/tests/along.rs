@@ -140,3 +140,24 @@ fn a_grid_arc_and_a_level_far_away_are_left_out() {
     let v = (0.5f64).sqrt() * r as f64;
     assert!(rounds_to(xy(snaps[0].point), [v, v]));
 }
+
+#[test]
+fn nearest_on_a_circle_away_from_the_origin_is_towards_the_pointer() {
+    let (c, r) = ([-4000.0 * MM as f64, 2500.0 * MM as f64], 700.0 * MM as f64);
+    let items = vec![circle(Of::Element, mm(-4000, 2500), 700 * MM)];
+    for pointer in [mm(-3000, 3000), mm(-4200, 1700), mm(-4000, 2600)] {
+        let [px, py] = xy(pointer).map(|v| v as f64);
+        let (wx, wy) = (px - c[0], py - c[1]);
+        let size = wx.hypot(wy);
+        let truth = [c[0] + r * wx / size, c[1] + r * wy / size];
+        let snaps = find(
+            items.clone(),
+            &common::ask(pointer, 1000 * MM, &["nearest"]),
+        );
+        assert_eq!(snaps.len(), 1, "{pointer:?}");
+        assert!(
+            rounds_to(xy(snaps[0].point), truth),
+            "{pointer:?}: {snaps:?}"
+        );
+    }
+}

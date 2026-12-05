@@ -208,3 +208,42 @@ fn every_refusal_has_a_code_and_words() {
         ]
     );
 }
+
+#[test]
+fn an_arc_away_from_the_origin_needs_its_ends_in_two_directions() {
+    let c = [1000, -700];
+    let at = |dx: i64, dy: i64| st(c[0] + dx, c[1] + dy);
+    let centre = st(c[0], c[1]);
+    // Opposite directions, the nearer end within the tolerance of a tiny circle: a half circle.
+    assert!(arc(centre, 10, at(10, 0), at(-5, 0)).is_ok());
+    assert!(arc(centre, 10, at(0, 10), at(0, -5)).is_ok());
+    // One direction, at two distances: refused.
+    assert_eq!(
+        arc(centre, 10, at(6, 8), at(3, 4)),
+        Err(SnapError::EmptyArc)
+    );
+    assert_eq!(
+        arc(centre, 10, at(-6, 8), at(-3, 4)),
+        Err(SnapError::EmptyArc)
+    );
+    let big = st(3000 * MM, -2000 * MM);
+    let (x, y) = (3000 * MM, -2000 * MM);
+    assert_eq!(
+        arc(
+            big,
+            500 * MM,
+            st(x + 300 * MM, y + 400 * MM),
+            st(x + 300 * MM - 24, y + 400 * MM - 32)
+        ),
+        Err(SnapError::EmptyArc)
+    );
+    assert!(
+        arc(
+            big,
+            500 * MM,
+            st(x + 300 * MM, y + 400 * MM),
+            st(x + 400 * MM, y + 300 * MM)
+        )
+        .is_ok()
+    );
+}

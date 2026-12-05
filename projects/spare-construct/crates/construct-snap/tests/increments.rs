@@ -260,3 +260,28 @@ fn a_step_chooses_its_increments_by_zoom_and_distance() {
         Err(SnapError::NoReach)
     );
 }
+
+#[test]
+fn a_step_measures_the_distance_from_the_point_drawn_from_wherever_it_is() {
+    let ladders = Increments::default();
+    let from = mm(2000, -1500);
+    // 300 mm away (180 across, 240 up): 5 degrees; 600 mm away: 1 degree.
+    let near = ladders.step(Some(from), mm(2180, -1260), len(MM)).unwrap();
+    assert_eq!(near.angle, deg(5));
+    // Its direction, 53.13 degrees, goes to 55.
+    let t = 55f64.to_radians();
+    let truth = [
+        2000.0 * MM as f64 + 300.0 * MM as f64 * t.cos(),
+        -1500.0 * MM as f64 + 300.0 * MM as f64 * t.sin(),
+    ];
+    assert!(rounds_to(xy(near.point.unwrap()), truth), "{near:?}");
+    let far = ladders.step(Some(from), mm(2360, -1020), len(MM)).unwrap();
+    assert_eq!(far.angle, deg(1));
+    let p = far.point.unwrap();
+    let t = 53f64.to_radians();
+    let truth = [
+        2000.0 * MM as f64 + 600.0 * MM as f64 * t.cos(),
+        -1500.0 * MM as f64 + 600.0 * MM as f64 * t.sin(),
+    ];
+    assert!(rounds_to(xy(p), truth), "{p:?}");
+}

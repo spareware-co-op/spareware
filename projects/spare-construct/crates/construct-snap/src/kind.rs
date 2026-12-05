@@ -158,3 +158,77 @@ impl Found {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(
+        clippy::unwrap_used,
+        reason = "test code; the rules are for the crate's own code"
+    )]
+
+    use super::{Curve, Item, Look};
+    use crate::item::{Of, Shape};
+    use construct_grids::Point;
+    use construct_params::Length;
+
+    fn segment(from: [i64; 2], to: [i64; 2]) -> Item {
+        let at = |[x, y]: [i64; 2]| Point::new(Length::from_steps(x), Length::from_steps(y));
+        Item::new(
+            Of::Element,
+            Shape::Segment {
+                from: at(from),
+                to: at(to),
+            },
+        )
+        .unwrap()
+    }
+
+    /// The pairs of items `near` whose boxes meet each other and the box within `reach` of
+    /// `pointer`, by their places.
+    fn pairs(items: &[Item], near: &[usize], pointer: [i64; 2], reach: i64) -> Vec<(usize, usize)> {
+        let bounds: Vec<Option<[i64; 4]>> = items.iter().map(|i| i.curve().bounds()).collect();
+        let tracks: [Curve; 0] = [];
+        let look = Look {
+            items,
+            bounds: &bounds,
+            near,
+            pointer,
+            reach,
+            from: None,
+            tracks: &tracks,
+        };
+        look.pairs()
+            .into_iter()
+            .map(|((i, _), (j, _))| (i, j))
+            .collect()
+    }
+
+    #[test]
+    fn a_pair_is_two_near_items_whose_boxes_meet_within_reach() {
+        // A wall along x, one along y crossing it at (50, 0) and reaching the third, along x above.
+        let items = [
+            segment([0, 0], [100, 0]),
+            segment([50, -50], [50, 100]),
+            segment([0, 80], [100, 80]),
+        ];
+        let all = [0, 1, 2];
+        assert_eq!(pairs(&items, &all, [50, 0], 5), vec![(0, 1)]);
+        // Only the items near are paired.
+        assert_eq!(
+            pairs(&items, &[0, 2], [50, 0], 5),
+            Vec::<(usize, usize)>::new()
+        );
+        // The boxes meet, but not within reach of the pointer, along x or along y.
+        assert_eq!(
+            pairs(&items, &all, [90, 0], 5),
+            Vec::<(usize, usize)>::new()
+        );
+        assert_eq!(
+            pairs(&items, &all, [50, 40], 5),
+            Vec::<(usize, usize)>::new()
+        );
+        // The upright wall reaches the high one's box only where the reach takes in both.
+        assert_eq!(pairs(&items, &all, [50, 60], 30), vec![(1, 2)]);
+        assert_eq!(pairs(&items, &all, [50, 25], 30), vec![(0, 1)]);
+    }
+}

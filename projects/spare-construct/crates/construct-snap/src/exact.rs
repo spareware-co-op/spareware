@@ -80,9 +80,7 @@ pub(crate) fn floor(a: &BigInt, b: &BigInt, d: &BigInt, c: &BigInt) -> Option<Bi
     if c.sign() != Sign::Plus || d.sign() == Sign::Minus {
         return None;
     }
-    if *b == BigInt::ZERO || *d == BigInt::ZERO {
-        return Some(a.div_floor(c));
-    }
+    // With `b` or `d` zero, `s` is zero and the number is the rational `a / c`.
     let square = b * b * d;
     let s = BigInt::from(square.magnitude().sqrt());
     let negative = b.sign() == Sign::Minus;
@@ -210,6 +208,12 @@ mod tests {
         assert_eq!(sign(&b(-5), &b(7), &b(0)), Ordering::Less);
         assert_eq!(sign(&b(5), &b(0), &b(3)), Ordering::Greater);
         assert_eq!(sign(&b(0), &b(0), &b(3)), Ordering::Equal);
+        // A root of zero leaves the plain term: zero is zero whatever b is.
+        assert_eq!(sign(&b(0), &b(5), &b(0)), Ordering::Equal);
+        assert_eq!(sign(&b(0), &b(-5), &b(0)), Ordering::Equal);
+        // Same signs whose sizes are equal: 2 + sqrt(4) and -2 - sqrt(4).
+        assert_eq!(sign(&b(2), &b(1), &b(4)), Ordering::Greater);
+        assert_eq!(sign(&b(-2), &b(-1), &b(4)), Ordering::Less);
     }
 
     #[test]

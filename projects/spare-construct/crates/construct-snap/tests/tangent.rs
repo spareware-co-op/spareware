@@ -99,3 +99,26 @@ fn nothing_without_a_last_point_and_nothing_on_a_segment() {
         common::NO_SNAPS
     );
 }
+
+#[test]
+fn tangents_to_a_circle_away_from_the_origin_touch_it_where_floats_say() {
+    let (c, r) = (
+        [3000.0 * MM as f64, -2000.0 * MM as f64],
+        1000.0 * MM as f64,
+    );
+    let items = vec![circle(Of::Element, mm(3000, -2000), 1000 * MM)];
+    let from = [6000.0 * MM as f64, 2000.0 * MM as f64];
+    let (wx, wy) = (from[0] - c[0], from[1] - c[1]);
+    let q = wx * wx + wy * wy;
+    let t = (q - r * r).sqrt();
+    for side in [1.0, -1.0] {
+        let truth = [
+            c[0] + (r * r * wx - side * r * t * wy) / q,
+            c[1] + (r * r * wy + side * r * t * wx) / q,
+        ];
+        let pointer = st(truth[0].round() as i64, truth[1].round() as i64);
+        let snaps = tangent(items.clone(), pointer, 4, mm(6000, 2000));
+        assert_eq!(snaps.len(), 1, "{side}");
+        assert!(rounds_to(xy(snaps[0].point), truth), "{side}: {snaps:?}");
+    }
+}
