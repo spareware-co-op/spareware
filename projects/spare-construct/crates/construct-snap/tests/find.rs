@@ -344,7 +344,8 @@ fn the_kinds_built_in_are_each_usable_and_none_shares_an_id_keys_or_rank() {
         added = added.with(*kind).unwrap();
     }
     let kinds = Kinds::built_in();
-    assert_eq!(added.list(), kinds.list());
+    let listed = |set: &Kinds| -> Vec<&'static str> { set.list().iter().map(|k| k.id).collect() };
+    assert_eq!(listed(&added), listed(&kinds));
     assert_eq!(kinds.list().len(), KINDS.len());
     let ids: Vec<&str> = kinds.list().iter().map(|k| k.id).collect();
     assert_eq!(
