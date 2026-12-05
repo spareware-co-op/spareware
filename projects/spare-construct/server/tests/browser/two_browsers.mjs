@@ -13941,12 +13941,12 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
 }
 
 console.log('\n   Profiles, made and changed in a dialog');
-// Covers: app/tools/project/profiles.js server/src/profiles.rs crates/construct-profiles/
-//   crates/construct-api/src/cloud/profiles.rs crates/construct-curtain/
+// Covers: app/tools/project/profiles.js app/tools/project/profile-outline.js server/src/profiles.rs
+//   crates/construct-profiles/ crates/construct-api/src/cloud/profiles.rs crates/construct-curtain/
 //   crates/construct-api/src/cloud/curtains.rs crates/construct-regen/src/curtain_corners.rs
 // The model's profiles, in a dialog. The server lists the kinds of profile, each with its sizes,
-// and Anna's Manage, Profiles dialog offers a new profile of each kind whose sizes are lengths,
-// with a field for each size the server names. A tee whose flange is as deep as the tee is refused
+// and Anna's Manage, Profiles dialog offers a new profile of each kind the server lists, with a
+// field for each size the server names that is a length. A tee whose flange is as deep as the tee is refused
 // in the server's words under the form and nothing is made; with its depth put right the tee is
 // made, the server lists it, and both dialogs show it with a drawing of the outline the server
 // gave, what it is and its sizes. Anna makes a curtain wall type whose mullions are made from the
@@ -13994,7 +13994,7 @@ check(
     pfSame(pfBefore.kinds.find((k) => k.shape === 'own')?.sizes, [{ name: 'outline', holds: 'corners' }]),
   "the server lists the eleven kinds of profile, each with its sizes: a tee's width, depth, flange and web are lengths, a person's own outline is corners",
 );
-const pfTyped = pfBefore.kinds.filter((k) => k.sizes.every((s) => s.holds === 'length')).map((k) => k.shape);
+const pfKinds = pfBefore.kinds.map((k) => k.shape);
 
 // The dialog's form offers those kinds, and a field for each size of the one chosen.
 const pfOpenDialog = async (page) => {
@@ -14009,8 +14009,8 @@ if (pfBefore.profiles.length === 0) {
 }
 const pfOffered = await anna.locator(`${manager} [data-key="new-profile-kind"] option`).evaluateAll((options) => options.map((o) => o.value));
 check(
-  pfSame(pfOffered, pfTyped) && pfOffered.length === 10 && !pfOffered.includes('own'),
-  "its form offers the server's ten kinds whose sizes are lengths, in the server's order",
+  pfSame(pfOffered, pfKinds) && pfOffered.length === 11 && pfOffered.includes('own'),
+  "its form offers the server's eleven kinds, in the server's order, a person's own outline among them (it is drawn on a sheet)",
 );
 await pfField('new-profile-kind').selectOption('tee');
 await anna.waitForSelector(`${manager} [data-key="new-profile-size:web"]`);
@@ -14171,6 +14171,256 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   const mismatched = await page.evaluate(() => window.spare.mismatches);
   if (mismatched.length) console.log(`      bodies that differ on ${name}'s page: ${JSON.stringify(mismatched).slice(0, 2000)}`);
   check(mismatched.length === 0, `every body ${name}'s page built, after the profiles, matches the server's`);
+}
+console.log("\n   A person's own outline, drawn in the Profiles dialog");
+// Covers: app/tools/project/profile-outline.js app/tools/project/profiles.js server/src/profiles.rs
+//   crates/construct-profiles/ crates/construct-api/src/cloud/profiles.rs crates/construct-curtain/
+//   crates/construct-api/src/cloud/curtains.rs
+// A person's own outline, drawn on the sheet in the Profiles dialog. The New profile form now
+// offers every kind the server lists, the person's own outline among them, and choosing it shows
+// an empty sheet. Anna clicks six corners of an ell on it: each lands on a whole millimetre and
+// has its row of two fields, and the sheet draws the outline closed. She types one corner's place
+// exactly, names the profile and makes it: the server lists it with her six corners as typed and
+// its box, and both dialogs draw it on its own sheet. She drags a corner and sets the outline;
+// takes a corner out and sets it again; the server holds each. An outline of two corners is
+// refused in the server's words in the profile's own part, and As it is listed draws it again as
+// the server holds it; so does a corner added and not sent. A curtain wall whose mullions are
+// made from the outline is built by both pages as the server builds it. Only Anna changes
+// anything here.
+const owHome = async (page) => {
+  await page.click('#b-disc');
+  await page.click('#disc-menu [data-a="architecture"]');
+  await page.waitForSelector('#pv-canvas svg');
+};
+await owHome(anna);
+await owHome(ben);
+const owLevel = { level: 'OW-L', name: 'Outline deck', elevation: '100000 mm' };
+await anna.evaluate((args) => window.spare.edit('level.create', args), owLevel);
+await until(() => asAnna('levels'), (all) => all.some((l) => l.id === owLevel.level), 'the outline deck level is made');
+const owCloseDialog = async (page) => {
+  await page.locator('#dlg .dlg-f [data-act="dgclose"]').click();
+  await page.waitForSelector('#dlg', { state: 'hidden' });
+};
+const owShowLevel = async (page) => {
+  await page.locator('#ribbon [role="tab"]', { hasText: 'Manage' }).click();
+  await page.locator('#ribbon [data-act="stacklevels"]').click();
+  await page.locator(`${manager} [data-key="level-show:${owLevel.level}"]`).click();
+  await owCloseDialog(page);
+  await page.waitForFunction((name) => document.getElementById('h-view').textContent === `${name} plan`, owLevel.name);
+  await page.waitForFunction((want) => window.spare.level === want && window.spare.pending.length === 0, owLevel.level);
+  await page.waitForSelector('#pv-canvas svg');
+};
+await owShowLevel(anna);
+await owShowLevel(ben);
+
+const owSame = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const owListing = () => asAnna('profiles');
+const owBefore = await owListing();
+const owOpenDialog = async (page) => {
+  await page.locator('#ribbon [role="tab"]', { hasText: 'Manage' }).click();
+  await page.locator('#ribbon [data-act="stackprofiles"]').click();
+  await page.waitForSelector(`${manager} [data-key="new-profile-kind"]`);
+};
+await owOpenDialog(anna);
+const owOffered = await anna.locator(`${manager} [data-key="new-profile-kind"] option`).evaluateAll((options) => options.map((o) => o.value));
+check(
+  owSame(owOffered, owBefore.kinds.map((k) => k.shape)) && owOffered.includes('own'),
+  "the New profile form offers every kind the server lists, a person's own outline among them",
+);
+
+// What a dialog shows of the outline drafted under `key` ('' is the new profile form's).
+const owSheet = (key) => `${manager} svg[data-outline-sheet="${key}"]`;
+const owDrawn = (page, key) =>
+  page.evaluate(
+    ([sheet, key]) => {
+      const svg = document.querySelector(sheet);
+      const root = document.querySelector(`#stack-manage [data-outline="${key}"]`);
+      if (!svg || !root) return null;
+      return {
+        sheet: Number(svg.dataset.sheet),
+        view: svg.getAttribute('viewBox'),
+        handles: [...svg.querySelectorAll('[data-outline-corner]')].map((c) => [Number(c.getAttribute('cx')), Number(c.getAttribute('cy'))]),
+        path: svg.querySelector('[data-outline-path]')?.getAttribute('d') ?? null,
+        rows: [...root.querySelectorAll('[data-outline-row]')].map((row) => [...row.querySelectorAll('input')].map((input) => input.value)),
+      };
+    },
+    [owSheet(key), key],
+  );
+// The place on the screen of a point of the sheet, in millimetres from its middle.
+const owAt = async (page, key, [u, v]) => {
+  await page.locator(owSheet(key)).scrollIntoViewIfNeeded();
+  const found = await boxOf(page.locator(owSheet(key)), 'the sheet');
+  const sheet = Number(await page.locator(owSheet(key)).getAttribute('data-sheet'));
+  return [found.x + (u / sheet + 0.5) * found.width, found.y + (0.5 - v / sheet) * found.height];
+};
+const owRows = (corners) => corners.map(([u, v]) => [`${u} mm`, `${v} mm`]);
+const owPath = (corners) => `M${corners.map(([u, v]) => `${u} ${-v}`).join('L')}Z`;
+const owUntilDrawn = async (page, key, ok, label) => {
+  for (let tries = 0; tries < 300; tries += 1) {
+    const drawn = await owDrawn(page, key);
+    if (drawn && ok(drawn)) return drawn;
+    await page.waitForTimeout(100);
+  }
+  throw new Error(`FAILED: ${label}`);
+};
+
+// Her own outline chosen: an empty sheet, 100 mm across.
+await anna.locator(`${manager} [data-key="new-profile-kind"]`).selectOption('own');
+await anna.waitForSelector(owSheet(''));
+const owEmpty = await owDrawn(anna, '');
+check(
+  owEmpty.sheet === 100 && owEmpty.view === '-50 -50 100 100' && owEmpty.handles.length === 0 && owEmpty.rows.length === 0 && owEmpty.path === null,
+  'choosing it shows an empty sheet 100 mm across, with no corner yet',
+);
+
+// Six corners of an ell, clicked in turn.
+const owEll = [[-30, -30], [30, -30], [30, -10], [-10, -10], [-10, 30], [-30, 30]];
+for (const [index, corner] of owEll.entries()) {
+  const [x, y] = await owAt(anna, '', corner);
+  await anna.mouse.click(x, y);
+  await owUntilDrawn(anna, '', (drawn) => drawn.rows.length === index + 1, `the sheet has ${index + 1} corners after as many clicks`);
+}
+const owClicked = await owDrawn(anna, '');
+check(
+  owSame(owClicked.rows, owRows(owEll)) && owSame(owClicked.handles, owEll.map(([u, v]) => [u, -v])) && owClicked.path === owPath(owEll),
+  'Anna clicks six corners of an ell: each lands on a whole millimetre, has its row of two fields, and the sheet draws the outline closed',
+);
+
+// One corner's place, typed exactly.
+await anna.locator(`${manager} [data-key="outline-u::3"]`).fill('-12.5');
+await anna.locator(`${manager} [data-key="outline-u::3"]`).press('Enter');
+const owTyped = owEll.map(([u, v], i) => (i === 3 || i === 4 ? [-12.5, v] : [u, v]));
+await owUntilDrawn(anna, '', (drawn) => drawn.rows[3][0] === '-12.5 mm', "the fourth corner's row shows what she typed, in millimetres");
+await anna.locator(`${manager} [data-key="outline-u::4"]`).fill('-12.5 mm');
+await anna.locator(`${manager} [data-key="outline-u::4"]`).press('Enter');
+const owExact = await owUntilDrawn(anna, '', (drawn) => drawn.rows[4][0] === '-12.5 mm', "the fifth corner's row shows what she typed");
+check(owSame(owExact.rows, owRows(owTyped)) && owExact.path === owPath(owTyped), 'she types two corners 12.5 mm from the middle: their rows and the sheet show them there');
+await anna.locator(`${manager} [data-key="outline-u::4"]`).fill('a long way');
+await anna.locator(`${manager} [data-key="outline-u::4"]`).press('Enter');
+await owUntilDrawn(anna, '', (drawn) => drawn.rows[4][0] === '-12.5 mm', 'words that are no place in millimetres leave the corner where it was');
+pass('words that are no place in millimetres leave the corner where it was');
+
+// Named and made: the server lists it with her corners, and both dialogs draw it on its sheet.
+await anna.locator(`${manager} [data-key="new-profile-name"]`).fill('Deck ell');
+await anna.locator(`${manager} [data-key="new-profile-make"]`).click();
+const owOf = (listing) => listing.profiles.find((p) => p.name === 'Deck ell');
+const owMade = owOf(await until(owListing, (listing) => owOf(listing), 'the server lists the ell'));
+check(
+  owMade.shape.shape === 'own' && owSame(owMade.shape.outline, owRows(owTyped)) && owMade.width === '60 mm' && owMade.depth === '60 mm' && owMade.outline[0].length === 6,
+  'she names it and makes it: the server lists it with her six corners as typed, 60 mm by 60 mm',
+);
+const owId = owMade.id;
+await owOpenDialog(ben);
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  await page.waitForSelector(owSheet(owId));
+  const drawn = await owDrawn(page, owId);
+  check(owSame(drawn.rows, owRows(owTyped)) && drawn.path === owPath(owTyped) && drawn.sheet === 100, `${name}'s dialog draws the ell on its own sheet, 100 mm across, with a row for each corner`);
+}
+const owNew = await owDrawn(anna, '');
+check(owNew.rows.length === 0 && (await anna.locator(`${manager} [data-key="new-profile-name"]`).inputValue()) === '', "Anna's form is empty again, its sheet too");
+check(await anna.locator(`${manager} [data-key="outline-set:${owId}"]`).isDisabled(), 'Set outline waits until the outline differs from what is listed');
+
+// A corner dragged, then the outline set.
+const owFrom = await owAt(anna, owId, [30, -10]);
+const owTo = await owAt(anna, owId, [30, -20]);
+await anna.mouse.move(owFrom[0], owFrom[1]);
+await anna.mouse.down();
+await anna.mouse.move((owFrom[0] + owTo[0]) / 2, (owFrom[1] + owTo[1]) / 2, { steps: 4 });
+await anna.mouse.move(owTo[0], owTo[1], { steps: 4 });
+await anna.mouse.up();
+const owDragged = owTyped.map(([u, v], i) => (i === 2 ? [30, -20] : [u, v]));
+await owUntilDrawn(anna, owId, (drawn) => owSame(drawn.rows, owRows(owDragged)), 'the third corner is where she dragged it');
+check((await owListing()).profiles.find((p) => p.id === owId).shape.outline[2][1] === '-10 mm', 'Anna drags the third corner 10 mm down: its row follows, and nothing is sent yet');
+await anna.locator(`${manager} [data-key="outline-set:${owId}"]`).click();
+await until(owListing, (listing) => owSame(listing.profiles.find((p) => p.id === owId).shape.outline, owRows(owDragged)), 'the server holds the dragged outline');
+await owUntilDrawn(ben, owId, (drawn) => owSame(drawn.rows, owRows(owDragged)) && drawn.path === owPath(owDragged), "Ben's sheet shows the dragged outline");
+pass("Set outline sends it: the server holds the corner where she dragged it, and Ben's sheet shows it");
+
+// A corner taken out, then the outline set.
+await anna.waitForFunction((set) => document.querySelector(set)?.disabled === true && window.spare.pending.length === 0, `${manager} [data-key="outline-set:${owId}"]`);
+await anna.locator(`${manager} [data-key="outline-remove:${owId}:3"]`).click();
+const owFive = owDragged.filter((_, i) => i !== 3);
+await owUntilDrawn(anna, owId, (drawn) => owSame(drawn.rows, owRows(owFive)), 'the sheet has five corners');
+await anna.locator(`${manager} [data-key="outline-set:${owId}"]`).click();
+const owHeld = (await until(owListing, (listing) => listing.profiles.find((p) => p.id === owId).shape.outline.length === 5, 'the server holds five corners')).profiles.find((p) => p.id === owId);
+check(owHeld.outline[0].length === 5 && owHeld.width === '60 mm' && owHeld.depth === '60 mm', 'she takes the fourth corner out and sets the outline: the server holds its five corners');
+const owKept = owHeld.shape.outline;
+await owUntilDrawn(ben, owId, (drawn) => owSame(drawn.rows, owKept), "Ben's sheet shows the five corners");
+
+// Two corners: refused in the server's words, and drawn again as it is listed.
+await anna.waitForFunction((set) => document.querySelector(set)?.disabled === true && window.spare.pending.length === 0, `${manager} [data-key="outline-set:${owId}"]`);
+for (const left of [4, 3, 2]) {
+  await anna.locator(`${manager} [data-key="outline-remove:${owId}:0"]`).click();
+  await owUntilDrawn(anna, owId, (drawn) => drawn.rows.length === left, `the sheet has ${left} corners`);
+}
+await anna.locator(`${manager} [data-key="outline-set:${owId}"]`).click();
+const owProblem = `${manager} section[data-profile="${owId}"] [data-problem="profile-edit"]`;
+await anna.waitForSelector(owProblem);
+check(
+  /it has 2 corners, and an outline has at least 3/.test(await anna.locator(owProblem).textContent()) &&
+    owSame((await owListing()).profiles.find((p) => p.id === owId).shape.outline, owKept),
+  "an outline of two corners is refused in the server's words, in the profile's own part, and the server holds it as it was",
+);
+await anna.locator(`${manager} [data-key="outline-again:${owId}"]`).click();
+await owUntilDrawn(anna, owId, (drawn) => owSame(drawn.rows, owKept), 'As it is listed draws the five corners again');
+pass('As it is listed draws it again as the server holds it');
+
+// A corner added after the one picked, halfway to the next, and not sent; a wider sheet.
+await anna.locator(`${manager} [data-key="outline-pick:${owId}:0"]`).click();
+await anna.locator(`${manager} [data-key="outline-add:${owId}"]`).click();
+const owAdded = await owUntilDrawn(anna, owId, (drawn) => drawn.rows.length === 6, 'a corner is added');
+const owMm = (text) => Number.parseFloat(text);
+check(
+  owMm(owAdded.rows[1][0]) === (owMm(owKept[0][0]) + owMm(owKept[1][0])) / 2 && owMm(owAdded.rows[1][1]) === (owMm(owKept[0][1]) + owMm(owKept[1][1])) / 2,
+  'Add a corner puts one after the corner picked, halfway to the next',
+);
+await anna.locator(`${manager} [data-key="outline-sheet:${owId}"]`).selectOption('500');
+const owWide = await owUntilDrawn(anna, owId, (drawn) => drawn.sheet === 500, 'the sheet is 500 mm across');
+check(owWide.view === '-250 -250 500 500' && owWide.rows.length === 6, 'a sheet 500 mm across draws the same corners smaller');
+await anna.locator(`${manager} [data-key="outline-again:${owId}"]`).click();
+await owUntilDrawn(anna, owId, (drawn) => owSame(drawn.rows, owKept), 'the added corner is let go');
+check((await owListing()).profiles.find((p) => p.id === owId).shape.outline.length === 5, 'and the corner added and not sent is let go: the server holds five');
+await shot(anna, 'anna-outline');
+await owCloseDialog(anna);
+await owCloseDialog(ben);
+
+// A curtain wall whose mullions are made from the outline: both pages build it as the server does.
+const owType = {
+  type: 'OW-type',
+  name: 'Ell mullions',
+  spec: {
+    vertical: { layout: 'spacing', spacing: '1000 mm' },
+    horizontal: { layout: 'none' },
+    panel: { kind: 'glazed', thickness: '24 mm', material: 'glass-plate' },
+    mullions: { 'interior-vertical': { profile: owId, material: 'timber-douglas-fir' } },
+  },
+};
+await anna.evaluate((args) => window.spare.edit('curtain.type.create', args), owType);
+await until(() => asAnna('curtain-types'), (view) => view.types.some((t) => t.id === owType.type), 'the curtain wall type made from the ell is listed');
+const owWall = 'OW-wall';
+await anna.evaluate(
+  ([element, type, level]) =>
+    window.spare.edit('curtain.draw', { element, type, level, start: ['2000 mm', '2000 mm'], end: ['5000 mm', '2000 mm'], height: '3000 mm' }),
+  [owWall, owType.type, owLevel.level],
+);
+const owParts = ([id, panels, mullions]) => {
+  const parts = window.spare.elements.get(id)?.shape?.displays?.[0]?.parts ?? [];
+  return parts.filter((p) => p.function === 'panel.glazed').length === panels && parts.filter((p) => p.function === 'mullion').length === mullions;
+};
+for (const page of [anna, ben]) await page.waitForFunction(owParts, [owWall, 3, 2]);
+const owServerBody = () =>
+  anna.evaluate((url) => fetch(url).then((r) => (r.ok ? r.json() : null)).then((v) => v?.built?.result?.shape?.body ?? null), `${model}/shape/${owWall}?lod=0`);
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  let same = false;
+  for (let tries = 0; tries < 300 && !same; tries += 1) {
+    const here = await page.evaluate((id) => window.spare.elements.get(id)?.shape?.body ?? null, owWall);
+    same = here !== null && here === (await owServerBody());
+    if (!same) await page.waitForTimeout(200);
+  }
+  check(same, `${name}'s page builds a curtain wall whose two mullions are made from the outline as the server does`);
+  const mismatched = await page.evaluate(() => window.spare.mismatches);
+  if (mismatched.length) console.log(`      bodies that differ on ${name}'s page: ${JSON.stringify(mismatched).slice(0, 2000)}`);
+  check(mismatched.length === 0, `every body ${name}'s page built, after the outline, matches the server's`);
 }
 await browser.close();
 console.log('\nThe browser checks passed.');

@@ -10,6 +10,7 @@ import './project/schedules.js';
 import './project/crop.js';
 import './project/fills.js';
 import './project/profiles.js';
+import './project/profile-outline.js';
 import './architecture/wall.js';
 import './architecture/floor.js';
 import './architecture/ceiling.js';
