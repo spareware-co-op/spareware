@@ -12,6 +12,16 @@ construct-dimensions = { path = "../construct-dimensions" }
 construct-params = { path = "../construct-params" }
 # What the points become: a site's points, checked as a site checks them. Same workspace.
 construct-site = { path = "../construct-site" }
+# Drawings (src/drawing.rs): one model of layers, entities and blocks for DXF and DWG, read by
+# cadkit (clean-room, built from published specifications; its PROVENANCE file excludes LibreDWG
+# and every GPL source). MIT OR Apache-2.0.
+cadkit-core = "=0.5.5"
+cadkit-dwg = "=0.5.5"
+cadkit-dxf = "=0.5.5"
+# A drawing's arcs, circles, ellipses and splines as points along them (src/curve.rs): sines and
+# cosines from a pure Rust port of musl's libm, so every machine gives the same bits, as the
+# workspace's other crates use it. MIT.
+libm = "=0.2.16"
 # Columns of delimited text (src/columns.rs): quoting, and the line each record starts on, as the
 # crate's reader gives them. Unlicense OR MIT.
 csv = "=1.4.0"

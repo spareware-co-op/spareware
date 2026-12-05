@@ -4,8 +4,10 @@
 //! whose coordinates are its north and east ([`construct_dimensions::SurveyPoint::place_of`], the
 //! nearest grid step), at its elevation. A point that lands beyond the model's reach, or whose
 //! elevation is beyond a site's, is skipped with the site's words; a point at a place an earlier
-//! line's point already stands is skipped, naming that line. What is left are a site's points,
-//! checked as [`construct_site::Points::new`] checks them.
+//! line's point already stands, at another elevation, is skipped, naming that line (or entity, in a
+//! drawing); at the same elevation it is the same point (two lines of a drawing meeting, two groups
+//! sharing a point), passed over without a word. What is left are a site's points, checked as
+//! [`construct_site::Points::new`] checks them.
 //!
 //! Depends on construct-dimensions (the survey point) and construct-site (a site's points).
 //! Nothing here is interim.
@@ -13,6 +15,7 @@
 use crate::error::SurveyError;
 use crate::survey::{Skipped, Survey};
 use construct_dimensions::SurveyPoint;
+use construct_params::Length;
 use construct_site::{Point, Points, SitePoint};
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
@@ -45,7 +48,8 @@ pub fn place(
         shots.extend(group.points.iter().copied());
     }
     shots.sort_by_key(|shot| shot.line);
-    let mut taken: BTreeMap<(i64, i64), usize> = BTreeMap::new();
+    let word = survey.numbering().word();
+    let mut taken: BTreeMap<(i64, i64), (usize, Length)> = BTreeMap::new();
     let mut points = Vec::with_capacity(shots.len());
     let mut skipped = Vec::new();
     for shot in shots {
@@ -72,15 +76,20 @@ pub fn place(
             continue;
         }
         match taken.entry((point.at.x, point.at.y)) {
-            Entry::Occupied(first) => skipped.push(Skipped {
-                line,
-                why: format!(
-                    "its point stands where the point of line {} does",
-                    first.get()
-                ),
-            }),
+            Entry::Occupied(first) => {
+                let (first, elevation) = *first.get();
+                if elevation != point.elevation {
+                    let why = if first == line {
+                        "another of its points stands at the same place, at another elevation"
+                            .to_owned()
+                    } else {
+                        format!("its point stands where the point of {word} {first} does")
+                    };
+                    skipped.push(Skipped { line, why });
+                }
+            }
             Entry::Vacant(slot) => {
-                slot.insert(line);
+                slot.insert((line, point.elevation));
                 points.push(point);
             }
         }

@@ -141,3 +141,16 @@ fn a_group_the_survey_does_not_have_is_refused() {
         Err(SurveyError::NoPoints)
     );
 }
+
+/// The same point twice, at the same place and elevation, is one point, passed over without a
+/// word; a survey names its lines.
+#[test]
+fn the_same_point_twice_is_one_point() {
+    let survey = read(b"1,2,3,G\n1,2,3,G\n1,2,4,G\n", Delimiter::Comma, &COLUMNS).unwrap();
+    let placed = place(&survey, &["G"], &SurveyPoint::origin()).unwrap();
+    assert_eq!(placed.points.points(), [site(1_000, 2_000, 3_000)]);
+    assert_eq!(
+        placed.skipped,
+        [skip(3, "its point stands where the point of line 1 does")]
+    );
+}

@@ -45,6 +45,15 @@ pub enum SurveyError {
         /// The group's name.
         name: String,
     },
+    /// The file is neither a DXF nor a DWG drawing.
+    NotDrawing,
+    /// A drawing the reader cannot read.
+    Drawing {
+        /// Why, in the drawing reader's words.
+        why: String,
+    },
+    /// A drawing that does not say its unit as one of [`crate::Unit`]'s, and no unit named for it.
+    NoDrawingUnit,
     /// No point to make ground from.
     NoPoints,
     /// The points are not a site's, in construct-site's words.
@@ -90,6 +99,13 @@ impl fmt::Display for SurveyError {
                  centimeter, meter, kilometer, inch, foot or USSurveyFoot"
             ),
             Self::NoGroup { name } => write!(f, "the survey has no group \"{name}\""),
+            Self::NotDrawing => write!(f, "the file is not a DXF or DWG drawing"),
+            Self::Drawing { why } => write!(f, "the drawing cannot be read: {why}"),
+            Self::NoDrawingUnit => write!(
+                f,
+                "the drawing does not say what unit it is drawn in: name it (mm, cm, m, km, in, ft \
+                 or usft)"
+            ),
             Self::NoPoints => write!(
                 f,
                 "the file holds no point with an east, a north and an elevation"
