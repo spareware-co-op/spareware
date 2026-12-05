@@ -51,10 +51,16 @@
 //! a panel `glazed` or `solid` (a `thickness`, an `offset` across, default `0`, and a `material`),
 //! `empty`, or `door` (a `family` of the library by its permanent ID and its `type` by its key); a
 //! mullion slot left out has none; `crossing` defaults to `vertical`. Every length is typed text.
+//! The mullion slots are `interior-vertical` and `interior-horizontal`, and the four borders:
+//! `border-vertical` puts one profile at both ends of a wall (or a face's verges) and
+//! `border-horizontal` one at its foot and its head (a face's other edges), or each border is sent
+//! on its own, `border-start` (a wall's left end, seen from outside), `border-end`, `border-foot`
+//! and `border-head`; a pair sent both ways is refused. A type is listed the same way, each pair
+//! once where its two borders are alike ([`spec_args`]).
 //! A mullion slot is a rectangle (`width` and `depth`) or made from one of the document's profiles
 //! (`profile`, its ID; job 14.1c, [`crate::cloud::profiles`]: then its width and depth are the
 //! profile's box), with an `offset` across (default `0`) and a `material`. A profile the document
-//! lacks, a corner profile on any slot but `border-vertical`, and a profile on a sloped glazing
+//! lacks, a corner profile on any slot but a wall's two ends, and a profile on a sloped glazing
 //! type are refused; so is a horizontal mullion made from a profile that does not fill its box on
 //! a type one of whose curtain walls runs off the plan's x and y axes, naming the wall and the
 //! profile (construct-curtain's `stands_on`: such a mullion is swept along its wall, and its
@@ -311,7 +317,8 @@ enum PanelArgs {
     },
 }
 
-/// The four mullion slots as a person sends them; one left out has none.
+/// The mullion slots as a person sends them; one left out has none. A pair of borders is sent
+/// once (`border-vertical`, `border-horizontal`) or each of its two on its own.
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct MullionArgs {
@@ -323,6 +330,58 @@ struct MullionArgs {
     border_vertical: Option<ProfileArgs>,
     #[serde(rename = "border-horizontal")]
     border_horizontal: Option<ProfileArgs>,
+    #[serde(rename = "border-start")]
+    border_start: Option<ProfileArgs>,
+    #[serde(rename = "border-end")]
+    border_end: Option<ProfileArgs>,
+    #[serde(rename = "border-foot")]
+    border_foot: Option<ProfileArgs>,
+    #[serde(rename = "border-head")]
+    border_head: Option<ProfileArgs>,
+}
+
+/// A pair of borders as a person sent it: `both` (the pair's key) at the two, or each on its own;
+/// sent both ways, refused naming the keys.
+fn pair_from(
+    both: Option<ProfileArgs>,
+    own: [Option<ProfileArgs>; 2],
+    keys: [&str; 3],
+) -> Result<[Option<Profile>; 2], String> {
+    let [first, last] = own;
+    match both {
+        Some(_) if first.is_some() || last.is_some() => Err(format!(
+            "A type's mullions name `{}` for both its borders, or `{}` and `{}` each on its own: \
+             not both.",
+            keys[0], keys[1], keys[2]
+        )),
+        Some(both) => {
+            let profile = profile_from(Some(both))?;
+            Ok([profile.clone(), profile])
+        }
+        None => Ok([profile_from(first)?, profile_from(last)?]),
+    }
+}
+
+/// A type's mullions as a person sent them.
+fn mullions_from(sent: MullionArgs) -> Result<Mullions, String> {
+    let [border_start, border_end] = pair_from(
+        sent.border_vertical,
+        [sent.border_start, sent.border_end],
+        ["border-vertical", "border-start", "border-end"],
+    )?;
+    let [border_foot, border_head] = pair_from(
+        sent.border_horizontal,
+        [sent.border_foot, sent.border_head],
+        ["border-horizontal", "border-foot", "border-head"],
+    )?;
+    Ok(Mullions {
+        interior_vertical: profile_from(sent.interior_vertical)?,
+        interior_horizontal: profile_from(sent.interior_horizontal)?,
+        border_start,
+        border_end,
+        border_foot,
+        border_head,
+    })
 }
 
 /// A mullion profile as a person sends it: a rectangle (`width` and `depth`), or made from one of
@@ -452,12 +511,7 @@ async fn profiles_fit<R: Reader>(
 
 /// A type's grid and parts from what a person sent, checked by construct-curtain.
 fn spec_from(sent: SpecArgs) -> Result<CurtainSpec, String> {
-    let mullions = Mullions {
-        interior_vertical: profile_from(sent.mullions.interior_vertical)?,
-        interior_horizontal: profile_from(sent.mullions.interior_horizontal)?,
-        border_vertical: profile_from(sent.mullions.border_vertical)?,
-        border_horizontal: profile_from(sent.mullions.border_horizontal)?,
-    };
+    let mullions = mullions_from(sent.mullions)?;
     let spec = CurtainSpec::new(
         layout_from(sent.vertical)?,
         layout_from(sent.horizontal)?,
@@ -540,17 +594,36 @@ fn profile_json(profile: Option<&Profile>) -> Option<Json> {
 }
 
 /// A type's grid and parts as `curtain.type.create` and `curtain.type.spec` take them, each
-/// length as typed text that reads back exactly; an empty mullion slot is left out.
+/// length as typed text that reads back exactly; an empty mullion slot is left out, and a pair of
+/// borders that are alike is named once (`border-vertical`, `border-horizontal`), as a type's
+/// text names it (construct-curtain's FORMAT.md).
 #[must_use]
 pub fn spec_args(spec: &CurtainSpec) -> Json {
     let m = spec.mullions();
-    let mut mullions = serde_json::Map::new();
-    for (key, profile) in [
+    let mut slots = vec![
         ("interior-vertical", m.interior_vertical.as_ref()),
         ("interior-horizontal", m.interior_horizontal.as_ref()),
-        ("border-vertical", m.border_vertical.as_ref()),
-        ("border-horizontal", m.border_horizontal.as_ref()),
+    ];
+    for (pair, [first, last], keys) in [
+        (
+            "border-vertical",
+            [&m.border_start, &m.border_end],
+            ["border-start", "border-end"],
+        ),
+        (
+            "border-horizontal",
+            [&m.border_foot, &m.border_head],
+            ["border-foot", "border-head"],
+        ),
     ] {
+        if first == last {
+            slots.push((pair, first.as_ref()));
+        } else {
+            slots.extend([(keys[0], first.as_ref()), (keys[1], last.as_ref())]);
+        }
+    }
+    let mut mullions = serde_json::Map::new();
+    for (key, profile) in slots {
         if let Some(p) = profile_json(profile) {
             mullions.insert(key.to_owned(), p);
         }
@@ -2232,12 +2305,7 @@ fn made_instead(spec: &CurtainSpec, from: &Id, to: &Id) -> Result<CurtainSpec, S
             })
             .transpose()
     };
-    let mullions = Mullions {
-        interior_vertical: swap(Slot::InteriorVertical)?,
-        interior_horizontal: swap(Slot::InteriorHorizontal)?,
-        border_vertical: swap(Slot::BorderVertical)?,
-        border_horizontal: swap(Slot::BorderHorizontal)?,
-    };
+    let mullions = Mullions::try_from_slots(swap)?;
     Ok(spec.clone().with_mullions(mullions))
 }
 
@@ -2272,11 +2340,11 @@ async fn made_from_profile<R: Reader>(
         } else {
             "curtain wall type"
         };
-        let words = format!(
-            "The {what} {}: its {} mullions",
-            ty.name(),
-            slots.join(", ")
-        );
+        let listed = match slots.split_last() {
+            Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+            _ => slots.join(""),
+        };
+        let words = format!("The {what} {}: its {listed} mullions", ty.name());
         let instead = match instead {
             None => None,
             Some(to) => {

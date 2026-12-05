@@ -15092,18 +15092,22 @@ console.log('\n   Mullions of a curtain wall type, picked in a dialog');
 // Covers: app/tools/architecture/curtain-mullions.js app/tools/project/profiles.js
 //   server/src/profiles.rs crates/construct-api/src/cloud/curtains.rs crates/construct-curtain/
 //   crates/construct-profiles/ crates/construct-regen/src/curtain_corners.rs
-// What a curtain wall type's mullions are made of, picked in a dialog. Anna has a box profile and
-// a corner profile, a curtain wall type with no mullions and a curtain wall of it on a level of
-// her own (the mullion deck, 95 m up, clear ground whatever the sections before drew). Her
-// Manage, Mullions dialog lists the type with its four places, each offering none, a rectangle and
-// the model's profiles as the server lists them. She picks the box for the vertical lines: the
-// server holds the type with that place made from the profile, and both pages build the wall's
-// two box mullions as the server does. The corner profile there is refused in the server's words
-// in the type's own part, and the picker shows the box again. A rectangle there takes the box's
-// width and depth; she narrows it, moves it across the wall and changes its material, each held
-// by the server. A rectangle at the two ends, where nothing stood, is the server's default
-// mullion for that place; none there takes it away again. Ben's dialog follows each change.
-// Only Anna changes anything here.
+// What a curtain wall or sloped glazing type's mullions are made of, picked in a dialog. Anna has a
+// box profile and a corner profile, a curtain wall type with no mullions and a curtain wall of it
+// on a level of her own (the mullion deck, 95 m up, clear ground whatever the sections before
+// drew), and a sloped glazing type with none. The Mullions button stands in the Manage tab's
+// Profiles panel whatever order the two tools register in. Her Mullions dialog lists the curtain
+// wall type with its six places, each offering none, a rectangle and the model's profiles as the
+// server lists them. She picks the box for the vertical lines: the server holds the type with that
+// place made from the profile, and both pages build the wall's two box mullions as the server does.
+// The corner profile there is refused in the server's words in the type's own part, and the picker
+// shows the box again. A rectangle there takes the box's width and depth; she narrows it, moves it
+// across the wall and changes its material, each held by the server. Each border is its own: a
+// rectangle at the start alone is the server's default mullion there with none at the end; at the
+// end too, the two are listed as one pair; the end narrowed, each on its own again; the foot alone
+// with none at the head; then none at each again. The sloped glazing type is listed with the same
+// six places in a face's words: a rectangle on its eaves alone is held, and a profile there refused
+// in the server's words. Ben's dialog follows each change. Only Anna changes anything here.
 const muHome = async (page) => {
   await page.click('#b-disc');
   await page.click('#disc-menu [data-a="architecture"]');
@@ -15111,6 +15115,25 @@ const muHome = async (page) => {
 };
 await muHome(anna);
 await muHome(ben);
+
+// The Mullions button is in the Profiles panel, after the Profiles button, the panel found by its
+// ID: the two tools' ribbons give the same panel in either order.
+const muRibbon = await anna.evaluate(async () => {
+  const { entries } = await import('/core/registry.js');
+  const mine = entries('ribbons').filter((entry) => entry.id === 'profiles' || entry.id === 'mullions');
+  const built = (order) => {
+    const config = { tabs: [{ id: 'man', panels: [] }] };
+    for (const entry of order) entry.ribbon(config);
+    return config.tabs[0].panels.map((panel) => [panel.id ?? null, panel.label, panel.items.map((item) => item.act)]);
+  };
+  return [mine.length, built(mine), built([...mine].reverse())];
+});
+const muPanel = [['profiles', 'Profiles', ['stackprofiles', 'stackmullions']]];
+check(
+  muRibbon[0] === 2 && JSON.stringify(muRibbon[1]) === JSON.stringify(muPanel) && JSON.stringify(muRibbon[2]) === JSON.stringify(muPanel),
+  `the Profiles and Mullions buttons stand in one Profiles panel, found by its ID, in either order the tools register (${JSON.stringify(muRibbon)})`,
+);
+
 const muLevel = { level: 'MU-L', name: 'Mullion deck', elevation: '95000 mm' };
 await anna.evaluate((args) => window.spare.edit('level.create', args), muLevel);
 await until(() => asAnna('levels'), (all) => all.some((l) => l.id === muLevel.level), 'the mullion deck level is made');
@@ -15130,7 +15153,7 @@ const muShowLevel = async (page) => {
 await muShowLevel(anna);
 await muShowLevel(ben);
 
-// Her profiles, her type with no mullions, and a curtain wall of it.
+// Her profiles, her type with no mullions, a curtain wall of it, and her sloped glazing type.
 const muBox = { profile: 'MU-box', name: 'Deck box', shape: { shape: 'box', width: '80 mm', depth: '80 mm', wall: '5 mm' } };
 const muCorner = { profile: 'MU-corner', name: 'Deck corner', shape: { shape: 'corner-angle', width: '100 mm', depth: '100 mm', thickness: '10 mm' } };
 for (const profile of [muBox, muCorner]) await anna.evaluate((args) => window.spare.edit('profile.create', args), profile);
@@ -15152,6 +15175,20 @@ const muType = {
 await anna.evaluate((args) => window.spare.edit('curtain.type.create', args), muType);
 const muListed = (view) => view.types.find((t) => t.id === muType.type);
 const muTypes = await until(() => asAnna('curtain-types'), (view) => muListed(view), 'the curtain wall type with no mullions is listed');
+const muGlazing = {
+  type: 'MU-glazing',
+  name: 'Picked glazing',
+  sloped: true,
+  spec: {
+    vertical: { layout: 'spacing', spacing: '1200 mm' },
+    horizontal: { layout: 'none' },
+    panel: { kind: 'glazed', thickness: '24 mm', material: 'glass-plate' },
+    mullions: {},
+  },
+};
+await anna.evaluate((args) => window.spare.edit('curtain.type.create', args), muGlazing);
+const muGlazingListed = (view) => view.types.find((t) => t.id === muGlazing.type)?.glazing ?? null;
+await until(() => asAnna('roof-types'), (view) => muGlazingListed(view), 'the sloped glazing type with no mullions is listed');
 const muWall = 'MU-wall';
 await anna.evaluate(
   ([element, type, level]) =>
@@ -15200,20 +15237,24 @@ const muBuiltAsServer = async (not, words) => {
 };
 const muBare = await muBuiltAsServer(null, 'the wall of three panels and no mullions');
 
-// The dialog: the type's four places, each offering none, a rectangle and the model's profiles.
+// The dialog: the type's six places, each offering none, a rectangle and the model's profiles.
 const muSame = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const muSection = `${manager} section[data-mullion-type="${muType.type}"]`;
-const muKey = (what, place) => `${muSection} [data-key="mullion-${what}:${muType.type}:${place}"]`;
+const muKey = (what, place, type = muType.type) => `${manager} section[data-mullion-type="${type}"] [data-key="mullion-${what}:${type}:${place}"]`;
 const muOpenDialog = async (page) => {
   await page.locator('#ribbon [role="tab"]', { hasText: 'Manage' }).click();
   await page.locator('#ribbon [data-act="stackmullions"]').click();
-  await page.waitForSelector(muKey('made', 'border-horizontal'));
+  await page.waitForSelector(muKey('made', 'border-head'));
 };
 await muOpenDialog(anna);
 await muOpenDialog(ben);
-const muPlaces = ['interior-vertical', 'interior-horizontal', 'border-vertical', 'border-horizontal'];
-const muMade = (page) => page.evaluate(([section, places, type]) => places.map((place) => document.querySelector(`${section} [data-key="mullion-made:${type}:${place}"]`)?.value), [muSection, muPlaces, muType.type]);
-check(muSame(await muMade(anna), ['none', 'none', 'none', 'none']), "Anna's Mullions dialog lists her type with its four places, each with no mullion");
+const muPlaces = ['interior-vertical', 'interior-horizontal', 'border-start', 'border-end', 'border-foot', 'border-head'];
+const muMade = (page, type = muType.type) =>
+  page.evaluate(
+    ([places, id, manage]) => places.map((place) => document.querySelector(`${manage} section[data-mullion-type="${id}"] [data-key="mullion-made:${id}:${place}"]`)?.value),
+    [muPlaces, type, manager],
+  );
+check(muSame(await muMade(anna), Array(6).fill('none')), "Anna's Mullions dialog lists her type with its six places, each with no mullion");
 const muOffered = await anna.locator(`${muKey('made', 'interior-vertical')} option`).evaluateAll((options) => options.map((o) => [o.value, o.textContent]));
 check(
   muSame(
@@ -15225,10 +15266,17 @@ check(
   "each place offers none, a rectangle and the model's profiles as the server lists them, a corner profile said to be one",
 );
 
-// What the server holds at a place of the type.
-const muHeld = async (place) => muListed(await asAnna('curtain-types')).spec.mullions[place] ?? null;
+// What the server holds at a place of the type: a pair it lists once stands at both its places.
+const muPair = { 'border-start': 'border-vertical', 'border-end': 'border-vertical', 'border-foot': 'border-horizontal', 'border-head': 'border-horizontal' };
+const muAt = (mullions, place) => mullions[place] ?? mullions[muPair[place]] ?? null;
+const muListedMullions = async () => muListed(await asAnna('curtain-types')).spec.mullions;
+const muHeld = async (place) => muAt(await muListedMullions(), place);
 const muUntilHeld = (place, ok, label) => until(() => muHeld(place), ok, label);
-const muDefault = (place) => muTypes.defaults.map((d) => d.spec.mullions?.[place]).find((s) => s?.width);
+const muDefault = (place) => muTypes.defaults.map((d) => muAt(d.spec.mullions ?? {}, place)).find((s) => s?.width);
+// Anna's page has sent everything and her dialog shows `value` at the place: the listing it
+// changes from next is the server's after her last change.
+const muSettled = (place, value, what = 'made') =>
+  anna.waitForFunction(([field, want]) => document.querySelector(field)?.value === want && window.spare.pending.length === 0, [muKey(what, place), value]);
 
 // The box, picked for the vertical lines.
 await anna.locator(muKey('made', 'interior-vertical')).selectOption('profile:MU-box');
@@ -15260,10 +15308,11 @@ await anna.locator(muKey('made', 'interior-vertical')).selectOption('profile:MU-
 await anna.waitForSelector(`${muSection} [data-problem="mullion-edit"]`);
 const muRefusal = await anna.locator(`${muSection} [data-problem="mullion-edit"]`).textContent();
 check(
-  /is a corner profile: it stands where a curtain wall ends, on its vertical border mullions/.test(muRefusal) && muSame(await muHeld('interior-vertical'), muBoxed),
+  /is a corner profile: it stands where a curtain wall ends, on its start border or its end border mullions/.test(muRefusal) &&
+    muSame(await muHeld('interior-vertical'), muBoxed),
   "the corner profile on the vertical lines is refused in the server's words, in the type's own part, and the type is as it was",
 );
-await anna.waitForFunction((made) => document.querySelector(made)?.value === 'profile:MU-box', muKey('made', 'interior-vertical'));
+await muSettled('interior-vertical', 'profile:MU-box');
 pass('and the picker shows the box again');
 
 // A rectangle there: the box's width and depth.
@@ -15280,12 +15329,12 @@ await anna.waitForSelector(muKey('width', 'interior-vertical'));
 await anna.locator(muKey('width', 'interior-vertical')).fill('50 mm');
 await anna.locator(muKey('width', 'interior-vertical')).press('Enter');
 await muUntilHeld('interior-vertical', (held) => held?.width === '50 mm' && held.depth === '80 mm', 'the server holds the rectangle 50 mm wide');
-await anna.waitForFunction((field) => document.querySelector(field)?.value === '50 mm' && window.spare.pending.length === 0, muKey('width', 'interior-vertical'));
+await muSettled('interior-vertical', '50 mm', 'width');
 await anna.locator(muKey('offset', 'interior-vertical')).fill('20 mm');
 await anna.locator(muKey('offset', 'interior-vertical')).press('Enter');
 await muUntilHeld('interior-vertical', (held) => held?.offset === '20 mm' && held.width === '50 mm', 'the server holds the rectangle 20 mm across the wall');
 const muOther = muTypes.materials.find((mat) => mat.id !== muBoxed.material).id;
-await anna.waitForFunction((field) => document.querySelector(field)?.value === '20 mm' && window.spare.pending.length === 0, muKey('offset', 'interior-vertical'));
+await muSettled('interior-vertical', '20 mm', 'offset');
 await anna.locator(muKey('material', 'interior-vertical')).selectOption(muOther);
 const muChanged = await muUntilHeld('interior-vertical', (held) => held?.material === muOther, 'the server holds the rectangle of the other material');
 check(
@@ -15299,27 +15348,114 @@ await ben.waitForFunction(
 );
 pass("Ben's dialog shows the rectangle as she left it");
 const muNarrow = await muBuiltAsServer(muRectBuilt, 'the wall again, with its narrower rectangles moved across it,');
+await muSettled('interior-vertical', muOther, 'material');
 
-// A rectangle at the two ends, where nothing stood: the server's default mullion for that place.
-await anna.locator(muKey('made', 'border-vertical')).selectOption('rectangle');
-const muEnds = await muUntilHeld('border-vertical', (held) => held?.width, 'the server holds a rectangle at the two ends');
-const muEndDefault = muDefault('border-vertical');
+// Each border is its own. A rectangle at the start alone, where nothing stood: the server's default
+// mullion for that place, and none at the end.
+const muEndDefault = muDefault('border-start');
+const muDefaultRect = muEndDefault && { width: muEndDefault.width, depth: muEndDefault.depth, offset: '0 mm', material: muEndDefault.material };
+await anna.locator(muKey('made', 'border-start')).selectOption('rectangle');
+await muUntilHeld('border-start', (held) => held?.width, 'the server holds a rectangle at the start');
+const muStartOnly = await muListedMullions();
 check(
-  muEndDefault && muSame(muEnds, { width: muEndDefault.width, depth: muEndDefault.depth, offset: '0 mm', material: muEndDefault.material }),
-  "a rectangle at the two ends, where nothing stood, is the server's default mullion for that place",
+  muDefaultRect && muSame(muStartOnly['border-start'], muDefaultRect) && !('border-end' in muStartOnly) && !('border-vertical' in muStartOnly),
+  "a rectangle at the start, where nothing stood, is the server's default mullion there, listed at the start alone, with none at the end",
+);
+for (const page of [anna, ben]) await page.waitForFunction(muParts, [muWall, 3, 3]);
+const muStarted = await muBuiltAsServer(muNarrow, 'the wall again, with a mullion at its start and none at its end,');
+await muSettled('border-start', 'rectangle');
+check(muSame(await muMade(anna), ['rectangle', 'none', 'rectangle', 'none', 'none', 'none']), "Anna's dialog shows the start's rectangle and nothing at the end");
+
+// A rectangle at the end too: the two alike, listed as one pair.
+await anna.locator(muKey('made', 'border-end')).selectOption('rectangle');
+await until(muListedMullions, (m) => m['border-vertical'], 'the server lists the two ends as one pair');
+const muBothEnds = await muListedMullions();
+check(
+  muSame(muBothEnds['border-vertical'], muDefaultRect) && !('border-start' in muBothEnds) && !('border-end' in muBothEnds),
+  'a rectangle at the end too: the two ends alike, the server lists them as one pair',
 );
 for (const page of [anna, ben]) await page.waitForFunction(muParts, [muWall, 3, 4]);
-const muFramed = await muBuiltAsServer(muNarrow, 'the wall again, with a mullion at each end,');
+const muFramed = await muBuiltAsServer(muStarted, 'the wall again, with a mullion at each end,');
+await muSettled('border-end', 'rectangle');
 
-// None there: taken away again.
-await anna.waitForFunction((made) => document.querySelector(made)?.value === 'rectangle' && window.spare.pending.length === 0, muKey('made', 'border-vertical'));
-await anna.locator(muKey('made', 'border-vertical')).selectOption('none');
-await muUntilHeld('border-vertical', (held) => held === null, 'the server holds no mullion at the two ends');
+// The end narrowed: each on its own again, the start as it was.
+await anna.waitForSelector(muKey('width', 'border-end'));
+await anna.locator(muKey('width', 'border-end')).fill('40 mm');
+await anna.locator(muKey('width', 'border-end')).press('Enter');
+await until(muListedMullions, (m) => m['border-end']?.width === '40 mm', 'the server holds the end 40 mm wide');
+const muNarrowEnd = await muListedMullions();
+check(
+  muSame(muNarrowEnd['border-start'], muDefaultRect) && muSame(muNarrowEnd['border-end'], { ...muDefaultRect, width: '40 mm' }) && !('border-vertical' in muNarrowEnd),
+  'Anna narrows the end to 40 mm: the server holds each end on its own, the start as it was',
+);
+await ben.waitForFunction(
+  ([start, end, was]) => document.querySelector(start)?.value === was && document.querySelector(end)?.value === '40 mm',
+  [muKey('width', 'border-start'), muKey('width', 'border-end'), muDefaultRect.width],
+);
+pass("Ben's dialog shows the start's width as it was and the end's 40 mm");
+const muEnds = await muBuiltAsServer(muFramed, 'the wall again, with its narrower end mullion,');
+await muSettled('border-end', '40 mm', 'width');
+
+// A rectangle at the foot alone: none at the head.
+await anna.locator(muKey('made', 'border-foot')).selectOption('rectangle');
+await until(muListedMullions, (m) => m['border-foot']?.width, 'the server holds a rectangle at the foot');
+const muFooted = await muListedMullions();
+check(
+  muSame(muFooted['border-foot'], { width: muDefault('border-foot').width, depth: muDefault('border-foot').depth, offset: '0 mm', material: muDefault('border-foot').material }) &&
+    !('border-head' in muFooted) &&
+    !('border-horizontal' in muFooted),
+  "a rectangle at the foot alone is the server's default there, with none at the head",
+);
+for (const page of [anna, ben]) await page.waitForFunction(muParts, [muWall, 3, 7]);
+const muFoot = await muBuiltAsServer(muEnds, 'the wall again, with a mullion along its foot under each panel and none at its head,');
+await muSettled('border-foot', 'rectangle');
+
+// None at the start, the end and the foot: taken away again, one at a time.
+for (const place of ['border-start', 'border-end', 'border-foot']) {
+  await anna.locator(muKey('made', place)).selectOption('none');
+  await muUntilHeld(place, (held) => held === null, `the server holds no mullion at the ${place.slice('border-'.length)}`);
+  await muSettled(place, 'none');
+}
 for (const page of [anna, ben]) await page.waitForFunction(muParts, [muWall, 3, 2]);
-await muBuiltAsServer(muFramed, 'the wall again, with no mullion at its ends,');
-await ben.waitForFunction((made) => document.querySelector(made)?.value === 'none', muKey('made', 'border-vertical'));
-pass("none at the two ends takes them away again: the server holds none there, and Ben's dialog shows none");
-check(muSame(await muMade(anna), ['rectangle', 'none', 'none', 'none']), "Anna's dialog shows the type as the server holds it: a rectangle on the vertical lines and nothing else");
+await muBuiltAsServer(muFoot, 'the wall again, with no border mullion,');
+await ben.waitForFunction(
+  (fields) => fields.every((field) => document.querySelector(field)?.value === 'none'),
+  ['border-start', 'border-end', 'border-foot', 'border-head'].map((place) => muKey('made', place)),
+);
+pass("none at the start, the end and the foot takes each away again: the server holds none there, and Ben's dialog shows none");
+check(muSame(await muMade(anna), ['rectangle', 'none', 'none', 'none', 'none', 'none']), "Anna's dialog shows the type as the server holds it: a rectangle on the vertical lines and nothing else");
+
+// The sloped glazing type: the same six places, in a face's words.
+const muGlazingSection = `${manager} section[data-mullion-type="${muGlazing.type}"][data-mullion-kind="glazing"]`;
+await anna.waitForSelector(muGlazingSection);
+const muGlazingWords = await anna.locator(`${muGlazingSection} .lbl`).allTextContents();
+check(
+  muSame(await muMade(anna, muGlazing.type), Array(6).fill('none')) &&
+    muSame(muGlazingWords, ['On the bars up the slope', 'On the transoms along the slope', "On a verge at the eaves' start", "On a verge at the eaves' end", 'On the eaves', 'On the ridge, the hips and any other edge']),
+  "the sloped glazing type is listed with the same six places, in a face's words, each with no mullion",
+);
+const muGlazingHeld = async () => (await asAnna('roof-types')).types.find((t) => t.id === muGlazing.type).glazing.mullions;
+await anna.locator(muKey('made', 'border-foot', muGlazing.type)).selectOption('rectangle');
+await until(muGlazingHeld, (m) => m['border-foot']?.width, 'the server holds a rectangle on the glazing\'s eaves');
+const muEaves = await muGlazingHeld();
+check(
+  muSame(muEaves['border-foot'], { width: muDefault('border-foot').width, depth: muDefault('border-foot').depth, offset: '0 mm', material: muDefault('border-foot').material }) &&
+    !('border-head' in muEaves),
+  "a rectangle on the sloped glazing type's eaves alone: the server holds it there and none on its ridge and hips",
+);
+await ben.waitForFunction((made) => document.querySelector(made)?.value === 'rectangle', muKey('made', 'border-foot', muGlazing.type));
+pass("Ben's dialog shows the glazing's eaves made of a rectangle");
+await anna.waitForFunction(
+  (made) => document.querySelector(made)?.value === 'rectangle' && window.spare.pending.length === 0,
+  muKey('made', 'border-foot', muGlazing.type),
+);
+await anna.locator(muKey('made', 'border-foot', muGlazing.type)).selectOption('profile:MU-box');
+await anna.waitForSelector(`${muGlazingSection} [data-problem="mullion-edit"]`);
+const muGlazingRefusal = await anna.locator(`${muGlazingSection} [data-problem="mullion-edit"]`).textContent();
+check(
+  /take rectangular mullions for now/.test(muGlazingRefusal) && muSame(await muGlazingHeld(), muEaves),
+  "the box on the glazing's eaves is refused in the server's words, in the type's own part, and the type is as it was",
+);
 await shot(anna, 'anna-mullions');
 await muCloseDialog(anna);
 await muCloseDialog(ben);

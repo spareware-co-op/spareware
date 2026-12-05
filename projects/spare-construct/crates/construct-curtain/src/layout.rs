@@ -58,7 +58,7 @@ use crate::error::CurtainError;
 use crate::grid::{Direction, MOST_LINES};
 use crate::length::{self, TOLERANCE, ZERO};
 use crate::meet::{self, Side};
-use crate::spec::{CurtainSpec, DoorPanel, Infill, Panel, PanelKind, Profile};
+use crate::spec::{CurtainSpec, DoorPanel, Infill, Panel, PanelKind, Profile, Slot};
 use construct_materials::MaterialId;
 use construct_params::Length;
 use construct_profiles::Outline;
@@ -770,7 +770,14 @@ impl Curtain {
             };
             let profile = match &corner {
                 Some((member, _)) => Some(member.clone()),
-                None => self.spec.mullions().of(direction, border).cloned(),
+                None => {
+                    let slot = if border {
+                        Slot::border(direction, n != 0)
+                    } else {
+                        Slot::interior(direction)
+                    };
+                    self.spec.mullions().get(slot).cloned()
+                }
             };
             let width = profile.as_ref().map_or(ZERO, Profile::width);
             let band = if let Some((_, view)) = &corner {

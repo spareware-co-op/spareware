@@ -410,6 +410,89 @@ async fn curtain_types_are_made_and_changed_by_their_own_commands() {
     assert!(other.contains("category"), "{other}");
 }
 
+/// Each border of a type is sent on its own (`border-start`, `border-end`, `border-foot`,
+/// `border-head`), or a pair once (`border-vertical`, `border-horizontal`), never both; the view
+/// lists a pair that is alike once and each border that differs on its own, and the type's text is
+/// version 4 only while a pair differs.
+#[tokio::test]
+async fn each_border_of_a_type_is_sent_and_listed_on_its_own() {
+    let stack = Stack::new().await;
+    let rect = |width: &str| json!({ "width": width, "depth": "150 mm", "material": "timber-douglas-fir" });
+    let listed = |width: &str| {
+        json!({ "width": width, "depth": "150 mm", "offset": "0 mm", "material": "timber-douglas-fir" })
+    };
+    let with = |mullions: Value| {
+        let mut spec = four_columns();
+        spec["mullions"] = mullions;
+        spec
+    };
+    let both = stack
+        .edit(
+            "curtain.type.create",
+            json!({ "type": "CW-own", "name": "Own",
+                    "spec": with(json!({ "border-vertical": rect("50 mm"), "border-end": rect("80 mm") })) }),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        both.contains("`border-vertical` for both its borders, or `border-start` and `border-end`"),
+        "{both}"
+    );
+    let feet = stack
+        .edit(
+            "curtain.type.create",
+            json!({ "type": "CW-own", "name": "Own",
+                    "spec": with(json!({ "border-horizontal": rect("50 mm"), "border-head": rect("80 mm") })) }),
+        )
+        .await
+        .unwrap_err();
+    assert!(feet.contains("`border-foot` and `border-head`"), "{feet}");
+    stack
+        .edit(
+            "curtain.type.create",
+            json!({ "type": "CW-own", "name": "Own",
+                    "spec": with(json!({ "border-start": rect("50 mm"), "border-end": rect("80 mm"),
+                                         "border-foot": rect("60 mm"), "border-head": rect("60 mm") })) }),
+        )
+        .await
+        .unwrap();
+    let view = stack.view().await;
+    let own = view.types.iter().find(|t| t.id == "CW-own").unwrap();
+    assert_eq!(
+        own.spec["mullions"],
+        json!({ "border-start": listed("50 mm"), "border-end": listed("80 mm"),
+                "border-horizontal": listed("60 mm") })
+    );
+    let ty = stack.type_of("CW-own").await;
+    let text = ty.system().unwrap().data().to_owned();
+    assert!(text.starts_with(r#"{"version":4,"#), "{text}");
+    let spec = construct_curtain::spec_of(&ty).unwrap();
+    let widths = construct_curtain::Slot::ALL.map(|slot| {
+        spec.mullions()
+            .get(slot)
+            .map(|p| p.width().whole_mm().unwrap())
+    });
+    assert_eq!(widths, [None, None, Some(50), Some(80), Some(60), Some(60)]);
+    // Its two ends made alike again: listed as one pair, and its text back to version 1.
+    stack
+        .edit(
+            "curtain.type.spec",
+            json!({ "type": "CW-own",
+                    "spec": with(json!({ "border-start": rect("50 mm"), "border-end": rect("50 mm"),
+                                         "border-horizontal": rect("60 mm") })) }),
+        )
+        .await
+        .unwrap();
+    let view = stack.view().await;
+    let own = view.types.iter().find(|t| t.id == "CW-own").unwrap();
+    assert_eq!(
+        own.spec["mullions"],
+        json!({ "border-vertical": listed("50 mm"), "border-horizontal": listed("60 mm") })
+    );
+    let text = stack.type_of("CW-own").await.system().unwrap().data().to_owned();
+    assert!(text.starts_with(r#"{"version":1,"#), "{text}");
+}
+
 /// Worked by hand: the 6 m by 3 m wall of the 1.5 m by 1 m type, 50 mm mullions everywhere, is 12
 /// panels (16.1 m2 between the mullions) and 31 mullions (38 m), built as the stand-in's box of its
 /// whole extent; each grid edit changes what it reads back, and a type's change builds it again.

@@ -77,32 +77,23 @@ fn named_spec() -> CurtainSpec {
     spec(
         every(1500),
         every(1000),
-        Mullions {
-            interior_vertical: Some(made_from("tee-60")),
-            interior_horizontal: Some(made_from("tee-60")),
-            border_vertical: Some(made_from("corner-100")),
-            border_horizontal: Some(made_from("square")),
-        },
+        Mullions::paired(
+            Some(made_from("tee-60")),
+            Some(made_from("tee-60")),
+            Some(made_from("corner-100")),
+            Some(made_from("square")),
+        ),
         Crossing::Vertical,
     )
 }
 
-/// `profile` on the one mullion `slot` of the four, in their order.
+/// `profile` on the one mullion `slot` of the six, in their order.
 fn on_slot(slot: usize, profile: Profile) -> Mullions {
-    let mut each = [None, None, None, None];
-    each[slot] = Some(profile);
-    let [
-        interior_vertical,
-        interior_horizontal,
-        border_vertical,
-        border_horizontal,
-    ] = each;
-    Mullions {
-        interior_vertical,
-        interior_horizontal,
-        border_vertical,
-        border_horizontal,
-    }
+    let wanted = Slot::ALL.get(slot).copied();
+    Mullions::try_from_slots(|at| {
+        Ok::<_, CurtainError>((Some(at) == wanted).then(|| profile.clone()))
+    })
+    .unwrap()
 }
 
 /// A type made from a profile is written as version 3, the profile by its id; one whose mullions
@@ -114,9 +105,9 @@ fn a_type_made_from_a_profile_is_written_as_version_three() {
         every(1000),
         Mullions {
             interior_vertical: Some(made_from("tee-60")),
-            border_vertical: Some(mullion(50, 150)),
             ..Mullions::default()
-        },
+        }
+        .with_ends(Some(mullion(50, 150))),
         Crossing::Vertical,
     );
     let text = named.to_text().unwrap();
@@ -169,8 +160,10 @@ fn a_profile_is_read_in_as_its_box() {
     for (profile, section, box_size) in [
         (&mullions.interior_vertical, tee(), [60, 120]),
         (&mullions.interior_horizontal, tee(), [60, 120]),
-        (&mullions.border_vertical, corner(), [100, 100]),
-        (&mullions.border_horizontal, square(), [50, 150]),
+        (&mullions.border_start, corner(), [100, 100]),
+        (&mullions.border_end, corner(), [100, 100]),
+        (&mullions.border_foot, square(), [50, 150]),
+        (&mullions.border_head, square(), [50, 150]),
     ] {
         let profile = profile.as_ref().unwrap();
         assert_eq!(profile.section(), Some(&section));
@@ -229,7 +222,7 @@ fn a_missing_profile_or_a_corner_off_the_ends_is_refused() {
         for other in Slot::ALL {
             assert_eq!(one.mullions().get(other).is_some(), other == slot);
         }
-        if slot == Slot::BorderVertical {
+        if matches!(slot, Slot::BorderStart | Slot::BorderEnd) {
             assert!(slot.takes_corner());
             assert!(one.read_in(find).is_ok());
             assert_eq!(one.takes(&id("corner-100"), &corner()), Ok(()));
@@ -245,9 +238,9 @@ fn a_missing_profile_or_a_corner_off_the_ends_is_refused() {
         every(1000),
         Mullions {
             interior_vertical: Some(made_from("tee-60")),
-            border_vertical: Some(made_from("gone")),
             ..Mullions::default()
-        },
+        }
+        .with_ends(Some(made_from("gone"))),
         Crossing::Vertical,
     );
     assert_eq!(
@@ -400,24 +393,39 @@ fn a_recipe_reads_in_the_profiles_it_is_handed() {
     assert_eq!(Filled::of(&handed).unwrap().curtain.spec(), &read);
 }
 
-/// A mullion slot is the way its lines run and whether they are borders, and reads in words.
+/// A mullion slot is the way its lines run and whether they are borders, and which border, and
+/// reads in words.
 #[test]
 fn a_slot_is_its_direction_and_place() {
-    for slot in Slot::ALL {
-        let border = matches!(slot, Slot::BorderVertical | Slot::BorderHorizontal);
-        assert_eq!(Slot::of(slot.direction(), border), slot);
+    for direction in [Direction::Vertical, Direction::Horizontal] {
+        assert_eq!(Slot::interior(direction).direction(), direction);
+        assert!(!Slot::interior(direction).is_border());
+        for last in [false, true] {
+            assert_eq!(Slot::border(direction, last).direction(), direction);
+            assert!(Slot::border(direction, last).is_border());
+        }
     }
-    assert_eq!(Slot::InteriorHorizontal.direction(), Direction::Horizontal);
-    assert_eq!(Slot::BorderHorizontal.direction(), Direction::Horizontal);
-    assert_eq!(Slot::InteriorVertical.direction(), Direction::Vertical);
-    assert_eq!(Slot::BorderVertical.direction(), Direction::Vertical);
+    assert_eq!(
+        [false, true].map(|last| Slot::border(Direction::Vertical, last)),
+        [Slot::BorderStart, Slot::BorderEnd]
+    );
+    assert_eq!(
+        [false, true].map(|last| Slot::border(Direction::Horizontal, last)),
+        [Slot::BorderFoot, Slot::BorderHead]
+    );
     assert_eq!(
         Slot::ALL.map(|slot| slot.to_string()),
         [
             "interior vertical",
             "interior horizontal",
-            "border vertical",
-            "border horizontal"
+            "start border",
+            "end border",
+            "foot border",
+            "head border"
         ]
+    );
+    assert_eq!(
+        Slot::ALL.map(Slot::takes_corner),
+        [false, false, true, true, false, false]
     );
 }
