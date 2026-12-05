@@ -11,10 +11,11 @@
 
 mod common;
 
-use common::{id, material};
+use common::{id, material, stored};
+use construct_params::Length;
 use construct_site::{
-    Block, MOST_BLOCKS, MOST_CORNERS, Rings, SiteError, Subdivision, listing_of, listing_record,
-    subdivision_of, subdivision_record,
+    Block, ELEVATION_ARG, ELEVATION_LIMIT, MOST_BLOCKS, MOST_CORNERS, Rings, SiteError,
+    Subdivision, listing_of, listing_record, subdivision_of, subdivision_record,
 };
 use std::collections::BTreeSet;
 
@@ -171,6 +172,53 @@ fn the_record_reads_back_exactly() {
         subdivision_of(&other),
         Err(SiteError::NotASite(_))
     ));
+}
+
+/// A pad's elevation is kept in its record in a length's stored spelling and read back: as far
+/// as the limit above or below the project's zero, but no further; taken away, the record is the
+/// plain sub-division's again, which holds no elevation. An elevation in another spelling, or one
+/// past the limit, is refused.
+#[test]
+fn a_pads_elevation_reads_back_within_the_limit() {
+    let plain = sub(vec![rect(0, 0, 10, 10)]).unwrap();
+    assert_eq!(plain.elevation(), None);
+    let bare = subdivision_record(&id("D-1"), &id("doc"), "Pad", &plain);
+    assert!(!bare.recipe.args.contains_key(ELEVATION_ARG));
+    let limit = ELEVATION_LIMIT.steps();
+    for steps in [limit, -limit, 0, 6_400_000] {
+        let level = Length::from_steps(steps);
+        let pad = plain.clone().with_elevation(Some(level)).unwrap();
+        assert_eq!(pad.elevation(), Some(level));
+        let record = subdivision_record(&id("D-1"), &id("doc"), "Pad", &pad);
+        assert_eq!(
+            record.recipe.args[ELEVATION_ARG],
+            serde_json::json!(stored(level))
+        );
+        assert_eq!(subdivision_of(&record).unwrap(), pad);
+        assert_eq!(pad.with_elevation(None).unwrap(), plain);
+    }
+    for steps in [limit + 1, -limit - 1] {
+        assert!(matches!(
+            plain
+                .clone()
+                .with_elevation(Some(Length::from_steps(steps))),
+            Err(SiteError::PadFar)
+        ));
+    }
+    let mut wrong = bare;
+    wrong
+        .recipe
+        .args
+        .insert(ELEVATION_ARG.to_owned(), serde_json::json!(6_400));
+    assert!(matches!(
+        subdivision_of(&wrong),
+        Err(SiteError::Malformed(_))
+    ));
+    wrong.recipe.args.insert(
+        ELEVATION_ARG.to_owned(),
+        serde_json::json!(stored(Length::from_steps(limit + 1))),
+    );
+    assert!(matches!(subdivision_of(&wrong), Err(SiteError::PadFar)));
 }
 
 /// The site's listing of the blocks that list sub-divisions reads back as it was written: under

@@ -56,6 +56,12 @@ C.sites = SITES; // the browser test reads this
 // Each sub-division's own record by its ID, with its hash: { hash, record }.
 const SUBS = new Map();
 C.siteSubs = SUBS; // the browser test reads this
+// Each pad's cut and fill over its whole site as the server last gave them (`{ version, pad }`),
+// by ID; read again for a palette drawn after the sites are read again (`padVersion`).
+const PADS = new Map();
+C.sitePads = PADS; // the browser test reads this
+const padAsking = new Map();
+let padVersion = 0;
 // The points of the selected tile's cell: its tile, its points record's ID, and its points as
 // stored ([x, y, z] in grid steps), and the segments of breaklines its record holds
 // ([[x, y, z], [x, y, z]]), null until they are in.
@@ -135,6 +141,7 @@ async function loadSites() {
   for (const [id, held] of records) SITES.set(id, held);
   SUBS.clear();
   for (const [id, held] of subs) SUBS.set(id, held);
+  padVersion += 1;
   queueDraw();
   refreshSide();
 }
@@ -738,7 +745,29 @@ ACT.stacksitepointadd = () => {
   sendSite('site.point', { x: typed('x'), y: typed('y'), elevation: typed('elevation') });
 };
 ACT.stacksitedelete = () => sendSite('site.delete', {});
-/** The sub-divisions in a tile's cell (its filled `grounds`), each with its name and material to change and Delete. */
+/** A pad's cut and fill as words, as the server last gave them. */
+function padWords(id) {
+  const pad = PADS.get(id)?.pad;
+  return pad ? `Cut ${pad.cut_m3} m³, fill ${pad.fill_m3} m³` : 'Working out…';
+}
+
+/** A pad's cut and fill over its whole site asked of the server (its filled view's `pad`), unless read since the sites were; each row showing them is given them. */
+function askPad(id) {
+  if (!C.model || PADS.get(id)?.version === padVersion || padAsking.get(id) === padVersion) return;
+  const version = padVersion;
+  padAsking.set(id, version);
+  api(`${modelUrl(C.model.id)}/filled/${encodeURIComponent(id)}`).then(
+    (view) => {
+      if (padAsking.get(id) !== version) return;
+      padAsking.delete(id);
+      PADS.set(id, { version, pad: view?.pad ?? null });
+      for (const span of document.querySelectorAll(`[data-site-pad="${CSS.escape(id)}"]`)) span.textContent = padWords(id);
+    },
+    () => padAsking.delete(id),
+  );
+}
+
+/** The sub-divisions in a tile's cell (its filled `grounds`), each with its name, material and a pad's elevation to change and Delete; a pad's cut and fill over its whole site below it. */
 function subdivisionsHtml(filled, off) {
   const grounds = filled?.grounds ?? [];
   let html = '<div class="sec"><span class="lbl">Sub-divisions in this cell</span></div>';
@@ -749,12 +778,17 @@ function subdivisionsHtml(filled, off) {
     const typed = (part, value, words) =>
       `<input class="inp" size="10" data-chg="stacksitesub" data-key="site-sub:${k}:${part}" data-a="${esc(ground.id)}" value="${esc(value)}" aria-label="${words}"${off}>`;
     const remove = canEdit() ? ` <button class="btn sm" data-act="stacksitesubdelete" data-a="${esc(ground.id)}" data-key="site-sub-delete:${k}">Delete</button>` : '';
-    html += prow(String(k + 1), `<span data-site-sub="${esc(ground.id)}">${typed('name', name, `Sub-division ${k + 1} name`)} ${typed('material', ground.material, `Sub-division ${k + 1} material`)}</span>${remove}`);
+    const level = ground.elevation === undefined ? '' : `${ground.elevation / 6400} mm`;
+    html += prow(String(k + 1), `<span data-site-sub="${esc(ground.id)}">${typed('name', name, `Sub-division ${k + 1} name`)} ${typed('material', ground.material, `Sub-division ${k + 1} material`)} ${typed('elevation', level, `Sub-division ${k + 1} pad elevation, empty for none`)}</span>${remove}`);
+    if (ground.elevation !== undefined) {
+      html += prow('Cut and fill', `<span data-site-pad="${esc(ground.id)}">${padWords(ground.id)}</span>`);
+      askPad(ground.id);
+    }
   }
   return `${html}</table>`;
 }
 
-/** A sub-division's name or material changed in a tile's palette. */
+/** A sub-division's name, material or pad elevation changed in a tile's palette (an empty elevation makes it plain ground). */
 CHG.stacksitesub = (input) => {
   const [, , part] = input.dataset.key.split(':');
   sendSite('site.subdivision', { subdivision: input.dataset.a, [part]: input.value });
@@ -910,10 +944,10 @@ document.addEventListener('keydown', (event) => {
 // a sub-division's (`regions`, each naming one of `grounds`, the sub-division's ID and material),
 // drawn shaded over its ground; a picked tile lists the sub-divisions in its cell.
 
-const SUB = { site: null, corners: [], name: 'Path', material: 'concrete-regular' };
+const SUB = { site: null, corners: [], name: 'Path', material: 'concrete-regular', elevation: '' };
 C.siteSub = SUB; // the browser test reads this
 
-DTOOLS.architecture.push(['sitesub', 'Sub-division', 'shape', 'Click the corners of a path, a lawn or a bed on a site, then press Enter to give that ground the material typed.']);
+DTOOLS.architecture.push(['sitesub', 'Sub-division', 'shape', 'Click the corners of a path, a lawn, a bed or a building pad on a site, then press Enter to give that ground the material typed (and a pad its elevation).']);
 TOOLNAME.sitesub = 'sub-division';
 
 /** A click with the Sub-division tool: the outline's next corner, on the first click's site. */
@@ -952,6 +986,7 @@ function keepSub() {
   }
   const rings = [SUB.corners.map(([x, y]) => ({ x: `${x} mm`, y: `${y} mm` }))];
   const args = { element: SUB.site, subdivision: newId('D'), name: SUB.name, material: SUB.material, rings };
+  if (SUB.elevation.trim()) args.elevation = SUB.elevation;
   manage('site.subdivision', args, 'site-sub', () => clearSub());
 }
 
@@ -969,15 +1004,16 @@ function subToolHtml() {
   html += '<table class="props" data-site-sub-tool>';
   html += field('Name', 'site-sub-name', 'stacksitesubtool', SUB.name, 'Name of the sub-division');
   html += field('Material', 'site-sub-material', 'stacksitesubtool', SUB.material, 'Material of the sub-division’s ground');
+  html += field('Pad elevation', 'site-sub-elevation', 'stacksitesubtool', SUB.elevation, 'Elevation of a building pad, from the project’s zero; empty for none');
   html += prow('Site', esc(site));
   html += prow('Corners', `<span data-site-sub-corners>${SUB.corners.length || 'None yet'}</span>`);
   html += '</table>';
-  html += '<p class="pad small muted">Click each corner of the path, lawn or bed on the site. Enter keeps it.</p>';
+  html += '<p class="pad small muted">Click each corner of the path, lawn, bed or pad on the site. Enter keeps it. A pad’s ground is built flat at its elevation, cut and filled.</p>';
   return html + problem('site-sub');
 }
 
 CHG.stacksitesubtool = (input) => {
-  SUB[input.dataset.key === 'site-sub-name' ? 'name' : 'material'] = input.value;
+  SUB[input.dataset.key.slice('site-sub-'.length)] = input.value;
 };
 
 /** The corners clicked so far, joined and closed. */
@@ -1056,7 +1092,8 @@ function tileInPlan(piece, data, scale) {
         if (r !== null && r !== undefined) shapes[r] += `M${face.map(([x, y]) => `${nearestMm(x)} ${nearestMm(y)}`).join('L')}Z`;
       }
       for (const [r, ground] of grounds.entries()) {
-        if (shapes[r]) group += `<path class="site-ground${sel}" data-ground="${esc(ground.id)}" data-material="${esc(ground.material)}" d="${shapes[r]}"/>`;
+        const pad = ground.elevation === undefined ? '' : ` data-pad="${ground.elevation}"`;
+        if (shapes[r]) group += `<path class="site-ground${sel}" data-ground="${esc(ground.id)}" data-material="${esc(ground.material)}"${pad} d="${shapes[r]}"/>`;
       }
     }
     if (edge) group += `<path class="site-outline${sel}" d="${edge}"/>`;

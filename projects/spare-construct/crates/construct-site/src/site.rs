@@ -57,8 +57,11 @@
 //! segment's part in the cell, `[[x,y],[x,y]]`, for the plan; the faces already follow them),
 //! [`REGIONS_ARG`] and [`GROUNDS_ARG`] when a sub-division holds a face (each face's place in the
 //! list of sub-divisions or `null` for the site's own ground, and that list, each
-//! `{"id":<ID>,"material":<ID>}`), [`BOTTOM_ARG`]
-//! (the site's flat bottom, its lowest point less its thickness, the same under every tile),
+//! `{"id":<ID>,"material":<ID>}`, a pad's also `"elevation":<steps>` and its `"cut"` and `"fill"`
+//! over the tile's faces in it, exact fractions of cubic grid steps written `"<n>/<d>"` or `"<n>"`,
+//! [`crate::volume`]), [`BOTTOM_ARG`]
+//! (the site's flat bottom, its lowest point less its thickness, the same under every tile but
+//! under a pad whose elevation less the thickness is lower, [`Base::under`]),
 //! [`MATERIAL_ARG`], [`CONTOURS_ARG`] (the site's contours in the cell, each
 //! `{"closed":<bool>,"elevation":<steps>,"major":<bool>,"points":[[x,y], ...]}`), and
 //! [`READS_ARG`] (the records it was worked from, missing ones too, so a change to any of them
@@ -82,7 +85,8 @@ use crate::error::SiteError;
 use crate::hull::{self, area, plan};
 use crate::points::{ELEVATION_LIMIT, Points, SitePoint, place, read_length, write_length};
 use crate::subdivision::Subdivision;
-use crate::tile::{Known, Step, tile};
+use crate::tile::{Known, Step, Tile, tile};
+use crate::volume::{Volumes, face_volumes};
 use construct_categories::TOPOGRAPHY;
 use construct_materials::MaterialId;
 use construct_model::element::{Element, Placement};
@@ -158,7 +162,7 @@ pub const SUBDIVIDED_ARG: &str = "subdivided";
 /// [`GROUNDS_ARG`], or `null` for the site's own ground, when a sub-division holds any.
 pub const REGIONS_ARG: &str = "regions";
 /// The filled recipe's argument that lists the sub-divisions the faces lie in, each
-/// `{"id":<ID>,"material":<ID>}`, by ID.
+/// `{"id":<ID>,"material":<ID>}`, a pad's with its elevation, cut and fill, by ID.
 pub const GROUNDS_ARG: &str = "grounds";
 
 /// The thickness a new site takes: 1 m under its lowest point.
@@ -471,12 +475,19 @@ impl Base {
     /// # Errors
     /// [`SiteError::TooDeep`] for a bottom beyond the elevation limit.
     pub fn bottom(&self) -> Result<Length, SiteError> {
-        let bottom = self
-            .low
+        self.under(self.low).map_err(|_| SiteError::TooDeep)
+    }
+
+    /// The bottom under a pad at `elevation`: the elevation less its thickness.
+    ///
+    /// # Errors
+    /// [`SiteError::PadDeep`] for a bottom beyond the elevation limit.
+    pub fn under(&self, elevation: Length) -> Result<Length, SiteError> {
+        let bottom = elevation
             .checked_sub(self.settings.thickness)
-            .ok_or(SiteError::TooDeep)?;
+            .ok_or(SiteError::PadDeep)?;
         if bottom.steps() < ELEVATION_LIMIT.steps().saturating_neg() {
-            return Err(SiteError::TooDeep);
+            return Err(SiteError::PadDeep);
         }
         Ok(bottom)
     }
@@ -508,7 +519,7 @@ fn checked_outline(outline: &[[i64; 3]]) -> Result<(), SiteError> {
 }
 
 /// A length argument in its stored spelling.
-fn length_value(length: Length) -> Value {
+pub(crate) fn length_value(length: Length) -> Value {
     Value::String(write_length(length))
 }
 
@@ -549,7 +560,7 @@ pub(crate) fn of_op(recipe: &Recipe, op: &str) -> Result<(), SiteError> {
 }
 
 /// A stored length, or why not.
-fn length_of(value: &Value, what: &str) -> Result<Length, SiteError> {
+pub(crate) fn length_of(value: &Value, what: &str) -> Result<Length, SiteError> {
     value
         .as_str()
         .and_then(read_length)
@@ -1304,24 +1315,35 @@ pub fn fill(
     if !built.breaks.is_empty() {
         out.args.insert(BREAKS_ARG.to_owned(), json!(built.breaks));
     }
+    let mut bottom = base.bottom()?;
     if !built.subdivisions.is_empty() {
         out.args
             .insert(REGIONS_ARG.to_owned(), json!(built.regions));
-        let grounds = built
-            .subdivisions
-            .iter()
-            .map(|sub| {
-                let held = loaded.subdivisions.get(sub).ok_or_else(|| {
-                    SiteError::Malformed(format!("the tile names {sub}, which it did not read"))
-                })?;
-                Ok(json!({ "id": sub.as_str(), "material": held.material().as_str() }))
-            })
-            .collect::<Result<Vec<Value>, SiteError>>()?;
+        let mut grounds = Vec::with_capacity(built.subdivisions.len());
+        for (place, sub) in built.subdivisions.iter().enumerate() {
+            let held = loaded.subdivisions.get(sub).ok_or_else(|| {
+                SiteError::Malformed(format!("the tile names {sub}, which it did not read"))
+            })?;
+            let material = held.material().as_str();
+            let Some(level) = held.elevation() else {
+                grounds.push(json!({ "id": sub.as_str(), "material": material }));
+                continue;
+            };
+            let volumes = pad_volumes(&built, place, level)?;
+            bottom = bottom.min(base.under(level)?);
+            grounds.push(json!({
+                "id": sub.as_str(),
+                "material": material,
+                "elevation": level.steps(),
+                "cut": volumes.cut.to_string(),
+                "fill": volumes.fill.to_string(),
+            }));
+        }
         out.args
             .insert(GROUNDS_ARG.to_owned(), Value::Array(grounds));
     }
     out.args
-        .insert(BOTTOM_ARG.to_owned(), json!(base.bottom()?.steps()));
+        .insert(BOTTOM_ARG.to_owned(), json!(bottom.steps()));
     out.args.insert(
         MATERIAL_ARG.to_owned(),
         Value::String(settings.material.as_str().to_owned()),
@@ -1386,6 +1408,18 @@ fn reads_of(site_id: &Id, loaded: &Loaded) -> Result<Vec<Value>, SiteError> {
         reads.push(Value::String(sub.as_str().to_owned()));
     }
     Ok(reads)
+}
+
+/// The cut and fill of a pad at `level` over the faces of the tile `built` in its sub-division
+/// numbered `place` ([`crate::volume`]).
+fn pad_volumes(built: &Tile, place: usize, level: Length) -> Result<Volumes, SiteError> {
+    let mut each = Vec::new();
+    for (face, region) in built.faces.iter().zip(&built.regions) {
+        if *region == Some(place) {
+            each.push(face_volumes(face.corners, level.steps())?);
+        }
+    }
+    Ok(Volumes::total(&each))
 }
 
 /// The outline of a site's points once the point `p` is added at its place (or, where one stands

@@ -182,7 +182,7 @@ fn solids_of(plan: &SitePlan, units: Units) -> Result<Vec<Solid>, GeometryError>
                 let material = piece
                     .ground
                     .and_then(|g| plan.grounds.get(g))
-                    .map_or_else(|| plan.material.clone(), |(_, m)| m.clone());
+                    .map_or_else(|| plan.material.clone(), |g| g.material.clone());
                 Ok((piece_facets(piece, plan.bottom, units)?, outer, material))
             })
             .collect::<Result<_, GeometryError>>()?,

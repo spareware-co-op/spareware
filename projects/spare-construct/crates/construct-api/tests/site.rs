@@ -2137,6 +2137,82 @@ async fn every_tile_filled(stack: &Stack) {
     assert!(stack.regen.verify(&i("p")).await.is_ok());
 }
 
+/// A pad is a sub-division with an elevation: `site.subdivision` with `elevation` keeps it in
+/// the sub-division's record, from the project's zero; sent alone, it writes that record alone (the
+/// blocks it reaches are the same); left out, the elevation is kept when the material changes; an
+/// empty one makes it plain ground again, its record as a sub-division's that never had one. An
+/// elevation that does not read, one past the elevation limit, or one whose bottom (the site's
+/// metre under it) would be past the limit is refused in words, and nothing changes.
+#[tokio::test]
+async fn a_pad_is_a_sub_division_with_an_elevation() {
+    let stack = Stack::with_big().await;
+    stack.edit("site.subdivision", path()).await.unwrap();
+    let plain = stack.record("D-1").await;
+    let level = |stack_record: &Element| subdivision_of(stack_record).unwrap().elevation();
+    let raise = json!({ "element": "S-1", "subdivision": "D-1", "elevation": "1.5 m" });
+    let seq = stack.edit("site.subdivision", raise).await.unwrap();
+    assert_eq!(stack.changed(seq).await, ["D-1".to_owned()]);
+    assert_eq!(
+        level(&stack.record("D-1").await),
+        Some(Length::from_mm(1_500))
+    );
+    let stone = json!({ "element": "S-1", "subdivision": "D-1", "material": "earth-average" });
+    stack.edit("site.subdivision", stone).await.unwrap();
+    let kept = stack.record("D-1").await;
+    assert_eq!(level(&kept), Some(Length::from_mm(1_500)));
+    assert_eq!(
+        subdivision_of(&kept).unwrap().material().as_str(),
+        "earth-average"
+    );
+    let back = json!({ "element": "S-1", "subdivision": "D-1", "material": "concrete-regular",
+        "elevation": "" });
+    stack.edit("site.subdivision", back).await.unwrap();
+    assert_eq!(stack.record("D-1").await, plain);
+    let made = json!({ "element": "S-1", "subdivision": "D-2", "material": "concrete-regular",
+        "elevation": "-2 m", "rings": rectangle(150_000, 10_000, 190_000, 40_000) });
+    stack.edit("site.subdivision", made).await.unwrap();
+    assert_eq!(
+        level(&stack.record("D-2").await),
+        Some(Length::from_mm(-2_000))
+    );
+    let pieces = stack.rows("piece").await;
+    let limit = ELEVATION_LIMIT.steps() / 6_400;
+    let typed = |text: &str| parse_length(text, &Units::metric()).unwrap_err();
+    for (elevation, words) in [
+        (
+            "abc".to_owned(),
+            format!("Its elevation: {}.", typed("abc")),
+        ),
+        (
+            format!("{} mm", limit + 1),
+            format!(
+                "Site: a pad's elevation is more than {ELEVATION_LIMIT} above or below the \
+                 project's zero"
+            ),
+        ),
+        (
+            format!("{} mm", 1_000 - limit - 1),
+            format!(
+                "Site: the bottom under a pad, the site's thickness under its elevation, is more \
+                 than {ELEVATION_LIMIT} below the project's zero"
+            ),
+        ),
+    ] {
+        let args = json!({ "element": "S-1", "subdivision": "D-1", "elevation": elevation });
+        assert_eq!(
+            stack.edit("site.subdivision", args).await.unwrap_err(),
+            words,
+            "{elevation}"
+        );
+        assert_eq!(stack.rows("piece").await, pieces, "{elevation}");
+    }
+    // As deep as the limit allows, and as high.
+    for elevation in [format!("{} mm", 1_000 - limit), format!("{limit} mm")] {
+        let args = json!({ "element": "S-1", "subdivision": "D-1", "elevation": elevation });
+        stack.edit("site.subdivision", args).await.unwrap();
+    }
+}
+
 /// `site.subdivision` keeps a sub-division in its own record, lists it in each block it reaches,
 /// lists those blocks in the site's listing and marks the site, in one entry in that order: on the
 /// big grid (one block, 0, 0, of 4 by 4 cells of 50 m), the path's sides from 60 m to 140 m each
@@ -2368,7 +2444,7 @@ async fn the_sub_division_commands_refuse_what_they_cannot_do_by_name() {
         (
             "site.subdivision",
             json!({ "element": "S-1", "subdivision": "D-1" }),
-            "This command needs an outline, a material or a name.".to_owned(),
+            "This command needs an outline, a material, an elevation or a name.".to_owned(),
         ),
         (
             "site.subdivision.delete",

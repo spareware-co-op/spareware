@@ -152,6 +152,7 @@ html:not([data-stack="signin"]) #stack-signin { display: none; }
 /* A tile's sub-divisions (site.js): each one's ground shaded over the site's, under its edge. */
 .dw .site-ground { fill: var(--ink-3); fill-opacity: .18; stroke: none; pointer-events: none; }
 .dw .site-ground.sel { fill: var(--app-strong); }
+.dw .site-ground[data-pad] { fill-opacity: .34; }
 .dw polygon.site-sub-sketch { fill: none; }
 /* The survey import (site.js): the kept points drawn small, and a text file's first rows. */
 .site-preview { display: block; width: 100%; max-width: 440px; height: auto; margin: 6px 0; color: var(--ink-2); background: var(--panel-alt); border: 1px solid var(--hairline); }

@@ -36,7 +36,7 @@
 //! | `site.point.delete` | `element`, `x`, `y` | The point there taken away, and the segments of breaklines ending at it |
 //! | `site.breaklines` | `element`, `lines` (each two or more `{"x":<length>,"y":<length>}`, the places of the site's points, at most [`MOST_SENT`] segments in all) | Each segment from one corner to the next kept as an edge of the ground's triangles, in the records of the cells its line meets (construct-site's `breaks`) |
 //! | `site.breaklines.delete` | `element`, `lines` (as `site.breaklines` sends them) | Each such segment taken away |
-//! | `site.subdivision` | `element`, `subdivision` (the sub-division's own ID), and for a new one `rings` (one or more, each three or more `{"x":<length>,"y":<length>}`) and `material`, with `name` (default the ID); for one there already any of those | The sub-division made, or drawn again: its record, the lists of the blocks it reaches, the site's listing of those blocks and the site's sub-divided mark |
+//! | `site.subdivision` | `element`, `subdivision` (the sub-division's own ID), and for a new one `rings` (one or more, each three or more `{"x":<length>,"y":<length>}`) and `material`, with `name` (default the ID) and `elevation` (a pad's, typed; empty for plain ground); for one there already any of those | The sub-division made, or drawn again: its record, the lists of the blocks it reaches, the site's listing of those blocks and the site's sub-divided mark |
 //! | `site.subdivision.delete` | `element`, `subdivision` | The sub-division taken away, and the lists, the listing and the mark with it |
 //! | `site.set` | `element` and any of `name`, `cell`, `thickness`, `material`, `interval`, `major`, `longest` (`""` for none) | Those changed; a new name or cell size rewrites every record of the site |
 //! | `site.delete` | `element` | Every record of the site taken away, its sub-divisions too |
@@ -1831,6 +1831,31 @@ async fn lists_of<T: Txn>(
     Ok(Ok(out))
 }
 
+/// What `site.subdivision` is to make: its outline, its material and a pad's elevation.
+type Wanted = (Vec<Vec<[i64; 2]>>, MaterialId, Option<Length>);
+
+/// What `site.subdivision` is sent for a sub-division, in the order they are checked, each part
+/// left out taken from what it was (`old`): its outline, its material, and a pad's elevation (typed;
+/// empty for plain ground). Refused, in the command's words, for a part it needs and does not have.
+fn wanted(args: &Args, old: Option<&Subdivision>, name: &str) -> Result<Wanted, String> {
+    let rings = match (args.rings.as_deref(), old) {
+        (Some(sent), _) => sent_rings(sent, name)?,
+        (None, Some(old)) => old.rings().clone(),
+        (None, None) => return Err("This command needs the sub-division's outline.".to_owned()),
+    };
+    let chosen = match (args.material.as_deref(), old) {
+        (Some(text), _) => material(text)?,
+        (None, Some(old)) => old.material().clone(),
+        (None, None) => return Err("This command needs a material.".to_owned()),
+    };
+    let level = match (args.elevation.as_deref(), old) {
+        (Some(""), _) | (None, None) => None,
+        (Some(text), _) => Some(length(Some(text), "elevation")?),
+        (None, Some(old)) => old.elevation(),
+    };
+    Ok((rings, chosen, level))
+}
+
 /// `site.subdivision`: the sub-division made, or drawn again, once construct-site's checks pass
 /// and it overlaps none of the others its blocks list.
 async fn subdivision<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
@@ -1852,27 +1877,19 @@ async fn subdivision<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
         Ok(was) => was,
         Err(refusal) => return Ok(Err(refusal)),
     };
-    if was.is_some() && args.rings.is_none() && args.material.is_none() && args.name.is_none() {
+    if was.is_some()
+        && args.rings.is_none()
+        && args.material.is_none()
+        && args.elevation.is_none()
+        && args.name.is_none()
+    {
         return Ok(Err(
-            "This command needs an outline, a material or a name.".to_owned()
+            "This command needs an outline, a material, an elevation or a name.".to_owned(),
         ));
     }
-    let rings = match (args.rings.as_deref(), &was) {
-        (Some(sent), _) => sent_rings(sent, &name),
-        (None, Some((_, _, old))) => Ok(old.rings().clone()),
-        (None, None) => Err("This command needs the sub-division's outline.".to_owned()),
-    };
-    let rings = match rings {
-        Ok(rings) => rings,
-        Err(refusal) => return Ok(Err(refusal)),
-    };
-    let chosen = match (args.material.as_deref(), &was) {
-        (Some(text), _) => material(text),
-        (None, Some((_, _, old))) => Ok(old.material().clone()),
-        (None, None) => Err("This command needs a material.".to_owned()),
-    };
-    let chosen = match chosen {
-        Ok(chosen) => chosen,
+    let old = was.as_ref().map(|(_, _, old)| old);
+    let (rings, chosen, level) = match wanted(&args, old, &name) {
+        Ok(wanted) => wanted,
         Err(refusal) => return Ok(Err(refusal)),
     };
     let label = args.name.clone().unwrap_or_else(|| {
@@ -1880,7 +1897,12 @@ async fn subdivision<T: Txn>(run: &mut Run<'_, T>, args: Args) -> Answer {
             .map_or_else(|| id.to_string(), |(_, record, _)| record.name.clone())
     });
     let cell_size = found.site.cell().steps();
+    let base = found.site.base();
     let made = Subdivision::new(site.clone(), chosen, rings).and_then(|sub| {
+        let sub = sub.with_elevation(level)?;
+        if let Some(level) = level {
+            base.under(level)?;
+        }
         let after: BTreeSet<Block> = sub.blocks(cell_size)?.into_iter().collect();
         let before: BTreeSet<Block> = match &was {
             Some((_, _, old)) => old.blocks(cell_size)?.into_iter().collect(),

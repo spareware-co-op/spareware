@@ -132,6 +132,10 @@ pub enum SiteError {
         /// The other's name.
         other: String,
     },
+    /// A pad's elevation beyond [`crate::ELEVATION_LIMIT`] above or below the project's zero.
+    PadFar,
+    /// A pad's elevation less its site's thickness beyond the elevation limit.
+    PadDeep,
 }
 
 impl fmt::Display for SiteError {
@@ -271,6 +275,17 @@ impl fmt::Display for SiteError {
             Self::Overlaps { other } => write!(
                 f,
                 "it overlaps {other}: sub-divisions of one site may share sides but no ground"
+            ),
+            Self::PadFar => write!(
+                f,
+                "a pad's elevation is more than {} above or below the project's zero",
+                crate::ELEVATION_LIMIT
+            ),
+            Self::PadDeep => write!(
+                f,
+                "the bottom under a pad, the site's thickness under its elevation, is more than \
+                 {} below the project's zero",
+                crate::ELEVATION_LIMIT
             ),
         }
     }

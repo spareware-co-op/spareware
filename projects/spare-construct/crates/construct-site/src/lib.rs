@@ -49,6 +49,7 @@ pub mod snap;
 pub mod subdivision;
 pub mod surface;
 pub mod tile;
+pub mod volume;
 
 pub use blocks::{
     BLOCK_ARG, BLOCK_KIND, BLOCK_OP, Class, MARKS_ARG, Mark, Marks, block_record, class_of, marks,
@@ -85,10 +86,11 @@ pub use site::{
 };
 pub use snap::{Seg, snap_round};
 pub use subdivision::{
-    INDEX_KIND, INDEX_OP, LISTED_ARG, LISTING_KIND, LISTING_OP, MOST_BLOCKS, MOST_CORNERS,
-    MOST_IN_BLOCK, SUBDIVISION_KIND, SUBDIVISION_OP, SUBDIVISIONS_ARG, Subdivision, index_of,
-    index_record, is_subdivision_part, listing_of, listing_record, subdivision_of,
+    ELEVATION_ARG, INDEX_KIND, INDEX_OP, LISTED_ARG, LISTING_KIND, LISTING_OP, MOST_BLOCKS,
+    MOST_CORNERS, MOST_IN_BLOCK, SUBDIVISION_KIND, SUBDIVISION_OP, SUBDIVISIONS_ARG, Subdivision,
+    index_of, index_record, is_subdivision_part, listing_of, listing_record, subdivision_of,
     subdivision_record,
 };
 pub use surface::{Face, Surface, kept_edge};
 pub use tile::{Known, Need, Step, Tile, tile};
+pub use volume::{Volumes, face_volumes};

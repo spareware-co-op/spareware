@@ -36,7 +36,7 @@ A model needs the ground it stands on: a solid to cut pads, voids and regions in
 
 ## Not decided here
 
-Survey files and drawings, and sending more points than one entry holds, are [CON-A17-F1-P4](CON-A17-F1-P4-survey.md)'s (piece A134), as is a setting that trims the long thin triangles round an irregular edge instead of always taking the convex hull, shown live before the import. Building pads and voids cut through the ground (A136), graded regions (A137), site sections and spot levels on a site (A138). A project's own material library (a site's material is the default library's until there is one). The site in the 3D view on the stand-in edition, which builds no tile. On the geometry kernel's edition the 3D view reads a site's tiles with the rest of the model, by 5 m cell from the middle out (piece A118); keeping only the cells near the camera and letting far ones go is the 3D view's memory step (plan job 15.7).
+Survey files and drawings, and sending more points than one entry holds, are [CON-A17-F1-P4](CON-A17-F1-P4-survey.md)'s (piece A134), as is a setting that trims the long thin triangles round an irregular edge instead of always taking the convex hull, shown live before the import. Voids and tunnels cut through the ground (A136, after pads), graded regions (A137), site sections and spot levels on a site (A138). A project's own material library (a site's material is the default library's until there is one). The site in the 3D view on the stand-in edition, which builds no tile. On the geometry kernel's edition the 3D view reads a site's tiles with the rest of the model, by 5 m cell from the middle out (piece A118); keeping only the cells near the camera and letting far ones go is the 3D view's memory step (plan job 15.7).
 
 ## Sub-divisions (piece A135)
 
@@ -50,6 +50,18 @@ A sub-division is a path, a lawn or a bed drawn on a site's ground as an outline
 - **Built ground by ground.** A tile with a sub-division's ground in it is built as a solid for each ground, the site's own first, each of its material, with the same rules for pieces and holes as a tile with a longest side kept.
 
 Known costs: the first sub-division of a site and the last taken away rebuild every tile of it once (the mark changes). A face beside a seam near a cell's side may sit a hair across it (at most 1/12,800 mm), from the rounding of a crossing. The blocks listed are a few more than the two steps need, the eight round each block a side passes through.
+
+## Pads (piece A136)
+
+A building pad is ground made flat at one elevation for a building to stand on: the ground above it cut away, the ground below it filled. Decided:
+
+- **A pad is a sub-division with an elevation.** `site.subdivision` takes `elevation` (typed; empty makes it plain ground again), kept in the sub-division's record only when set. Same record, same block lists and listing, same overlap rule (no ground in two) and the same cut along its outline: one machinery, not a second kind of record with its own lists and checks.
+- **Built flat by the builders, from the ground the tile keeps.** A filled tile's faces stay the site's ground, cut along the pad's outline; `grounds` gives the pad's elevation, and both builders lay its faces flat at it. So the cut and fill are worked from the ground the tile already holds, and the page builds what the server builds.
+- **The bottom only moves where it must.** A tile's bottom is the site's, but where a pad's elevation less the site's thickness is lower: only the tiles of a deep pad change, and no other record does.
+- **Cut and fill exact, in big fractions.** Each face's share is closed-form (the part of a plane on one side of a level), worked in integers of any size (num-bigint and num-rational, MIT or Apache-2.0, already in the workspace); each tile holds its sums for each pad, and the server adds a pad's tiles together exactly when asked (its filled view of the pad, `pad`), giving cubic metres to the nearest thousandth, a half to even. Nothing is rounded before the end, so the sum over tiles is the sum over the pad.
+- **Contours stay the site's ground.** The contours drawn are the surveyed ground's, under the pad's deeper shading; contours of made ground are graded regions' (piece A137).
+
+Known costs: the cut and fill shown are worked out by filling every tile of the cells in the blocks the pad reaches, each time the page asks after a change to the site; a pad's elevation or bottom past 20 km from the zero is refused.
 
 ## The page
 

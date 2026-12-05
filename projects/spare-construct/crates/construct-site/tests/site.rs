@@ -18,6 +18,10 @@ use construct_model::element::{Element, Placement};
 use construct_model::geometry::Recipe;
 use construct_params::Length;
 use construct_site::{
+    BOTTOM_ARG, GROUNDS_ARG, REGIONS_ARG, SUBDIVIDED_ARG, Subdivision, face_volumes,
+    with_subdivided,
+};
+use construct_site::{
     BREAKS_ARG, Block, Breaks, Cell, ContourRule, DEFAULT_CELL, ELEVATION_LIMIT, Fill, LEAST_CELL,
     LEAST_LONGEST, LONGEST_ARG, Loaded, MOST_CELL, MOST_IN_CELL, MOST_LONGEST, MOST_SITE_ID,
     MOST_THICKNESS, MOST_TILES, Marks, Point, Points, Site, SiteError, SitePoint, base_of,
@@ -27,7 +31,6 @@ use construct_site::{
     site_recipe, site_record, summary_of, summary_record, tile_of, tile_reads, tile_recipe,
     tile_record, with_site,
 };
-use construct_site::{GROUNDS_ARG, REGIONS_ARG, SUBDIVIDED_ARG, Subdivision, with_subdivided};
 use construct_types::CATEGORY_KEY;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -1320,26 +1323,12 @@ fn a_sites_sub_divided_mark_is_kept_and_read_strictly() {
     ));
 }
 
-/// The tile of a sub-divided site is filled from the blocks' lists of sub-divisions and the
-/// sub-divisions they name, read as it asks: each face's sub-division and each sub-division's ID
-/// and material are written, and what it read is listed. The same site unmarked reads no list and
-/// is filled as before.
-#[test]
-fn a_sub_divided_tile_is_filled_with_its_grounds() {
-    let points = hill();
-    let one = site(&points);
-    let record = site_record(&id("s1"), &id("doc"), "Hill", &one).unwrap();
+/// The tile at the origin of the site `one` (its points `points`), marked as sub-divided, filled
+/// with the sub-division `path`, ID D-1, listed in every block it reaches, each record read as the
+/// fill asks for it: the filled recipe, and every list and sub-division it asked for.
+fn filled_with(one: &Site, points: &Points, path: &Subdivision) -> (Recipe, Vec<String>) {
+    let record = site_record(&id("s1"), &id("doc"), "Hill", one).unwrap();
     let marked = site_of_record(&with_subdivided(record, true).unwrap()).unwrap();
-    let ring: Vec<[i64; 2]> = [
-        [1_000, 1_000],
-        [2_500, 1_000],
-        [2_500, 5_000],
-        [1_000, 5_000],
-    ]
-    .into_iter()
-    .map(|p| p.map(|v| v * MM))
-    .collect();
-    let path = Subdivision::new(id("s1"), material("concrete-regular"), vec![ring]).unwrap();
     let listing: BTreeSet<Block> = path
         .blocks(one.cell().steps())
         .unwrap()
@@ -1357,8 +1346,7 @@ fn a_sub_divided_tile_is_filled_with_its_grounds() {
                 if wants.outline.is_some() {
                     loaded.outline = Some(one.outline().to_vec());
                 }
-                for (block, name) in wants.blocks {
-                    asked.push(name.to_string());
+                for (block, _) in wants.blocks {
                     let found = marks.get(&block).cloned();
                     loaded
                         .blocks
@@ -1384,6 +1372,33 @@ fn a_sub_divided_tile_is_filled_with_its_grounds() {
             }
         }
     };
+    (full, asked)
+}
+
+/// The path of the tests below: a 1.5 m by 4 m rectangle on the hill's west side, 1 m in from its
+/// south-west corner.
+fn hill_path() -> Subdivision {
+    let ring: Vec<[i64; 2]> = [
+        [1_000, 1_000],
+        [2_500, 1_000],
+        [2_500, 5_000],
+        [1_000, 5_000],
+    ]
+    .into_iter()
+    .map(|p| p.map(|v| v * MM))
+    .collect();
+    Subdivision::new(id("s1"), material("concrete-regular"), vec![ring]).unwrap()
+}
+
+/// The tile of a sub-divided site is filled from the blocks' lists of sub-divisions and the
+/// sub-divisions they name, read as it asks: each face's sub-division and each sub-division's ID
+/// and material are written, and what it read is listed. The same site unmarked reads no list and
+/// is filled as before.
+#[test]
+fn a_sub_divided_tile_is_filled_with_its_grounds() {
+    let points = hill();
+    let one = site(&points);
+    let (full, asked) = filled_with(&one, &points, &hill_path());
     assert!(asked.contains(&"s1.d.0_0".to_owned()), "{asked:?}");
     assert!(asked.contains(&"D-1".to_owned()), "{asked:?}");
     assert_eq!(
@@ -1396,7 +1411,85 @@ fn a_sub_divided_tile_is_filled_with_its_grounds() {
     assert!(regions.contains(&json!(0)) && regions.contains(&Value::Null));
     let reads = filled_reads(&full);
     assert!(reads.contains(&"s1.d.0_0".to_owned()) && reads.contains(&"D-1".to_owned()));
+    let recipe = tile_recipe(&id("s1"), Cell { i: 0, j: 0 });
     let (_, plain) = fill_all(&recipe, &one, &points).unwrap();
     assert!(!plain.args.contains_key(REGIONS_ARG) && !plain.args.contains_key(GROUNDS_ARG));
     assert!(filled_reads(&plain).iter().all(|r| !r.starts_with("s1.d")));
+}
+
+/// The faces of a filled tile and each one's sub-division, by its place in `grounds`.
+fn faces_and_regions(full: &Recipe) -> Vec<([[i64; 3]; 3], Option<u64>)> {
+    let faces: Vec<[[i64; 3]; 3]> = serde_json::from_value(full.args["faces"].clone()).unwrap();
+    let regions: Vec<Option<u64>> = serde_json::from_value(full.args[REGIONS_ARG].clone()).unwrap();
+    faces.into_iter().zip(regions).collect()
+}
+
+/// A pad's tile is filled with the pad's elevation and its cut and fill over the faces in it,
+/// each the exact sum of those faces' shares, written as a fraction: a pad above every corner of
+/// its ground only fills, one below every corner only cuts, one between does both. The site's
+/// bottom stays under every tile but where a pad's elevation less the site's thickness is lower.
+#[test]
+fn a_pads_tile_is_filled_with_its_cut_and_fill() {
+    let points = hill();
+    let one = site(&points);
+    let bottom = |full: &Recipe| full.args[BOTTOM_ARG].as_i64().unwrap();
+    // (elevation in mm, whether it cuts, whether it fills, the bottom in mm)
+    let cases = [
+        (2_000, true, true, -1_000),
+        (4_000, false, true, -1_000),
+        (-500, true, false, -1_500),
+        (0, true, false, -1_000),
+        (-5_000, true, false, -6_000),
+    ];
+    for (level, cuts, fills, under) in cases {
+        let pad = hill_path().with_elevation(Some(mm(level))).unwrap();
+        let (full, _) = filled_with(&one, &points, &pad);
+        let ground = &full.args[GROUNDS_ARG][0];
+        assert_eq!(ground["id"], json!("D-1"));
+        assert_eq!(ground["material"], json!("concrete-regular"));
+        assert_eq!(ground["elevation"], json!(level * MM), "{level}");
+        let mut cut = num_rational::BigRational::from_integer(0.into());
+        let mut filled = cut.clone();
+        let mut own = 0;
+        for (face, region) in faces_and_regions(&full) {
+            let share = face_volumes(face, level * MM).unwrap();
+            if region == Some(0) {
+                cut += share.cut;
+                filled += share.fill;
+                own += 1;
+            }
+        }
+        assert!(own > 0, "{level}");
+        assert_eq!(ground["cut"], json!(cut.to_string()), "{level}");
+        assert_eq!(ground["fill"], json!(filled.to_string()), "{level}");
+        let zero = num_rational::BigRational::from_integer(0.into());
+        assert_eq!(cut > zero, cuts, "{level}: cut {cut}");
+        assert_eq!(filled > zero, fills, "{level}: fill {filled}");
+        assert_eq!(bottom(&full), under * MM, "{level}");
+    }
+    // A sub-division with no elevation leaves the site's bottom and writes no cut or fill.
+    let (full, _) = filled_with(&one, &points, &hill_path());
+    assert_eq!(bottom(&full), -1_000 * MM);
+    assert!(full.args[GROUNDS_ARG][0].get("cut").is_none());
+}
+
+/// The bottom under a pad is its elevation less the site's thickness, as far as the elevation
+/// limit below the project's zero and no further; the site's own bottom is refused as before.
+#[test]
+fn the_bottom_under_a_pad_reaches_the_limit_and_no_further() {
+    let one = site(&hill());
+    let base = one.base();
+    let limit = ELEVATION_LIMIT.steps();
+    let thick = defaults().thickness;
+    let deepest = Length::from_steps(thick.steps() - limit);
+    assert_eq!(base.under(deepest).unwrap(), Length::from_steps(-limit));
+    assert_eq!(base.under(mm(250)).unwrap(), mm(250 - 1_000));
+    assert!(matches!(
+        base.under(Length::from_steps(deepest.steps() - 1)),
+        Err(SiteError::PadDeep)
+    ));
+    assert!(matches!(
+        base.under(Length::from_steps(i64::MIN)),
+        Err(SiteError::PadDeep)
+    ));
 }

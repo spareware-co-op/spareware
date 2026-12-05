@@ -9,6 +9,12 @@
 //! of its sides meet but neighbours, at their shared corner; no two rings meet at all. At most
 //! [`MOST_CORNERS`] corners in all, each within construct-solver's reach.
 //!
+//! **A pad** ([`Subdivision::elevation`], piece A136): a sub-division may have an elevation, from
+//! the project's zero and within [`crate::ELEVATION_LIMIT`] of it. Its ground is then built flat
+//! at that elevation, cut where the site's ground is above it and filled where below
+//! ([`crate::volume`]); a tile's bottom under it is its elevation less the site's thickness where
+//! that is lower than the site's own bottom.
+//!
 //! **No two overlap** ([`Subdivision::overlaps`]): two sub-divisions of a site may share sides or
 //! corners but no ground. Whether some place is inside both is decided exactly: two sides crossing
 //! between their ends is ground in both; otherwise every side is split at each corner of either
@@ -21,7 +27,8 @@
 //! **Its record** ([`subdivision_record`]): kind [`SUBDIVISION_KIND`], no shape (its ground is
 //! built in its site's tiles), its own ID and name, op [`SUBDIVISION_OP`] with args
 //! [`SITE_ARG`], [`MATERIAL_ARG`] and [`RINGS_ARG`]: each ring `[[x, y], ...]` anticlockwise from
-//! its least corner, the rings by their least corners. Read strictly ([`subdivision_of`]).
+//! its least corner, the rings by their least corners; a pad's also [`ELEVATION_ARG`], in a
+//! length's stored spelling. Read strictly ([`subdivision_of`]).
 //!
 //! **Which tiles read it** ([`index_record`]): each block of 4 by 4 cells that its outline comes
 //! within two grid steps of, or that lies inside it, has a record of kind [`INDEX_KIND`], ID
@@ -35,7 +42,7 @@
 //!
 //! **Refused, in words** ([`SiteError`]): a ring of fewer than three corners or all on one line,
 //! sides or rings that meet, too many corners, a corner too far from the origin, an outline over
-//! too many blocks, and an overlap.
+//! too many blocks, an overlap, and a pad's elevation too far from the project's zero.
 //!
 //! Depends on this crate's cells, breaklines' segment walk, records and snap rounding's grid of
 //! squares, construct-materials (the material's ID) and kit-core (IDs). Nothing here is interim.
@@ -50,16 +57,17 @@ use crate::breaks::{cells_of_segment, meet, segment};
 use crate::cells::{BLOCK, Block, Cell, index_id, listing_id};
 use crate::error::SiteError;
 use crate::hull::orient;
-use crate::points::place;
+use crate::points::{ELEVATION_LIMIT, place};
 use crate::refine::Rings;
 use crate::site::{
-    MATERIAL_ARG, RINGS_ARG, SITE_ARG, arg, bare, cell_of, id_of, kind_is, of_op, one_spelling,
-    recipe_of,
+    MATERIAL_ARG, RINGS_ARG, SITE_ARG, arg, bare, cell_of, id_of, kind_is, length_of, length_value,
+    of_op, one_spelling, recipe_of,
 };
 use crate::snap::{Buckets, Seg};
 use construct_materials::MaterialId;
 use construct_model::element::Element;
 use construct_model::geometry::Recipe;
+use construct_params::Length;
 use construct_solver::{COORD_LIMIT, Point};
 use kit_core::Id;
 use serde_json::Value;
@@ -73,6 +81,8 @@ pub const SUBDIVISION_OP: &str = "site.subdivision";
 pub const INDEX_KIND: &str = "site.subdivisions";
 /// The op of a block's list of sub-divisions.
 pub const INDEX_OP: &str = "site.subdivisions";
+/// The argument that holds a pad's elevation.
+pub const ELEVATION_ARG: &str = "elevation";
 /// The argument that holds a block's sub-divisions, by ID.
 pub const SUBDIVISIONS_ARG: &str = "subdivisions";
 /// The kind of a site's listing of the blocks that list sub-divisions.
@@ -88,13 +98,15 @@ pub const MOST_IN_BLOCK: usize = 4_096;
 /// The most blocks one sub-division reaches: as many as [`crate::MOST_TILES`] cells make.
 pub const MOST_BLOCKS: usize = 8_192;
 
-/// A sub-division of a site: its site, its material and its outline. Every value of this type has
-/// passed the checks of [`Subdivision::new`].
+/// A sub-division of a site: its site, its material, its outline and, for a pad, its elevation.
+/// Every value of this type has passed the checks of [`Subdivision::new`] and
+/// [`Subdivision::with_elevation`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Subdivision {
     site: Id,
     material: MaterialId,
     rings: Rings,
+    elevation: Option<Length>,
 }
 
 impl Subdivision {
@@ -109,7 +121,28 @@ impl Subdivision {
             site,
             material,
             rings: checked_rings(rings)?,
+            elevation: None,
         })
+    }
+
+    /// The same sub-division as a pad at `elevation`, or as ground with none.
+    ///
+    /// # Errors
+    /// [`SiteError::PadFar`] for an elevation beyond [`crate::ELEVATION_LIMIT`] above or below
+    /// the project's zero.
+    pub fn with_elevation(mut self, elevation: Option<Length>) -> Result<Self, SiteError> {
+        let limit = ELEVATION_LIMIT.steps().unsigned_abs();
+        if elevation.is_some_and(|e| e.steps().unsigned_abs() > limit) {
+            return Err(SiteError::PadFar);
+        }
+        self.elevation = elevation;
+        Ok(self)
+    }
+
+    /// A pad's elevation; none for a sub-division that is not one.
+    #[must_use]
+    pub fn elevation(&self) -> Option<Length> {
+        self.elevation
     }
 
     /// Its site.
@@ -507,6 +540,9 @@ fn subdivision_recipe(sub: &Subdivision) -> Recipe {
         Value::String(sub.material.as_str().to_owned()),
     );
     args.insert(RINGS_ARG.to_owned(), rings_value(&sub.rings));
+    if let Some(elevation) = sub.elevation {
+        args.insert(ELEVATION_ARG.to_owned(), length_value(elevation));
+    }
     recipe_of(SUBDIVISION_OP, args)
 }
 
@@ -549,7 +585,7 @@ pub fn is_subdivision_part(record: &Element) -> bool {
 ///
 /// # Errors
 /// [`SiteError::NotASite`] for a record of another kind; [`SiteError::Malformed`] for one not in
-/// its one spelling; any refusal of [`Subdivision::new`].
+/// its one spelling; any refusal of [`Subdivision::new`] and [`Subdivision::with_elevation`].
 pub fn subdivision_of(record: &Element) -> Result<Subdivision, SiteError> {
     if record.kind != SUBDIVISION_KIND {
         return Err(SiteError::NotASite(format!(
@@ -586,7 +622,11 @@ pub fn subdivision_of(record: &Element) -> Result<Subdivision, SiteError> {
                 .collect::<Result<Vec<_>, SiteError>>()
         })
         .collect::<Result<_, SiteError>>()?;
-    let sub = Subdivision::new(site, material, rings)?;
+    let elevation = match recipe.args.get(ELEVATION_ARG) {
+        None => None,
+        Some(value) => Some(length_of(value, "pad's elevation")?),
+    };
+    let sub = Subdivision::new(site, material, rings)?.with_elevation(elevation)?;
     one_spelling(&subdivision_recipe(&sub), recipe, "sub-division")?;
     Ok(sub)
 }

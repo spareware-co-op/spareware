@@ -19,6 +19,14 @@ construct-solver = { path = "../construct-solver" }
 # The record's category key. Same workspace.
 construct-types = { path = "../construct-types" }
 kit-core = { path = "../../../kit/crates/kit-core" }
+# Exact cut and fill under a pad (src/volume.rs): a face's share is a fraction whose terms pass 128
+# bits (an area times a height cubed). num-rational's ratio of num-bigint's integers, with
+# num-integer and num-traits for their traits. All MIT OR Apache-2.0; already in this workspace's
+# lock at these versions, as construct-drawing pins them.
+num-bigint = "=0.4.8"
+num-integer = "=0.1.47"
+num-rational = "=0.4.2"
+num-traits = "=0.2.19"
 # The triangulation's tie rule tests four points on one circle exactly (src/surface.rs):
 # Shewchuk's adaptive predicate, the one spade itself uses, at the version spade locks. MIT OR
 # Apache-2.0.

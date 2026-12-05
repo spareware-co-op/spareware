@@ -17,9 +17,12 @@
 //!
 //! A tile of a sub-divided site whose faces lie in sub-divisions ([`SitePlan::grounds`]) holds
 //! `regions`, each face's place in `grounds` or `null` for the site's own ground, and `grounds`,
-//! each sub-division `{"id":<ID>,"material":<ID>}`. It is its solids: the site's own faces, then
+//! each sub-division `{"id":<ID>,"material":<ID>}`, a pad's with its `"elevation":<steps>` (and
+//! its cut and fill, which the builders do not read). It is its solids: the site's own faces, then
 //! each sub-division's, in `grounds`' order, each made into solids as a tile of pieces' faces are
-//! below, each solid of its sub-division's material or the site's ([`Piece::ground`]).
+//! below, each solid of its sub-division's material or the site's ([`Piece::ground`]). A pad's
+//! faces are flat at its elevation, each corner where it stands in plan at that height, so its
+//! solids have upright sides wherever its ground meets another's; the bottom is below them too.
 //!
 //! A tile of a site with a longest side kept (note CON-A17-F1-P4) whose ground is not one ring is
 //! a tile of pieces: it holds `square`, the cell's `[x0,y0,x1,y1]`, in place of the outline, and
@@ -96,9 +99,21 @@ pub struct SitePlan {
     pub bottom: i64,
     /// Its material's ID.
     pub material: String,
-    /// The sub-divisions its faces lie in, each its ID and its material's ID, in the recipe's
-    /// order; none for a tile all of the site's own ground.
-    pub grounds: Vec<(String, String)>,
+    /// The sub-divisions its faces lie in, in the recipe's order; none for a tile all of the
+    /// site's own ground.
+    pub grounds: Vec<Ground>,
+}
+
+/// One sub-division a tile's faces lie in ([`SitePlan::grounds`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ground {
+    /// Its ID.
+    pub id: String,
+    /// Its material's ID.
+    pub material: String,
+    /// A pad's elevation in grid steps, its faces flat at it; none for a sub-division that is not
+    /// a pad.
+    pub elevation: Option<i64>,
 }
 
 /// The faces a recipe's `args` give, each three grid points: `Unfilled` for none, as its ground
@@ -129,9 +144,9 @@ fn faces_of(args: &BTreeMap<String, Value>) -> Result<Vec<[[i64; 3]; 3]>, Geomet
         .ok_or_else(bad_faces)
 }
 
-/// The sub-divisions a filled recipe names, each its ID and material, and each face's place
-/// among them.
-type Grounds = (Vec<(String, String)>, Vec<Option<usize>>);
+/// The sub-divisions a filled recipe names, each its ID, material and a pad's elevation, and each
+/// face's place among them.
+type Grounds = (Vec<Ground>, Vec<Option<usize>>);
 
 /// The sub-divisions a recipe's `args` name for its faces and each face's place among them, as
 /// the module header says: both or neither, every place within the list, one for each of `count`
@@ -140,7 +155,7 @@ fn grounds_of(args: &BTreeMap<String, Value>, count: usize) -> Result<Grounds, G
     let bad = || {
         fault(
             "MissingArgument",
-            "regions must give each face a place in grounds or null, and grounds each sub-division's id and material",
+            "regions must give each face a place in grounds or null, and grounds each sub-division's id and material, and a pad's elevation in grid steps",
         )
     };
     let (grounds, regions) = match (args.get("grounds"), args.get("regions")) {
@@ -154,12 +169,25 @@ fn grounds_of(args: &BTreeMap<String, Value>, count: usize) -> Result<Grounds, G
             .filter(|t| !t.is_empty())
             .map(str::to_owned)
     };
-    let grounds: Vec<(String, String)> = grounds
+    let grounds: Vec<Ground> = grounds
         .as_array()
         .filter(|l| !l.is_empty())
         .ok_or_else(bad)?
         .iter()
-        .map(|g| Some((text(g, "id")?, text(g, "material")?)))
+        .map(|g| {
+            let elevation = match g.get("elevation") {
+                None => None,
+                Some(z) => Some(
+                    z.as_i64()
+                        .filter(|z| z.unsigned_abs() <= GRID_LIMIT.unsigned_abs())?,
+                ),
+            };
+            Some(Ground {
+                id: text(g, "id")?,
+                material: text(g, "material")?,
+                elevation,
+            })
+        })
         .collect::<Option<_>>()
         .ok_or_else(bad)?;
     let regions: Vec<Option<usize>> = regions
@@ -178,6 +206,28 @@ fn grounds_of(args: &BTreeMap<String, Value>, count: usize) -> Result<Grounds, G
         .collect::<Option<_>>()
         .ok_or_else(bad)?;
     Ok((grounds, regions))
+}
+
+/// `faces` with each face of a pad, by its region of `regions` among `grounds`, flat at the
+/// pad's elevation; the rest as they are.
+fn flattened(
+    faces: Vec<[[i64; 3]; 3]>,
+    regions: &[Option<usize>],
+    grounds: &[Ground],
+) -> Vec<[[i64; 3]; 3]> {
+    faces
+        .into_iter()
+        .enumerate()
+        .map(|(k, face)| {
+            let level = regions
+                .get(k)
+                .copied()
+                .flatten()
+                .and_then(|g| grounds.get(g))
+                .and_then(|g| g.elevation);
+            level.map_or(face, |level| face.map(|[x, y, _]| [x, y, level]))
+        })
+        .collect()
 }
 
 /// The box `[x0, y0, x1, y1]` of `outline` in plan.
@@ -477,6 +527,7 @@ impl SitePlan {
             ));
         }
         let (grounds, regions) = grounds_of(args, faces.len())?;
+        let faces = flattened(faces, &regions, &grounds);
         let (outline, pieces) = match edge {
             Edge::Outline(outline) if !grounds.is_empty() => {
                 let square = box_of(&outline);
@@ -651,7 +702,11 @@ mod tests {
         let plan = SitePlan::of(&recipe).unwrap();
         assert_eq!(
             plan.grounds,
-            [("D-1".to_owned(), "concrete-regular".to_owned())]
+            [Ground {
+                id: "D-1".to_owned(),
+                material: "concrete-regular".to_owned(),
+                elevation: None,
+            }]
         );
         let (pieces, square) = plan.pieces.clone().unwrap();
         assert_eq!(square, [0, 0, 6 * 6_400_000, 6 * 6_400_000]);
@@ -689,6 +744,73 @@ mod tests {
         alone.args.remove("grounds");
         let neither = SitePlan::of(&alone).unwrap();
         assert!(neither.pieces.is_none() && neither.grounds.is_empty());
+    }
+
+    /// A pad's faces are flat at its elevation, the site's own as they were, and its solid's
+    /// rings at that height; a bottom not below the pad is refused, and an elevation not in grid
+    /// steps within the grid's reach.
+    #[test]
+    fn a_pads_faces_are_flat_at_its_elevation() {
+        let level = 2 * 6_400_000;
+        let pad = |elevation: Value| {
+            serde_json::json!([{
+                "id": "D-1",
+                "material": "concrete-regular",
+                "elevation": elevation,
+                "cut": "0",
+                "fill": "1",
+            }])
+        };
+        let recipe = sub_divided(serde_json::json!([null, 0, null, null]), pad(level.into()));
+        let plan = SitePlan::of(&recipe).unwrap();
+        assert_eq!(plan.grounds[0].elevation, Some(level));
+        let up = |p: [i64; 3]| [p[0], p[1], level];
+        assert_eq!(plan.faces[0], [at(0, 0), at(6, 0), at(3, 3)]);
+        assert_eq!(plan.faces[1], [up(at(6, 0)), up(at(6, 6)), up(at(3, 3))]);
+        assert_eq!(plan.faces[2], [at(6, 6), at(0, 6), at(3, 3)]);
+        let (pieces, _) = plan.pieces.clone().unwrap();
+        assert_eq!(pieces[1].ground, Some(0));
+        assert_eq!(pieces[1].faces, [plan.faces[1]]);
+        assert!(pieces[1].rings.iter().flatten().all(|p| p[2] == level));
+        // The bottom (1 m down) must be below the pad too.
+        let low = -6_400_000;
+        for (elevation, fine) in [(low + 1, true), (low, false), (low - 1, false)] {
+            let got = SitePlan::of(&sub_divided(
+                serde_json::json!([null, 0, null, null]),
+                pad(elevation.into()),
+            ));
+            if fine {
+                assert!(got.is_ok(), "{elevation}");
+            } else {
+                assert_eq!(
+                    got.map(|_| ()).map_err(|e| e.code),
+                    Err("NoDepth".to_owned()),
+                    "{elevation}"
+                );
+            }
+        }
+        for wrong in [
+            serde_json::json!("12800000"),
+            serde_json::json!(GRID_LIMIT + 1),
+            serde_json::json!(1.5),
+        ] {
+            let got = SitePlan::of(&sub_divided(
+                serde_json::json!([null, 0, null, null]),
+                pad(wrong.clone()),
+            ));
+            assert_eq!(
+                got.map(|_| ()).map_err(|e| e.code),
+                Err("MissingArgument".to_owned()),
+                "{wrong}"
+            );
+        }
+        assert!(
+            SitePlan::of(&sub_divided(
+                serde_json::json!([null, 0, null, null]),
+                pad(serde_json::json!(-GRID_LIMIT)),
+            ))
+            .is_err_and(|e| e.code == "NoDepth")
+        );
     }
 
     /// An edge that does not close is refused.
