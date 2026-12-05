@@ -11,6 +11,8 @@ import json
 import re
 import sys
 import unittest
+from dataclasses import replace
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -23,6 +25,16 @@ GATE_JOB = gate.CONTEXT  # "All checks pass": the status's name; no job of the g
 OWN = Own(run_id=100, workflow_id=GATE_WORKFLOW)
 T0 = "2026-12-01T10:00:00Z"
 T0_EPOCH = gate.parse_time(T0)
+# The answer GitHub gave to the sweep's query for the repository's open pull requests (2 pages, cut to a few of them): see
+# Pulls. Recorded 5 Dec 2026; the pull requests are real, among them one each of failure, pending and success.
+RECORDED_PULLS = json.loads((Path(__file__).resolve().parent / "graphql_pulls.json").read_text(encoding="utf-8"))
+SWEEP_CRON = "7,17,27,37,47,57 * * * *"  # the schedule of the sweep (always-gate.yml)
+AUDIT_CRON = "41 3 * * *"  # and of the audit
+
+
+def at(seconds: float) -> str:
+    """The time `seconds` after T0, as GitHub writes it."""
+    return datetime.fromtimestamp(T0_EPOCH + seconds, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def run(id: int, name: str, workflow: int, status: str = "completed", conclusion: str | None = "success", created: str | None = None, attempt: int = 1, event: str = "pull_request") -> Run:
@@ -57,6 +69,18 @@ class Verdicts(unittest.TestCase):
         v = self.judge(kernel, check(2000, "Format and lints", kernel), check(2001, "Test", kernel, conclusion="skipped"), check(2002, "Docs", kernel, conclusion="neutral"))
         self.assertTrue(v)
         self.assertEqual(v.passed, 3)
+    def test_the_gates_old_startup_failures_and_scheduled_runs_are_not_counted(self) -> None:
+        # Its `pull_request_target` runs ended startup_failure from 3 Dec 2026 on commits that are still open, and its
+        # scheduled runs may share a commit with main's tip: none of them is another check's failure.
+        old = run(101, GATE_NAME, GATE_WORKFLOW, "completed", "startup_failure", event="pull_request_target")
+        scheduled = run(102, GATE_NAME, GATE_WORKFLOW, "in_progress", None, event="schedule")
+        kernel = run(200, "Kernel", 2)
+        v = self.judge(old, scheduled, kernel, check(2000, "Tests", kernel))
+        self.assertTrue(v, v)
+        self.assertEqual(v.passed, 1)
+        # A run of the gate's file that a pull request started with its own code IS counted.
+        theirs = run(103, GATE_NAME, GATE_WORKFLOW, "completed", "startup_failure", event="pull_request")
+        self.assertEqual(len(self.judge(theirs, kernel, check(2000, "Tests", kernel)).failed), 1)
     def test_a_running_check_is_pending(self) -> None:
         kernel = run(200, "Kernel", 2, "in_progress", None)
         for status in ("queued", "in_progress", "waiting", "requested", "pending"):
@@ -394,12 +418,17 @@ class Decide(unittest.TestCase):
 
 
 class FakeGh:
-    """A `gh` that answers from a dict of scenarios and records every call (and every status it is asked to set)."""
+    """A `gh` that answers from a dict of scenarios and records every call (and every status it is asked to set).
+    `runs`, `checks` and `statuses` are what GitHub shows for any commit; `by_sha` gives a commit its own (the sweep
+    reads one commit after another). `pulls` are the rows of the open pull requests: GitHub's list for a commit, and
+    what the sweep's GraphQL query answers (`page_size` rows to a page, each with the gate's status that `statuses`
+    gives its commit and its `rollup`); `graphql` instead gives recorded pages, served one after the other."""
 
-    def __init__(self, runs=(), checks=(), statuses=(), pulls=None, pull=None, own=(100, 1), fail_first=0, fail_reads=False, fail_posts=False) -> None:
+    def __init__(self, runs=(), checks=(), statuses=(), pulls=None, own=(100, 1), fail_first=0, fail_reads=False, fail_posts=False, by_sha=None, page_size=50, graphql=None) -> None:
         self.fail_reads, self.fail_posts = fail_reads, fail_posts
         self.runs, self.checks, self.statuses = list(runs), list(checks), list(statuses)
-        self.pulls, self.pull, self.own = pulls if pulls is not None else [], pull, own
+        self.pulls, self.own, self.by_sha = pulls if pulls is not None else [], own, by_sha or {}
+        self.page_size, self.graphql = page_size, graphql
         self.calls: list[list[str]] = []
         self.posts: list[dict[str, str]] = []
         self.fail_first = fail_first
@@ -412,34 +441,88 @@ class FakeGh:
     def check_row(c: Check) -> str:
         return json.dumps({"id": c.id, "name": c.name, "status": c.status, "conclusion": c.conclusion, "suite": c.suite_id})
 
+    def of(self, path: str, what: str) -> list:
+        """What GitHub shows (`runs`, `checks` or `statuses`) for the commit the path is about."""
+        m = re.search(r"head_sha=(\w+)|/commits/(\w+)/", path)
+        sha = (m.group(1) or m.group(2)) if m else None
+        return self.by_sha[sha][what] if sha in self.by_sha and what in self.by_sha[sha] else getattr(self, what)
+
+    def pulls_page(self, args: list[str]) -> str:
+        """The answer to the sweep's query (`-f after=<cursor>` asks for the page after the one that gave the cursor)."""
+        opts = dict(kv.split("=", 1) for flag, kv in zip(args, args[1:]) if flag == "-f")
+        if self.graphql is not None:
+            ends = [page["data"]["repository"]["pullRequests"]["pageInfo"]["endCursor"] for page in self.graphql]
+            return json.dumps(self.graphql[ends.index(opts["after"]) + 1 if "after" in opts else 0])
+        start = int(opts["after"][1:]) if "after" in opts else 0
+        nodes = []
+        for row in self.pulls[start:start + self.page_size]:
+            statuses = self.of(f"/commits/{row['head']}/status", "statuses")
+            posted = next((st.state for st in statuses if st.context == GATE_JOB), None)
+            status = {"context": {"state": posted.upper()} if posted else None} if statuses else None
+            commit = {"oid": row["head"], "status": status, "statusCheckRollup": {"state": row["rollup"].upper()} if row.get("rollup") else None}
+            nodes.append({"number": row["number"], "state": row["state"].upper(), "baseRefName": row["base"], "headRefOid": row["head"], "updatedAt": row["updated"], "commits": {"nodes": [{"commit": commit}]}})
+        more = start + self.page_size < len(self.pulls)
+        return json.dumps({"data": {"repository": {"pullRequests": {"pageInfo": {"hasNextPage": more, "endCursor": f"c{start + self.page_size}"}, "nodes": nodes}}}})
+
     def __call__(self, args: list[str]) -> str:
         self.calls.append(args)
+        if args[1] == "graphql":
+            if len(self.calls) <= self.fail_first or self.fail_reads:
+                raise GateError("API rate limit exceeded")
+            return self.pulls_page(args)
         path = next(a for a in args[1:] if not a.startswith("-") and "/" in a)
         if len(self.calls) <= self.fail_first or (self.fail_reads and "/statuses/" not in path) or (self.fail_posts and "/statuses/" in path):
             raise GateError("API rate limit exceeded")
         if "/statuses/" in path:
-            self.posts.append({kv.split("=", 1)[0]: kv.split("=", 1)[1] for kv in args if "=" in kv and not kv.startswith("repos")})
+            self.posts.append({**{kv.split("=", 1)[0]: kv.split("=", 1)[1] for kv in args if "=" in kv and not kv.startswith("repos")}, "sha": path.rsplit("/", 1)[1]})
             return ""
         if "/actions/runs?" in path:
-            return "".join(self.run_row(r) + "\n" for r in self.runs)
+            return "".join(self.run_row(r) + "\n" for r in self.of(path, "runs"))
         if "/check-runs" in path:
-            return "".join(self.check_row(c) + "\n" for c in self.checks)
+            return "".join(self.check_row(c) + "\n" for c in self.of(path, "checks"))
         if "/status?" in path:
-            return "".join(json.dumps({"context": s.context, "state": s.state}) + "\n" for s in self.statuses)
+            return "".join(json.dumps({"context": s.context, "state": s.state}) + "\n" for s in self.of(path, "statuses"))
         if "/actions/runs/" in path:
             return json.dumps(list(self.own)) + "\n"
-        if re.search(r"/pulls/\d+$", path):
-            return json.dumps(self.pull) + "\n"
-        if "/commits/" in path and path.split("?")[0].endswith("/pulls"):
+        if "/commits/" in path and path.split("?")[0].endswith("/pulls") or re.search(r"/pulls\?state=open&base=\w+&per_page=100$", path):
             return "".join(json.dumps(p) + "\n" for p in self.pulls)
         raise AssertionError("unexpected call " + path)
 
     def paths(self) -> list[str]:
-        return [next(a for a in c[1:] if not a.startswith("-") and "/" in a) for c in self.calls]
+        return ["graphql" if c[1] == "graphql" else next(a for a in c[1:] if not a.startswith("-") and "/" in a) for c in self.calls]
 
 
-def pr_row(number: int = 7, state: str = "open", base: str = "main", head: str = "abc") -> dict:
-    return {"number": number, "state": state, "base": base, "head": head}
+def pr_row(number: int = 7, state: str = "open", base: str = "main", head: str = "abc", updated: str = T0, rollup: str | None = None) -> dict:
+    """An open pull request as GitHub lists it; `rollup` is the state of its head's checks and statuses together."""
+    return {"number": number, "state": state, "base": base, "head": head, "updated": updated, "rollup": rollup}
+
+
+NODE = ["repository", "pullRequests", "nodes"]
+
+
+def node_error(index: int, message: str = "Something went wrong while executing your query") -> dict:
+    """The error GitHub gives for the rollup of the pull request at `index` of a page (it leaves the field null)."""
+    return {"type": "INTERNAL", "path": [*NODE, index, "commits", "nodes", 0, "commit", "statusCheckRollup"], "message": message}
+
+
+def changed_answer(gh, change, only_call: int | None = None):
+    """A `gh` that gives what `gh` gives, with the answer to a pull request query changed by `change(doc)` (a GraphQL
+    document); `only_call` counts the queries from 1 and changes that one only. The `gh` it wraps is its `.base`."""
+    queries = [0]
+
+    def wrapped(args: list[str]) -> str:
+        out = gh(args)
+        if args[1] != "graphql":
+            return out
+        queries[0] += 1
+        if only_call is not None and queries[0] != only_call:
+            return out
+        doc = json.loads(out)
+        change(doc)
+        return json.dumps(doc)
+
+    wrapped.base = gh  # type: ignore[attr-defined]
+    return wrapped
 
 
 class Evaluate(unittest.TestCase):
@@ -450,7 +533,7 @@ class Evaluate(unittest.TestCase):
         return [kernel], [check(2000, "Kernel checks pass", kernel)]
 
     def evaluate(self, gh: FakeGh, **kw) -> gate.Verdict:
-        args = dict(conclusion="success", full_look=False, grace=gate.GRACE, grace_over=False, now=T0_EPOCH + 5)
+        args = dict(conclusion="success", grace=gate.GRACE, grace_over=False, now=T0_EPOCH + 5)
         args.update(kw)
         return gate.evaluate("o/r", "abc", OWN, self.NEED, gh=gh, **args)
 
@@ -469,10 +552,10 @@ class Evaluate(unittest.TestCase):
         self.assertEqual(v.state, "failure")
         self.assertEqual(len(gh.calls), 2)  # runs and check runs
 
-    def test_a_pull_request_event_always_reads_the_check_runs(self) -> None:
+    def test_a_judging_with_no_conclusion_always_reads_the_check_runs(self) -> None:
         going = run(201, "Kernel quality", 3, "in_progress", None, created=T0)
         gh = FakeGh(runs=[going], checks=[check(2010, "Plan", going, "in_progress")])
-        self.assertEqual(self.evaluate(gh, conclusion="", full_look=True).state, "pending")
+        self.assertEqual(self.evaluate(gh, conclusion="").state, "pending")
         self.assertEqual(len(gh.calls), 2)
 
     def test_everything_done_reads_runs_checks_and_statuses(self) -> None:
@@ -487,6 +570,11 @@ class Evaluate(unittest.TestCase):
         self.assertEqual(self.evaluate(FakeGh(runs=runs, checks=checks, statuses=[Status("ci/x", "failure")])).state, "failure")
         self.assertEqual(self.evaluate(FakeGh(runs=runs, checks=checks, statuses=[Status(GATE_JOB, "pending")])).state, "success")
 
+    def test_runs_that_are_already_read_are_not_read_again(self) -> None:
+        runs, checks = self.done()
+        gh = FakeGh(runs=runs, checks=checks)
+        self.assertEqual(self.evaluate(gh, conclusion="", runs=runs).state, "success")
+        self.assertNotIn("/actions/runs?", " ".join(gh.paths()))
     def test_the_gates_own_run_is_not_waited_for(self) -> None:
         runs, checks = self.done()
         mine = run(100, GATE_NAME, GATE_WORKFLOW, "in_progress", None, event="workflow_run")
@@ -534,10 +622,10 @@ class Evaluate(unittest.TestCase):
         self.assertIn("passed (3)", gate.describe(gate.Verdict(passed=3)))
 
 
-class Main(unittest.TestCase):
-    """main() end to end with a fake gh: which pull requests are judged, and which status is set."""
+class GateCase(unittest.TestCase):
+    """main() end to end with a fake gh. A subclass says which command it is (ARGS)."""
 
-    ARGS = ["--repo", "o/r", "--sha", "abc", "--run-id", "100", "--base", "main"]
+    ARGS: list[str] = []
 
     def setUp(self) -> None:
         import tempfile
@@ -560,24 +648,24 @@ class Main(unittest.TestCase):
         kernel = run(200, "Kernel", 2, created=T0)
         return FakeGh(runs=[kernel], checks=[check(2000, "Kernel checks pass", kernel)], **kw)
 
-    def test_a_pull_request_event_sets_pending_then_the_verdict(self) -> None:
-        gh = self.passing(pull=pr_row())
-        code, text = self.go(gh, "--pr", "7")
-        self.assertEqual(code, 0, text)
-        self.assertEqual([p["state"] for p in gh.posts], ["pending", "success"])
-        self.assertTrue(all(p["context"] == "All checks pass" for p in gh.posts))
+
+class Main(GateCase):
+    """The judging of one commit, started by a finished workflow: which pull requests are judged, which status is set."""
+
+    ARGS = ["--repo", "o/r", "--sha", "abc", "--run-id", "100", "--base", "main"]
 
     def test_a_finished_workflow_judges_the_open_pull_requests_of_its_commit(self) -> None:
         gh = self.passing(pulls=[pr_row(7), pr_row(8)])
         code, text = self.go(gh, "--conclusion", "success", "--run-event", "pull_request")
         self.assertEqual(code, 0, text)
         self.assertEqual([p["state"] for p in gh.posts], ["pending", "success"])  # two pull requests, one status
+        self.assertTrue(all(p["context"] == "All checks pass" and p["sha"] == "abc" for p in gh.posts))
         self.assertIn("#7, #8", text)
 
     def test_a_closed_pull_request_is_not_judged(self) -> None:
         for pull in (pr_row(state="closed"), pr_row(base="other"), pr_row(head="def")):
-            gh = self.passing(pull=pull)
-            code, text = self.go(gh, "--pr", "7")
+            gh = self.passing(pulls=[pull])
+            code, text = self.go(gh, "--conclusion", "success")
             self.assertEqual(code, 0, text)
             self.assertEqual(gh.posts, [], pull)
             self.assertIn("nothing to judge", text)
@@ -615,11 +703,6 @@ class Main(unittest.TestCase):
         gh = make()
         self.go(gh, "--conclusion", "success", now=T0_EPOCH + gate.GRACE + 60)
         self.assertEqual(gh.posts[-1]["state"], "failure")
-        gh = make()
-        gh.pull = pr_row()
-        self.go(gh, "--pr", "7", "--late", now=T0_EPOCH + 1)
-        self.assertEqual(gh.posts[-1]["state"], "failure")
-        self.assertEqual([p["state"] for p in gh.posts], ["failure"])  # the late judging does not set pending first
 
     def test_a_merge_queue_commit_is_not_judged_and_gets_no_status(self) -> None:
         # A failed queue run, or a quick one finishing while others go on, must not make the queue's commit a success.
@@ -632,18 +715,18 @@ class Main(unittest.TestCase):
             self.assertIn("not judged", text)
 
     def test_a_failed_read_is_retried(self) -> None:
-        gh = self.passing(pull=pr_row(), fail_first=3)
-        code, text = self.go(gh, "--pr", "7")
+        gh = self.passing(pulls=[pr_row()], fail_first=3)
+        code, text = self.go(gh, "--conclusion", "success")
         self.assertEqual(code, 0, text)
         self.assertEqual(text.count("::warning::"), 3)
         self.assertEqual(gh.posts[-1]["state"], "success")
 
-    def test_when_github_cannot_be_read_the_status_is_set_to_failure_never_left_at_a_success(self) -> None:
-        for args in (("--pr", "7"), ("--conclusion", "success")):
-            gh = self.passing(pull=pr_row(), pulls=[pr_row()], fail_reads=True)
-            code, text = self.go(gh, *args)
+    def test_when_github_cannot_be_read_the_status_is_set_to_error_never_left_at_a_success(self) -> None:
+        for conclusion in ("success", "failure"):
+            gh = self.passing(pulls=[pr_row()], fail_reads=True)
+            code, text = self.go(gh, "--conclusion", conclusion)
             self.assertEqual(code, 1, text)
-            self.assertEqual([p["state"] for p in gh.posts], ["failure"], args)
+            self.assertEqual([p["state"] for p in gh.posts], ["error"], conclusion)  # `error`, not `failure`: the sweep judges it again
             self.assertIn("re-run this", gh.posts[0]["description"])
             self.assertLessEqual(len(gh.posts[0]["description"]), 140)
 
@@ -659,27 +742,27 @@ class Main(unittest.TestCase):
         import contextlib
         import io
 
-        gh = self.passing(pull=pr_row(), fail_reads=True)
+        gh = self.passing(pulls=[pr_row()], fail_reads=True)
         with contextlib.redirect_stdout(io.StringIO()):
-            code = gate.main([*self.ARGS, "--required", str(self.required), "--pr", "7"], gh=gh, sleep=sleep, clock=lambda: now[0])
+            code = gate.main([*self.ARGS, "--required", str(self.required), "--conclusion", "success"], gh=gh, sleep=sleep, clock=lambda: now[0])
         self.assertEqual(code, 1)
         self.assertLessEqual(sum(waited), gate.READ_BUDGET)
         self.assertLess(gate.READ_BUDGET + 3 * gate.GH_TIMEOUT + 90 + gate.GH_TIMEOUT, 15 * 60)  # the job's cap
-        self.assertEqual(gh.posts[-1]["state"], "failure")
+        self.assertEqual(gh.posts[-1]["state"], "error")
         self.assertEqual(waited[:3], [5, 10, 20])
 
-    def test_any_error_sets_failure_not_only_a_failed_read(self) -> None:
+    def test_any_error_sets_the_error_status_not_only_a_failed_read(self) -> None:
         # An error that is not a GateError (here text GitHub sent that is not valid) must not leave an older success.
-        base = self.passing(pull=pr_row())
+        base = self.passing(pulls=[pr_row()])
 
         def gh(args: list[str]) -> str:
             if any("/check-runs" in a or "/actions/runs?" in a for a in args):
                 raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
             return base(args)
 
-        code, text = self.go(gh, "--pr", "7")
+        code, text = self.go(gh, "--conclusion", "success")
         self.assertEqual(code, 1, text)
-        self.assertEqual(base.posts[-1]["state"], "failure")
+        self.assertEqual(base.posts[-1]["state"], "error")
         self.assertIn("re-run this", base.posts[-1]["description"])
 
     def test_a_finished_workflow_sets_pending_before_it_reads(self) -> None:
@@ -691,7 +774,7 @@ class Main(unittest.TestCase):
     def test_the_budget_is_checked_before_every_read_not_only_after_a_failure(self) -> None:
         # Slow answers that succeed must not carry the job past its budget.
         now = [T0_EPOCH]
-        base = self.passing(pull=pr_row())
+        base = self.passing(pulls=[pr_row()])
 
         def gh(args: list[str]) -> str:
             now[0] += gate.READ_BUDGET / 2 + 1  # every answer is slow but arrives
@@ -701,13 +784,13 @@ class Main(unittest.TestCase):
         import io
 
         with contextlib.redirect_stdout(io.StringIO()):
-            code = gate.main([*self.ARGS, "--required", str(self.required), "--pr", "7"], gh=gh, sleep=lambda s: None, clock=lambda: now[0])
+            code = gate.main([*self.ARGS, "--required", str(self.required), "--conclusion", "success"], gh=gh, sleep=lambda s: None, clock=lambda: now[0])
         self.assertEqual(code, 1)
-        self.assertEqual(base.posts[-1]["state"], "failure")
+        self.assertEqual(base.posts[-1]["state"], "error")
 
     def test_when_the_failure_cannot_be_set_either_the_job_fails_loudly(self) -> None:
-        gh = self.passing(pull=pr_row(), fail_first=1000)
-        code, text = self.go(gh, "--pr", "7")
+        gh = self.passing(pulls=[pr_row()], fail_first=1000)
+        code, text = self.go(gh, "--conclusion", "success")
         self.assertEqual(code, 1)
         self.assertEqual(gh.posts, [])
         self.assertIn("could not be set either", text)
@@ -715,11 +798,11 @@ class Main(unittest.TestCase):
     def test_an_unreadable_or_empty_required_list_fails_the_job(self) -> None:
         for content in ("[]", "not json", '[{"workflow": "", "job": "x"}]'):
             self.required.write_text(content, encoding="utf-8")
-            gh = self.passing(pull=pr_row())
-            code, text = self.go(gh, "--pr", "7")
+            gh = self.passing(pulls=[pr_row()])
+            code, text = self.go(gh, "--conclusion", "success")
             self.assertEqual(code, 1, content)
             self.assertIn("required list", text)
-            self.assertEqual(gh.posts[-1]["state"], "failure")
+            self.assertEqual(gh.posts[-1]["state"], "error")
 
     def test_a_name_with_a_newline_cannot_start_a_command(self) -> None:
         kernel = run(200, "Kernel", 2, created=T0)
@@ -755,6 +838,629 @@ class Main(unittest.TestCase):
         finally:
             os.environ["PATH"] = old
         self.assertEqual(out.split(), ["api", "repos/o/r/statuses/abc", "-f", "state=success"])
+
+
+class Sweep(GateCase):
+    """--sweep: the open pull requests past the grace time and with no final status are judged as final."""
+
+    ARGS = ["--sweep", "--repo", "o/r", "--run-id", "100", "--base", "main"]
+    PAST = T0_EPOCH + gate.GRACE + 60  # the first run was at T0
+
+    def site_only(self, **kw) -> FakeGh:
+        """A commit on which a workflow ran, but not the required one."""
+        other = run(200, "Site", 4, created=T0)
+        return FakeGh(runs=[other], checks=[check(2000, "Build", other)], **kw)
+
+    def test_a_head_within_the_grace_time_is_skipped(self) -> None:
+        gh = self.site_only(pulls=[pr_row()])
+        code, text = self.go(gh, now=T0_EPOCH + 60)
+        self.assertEqual(code, 0, text)
+        self.assertEqual(gh.posts, [])
+        self.assertNotIn("/check-runs", " ".join(gh.paths()))  # it did not even read the checks
+        self.assertIn("within the grace time", text)
+
+    def test_a_head_past_the_grace_time_with_a_required_workflow_missing_is_judged_failure(self) -> None:
+        gh = self.site_only(pulls=[pr_row()])
+        code, text = self.go(gh, now=self.PAST)
+        self.assertEqual(code, 0, text)  # the verdict is the status, not the exit code
+        self.assertEqual([p["state"] for p in gh.posts], ["failure"])  # no pending first: it is the final judging
+        self.assertEqual(gh.posts[0]["sha"], "abc")
+        self.assertEqual(gh.posts[0]["context"], "All checks pass")
+        self.assertIn("Kernel: Kernel checks pass", gh.posts[0]["description"])
+        self.assertIn("#7", text)
+
+    def test_the_grace_time_ends_exactly_at_the_grace(self) -> None:
+        gh = self.site_only(pulls=[pr_row()])
+        self.go(gh, now=T0_EPOCH + gate.GRACE - 1)
+        self.assertEqual(gh.posts, [])
+        gh = self.site_only(pulls=[pr_row()])
+        self.go(gh, now=T0_EPOCH + gate.GRACE)
+        self.assertEqual([p["state"] for p in gh.posts], ["failure"])
+
+    def test_a_closed_pull_request_is_not_judged(self) -> None:
+        gh = self.site_only(pulls=[pr_row(7, state="closed"), pr_row(8, base="other", head="def")])
+        code, text = self.go(gh, now=self.PAST)
+        self.assertEqual(code, 0, text)
+        self.assertEqual(gh.posts, [])
+        self.assertEqual(gh.paths(), ["repos/o/r/actions/runs/100", "graphql"])  # it read no commit
+
+    def test_a_head_with_a_final_status_is_left_alone(self) -> None:
+        for state in ("success", "failure"):
+            gh = self.site_only(pulls=[pr_row()], statuses=[Status(GATE_JOB, state)])
+            code, text = self.go(gh, now=self.PAST)
+            self.assertEqual(code, 0, text)
+            self.assertEqual(gh.posts, [], state)
+            self.assertIn(f"already {state}", text)
+            self.assertNotIn("/check-runs", " ".join(gh.paths()))
+
+    def test_a_pending_head_whose_checks_are_all_done_becomes_a_success(self) -> None:
+        # The event that should have judged it never came: the sweep heals it.
+        gh = self.passing(pulls=[pr_row()], statuses=[Status(GATE_JOB, "pending")])
+        self.go(gh, now=self.PAST)
+        self.assertEqual([p["state"] for p in gh.posts], ["success"])
+
+    def test_a_pending_head_that_is_still_waiting_is_not_set_again(self) -> None:
+        quality = run(201, "Kernel quality", 3, "in_progress", None, created=T0)
+        base = self.passing(pulls=[pr_row()], statuses=[Status(GATE_JOB, "pending")])
+        base.runs.append(quality)
+        base.checks.append(check(2010, "Plan", quality, "in_progress"))
+        code, text = self.go(base, now=self.PAST)
+        self.assertEqual(code, 0, text)
+        self.assertEqual(base.posts, [])
+        self.assertIn("its own finish judges it", text)
+
+    def test_a_pending_head_with_a_run_going_reads_its_runs_and_nothing_else(self) -> None:
+        # Its checks cost one request for each 100 and the head may stay pending for hours: the run that is going judges it
+        # when it ends, so the sweep only looks at the list of runs (and does not read the checks or the statuses).
+        for status in ("in_progress", "queued", "waiting"):
+            quality = run(201, "Kernel quality", 3, status, None, created=T0)
+            gh = self.passing(pulls=[pr_row()], statuses=[Status(GATE_JOB, "pending")])
+            gh.runs.append(quality)
+            code, text = self.go(gh, now=self.PAST)
+            self.assertEqual(code, 0, text)
+            self.assertEqual(gh.posts, [], status)
+            self.assertEqual(len(gh.paths()), 3, status)  # its own run, the query, the runs of the head
+            self.assertNotIn("/check-runs", " ".join(gh.paths()))
+            self.assertNotIn("/status?", " ".join(gh.paths()))
+        # Only a pending head, and only a run that is going: no status or an error is judged, and a pending head whose
+        # one other run is over (waiting for approval) is judged too.
+        for posted in (None, "error"):
+            gh = self.passing(pulls=[pr_row()], statuses=[Status(GATE_JOB, posted)] if posted else [])
+            gh.runs.append(run(201, "Kernel quality", 3, "in_progress", None, created=T0))
+            gh.checks.append(check(2010, "Plan", gh.runs[-1], "in_progress"))
+            self.go(gh, now=self.PAST)
+            self.assertEqual([p["state"] for p in gh.posts], ["pending"], posted)
+        gh = self.passing(pulls=[pr_row()], statuses=[Status(GATE_JOB, "pending")])
+        gh.runs.append(run(201, "Kernel quality", 3, "completed", "action_required", created=T0))
+        code, text = self.go(gh, now=self.PAST)
+        self.assertEqual(gh.posts, [])
+        self.assertIn("still pending", text)
+        self.assertIn("/check-runs", " ".join(gh.paths()))
+
+    def test_a_pending_head_whose_run_has_ended_is_judged_at_the_next_sweep(self) -> None:
+        quality = run(201, "Kernel quality", 3, "in_progress", None, created=T0)
+        gh = self.passing(pulls=[pr_row()], statuses=[Status(GATE_JOB, "pending")])
+        gh.runs.append(quality)
+        self.go(gh, now=self.PAST)
+        self.assertEqual(gh.posts, [])
+        gh.runs[-1] = replace(quality, status="completed", conclusion="success")
+        gh.checks.append(check(2010, "Plan", gh.runs[-1]))
+        self.go(gh, now=self.PAST + 600)
+        self.assertEqual([p["state"] for p in gh.posts], ["success"])
+
+    def test_a_head_with_no_status_and_a_workflow_still_going_is_set_pending(self) -> None:
+        quality = run(201, "Kernel quality", 3, "in_progress", None, created=T0)
+        gh = self.passing(pulls=[pr_row()])
+        gh.runs.append(quality)
+        gh.checks.append(check(2010, "Plan", quality, "in_progress"))
+        self.go(gh, now=self.PAST)
+        self.assertEqual([p["state"] for p in gh.posts], ["pending"])
+
+    def test_a_pull_request_on_which_no_workflow_runs_counts_the_grace_from_its_last_update(self) -> None:
+        # A conflicting pull request gets no workflow at all: there is no first run to count from.
+        gh = FakeGh(pulls=[pr_row(updated=T0)])
+        self.go(gh, now=T0_EPOCH + 60)
+        self.assertEqual(gh.posts, [])
+        gh = FakeGh(pulls=[pr_row(updated=T0)])
+        self.go(gh, now=self.PAST)
+        self.assertEqual([p["state"] for p in gh.posts], ["failure"])
+        self.assertIn("did not run", gh.posts[0]["description"])
+
+    def test_the_gates_own_runs_are_not_counted_or_waited_for(self) -> None:
+        # Its failed `pull_request_target` runs from 3 Dec, its running scheduled sweep, and its own judging of the commit.
+        runs, checks = self.passing().runs, self.passing().checks
+        old = run(101, GATE_NAME, GATE_WORKFLOW, "completed", "startup_failure", created=T0, event="pull_request_target")
+        scheduled = run(102, GATE_NAME, GATE_WORKFLOW, "in_progress", None, created=T0, event="schedule")
+        judging = run(103, GATE_NAME, GATE_WORKFLOW, "in_progress", None, created=T0, event="workflow_run")
+        gh = FakeGh(pulls=[pr_row()], runs=runs + [old, scheduled, judging], checks=checks + [check(1030, "Judge the checks", judging, "in_progress")], statuses=[Status(GATE_JOB, "pending")])
+        self.go(gh, now=self.PAST)
+        self.assertEqual([p["state"] for p in gh.posts], ["success"])
+
+    def test_a_workflow_that_changes_while_a_head_is_judged_is_not_posted_over(self) -> None:
+        # The run list is read twice (before the judging and before the post): a difference means an event is judging it.
+        base = self.site_only(pulls=[pr_row()])
+        reads = [0]
+
+        def gh(args: list[str]) -> str:
+            if any("/actions/runs?" in a for a in args):
+                reads[0] += 1
+                if reads[0] == 2:
+                    base.runs = base.runs + [run(201, "Kernel", 2, "in_progress", None, created=T0)]
+            return base(args)
+
+        code, text = self.go(gh, now=self.PAST)
+        self.assertEqual(code, 0, text)
+        self.assertEqual(base.posts, [])
+        self.assertIn("left to the next judging", text)
+
+    def test_a_status_that_could_not_be_set_is_not_set_again_and_the_next_sweep_judges_the_head_fresh(self) -> None:
+        # Kernel is missing: the verdict is failure, which is final and which no sweep would read again. The post gets a 502,
+        # and while a retry would wait, Kernel appears and passes. The verdict is not tried again; the head has no final
+        # status, so the next sweep judges it fresh.
+        base = self.site_only(pulls=[pr_row()])
+        attempts: list[list[str]] = []
+
+        def gh(args: list[str]) -> str:
+            if any("/statuses/" in a for a in args):
+                attempts.append(args)
+                if len(attempts) == 1:
+                    kernel = run(200, "Kernel", 2, created=T0)
+                    base.runs = base.runs + [kernel]
+                    base.checks = base.checks + [check(2000, "Kernel checks pass", kernel)]
+                    raise GateError("502 Bad Gateway")
+            return base(args)
+
+        code, text = self.go(gh, now=self.PAST)
+        self.assertEqual(code, 1, text)  # red, and it names the head
+        self.assertIn("::error::#7 abc", text)
+        self.assertIn("not tried again", text)
+        self.assertEqual(len(attempts), 1, "a retry would set a verdict older than the runs")
+        self.assertEqual(base.posts, [])
+        code, text = self.go(gh, now=self.PAST + 600)
+        self.assertEqual(code, 0, text)
+        self.assertEqual([(p["sha"], p["state"]) for p in base.posts], [("abc", "success")])  # the fresh verdict
+        self.assertEqual(len(attempts), 2)
+
+    def test_one_head_that_cannot_be_read_does_not_stop_the_others(self) -> None:
+        base = self.passing(pulls=[pr_row(7, head="abc"), pr_row(8, head="def")], statuses=[Status(GATE_JOB, "pending")])
+
+        def gh(args: list[str]) -> str:
+            if any("/abc/" in a or "head_sha=abc" in a for a in args):
+                raise GateError("API rate limit exceeded")
+            return base(args)
+
+        code, text = self.go(gh, now=self.PAST)
+        self.assertEqual(code, 1, text)  # the run is red, so someone looks
+        self.assertEqual([(p["sha"], p["state"]) for p in base.posts], [("def", "success")])  # and never a made-up verdict on abc
+        self.assertIn("::error::#7 abc", text)
+
+    def test_when_the_time_for_reading_is_spent_the_sweep_says_how_far_it_got(self) -> None:
+        now = [self.PAST]
+        base = self.site_only(pulls=[pr_row(7, head="abc"), pr_row(8, head="def")])
+
+        def gh(args: list[str]) -> str:
+            if args[1] == "graphql":
+                now[0] += gate.READ_BUDGET + 1  # the list of pull requests comes, so slowly that nothing may be read after it
+            return base(args)
+
+        import contextlib
+        import io
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = gate.main([*self.ARGS, "--required", str(self.required)], gh=gh, sleep=lambda s: None, clock=lambda: now[0])
+        self.assertEqual(code, 1)
+        self.assertIn("were not swept", out.getvalue())
+        self.assertEqual(base.posts, [])
+
+    def test_when_github_cannot_be_read_no_status_is_set(self) -> None:
+        gh = self.site_only(pulls=[pr_row()], fail_reads=True)
+        code, text = self.go(gh, now=self.PAST)
+        self.assertEqual(code, 1, text)
+        self.assertEqual(gh.posts, [])
+
+    def test_a_sweep_over_settled_heads_costs_one_query_for_every_50_and_nothing_for_a_head(self) -> None:
+        # 120 open pull requests, each with a final status and checks that agree: this run, and three pages of the query.
+        for state, rollup in (("success", "success"), ("failure", "failure"), ("success", None), ("success", "pending")):
+            gh = self.site_only(pulls=[pr_row(n, head=f"h{n}", rollup=rollup) for n in range(1, 121)], statuses=[Status(GATE_JOB, state)])
+            code, text = self.go(gh, now=self.PAST)
+            self.assertEqual(code, 0, text)
+            self.assertEqual(gh.paths(), ["repos/o/r/actions/runs/100", "graphql", "graphql", "graphql"], (state, rollup))
+            self.assertEqual(gh.posts, [])
+
+    def test_the_grace_counts_from_the_first_run_not_from_the_last_update(self) -> None:
+        # A comment or a label updates a pull request and starts no workflow: only its first run (or, with none, its last
+        # update) starts the grace time. Here the update is the later of the two, and then the earlier.
+        gh = self.site_only(pulls=[pr_row(updated=at(gate.GRACE))])  # the first run was at T0
+        self.go(gh, now=self.PAST)  # 660 s after the run, 60 s after the update
+        self.assertEqual([p["state"] for p in gh.posts], ["failure"])
+        gh = self.site_only(pulls=[pr_row(updated=at(-3600))])  # an hour before the run
+        self.go(gh, now=T0_EPOCH + 60)
+        self.assertEqual(gh.posts, [], "the update before the first run must not end the grace time early")
+
+    def test_a_run_that_changes_between_the_two_reads_is_not_posted_over(self) -> None:
+        # Not only a new run: one that is already there and finishes, ends otherwise or is re-run (it keeps its id).
+        changes = {
+            "status": lambda r: replace(r, status="in_progress", conclusion=None),
+            "conclusion": lambda r: replace(r, conclusion="failure"),
+            "attempt": lambda r: replace(r, attempt=2),
+        }
+        for what, change in changes.items():
+            base = self.site_only(pulls=[pr_row()])
+            reads = [0]
+
+            def gh(args: list[str]) -> str:
+                if any("/actions/runs?" in a for a in args):
+                    reads[0] += 1
+                    if reads[0] == 2:
+                        base.runs = [change(r) for r in base.runs]
+                return base(args)
+
+            code, text = self.go(gh, now=self.PAST)
+            self.assertEqual(code, 0, text)
+            self.assertEqual(base.posts, [], what)
+            self.assertIn("left to the next judging", text, what)
+
+    def test_a_head_whose_status_is_error_is_judged_again_after_the_grace_time(self) -> None:
+        # `error` is what the gate sets when it could not read the checks: it says nothing about them, so it is not final.
+        self.assertEqual(gate.FINAL, {"success", "failure"})
+        gh = self.passing(pulls=[pr_row()], statuses=[Status(GATE_JOB, "error")])
+        code, text = self.go(gh, now=self.PAST)
+        self.assertEqual(code, 0, text)
+        self.assertEqual([p["state"] for p in gh.posts], ["success"])  # a good pull request does not stay red
+        self.assertIn("it was error", text)
+        gh = self.site_only(pulls=[pr_row()], statuses=[Status(GATE_JOB, "error")])
+        self.go(gh, now=self.PAST)
+        self.assertEqual([p["state"] for p in gh.posts], ["failure"])  # and a bad one is told so
+        gh = self.passing(pulls=[pr_row()], statuses=[Status(GATE_JOB, "error")])
+        self.go(gh, now=T0_EPOCH + 60)
+        self.assertEqual(gh.posts, [])  # within the grace time it waits like any other head
+
+    def test_a_success_that_its_checks_contradict_is_set_to_failure(self) -> None:
+        # A success that nothing re-reads (forged, or stale) while a required check failed.
+        kernel = run(200, "Kernel", 2, conclusion="failure", created=T0)
+        gh = FakeGh(pulls=[pr_row(rollup="failure")], runs=[kernel], checks=[check(2000, "Kernel checks pass", kernel, conclusion="failure")], statuses=[Status(GATE_JOB, "success")])
+        code, text = self.go(gh, now=T0_EPOCH + 60)
+        self.assertEqual(code, 0, text)
+        self.assertEqual([(p["sha"], p["state"]) for p in gh.posts], [("abc", "failure")])
+        self.assertIn("Kernel: Kernel checks pass (failure)", gh.posts[0]["description"])
+        self.assertIn("it was success", text)
+        gh = FakeGh(pulls=[pr_row(rollup="error")], runs=[kernel], checks=[check(2000, "Kernel checks pass", kernel, conclusion="failure")], statuses=[Status(GATE_JOB, "success")])
+        self.go(gh, now=T0_EPOCH + 60)
+        self.assertEqual([p["state"] for p in gh.posts], ["failure"])
+
+    def test_a_doubted_success_is_not_held_to_the_grace_time(self) -> None:
+        # Nothing here fails but a required check that is missing, and the head is inside the grace time: a new head would
+        # wait (pending), a success the rollup doubts is set to failure at once (it is judged as final, not waited for).
+        gh = self.site_only(pulls=[pr_row(rollup="failure")], statuses=[Status(GATE_JOB, "success")])
+        code, text = self.go(gh, now=T0_EPOCH + 60)
+        self.assertEqual(code, 0, text)
+        self.assertEqual([p["state"] for p in gh.posts], ["failure"])
+        self.assertIn("Kernel: Kernel checks pass", gh.posts[0]["description"])
+        gh = self.site_only(pulls=[pr_row(rollup=None)], statuses=[Status(GATE_JOB, "pending")])
+        self.go(gh, now=T0_EPOCH + 60)
+        self.assertEqual(gh.posts, [])  # and a head that is only waiting for its first judging is skipped, as ever
+
+    def test_a_success_that_its_checks_do_not_contradict_is_not_read_again(self) -> None:
+        for rollup in ("success", "pending", "expected", None):
+            gh = self.passing(pulls=[pr_row(rollup=rollup)], statuses=[Status(GATE_JOB, "success")])
+            self.go(gh, now=self.PAST)
+            self.assertEqual(gh.posts, [], rollup)
+            self.assertEqual(gh.paths(), ["repos/o/r/actions/runs/100", "graphql"], rollup)
+
+    def test_a_success_the_rollup_doubts_but_the_rules_pass_stands_and_one_that_is_busy_is_left_to_its_event(self) -> None:
+        # The rules forgive some of what the rollup shows (a cancelled run replaced by a newer one): no failure is made up.
+        gh = self.passing(pulls=[pr_row(rollup="failure")], statuses=[Status(GATE_JOB, "success")])
+        code, text = self.go(gh, now=self.PAST)
+        self.assertEqual(code, 0, text)
+        self.assertEqual(gh.posts, [])
+        self.assertIn("still success", text)
+        # A workflow that has started again makes the verdict pending: that is for the event that ends it, not a regression to pending.
+        quality = run(201, "Kernel quality", 3, "in_progress", None, created=T0)
+        gh = self.passing(pulls=[pr_row(rollup="failure")], statuses=[Status(GATE_JOB, "success")])
+        gh.runs.append(quality)
+        gh.checks.append(check(2010, "Plan", quality, "in_progress"))
+        code, text = self.go(gh, now=self.PAST)
+        self.assertEqual(gh.posts, [])
+        self.assertIn("success stands", text)
+
+    def test_a_failure_set_over_a_success_is_not_posted_over_a_run_that_changes(self) -> None:
+        kernel = run(200, "Kernel", 2, conclusion="failure", created=T0)
+        base = FakeGh(pulls=[pr_row(rollup="failure")], runs=[kernel], checks=[check(2000, "Kernel checks pass", kernel, conclusion="failure")], statuses=[Status(GATE_JOB, "success")])
+        reads = [0]
+
+        def gh(args: list[str]) -> str:
+            if any("/actions/runs?" in a for a in args):
+                reads[0] += 1
+                if reads[0] == 2:
+                    base.runs = [replace(kernel, attempt=2, status="in_progress", conclusion=None)]
+            return base(args)
+
+        self.go(gh, now=T0_EPOCH + 60)
+        self.assertEqual(base.posts, [])
+
+    def test_a_sweep_over_the_recorded_answer(self) -> None:
+        # The recorded pages: 463, 465 and 723 have no status (one with failing checks, one with none, one passing), 1497 failure,
+        # 1540 pending, 1549 and 1553 success with passing checks. At 01:00 on 5 Dec every one is past the grace time.
+        gh = FakeGh(graphql=RECORDED_PULLS)
+        code, text = self.go(gh, now=gate.parse_time("2026-12-05T01:00:00Z"))
+        self.assertEqual(code, 0, text)
+        self.assertEqual(
+            [(p["sha"][:7], p["state"]) for p in gh.posts],
+            [("44a00ed", "failure"), ("a55ea76", "failure"), ("52ffe57", "failure"), ("2b44ab2", "failure")],  # nothing ran, so the required workflows did not
+        )
+        for settled in ("760005873fc6", "e07acec119fc", "a46f459a0d85"):  # 1497, 1549, 1553: no commit was read
+            self.assertFalse([path for path in gh.paths() if settled in path], settled)
+        self.assertEqual(sum(1 for path in gh.paths() if path == "graphql"), 2)
+
+    def test_a_pull_request_the_answer_is_wrong_about_is_named_and_the_others_are_judged(self) -> None:
+        # An error for one pull request's rollup (GitHub leaves it null, which would read as "nothing ran"), a last commit that
+        # is not the head, a field that is missing: each is that pull request's problem; the sweep is red and judges the rest.
+        def change(doc: dict) -> None:
+            nodes = doc["data"]["repository"]["pullRequests"]["nodes"]
+            doc["errors"] = [node_error(0)]
+            nodes[0]["commits"]["nodes"][0]["commit"]["statusCheckRollup"] = None
+            nodes[2]["commits"]["nodes"][0]["commit"]["oid"] = "zzzzzzz"
+            del nodes[3]["updatedAt"]
+
+        rows = [pr_row(7, head="abc"), pr_row(8, head="def"), pr_row(9, head="ghi"), pr_row(10, head="jkl")]
+        base = self.site_only(pulls=rows)
+        code, text = self.go(changed_answer(base, change), now=self.PAST)
+        self.assertEqual(code, 1, text)
+        for named in ("::error::#7 abc", "::error::#9 ghi", "::error::#10 jkl"):
+            self.assertIn(named, text)
+        self.assertEqual([(p["sha"], p["state"]) for p in base.posts], [("def", "failure")])
+        self.assertNotIn("::error::#8", text)
+
+    def test_an_answer_that_is_wrong_as_a_whole_still_ends_the_sweep(self) -> None:
+        base = self.site_only(pulls=[pr_row()])
+        code, text = self.go(changed_answer(base, lambda doc: doc.update(errors=[{"message": "Something went wrong"}])), now=self.PAST)
+        self.assertEqual(code, 1, text)
+        self.assertEqual(base.posts, [])
+
+    def test_the_summary_lists_what_was_done(self) -> None:
+        gh = self.site_only(pulls=[pr_row()])
+        path = Path(self.tmp.name) / "summary.md"
+        self.go(gh, "--summary", str(path), now=self.PAST)
+        text = path.read_text(encoding="utf-8")
+        self.assertIn("## Sweep of the open pull requests", text)
+        self.assertIn("#7 abc: set failure", text)
+
+    def test_a_sweep_needs_no_commit_and_a_judging_needs_one(self) -> None:
+        import contextlib
+        import io
+
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            gate.main(["--repo", "o/r", "--run-id", "100", "--base", "main"], gh=FakeGh())
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            gate.main(["--sweep", "--audit", "--repo", "o/r", "--run-id", "100", "--base", "main"], gh=FakeGh())
+
+
+class Pulls(unittest.TestCase):
+    """fetch_pulls: every open pull request in one GraphQL query for each 50, read from the answer GitHub gave."""
+
+    def test_a_recorded_answer_is_read(self) -> None:
+        gh = FakeGh(graphql=RECORDED_PULLS)
+        pulls, problems = gate.fetch_pulls("spareware-co-op/spareware", "main", gh)
+        self.assertEqual(problems, [])
+        self.assertEqual(
+            [(p.number, p.posted, p.rollup) for p in pulls],
+            [(463, None, "failure"), (465, None, None), (723, None, "success"), (1497, "failure", "failure"), (1540, "pending", "pending"), (1549, "success", "success"), (1553, "success", "success")],
+        )
+        self.assertEqual((pulls[2].head, pulls[2].updated_at), ("52ffe57035138c9ce4181b5dd8b9330b9ad6d329", "2026-11-09T18:45:45Z"))
+        self.assertEqual(pulls[6].head, "a46f459a0d85a628630d9aa486d1f101f0bddeac")
+
+    def test_the_query_is_sent_with_its_values_apart_and_the_cursor_of_a_page_asks_for_the_next(self) -> None:
+        gh = FakeGh(graphql=RECORDED_PULLS)
+        gate.fetch_pulls("spareware-co-op/spareware", "main", gh)
+        self.assertEqual(len(gh.calls), 2)  # two pages, two requests
+        cursor = RECORDED_PULLS[0]["data"]["repository"]["pullRequests"]["pageInfo"]["endCursor"]
+        for call, after in zip(gh.calls, (None, cursor)):
+            self.assertEqual(call[:2], ["api", "graphql"])
+            self.assertNotIn("-F", call)  # `-F` reads a value that starts with @ as a file
+            pairs = dict(kv.split("=", 1) for flag, kv in zip(call, call[1:]) if flag == "-f")
+            self.assertEqual(pairs.get("after"), after)
+            self.assertEqual((pairs["owner"], pairs["name"], pairs["base"]), ("spareware-co-op", "spareware", "main"))
+            self.assertEqual(pairs["query"], gate.GQL_PULLS)
+        for part in ('statusCheckRollup { state }', 'context(name: "All checks pass")', "states: OPEN", "baseRefName: $base", "first: 50", "commits(last: 1)"):
+            self.assertIn(part, gate.GQL_PULLS)
+        for value in ("spareware-co-op", "spareware", "main"):  # a value in the text of the query could change the query
+            self.assertNotIn(f'"{value}"', gate.GQL_PULLS)
+
+    def test_the_pages_of_a_long_list_are_all_read(self) -> None:
+        gh = FakeGh(pulls=[pr_row(n, head=f"h{n}", rollup="success") for n in range(1, 8)], page_size=3)
+        self.assertEqual([p.number for p in gate.fetch_pulls("o/r", "main", gh)[0]], [1, 2, 3, 4, 5, 6, 7])
+        self.assertEqual(len(gh.calls), 3)
+
+    def test_what_the_query_did_not_ask_for_is_dropped(self) -> None:
+        rows = [pr_row(1, head="h1"), pr_row(2, state="closed", head="h2"), pr_row(3, base="other", head="h3")]
+        pulls, problems = gate.fetch_pulls("o/r", "main", FakeGh(pulls=rows))
+        self.assertEqual(([p.number for p in pulls], problems), ([1], []))
+
+    def test_an_answer_that_is_wrong_as_a_whole_is_an_error_not_a_pass(self) -> None:
+        good = json.loads(FakeGh(pulls=[pr_row(1, head="h1", rollup="success")])(["api", "graphql"]))
+        cases = {
+            "errors": {**good, "errors": [{"message": "Something went wrong"}]},
+            "an error of no pull request": {**good, "errors": [{"message": "x", "path": ["repository", "pullRequests", "pageInfo"]}]},
+            "an error of the list": {**good, "errors": [{"message": "x", "path": [*NODE, "first"]}]},
+            "an error of another list": {**good, "errors": [{"message": "x", "path": ["repository", "issues", "nodes", 0, "title"]}]},
+            "one error of one pull request and one of none": {**good, "errors": [node_error(0), {"message": "rate limit"}]},
+            "no data": {"errors": None},
+            "no page": {"data": {"repository": None}},
+            "not a document": [],
+        }
+        for what, doc in cases.items():
+            with self.assertRaises(GateError, msg=what):
+                gate.fetch_pulls("o/r", "main", lambda args, doc=doc: json.dumps(doc))
+        with self.assertRaises(GateError):
+            gate.fetch_pulls("o/r", "main", lambda args: "not json")
+
+    def test_a_pull_request_the_answer_is_wrong_about_is_left_out_and_named_and_the_others_are_kept(self) -> None:
+        def change(doc: dict) -> None:
+            nodes = doc["data"]["repository"]["pullRequests"]["nodes"]
+            doc["errors"] = [node_error(0, "boom\n::error::made up")]
+            nodes[0]["commits"]["nodes"][0]["commit"]["statusCheckRollup"] = None
+            nodes[1]["commits"]["nodes"][0]["commit"]["oid"] = "h9"
+            nodes[1]["headRefOid"] = "h" + chr(10) + "::error::made up"
+            del nodes[2]["updatedAt"]
+            nodes[3]["commits"]["nodes"] = []
+
+        gh = FakeGh(pulls=[pr_row(n, head=f"h{n}", rollup="success") for n in (1, 2, 3, 4, 5)])
+        pulls, problems = gate.fetch_pulls("o/r", "main", changed_answer(gh, change))
+        self.assertEqual([p.number for p in pulls], [5])
+        self.assertEqual(len(problems), 4, problems)
+        self.assertEqual(problems[0], "#1 h1: GitHub could not read it: boom ::error::made up")
+        self.assertEqual(problems[1], "#2 h ::err: the last commit is not the head (h9 and h ::err)")  # one line, whatever the answer holds
+        self.assertTrue(problems[2].startswith("#3 h3: its answer lacks a field: KeyError('updatedAt')"), problems[2])
+        self.assertTrue(problems[3].startswith("#4 h4: its answer lacks a field: IndexError"), problems[3])
+        self.assertFalse([p for p in problems if "\n" in p])
+
+    def test_the_place_of_an_error_is_its_place_in_its_own_page(self) -> None:
+        gh = FakeGh(pulls=[pr_row(n, head=f"h{n}", rollup="success") for n in (1, 2, 3, 4)], page_size=2)
+        pulls, problems = gate.fetch_pulls("o/r", "main", changed_answer(gh, lambda doc: doc.update(errors=[node_error(1)]), only_call=2))
+        self.assertEqual([p.number for p in pulls], [1, 2, 3])
+        self.assertEqual([p.split(":")[0] for p in problems], ["#4 h4"])
+        pulls, problems = gate.fetch_pulls("o/r", "main", changed_answer(gh, lambda doc: doc.update(errors=[node_error(1)])))  # in each page
+        self.assertEqual([p.number for p in pulls], [1, 3])
+        self.assertEqual([p.split(":")[0] for p in problems], ["#2 h2", "#4 h4"])
+
+    def test_a_list_that_never_ends_is_an_error(self) -> None:
+        endless = json.dumps({"data": {"repository": {"pullRequests": {"pageInfo": {"hasNextPage": True, "endCursor": "c"}, "nodes": []}}}})
+        old = gate.MAX_PULL_PAGES
+        gate.MAX_PULL_PAGES = 3
+        try:
+            with self.assertRaises(GateError):
+                gate.fetch_pulls("o/r", "main", lambda args: endless)
+        finally:
+            gate.MAX_PULL_PAGES = old
+
+
+class Audit(GateCase):
+    """--audit: fails when the late judging has not run for an open pull request that is past the grace time."""
+
+    ARGS = ["--audit", "--repo", "o/r", "--run-id", "100", "--base", "main"]
+    DUE = T0_EPOCH + gate.GRACE + gate.AUDIT_SLACK + 60
+
+    def site_only(self, **kw) -> FakeGh:
+        other = run(200, "Site", 4, created=T0)
+        return FakeGh(runs=[other], checks=[check(2000, "Build", other)], **kw)
+
+    def test_a_head_past_the_grace_time_with_no_status_fails(self) -> None:
+        gh = self.site_only(pulls=[pr_row()])
+        code, text = self.go(gh, now=self.DUE)
+        self.assertEqual(code, 1, text)
+        self.assertIn("::error::#7 abc", text)
+        self.assertIn("the late judging has not run", text)
+        self.assertEqual(gh.posts, [])  # an audit only reads
+
+    def test_a_head_with_no_status_fails_whatever_the_checks_say(self) -> None:
+        # Every check passed, yet no judging ever set the status: the pull request would wait for it for ever.
+        code, text = self.go(self.passing(pulls=[pr_row()]), now=self.DUE)
+        self.assertEqual(code, 1, text)
+        self.assertIn("no status", text)
+
+    def test_a_head_whose_status_is_error_for_good_fails(self) -> None:
+        # The gate could not read the checks, and no sweep has judged it again since: a pull request red for no reason.
+        code, text = self.go(self.passing(pulls=[pr_row()], statuses=[Status(GATE_JOB, "error")]), now=self.DUE)
+        self.assertEqual(code, 1, text)
+        self.assertIn("a judging now says success", text)
+
+    def test_a_head_that_is_young_is_not_due(self) -> None:
+        for now in (T0_EPOCH + 60, T0_EPOCH + gate.GRACE + 60, T0_EPOCH + gate.GRACE + gate.AUDIT_SLACK - 1):
+            code, text = self.go(self.site_only(pulls=[pr_row()]), now=now)
+            self.assertEqual(code, 0, text)
+
+    def test_a_final_status_is_a_judging_that_ran(self) -> None:
+        for state in ("success", "failure"):
+            code, text = self.go(self.site_only(pulls=[pr_row()], statuses=[Status(GATE_JOB, state)]), now=self.DUE)
+            self.assertEqual(code, 0, text)
+
+    def test_a_pending_status_is_fine_while_a_workflow_is_really_going(self) -> None:
+        going = run(201, "Kernel quality", 3, "in_progress", None, created=T0)
+        gh = self.site_only(pulls=[pr_row()], statuses=[Status(GATE_JOB, "pending")])
+        gh.runs.append(going)
+        gh.checks.append(check(2010, "Plan", going, "in_progress"))
+        code, text = self.go(gh, now=self.DUE)
+        self.assertEqual(code, 0, text)
+
+    def test_a_pending_status_that_a_judging_now_would_settle_fails(self) -> None:
+        gh = self.site_only(pulls=[pr_row()], statuses=[Status(GATE_JOB, "pending")])  # the required workflow never ran: it is a failure now
+        code, text = self.go(gh, now=self.DUE)
+        self.assertEqual(code, 1, text)
+        self.assertIn("a judging now says failure", text)
+
+    def test_a_closed_pull_request_and_no_pull_request_are_fine(self) -> None:
+        for pulls in ([], [pr_row(state="closed")], [pr_row(base="other")]):
+            code, text = self.go(self.site_only(pulls=pulls), now=self.DUE)
+            self.assertEqual(code, 0, text)
+
+    def test_one_head_that_cannot_be_read_is_a_problem_and_the_others_are_still_checked(self) -> None:
+        base = self.site_only(pulls=[pr_row(7, head="abc"), pr_row(8, head="def")])
+
+        def gh(args: list[str]) -> str:
+            if any("/abc/" in a or "head_sha=abc" in a for a in args):  # the audit's only read of a head is its list of runs
+                raise GateError("API rate limit exceeded")
+            return base(args)
+
+        code, text = self.go(gh, now=self.DUE)
+        self.assertEqual(code, 1, text)
+        self.assertIn("::error::#7 abc: could not be checked", text)  # not "no status": it could not be read
+        self.assertNotIn("no status `All checks pass` 0 minutes", text)
+        self.assertIn("#8 def", text)  # still looked at
+        self.assertIn("::error::#8 def", text)  # and it has no status either
+
+    def test_a_failure_that_a_judging_now_says_is_a_success_fails_the_audit(self) -> None:
+        # A check was re-run and passed, but the judging that follows it never came: the failure is final, no sweep reads it.
+        gh = self.passing(pulls=[pr_row()], statuses=[Status(GATE_JOB, "failure")])
+        code, text = self.go(gh, now=self.DUE)
+        self.assertEqual(code, 1, text)
+        self.assertIn("::error::#7 abc: failure, but a judging now says success", text)
+        self.assertEqual(gh.posts, [])  # an audit only reads
+
+    def test_a_failure_that_a_judging_now_agrees_with_or_cannot_settle_is_fine(self) -> None:
+        for what, gh in {
+            "still failing": self.site_only(pulls=[pr_row()], statuses=[Status(GATE_JOB, "failure")]),  # the required workflow never ran
+        }.items():
+            code, text = self.go(gh, now=self.DUE)
+            self.assertEqual(code, 0, f"{what}: {text}")
+            self.assertIn("#7 abc: failure", text)
+        # A re-run that is going: the judging says pending, and its own finish judges it.
+        gh = self.passing(pulls=[pr_row()], statuses=[Status(GATE_JOB, "failure")])
+        gh.runs.append(run(201, "Kernel quality", 3, "in_progress", None, created=T0))
+        gh.checks.append(check(2010, "Plan", gh.runs[-1], "in_progress"))
+        code, text = self.go(gh, now=self.DUE)
+        self.assertEqual(code, 0, text)
+        # A failure that is still young is not read again (the event that set it may be judging the next change).
+        gh = self.passing(pulls=[pr_row()], statuses=[Status(GATE_JOB, "failure")])
+        code, text = self.go(gh, now=T0_EPOCH + gate.GRACE + gate.AUDIT_SLACK - 1)
+        self.assertEqual(code, 0, text)
+        self.assertNotIn("/check-runs", " ".join(gh.paths()))
+
+    def test_a_success_is_not_read_again_by_the_audit(self) -> None:
+        gh = self.passing(pulls=[pr_row()], statuses=[Status(GATE_JOB, "success")])
+        code, text = self.go(gh, now=self.DUE)
+        self.assertEqual(code, 0, text)
+        self.assertEqual(gh.paths(), ["repos/o/r/actions/runs/100", "graphql"])
+
+    def test_a_pull_request_the_answer_is_wrong_about_is_named_and_the_others_are_audited(self) -> None:
+        def change(doc: dict) -> None:
+            nodes = doc["data"]["repository"]["pullRequests"]["nodes"]
+            doc["errors"] = [node_error(0)]
+            nodes[0]["commits"]["nodes"][0]["commit"]["statusCheckRollup"] = None
+            nodes[2]["commits"]["nodes"][0]["commit"]["oid"] = "zzzzzzz"
+
+        base = self.site_only(pulls=[pr_row(7, head="abc", rollup="success"), pr_row(8, head="def"), pr_row(9, head="ghi")], statuses=[])
+        code, text = self.go(changed_answer(base, change), now=self.DUE)
+        self.assertEqual(code, 1, text)
+        self.assertIn("::error::#7 abc: GitHub could not read it", text)
+        self.assertIn("::error::#9 ghi: the last commit is not the head", text)
+        self.assertIn("::error::#8 def: no status", text)  # and the one that is fine was audited
+        self.assertEqual(base.posts, [])
+
+    def test_an_answer_that_is_wrong_as_a_whole_fails_the_audit(self) -> None:
+        base = self.site_only(pulls=[pr_row()])
+        code, text = self.go(changed_answer(base, lambda doc: doc.update(errors=[{"message": "Something went wrong"}])), now=self.DUE)
+        self.assertEqual(code, 1, text)
 
 
 class Reading(unittest.TestCase):
@@ -930,14 +1636,22 @@ class Workflow(unittest.TestCase):
             self.assertEqual(runs_on_every_pull_request(events), expected, text)
 
     def test_the_gate_runs_on_exactly_the_events_that_judge_a_commit(self) -> None:
-        # Dropping `synchronize` (a push to the pull request) or `completed` would leave the status stale or pending.
-        events = trigger_names(self.code().splitlines())
-        self.assertEqual(sorted(events), ["pull_request_target", "workflow_run"])
-        target = "\n".join(events["pull_request_target"])
-        types = re.search(r"types:\s*\[(.*?)\]", target).group(1).split(", ")
-        self.assertEqual(sorted(types), sorted(["opened", "synchronize", "reopened", "edited", "labeled", "ready_for_review"]))
-        self.assertIn("branches: [main]", target)
+        # Dropping `completed` would leave the status pending; `pull_request_target` is blocked on public repositories
+        # since 2 Dec 2026 and every run of it ended startup_failure (issue #1548): it must not come back.
+        code = self.code()
+        events = trigger_names(code.splitlines())
+        self.assertEqual(sorted(events), ["schedule", "workflow_run"])
+        self.assertNotIn("pull_request", code.replace("pull-requests", ""))
         self.assertIn("types: [completed]", "\n".join(events["workflow_run"]))
+        self.assertEqual(re.findall(r'- cron: "([^"]+)"', "\n".join(events["schedule"])), [SWEEP_CRON, AUDIT_CRON])
+
+    def test_the_sweep_comes_often_enough_for_the_grace_time_and_the_audit_slack(self) -> None:
+        minutes = sorted(int(m) for m in SWEEP_CRON.split()[0].split(","))
+        self.assertEqual(SWEEP_CRON.split()[1:], ["*", "*", "*", "*"])  # every hour
+        gaps = [b - a for a, b in zip(minutes, minutes[1:])] + [60 - minutes[-1] + minutes[0]]
+        self.assertLessEqual(max(gaps), 10)  # a head is judged within 10 minutes of the end of its grace time
+        self.assertGreaterEqual(gate.AUDIT_SLACK, 3 * max(gaps) * 60)  # and the audit allows for a sweep or two that start late
+        self.assertEqual(AUDIT_CRON.split()[2:], ["*", "*", "*"])  # once a day
 
     def test_the_workflow_run_patterns_match_every_workflow_but_the_gates_own(self) -> None:
         patterns = json.loads(re.search(r"workflows:\s*(\[.*\])", self.code()).group(1))
@@ -957,23 +1671,55 @@ class Workflow(unittest.TestCase):
 
     def test_the_jobs_and_their_conditions(self) -> None:
         code = self.code()
-        self.assertEqual(re.findall(r"(?m)^  (\w+):$", code[code.index("jobs:"):]), ["judge", "grace", "late"])
-        self.assertIn(f"if: github.event_name == 'pull_request_target' || github.event.workflow_run.name != '{GATE_NAME}'", code)
+        self.assertEqual(re.findall(r"(?m)^  (\w+):$", code[code.index("jobs:"):]), ["judge", "sweep", "audit"])
+        # Each job runs on its own event, and the two scheduled ones on their own cron (the `if`s name the cron of `on:`).
+        self.assertIn(f"if: github.event_name == 'workflow_run' && github.event.workflow_run.name != '{GATE_NAME}'", code)
+        self.assertIn(f"if: github.event_name == 'schedule' && github.event.schedule == '{SWEEP_CRON}'", code)
+        self.assertIn(f"if: github.event_name == 'schedule' && github.event.schedule == '{AUDIT_CRON}'", code)
+        self.assertEqual(code.count("    if: "), 3)
         for name in re.findall(r"(?m)^    name: (.*)$", code):
             self.assertNotEqual(name, GATE_JOB, "a job must not have the status's name")
-        self.assertEqual(code.count("--late"), 1)
-        late = code[code.index("  late:"):]
-        self.assertIn("--late", late)
-        self.assertIn("needs: grace", late)
+        sweep = code[code.index("  sweep:"):code.index("  audit:")]
+        audit = code[code.index("  audit:"):]
+        self.assertIn("gate.py --sweep ", sweep)
+        self.assertIn("gate.py --audit ", audit)
+        self.assertEqual(code.count("--sweep"), 1)
+        self.assertEqual(code.count("--audit"), 1)
+        for gone in ("--late", "--pr ", "needs:"):
+            self.assertNotIn(gone, code)
+
+    WRITES = {"contents": "read", "actions": "read", "checks": "read", "pull-requests": "read", "statuses": "write"}
+    READS = {**WRITES, "statuses": "read"}
+
+    def effective_permissions(self) -> dict[str, dict[str, str]]:
+        """The token each job of the gate's workflow gets: its own `permissions` block when it has one (GitHub then gives it
+        nothing the block does not name), else the workflow's."""
+        lines = self.code().splitlines()
+
+        def read(block: list[str]) -> dict[str, str]:
+            return dict(re.match(r"\s*([\w-]+):\s*(\w+)$", line).groups() for line in block)
+
+        workflow = read(self.block(lines, "permissions:", 0))
+        jobs = self.block(lines, "jobs:", 0)
+        ids = [i for i, line in enumerate(jobs) if re.match(r"^  \w+:$", line)]
+        result = {}
+        for n, i in enumerate(ids):
+            body = jobs[i + 1: ids[n + 1] if n + 1 < len(ids) else len(jobs)]
+            own = self.block(body, "permissions:", 4)
+            result[jobs[i].strip().rstrip(":")] = read(own) if own else workflow
+        return result
 
     def test_the_permissions_block_is_exactly_this(self) -> None:
-        # No permissions block means the repository's default token; anything more than a status write is too much.
+        # No permissions block means the repository's default token; anything more than a status write is too much, and a
+        # job that only reads (the audit) has a block of its own that does not even write one.
+        code = self.code()
         expected = "permissions:\n  contents: read\n  actions: read\n  checks: read\n  pull-requests: read\n  statuses: write\n"
-        self.assertIn(expected, self.code() + "\n")
-        self.assertEqual(self.code().count("permissions:"), 1)
-        self.assertEqual(self.code().count(": write"), 1)
-        self.assertNotIn("write-all", self.code())
-        self.assertNotIn("secrets.", self.code())
+        self.assertIn(expected, code + "\n")
+        self.assertEqual(code.count("permissions:"), 2)  # the workflow's, and the audit's
+        self.assertEqual(code.count(": write"), 1)
+        self.assertEqual(self.effective_permissions(), {"judge": self.WRITES, "sweep": self.WRITES, "audit": self.READS})
+        self.assertNotIn("write-all", code)
+        self.assertNotIn("secrets.", code)
         tests = self.code("always-gate-tests.yml")
         self.assertIn("permissions:\n  contents: read\n", tests + "\n")
         self.assertNotIn(": write", tests)
@@ -983,21 +1729,15 @@ class Workflow(unittest.TestCase):
             minutes = [int(m) for m in re.findall(r"timeout-minutes: (\d+)", self.code(name))]
             self.assertTrue(minutes, name)
             self.assertLessEqual(max(minutes), 15, name)  # nothing near a job's 360-minute cap
-        sleeps = [int(s) for s in re.findall(r"run: sleep (\d+)", self.code())]
-        self.assertEqual(len(sleeps), 1)
-        self.assertGreater(sleeps[0], gate.GRACE)  # the late judging comes after the grace time is over
+        self.assertNotIn("sleep", self.code())  # nothing waits out the grace time: the sweep judges after it
 
     def test_the_concurrency_groups(self) -> None:
         code = self.code()
-        group = "group: all-checks-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}"
-        self.assertIn(group, code)
-        self.assertEqual(code.count("cancel-in-progress: false"), 2)  # judge and late
-        # `late` has a group of its own: in the judge's group a queued late would be dropped by a newer judge, which
-        # does not apply the final rule.
-        late = code[code.index("  late:"):]
-        self.assertIn("group: all-checks-late-${{ github.event.pull_request.head.sha }}", late)
-        self.assertNotIn(group, late)
-        self.assertIn("group: all-checks-grace-${{ github.event.pull_request.number }}\n      cancel-in-progress: true", code)
+        self.assertIn("group: all-checks-${{ github.event.workflow_run.head_sha }}\n      cancel-in-progress: false", code)
+        # One sweep at a time, and never cancelled half way: a cancelled sweep would leave heads unjudged for 10 minutes.
+        self.assertIn("group: all-checks-sweep\n      cancel-in-progress: false", code)
+        self.assertEqual(code.count("cancel-in-progress: false"), 2)
+        self.assertNotIn("cancel-in-progress: true", code)
         self.assertIn("cancel-in-progress: true", self.code("always-gate-tests.yml"))
 
     def checkouts(self, code: str) -> list[str]:
@@ -1006,7 +1746,7 @@ class Workflow(unittest.TestCase):
 
     def test_the_checkouts_take_main_only(self) -> None:
         slices = self.checkouts(self.code())
-        self.assertEqual(len(slices), 2)
+        self.assertEqual(len(slices), 3)  # judge, sweep, audit
         for checkout in slices:
             self.assertIn("persist-credentials: false", checkout)  # the slice is the checkout step, not empty
             self.assertIn("sparse-checkout: tools/always-gate", checkout)
@@ -1048,8 +1788,9 @@ class Workflow(unittest.TestCase):
         sample = "jobs:\n  x:\n    steps:\n      - run: echo ${{ github.event.pull_request.title }}\n"
         self.assertIn("${{", self.run_steps_in(sample)[0])
         code = self.code()
-        self.assertEqual(len(re.findall(r"(?m)^          (?:SHA|PR|CONCLUSION|RUN_EVENT): ", code)), 6)  # the event's values reach the script as env data
-        self.assertEqual([step.strip() for step in self.run_steps("always-gate.yml")].count("sleep 630"), 1)
+        self.assertEqual(len(re.findall(r"(?m)^          (?:SHA|CONCLUSION|RUN_EVENT): ", code)), 3)  # the finished run's values reach the script as env data
+        self.assertNotIn("github.event.pull_request", code)  # a pull request's own event no longer starts the gate
+        self.assertEqual(len(self.run_steps("always-gate.yml")), 3)
 
     def test_the_gate_workflow_does_not_name_the_required_file(self) -> None:
         self.assertNotIn("--required", self.code())

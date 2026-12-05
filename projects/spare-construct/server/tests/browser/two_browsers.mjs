@@ -2694,11 +2694,19 @@ await anna.evaluate(() => {
 });
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
 await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+// Each point is clicked on the plan itself, so the click waits until nothing else is over it. For
+// 3.8 s after the floors section turns Anna's crossing boundary back, its notice is over the plan's
+// lower middle with a "Send a report" button that takes clicks. On a fast run the second wall's end
+// landed on that button, never reached the plan, and the wall was never drawn (#1530).
+const onThePlan = async (page, x, y) => {
+  const at = await onPlan(page, x, y);
+  const plan = page.locator('#pv-canvas');
+  const box = await plan.boundingBox();
+  await plan.click({ position: { x: at.x - box.x, y: at.y - box.y } });
+};
 for (const x of [7000, 11000]) {
-  const from = await onPlan(anna, x, 8700);
-  const to = await onPlan(anna, x, 10100);
-  await anna.mouse.click(from.x, from.y);
-  await anna.mouse.click(to.x, to.y);
+  await onThePlan(anna, x, 8700);
+  await onThePlan(anna, x, 10100);
 }
 await anna.keyboard.press('Escape');
 // Where each of Anna's walls stands on a page whose wait timed out. On her page: each wall.draw
@@ -12656,9 +12664,20 @@ await la.context().close();
 // record: that older load, its shape built, is then dropped, not put over his move (core/shapes.js,
 // loadPiece: a load a later change has overtaken). What he holds is read once his page applies no
 // entry (`spare.applying`): every load of the wall has ended, built or dropped.
-const laBenListing = ben.waitForResponse((response) => response.url().includes('/models/arch-model/area?level=1&'), { timeout: 15000 });
+// He draws only once his page has the listing in hand, not just on its way in: a page that reads a
+// listing from before the log's head (regeneration behind it) asks the server for the log since
+// then (core/shapes.js, loadPieces; core/channel.js, watchSince), and the server sends again every
+// entry since then it has sent. Asked after the draw, that would bring the draw's entry a second
+// time, and his page, its first load of the wall held at its filling, would load the drawn wall
+// again: that load's filling, not his move's, would be the second let through, and his move's held
+// (issue #1522). A read is in `spare.asking` once his page has it, and by then it has asked.
+const laBenListed = await ben.evaluate(() => window.spare.asking.filter((a) => a.path.startsWith('arch-model/area?level=1&')).length);
 for (const page of [anna, ben]) await page.click('#browser [data-act="view"][data-a="l1"]');
-await laBenListing;
+await ben.waitForFunction(
+  (n) => window.spare.asking.filter((a) => a.path.startsWith('arch-model/area?level=1&')).length > n,
+  laBenListed,
+  { timeout: 15000 },
+);
 const laBenFill = await laHold(ben, '**/models/arch-model/filled/LA-W');
 try {
   await ben.evaluate(() =>

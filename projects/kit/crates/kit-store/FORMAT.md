@@ -71,6 +71,9 @@ Not kept forever, and not in any log, because these are secrets that expire.
 | --- | --- |
 | `auth/session/<hash>` | A signed-in browser, under the SHA-256 of its cookie |
 | `auth/pending/<hash>` | A sign-in on its way to the provider and back |
+| `auth/password/<person>` | The password of an account the server keeps itself (an office's server, with no outside sign-in): `{"hash":<text>}`, the password's Argon2id hash as a PHC string, salted, never the password. Gone when the account is turned off |
+
+The password row was added to version 1 of the layout: a key no reader of an older program knows is not part of the format to it, so it reads every other key as before and a backup carries the row whole.
 
 ## Rows
 
