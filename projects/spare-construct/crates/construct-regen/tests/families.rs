@@ -437,7 +437,7 @@ fn a_family_is_seated_on_its_walls_centre_plane_facing_out_of_its_side() {
         let hosting = hosting::read(&family).unwrap().unwrap();
         let (at, seated) =
             hosting::seat(&edition, &host, &filled, &family, &family.recipe, &hosting).unwrap();
-        assert_eq!([at.x, at.y, at.z], expected, "{end:?} {role}");
+        assert_eq!(at.whole_mm(), Some(expected), "{end:?} {role}");
         let instance = families::Instance::of(&seated).unwrap();
         assert_eq!(instance.turn, turn, "{end:?} {role}");
         assert_eq!(
@@ -505,7 +505,7 @@ fn a_family_on_a_wall_at_an_angle_is_seated_in_its_frame() {
     let read = hosting::read(&family).unwrap().unwrap();
     let (at, seated) =
         hosting::seat(&edition, &angled, &filled, &family, &family.recipe, &read).unwrap();
-    assert_eq!([at.x, at.y, at.z], [900, 1200, 0]);
+    assert_eq!(at.whole_mm(), Some([900, 1200, 0]));
     let instance = families::Instance::of(&seated).unwrap();
     assert_eq!(instance.turn, Turn::None);
     assert_eq!(

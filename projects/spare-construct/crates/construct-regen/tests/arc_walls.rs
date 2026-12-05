@@ -158,7 +158,7 @@ fn a_door_stands_square_to_the_arc_at_its_middle_and_moves_along_it() {
     let along = Length::from_mm(3_477);
     let (at, seated) =
         seat::seat_on_arc(&wall, "D-1", &door(), "exterior", along, Length::from_mm(0)).unwrap();
-    assert_eq!((at.x, at.y, at.z), (3_942, 3_306, 0));
+    assert_eq!(at.whole_mm(), Some([3_942, 3_306, 0]));
     // Its way is the tangent there, 3927 / 5000 radians round: 90 + 45.0001 degrees.
     let way = seated.args["seat"]["way"].as_array().unwrap();
     let turned = (way[1].as_f64().unwrap())

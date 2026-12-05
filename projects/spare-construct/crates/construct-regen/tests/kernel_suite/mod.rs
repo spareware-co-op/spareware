@@ -4245,7 +4245,7 @@ pub fn an_embedded_curtain_wall_of_profiles_is_swept<E: Engine + Send + 'static>
         json!({ "corner-100": corner_angle_100(), "tee-60": tee }),
     );
     let (at, seated) = seat_on(&k.edition(), &host, ("CW-1", &cw), ("exterior", 1000, 0));
-    assert_eq!((at.x, at.y, at.z), (0, 0, 0));
+    assert_eq!(at, construct_model::element::Placement::ORIGIN);
     let b = built(&k, &seated);
     let mut found = part_volumes(&b);
     found.sort();
@@ -4640,7 +4640,7 @@ pub fn elements_at_any_angle_cut_their_wall_and_stand_in_it<E: Engine + Send + '
                 let (s0, s1) = (-115 * mm, -15 * mm);
                 let frame = [[a0 * mm, s0], [a1 * mm, s0], [a1 * mm, s1], [a0 * mm, s1]];
                 for (c, f) in corners.iter().zip(frame) {
-                    let got = [c[0] + at.x * mm, c[1] + at.y * mm];
+                    let got = [c[0] + at.x().unwrap(), c[1] + at.y().unwrap()];
                     assert!(lands_at(d, f, got), "{name}: the door's corner {got:?}");
                     if f[1] == s0 {
                         assert!(
@@ -5006,7 +5006,7 @@ pub fn joined_walls_at_any_angle_cut_their_pieces_in_cells<E: Engine + Send + 's
             let (s0, s1) = (-115 * mm, -15 * mm);
             let frame = [[a0 * mm, s0], [a1 * mm, s0], [a1 * mm, s1], [a0 * mm, s1]];
             for (c, f) in corners.iter().zip(frame) {
-                let got = [c[0] + at.x * mm, c[1] + at.y * mm];
+                let got = [c[0] + at.x().unwrap(), c[1] + at.y().unwrap()];
                 assert!(lands_at(d, f, got), "{name}: {key}'s corner {got:?}");
                 if f[1] == s0 {
                     assert!(
@@ -5050,7 +5050,8 @@ fn family_stands_in(
     let length = ex.hypot(ey);
     let (a0, a1, foot, head) = (a0 as f64, a1 as f64, foot as f64, head as f64);
     for p in own.displays[0].mesh.positions.as_chunks::<3>().0 {
-        let (x, y, z) = ((p[0] + at.x) as f64, (p[1] + at.y) as f64, p[2] as f64);
+        let [ax, ay, _] = at.whole_mm().unwrap();
+        let (x, y, z) = ((p[0] + ax) as f64, (p[1] + ay) as f64, p[2] as f64);
         let along = (x * ex + y * ey) / length;
         let right = (x * ey - y * ex) / length;
         assert!(
@@ -5567,8 +5568,8 @@ pub fn a_curved_wall_is_its_facets_and_a_door_cuts_it_square_to_its_arc<
         json!({ "width": 900, "thickness": 100, "height": 2100, "axis": "x" }),
     );
     let (place, seated) = seat_on(&edition, &wall, ("D-1", &door), ("exterior", 3_477, 0));
-    assert_eq!((place.x, place.y, place.z), (3_942, 3_306, 0));
-    let guests = [hosted("D-1", &seated, at(&k, [place.x, place.y, place.z]))];
+    assert_eq!(place.whole_mm(), Some([3_942, 3_306, 0]));
+    let guests = [hosted("D-1", &seated, at(&k, place.whole_mm().unwrap()))];
     let cut = k.build_hosting(&wall, &guests).unwrap();
     let (fine, coarse) = (&cut.displays[0], &cut.displays[1]);
     assert_eq!(coarse.parts.len(), 120);
@@ -5681,7 +5682,7 @@ pub fn a_curved_wall_is_its_facets_and_a_door_cuts_it_square_to_its_arc<
     // the true one on each axis). So twice the cells' area over the opening is within half the
     // sum of |vx| + |vy| + 3 over their crossings of twice the door's region.
     let seat = construct_regen::seating::seat_of(&seated).unwrap().unwrap();
-    let placed = [place.x * 6_400, place.y * 6_400];
+    let placed = [place.x().unwrap(), place.y().unwrap()];
     let jamb = |along: i64, left: i64| -> [i64; 2] {
         let p = seat.plan([along, left - seat.at()[1]]).unwrap();
         [placed[0] + p[0], placed[1] + p[1]]

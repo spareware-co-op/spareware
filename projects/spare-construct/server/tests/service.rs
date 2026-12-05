@@ -720,7 +720,13 @@ async fn undo_and_redo_go_through_the_log_and_are_each_persons_own() {
     s.edit(&ben, &project, &model, "edit.redo", json!({}))
         .await
         .unwrap();
-    assert_eq!(placed(s, &project, &model, "W-101").await.x, 1000);
+    assert_eq!(
+        placed(s, &project, &model, "W-101")
+            .await
+            .whole_mm()
+            .unwrap()[0],
+        1000
+    );
 
     // Dan can't read this model, so he can't ask, and he can't undo in it.
     assert!(refused(s.undo(&dan, &project, &model).await));
