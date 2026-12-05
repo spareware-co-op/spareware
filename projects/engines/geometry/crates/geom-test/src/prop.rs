@@ -314,7 +314,7 @@ impl ValueTree for CoordTree {
     }
 }
 
-/// A grid coordinate, as [`draw_coord`] makes it from one word of the case's stream. Shrinks
+/// A grid coordinate, as `draw_coord` makes it from one word of the case's stream. Shrinks
 /// towards zero.
 pub fn coord() -> BoxedStrategy<Coord> {
     CoordStrategy.boxed()

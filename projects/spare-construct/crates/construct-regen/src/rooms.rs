@@ -30,7 +30,7 @@
 //!   ([`is_spatial`] says which kinds do this), one step deep; a room that changes builds again the
 //!   other rooms of its levels, since which of two rooms in one loop comes first may change.
 //!
-//! - A room is found among the walls near it ([`found_near`]): every level whose walls' outlines
+//! - A room is found among the walls near it (`found_near`): every level whose walls' outlines
 //!   the plan does not all hold is read whole first (its own, and another when something based on
 //!   it stands at the room's height), as a level was before, and each wall's outline held for the
 //!   next ([`crate::pass_plan::Plan::held`]); then the walls read are those
@@ -508,7 +508,7 @@ fn straight_outline(wall: &Element) -> Option<WallPlan> {
     })
 }
 
-/// An old box wall's outline as a room reads it ([`straight_outline`]).
+/// An old box wall's outline as a room reads it (`straight_outline`).
 #[must_use]
 pub fn box_outline(wall: &Element) -> Option<Vec<[i64; 2]>> {
     straight_outline(wall).map(|plan| plan.corners)
@@ -539,7 +539,7 @@ async fn layered_recipe<R: Reader>(
     Ok(Some((recipe, placed.elevation)))
 }
 
-/// Each layered wall's recipe as a room reads it ([`layered_recipe`]), kept with the rows it read
+/// Each layered wall's recipe as a room reads it (`layered_recipe`), kept with the rows it read
 /// ([`crate::read_memo`]): a wall of a level that many rooms are found on is filled once while
 /// what it read stands.
 pub type Recipes = Memo<Option<(Recipe, Option<Length>)>>;
@@ -649,9 +649,9 @@ pub async fn bounds_among<R: Reader>(
 
 /// What a room on `room_level` reads, held in `plan`: every level a wall, a curtain wall or a
 /// column is based on whose outlines `plan` does not all hold ([`Plan::held`]) is read whole
-/// ([`outlines_among`]: its walls joined among themselves, every outline held with how high it
+/// (`outlines_among`: its walls joined among themselves, every outline held with how high it
 /// stands), the room's own level always and another only when something based on it stands at
-/// the room's height ([`stands_at_from`]). A level passed over holds nothing the room reads, so
+/// the room's height (`stands_at_from`). A level passed over holds nothing the room reads, so
 /// the outlines held are all it reads.
 ///
 /// # Errors

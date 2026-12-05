@@ -20,7 +20,7 @@
 //!   the log was reached.
 //!
 //! Depends on construct-model (records), construct-levels and construct-params (lengths), and
-//! the [`crate::parameters`] reader for records. Interim: [`whole_mm`] turns a height into the
+//! the [`crate::parameters`] reader for records. Interim: `whole_mm` turns a height into the
 //! stand-in's whole-millimetre recipe number, as [`crate::parameters`] does for a parameter; it
 //! changes with the kernel's recipes (job 1.1), and nothing else here knows the stand-in's units.
 

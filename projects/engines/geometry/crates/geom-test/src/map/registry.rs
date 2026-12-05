@@ -1,10 +1,10 @@
 //! The map's operations and geometry kinds: each with its tier, what it has of chapter 26.1's
 //! parts, and what it still lacks (piece G103).
 //!
-//! What it does: [`values`] reads every operation's name, family, tier and version from the facade's
+//! What it does: `values` reads every operation's name, family, tier and version from the facade's
 //! generated tool descriptions, and every kind from `CurveKind` and `SurfaceKind` in the source. A
 //! test, fuzz or benchmark file claims what it covers with a `Covers:` paragraph in its header and,
-//! for a family's laws, a `Family laws:` paragraph; [`values`] gathers the claims into each entry's
+//! for a family's laws, a `Family laws:` paragraph; `values` gathers the claims into each entry's
 //! `evidence`, and writes `missing` as the parts no file claims. `crate::completeness` then holds
 //! the entries to their tiers.
 //!

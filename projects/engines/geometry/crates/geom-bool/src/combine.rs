@@ -20,7 +20,8 @@
 //! (`projects/engines/geometry/architecture/11-booleans.md`), EMBER (Trettner, Nehring-Wirxel and
 //! Kobbelt 2022, <https://doi.org/10.1145/3528223.3530181>).
 //!
-//! Cost: what [`prepare`], [`arrange`] and [`rebuild`] cost, and the checker per result.
+//! Cost: what [`prepare`], [`arrange`](geom_poly::subdivide::arrange) and
+//! [`rebuild`](crate::rebuild::rebuild) cost, and the checker per result.
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::{String, ToString};

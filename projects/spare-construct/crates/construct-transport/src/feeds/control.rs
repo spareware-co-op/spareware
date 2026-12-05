@@ -876,7 +876,7 @@ pub fn restrict_text(kind: &str) -> Option<&'static str> {
 /// One proposed turn ban.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct BanRow {
-    /// Row id, "ban:<relation>:<node>".
+    /// Row id, `ban:<relation>:<node>`.
     pub id: String,
     /// The junction node.
     pub node: String,
@@ -884,7 +884,7 @@ pub struct BanRow {
     pub name: String,
     /// The restriction kind (`no_left_turn`, `only_straight_on`, ...).
     pub kind: String,
-    /// The movements to ban, "<in link>><out link>".
+    /// The movements to ban, `<in link>><out link>`.
     pub bans: Vec<String>,
     /// The OpenStreetMap relation id.
     pub rel: Value,

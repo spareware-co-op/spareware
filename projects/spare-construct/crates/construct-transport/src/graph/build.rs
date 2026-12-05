@@ -28,7 +28,7 @@ pub fn speed_of(l: &Link, c: &RoadClass, period: Option<&str>) -> f64 {
     spd
 }
 
-/// `tollOf(L, period)`: the time-of-use charge (s of generalised cost): L.toll, or L.toll[period] when it is an object; 0 unless positive and finite.
+/// `tollOf(L, period)`: the time-of-use charge (s of generalised cost): L.toll, or L.toll\[period\] when it is an object; 0 unless positive and finite.
 pub fn toll_of(l: &Link, period: Option<&str>) -> f64 {
     let t = match l.toll.get() {
         None | Some(Value::Null) => return 0.0,

@@ -1,26 +1,26 @@
 //! Openings: what a door hosted in a wall cuts from it, decided before the engine is asked.
 //!
-//! What it does: [`plan`] turns the doors hosted in a straight wall ([`Hosted`]) into the cutters
+//! What it does: `plan` turns the doors hosted in a straight wall ([`Hosted`]) into the cutters
 //! the builder subtracts from the wall's extrusion, one after another in the order of the doors'
 //! keys, and refuses every case it does not build with a [`GeometryError`] whose message starts
 //! with the door's key and says why. A door's opening is its width along the wall and its height,
 //! through the wall's whole thickness whatever the door's own thickness, its cutter reaching
 //! [`PAST_MM`] past both sides and, for a door to the floor, below the base, as the engine seam's
 //! own suite cuts a door (geom-solidcore's `tests/suite`): no face of the cutter lies on a face of
-//! the wall it passes through. [`plan_in`] asks the same rules of a wall given by its [`Frame`]
+//! the wall it passes through. `plan_in` asks the same rules of a wall given by its `Frame`
 //! alone, each door's place already in that frame: a layered wall's openings are asked so (the
 //! parent's `layered` module), through every layer at once.
 //!
 //! A placed family's opening (job 6.4, [`crate::families`]) is cut on the same path: its outline,
 //! solved at its type's values and placed in the wall's frame where the family stands, is a
-//! [`Span`] along the wall and up it, and every rule below is asked of it in the same words, the
+//! `Span` along the wall and up it, and every rule below is asked of it in the same words, the
 //! same cutter made (through the wall's whole thickness, the format's depth rule for a wall),
 //! the same names given. A box door and a family differ only in how their span is found.
 //!
 //! A plain opening (construct-openings' `opening.wall`, job 4.2) is cut on this same path, by the
 //! same rules and in the same words, named `opening <key>` where a door is `door <key>`: its
 //! width along the wall and its height, always through the wall's whole thickness, its place
-//! along the wall and its sill height given as a door's are. It is a [`Span`] like the rest, and
+//! along the wall and its sill height given as a door's are. It is a `Span` like the rest, and
 //! `cut_span` is the one cutter of all three.
 //!
 //! A wall at an angle (piece A83) is asked by the same rules in its own frame (`Frame`: along its
@@ -38,7 +38,7 @@
 //! - an opening that reaches or passes an edge of its wall (piece A106, as a placed door or window
 //!   may in a model drawn elsewhere): its foot at or below the base, its head at or above the top,
 //!   a jamb at or past an end. The part outside the wall is simply outside it: the wall is cut
-//!   clean through on that side ([`Reach`]), its cutter reaching [`PAST_MM`] past that edge, and
+//!   clean through on that side (`Reach`), its cutter reaching [`PAST_MM`] past that edge, and
 //!   the opening makes no face there (no sill on the base, no head over the top, no jamb past an
 //!   end). So a door through a wall strip lower than its head leaves nothing over it, a door over
 //!   a wall's end leaves the wall shorter, and one that covers the whole wall leaves nothing of it:
@@ -66,7 +66,7 @@
 //!
 //! Why each of these: `projects/spare-construct/notes/CON-A3-F1-P2-door-openings.md`.
 //!
-//! Depends on: the parent module's [`Units`], [`Extrusion`] and naming, and `engine-geometry`'s
+//! Depends on: the parent module's [`Units`], `Extrusion` and naming, and `engine-geometry`'s
 //! names. Interim: the case of SC-4 is refused here, not built, until lengths and meshes are on
 //! the kernel's grid and the engine is the kernel's exact one (the interim register's row).
 
