@@ -194,10 +194,10 @@ fn point_of(at: &[[i64; 3]], key: Key, k: i64) -> Option<[i64; 2]> {
 
 /// `num / den` rounded to the nearest whole number, a half to the even; `None` for a zero `den`.
 fn nearest(num: i128, den: i128) -> Option<i128> {
-    let (num, den) = if den < 0 {
-        (num.checked_neg()?, den.checked_neg()?)
-    } else {
-        (num, den)
+    let (num, den) = match den.cmp(&0) {
+        Ordering::Less => (num.checked_neg()?, den.checked_neg()?),
+        Ordering::Equal => return None,
+        Ordering::Greater => (num, den),
     };
     let floor = num.checked_div_euclid(den)?;
     let rest = num.checked_rem_euclid(den)?;
@@ -265,7 +265,7 @@ fn joined<K: Ord + Copy>(segments: Vec<(K, K)>) -> Vec<(Vec<K>, bool)> {
         let Some(mut line) = follow(&mut out_of, start) else {
             break;
         };
-        if line.last() == Some(&start) && line.len() > 1 {
+        if line.last() == Some(&start) {
             line.pop();
         }
         lines.push((line, true));
@@ -512,7 +512,7 @@ fn finished(lines: Vec<(Vec<[i64; 2]>, bool)>, n: i64, rule: &ContourRule) -> Ve
         .into_iter()
         .filter_map(|(mut points, closed)| {
             points.dedup();
-            if closed && points.len() > 1 && points.first() == points.last() {
+            if closed && points.first() == points.last() {
                 points.pop();
             }
             (points.len() > 1).then_some(Contour {

@@ -573,6 +573,31 @@ async fn a_point_command_writes_only_what_it_changes() {
     assert_eq!(stored(&stack).await, original);
 }
 
+/// A corner taken away from the cell it shares with the points that take its place on the
+/// outline: the cell's points as the command has them, not as they were stored, are read for the
+/// outline's new corners. A 40 m square in the cell at the origin with a point at 30 m, 30 m: its
+/// corner at 40 m, 40 m taken away, the outline runs through that point.
+#[tokio::test]
+async fn a_corner_taken_away_reads_its_own_cells_points() {
+    let stack = Stack::new().await;
+    let made = json!({ "element": "S-1", "name": "Corner", "points": [
+        at(0, 0, 0), at(40_000, 0, 0), at(40_000, 40_000, 0), at(0, 40_000, 0), at(30_000, 30_000, 0),
+    ] });
+    stack.edit("site.create", made).await.unwrap();
+    let gone = json!({ "element": "S-1", "x": "40 m", "y": "40 m" });
+    stack.edit("site.point.delete", gone).await.unwrap();
+    let left = vec![
+        held(0, 0, 0),
+        held(40_000, 0, 0),
+        held(0, 40_000, 0),
+        held(30_000, 30_000, 0),
+    ];
+    assert_eq!(
+        stored(&stack).await,
+        by_id(expected("Corner", defaults(), left))
+    );
+}
+
 /// Taking away or lowering the highest point, or the lowest, finds the new one from every cell: a
 /// 10 m square at 0 (one corner 100 mm up) with a point 500 mm down and one 2 m up inside it.
 #[tokio::test]
@@ -599,6 +624,99 @@ async fn the_lowest_and_highest_follow_the_points() {
     let deeper = json!({ "element": "S-1", "x": "0", "y": "0", "elevation": "-80" });
     stack.edit("site.point", deeper).await.unwrap();
     assert_eq!(stack.site("S-1").await.range(), (mm(-80), mm(100)));
+    // The highest taken away, not the lowest: the next highest is found.
+    let top = json!({ "element": "S-1", "x": "10000", "y": "10000" });
+    stack.edit("site.point.delete", top).await.unwrap();
+    assert_eq!(stack.site("S-1").await.range(), (mm(-80), mm(50)));
+    // The lowest raised: the next lowest is found.
+    let raised = json!({ "element": "S-1", "x": "0", "y": "0", "elevation": "30" });
+    stack.edit("site.point", raised).await.unwrap();
+    assert_eq!(stack.site("S-1").await.range(), (mm(0), mm(50)));
+}
+
+/// Raising a point that is not the lowest, lowering one that is not the highest, or giving the
+/// lowest or the highest its own elevation again keeps the lowest and highest without reading
+/// another cell, so a point command on a big site reads only the cells near its point. On the
+/// first site the highest point stands in the cell east of the one changed, on the second (the
+/// first upside down, 200 m east) the lowest; that cell's record is taken away behind the
+/// commands' backs, and the range still holds its point after each.
+#[tokio::test]
+async fn a_point_between_the_lowest_and_highest_reads_no_other_cell() {
+    let stack = Stack::new().await;
+    let mm = Length::from_mm;
+    for (site, east, up, cell) in [
+        ("S-1", 0, 1, "S-1.p.1_0"),
+        ("S-2", 200_000, -1, "S-2.p.5_0"),
+    ] {
+        let points = json!([
+            at(east, 0, 0),
+            at(east + 60_000, 0, 0),
+            at(east + 60_000, 40_000, 500 * up),
+            at(east, 40_000, 0),
+            at(east + 20_000, 20_000, 10 * up)
+        ]);
+        let made = json!({ "element": site, "points": points });
+        stack.edit("site.create", made).await.unwrap();
+        assert!(stack.exists(cell).await);
+        let pointer = kit_store::Place::Piece {
+            project: i("p"),
+            document: i(DOCUMENT),
+            piece: i(cell),
+        };
+        let mut txn = stack.store.begin().await.unwrap();
+        txn.delete(pointer.key()).await.unwrap();
+        txn.commit().await.unwrap();
+        let range = if up > 0 {
+            (mm(0), mm(500))
+        } else {
+            (mm(-500), mm(0))
+        };
+        let x = (east + 20_000).to_string();
+        for elevation in [20 * up, 5 * up] {
+            let moved = json!({ "element": site, "x": x, "y": "20000", "elevation": elevation.to_string() });
+            stack.edit("site.point", moved).await.unwrap();
+            assert_eq!(
+                stack.site(site).await.range(),
+                range,
+                "{site} at {elevation} mm"
+            );
+        }
+        // The lowest (or on the second, the highest) given its own elevation again: there is no
+        // new one to find.
+        let same = json!({ "element": site, "x": east.to_string(), "y": "0", "elevation": "0" });
+        stack.edit("site.point", same).await.unwrap();
+        assert_eq!(stack.site(site).await.range(), range, "{site} as it was");
+    }
+}
+
+/// The lowest and highest are found across every cell holding points, a later cell's below or
+/// above an earlier one's: a 90 m by 40 m rectangle at 0 over the cells at 0, 0 and 1, 0 (50 m),
+/// with a point 500 mm down and one 2 m up in the first, and one 300 mm down and one 1.5 m up in
+/// the second. The lowest taken away, the first cell's lowest is 0 and the second's -300 mm; the
+/// highest then lowered to 10 mm, the first cell's highest is 10 mm and the second's 1.5 m.
+#[tokio::test]
+async fn the_lowest_and_highest_are_found_across_cells() {
+    let stack = Stack::new().await;
+    let points = json!([
+        at(0, 0, 0),
+        at(90_000, 0, 0),
+        at(90_000, 40_000, 0),
+        at(0, 40_000, 0),
+        at(10_000, 10_000, -500),
+        at(20_000, 20_000, 2000),
+        at(60_000, 10_000, -300),
+        at(70_000, 20_000, 1500)
+    ]);
+    let made = json!({ "element": "S-1", "points": points });
+    stack.edit("site.create", made).await.unwrap();
+    let mm = Length::from_mm;
+    assert_eq!(stack.site("S-1").await.range(), (mm(-500), mm(2000)));
+    let gone = json!({ "element": "S-1", "x": "10000", "y": "10000" });
+    stack.edit("site.point.delete", gone).await.unwrap();
+    assert_eq!(stack.site("S-1").await.range(), (mm(-300), mm(2000)));
+    let lower = json!({ "element": "S-1", "x": "20000", "y": "20000", "elevation": "10" });
+    stack.edit("site.point", lower).await.unwrap();
+    assert_eq!(stack.site("S-1").await.range(), (mm(-300), mm(1500)));
 }
 
 /// `site.set` changes what it is sent and keeps the rest: the thickness, the material, the
@@ -715,6 +833,7 @@ async fn every_site_command_refuses_what_it_cannot_do_by_name() {
     };
     let typed = |text: &str| parse_length(text, &Units::metric()).unwrap_err();
     let too_many: Vec<Value> = (0..=MOST_SENT).map(|_| pt("0", "0", "0")).collect();
+    let most: Vec<Value> = (0..MOST_SENT).map(|_| pt("0", "0", "0")).collect();
     let block = json!({ "element": "S-2.t.0_0", "kind": "block", "level": 0,
         "placement": { "x": 0, "y": 0, "z": 0 },
         "recipe": { "owner": "construct", "schema": 1, "op": "block", "op_version": 1,
@@ -778,6 +897,12 @@ async fn every_site_command_refuses_what_it_cannot_do_by_name() {
                 "Lot: one site.create sends at most {MOST_SENT} points, and this one sends {}",
                 MOST_SENT + 1
             ),
+        ),
+        // As many as one may send are read: these are refused for standing at one place.
+        (
+            "site.create",
+            lot(Value::Array(most)),
+            "Lot: two points stand at x 0 mm, y 0 mm".to_owned(),
         ),
         (
             "site.create",

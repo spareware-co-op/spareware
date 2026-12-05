@@ -1047,3 +1047,11 @@ fn refusals_are_in_words() {
         assert_eq!(error.to_string(), words);
     }
 }
+
+/// A tile's recipe is known as one, and no other record of a site is.
+#[test]
+fn only_a_tiles_recipe_is_a_tiles() {
+    assert!(is_tile_recipe(&tile_recipe(&id("s1"), Cell { i: 0, j: 0 })));
+    let record = site_record(&id("s1"), &id("doc"), "Hill", &site(&hill())).unwrap();
+    assert!(!is_tile_recipe(&record.recipe));
+}

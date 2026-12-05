@@ -181,7 +181,10 @@ pub(crate) fn meet_line(ring: &[[i64; 3]], axis: Axis, across: i64) -> Option<(E
                 corner: true,
                 part: Ratio::whole(0),
             })
-        } else if (ua < across && across < va) || (va < across && across < ua) {
+        } else if matches!(
+            (ua.cmp(&across), va.cmp(&across)),
+            (Ordering::Less, Ordering::Greater) | (Ordering::Greater, Ordering::Less)
+        ) {
             crossing(axis, u, v, across).and_then(|at| {
                 Some(End {
                     at,
@@ -255,5 +258,19 @@ mod tests {
         assert!(!meets(&triangle, [10, 10, 20, 20], true));
         assert!(meets(&triangle, [10, 10, 20, 20], false));
         assert!(meets(&triangle, [9, 9, 20, 20], true));
+    }
+
+    /// Where a ring's corner stands on the line, that corner is the end, found on its own edge (the
+    /// one leaving it), not as the far end of the edge reaching it: the line through a diamond's
+    /// left and right corners ends at those corners, on edges 3 and 1.
+    #[test]
+    fn a_corner_on_the_line_is_the_end_on_its_own_edge() {
+        let diamond = [[0, -10, 0], [10, 0, 0], [0, 10, 0], [-10, 0, 0]];
+        let (least, most) = meet_line(&diamond, Axis::Level, 0).unwrap();
+        let at = |end: End| (end.edge, end.corner, end.at.order(Ratio::whole(0)));
+        assert_eq!(at(least), (3, true, Some(Ordering::Less)));
+        assert_eq!(least.at.order(Ratio::whole(-10)), Some(Ordering::Equal));
+        assert_eq!(at(most), (1, true, Some(Ordering::Greater)));
+        assert_eq!(most.at.order(Ratio::whole(10)), Some(Ordering::Equal));
     }
 }
