@@ -166,14 +166,15 @@ function shown(m, profile, size, off) {
     buttons += `<span class="small" data-outline-asking>Lose the outline you drew?</span><button class="btn sm" data-act="stackoutlinelose" data-a="${id}" data-key="outline-lose:${id}">Lose it</button><button class="btn sm" data-act="stackoutlinekeep" data-a="${id}" data-key="outline-keep:${id}">Keep it</button>`;
   }
   const note = unsent(draft) ? '<p class="small faint" data-outline-unsent>The outline drawn here is not set yet.</p>' : '';
-  return note + editor(profile.id, draft, off, buttons, '');
+  // Said under the editor, so the sheet stays where it is under the pointer when the note comes.
+  return editor(profile.id, draft, off, buttons, '') + note;
 }
 
 /** A profile to be made, or a listed one changed to this kind: the editor on a draft that starts from its own outline, or none. */
 function drafted(m, key, size, off, start = []) {
   const draft = draftOf(key, start);
   const note = key === NEW || !unsent(draft) ? '' : '<p class="small faint" data-outline-unsent>The outline drawn here is not sent yet.</p>';
-  return note + editor(key, draft, off, '', startFromHtml(key, off));
+  return editor(key, draft, off, '', startFromHtml(key, off)) + note;
 }
 
 sizeEditors.set('corners', {

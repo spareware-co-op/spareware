@@ -14752,12 +14752,14 @@ const owAt = async (page, key, [u, v]) => {
 const owRows = (corners) => corners.map(([u, v]) => [`${u} mm`, `${v} mm`]);
 const owPath = (corners) => `M${corners.map(([u, v]) => `${u} ${-v}`).join('L')}Z`;
 const owUntilDrawn = async (page, key, ok, label) => {
+  let drawn = null;
   for (let tries = 0; tries < 300; tries += 1) {
-    const drawn = await owDrawn(page, key);
+    drawn = await owDrawn(page, key);
     if (drawn && ok(drawn)) return drawn;
     await page.waitForTimeout(100);
   }
-  throw new Error(`FAILED: ${label}`);
+  // What the sheet showed last, so a wait that ends says how far the outline got.
+  throw new Error(`FAILED: ${label} (the sheet shows ${JSON.stringify(drawn && { rows: drawn.rows, sheet: drawn.sheet })})`);
 };
 const owKey = (page, key) => page.locator(`${manager} [data-key="${key}"]`);
 const owType = async (key, text) => {
@@ -14883,12 +14885,17 @@ pass("Set outline sends it: the server holds the corner where she dragged it, an
 await anna.waitForFunction((set) => document.querySelector(set)?.disabled === true && window.spare.pending.length === 0, `${manager} [data-key="outline-set:${owId}"]`);
 const owCorner0 = await owAt(anna, owId, [-30, -30]);
 const owAway = await owAt(anna, owId, [-20, -20]);
-for (const [from, to] of [[owCorner0, owAway], [owAway, owCorner0]]) {
+const owDragOn = async (from, to) => {
   await anna.mouse.move(from[0], from[1]);
   await anna.mouse.down();
   await anna.mouse.move(to[0], to[1], { steps: 4 });
   await anna.mouse.up();
-}
+};
+await owDragOn(owCorner0, owAway);
+await owUntilDrawn(anna, owId, (drawn) => owSame(drawn.rows[0], ['-20 mm', '-20 mm']), 'the first corner is where she dragged it');
+await anna.waitForSelector(`${manager} section[data-profile="${owId}"] [data-outline-unsent]`);
+check(owSame(await owAt(anna, owId, [-20, -20]), owAway), 'when the dialog says the outline drawn is not set yet, the sheet stays where it was under her pointer');
+await owDragOn(owAway, owCorner0);
 await owUntilDrawn(anna, owId, (drawn) => owSame(drawn.rows, owRows(owDragged)), 'the first corner is back where it was');
 check(
   (await owKey(anna, `outline-set:${owId}`).isDisabled()) && (await owKey(anna, `outline-again:${owId}`).isDisabled()) && !(await owKey(anna, `outline-undo:${owId}`).isDisabled()),
