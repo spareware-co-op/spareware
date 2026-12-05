@@ -5,9 +5,11 @@ name: Kernel benchmarks
 # board entry G18). projects/engines/geometry/crates/geom-bench documents everything in full.
 #
 # It runs on every pull request and every push to main that touches anything that can change a
-# count (the path filters below), and in GitHub's merge queue for main. A pull request is compared
-# with its merge base; a push to main with the main it replaced, so two pull requests that each
-# pass cannot together slip a rise past the gate unseen.
+# count (the path filters below), and in GitHub's merge queue for main; on a pull request and in
+# the queue its count gates measure only when one of those files reaches what geom-bench builds
+# (the job `scope`). A pull request is compared with its merge base; a push to main with the main
+# it replaced, so two pull requests that each pass cannot together slip a rise past the gate
+# unseen.
 #
 # One processor kind per push (the owner's testing principle 3): each push to a pull request
 # measures Linux x86-64; Linux aarch64 is measured once, just before the change lands, in the
@@ -178,25 +180,23 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # On a pull request, the count gates measure only when the change reaches what geom-bench's
-      # benchmarks build (geom-test's `kernel-quality test-scope --build-of geom-bench`: a file in no
-      # crate, or in a crate geom-bench's benchmarks link, or among geom-bench's own; MAP.json and
-      # the quality ledger by their changed entries, against the merge base); a push to main
-      # and a release tag measure whenever a kernel file changed, as below.
+      # The count gates measure only a change that reaches what geom-bench's benchmarks build, and
+      # that is decided on one list of files: those of the change that can change a count (the
+      # `relevant` list below, the path filters' list). On a pull request and in the merge queue,
+      # geom-test's `kernel-quality test-scope --build-of geom-bench` takes those files alone and
+      # says whether one of them is in a crate geom-bench's benchmarks link, among geom-bench's
+      # own, or in no crate (Cargo.lock, the toolchain, this file), or is an entry of MAP.json or
+      # the quality ledger that geom-bench names (read against the merge base). A file the filters
+      # let in that no benchmark builds (geom-solidcore's tests, the one folder the workspace
+      # excludes) reaches nothing, and a file outside the filters (a Construct document, which is
+      # in no crate) makes no other file reach: #1588's run measured, and overran its 30 minutes,
+      # on a change whose only kernel file was geom-solidcore's tests/interim.json, because a
+      # Construct document beside it had been taken to reach every build. A push to main and a
+      # release tag measure whenever a kernel file changed, as below. geom-test's
+      # tests/test_scope.rs runs this very step on planted changes.
       # The runner's rustup installs the workspace's pinned compiler from rust-toolchain.toml.
-      - name: Whether the change reaches what geom-bench builds
-        id: reach
-        if: github.event_name == 'pull_request'
-        run: |
-          set -euo pipefail
-          merge_base=$(git merge-base "$BASE_SHA" "$HEAD_SHA")
-          git diff --no-ext-diff --no-renames --name-only "$merge_base" "$HEAD_SHA" > "$RUNNER_TEMP/changed.txt"
-          cargo run --locked -q -p geom-test --bin kernel-quality -- test-scope --changed "$RUNNER_TEMP/changed.txt" --base "$merge_base" --build-of geom-bench --github-output "$GITHUB_OUTPUT" | tee -a "$GITHUB_STEP_SUMMARY"
-
       - name: Decide what to measure
         id: scope
-        env:
-          REACHED: ${{ steps.reach.outputs.reached || 'true' }}
         run: |
           set -euo pipefail
           base=$BASE_SHA
@@ -211,14 +211,30 @@ jobs:
           fi
           merge_base=$(git merge-base "$base" "$HEAD_SHA")
           echo "merge_base=$merge_base" >> "$GITHUB_OUTPUT"
-          changed=$(git diff --name-only "$merge_base" "$HEAD_SHA")
+          # A rename counts as a removed and an added file.
+          changed=$(git diff --no-ext-diff --no-renames --name-only "$merge_base" "$HEAD_SHA")
           # Anything that can change a count.
           relevant=$(printf '%s\n' "$changed" \
             | grep -E '^(projects/engines/geometry/|Cargo\.lock$|Cargo\.toml$|rust-toolchain(\.toml)?$|\.cargo/|\.github/workflows/kernel-bench\.yml$)' \
             || true)
-          if [ -z "$relevant" ] || [ "$REACHED" != true ]; then
+          # Whether one of those files reaches what geom-bench builds. Only a pull request and the
+          # merge queue ask; a push to main and a release tag measure whenever a file is relevant.
+          reached=true
+          if [ -n "$relevant" ] && { [ "$GITHUB_EVENT_NAME" = pull_request ] || [ "$GITHUB_EVENT_NAME" = merge_group ]; }; then
+            printf '%s\n' "$relevant" > "$RUNNER_TEMP/changed.txt"
+            cargo run --locked -q -p geom-test --bin kernel-quality -- test-scope --changed "$RUNNER_TEMP/changed.txt" --base "$merge_base" --build-of geom-bench --github-output "$RUNNER_TEMP/reach.txt" | tee -a "$GITHUB_STEP_SUMMARY"
+            reached=$(sed -n 's/^reached=//p' "$RUNNER_TEMP/reach.txt")
+            case "$reached" in
+              true | false) ;;
+              *)
+                echo "::error::kernel-quality test-scope did not say whether the change reaches geom-bench's build."
+                exit 1
+                ;;
+            esac
+          fi
+          if [ -z "$relevant" ] || [ "$reached" != true ]; then
             echo "measure=false" >> "$GITHUB_OUTPUT"
-            echo "Nothing that can change a count changed, so the count gates have nothing to measure."
+            echo "Nothing that changed can change a count or reaches what geom-bench builds, so the count gates have nothing to measure."
             exit 0
           fi
           echo "measure=true" >> "$GITHUB_OUTPUT"
