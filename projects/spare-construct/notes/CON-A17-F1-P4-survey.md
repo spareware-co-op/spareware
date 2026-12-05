@@ -1,0 +1,36 @@
+# CON-A17-F1-P4: A site's points are read from a survey file or a drawing by the server, kept by group, and sent as a site's points
+
+**Status, 2026-12-05:** Decided for the build (piece A134, plan job 14.16). The crate `construct-survey`, construct-api's `cloud::survey` and the `site.points` command in `cloud::site`, the server's survey route (`server/src/survey.rs`) and the Site tool's Import survey follow it.
+
+## The question
+
+A real site's ground comes from a surveyor's file, not from clicks: columns of text from a total station or a spreadsheet, a LandXML file, or a drawing whose layers hold the ground as points, lines, contours, 3D faces or meshes, with spot levels written as text. The files mix the ground with trees, roofs, kerbs and notes, are written in metres or millimetres or feet, sit in a national grid's coordinates kilometres from the model's origin, and can hold hundreds of thousands of points. The site (CON-A17-F1-P1) keeps only points, so the question is how a file becomes a site's points: exactly, the same on every machine, with the person choosing what is ground, and with every line that cannot be read said, not guessed.
+
+## The decisions
+
+- **One crate reads every kind into the same groups.** `construct-survey` reads a file into a survey of groups (a column of codes; a LandXML surface, or its coordinate points by code; a drawing's layer), each its points in the file's order and its breaklines, and the lines it could not read, each with its number and why. A drawing's points are numbered by entity, a text file's by line, and the answer says which. Placing keeps the groups a person names and nothing else.
+- **Numbers are read exactly.** A length written in a file is read from its digits, and a drawing's double from its bits, to the nearest grid step (1/6400 mm), with no floating-point step between, so the same file gives the same points on every machine. A drawing's arcs, circles, ellipses, splines and a polyline's arc segments become points within 10 mm of the curve, their sines and cosines from libm (a pure Rust port of musl's), the same bits everywhere.
+- **Text files.** The separator (tab, comma, semicolon or spaces) is the first that gives three or more values on more than half of the first 20 lines with values, shown with the first 10 rows; the person picks the east, north, elevation and, if they want, code columns and the unit. A first line whose picked columns are not lengths is the header. A file written in UTF-16 is read as any other. Read with the csv crate (Unlicense OR MIT).
+- **LandXML.** Surfaces, their points and breaklines, and coordinate points by code, read from the published definitions with the quick-xml crate (MIT); nothing is copied or generated from its schema. The file's own units are used; a unit it does not read, or a point before any unit, is refused by line.
+- **Drawings, DXF and DWG, through cadkit.** cadkit (MIT OR Apache-2.0, pinned) is a clean-room reader built from published specifications; its provenance file excludes every copyleft source. Every model-space layer is a group: its points, line ends, polyline vertices, curves as points, 3D face corners and mesh vertices, with lines and polylines kept as breaklines; block insertion points in "LAYER: blocks"; a text whose whole text is one number in "LAYER: levels", at that number in the unit levels are written in (metres unless the person names another); each block attribute tag whose text is one number in "LAYER: attribute TAG", so a level is kept and a point's number left out. cadkit gives every entity in world coordinates, elevation included. The unit is the drawing's own, or the one the person names over it; a drawing that names none is refused until one is named. An entity that cannot be read is skipped, by its place in the model space, with why.
+- **Placed through the document's survey point.** Each kept point goes to the plan point whose north and east are its own (construct-dimensions' survey point, as spot coordinates read it), at its elevation from the project's zero. Until a survey point is set, the model's origin reads north and east zero, and the answer says none is set. A point beyond the model's reach is left out with why; a point where an earlier one stands, at another elevation, is left out naming that line or entity; at the same elevation it is the same point (two lines meeting, two layers sharing a corner), passed over without a word. The middle of the kept points, in whole metres of the survey's own coordinates, is given so the page can offer to put the survey point there when nothing lands in reach.
+- **The server reads; the page shows; the log is written by commands.** The file is the body of `POST /api/projects/{project}/models/{model}/survey`, the person's choices its query; the answer is what it holds and the kept points on the plan as grid steps. It writes nothing, so the page asks again on each change and what is shown is always the server's: a live preview. It is behind sign-in and the `model.read` right, takes a file of up to 256 MB, reads it away from the request threads, and refuses in words a file its reader stops partway on. One read places at most 1,000,000 points.
+- **A site of more than one entry holds is `site.create` and `site.points`.** `site.points` puts up to 50,000 points at once, each as `site.point` puts one, writing each record it changes once. The page sends the first 50,000 kept points as `site.create`, with the Site tool's settings, and a `site.points` for each 50,000 more, one after another; each is one undo step, and a refusal stops the rest, in the server's words beside the tool.
+
+## Why
+
+- One survey form for every kind means the page, the placing and the site never care where the points came from, and a new kind of file is a new reader only.
+- Reading digits and bits exactly is what makes two people importing the same file get the same ground, triangle for triangle (CON-A17-F1-P1's promise).
+- Groups the person keeps, rather than layers or codes guessed at, are how a tree's shot or a roof's corner stays out of the ground; saying every line left out, and why, is how they know what they kept.
+- Reading on the server keeps the readers, and their exact arithmetic, out of the browser's build, and lets the page stay a view of what the server says; the commands keep undo, claims and the access check as they are for every other edit.
+- 50,000 points a command keeps one entry of the log a few megabytes, as `site.create` does.
+
+## Known costs, left as they are
+
+- Each change in the dialog sends the file again: a large drawing is read again each time (half a second for an 11 MB drawing of 240,000 points).
+- A read of 1,000,000 points answers tens of megabytes of points; more than that is refused, naming the choice to change (keep fewer groups).
+- The kept groups are named by their place in the list, so any other change of choice leaves them all out again.
+
+## Not decided here
+
+The setting that trims the long thin triangles round an irregular edge instead of always taking the convex hull, shown live before the import, and breaklines taken into the ground's triangles: both still piece A134's. Property boundaries from a survey (CON-A17-F1-P3). A survey point's height on a vertical datum (CON-A2-F3-P4).
