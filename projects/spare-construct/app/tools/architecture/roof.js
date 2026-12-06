@@ -11,7 +11,7 @@ import { canEdit, capital, manage, newId, problem } from '../../core/problems.js
 import { heldClaim, queueDraw } from '../../core/plan.js';
 import { levelName, modelLevels } from '../project/levels.js';
 import { colourOf, materialName } from './wall.js';
-import { FLOOR, READ_ONLY, readOnlyTable, ringPath, sketchChanged, sketchHtml } from './floor.js';
+import { FLOOR, READ_ONLY, readOnlyTable, ringPath, sketchChanged, sketchHtml, sketchPress } from './floor.js';
 import { boundingRows } from './room-bounding.js';
 
 // --- The roof tool, and a roof in the plan and the properties palette ---
@@ -355,7 +355,8 @@ function roofPalette(piece) {
 }
 
 // What this tool plugs into the core with (core/registry.js; note A96-tool-architecture.md).
-register.tools({ id: 'roof', discipline: 'architecture', order: 30 });
+// The roof's footprint is sketched as a floor's outline is (floor.js), so the floor tool's press takes its corners.
+register.tools({ id: 'roof', discipline: 'architecture', order: 30, press: sketchPress });
 register.ribbons({ id: 'roof', order: 20, ribbon: (config) => roofRibbon(config) });
 register.palettes({ id: 'roof', order: 20, palette: (piece) => roofPalette(piece) || undefined });
 register.elements({ id: 'roof', order: 40, owns: isRoof, inPlan: (piece, data, scale) => roofInPlan(piece, data, scale) });

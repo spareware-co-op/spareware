@@ -1,2 +1,4 @@
 /target
 node_modules
+# the module the two-browser test writes beside itself while it runs (sections.mjs)
+/tests/browser/two_browsers.sections.mjs
