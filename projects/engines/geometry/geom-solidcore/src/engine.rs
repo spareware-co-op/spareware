@@ -25,6 +25,12 @@
 //!   no kind for a ruled surface yet. The sections are checked first as [`crate::loft_reversed`]
 //!   checks them, and the kernel's checker, which every result passes, refuses a body whose
 //!   walls cross: a folded or crossed loft is an error, never a solid;
+//! - `polyhedron`: the solid a closed set of flat facets bounds, written as the kernel's rows here
+//!   as a loft's are ([`body_of`]): each facet one flat face through its own grid corners, Exact.
+//!   The facets are checked first, exactly on the grid: each flat with an area and no corner
+//!   twice, every side run once each way, and the volume they enclose above zero (not inside
+//!   out); the kernel's checker refuses a body whose facets cross. One solid of many faces is one
+//!   operation, where a loft of each face and a union of the pieces would be many;
 //! - `unite`: the kernel's exact `geom-bool` (`combine` with the unite selection) when both
 //!   solids are flat-faced (32.70, rule 5), and solidcore's boolean union ([`Modeller::union`])
 //!   otherwise, on the solidcore bodies the engine keeps of the solids solidcore made; a curved
@@ -70,7 +76,7 @@
 //!
 //! SPDX-License-Identifier: Apache-2.0
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
 use std::sync::Arc;
 
@@ -78,10 +84,10 @@ use geom_bool::combine::combine;
 use geom_bool::operand::{BooleanInput, Operand, OperandKey, OperandKind, Selection, Term};
 use geom_check::{Level, check};
 use geom_make::{PrismInput, prism};
-use geom_num::{Exactness, GridStep, P3, Steps};
+use geom_num::{Exactness, GridStep, I256, P3, Steps};
 use geom_op::engine::{
-    Answer, Cut, DisplayMesh, Edition, Engine, EngineError, GridPlane, Profile, Section, Tolerance,
-    Volume,
+    Answer, Cut, DisplayMesh, Edition, Engine, EngineError, Facet, GridPlane, Profile, Section,
+    Tolerance, Volume,
 };
 use geom_op::{OpContext, OpId, OpPath};
 use geom_poly::merge::Merge;
@@ -148,6 +154,10 @@ pub const LOFT_CASE: &str = "sections whose walls are flat: each wall's four cor
 
 /// What made a solid: the engine's own rows of a loft.
 pub const BY_LOFT: &str = "the engine's own rows: each wall and each end one flat face through the sections' grid corners, Exact";
+
+/// What made a solid: the engine's own rows of a polyhedron.
+pub const BY_POLYHEDRON: &str =
+    "the engine's own rows: each facet one flat face through its own grid corners, Exact";
 
 /// The unions the kernel's boolean takes.
 pub const FLAT_CASE: &str = "both solids flat-faced";
@@ -715,7 +725,6 @@ fn box_of(operation: &'static str, ps: &[P3]) -> Result<Box3, EngineError> {
 )]
 fn lofted(sections: &[Section], reversed: bool) -> Result<Body, EngineError> {
     const OP: &str = "loft";
-    let broke = |e| refused(OP, format!("{e:?}"));
     let n = sections.first().map_or(0, |s| s.corners.len());
     let m = sections.len();
     let mut points = Vec::with_capacity(m * n);
@@ -740,6 +749,18 @@ fn lofted(sections: &[Section], reversed: bool) -> Result<Body, EngineError> {
     }
     rings.push((0..n).map(|i| (m - 1) * n + i).collect());
 
+    body_of(OP, points, &rings)
+}
+
+/// The solid whose faces are `rings`, each a ring of rows of `points` counter-clockwise seen from
+/// outside, as the kernel's rows, written here and published unchecked (the caller's operation
+/// `op` names any refusal): one vertex at each point; each ring one flat face on the plane through
+/// its own grid corners ([`plane_of`]), however little it turns from its neighbours; one edge for
+/// each pair of points a ring joins, every edge a line between two grid points and the side of
+/// exactly two rings, or the answer is a refusal. Nothing is rounded: the body is Exact.
+#[allow(clippy::too_many_lines, reason = "one pass writes every arena's rows")]
+fn body_of(op: &'static str, points: Vec<P3>, rings: &[Vec<usize>]) -> Result<Body, EngineError> {
+    let broke = |e| refused(op, format!("{e:?}"));
     let mut edge_of: BTreeMap<(usize, usize), usize> = BTreeMap::new();
     let mut ends: Vec<(usize, usize)> = Vec::new();
     let mut ring_of: Vec<Vec<usize>> = Vec::new();
@@ -748,13 +769,13 @@ fn lofted(sections: &[Section], reversed: bool) -> Result<Body, EngineError> {
     let count = rings.len();
     for (f, ring) in rings.iter().enumerate() {
         let corners: Vec<P3> = ring.iter().map(|&v| points[v]).collect();
-        surfaces.push(SurfaceKind::Plane(plane_of(OP, &corners)?));
+        surfaces.push(SurfaceKind::Plane(plane_of(op, &corners)?));
         let first = fins.len();
         let len = ring.len();
         loops.push(Loop {
-            face: ix(OP, f)?,
+            face: ix(op, f)?,
             next: None,
-            first_fin: Some(ix(OP, first)?),
+            first_fin: Some(ix(op, first)?),
         });
         for (s, &a) in ring.iter().enumerate() {
             let b = ring[(s + 1) % len];
@@ -766,57 +787,57 @@ fn lofted(sections: &[Section], reversed: bool) -> Result<Body, EngineError> {
             });
             ring_of[e].push(first + s);
             fins.push(Fin {
-                loop_: ix(OP, f)?,
-                next: ix(OP, first + (s + 1) % len)?,
-                prev: ix(OP, first + (s + len - 1) % len)?,
-                edge: ix(OP, e)?,
+                loop_: ix(op, f)?,
+                next: ix(op, first + (s + 1) % len)?,
+                prev: ix(op, first + (s + len - 1) % len)?,
+                edge: ix(op, e)?,
                 sense: if a == key.0 {
                     Sense::Forward
                 } else {
                     Sense::Reversed
                 },
-                radial: ix(OP, first + s)?,
+                radial: ix(op, first + s)?,
                 pcurve: None,
             });
         }
         faces.push(Face {
-            shell: ix(OP, 0)?,
+            shell: ix(op, 0)?,
             next: if f + 1 < count {
-                Some(ix(OP, f + 1)?)
+                Some(ix(op, f + 1)?)
             } else {
                 None
             },
-            surface: ix(OP, f)?,
+            surface: ix(op, f)?,
             sense: Sense::Forward,
-            first_loop: Some(ix(OP, f)?),
-            bound: box_of(OP, &corners)?,
+            first_loop: Some(ix(op, f)?),
+            bound: box_of(op, &corners)?,
         });
     }
     let mut edges = Vec::with_capacity(ends.len());
     let mut curves = Vec::with_capacity(ends.len());
     for (e, &(a, b)) in ends.iter().enumerate() {
         let [x, y] = ring_of[e][..] else {
-            return Err(refused(OP, "an edge not shared by exactly two faces"));
+            return Err(refused(op, "an edge not shared by exactly two faces"));
         };
-        fins[x].radial = ix(OP, y)?;
-        fins[y].radial = ix(OP, x)?;
+        fins[x].radial = ix(op, y)?;
+        fins[y].radial = ix(op, x)?;
         let (from, to) = (coords(points[a]), coords(points[b]));
         let line = Line::new(
             from,
             [to[0] - from[0], to[1] - from[1], to[2] - from[2]],
             (0.0, 1.0),
         )
-        .map_err(|e| refused(OP, format!("{e:?}")))?;
+        .map_err(|e| refused(op, format!("{e:?}")))?;
         curves.push(CurveKind::Line(line));
         edges.push(Edge {
-            first_fin: Some(ix(OP, x)?),
-            start: Some(ix(OP, a)?),
-            end: Some(ix(OP, b)?),
-            curve: ix(OP, e)?,
+            first_fin: Some(ix(op, x)?),
+            start: Some(ix(op, a)?),
+            end: Some(ix(op, b)?),
+            curve: ix(op, e)?,
         });
     }
     let vertices: Vec<Vertex> = (0..points.len())
-        .map(|v| Ok(Vertex { point: ix(OP, v)? }))
+        .map(|v| Ok(Vertex { point: ix(op, v)? }))
         .collect::<Result<_, EngineError>>()?;
     let regions = [
         Region {
@@ -825,13 +846,13 @@ fn lofted(sections: &[Section], reversed: bool) -> Result<Body, EngineError> {
         },
         Region {
             kind: RegionKind::Solid,
-            first_shell: Some(ix(OP, 0)?),
+            first_shell: Some(ix(op, 0)?),
         },
     ];
     let shells = [Shell {
-        region: ix(OP, 1)?,
+        region: ix(op, 1)?,
         next: None,
-        first_face: Some(ix(OP, 0)?),
+        first_face: Some(ix(op, 0)?),
     }];
     let mut b = Builder::new();
     let a = &mut b.arenas;
@@ -848,7 +869,7 @@ fn lofted(sections: &[Section], reversed: bool) -> Result<Body, EngineError> {
         .extend(points.into_iter().map(PointKind::Grid).collect::<Vec<_>>())
         .map_err(broke)?;
     let mut meter = WorkMeter::new(Budget::UNLIMITED);
-    b.publish(BodyKind::Solid, ix(OP, 0)?, &mut meter)
+    b.publish(BodyKind::Solid, ix(op, 0)?, &mut meter)
         .map_err(broke)
 }
 
@@ -895,6 +916,7 @@ impl Engine for SolidcoreEngine {
                 answer("subtract", EVERY_CASE, BY_BOOL),
                 answer("subtract_pieces", EVERY_CASE, BY_BOOL),
                 answer("loft", LOFT_CASE, BY_LOFT),
+                answer("polyhedron", EVERY_CASE, BY_POLYHEDRON),
                 answer("unite", FLAT_CASE, BY_BOOL),
                 answer("unite", CURVED_CASE, BY_UNION),
                 answer(
@@ -980,6 +1002,95 @@ impl Engine for SolidcoreEngine {
             other => refused(OP, other),
         })?;
         accepted(OP, (lofted(sections, reversed)?, Exactness::Exact), BY_LOFT)
+    }
+
+    fn polyhedron(&mut self, facets: &[Facet]) -> Result<EngineSolid, EngineError> {
+        const OP: &str = "polyhedron";
+        let invalid = |what: String| EngineError::Invalid {
+            operation: OP,
+            what,
+        };
+        let shown = |p: P3| format!("[{}, {}, {}]", p.x.get(), p.y.get(), p.z.get());
+        // One vertex row for each grid point the facets name, in the order they first name it.
+        let mut row_of: BTreeMap<[i128; 3], usize> = BTreeMap::new();
+        let mut points: Vec<P3> = Vec::new();
+        let mut rings: Vec<Vec<usize>> = Vec::with_capacity(facets.len());
+        for (f, facet) in facets.iter().enumerate() {
+            let corners = &facet.corners;
+            let [first, second, _, ..] = corners[..] else {
+                return Err(invalid(format!("facet {f} has fewer than three corners")));
+            };
+            let mut ring = Vec::with_capacity(corners.len());
+            let mut named = BTreeSet::new();
+            for &p in corners {
+                let row = *row_of.entry(whole(p)).or_insert_with(|| {
+                    points.push(p);
+                    points.len() - 1
+                });
+                if !named.insert(row) {
+                    return Err(invalid(format!(
+                        "facet {f} names the corner {} twice",
+                        shown(p)
+                    )));
+                }
+                ring.push(row);
+            }
+            // Flat, with an area: every corner on the plane through the first corner and two
+            // sides from it that are not in line, decided exactly, and a Newell normal that is
+            // not zero. Each difference is under 2^41, each product of the cross under 2^83 and
+            // the dot of three under 2^126: exact in i128.
+            let o = whole(first);
+            let less = |p: P3| {
+                let q = whole(p);
+                [q[0] - o[0], q[1] - o[1], q[2] - o[2]]
+            };
+            let u = less(second);
+            let across = corners
+                .iter()
+                .map(|&p| cross(u, less(p)))
+                .find(|c| *c != [0; 3]);
+            let flat = across.is_some_and(|c| {
+                corners.iter().all(|&p| {
+                    let d = less(p);
+                    c[0] * d[0] + c[1] * d[1] + c[2] * d[2] == 0
+                })
+            });
+            if !flat || newell(corners) == [0; 3] {
+                return Err(invalid(format!(
+                    "facet {f} is not a flat polygon with an area"
+                )));
+            }
+            rings.push(ring);
+        }
+        // Closed: each side, from a corner to the next, run once one way by one facet and once
+        // the other way by another.
+        let mut sides: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+        for ring in &rings {
+            for (k, &a) in ring.iter().enumerate() {
+                let b = ring[(k + 1) % ring.len()];
+                *sides.entry((a, b)).or_insert(0) += 1;
+            }
+        }
+        for (&(a, b), &count) in &sides {
+            if count != 1 || sides.get(&(b, a)) != Some(&1) {
+                return Err(invalid(format!(
+                    "the facets do not close up: the side from {} to {} is not run once each way",
+                    shown(points[a]),
+                    shown(points[b])
+                )));
+            }
+        }
+        let body = body_of(OP, points, &rings)?;
+        // Every facet listed clockwise seen from outside encloses a volume below zero: inside out.
+        let enclosed =
+            six_volume(&context(), &body, Exactness::Exact).map_err(|e| refused(OP, e))?;
+        if enclosed.result <= I256::ZERO {
+            return Err(invalid(
+                "the facets run clockwise seen from outside: they enclose no volume above zero"
+                    .to_owned(),
+            ));
+        }
+        accepted(OP, (body, Exactness::Exact), BY_POLYHEDRON)
     }
 
     fn unite(&mut self, a: &EngineSolid, b: &EngineSolid) -> Result<EngineSolid, EngineError> {

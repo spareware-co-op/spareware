@@ -281,7 +281,7 @@ const ROWS: &[Row<'static>] = &[
     // 4. Intersections.
     kernel("geom-intersect", 4, Accepted,   Elsewhere("G158"), "base math nurbs curve surface bvh"),
     // 5. Checker.
-    kernel("geom-check",     5, Accepted,   Elsewhere("G84"), "base curve topo intersect"),
+    kernel("geom-check",     5, Accepted,   Elsewhere("G84"), "base curve topo intersect bvh"),
     // 6. Arrangements.
     kernel("geom-poly",      6, Accepted,   Elsewhere("G123"), "base math topo"),
     kernel("geom-bool",      6, Accepted,   Elsewhere("G129"), "base poly intersect topo name check bvh"),

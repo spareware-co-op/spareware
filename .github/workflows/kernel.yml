@@ -1576,7 +1576,7 @@ jobs:
             echo "::error::The tests that fail are not exactly the named faults of tests/named-faults.json."
             exit 1
           fi
-          test "$ran" -ge 184
+          test "$ran" -ge 188
 
   solidcore-wasm:
     # The same tests of geom-solidcore as the job `solidcore`, built for wasm32-wasip1 and run under
@@ -1671,7 +1671,7 @@ jobs:
             echo "::error::The tests that fail under wasmtime are not exactly the named faults of tests/named-faults.json."
             exit 1
           fi
-          test "$ran" -ge 184
+          test "$ran" -ge 188
 
   # The goldens crate's own tests (#1538): solidcore's `goldens` crate's library tests (`-p goldens
   # --lib`) at the commit geom-solidcore pins, with upstream's test files, in solidcore's goldens
