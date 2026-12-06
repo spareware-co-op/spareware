@@ -368,6 +368,7 @@ window.addEventListener('pointermove', (event) => {
 });
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && LINE.from) {
+    event.preventDefault(); // this Esc ends the line alone
     Object.assign(LINE, { from: null, at: null });
     queueDraw();
   }

@@ -259,6 +259,7 @@ window.addEventListener('pointermove', (event) => {
 });
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && RECT.from) {
+    event.preventDefault(); // this Esc ends the rectangle alone
     Object.assign(RECT, { from: null, at: null });
     queueDraw();
   }
