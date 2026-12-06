@@ -99,8 +99,14 @@ const drawWalls = async (page, walls) => {
   await page.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
   await page.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
   const before = await wallsOf(page);
+  // The snap each wall's first click took, as the page marks it before the click (null with none).
+  const snaps = [];
   for (const [n, [x0, y0, x1, y1]] of walls.entries()) {
     await page.waitForSelector('#pv-canvas svg');
+    const [sx, sy] = await onScreen(page, x0, y0);
+    await page.mouse.move(sx, sy, { steps: 3 });
+    await page.waitForTimeout(50);
+    snaps.push(await page.evaluate(() => document.querySelector('#pv-canvas g.snap-mark')?.dataset.at ?? null));
     await clickPlan(page, x0, y0);
     await page.waitForFunction(() => document.querySelector('#hint')?.textContent.includes('end point'));
     await clickPlan(page, x1, y1);
@@ -110,6 +116,7 @@ const drawWalls = async (page, walls) => {
     );
   }
   await page.keyboard.press('Escape');
+  return snaps;
 };
 const bothHave = async (before, count) => {
   for (const page of [anna, ben]) {
@@ -185,7 +192,7 @@ await ben.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
 // A string across four walls, made equal.
 await anna.keyboard.press('Escape');
 const eqWallsBefore = await wallsOf(anna);
-await drawWalls(anna, [
+const eqSnaps = await drawWalls(anna, [
   [11000, 8500, 11000, 9700],
   [11600, 8500, 11600, 9700],
   [13500, 8500, 13500, 9700],
@@ -194,10 +201,16 @@ await drawWalls(anna, [
 await bothHave(eqWallsBefore, 4);
 const eqDrawn = (await anna.evaluate(newLayered, eqWallsBefore)).sort((a, b) => a[1][0] - b[1][0]);
 const eqWalls = eqDrawn.map((w) => w[0]);
-// Each wall stands where Anna's free click put it, a part of a pixel off the round number she aimed
-// at (piece A157): the string's values are read against where the walls are.
+// Each wall stands where Anna's click put it (piece A157): on the snap her page marked for the click
+// when one was in reach, exactly, else a part of a pixel off the round number she aimed at. The
+// string's values are read against where the walls are.
 const eqAt = eqDrawn.map((w) => w[1][0]);
-check(eqAt.every((x, i) => Math.abs(x - [11000, 11600, 13500, 14000][i]) < 25), `the four walls stand where Anna clicked (${eqAt.join(', ')})`);
+check(
+  eqAt.every((x, i) =>
+    eqSnaps[i] === null ? Math.abs(x - [11000, 11600, 13500, 14000][i]) < 25 : Math.round(x * 6400) === Math.round(Number(eqSnaps[i].split(' ')[0]) * 6400),
+  ),
+  `the four walls stand where Anna clicked (${eqAt.join(', ')}; snaps marked: ${eqSnaps.map((s) => s ?? 'none').join(', ')})`,
+);
 // The server shows a length to the model units' whole millimetre.
 const shownNear = (texts, values) =>
   texts.length === values.length && texts.every((t, i) => t === `${parseFloat(t)} mm` && Math.abs(parseFloat(t) - values[i]) <= 0.5);
