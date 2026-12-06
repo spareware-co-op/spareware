@@ -19,6 +19,10 @@ impl Kind for Hollow {
         "box"
     }
 
+    fn name(&self) -> &'static str {
+        "Box"
+    }
+
     fn fields(&self) -> &'static [Field] {
         FIELDS
     }

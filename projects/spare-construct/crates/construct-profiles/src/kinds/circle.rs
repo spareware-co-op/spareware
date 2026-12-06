@@ -15,6 +15,10 @@ impl Kind for Circle {
         "circle"
     }
 
+    fn name(&self) -> &'static str {
+        "Circle"
+    }
+
     fn fields(&self) -> &'static [Field] {
         FIELDS
     }
