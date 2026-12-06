@@ -6,6 +6,7 @@ import { drawBrowser } from './browser.js';
 import { openModel, stopOpening } from './open.js';
 import { loadGeometry } from './shapes.js';
 import { connect } from './channel.js';
+import { drawTopBar } from './top-bar.js';
 
 // --- Signing in and choosing where to work ---
 
@@ -19,6 +20,7 @@ async function boot() {
     return;
   }
   takeOverTheFrame();
+  drawTopBar();
   await loadGeometry();
   const { person, hubs } = C.me;
   $('#stack-hub').innerHTML = hubs

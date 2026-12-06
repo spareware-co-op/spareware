@@ -2,12 +2,13 @@
 //! sees, the server's replay of it, and what a fixer and the owner read of it.
 
 use crate::report::{Invalid, Kind, Report, Screenshot, Source, Topic};
+use crate::tracked::Tracked;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-/// Where a report stands, as its sender sees it. Stored as `"received"`, `"reproduced"` or
-/// `{"fixed": {"version": "..."}}`.
+/// Where a report stands, as its sender sees it. Stored as `"received"`, `"reproduced"`,
+/// `{"fixed": {"version": "..."}}` or `"closed"`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(rename_all = "lowercase", deny_unknown_fields)]
 pub enum State {
@@ -20,6 +21,8 @@ pub enum State {
         /// That version.
         version: String,
     },
+    /// Its issue in the co-op's private tracker was closed without a version that fixes it.
+    Closed,
 }
 
 impl State {
@@ -30,8 +33,21 @@ impl State {
             State::Received => "Received".to_owned(),
             State::Reproduced => "Reproduced".to_owned(),
             State::Fixed { version } => format!("Fixed in version {version}"),
+            State::Closed => "Closed".to_owned(),
         }
     }
+}
+
+/// The most characters a version's name has.
+const MAX_VERSION_CHARS: usize = 100;
+
+/// A version's name as given, without the spaces around it, when it is one short line.
+pub(crate) fn one_line(version: &str) -> Option<String> {
+    let version = version.trim();
+    let fits = !version.is_empty()
+        && version.chars().count() <= MAX_VERSION_CHARS
+        && !version.contains(char::is_control);
+    fits.then(|| version.to_owned())
 }
 
 /// One edit of a replay: how it ended when it was made, and how it ended in the replay.
@@ -98,6 +114,9 @@ pub struct Stored {
     /// The public issue it became, by its address.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issue: Option<String>,
+    /// The issue it was opened as in the co-op's private tracker, once it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tracked: Option<Tracked>,
     /// Whether a screenshot is kept beside it.
     #[serde(default)]
     pub screenshot: bool,
@@ -141,6 +160,7 @@ impl Stored {
             state: State::Received,
             replay: None,
             issue: None,
+            tracked: None,
             screenshot: screenshot.is_some(),
             report,
         };
@@ -161,20 +181,16 @@ impl Stored {
     ///
     /// [`Invalid`] when `version` is not one line, or the report is already marked fixed.
     pub fn fixed(&mut self, version: &str) -> Result<(), Invalid> {
-        let version = version.trim();
-        if version.is_empty() || version.chars().count() > 100 || version.contains(char::is_control)
-        {
+        let Some(version) = one_line(version) else {
             return Err(Invalid("A version is one short line.".to_owned()));
-        }
+        };
         if let State::Fixed { version: was } = &self.state {
             return Err(Invalid(format!(
                 "Report {} is already fixed in version {was}.",
                 self.number
             )));
         }
-        self.state = State::Fixed {
-            version: version.to_owned(),
-        };
+        self.state = State::Fixed { version };
         Ok(())
     }
 

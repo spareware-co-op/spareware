@@ -14,6 +14,9 @@
 //!   sender sees and the server's [`Replay`] of it. [`Stored::line`] is the one line a fixer reads
 //!   first; [`public_issue`] is the generic issue a reproduced fault becomes, with no project data;
 //!   [`by_topic`] groups feedback by its topic.
+//! - [`tracker_issue`] is the issue a report is opened as in the co-op's private tracker (piece
+//!   A152), with the [`labels`] it carries; [`Stored::follow`] is what the sender sees when that
+//!   issue is labelled [`REPRODUCED_LABEL`] or [`FIXED_IN`] a version, or closed.
 //!
 //! It depends on kit-core (IDs), serde and `serde_json` (the record), base64 (a screenshot's bytes)
 //! and regex (names as whole words). No store, no clock and no network: the server stores and
@@ -21,6 +24,7 @@
 
 mod report;
 mod stored;
+mod tracked;
 
 pub use report::{
     ANOTHER, FORMAT, Failure, Invalid, Kind, MAX_EDITS, MAX_ELEMENTS, MAX_LINE_CHARS, MAX_LINES,
@@ -28,3 +32,7 @@ pub use report::{
     Program, Report, SENDER, Screenshot, Source, Step, Topic, Where, other,
 };
 pub use stored::{Issue, Listed, Replay, Replayed, State, Stored, by_topic, public_issue};
+pub use tracked::{
+    FEEDBACK_LABEL, FIXED_IN, PROBLEM_LABEL, REPORT_LABEL, REPRODUCED_LABEL, Tracked, fenced,
+    fixed_in, labels, titled, tracker_issue,
+};

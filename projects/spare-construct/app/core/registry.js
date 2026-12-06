@@ -76,6 +76,9 @@ const KINDS = {
   // it answered with "Something went wrong", a body built here that differs from the server's.
   // Every entry is told, in order: `failure({ code, words, element, request, edit })` (piece A100).
   failures: { req: { id: 's', failure: 'f' }, opt: { order: 'n' } },
+  // A button of the bar at the top of every screen, left of the person's account (core/top-bar.js,
+  // piece A152): its words, the ACT it calls, its icon and what it does. Drawn once they are signed in.
+  topbar: { req: { id: 's', label: 's', act: 's' }, opt: { order: 'n', icon: 's', tip: 's' } },
 };
 
 const TYPE_OK = {

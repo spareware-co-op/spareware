@@ -47,6 +47,8 @@ It installs TiKV, PD, RustFS, Caddy and the server as services, seeds the exampl
 
 To let another tester in, add them to `STACK_PEOPLE` and to the Google list, then deploy again.
 
+Reports people send with the page's Report button are kept in the store, and each is opened as an issue in the co-op's private tracker once the settings file names it: `STACK_TRACKER_API` (the tracker's web API address), `STACK_TRACKER_REPOSITORY` (`owner/name`, a private repository with one first commit) and `STACK_TRACKER_TOKEN_FILE` (a file only the server's account reads, holding a token allowed to write that repository's issues and contents). All three or none; a report kept while the tracker is down or unnamed is opened when it is back. Labelling an issue `reproduced` or `fixed in <version>`, or closing it, is what its sender sees (note [A152](../../notes/A152-report-button.md)).
+
 ## Moving to three servers
 
 No code changes. The local proof is `STACK_NODES=3`, which runs three PD and three TiKV copies and passes the whole checklist, with one TiKV killed mid-edit.

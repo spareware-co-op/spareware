@@ -18,6 +18,7 @@ use spare_server::directory::DirectoryCommands;
 use spare_server::http::{self, App, Shared};
 use spare_server::local_accounts::{self, AccountAction};
 use spare_server::report::Reports;
+use spare_server::report::tracker::{self, Tracker};
 use spare_server::service::{Access, Service};
 use spare_server::settings::Settings;
 use spare_server::store::{Store, StoreFiles};
@@ -139,6 +140,8 @@ fn build(
 }
 
 async fn serve(app: Shared, kv: Store) -> Result<(), String> {
+    // A tracker named in part is refused before the server listens.
+    let tracker = Tracker::from_settings(&app.settings.tracker)?;
     app.service
         .accounts
         .apply_people(&app.settings.people)
@@ -160,6 +163,11 @@ async fn serve(app: Shared, kv: Store) -> Result<(), String> {
     // in the background and a project at a time: a big store, a busy project or a damaged row
     // never delays or stops the server, and a project that lacks one answers that on its own route.
     app.service.keep_display_indexes();
+    // Every report received is opened in the co-op's private tracker, when it has one.
+    if let Some(tracker) = tracker {
+        let app = app.clone();
+        tokio::spawn(async move { tracker::run(&app.service.reports, &tracker).await });
+    }
     http::serve(listener, app).await.map_err(plain)
 }
 
