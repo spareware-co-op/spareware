@@ -15234,7 +15234,27 @@ check(
   (await anna.evaluate((pend) => S.tool === 'wall' && JSON.stringify(S.pend) === pend && window.spare.pending.length === 0, wvPend)),
   'a press back in the plan only makes it the active view: the wall waits for its end',
 );
-await anna.mouse.click(...(await wvOnPlan(5500, 7500)));
+const wvEnd = await wvOnPlan(5500, 7500);
+await anna.mouse.click(...wvEnd);
+// What the wall tool holds once the click is heard: the wall is sent, or why not.
+let wvEnded = null;
+for (let tries = 0; tries < 40; tries += 1) {
+  wvEnded = await anna.evaluate(([x, y]) => {
+    const under = document.elementFromPoint(x, y);
+    return {
+      pend: S.pend,
+      points: window.spare.wallTool?.points ?? null,
+      tool: S.tool,
+      screen: S.screen,
+      pending: window.spare.pending.length,
+      problem: document.querySelector('[data-problem="wall-draw"]')?.textContent ?? '',
+      under: under ? `${under.localName}#${under.id}.${String(under.className?.baseVal ?? under.className)}` : null,
+    };
+  }, wvEnd);
+  if (!wvEnded.pend) break;
+  await anna.waitForTimeout(250);
+}
+check(!wvEnded.pend && wvEnded.problem === '', `the click in the plan ends Anna's wall and sends it (${JSON.stringify(wvEnded)})`);
 const wvWall = await until(
   () => anna.evaluate((before) => [...window.spare.elements.keys()].find((id) => !before.includes(id) && id !== 'WV-ben' && window.spare.elements.get(id).el.kind === 'wall') ?? null, wvBefore),
   (id) => id !== null,
