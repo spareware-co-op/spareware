@@ -6,7 +6,8 @@ import { WORDS } from '../../core/channel.js';
 import { STEP_WORDS } from '../../core/undo.js';
 import { refreshSide } from '../../core/parameters.js';
 import { canEdit, manage, newId, problem } from '../../core/problems.js';
-import { heldClaim, hint, queueDraw, snap } from '../../core/plan.js';
+import { heldClaim, hint, queueDraw } from '../../core/plan.js';
+import { snapped } from '../../core/snaps.js';
 import { typedLength } from '../architecture/grid.js';
 import { DL, annotateButton, band, pointOf, registerKind, registerSketch, typedPoint } from './detail.js';
 
@@ -83,7 +84,7 @@ function placeComponent(at) {
     say('The library has no detail components yet.');
     return;
   }
-  const point = [snap(at.x), snap(at.y)];
+  const point = snapped(at, CP.repeating ? { from: CP.picks.at(-1) } : {});
   if (CP.repeating) {
     CP.picks.push(point);
     if (CP.picks.length === 2) {
@@ -110,7 +111,7 @@ function componentSketch(s) {
   const line = DL.hover ? PL([CP.picks[0], DL.hover], 'ln fn dsh detail-sketch') : '';
   return `${line}<circle class="apf detail-sketch" data-detail-pick="0" cx="${n0(x)}" cy="${n0(y)}" r="${n0(60 * s)}"/>`;
 }
-registerSketch(sketching);
+registerSketch(sketching, () => (CP.repeating ? CP.picks.at(-1) ?? null : null));
 
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || !sketching()) return;

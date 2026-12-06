@@ -7,7 +7,9 @@ import { WORDS } from '../../core/channel.js';
 import { STEP_WORDS } from '../../core/undo.js';
 import { parametersTable, paramsFor, refreshSide } from '../../core/parameters.js';
 import { canEdit, manage, newId, plural, problem } from '../../core/problems.js';
-import { heldClaim, hint, queueDraw, snap, toModel } from '../../core/plan.js';
+import { heldClaim, hint, queueDraw, toModel } from '../../core/plan.js';
+import { snapped } from '../../core/snaps.js';
+import { typedMm } from '../../core/placement.js';
 import { levelName, modelLevels } from '../project/levels.js';
 import { READ_ONLY, readOnlyTable } from './floor.js';
 import { boundingRows } from './room-bounding.js';
@@ -228,8 +230,8 @@ function placeColumn(at) {
   const view = columnsView();
   const shared = sharedArgs(view, C.columnTool.turn);
   if (!shared) return;
-  const point = [snap(at.x), snap(at.y)];
-  manage('column.place', { element: newId('C'), name: `C${nameFrom(view)}`, ...shared, at: point.map((v) => `${v} mm`) }, 'column-draw');
+  const point = snapped(at);
+  manage('column.place', { element: newId('C'), name: `C${nameFrom(view)}`, ...shared, at: point.map(typedMm) }, 'column-draw');
 }
 
 /** A crossing's point in millimetres (the server's typed text). */

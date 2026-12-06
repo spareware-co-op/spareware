@@ -3,14 +3,15 @@
 import { late } from './late.js';
 import { entries, firstAnswer } from './registry.js';
 import {
-  C, NOT_YET, SEND_EVERY_MS, SNAP_MM, levelIdOf, levelOf, named, say, spent,
+  C, NOT_YET, SEND_EVERY_MS, levelIdOf, levelOf, named, say, spent,
 } from './state.js';
 import { packaged } from './open.js';
 import {
   ARC, LAYERED, alongOn, around, followTheLevel, hostOf, outlineOf, partsOf, placementOf, storedMm,
 } from './shapes.js';
 import { edit } from './channel.js';
-import { storedPlacement, typedMm } from './placement.js';
+import { STEPS_PER_MM, storedPlacement, typedMm } from './placement.js';
+import { snapped } from './snaps.js';
 import { parametersTable, paramsFor, typeCell } from './parameters.js';
 
 // --- The plan viewport ---
@@ -256,8 +257,6 @@ function toModel(event) {
   return at.matrixTransform(svg.getScreenCTM().inverse());
 }
 
-const snap = (value) => Math.round(value / SNAP_MM) * SNAP_MM;
-
 /** Spare Construct's own operations, by what they make. */
 const recipe = (op, args) => ({ owner: 'construct', schema: 1, op, op_version: 1, args });
 
@@ -301,7 +300,9 @@ function watchThePlan() {
     // A door hosted on a face slides along its wall, and is sent once, when the drag ends.
     const hosted = el.props?.['@host.along'] !== undefined && hostOf(el) !== null;
     // A floor opening and a shaft are moved by their outline in the palette, never dragged.
-    drag = entries('elements').some((entry) => entry.drags && entry.owns(el) && !entry.drags(el, hosted)) ? null : { id, dx: at.x - placement.x, dy: at.y - placement.y, hosted, sent: { x: placement.x, y: placement.y } };
+    // Where it was grabbed, to the grid step, so the snapped pointer less it is a grid point.
+    const grab = (mm) => Math.round(mm * STEPS_PER_MM) / STEPS_PER_MM;
+    drag = entries('elements').some((entry) => entry.drags && entry.owns(el) && !entry.drags(el, hosted)) ? null : { id, dx: grab(at.x - placement.x), dy: grab(at.y - placement.y), hosted, sent: { x: placement.x, y: placement.y } };
   });
 
   window.addEventListener('pointermove', (event) => {
@@ -309,8 +310,10 @@ function watchThePlan() {
     const piece = C.elements.get(drag.id);
     if (!piece || !$('#pv-canvas svg')) return;
     const at = toModel(event);
-    const x = snap(at.x - drag.dx);
-    const y = snap(at.y - drag.dy);
+    // The grabbed point goes where the snaps put the pointer, the element itself left out.
+    const [px, py] = snapped(at, { skip: drag.id });
+    const x = px - drag.dx;
+    const y = py - drag.dy;
     if (drag.hosted) {
       const hosted = hostOf(piece.el);
       if (!hosted) return;
@@ -374,6 +377,5 @@ function placeWith(at, event) {
 }
 
 export {
-  claimedByOther, drawPlan, heldClaim, hint, plan, propertiesPalette, queueDraw, recipe, snap,
-  toModel,
+  claimedByOther, drawPlan, heldClaim, hint, plan, propertiesPalette, queueDraw, recipe, toModel,
 };

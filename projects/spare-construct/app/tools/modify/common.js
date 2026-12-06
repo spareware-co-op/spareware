@@ -20,7 +20,9 @@ import { WORDS } from '../../core/channel.js';
 import { STEP_WORDS } from '../../core/undo.js';
 import { refreshSide } from '../../core/parameters.js';
 import { canEdit, manage, newId, problem } from '../../core/problems.js';
-import { hint, snap } from '../../core/plan.js';
+import { hint } from '../../core/plan.js';
+import { snapped } from '../../core/snaps.js';
+import { typedMm } from '../../core/placement.js';
 import { typedLength } from '../architecture/grid.js';
 import { LAYERED, STEPS_PER_MM, lineOf } from '../../core/shapes.js';
 
@@ -82,11 +84,11 @@ function choose(event) {
   return true;
 }
 
-/** A click's point in the plan, on the grid the plan snaps to. */
-const pointOf = (at) => [snap(at.x), snap(at.y)];
+/** A click's point in the plan, where the snaps put it (core/snaps.js), from the base point picked before it. */
+const pointOf = (at) => snapped(at, { from: S.pend?.[0] ?? null });
 
-/** A length of whole millimetres as typed: `1200 mm`. */
-const mm = (value) => `${Math.round(value)} mm`;
+/** A length in millimetres as typed, exact to a grid step: `1200.5 mm` (core/placement.js). */
+const mm = (value) => typedMm(value);
 
 /** A length given in grid steps (1/6400 mm) as typed, exact in eight places (as the grid tool writes one). */
 function stepsText(steps) {

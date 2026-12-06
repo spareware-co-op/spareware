@@ -6,7 +6,8 @@ import { WORDS } from '../../core/channel.js';
 import { STEP_WORDS } from '../../core/undo.js';
 import { refreshSide } from '../../core/parameters.js';
 import { canEdit, manage, newId, problem } from '../../core/problems.js';
-import { heldClaim, hint, queueDraw, snap } from '../../core/plan.js';
+import { heldClaim, hint, queueDraw } from '../../core/plan.js';
+import { pointerAt } from '../../core/snaps.js';
 import { typedLength } from '../architecture/grid.js';
 import { annotateButton, band, pointOf, registerKind, typedPoint } from './detail.js';
 
@@ -63,7 +64,7 @@ function placeSlope(at, event) {
     say('Click a floor or a roof: a spot slope reads the slope of one.');
     return;
   }
-  const point = typedPoint([snap(at.x), snap(at.y)]);
+  const point = typedPoint(pointerAt(at));
   manage('detail.slope.create', { slope: newId('SS'), view: C.openView, face, at: point }, 'detail-slope');
   $('#hint').innerHTML = hint();
   refreshSide();

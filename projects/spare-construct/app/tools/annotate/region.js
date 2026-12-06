@@ -6,7 +6,8 @@ import { WORDS } from '../../core/channel.js';
 import { STEP_WORDS } from '../../core/undo.js';
 import { refreshSide } from '../../core/parameters.js';
 import { canEdit, manage, newId, problem } from '../../core/problems.js';
-import { heldClaim, hint, queueDraw, snap } from '../../core/plan.js';
+import { heldClaim, hint, queueDraw } from '../../core/plan.js';
+import { snapped } from '../../core/snaps.js';
 import { typedLength } from '../architecture/grid.js';
 import { DL, annotateButton, band, pointOf, registerKind, registerSketch, styleSelect, typedPoint } from './detail.js';
 
@@ -79,7 +80,7 @@ function placeRegion(at) {
     say('Open a plan view in the project browser first: a region belongs to one view.');
     return;
   }
-  const corner = [snap(at.x), snap(at.y)];
+  const corner = snapped(at, { from: RG.picks.at(-1) });
   const [first] = RG.picks;
   if (RG.picks.length >= 3 && first[0] === corner[0] && first[1] === corner[1]) {
     closeRegion();
@@ -103,7 +104,7 @@ function regionSketch(s) {
   for (const [i, [x, y]] of RG.picks.entries()) svg += `<circle class="apf detail-sketch" data-detail-pick="${i}" cx="${n0(x)}" cy="${n0(y)}" r="${n0(60 * s)}"/>`;
   return svg;
 }
-registerSketch(sketching);
+registerSketch(sketching, () => RG.picks.at(-1) ?? null);
 
 document.addEventListener('keydown', (event) => {
   if (!sketching() || event.target.closest?.('input,textarea,select,button')) return;

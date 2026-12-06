@@ -8,7 +8,9 @@ import { WORDS } from '../../core/channel.js';
 import { STEP_WORDS, UNDOING } from '../../core/undo.js';
 import { paramsFor, refreshSide } from '../../core/parameters.js';
 import { canEdit, capital, manage, newId, problem } from '../../core/problems.js';
-import { heldClaim, snap } from '../../core/plan.js';
+import { heldClaim } from '../../core/plan.js';
+import { pointerAt } from '../../core/snaps.js';
+import { typedMm } from '../../core/placement.js';
 import { levelName, modelLevels } from '../project/levels.js';
 import { readOnlyTable, ringPath } from './floor.js';
 
@@ -119,8 +121,7 @@ function placeRoom(at) {
     say('Open a model in your team’s WIP to add to it.');
     return;
   }
-  const point = [snap(at.x), snap(at.y)];
-  const args = { element: newId('R'), level: levelOf(), at: [`${point[0]} mm`, `${point[1]} mm`] };
+  const args = { element: newId('R'), level: levelOf(), at: pointerAt(at).map(typedMm) };
   if (C.roomTool.name.trim() !== '') args.name = C.roomTool.name;
   const number = C.roomTool.number ?? C.roomNext?.next;
   if (number) args.number = number;

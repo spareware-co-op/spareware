@@ -6,7 +6,9 @@ import { WORDS } from '../../core/channel.js';
 import { STEP_WORDS } from '../../core/undo.js';
 import { refreshSide } from '../../core/parameters.js';
 import { canEdit, manage, newId, problem } from '../../core/problems.js';
-import { claimedByOther, heldClaim, hint, queueDraw, snap, toModel } from '../../core/plan.js';
+import { claimedByOther, heldClaim, hint, queueDraw, toModel } from '../../core/plan.js';
+import { snapped } from '../../core/snaps.js';
+import { typedMm } from '../../core/placement.js';
 import { typedLength } from '../architecture/grid.js';
 import { modelLevels } from '../project/levels.js';
 import { viewing } from '../views/sectionview.js';
@@ -221,7 +223,7 @@ function placeInPlan(at, event) {
     say('Click a floor, a roof or a stair: a spot stands on one.');
     return;
   }
-  placeSpot(KIND_OF_TOOL[S.tool], host, { at: typedPoint([snap(at.x), snap(at.y)]) });
+  placeSpot(KIND_OF_TOOL[S.tool], host, { at: typedPoint(snapped(at)) });
 }
 
 // In the pane, before the plan's own handlers: a press on a spot with the select tool picks it, and
@@ -248,7 +250,7 @@ document.addEventListener(
       say('Click a floor, a roof or a stair the view shows: a spot stands on one.');
       return;
     }
-    placeSpot(SP.armed, host, { across: `${snap(toModel(event).x)} mm` });
+    placeSpot(SP.armed, host, { across: typedMm(snapped(toModel(event))[0]) });
   },
   true,
 );

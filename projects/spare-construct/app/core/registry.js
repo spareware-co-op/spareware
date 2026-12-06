@@ -38,6 +38,11 @@ const KINDS = {
     req: { id: 's', owns: 'f' },
     opt: { order: 'n', inPlan: 'f', unbuilt: 'b', pickOnly: 'b', drags: 'f', move: 's' },
   },
+  // What the object snaps find in the plan (core/snaps.js): `items(piece)` an element's own items
+  // (construct-snap's JSON, in grid steps of the model; the first answer, else its outline, its wall
+  // line or arc, or the point it stands at), and `more()` items that are not elements (grid lines,
+  // reference planes), every answer.
+  snapItems: { req: { id: 's' }, opt: { order: 'n', items: 'f', more: 'f' } },
   // How the plan stacks the elements: the first answer for an element, else walls over the rest.
   drawOrders: { req: { id: 's', drawOrder: 'f' }, opt: { order: 'n' } },
   // The plan's layers: `before` runs before anything is drawn; `under(scale)` is drawn under the

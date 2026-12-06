@@ -5,7 +5,8 @@ import { register } from '../../core/registry.js';
 import { C, levelOf, say } from '../../core/state.js';
 import { refreshSide } from '../../core/parameters.js';
 import { canEdit, manage, newId, problem } from '../../core/problems.js';
-import { snap } from '../../core/plan.js';
+import { snapped } from '../../core/snaps.js';
+import { typedMm } from '../../core/placement.js';
 import { onWall } from './wall.js';
 import { library, valueInput } from './family.js';
 
@@ -135,7 +136,7 @@ function placeComponent(at) {
     }
     Object.assign(args, { host: wall.el.id, side: spot.exterior ? 'exterior' : 'interior', along: `${spot.offset} mm` });
   } else {
-    Object.assign(args, { x: `${snap(at.x)} mm`, y: `${snap(at.y)} mm`, level: levelOf(), turn: String(C.componentTool.turn * 90) });
+    Object.assign(args, { ...(([x, y]) => ({ x: typedMm(x), y: typedMm(y) }))(snapped(at)), level: levelOf(), turn: String(C.componentTool.turn * 90) });
     const offset = C.componentTool.offset.trim();
     if (offset !== '' && !/^0(\.0*)?\s*(mm)?$/.test(offset)) args.up = offset;
   }

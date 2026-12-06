@@ -10,7 +10,9 @@ import { parametersTable, paramsFor, refreshSide, typeCell } from '../../core/pa
 import {
   canEdit, capital, clearProblems, manage, newId, plural, problem,
 } from '../../core/problems.js';
-import { heldClaim, hint, queueDraw, snap, toModel } from '../../core/plan.js';
+import { heldClaim, hint, queueDraw, toModel } from '../../core/plan.js';
+import { snapped } from '../../core/snaps.js';
+import { typedMm } from '../../core/placement.js';
 import { levelName, modelLevels } from '../project/levels.js';
 import { colourOf, materialName } from './wall.js';
 import { boundingRows } from './room-bounding.js';
@@ -185,7 +187,7 @@ function closeLoop() {
 
 function floorClick(event) {
   const at = toModel(event);
-  const point = [snap(at.x), snap(at.y)];
+  const point = snapped(at, { from: FLOOR.current.at(-1), before: FLOOR.current.at(-2), first: FLOOR.current[0] });
   FLOOR.sent = null;
   if (FLOOR.current.length > 1 && nearOnScreen(FLOOR.current[0], at)) {
     closeLoop();
@@ -207,7 +209,7 @@ async function makeFloor() {
     return;
   }
   if (!view) return; // the model was left while its types came: nothing is drawn in the one open now
-  const corners = (loop) => loop.map(([x, y]) => ({ at: [`${x} mm`, `${y} mm`] }));
+  const corners = (loop) => loop.map((point) => ({ at: point.map(typedMm) }));
   const [outer, ...holes] = FLOOR.loops;
   const args = { element: newId('F'), level: levelOf(), boundary: { outer: corners(outer), holes: holes.map(corners) } };
   const type = chosenFloorType(view);
@@ -236,7 +238,7 @@ document.addEventListener(
 window.addEventListener('pointermove', (event) => {
   if (!sketching() || !FLOOR.current.length || !$('#pv-canvas svg')) return;
   const at = toModel(event);
-  FLOOR.at = [snap(at.x), snap(at.y)];
+  FLOOR.at = snapped(at, { from: FLOOR.current.at(-1), before: FLOOR.current.at(-2), first: FLOOR.current[0] });
   queueDraw();
 });
 // Escape leaves the tool (the demo's own key) and drops the sketch; Enter closes the loop being
@@ -489,7 +491,7 @@ ACT.stackedgeremove = (button) => {
 
 /** The arrow's two clicks: its tail, then its head, which sends the slope with the heights typed. */
 function slopeClick(at) {
-  const point = [snap(at.x), snap(at.y)];
+  const point = snapped(at, { from: PICK.now.tail });
   if (!PICK.now.tail) {
     PICK.now.tail = point;
     refreshSide();
@@ -504,8 +506,8 @@ function slopeClick(at) {
     return;
   }
   const slope = {
-    tail: tail.map((v) => `${v} mm`),
-    head: point.map((v) => `${v} mm`),
+    tail: tail.map(typedMm),
+    head: point.map(typedMm),
     at_tail: C.slopeTool.atTail,
     at_head: C.slopeTool.atHead,
   };

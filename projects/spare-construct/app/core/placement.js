@@ -9,7 +9,7 @@
 // to a millimetre.
 
 /** Grid steps in a millimetre. */
-const STEPS_PER_MM = 6400;
+export const STEPS_PER_MM = 6400;
 
 /** A stored placement, either spelling, in millimetres: `{x, y, z}`. */
 export function placementMm(placement) {

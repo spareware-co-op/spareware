@@ -8,7 +8,9 @@ import { WORDS } from '../../core/channel.js';
 import { STEP_WORDS } from '../../core/undo.js';
 import { refreshSide } from '../../core/parameters.js';
 import { canEdit, manage, newId, problem } from '../../core/problems.js';
-import { claimedByOther, heldClaim, hint, queueDraw, snap, toModel } from '../../core/plan.js';
+import { claimedByOther, heldClaim, hint, queueDraw, toModel } from '../../core/plan.js';
+import { snapped } from '../../core/snaps.js';
+import { typedMm } from '../../core/placement.js';
 import { typedLength } from './grid.js';
 
 // --- Dimensions ---
@@ -441,11 +443,11 @@ function dimCreateArgs(at) {
     say(kind.count === 1 ? 'Pick a curved grid first.' : kind.count === 2 ? 'Pick two walls or grids that cross first.' : 'Pick at least two references first.');
     return null;
   }
-  const place = [snap(at.x), snap(at.y)];
+  const place = snapped(at);
   let picks = DM.picks.slice();
   let layout;
   if (kind.placed) {
-    layout = { kind: kind.layout, place: { x: `${place[0]} mm`, y: `${place[1]} mm` } };
+    layout = { kind: kind.layout, place: { x: typedMm(place[0]), y: typedMm(place[1]) } };
   } else if (kind.layout === 'aligned') {
     const dir = picks[0].dir;
     if (!dir || (!dir[0] && !dir[1])) {
@@ -459,7 +461,7 @@ function dimCreateArgs(at) {
     picks.sort((a, b) => reach(a) - reach(b));
     layout = {
       kind: 'aligned',
-      through: { x: `${place[0]} mm`, y: `${place[1]} mm` },
+      through: { x: typedMm(place[0]), y: typedMm(place[1]) },
       direction: { x: stepsText(across[0]), y: stepsText(across[1]) },
     };
   } else {
@@ -469,7 +471,7 @@ function dimCreateArgs(at) {
     // ordinate dimension keeps the first picked first, its origin.
     if (!kind.ordinate) picks.sort((a, b) => a.at[axis] - b.at[axis]);
     else picks = [picks[0], ...picks.slice(1).sort((a, b) => a.at[axis] - b.at[axis])];
-    layout = horizontal ? { kind: 'horizontal', y: `${place[1]} mm` } : { kind: 'vertical', x: `${place[0]} mm` };
+    layout = horizontal ? { kind: 'horizontal', y: typedMm(place[1]) } : { kind: 'vertical', x: typedMm(place[0]) };
   }
   const args = { dimension: newId('DIM'), view: C.openView, layout, references: picks.map(({ element, feature }) => ({ element, feature })) };
   if (kind.ordinate) args.ordinate = true;
@@ -524,7 +526,7 @@ function pickDimension(id, at) {
   }
   // An aligned line goes through the point it is let go at; an angle, a radius or an arc length
   // is put where it is let go, and the server works out what that means.
-  const start = [snap(at.x), snap(at.y)];
+  const start = snapped(at);
   DM.drag = { id, kind: d.layout.kind === 'aligned' ? 'through' : 'place', point: true, start, value: start };
 }
 
@@ -535,7 +537,7 @@ function letGoOfALine() {
   DM.drag = null;
   if (drag.point) {
     if (drag.value[0] !== drag.start[0] || drag.value[1] !== drag.start[1]) {
-      const point = { x: `${drag.value[0]} mm`, y: `${drag.value[1]} mm` };
+      const point = { x: typedMm(drag.value[0]), y: typedMm(drag.value[1]) };
       manage('dimension.move', { dimension: drag.id, [drag.kind]: point }, `dim:${drag.id}`);
     }
     queueDraw();
@@ -546,7 +548,7 @@ function letGoOfALine() {
     return;
   }
   DM.held = { id: drag.id, value: drag.value, settled: false, after: 0 };
-  manage('dimension.move', { dimension: drag.id, line: `${drag.value} mm` }, `dim:${drag.id}`, () => {
+  manage('dimension.move', { dimension: drag.id, line: typedMm(drag.value) }, `dim:${drag.id}`, () => {
     if (DM.held?.id !== drag.id) return;
     DM.held.settled = true;
     DM.held.after = DM.fetches;
@@ -576,8 +578,8 @@ document.addEventListener(
 window.addEventListener('pointermove', (event) => {
   if (!DM.drag || !$('#pv-canvas svg')) return;
   const at = toModel(event);
-  if (DM.drag.point) DM.drag.value = [snap(at.x), snap(at.y)];
-  else DM.drag.value = snap(DM.drag.kind === 'horizontal' ? at.y : at.x);
+  const point = snapped(at);
+  DM.drag.value = DM.drag.point ? point : point[DM.drag.kind === 'horizontal' ? 1 : 0];
   queueDraw();
 });
 window.addEventListener('pointerup', letGoOfALine);

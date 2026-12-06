@@ -8,7 +8,9 @@ import { WORDS } from '../../core/channel.js';
 import { STEP_WORDS } from '../../core/undo.js';
 import { parametersTable, paramsFor, refreshSide } from '../../core/parameters.js';
 import { canEdit, manage, newId, plural, problem } from '../../core/problems.js';
-import { heldClaim, hint, queueDraw, snap } from '../../core/plan.js';
+import { heldClaim, hint, queueDraw } from '../../core/plan.js';
+import { snapped } from '../../core/snaps.js';
+import { typedMm } from '../../core/placement.js';
 import { levelName, modelLevels } from '../project/levels.js';
 import { READ_ONLY, readOnlyTable, ringPath } from './floor.js';
 
@@ -174,7 +176,7 @@ function stairRibbon(config) {
  * or its reason for refusing, comes back through the log, and the reason is shown under the options.
  */
 function placeStair(at) {
-  const point = [snap(at.x), snap(at.y)];
+  const point = snapped(at, { from: S.pend });
   if (!S.pend) {
     S.pend = point;
     $('#hint').innerHTML = hint();
@@ -192,7 +194,7 @@ function placeStair(at) {
     element: newId('S'),
     level: levelOf(),
     top: stairTop(modelLevels()),
-    start: [`${ax} mm`, `${ay} mm`],
+    start: [typedMm(ax), typedMm(ay)],
     direction,
     width: tool.width,
     ...stairRuns(tool.layout, tool.landing),
