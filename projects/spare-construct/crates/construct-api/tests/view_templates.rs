@@ -718,6 +718,42 @@ async fn a_template_takes_the_settings_of_a_view_and_lists_its_graphics_and_cate
 }
 
 #[tokio::test]
+async fn a_category_hidden_only_by_a_template_is_listed_hidden_for_each_view_tied_to_it() {
+    let stack = setup().await;
+    make_template(&stack).await;
+    tie(&stack, "V-b").await;
+    let hide = json!({ "template": "T-1", "category": DOORS, "shown": false });
+    stack.edit("view.categories.set", hide).await.unwrap();
+    // The plan's own record hides nothing: the doors are hidden by the template it follows.
+    let own: Vec<u32> = view(&stack, "V-b")
+        .await
+        .hidden()
+        .iter()
+        .map(|id| id.0)
+        .collect();
+    assert_eq!(own, Vec::<u32>::new());
+    // The list of views gives what each one hides with its template folded in, as the page reads it
+    // to leave out what the open view hides: the tied plan hides the doors, and the view the template
+    // was made from, which is not tied to it, hides nothing.
+    assert_eq!(listed_hidden(&stack, "V-b").await, [DOORS]);
+    assert_eq!(listed_hidden(&stack, "V-a").await, Vec::<u32>::new());
+    // Shown again in the template, the tied plan hides nothing.
+    let show = json!({ "template": "T-1", "category": DOORS, "shown": true });
+    stack.edit("view.categories.set", show).await.unwrap();
+    assert_eq!(listed_hidden(&stack, "V-b").await, Vec::<u32>::new());
+}
+
+/// What the list of views says a view hides.
+async fn listed_hidden(stack: &Stack, id: &str) -> Vec<u32> {
+    let world = world(stack).await;
+    construct_api::cloud::views::summaries(&world)
+        .into_iter()
+        .find(|one| one.id == id)
+        .unwrap()
+        .hidden
+}
+
+#[tokio::test]
 async fn an_override_is_set_merged_cleared_and_belongs_to_one_view() {
     let stack = setup().await;
     let set = json!({ "view": "V-a", "element": "W-1",
