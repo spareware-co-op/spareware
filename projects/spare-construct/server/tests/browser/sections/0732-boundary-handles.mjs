@@ -103,6 +103,22 @@ const bhCornerMoved = bhMoved([[2, 1000, 0]]);
 for (const page of [anna, ben]) await bhHolds(page, bhFloor, bhCornerMoved);
 pass('Anna drags a corner a metre on, and in both browsers that corner moves and every edge keeps its ID');
 await shot(anna, 'anna-floor-corner-dragged');
+// Ben opens the 3D view by the project browser: it holds the floor his page built from the dragged
+// boundary. Then he goes back to the plan he had open.
+const bhPlan = await ben.locator('#browser [data-act="view"][aria-current="true"]').getAttribute('data-a');
+check(bhPlan !== null, `Ben's project browser marks the plan he has open (${bhPlan})`);
+await ben.click('#browser [data-act="go"][data-a="3d"]');
+await ben.waitForSelector('#iso-canvas canvas');
+await ben.waitForFunction((id) => {
+  const store = window.spare.three?.store;
+  return store?.has(id) === true && store.slots(id).length > 0;
+}, bhFloor);
+await bhHolds(ben, bhFloor, bhCornerMoved);
+await shot(ben, 'ben-floor-corner-dragged-3d');
+pass('Ben opens the 3D view, and it holds the floor as Anna dragged it');
+await ben.click(`#browser [data-act="view"][data-a="${bhPlan}"]`);
+await ben.waitForSelector('#pv-canvas svg');
+await ben.waitForFunction((id) => window.spare.pending.length === 0 && window.spare.elements.has(id), bhFloor);
 await undoOnce(anna, 'floor.boundary');
 for (const page of [anna, ben]) await asBefore(page, bhFloor, bhRecord);
 pass('her undo takes the drag back, in both browsers');

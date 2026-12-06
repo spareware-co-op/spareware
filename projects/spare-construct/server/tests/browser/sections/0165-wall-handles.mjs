@@ -51,6 +51,22 @@ for (const page of [anna, ben]) {
 pass("Anna drags the wall's end at the corner a metre on, and in both browsers the corner wall's start goes with it");
 check((await recordOn(ben, hostedDoor)) === doorBefore, "and Ben's door on it is not written: it keeps its place along the wall from its start");
 await shot(anna, 'anna-wall-end-dragged');
+// Ben opens the 3D view by the project browser: it holds both walls his page built from the drag.
+// Then he goes back to the plan he had open.
+const whPlan = await ben.locator('#browser [data-act="view"][aria-current="true"]').getAttribute('data-a');
+check(whPlan !== null, `Ben's project browser marks the plan he has open (${whPlan})`);
+await ben.click('#browser [data-act="go"][data-a="3d"]');
+await ben.waitForSelector('#iso-canvas canvas');
+await ben.waitForFunction((ids) => {
+  const store = window.spare.three?.store;
+  return ids.every((id) => store?.has(id) === true && store.slots(id).length > 0);
+}, [layeredId, cornerId]);
+await holds(ben, [layeredId, 'end', storedAt(6000, 9500)]);
+await shot(ben, 'ben-wall-end-dragged-3d');
+pass('Ben opens the 3D view, and it holds both walls as the drag left them');
+await ben.click(`#browser [data-act="view"][data-a="${whPlan}"]`);
+await ben.waitForSelector('#pv-canvas svg');
+await ben.waitForFunction(() => window.spare.pending.length === 0);
 await undoOnce(anna, 'wall.ends');
 for (const page of [anna, ben]) {
   await asBefore(page, layeredId, firstBefore);
