@@ -16,6 +16,7 @@ import { STEP_WORDS } from '../../core/undo.js';
 import { ARC, LAYERED, STEPS_PER_MM, lineOf } from '../../core/shapes.js';
 import { canEdit, manage, problem } from '../../core/problems.js';
 import { claimedByOther, queueDraw, snap, toModel } from '../../core/plan.js';
+import { many } from '../../core/selection.js';
 import { typedLength } from '../architecture/grid.js';
 
 const STACKED = 'wall.stacked';
@@ -86,9 +87,9 @@ function flipArrows(piece, [a, b], s) {
   return `<g class="wall-flip" data-wall-flip="yes" role="button" aria-label="Flip the wall">${head(n)}${head([-n[0], -n[1]])}</g>`;
 }
 
-/** The handles of the selected wall, over everything else in the plan. */
+/** The handles of the selected wall, over everything else in the plan; none while more than one thing is chosen. */
 function gripsSvg(s) {
-  if (S.screen !== 'plan' || S.tool !== 'select' || !canEdit()) return '';
+  if (S.screen !== 'plan' || S.tool !== 'select' || !canEdit() || many()) return '';
   const piece = straightWall(S.sel);
   if (!piece || claimedByOther(piece.el.id)) return '';
   const ends = endsOf(piece.el);
@@ -175,7 +176,7 @@ window.addEventListener('pointerup', letGo);
 window.addEventListener('pointercancel', letGo);
 // Space flips the selected layered wall, as its flip arrows do.
 document.addEventListener('keydown', (event) => {
-  if (event.key !== ' ' || S.screen !== 'plan' || S.tool !== 'select' || !canEdit()) return;
+  if (event.key !== ' ' || S.screen !== 'plan' || S.tool !== 'select' || !canEdit() || many()) return;
   if (event.target.closest?.('input,textarea,select,button,[contenteditable]')) return;
   const piece = straightWall(S.sel);
   if (piece?.el.recipe.op !== LAYERED || claimedByOther(piece.el.id)) return;
@@ -185,7 +186,7 @@ document.addEventListener('keydown', (event) => {
 
 /** What a selected straight wall's properties say of its handles, and the server's reason for a refusal. */
 function gripsRow(piece) {
-  if (!straightWall(piece.el.id) || piece.el.id !== S.sel || !canEdit()) return undefined;
+  if (!straightWall(piece.el.id) || piece.el.id !== S.sel || !canEdit() || many()) return undefined;
   const flips = piece.el.recipe.op === LAYERED ? ' Click its flip arrows, or press Space, to flip it.' : '';
   return `<p class="pad small faint" data-grips-help>Drag an end dot to move that end: the walls that end there go with it.${flips}</p>${problem(`grips:${piece.el.id}`)}`;
 }

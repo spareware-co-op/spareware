@@ -15,6 +15,7 @@ import { edit } from '../../core/channel.js';
 import { STEPS_PER_MM } from '../../core/shapes.js';
 import { canEdit, manage, problem } from '../../core/problems.js';
 import { claimedByOther, queueDraw, snap, toModel } from '../../core/plan.js';
+import { many } from '../../core/selection.js';
 import { late } from '../../core/late.js';
 
 // drag: a corner or an edge being dragged, { id, loop, corner | edge, from, loops }; held: the loops
@@ -38,9 +39,9 @@ function outlined(id) {
 const mmOf = (at) => at.map((v) => v / STEPS_PER_MM);
 const ring = (loop) => `M${loop.map((corner) => mmOf(corner.at).map(n0).join(',')).join('L')}Z`;
 
-/** The handles of the selected element, over everything else in the plan. */
+/** The handles of the selected element, over everything else in the plan; none while more than one thing is chosen. */
 function gripsSvg(s) {
-  if (S.screen !== 'plan' || S.tool !== 'select' || !canEdit()) return '';
+  if (S.screen !== 'plan' || S.tool !== 'select' || !canEdit() || many()) return '';
   const found = outlined(S.sel);
   if (!found?.outline.loops || claimedByOther(found.piece.el.id)) return '';
   const id = found.piece.el.id;
@@ -147,7 +148,7 @@ window.addEventListener('pointercancel', letGo);
 
 /** What a selected element's properties say of its handles, or why it has none, and a refusal. */
 function gripsRow(piece) {
-  if (piece.el.id !== S.sel || S.tool !== 'select' || !canEdit()) return undefined;
+  if (piece.el.id !== S.sel || S.tool !== 'select' || !canEdit() || many()) return undefined;
   const found = outlined(piece.el.id);
   if (!found) return undefined;
   const words = found.outline.loops
