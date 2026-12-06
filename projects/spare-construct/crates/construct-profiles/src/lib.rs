@@ -53,7 +53,7 @@ pub mod stored;
 
 pub use error::ProfileError;
 pub use kind::{Field, Holds, LEAST_SIZE, MOST_CORNERS, MOST_SIZE, Size};
-pub use kinds::{fields, words};
+pub use kinds::{fields, name_of, words};
 pub use record::{
     KIND, PROFILES_ARG, SHAPE_KEY, ids_in, is_record, profile_in, read_record, record,
     with_profiles,
