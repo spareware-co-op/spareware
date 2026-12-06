@@ -20,14 +20,44 @@ async function boot() {
   }
   takeOverTheFrame();
   await loadGeometry();
-  const { person, hubs } = C.me;
-  $('#stack-hub').innerHTML = hubs
-    .map((hub) => `<option value="${esc(hub.id)}">${esc(hub.name)} (${hub.role === 'external' ? 'external' : 'home'})</option>`)
-    .join('');
+  const { person } = C.me;
+  drawHubs();
   $('#b-team').innerHTML = `<span class="avs" aria-hidden="true"><span class="av me">${esc(initials(person.name))}</span></span><span class="hide-s">${esc(person.name)}</span>`;
   CHG.stackhub = (select) => openHub(select.value);
-  await openHub(person.home_hub);
+  await openFirstHub();
   document.documentElement.dataset.stack = 'ready';
+}
+
+/**
+ * Opens the person's home hub, or the first hub they are in when they have no home (someone only
+ * ever added as External has none). A person in no hub at all (the first administrator of a new
+ * server) has nothing to open: the browser says what to do next (core/browser.js).
+ */
+async function openFirstHub() {
+  const first = C.me.person.home_hub ?? C.me.hubs[0]?.id;
+  if (first) await openHub(first);
+  else refresh();
+}
+
+function drawHubs() {
+  $('#stack-hub').innerHTML = C.me.hubs
+    .map((hub) => `<option value="${esc(hub.id)}">${esc(hub.name)} (${hub.role === 'external' ? 'external' : 'home'})</option>`)
+    .join('');
+  if (C.hub) $('#stack-hub').value = C.hub.id;
+}
+
+/**
+ * Reads again who the person is and the hubs they are in, after an administrator changed the
+ * directory (tools/office/office.js). The hub list shows them; a person in no hub until now opens
+ * their first one as the page does at the start, and the hub open with no project open is read
+ * again for its projects. An open project is left as it is.
+ */
+async function rereadMe() {
+  C.me = await api('/api/me');
+  drawHubs();
+  if (!C.hub) await openFirstHub();
+  else if (!C.project) await openHub(C.hub.id);
+  else refresh();
 }
 
 // Which opening of a hub, and of a project, is the latest: one still waiting for an answer when a
@@ -100,4 +130,4 @@ async function refreshProject() {
 
 ACT.stackproject = (button) => openProject(button.dataset.a);
 
-export { boot, refreshProject };
+export { boot, refreshProject, rereadMe };
