@@ -171,7 +171,12 @@ check(
   (await ben.evaluate((id) => window.spare.elements.get(id).el.recipe.args.slope, slIdB)) === undefined,
   'and the floor has no slope',
 );
+// The pick ended with the arrow's second click, so his Esc lets go of the floor, as Esc does with
+// nothing else in progress; he chooses it again to work on its slab edge.
 await ben.keyboard.press('Escape');
+await ben.waitForFunction(() => !document.querySelector('#pv-side [data-floor-slope-part]'));
+pass('his Esc, with the pick ended, lets go of the floor');
+await slPick(ben, slIdB, 12000, -1400);
 
 // Her undo and redo of the slope.
 await anna.waitForFunction(() => window.spare.steps.undo?.cmd === 'floor.slope');

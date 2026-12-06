@@ -114,6 +114,7 @@ registerSketch(sketching);
 
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || !sketching()) return;
+  event.preventDefault(); // this Esc ends the placing alone
   CP.picks = [];
   $('#hint').innerHTML = hint();
   refreshSide();

@@ -8,6 +8,12 @@ import { propertiesPalette } from './plan.js';
 // The model closing takes its elements out of the 3D view's store, if the view was ever opened.
 register.models({ id: 'view3d', order: 90, forget: () => C.three?.forget() });
 
+// How the view is worked (construct-standard 01-the-page.md sections 2 and 4): the left button chooses
+// (core/view3d/pick.js), so the view turns with Shift and the middle button, or the right button. The
+// status bar says it whenever the view is shown (the page's own words for each screen, `HINTS`).
+const HOW = 'Click an element to choose it, or drag a box. The middle button pans, and with Shift turns the view, as the right button does; the wheel zooms.';
+HINTS['3d'] = HOW;
+
 // --- The 3D viewport: three.js, loaded only when this view opens ---
 
 function threeD() {
@@ -17,7 +23,7 @@ function threeD() {
     screen.innerHTML = `<div class="center"><div class="canvas" id="iso-canvas"></div></div><aside class="side" id="iso-side" aria-label="Properties"></aside>`;
     startThree();
   }
-  $('#hint').textContent = 'Drag to turn the view.';
+  $('#hint').textContent = HOW;
   $('#iso-side').innerHTML = propertiesPalette();
   if (C.three) C.three.update();
 }
@@ -27,6 +33,7 @@ async function startThree() {
   const { OrbitControls } = await import('three/addons/controls/OrbitControls.js');
   const { elementMeshes } = await import('/view3d.js');
   const { measure } = await import('./view3d/measure.js');
+  const { watchPicks } = await import('./view3d/pick.js');
   await import('./view3d/index.js'); // the 3D view's own files (their feeders register themselves)
   const box = $('#iso-canvas');
   const tokens = getComputedStyle(document.documentElement);
@@ -44,6 +51,9 @@ async function startThree() {
   box.append(renderer.domElement);
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.target.set(6000, 0, 4000);
+  // The left button chooses (pick.js); the middle pans, and with Shift turns (the controls turn for a
+  // button that pans when Shift is held); the right turns.
+  controls.mouseButtons = { LEFT: null, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.ROTATE };
   // Once the person turns or zooms the view it is theirs: the view then fits the model only when they
   // press "Fit the model", never by itself (as the model's cells and shapes arrive).
   let handled = false;
@@ -231,6 +241,8 @@ async function startThree() {
       feeders: Object.fromEntries(entries('feeders3d').map((feeder) => [feeder.id, feeder.stats?.() ?? null])),
     }),
   };
+  // Choosing in the view: a click, a box, Tab, and what is chosen and lit drawn in their colours.
+  watchPicks({ THREE, camera, canvas: renderer.domElement, box, store: meshes.store, draw });
   const fitButton = document.createElement('button');
   fitButton.type = 'button';
   fitButton.id = 'iso-fit';

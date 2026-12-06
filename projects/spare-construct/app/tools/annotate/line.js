@@ -88,6 +88,7 @@ registerSketch(sketching);
 
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || !sketching()) return;
+  event.preventDefault(); // this Esc ends the line alone
   LN.picks = [];
   $('#hint').innerHTML = hint();
   refreshSide();
