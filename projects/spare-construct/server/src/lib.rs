@@ -15,6 +15,7 @@ pub mod listing;
 pub mod local_accounts;
 pub mod models;
 pub mod plan;
+pub mod profiles;
 pub mod projects;
 pub mod recent;
 pub mod replay;
