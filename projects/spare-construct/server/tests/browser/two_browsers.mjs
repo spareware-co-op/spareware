@@ -14346,7 +14346,9 @@ console.log('\n   Select many');
 //   crates/construct-api/src/cloud/deleting.rs crates/construct-api/src/cloud/tool.rs
 //   crates/construct-api/src/cloud/grids.rs crates/construct-api/src/cloud/modify.rs
 // Anna makes a level of her own (the select deck, 50 m up), its plan, four walls on it (two across,
-// one up, one slanted) and a grid line; both pages open that plan. Grids and the marks of section and
+// one up, one slanted) and a grid line; both pages open that plan, and Anna's waits for the server's
+// drawing of it, which comes under the live elements: every click and box below is made over it, as a
+// person sees the plan once it has come. Grids and the marks of section and
 // elevation views show on every level, so the deck keeps to the ground the sections before leave clear
 // of them: the band along the top of the plan, and the strip from 8 m to 12 m across. She clicks a
 // wall, adds a second with Ctrl and a click and the grid line the same way (the grid's tool registers
@@ -14354,7 +14356,8 @@ console.log('\n   Select many');
 // kind, the ribbon shows one Multi-select tab, and each is
 // marked in her plan. A box drawn left to right (a window) chooses the two walls wholly inside it; the
 // same box drawn right to left (a crossing) chooses what it touches; a crossing in the empty corner of
-// the slanted wall's bounds chooses nothing, and one across its line chooses it. With Ctrl a box adds.
+// the slanted wall's bounds chooses nothing, and one across its line chooses it. With Ctrl a box adds,
+// and each wall chosen shows its outline over the drawing.
 // The Move tool moves the three walls she has chosen by a typed distance in one entry, and both pages
 // draw them moved; one undo takes all three back in both. Delete deletes the three walls in one
 // entry, and both pages lose them; one undo brings all three back in both. Last, the slanted wall and
@@ -14510,6 +14513,16 @@ for (const page of [anna, ben]) {
   await page.waitForSelector(`#pv-canvas g.datum.own[data-datum="${smGrid}"]`, { state: 'attached' });
 }
 await anna.waitForFunction(() => window.spare.pending.length === 0);
+// The server's drawing of the plan, with this section's walls in it, under Anna's live elements: while it
+// is there a wall draws no fill or outline of its own (connect.css, `.dw.drawn`). A server built without
+// the geometry kernel cannot draw a plan and answers so; then the walls draw their own.
+await anna.waitForFunction((ids) => {
+  const drawn = window.spare.drawn;
+  if (!drawn || drawn.view !== window.spare.openView) return false;
+  return Boolean(drawn.error) || ids.every((id) => document.querySelector(`#pv-canvas svg.drawn g.drawn [data-element="${id}"]`));
+}, Object.keys(smWalls));
+const smDrawn = await anna.evaluate(() => window.spare.drawn.error ?? null);
+pass(smDrawn === null ? "the server's drawing of the select deck's plan is under Anna's live elements" : `the server cannot draw the plan here (${smDrawn}): the walls draw their own`);
 const smOn = {};
 for (const [id, [[x0, y0], [x1, y1]]] of Object.entries(smWalls)) {
   const [mx, my] = [(Number(x0) + Number(x1)) / 2, (Number(y0) + Number(y1)) / 2];
@@ -14568,6 +14581,15 @@ await smBox(anna, smOnLine[0], smOnLine[1]);
 await smWaitChosen(anna, ['W-sd'], 'a crossing across its line chooses it');
 await smBox(anna, smAcross[1], smAcross[0], 'Control');
 await smWaitChosen(anna, ['W-sc', 'W-sd'], 'with Ctrl a box adds to what is chosen');
+// Over the server's drawing a wall draws no outline of its own, so each wall chosen shows its outline
+// in the selection's colour: the glow round a mark that draws nothing would show nothing.
+const smShown = await anna.evaluate(() =>
+  ['W-sc', 'W-sd'].map((id) => getComputedStyle(document.querySelector(`#pv-canvas g.element[data-id="${id}"] .body`)).stroke),
+);
+check(
+  smShown.every((stroke) => !/^(none|transparent|rgba\([^)]*,\s*0\))$/.test(stroke)),
+  `each wall chosen shows its outline over the server's drawing (${smShown.join('; ')})`,
+);
 await smBox(anna, smOnLine[0], smOnLine[1], 'Shift');
 await smWaitChosen(anna, ['W-sc'], 'with Shift a box takes away');
 
