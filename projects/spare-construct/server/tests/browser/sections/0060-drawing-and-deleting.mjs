@@ -8,7 +8,7 @@ console.log('\n   Drawing and deleting');
 const newWall = () =>
   [...document.querySelectorAll('g.element')].find((g) => /^W-[0-9a-f]{8}$/.test(g.dataset.id))
     ?.dataset.id;
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 const area = await anna.locator('#pv-canvas').boundingBox();
 await anna.mouse.click(area.x + area.width * 0.3, area.y + area.height * 0.55);
 await anna.mouse.click(area.x + area.width * 0.6, area.y + area.height * 0.55);
@@ -16,7 +16,7 @@ await ben.waitForFunction(newWall);
 pass("Anna's new wall appears in Ben's browser");
 const wallId = await ben.evaluate(newWall);
 await anna.keyboard.press('Escape');
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:door"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:door"]');
 const wallBox = await box(anna, wallId);
 await anna.mouse.click(wallBox.x + wallBox.width / 2, wallBox.y + wallBox.height / 2);
 await ben.waitForFunction(() =>

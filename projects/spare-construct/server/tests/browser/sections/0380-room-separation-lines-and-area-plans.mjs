@@ -19,7 +19,7 @@ console.log('\n   Room separation lines and area plans');
 for (const page of [anna, ben]) await page.click('#browser [data-act="view"][data-a="l1"]');
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
 await ben.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:room"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:room"]');
 await anna.waitForSelector(roomNameField);
 await anna.locator(roomNameField).fill('Kitchen');
 await anna.locator(roomNameField).press('Enter');
@@ -49,7 +49,7 @@ check(
 const openSpace = Number.parseFloat(holder.room.area);
 
 // Anna draws the line from the middle of the south wall to the middle of the north wall.
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:room-line"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:room-line"]');
 await anna.waitForSelector('#pv-side [data-line-sketch="empty"]');
 const lineFrom = await onPlan(anna, 2000, 100);
 await anna.mouse.click(lineFrom.x, lineFrom.y);
@@ -165,14 +165,14 @@ const drawBoundary = async (page, from, to, count) => {
   await anna.waitForFunction((n) => [...window.spare.elements.values()].filter((p) => p.el.kind === 'area_line').length === n, count);
   await ben.waitForFunction((n) => [...window.spare.elements.values()].filter((p) => p.el.kind === 'area_line').length === n, count);
 };
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:area-line"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:area-line"]');
 await anna.waitForSelector('#pv-side [data-line-sketch="empty"]');
 await drawBoundary(anna, [1000, 1000], [11000, 1000], 1);
 await drawBoundary(anna, [11000, 1000], [11000, 7000], 2);
 await drawBoundary(anna, [11000, 7000], [1000, 7000], 3);
 await anna.keyboard.press('Escape');
 // Ben draws the fourth, closing the loop, and the line is his own.
-await ben.click('#ribbon [data-act="dtool"][data-a="architecture:area-line"]');
+await ben.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:area-line"]');
 await ben.waitForSelector('#pv-side [data-line-sketch="empty"]');
 await drawBoundary(ben, [1000, 7000], [1000, 1000], 4);
 await ben.keyboard.press('Escape');
@@ -183,7 +183,7 @@ for (const page of [anna, ben]) {
 pass('Anna draws three area boundary lines and Ben the fourth, and both plans draw all four');
 
 // Anna places an area inside the loop.
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:area"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:area"]');
 const areaNameField = '#pv-side input[data-key="area-tool-name"]';
 const areaNumberField = '#pv-side input[data-key="area-tool-number"]';
 await anna.waitForSelector(`${areaNumberField}[value="1"]`);

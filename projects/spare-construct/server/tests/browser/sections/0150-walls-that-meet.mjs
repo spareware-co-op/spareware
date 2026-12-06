@@ -22,7 +22,7 @@ const bothTake = async (id, want, label) => {
 const freeEnd = await filledByServer(layeredId);
 check((await filledOnPage(ben, layeredId)) === freeEnd, "the first wall's end is free, and both pages hold the server's filling of it");
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 await anna.waitForSelector(wallTypeField);
 await anna.locator(wallTypeField).selectOption({ label: 'Concrete 200' });
 const cornerStart = await onPlan(anna, 5000, 9500);

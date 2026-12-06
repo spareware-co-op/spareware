@@ -32,7 +32,7 @@ console.log('\n   Roofs, flat and shape-edited');
   await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
   // What stands on Level 1 now, which Ben's page holds only once it shows that plan.
   const rsKnown = await ben.evaluate(() => [...window.spare.elements.keys()]);
-  await anna.click('#ribbon [data-act="dtool"][data-a="architecture:roof"]');
+  await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:roof"]');
   const rsTypeField = '#pv-side select[data-key="roof-type"]';
   await anna.waitForSelector(`${rsTypeField} option[value="roof-concrete-200-insulated"]`, { state: 'attached' });
   await anna.locator(rsTypeField).selectOption({ label: 'Concrete 200, 100 insulation' });

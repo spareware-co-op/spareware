@@ -126,7 +126,7 @@ await ben.waitForSelector(table);
 
 // Anna places a room in the other half of the building with the Room tool; Ben's table gains a row.
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:room"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:room"]');
 await anna.locator('#pv-side input[data-key="room-tool-name"]').fill('Store');
 await anna.locator('#pv-side input[data-key="room-tool-name"]').press('Enter');
 const storeClick = await onPlan(anna, 7000, 4000);

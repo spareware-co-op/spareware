@@ -21,7 +21,7 @@ await toArchitecture(anna);
 await toArchitecture(ben);
 for (const page of [anna, ben]) await page.click('#browser [data-act="view"][data-a="l1"]');
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:ceiling"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:ceiling"]');
 await anna.waitForSelector('#pv-side select[data-key="ceiling-type"]');
 const ceilingTypeList = await asAnna('ceiling-types');
 check(

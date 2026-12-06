@@ -18,7 +18,7 @@ console.log('\n   Floors, shape-edited');
 // floor, so the plan ends as it began. Ben only reads, so no claim of his is in her way.
 await floorHome(anna);
 await floorHome(ben);
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:floor"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:floor"]');
 await anna.locator(floorTypeField).selectOption({ label: 'Concrete 150, 50 screed' });
 await anna.waitForSelector('#pv-side [data-floor-layers="floor-concrete-150-screed-50"]');
 const fsCorners = [[7000, -2300], [10000, -2300], [10000, -500], [7000, -500]];

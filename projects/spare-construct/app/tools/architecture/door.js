@@ -51,7 +51,16 @@ function placeDoor(at) {
   });
 }
 
+/** The door tool, after the wall tool in the Build panel. */
+function doorRibbon(config) {
+  const build = config.tabs?.find((tab) => tab.id === 'arch')?.panels.find((panel) => panel.label === 'Build');
+  if (!build || build.items.some((item) => item.a === 'architecture:door')) return;
+  const wall = build.items.findIndex((item) => item.a === 'architecture:wall');
+  build.items.splice(wall + 1, 0, DT_('architecture', 'door'));
+}
+
 // What this tool plugs into the core with (core/registry.js; note A96-tool-architecture.md).
 register.tools({ id: 'door', discipline: 'architecture', order: 80, place: (at) => placeDoor(at) });
+register.ribbons({ id: 'door', order: 2, ribbon: (config) => doorRibbon(config) });
 register.palettes({ id: 'door', order: 65, palette: () => (S.tool === 'door' && canEdit() ? doorToolHtml() : undefined) });
 register.hints({ id: 'door', order: 80, hint: () => (S.tool === 'door' ? '<b>Door:</b> click on a wall to place a door.' : undefined) });
