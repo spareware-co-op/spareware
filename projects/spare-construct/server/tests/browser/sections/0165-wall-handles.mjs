@@ -1,0 +1,94 @@
+console.log('\n   Wall handles');
+// Covers: app/tools/modify/wall-grips.js crates/construct-modify/src/ends.rs
+//   crates/construct-modify/src/flip.rs crates/construct-api/src/cloud/walls/handles.rs
+//   crates/construct-api/src/cloud/modify.rs
+// Anna picks the first wall: a dot at each end and a pair of flip arrows off its exterior face. She
+// drags its end at the corner a metre on, by its dot: the corner wall's start goes with it, and
+// Ben's door on it is not written, in both browsers; her undo takes the drag back. A drag of its
+// start past the door is refused in the server's words, beside the wall's properties, and writes
+// nothing. She clicks the flip arrows, then presses Space: the wall flips and flips back, in Ben's
+// browser too, and two undos leave it as it was. Then she lets go of it. Ben touches none of it.
+const recordOn = (page, id) => page.evaluate((w) => JSON.stringify(window.spare.elements.get(w)?.el ?? null), id);
+const gripsOf = (id) => `#pv-canvas g.wall-grips[data-grips="${id}"]`;
+const storedAt = (x, y) => JSON.stringify([`length:q0:${x * 6400}`, `length:q0:${y * 6400}`]);
+const holds = (page, [id, arg, want]) =>
+  page.waitForFunction(([w, a, text]) => JSON.stringify(window.spare.elements.get(w)?.el.recipe.args[a]) === text, [id, arg, want]);
+const asBefore = (page, id, want) =>
+  page.waitForFunction(([w, text]) => JSON.stringify(window.spare.elements.get(w)?.el ?? null) === text, [id, want]);
+const dragEnd = async (page, id, end, [x, y]) => {
+  const dot = await boxOf(page.locator(`${gripsOf(id)} [data-wall-end="${end}"]`), `${id}'s end dot`);
+  const [hx, hy] = [dot.x + dot.width / 2, dot.y + dot.height / 2];
+  const to = await onPlan(page, x, y);
+  await page.mouse.move(hx, hy);
+  await page.mouse.down();
+  for (let i = 1; i <= 10; i += 1) {
+    await page.mouse.move(hx + ((to.x - hx) * i) / 10, hy + ((to.y - hy) * i) / 10);
+    await page.waitForTimeout(16);
+  }
+  await page.mouse.up();
+};
+const undoOnce = async (page, cmd) => {
+  await page.waitForFunction((c) => window.spare.pending.length === 0 && window.spare.steps.undo?.cmd === c, cmd);
+  await page.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
+};
+const firstBefore = await recordOn(anna, layeredId);
+const cornerBefore = await recordOn(anna, cornerId);
+const doorBefore = await recordOn(anna, hostedDoor);
+await anna.keyboard.press('Escape');
+await pickWall(anna, layeredId);
+await anna.waitForSelector(`${gripsOf(layeredId)} [data-wall-end="1"]`);
+check(
+  (await anna.locator(`${gripsOf(layeredId)} [data-wall-end]`).count()) === 2 &&
+    (await anna.locator(`${gripsOf(layeredId)} [data-wall-flip] polygon`).count()) === 2,
+  'Anna picks the first wall: a dot at each end, and a pair of flip arrows',
+);
+
+await dragEnd(anna, layeredId, 1, [6000, 9500]);
+for (const page of [anna, ben]) {
+  await holds(page, [layeredId, 'end', storedAt(6000, 9500)]);
+  await holds(page, [cornerId, 'start', storedAt(6000, 9500)]);
+}
+pass("Anna drags the wall's end at the corner a metre on, and in both browsers the corner wall's start goes with it");
+check((await recordOn(ben, hostedDoor)) === doorBefore, "and Ben's door on it is not written: it keeps its place along the wall from its start");
+await shot(anna, 'anna-wall-end-dragged');
+await undoOnce(anna, 'wall.ends');
+for (const page of [anna, ben]) {
+  await asBefore(page, layeredId, firstBefore);
+  await asBefore(page, cornerId, cornerBefore);
+}
+pass('her undo takes the drag back: both walls as they were, in both browsers');
+
+await dragEnd(anna, layeredId, 0, [4500, 9500]);
+const handleRefusal = `#pv-side [data-problem="grips:${layeredId}"]`;
+await anna.waitForSelector(handleRefusal);
+const handleWords = await anna.locator(handleRefusal).textContent();
+check(
+  handleWords.length > 0 && handleWords === (await anna.locator('#toast-m').textContent()) && (await recordOn(ben, layeredId)) === firstBefore,
+  "a drag of its start past Ben's door is refused in the server's words, beside the wall's properties, and writes nothing",
+);
+
+const sideIs = (page, want) =>
+  page.waitForFunction(([w, v]) => (window.spare.elements.get(w)?.el.props['wall.flipped'] ?? null) === v, [layeredId, want]);
+const arrow = await boxOf(anna.locator(`${gripsOf(layeredId)} [data-wall-flip] polygon`).first(), 'a flip arrow');
+await anna.mouse.click(arrow.x + arrow.width / 2, arrow.y + arrow.height / 2);
+for (const page of [anna, ben]) await sideIs(page, 'yesno:yes');
+pass("Anna clicks the flip arrows, and the wall flips about its line, in Ben's browser too");
+await anna.waitForFunction(() => window.spare.pending.length === 0);
+await anna.keyboard.press(' ');
+for (const page of [anna, ben]) await sideIs(page, 'yesno:no');
+pass('and Space flips it back');
+await undoOnce(anna, 'wall.flip');
+await sideIs(anna, 'yesno:yes');
+await undoOnce(anna, 'wall.flip');
+for (const page of [anna, ben]) await asBefore(page, layeredId, firstBefore);
+pass('two undos leave it as it was, in both browsers');
+await ben.waitForTimeout(1500);
+for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
+  const mismatched = await page.evaluate(() => window.spare.mismatches);
+  if (mismatched.length) console.log(`      bodies that differ on ${name}'s page: ${JSON.stringify(mismatched).slice(0, 4000)}`);
+  check(mismatched.length === 0, `every body ${name}'s page built through the handles' edits matches the server's`);
+}
+await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
+await ben.waitForFunction((id) => !window.spare.claims.has(id), layeredId);
+pass('Anna lets go of the wall, and Ben sees it free');
+

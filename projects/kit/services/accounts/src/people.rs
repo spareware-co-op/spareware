@@ -12,10 +12,14 @@
 //! office's own server needs people who run it (plan job 22.2); where else someone belongs is the
 //! program's. Nobody takes their own role away, so whoever takes one away is still one, and the
 //! server's own account keeps its role, since it is the author of what the server itself does.
+//! The command reads its author's role itself, in the log's order, so of two administrators taking
+//! each other's role at once only the first does; and it never takes away the last role but the
+//! server's own account's, which nobody signs in as.
 
 use crate::rows::Person;
 use kit_core::Id;
 use kit_ops::Edit;
+use kit_store::key::list;
 use kit_store::{FORMAT, Place, StoreError, Txn, read_row, to_row};
 use kit_sync::{Applied, Context, Outcome};
 use serde::Deserialize;
@@ -85,6 +89,24 @@ async fn put<T: Txn>(
     txn.put(place.key(), to_row(row)?).await
 }
 
+async fn is_admin<T: Txn>(txn: &mut T, person: &Id) -> Result<bool, StoreError> {
+    Ok(txn
+        .get(&Place::Admin(person.clone()).key())
+        .await?
+        .is_some())
+}
+
+/// Whether someone other than `person` is an administrator, not counting the server's own account,
+/// which nobody signs in as.
+async fn another_admin<T: Txn>(txn: &mut T, person: &Id) -> Result<bool, StoreError> {
+    let admins = list::admins();
+    let pairs = txn.scan(&admins).await?;
+    Ok(pairs
+        .iter()
+        .filter_map(|(key, _)| admins.rest(key))
+        .any(|admin| admin != SYSTEM && admin != person.as_str()))
+}
+
 /// Runs one of these commands.
 pub async fn apply<T: Txn>(
     txn: &mut T,
@@ -141,9 +163,22 @@ pub async fn apply<T: Txn>(
                         .to_owned(),
                 ));
             }
+            // Read here, in the log's order, and not only where `permit` looked before the batch:
+            // two administrators taking each other's role at once can't both do it.
+            if !is_admin(txn, &edit.person).await? {
+                return Ok(Err("You're no longer an administrator.".to_owned()));
+            }
             let person = Place::Person(args.person.clone());
             if txn.get(&person.key()).await?.is_none() {
                 return Ok(Err("There's no such person.".to_owned()));
+            }
+            if !args.admin
+                && is_admin(txn, &args.person).await?
+                && !another_admin(txn, &args.person).await?
+            {
+                return Ok(Err(
+                    "The server needs an administrator; make someone else one first.".to_owned(),
+                ));
             }
             let admin = Place::Admin(args.person);
             if args.admin {
