@@ -264,7 +264,7 @@ test('a page module reaches the sections of the modules that import it, at any d
   const real = fs.readFileSync(path.join(here, 'two_browsers.mjs'), 'utf8');
   const imports = realModules();
   const cases = [
-    ['app/tools/project/levels.js', 'app/tools/architecture/wall.js', 'Drawing and deleting'],
+    ['app/tools/project/levels.js', 'app/tools/architecture/wall-draw.js', 'Drawing and deleting'],
     ['app/tools/architecture/room-bounding.js', 'app/tools/architecture/floor.js', 'Floors, from a boundary'],
     ['app/tools/annotate/detail.js', 'app/tools/annotate/slope.js', 'Floors, sloped and with slab edges'],
   ];

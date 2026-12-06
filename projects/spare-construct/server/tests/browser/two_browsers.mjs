@@ -300,7 +300,8 @@ pass('and opens it in the plan as a fixed version');
 await shot(dan, 'dan-consumed');
 
 console.log('\n   Drawing and deleting');
-// Covers: app/tools/architecture/wall.js crates/construct-walls/ crates/construct-api/src/cloud/walls.rs
+// Covers: app/tools/architecture/wall.js app/tools/architecture/wall-draw.js crates/construct-walls/
+//   crates/construct-api/src/cloud/walls.rs
 //   crates/construct-regen/src/walls.rs crates/construct-regen/src/wall_plan.rs
 //   crates/construct-regen/src/wall_index.rs crates/construct-regen/src/wall_measure.rs
 //   crates/construct-regen/src/joins.rs app/tools/architecture/door.js
