@@ -74,12 +74,13 @@ const wtBar = (key) => anna.locator(`#optbar [data-key="${key}"]`);
 await wtTool();
 const wtTab = await anna.evaluate(() => {
   const tab = RB.cfg.contextual.find((t) => t.id === 'tool');
-  return tab && { group: tab.group, label: tab.label, panels: tab.panels.map((p) => p.label), draw: tab.panels.find((p) => p.label === 'Draw')?.items.flatMap((i) => i.stack ?? [i]).map((i) => i.label) };
+  return tab && { group: tab.group, label: tab.label, panels: tab.panels.map((p) => p.label), select: tab.panels.find((p) => p.label === 'Select')?.items.map((i) => i.label), draw: tab.panels.find((p) => p.label === 'Draw')?.items.flatMap((i) => i.stack ?? [i]).map((i) => i.label) };
 });
 check(
   wtTab?.group === 'Modify' && wtTab.label === 'Place Wall' && wtTab.panels[0] === 'Select' && wtTab.panels.includes('Modify') && wtTab.panels.at(-1) === 'Draw' && (await anna.locator('#ribbon [data-rb-body="tool"]:not([hidden])').count()) === 1,
   `taken up, the wall tool shows its tab, Modify | Place Wall: the Modify tab's panels, then Draw (${JSON.stringify(wtTab)})`,
 );
+check(wtTab.select?.join() === 'Modify', `its Select panel holds only Modify, which puts the tool down (${wtTab.select})`);
 check(
   wtTab.draw.join(', ') === 'Line, Rectangle, Inscribed polygon, Circumscribed polygon, Circle, Start-end-radius arc, Centre-ends arc, Tangent end arc',
   `its Draw panel holds the ways the page draws a wall (${wtTab.draw.join(', ')})`,

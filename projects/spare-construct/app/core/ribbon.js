@@ -123,7 +123,10 @@ function toolTab(config) {
   if (!tool) return;
   const own = tool.tab?.() ?? {};
   const named = DTOOLS.architecture.find(([id]) => id === S.tool)?.[1] ?? TOOLNAME[S.tool] ?? S.tool;
-  const modify = (tabOf(config, 'mod')?.panels ?? []).map((panel) => ({ ...panel, items: [...panel.items] }));
+  // The Select panel keeps only Modify, which puts the tool down: what it does to a selection
+  // (Previous and the like) does not apply while a tool places.
+  const kept = (panel) => (panel.label === 'Select' ? panel.items.filter((item) => item.act === 'seltool') : [...panel.items]);
+  const modify = (tabOf(config, 'mod')?.panels ?? []).map((panel) => ({ ...panel, items: kept(panel) }));
   config.contextual.unshift({
     id: 'tool',
     key: `tool:${S.tool}`,
