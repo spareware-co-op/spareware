@@ -323,38 +323,39 @@ async fn a_report_is_opened_with_every_part_and_the_token_goes_only_there() {
 
     assert_eq!(s.reports.open_waiting(&tracker, now()).await.unwrap(), None);
     let kept = s.reports.get(1).await.unwrap().unwrap();
-    let held = stand.lock().unwrap();
-    // The report as kept, and its screenshot as sent, beside the issue.
-    let as_sent: Report = serde_json::from_slice(
-        &STANDARD
-            .decode(&held.files["reports/1/report.json"])
-            .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(as_sent, kept.report);
-    assert_eq!(as_sent.screenshot, None);
-    assert_eq!(
-        STANDARD
-            .decode(&held.files["reports/1/screenshot.png"])
-            .unwrap(),
-        PNG
-    );
-    assert_eq!(held.files.len(), 2);
-    // The issue: its title, its labels, the words as text only, and where its parts are.
-    assert_eq!(held.issues.len(), 1);
-    let issue = &held.issues[0];
-    assert_eq!(issue.title, "Report 1: The door won't take a sill height");
-    assert_eq!(issue.labels, ["report", "problem"]);
-    let words = "```text\n@everyone see [this](https://example.com)\n```";
-    assert!(issue.body.contains(words), "{}", issue.body);
-    assert!(issue.body.ends_with(&format!(
-        "\nAttached beside it:\n\
+    {
+        let held = stand.lock().unwrap();
+        // The report as kept, and its screenshot as sent, beside the issue.
+        let as_sent: Report = serde_json::from_slice(
+            &STANDARD
+                .decode(&held.files["reports/1/report.json"])
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(as_sent, kept.report);
+        assert_eq!(as_sent.screenshot, None);
+        assert_eq!(
+            STANDARD
+                .decode(&held.files["reports/1/screenshot.png"])
+                .unwrap(),
+            PNG
+        );
+        assert_eq!(held.files.len(), 2);
+        // The issue: its title, its labels, the words as text only, and where its parts are.
+        assert_eq!(held.issues.len(), 1);
+        let issue = &held.issues[0];
+        assert_eq!(issue.title, "Report 1: The door won't take a sill height");
+        assert_eq!(issue.labels, ["report", "problem"]);
+        let words = "```text\n@everyone see [this](https://example.com)\n```";
+        assert!(issue.body.contains(words), "{}", issue.body);
+        assert!(issue.body.ends_with(&format!(
+            "\nAttached beside it:\n\
          - The report as sent: <{SITE}/{REPOSITORY}/blob/main/reports/1/report.json>\n\
          - The screenshot: <{SITE}/{REPOSITORY}/blob/main/reports/1/screenshot.png>\n"
-    )));
-    // Every request carried the server's token.
-    assert_eq!(held.tokens, vec![format!("Bearer {TOKEN}"); 3]);
-    drop(held);
+        )));
+        // Every request carried the server's token.
+        assert_eq!(held.tokens, vec![format!("Bearer {TOKEN}"); 3]);
+    }
     // The report names its issue, and waits no more.
     let address = format!("{SITE}/{REPOSITORY}/issues/1");
     assert_eq!(
@@ -364,7 +365,7 @@ async fn a_report_is_opened_with_every_part_and_the_token_goes_only_there() {
             address: address.clone()
         })
     );
-    assert!(s.reports.waiting().await.unwrap().is_empty());
+    assert_eq!(s.reports.waiting().await.unwrap().len(), 0);
     // A second pass opens nothing more.
     assert_eq!(s.reports.open_waiting(&tracker, now()).await.unwrap(), None);
     assert_eq!(stand.lock().unwrap().issues.len(), 1);
@@ -450,7 +451,7 @@ async fn a_tracker_down_or_refusing_keeps_the_report_and_it_is_tried_again() {
         s.reports.open_waiting(&up, t0 + 59_999).await.unwrap(),
         Some(t0 + 60_000)
     );
-    assert!(stand.lock().unwrap().tokens.is_empty());
+    assert_eq!(stand.lock().unwrap().tokens.len(), 0);
 
     // Refusing: kept, and the wait doubles.
     stand.lock().unwrap().refuse = Some(StatusCode::SERVICE_UNAVAILABLE);
@@ -473,7 +474,7 @@ async fn a_tracker_down_or_refusing_keeps_the_report_and_it_is_tried_again() {
         s.reports.open_waiting(&up, t1 + 120_000).await.unwrap(),
         None
     );
-    assert!(s.reports.waiting().await.unwrap().is_empty());
+    assert_eq!(s.reports.waiting().await.unwrap().len(), 0);
     assert_eq!(
         s.reports
             .get(1)
