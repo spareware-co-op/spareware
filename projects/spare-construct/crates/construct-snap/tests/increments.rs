@@ -66,7 +66,12 @@ fn the_length_is_the_coarsest_under_two_millimetres_on_screen() {
 fn the_angle_is_the_coarsest_whose_arc_is_under_two_millimetres_on_screen() {
     let ladders = Increments::default();
     let at = |pixel: i64, distance: i64| {
-        ladders.angle(len(pixel), len(distance)).unwrap().unwrap().units() / Angle::UNITS_PER_DEGREE
+        ladders
+            .angle(len(pixel), len(distance))
+            .unwrap()
+            .unwrap()
+            .units()
+            / Angle::UNITS_PER_DEGREE
     };
     // A pixel of 1 mm: 7.56 mm of arc. At 1 m even 1 degree is 17.5 mm: the finest.
     assert_eq!(at(MM, 1000 * MM), 1);
@@ -131,22 +136,33 @@ fn with_an_increment_off_the_pointer_keeps_its_own_distance_or_direction() {
     let own = (997.0f64 * 997.0 + 30.0 * 30.0).sqrt();
     // Lengths off: its own distance, to the nearest step, at the nearest whole degree (2).
     let lengths_off = Increments::new(vec![], defaults.angles().to_vec()).unwrap();
-    let stepped = lengths_off.step(Some(mm(0, 0)), pointer, len(MM), &[]).unwrap();
+    let stepped = lengths_off
+        .step(Some(mm(0, 0)), pointer, len(MM), &[])
+        .unwrap();
     assert_eq!((stepped.length, stepped.angle), (None, Some(deg(1))));
     let t = 2f64.to_radians();
     let truth = [own * MM as f64 * t.cos(), own * MM as f64 * t.sin()];
     assert!(rounds_to(xy(stepped.point.unwrap()), truth), "{stepped:?}");
     // Angles off: its own direction, at the nearest whole 5 mm (995).
     let angles_off = Increments::new(defaults.lengths().to_vec(), vec![]).unwrap();
-    let stepped = angles_off.step(Some(mm(0, 0)), pointer, len(MM), &[]).unwrap();
+    let stepped = angles_off
+        .step(Some(mm(0, 0)), pointer, len(MM), &[])
+        .unwrap();
     assert_eq!((stepped.length, stepped.angle), (Some(len(5 * MM)), None));
-    let truth = [995.0 * 997.0 / own * MM as f64, 995.0 * 30.0 / own * MM as f64];
+    let truth = [
+        995.0 * 997.0 / own * MM as f64,
+        995.0 * 30.0 / own * MM as f64,
+    ];
     assert!(rounds_to(xy(stepped.point.unwrap()), truth), "{stepped:?}");
     // Along an axis, exactly.
-    let along = angles_off.step(Some(mm(0, 0)), mm(0, -1234), len(MM), &[]).unwrap();
+    let along = angles_off
+        .step(Some(mm(0, 0)), mm(0, -1234), len(MM), &[])
+        .unwrap();
     assert_eq!(along.point, Some(mm(0, -1235)));
     // Within half an increment: nowhere.
-    let near = angles_off.step(Some(mm(0, 0)), st(1, 1), len(MM), &[]).unwrap();
+    let near = angles_off
+        .step(Some(mm(0, 0)), st(1, 1), len(MM), &[])
+        .unwrap();
     assert_eq!(near.point, None);
     // Both off: the pointer itself.
     let off = Increments::new(vec![], vec![]).unwrap();
@@ -273,7 +289,10 @@ fn a_step_chooses_its_increments_by_zoom_and_distance() {
     let near = ladders
         .step(Some(mm(0, 0)), mm(300, 0), len(10 * MM), &[])
         .unwrap();
-    assert_eq!((near.length, near.angle), (Some(len(20 * MM)), Some(deg(5))));
+    assert_eq!(
+        (near.length, near.angle),
+        (Some(len(20 * MM)), Some(deg(5)))
+    );
     assert_eq!(near.point, Some(mm(300, 0)));
     assert_eq!(
         ladders.step(Some(st(LIMIT.steps() + 1, 0)), mm(0, 0), len(MM), &[]),

@@ -340,7 +340,10 @@ fn the_kinds_built_in_are_each_usable_and_none_shares_an_id_keys_or_rank() {
     // No two share an id, keys or a rank (a kind's own name, keys, rank and glyph are checked in
     // its own test file, so adding a kind's file touches no test here).
     assert_eq!(common::first_shared(KINDS.iter().map(|k| k.id)), None);
-    assert_eq!(common::first_shared(KINDS.iter().filter_map(|k| k.keys)), None);
+    assert_eq!(
+        common::first_shared(KINDS.iter().filter_map(|k| k.keys)),
+        None
+    );
     assert_eq!(common::first_shared(KINDS.iter().map(|k| k.rank)), None);
     // Which sees a shared one.
     assert_eq!(common::first_shared(["se", "sm", "se"]), Some("se"));
@@ -409,7 +412,7 @@ fn a_set_of_kinds_refuses_one_that_shares_an_id_keys_or_rank() {
 }
 
 #[test]
-fn a_kind_without_a_usable_id_keys_name_or_glyph_is_refused_in_words() {
+fn a_kind_without_a_usable_id_is_refused_in_words() {
     for (kind, words) in [
         (
             Kind {
@@ -444,6 +447,17 @@ fn a_kind_without_a_usable_id_keys_name_or_glyph_is_refused_in_words() {
             Kind { id: "a_b", ..PROBE },
             "\"a_b\" is not lower case letters, digits and single dashes",
         ),
+    ] {
+        assert_eq!(
+            Kinds::built_in().with(kind).unwrap_err(),
+            SnapError::BadKind(words.to_owned())
+        );
+    }
+}
+
+#[test]
+fn a_kind_without_usable_keys_a_name_or_a_glyph_is_refused_in_words() {
+    for (kind, words) in [
         (
             Kind {
                 keys: Some("so"),

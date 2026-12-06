@@ -157,7 +157,10 @@ fn an_extension_step_past_half_an_increment_from_the_point_found_is_not_taken() 
     // is 300 mm away, two increments round it, and the 400 mm ring crosses the line 264.6 mm
     // either side of the foot, past half an increment: the point found is kept.
     let items = vec![wall(mm(0, 0), mm(1000, 0))];
-    let mut ask = with_from(common::ask(mm(3000, 5), 20 * MM, &["extension"]), mm(3000, 300));
+    let mut ask = with_from(
+        common::ask(mm(3000, 5), 20 * MM, &["extension"]),
+        mm(3000, 300),
+    );
     ask.increment = Some(Length::from_mm(200));
     assert_eq!(
         found(&find(items, &ask)),

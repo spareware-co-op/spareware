@@ -66,9 +66,7 @@ pub mod shapes;
 pub use error::SnapError;
 pub use exact::Exact;
 pub use find::{Ask, Scene, Snap};
-pub use increments::{
-    Increments, PIXELS_PER_INCH, SCREEN_MM, Stepped, direction, incremented,
-};
+pub use increments::{Increments, PIXELS_PER_INCH, SCREEN_MM, Stepped, direction, incremented};
 pub use item::{Item, Link, Of, Track};
 pub use json::{ask_json, find_json, increment_json, kinds_json, scene_json};
 pub use kind::{Class, Found, Kind, Kinds, Look, RESERVED_KEYS, Stroke};

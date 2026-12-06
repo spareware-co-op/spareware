@@ -36,7 +36,10 @@ fn the_kinds_are_listed_with_names_keys_and_glyphs() {
     // In the order of their ranks; the keys kept for other uses listed.
     let ranks: Vec<i64> = list.iter().map(|k| k["rank"].as_i64().unwrap()).collect();
     assert!(ranks.windows(2).all(|w| w[0] < w[1]), "{ranks:?}");
-    assert_eq!(kinds["reserved_keys"], json!(["so", "ss", "s2", "sr", "sg"]));
+    assert_eq!(
+        kinds["reserved_keys"],
+        json!(["so", "ss", "s2", "sr", "sg"])
+    );
     assert_eq!(kinds["increments"]["lengths"][0], json!(5 * MM));
     assert_eq!(kinds["increments"]["angles"][4], json!(90 * 9_000_000));
     assert_eq!(kinds["screen_mm"], json!(2));

@@ -368,8 +368,8 @@ fn increment(read: IncrementJson) -> Result<String, SnapError> {
     )?;
     Ok(json!({
         "point": stepped.point.map(steps),
-        "length": stepped.length.map(|length| length.steps()),
-        "angle": stepped.angle.map(|angle| angle.units()),
+        "length": stepped.length.map(Length::steps),
+        "angle": stepped.angle.map(Angle::units),
     })
     .to_string())
 }

@@ -145,13 +145,11 @@ impl Kinds {
     /// or whose id, keys or rank one of these already has.
     pub fn with(mut self, kind: Kind) -> Result<Self, SnapError> {
         usable(&kind)?;
-        if let Some(other) = self
-            .list
-            .iter()
-            .find(|other| other.id == kind.id
-                    || (kind.keys.is_some() && other.keys == kind.keys)
-                    || other.rank == kind.rank)
-        {
+        if let Some(other) = self.list.iter().find(|other| {
+            other.id == kind.id
+                || (kind.keys.is_some() && other.keys == kind.keys)
+                || other.rank == kind.rank
+        }) {
             return Err(SnapError::BadKind(format!(
                 "{} has the id, keys or rank of {}",
                 kind.id, other.id
@@ -330,7 +328,7 @@ impl<'a> Look<'a> {
         if count <= BigInt::ZERO {
             return point;
         }
-        let Some(ring) = i64::try_from(count * step)
+        let Some(ring) = i64::try_from(count * &step)
             .ok()
             .and_then(|radius| Circle::of(from, radius).ok())
         else {
