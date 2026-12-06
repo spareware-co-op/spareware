@@ -47,12 +47,19 @@ await anna.evaluate((grids) => {
   for (const [grid, name, x] of grids) window.spare.edit('grid.create', { grid, name, x0: `${x} mm`, y0: '8000 mm', x1: `${x} mm`, y1: '12000 mm' });
 }, cwGrids);
 await anna.waitForFunction((grids) => window.spare.pending.length === 0 && grids.every(([grid]) => document.querySelector(`#pv-canvas g.datum[data-datum="${grid}"]`)), cwGrids);
+const cwMark = () =>
+  anna.evaluate(() => {
+    const mark = document.querySelector('#pv-canvas g.snap-mark');
+    return mark ? `${mark.dataset.snap} at ${mark.dataset.at}` : 'no snap mark';
+  });
 const cwFrom = await onPlan(anna, 0, 10000);
 const cwTo = await onPlan(anna, 6000, 10000);
 await anna.mouse.move(cwFrom.x + 3, cwFrom.y + 3);
 await anna.mouse.move(cwFrom.x, cwFrom.y, { steps: 3 });
+const cwMarkFrom = await cwMark();
 await anna.mouse.click(cwFrom.x, cwFrom.y);
 await anna.mouse.move(cwTo.x, cwTo.y, { steps: 5 });
+const cwMarkTo = await cwMark();
 await anna.mouse.click(cwTo.x, cwTo.y);
 const cwOf = (known) => [...window.spare.elements.values()].find((p) => p.el.kind === 'curtain' && !known.includes(p.el.id))?.el.id;
 await ben.waitForFunction(cwOf, cwKnown);
@@ -66,6 +73,9 @@ const cwParts = ([id, what, count]) =>
   document.querySelectorAll(`g.element[data-id="${id}"] polygon.part[data-function${what}]`).length === count;
 const cwGlazed = (id, count) => [id, '="panel.glazed"', count];
 const cwPanels = async () => Number.parseInt((await asAnna(`parameters/${cwId}`)).parameters.find((p) => p.id === 'curtain.panels')?.shown, 10);
+// What the clicks snapped to and the line the server stores, said before the count is read.
+const cwLine = await ben.evaluate((id) => JSON.stringify(window.spare.elements.get(id).el.recipe.args).slice(0, 400), cwId);
+console.log(`      the first click showed ${cwMarkFrom}, the second ${cwMarkTo}; the curtain wall's stored arguments: ${cwLine}`);
 await until(cwPanels, (count) => count === 5, 'the server counts five panels in the curtain wall');
 for (const page of [anna, ben]) await page.waitForFunction(cwParts, cwGlazed(cwId, 5));
 const cwRecord = await ben.evaluate((id) => window.spare.elements.get(id).el, cwId);
