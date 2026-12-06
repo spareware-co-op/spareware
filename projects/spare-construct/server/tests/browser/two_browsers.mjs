@@ -14574,7 +14574,7 @@ await anna.click('#browser [data-act="stackview"]:has(span:text-is("Tool deck pl
 await anna.waitForFunction((view) => window.spare.openView === view && Boolean(document.querySelector('#pv-canvas svg')), wtPlan);
 // The places Anna picks are empty in her plan: no element, grid or mark is under any of them.
 const wtPoints = [
-  [1000, 1000], [4000, 1000], [4000, 3000], [5000, 1000], [8000, 3000], [11000, 2000], [12500, 2000],
+  [1000, 1000], [4000, 1000], [4000, 3000], [5000, 1000], [8000, 3000], [10500, 2000], [11500, 2000],
   [2500, 6000], [4500, 6000], [7000, 6000], [8500, 6000], [1000, 8500], [4000, 8500], [6000, 8500],
   [6000, 9500], [8000, 8500], [9500, 8500], [12000, 5000], [12000, 8000], [11000, 9000], [9500, 7000],
 ];
@@ -14715,7 +14715,7 @@ await wtWay('inscribed');
 await wtBar('wall-sides').fill('5');
 await wtBar('wall-sides').press('Enter');
 await anna.waitForFunction(() => window.spare.wallTool.sides === 5);
-await wtClicks([[11000, 2000], [12500, 2000]]);
+await wtClicks([[10500, 2000], [11500, 2000]]);
 const wtPentagon = await wtNew(wtKnown, 5, 'the pentagon');
 check(wtPentagon.every((w) => w.op === 'wall.layered'), 'an inscribed polygon of five sides is five walls');
 wtKnown = await wtWalls();
