@@ -673,8 +673,8 @@ async fn a_floor_made_after_a_shaft_is_cut_by_it() {
 }
 
 /// A floor moved so far off that a shaft's corners, moved into its frame, pass 64 bits: the shaft
-/// cuts nothing of it and the floor's move stands, since the shaft is not what was written; the
-/// shaft's own edit is refused by name.
+/// cuts nothing of it, and an opening drawn in it is made, since the shaft is not what was
+/// written; the shaft's own edit is refused by name.
 #[tokio::test]
 async fn a_shaft_beyond_a_floor_s_frame_is_refused_only_in_its_own_edit() {
     let stack = a_storey().await;
@@ -686,6 +686,13 @@ async fn a_shaft_beyond_a_floor_s_frame_is_refused_only_in_its_own_edit() {
     let far = json!({ "element": "F-1", "placement": { "q0": [x, 0, z] } });
     stack.edit("element.move", far).await.unwrap();
     assert_eq!(stack.cut_by("F-1").await.cuts.len(), 0);
+    let draw = json!({ "element": "O-1", "host": "F-1", "outline": rect(1000, 1000, 2000, 2000) });
+    stack.edit("opening.draw", draw).await.unwrap();
+    let cuts = stack.cut_by("F-1").await.cuts;
+    assert_eq!(
+        cuts.iter().map(|cut| cut.key.as_str()).collect::<Vec<_>>(),
+        ["O-1"]
+    );
     let smaller = json!({ "element": "S-1", "outline": rect(5000, 1000, 6000, 2000) });
     assert_eq!(
         stack.edit("shaft.outline", smaller).await.unwrap_err(),
