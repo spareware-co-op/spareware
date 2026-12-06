@@ -584,6 +584,7 @@ window.addEventListener('pointerup', letGoOfALine);
 window.addEventListener('pointercancel', letGoOfALine);
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || (!DM.adding && !DM.picks.length)) return;
+  event.preventDefault(); // this Esc ends the picking alone
   DM.adding = null;
   DM.picks = [];
   queueDraw();
@@ -794,6 +795,7 @@ register.hints({ id: 'dimension', order: 20, hint: () => (S.tool === 'dim' || DM
 register.palettes({ id: 'dimension', order: 90, palette: () => (S.tool === 'dim' && canEdit() ? dimToolHtml() : undefined) });
 register.selections({ id: 'dimension', order: 10, selection: (id) => (ownDimension(id) ? dimProperties(ownDimension(id)) : undefined) });
 register.layers({ id: 'dimensions', order: 40, over: (scale) => dimensionsSvg(scale) });
+register.picks({ id: 'dimensions', order: 40, pick: 'g.dim.own', key: 'dim' });
 register.models({ id: 'dimensions', order: 70, forget: () => forgetDimensions() });
 
 // What files loaded before this one use from it, bound once it has loaded.

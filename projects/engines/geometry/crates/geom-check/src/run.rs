@@ -25,9 +25,9 @@
 //! `projects/engines/geometry/architecture/28-testing.md`).
 //!
 //! Cost: the sum of the groups run, each linear in the body's rows except group 3, quadratic in
-//! faces and in shells; it reserves [`crate::MAX_FAULTS`] faults and one scratch buffer of a few
-//! words per row (the larger of three per vertex and one per edge, and two of each), shared by
-//! every check.
+//! faces (save on a body of many plain faces, whose pairs come from a box tree) and in shells; it
+//! reserves [`crate::MAX_FAULTS`] faults and one scratch buffer of a few words per row (the larger
+//! of three per vertex and one per edge, and two of each), shared by every check.
 
 use alloc::vec::Vec;
 

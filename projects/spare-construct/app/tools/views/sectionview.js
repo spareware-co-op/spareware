@@ -95,7 +95,7 @@ function marksSvg(s) {
 /** The server's picture of a section or an elevation, as the lines and hatches and words it holds. */
 const DRAWN_TAGS = new Set(['g', 'path', 'line', 'text']);
 const DRAWN_ATTRS = new Set([
-  'd', 'x1', 'y1', 'x2', 'y2', 'x', 'y', 'fill', 'stroke', 'stroke-width', 'stroke-linecap', 'opacity', 'data-element', 'data-role',
+  'd', 'x1', 'y1', 'x2', 'y2', 'x', 'y', 'fill', 'stroke', 'stroke-width', 'vector-effect', 'stroke-linecap', 'opacity', 'data-element', 'data-role',
   'data-material', 'font-family', 'font-size', 'text-anchor', 'dominant-baseline',
 ]);
 
@@ -167,10 +167,9 @@ function openSection(id) {
   S.tool = 'select';
   S.pend = null;
   S.sel = id;
-  // The demo's own route: the page's ACT.view opens only the level plans.
+  // The demo's own route: the page's ACT.view opens only the level plans. Where the view looks is its
+  // tab's own (core/nav2d.js): zoomed to fit the first time, where it was left when opened again.
   S.view = key;
-  S.zoom = 1;
-  S.zc = null;
   go(`plan:${key}`);
   loadSection();
 }
@@ -315,7 +314,7 @@ document.addEventListener(
 
 /** An entry of the log arrived: the views are read again when a view changed, and an open one is drawn again. */
 function logged(entry) {
-  if (/^view\.|^edit\.(undo|redo)$/.test(entry.cmd)) {
+  if (/^view\.|^edit\.(undo|redo)$|^modify\.delete$/.test(entry.cmd)) {
     loadViews().then(() => {
       queueDraw();
       if (S.sel && lineOf(S.sel)) refreshSide();
@@ -371,5 +370,6 @@ register.layers({
 });
 register.models({ id: 'section-view', order: 50, open: () => queueDraw(), forget: () => { V.open = null; V.last = null; } });
 register.logs({ id: 'section-view', order: 20, entry: (entry) => logged(entry) });
+register.picks({ id: 'section-view', order: 50, pick: 'g.secmark', key: 'section' });
 
 export { lineOf, lined, mm, viewing };
