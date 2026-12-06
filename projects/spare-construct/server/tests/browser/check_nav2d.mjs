@@ -17,7 +17,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const nav = await import(pathToFileURL(resolve(here, '../../../app/core/nav2d.js')).href);
 const {
   FARTHEST, FIT, MOST_BACK, NEAREST, STEP, WHEEL_RUN_MS, doubled, dragFactor, goesOn, middleOf, movedFrom, panBy, placeForBox,
-  placeOnArrival, samePlace, wheelFactor, zoomAbout, zoomWords,
+  placeOnArrival, refit, samePlace, wheelFactor, zoomAbout, zoomWords,
 } = nav;
 
 let passed = 0;
@@ -26,6 +26,7 @@ const check = (label, ok, detail = '') => {
   passed += 1;
 };
 const near = (a, b, within = 1e-6) => Math.abs(a - b) <= within * Math.max(1, Math.abs(a), Math.abs(b));
+const tidyZoom = (zoom) => Number(zoom.toPrecision(12));
 const nearPoint = (a, b, within) => near(a[0], b[0], within) && near(a[1], b[1], within);
 
 // The demo's viewBox of a place over a fit box (demo/index.html, viewBox()), before its rounding.
@@ -60,6 +61,41 @@ const panes = [
   [400, 900],
   [700, 700],
 ];
+
+// --- A view whose fit box changes shows what it showed: the same point, the same magnification ---
+// A section's picture comes after an early turn of the wheel, or an edit makes the drawing bigger: the
+// fit box changes, and every point of the view stays where it was on screen.
+for (const from of fits) {
+  const grown = [from[0] - 3000, from[1] - 1000, from[2] * 1.6, from[3] * 1.25];
+  const moved = [from[0] + 750, from[1] - 420, from[2], from[3]];
+  const shrunk = [from[0] + 100, from[1] + 200, from[2] * 0.5, from[3] * 0.7];
+  for (const to of [grown, moved, shrunk]) {
+    for (const [W, H] of panes) {
+      const middle = [from[0] + from[2] / 2, from[1] + from[3] / 2];
+      for (const start of [{ zoom: 1.4, zc: null }, { zoom: 3.2, zc: [middle[0] + from[2] * 0.21, middle[1] - from[3] * 0.13] }, { zoom: 0.6, zc: [middle[0] - 900, middle[1] + 450] }]) {
+        const after = refit(start, from, to, [W, H]);
+        const was = viewBoxOf(start, from);
+        const now = viewBoxOf(after, to);
+        for (const point of [middle, [from[0], from[1]], [from[0] + from[2] * 0.8, from[1] + from[3] * 0.3]]) {
+          check(
+            `a ${W} by ${H} view at ${start.zoom} whose fit box goes from ${from} to ${to} keeps ${point.map(Math.round)} where it was on screen`,
+            nearPoint(toScreen(point, now, W, H), toScreen(point, was, W, H), 1e-9),
+            `${toScreen(point, now, W, H)} against ${toScreen(point, was, W, H)}`,
+          );
+        }
+      }
+    }
+  }
+  check('a view zoomed to fit stays zoomed to fit, to its new box', samePlace(refit(FIT, from, grown, [800, 600]), FIT), JSON.stringify(refit(FIT, from, grown, [800, 600])));
+  const placeShown = { zoom: 2, zc: [from[0] + 10, from[1] + 20] };
+  const noSize = refit(placeShown, from, grown);
+  check(
+    'with no drawing on screen, a view takes the new box as its shape: its middle stays and it is as near in units',
+    near(noSize.zc[0], from[0] + 10) && near(noSize.zc[1], from[1] + 20) && near(noSize.zoom, tidyZoom((2 * Math.min(grown[2] / from[2], grown[3] / from[3])))),
+    JSON.stringify(noSize),
+  );
+}
+check('a magnification past the nearest is held at the nearest', refit({ zoom: 90, zc: [0, 0] }, [0, 0, 1000, 1000], [0, 0, 4000, 4000], [500, 500]).zoom === NEAREST, '');
 
 // --- Zooming about a point keeps it under the cursor ---
 for (const fit of fits) {

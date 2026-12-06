@@ -121,6 +121,27 @@ function placeForBox(fit, a, b, [W, H]) {
   return settled(tidy(clamp(Math.min(W / (k * w), H / (k * h)))), [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], fit);
 }
 
+/**
+ * The place that shows what `place` showed over the fit box `from`, now that the view's fit box is
+ * `to` (a section's picture came, or an edit changed its size), in a drawing W by H pixels (`size`):
+ * the same point at the middle, in the view's own units, and the same magnification, pixels to a unit.
+ * Zoomed to fit draws k = min(W / width, H / height) pixels to a unit, so zoom z over `from` is
+ * z k_from, and over `to` it is z' k_to: z' = z k_from / k_to, held between FARTHEST and NEAREST. A
+ * place zoomed to fit stays zoomed to fit, to the new box. With no size (the drawing not on screen)
+ * the drawing is taken to have the new box's shape.
+ */
+function refit(place, from, to, [W, H] = []) {
+  if (samePlace(place, FIT)) return FIT;
+  const [w, h] = W > 0 && H > 0 && Number.isFinite(W + H) ? [W, H] : [to[2], to[3]];
+  const scale = (box) => Math.min(w / box[2], h / box[3]);
+  const zoom = tidy(clamp((place.zoom * scale(from)) / scale(to)));
+  if (!Number.isFinite(zoom)) return place;
+  return settled(zoom, middleOf(place, from), to);
+}
+
+/** Whether two fit boxes are the same box. */
+const sameFit = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+
 /** How much a wheel event zooms by: above 1 nearer, below 1 farther, 1 not at all. */
 function wheelFactor({ deltaY, deltaMode, ctrlKey }) {
   const px = deltaY * (deltaMode === 1 ? LINE_PX : deltaMode === 2 ? PAGE_PX : 1);
@@ -183,6 +204,8 @@ const placeNow = () => ({ zoom: S.zoom || 1, zc: S.zc ?? null });
  *  last refresh. */
 const kept = new Map();
 const trails = new Map();
+/** The fit box each view tab's place was last shown over, by its curView() name. */
+const fits = new Map();
 let lastTab = null;
 /** The last move ({ tab, run, at }), which the next may go on from. */
 let lastMove = null;
@@ -308,6 +331,28 @@ function zoomToRegion(to) {
   refresh();
 }
 
+/**
+ * Before a 2D view is drawn: if its fit box is not the one its place was shown over (a section's
+ * picture came, or an edit changed the drawing's size), its place, and each place it can go back to,
+ * is moved onto the new box keeping the point at its middle and the magnification (refit).
+ */
+function keepPlaceOnNewFit() {
+  const view = shown();
+  if (!view) return;
+  const tab = curView();
+  const to = [...view.fit()];
+  const from = fits.get(tab);
+  fits.set(tab, to);
+  if (!from || sameFit(from, to)) return;
+  const rect = view.svg()?.getBoundingClientRect();
+  const size = rect ? [rect.width, rect.height] : [];
+  const place = refit(placeNow(), from, to, size);
+  S.zoom = place.zoom;
+  S.zc = place.zc;
+  kept.set(tab, { zoom: place.zoom, zc: place.zc });
+  if (trails.has(tab)) trails.set(tab, trails.get(tab).map((back) => refit(back, from, to, size)));
+}
+
 /** A tab is shown (each refresh, before it draws): the place it keeps, or fit for one never shown. */
 function arrived() {
   const tab = curView();
@@ -324,7 +369,9 @@ function arrived() {
 /** The view under a host's event, with its drawing, or null when another view or none is shown. */
 function viewOn(host) {
   const view = shown();
-  return view && view.host() === host && view.svg() ? view : null;
+  if (!view || view.host() !== host || !view.svg()) return null;
+  keepPlaceOnNewFit(); // a fit box changed since the last draw: move from what the view shows
+  return view;
 }
 
 /** Whether a pointer event is on the view ZR is choosing a box in: on its host, while it is shown. */
@@ -510,6 +557,7 @@ function takeOverNavigation() {
   ACT.zoom = (button) => {
     const view = shown();
     if (!view) return;
+    keepPlaceOnNewFit();
     const place = placeNow();
     const by = button.dataset.a === 'in' ? STEP : 1 / STEP;
     moveTo(view, button.dataset.a === 'fit' ? FIT : zoomAbout(place, view.fit(), middleOf(place, view.fit()), by));
@@ -536,6 +584,9 @@ function takeOverNavigation() {
   );
 }
 
+// Before the plan pane draws, a view whose fit box changed keeps what it showed (keepPlaceOnNewFit).
+register.layers({ id: 'nav2d-new-fit', order: -100, before: keepPlaceOnNewFit });
+
 // While a box is being chosen for ZR, the status bar says how, before any tool's words.
 register.hints({ id: 'zoom-in-region', order: 0, hint: () => (region ? REGION_WORDS : undefined) });
 
@@ -543,7 +594,9 @@ register.hints({ id: 'zoom-in-region', order: 0, hint: () => (region ? REGION_WO
 const in2d = () => Boolean(shown());
 const onShown = (command) => () => {
   const view = shown();
-  if (view) command(view);
+  if (!view) return;
+  keepPlaceOnNewFit();
+  command(view);
 };
 for (const shortcut of [
   { id: 'zoom-to-fit', label: 'Zoom to fit', keys: ['ZF', 'ZE', 'ZX'], run: onShown((view) => moveTo(view, FIT)) },
@@ -557,5 +610,5 @@ for (const shortcut of [
 
 export {
   FARTHEST, FIT, MOST_BACK, NEAREST, REGION_WORDS, STEP, WHEEL_RUN_MS, doubled, dragFactor, goesOn, middleOf,
-  movedFrom, panBy, placeForBox, placeOnArrival, samePlace, takeOverNavigation, wheelFactor, zoomAbout, zoomWords,
+  movedFrom, panBy, placeForBox, placeOnArrival, refit, samePlace, takeOverNavigation, wheelFactor, zoomAbout, zoomWords,
 };
