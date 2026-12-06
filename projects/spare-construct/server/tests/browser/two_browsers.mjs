@@ -14454,6 +14454,7 @@ check(
   `and the point of the model under her cursor stays under it (${Math.round(nvUnderAt.x)}, ${Math.round(nvUnderAt.y)} mm, then ${nvApart(nvUnderAt, nvStill).toFixed(2)} px from there)`,
 );
 check((await nvSays(anna)) === '140%', `the view bar says how near (${await nvSays(anna)})`);
+await shot(anna, 'anna-nav-plan-wheel');
 await anna.mouse.wheel(0, 100);
 await nvZoomed(anna, 1);
 check(
@@ -14751,6 +14752,7 @@ for (let i = 1; i <= 8; i += 1) {
   await anna.mouse.move(nvCorners[0][0] + (140 * i) / 8, nvCorners[0][1] + (90 * i) / 8);
 }
 check((await anna.locator('.nav2d-box').count()) === 1, 'the box is drawn as it is dragged');
+await shot(anna, 'anna-nav-zoom-region-box');
 await anna.mouse.up();
 await anna.waitForFunction((z) => Math.abs(S.zoom - z) < 1e-6, nvDragged.zoom);
 check(await nvShowsRegion(nvDragged), `the plan is zoomed to the box dragged, whole and at its middle (${Math.round(nvDragged.zoom * 100)}%)`);
@@ -14831,6 +14833,7 @@ check(
   Math.abs(nvSecLeft[2] - nvSecFit[2] / 1.96) <= 0.1 && nvApart(nvSecUnder, await nvUnder(anna, nvSecAt)) <= 1,
   'two notches over the section zoom it two steps nearer, the point of the view under the cursor staying under it',
 );
+await shot(anna, 'anna-nav-section-zoomed');
 // The section's lines, where the server drew a picture (the kernel engine), keep their width on screen
 // at this zoom as at fit: each is drawn non-scaling, its width in pixels.
 const nvSecLines = await anna.evaluate(() =>
@@ -15098,6 +15101,7 @@ await anna.mouse.move(...nvElevAt);
 await anna.mouse.wheel(0, -100);
 await nvZoomed(anna, 1.4);
 check(nvApart(nvElevUnder, await nvUnder(anna, nvElevAt)) <= 1, 'a notch over the elevation zooms it a step nearer about the cursor');
+await shot(anna, 'anna-nav-elevation-zoomed');
 const nvElevGrab = await nvUnder(anna, nvMiddle);
 await anna.mouse.move(...nvMiddle);
 await anna.mouse.down({ button: 'middle' });
