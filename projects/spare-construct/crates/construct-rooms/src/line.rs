@@ -148,7 +148,7 @@ fn line_record(
         kind: kind.kind().to_owned(),
         name: String::new(),
         level: 0,
-        placement: Placement { x: 0, y: 0, z: 0 },
+        placement: Placement::ORIGIN,
         recipe,
         props,
         references: Vec::new(),

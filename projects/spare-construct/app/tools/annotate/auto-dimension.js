@@ -6,7 +6,8 @@ import { WORDS } from '../../core/channel.js';
 import { STEP_WORDS } from '../../core/undo.js';
 import { refreshSide } from '../../core/parameters.js';
 import { canEdit, manage, newId, problem } from '../../core/problems.js';
-import { hint, queueDraw, snap } from '../../core/plan.js';
+import { hint, queueDraw } from '../../core/plan.js';
+import { snapped } from '../../core/snaps.js';
 import { typedPoint } from './detail.js';
 
 // --- Auto dimensions (piece A131) ---
@@ -90,7 +91,7 @@ function autoClick(at, event) {
     say(grids() ? 'Pick a grid line first.' : 'Pick a wall first.');
     return;
   } else {
-    const args = { dimension: newId('DIM'), view: C.openView, what: AD.what, through: typedPoint([snap(at.x), snap(at.y)]) };
+    const args = { dimension: newId('DIM'), view: C.openView, what: AD.what, through: typedPoint(snapped(at)) };
     if (grids()) args.grid = AD.picks[0].id;
     else Object.assign(args, { walls: AD.picks.map((pick) => pick.id), grids: AD.grids });
     if (AD.what === 'openings') Object.assign(args, { openings: AD.openings, meeting: AD.meeting });

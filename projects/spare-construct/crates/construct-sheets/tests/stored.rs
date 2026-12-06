@@ -143,7 +143,7 @@ fn a_record_that_is_not_as_written_is_refused_naming_it() {
     };
     assert!(bad(&|r| r.kind = "view".to_owned()).starts_with("The sheet record S-1 "));
     assert!(bad(&|r| r.level = 1).contains("level"));
-    assert!(bad(&|r| r.placement = Placement { x: 1, y: 0, z: 0 }).contains("placement"));
+    assert!(bad(&|r| r.placement = Placement::from_mm(1, 0, 0)).contains("placement"));
     assert!(
         bad(&|r| r.references.push(Reference {
             doc: None,

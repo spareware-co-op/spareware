@@ -7,7 +7,8 @@ import { WORDS, watchSince } from '../../core/channel.js';
 import { STEP_WORDS, UNDOING } from '../../core/undo.js';
 import { paramsFor, refreshSide } from '../../core/parameters.js';
 import { canEdit, manage, newId, problem } from '../../core/problems.js';
-import { heldClaim, hint, queueDraw, snap } from '../../core/plan.js';
+import { heldClaim, hint, queueDraw } from '../../core/plan.js';
+import { snapped } from '../../core/snaps.js';
 import { readOnlyTable } from './floor.js';
 import { inBox, pointsIdOf, tileOf } from './site-cells.js';
 
@@ -212,7 +213,10 @@ function placePoint(at) {
     say('Open a model in your team’s WIP to add to it.');
     return;
   }
-  SITE.picks.push({ x: snap(at.x), y: snap(at.y), elevation: SITE.elevation });
+  // Where the snaps put the click (core/snaps.js), from the point picked before it.
+  const last = SITE.picks.at(-1);
+  const [x, y] = snapped(at, { from: last ? [last.x, last.y] : null });
+  SITE.picks.push({ x, y, elevation: SITE.elevation });
   $('#hint').innerHTML = hint();
   refreshSide();
   queueDraw();

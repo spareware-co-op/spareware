@@ -296,14 +296,21 @@ impl Units {
     ///
     /// # Errors
     ///
-    /// `TooBig` when it is beyond the kernel's grid.
+    /// As [`Units::placed`].
     pub fn offset(self, host: &Placement, hosted: &Placement) -> Result<P3, GeometryError> {
-        let less = |a: i64, b: i64| a.checked_sub(b).ok_or_else(too_big);
-        self.point([
-            less(hosted.x, host.x)?,
-            less(hosted.y, host.y)?,
-            less(hosted.z, host.z)?,
-        ])
+        self.placed(hosted.less(*host).ok_or_else(too_big)?)
+    }
+
+    /// A placement (construct-model's grid steps, [`STEP`]) as a point of this engine's grid,
+    /// exactly: unchanged on `Q0`.
+    ///
+    /// # Errors
+    ///
+    /// `NotOnTheGrid` when a part is not a whole number of this engine's steps; `TooBig` when it
+    /// is beyond the kernel's grid.
+    pub fn placed(self, at: Placement) -> Result<P3, GeometryError> {
+        let [x, y, z] = at.steps().ok_or_else(too_big)?;
+        P3::new(self.from_q0(x)?, self.from_q0(y)?, self.from_q0(z)?).map_err(|_| too_big())
     }
 
     /// `steps`, at or above zero, in millimetres rounded up: a bound in whole millimetres.
@@ -891,7 +898,7 @@ fn on_grid<'a>(units: Units, hosted: &[HostedAt<'a>]) -> Result<Vec<Hosted<'a>>,
             Ok(Hosted {
                 key: h.key,
                 recipe: h.recipe,
-                at: units.point([h.at.x, h.at.y, h.at.z])?,
+                at: units.placed(h.at)?,
             })
         })
         .collect()
@@ -1795,26 +1802,34 @@ mod tests {
     #[test]
     fn a_hosted_place_a_bound_and_the_band_are_on_the_grid() {
         let q0 = Units::on(GridStep::Q0).unwrap();
-        let wall = Placement {
-            x: 100,
-            y: -55,
-            z: 0,
-        };
-        let door = Placement {
-            x: 1100,
-            y: -150,
-            z: 900,
-        };
+        let wall = Placement::from_mm(100, -55, 0);
+        let door = Placement::from_mm(1100, -150, 900);
         assert_eq!(
             q0.offset(&wall, &door).unwrap(),
             P3::new(6_400_000, -608_000, 5_760_000).unwrap()
         );
-        let far = Placement {
-            x: i64::MIN,
-            y: 0,
-            z: 0,
-        };
+        let far = Placement::from_mm(i64::MIN, 0, 0);
         assert_eq!(q0.offset(&door, &far).unwrap_err().code, "TooBig");
+        // A placement off the millimetre grid is a point exactly; an engine whose steps do not
+        // hold it refuses it.
+        let fine = Placement::from_steps(6_401, -1, 3_200);
+        assert_eq!(q0.placed(fine).unwrap(), P3::new(6_401, -1, 3_200).unwrap());
+        let coarse = Units::of_steps_per_mm(100).unwrap();
+        assert_eq!(
+            coarse.placed(Placement::from_steps(64, 0, 0)).unwrap(),
+            P3::new(1, 0, 0).unwrap()
+        );
+        for part in [[1, 0, 0], [0, 1, 0], [0, 0, 1]] {
+            let [x, y, z] = part;
+            let off = coarse.placed(Placement::from_steps(x, y, z)).unwrap_err();
+            assert_eq!(off.code, "NotOnTheGrid", "{part:?}");
+        }
+        assert_eq!(
+            q0.placed(Placement::from_steps(1 << 41, 0, 0))
+                .unwrap_err()
+                .code,
+            "TooBig"
+        );
         assert_eq!(q0.millimetres_up(0), 0);
         assert_eq!(q0.millimetres_up(6400), 1);
         assert_eq!(q0.millimetres_up(6401), 2);
@@ -1903,7 +1918,7 @@ mod tests {
             "door.single",
             json!({ "width": 900, "thickness": 200, "height": 2100 }),
         );
-        let at = |x: i64, z: i64| Placement { x, y: 0, z };
+        let at = |x: i64, z: i64| Placement::from_mm(x, 0, z);
         let one = |x: i64, z: i64| {
             [HostedAt {
                 key: "D-1",

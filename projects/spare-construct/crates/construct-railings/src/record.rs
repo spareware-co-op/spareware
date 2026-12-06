@@ -135,7 +135,7 @@ pub fn railing_record(
         kind: RAILING_KIND.to_owned(),
         name: name.to_owned(),
         level: 0,
-        placement: Placement { x: 0, y: 0, z: 0 },
+        placement: Placement::ORIGIN,
         recipe: railing_recipe(railing),
         props,
         references: Vec::new(),

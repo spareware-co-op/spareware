@@ -7,7 +7,9 @@ import { WORDS } from '../../core/channel.js';
 import { STEP_WORDS } from '../../core/undo.js';
 import { parametersTable, paramsFor, refreshSide } from '../../core/parameters.js';
 import { canEdit, manage, newId, plural, problem } from '../../core/problems.js';
-import { heldClaim, hint, queueDraw, snap, toModel } from '../../core/plan.js';
+import { heldClaim, hint, queueDraw, toModel } from '../../core/plan.js';
+import { snapped } from '../../core/snaps.js';
+import { typedMm } from '../../core/placement.js';
 import { levelName, modelLevels } from '../project/levels.js';
 import { READ_ONLY, readOnlyTable } from './floor.js';
 
@@ -170,7 +172,7 @@ function clearSketch() {
   SKETCH.at = null;
 }
 
-const mm = (point) => [`${point[0]} mm`, `${point[1]} mm`];
+const mm = (point) => point.map(typedMm);
 
 /** Sends the sketched path: what the server makes of it, or why it refuses, comes back through the log. */
 function makeSketched() {
@@ -227,7 +229,7 @@ function makeAlongEdge(edge) {
  */
 function placeRailing(at, event) {
   if (!canEdit()) return;
-  const point = [snap(at.x), snap(at.y)];
+  const point = snapped(at, { from: SKETCH.points.at(-1), before: SKETCH.points.at(-2) });
   if (!SKETCH.points.length) {
     const hit = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-id]');
     const piece = hit && C.elements.get(hit.dataset.id);
@@ -249,7 +251,7 @@ function placeRailing(at, event) {
 window.addEventListener('pointermove', (event) => {
   if (S.tool !== 'railing' || !SKETCH.points.length || !$('#pv-canvas svg')) return;
   const at = toModel(event);
-  SKETCH.at = [snap(at.x), snap(at.y)];
+  SKETCH.at = snapped(at, { from: SKETCH.points.at(-1), before: SKETCH.points.at(-2) });
   queueDraw();
 });
 // Escape leaves the tool (the demo's own key) and drops the sketch; Enter makes the railing.
@@ -437,7 +439,7 @@ ACT.railingaddpoint = () => {
   // The new point goes on in the direction of the last segment, as far again.
   const points = pathPoints(piece.el);
   const [[px, py], [lx, ly]] = points.slice(-2).map(([x, y]) => [parseFloat(x), parseFloat(y)]);
-  sendPath([...points, [`${lx + (lx - px)} mm`, `${ly + (ly - py)} mm`]]);
+  sendPath([...points, [typedMm(lx + (lx - px)), typedMm(ly + (ly - py))]]);
 };
 ACT.railingdroppoint = (button) => {
   const piece = C.elements.get(S.sel);

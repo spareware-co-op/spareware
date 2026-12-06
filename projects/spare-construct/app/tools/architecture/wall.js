@@ -6,7 +6,9 @@ import { C, api, levelOf, modelUrl, ofOpen, openKey, readInBackground, say } fro
 import { ARC, LAYERED, STEPS_PER_MM, arcOf, around, lineOf, onArc, storedMm } from '../../core/shapes.js';
 import { refreshSide } from '../../core/parameters.js';
 import { canEdit, capital, manage, newId, problem } from '../../core/problems.js';
-import { hint, queueDraw, snap } from '../../core/plan.js';
+import { hint, queueDraw } from '../../core/plan.js';
+import { snapped } from '../../core/snaps.js';
+import { typedMm } from '../../core/placement.js';
 import { modelLevels } from '../project/levels.js';
 
 // --- The wall tool ---
@@ -267,7 +269,7 @@ async function wallTypesNow() {
  * chosen top. What the server makes of it, or its reason for refusing, comes back through the log.
  */
 async function placeWall(at, anyAngle = false) {
-  const point = [snap(at.x), snap(at.y)];
+  const point = snapped(at, S.pend ? { from: C.wallTool.points.at(-1), before: C.wallTool.points.at(-2) } : {});
   // A tool whose first point was let go of (Esc) starts again.
   if (!S.pend) C.wallTool.points = [];
   const [shape, , clicks] = shapeOf();
@@ -282,7 +284,7 @@ async function placeWall(at, anyAngle = false) {
   const [ax, ay] = S.pend;
   S.pend = null;
   $('#hint').innerHTML = hint();
-  const mm = ([x, y]) => [`${x} mm`, `${y} mm`];
+  const mm = (point) => point.map(typedMm);
   const curve = {};
   let start = [ax, ay];
   let end;
@@ -333,7 +335,8 @@ function onWall(wall, at, width) {
     const arc = arcOf(wall);
     if (!arc) return null;
     const { x, y } = wall.el.placement;
-    const on = onArc(arc, snap(at.x) - x, snap(at.y) - y);
+    const [px, py] = snapped(at);
+    const on = onArc(arc, px - x, py - y);
     const middle = (arc.exterior + arc.interior) / 2 / STEPS_PER_MM;
     return {
       exterior: on.right > middle === arc.exterior > arc.interior,
@@ -346,7 +349,8 @@ function onWall(wall, at, width) {
     const line = lineOf(wall);
     if (!line) return null;
     const { x, y } = wall.el.placement;
-    const p = [snap(at.x) - x - line.start[0] / STEPS_PER_MM, snap(at.y) - y - line.start[1] / STEPS_PER_MM];
+    const [px, py] = snapped(at);
+    const p = [px - x - line.start[0] / STEPS_PER_MM, py - y - line.start[1] / STEPS_PER_MM];
     const length = Math.hypot(line.d[0], line.d[1]);
     const alongIt = (p[0] * line.d[0] + p[1] * line.d[1]) / length;
     const right = (p[0] * line.d[1] - p[1] * line.d[0]) / length;
@@ -364,7 +368,8 @@ function onWall(wall, at, width) {
   const middle = along ? box.y + box.d / 2 : box.x + box.w / 2;
   return {
     exterior: along ? at.y < middle : at.x > middle,
-    offset: (along ? snap(at.x) - box.x : snap(at.y) - box.y) - width / 2,
+    // On a whole grid step, as the server stores where it sits along the wall.
+    offset: Math.round(((along ? snapped(at)[0] - box.x : snapped(at)[1] - box.y) - width / 2) * STEPS_PER_MM) / STEPS_PER_MM,
     thickness: along ? box.d : box.w,
     axis: along ? 'x' : 'y',
   };
@@ -380,6 +385,11 @@ function wallRibbon(config) {
 // What this tool plugs into the core with (core/registry.js; note A96-tool-architecture.md).
 register.disciplines({ id: 'architecture', label: 'Architecture', order: 10 });
 register.tools({ id: 'wall', discipline: 'architecture', order: 10, place: (at, event) => placeWall(at, event.shiftKey) });
+// Where the next point is picked from, as placeWall asks, for the snap mark before the click.
+register.snapItems({
+  id: 'wall',
+  from: () => (S.tool === 'wall' && S.pend ? { from: C.wallTool.points.at(-1), before: C.wallTool.points.at(-2) } : undefined),
+});
 register.ribbons({ id: 'wall', order: 1, ribbon: (config) => wallRibbon(config) });
 register.hints({
   id: 'wall',

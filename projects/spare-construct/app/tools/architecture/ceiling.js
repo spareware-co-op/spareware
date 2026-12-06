@@ -8,7 +8,9 @@ import { WORDS } from '../../core/channel.js';
 import { STEP_WORDS } from '../../core/undo.js';
 import { parametersTable, paramsFor, refreshSide, typeCell } from '../../core/parameters.js';
 import { canEdit, capital, manage, newId, plural, problem } from '../../core/problems.js';
-import { heldClaim, hint, queueDraw, snap, toModel } from '../../core/plan.js';
+import { heldClaim, hint, queueDraw, toModel } from '../../core/plan.js';
+import { pointerAt, snapped } from '../../core/snaps.js';
+import { typedMm } from '../../core/placement.js';
 import { levelName, modelLevels } from '../project/levels.js';
 import { colourOf, materialName } from './wall.js';
 import { READ_ONLY, readOnlyTable, ringPath } from './floor.js';
@@ -209,8 +211,7 @@ async function placeInRoom(at) {
   }
   const args = await newCeiling();
   if (!args) return;
-  const point = [snap(at.x), snap(at.y)];
-  args.at = [`${point[0]} mm`, `${point[1]} mm`];
+  args.at = pointerAt(at).map(typedMm);
   manage('ceiling.create', args, 'ceiling-draw');
 }
 
@@ -219,7 +220,7 @@ async function makeCeiling() {
   if (!CEIL.loops.length || CEIL.current.length || !canEdit()) return;
   const args = await newCeiling();
   if (!args) return;
-  const corners = (loop) => loop.map(([x, y]) => ({ at: [`${x} mm`, `${y} mm`] }));
+  const corners = (loop) => loop.map((point) => ({ at: point.map(typedMm) }));
   const [outer, ...holes] = CEIL.loops;
   args.boundary = { outer: corners(outer), holes: holes.map(corners) };
   const sent = { loops: CEIL.loops };
@@ -264,7 +265,7 @@ function closeLoop() {
 
 function sketchClick(event) {
   const at = toModel(event);
-  const point = [snap(at.x), snap(at.y)];
+  const point = snapped(at, { from: CEIL.current.at(-1), before: CEIL.current.at(-2), first: CEIL.current[0] });
   CEIL.sent = null;
   if (CEIL.current.length > 1 && nearOnScreen(CEIL.current[0], at)) {
     closeLoop();
@@ -289,7 +290,7 @@ document.addEventListener(
 window.addEventListener('pointermove', (event) => {
   if (!sketching() || !CEIL.current.length || !$('#pv-canvas svg')) return;
   const at = toModel(event);
-  CEIL.at = [snap(at.x), snap(at.y)];
+  CEIL.at = snapped(at, { from: CEIL.current.at(-1), before: CEIL.current.at(-2), first: CEIL.current[0] });
   queueDraw();
 });
 // Escape leaves the tool (the demo's own key) and drops the sketch; Enter closes the loop being

@@ -30,7 +30,7 @@ pub const Y_KEY: &str = "@placement.y";
 /// The name every placement record carries.
 pub const PLACEMENT_NAME: &str = "Schedule on sheet";
 
-const NO_PLACEMENT: Placement = Placement { x: 0, y: 0, z: 0 };
+const NO_PLACEMENT: Placement = Placement::ORIGIN;
 
 /// The recipe of a placement record: Spare Construct's own operation `schedule-placement`,
 /// version 1, with no arguments. It builds no shape.

@@ -275,7 +275,7 @@ fn a_block_turns_by_quarters_in_whole_millimetres() {
     let b = block("B-1", 1000, 0, 400, 200);
     let turned = moved(&b, &quarter_about([1000, 0]), &NOT_FLIPPED).unwrap();
     assert_eq!(
-        [turned.placement.x, turned.placement.y],
+        turned.placement.whole_mm().unwrap()[..2],
         [800, 0],
         "the box runs from 800 to 1000 along x and 0 to 400 along y"
     );
@@ -303,7 +303,7 @@ fn a_block_turns_by_quarters_in_whole_millimetres() {
 fn an_older_box_wall_moves_and_does_not_turn() {
     let w = old_wall("W-0", 100, 200, 4000);
     let by = moved(&w, &shift(1000, -200), &NOT_FLIPPED).unwrap();
-    assert_eq!([by.placement.x, by.placement.y], [1100, 0]);
+    assert_eq!(by.placement.whole_mm().unwrap()[..2], [1100, 0]);
     assert_eq!(by.recipe, w.recipe);
     let refused = moved(&w, &quarter_about([0, 0]), &NOT_FLIPPED).unwrap_err();
     assert_eq!(

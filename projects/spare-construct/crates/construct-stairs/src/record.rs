@@ -196,7 +196,7 @@ pub fn stair_record(
         kind: STAIR_KIND.to_owned(),
         name: name.to_owned(),
         level: 0,
-        placement: Placement { x: 0, y: 0, z: 0 },
+        placement: Placement::ORIGIN,
         recipe: stair_recipe(stair),
         props,
         references: Vec::new(),

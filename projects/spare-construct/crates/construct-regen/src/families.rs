@@ -336,7 +336,7 @@ pub fn record(document: &Id, family: &StoredFamily) -> Element {
         kind: RECORD_KIND.to_owned(),
         name: family.recipe.name.clone(),
         level: 0,
-        placement: Placement { x: 0, y: 0, z: 0 },
+        placement: Placement::ORIGIN,
         recipe: record_recipe(),
         props,
         references: Vec::new(),
