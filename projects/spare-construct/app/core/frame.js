@@ -3,7 +3,8 @@
 
 import { late } from './late.js';
 import { entries } from './registry.js';
-import { C, LIVE_SCREENS, NOT_YET, WORKS, planName, say } from './state.js';
+import { C, NOT_YET, planName, say } from './state.js';
+import { LIVE_SCREENS, WORKS } from './works.js';
 import { drawBrowser } from './browser.js';
 import { letGo } from './channel.js';
 import { liveRibbon } from './ribbon.js';

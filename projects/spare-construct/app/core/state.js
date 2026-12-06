@@ -5,14 +5,6 @@ import { entries } from './registry.js';
 const SNAP_MM = 50;
 const SEND_EVERY_MS = 40;
 const NOT_YET = 'That isn’t connected to the server yet.';
-// The demo's commands that still mean something here. Anything else would change sample data.
-const WORKS = new Set([
-  'go', 'view', 'vtab', 'vclose', 'vcloseothers', 'browser', 'uipal', 'dockreset', 'pref', 'zoom',
-  'tool', 'dtool', 'seltool', 'deselect', 'closeAll', 'dgclose', 'discmenu', 'account', 'vbmenu',
-  'detailset', 'disc', 'warnlist',
-]);
-// The demo's screens this page draws itself; every other one says NOT_YET (frame.js, core/ribbon.js).
-const LIVE_SCREENS = ['plan', '3d'];
 
 const C = {
   me: null,
@@ -181,6 +173,6 @@ function readInBackground(path, mark, key, keep) {
 }
 
 export {
-  C, LIVE_SCREENS, NOT_YET, SEND_EVERY_MS, SNAP_MM, WORKS, api, fileUrl, initials, levelIdOf, levelOf, modelUrl,
+  C, NOT_YET, SEND_EVERY_MS, SNAP_MM, api, fileUrl, initials, levelIdOf, levelOf, modelUrl,
   named, ofOpen, openKey, planName, post, readInBackground, say, spent,
 };

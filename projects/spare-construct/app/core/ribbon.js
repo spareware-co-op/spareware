@@ -7,18 +7,20 @@
 // Manage dialogs, the quick access bar, the File menu, a selection's Modify tab) and every tool adds
 // its own buttons where they belong (register.ribbons: under 1000 before the core's last entries and
 // its contextual tabs, 1000 and over after them). A panel or a tab that nothing filled is not shown.
-// `window.spare.ribbonUnbacked()` lists any entry the page does not run (core/ribbon-check.js), and
-// the two-browser test asks it in its section "The ribbon holds only real commands", so a mock-up
-// entry cannot come back unseen.
+// `window.spare.ribbonUnbacked()` lists any entry the page does not run (core/ribbon-check.js) and
+// `window.spare.ribbonEntries()` every entry shown, greyed out or not; the two-browser test asks both
+// in its section "The ribbon holds only real commands", so a mock-up entry, or one greyed out in every
+// state, cannot come back unseen.
 //
 // The demo's globals it reads are the frame's own: S, DISC, VIEWS, OPEN, FLOORV, FRAMEV, DTOOLS,
 // TOOLNAME, DT_, viewName, curView, WSF (Workshop's page), RB (the ribbon) and ACT.
 
 import { late } from './late.js';
 import { entries } from './registry.js';
-import { C, LIVE_SCREENS } from './state.js';
+import { C } from './state.js';
 import { stepWords } from './undo.js';
-import { pageRuns, unbacked } from './ribbon-check.js';
+import { pageRuns, shownEntries, unbacked } from './ribbon-check.js';
+import { LIVE_SCREENS } from './works.js';
 
 // The ribbon's places: each tab, and the panels the core fills or a tool looks for by name. A tool
 // that brings a panel of its own puts it where it belongs (the Datum panel after Build, the Text
@@ -223,12 +225,15 @@ C.ribbonUnbacked = () =>
   unbacked(
     RB.cfg,
     pageRuns({
-      commands: Object.keys(ACT).filter((name) => name.startsWith('stack') && typeof ACT[name] === 'function'),
-      tools: entries('tools').map((tool) => `${tool.discipline}:${tool.id}`),
+      commands: Object.fromEntries(Object.keys(ACT).filter((name) => name.startsWith('stack')).map((name) => [name, ACT[name]])),
+      tools: Object.fromEntries(entries('tools').map((tool) => [`${tool.discipline}:${tool.id}`, tool.place ?? tool.press])),
       plans: [...FLOORV],
       screens: [...LIVE_SCREENS],
       open: [...OPEN],
     }),
   );
+
+/** Every entry of the ribbon now shown, as `{ name, disabled }` (core/ribbon-check.js, shownEntries). */
+C.ribbonEntries = () => shownEntries(RB.cfg);
 
 export { liveRibbon };

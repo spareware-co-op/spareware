@@ -270,17 +270,17 @@ function letGoOfAnEnd() {
   queueDraw();
 }
 
-// In the plan, before the elements' own handlers: the grid tool's points, and a pick of a grid or a plane.
+/** A press in the plan while the grid tool is in use (its `press`, register.tools): a point of a grid. */
+function gridPress(event) {
+  if (!canEdit()) say('Open a model in your team’s WIP to add to it.');
+  else placeGrid(toModel(event));
+}
+
+// In the plan, before the elements' own handlers: a pick of a grid or a plane.
 document.addEventListener(
   'pointerdown',
   (event) => {
     if (event.button !== 0 || S.screen !== 'plan' || !event.target.closest?.('#pv-canvas svg')) return;
-    if (S.tool === 'grid') {
-      event.stopPropagation();
-      if (!canEdit()) say('Open a model in your team’s WIP to add to it.');
-      else placeGrid(toModel(event));
-      return;
-    }
     const hit = S.tool === 'select' && !late.DM.adding && event.target.closest('g.datum.own');
     if (!hit) return;
     event.stopPropagation();
@@ -373,7 +373,7 @@ function datumRibbon(config) {
 }
 
 // What this tool plugs into the core with (core/registry.js; note A96-tool-architecture.md).
-register.tools({ id: 'grid', discipline: 'architecture', order: 50 });
+register.tools({ id: 'grid', discipline: 'architecture', order: 50, press: gridPress });
 register.ribbons({ id: 'datum', order: 1010, ribbon: (config) => datumRibbon(config) });
 register.hints({ id: 'grid', order: 10, hint: () => (S.tool === 'grid' ? gridHint() : undefined) });
 register.selections({ id: 'datum', order: 20, selection: (id) => (ownDatum(id) ? datumProperties(ownDatum(id)) : undefined) });

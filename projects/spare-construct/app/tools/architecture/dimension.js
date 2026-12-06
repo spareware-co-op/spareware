@@ -555,13 +555,13 @@ function letGoOfALine() {
   queueDraw();
 }
 
-// In the plan, before the elements' own handlers: the dimension tool's picks, a reference being added,
-// and a pick of a dimension.
+// In the plan, before the elements' own handlers: a reference being added to the selected dimension,
+// and a pick of a dimension. The dimension tool's own picks are its `press` (register.tools, below).
 document.addEventListener(
   'pointerdown',
   (event) => {
     if (event.button !== 0 || S.screen !== 'plan' || !event.target.closest?.('#pv-canvas svg')) return;
-    if (S.tool === 'dim' || (DM.adding && S.tool === 'select')) {
+    if (DM.adding && S.tool === 'select') {
       event.stopPropagation();
       dimClick(event);
       return;
@@ -787,7 +787,7 @@ function dimButtons(config) {
 }
 
 // What this tool plugs into the core with (core/registry.js; note A96-tool-architecture.md).
-register.tools({ id: 'dim', discipline: 'architecture', order: 60 });
+register.tools({ id: 'dim', discipline: 'architecture', order: 60, press: (event) => dimClick(event) });
 register.ribbons({ id: 'dimension-tool', order: 5, ribbon: (config) => dimButtons(config) });
 register.ribbons({ id: 'dimension', order: 1020, ribbon: (config) => dimRibbon(config) });
 register.hints({ id: 'dimension', order: 20, hint: () => (S.tool === 'dim' || DM.adding ? dimHint() : undefined) });
