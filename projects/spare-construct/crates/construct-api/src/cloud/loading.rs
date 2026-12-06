@@ -32,9 +32,10 @@
 //! those checks (naming the type), a family already in the document (load) or not in it
 //! (reload, remove), a reload whose recipe is another family, the same version or another kind,
 //! or one that would break a placed copy (a type the new version no longer has, a value it no
-//! longer takes, or a copy that would no longer cut its wall cleanly, each naming the copy), a
-//! swap to a family of another kind, a generated type whose mark the family already has, and a
-//! remove of a family still placed (naming its copies). Nothing is written by a refused command.
+//! longer takes, voids its host does not cut yet, or a copy that would no longer cut its wall
+//! cleanly, each naming the copy), a swap to a family of another kind or with voids the copy's
+//! host does not cut yet (the families module's `voids_cut`), a generated type whose mark the
+//! family already has, and a remove of a family still placed (naming its copies). Nothing is written by a refused command.
 //! Another person working on a copy it would write turns it back in their words.
 //!
 //! The generic commands are not a back door ([`generic_rules`]): a family's record is not made,
@@ -46,7 +47,9 @@
 //! a clock or a random number.
 
 use crate::cloud::elements::write_record;
-use crate::cloud::families::{FamilyView, category_of, kind_of, names_of, type_in, view_of};
+use crate::cloud::families::{
+    FamilyView, category_of, kind_of, names_of, type_in, view_of, voids_cut,
+};
 use crate::cloud::hosting::{self, Which, fit, length};
 use crate::cloud::tool::Tool;
 use construct_categories::CategoryTable;
@@ -619,6 +622,12 @@ async fn reload<T: Txn>(
         if let Some(why) = held(txn, project, context, edit, &record.id).await? {
             return Ok(Err(why));
         }
+        if let Err(why) = voids_cut(&new.recipe) {
+            return Ok(Err(format!(
+                "{} cannot take the new version: {why}",
+                record.name
+            )));
+        }
         if new.recipe.named_type(&instance.ty).is_none() {
             return Ok(Err(format!(
                 "{} no longer has type {}, which {} is: keep that type in the new version, or \
@@ -729,6 +738,12 @@ async fn swap<T: Txn>(
             return Ok(Err(format!(
                 "{} is a {}: it is swapped only for another {} family, and {} is a {to_kind} one.",
                 record.name, record.kind, record.kind, target.recipe.name
+            )));
+        }
+        if let Err(why) = voids_cut(&target.recipe) {
+            return Ok(Err(format!(
+                "{} cannot be swapped to {}: {why}",
+                record.name, target.recipe.name
             )));
         }
         if instance.family == target.content && instance.ty == key {

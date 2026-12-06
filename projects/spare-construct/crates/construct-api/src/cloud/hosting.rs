@@ -40,7 +40,7 @@ use construct_regen::levels;
 use construct_regen::parameters::{self as records, At, CATEGORY_KEY};
 use kit_core::Id;
 use kit_ops::{Change, Claim, Edit};
-use kit_store::{Place, StoreError, Txn, read_row, to_row};
+use kit_store::{Place, Reader, StoreError, Txn, read_row, to_row};
 use kit_sync::{Applied, Context, Outcome, claims};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -156,8 +156,8 @@ pub(crate) fn length(what: &str, typed: &str) -> Result<Length, String> {
 }
 
 /// The edition a document records.
-async fn edition_of<T: Txn>(
-    txn: &mut T,
+pub(crate) async fn edition_of<R: Reader>(
+    reader: &mut R,
     project: &Id,
     document: &Id,
 ) -> Result<Option<Edition>, StoreError> {
@@ -165,7 +165,7 @@ async fn edition_of<T: Txn>(
         project: project.clone(),
         model: document.clone(),
     };
-    let model: Option<Model> = read_row(txn, &place.key()).await?;
+    let model: Option<Model> = read_row(reader, &place.key()).await?;
     Ok(model.map(|model| model.edition))
 }
 
@@ -265,6 +265,53 @@ pub(crate) async fn floor_for<T: Txn>(
     }))
 }
 
+/// The host `host` of an element at a point and its face named `face`: in this document, built,
+/// and the face one of its own. Whether it is a kind of host an element is put at a point on, and
+/// the face the one its element sits on, is asked when the element is seated
+/// ([`hosting::seat`], construct-regen's `hosting::point`), in that kind's words. The inner error
+/// is the refusal, in words.
+pub(crate) async fn point_for<T: Txn>(
+    txn: &mut T,
+    project: &Id,
+    document: &Id,
+    host: &Id,
+    face: &str,
+) -> Result<Result<Host, String>, StoreError> {
+    let Some((_, record)) = records::read_element(txn, project, document, host).await? else {
+        return Ok(Err(format!(
+            "There is no element {host} in this model to hold it."
+        )));
+    };
+    let recipe = match levels::recipe_at(txn, project, document, &record, At::Now).await? {
+        Ok(recipe) => recipe,
+        Err(e) => {
+            return Ok(Err(format!(
+                "{} can't be built: {}",
+                record.name, e.message
+            )));
+        }
+    };
+    let Some(edition) = edition_of(txn, project, document).await? else {
+        return Ok(Err("That model is not in this project.".to_owned()));
+    };
+    let names = match construct_regen::face_names(&edition, &recipe) {
+        Ok(names) => names,
+        Err(e) => return Ok(Err(format!("{}: {}", record.name, e.message))),
+    };
+    let Some(face) = names.into_iter().find(|n| n.name == face) else {
+        return Ok(Err(format!(
+            "{} has no face {face}: what stood on it has lost its place.",
+            record.name
+        )));
+    };
+    Ok(Ok(Host {
+        record,
+        recipe,
+        face,
+        edition,
+    }))
+}
+
 /// Whether `record` is a floor: its recipe is a floor's.
 pub(crate) fn is_floor(record: &Element) -> bool {
     construct_regen::floor_plan::is_floor(&record.recipe)
@@ -354,6 +401,16 @@ pub(crate) async fn fit<T: Txn>(
         Err(why) => return Ok(Err(why)),
     };
     placed.push((element.id.to_string(), recipe, at));
+    // A shaft through a floor or a ceiling cuts it too, though nothing hosts it there: what is
+    // hosted on it is fitted against the shaft as the floor's builder fits it. (Boxed, so the
+    // futures of the commands that fit stay small.)
+    if is_floor(&host.record) {
+        let view = crate::cloud::openings::floor_view(txn, project, document, &host.record);
+        let through = Box::pin(view).await?;
+        for guest in through.shafts {
+            placed.push((guest.key, guest.recipe, guest.placement));
+        }
+    }
     let list: Vec<Hosted<'_>> = placed
         .iter()
         .map(|(key, recipe, at)| Hosted {
@@ -362,7 +419,13 @@ pub(crate) async fn fit<T: Txn>(
             at: *at,
         })
         .collect();
-    if let Err(e) = kernel::fits(&host.edition, &host.recipe, &list) {
+    // A kind of host a family is put at a point on says what checks a move on it
+    // (construct-regen's `hosting::point`); any other is asked of its builder's rules.
+    let fits = match hosting::point_host(&host.recipe) {
+        Some(kind) => kind.fits(&host.edition, &host.recipe, &list),
+        None => kernel::fits(&host.edition, &host.recipe, &list),
+    };
+    if let Err(e) = fits {
         return Ok(Err(e.message));
     }
     Ok(hosting::in_model(host.record.placement, at).map_err(|e| e.message))
@@ -496,6 +559,24 @@ fn whole_face(element: &Element) -> Option<String> {
     })
 }
 
+/// Whether `element`, hosted by `hosting`, moves along its host's face, and the offset up it that
+/// it holds, if any: only what is hosted on a face moves along it, and anything else is refused in
+/// words naming what moves it.
+fn moves_along(element: &Element, hosting: &Hosting) -> Result<Option<Length>, String> {
+    match hosting {
+        Hosting::OnFace { up, .. } => Ok(Some(*up)),
+        Hosting::ByPosition { .. } => Ok(None),
+        Hosting::InPlan { .. } => Err(format!(
+            "{} is drawn in its floor's plan: change its outline to move it.",
+            element.name
+        )),
+        Hosting::AtPoint { .. } => Err(format!(
+            "{} stands at a point on its host: move it with modify.move.",
+            element.name
+        )),
+    }
+}
+
 /// `hosted.move`: a hosted element's offsets, so it moves along its host. An older record, hosted
 /// by its position, gets its offsets here and moves with its host from then on.
 async fn move_along<T: Txn>(
@@ -531,6 +612,10 @@ async fn move_along<T: Txn>(
         }
         Err(why) => return Ok(Err(why)),
     };
+    let up_held = match moves_along(&before, &hosting) {
+        Ok(up) => up,
+        Err(why) => return Ok(Err(why)),
+    };
     let along = match length("The offset along its host", &along) {
         Ok(length) => length,
         Err(why) => return Ok(Err(why)),
@@ -553,20 +638,14 @@ async fn move_along<T: Txn>(
         Ok(host) => host,
         Err(why) => return Ok(Err(why)),
     };
-    let up = match (&args.up, &hosting) {
+    let up = match (&args.up, up_held) {
         (Some(typed), _) => length("The offset up its host", typed),
-        (None, Hosting::OnFace { up, .. }) => Ok(*up),
-        (None, Hosting::InPlan { .. }) => Err(format!(
-            "{} is drawn in its floor's plan: change its outline to move it.",
-            before.name
-        )),
-        (None, Hosting::ByPosition { .. }) => {
-            match frame_at(txn, project, document, &host, &before, &hosting).await? {
-                Ok((_, at)) => Length::checked_from_mm(at.z)
-                    .ok_or_else(|| format!("{} is too far from its host.", before.name)),
-                Err(why) => Err(why),
-            }
-        }
+        (None, Some(up)) => Ok(up),
+        (None, None) => match frame_at(txn, project, document, &host, &before, &hosting).await? {
+            Ok((_, at)) => Length::checked_from_mm(at.z)
+                .ok_or_else(|| format!("{} is too far from its host.", before.name)),
+            Err(why) => Err(why),
+        },
     };
     let up = match up {
         Ok(up) => up,

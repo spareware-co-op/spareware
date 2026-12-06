@@ -1663,6 +1663,124 @@ async fn an_opening_and_a_shaft_cut_a_floors_quantities_and_the_page_is_told() {
     }
 }
 
+/// A family at a point on a floor (piece A146): the floor's page shows its area, volume and mass
+/// net of the family's void, a 100 mm square waste through the 200 mm floor taking 0.01 m2 and
+/// 0.002 m3, and its filled recipe lists the void as its builder cuts it. Putting a family at a
+/// point is the next piece's command, so the family and its copy are written as it will write them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_family_at_a_point_takes_its_void_from_its_floors_quantities() {
+    use construct_families::{Key, Recipe as FamilyRecipe, Source, StoredFamily};
+    use construct_model::element::{Element, Placement};
+    use construct_regen::families;
+    use construct_regen::parameters::{self as records, At};
+    use kit_store::{Txn, to_row};
+
+    let stack = seeded().await;
+    let s = &stack.service;
+    let (anna, project, model) = (i("anna"), i("example-1"), i("arch-model"));
+    s.edit(&anna, &project, &model, "floor.defaults", json!({}))
+        .await
+        .unwrap();
+    let floor = json!({ "element": "F-900", "type": "floor-concrete-200", "level": "1",
+                        "boundary": l_floor(60_000) });
+    s.edit(&anna, &project, &model, "floor.create", floor)
+        .await
+        .unwrap();
+    let whole = quantities(s, &project, &model, "F-900").await;
+
+    let put = |record: Element| {
+        let store = stack.store.clone();
+        let (project, model) = (project.clone(), model.clone());
+        async move {
+            let bytes = to_row(&record).unwrap();
+            let hash = kit_ops::sha256_hex(&bytes);
+            let mut txn = store.begin().await.unwrap();
+            let place = kit_store::Place::Record {
+                project: project.clone(),
+                hash: i(&hash),
+            };
+            txn.put(place.key(), bytes).await.unwrap();
+            let pointer = kit_store::Place::Piece {
+                project,
+                document: model,
+                piece: record.id.clone(),
+            };
+            txn.put(pointer.key(), to_row(&hash.as_str()).unwrap())
+                .await
+                .unwrap();
+            txn.commit().await.unwrap();
+        }
+    };
+    let text = include_str!("../../crates/construct-families/recipes/floor-waste.json");
+    let waste = StoredFamily::new(FamilyRecipe::from_json(text).unwrap(), Source::Text);
+    put(families::record(&model, &waste)).await;
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    let (_, floor) = records::read_element(&mut snapshot, &project, &model, &i("F-900"))
+        .await
+        .unwrap()
+        .unwrap();
+    let filled = records::recipe_at(&mut snapshot, &project, &model, &floor, At::Now)
+        .await
+        .unwrap()
+        .unwrap();
+    let place = construct_model::keys::Place::Model {
+        project: project.clone(),
+        model: model.clone(),
+    };
+    let row: construct_model::rows::Model = kit_store::read_row(&mut snapshot, &place.key())
+        .await
+        .unwrap()
+        .unwrap();
+    let top = construct_regen::face_names(&row.edition, &filled)
+        .unwrap()
+        .into_iter()
+        .find(|n| n.role == "top")
+        .unwrap();
+    let mut family = Element {
+        id: i("P-900"),
+        document: model.clone(),
+        kind: "family".to_owned(),
+        name: "P-900".to_owned(),
+        level: 0,
+        placement: Placement { x: 0, y: 0, z: 0 },
+        recipe: families::of_family(
+            &families::recipe(&waste.content, &Key::parse("w100").unwrap()),
+            &waste,
+        ),
+        props: BTreeMap::new(),
+        references: Vec::new(),
+    };
+    // In the floor's own frame, in its lower arm, clear of its hole.
+    let x = Length::checked_from_mm(66_000 - floor.placement.x).unwrap();
+    let y = Length::checked_from_mm(2000 - floor.placement.y).unwrap();
+    construct_regen::hosting::write_at_point(&mut family, &i("F-900"), &top, x, y);
+    put(family).await;
+
+    let net = quantities(s, &project, &model, "F-900").await;
+    assert_eq!(whole["floor.area"].1.as_deref(), Some("44.00 m²"));
+    assert_eq!(net["floor.area"].1.as_deref(), Some("43.99 m²"));
+    let volume = |mm3: i64| {
+        construct_params::Value::Volume(construct_params::Volume::from_mm3(mm3)).stored()
+    };
+    assert_eq!(
+        whole["floor.volume"].0.as_deref(),
+        Some(volume(8_800_000_000).as_str())
+    );
+    assert_eq!(
+        net["floor.volume"].0.as_deref(),
+        Some(volume(8_798_000_000).as_str())
+    );
+    assert_ne!(net["floor.mass"], whole["floor.mass"]);
+    assert_eq!(net["floor.perimeter"], whole["floor.perimeter"]);
+    let filled = s
+        .filled(&anna, &project, &model, &i("F-900"))
+        .await
+        .unwrap();
+    let cut_by = serde_json::to_value(filled.cut_by.unwrap()).unwrap();
+    assert_eq!(cut_by["recesses"].as_array().unwrap().len(), 1);
+    assert_eq!(cut_by["recesses"][0]["key"], "P-900");
+}
+
 /// Through the server's commands on the stand-in: a floor sloped by `floor.slope` shows its
 /// lowest and highest points and its sloped top area (exact where its arrow is whole, as 3 in 4),
 /// built as the box between them; its slope cleared, the rows are gone; a floor given slab edges

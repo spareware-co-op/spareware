@@ -132,6 +132,8 @@ mod seated;
 mod stacked;
 mod stair;
 
+pub use floor::SHAPED_FLOOR_CUT;
+pub use floor::recess::{Recess, Taken};
 pub use opening::Hosted;
 
 use crate::arc::{self, ArcWall};
@@ -935,7 +937,7 @@ pub fn fits_with(
         (units, units.band_over(std::iter::empty()))
     };
     if crate::floor_plan::is_floor(host) {
-        return floor::fits(host, &on_grid(units, hosted)?, units);
+        return floor::fits(host, &on_grid(units, hosted)?, units, families);
     }
     if arc::is_arc(host) {
         return arc_wall::fits(
@@ -966,6 +968,49 @@ pub fn fits_with(
     }
     let shape = Extrusion::of(host)?;
     opening::plan(host, &shape, &on_grid(units, hosted)?, units, band).map(|_| ())
+}
+
+/// The voids of the placed families among `hosted` as they cut the floor or the ceiling `host`
+/// (its filled recipe), on the kernel's grid ([`STEP`]) and in the order the builder cuts them,
+/// asked without the engine (piece A146's review): what a new opening or shaft in it is fitted
+/// against, and what its quantities are net of ([`taken`]). None for a host of another kind.
+///
+/// # Errors
+///
+/// The builder's refusals of the voids, as [`fits`] gives them for a floor.
+pub fn recesses(host: &Recipe, hosted: &[HostedAt<'_>]) -> Result<Vec<Recess>, GeometryError> {
+    recesses_with(host, hosted, &*families::baked())
+}
+
+/// As [`recesses`], a placed family's recipe found in `families`.
+///
+/// # Errors
+///
+/// As [`recesses`].
+pub fn recesses_with(
+    host: &Recipe,
+    hosted: &[HostedAt<'_>],
+    families: &dyn FamilySource,
+) -> Result<Vec<Recess>, GeometryError> {
+    if !crate::floor_plan::is_floor(host) {
+        return Ok(Vec::new());
+    }
+    let units = Units::on(STEP)?;
+    floor::recesses(host, &on_grid(units, hosted)?, units, families)
+}
+
+/// What `recesses` take from the floor or the ceiling `host` (its filled recipe): from each of its
+/// layers, each downturn slab edge they cut and the area of the face it is measured on, exactly
+/// and rounded once (`floor::recess`).
+///
+/// # Errors
+///
+/// [`FloorPlan::of`](crate::floor_plan::FloorPlan::of)'s refusals; `TooBig` for a sum beyond
+/// the quantities' range.
+pub fn taken(host: &Recipe, recesses: &[Recess]) -> Result<Taken, GeometryError> {
+    let plan = crate::floor_plan::FloorPlan::of(host)?;
+    let ceiling = host.op == crate::floor_plan::CEILING_OP;
+    floor::recess::taken(&plan, ceiling, recesses, Units::on(STEP)?)
 }
 
 /// A curved wall's layers cut round its openings ([`arc_cells`]), in the building grid's steps.

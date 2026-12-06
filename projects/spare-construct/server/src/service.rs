@@ -918,13 +918,15 @@ impl<K: Kv, F: FileStore> Service<K, F> {
                     .map_err(Refusal::Bad)?,
             ),
         };
-        let cuts = if construct_regen::floor_plan::is_floor(&record.recipe) {
-            cloud::openings::floor_cuts(&mut snapshot, project, model, &record).await?
+        // A floor's or a ceiling's quantities are net of its openings and shafts, and of the
+        // voids of the families on it.
+        let (cuts, recesses) = if construct_regen::floor_plan::is_floor(&record.recipe) {
+            cloud::openings::floor_takes(&mut snapshot, project, model, &record).await?
         } else {
-            Vec::new()
+            (Vec::new(), Vec::new())
         };
         let mut view = context
-            .view_cut(&record, ty.as_ref(), &cuts)
+            .view_recessed(&record, ty.as_ref(), &cuts, &recesses)
             .map_err(Refusal::Bad)?;
         // A wall's length, area and volume, openings taken out and joints made, and each layer's
         // volume, worked out of the document as it stands and never stored.

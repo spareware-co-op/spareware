@@ -102,7 +102,7 @@ pub use layers::{FloorLayer, Function, Layers, MOST_TOTAL};
 pub use measure::{
     AREA, EdgeQuantity, HIGHEST, LOWEST, LayerQuantity, MASS, PERIMETER, Quantities,
     ShapeQuantities, THICKNESS, TOP_AREA, VOLUME, area, layer_read_only, perimeter, quantities,
-    read_only, shape_layer_quantities, shape_quantities, shape_read_only,
+    quantities_less, read_only, shape_layer_quantities, shape_quantities, shape_read_only,
 };
 pub use shape::{EdgePiece, EdgeProfile, Rise, Shape, SlabEdge, SlopeArrow, TopArea};
 pub use square::Depths;

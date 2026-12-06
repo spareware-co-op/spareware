@@ -255,7 +255,8 @@
       },
       "known_faults": [
         "a floor's holes, notches and layers are not in its shape on the stand-in's edition",
-        "a sloped floor and slab edges are the box around them, straying by its whole diagonal"
+        "a sloped floor and slab edges are the box around them, straying by its whole diagonal",
+        "a floor or a ceiling shows no hole or recess where a family on it cuts, on the stand-in's edition"
       ],
       "replaced_by": "construct_regen::kernel::Kernel's floor builder, as the stand-in's own row says, once the browser's build can link the engine"
     },
@@ -285,9 +286,26 @@
       "known_faults": [
         "a corner not on a whole millimetre is drawn at the nearest one, its display's deviation 1",
         "slab edges under a sloped floor are refused, not built",
-        "an opening or a shaft that would cut a sloped floor or one with slab edges is refused by name (ShapedFloorCut), not cut"
+        "an opening or a shaft that would cut a sloped floor or one with slab edges is refused by name (ShapedFloorCut), not cut",
+        "a placed family on a sloped floor is refused by name (ShapedFloorCut), not cut",
+        "a family's void that would cut a thickened slab edge (whose inner face slopes) is refused by name (ShapedFloorCut), not cut; a downturn is cut, as the row of a family's voids says"
       ],
       "replaced_by": "the kernel's own exact extrusion, loft and union behind the same trait"
+    },
+    {
+      "program": "spare-construct",
+      "place": "construct-regen's kernel::floor, a placed family's voids cut from a floor's or a ceiling's layers and slab edges (piece A146)",
+      "operation": "floor with placed families (Kernel::build_hosting: each void an upright prism, an Engine::extrude of its outline; the prisms that meet one another first one cutter by Engine::unite; then each cutter by Engine::subtract from each layer and each downturn slab edge it reaches)",
+      "answered_by": "the engine behind the Engine trait: on the server's kernel setting the kernel's prism and its own exact boolean for flat-faced solids; the builder fits each void first without the engine (construct-openings' fit_in_floor, one void at a time with the floor's openings and shafts) and writes the names of the faces a cut leaves from the recipe, only where some of a face is left (kernel::floor::meet, exact in whole numbers), not read from the body",
+      "pinned_by": {
+        "file": "projects/spare-construct/server/tests/kernel.rs",
+        "test": "voids_that_meet_are_cut_as_one"
+      },
+      "known_faults": [
+        "a corner not on a whole millimetre is drawn at the nearest one, its display's deviation 1",
+        "a void that would cut a sloped or shape-edited floor, or a thickened slab edge, is refused by name (ShapedFloorCut), not cut"
+      ],
+      "replaced_by": "the kernel's own exact boolean behind the same trait, its result's names read from its history (chapters 20.3 and 24.4)"
     },
     {
       "program": "spare-construct",
@@ -302,6 +320,7 @@
         "a corner not on a whole millimetre is drawn at the nearest one, its display's deviation 1",
         "each triangle is its own piece of every following layer, so a floor of many triangles is many unions",
         "an opening or a shaft that would cut a shape-edited floor is refused by name (ShapedFloorCut), not cut",
+        "a placed family on a shape-edited floor, or whose voids would cut one, is refused by name (ShapedFloorCut), not cut",
         "a shape-edited floor with slab edges is refused, not built"
       ],
       "replaced_by": "the kernel's own exact extrusion, loft and union behind the same trait"

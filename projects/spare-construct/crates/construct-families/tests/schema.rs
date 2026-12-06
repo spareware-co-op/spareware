@@ -83,6 +83,7 @@ fn strings() -> Vec<Value> {
         "wall",
         "unhosted",
         "floor",
+        "ceiling",
         "face",
         "extrude",
         "subtract",
@@ -183,7 +184,7 @@ fn mutants(value: &Value, under: Option<&str>) -> Vec<Value> {
                 out.push(copy);
             }
             for name in [
-                "extra", "Key", "when", "default", "formula", "opening", "fixed",
+                "extra", "Key", "when", "default", "formula", "opening", "fixed", "holes", "voids",
             ] {
                 if !map.contains_key(name) {
                     let mut copy = value.clone();
@@ -278,11 +279,11 @@ fn schema_and_reader_agree_on_every_mutant_of_every_shape() {
     assert!(refused > 1000, "only {refused} mutants were refused");
 }
 
-/// The three other hosting forms, each mutated in its hosting member.
+/// The four other hosting forms, each mutated in its hosting member.
 #[test]
 fn schema_and_reader_agree_on_every_hosting() {
     let validator = validator();
-    for host in ["unhosted", "floor", "face"] {
+    for host in ["unhosted", "floor", "ceiling", "face"] {
         let mut base = every_shape();
         base["hosting"] = json!({ "host": host });
         assert!(validator.is_valid(&base), "{host}");
@@ -363,6 +364,34 @@ fn schema_and_reader_agree_on_cases_written_out() {
         false,
     );
     case(&|v| v["type_table"] = Value::Null, false);
+    // Voids are optional, and never an empty list: a recipe with none has no such member.
+    case(
+        &|v| {
+            v.as_object_mut().unwrap().remove("voids");
+        },
+        true,
+    );
+    case(&|v| v["voids"] = json!([]), false);
+    case(&|v| v["voids"] = Value::Null, false);
+    case(&|v| v["voids"] = json!({}), false);
+    case(
+        &|v| {
+            let first = v["voids"][0].clone();
+            v["voids"].as_array_mut().unwrap().push(first);
+        },
+        true,
+    );
+    case(&|v| v["voids"][0]["holes"] = json!([]), false);
+    case(&|v| v["voids"][0]["start"] = json!(""), false);
+    case(&|v| v["voids"][0]["profile"] = json!([]), true);
+    case(
+        &|v| {
+            v["voids"][0].as_object_mut().unwrap().remove("end");
+        },
+        false,
+    );
+    case(&|v| v["hosting"] = json!({"host": "ceiling"}), true);
+    case(&|v| v["hosting"] = json!({"host": "roof"}), false);
     case(
         &|v| v["type_table"]["rows"][0]["values"][0] = json!(""),
         false,

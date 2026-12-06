@@ -12,6 +12,10 @@
 //!   millimetres the stand-in's recipes take, or, for a layered wall (`wall.layered`), a shaft, a
 //!   room (`room`) and a stair (`stair`), as a construct-params stored length, exactly. A wall whose top is tied to the level above so
 //!   follows that level when it moves, and its record never changes.
+//! - A placed family at a point on a floor or a ceiling (construct-regen's `Hosting::AtPoint`)
+//!   stands where its host does: its level and its height are its host's, read as the host's own
+//!   are, never from a tie of its own, so its solids and the cut they make in its host move
+//!   together when the host's level or offset changes ([`placed`]).
 //! - The levels a shape reads are [`levels_read`]: its base level, and its top level when its
 //!   recipe reads it. The regenerator lists them in its `reads` table, so a change to one of them
 //!   builds the element again.
@@ -24,6 +28,7 @@
 //! stand-in's whole-millimetre recipe number, as [`crate::parameters`] does for a parameter; it
 //! changes with the kernel's recipes (job 1.1), and nothing else here knows the stand-in's units.
 
+use crate::hosting::{self, Hosting};
 use crate::parameters::{At, read_at, read_document};
 use crate::wall_plan;
 use construct_levels::{
@@ -162,12 +167,14 @@ async fn tied<R: Reader>(
     )
 }
 
-/// Where an element stands, `at` that state ([`Placed`]).
+/// Where an element stands, `at` that state ([`Placed`]): by its own ties, or, for a family at a
+/// point on a floor or a ceiling, by its host's (the module header).
 ///
 /// # Errors
 /// A [`StoreError`] when the store fails; the inner error is a build failure, which is model
 /// state like any other: `BadLevel` for a tie that is not as written or a height that does not
-/// fit, `MissingLevel` for a tie to a level the model does not have.
+/// fit, `MissingLevel` for a tie to a level the model does not have, `HostMissing` for a family
+/// whose host is not in the model, `BadHost` for one whose host is itself at a point.
 pub async fn placed<R: Reader>(
     reader: &mut R,
     project: &Id,
@@ -175,6 +182,11 @@ pub async fn placed<R: Reader>(
     element: &Element,
     at: At,
 ) -> Result<Result<Placed, GeometryError>, StoreError> {
+    if let Ok(Some(Hosting::AtPoint { host, .. })) = hosting::read(element) {
+        // Boxed: every read of an element's recipe waits on this, and the host's record held
+        // across the wait would make each of those futures larger.
+        return Box::pin(placed_on(reader, project, document, &host, at)).await;
+    }
     let bad = |e: LevelError| failure("BadLevel", e.to_string());
     let base = match base_of(element) {
         Ok(base) => base,
@@ -213,6 +225,45 @@ pub async fn placed<R: Reader>(
         };
     }
     Ok(Ok(placed))
+}
+
+/// Where a family at a point on `host` stands, `at` that state: where its host does ([`placed`]).
+async fn placed_on<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    document: &Id,
+    host: &Id,
+    at: At,
+) -> Result<Result<Placed, GeometryError>, StoreError> {
+    let mut record = None;
+    for kind in hosting::point::kinds() {
+        record = read_at(reader, project, document, kind, host, at).await?;
+        if record.is_some() {
+            break;
+        }
+    }
+    let Some(record) = record else {
+        return Ok(Err(failure(
+            "HostMissing",
+            format!("its host {host} is not in this model"),
+        )));
+    };
+    // The host stands by its own ties: one that is itself at a point on something is refused, so
+    // this asks no further.
+    if matches!(hosting::read(&record), Ok(Some(Hosting::AtPoint { .. }))) {
+        return Ok(Err(failure(
+            "BadHost",
+            format!("its host {host} is itself at a point on a host"),
+        )));
+    }
+    Ok(placed(reader, project, document, &record, at)
+        .await?
+        .map(|stands| Placed {
+            level: stands.level,
+            elevation: stands.elevation,
+            base: stands.base,
+            ..Placed::default()
+        }))
 }
 
 /// The layers of the type a ceiling names, `at` that state: `None` when it names no type, or the
