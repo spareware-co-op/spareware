@@ -1864,3 +1864,46 @@ async fn replaying_the_log_from_empty_gives_the_same_bytes() {
         .unwrap();
     assert_eq!(after, entries);
 }
+
+/// `modify.delete` deletes a spot by `spot.delete`, which `element.delete` refuses, as one
+/// step: one undo brings each record back as it was.
+#[tokio::test]
+async fn a_spot_is_deleted_with_a_selection_by_its_own_command() {
+    let stack = Stack::new().await;
+    stack.edit("roof.defaults", json!({})).await.unwrap();
+    let roof = json!({ "element": "R-1", "type": CONCRETE, "level": "L-1",
+        "footprint": rectangle(8000, 6000), "form": "mono", "pitch": "3:4" });
+    stack.edit("roof.create", roof).await.unwrap();
+    stack
+        .edit(
+            "spot.create",
+            elevation("SE-1", "V-1", "R-1", "4 m", "2 m", None),
+        )
+        .await
+        .unwrap();
+    let all = ["SE-1"];
+    let mut records = Vec::new();
+    for id in all {
+        records.push(stack.record(id).await);
+    }
+    stack
+        .edit("modify.delete", json!({ "elements": all }))
+        .await
+        .unwrap();
+    for id in all {
+        assert!(!is_in(&stack, id).await, "{id}");
+    }
+    stack.edit("edit.undo", json!({})).await.unwrap();
+    for (id, record) in all.iter().zip(&records) {
+        assert_eq!(&stack.record(id).await, record, "{id}");
+    }
+}
+
+/// Whether `id` is in the model.
+async fn is_in(stack: &Stack, id: &str) -> bool {
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    construct_regen::parameters::read_element(&mut snapshot, &i("p"), &i(DOCUMENT), &i(id))
+        .await
+        .unwrap()
+        .is_some()
+}

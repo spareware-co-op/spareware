@@ -62,7 +62,7 @@ use crate::cloud::hosting::HostingTool;
 use crate::cloud::hosting::{self, Host, Which, fit, length};
 use crate::cloud::levels;
 use crate::cloud::loading;
-use crate::cloud::tool::Tool;
+use crate::cloud::tool::{Deletion, Tool};
 use construct_categories::{CategoryId, CategoryTable, DOORS, GENERIC_MODELS, WINDOWS};
 use construct_families::{ContentId, Hosting as FamilyHosting, Key, Recipe as FamilyRecipe};
 use construct_levels::Tie;
@@ -145,6 +145,11 @@ impl Tool for FamilyTool {
         edit: &Edit,
     ) -> Result<Result<(), String>, StoreError> {
         generic_rules(txn, project, edit).await
+    }
+
+    // A placed family is deleted with family.delete, which its guard names.
+    fn deletion(record: &Element) -> Option<Deletion> {
+        families::is_instance(&record.recipe).then(|| Deletion::by(DELETE, "element", record))
     }
 }
 

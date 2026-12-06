@@ -11,7 +11,9 @@
 //! the release suite's parts by their measured seconds ([`SUITE_TIMES`]), and
 //! [`Selection::report`] writes the decision for the job's log.
 //! [`Scope::build_reached`] says whether a change reaches what one crate's tests and benchmarks
-//! build, for `kernel-bench.yml`'s count gates. `kernel-quality test-scope` is the command line.
+//! build, for `kernel-bench.yml`'s count gates; [`Scope::without_unlisted_outsiders`] first drops
+//! the changed files in no crate that the caller does not count (a Construct document).
+//! `kernel-quality test-scope` is the command line.
 //! [`wasm_dev_matrix`] shares the development crates' test units ([`wasm_dev_units`]) out among
 //! the parts of `kernel-dev.yml`'s `wasm` job by their measured seconds ([`WASM_DEV_TIMES`]), and
 //! [`wasm_dev_parts`] reads a written matrix back; `kernel-quality wasm-dev-parts` prints it.
@@ -351,6 +353,24 @@ impl Scope {
                 })
             }
         }
+    }
+
+    /// `files` but those in no crate that `listed` does not name (both as `git diff` writes them).
+    /// A file in no crate "may change any build", so a caller that counts only some such files (the
+    /// ones that can change a count, not a Construct document) names them in `listed`; every file in
+    /// a crate, or in a folder the workspace excludes, stays for the decision to place. The order
+    /// of `files` is kept.
+    #[must_use]
+    pub fn without_unlisted_outsiders(&self, files: &[String], listed: &[String]) -> Vec<String> {
+        let listed: BTreeSet<String> = listed.iter().map(|f| normal(f)).collect();
+        files
+            .iter()
+            .filter(|f| {
+                let f = normal(f);
+                listed.contains(&f) || !matches!(self.place(&f), Place::Outside)
+            })
+            .cloned()
+            .collect()
     }
 
     /// Whether a change reaches what `krate`'s test binaries and benchmarks build (the crates they
