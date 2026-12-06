@@ -2,8 +2,8 @@
 //! its wall type and laid out round its location line on its side, built again when its type's
 //! layers change, a top tied to a level filled as a stored length, and a door hosted on it placed
 //! flush with its side and moving with it, its record unwritten. The records go in as they are,
-//! through a command of this file's own that only stores them: the commands that make walls and
-//! wall types are the server's (construct-api).
+//! through commands of this file's own that only store and delete them: the commands that make
+//! walls and wall types are the server's (construct-api).
 //!
 //! The builder is the stand-in on its own edition, except that a host built with what is hosted
 //! on it lists each hosted element's key and place in its body, so a test reads where a door sat.
@@ -82,8 +82,8 @@ impl Geometry for Cutter {
     }
 }
 
-/// The only commands here: `put` stores a record as it is (`{"record": ...}`), and `model`
-/// makes the document on the stand-in's edition.
+/// The only commands here: `put` stores a record as it is (`{"record": ...}`), `delete` takes
+/// an element away (`{"id": ...}`), and `model` makes the document on the stand-in's edition.
 struct Puts;
 
 impl Commands<Memory> for Puts {
@@ -119,6 +119,24 @@ impl Commands<Memory> for Puts {
             };
             txn.put(place.key(), to_row(&model)?).await?;
             return Ok(Ok(Applied::default()));
+        }
+        if edit.cmd == "delete" {
+            let piece = i(edit.args["id"].as_str().unwrap());
+            let pointer = kit_store::Place::Piece {
+                project: i(PROJECT),
+                document: edit.target.clone(),
+                piece: piece.clone(),
+            };
+            let before: Option<String> = read_row(txn, &pointer.key()).await?;
+            txn.delete(pointer.key()).await?;
+            return Ok(Ok(Applied {
+                changes: vec![Change {
+                    piece,
+                    before: before.map(|h| i(&h)),
+                    after: None,
+                }],
+                ..Applied::default()
+            }));
         }
         let record: Element = serde_json::from_value(edit.args["record"].clone()).unwrap();
         let bytes = to_row(&record)?;
@@ -199,6 +217,27 @@ impl Stack {
 
     async fn put(&self, record: &Element) {
         self.run("put", json!({ "record": record })).await;
+    }
+
+    async fn delete(&self, id: &str) {
+        self.run("delete", json!({ "id": id })).await;
+    }
+
+    /// An element's `reads` row once the log is built, if it has one.
+    async fn reads(&self, id: &str) -> Option<Reads> {
+        self.regen.catch_up(&i(PROJECT)).await.unwrap();
+        let place = Place::Reads {
+            project: i(PROJECT),
+            document: i(DOCUMENT),
+            element: i(id),
+        };
+        let mut snapshot = self.store.snapshot().await.unwrap();
+        read_row(&mut snapshot, &place.key()).await.unwrap()
+    }
+
+    /// What an element's `reads` row lists as hosted on it.
+    async fn hosted_read(&self, id: &str) -> Vec<String> {
+        self.reads(id).await.map(|r| r.hosted).unwrap_or_default()
     }
 
     async fn built(&self, id: &str) -> BuiltElement {
@@ -292,6 +331,40 @@ impl Stack {
             })
             .unwrap_or_default()
     }
+}
+
+/// A door 900 mm wide hosted on the exterior face of the partition wall `host`, 1 m along it.
+fn door_on(context: &Context, id: &str, host: &Element) -> Element {
+    let ty = wall_type(context, PARTITION);
+    let filled = walls::filled(&host.recipe, context, host, Some(&ty)).unwrap();
+    let face = construct_regen::stand_in::names(&filled)
+        .unwrap()
+        .into_iter()
+        .find(|n| n.role == "exterior")
+        .unwrap();
+    let mut door = Element {
+        id: i(id),
+        document: i(DOCUMENT),
+        kind: "door".to_owned(),
+        name: id.to_owned(),
+        level: 0,
+        placement: Placement::ORIGIN,
+        recipe: Recipe::construct(
+            "door.single",
+            serde_json::from_value(json!({ "width": 900, "thickness": 100, "height": 2100 }))
+                .unwrap(),
+        ),
+        props: BTreeMap::new(),
+        references: Vec::new(),
+    };
+    hosting::write(
+        &mut door,
+        &host.id,
+        &face,
+        Length::from_mm(1000),
+        Length::from_mm(0),
+    );
+    door
 }
 
 /// A document's parameters with the two wall instance parameters bound to walls.
@@ -800,4 +873,60 @@ async fn walls_drawn_to_meet_are_joined_and_a_change_to_one_rebuilds_the_other()
         stack.joins("W-3").await,
     ];
     assert_eq!(after, before, "a rebuild from empty gives the same joints");
+}
+
+/// Through the log: a door moved from one wall to another is taken off the first wall's list of
+/// what it hosts and put on the second's, and the first is built again with no door in it.
+#[tokio::test]
+async fn a_door_moved_to_another_wall_is_listed_on_that_wall_alone() {
+    let stack = Stack::new().await;
+    let context = context();
+    stack
+        .put(&parameters::table_record(&i(DOCUMENT), &table()).unwrap())
+        .await;
+    stack
+        .put(&wall_type(&context, PARTITION).to_record(&i(DOCUMENT)))
+        .await;
+    let first = wall("W-1", PARTITION, [0, 0], [4000, 0]);
+    let second = wall("W-2", PARTITION, [0, 3000], [4000, 3000]);
+    stack.put(&first).await;
+    stack.put(&second).await;
+    stack.put(&door_on(&context, "D-1", &first)).await;
+    assert_eq!(stack.hosted_read("W-1").await, ["D-1"]);
+    assert_eq!(stack.hosted_read("W-2").await, Vec::<String>::new());
+    stack.put(&door_on(&context, "D-1", &second)).await;
+    assert_eq!(stack.hosted_read("W-1").await, Vec::<String>::new());
+    assert_eq!(stack.hosted_read("W-2").await, ["D-1"]);
+    assert_eq!(stack.cuts("W-1").await, Vec::new());
+    assert_eq!(stack.cuts("W-2").await.len(), 1);
+}
+
+/// Through the log: a wall deleted with a door on it keeps the door on its list of what it hosts,
+/// so it is cut again when the wall comes back; a wall deleted with nothing on it leaves no row.
+#[tokio::test]
+async fn a_deleted_wall_keeps_its_door_listed() {
+    let stack = Stack::new().await;
+    let context = context();
+    stack
+        .put(&parameters::table_record(&i(DOCUMENT), &table()).unwrap())
+        .await;
+    stack
+        .put(&wall_type(&context, PARTITION).to_record(&i(DOCUMENT)))
+        .await;
+    let first = wall("W-1", PARTITION, [0, 0], [4000, 0]);
+    stack.put(&first).await;
+    stack
+        .put(&wall("W-2", PARTITION, [0, 3000], [4000, 3000]))
+        .await;
+    stack.put(&door_on(&context, "D-1", &first)).await;
+    assert!(stack.reads("W-2").await.is_some());
+    stack.delete("W-1").await;
+    stack.delete("W-2").await;
+    assert_eq!(stack.hosted_read("W-1").await, ["D-1"]);
+    assert!(stack.reads("W-2").await.is_none());
+    stack.put(&first).await;
+    assert_eq!(
+        stack.cuts("W-1").await,
+        [("D-1".to_owned(), [1000, -58, 0])]
+    );
 }

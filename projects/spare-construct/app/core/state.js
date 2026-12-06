@@ -104,6 +104,9 @@ const planName = () =>
 /** The ID of the level a record stands on: its tie, or the level its old integer names (construct-levels' FORMAT.md). */
 const levelIdOf = (record) =>
   record.props?.['@level'] ?? (record.level > 0 ? String(record.level) : record.level < 0 ? `m${-record.level}` : null);
+/** Whether the open plan holds a record: one on its level, or one of a kind every plan holds (register.elements, `everyPlan`). */
+const inThisPlan = (record) =>
+  levelIdOf(record) === levelOf() || entries('elements').some((kind) => kind.everyPlan && kind.owns(record));
 const say = (text) => toast(esc(text));
 const initials = (name) => name.slice(0, 2).toUpperCase();
 
@@ -172,6 +175,6 @@ function readInBackground(path, mark, key, keep) {
 }
 
 export {
-  C, NOT_YET, SEND_EVERY_MS, api, fileUrl, initials, levelIdOf, levelOf, modelUrl,
+  C, NOT_YET, SEND_EVERY_MS, api, fileUrl, inThisPlan, initials, levelIdOf, levelOf, modelUrl,
   named, ofOpen, openKey, planName, post, readInBackground, say, spent,
 };

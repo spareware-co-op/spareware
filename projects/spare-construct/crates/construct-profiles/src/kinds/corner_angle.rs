@@ -20,6 +20,10 @@ impl Kind for CornerAngle {
         "corner-angle"
     }
 
+    fn name(&self) -> &'static str {
+        "Corner angle"
+    }
+
     fn fields(&self) -> &'static [Field] {
         FIELDS
     }

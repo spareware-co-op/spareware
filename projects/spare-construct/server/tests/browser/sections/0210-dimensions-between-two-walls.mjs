@@ -228,11 +228,20 @@ for (let i = 1; i <= 10; i += 1) {
   await anna.mouse.move(lineX + ((liftX - lineX) * i) / 10, lineY + ((liftY - lineY) * i) / 10);
   await anna.waitForTimeout(16);
 }
+// Where the snaps put the line as she lets go: the snap her page marks there, if one is in reach.
+await anna.waitForTimeout(50);
+const dimSnap = await anna.evaluate(() => document.querySelector('#pv-canvas g.snap-mark')?.dataset.at ?? null);
 await anna.mouse.up();
 await anna.waitForFunction(([at, was]) => document.querySelector(at)?.dataset.line !== was, [dimLines, dimAt]);
 const dimMoved = await anna.locator(dimLines).getAttribute('data-line');
 await ben.waitForFunction(([at, now]) => document.querySelector(at)?.dataset.line === now, [dimLines, dimMoved]);
-check(Math.abs(Number(dimMoved) - 8150) < 50, `the line is where Anna let go, near 8150 (${dimMoved})`);
+const dimSnapY = dimSnap === null ? null : Number(dimSnap.split(' ')[1]);
+check(
+  dimSnapY === null ? Math.abs(Number(dimMoved) - 8150) < 50 : Math.round(Number(dimMoved) * 6400) === Math.round(dimSnapY * 6400),
+  dimSnapY === null
+    ? `the line is where Anna let go, near 8150 (${dimMoved})`
+    : `the line is where Anna let go, on the snap her page marked there (${dimSnap}): ${dimMoved}`,
+);
 check((await dimValue(ben)) === dimFirst, "Anna drags the dimension's line, and Ben's browser draws it there, its value unchanged");
 const dimStored = (await dimListing())[0].layout.y;
 check(dimStored === `length:q0:${Math.round(Number(dimMoved) * 6400)}`, `and the server stores the line there (${dimStored})`);

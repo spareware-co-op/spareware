@@ -106,6 +106,24 @@ html:not([data-stack="signin"]) #stack-signin { display: none; }
 .stack-manage .note.bad { margin-top: 6px; }
 .stack-manage .fill-swatch { width: 104px; padding: 4px 8px 4px 0; }
 .stack-manage .fill-swatch svg { display: block; width: 96px; height: auto; background: var(--page); border: 1px solid var(--hairline); }
+/* A profile's outline in the Profiles dialog: its material filled, a hollow clear. */
+.stack-manage .profile-drawing { flex: none; width: 56px; height: 56px; background: var(--page); border: 1px solid var(--hairline); }
+.stack-manage .profile-drawing svg { display: block; width: 100%; height: 100%; }
+.stack-manage .profile-drawing path { fill: var(--sink); fill-rule: evenodd; stroke: var(--ink-2); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+/* A person's own outline, drawn on a sheet in the Profiles dialog: the sheet's grid and axes, the outline closed, a handle on each corner. The sheet's frame is an outline, not a border, so a point on it is where the pointer is. */
+.stack-manage .profile-outline { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; margin-top: 6px; }
+.stack-manage .profile-sheet-box { flex: none; width: 240px; }
+.stack-manage .profile-sheet { display: block; width: 240px; height: 240px; background: var(--page); outline: 1px solid var(--hairline); cursor: crosshair; touch-action: none; user-select: none; }
+.stack-manage .profile-sheet.off { cursor: default; }
+.stack-manage .profile-sheet .sheet-grid { fill: none; stroke: var(--hairline); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.stack-manage .profile-sheet .sheet-axes { fill: none; stroke: var(--ink-3); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.stack-manage .profile-sheet .sheet-outline { fill: var(--sink); fill-opacity: .6; stroke: var(--ink-2); stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
+.stack-manage .profile-sheet .sheet-corner { fill: var(--page); stroke: var(--ink); stroke-width: 1.5px; vector-effect: non-scaling-stroke; cursor: move; }
+.stack-manage .profile-sheet.off .sheet-corner { cursor: default; }
+.stack-manage .profile-sheet .sheet-corner.sel { fill: var(--app-strong); stroke: var(--app-strong); }
+.stack-manage .profile-sheet .sheet-number { fill: var(--ink-2); pointer-events: none; }
+.stack-manage .profile-corners { flex: 1; min-width: 240px; }
+.stack-manage .profile-corners tr.sel td { background: var(--app-tint); }
 
 /* An opening or a shaft: the rectangle or outline it cuts, a quiet tint over what it cuts so it can be picked; the rectangle being drawn. */
 .dw .void { fill: var(--sink); fill-opacity: .35; stroke: var(--ink-2); stroke-width: 1px; stroke-dasharray: 6 3; vector-effect: non-scaling-stroke; }
@@ -131,6 +149,20 @@ html:not([data-stack="signin"]) #stack-signin { display: none; }
 .dw .room-tag text { pointer-events: none; fill: var(--ink-2); }
 .dw .room-tag .room-name { font-weight: 650; fill: var(--ink); }
 .dw .room-tag .room-state { fill: var(--danger); }
+
+/* A site (job 14.16): each tile's ground edge and contours as the server filled them, under
+   everything, picked by its ground, so what stands on it is drawn over it and picked first; a
+   major contour thicker and labelled with its elevation; selected, its cell's points with theirs. */
+.dw .site-hit { fill: transparent; stroke: transparent; stroke-width: 10px; vector-effect: non-scaling-stroke; pointer-events: all; cursor: pointer; }
+.dw .site-outline { fill: none; stroke: var(--ink-2); stroke-width: 1.5px; vector-effect: non-scaling-stroke; pointer-events: none; }
+.dw .site-outline.sel { stroke: var(--app-strong); stroke-width: 2px; }
+.dw .site-contour { fill: none; stroke: var(--ink-3); stroke-width: .6px; vector-effect: non-scaling-stroke; pointer-events: none; }
+.dw .site-contour.major { stroke: var(--ink-2); stroke-width: 1.2px; }
+.dw .site-contour-label, .dw .site-point-elevation, .dw .site-words, .dw .site-pick-elevation { pointer-events: none; fill: var(--ink-2); }
+.dw .site-words { fill: var(--danger); }
+.dw .site-point { fill: var(--page); stroke: var(--ink-2); stroke-width: 1px; vector-effect: non-scaling-stroke; pointer-events: none; }
+.dw .site-point.sel { stroke: var(--app-strong); }
+.dw .site-sketch { pointer-events: none; }
 
 /* Dimensions: the open view's own are picked by a band along the offset line, arc or leader; the text is never picked. */
 .dw .dim.own { cursor: pointer; }
@@ -205,6 +237,10 @@ html:not([data-stack="signin"]) #stack-signin { display: none; }
 .listening-boxes .inp { font-size: 12px; }
 .stack-snaps fieldset { margin: 8px 0; }
 .stack-snaps label { display: block; margin: 2px 0; }
+/* Zoom in region (ZR, core/nav2d.js): the view shows a crosshair over everything in it, whatever
+   pointer its own parts show, while the box to zoom to is chosen; the box is drawn over the view. */
+.nav2d-region, .nav2d-region * { cursor: crosshair !important; }
+.nav2d-box { position: fixed; z-index: 50; pointer-events: none; border: 1px solid var(--info); background: var(--info-tint); opacity: .5; }
 
 /* More than one chosen in the plan (core/selection.js): each marked, and the box being drawn, solid
    for a window (what lies wholly inside), dashed for a crossing (what it touches). */
