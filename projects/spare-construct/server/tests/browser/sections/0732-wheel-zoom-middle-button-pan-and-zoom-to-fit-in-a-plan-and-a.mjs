@@ -97,6 +97,28 @@ await anna.evaluate(() => {
       d.refreshMs += performance.now() - t;
     }
   };
+  d.asked = [];
+  const fetchWas = window.fetch;
+  window.fetch = async (...args) => {
+    const t = performance.now();
+    const url = String(args[0]?.url ?? args[0]);
+    try {
+      return await fetchWas(...args);
+    } finally {
+      if (d.asked.length < 400) d.asked.push([Math.round(t), Math.round(performance.now() - t), url.replace(/^https?:\/\/[^/]+/, '').slice(0, 90)]);
+    }
+  };
+  d.socket = [];
+  const sendWas = WebSocket.prototype.send;
+  WebSocket.prototype.send = function (data) {
+    if (!this.nvWatched) {
+      this.nvWatched = true;
+      this.addEventListener('message', (m) => {
+        if (d.socket.length < 400) d.socket.push([Math.round(performance.now()), String(m.data).slice(0, 90)]);
+      });
+    }
+    return sendWas.call(this, data);
+  };
   const pane = document.querySelector('#sc-plan');
   if (pane) new MutationObserver((changes) => { d.mutations += changes.length; for (const c of changes) for (const n of c.addedNodes) if (n.nodeType === 1 && n.matches?.('svg.dw')) d.drawn += 1; }).observe(pane, { childList: true, subtree: true });
 });
@@ -801,6 +823,10 @@ for (let tries = 0; tries < 300 && nvWallId === null; tries += 1) {
   if (nvWallId === null) await anna.waitForTimeout(100);
 }
 console.log(`   diag the wall arrived ${Date.now() - nvAcked} ms after the ack (${nvWallId})`);
+console.log(`   diag what Anna's page asked and heard in that time: ${JSON.stringify(await anna.evaluate((ms) => {
+  const from = performance.now() - ms - 1500;
+  return { asked: window.nvDiag.asked.filter(([at]) => at >= from), heard: window.nvDiag.socket.filter(([at]) => at >= from) };
+}, Date.now() - nvAcked))}`);
 await nvDiagSay('after the wall is finished');
 if (nvWallId === null) throw new Error('FAILED: the wall finished after the pan is made');
 const nvWallEnds = await anna.evaluate(
