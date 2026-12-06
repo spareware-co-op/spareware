@@ -28,12 +28,12 @@
 use construct_api::cloud::schedules::{ScheduleTable, read_table};
 use construct_api::cloud::{Access, ProjectCommands, openings, walls};
 use construct_categories::FLOORS;
-use construct_families::Key;
 use construct_model::element::{Element, Placement};
 use construct_model::geometry::{FaceName, Geometry, Recipe};
 use construct_model::keys::Place;
 use construct_model::rows::{BuiltElement, BuiltResult, Project, Team};
 use construct_params::{Area, Length, Value as Quantity, Volume};
+use construct_regen::hosting;
 use construct_regen::parameters as records;
 use construct_regen::regenerator::Regenerator;
 use construct_regen::stand_in::Boxes;
@@ -161,6 +161,27 @@ impl Stack {
             Reply::Rejected { reason, .. } => Err(reason),
             Reply::Retry { .. } => Err("retry".to_owned()),
         }
+    }
+
+    /// Writes `record` into the document as it is, by no command.
+    async fn put(&self, record: &Element) {
+        let bytes = to_row(record).unwrap();
+        let hash = kit_ops::sha256_hex(&bytes);
+        let mut txn = self.store.begin().await.unwrap();
+        let place = kit_store::Place::Record {
+            project: i("p"),
+            hash: i(&hash),
+        };
+        txn.put(place.key(), bytes).await.unwrap();
+        let pointer = kit_store::Place::Piece {
+            project: i("p"),
+            document: i(DOCUMENT),
+            piece: record.id.clone(),
+        };
+        txn.put(pointer.key(), to_row(&hash.as_str()).unwrap())
+            .await
+            .unwrap();
+        txn.commit().await.unwrap();
     }
 
     async fn record(&self, id: &str) -> Option<Element> {
