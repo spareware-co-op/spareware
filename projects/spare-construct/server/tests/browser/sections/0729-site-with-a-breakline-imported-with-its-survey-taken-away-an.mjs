@@ -25,6 +25,7 @@ const kbXml = `<LandXML><Units><Metric linearUnit="millimeter"/></Units><Surface
 <Definition><Pnts>${[kbA, kbB, kbC, kbD].map((p) => `<P>${kbLand(p)}</P>`).join('')}</Pnts></Definition>
 </Surface></Surfaces></LandXML>`;
 const kbSteps = ([x, y]) => [x * 6400, y * 6400, 0];
+await anna.locator('#ribbon [role="tab"]', { hasText: /^Site$/ }).click();
 await anna.click('#ribbon [data-act="dtool"][data-a="architecture:site"]');
 await anna.waitForSelector(stField('site-tool-name'));
 await stType('site-tool-name', 'Kerbed');
@@ -42,7 +43,8 @@ const kbTile = `${kbId}.t.${kbCx / kbCell}_${kbCy / kbCell}`;
 const kbAlong = JSON.stringify([kbSteps(kbA), kbSteps(kbC)].map(([x, y]) => [x, y]));
 const kbFilled = (want) => until(() => asAnna(`filled/${kbTile}`), (got) => JSON.stringify(got.recipe?.args?.breaks ?? []) === want, `the server fills the tile with ${want === '[]' ? 'no breakline' : 'the breakline from A to C'}`);
 await kbFilled(`[${kbAlong}]`);
-const kbDrawn = (page) => page.waitForSelector(`${stGroup(kbTile)} path.site-break[data-site-breaks="1"]`);
+// Attached, not visible: a level breakline is a path with no height, which never counts as visible.
+const kbDrawn = (page) => page.waitForSelector(`${stGroup(kbTile)} path.site-break[data-site-breaks="1"]`, { state: 'attached' });
 const kbGone = (page) => page.waitForFunction((selector) => document.querySelector(selector) !== null && document.querySelector(`${selector} path.site-break`) === null, stGroup(kbTile));
 for (const page of [anna, ben]) await kbDrawn(page);
 pass('Make site sends the site and then its breakline: the server fills the tile with it, and both pages draw it');
@@ -52,10 +54,9 @@ await anna.keyboard.press('Escape');
 await anna.waitForFunction(() => S.tool === 'select');
 await clickModel(anna, kbX0 + 6000, kbY0 + 500);
 await anna.waitForSelector('#pv-side [data-site-breaks="1"]');
-check(
-  await anna.evaluate((want) => JSON.stringify(window.spare.sitePanel.breaks) === want, JSON.stringify([kbSteps(kbA), kbSteps(kbC)])),
-  "picked, her palette lists the cell's one breakline, from A to C",
-);
+// The palette holds the cell's breakline segments, a list of [start, end] each.
+const kbListed = await anna.evaluate(() => JSON.stringify(window.spare.sitePanel.breaks));
+check(kbListed === JSON.stringify([[kbSteps(kbA), kbSteps(kbC)]]), `picked, her palette lists the cell's one breakline, from A to C: ${kbListed}`);
 await anna.click('#pv-side [data-act="stacksitebreakdelete"][data-a="0"]');
 await anna.waitForFunction(() => window.spare.pending.length === 0 && window.spare.steps.undo?.cmd === 'site.breaklines.delete');
 await kbFilled('[]');
@@ -70,6 +71,8 @@ await anna.click('#pv-side [data-act="stacksitebreakdelete"][data-a="0"]');
 await kbFilled('[]');
 for (const page of [anna, ben]) await kbGone(page);
 
+// The tile picked, the ribbon shows its own tab: she opens the Site tab for the Breakline tool.
+await anna.locator('#ribbon [role="tab"]', { hasText: /^Site$/ }).click();
 await anna.click('#ribbon [data-act="dtool"][data-a="architecture:sitebreak"]');
 await anna.waitForSelector('#pv-side [data-site-break-tool]');
 const kbPick = async (at, count) => {
