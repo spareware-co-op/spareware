@@ -38,6 +38,7 @@ cloud = [
     "dep:construct-dimensions",
     "dep:construct-curtain",
     "dep:construct-profiles",
+    "dep:construct-site",
 ]
 
 [dependencies]
@@ -85,6 +86,8 @@ construct-curtain = { path = "../construct-curtain", optional = true }
 # The profile commands: construct-profiles checks every profile a mullion (and, later, a beam) is
 # made from.
 construct-profiles = { path = "../construct-profiles", optional = true }
+# The site commands: construct-site checks every site's points, thickness and contour rule.
+construct-site = { path = "../construct-site", optional = true }
 # The view commands: a view's staging and phase settings are the phases crate's values.
 construct-phases = { path = "../construct-phases", optional = true }
 # The generated door and window types: construct-doorgen makes and verifies each before it is stored.

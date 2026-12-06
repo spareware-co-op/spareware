@@ -411,6 +411,29 @@ register.properties({
 });
 register.palettes({ id: 'wall', order: 60, palette: () => (S.tool === 'wall' && canEdit() ? wallToolHtml() : undefined) });
 
+/** A wall the server joins: a layered or an arc wall, whose `filled` holds its joins. */
+const joinsWalls = (piece) => piece?.el.recipe.op === LAYERED || piece?.el.recipe.op === ARC;
+
+// Tab over a wall offers, after the wall, the chain of walls joined to it end to end and to each
+// other (core/selection.js): the server's joins (`filled`'s `joins.with`), never worked out here.
+register.chains({
+  id: 'walls',
+  order: 10,
+  chain: (id) => {
+    if (!joinsWalls(C.elements.get(id))) return undefined;
+    const chain = new Set([id]);
+    const next = [id];
+    while (next.length) {
+      for (const other of C.elements.get(next.pop())?.fill?.recipe?.args?.joins?.with ?? []) {
+        if (chain.has(other) || !joinsWalls(C.elements.get(other))) continue;
+        chain.add(other);
+        next.push(other);
+      }
+    }
+    return [...chain];
+  },
+});
+
 // What files loaded before this one use from it, bound once it has loaded.
 provide({ get colourOf() { return colourOf; }, get wallJoinsHtml() { return wallJoinsHtml; } });
 

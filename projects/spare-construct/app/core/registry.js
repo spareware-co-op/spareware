@@ -40,15 +40,25 @@ const KINDS = {
   // A kind of element: which elements are its own (`owns`), how the plan draws one (`inPlan`, and
   // `unbuilt` to draw it before it has a shape), and how it is picked and dragged (`pickOnly`: picked,
   // never claimed by a drag; `drags(el, hosted)`: false keeps it still; `move`: the command a hosted one
-  // is moved along its host with).
+  // is moved along its host with; `everyPlan`: the kind of record it is when it stands on no level, as
+  // a site's tile does, at its points' elevations from the project's zero: every floor plan holds it,
+  // and the page lists it by that kind with each level's elements; `near(id, box)`: false when the
+  // piece `id` of any kind cannot be in the view's box `[x0, y0, x1, y1]` (millimetres), so the page
+  // neither loads it with the listing nor for an entry until it holds it, as a site's tile out of
+  // view; `undefined` when it has nothing to say).
   elements: {
     req: { id: 's', owns: 'f' },
-    opt: { order: 'n', inPlan: 'f', unbuilt: 'b', pickOnly: 'b', drags: 'f', move: 's' },
+    opt: { order: 'n', inPlan: 'f', unbuilt: 'b', pickOnly: 'b', drags: 'f', move: 's', everyPlan: 's', near: 'f' },
   },
   // A kind of mark the plan draws that can be chosen with others (core/selection.js): the selector
   // of one mark (`pick`, such as `g.datum.own`), the data attribute holding its ID (`key`, such as
-  // `datum` for `data-datum`), and its kind in words when the mark does not say (`kind`).
-  picks: { req: { id: 's', pick: 's', key: 's' }, opt: { order: 'n', kind: 's' } },
+  // `datum` for `data-datum`), its kind in words when the mark does not say (`kind`), and the records
+  // behind the marks when the tool holds them (`records()`, a Map of ID to `{ el }` as `C.elements`
+  // holds an element: for a mark's kind and type, and Select all instances in the model).
+  picks: { req: { id: 's', pick: 's', key: 's' }, opt: { order: 'n', kind: 's', records: 'f' } },
+  // What Tab offers after an element under the pointer (core/selection.js): the chain it is joined in,
+  // itself among them (walls end to end), as a list of IDs; the first answer.
+  chains: { req: { id: 's', chain: 'f' }, opt: { order: 'n' } },
   // How the plan stacks the elements: the first answer for an element, else walls over the rest.
   drawOrders: { req: { id: 's', drawOrder: 'f' }, opt: { order: 'n' } },
   // The plan's layers: `before` runs before anything is drawn; `under(scale)` is drawn under the
@@ -75,6 +85,17 @@ const KINDS = {
   // for every frame drawn, after the feeders have fed the store and the camera's near and far planes are
   // set, with `frame.camera` and `frame.store` (core/view3d/store.js).
   steps3d: { req: { id: 's', step: 'f' }, opt: { order: 'n' } },
+  // A 2D view (core/nav2d.js): the wheel zooms it about the point under the cursor, a middle-button
+  // drag pans it (with Ctrl, zooms it), a double middle click zooms it to fit, a pinch zooms it, the
+  // zoom shortcuts work in it, and each view tab keeps its own zoom and place and its own way back.
+  // `shows()` true while it is the view on screen; `host()` the element that holds its drawing and is
+  // never replaced (the wheel and the mouse buttons are heard there); `svg()` its drawing now; `fit()`
+  // the box [x, y, w, h] zoom to fit shows; `box()` the viewBox it draws from S.zoom and S.zc over that box.
+  views2d: { req: { id: 's', shows: 'f', host: 'f', svg: 'f', fit: 'f', box: 'f' }, opt: { order: 'n' } },
+  // A command with a keyboard shortcut (core/shortcuts.js): `label` its name, `keys` its letters (one to
+  // three each, typed with no Enter; a command may have several), `run()` what it does, and `when()`
+  // true while it can run (none: always). The first entry with the letters typed runs.
+  shortcuts: { req: { id: 's', label: 's', keys: 'a', run: 'f' }, opt: { order: 'n', when: 'f' } },
   // A dialog of the Manage tab, by the name it is opened with.
   // `title` is the dialog's heading and `load(base, get)` (awaited) reads its data from the model's URL `base`
   // with `get` (the page's api call) into `m.data`: a tool that has both needs nothing in core/dialogs.js.

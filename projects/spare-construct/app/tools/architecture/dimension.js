@@ -584,6 +584,7 @@ window.addEventListener('pointerup', letGoOfALine);
 window.addEventListener('pointercancel', letGoOfALine);
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || (!DM.adding && !DM.picks.length)) return;
+  event.preventDefault(); // this Esc ends the picking alone
   DM.adding = null;
   DM.picks = [];
   queueDraw();
