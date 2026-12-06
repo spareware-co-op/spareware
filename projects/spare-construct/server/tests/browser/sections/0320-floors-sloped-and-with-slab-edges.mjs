@@ -22,13 +22,16 @@ await anna.locator(floorTypeField).selectOption({ label: 'Concrete 200' });
 await anna.waitForSelector('#pv-side [data-floor-layers="floor-concrete-200"]');
 const slFloorA = [[7000, -2300], [10000, -2300], [10000, -500], [7000, -500]];
 const slFloorB = [[11000, -2300], [13000, -2300], [13000, -500], [11000, -500]];
+// A floor's first corner is a free click, so it lands within a screen pixel of its aim (the corners
+// after it keep their lengths and angles from it by the length and angle increments).
+const sfPixel = await anna.evaluate(() => 6400 / Math.abs(document.querySelector('#pv-canvas svg').getScreenCTM().a));
 const slFloorWith = (page, x) =>
   page.evaluate(
-    (steps) =>
+    ([steps, pixel]) =>
       [...window.spare.elements.values()].find(
-        (p) => p.el.kind === 'floor' && p.el.recipe.args.boundary?.sketch?.points?.[0]?.x === steps,
+        (p) => p.el.kind === 'floor' && Math.abs((p.el.recipe.args.boundary?.sketch?.points?.[0]?.x ?? Infinity) - steps) <= pixel,
       )?.el.id,
-    x * 6400,
+    [x * 6400, sfPixel],
   );
 for (const corners of [slFloorA, slFloorB]) {
   await floorClicks(anna, [...corners, corners[0]]);
@@ -38,11 +41,13 @@ for (const corners of [slFloorA, slFloorB]) {
 }
 // Ben's page can build the second floor before the first: wait until it holds both, then read them.
 await ben.waitForFunction(
-  (xs) =>
+  ([xs, pixel]) =>
     xs.every((x) =>
-      [...window.spare.elements.values()].some((p) => p.el.kind === 'floor' && p.el.recipe.args.boundary?.sketch?.points?.[0]?.x === x),
+      [...window.spare.elements.values()].some(
+        (p) => p.el.kind === 'floor' && Math.abs((p.el.recipe.args.boundary?.sketch?.points?.[0]?.x ?? Infinity) - x) <= pixel,
+      ),
     ),
-  [7000 * 6400, 11000 * 6400],
+  [[7000 * 6400, 11000 * 6400], sfPixel],
 );
 const slIdA = await slFloorWith(ben, 7000);
 const slIdB = await slFloorWith(ben, 11000);
