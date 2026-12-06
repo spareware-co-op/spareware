@@ -1018,7 +1018,7 @@ function transportCfg(){
 /* ---------- Workshop's own ribbon ----------
    Workshop is its own page too (workshop/), with its browser, view and properties. Its tabs (Part, Assembly and
    Drawing) are the ones the page gives (workshop/js/ui.js, WorkshopFrame.tabs()), and every button runs the page's
-   own function; what waits for the geometry kernel is there, unavailable, saying which kernel pieces it waits for. */
+   own function; what waits for the geometry kernel is listed in the part's properties, not on the ribbon. */
 const WSF=()=>{const f=$('#sc-workshop iframe');try{return(f&&f.contentWindow&&f.contentWindow.WorkshopFrame)||null}catch(e){return null}};
 let WSICONS=false,WSHOME='';
 function wsChanged(){const F=WSF();if(!F)return;if(!WSICONS){SpareIcons.install(F.icons());WSICONS=true}

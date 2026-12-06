@@ -45,7 +45,7 @@
 use crate::cloud::elements::ElementTool;
 use crate::cloud::elements::write_record;
 use crate::cloud::levels;
-use crate::cloud::tool::Tool;
+use crate::cloud::tool::{Deletion, Tool};
 use construct_levels::{Length, Tie, parse_length, show, write_top};
 use construct_model::element::Element;
 use construct_params::{Units, Value};
@@ -101,6 +101,10 @@ impl Tool for StairTool {
         edit: &Edit,
     ) -> Result<Result<(), String>, StoreError> {
         generic_rules(txn, project, edit).await
+    }
+
+    fn deletion(record: &Element) -> Option<Deletion> {
+        is_stair(record).then(|| Deletion::by("stair.delete", "element", record))
     }
 }
 

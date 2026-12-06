@@ -104,7 +104,7 @@
 
 use crate::cloud::elements::ElementTool;
 use crate::cloud::elements::write_record;
-use crate::cloud::tool::Tool;
+use crate::cloud::tool::{Deletion, Tool};
 use construct_categories::{CategoryId, CategoryKind, CategoryTable, VIEWS};
 use construct_levels::{Level, Levels, parse_length};
 use construct_model::element::Element;
@@ -224,6 +224,12 @@ impl Tool for ViewTool {
         whole: bool,
     ) -> Result<Result<(), String>, StoreError> {
         undo_rules(txn, project, document, written, whole).await
+    }
+
+    // A view (a section's or an elevation's mark in a plan is its view); a template is not part
+    // of a selection.
+    fn deletion(record: &Element) -> Option<Deletion> {
+        (record.kind == VIEW_KIND).then(|| Deletion::by("view.delete", "view", record))
     }
 }
 
@@ -594,6 +600,11 @@ pub struct ViewSummary {
     pub crop: Option<CropSummary>,
     /// The view template the view follows, if it is tied to one.
     pub template: Option<String>,
+    /// The categories and subcategories the view does not draw, by number, with its template's
+    /// included ones (the world's views are the effective ones); left out when none is hidden. The
+    /// page draws grids and reference planes in a plan itself, and leaves out what this names.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hidden: Vec<u32>,
 }
 
 /// One height of a view range as a page lists it: the level and the offset from it, in the text
@@ -752,6 +763,7 @@ pub fn summary(view: &View, levels: &Levels) -> ViewSummary {
         scale: view.scale().denominator(),
         detail: view.detail().key().to_owned(),
         template: view.template().map(ToString::to_string),
+        hidden: view.hidden().iter().map(|id| id.0).collect(),
     }
 }
 

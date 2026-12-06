@@ -1366,3 +1366,54 @@ async fn a_placed_windows_centre_and_edges_come_from_its_opening() {
         "{refused}"
     );
 }
+
+/// `modify.delete` deletes a dimension by `dimension.delete`, which `element.delete` refuses, as one
+/// step: one undo brings each record back as it was.
+#[tokio::test]
+async fn a_dimension_is_deleted_with_a_selection_by_its_own_command() {
+    let stack = with_plan().await;
+    stack
+        .edit("grid.create", grid("G-1", "1", 0))
+        .await
+        .unwrap();
+    stack
+        .edit("grid.create", grid("G-2", "2", 6000))
+        .await
+        .unwrap();
+    stack
+        .edit(
+            "dimension.create",
+            horizontal(
+                "D-1",
+                "3000",
+                &[reference("G-1", "grid.line"), reference("G-2", "grid.line")],
+            ),
+        )
+        .await
+        .unwrap();
+    let all = ["D-1"];
+    let mut records = Vec::new();
+    for id in all {
+        records.push(stack.record(id).await);
+    }
+    stack
+        .edit("modify.delete", json!({ "elements": all }))
+        .await
+        .unwrap();
+    for id in all {
+        assert!(!is_in(&stack, id).await, "{id}");
+    }
+    stack.edit("edit.undo", json!({})).await.unwrap();
+    for (id, record) in all.iter().zip(&records) {
+        assert_eq!(&stack.record(id).await, record, "{id}");
+    }
+}
+
+/// Whether `id` is in the model.
+async fn is_in(stack: &Stack, id: &str) -> bool {
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    construct_regen::parameters::read_element(&mut snapshot, &i("p"), &i(DOCUMENT), &i(id))
+        .await
+        .unwrap()
+        .is_some()
+}

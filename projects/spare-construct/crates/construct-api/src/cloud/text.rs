@@ -56,7 +56,7 @@
 
 use crate::cloud::elements::ElementTool;
 use crate::cloud::sheets::{Answer, Run, Write, length, need};
-use crate::cloud::tool::Tool;
+use crate::cloud::tool::{Deletion, Tool};
 use construct_model::element::Element;
 use construct_params::{Angle, Definition, Holder, Kind, Length, Units, Value};
 use construct_regen::parameters as records;
@@ -132,6 +132,11 @@ impl Tool for TextTool {
         _whole: bool,
     ) -> Result<Result<(), String>, StoreError> {
         undo_rules(txn, project, document, written, deleted).await
+    }
+
+    // A text note, leaders and all; a text style is not part of a selection.
+    fn deletion(record: &Element) -> Option<Deletion> {
+        (record.kind == NOTE_KIND).then(|| Deletion::by("text.note.delete", "note", record))
     }
 }
 
