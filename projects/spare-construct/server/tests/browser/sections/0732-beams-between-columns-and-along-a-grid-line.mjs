@@ -179,4 +179,14 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   if (mismatched.length) console.log(`      bodies that differ on ${name}'s page: ${JSON.stringify(mismatched).slice(0, 2000)}`);
   check(mismatched.length === 0, `every body ${name}'s page built, the beams' included, matches the server's`);
 }
+// Grid lines are drawn in every plan: the section deletes its own, so the sections after it find
+// their plans as they were (the beams and columns stay on the beam deck, drawn in its plan alone).
+for (const { grid } of bmGrids) await anna.evaluate((id) => window.spare.edit('grid.delete', { grid: id }), grid);
+for (const page of [anna, ben]) {
+  await page.waitForFunction(
+    (ids) => window.spare.pending.length === 0 && ids.every((id) => !document.querySelector(`#pv-canvas g.datum[data-datum="${id}"]`)),
+    bmGrids.map((g) => g.grid),
+  );
+}
+pass('the section deletes its grid lines, which every plan draws, and both pages draw them no more');
 }
