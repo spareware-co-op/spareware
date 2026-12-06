@@ -35,7 +35,7 @@ use kit_core::Id;
 use kit_ops::{Decider, Edit, Question};
 use kit_store::memory::{Memory, MemoryFiles};
 use kit_store::{Kv, Place as StorePlace, Reader, Scope, Txn, read_row, to_row};
-use kit_sync::{Clock, Orderers, Reply};
+use kit_sync::{Clock, Orderers, Reply, read_log};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -1687,4 +1687,59 @@ async fn a_profile_in_use_is_listed_and_taken_out_with_another_in_its_place() {
     );
     assert_eq!(stack.used("tee-80").await, Vec::<String>::new());
     assert_eq!(stack.bounds("CW-1").await.unwrap(), before);
+}
+
+/// A record that is not a profile is no profile to the profile commands: the curtain wall is
+/// neither renamed nor taken out by them. And a profile in use taken out with another in its place
+/// holds each type it changes for the person who sent it, as any command holds what it writes: the
+/// log's entry says so, for every page to show who is at work on what.
+#[tokio::test]
+async fn a_wall_is_no_profile_and_a_type_changed_by_a_delete_is_held() {
+    let stack = with_wall().await;
+    let wall = stack.record("CW-1").await;
+    assert!(wall.is_some());
+    for (cmd, args) in [
+        (
+            "profile.rename",
+            json!({ "profile": "CW-1", "name": "Renamed" }),
+        ),
+        ("profile.delete", json!({ "profile": "CW-1" })),
+    ] {
+        assert_eq!(
+            stack.refused(cmd, args).await,
+            "There is no profile CW-1 in this document.",
+            "{cmd}"
+        );
+    }
+    assert_eq!(stack.record("CW-1").await, wall, "the wall is as it was");
+
+    stack
+        .edit("profile.create", tee("tee-80", 200))
+        .await
+        .unwrap();
+    let gone = stack
+        .edit(
+            "profile.delete",
+            json!({ "profile": "tee-60", "instead": "tee-80" }),
+        )
+        .await
+        .unwrap();
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    let entry = read_log(&mut snapshot, &Scope::Project(i("p")), 0, gone)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.seq == gone)
+        .unwrap();
+    let held: Vec<(Id, Option<Id>)> = entry
+        .claims
+        .iter()
+        .map(|change| {
+            (
+                change.piece.clone(),
+                change.claim.as_ref().map(|claim| claim.person.clone()),
+            )
+        })
+        .collect();
+    assert_eq!(held, [(i("CW-tee"), Some(i("anna")))]);
 }
