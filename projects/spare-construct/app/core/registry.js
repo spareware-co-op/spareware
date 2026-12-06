@@ -38,6 +38,12 @@ const KINDS = {
     req: { id: 's', owns: 'f' },
     opt: { order: 'n', inPlan: 'f', unbuilt: 'b', pickOnly: 'b', drags: 'f', move: 's' },
   },
+  // A kind of element's boundary handles (plan job 25.5, tools/modify/boundary-grips.js): the first
+  // answer of `outline(el)` for the selected element, `{ loops }` (its loops as they stand, the outer
+  // first, each a list of corners `{ id, at: [x, y] }` in the model's grid steps, `id` the edge from
+  // that corner where the kind names its edges) or `{ why }` when it has none; `send(el, loops)` the
+  // command and its arguments, `[cmd, args]`, that give it `loops`.
+  grips: { req: { id: 's', outline: 'f', send: 'f' }, opt: { order: 'n' } },
   // How the plan stacks the elements: the first answer for an element, else walls over the rest.
   drawOrders: { req: { id: 's', drawOrder: 'f' }, opt: { order: 'n' } },
   // The plan's layers: `before` runs before anything is drawn; `under(scale)` is drawn under the
