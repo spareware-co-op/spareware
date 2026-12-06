@@ -32,7 +32,7 @@
 
 use crate::cloud::levels;
 use crate::cloud::rooms::{Answer, Args, Run, ends, length, need, point, why};
-use crate::cloud::tool::Tool;
+use crate::cloud::tool::{Deletion, Tool};
 use construct_levels::Tie;
 use construct_model::element::Element;
 use construct_params::Length;
@@ -96,6 +96,17 @@ impl Tool for AreaTool {
         claim_ms: u64,
     ) -> Result<Outcome, StoreError> {
         crate::cloud::rooms::apply(txn, project, context, edit, claim_ms).await
+    }
+
+    // An area and an area boundary line, by their own commands.
+    fn deletion(record: &Element) -> Option<Deletion> {
+        match record.kind.as_str() {
+            construct_rooms::AREA_KIND => Some(Deletion::by("area.delete", "element", record)),
+            construct_rooms::AREA_LINE_KIND => {
+                Some(Deletion::by("arealine.delete", "element", record))
+            }
+            _ => None,
+        }
     }
 }
 

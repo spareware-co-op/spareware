@@ -125,8 +125,12 @@ function redraw(root, html) {
   keepHeld(root);
   for (const input of $$('[data-draft]', root)) {
     if (!drafts.has(input.dataset.key)) continue;
-    if (input.type === 'checkbox') input.checked = drafts.get(input.dataset.key);
-    else input.value = drafts.get(input.dataset.key);
+    const draft = drafts.get(input.dataset.key);
+    // A list keeps its choice only while it still offers it: one no longer there (a person just
+    // added, so no longer offered) leaves the list at a real choice, never at none.
+    if (input.tagName === 'SELECT' && ![...input.options].some((option) => option.value === draft)) continue;
+    if (input.type === 'checkbox') input.checked = draft;
+    else input.value = draft;
   }
   if (scroller) scroller.scrollTop = scrolled;
   if (key) {

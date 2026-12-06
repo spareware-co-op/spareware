@@ -13,9 +13,11 @@
 use crate::jsmath;
 use crate::jsnum::{
     intl_format, is_js_space, math_hypot, math_max, math_min, math_round, number_to_js_string,
-    or_default, split_digits, string_to_number, to_fixed, truthy_number, u64_to_f64,
-    value_to_js_string,
+    or_default, split_digits, string_to_number, to_fixed, truthy_number, value_to_js_string,
 };
+// Only the native clock counts milliseconds in a `u64`; the browser build has no system clock.
+#[cfg(not(target_arch = "wasm32"))]
+use crate::jsnum::u64_to_f64;
 use serde_json::Value;
 
 /// A point as the prototype stores it: [latitude, longitude] in degrees.

@@ -49,7 +49,7 @@ use crate::cloud::families::{claim_on, rewrite};
 use crate::cloud::hosting::HostingTool;
 use crate::cloud::hosting::{self, Host, Which, fit, length};
 use crate::cloud::levels;
-use crate::cloud::tool::Tool;
+use crate::cloud::tool::{Deletion, Tool};
 use construct_levels::{Tie, base_of, top_of, write_base, write_top};
 use construct_model::element::{Element, Placement};
 use construct_model::geometry::Recipe;
@@ -137,6 +137,17 @@ impl Tool for OpeningTool {
         edit: &Edit,
     ) -> Result<Result<(), String>, StoreError> {
         generic_rules(txn, project, edit).await
+    }
+
+    // An opening in a wall or a floor, and a shaft, are deleted with their own commands.
+    fn deletion(record: &Element) -> Option<Deletion> {
+        if is_for(DELETE, record) {
+            Some(Deletion::by(DELETE, "element", record))
+        } else if is_for(SHAFT_DELETE, record) {
+            Some(Deletion::by(SHAFT_DELETE, "element", record))
+        } else {
+            None
+        }
     }
 }
 
