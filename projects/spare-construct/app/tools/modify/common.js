@@ -231,18 +231,21 @@ function modifyRibbon(config, tool) {
     if (last?.stack && last.stack.length < 3) last.stack.push({ ...button });
     else arch.items.push({ stack: [{ ...button }] });
   }
-  // A tab that is about the selection or about a tool in use has one Modify panel of the five.
+  // A selection's tab has one Modify panel of the five. A tool's own tab is the Modify tab's panels
+  // and its own (core/ribbon.js), so it has the Modify panel above, named for the tool in use (`tab`).
   for (const tab of config.contextual ?? []) {
-    if (tab.id !== 'sel' && !(tab.id === 'tool' && isTool())) continue;
+    if (tab.id !== 'sel') continue;
     let own = tab.panels.find((p) => p.label === 'Modify');
     if (!own) {
       own = { label: 'Modify', items: [] };
       tab.panels.push(own);
     }
     if (!own.items.some((item) => item.a === button.a)) own.items.push({ ...button });
-    if (tab.id === 'tool') tab.label = `${LABELS[S.tool]}`;
   }
 }
+
+/** A Modify tool's own tab while it is in use (register.tools' `tab`): named for the tool, with no panels of its own. */
+const modifyTab = (tool) => () => ({ label: LABELS[tool] });
 
 /** The line a wall or a grid line gives to mirror about: two points as typed lengths, or null. */
 function lineOfElement(id) {
@@ -277,5 +280,5 @@ function describe(tool, log, step) {
 
 export {
   APPLY, LABELS, V, check, choose, choose_, chosen, copyKey, degreesOf, describe, displacement, field, hintOf, leave,
-  lengthOf, lineOfElement, mm, modifyRibbon, panel, pointOf, send, serverAngle, underPress,
+  lengthOf, lineOfElement, mm, modifyRibbon, modifyTab, panel, pointOf, send, serverAngle, underPress,
 };

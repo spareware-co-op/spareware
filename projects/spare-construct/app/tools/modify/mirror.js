@@ -5,7 +5,7 @@
 import { register } from '../../core/registry.js';
 import { C, say } from '../../core/state.js';
 import { hint } from '../../core/plan.js';
-import { V, check, choose, choose_, chosen, copyKey, describe, hintOf, leave, lineOfElement, mm, modifyRibbon, panel, pointOf, send, underPress } from './common.js';
+import { check, choose, choose_, chosen, copyKey, describe, hintOf, leave, lineOfElement, mm, modifyRibbon, modifyTab, panel, pointOf, send, underPress, V } from './common.js';
 
 describe('mirror', 'mirrored', 'a mirror');
 
@@ -60,7 +60,7 @@ hintOf('mirror', () =>
         : '<b>Mirror:</b> pick the axis’s first point.',
 );
 
-register.tools({ id: 'mirror', discipline: 'architecture', order: 170, place, commands: ['modify.mirror'] });
+register.tools({ id: 'mirror', discipline: 'architecture', order: 170, place, tab: modifyTab('mirror'), commands: ['modify.mirror'] });
 register.ribbons({ id: 'mirror', order: 1130, ribbon: (config) => modifyRibbon(config, 'mirror') });
 register.palettes({
   id: 'mirror',
