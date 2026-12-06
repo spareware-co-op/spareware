@@ -387,7 +387,7 @@ test("targeted, a crate's change reaches the sections of the crates that depend 
   assert.deepEqual(plan({ base: t, head: t, changed, context: { crates: stackCrates } }).labels, ['S0', 'S1', 'S2', 'S3']);
 });
 
-test('targeted, a path no Covers line names runs no section and is named; the test itself still runs every one', () => {
+test("targeted, a path no Covers line names runs no section and is named; the plan's own code none; the test's runners every one", () => {
   const t = testText([
     ['S0', 'app/tools/a.js'],
     ['S1', 'app/tools/b.js'],
@@ -396,7 +396,10 @@ test('targeted, a path no Covers line names runs no section and is named; the te
   assert.deepEqual(none.labels, []);
   assert.deepEqual(none.uncovered, [`${C}app/tools/z.js`]);
   assert.deepEqual(plan({ base: t, head: t, changed: [`${C}app/tools/z.js`] }).labels, ['S0', 'S1']);
-  for (const file of [`${C}server/scripts/start-server.sh`, `${C}server/src/seed.rs`, '.github/workflows/construct-server.yml']) {
+  for (const file of [`${C}server/tests/browser/select.mjs`, `${C}server/tests/browser/states.mjs`]) {
+    assert.deepEqual(targetedPlan({ base: t, head: t, changed: [file] }).labels, [], file);
+  }
+  for (const file of [`${C}server/scripts/start-server.sh`, `${C}server/src/seed.rs`, '.github/workflows/construct-server.yml', `${C}server/tests/browser/sections.mjs`]) {
     assert.deepEqual(targetedPlan({ base: t, head: t, changed: [file] }).labels, ['S0', 'S1'], file);
   }
 });

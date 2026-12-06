@@ -194,6 +194,10 @@ export const NO_SECTION = [
   // The script that cut the test into its files (and moves a branch's sections): no run uses it,
   // and the plan job runs its tests (split.test.mjs).
   `${CONSTRUCT}server/tests/browser/split.mjs`,
+  // The plan's own code (this file, and states.mjs, which chooses and keeps the saved states): the
+  // plan job runs their tests before it plans, and a fault in them fails the plan, not a section.
+  `${CONSTRUCT}server/tests/browser/select.mjs`,
+  `${CONSTRUCT}server/tests/browser/states.mjs`,
 ];
 
 const fromRoot = (p) => (p.startsWith('/') ? p.slice(1) : `${CONSTRUCT}${p}`);
