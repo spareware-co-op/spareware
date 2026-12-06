@@ -734,14 +734,30 @@ async fn a_family_on_a_floor_is_refused_in_words() {
             "A move needs a point (x and y) or another floor or ceiling (host).",
         )
         .await;
-    stack
-        .refuses(
-            "family.move",
-            json!({ "element": "FW-1", "along": "1 m" }),
-            "FW-1 is on a floor or a ceiling: move it to another point (x and y) or onto another \
-             (host), not along a wall, up it or to a level.",
-        )
-        .await;
+    // Each of a wall's or a level's own moves alone is refused, a point given with it or not.
+    for (key, value) in [
+        ("side", "exterior"),
+        ("along", "1 m"),
+        ("up", "1 m"),
+        ("level", "L-1"),
+    ] {
+        for with_point in [false, true] {
+            let mut args = json!({ "element": "FW-1" });
+            args[key] = json!(value);
+            if with_point {
+                args["x"] = json!("2 m");
+                args["y"] = json!("2 m");
+            }
+            stack
+                .refuses(
+                    "family.move",
+                    args,
+                    "FW-1 is on a floor or a ceiling: move it to another point (x and y) or onto \
+                     another (host), not along a wall, up it or to a level.",
+                )
+                .await;
+        }
+    }
     stack
         .refuses(
             "family.move",
