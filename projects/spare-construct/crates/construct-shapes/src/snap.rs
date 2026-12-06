@@ -102,8 +102,12 @@ mod tests {
 
     #[test]
     fn the_increments_come_as_the_crate_steps_them() {
-        let question = json!({ "from": [0, 0], "pointer": [1234 * 6400, 3], "pixel": 6400 }).to_string();
-        assert_eq!(read(&snap_increment(&question)), read(&increment_json(&question)));
+        let question =
+            json!({ "from": [0, 0], "pointer": [1234 * 6400, 3], "pixel": 6400 }).to_string();
+        assert_eq!(
+            read(&snap_increment(&question)),
+            read(&increment_json(&question))
+        );
         assert!(read(&snap_increment(&question))["point"].is_array());
     }
 }

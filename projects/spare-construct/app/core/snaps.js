@@ -15,7 +15,10 @@
 // take the pointer; with no last point, the pointer itself on the nearest grid step (the first
 // point is free). `first` is the first point of a chain being sketched, which the close snap
 // returns to; `skip` an element being dragged, which is not snapped to. The answer is millimetres,
-// exact to a grid step: `typedMm` sends them to the server unrounded.
+// exact to a grid step: `typedMm` sends them to the server unrounded. As the pointer moves over
+// the plan while a tool runs, this file asks the same, from where the tool says it picks from
+// (register.snapItems `from()`), so the mark shows before the click; a tool that asks on its own
+// as the pointer moves asks after this file, and its answer is the one drawn.
 //
 // Two letters typed while a tool runs make one kind the only snap for the next pick (each kind's
 // keys: se end, sm middle, ...); so turns snaps off for the next pick, ss turns the override off.
@@ -28,6 +31,7 @@ import { entries, firstAnswer, register } from './registry.js';
 import { C, say } from './state.js';
 import { ARC, LAYERED, loadGeometry, placementOf, steps } from './shapes.js';
 import { STEPS_PER_MM } from './placement.js';
+import { queueDraw, toModel } from './plan.js';
 
 /** How near the pointer, in screen pixels, a snap is offered. */
 const REACH_PX = 10;
@@ -339,7 +343,7 @@ function markSvg() {
     guide = `<line class="snap-guide" x1="${tx}" y1="${ty}" x2="${x}" y2="${y}"/>`;
   }
   const name = `<text class="snap-name" x="${x + 12 * unit}" y="${y - 12 * unit}" font-size="${11 * unit}">${esc(shown.name)}</text>`;
-  return `<g class="snap-mark" data-snap="${esc(kind.id)}">${guide}<g class="snap-glyph">${glyphSvg(kind, shown.point, unit)}</g>${name}</g>`;
+  return `<g class="snap-mark" data-snap="${esc(kind.id)}" data-at="${x} ${y}">${guide}<g class="snap-glyph">${glyphSvg(kind, shown.point, unit)}</g>${name}</g>`;
 }
 
 // --- Overrides typed ---
@@ -398,6 +402,15 @@ window.addEventListener('pointermove', (event) => {
   S_.pointer = event;
   if (event.isTrusted) S_.cycle = 0;
 }, { capture: true, passive: true });
+// While a tool runs and nothing is pressed, the pointer over the plan is asked as a pick would be,
+// so the mark shows where a click would land; drawn again only when the mark changes.
+const markKey = () => (S_.shown ? `${S_.shown.kind} ${S_.shown.point.join(' ')}` : '');
+window.addEventListener('pointermove', (event) => {
+  if (S.tool === 'select' || S.screen !== 'plan' || event.buttons || !event.target.closest?.('#pv-canvas svg')) return;
+  const was = markKey();
+  snapped(toModel(event), firstAnswer('snapItems', (entry) => (entry.from ? entry.from() : undefined)) ?? {});
+  if (markKey() !== was) queueDraw();
+});
 window.addEventListener('pointerdown', (event) => {
   S_.pointer = event;
   S_.cycle = 0;

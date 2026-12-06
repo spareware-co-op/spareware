@@ -377,6 +377,11 @@ function onWall(wall, at, width) {
 // What this tool plugs into the core with (core/registry.js; note A96-tool-architecture.md).
 register.disciplines({ id: 'architecture', label: 'Architecture', order: 10 });
 register.tools({ id: 'wall', discipline: 'architecture', order: 10, place: (at, event) => placeWall(at, event.shiftKey) });
+// Where the next point is picked from, as placeWall asks, for the snap mark before the click.
+register.snapItems({
+  id: 'wall',
+  from: () => (S.tool === 'wall' && S.pend ? { from: C.wallTool.points.at(-1), before: C.wallTool.points.at(-2) } : undefined),
+});
 register.hints({
   id: 'wall',
   order: 70,
