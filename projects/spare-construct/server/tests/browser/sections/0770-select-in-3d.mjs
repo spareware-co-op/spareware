@@ -86,7 +86,8 @@ const s3Look = (ids, area = null, probe = null) =>
       // 4 pixels further in than the part s3Box keeps to, so the small boxes round these points stay in it.
       const clear = (x, y) => x > rect.left + 124 && x < rect.right - 12 && y > rect.top + 52 && y < rect.bottom - 52;
       // For each of `wanted`, also `alone`: the point nearest its middle where a ray meets it first and
-      // a box 7 pixels round which meets no other of `wanted`'s triangles' rectangle (or null).
+      // a box 7 pixels round which meets no triangle of any other of `wanted` as drawn on the screen
+      // (or null). A triangle with a corner behind the camera counts as meeting it.
       const found = {};
       const tried = {};
       for (const id of wanted) {
@@ -98,8 +99,34 @@ const s3Look = (ids, area = null, probe = null) =>
         tried[id] = tries.filter(([x, y]) => clear(x, y) && firstAt(x, y) === id);
         found[id] = { ...r, drawn: drawnOf(id), at: tried[id][0] ?? null };
       }
-      const apart = ([x, y], d) => x + 7 < d.left || x - 7 > d.right || y + 7 < d.top || y - 7 > d.bottom;
-      for (const id of wanted) found[id].alone = tried[id].find((point) => wanted.every((other) => other === id || apart(point, found[other].drawn))) ?? null;
+      const flat = {};
+      for (const id of wanted) {
+        flat[id] = [];
+        const v = new THREE.Vector3();
+        store.triangles(id, (...corners) => {
+          if (corners.some((c) => v.copy(c).applyMatrix4(camera.matrixWorldInverse).z > -camera.near)) {
+            flat[id].push(null);
+            return;
+          }
+          flat[id].push(corners.map((c) => (v.copy(c).project(camera), [rect.left + ((v.x + 1) / 2) * rect.width, rect.top + ((1 - v.y) / 2) * rect.height])));
+        });
+      }
+      // Whether a triangle on the screen meets a rectangle: no edge of either separates them.
+      const meets = (t, b) => {
+        if (t === null) return true;
+        const corners = [[b.left, b.top], [b.right, b.top], [b.right, b.bottom], [b.left, b.bottom]];
+        const apart = (nx, ny) => {
+          const tp = t.map(([x, y]) => x * nx + y * ny);
+          const bp = corners.map(([x, y]) => x * nx + y * ny);
+          return Math.max(...tp) < Math.min(...bp) || Math.min(...tp) > Math.max(...bp);
+        };
+        if (apart(1, 0) || apart(0, 1)) return false;
+        return ![0, 1, 2].some((k) => apart(t[k][1] - t[(k + 1) % 3][1], t[(k + 1) % 3][0] - t[k][0]));
+      };
+      for (const id of wanted) {
+        found[id].alone =
+          tried[id].find(([x, y]) => wanted.every((other) => other === id || !flat[other].some((t) => meets(t, { left: x - 7, right: x + 7, top: y - 7, bottom: y + 7 })))) ?? null;
+      }
       const reach = area ?? { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
       const others = store.ids().filter((id) => {
         if (wanted.includes(id)) return false;
@@ -307,7 +334,8 @@ const s3Touching = (found, area, own) => s3Mine.filter((id) => !own.includes(id)
 //   her, and a window 6 pixels round their triangles that holds no other wall of hers wholly;
 // - `halfOf`, `half`: a wall of the deck (not the slanted one) and a box over one half of it (left,
 //   right, top or bottom), 6 pixels past it on its other sides, that no other wall's triangles reach;
-// - `onSd`, `onOther` (below);
+// - `onSd`, `onOther`: small boxes round points on the slanted wall and on another of the deck's
+//   walls where a ray meets that wall first and no other wall's triangles come within 7 pixels;
 // - `corner`: a small box in a corner of the slanted wall's boxes (which cover more of the screen
 //   than the wall) that no other wall's triangles reach and where no ray meets anything, 4 pixels round
 //   included.
@@ -351,13 +379,11 @@ const s3PlanIn = async (found) => {
     }
   }
   if (!corner) return { why: "no empty corner of the slanted wall's boxes in the clear part" };
-  // `onSd`, `onOther`: small boxes on the slanted wall and on another of the deck's walls, each round
-  // a point where a ray meets that wall first and no other wall's triangles come near.
   const other = s3Deck.find((id) => id !== 'W-sd' && found[id].alone);
   if (!found['W-sd'].alone || !other) return { why: 'no point on the slanted wall and another wall clear of the other walls' };
   return { ...pair, ...half, corner, other, onSd: s3Square(found['W-sd'].alone, 3), onOther: s3Square(found[other].alone, 3) };
 };
-const s3Rects = (found) => `their triangles: ${s3Deck.map((id) => `${id} ${['left', 'right', 'top', 'bottom'].map((k) => Math.round(found[id].drawn[k])).join('/')}${found[id].drawn.front ? '' : ' partly behind'}`).join(', ')}; clear part ${['left', 'right', 'top', 'bottom'].map((k) => Math.round(s3Parts.clear[k])).join('/')}`;
+const s3Rects = (found) => `their triangles: ${s3Mine.map((id) => `${id} ${['left', 'right', 'top', 'bottom'].map((k) => Math.round(found[id].drawn[k])).join('/')}${found[id].drawn.front ? '' : ' partly behind'}`).join(', ')}; clear part ${['left', 'right', 'top', 'bottom'].map((k) => Math.round(s3Parts.clear[k])).join('/')}`;
 let s3View = null;
 let s3Plan = null;
 const s3Tried = [];
@@ -449,8 +475,8 @@ await s3Box(s3Corner, true);
 await smWaitChosen(anna, [], "a crossing in the empty corner of the slanted wall's boxes chooses nothing: what is drawn counts, not its boxes");
 const { onSd: s3OnSd, onOther: s3OnOther, other: s3Other } = s3Plan;
 check(
-  s3Touching(s3View.found, s3OnSd, ['W-sd']).length === 0 && s3Touching(s3View.found, s3OnOther, [s3Other]).length === 0,
-  `no other wall's triangles reach the small boxes on the slanted wall and on ${s3Other} (${[...s3Touching(s3View.found, s3OnSd, ['W-sd']), ...s3Touching(s3View.found, s3OnOther, [s3Other])].join(', ') || 'none'})`,
+  s3View.found['W-sd'].alone !== null && s3View.found[s3Other].alone !== null,
+  `small boxes on the slanted wall and on ${s3Other} that no other wall's triangles reach (${JSON.stringify(s3OnSd)}, ${JSON.stringify(s3OnOther)})`,
 );
 await s3Box(s3OnSd, true);
 await smWaitChosen(anna, ['W-sd'], 'a crossing on the slanted wall chooses it');
