@@ -28,7 +28,7 @@ check(
   ['wall-brick-veneer-90', 'wall-concrete-200', 'wall-partition-stud-90'].every((id) => layeredTypes.types.some((t) => t.id === id)),
   "the seed's model has the default wall types, made through the log",
 );
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 const wallTypeField = '#pv-side select[data-key="wall-type"]';
 const wallTopField = '#pv-side select[data-key="wall-top"]';
 await anna.waitForSelector(wallTypeField);
@@ -84,7 +84,7 @@ pass('and her redo puts it back, built again of its type, in both browsers');
 
 // Ben places a door on it from his own plan.
 await ben.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-await ben.click('#ribbon [data-act="dtool"][data-a="architecture:door"]');
+await ben.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:door"]');
 const layeredBox = await box(ben, layeredId);
 await ben.mouse.click(layeredBox.x + layeredBox.width / 2, layeredBox.y + layeredBox.height / 2);
 const doorOnIt = (id) =>

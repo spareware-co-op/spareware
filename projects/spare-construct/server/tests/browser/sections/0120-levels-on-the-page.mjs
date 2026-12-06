@@ -47,7 +47,7 @@ await ben.waitForFunction(() => document.getElementById('h-view').textContent ==
 await ben.waitForFunction(() => !document.querySelector('g.element[data-id="D-101"]'));
 pass("showing the roof shows its plan, without Level 1's doors");
 await ben.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-await ben.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+await ben.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 const roofPlan = await ben.locator('#pv-canvas').boundingBox();
 await ben.mouse.click(roofPlan.x + roofPlan.width * 0.3, roofPlan.y + roofPlan.height * 0.4);
 await ben.mouse.click(roofPlan.x + roofPlan.width * 0.6, roofPlan.y + roofPlan.height * 0.4);

@@ -17,7 +17,7 @@ console.log('\n   Floors, sloped and with slab edges');
 // it began.
 await floorHome(anna);
 await floorHome(ben);
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:floor"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:floor"]');
 await anna.locator(floorTypeField).selectOption({ label: 'Concrete 200' });
 await anna.waitForSelector('#pv-side [data-floor-layers="floor-concrete-200"]');
 const slFloorA = [[7000, -2300], [10000, -2300], [10000, -500], [7000, -500]];

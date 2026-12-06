@@ -13,6 +13,7 @@
     reason = "test code; the rules are for the crate's own code"
 )]
 
+use construct_api::cloud::grids::delete_refusal;
 use construct_api::cloud::{Access, ProjectCommands};
 use construct_grids::{Datums, Grid, PlaneShape, Point, ReferencePlane, Shape};
 use construct_model::element::Element;
@@ -707,6 +708,42 @@ async fn element_delete_names_the_command_that_deletes_a_grid_or_a_plane() {
         .unwrap();
     assert!(stack.maybe("G-A").await.is_none());
     assert!(stack.maybe("P-1").await.is_none());
+}
+
+/// A record is a reference plane's when its kind says so or its recipe does: either alone names
+/// `plane.delete` (the reason `element.delete` gives, and the command `modify.delete` sends), so a
+/// record whose kind and recipe disagree is never sent to `grid.delete`.
+#[tokio::test]
+async fn a_record_is_a_planes_by_its_kind_or_its_recipe_alone() {
+    let stack = Stack::new().await;
+    stack
+        .edit("grid.create", line("G-A", &json!("A"), 0))
+        .await
+        .unwrap();
+    stack
+        .edit("plane.create", vertical("P-1", &json!("Mid")))
+        .await
+        .unwrap();
+    let (grid, plane) = (stack.record("G-A").await, stack.record("P-1").await);
+    assert_eq!(
+        delete_refusal(&grid).as_deref(),
+        Some("A is a grid: delete it with grid.delete."),
+        "a grid's kind and recipe"
+    );
+    let mut by_kind = plane.clone();
+    by_kind.recipe = grid.recipe.clone();
+    assert_eq!(
+        delete_refusal(&by_kind).as_deref(),
+        Some("Mid is a reference plane: delete it with plane.delete."),
+        "a plane's kind with a grid line's recipe"
+    );
+    let mut by_recipe = grid.clone();
+    by_recipe.recipe = plane.recipe.clone();
+    assert_eq!(
+        delete_refusal(&by_recipe).as_deref(),
+        Some("A is a reference plane: delete it with plane.delete."),
+        "a grid's kind with a plane's recipe"
+    );
 }
 
 #[tokio::test]

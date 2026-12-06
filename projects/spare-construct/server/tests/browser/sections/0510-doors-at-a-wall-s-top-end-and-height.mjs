@@ -114,7 +114,7 @@ const oeWallAlong = async (page, name, known, want) => {
   throw new Error(`FAILED: ${name}'s page holds a wall along ${want.join(', ')}; its new walls: ${JSON.stringify(await oeNewWalls(page, known))}`);
 };
 const oeDraw = async (y, height, known) => {
-  await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+  await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
   await anna.waitForSelector(wallTopField);
   // No first point is held from before: the wall runs from Anna's first click.
   await anna.waitForFunction(() => S.tool === 'wall' && !S.pend);
@@ -136,7 +136,7 @@ const oeFamilyOn = (page, wall, known) =>
   page.evaluate(([w, k]) => [...window.spare.elements.values()].find((p) => p.el.recipe.op === 'family.instance' && p.el.references?.[0]?.element === w && !k.includes(p.el.id))?.el.id ?? null, [wall, known]);
 // The family tool with the library's single swing door, 900 by 2100, at `up` above the wall's base.
 const oeDoorTool = async (page, up) => {
-  await page.click('#ribbon [data-act="dtool"][data-a="architecture:family"]');
+  await page.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:family"]');
   await page.waitForSelector('#pv-side select[data-key="family-choice"] option', { state: 'attached' });
   await page.locator('#pv-side select[data-key="family-choice"]').selectOption({ label: 'Single swing door' });
   await page.waitForSelector('#pv-side select[data-key="family-type"] option', { state: 'attached' });

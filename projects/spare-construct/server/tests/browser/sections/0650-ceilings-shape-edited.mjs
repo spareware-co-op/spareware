@@ -41,7 +41,7 @@ console.log('\n   Ceilings, shape-edited');
   }
   // What stands on Level 1 now, which Ben's page holds only once it shows that plan.
   const csKnown = await ben.evaluate(() => [...window.spare.elements.keys()]);
-  await anna.click('#ribbon [data-act="dtool"][data-a="architecture:ceiling"]');
+  await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:ceiling"]');
   await anna.waitForSelector('#pv-side select[data-key="ceiling-mode"]');
   await anna.locator('#pv-side select[data-key="ceiling-mode"]').selectOption('sketch');
   await anna.waitForSelector('#pv-side [data-ceiling-sketch="empty"]');

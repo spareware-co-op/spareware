@@ -27,7 +27,7 @@ const svHome = async (page) => {
 };
 await svHome(anna);
 await svHome(ben);
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
 const svFrom = await onPlan(anna, 7500, 9200);
 const svTo = await onPlan(anna, 12500, 9200);
@@ -38,7 +38,7 @@ const svWallOf = (known) =>
 await ben.waitForFunction(svWallOf, svKnown);
 const svWall = await ben.evaluate(svWallOf, svKnown);
 await anna.keyboard.press('Escape');
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:door"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:door"]');
 const svWallBox = await box(anna, svWall);
 await anna.mouse.click(svWallBox.x + svWallBox.width / 2, svWallBox.y + svWallBox.height / 2);
 const svDoorOf = (known) =>
@@ -57,7 +57,7 @@ check(svDoorAt > 7500 && svDoorAt < 12500, `Anna's door stands in her wall, its 
 
 // The section tool, from the View tab: two picks across the wall, through the door.
 await anna.locator('#ribbon [role="tab"]', { hasText: 'View' }).click();
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:section"]');
+await anna.click('#ribbon [data-rb-body="view"] [data-act="dtool"][data-a="architecture:section"]');
 await anna.waitForSelector('#pv-side select[data-key="section-new-look"]');
 const svA = await onPlan(anna, svDoorAt, 10200);
 const svB = await onPlan(anna, svDoorAt, 8400);
@@ -150,7 +150,7 @@ await svBack(ben);
 
 // A section along neither axis is made and marked; opening it, the server says it is not drawn yet.
 await anna.locator('#ribbon [role="tab"]', { hasText: 'View' }).click();
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:section"]');
+await anna.click('#ribbon [data-rb-body="view"] [data-act="dtool"][data-a="architecture:section"]');
 await anna.waitForSelector('#pv-side select[data-key="section-new-look"]');
 const svC = await onPlan(anna, svDoorAt - 1500, 10000);
 const svD = await onPlan(anna, svDoorAt + 1500, 9600);
@@ -181,7 +181,7 @@ pass('Anna deletes it from its properties and it is gone from both plans');
 
 // The elevation tool: one press makes the building's four elevations.
 await anna.locator('#ribbon [role="tab"]', { hasText: 'View' }).click();
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:elevation"]');
+await anna.click('#ribbon [data-rb-body="view"] [data-act="dtool"][data-a="architecture:elevation"]');
 await anna.waitForSelector('#pv-side select[data-key="elevation-new-faces"]');
 const svPress = await onPlan(anna, -2000, 3000);
 await anna.mouse.click(svPress.x, svPress.y);

@@ -27,9 +27,15 @@
 //! command's words, and nothing is written: the staged transaction it ran on is dropped
 //! ([`crate::cloud::transaction`]). Refused too, writing nothing: no elements named (`"Choose the
 //! elements to delete first."`), a name that is no element's ID, an element not in the model, and
-//! more than [`MOST_DELETED`] at once. An element hosting another that is not named is refused as
-//! `element.delete` refuses it (`"<name> still hosts <n> elements: delete them, or host them
-//! elsewhere, first."`): a selection deletes only what it names.
+//! more than [`MOST_DELETED`] at once, counting what goes with them.
+//!
+//! **What is hosted goes with its host.** Everything hosted on an element named is deleted with
+//! it in the same step, however deep (a wall's doors, windows and openings, a floor's openings and
+//! the families on it), as the other program deletes a wall's door with the wall (read from it on
+//! 6 Dec 2026). Each is added to the selection before the order is found, so it goes before its
+//! host and by its own kind's command; a refusal of any of them (another person's claim on the
+//! door) is the command's, and nothing is written. `element.delete` on its own still refuses a host
+//! (`"<name> still hosts <n> elements: ..."`): the page deletes through this command.
 //!
 //! **What the entry records.** Every change of every element's command, one per piece: the first
 //! record it had before and the last it had after (a piece two commands changed is changed once);
@@ -222,6 +228,37 @@ fn run<'a, T: Txn>(
     Box::pin(Tools::apply(txn, project, context, edit, claim_ms))
 }
 
+/// Adds to `selection` everything hosted on an element of it, however deep, read once from the
+/// document (construct-regen's `hosting::host_of`, the rule the hosting commands keep).
+///
+/// # Errors
+///
+/// A [`StoreError`] when the store fails.
+async fn with_what_they_host<T: Txn>(
+    txn: &mut T,
+    project: &Id,
+    document: &Id,
+    selection: &mut BTreeMap<Id, Element>,
+) -> Result<(), StoreError> {
+    let all = records::read_document(txn, project, document).await?;
+    let mut guests: BTreeMap<Id, Vec<&Element>> = BTreeMap::new();
+    for (_, record) in all.values() {
+        if let Some(host) = hosting::host_of(record) {
+            guests.entry(host).or_default().push(record);
+        }
+    }
+    let mut hosts: Vec<Id> = selection.keys().cloned().collect();
+    while let Some(host) = hosts.pop() {
+        for guest in guests.get(&host).into_iter().flatten() {
+            if !selection.contains_key(&guest.id) {
+                hosts.push(guest.id.clone());
+                selection.insert(guest.id.clone(), (*guest).clone());
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Runs `modify.delete`.
 ///
 /// # Errors
@@ -251,6 +288,12 @@ pub async fn apply<T: Txn>(
             }
             None => return Ok(Err(format!("{id} is not in this model."))),
         }
+    }
+    with_what_they_host(txn, project, document, &mut selection).await?;
+    if selection.len() > MOST_DELETED {
+        return Ok(Err(format!(
+            "At most {MOST_DELETED} elements are deleted at once."
+        )));
     }
     let mut gathered = Gathered::default();
     for id in order(&selection) {

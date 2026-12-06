@@ -27,7 +27,7 @@ const cwHome = async (page) => {
 await cwHome(anna);
 await cwHome(ben);
 const cwKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:curtain"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:curtain"]');
 const cwTypeField = '#pv-side select[data-key="curtain-type"]';
 await anna.waitForSelector(`${cwTypeField} option[value="curtain-storefront"]`, { state: 'attached' });
 check(
@@ -201,7 +201,7 @@ await cwLetGo(anna);
 await ben.waitForFunction((id) => !window.spare.claims.has(id), cwId);
 
 // A wall of Anna's, and a curtain wall embedded in it by picking it.
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
 const cwWallKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
 const cwWallFrom = await onPlan(anna, 7000, 10300);
@@ -213,7 +213,7 @@ const cwWallOf = (known) =>
 await ben.waitForFunction(cwWallOf, cwWallKnown);
 const cwWall = await ben.evaluate(cwWallOf, cwWallKnown);
 await anna.keyboard.press('Escape');
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:curtain"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:curtain"]');
 await anna.locator('#pv-side select[data-key="curtain-mode"]').selectOption('embed');
 await anna.locator('#pv-side input[data-key="curtain-length"]').fill('1200');
 await anna.locator('#pv-side input[data-key="curtain-length"]').press('Enter');

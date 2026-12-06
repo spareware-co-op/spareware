@@ -22,7 +22,7 @@ console.log('\n   Openings and shafts');
 const opKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
 await anna.keyboard.press('Escape');
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
 const opWallFrom = await onPlan(anna, 7000, 9000);
 const opWallTo = await onPlan(anna, 11000, 9000);
@@ -36,7 +36,7 @@ await anna.keyboard.press('Escape');
 pass("Anna's wall for the opening appears in Ben's browser");
 
 // The opening tool: its size is typed in the palette, and the click is the middle of the opening.
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:opening"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:opening"]');
 const opWidthField = '#pv-side input[data-key="opening-tool-width"]';
 await anna.waitForSelector(opWidthField);
 check(
@@ -83,7 +83,7 @@ await shot(ben, 'ben-opening');
 // A floor of Anna's, above the building, drawn from the floor tool as in the floors section, with an
 // opening in it from the floor opening tool: two corners inside the floor.
 const opFloorTypeField = '#pv-side select[data-key="floor-type"]';
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:floor"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:floor"]');
 await anna.waitForSelector(`${opFloorTypeField} option[value="floor-concrete-150-screed-50"]`, { state: 'attached' });
 await anna.locator(opFloorTypeField).selectOption({ label: 'Concrete 150, 50 screed' });
 const opClicks = async (page, corners) => {
@@ -106,7 +106,7 @@ const opAreaShown = async () => (await asAnna(`parameters/${opFloor}`)).paramete
 await until(opAreaShown, (shown) => shown === '9.00 m²', 'the server works out the area of the floor, 9 m2');
 pass("Anna's floor, 5 m by 1.8 m, is in the plan with its area, 9.00 m²");
 
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:floor-opening"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:floor-opening"]');
 await anna.waitForSelector('#pv-side [data-opening-sketch="empty"]');
 await opClicks(anna, [[1000, -2000], [2000, -1500]]);
 const opFloorOpening = () => [...window.spare.elements.values()].find((p) => p.el.recipe.op === 'opening.floor')?.el.id;
@@ -126,7 +126,7 @@ const opAreaIs = (shown) => document.querySelector('#pv-side [data-read-only="fl
 await anna.waitForFunction(opAreaIs, '8.50 m²');
 await ben.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
 await ben.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-await ben.click('#ribbon [data-act="dtool"][data-a="architecture:shaft"]');
+await ben.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:shaft"]');
 const opStartField = '#pv-side select[data-key="shaft-tool-level"]';
 await ben.waitForSelector(`${opStartField} option[value="2"]`, { state: 'attached' });
 check(
