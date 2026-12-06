@@ -15,8 +15,8 @@
 
 use construct_params::{Area, Length};
 use engine_geometry::value::engine::{
-    Answer, Cut, DisplayMesh, Edition, Engine, EngineError, GridPlane, Profile, Section, Tolerance,
-    Volume,
+    Answer, Cut, DisplayMesh, Edition, Engine, EngineError, Facet, GridPlane, Profile, Section,
+    Tolerance, Volume,
 };
 use engine_geometry::value::grid::{GridStep, P3};
 
@@ -225,6 +225,10 @@ impl Engine for Measure {
 
     fn loft(&mut self, _: &[Section]) -> Result<Measured, EngineError> {
         Err(unanswered("loft"))
+    }
+
+    fn polyhedron(&mut self, _: &[Facet]) -> Result<Measured, EngineError> {
+        Err(unanswered("polyhedron"))
     }
 
     fn unite(&mut self, _: &Measured, _: &Measured) -> Result<Measured, EngineError> {

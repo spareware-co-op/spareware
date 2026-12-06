@@ -13,6 +13,9 @@ geom-run = { path = "../geom-run", default-features = false }
 
 # Certified enclosures (`tight`) and curve domains for group 2 (G85; chapter 27's row, amended).
 geom-curve = { path = "../geom-curve" }
+# The box tree finds which plain faces' boxes meet on a body of many faces, so group 3 does not
+# compare every pair (job 14.16: a site's ground is many thousands of triangles).
+geom-bvh = { path = "../geom-bvh" }
 geom-intersect = { path = "../geom-intersect" }
 geom-num = { path = "../geom-num" }
 geom-op = { path = "../geom-op" }
