@@ -14861,8 +14861,8 @@ console.log('\n   Select in 3D');
 // Covers: app/core/view3d/pick.js app/core/view3d/chosen.js app/core/view3d/store.js app/core/view3d/index.js app/core/viewport3d.js app/core/selection.js
 //   app/core/viewport3d.js app/core/selection.js app/core/parameters.js app/core/frame.js
 //   crates/construct-api/src/cloud/deleting.rs
-// Anna opens the 3D view and looks up at the select deck (the sections before) from under it, so the
-// picture holds nothing of the model but the deck's walls and, over them, the wall on the level above
+// Anna opens the 3D view and turns it on the select deck (the sections before) until the picture
+// holds nothing of the model but the deck's walls and, over them, the wall on the level above
 // the deck (W-sg), which her plan does not draw. The pointer over a wall lights it, and once it rests
 // the status bar and a tooltip name it by its category and type. A click chooses a wall, drawn in the
 // selection's colour, and the palette beside the view shows it; Ctrl and a click adds a second, Shift
@@ -15026,30 +15026,59 @@ await anna.waitForFunction(() => S.screen === '3d' && S.tool === 'select');
 // She turns the wheel over the view: it is hers now, so the feeders never fit it again by themselves.
 await anna.locator('#iso-canvas canvas').hover();
 await anna.mouse.wheel(0, -100);
-// She looks up at the deck from 18 m under the middle of its walls, a little to one side: every ray
-// of the view goes up, so nothing of the model under the deck is in the picture.
-await anna.evaluate(async (deck) => {
-  const THREE = await import('three');
-  const { camera, store } = window.spare.three;
-  store.group.updateMatrixWorld(true);
-  const all = new THREE.Box3();
-  const box = new THREE.Box3();
-  const place = new THREE.Matrix4();
-  for (const id of deck) {
-    for (const slot of store.slots(id)) {
-      slot.mesh.getBoundingBoxAt(slot.geometry, box);
-      all.union(box.applyMatrix4(slot.mesh.getMatrixAt(slot.instance, place).premultiply(slot.mesh.matrixWorld)));
-    }
+// She turns the view until it holds the deck's walls and the wall over them and nothing else of the
+// model: from under the middle of the deck's walls, a little to one side, at 18 m and then 9 m, then
+// from over them, then from each side and a little above. Earlier sections leave elements under and
+// beside the deck, so the first of these places from which nothing else is in the picture, and a ray
+// reaches each of her walls first, is the one she keeps.
+const s3Place = (offset) =>
+  anna.evaluate(
+    async ([deck, offset]) => {
+      const THREE = await import('three');
+      const { camera, store } = window.spare.three;
+      store.group.updateMatrixWorld(true);
+      const all = new THREE.Box3();
+      const box = new THREE.Box3();
+      const place = new THREE.Matrix4();
+      for (const id of deck) {
+        for (const slot of store.slots(id)) {
+          slot.mesh.getBoundingBoxAt(slot.geometry, box);
+          all.union(box.applyMatrix4(slot.mesh.getMatrixAt(slot.instance, place).premultiply(slot.mesh.matrixWorld)));
+        }
+      }
+      const middle = all.getCenter(new THREE.Vector3());
+      camera.position.set(middle.x + offset[0], middle.y + offset[1], middle.z + offset[2]);
+      camera.lookAt(middle);
+      camera.updateMatrixWorld();
+      window.spare.three.update();
+    },
+    [s3Deck, offset],
+  );
+const s3Places = [
+  ['under the deck, 18 m', [0, -18000, -2500]],
+  ['under the deck, 9 m', [0, -9000, -1250]],
+  ['over the deck, 18 m', [0, 18000, -2500]],
+  ['over the deck, 9 m', [0, 9000, -1250]],
+  ['from one side', [18000, 3000, 0]],
+  ['from the other side', [-18000, 3000, 0]],
+  ['from the front', [0, 3000, 18000]],
+  ['from the back', [0, 3000, -18000]],
+];
+let s3View = null;
+const s3Tried = [];
+for (const [where, offset] of s3Places) {
+  await s3Place(offset);
+  await aFrame();
+  const look = await s3Look(s3Mine);
+  const reached = s3Mine.every((id) => look.found[id].front && look.found[id].at);
+  s3Tried.push(`${where}: others ${look.others.join(' ') || 'none'}${reached ? '' : ', not every wall reached'}`);
+  if (look.others.length === 0 && reached) {
+    s3View = look;
+    console.log(`      she looks ${where}`);
+    break;
   }
-  const middle = all.getCenter(new THREE.Vector3());
-  camera.position.set(middle.x, middle.y - 18000, middle.z - 2500);
-  camera.lookAt(middle);
-  camera.updateMatrixWorld();
-  window.spare.three.update();
-}, s3Deck);
-await aFrame();
-const s3View = await s3Look(s3Mine);
-check(s3View.others.length === 0, `looking up at the deck, nothing else of the model is in the picture (${s3View.others.join(', ') || 'nothing'})`);
+}
+check(s3View !== null, `from one of the places round the deck, nothing else of the model is in the picture (${s3Tried.join('; ')})`);
 check(
   s3Mine.every((id) => s3View.found[id].front && s3View.found[id].at),
   `a ray of the view reaches each of the deck's walls and the wall over it first (${JSON.stringify(Object.fromEntries(s3Mine.map((id) => [id, s3View.found[id].at])))})`,
