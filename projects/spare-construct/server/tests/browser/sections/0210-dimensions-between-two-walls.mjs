@@ -214,9 +214,13 @@ await shot(anna, 'anna-dimension');
 // Anna lets go of the tool, picks the dimension by its line and drags the line up; Ben sees it move.
 await anna.keyboard.press('Escape');
 await anna.waitForFunction(() => document.querySelector('#pv-canvas svg') && !document.querySelector('#pv-side select[data-key="dim-layout"]'));
-check((await ben.locator(dimLines).getAttribute('data-line')) === '8350', "the line is at 8350 in Ben's browser");
+// A free click is taken where the pointer is (no rounding, as the other program does): the line is
+// within a few millimetres of 8350, at the same place in both browsers.
+const dimAt = await anna.locator(dimLines).getAttribute('data-line');
+check(Math.abs(Number(dimAt) - 8350) < 50, `the line is where Anna clicked, near 8350 (${dimAt})`);
+check((await ben.locator(dimLines).getAttribute('data-line')) === dimAt, `and at ${dimAt} in Ben's browser`);
 // A line has no height for the browser to find: it is picked where the model puts it.
-const [lineX, lineY] = await onScreen(anna, 9000, 8350);
+const [lineX, lineY] = await onScreen(anna, 9000, Number(dimAt));
 const [liftX, liftY] = await onScreen(anna, 9000, 8150);
 await anna.mouse.move(lineX, lineY);
 await anna.mouse.down();
@@ -225,10 +229,13 @@ for (let i = 1; i <= 10; i += 1) {
   await anna.waitForTimeout(16);
 }
 await anna.mouse.up();
-await ben.waitForFunction((at) => document.querySelector(at)?.dataset.line === '8150', dimLines);
-await anna.waitForFunction((at) => document.querySelector(at)?.dataset.line === '8150', dimLines);
+await anna.waitForFunction(([at, was]) => document.querySelector(at)?.dataset.line !== was, [dimLines, dimAt]);
+const dimMoved = await anna.locator(dimLines).getAttribute('data-line');
+await ben.waitForFunction(([at, now]) => document.querySelector(at)?.dataset.line === now, [dimLines, dimMoved]);
+check(Math.abs(Number(dimMoved) - 8150) < 50, `the line is where Anna let go, near 8150 (${dimMoved})`);
 check((await dimValue(ben)) === dimFirst, "Anna drags the dimension's line, and Ben's browser draws it there, its value unchanged");
-check((await dimListing())[0].layout.y === `length:q0:${8150 * 6400}`, 'and the server stores the line at 8150');
+const dimStored = (await dimListing())[0].layout.y;
+check(dimStored === `length:q0:${Math.round(Number(dimMoved) * 6400)}`, `and the server stores the line there (${dimStored})`);
 await anna.waitForSelector(`${dimLines}[data-picked="yes"]`);
 check((await anna.locator('#pv-side [data-dim-segment="0"]').textContent()) === dimFirst, "the palette reads the same value");
 
