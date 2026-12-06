@@ -14342,7 +14342,8 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
 }
 console.log('\n   Wheel zoom, middle-button pan and zoom to fit, in a plan and a section');
 // Covers: app/core/nav2d.js app/core/shortcuts.js app/core/plan.js app/core/frame.js
-//   app/core/registry.js app/connect.css app/tools/views/sectionview.js
+//   app/core/registry.js app/connect.css app/tools/views/sectionview.js app/tools/project/views.js
+//   crates/construct-drawing/src/svg.rs app/tools/architecture/floor.js
 // Anna opens Level 1's plan, zoomed to fit. A notch of the mouse wheel over a point off the plan's
 // middle zooms it one step (1.4 times) nearer, and the point of the model under the cursor stays under
 // it; the view bar says 140%; a notch the other way takes it back. A drag with the middle button held,
@@ -14814,6 +14815,18 @@ const nvSecLeft = await nvBox(anna);
 check(
   Math.abs(nvSecLeft[2] - nvSecFit[2] / 1.96) <= 0.1 && nvApart(nvSecUnder, await nvUnder(anna, nvSecAt)) <= 1,
   'two notches over the section zoom it two steps nearer, the point of the view under the cursor staying under it',
+);
+// The section's lines, where the server drew a picture (the kernel engine), keep their width on screen
+// at this zoom as at fit: each is drawn non-scaling, its width in pixels.
+const nvSecLines = await anna.evaluate(() =>
+  [...document.querySelectorAll('#pv-canvas g.drawn line, #pv-canvas g.drawn path[stroke-width]')].map((line) => [
+    getComputedStyle(line).vectorEffect,
+    Number(line.getAttribute('stroke-width')),
+  ]),
+);
+check(
+  nvSecLines.every(([effect, width]) => effect === 'non-scaling-stroke' && width > 0 && width < 10),
+  `the section's ${nvSecLines.length} drawn lines keep their width on screen however near it is zoomed (non-scaling, a few pixels wide)`,
 );
 
 // Each tab keeps its own zoom and place.

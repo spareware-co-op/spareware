@@ -141,7 +141,7 @@ function drawnPlan() {
 
 const DRAWN_TAGS = new Set(['g', 'path', 'line']);
 const DRAWN_ATTRS = new Set([
-  'd', 'x1', 'y1', 'x2', 'y2', 'fill', 'stroke', 'stroke-width', 'stroke-linecap', 'opacity', 'data-element', 'data-role', 'data-material',
+  'd', 'x1', 'y1', 'x2', 'y2', 'fill', 'stroke', 'stroke-width', 'vector-effect', 'stroke-linecap', 'opacity', 'data-element', 'data-role', 'data-material',
 ]);
 
 /** The lines and hatches of the server's SVG document, and nothing else a document could carry. */

@@ -95,7 +95,7 @@ function marksSvg(s) {
 /** The server's picture of a section or an elevation, as the lines and hatches and words it holds. */
 const DRAWN_TAGS = new Set(['g', 'path', 'line', 'text']);
 const DRAWN_ATTRS = new Set([
-  'd', 'x1', 'y1', 'x2', 'y2', 'x', 'y', 'fill', 'stroke', 'stroke-width', 'stroke-linecap', 'opacity', 'data-element', 'data-role',
+  'd', 'x1', 'y1', 'x2', 'y2', 'x', 'y', 'fill', 'stroke', 'stroke-width', 'vector-effect', 'stroke-linecap', 'opacity', 'data-element', 'data-role',
   'data-material', 'font-family', 'font-size', 'text-anchor', 'dominant-baseline',
 ]);
 
