@@ -14359,7 +14359,9 @@ console.log('\n   Wheel zoom, middle-button pan and zoom to fit, in a plan and a
 // it: it opens in a tab of its own zoomed to fit, and the wheel zooms it about the cursor too. Back on
 // the plan's tab the plan is where she left it, and on the section's tab the section is; closed and
 // opened again from the project browser, the section is where she left it. ZA zooms both to fit. Ben's
-// plan does not move: where a page looks is its own.
+// plan does not move: where a page looks is its own. ZR is heard before any tool: while the floor tool
+// sketches, a box dragged for ZR places no corner; over the section's mark, ZR's clicks and a double
+// click pick no mark and open no section.
 const nvSvg = '#pv-canvas > svg.dw';
 // The plan pane's viewBox as a page draws it now: x, y, width and height, in the model's mm.
 const nvBox = (page) => page.evaluate((sel) => document.querySelector(sel).getAttribute('viewBox').split(/\s+/).map(Number), nvSvg);
@@ -14763,6 +14765,69 @@ check(
   "and the plan in the other tab, which was a step nearer, too",
 );
 check(nvSameBox(await nvBox(ben), nvBen), "Ben's plan has not moved: where a page looks is its own");
+
+// ZR is heard before every tool: while the floor tool sketches, a box dragged for ZR is zoomed to and
+// places no corner (the floor tool hears presses on the document, before the plan does).
+await anna.click('#b-disc');
+await anna.click('#disc-menu [data-a="architecture"]');
+await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
+await anna.click('#ribbon [data-act="dtool"][data-a="architecture:floor"]');
+await anna.waitForSelector('#pv-side [data-floor-sketch="empty"]');
+await nvType('zr');
+await anna.waitForFunction(() => document.querySelector('#hint')?.textContent.startsWith('Zoom in region'));
+const nvSketchBox = [
+  [Math.round(nvPane.x + nvPane.width * 0.35), Math.round(nvPane.y + nvPane.height * 0.35)],
+  [Math.round(nvPane.x + nvPane.width * 0.6), Math.round(nvPane.y + nvPane.height * 0.55)],
+];
+const nvSketchRegion = await nvRegionOf(nvSketchBox);
+await anna.mouse.move(...nvSketchBox[0]);
+await anna.mouse.down();
+for (let i = 1; i <= 8; i += 1) {
+  await anna.mouse.move(
+    nvSketchBox[0][0] + ((nvSketchBox[1][0] - nvSketchBox[0][0]) * i) / 8,
+    nvSketchBox[0][1] + ((nvSketchBox[1][1] - nvSketchBox[0][1]) * i) / 8,
+  );
+}
+await anna.mouse.up();
+await anna.waitForFunction((z) => Math.abs(S.zoom - z) < 1e-6, nvSketchRegion.zoom);
+check(
+  (await nvShowsRegion(nvSketchRegion)) &&
+    (await anna.locator('#pv-canvas .floor-sketch').count()) === 0 &&
+    (await anna.locator('#pv-side [data-floor-sketch="empty"]').count()) === 1 &&
+    (await anna.evaluate(() => S.tool === 'floor' && window.spare.pending.length === 0)),
+  'ZR while the floor tool sketches zooms to the box dragged, places no corner, and leaves the floor tool running',
+);
+await anna.keyboard.press('Escape');
+await anna.evaluate(() => ACT.seltool());
+await anna.waitForFunction(() => S.tool === 'select');
+await nvType('zf');
+await anna.waitForFunction(() => S.zoom === 1 && S.zc === null);
+
+// ZR over a section mark: the presses pick no mark and open no section, a double click on it neither.
+const nvMarkHead = await boxOf(anna.locator(`g.secmark[data-section="${nvSection.view}"] [data-section-head]`), "the wheel section's head");
+const nvOnMark = [Math.round(nvMarkHead.x + nvMarkHead.width / 2), Math.round(nvMarkHead.y + nvMarkHead.height / 2)];
+const nvMarkRegion = await nvRegionOf([nvOnMark, [nvOnMark[0] + 90, nvOnMark[1] + 60]]);
+await nvType('zr');
+await anna.waitForFunction(() => document.querySelector('#hint')?.textContent.startsWith('Zoom in region'));
+await anna.mouse.click(...nvOnMark);
+await anna.mouse.click(nvOnMark[0] + 90, nvOnMark[1] + 60);
+await anna.waitForFunction((z) => Math.abs(S.zoom - z) < 1e-6, nvMarkRegion.zoom);
+check(
+  (await nvShowsRegion(nvMarkRegion)) && (await anna.evaluate((v) => S.sel === null && S.view === v, 'l1')),
+  "ZR's first corner clicked on a section mark picks no mark: the plan is zoomed to the box, nothing selected",
+);
+await nvType('zf');
+await anna.waitForFunction(() => S.zoom === 1 && S.zc === null);
+const nvTabsBefore = await anna.locator('#vtabs button[data-act="vtab"]').count();
+await nvType('zr');
+await anna.waitForFunction(() => document.querySelector('#hint')?.textContent.startsWith('Zoom in region'));
+await anna.mouse.dblclick(...nvOnMark);
+await anna.keyboard.press('Escape');
+await anna.waitForFunction(() => !document.querySelector('#hint')?.textContent.startsWith('Zoom in region'));
+check(
+  (await anna.evaluate((v) => S.sel === null && S.view === v && S.zoom === 1, 'l1')) && (await anna.locator('#vtabs button[data-act="vtab"]').count()) === nvTabsBefore,
+  'a double click on the section mark while ZR waits for its corners opens no section and picks nothing',
+);
 
 // Left as it was found: the plan zoomed to fit, one tab, and the section deleted.
 await anna.click('#sc-plan .rb-nav [data-act="zoom"][data-a="fit"]');

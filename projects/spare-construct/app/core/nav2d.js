@@ -197,6 +197,8 @@ let lastClick = null;
 let region = null;
 /** A press for ZR was heard: the click that follows it is not the view's. */
 let swallowClick = false;
+/** The last press ZR took ({ at, host }): a double click it is part of is not the view's. */
+let regionPress = null;
 
 /** Where the screen point (x, y) is in the drawing's own units, or null while it is not drawn. */
 function inDrawing(svg, x, y) {
@@ -325,19 +327,28 @@ function viewOn(host) {
   return view && view.host() === host && view.svg() ? view : null;
 }
 
-/** ZR's presses, heard on a view's host before anything in the view hears them (so they pick, place
- *  and move nothing): a drag is the box; a click is a corner, and the next click the other. */
-function watchForRegion(host) {
-  host.addEventListener(
+/** Whether a pointer event is on the view ZR is choosing a box in: on its host, while it is shown. */
+const onRegionView = (event) => {
+  const host = region?.view.host();
+  return Boolean(host && event.target instanceof Node && host.contains(event.target) && viewOn(host) === region.view);
+};
+
+/** ZR's presses, heard on the window before anything else on the page hears them: before the tools
+ *  that listen on the document in its capture phase and stop the press there (a sketch tool's corner,
+ *  a section mark picked), so they pick, place, open and move nothing. Only presses on the view ZR is
+ *  choosing a box in count: a drag is the box; a click is a corner, and the next click the other. */
+function watchForRegion() {
+  window.addEventListener(
     'pointerdown',
     (event) => {
-      if (!region || event.button !== 0 || viewOn(host) !== region.view) {
+      if (!region || event.button !== 0 || !onRegionView(event)) {
         swallowClick = false;
         return;
       }
       event.preventDefault();
       event.stopImmediatePropagation();
       swallowClick = true;
+      regionPress = { at: event.timeStamp, host: region.view.host() };
       const at = [event.clientX, event.clientY];
       if (region.from) {
         zoomToRegion(at); // the second corner, clicked
@@ -346,21 +357,24 @@ function watchForRegion(host) {
       Object.assign(region, { from: at, pressed: true, id: event.pointerId });
       drawRegion(at);
       try {
-        host.setPointerCapture(event.pointerId);
+        region.view.host().setPointerCapture(event.pointerId);
       } catch {
         // A pointer the browser no longer has: the box is drawn while it stays over the view.
       }
     },
     true,
   );
-  host.addEventListener(
+  window.addEventListener(
     'pointermove',
     (event) => {
-      if (region?.from) drawRegion([event.clientX, event.clientY]);
+      if (!region?.from) return;
+      drawRegion([event.clientX, event.clientY]);
+      // Nothing else hears the pointer move while the box is chosen: no tool's preview follows it.
+      if (region.pressed) event.stopImmediatePropagation();
     },
     true,
   );
-  host.addEventListener(
+  window.addEventListener(
     'pointerup',
     (event) => {
       if (!region?.pressed || event.pointerId !== region.id) return;
@@ -372,11 +386,25 @@ function watchForRegion(host) {
     },
     true,
   );
-  host.addEventListener(
-    'click',
+  // The mouse's own events of a press ZR took are not the view's either.
+  for (const kind of ['mousedown', 'mouseup', 'click']) {
+    window.addEventListener(
+      kind,
+      (event) => {
+        if (!swallowClick || event.button !== 0) return;
+        if (kind === 'click') swallowClick = false;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      },
+      true,
+    );
+  }
+  // Nor is the double click two corners clicked close together make (it would open a section mark).
+  window.addEventListener(
+    'dblclick',
     (event) => {
-      if (!swallowClick) return;
-      swallowClick = false;
+      if (!regionPress || event.timeStamp - regionPress.at > DOUBLE_MS || !regionPress.host.contains(event.target)) return;
+      regionPress = null;
       event.preventDefault();
       event.stopImmediatePropagation();
     },
@@ -384,7 +412,7 @@ function watchForRegion(host) {
   );
 }
 
-/** The wheel, the middle button, a pinch and ZR's presses, heard on a view's host, which is never replaced. */
+/** The wheel, the middle button and a pinch, heard on a view's host, which is never replaced. */
 function watch(host) {
   bound.add(host);
   host.addEventListener(
@@ -463,7 +491,6 @@ function watch(host) {
   };
   host.addEventListener('pointerup', (event) => end(event, false));
   host.addEventListener('pointercancel', (event) => end(event, true));
-  watchForRegion(host);
 }
 
 /**
@@ -496,6 +523,7 @@ function takeOverNavigation() {
     const said = $('#vbar')?.lastElementChild;
     if (said?.localName === 'span' && /^(Zoomed to fit|\d+%)$/.test(said.textContent)) said.textContent = zoomWords(placeNow());
   };
+  watchForRegion();
   window.addEventListener(
     'keydown',
     (event) => {
