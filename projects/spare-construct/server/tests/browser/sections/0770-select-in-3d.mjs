@@ -58,6 +58,24 @@ const s3Look = (ids, area = null, probe = null) =>
         }
         return r;
       };
+      // The rectangle the corners of the triangles drawn for `id` make on the screen (`front`: every
+      // corner in front of the camera): what a window judges, tighter than the boxes from below.
+      const drawnOf = (id) => {
+        const r = { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity, front: true };
+        const v = new THREE.Vector3();
+        store.triangles(id, (...corners) => {
+          for (const c of corners) {
+            r.front &&= v.copy(c).applyMatrix4(camera.matrixWorldInverse).z <= -camera.near;
+            v.copy(c).project(camera);
+            const [x, y] = [rect.left + ((v.x + 1) / 2) * rect.width, rect.top + ((1 - v.y) / 2) * rect.height];
+            r.left = Math.min(r.left, x);
+            r.right = Math.max(r.right, x);
+            r.top = Math.min(r.top, y);
+            r.bottom = Math.max(r.bottom, y);
+          }
+        });
+        return r;
+      };
       const raycaster = new THREE.Raycaster();
       const firstAt = (x, y) => {
         raycaster.setFromCamera(new THREE.Vector2(((x - rect.left) / rect.width) * 2 - 1, 1 - ((y - rect.top) / rect.height) * 2), camera);
@@ -74,7 +92,7 @@ const s3Look = (ids, area = null, probe = null) =>
         const tries = [];
         for (let i = 0; i <= 16; i += 1) for (let j = 0; j <= 16; j += 1) tries.push([r.left + ((r.right - r.left) * i) / 16, r.top + ((r.bottom - r.top) * j) / 16]);
         tries.sort((a, b) => Math.hypot(a[0] - mx, a[1] - my) - Math.hypot(b[0] - mx, b[1] - my));
-        found[id] = { ...r, at: tries.find(([x, y]) => clear(x, y) && firstAt(x, y) === id) ?? null };
+        found[id] = { ...r, drawn: drawnOf(id), at: tries.find(([x, y]) => clear(x, y) && firstAt(x, y) === id) ?? null };
       }
       const reach = area ?? { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
       const others = store.ids().filter((id) => {
@@ -272,20 +290,26 @@ const s3Parts = await anna.evaluate(() => {
   return { canvas: { left: r.left, right: r.right, top: r.top, bottom: r.bottom }, clear: { left: r.left + 120, right: r.right - 8, top: r.top + 48, bottom: r.bottom - 48 } };
 });
 const s3Fits = (r) => r.left >= s3Parts.clear.left && r.right <= s3Parts.clear.right && r.top >= s3Parts.clear.top && r.bottom <= s3Parts.clear.bottom;
+const s3Holds = (outer, inner) => inner.left >= outer.left && inner.right <= outer.right && inner.top >= outer.top && inner.bottom <= outer.bottom;
+// Other walls of hers, as the view `found` them, that a window over `area` would choose (all their
+// triangles' corners inside it) or that a crossing over it might touch (their triangles' rectangle
+// meets it).
+const s3WhollyIn = (found, area, own) => s3Mine.filter((id) => !own.includes(id) && found[id].drawn.front && s3Holds(area, found[id].drawn));
+const s3Touching = (found, area, own) => s3Mine.filter((id) => !own.includes(id) && s3Meets(area, found[id].drawn));
 // The two of the deck's walls (not the slanted one, whose boxes the section's corner check uses)
 // that the section's window goes round, as the view `found` them: the first pair, in the deck's
-// order, whose window (6 pixels round their boxes) and the box over half of the first of them both
-// lie in the clear part and meet no other wall's boxes. Null if no pair does.
+// order, with every triangle corner in front of her, whose window (6 pixels round their triangles)
+// holds no other wall of hers wholly, whose box over the first one's left half meets no other wall's
+// triangles, and both of which lie in the clear part. Null if no pair does.
 const s3PairIn = (found) => {
-  const meetsElse = (area, own) => s3Mine.some((id) => !own.includes(id) && s3Meets(area, found[id]));
-  const ids = s3Deck.filter((id) => id !== 'W-sd');
+  const ids = s3Deck.filter((id) => id !== 'W-sd' && found[id].drawn.front);
   for (const p of ids) {
     for (const q of ids) {
       if (p === q) continue;
-      const [a, b] = [found[p], found[q]];
+      const [a, b] = [found[p].drawn, found[q].drawn];
       const window = s3Grow({ left: Math.min(a.left, b.left), right: Math.max(a.right, b.right), top: Math.min(a.top, b.top), bottom: Math.max(a.bottom, b.bottom) }, 6);
       const half = { left: a.left - 6, right: (a.left + a.right) / 2, top: a.top - 6, bottom: a.bottom + 6 };
-      if (s3Fits(window) && s3Fits(half) && !meetsElse(window, [p, q]) && !meetsElse(half, [p])) return { pair: [p, q], window, half };
+      if (s3Fits(window) && s3Fits(half) && s3WhollyIn(found, window, [p, q]).length === 0 && s3Touching(found, half, [p]).length === 0) return { pair: [p, q], window, half };
     }
   }
   return null;
@@ -299,7 +323,7 @@ for (const at of s3Candidates.clean) {
   const look = await s3Look(s3Mine);
   const reached = s3Mine.every((id) => look.found[id].front && look.found[id].at);
   const pair = s3PairIn(look.found);
-  s3Tried.push(`${at.map(Math.round).join(',')}: others ${look.others.join(' ') || 'none'}${reached ? '' : ', not every wall reached'}${pair ? '' : ', no two walls a window round them fits in the clear part'}`);
+  s3Tried.push(`${at.map(Math.round).join(',')}: others ${look.others.join(' ') || 'none'}${reached ? '' : ', not every wall reached'}${pair ? '' : `, no two walls a window round them fits in the clear part${look.others.length ? '' : ` (their triangles: ${s3Deck.map((id) => `${id} ${['left', 'right', 'top', 'bottom'].map((k) => Math.round(look.found[id].drawn[k])).join('/')}${look.found[id].drawn.front ? '' : ' partly behind'}`).join(', ')}; clear part ${['left', 'right', 'top', 'bottom'].map((k) => Math.round(s3Parts.clear[k])).join('/')})`}`}`);
   if (look.others.length === 0 && reached && pair) {
     s3View = look;
     s3Pair = pair;
@@ -361,13 +385,13 @@ const s3Of = (id) => s3View.found[id];
 const [s3P, s3Q] = s3Pair.pair;
 const s3Window = s3Pair.window;
 const s3Else = (area, own) => s3Mine.filter((id) => !own.includes(id) && s3Meets(area, s3Of(id)));
-check(s3Else(s3Window, [s3P, s3Q]).length === 0, `no other wall's boxes reach where the window goes (${s3Else(s3Window, [s3P, s3Q]).join(', ') || 'none'})`);
+check(s3WhollyIn(s3View.found, s3Window, [s3P, s3Q]).length === 0, `no other wall lies wholly where the window round ${s3P} and ${s3Q} goes (${s3WhollyIn(s3View.found, s3Window, [s3P, s3Q]).join(', ') || 'none'})`);
 await s3Box(s3Window, false);
 await smWaitChosen(anna, [s3P, s3Q], 'a box left to right (a window) round two walls chooses both');
 await shot(anna, 'anna-select-3d');
 // Over half of one wall: a window has nothing wholly inside it; a crossing touches the wall.
 const s3Half = s3Pair.half;
-check(s3Else(s3Half, [s3P]).length === 0, `no other wall's boxes reach over half of ${s3P} (${s3Else(s3Half, [s3P]).join(', ') || 'none'})`);
+check(s3Touching(s3View.found, s3Half, [s3P]).length === 0, `no other wall's triangles reach over half of ${s3P} (${s3Touching(s3View.found, s3Half, [s3P]).join(', ') || 'none'})`);
 await s3Box(s3Half, false);
 await smWaitChosen(anna, [], 'a window over half a wall chooses nothing: only what is wholly inside it');
 await s3Box(s3Half, true);
