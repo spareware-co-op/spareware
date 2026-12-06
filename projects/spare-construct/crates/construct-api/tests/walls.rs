@@ -1022,10 +1022,26 @@ async fn the_wall_types_list_names_every_location_line() {
     assert_eq!(view.category, WALLS.0);
 }
 
+/// The walls `id`'s filled recipe says it is joined with (construct-regen's joins, as it is built).
+async fn joined_with(stack: &Stack, id: &str) -> Value {
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    let record = stack.record(id).await.unwrap();
+    let filled = construct_regen::joins::recipe_at(
+        &mut snapshot,
+        &i("p"),
+        &i(DOCUMENT),
+        &record,
+        construct_regen::parameters::At::Now,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    filled.args["joins"]["with"].clone()
+}
+
 /// A wall drawn with joins disallowed (`allow` no, the options bar's join status) keeps them
-/// disallowed at both its ends, as `wall.join.end` would, so the wall it meets at a corner is
-/// built as it was; drawn with joins allowed, as by default, the two join and that wall's faces
-/// reach into the corner.
+/// disallowed at both its ends, as `wall.join.end` would, so it joins nothing at the corner it
+/// meets, and neither does the other wall; drawn with joins allowed, as by default, the two join.
 #[tokio::test]
 async fn a_wall_drawn_with_joins_disallowed_joins_nothing_at_either_end() {
     let joining = |record: &Element| record.recipe.args.get("joining").cloned();
@@ -1039,17 +1055,15 @@ async fn a_wall_drawn_with_joins_disallowed_joins_nothing_at_either_end() {
 
     let apart = Stack::new().await;
     a_partition(&apart).await;
-    let alone = apart.bounds("W-1").await.unwrap();
     apart.edit("wall.draw", corner(Some(false))).await.unwrap();
     assert_eq!(
         joining(&apart.record("W-2").await.unwrap()),
         Some(json!({ "disallow": ["start", "end"] }))
     );
-    assert_eq!(
-        apart.bounds("W-1").await.unwrap(),
-        alone,
-        "W-1 is not joined"
-    );
+    for id in ["W-1", "W-2"] {
+        let with = joined_with(&apart, id).await;
+        assert!(with.as_array().is_none_or(Vec::is_empty), "{id}: {with}");
+    }
     undone_and_redone(&apart, "wall.draw", {
         let mut args = corner(Some(false));
         args["element"] = json!("W-3");
@@ -1068,9 +1082,9 @@ async fn a_wall_drawn_with_joins_disallowed_joins_nothing_at_either_end() {
             None,
             "{allow:?}"
         );
-        assert_ne!(
-            joined.bounds("W-1").await.unwrap(),
-            alone,
+        assert_eq!(
+            joined_with(&joined, "W-1").await,
+            json!(["W-2"]),
             "{allow:?}: W-1 is joined"
         );
     }

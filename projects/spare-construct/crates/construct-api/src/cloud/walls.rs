@@ -935,6 +935,7 @@ fn drawn_recipe(
     arc: Option<&arc::ArcLine>,
     height: serde_json::Value,
     is_stack: bool,
+    allow: Option<bool>,
 ) -> Recipe {
     if is_stack {
         return stacked::drawn_recipe((start, end), height);
@@ -954,7 +955,7 @@ fn drawn_recipe(
     } else {
         wall_plan::OP
     };
-    Recipe::construct(op, recipe_args)
+    joins_as_drawn(Recipe::construct(op, recipe_args), allow)
 }
 
 /// Whether a new wall may be drawn with joins disallowed (`allow` no): a layered wall may, a
@@ -1085,10 +1086,6 @@ async fn draw<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> An
         Err(refusal) => return Ok(Err(refusal)),
     };
 
-    let recipe = joins_as_drawn(
-        drawn_recipe((start, end), arc.as_ref(), height, is_stack),
-        args.allow,
-    );
     let record = Element {
         id: id.clone(),
         document: run.document.clone(),
@@ -1098,7 +1095,7 @@ async fn draw<T: Txn>(run: &mut Run<'_, T>, context: &Context, args: Args) -> An
         level: 0,
         // Its line is in the model's plan, so its frame is the model's.
         placement: Placement { x: 0, y: 0, z: 0 },
-        recipe,
+        recipe: drawn_recipe((start, end), arc.as_ref(), height, is_stack, args.allow),
         props,
         references: Vec::new(),
     };
