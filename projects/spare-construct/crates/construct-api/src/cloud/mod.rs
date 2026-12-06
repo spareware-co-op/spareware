@@ -59,6 +59,8 @@
 //!   person's own line styles, and the listing of a view's items, through the same log.
 //! - [`modify`]: moving, copying, turning, mirroring and arraying a selection, hosted elements
 //!   with their hosts, through the same log.
+//! - [`deleting`]: deleting a selection of elements of any kind as one step, each by its own kind's
+//!   command, through the same log.
 //! - [`bounding`]: an element's and a type's Room Bounding, yes or no (job 6.3b), through the
 //!   same log.
 //! - [`undo`]: undo and redo, as new entries in the same log that reverse a person's own steps.
@@ -76,6 +78,7 @@ pub mod ceilings;
 pub mod columns;
 pub mod commands;
 pub mod curtains;
+pub mod deleting;
 pub mod detailing;
 pub mod dimensions;
 pub mod directory;
@@ -150,4 +153,5 @@ tool::tools! {
     spots::SpotTool,
     dimensions::AutoDimensionTool,
     beams::BeamTool,
+    deleting::DeleteTool,
 }

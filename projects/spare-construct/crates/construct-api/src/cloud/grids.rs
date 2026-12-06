@@ -33,7 +33,7 @@
 //! command as an ordinary step ([`crate::cloud::undo`]) and re-check the names ([`check`]).
 
 use crate::cloud::elements::write_record;
-use crate::cloud::tool::Tool;
+use crate::cloud::tool::{Deletion, Tool};
 use construct_grids::{
     Datums, Grid, GridError, PLANE_KIND, PlaneShape, ReferencePlane, Shape, datum_of_recipe,
     is_datum_kind,
@@ -87,12 +87,30 @@ impl Tool for GridTool {
     ) -> Result<Outcome, StoreError> {
         apply(txn, project, context, edit, claim_ms).await
     }
+
+    // A grid line and a reference plane are deleted with their own commands, which keep the
+    // document's names checked.
+    fn deletion(record: &Element) -> Option<Deletion> {
+        if !is_datum(&record.kind, &record.recipe) {
+            return None;
+        }
+        Some(if is_plane(record) {
+            Deletion::by("plane.delete", "plane", record)
+        } else {
+            Deletion::by("grid.delete", "grid", record)
+        })
+    }
 }
 
 /// Whether a record of this kind and recipe is a grid line or a reference plane.
 #[must_use]
 pub fn is_datum(kind: &str, recipe: &Recipe) -> bool {
     is_datum_kind(kind) || datum_of_recipe(recipe).is_some()
+}
+
+/// Whether a grid line or reference plane's record is a reference plane's.
+fn is_plane(record: &Element) -> bool {
+    record.kind == PLANE_KIND || record.recipe.op.starts_with("refplane.")
 }
 
 /// Why `element.delete` refuses a record, if it is a grid line or a reference plane: the reason
@@ -103,8 +121,7 @@ pub fn delete_refusal(record: &Element) -> Option<String> {
     if !is_datum(&record.kind, &record.recipe) {
         return None;
     }
-    let plane = record.kind == PLANE_KIND || record.recipe.op.starts_with("refplane.");
-    Some(match (plane, record.name.is_empty()) {
+    Some(match (is_plane(record), record.name.is_empty()) {
         (false, _) => format!("{} is a grid: delete it with grid.delete.", record.name),
         (true, false) => format!(
             "{} is a reference plane: delete it with plane.delete.",
