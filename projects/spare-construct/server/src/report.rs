@@ -16,6 +16,13 @@
 //! ([`Reports::send`]) the report is checked against its shape and caps, the names of every other
 //! person the server knows are taken out of its words, it is numbered and kept, and the server
 //! replays it ([`crate::replay`]); a replay that ends in its failure marks it reproduced.
+//!
+//! Every report kept also waits, in the same transaction, to be opened as an issue in the co-op's
+//! private tracker (`rpt/waiting/<number>`), which [`tracker`] does as soon as it arrives when the
+//! server has a tracker, and again until the tracker takes it; it records the issue on the report
+//! and the report under the issue (`rpt/issue/<issue>`), and reads the issues' labels and closing
+//! back as what the sender sees, from the time of its last pass (`rpt/tracker`). The issue's
+//! address is the co-op's: a sender's own report is answered without it.
 
 use crate::http::{ApiError, Me, Shared};
 use crate::recent;
@@ -47,6 +54,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
+use tokio::sync::Notify;
+
+pub mod tracker;
 
 /// The reports store's own root: apart from `p:` (projects) and `dir` (the directory).
 const ROOT: &str = "rpt";
@@ -126,6 +136,8 @@ pub struct Reports<K: Kv> {
     access: Arc<Access<K>>,
     geometry: Arc<dyn Geometry>,
     clock: Arc<dyn Clock>,
+    /// Told when a report is kept, so the tracker's task opens it at once.
+    arrived: Notify,
 }
 
 /// The stand-ins for the people of a report's edits: the sender, then each other person in the
@@ -229,6 +241,7 @@ impl<K: Kv> Reports<K> {
             access,
             geometry,
             clock,
+            arrived: Notify::new(),
         }
     }
 
@@ -419,7 +432,7 @@ impl<K: Kv> Reports<K> {
             .collect())
     }
 
-    /// Numbers and keeps a report.
+    /// Numbers and keeps a report, waiting to be opened in the tracker.
     async fn keep(
         &self,
         person: &Id,
@@ -443,6 +456,9 @@ impl<K: Kv> Reports<K> {
             }
             txn.put(by_key(person, number), to_row(&number)?).await?;
             txn.put(next_key(), to_row(&number)?).await?;
+            let waiting = tracker::Waiting::new(number);
+            txn.put(tracker::waiting_key(number), to_row(&waiting)?)
+                .await?;
             match txn.commit().await {
                 Ok(()) => return Ok(stored),
                 // Another report took the number: try the next.
@@ -495,6 +511,7 @@ impl<K: Kv> Reports<K> {
             }
         }
         tracing::info!(number = stored.number, "a report was received");
+        self.arrived.notify_one();
         Ok(stored.listed())
     }
 
@@ -515,7 +532,7 @@ impl<K: Kv> Reports<K> {
         Ok(listed)
     }
 
-    /// One of `person`'s own reports, whole but for its screenshot.
+    /// One of `person`'s own reports, whole but for its screenshot and the co-op's own issue.
     ///
     /// # Errors
     ///
@@ -523,7 +540,10 @@ impl<K: Kv> Reports<K> {
     /// fails.
     pub async fn one(&self, person: &Id, number: u64) -> Result<Stored, Refusal> {
         match self.get(number).await? {
-            Some(stored) if stored.sender == person.as_str() => Ok(stored),
+            Some(stored) if stored.sender == person.as_str() => Ok(Stored {
+                tracked: None,
+                ..stored
+            }),
             _ => Err(Refusal::NotFound),
         }
     }

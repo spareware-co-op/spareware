@@ -8,7 +8,10 @@
 // each author as a stand-in, the program's version and engine, and its own lines for this person's
 // requests. A failure the core tells this tool of (register.failures: a refusal, "Something went
 // wrong", a body that differs) offers "Send a report" beside its toast, on the spot. Sent, a report
-// is numbered and its state (received, reproduced, fixed in a version) is in Your reports.
+// is numbered and its state (received, reproduced, fixed in a version, closed) is in Your reports.
+// The Report button at the top right of every screen (register.topbar, piece A152) opens it in one
+// click; the server opens each report it keeps as an issue in the co-op's private tracker, whose
+// labels and closing are the state the sender sees.
 
 import { register } from '../../core/registry.js';
 import { C, api, modelUrl, post, say } from '../../core/state.js';
@@ -297,3 +300,11 @@ register.ribbons({
   },
 });
 register.failures({ id: 'report', order: 10, failure: (failure) => offer(failure) });
+register.topbar({
+  id: 'report',
+  order: 10,
+  label: 'Report',
+  icon: 'warn',
+  act: 'stackreportnew',
+  tip: 'Report a problem: send the co-op what went wrong, with what it needs to find it. You see all of it first.',
+});

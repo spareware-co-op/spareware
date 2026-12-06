@@ -56,9 +56,10 @@ A report names nobody. The sender is `sender` and every other author a stand-in,
 | `number` | number, from 1 | |
 | `sender` | id | The sender's account: the only person a stored report is kept with |
 | `received_ms` | number | When the server received it, by its clock |
-| `state` | `"received"`, `"reproduced"` or `{ "fixed": { "version": text } }` | Where it stands, as its sender sees it |
+| `state` | `"received"`, `"reproduced"`, `{ "fixed": { "version": text } }` or `"closed"` | Where it stands, as its sender sees it |
 | `replay` | `Replay`, optional | What the server's replay found |
 | `issue` | text, optional | The public issue it became, by its address |
+| `tracked` | `{ "number": number, "address": text }`, optional | The issue it was opened as in the co-op's private tracker; never in what its sender is answered |
 | `screenshot` | true or false | Whether its screenshot is kept beside it |
 | `report` | `Report`, without its screenshot | |
 
@@ -74,3 +75,12 @@ Under the store's root `rpt`, apart from every project (`p:`) and the directory 
 | `rpt/report/<number, 20 digits>` | The `Stored` report |
 | `rpt/shot/<number, 20 digits>` | Its `Screenshot`, when it has one |
 | `rpt/by/<account>/<number, 20 digits>` | The number, for the sender's own list |
+| `rpt/waiting/<number, 20 digits>` | `{ "number", "tries", "not_before_ms", "last"?, "asked_ms"? }`: a report not yet opened in the tracker, written with the report; how many tries failed, not tried again before when, why the last failed, and when its issue was last asked for |
+| `rpt/issue/<issue, 20 digits>` | The number of the report the tracker's issue was opened for |
+| `rpt/tracker` | When the tracker was last read back, in milliseconds by the server's clock |
+
+## In the co-op's private tracker (piece A152)
+
+A report is opened as an issue titled `Report <number>: <summary>` (`Report <number>` when the summary is blank), labelled `report` and `problem` or `feedback` (and `reproduced` when the replay reproduced it). Its body gives the kind, the sender's account, where it stands, the failure's code, the replay's finding, and the failure's words, the one line and the sender's words each as text in a fence, so nothing in them is read as Markdown; then the addresses of the report as sent (`reports/<number>/report.json` in the tracker's repository) and its screenshot (`reports/<number>/screenshot.png` or `.jpg`), attached beside it.
+
+Read back, an issue's labels and closing are its report's state: a label `fixed in <version>` (any case) marks it fixed in that version; otherwise a closed issue marks it closed, and an open one reproduced when it has the label `reproduced` or the replay reproduced it, else received. A report marked fixed stays fixed unless a label names another version.

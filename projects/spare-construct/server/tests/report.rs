@@ -342,7 +342,8 @@ async fn a_build_failure_replays_to_the_same_code_and_nothing_of_a_replay_lands(
     assert_eq!(replay.words, Some(message));
 
     // The replay ran in a transaction that was never committed: the store holds the report, under
-    // its own keys, and not one key more.
+    // its own keys, and not one key more: the report, its index, and its place in the tracker's
+    // waiting line (the tracker opens its issue later).
     assert_eq!(outside(&stack.store), before);
     let mine: Vec<String> = stack
         .store
@@ -355,7 +356,8 @@ async fn a_build_failure_replays_to_the_same_code_and_nothing_of_a_replay_lands(
         [
             "rpt/by/anna/00000000000000000001",
             "rpt/next",
-            "rpt/report/00000000000000000001"
+            "rpt/report/00000000000000000001",
+            "rpt/waiting/00000000000000000001"
         ]
     );
 }
