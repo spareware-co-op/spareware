@@ -1870,7 +1870,8 @@ check(
 );
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 const wallTypeField = '#pv-side select[data-key="wall-type"]';
-const wallTopField = '#pv-side select[data-key="wall-top"]';
+// The top is on the options bar under the ribbon, as in the other program; the type stays at the top of the palette.
+const wallTopField = '#optbar select[data-key="wall-top"]';
 await anna.waitForSelector(wallTypeField);
 // An option of a closed select is never visible: it is waited for once it is in the page.
 await anna.waitForSelector(`${wallTopField} option[value="2"]`, { state: 'attached' });
@@ -2704,10 +2705,13 @@ const onThePlan = async (page, x, y) => {
   const box = await plan.boundingBox();
   await plan.click({ position: { x: at.x - box.x, y: at.y - box.y } });
 };
+// Two walls apart, not one chain: Chain unticked on the options bar while they are drawn.
+await anna.locator('#optbar input[data-key="wall-chain"]').setChecked(false);
 for (const x of [7000, 11000]) {
   await onThePlan(anna, x, 8700);
   await onThePlan(anna, x, 10100);
 }
+await anna.locator('#optbar input[data-key="wall-chain"]').setChecked(true);
 await anna.keyboard.press('Escape');
 // Where each of Anna's walls stands on a page whose wait timed out. On her page: each wall.draw
 // edit it made, whether it was sent (one made while the page was not connected waits in
@@ -3014,6 +3018,8 @@ const drawWalls = async (page, walls) => {
   await page.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
   await page.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
   const before = await wallsOf(page);
+  // Each wall apart, not one chain: Chain unticked on the options bar while they are drawn.
+  await page.locator('#optbar input[data-key="wall-chain"]').setChecked(false);
   for (const [n, [x0, y0, x1, y1]] of walls.entries()) {
     await page.waitForSelector('#pv-canvas svg');
     await clickPlan(page, x0, y0);
@@ -3024,6 +3030,7 @@ const drawWalls = async (page, walls) => {
       [before, n + 1],
     );
   }
+  await page.locator('#optbar input[data-key="wall-chain"]').setChecked(true);
   await page.keyboard.press('Escape');
 };
 const bothHave = async (before, count) => {
@@ -9288,9 +9295,10 @@ const oeDraw = async (y, height, known) => {
   // No first point is held from before: the wall runs from Anna's first click.
   await anna.waitForFunction(() => S.tool === 'wall' && !S.pend);
   await anna.locator(wallTopField).selectOption({ value: '' });
-  await anna.waitForSelector('#pv-side input[data-key="wall-height"]');
-  await anna.locator('#pv-side input[data-key="wall-height"]').fill(height);
-  await anna.locator('#pv-side input[data-key="wall-height"]').press('Enter');
+  // Unconnected: the options bar's height box beside the top is open for a height.
+  await anna.waitForSelector('#optbar input[data-key="wall-height"]:not([disabled])');
+  await anna.locator('#optbar input[data-key="wall-height"]').fill(height);
+  await anna.locator('#optbar input[data-key="wall-height"]').press('Enter');
   const from = await onPlan(anna, oeX, y);
   const to = await onPlan(anna, oeX + 3000, y);
   await anna.mouse.click(from.x, from.y);
@@ -9706,9 +9714,9 @@ const arcKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
 await anna.keyboard.press('Escape');
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
-await anna.waitForSelector('#pv-side select[data-key="wall-shape"]');
-await anna.locator('#pv-side select[data-key="wall-shape"]').selectOption('three');
-await anna.waitForSelector('#hint:has-text("Curved wall")');
+// The start-end-radius arc, from the Draw panel of the wall tool's own tab.
+await anna.click('#ribbon [data-rb-body="tool"] [data-act="stackwallway"][data-a="three"]');
+await anna.waitForSelector('#hint:has-text("start-end-radius arc")');
 await anna.locator('#pv-side select[data-key="wall-type"]').selectOption({ label: 'Concrete 200' });
 for (const [x, y] of [[-1500, 1500], [-1500, 5500], [-1900, 3500]]) {
   const at = await onPlan(anna, x, y);
@@ -14534,5 +14542,263 @@ check(ribbonGreyed.length === 0, `no entry is greyed out in all ${ribbonSeen.len
 await anna.click('#b-disc');
 await anna.click('#disc-menu [data-a="architecture"]');
 await anna.waitForFunction(() => DISC === 'architecture' && RB.cfg.tabs.some((tab) => tab.id === 'arch'));
+// =============================================================================================
+console.log("\n   The wall tool's tab and options bar");
+// Covers: app/core/options-bar.js app/core/ribbon.js app/core/frame.js app/core/registry.js
+//   app/tools/architecture/wall.js app/tools/architecture/wall-draw.js app/tools/architecture/wall-shapes.js
+//   app/tools/modify/common.js app/tools/modify/move.js app/tools/modify/copy.js app/tools/modify/rotate.js
+//   app/tools/modify/mirror.js app/tools/modify/array.js app/tools/index.js app/connect.css
+//   crates/construct-api/src/cloud/walls.rs
+// The wall tool as construct-standard 02, part B has it (plan job 25.28), on a deck of its own with
+// its own plan. Taken up, the ribbon shows its tab, "Modify | Place Wall": the Modify tab's panels,
+// then its Draw panel. The options bar under the ribbon starts with that name and holds Height or
+// Depth, the top, the height, the location line (the server's list), Chain (ticked), Offset, Radius
+// (unticked, its box greyed) and the join status; the palette starts with the type selector and
+// Edit type. The first point picked greys the level's options until the chain ends. Anna draws a
+// chain of two walls on the exterior finish face (one wall's end the next one's start), a
+// rectangle, a pentagon, a circle, a wall down from the deck (Depth, 3000 mm) with joins
+// disallowed, a chain rounded at its corner (Radius 500), a tangent end arc and a centre-ends arc;
+// Edit type opens the wall types. Another tool, the floor, has a tab of the same frame, and a wall
+// selected names the options bar "Modify | Walls". The ribbon still runs only real commands.
+const wtLevel = { level: 'WT-L', name: 'Tool deck', elevation: '50000 mm' };
+const wtPlan = 'VP-wt';
+await anna.evaluate((args) => window.spare.edit('level.create', args), wtLevel);
+await until(() => asAnna('levels'), (all) => all.some((l) => l.id === wtLevel.level), 'the tool deck level is made');
+await anna.evaluate(
+  ([view, level]) => window.spare.edit('view.create', { view, kind: 'floor_plan', name: 'Tool deck plan', level }),
+  [wtPlan, wtLevel.level],
+);
+await until(() => asAnna('views'), (all) => all.some((v) => v.id === wtPlan), "the tool deck's plan is made");
+await anna.click('#browser [data-act="stackview"]:has(span:text-is("Tool deck plan"))');
+await anna.waitForFunction((view) => window.spare.openView === view && Boolean(document.querySelector('#pv-canvas svg')), wtPlan);
+// The places Anna picks are empty in her plan: no element, grid or mark is under any of them.
+const wtPoints = [
+  [1000, 1000], [4000, 1000], [4000, 3000], [5000, 1000], [8000, 3000], [11000, 2000], [12500, 2000],
+  [2500, 6000], [4500, 6000], [7000, 6000], [8500, 6000], [1000, 8500], [4000, 8500], [6000, 8500],
+  [6000, 9500], [8000, 8500], [9500, 8500], [12000, 5000], [12000, 8000], [11000, 9000], [9500, 7000],
+];
+const wtTaken = await anna.evaluate((points) => {
+  const svg = document.querySelector('#pv-canvas svg');
+  return points.filter(([x, y]) => {
+    const point = svg.createSVGPoint();
+    point.x = x;
+    point.y = y;
+    const at = point.matrixTransform(svg.getScreenCTM());
+    const hit = document.elementFromPoint(at.x, at.y);
+    return !hit || !svg.contains(hit) || Boolean(hit.closest('g.element, g.datum, g.dim, g.spot-mark'));
+  });
+}, wtPoints);
+check(wtTaken.length === 0, `every place Anna picks on the tool deck is empty and in view (${JSON.stringify(wtTaken)})`);
+const wtWalls = () => anna.evaluate(() => [...window.spare.elements.values()].filter((p) => ['wall.layered', 'wall.arc'].includes(p.el.recipe.op)).map((p) => p.el.id));
+const wtNew = async (known, count, what) => {
+  const ids = await until(
+    async () => (await wtWalls()).filter((id) => !known.includes(id)),
+    (fresh) => fresh.length === count,
+    `${what}: ${count} new walls`,
+  );
+  return anna.evaluate((list) => list.map((id) => {
+    const piece = window.spare.elements.get(id);
+    return { id, op: piece.el.recipe.op, args: piece.el.recipe.args, props: piece.el.props, bounds: piece.shape?.bounds ?? null };
+  }), ids);
+};
+const wtTool = async () => {
+  await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
+  await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
+  await anna.waitForFunction(() => S.tool === 'wall' && !S.pend && Boolean(document.querySelector('#optbar [data-key="wall-chain"]')));
+};
+const wtWay = async (way) => {
+  await anna.click(`#ribbon [data-rb-body="tool"] [data-act="stackwallway"][data-a="${way}"]`);
+  await anna.waitForFunction((w) => window.spare.wallTool.shape === w, way);
+};
+const wtClicks = async (points) => {
+  for (const point of points) await clickModel(anna, ...point);
+};
+const wtBar = (key) => anna.locator(`#optbar [data-key="${key}"]`);
+
+// 1. The tab and the options bar.
+await wtTool();
+const wtTab = await anna.evaluate(() => {
+  const tab = RB.cfg.contextual.find((t) => t.id === 'tool');
+  return tab && { group: tab.group, label: tab.label, panels: tab.panels.map((p) => p.label), draw: tab.panels.find((p) => p.label === 'Draw')?.items.flatMap((i) => i.stack ?? [i]).map((i) => i.label) };
+});
+check(
+  wtTab?.group === 'Modify' && wtTab.label === 'Place Wall' && wtTab.panels[0] === 'Select' && wtTab.panels.includes('Modify') && wtTab.panels.at(-1) === 'Draw' && (await anna.locator('#ribbon [data-rb-body="tool"]:not([hidden])').count()) === 1,
+  `taken up, the wall tool shows its tab, Modify | Place Wall: the Modify tab's panels, then Draw (${JSON.stringify(wtTab)})`,
+);
+check(
+  wtTab.draw.join(', ') === 'Line, Rectangle, Inscribed polygon, Circumscribed polygon, Circle, Start-end-radius arc, Centre-ends arc, Tangent end arc',
+  `its Draw panel holds the ways the page draws a wall (${wtTab.draw.join(', ')})`,
+);
+const wtLines = (await asAnna('wall-types')).location_lines;
+const wtBarSays = await anna.evaluate(() => {
+  const bar = document.querySelector('#optbar');
+  const value = (key) => {
+    const control = bar.querySelector(`[data-key="${key}"]`);
+    if (!control) return null;
+    return { value: control.type === 'checkbox' ? control.checked : control.value, disabled: control.disabled, options: control.options ? [...control.options].map((o) => o.value) : undefined };
+  };
+  return {
+    tab: bar.querySelector('[data-optbar-tab]')?.textContent,
+    order: [...bar.querySelectorAll('[data-key]')].map((c) => c.dataset.key),
+    direction: value('wall-direction'),
+    top: value('wall-top'),
+    height: value('wall-height'),
+    line: value('wall-line'),
+    chain: value('wall-chain'),
+    offset: value('wall-offset'),
+    radiusOn: value('wall-radius-on'),
+    radius: value('wall-radius'),
+    join: value('wall-join'),
+  };
+});
+check(wtBarSays.tab === 'Modify | Place Wall', `the options bar starts with the tab's name (${wtBarSays.tab})`);
+check(
+  wtBarSays.order.join() === 'wall-direction,wall-top,wall-height,wall-line,wall-chain,wall-offset,wall-radius-on,wall-radius,wall-join',
+  `and holds, left to right, Height or Depth, the top, the height, the location line, Chain, Offset, Radius and the join status (${wtBarSays.order.join()})`,
+);
+check(
+  wtBarSays.direction.value === 'height' && wtBarSays.direction.options.join() === 'height,depth' && wtBarSays.top.options.includes('') && wtBarSays.chain.value === true && wtBarSays.radiusOn.value === false && wtBarSays.radius.disabled && wtBarSays.join.value === 'allow' && wtBarSays.join.options.join() === 'allow,disallow',
+  `Height, Chain ticked, Radius unticked with its box greyed, joins allowed (${JSON.stringify(wtBarSays)})`,
+);
+check(
+  wtBarSays.line.value === 'wall-centre' && wtBarSays.line.options.join() === wtLines.map((l) => l.key).join() && wtLines.length === 6,
+  `the location lines are the server's six, the wall centreline chosen (${wtBarSays.line.options.join()})`,
+);
+check(
+  (await anna.locator('#pv-side .typesel select[data-key="wall-type"]').count()) === 1 && (await anna.locator('#pv-side [data-act="stackwalledittype"]').count()) === 1,
+  'the palette starts with the type selector, and Edit type beside it',
+);
+await shot(anna, 'anna-wall-tool-tab');
+check((await anna.evaluate(() => window.spare.ribbonUnbacked())).length === 0, 'with the wall tool up, every entry of its tab runs something real');
+
+// 2. Edit type opens the wall types.
+await anna.click('#pv-side [data-act="stackwalledittype"]');
+await anna.waitForFunction(() => window.spare.manage?.which === 'types' && Boolean(document.querySelector('#stack-manage')));
+const wtTypesOn = await anna.evaluate(() => window.spare.manage.category);
+check(wtTypesOn === (await asAnna('wall-types')).category, `Edit type opens the Types dialog on the walls category (${wtTypesOn})`);
+await anna.locator('#dlg .dlg-f [data-act="dgclose"]').click();
+await anna.waitForSelector('#dlg', { state: 'hidden' });
+
+// 3. A chain of two walls on the exterior finish face; the first point greys the level's options.
+let wtKnown = await wtWalls();
+await wtBar('wall-line').selectOption('exterior-finish-face');
+await clickModel(anna, 1000, 1000);
+await anna.waitForFunction(() => document.querySelector('#optbar [data-key="wall-line"]')?.disabled);
+const wtGreyed = await anna.evaluate(() => ['wall-direction', 'wall-top', 'wall-height', 'wall-line'].map((key) => document.querySelector(`#optbar [data-key="${key}"]`).disabled));
+check(
+  wtGreyed.every(Boolean) && (await anna.locator('#pv-side select[data-key="wall-type"]').isDisabled()),
+  `once the start point is picked, Height or Depth, the top, the height, the location line and the type grey out (${wtGreyed})`,
+);
+await wtClicks([[4000, 1000], [4000, 3000]]);
+const wtChain = await wtNew(wtKnown, 2, 'the chain');
+const wtLinked = wtChain.some((a) => wtChain.some((b) => a !== b && JSON.stringify(a.args.start) === JSON.stringify(b.args.end)));
+check(
+  wtLinked && wtChain.every((w) => Object.values(w.props).includes('exterior-finish-face')),
+  'with Chain ticked, the second wall starts where the first ends, both on the exterior finish face',
+);
+await anna.keyboard.press('Escape');
+await anna.waitForFunction(() => S.tool === 'select');
+await shot(anna, 'anna-wall-chain');
+
+// 4. A rectangle, a pentagon and a circle.
+await wtTool();
+await wtBar('wall-line').selectOption('wall-centre');
+wtKnown = await wtWalls();
+await wtWay('rect');
+await wtClicks([[5000, 1000], [8000, 3000]]);
+const wtRect = await wtNew(wtKnown, 4, 'the rectangle');
+const wtEnds = new Set(wtRect.map((w) => JSON.stringify(w.args.end)));
+check(wtRect.every((w) => wtEnds.has(JSON.stringify(w.args.start))), 'the rectangle is four walls, each starting where another ends');
+wtKnown = await wtWalls();
+await wtWay('inscribed');
+await wtBar('wall-sides').fill('5');
+await wtBar('wall-sides').press('Enter');
+await anna.waitForFunction(() => window.spare.wallTool.sides === 5);
+await wtClicks([[11000, 2000], [12500, 2000]]);
+const wtPentagon = await wtNew(wtKnown, 5, 'the pentagon');
+check(wtPentagon.every((w) => w.op === 'wall.layered'), 'an inscribed polygon of five sides is five walls');
+wtKnown = await wtWalls();
+await wtWay('circle');
+await wtClicks([[2500, 6000], [4500, 6000]]);
+const wtCircle = await wtNew(wtKnown, 2, 'the circle');
+check(wtCircle.every((w) => w.op === 'wall.arc'), 'a circle is two curved walls');
+await anna.keyboard.press('Escape');
+await anna.waitForFunction(() => S.tool === 'select');
+await shot(anna, 'anna-wall-shapes');
+
+// 5. Down from the deck, Depth 3000, with joins disallowed.
+await wtTool();
+await wtWay('line');
+await wtBar('wall-direction').selectOption('depth');
+await anna.waitForFunction(() => document.querySelector('#optbar [data-key="wall-top"]')?.value === '');
+await wtBar('wall-height').fill('3000 mm');
+await wtBar('wall-height').press('Enter');
+await wtBar('wall-join').selectOption('disallow');
+wtKnown = await wtWalls();
+await wtClicks([[7000, 6000], [8500, 6000]]);
+const [wtDown] = await wtNew(wtKnown, 1, 'the wall down from the deck');
+await anna.waitForFunction((id) => Boolean(window.spare.elements.get(id)?.shape?.bounds), wtDown.id);
+const wtDownBounds = await anna.evaluate((id) => window.spare.elements.get(id).shape.bounds, wtDown.id);
+check(
+  Math.abs(wtDownBounds.min[2] - 47000) < 1 && Math.abs(wtDownBounds.max[2] - 50000) < 1 && JSON.stringify(wtDown.args.joining?.disallow) === '["start","end"]',
+  `Depth draws it 3000 mm down from the deck, to its level, and its joins are disallowed at both ends (${JSON.stringify(wtDownBounds)}, ${JSON.stringify(wtDown.args.joining)})`,
+);
+await anna.keyboard.press('Escape');
+await anna.waitForFunction(() => S.tool === 'select');
+
+// 6. A chain rounded at its corner, then a tangent end arc from its end.
+await wtTool();
+await wtBar('wall-direction').selectOption('height');
+await wtBar('wall-join').selectOption('allow');
+await wtBar('wall-radius-on').setChecked(true);
+await anna.waitForSelector('#optbar [data-key="wall-radius"]:not([disabled])');
+await wtBar('wall-radius').fill('500 mm');
+await wtBar('wall-radius').press('Enter');
+wtKnown = await wtWalls();
+await wtClicks([[1000, 8500], [4000, 8500], [4000, 9500]]);
+// The second wall is kept back, dashed, until the chain ends.
+await anna.waitForSelector('#pv-canvas [data-wall-held]');
+const wtRoundedSoFar = await wtNew(wtKnown, 2, 'the corner rounded');
+check(wtRoundedSoFar.filter((w) => w.op === 'wall.arc').length === 1, 'Radius rounds the corner with a curved wall, and keeps the next wall back, drawn dashed');
+await anna.keyboard.press('Escape');
+await anna.waitForFunction(() => S.tool === 'select');
+await wtNew(wtKnown, 3, 'the chain ended, the wall kept back is drawn');
+await wtTool();
+await wtBar('wall-radius-on').setChecked(false);
+wtKnown = await wtWalls();
+await wtClicks([[6000, 8500], [8000, 8500]]);
+await wtNew(wtKnown, 1, 'a straight wall to start from');
+await wtWay('tangent');
+await clickModel(anna, 9500, 7000);
+const wtTangent = await wtNew(wtKnown, 2, 'the tangent end arc');
+check(wtTangent.some((w) => w.op === 'wall.arc'), 'a tangent end arc runs on from the end of the wall before it');
+await anna.keyboard.press('Escape');
+await anna.waitForFunction(() => S.tool === 'select');
+
+// 7. A centre-ends arc.
+await wtTool();
+await wtWay('centre');
+wtKnown = await wtWalls();
+await wtClicks([[11000, 9000], [12000, 8000], [12000, 5000]]);
+const [wtCentre] = await wtNew(wtKnown, 1, 'the centre-ends arc');
+check(wtCentre.op === 'wall.arc', 'a centre-ends arc is a curved wall round the point picked first');
+await anna.keyboard.press('Escape');
+await anna.waitForFunction(() => S.tool === 'select');
+await shot(anna, 'anna-wall-arcs');
+
+// 8. The same frame for another tool, and for a selection.
+await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:floor"]');
+await anna.waitForFunction(() => S.tool === 'floor');
+const wtFloor = await anna.evaluate(() => ({ tab: RB.cfg.contextual.find((t) => t.id === 'tool')?.label, first: RB.cfg.contextual.find((t) => t.id === 'tool')?.panels[0]?.label, bar: document.querySelector('#optbar [data-optbar-tab]')?.textContent }));
+check(wtFloor.tab === 'Place Floor' && wtFloor.first === 'Select' && wtFloor.bar === 'Modify | Place Floor', `the floor tool's tab is of the same frame (${JSON.stringify(wtFloor)})`);
+await anna.evaluate(() => ACT.seltool());
+await anna.waitForFunction(() => S.tool === 'select');
+await anna.evaluate((id) => select(id), wtDown.id);
+await anna.waitForFunction(() => document.querySelector('#optbar [data-optbar-tab]')?.textContent === 'Modify | Walls');
+pass('a wall selected, the options bar is named Modify | Walls');
+await anna.evaluate(() => select(null));
+// Put back as it was: the line, Chain and a centreline.
+await anna.evaluate(() => Object.assign(window.spare.wallTool, { shape: 'line', line: 'wall-centre', chain: true, direction: 'height', top: undefined, radiusOn: false, allow: true }));
 await browser.close();
 console.log('\nThe browser checks passed.');

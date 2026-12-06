@@ -19,8 +19,14 @@ const KINDS = {
   // is the tool: `place(at, event)`, after a press has reached the plan's own handler, or `press(event)`,
   // before anything else hears the press (core/plan.js), for a tool whose presses would otherwise pick
   // what is under them (a grid's ends, a sketch's corners, a dimension's references). A tool with
-  // neither takes no click; the ribbon's check (core/ribbon-check.js) names its button.
-  tools: { req: { id: 's', discipline: 's' }, opt: { order: 'n', place: 'f', press: 'f', commands: 'a', test: 's' } },
+  // neither takes no click; the ribbon's check (core/ribbon-check.js) names its button. While it is in
+  // use in a plan, `tab()` gives its own tab's `{ label, panels }` (each optional; the tab is
+  // "Modify | Place <its button's name>" with the Modify tab's panels first, core/ribbon.js) and
+  // `options()` what it shows on the options bar under the ribbon (core/options-bar.js).
+  tools: {
+    req: { id: 's', discipline: 's' },
+    opt: { order: 'n', place: 'f', press: 'f', commands: 'a', test: 's', tab: 'f', options: 'f' },
+  },
   // The live ribbon (core/ribbon.js): each adds its buttons to the ribbon's config. Under 1000, after
   // the core's places and its first entries (the views, Link, Load family, Share, the open view's
   // graphics, Warnings, the Modify tab's Modify and Properties, Undo and Redo, the File menu, or

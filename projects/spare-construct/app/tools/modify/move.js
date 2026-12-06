@@ -4,7 +4,7 @@
 import { register } from '../../core/registry.js';
 import { say } from '../../core/state.js';
 import { hint } from '../../core/plan.js';
-import { APPLY, V, choose, chosen, degreesOf, describe, displacement, field, hintOf, leave, lengthOf, mm, modifyRibbon, panel, pointOf, send } from './common.js';
+import { APPLY, choose, chosen, degreesOf, describe, displacement, field, hintOf, leave, lengthOf, mm, modifyRibbon, modifyTab, panel, pointOf, send, V } from './common.js';
 
 describe('move', 'moved', 'a move');
 
@@ -48,7 +48,7 @@ hintOf('move', () =>
 );
 
 // What this tool plugs into the core with (core/registry.js; note A96-tool-architecture.md).
-register.tools({ id: 'move', discipline: 'architecture', order: 140, place, commands: ['modify.move'] });
+register.tools({ id: 'move', discipline: 'architecture', order: 140, place, tab: modifyTab('move'), commands: ['modify.move'] });
 register.ribbons({ id: 'move', order: 1100, ribbon: (config) => modifyRibbon(config, 'move') });
 register.palettes({
   id: 'move',
