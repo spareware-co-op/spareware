@@ -20,6 +20,10 @@ impl Kind for Angle {
         "angle"
     }
 
+    fn name(&self) -> &'static str {
+        "Angle"
+    }
+
     fn fields(&self) -> &'static [Field] {
         FIELDS
     }
