@@ -763,6 +763,7 @@ function subdivisionsHtml(filled, off) {
 CHG.stacksitesub = (input) => {
   const [, , part] = input.dataset.key.split(':');
   sendSite('site.subdivision', { subdivision: input.dataset.a, [part]: input.value });
+  input.blur();
 };
 ACT.stacksitesubdelete = (button) => sendSite('site.subdivision.delete', { subdivision: button.dataset.a });
 
