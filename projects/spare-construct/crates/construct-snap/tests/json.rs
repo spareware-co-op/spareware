@@ -36,10 +36,17 @@ fn the_kinds_are_listed_with_names_keys_and_glyphs() {
     // In the order of their ranks; the keys kept for other uses listed.
     let ranks: Vec<i64> = list.iter().map(|k| k["rank"].as_i64().unwrap()).collect();
     assert!(ranks.windows(2).all(|w| w[0] < w[1]), "{ranks:?}");
-    assert_eq!(kinds["reserved_keys"], json!(["so", "ss"]));
-    assert_eq!(kinds["increments"]["lengths"][0], json!(MM));
+    assert_eq!(
+        kinds["reserved_keys"],
+        json!(["so", "ss", "s2", "sr", "sg"])
+    );
+    assert_eq!(kinds["increments"]["lengths"][0], json!(5 * MM));
     assert_eq!(kinds["increments"]["angles"][4], json!(90 * 9_000_000));
-    assert_eq!(kinds["min_pixels"], json!(10));
+    assert_eq!(kinds["screen_mm"], json!(2));
+    assert_eq!(kinds["pixels_per_inch"], json!(96));
+    // A kind with no keys of its own says so.
+    let tracking = list.iter().find(|k| k["id"] == "tracking").unwrap();
+    assert_eq!(tracking["keys"], Value::Null);
 }
 
 #[test]
@@ -188,7 +195,7 @@ fn the_increments_are_chosen_and_applied() {
     ));
     assert_eq!(
         first,
-        json!({ "point": [1234 * MM + 1, 0], "length": 10 * MM, "angle": 90 * 9_000_000 })
+        json!({ "point": [1234 * MM + 1, 0], "length": 5 * MM, "angle": 90 * 9_000_000 })
     );
     let from = read(&increment_json(
         &json!({ "from": [0, 0], "pointer": [0, 1234 * MM], "pixel": MM,
@@ -203,9 +210,20 @@ fn the_increments_are_chosen_and_applied() {
         &json!({ "from": [0, 0], "pointer": [1, 0], "pixel": MM }).to_string(),
     ));
     assert_eq!(none["point"], Value::Null);
+    // Both increments off: the pointer itself, and no increments.
+    let off = read(&increment_json(
+        &json!({ "from": [0, 0], "pointer": [0, 1234 * MM + 1], "pixel": MM,
+                 "increments": { "lengths": [], "angles": [] } })
+        .to_string(),
+    ));
+    assert_eq!(
+        off,
+        json!({ "point": [0, 1234 * MM + 1], "length": null, "angle": null })
+    );
     let bad = read(&increment_json(
-        &json!({ "pointer": [0, 0], "pixel": MM, "increments": { "lengths": [], "angles": [1] } })
-            .to_string(),
+        &json!({ "pointer": [0, 0], "pixel": MM,
+                 "increments": { "lengths": [2 * MM, MM], "angles": [9_000_000] } })
+        .to_string(),
     ));
     assert_eq!(bad["failed"]["code"], json!("Increments"));
     let bad = read(&increment_json(

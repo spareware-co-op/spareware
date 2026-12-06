@@ -37,7 +37,7 @@ fn pairs_of_items(look: &Look<'_>, found: &mut Found) {
 const PROBE: Kind = Kind {
     id: "probe",
     name: "Probe",
-    keys: "sj",
+    keys: None,
     rank: 1000,
     glyph: &[Stroke::Line(&[[0, 0], [1, 1]])],
     find: near_items,
@@ -46,7 +46,7 @@ const PROBE: Kind = Kind {
 const PAIRS: Kind = Kind {
     id: "pairs",
     name: "Pairs",
-    keys: "sv",
+    keys: None,
     rank: 1001,
     glyph: &[Stroke::Line(&[[0, 0], [1, 1]])],
     find: pairs_of_items,
@@ -340,7 +340,10 @@ fn the_kinds_built_in_are_each_usable_and_none_shares_an_id_keys_or_rank() {
     // No two share an id, keys or a rank (a kind's own name, keys, rank and glyph are checked in
     // its own test file, so adding a kind's file touches no test here).
     assert_eq!(common::first_shared(KINDS.iter().map(|k| k.id)), None);
-    assert_eq!(common::first_shared(KINDS.iter().map(|k| k.keys)), None);
+    assert_eq!(
+        common::first_shared(KINDS.iter().filter_map(|k| k.keys)),
+        None
+    );
     assert_eq!(common::first_shared(KINDS.iter().map(|k| k.rank)), None);
     // Which sees a shared one.
     assert_eq!(common::first_shared(["se", "sm", "se"]), Some("se"));
@@ -356,13 +359,13 @@ fn the_kinds_built_in_are_each_usable_and_none_shares_an_id_keys_or_rank() {
     assert_eq!(kinds.list().len(), KINDS.len());
     let ranks: Vec<u16> = kinds.list().iter().map(|k| k.rank).collect();
     assert!(ranks.windows(2).all(|w| w[0] < w[1]), "{ranks:?}");
-    // None takes the keys kept for switching snaps off.
-    assert_eq!(RESERVED_KEYS, &["so", "ss"]);
+    // None takes the keys kept for other uses.
+    assert_eq!(RESERVED_KEYS, &["so", "ss", "s2", "sr", "sg"]);
     assert!(
         kinds
             .list()
             .iter()
-            .all(|k| !RESERVED_KEYS.contains(&k.keys))
+            .all(|k| k.keys.is_none_or(|keys| !RESERVED_KEYS.contains(&keys)))
     );
     // Asked with every kind on by default, in rank order.
     assert_eq!(Ask::new(mm(0, 0), Length::from_mm(1)).kinds, listed(&kinds));
@@ -374,7 +377,7 @@ fn a_set_of_kinds_refuses_one_that_shares_an_id_keys_or_rank() {
     let clash = |kind: Kind| Kinds::built_in().with(kind).unwrap_err();
     for kind in [
         Kind {
-            keys: "sj",
+            keys: None,
             rank: 1,
             ..end
         },
@@ -385,7 +388,7 @@ fn a_set_of_kinds_refuses_one_that_shares_an_id_keys_or_rank() {
         },
         Kind {
             id: "corner",
-            keys: "sj",
+            keys: None,
             ..end
         },
     ] {
@@ -394,10 +397,22 @@ fn a_set_of_kinds_refuses_one_that_shares_an_id_keys_or_rank() {
             SnapError::BadKind(format!("{} has the id, keys or rank of end", kind.id))
         );
     }
+    // Two kinds with no keys share none: one more is added beside the built in kinds without.
+    let keyless = Kind {
+        id: "corner",
+        keys: None,
+        rank: 1,
+        ..end
+    };
+    assert!(KINDS.iter().any(|k| k.keys.is_none()));
+    assert_eq!(
+        Kinds::built_in().with(keyless).unwrap().list()[0].id,
+        "corner"
+    );
 }
 
 #[test]
-fn a_kind_without_a_usable_id_keys_name_or_glyph_is_refused_in_words() {
+fn a_kind_without_a_usable_id_is_refused_in_words() {
     for (kind, words) in [
         (
             Kind {
@@ -432,44 +447,79 @@ fn a_kind_without_a_usable_id_keys_name_or_glyph_is_refused_in_words() {
             Kind { id: "a_b", ..PROBE },
             "\"a_b\" is not lower case letters, digits and single dashes",
         ),
+    ] {
+        assert_eq!(
+            Kinds::built_in().with(kind).unwrap_err(),
+            SnapError::BadKind(words.to_owned())
+        );
+    }
+}
+
+#[test]
+fn a_kind_without_usable_keys_a_name_or_a_glyph_is_refused_in_words() {
+    for (kind, words) in [
         (
             Kind {
-                keys: "so",
+                keys: Some("so"),
                 ..PROBE
             },
             "probe's keys \"so\" are not s and a letter, or are kept for another use",
         ),
         (
             Kind {
-                keys: "ss",
+                keys: Some("ss"),
                 ..PROBE
             },
             "probe's keys \"ss\" are not s and a letter, or are kept for another use",
         ),
         (
             Kind {
-                keys: "xj",
+                keys: Some("xj"),
                 ..PROBE
             },
             "probe's keys \"xj\" are not s and a letter, or are kept for another use",
         ),
         (
-            Kind { keys: "s", ..PROBE },
+            Kind {
+                keys: Some("s"),
+                ..PROBE
+            },
             "probe's keys \"s\" are not s and a letter, or are kept for another use",
         ),
         (
             Kind {
-                keys: "sjk",
+                keys: Some("sjk"),
                 ..PROBE
             },
             "probe's keys \"sjk\" are not s and a letter, or are kept for another use",
         ),
         (
             Kind {
-                keys: "s1",
+                keys: Some("s1"),
                 ..PROBE
             },
             "probe's keys \"s1\" are not s and a letter, or are kept for another use",
+        ),
+        (
+            Kind {
+                keys: Some("s2"),
+                ..PROBE
+            },
+            "probe's keys \"s2\" are not s and a letter, or are kept for another use",
+        ),
+        (
+            Kind {
+                keys: Some("sr"),
+                ..PROBE
+            },
+            "probe's keys \"sr\" are not s and a letter, or are kept for another use",
+        ),
+        (
+            Kind {
+                keys: Some("sg"),
+                ..PROBE
+            },
+            "probe's keys \"sg\" are not s and a letter, or are kept for another use",
         ),
         (Kind { name: " ", ..PROBE }, "probe has no name or no glyph"),
         (

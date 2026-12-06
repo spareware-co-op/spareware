@@ -129,7 +129,7 @@ fn the_apparent_intersection_is_named_typed_and_drawn() {
     ];
     assert_eq!(
         common::kind_json("apparent-intersection"),
-        serde_json::json!({ "id": "apparent-intersection", "name": "Apparent intersection", "keys": "sa", "rank": 70,
+        serde_json::json!({ "id": "apparent-intersection", "name": "Apparent intersection", "keys": null, "rank": 70,
                 "glyph": glyph })
     );
 }

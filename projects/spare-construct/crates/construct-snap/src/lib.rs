@@ -30,7 +30,7 @@
 //!   arc's middle, a quadrant in a turned frame and a linked model's turned points are found
 //!   through angles (construct-dimensions' proved `trig`): within half a step and 2^-60 of a step,
 //!   and exact at whole quarter turns.
-//! - **Increments by zoom** ([`Increments`], [`incremented`], [`MIN_PIXELS`]): where the pointer
+//! - **Increments by zoom** ([`Increments`], [`incremented`], [`SCREEN_MM`]): where the pointer
 //!   goes when no snap is within reach: whole length increments from the point drawn from, in
 //!   whole angle increments from the view's x axis or the last segment, chosen by how large they
 //!   are on screen; the first point is free. Points along walls and tracking lines step by the
@@ -66,7 +66,7 @@ pub mod shapes;
 pub use error::SnapError;
 pub use exact::Exact;
 pub use find::{Ask, Scene, Snap};
-pub use increments::{Increments, MIN_PIXELS, Stepped, direction, incremented};
+pub use increments::{Increments, PIXELS_PER_INCH, SCREEN_MM, Stepped, direction, incremented};
 pub use item::{Item, Link, Of, Track};
 pub use json::{ask_json, find_json, increment_json, kinds_json, scene_json};
 pub use kind::{Class, Found, Kind, Kinds, Look, RESERVED_KEYS, Stroke};

@@ -7,7 +7,7 @@ use crate::{Found, Kind, Look, Of, Stroke};
 pub(crate) const KIND: Kind = Kind {
     id: "reference-plane",
     name: "Reference plane",
-    keys: "sf",
+    keys: Some("sy"),
     rank: 170,
     glyph: &[
         Stroke::Line(&[[-8, -8], [-3, -3]]),

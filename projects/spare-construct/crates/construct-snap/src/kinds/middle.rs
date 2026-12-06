@@ -7,7 +7,7 @@ use crate::{Class, Found, Kind, Look, Stroke};
 pub(crate) const KIND: Kind = Kind {
     id: "middle",
     name: "Midpoint",
-    keys: "sm",
+    keys: Some("sm"),
     rank: 30,
     glyph: &[Stroke::Loop(&[[-7, -5], [7, -5], [0, 7]])],
     find,
