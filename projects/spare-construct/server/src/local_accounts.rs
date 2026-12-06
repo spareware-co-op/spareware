@@ -7,7 +7,7 @@
 //! which administrators manage accounts and a person changes their own password, and the
 //! operator's `account` command, which makes the first administrator when the server is installed.
 //! The rules are the kit's (`kit_accounts::password`): only a hash of a password is kept, tries
-//! are rationed per computer, per computer at each address and per address ([`client_of`] says
+//! are rationed per computer, per computer at each address and per address (`client_of` says
 //! which computer, through the shipped layout's own proxy too), one answer for a wrong password
 //! and an unknown address. Who may manage accounts is Cedar's `directory.edit`: the
 //! administrators, a role given and taken through the directory's log (`person.admin`). Every
@@ -63,7 +63,7 @@ pub enum Role {
 const LARGEST_ASK: usize = 8 * 1024;
 
 /// This part's routes. Each refuses a request another site's page sent, and one bigger than
-/// [`LARGEST_ASK`], unread.
+/// `LARGEST_ASK`, unread.
 pub fn routes(app: &Shared) -> Router<Shared> {
     Router::new()
         .route("/auth/password", post(sign_in))
@@ -252,8 +252,12 @@ fn keeps_passwords(app: &Shared) -> Result<(), ApiError> {
     )))
 }
 
-/// Refuses anyone but an administrator: Cedar's `directory.edit`.
-async fn administrator(app: &Shared, person: &Id) -> Result<(), ApiError> {
+/// What a member asking to manage accounts is told.
+const ACCOUNTS_ONLY: &str = "Only an administrator can manage accounts.";
+
+/// Refuses anyone but an administrator (Cedar's `directory.edit`), in `words`: one check for every
+/// administrator's route, here and in `crate::administration`.
+pub(crate) async fn administrator(app: &Shared, person: &Id, words: &str) -> Result<(), ApiError> {
     let allowed = app
         .service
         .access
@@ -262,9 +266,7 @@ async fn administrator(app: &Shared, person: &Id) -> Result<(), ApiError> {
     if allowed {
         return Ok(());
     }
-    Err(ApiError(Refusal::Refused(
-        "Only an administrator can manage accounts.".to_owned(),
-    )))
+    Err(ApiError(Refusal::Refused(words.to_owned())))
 }
 
 /// The session the request came with, which a password change keeps.
@@ -296,7 +298,7 @@ async fn change_own(
 
 /// Everyone, with their role and whether they have a password here.
 async fn list(State(app): State<Shared>, Me(me): Me) -> Result<Json<Value>, Answer> {
-    administrator(&app, &me).await?;
+    administrator(&app, &me, ACCOUNTS_ONLY).await?;
     let accounts = app.service.accounts.accounts().await?;
     Ok(Json(json!({ "accounts": accounts })))
 }
@@ -316,7 +318,7 @@ async fn add(
     Json(asked): Json<NewAccount>,
 ) -> Result<Json<Value>, Answer> {
     keeps_passwords(&app)?;
-    administrator(&app, &me).await?;
+    administrator(&app, &me, ACCOUNTS_ONLY).await?;
     let accounts = &app.service.accounts;
     let person = accounts
         .add_account(&me, &asked.address, &asked.name, &asked.password)
@@ -342,7 +344,7 @@ async fn reset(
     Json(asked): Json<NewPassword>,
 ) -> Result<Json<Value>, Answer> {
     keeps_passwords(&app)?;
-    administrator(&app, &me).await?;
+    administrator(&app, &me, ACCOUNTS_ONLY).await?;
     let who = id(&who)?;
     if who == me {
         let refused = Refusal::Refused(
@@ -370,7 +372,7 @@ async fn role(
     Path(who): Path<String>,
     Json(asked): Json<NewRole>,
 ) -> Result<Json<Value>, Answer> {
-    administrator(&app, &me).await?;
+    administrator(&app, &me, ACCOUNTS_ONLY).await?;
     let who = id(&who)?;
     app.service
         .accounts
@@ -386,7 +388,7 @@ async fn turn_off(
     Path(who): Path<String>,
 ) -> Result<Json<Value>, Answer> {
     keeps_passwords(&app)?;
-    administrator(&app, &me).await?;
+    administrator(&app, &me, ACCOUNTS_ONLY).await?;
     let who = id(&who)?;
     if who == me {
         let refused = Refusal::Refused("You can't turn off your own account.".to_owned());

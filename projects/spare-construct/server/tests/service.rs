@@ -296,6 +296,64 @@ async fn grids_and_planes_are_elements_made_by_their_own_commands_and_found_by_k
     ));
 }
 
+/// Select all instances in the model: the server lists the elements of one kind and one type on
+/// every level, as their records say (the seed's outside walls are on Level 1 and Level 2), and none
+/// of another type or of another kind; a type nothing has lists nothing; someone off the team is
+/// refused, as for any read of the model.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_elements_of_a_kind_and_a_type_are_listed_on_every_level() {
+    let stack = seeded().await;
+    // The shape keeper's checkpoints go on landing in the log after the seed; once they stop,
+    // the kind's list and the list by type are read at the same point of the log.
+    quiet(&stack).await;
+    let s = &stack.service;
+    let (ben, dan, project, model) = (i("ben"), i("dan"), i("example-1"), i("arch-model"));
+    // What the walls' own records say: each wall's type, and the levels (`@level`) of each type.
+    let walls = s.kind(&ben, &project, &model, &i("wall")).await.unwrap();
+    let mut of_type: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+    let mut levels: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (id, hash) in &walls.pieces {
+        let record = s.record(&ben, &project, &model, &i(hash)).await.unwrap();
+        let ty = record.props.get("@type").cloned().unwrap_or_default();
+        of_type
+            .entry(ty.clone())
+            .or_default()
+            .insert(id.clone(), hash.clone());
+        let level = record.props.get("@level").cloned().unwrap_or_default();
+        levels.entry(ty).or_default().push(level);
+    }
+    let outside = "wall-brick-veneer-90";
+    let inside = "wall-partition-stud-90";
+    assert!(
+        levels[outside].contains(&"1".to_owned()) && levels[outside].contains(&"2".to_owned()),
+        "the seed has outside walls on both levels: {levels:?}"
+    );
+
+    for ty in [outside, inside] {
+        let found = s
+            .instances(&ben, &project, &model, &i("wall"), &i(ty))
+            .await
+            .unwrap();
+        assert_eq!(found.pieces, of_type[ty], "{ty}");
+        assert_eq!(found.through, walls.through);
+    }
+    // A type nothing has, and a kind none of whose elements has the type, list nothing.
+    let none = s
+        .instances(&ben, &project, &model, &i("wall"), &i("wall-none"))
+        .await
+        .unwrap();
+    assert!(none.pieces.is_empty());
+    let doors = s
+        .instances(&ben, &project, &model, &i("door"), &i(outside))
+        .await
+        .unwrap();
+    assert!(doors.pieces.is_empty());
+    assert!(refused(
+        s.instances(&dan, &project, &model, &i("wall"), &i(outside))
+            .await
+    ));
+}
+
 /// A parameter is defined, bound and set through the log like any edit, checked on the server
 /// with construct-params, and everyone on the team reads it with its category and units.
 #[tokio::test(flavor = "multi_thread")]

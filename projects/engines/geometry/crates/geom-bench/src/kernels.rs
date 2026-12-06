@@ -1734,7 +1734,7 @@ pub mod math_types {
         });
     }
 
-    /// `FrameRecord::to_map` on [`ground_frame`].
+    /// `FrameRecord::to_map` on [`ground_frame`](crate::inputs::math_types::ground_frame).
     #[inline(never)]
     pub fn to_map(batch: &[P3], out: &mut Vec<Result<Rounded<MapPoint>, NumError>>) {
         let Some(frame) = crate::inputs::math_types::ground_frame() else {
@@ -2179,7 +2179,7 @@ pub mod nurbs {
 
     use super::run;
 
-    /// `Curve::point` on [`cubic`] at each parameter.
+    /// `Curve::point` on [`cubic`](crate::inputs::nurbs::cubic) at each parameter.
     #[inline(never)]
     pub fn curve_point(batch: &[f64], out: &mut Vec<Result<[f64; 3], NurbsError>>) {
         let Some(curve) = crate::inputs::nurbs::cubic() else {
@@ -2229,7 +2229,7 @@ pub mod curve {
 
     use super::run;
 
-    /// `CurveKind::point` on [`helix`] at each parameter.
+    /// `CurveKind::point` on [`helix`](crate::inputs::curve::helix) at each parameter.
     #[inline(never)]
     pub fn helix_point(batch: &[f64], out: &mut Vec<Result<[f64; 3], CurveError>>) {
         let Some(h) = crate::inputs::curve::helix() else {
@@ -2239,7 +2239,8 @@ pub mod curve {
         run(batch, out, |&t| h.point(t, Limit::FromRight));
     }
 
-    /// `CurveKind::enclose` on [`helix`] at each parameter, with two derivatives.
+    /// `CurveKind::enclose` on [`helix`](crate::inputs::curve::helix) at each parameter, with two
+    /// derivatives.
     #[inline(never)]
     pub fn helix_enclose(batch: &[f64], out: &mut Vec<Result<Vec<[Interval; 3]>, CurveError>>) {
         let Some(h) = crate::inputs::curve::helix() else {
@@ -2326,13 +2327,14 @@ pub mod surface {
         run(batch, out, |&(u, v)| s.point(u, v, SIDES));
     }
 
-    /// `SurfaceKind::point` on [`torus`].
+    /// `SurfaceKind::point` on [`torus`](crate::inputs::surface::torus).
     #[inline(never)]
     pub fn torus_point(batch: &[(f64, f64)], out: &mut Vec<Result<[f64; 3], CurveError>>) {
         points(batch, out, crate::inputs::surface::torus());
     }
 
-    /// `SurfaceKind::enclose` on [`torus`]: the point and both first partials, certified.
+    /// `SurfaceKind::enclose` on [`torus`](crate::inputs::surface::torus): the point and both first
+    /// partials, certified.
     #[inline(never)]
     pub fn torus_enclose(
         batch: &[(f64, f64)],
@@ -2379,7 +2381,7 @@ pub mod surface {
         });
     }
 
-    /// `SurfaceKind::point` on [`offset_cylinder`].
+    /// `SurfaceKind::point` on [`offset_cylinder`](crate::inputs::surface::offset_cylinder).
     #[inline(never)]
     pub fn offset_point(batch: &[(f64, f64)], out: &mut Vec<Result<[f64; 3], CurveError>>) {
         points(batch, out, crate::inputs::surface::offset_cylinder());
@@ -2401,7 +2403,7 @@ pub mod roots {
     const TOL: f64 = 1e-12;
     const CAP: u32 = 100;
 
-    /// `brent::zero` of [`cubic`] in each bracket.
+    /// `brent::zero` of [`cubic`](crate::inputs::roots::cubic) in each bracket.
     #[inline(never)]
     pub fn zero(batch: &[(Real, Real)], out: &mut Vec<Result<Zero, BrentError>>) {
         let Ok(tol) = Real::new(TOL) else {
@@ -2413,7 +2415,8 @@ pub mod roots {
         });
     }
 
-    /// `quadrature::gauss_legendre` of [`quintic`] over each interval, with eight nodes.
+    /// `quadrature::gauss_legendre` of [`quintic`](crate::inputs::roots::quintic) over each
+    /// interval, with eight nodes.
     #[inline(never)]
     pub fn gauss_legendre(batch: &[(Real, Real)], out: &mut Vec<Result<Real, QuadError>>) {
         run(batch, out, |&(a, b)| {

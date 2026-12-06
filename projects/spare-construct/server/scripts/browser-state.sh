@@ -27,6 +27,7 @@ case "${1:-}" in
     sleep 1
     if [ "$state" = none ]; then
       "$target/release/spare-server" seed
+      bash scripts/browser-administrator.sh
     else
       test -f "$SECTION_STATES/$state/backup/manifest.json"
       rm -rf "${backups:?}/$state"

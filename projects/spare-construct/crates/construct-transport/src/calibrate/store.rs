@@ -89,7 +89,7 @@ pub struct Peak {
 /// Counts by vehicle class in one movement of one 15-minute bin: LV, HV, BUS, CYC in the order they were first met.
 pub type ClassCounts = OrderedMap<f64>;
 
-/// Movement counts in one 15-minute bin, by "<leg>-<movement>" ("N-L", "S-IN"), in the order they were first met.
+/// Movement counts in one 15-minute bin, by `<leg>-<movement>` ("N-L", "S-IN"), in the order they were first met.
 pub type BinCounts = OrderedMap<ClassCounts>;
 
 /// An imported turning count of one site on one day (an entry of `P.data.calib.turnSites`).

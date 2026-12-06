@@ -29,7 +29,7 @@
 //! | `roof.level` | `element`, `level`, `offset` | The roof: the level its base is tied to, as `level.tie` |
 //! | `roof.retype` | `element`, `type` | The roof: its type, as `element.type`; refused, as `roof.create` is, when the builders would refuse the roof of that type |
 //! | `roof.delete` | `element` | The roof goes, as `element.delete` |
-//! | `roof.shape.*` | see [`shape`] | The flat roof: its top face shape-edited by points, split lines and supports, or reset, for falls to outlets (piece A121) |
+//! | `roof.shape.*` | see `shape` | The flat roof: its top face shape-edited by points, split lines and supports, or reset, for falls to outlets (piece A121) |
 //!
 //! `layers` is as the floor commands take it (`[{"function":"structure","thickness":"200 mm",
 //! "material":"concrete-regular"}, ...]`, from the outer face down, each thickness typed text,
@@ -90,7 +90,7 @@ use crate::cloud::floors::{
     Answer, BoundaryArgs, LayerArgs, Run, layers, length, need, plain_boundary, units, why,
 };
 use crate::cloud::params::ParamTool;
-use crate::cloud::tool::Tool;
+use crate::cloud::tool::{Deletion, Tool};
 use crate::cloud::walls::{MaterialView, materials_view};
 use crate::cloud::{elements, levels, params};
 use construct_categories::ROOFS;
@@ -195,6 +195,10 @@ impl Tool for RoofTool {
         edit: &Edit,
     ) -> Result<Result<(), String>, StoreError> {
         generic_rules(txn, project, edit).await
+    }
+
+    fn deletion(record: &Element) -> Option<Deletion> {
+        is_roof(record).then(|| Deletion::by("roof.delete", "element", record))
     }
 }
 

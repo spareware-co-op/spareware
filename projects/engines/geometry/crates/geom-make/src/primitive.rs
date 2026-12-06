@@ -1,8 +1,8 @@
 //! The primitives of chapter 10.2's Make family: box, prism, cylinder, cone, sphere and torus, each
 //! the shape 10.2's "Primitive topology" fixes, its faces, edges and vertices named by role.
 //!
-//! What it does: each function checks its input, writes the solid as a [`Part`] and hands it to
-//! [`assemble`], which names, publishes, checks and records it. Lengths are whole grid steps of the
+//! What it does: each function checks its input, writes the solid as a `Part` and hands it to
+//! `assemble`, which names, publishes, checks and records it. Lengths are whole grid steps of the
 //! frame (`geom_num::Steps`) and every vertex is a grid point; round shapes stand on the z axis
 //! through the point given, and other orientations come from the Transform family.
 //!

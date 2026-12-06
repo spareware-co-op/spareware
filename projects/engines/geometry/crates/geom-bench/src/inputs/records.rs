@@ -3,7 +3,7 @@
 //! records, and a container to open at either trust.
 //!
 //! What it does: [`record`] makes a record holding a short `f64` column, as the record layer's own
-//! benchmark (`benches/records.rs` in `geom-format`) does; [`file`] writes a header and two such
+//! benchmark (`benches/records.rs` in `geom-format`) does; [`fn@file`] writes a header and two such
 //! records as a file. [`boxes`] builds a box with `geom-make`, a small whole solid; [`stored`] is
 //! its records. [`graph`] interns three names of three kinds and [`history`] is one operation's
 //! history over a few names, as `tests/names_history.rs` writes them; [`operation`] is one authored

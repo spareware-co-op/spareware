@@ -20,7 +20,7 @@
 //! | `ceiling.boundary` | `element`, `boundary` or `at` | The ceiling: its outline |
 //! | `ceiling.grid` | `element`, `grid`: `{"width","depth","origin":[x, y],"angle":degrees}` | The ceiling: its grid pattern, set or changed |
 //! | `ceiling.grid.clear` | `element` | The ceiling: its grid taken away |
-//! | `ceiling.shape.*` | see [`shape`] | The ceiling: its top face shape-edited by points, split lines and supports, or reset (piece A121) |
+//! | `ceiling.shape.*` | see `shape` | The ceiling: its top face shape-edited by points, split lines and supports, or reset (piece A121) |
 //!
 //! `boundary` is a floor's ([`crate::cloud::floors`]): the outer loop and the holes (the ceiling's
 //! openings, drawn by sketch), each corner's `at` an `[x, y]` of typed text. `at` is instead a
@@ -56,7 +56,7 @@
 //! A ceiling's top is shape-edited as a floor's is (piece A121): `ceiling.shape.point`,
 //! `.height`, `.split`, `.support`, `.remove` and `.reset`, held in the recipe as the floor's are
 //! and built through the same builders, so a ceiling can be sloped or warped; the commands are
-//! the shared module's ([`crate::cloud::slab_shape`]) and `shape` holds their names. A point's
+//! the shared module's (`crate::cloud::slab_shape`) and `shape` holds their names. A point's
 //! height is how far the ceiling is raised or lowered there from its tie, every layer following
 //! the top.
 //!

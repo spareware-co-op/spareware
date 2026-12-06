@@ -425,6 +425,7 @@ The drawing engine turns 3D into correct 2D drawings: cut, project, hide what is
 - Graphics rules: by category, subcategory, cut or projection, filters, phase status, design option and view template. The concepts match Revit, so users and their office standards carry across.
 - Annotation: dimensions bound to geometry (they update when it moves), tags reading parameters, text, keynotes, detail items, revision clouds.
   Built so far, spot levels (piece A129, note [CON-A9-F1-P2-spot-levels](notes/CON-A9-F1-P2-spot-levels.md)): spot elevations and spot coordinates stand on a floor, a roof or a stair in a plan, a section or an elevation, and what they show is worked out exactly from the host's top, a level or the project datum, and the survey point each time they are read, never stored, so they follow the model; what cannot be read is a warning by name, never a stale number.
+  Built so far, auto dimensions (piece A131, note [CON-A9-F1-P3-auto-dimensions](notes/CON-A9-F1-P3-auto-dimensions.md)): one step dimensions a wall's openings (with its ends and the walls that meet it square to it), walls side by side, or a run of grid lines, as one string whose references the server chooses, orders and checks; it is then an ordinary dimension bound to faces, centres and ends that survive a rebuild. A wall or grid line at an angle to the string is left out and named in the string's note, and a curved, stacked or curtain wall is refused in words, never measured wrongly.
 - Sheets: title blocks, placed views, sheet parameters, revision schedules. Output to vector PDF and print.
 - Schedules: live tables over element data with grouping, totals and formulas, editable both ways.
 
@@ -482,6 +483,7 @@ Changes sync one operation at a time instead of through a central file, so there
 - Ordering: one server deciding the order is simpler and safer than pure peer-to-peer merging for a model with constraints and regeneration. Free text (notes, comments) can use a text CRDT; Automerge, Yrs and Loro are Rust and MIT-licensed.
 - After sync, each client replays the operations and gets an identical result, because the kernel is deterministic. Only operations travel between users, never geometry.
 - Permissions: per project, per discipline and per element category.
+- One step for many: a command on a selection is one entry of the log, so one undo takes it all back. Deleting a selection runs each element's own kind's delete command on the entry's one transaction, all or nothing. The page's selection is `app/core/selection.js`: what can be chosen is the core's elements and each mark a tool registers (`register.picks`), and what Tab offers as a chain each kind's tool registers (`register.chains`), so it names no kind ([note CON-A3-F3-P2](notes/CON-A3-F3-P2-select-many.md)).
 - Storage: the operation log is folded into chunk snapshots now and then; old operations stay for history.
 
 **Discuss**
@@ -596,6 +598,7 @@ The interface is HTML; the 3D and 2D views come from a GPU renderer fed straight
 
 - Renderer options: three.js (fast start, widely used, WebGPU with WebGL2 fallback) or our own renderer on wgpu (Rust; DirectX 12, Vulkan and Metal natively, WebGPU in the browser). Lean: wgpu, so desktop and browser share one renderer in the core's language.
 - Interface: HTML and TypeScript panels (properties, project browser, schedules, ribbon) so any web developer can build or change one.
+  Built so far (piece A154, note [CON-A22-F1-P2-live-ribbon](notes/CON-A22-F1-P2-live-ribbon.md)): the browser page's ribbon is its own (`app/core/ribbon.js`), not the mock-up's: the core fills its places with its own commands, each tool adds its own buttons, and a pure check (`app/core/ribbon-check.js`) names any entry that runs nothing on the page (judged by its action first, as the ribbon runs it), is a stub (a page command or a tool's click handler that does nothing), or is greyed out in every state the test takes the page through, tried in Node and asked of the page in the two-browser test. A tool's clicks in the plan are the registry's (`place`, or `press` for one that takes the press before anything else hears it, `app/core/plan.js`), so a tool registered with neither is a button that does nothing and the check names it.
 - Desktop shell: Tauri (a Rust host plus the system web view, WebView2 on Windows). Small installs, with the native core in the same process.
 - Browser: the same interface and renderer, with the core in a worker or on a server.
 

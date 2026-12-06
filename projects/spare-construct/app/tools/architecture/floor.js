@@ -222,17 +222,11 @@ async function makeFloor() {
   sketchChanged();
 }
 
-// In the plan, before the elements' own handlers: the floor tool's corners.
-document.addEventListener(
-  'pointerdown',
-  (event) => {
-    if (!sketching() || event.button !== 0 || S.screen !== 'plan' || !event.target.closest?.('#pv-canvas svg')) return;
-    event.stopPropagation();
-    if (!canEdit()) say('Open a model in your team’s WIP to add to it.');
-    else floorClick(event);
-  },
-  true,
-);
+/** A press in the plan while the floor or the roof tool is in use (their `press`, register.tools): a corner of the sketch. */
+function sketchPress(event) {
+  if (!canEdit()) say('Open a model in your team’s WIP to add to it.');
+  else floorClick(event);
+}
 window.addEventListener('pointermove', (event) => {
   if (!sketching() || !FLOOR.current.length || !$('#pv-canvas svg')) return;
   const at = toModel(event);
@@ -542,6 +536,7 @@ document.addEventListener(
 );
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && PICK.now) {
+    event.preventDefault(); // this Esc ends the pick alone: the floor stays chosen
     PICK.now = null;
     refreshSide();
     queueDraw();
@@ -597,7 +592,7 @@ function floorPalette(piece) {
 }
 
 // What this tool plugs into the core with (core/registry.js; note A96-tool-architecture.md).
-register.tools({ id: 'floor', discipline: 'architecture', order: 20 });
+register.tools({ id: 'floor', discipline: 'architecture', order: 20, press: sketchPress });
 register.ribbons({ id: 'floor', order: 10, ribbon: (config) => floorRibbon(config) });
 register.hints({ id: 'floor', order: 30, hint: () => (S.tool === 'floor' || S.tool === 'roof' ? floorHint() : undefined) });
 register.palettes({ id: 'floor', order: 10, palette: (piece) => floorPalette(piece) || undefined });
@@ -611,4 +606,4 @@ register.models({ id: 'floor-sketch', order: 30, forget: () => clearSketch() });
 // What files loaded before this one use from it, bound once it has loaded.
 provide({ get READ_ONLY() { return READ_ONLY; } });
 
-export { FLOOR, READ_ONLY, floorTypes, isFloor, readOnlyTable, ringPath, sketchChanged, sketchHtml };
+export { FLOOR, READ_ONLY, floorTypes, isFloor, readOnlyTable, ringPath, sketchChanged, sketchHtml, sketchPress };

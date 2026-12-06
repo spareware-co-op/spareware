@@ -21,10 +21,11 @@
 //! | `dimension.reference.remove` | `dimension`, `at` | The dimension, one reference fewer (it keeps two) |
 //! | `dimension.move` | `dimension`, and `line` (a horizontal or vertical one), `through` (an aligned one) or `place` (an angular, radial, diameter or arc length one) | The dimension, its line or arc moved |
 //! | `dimension.equal` | `dimension`, `groups`: lists of segment numbers from 0 to be equal (none clears) | The dimension, its equalities stored as data and reported; nothing moves |
-//! | `dimension.equalize` | `dimension`, `groups` (as `dimension.equal`) | The references' elements moved so the segments of each group are equal, and the equalities stored: one step ([`equalize`]) |
+//! | `dimension.equalize` | `dimension`, `groups` (as `dimension.equal`) | The references' elements moved so the segments of each group are equal, and the equalities stored: one step (`equalize`) |
 //! | `dimension.style` | `dimension`, `style` (an ID; null: the first built-in style) | The dimension, in that style |
 //! | `dimension.override` | `dimension`, and any of `text`, `prefix`, `suffix` (each left out or null: none) | The dimension's overrides of its shown text, all three as given; the true value is still worked out and listed |
 //! | `dimension.delete` | `dimension` | Its pointer goes |
+//! | `dimension.auto` | `dimension`, `view`, `what` (`openings`, `walls` or `grid`), `through`, and what the kind reads ([`AutoDimensionTool`], piece A131) | One dimension record: a string of the openings, ends and meeting walls along walls, of walls side by side, or of grid lines, bound to the model's references; one step |
 //! | `dimension.style.create` | `style` (the new ID), `name`, optional `from` (a style to start from; default the first built-in), and any of the look's fields | A style record of the document's own ([`styles`]) |
 //! | `dimension.style.change` | `style`, and any of `name` and the look's fields | The style |
 //! | `dimension.style.delete` | `style` | Its pointer goes; refused while a dimension is in it |
@@ -38,7 +39,9 @@
 //! `offset`). An angular dimension has two references, each a straight line; a radial, diameter
 //! or arc length one has one, a curve (a curved grid line today). A `reference` is `{"element":
 //! <ID>, "feature": <key>}` with the feature one of `wall.face.exterior`, `wall.face.interior`,
-//! `wall.line`, `grid.line`, `level`, `centre`, `edge.start`, `edge.end`
+//! `wall.line`, `wall.centre` (halfway between the finish faces; refused where that falls between
+//! two steps), `wall.end.start`, `wall.end.end` (a line square to the wall through an end of its
+//! reference line), `grid.line`, `level`, `centre`, `edge.start`, `edge.end`
 //! ([`construct_dimensions::Feature`]). Typed lengths are read with construct-params' metric
 //! display settings (`5000`, `1.2 m`).
 //!
@@ -64,12 +67,15 @@
 //! door's or window's centre falls on a half step when its opening is an odd number of steps wide;
 //! it is then the nearer step above (a bound of half a step, 78 nm).
 
+mod auto;
 mod equalize;
 pub mod styles;
 
+pub use auto::AutoDimensionTool;
+
 use crate::cloud::elements::ElementTool;
 use crate::cloud::elements::write_record;
-use crate::cloud::tool::Tool;
+use crate::cloud::tool::{Deletion, Tool};
 use construct_categories::DIMENSIONS;
 use construct_dimensions::{
     Curve, DIMENSION_KIND, Dimension, DimensionError, Dimensions, Direction, Edge, Feature, Figure,
@@ -161,6 +167,12 @@ impl Tool for DimensionTool {
         _whole: bool,
     ) -> Result<Result<(), String>, StoreError> {
         undo_rules(txn, project, document, written, deleted).await
+    }
+
+    // A dimension; a dimension style is not part of a selection.
+    fn deletion(record: &Element) -> Option<Deletion> {
+        (record.kind == DIMENSION_KIND)
+            .then(|| Deletion::by("dimension.delete", "dimension", record))
     }
 }
 
@@ -466,6 +478,44 @@ impl WallFrame {
         })
     }
 
+    /// How far its centre line is to the right of the reference line, halfway between its finish
+    /// faces: refused when that falls between two steps. On a wall along x or y the line is then
+    /// exactly halfway, never rounded; on a slanted wall it goes through the point its plan's
+    /// `face` gives for that offset, which rounds a slanted face's points to the grid, so it is
+    /// as near halfway as the faces are to their true places, and no nearer.
+    fn centre(&self) -> Result<i64, Missing> {
+        let sum = self
+            .exterior
+            .checked_add(self.interior)
+            .ok_or_else(too_far)?;
+        if sum.rem_euclid(2) == 0 {
+            Ok(sum.div_euclid(2))
+        } else {
+            Err(Missing::no_such_part(
+                "its centre line falls halfway between two steps of the kernel's grid, so it has \
+                 no exact place: dimension to its faces or its reference line",
+            ))
+        }
+    }
+
+    /// The line square to the wall through an end of its reference line (piece A131): where a
+    /// string along the wall measures to that end.
+    fn end(&self, edge: Edge) -> Result<Locus, Missing> {
+        let [sx, sy] = self.start;
+        let [dx, dy] = self.direction;
+        let at = match edge {
+            Edge::Start => [sx, sy],
+            Edge::End => [
+                sx.checked_add(dx).ok_or_else(too_far)?,
+                sy.checked_add(dy).ok_or_else(too_far)?,
+            ],
+        };
+        Ok(Locus::Line {
+            through: self.in_model(at)?,
+            direction: [dy, dx.checked_neg().ok_or_else(too_far)?],
+        })
+    }
+
     fn in_model(&self, at: [i64; 2]) -> Result<Point, Missing> {
         let sum = |a: i64, b: i64| a.checked_add(b).ok_or_else(too_far);
         Ok(grid_point(
@@ -579,6 +629,13 @@ fn opening_along(
             turn(high).ok_or_else(too_far)?,
         );
         return from(a, b);
+    }
+    if construct_curtain::is_embedded(recipe) {
+        // An embedded curtain wall is seated as a plain opening of its own length is
+        // (construct-regen's `hosting::cut_of`): from where it is hosted, along the wall.
+        let length = construct_curtain::embedded_length(recipe)
+            .map_err(|e| Missing::unreadable(&e.to_string()))?;
+        return from(0, length.steps());
     }
     if recipe.owner == "construct" && recipe.op == "door.single" {
         let width = recipe
@@ -714,20 +771,19 @@ pub async fn locate<R: Reader>(
         return Ok(Err(Missing::deleted()));
     };
     match reference.feature() {
-        Feature::WallFace(_) | Feature::WallLine => {
+        Feature::WallFace(_) | Feature::WallLine | Feature::WallCentre | Feature::WallEnd(_) => {
             let recipe = match filled(reader, project, document, &record).await? {
                 Ok(recipe) => recipe,
                 Err(missing) => return Ok(Err(missing)),
             };
             Ok(match wall_of(&record, &recipe) {
-                Ok(Some(wall)) => {
-                    let offset = match reference.feature() {
-                        Feature::WallFace(Side::Exterior) => wall.exterior,
-                        Feature::WallFace(Side::Interior) => wall.interior,
-                        _ => 0,
-                    };
-                    wall.line(offset)
-                }
+                Ok(Some(wall)) => match reference.feature() {
+                    Feature::WallFace(Side::Exterior) => wall.line(wall.exterior),
+                    Feature::WallFace(Side::Interior) => wall.line(wall.interior),
+                    Feature::WallCentre => wall.centre().and_then(|offset| wall.line(offset)),
+                    Feature::WallEnd(edge) => wall.end(edge),
+                    _ => wall.line(0),
+                },
                 Ok(None) => Err(Missing::no_such_part("it is not a wall")),
                 Err(missing) => Err(missing),
             })
@@ -1161,6 +1217,9 @@ pub struct DimensionView {
     pub equalities: Vec<EqualView>,
     /// Its warnings: what keeps a value from being worked out.
     pub warnings: Vec<WarningView>,
+    /// What the server said of it when it made it (an auto dimension's: what the step left out,
+    /// and why), in words; none for most.
+    pub note: Option<String>,
 }
 
 /// One view's dimensions with their values, as of the log's head, and the document's dimension
@@ -1229,6 +1288,7 @@ fn view_of_dimension(
             prefix: overrides.prefix().map(str::to_owned),
             suffix: overrides.suffix().map(str::to_owned),
         },
+        note: dimension.note().map(str::to_owned),
         figure: figure_view(&measured.figure),
         layout: layout_view(dimension.layout()),
         references: dimension

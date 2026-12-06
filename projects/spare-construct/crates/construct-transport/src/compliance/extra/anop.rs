@@ -655,7 +655,7 @@ pub fn report(id: &str, p: &V, ctx: Option<&dyn ReportCtx>) -> Option<String> {
     if id == "compliance-extra-anop" { Some(report_anop(p, ctx)) } else { None }
 }
 
-/// The exports of this part (`EXPORTS`, ids as the prototype registers them: "compliance-extra-<id>").
+/// The exports of this part (`EXPORTS`, ids as the prototype registers them: `compliance-extra-<id>`).
 pub const EXPORT_IDS: &[&str] = &["compliance-extra-anop"];
 
 /// The text of an export of this part (`build(P)`); None when the id is not one of this part's. The export is the ANOP inputs stamped as a hand-over
