@@ -1146,3 +1146,145 @@ async fn joins_and_wrapping_are_chosen_kept_claimed_and_undone() {
     // A wall of it is filled with the wrapping, and builds.
     assert!(stack.bounds("W-1").await.is_ok());
 }
+
+/// A point as a wall's recipe holds it: two stored lengths, from millimetres.
+fn stored_at(x: i64, y: i64) -> Value {
+    let length = |mm: i64| {
+        let steps = mm * construct_params::Length::STEPS_PER_MM;
+        construct_params::Value::Length(construct_params::Length::from_steps(steps)).stored()
+    };
+    json!([length(x), length(y)])
+}
+
+/// A selected wall's handles (plan job 25.5, piece A153). Its far end dragged a metre on takes the
+/// wall at the corner with it and leaves its door where it was; its near end dragged back keeps
+/// the door where it was in the model, its offset along the wall grown by what the wall grew; a
+/// drag that would leave the door off the wall is refused in the builder's words and writes
+/// nothing. A flip turns the wall's side over, and its door goes with its face. Each is one entry,
+/// undone and redone; another person's claim refuses it; and what construct-modify refuses comes
+/// back in its words.
+#[tokio::test]
+async fn a_walls_handles_move_its_ends_and_flip_it() {
+    let stack = Stack::new().await;
+    a_partition(&stack).await;
+    stack
+        .edit(
+            "wall.draw",
+            draw("W-2", PARTITION, ["4 m", "0"], ["4 m", "3 m"]),
+        )
+        .await
+        .unwrap();
+    let door = json!({ "element": "D-1", "host": "W-1", "face": "box.exterior", "along": "1200 mm",
+                       "recipe": { "owner": "construct", "schema": 1, "op": "door.single",
+                                   "op_version": 1,
+                                   "args": { "width": 900, "thickness": 100, "height": 2100 } } });
+    stack.edit("hosted.place", door).await.unwrap();
+    let placed = stack.record("D-1").await.unwrap();
+    let ends = |record: &Element| {
+        [
+            record.recipe.args["start"].clone(),
+            record.recipe.args["end"].clone(),
+        ]
+    };
+
+    stack
+        .edit(
+            "wall.ends",
+            json!({ "element": "W-1", "end": ["5 m", "0"] }),
+        )
+        .await
+        .unwrap();
+    let wall = stack.record("W-1").await.unwrap();
+    assert_eq!(ends(&wall), [stored_at(0, 0), stored_at(5000, 0)]);
+    let corner = stack.record("W-2").await.unwrap();
+    assert_eq!(ends(&corner), [stored_at(5000, 0), stored_at(4000, 3000)]);
+    assert_eq!(stack.record("D-1").await.unwrap(), placed);
+    assert_eq!(
+        stack.cuts("W-1").await,
+        [("D-1".to_owned(), [1200, -58, 0])]
+    );
+
+    stack
+        .edit(
+            "wall.ends",
+            json!({ "element": "W-1", "start": ["-1 m", "0"] }),
+        )
+        .await
+        .unwrap();
+    let wall = stack.record("W-1").await.unwrap();
+    assert_eq!(ends(&wall), [stored_at(-1000, 0), stored_at(5000, 0)]);
+    assert_eq!(
+        stack.record("D-1").await.unwrap().props["@host.along"],
+        construct_params::Value::Length(construct_params::Length::from_steps(
+            2200 * construct_params::Length::STEPS_PER_MM
+        ))
+        .stored()
+    );
+    assert_eq!(
+        stack.cuts("W-1").await,
+        [("D-1".to_owned(), [1200, -58, 0])]
+    );
+
+    for (cmd, args, words) in [
+        (
+            "wall.ends",
+            json!({ "element": "W-1", "start": ["1.5 m", "0"] }),
+            "door D-1: it lies outside its wall: an opening is cut inside the wall that hosts it",
+        ),
+        (
+            "wall.ends",
+            json!({ "element": "W-1" }),
+            "This command needs a start, an end or both.",
+        ),
+        (
+            "wall.ends",
+            json!({ "element": "W-1", "end": ["5 m", "0"] }),
+            "W-1: it already ends there",
+        ),
+        (
+            "wall.ends",
+            json!({ "element": "W-9", "end": ["5 m", "0"] }),
+            "There is no element W-9 in this model.",
+        ),
+        ("wall.flip", json!({}), "This command needs a wall."),
+        (
+            "wall.flip",
+            json!({ "element": "D-1" }),
+            "D-1: it is not a layered wall, which is what flip arrows flip",
+        ),
+    ] {
+        assert_eq!(
+            stack.edit(cmd, args.clone()).await.unwrap_err(),
+            words,
+            "{args}"
+        );
+    }
+    assert_eq!(
+        stack.record("W-1").await.unwrap(),
+        wall,
+        "nothing was written"
+    );
+
+    stack
+        .edit("wall.flip", json!({ "element": "W-1" }))
+        .await
+        .unwrap();
+    assert_eq!(
+        stack.record("W-1").await.unwrap().props[FLIPPED],
+        construct_params::Value::YesNo(true).stored()
+    );
+    assert_eq!(stack.cuts("W-1").await, [("D-1".to_owned(), [1200, 58, 0])]);
+    let refused = stack
+        .edit_as("ben", "wall.flip", json!({ "element": "W-1" }))
+        .await
+        .unwrap_err();
+    assert_eq!(refused, "anna is working on this.");
+
+    undone_and_redone(&stack, "wall.flip", json!({ "element": "W-1" })).await;
+    undone_and_redone(
+        &stack,
+        "wall.ends",
+        json!({ "element": "W-1", "end": ["6 m", "0"] }),
+    )
+    .await;
+}

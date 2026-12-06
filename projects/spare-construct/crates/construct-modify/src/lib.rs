@@ -33,6 +33,10 @@
 //! - **Arrays** ([`mod@array`]): the motions of a linear array (by a spacing or a span) and a
 //!   radial one (by an angle or a sweep, any count), each copy a plain element worked out from the
 //!   originals; an associated array, kept together and edited as one, is a later part of CON-A3-F4.
+//! - **A selected wall's handles** ([`mod@ends`], [`mod@flip`], plan job 25.5): a straight wall's
+//!   ends (a layered or a stacked wall's) put at points of the model, the walls that end on a moved end moved with it and
+//!   what it hosts kept its distance from the end that stayed; a wall flipped about its location
+//!   line. The server's `wall.ends` and `wall.flip` write them.
 //! - **Refused by name only what cannot be built**: a point past the model's limit (2^40 - 1 steps,
 //!   171.8 km), a block or an older box off the axes or off whole millimetres, an arc by a motion
 //!   whose angles are no whole number of angle units, a hosted element moved off its host.
@@ -49,8 +53,10 @@
 //! interim: the rule is the grid's, and the exact kernel takes the same points.
 
 pub mod array;
+pub mod ends;
 pub mod error;
 pub mod exact;
+pub mod flip;
 pub mod kinds;
 pub mod select;
 pub mod trig;
