@@ -101,6 +101,16 @@ check(
   'a press back in the plan only makes it the active view: the wall waits for its end',
 );
 const wvEnd = await wvOnPlan(5500, 7500);
+// What the server says to Anna's page from the click that ends her wall, kept to say why if no wall comes.
+await anna.evaluate(() => {
+  const socket = window.spare.socket;
+  const heard = socket.onmessage;
+  window.wvHeard = [];
+  socket.onmessage = (event) => {
+    if (window.wvHeard.length < 40) window.wvHeard.push(String(event.data).slice(0, 400));
+    return heard.call(socket, event);
+  };
+});
 await anna.mouse.click(...wvEnd);
 // What the wall tool holds once the click is heard: the wall is sent, or why not.
 let wvEnded = null;
@@ -125,7 +135,17 @@ const wvWall = await until(
   () => anna.evaluate((before) => [...window.spare.elements.keys()].find((id) => !before.includes(id) && id !== 'WV-ben' && window.spare.elements.get(id).el.kind === 'wall') ?? null, wvBefore),
   (id) => id !== null,
   "Anna's wall is made",
-);
+).catch(async (error) => {
+  const said = await anna.evaluate(() => ({
+    connected: window.spare.connected,
+    head: window.spare.head,
+    pending: window.spare.pending.map(({ counter, base, cmd, args }) => ({ counter, base, cmd, args })),
+    problems: [...window.spare.problems],
+    heard: window.wvHeard,
+  }));
+  console.log(`      what Anna's page holds and heard after the click that ends her wall: ${JSON.stringify(said).slice(0, 6000)}`);
+  throw error;
+});
 await anna.waitForFunction((id) => window.spare.three.store.has(id), wvWall, { timeout: 30000 });
 pass("Anna's wall, started in the plan and finished after the 3D view was active, is in the 3D view beside it");
 await shot(anna, 'anna-views-wall-in-3d');
