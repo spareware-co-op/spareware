@@ -17,7 +17,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const nav = await import(pathToFileURL(resolve(here, '../../../app/core/nav2d.js')).href);
 const {
   FARTHEST, FIT, MOST_BACK, MOST_STEPS, NEAREST, STEP, WHEEL_RUN_MS, doubled, dragFactor, gestureFactor, goesOn, middleOf, movedFrom, panBy,
-  placeForBox, placeOnArrival, refit, samePlace, wheelIntent, zoomAbout, zoomWords,
+  placeForBox, placeOnArrival, pointIn, refit, samePlace, wheelIntent, zoomAbout, zoomWords,
 } = nav;
 
 let passed = 0;
@@ -61,6 +61,19 @@ const panes = [
   [400, 900],
   [700, 700],
 ];
+
+// --- The point under the cursor, worked out from the place shown, before the frame draws it ---
+for (const fit of fits) {
+  for (const [W, H] of panes) {
+    const box = viewBoxOf({ zoom: 2.5, zc: [fit[0] + fit[2] * 0.3, fit[1] + fit[3] * 0.6] }, fit);
+    for (const cursor of [[W * 0.1, H * 0.2], [W / 2, H / 2], [W - 1, H - 1]]) {
+      const at = pointIn(box, [40, 70, W, H], cursor[0] + 40, cursor[1] + 70);
+      check(`the point under ${cursor.map(Math.round)} in a ${W} by ${H} drawing is the one SVG draws there`, nearPoint(at, fromScreen(cursor, box, W, H), 1e-12), `${at}`);
+    }
+  }
+}
+check('a drawing with no size has no point under the cursor', pointIn([0, 0, 10, 10], [0, 0, 0, 100], 5, 5) === null && pointIn([0, 0, 0, 10], [0, 0, 100, 100], 5, 5) === null, '');
+check('nor a viewBox that is not one', pointIn([0, 0, 10], [0, 0, 100, 100], 5, 5) === null && pointIn([0, NaN, 10, 10], [0, 0, 100, 100], 5, 5) === null, '');
 
 // --- A view whose fit box changes shows what it showed: the same point, the same magnification ---
 // A section's picture comes after an early turn of the wheel, or an edit makes the drawing bigger: the

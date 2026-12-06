@@ -14,9 +14,11 @@
 // many times nearer than zoomed to fit (1), and `S.zc`, the point at the middle of the view (null: the
 // middle of the box zoom to fit shows). A view draws its viewBox from those two over its own fit box
 // (the plan pane: the demo's `viewBox(S.view)` over `VB[S.view]`). This module changes those two only,
-// sets the drawing's viewBox from the view's own `box()` at once (so the next event reads the drawing
-// as it now is, without waiting for a redraw), and keeps a copy of them for each view tab (by the tab's
-// `curView()` name). Zooming never changes a view's scale.
+// keeps a copy of them for each view tab (by the tab's `curView()` name), and sets the drawing's
+// viewBox from the view's own `box()` in the next frame, once however many wheel turns and pointer
+// moves came in it, changing only the view bar's words of how near (the bar is not built again). The
+// point under the cursor is worked out from the place shown (pointIn), so the next event moves on
+// from where the last left the view, drawn or not yet. Zooming never changes a view's scale.
 //
 // A 2D view registers itself (register.views2d, core/registry.js), and that is all a new one needs.
 // The plan pane registers in core/plan.js: whatever it shows is navigated so, a floor plan, a model
@@ -258,21 +260,43 @@ let swallowClick = false;
 /** The last press ZR took ({ at, host }): a double click it is part of is not the view's. */
 let regionPress = null;
 
-/** Where the screen point (x, y) is in the drawing's own units, or null while it is not drawn. */
-function inDrawing(svg, x, y) {
-  const ctm = svg?.getScreenCTM();
-  if (!ctm) return null;
-  const at = new DOMPoint(x, y).matrixTransform(ctm.inverse());
-  return [at.x, at.y];
+/** Where the screen point (x, y) is in the drawing's own units, or null while it is not drawn: the
+ *  point under it in the place shown now (S.zoom, S.zc), even before the frame that draws that place. */
+function inDrawing(view, x, y) {
+  const rect = view.svg()?.getBoundingClientRect();
+  const box = String(view.box()).split(/\s+/).map(Number);
+  return rect ? pointIn(box, [rect.left, rect.top, rect.width, rect.height], x, y) : null;
 }
 
-/** Shows `place` in `view`: the demo's zoom and middle, the tab's copy, the drawing's viewBox, the view bar's words. */
+/** The point of a viewBox (`box`: x, y, width, height) drawn "xMidYMid meet" in `rect` (left, top,
+ *  width, height, screen pixels) that is under the screen point (x, y), or null for an empty one. */
+function pointIn(box, [left, top, W, H], x, y) {
+  if (box.length !== 4 || !box.every(Number.isFinite) || !(box[2] > 0 && box[3] > 0 && W > 0 && H > 0)) return null;
+  const k = Math.min(W / box[2], H / box[3]);
+  return [box[0] + (x - left - (W - box[2] * k) / 2) / k, box[1] + (y - top - (H - box[3] * k) / 2) / k];
+}
+
+/** The view whose drawing waits for the next frame, or null: moves within one frame draw once. */
+let framed = null;
+
+/** Draws the place shown now in `framed`: its viewBox, and the view bar's words of how near, no more. */
+function paint() {
+  const view = framed;
+  framed = null;
+  if (!view || view !== shown()) return;
+  view.svg()?.setAttribute('viewBox', view.box());
+  const said = $('#vbar')?.lastElementChild;
+  if (said?.localName === 'span' && /^(Zoomed to fit|\d+%)$/.test(said.textContent)) said.textContent = zoomWords(placeNow());
+}
+
+/** Shows `place` in `view`: the demo's zoom and middle and the tab's copy at once, so the next event
+ *  moves on from it; the drawing in the next frame, once however many moves come before it. */
 function show(view, place) {
   S.zoom = place.zoom;
   S.zc = place.zc;
   kept.set(curView(), { zoom: place.zoom, zc: place.zc });
-  view.svg()?.setAttribute('viewBox', view.box());
-  renderVbar();
+  if (!framed) requestAnimationFrame(paint);
+  framed = view;
 }
 
 /** Moves `view` to `place`, a move Previous pan or zoom can go back from (`run`: 'wheel', a drag's
@@ -355,10 +379,9 @@ function drawRegion(to) {
  *  A box with no width or height is no box, and the next corner is waited for. */
 function zoomToRegion(to) {
   const { view, from } = region;
-  const svg = view.svg();
-  const a = inDrawing(svg, ...from);
-  const b = inDrawing(svg, ...to);
-  const drawing = svg?.getBoundingClientRect();
+  const a = inDrawing(view, ...from);
+  const b = inDrawing(view, ...to);
+  const drawing = view.svg()?.getBoundingClientRect();
   const place = a && b && drawing ? placeForBox(view.fit(), a, b, [drawing.width, drawing.height]) : null;
   if (!place) return;
   endRegion(true);
@@ -504,14 +527,14 @@ function watch(host) {
       // Not the page's scroll, nor (with Ctrl, as a pinch comes) the browser's own zoom.
       event.preventDefault();
       const asked = wheelIntent(event);
-      const at = inDrawing(view.svg(), event.clientX, event.clientY);
+      const at = inDrawing(view, event.clientX, event.clientY);
       if (!asked || !at) return;
       if (asked.zoom) {
         if (asked.zoom !== 1) moveTo(view, zoomAbout(placeNow(), view.fit(), at, asked.zoom), 'wheel');
         return;
       }
       // A touchpad's scroll: the drawing moves by what lies between the two points on screen.
-      const to = inDrawing(view.svg(), event.clientX + asked.pan[0], event.clientY + asked.pan[1]);
+      const to = inDrawing(view, event.clientX + asked.pan[0], event.clientY + asked.pan[1]);
       if (to) moveTo(view, panBy(placeNow(), view.fit(), to[0] - at[0], to[1] - at[1]), 'wheel');
     },
     { passive: false },
@@ -530,7 +553,7 @@ function watch(host) {
     event.preventDefault();
     const factor = gestureFactor(pinched, event.scale);
     pinched = factor === 1 ? pinched : event.scale;
-    const at = inDrawing(view.svg(), event.clientX, event.clientY);
+    const at = inDrawing(view, event.clientX, event.clientY);
     if (at && factor !== 1) moveTo(view, zoomAbout(placeNow(), view.fit(), at, factor), 'wheel');
   });
   host.addEventListener('gestureend', (event) => {
@@ -557,7 +580,7 @@ function watch(host) {
     const at = [event.clientX, event.clientY];
     drags += 1;
     const zooms = event.ctrlKey;
-    pan = { view, id: event.pointerId, run: `drag ${drags}`, zooms, about: zooms ? inDrawing(view.svg(), ...at) : null, from: at, last: at, far: 0 };
+    pan = { view, id: event.pointerId, run: `drag ${drags}`, zooms, about: zooms ? inDrawing(view, ...at) : null, from: at, last: at, far: 0 };
     try {
       host.setPointerCapture(event.pointerId);
     } catch {
@@ -578,8 +601,8 @@ function watch(host) {
       if (pan.about) moveTo(view, zoomAbout(placeNow(), view.fit(), pan.about, dragFactor(event.clientY - pan.last[1])), pan.run);
     } else {
       // Both points through the drawing as it is now: the drawing moves by what lay between them.
-      const from = inDrawing(view.svg(), ...pan.last);
-      const to = inDrawing(view.svg(), event.clientX, event.clientY);
+      const from = inDrawing(view, ...pan.last);
+      const to = inDrawing(view, event.clientX, event.clientY);
       if (from && to) moveTo(view, panBy(placeNow(), view.fit(), to[0] - from[0], to[1] - from[1]), pan.run);
     }
     pan.last = [event.clientX, event.clientY];
@@ -673,5 +696,5 @@ for (const shortcut of [
 
 export {
   FARTHEST, FIT, MOST_BACK, MOST_STEPS, NEAREST, REGION_WORDS, STEP, WHEEL_RUN_MS, doubled, dragFactor, gestureFactor, goesOn, middleOf,
-  movedFrom, panBy, placeForBox, placeOnArrival, refit, samePlace, takeOverNavigation, wheelIntent, zoomAbout, zoomWords,
+  movedFrom, panBy, placeForBox, placeOnArrival, pointIn, refit, samePlace, takeOverNavigation, wheelIntent, zoomAbout, zoomWords,
 };

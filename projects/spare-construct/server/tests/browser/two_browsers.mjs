@@ -14365,13 +14365,20 @@ console.log('\n   Wheel zoom, middle-button pan and zoom to fit, in a plan and a
 // sketches, a box dragged for ZR places no corner; over the section's mark, ZR's clicks and a double
 // click pick no mark and open no section.
 const nvSvg = '#pv-canvas > svg.dw';
+// The page draws a move in the next frame (nav2d.js batches them), so each reading of the drawing
+// waits for a frame first: the page's own drawing in that frame was asked for before, and comes first.
+const nvFrame = (page) => page.evaluate(() => new Promise((done) => requestAnimationFrame(() => done())));
 // The plan pane's viewBox as a page draws it now: x, y, width and height, in the model's mm.
-const nvBox = (page) => page.evaluate((sel) => document.querySelector(sel).getAttribute('viewBox').split(/\s+/).map(Number), nvSvg);
+const nvBox = async (page) => {
+  await nvFrame(page);
+  return page.evaluate((sel) => document.querySelector(sel).getAttribute('viewBox').split(/\s+/).map(Number), nvSvg);
+};
 const nvSameBox = (a, b) => a.length === 4 && a.every((v, i) => Math.abs(v - b[i]) <= 0.1);
 // The point of the model under a point of the screen, through the drawing as it is now, and the
 // drawing's pixels to a millimetre.
-const nvUnder = (page, [x, y]) =>
-  page.evaluate(
+const nvUnder = async (page, [x, y]) => {
+  await nvFrame(page);
+  return page.evaluate(
     ([sel, cx, cy]) => {
       const ctm = document.querySelector(sel).getScreenCTM();
       const at = new DOMPoint(cx, cy).matrixTransform(ctm.inverse());
@@ -14379,10 +14386,14 @@ const nvUnder = (page, [x, y]) =>
     },
     [nvSvg, x, y],
   );
+};
 // How far apart on screen, in pixels, two points of the model are.
 const nvApart = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) * b.px;
 const nvZoomed = (page, zoom) => page.waitForFunction((z) => Math.abs(S.zoom - z) < 1e-6, zoom);
-const nvSays = (page) => page.locator('#vbar > span').last().textContent();
+const nvSays = async (page) => {
+  await nvFrame(page);
+  return page.locator('#vbar > span').last().textContent();
+};
 const nvShows = (page, view, name) =>
   page.waitForFunction(
     ([sel, v, label]) => S.screen === 'plan' && S.view === v && document.querySelector(sel)?.getAttribute('aria-label') === label,
@@ -14544,6 +14555,43 @@ await nvZoomed(anna, nvZoomBeforeGesture * 1.5);
 check(
   nvApart(nvGestured, await nvUnder(anna, nvGestureAt)) <= 1 && nvGestureLeft.every(Boolean),
   "a pinch sent as gesture events zooms the plan by the fingers' scale (1.5) about the point between them, and the browser zooms nothing",
+);
+
+// Ten notches of the wheel in one frame: the plan is drawn once, and only the view bar's words of how
+// near change (the bar is not built again).
+const nvBurst = await anna.evaluate(
+  ([x, y]) =>
+    new Promise((done) => {
+      const svg = document.querySelector('#pv-canvas > svg.dw');
+      const zoomFrom = S.zoom;
+      let drawn = 0;
+      const watched = new MutationObserver((changes) => {
+        drawn += changes.filter((change) => change.attributeName === 'viewBox').length;
+      });
+      watched.observe(svg, { attributes: true, attributeFilter: ['viewBox'] });
+      const barWas = renderVbar;
+      let built = 0;
+      renderVbar = () => {
+        built += 1;
+        barWas();
+      };
+      const target = document.elementFromPoint(x, y);
+      for (let i = 0; i < 10; i += 1) {
+        target.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, deltaMode: 0, wheelDeltaY: 120, clientX: x, clientY: y, bubbles: true, cancelable: true }));
+      }
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          watched.disconnect();
+          renderVbar = barWas;
+          done({ drawn, built, by: S.zoom / zoomFrom, said: [...document.querySelectorAll('#vbar > span')].at(-1).textContent, zoom: S.zoom });
+        }),
+      );
+    }),
+  nvGestureAt,
+);
+check(
+  nvBurst.drawn === 1 && nvBurst.built === 0 && Math.abs(nvBurst.by - 1.4 ** 10) < 1e-6 && nvBurst.said === `${Math.round(nvBurst.zoom * 100)}%`,
+  `ten notches of the wheel in one frame zoom ten steps, draw the plan once and build the view bar no time, only its words (${JSON.stringify(nvBurst)})`,
 );
 
 // With Shift held, a middle drag moves nothing in a 2D view (it turns a 3D view).
