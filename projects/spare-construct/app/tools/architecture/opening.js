@@ -443,6 +443,7 @@ ACT.stackdelete = () => {
 
 // What this tool plugs into the core with (core/registry.js; note A96-tool-architecture.md).
 register.tools({ id: 'opening', discipline: 'architecture', order: 100, place: (at) => placeOpening(at) });
+register.placing({ id: 'opening', order: 100, hosted: () => (S.tool === 'opening' ? typedWidthMm(C.openingTool.width) : undefined) });
 register.tools({ id: 'floor-opening', discipline: 'architecture', order: 110, press: rectPress });
 register.tools({ id: 'shaft', discipline: 'architecture', order: 120, press: rectPress });
 register.ribbons({ id: 'opening', order: 60, ribbon: (config) => openingRibbon(config) });

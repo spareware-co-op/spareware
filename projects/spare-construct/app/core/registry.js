@@ -52,6 +52,10 @@ const KINDS = {
   // as the pointer moves before a click (`{ from, before, first }` in model millimetres, as
   // `snapped` takes them; the first answer, else none).
   snapItems: { req: { id: 's' }, opt: { order: 'n', items: 'f', more: 'f', from: 'f' } },
+  // A tool that places an element in a wall, for the temporary dimensions drawn while it places
+  // (core/tempdims.js): `hosted()` the width in millimetres of the one a click would place, while it
+  // is the tool (the first answer, else none).
+  placing: { req: { id: 's', hosted: 'f' }, opt: { order: 'n' } },
   // A kind of mark the plan draws that can be chosen with others (core/selection.js): the selector
   // of one mark (`pick`, such as `g.datum.own`), the data attribute holding its ID (`key`, such as
   // `datum` for `data-datum`), its kind in words when the mark does not say (`kind`), and the records

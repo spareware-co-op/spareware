@@ -89,6 +89,10 @@ function choose(event) {
 /** A click's point in the plan, where the snaps put it (core/snaps.js), from the base point picked before it. */
 const pointOf = (at) => snapped(at, { from: S.pend?.[0] ?? null });
 
+// Move and Copy pick their target from the base point: the snap mark and the listening dimension
+// (core/listening.js) read it from here as the pointer moves, so a length typed then is the move's.
+register.snapItems({ id: 'modify', order: 40, from: () => (['move', 'copy'].includes(S.tool) && S.pend?.length ? { from: S.pend[0] } : undefined) });
+
 /** A length in millimetres as typed, exact to a grid step: `1200.5 mm` (core/placement.js). */
 const mm = (value) => typedMm(value);
 
