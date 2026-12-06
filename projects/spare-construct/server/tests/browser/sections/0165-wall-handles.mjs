@@ -1,7 +1,7 @@
 console.log('\n   Wall handles');
 // Covers: app/tools/modify/wall-grips.js crates/construct-modify/src/ends.rs
 //   crates/construct-modify/src/flip.rs crates/construct-api/src/cloud/walls/handles.rs
-//   crates/construct-api/src/cloud/modify.rs
+//   crates/construct-api/src/cloud/modify.rs app/core/selection.js
 // Anna picks the first wall: a dot at each end and a pair of flip arrows off its exterior face. She
 // drags its end at the corner a metre on, by its dot: the corner wall's start goes with it, and
 // Ben's door on it is not written, in both browsers; her undo takes the drag back. A drag of its
@@ -50,6 +50,12 @@ for (const page of [anna, ben]) {
 }
 pass("Anna drags the wall's end at the corner a metre on, and in both browsers the corner wall's start goes with it");
 check((await recordOn(ben, hostedDoor)) === doorBefore, "and Ben's door on it is not written: it keeps its place along the wall from its start");
+// The drag was the handle's, not a selection box: the wall alone is still chosen, its handles shown.
+await anna.waitForSelector(`${gripsOf(layeredId)} [data-wall-end="0"]`);
+check(
+  (await anna.locator('#pv-canvas .sel-many').count()) === 0 && (await anna.locator('#pv-canvas .sel-box').count()) === 0,
+  'the drag chose nothing else: the wall alone stays chosen, with its handles',
+);
 await shot(anna, 'anna-wall-end-dragged');
 // Ben opens the 3D view by the project browser: it holds both walls his page built from the drag.
 // Then he goes back to the plan he had open.

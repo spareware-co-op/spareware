@@ -207,10 +207,13 @@ function changeBy(mode, found, primary) {
 
 // Before every tool's own press in the plan: a press with Ctrl or Shift is this file's alone; a
 // plain press on empty paper is still the plan's (it lets go of the selection) and may become a box.
+// A press on a selected element's handles (`[data-grips]`, tools/modify/wall-grips.js and
+// boundary-grips.js) is the handles' own: their drag is an edit, never a box.
 window.addEventListener(
   'pointerdown',
   (event) => {
     if (event.button !== 0 || S.screen !== 'plan' || S.tool !== 'select' || !event.target.closest?.('#pv-canvas svg')) return;
+    if (event.target.closest('[data-grips]')) return;
     const mode = event.shiftKey ? 'remove' : event.ctrlKey || event.metaKey ? 'add' : 'replace';
     const hit = markOf(event.target) ?? markOf(document.elementFromPoint(event.clientX, event.clientY));
     if (mode !== 'replace') {

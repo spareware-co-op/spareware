@@ -102,6 +102,12 @@ await bhDrag(anna, `${bhGrips(bhFloor)} [data-corner="2"]`, "the floor's third c
 const bhCornerMoved = bhMoved([[2, 1000, 0]]);
 for (const page of [anna, ben]) await bhHolds(page, bhFloor, bhCornerMoved);
 pass('Anna drags a corner a metre on, and in both browsers that corner moves and every edge keeps its ID');
+// The drag was the handle's, not a selection box: the floor alone is still chosen, its handles shown.
+await anna.waitForSelector(`${bhGrips(bhFloor)} [data-corner="0"]`);
+check(
+  (await anna.locator('#pv-canvas .sel-many').count()) === 0 && (await anna.locator('#pv-canvas .sel-box').count()) === 0,
+  'the drag chose nothing else: the floor alone stays chosen, with its handles',
+);
 await shot(anna, 'anna-floor-corner-dragged');
 // Ben opens the 3D view by the project browser: it holds the floor his page built from the dragged
 // boundary. Then he goes back to the plan he had open: a level's plan or a model view, whichever
