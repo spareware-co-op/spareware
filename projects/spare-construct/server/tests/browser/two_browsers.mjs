@@ -14853,7 +14853,7 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   check(mismatched.length === 0, `every body ${name}'s page built, after hover, Tab and the filter, matches the server's`);
 }
 console.log('\n   Select in 3D');
-// Covers: app/core/view3d/pick.js app/core/view3d/chosen.js app/core/view3d/store.js app/core/view3d/index.js
+// Covers: app/core/view3d/pick.js app/core/view3d/chosen.js app/core/view3d/store.js app/core/view3d/index.js app/core/viewport3d.js app/core/selection.js
 //   app/core/viewport3d.js app/core/selection.js app/core/parameters.js app/core/frame.js
 //   crates/construct-api/src/cloud/deleting.rs
 // Anna opens the 3D view and looks up at the select deck (the sections before) from under it, so the
