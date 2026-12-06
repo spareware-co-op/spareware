@@ -2,8 +2,8 @@ console.log('\n   Align and offset');
 // Covers: app/tools/modify/align.js app/tools/modify/offset.js app/tools/modify/lines.js
 //   app/tools/modify/common.js app/tools/annotate/detail.js crates/construct-modify/src/align.rs
 //   crates/construct-api/src/cloud/modify.rs
-// Anna draws a wall and two grid lines in clear ground at the right of the plan, one along the
-// wall and one across it. With Align, preferring wall centres, she clicks the grid along the wall,
+// Anna finds clear ground on Level 1's plan (nothing drawn there that a click could take) and draws
+// a wall and two grid lines in it, one along the wall and one across it. With Align, preferring wall centres, she clicks the grid along the wall,
 // then the wall: its centre lands on the grid line, in Ben's browser too, and one undo takes it
 // back. Preferring faces, the face she clicks nearer lands on the grid instead; undone. A grid
 // across the reference is turned away in words. With Offset, 500 mm and Copy on, a click on one
@@ -27,12 +27,48 @@ const aoClick = async (page, x, y) => {
   const at = await onPlan(page, x, y);
   await page.mouse.click(at.x, at.y);
 };
+// Clear ground on Anna's plan, 4.4 m by 3.9 m, every 250 mm of it the plan's own paper: nothing an
+// earlier section drew (an element, a grid, a section's mark, a dimension, a detail item) is there.
+// `[aoX, aoY]` is its corner, in model millimetres on a 500 mm lattice.
+const [aoX, aoY] = await anna.evaluate(() => {
+  const svg = document.querySelector('#pv-canvas svg');
+  const shown = document.querySelector('#pv-canvas').getBoundingClientRect();
+  const toModel = (sx, sy) => {
+    const point = svg.createSVGPoint();
+    point.x = sx;
+    point.y = sy;
+    return point.matrixTransform(svg.getScreenCTM().inverse());
+  };
+  const toScreen = (x, y) => {
+    const point = svg.createSVGPoint();
+    point.x = x;
+    point.y = y;
+    return point.matrixTransform(svg.getScreenCTM());
+  };
+  const from = toModel(shown.x + 40, shown.y + 40);
+  const to = toModel(shown.x + shown.width - 40, shown.y + shown.height - 40);
+  const taken = (x, y) => {
+    const at = toScreen(x, y);
+    const hit = document.elementFromPoint(at.x, at.y);
+    if (!hit || !hit.closest('#pv-canvas')) return true;
+    return Boolean(hit.closest('[data-id], [data-datum], [data-detail], [data-section], .secmark, .dim, .spot-mark, .note, .dtl, .sel-box'));
+  };
+  const clear = (x0, y0) => {
+    for (let x = x0 - 300; x <= x0 + 4100; x += 250) for (let y = y0 - 300; y <= y0 + 3600; y += 250) if (taken(x, y)) return false;
+    return true;
+  };
+  for (let y0 = Math.ceil((from.y + 300) / 500) * 500; y0 + 3600 <= to.y; y0 += 500) {
+    for (let x0 = Math.ceil((from.x + 300) / 500) * 500; x0 + 4100 <= to.x; x0 += 500) if (clear(x0, y0)) return [x0, y0];
+  }
+  return [null, null];
+});
+check(aoX !== null, `clear ground is found on Anna's plan (${aoX}, ${aoY})`);
 
-// The wall, along x at y = 6 m, and the grids: one along it at y = 7 m, one across at x = 15.5 m.
+// The wall, along x 1 m into the ground, and the grids: one along it 1 m on, one across it.
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
-await aoClick(anna, 12600, 6000);
-await aoClick(anna, 14400, 6000);
+await aoClick(anna, aoX + 600, aoY + 1000);
+await aoClick(anna, aoX + 2400, aoY + 1000);
 await anna.keyboard.press('Escape');
 const aoWall = await anna.waitForFunction(
   (known) => [...window.spare.elements.values()].find((p) => p.el.recipe.op === 'wall.layered' && !known.includes(p.el.id) && p.shape)?.el.id ?? null,
@@ -67,12 +103,12 @@ const aoGrid = async (line) => {
   console.log(`      Anna's page: ${JSON.stringify(said)}`);
   throw new Error(`FAILED: a grid along ${line.join(', ')}`);
 };
-const aoAlong = await aoGrid([12000, 7000, 15000, 7000]);
-await aoGrid([15500, 5000, 15500, 8000]);
+const aoAlong = await aoGrid([aoX, aoY + 2000, aoX + 3000, aoY + 2000]);
+await aoGrid([aoX + 3500, aoY, aoX + 3500, aoY + 3000]);
 await anna.keyboard.press('Escape');
 await anna.keyboard.press('Escape');
 for (const page of [anna, ben]) await page.waitForSelector(`#pv-canvas g.element[data-id="${aoWall}"] .body`);
-pass(`Anna draws a wall (${aoWall}) and two grid lines at the right of the plan`);
+pass(`Anna draws a wall (${aoWall}) and two grid lines in it`);
 
 // The wall's drawn box on a page, in plan millimetres: its middle and its edges across y.
 const aoAcross = async (page) => {
@@ -119,25 +155,25 @@ const aoUndo = async () => {
 // Align, preferring wall centres: the grid along the wall, then the wall.
 await aoTool(anna, 'align');
 await anna.selectOption('#pv-side [data-key="modify-prefer"]', 'centres');
-await aoClick(anna, 14800, 7000);
+await aoClick(anna, aoX + 2800, aoY + 2000);
 await anna.waitForSelector('#pv-canvas [data-align-reference-line]');
-await aoClick(anna, 13500, aoStart.middle);
-await aoWallIs((got) => Math.abs(got.middle - 7000) < 15, "Anna aligns the wall's centre onto the grid line, and both browsers show it there");
+await aoClick(anna, aoX + 1500, aoStart.middle);
+await aoWallIs((got) => Math.abs(got.middle - (aoY + 2000)) < 15, "Anna aligns the wall's centre onto the grid line, and both browsers show it there");
 await shot(anna, 'anna-wall-aligned');
 await aoUndo();
 await aoWallIs((got) => Math.abs(got.middle - aoStart.middle) < 15, 'her undo takes the align back');
 
 // Preferring faces: the face nearer her click lands on the grid line.
 await anna.selectOption('#pv-side [data-key="modify-prefer"]', 'faces');
-await aoClick(anna, 14800, 7000);
-await aoClick(anna, 13500, aoStart.bottom - 20);
-await aoWallIs((got) => Math.abs(got.bottom - 7000) < 15, 'preferring faces, the face she clicks nearer lands on the grid line');
+await aoClick(anna, aoX + 2800, aoY + 2000);
+await aoClick(anna, aoX + 1500, aoStart.bottom - 20);
+await aoWallIs((got) => Math.abs(got.bottom - (aoY + 2000)) < 15, 'preferring faces, the face she clicks nearer lands on the grid line');
 await aoUndo();
 await aoWallIs((got) => Math.abs(got.middle - aoStart.middle) < 15, 'and her undo takes that back');
 
 // A grid across the reference is turned away in words, and nothing is sent.
-await aoClick(anna, 14800, 7000);
-await aoClick(anna, 15500, 6500);
+await aoClick(anna, aoX + 2800, aoY + 2000);
+await aoClick(anna, aoX + 3500, aoY + 1500);
 await anna.waitForFunction(() => /does not run the same way/.test(document.getElementById('toast-m')?.textContent ?? ''));
 pass('a line across the reference is turned away in words');
 await anna.keyboard.press('Escape');
@@ -148,7 +184,7 @@ await anna.locator('#pv-side [data-key="modify-offsetDistance"]').fill('500 mm')
 await anna.locator('#pv-side [data-key="modify-offsetDistance"]').press('Enter');
 check(await anna.locator('#pv-side [data-key="modify-offsetCopy"]').isChecked(), 'Offset starts with Copy on');
 const aoWalls = await anna.evaluate(() => [...window.spare.elements.keys()]);
-await aoClick(anna, 13500, aoStart.top + 10);
+await aoClick(anna, aoX + 1500, aoStart.top + 10);
 const aoCopy = await ben
   .waitForFunction(
     (known) => [...window.spare.elements.values()].find((p) => p.el.recipe.op === 'wall.layered' && !known.includes(p.el.id) && p.shape)?.el.id ?? null,
@@ -166,9 +202,9 @@ await shot(anna, 'anna-wall-offset-copy');
 await anna.locator('#pv-side [data-key="modify-offsetCopy"]').uncheck();
 await anna.locator('#pv-side [data-key="modify-offsetDistance"]').fill('1 m');
 await anna.locator('#pv-side [data-key="modify-offsetDistance"]').press('Enter');
-await aoClick(anna, 14800, 7200);
+await aoClick(anna, aoX + 2800, aoY + 2200);
 for (const page of [anna, ben]) {
-  await page.waitForFunction((id) => document.querySelector(`#pv-canvas g.datum[data-datum="${id}"]`)?.dataset.y0 === '8000', aoAlong, { timeout: 30000 });
+  await page.waitForFunction(([id, y]) => Number(document.querySelector(`#pv-canvas g.datum[data-datum="${id}"]`)?.dataset.y0) === y, [aoAlong, aoY + 3000], { timeout: 30000 });
 }
 pass('with Copy off, the grid line moves 1 m to the side she clicked, in both browsers');
 await anna.keyboard.press('Escape');
