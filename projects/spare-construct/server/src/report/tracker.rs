@@ -35,6 +35,7 @@ use reqwest::{Method, StatusCode};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::time::Duration;
 use url::Url;
@@ -394,12 +395,11 @@ impl Tracker {
     async fn open(&self, stored: &Stored, parts: &[(&str, String)]) -> Result<Tracked, String> {
         let mut issue = tracker_issue(stored);
         if !parts.is_empty() {
-            let list: String = parts
-                .iter()
-                .map(|(what, at)| format!("- {what}: <{at}>\n"))
-                .collect();
             issue.body.push_str("\nAttached beside it:\n");
-            issue.body.push_str(&list);
+            for (what, at) in parts {
+                // Writing to a String can't fail.
+                let _ = writeln!(issue.body, "- {what}: <{at}>");
+            }
         }
         let body = json!({ "title": issue.title, "body": issue.body, "labels": labels(stored) });
         match self
