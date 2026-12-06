@@ -3,8 +3,8 @@
 //! A tool of a project's commands is one module of [`crate::cloud`] that implements [`Tool`]: its
 //! name, the commands it runs, the generic commands its guard is asked before, its undo rule, its
 //! warning rules, its schedule fields, the room bounding default of each category of element it
-//! makes (job 6.3b), and the command that deletes each of its records that `element.delete` does
-//! not (job 25.1).
+//! makes (job 6.3b), what of its records is made from a document's profile (job 14.1d), and the
+//! command that deletes each of its records that `element.delete` does not (job 25.1).
 //! Each tool is named once, in the ordered `tools!` list in `cloud/mod.rs`, which expands to
 //! [`Tools`](crate::cloud::Tools): whether a command is a tool's, whether it is a step of undo,
 //! running it behind the guards of the tools that guard it, every tool's undo rule, every
@@ -48,7 +48,7 @@ use construct_schedules::Quantity;
 use construct_warnings::Rule;
 use kit_core::Id;
 use kit_ops::Edit;
-use kit_store::{StoreError, Txn};
+use kit_store::{Reader, StoreError, Txn};
 use kit_sync::{Context, Outcome};
 use serde_json::{Map, Value};
 
@@ -172,6 +172,27 @@ pub trait Tool {
         async { Ok(Ok(())) }
     }
 
+    /// What of its records is made from the document's profile `profile` (job 14.1d), each in
+    /// words, so the page shows where a profile is used before it is changed or taken out; with
+    /// `instead`, each such record made from the profile `instead` in its place, which
+    /// `profile.delete` writes as the profile goes. Nothing for a tool whose records are made from
+    /// no profile, so the profile tool names none. The inner error is why its records cannot be
+    /// read.
+    ///
+    /// # Errors
+    ///
+    /// A store error.
+    fn made_from_profile<R: Reader>(
+        reader: &mut R,
+        project: &Id,
+        document: &Id,
+        profile: &Id,
+        instead: Option<&Id>,
+    ) -> impl Future<Output = Result<Result<Vec<MadeFrom>, String>, StoreError>> + Send {
+        let _ = (reader, project, document, profile, instead);
+        async { Ok(Ok(Vec::new())) }
+    }
+
     /// How a record is deleted when it is one of its own that a command of its own deletes and
     /// `element.delete` does not (its guard refuses that, naming the command): that command and
     /// its arguments. `None` for every other record. `modify.delete` asks the tools in the list's
@@ -181,6 +202,15 @@ pub trait Tool {
     fn deletion(_record: &Element) -> Option<Deletion> {
         None
     }
+}
+
+/// One record a tool makes from a document's profile ([`Tool::made_from_profile`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct MadeFrom {
+    /// What it is and where in it the profile is, in words.
+    pub words: String,
+    /// The record made from the other profile in its place, when one was asked for.
+    pub instead: Option<Element>,
 }
 
 /// What the list says of one tool, as data: for the checks on the list, and for what reads the
@@ -416,6 +446,35 @@ macro_rules! tools {
                     )+
                 }
                 Ok(Ok(()))
+            }
+
+            /// What every tool makes from the document's profile `profile`, in the list's order
+            /// ([`Tool::made_from_profile`]); the first refusal is the answer.
+            ///
+            /// [`Tool::made_from_profile`]: crate::cloud::tool::Tool::made_from_profile
+            ///
+            /// # Errors
+            ///
+            /// A store error.
+            pub async fn made_from_profile<R: ::kit_store::Reader>(
+                reader: &mut R,
+                project: &::kit_core::Id,
+                document: &::kit_core::Id,
+                profile: &::kit_core::Id,
+                instead: Option<&::kit_core::Id>,
+            ) -> Result<Result<Vec<$crate::cloud::tool::MadeFrom>, String>, ::kit_store::StoreError> {
+                let mut all = Vec::new();
+                $(
+                    match <$module::$tool as $crate::cloud::tool::Tool>::made_from_profile(
+                        reader, project, document, profile, instead,
+                    )
+                    .await?
+                    {
+                        Ok(made) => all.extend(made),
+                        Err(why) => return Ok(Err(why)),
+                    }
+                )+
+                Ok(Ok(all))
             }
         }
     };

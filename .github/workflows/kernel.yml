@@ -25,8 +25,10 @@ name: Kernel
 # - On each push to a pull request: format and lints (`lint`), then the tests the change can reach,
 #   once, optimised with overflow checks and debug assertions on, on Linux x86-64 (`linux`, in
 #   sixteen parts: nine of tests, seven of goldens), with the goldens there, the toolchain
-#   guard's proof (`guard`), and solidcore's stored cases through geom-solidcore, natively
-#   (`solidcore`) and under WebAssembly (`solidcore-wasm`), decision 32.70.
+#   guard's proof (`guard`), solidcore's stored cases through geom-solidcore, natively
+#   (`solidcore`) and under WebAssembly (`solidcore-wasm`), decision 32.70, and solidcore's own
+#   goldens crate's tests at the commit geom-solidcore pins (`solidcore-goldens-build`, then
+#   `solidcore-goldens` in parts), which build and run only when the change can reach them.
 # - In GitHub's merge queue for main (`merge_group`), once per change just before it lands: the
 #   same tests on the other platforms (the job `suite` on Linux arm64, Windows on both chips and
 #   macOS on both chips; `wasm-build` and `wasm-suite` on wasm32; `big-endian` on s390x), the
@@ -122,11 +124,20 @@ env:
     rustfmt.toml
     .rustfmt.toml
     .github/**
+  # The files that choose what solidcore's goldens crate's tests run (the jobs `solidcore-goldens-build`
+  # and `solidcore-goldens`): geom-solidcore's Cargo.toml, which pins the commit of solidcore they
+  # are, and this workflow, which holds the jobs and the toolchain they are built with. Nothing else
+  # in this repository reaches them. Each is a path.
+  SOLIDCORE_PATHS: |
+    projects/engines/geometry/geom-solidcore/Cargo.toml
+    .github/workflows/kernel.yml
 
 jobs:
   # What this run must check: `kernel`, whether the change touches a file of KERNEL_PATHS; `base`,
   # the commit the change is measured against (empty: every file); `tested`, on a push to main,
-  # whether the merge queue passed this very tree; `tree`, the tree's hash.
+  # whether the merge queue passed this very tree; `tree`, the tree's hash; `solidcore-goldens`,
+  # whether the change touches a file of SOLIDCORE_PATHS (with no base, it does); `solidcore-pin`,
+  # the commit of solidcore geom-solidcore's Cargo.toml pins.
   changes:
     name: What the change touches
     runs-on: ubuntu-latest
@@ -136,6 +147,8 @@ jobs:
       base: ${{ steps.changes.outputs.base }}
       tested: ${{ steps.changes.outputs.tested }}
       tree: ${{ steps.changes.outputs.tree }}
+      solidcore-goldens: ${{ steps.changes.outputs.solidcore-goldens }}
+      solidcore-pin: ${{ steps.changes.outputs.solidcore-pin }}
     defaults:
       run:
         shell: bash
@@ -171,8 +184,10 @@ jobs:
             base=""
           fi
           kernel=true
+          goldens=true
           if [ -n "$base" ]; then
             kernel=false
+            goldens=false
             while IFS= read -r file; do
               while IFS= read -r pattern; do
                 [ -n "$pattern" ] || continue
@@ -181,7 +196,16 @@ jobs:
                   *) if [ "$file" = "$pattern" ]; then kernel=true; fi ;;
                 esac
               done <<< "$KERNEL_PATHS"
+              if grep -qxF -- "$file" <<< "$SOLIDCORE_PATHS"; then goldens=true; fi
             done < <(git diff --no-ext-diff --no-renames --name-only "$base" HEAD)
+          fi
+          # The commit of solidcore that geom-solidcore pins, at which the goldens crate's tests
+          # run; a run that must test them cannot go on without it.
+          pin=$(sed -n 's/^solidcore = .*rev = "\([0-9a-f]\{40\}\)".*/\1/p' \
+            projects/engines/geometry/geom-solidcore/Cargo.toml)
+          if [ "$goldens" = true ] && [ -z "$pin" ]; then
+            echo "::error::geom-solidcore's Cargo.toml pins no full commit of solidcore on its line solidcore = ..."
+            exit 1
           fi
           tree=$(git rev-parse "HEAD^{tree}")
           # A push to main the merge queue passed on this very tree: the queue's mark is there. A
@@ -198,10 +222,13 @@ jobs:
             echo "base=$base"
             echo "tested=$tested"
             echo "tree=$tree"
+            echo "solidcore-goldens=$goldens"
+            echo "solidcore-pin=$pin"
           } | tee -a "$GITHUB_OUTPUT"
           {
             echo "Event: $EVENT; base: ${base:-none, so every file counts}."
             echo "Touches the kernel's files: $kernel. The merge queue passed this tree: $tested."
+            echo "Reaches solidcore's goldens crate's tests (at $pin): $goldens."
           } >> "$GITHUB_STEP_SUMMARY"
 
   # A release leg is 46 parts side by side and a debug leg 4, each one build (chapter 28.17;
@@ -1512,7 +1539,7 @@ jobs:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           # The pinned commit of solidcore (geom-solidcore's Cargo.toml); the cache adds the
           # hash of the lock files and rust-toolchain.toml, which names the toolchain.
-          key: solidcore-92e610edfa458e7cf63e9cb9609c3a459607f461-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('projects/engines/geometry/geom-solidcore/Cargo.lock', 'projects/engines/geometry/geom-solidcore/Cargo.toml', 'projects/engines/geometry/geom-solidcore/rust-toolchain.toml', 'projects/engines/geometry/geom-solidcore/.cargo/config.toml', 'projects/engines/geometry/rust-toolchain.toml', 'projects/engines/geometry/.cargo/config.toml', 'projects/engines/rust-toolchain.toml', 'projects/engines/.cargo/config.toml', 'projects/rust-toolchain.toml', 'projects/.cargo/config.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
+          key: solidcore-c92e8770501afe59931f1f23926884b7168b12e8-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('projects/engines/geometry/geom-solidcore/Cargo.lock', 'projects/engines/geometry/geom-solidcore/Cargo.toml', 'projects/engines/geometry/geom-solidcore/rust-toolchain.toml', 'projects/engines/geometry/geom-solidcore/.cargo/config.toml', 'projects/engines/geometry/rust-toolchain.toml', 'projects/engines/geometry/.cargo/config.toml', 'projects/engines/rust-toolchain.toml', 'projects/engines/.cargo/config.toml', 'projects/rust-toolchain.toml', 'projects/.cargo/config.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
           # The key ends with the toolchain and the hash of the lock files, manifests and
           # toolchain files: with no environment hash rust-cache leaves them out (decision 32.90).
           workspaces: projects/engines/geometry/geom-solidcore -> target
@@ -1591,7 +1618,7 @@ jobs:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           # The pinned commit of solidcore (geom-solidcore's Cargo.toml); the cache adds the
           # hash of the lock files and rust-toolchain.toml, which names the toolchain.
-          key: solidcore-wasm-92e610edfa458e7cf63e9cb9609c3a459607f461-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('projects/engines/geometry/geom-solidcore/Cargo.lock', 'projects/engines/geometry/geom-solidcore/Cargo.toml', 'projects/engines/geometry/geom-solidcore/rust-toolchain.toml', 'projects/engines/geometry/geom-solidcore/.cargo/config.toml', 'projects/engines/geometry/rust-toolchain.toml', 'projects/engines/geometry/.cargo/config.toml', 'projects/engines/rust-toolchain.toml', 'projects/engines/.cargo/config.toml', 'projects/rust-toolchain.toml', 'projects/.cargo/config.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
+          key: solidcore-wasm-c92e8770501afe59931f1f23926884b7168b12e8-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('projects/engines/geometry/geom-solidcore/Cargo.lock', 'projects/engines/geometry/geom-solidcore/Cargo.toml', 'projects/engines/geometry/geom-solidcore/rust-toolchain.toml', 'projects/engines/geometry/geom-solidcore/.cargo/config.toml', 'projects/engines/geometry/rust-toolchain.toml', 'projects/engines/geometry/.cargo/config.toml', 'projects/engines/rust-toolchain.toml', 'projects/engines/.cargo/config.toml', 'projects/rust-toolchain.toml', 'projects/.cargo/config.toml', 'rust-toolchain.toml', '.cargo/config.toml') }}
           # The key ends with the toolchain and the hash of the lock files, manifests and
           # toolchain files: with no environment hash rust-cache leaves them out (decision 32.90).
           workspaces: projects/engines/geometry/geom-solidcore -> target
@@ -1645,6 +1672,242 @@ jobs:
             exit 1
           fi
           test "$ran" -ge 188
+
+  # The goldens crate's own tests (#1538): solidcore's `goldens` crate's library tests (`-p goldens
+  # --lib`) at the commit geom-solidcore pins, with upstream's test files, in solidcore's goldens
+  # profile, run by nextest as solidcore's own checks run them. Those checks do not run on the
+  # project's fork and no other job here runs these tests, so a pin that moved their figures went
+  # unseen (#1513 moved 16). They run when the change can reach them (`changes`' `solidcore-goldens`:
+  # a file of SOLIDCORE_PATHS touched, or no base); otherwise each job says so and passes at once.
+  # The kernel's pinned toolchain builds them, over solidcore's own rust-toolchain.toml, as it builds
+  # geom-solidcore. One build is packed into a nextest archive and handed to the parts. It is two
+  # compiler processes in turn, solidcore optimised (7 to 9 minutes where timed) and then the goldens
+  # crate's tests, which link it (2 to 3), and neither can be shared out: 8.4 to 11.6 minutes of
+  # compiling in ten builds on AMD and Intel runners of five models (runs 47437497723, 47448937030,
+  # 47453925127 and 47455149359); the slowest reached the end of its build 12.1 minutes after its
+  # job started, inside the owner's 15.
+  # geom-test's tests/solidcore_goldens_jobs.rs holds both jobs, and every test to exactly one part.
+  solidcore-goldens-build:
+    name: solidcore's goldens crate's tests, built
+    needs: changes
+    if: github.event_name != 'merge_group' && needs.changes.outputs.kernel == 'true' && needs.changes.outputs.tested != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # The cargo-nextest the kernel's suites pin.
+      CARGO_NEXTEST_VERSION: "0.9.146"
+      CARGO_INCREMENTAL: "0"
+      REACHED: ${{ needs.changes.outputs.solidcore-goldens }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Whether the change can reach the goldens crate's tests
+        env:
+          PIN: ${{ needs.changes.outputs.solidcore-pin }}
+        run: |
+          if [ "$REACHED" = true ]; then
+            echo "The change touches a file of SOLIDCORE_PATHS, or has no base: the goldens crate's tests run at solidcore $PIN."
+          else
+            echo "The change touches no file of SOLIDCORE_PATHS, so it cannot reach the goldens crate's tests: nothing to do."
+          fi | tee -a "$GITHUB_STEP_SUMMARY"
+      # The project's solidcore at the pinned commit as the workspace, at the same path in the build
+      # and in every part, so the archive's paths hold.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.REACHED == 'true'
+        with:
+          repository: spareware-co-op/solidcore
+          ref: ${{ needs.changes.outputs.solidcore-pin }}
+          persist-credentials: false
+      # upstream/ with its TestFiles, which the goldens crate's fixtures read: solidcore's own
+      # action at the pinned commit, which clones upstream at the commit solidcore pins.
+      - name: Upstream's test files
+        if: env.REACHED == 'true'
+        uses: ./.github/actions/upstream
+      - name: The kernel's toolchain, over solidcore's own rust-toolchain.toml
+        if: env.REACHED == 'true'
+        run: echo "RUSTUP_TOOLCHAIN=$RUST_TOOLCHAIN" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        if: env.REACHED == 'true'
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - name: Install cargo-nextest ${{ env.CARGO_NEXTEST_VERSION }}
+        if: env.REACHED == 'true'
+        uses: taiki-e/install-action@c509219cf42fba86913069efd0ade2458c59337b # v2.90.1
+        with:
+          tool: nextest@${{ env.CARGO_NEXTEST_VERSION }}
+      - name: Build the goldens crate's tests in solidcore's goldens profile, into a nextest archive
+        if: env.REACHED == 'true'
+        run: cargo nextest archive --cargo-profile goldens -p goldens --lib --locked --archive-file "$RUNNER_TEMP/solidcore-goldens.tar.zst"
+      # Kept for a day: the parts of this run download it within minutes.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.REACHED == 'true'
+        with:
+          name: solidcore-goldens
+          path: ${{ runner.temp }}/solidcore-goldens.tar.zst
+          retention-days: 1
+          # nextest's archive is zstd already.
+          compression-level: 0
+          if-no-files-found: error
+
+  # The parts (#1538). The goldens crate's 895 tests read nearly four hours, so they run in 26 parts,
+  # planned as 32.60 plans Miri's: each test at the slowest of its readings and a part's set-up at the
+  # slowest measured (39 s), the whole times 8/5 for a slower runner, within the owner's 15 minutes.
+  # The 45 tests that read over 100 s are named, one at a time in parts 1 to 20 (planned 229 to 900 s;
+  # the longest, source_file_box_with_large_fillet_edge4, read 305 and 492 s); every other test runs
+  # in the 6 parts of the rest, four at a time, shared by count (planned at most 563 s, by Graham's
+  # bound on their readings). The readings: run 47443101918, the 26 longest each alone on a runner
+  # at 92e610ed, and run 47448937030, these jobs at c92e8770 (named parts one test at a time, the
+  # rest four at a time). A test new at a later pin runs in the rest.
+  solidcore-goldens:
+    name: solidcore's goldens crate's tests (part ${{ matrix.part.k }} of 26)
+    needs: [changes, solidcore-goldens-build]
+    if: github.event_name != 'merge_group' && needs.changes.outputs.kernel == 'true' && needs.changes.outputs.tested != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part:
+          - { k: 1, tests: "test(=units::blend_fillet_executive_p3::end_to_end::wr458_certificates::source_file_box_with_large_fillet_edge4)" }
+          - { k: 2, tests: "test(=certify::trim_tolerance::fillet_executive_p3)" }
+          - { k: 3, tests: "test(=units::blend_fillet_executive_p3::end_to_end::wr646_certificates::law_cube20_e7_deg3_asymmetric)" }
+          - { k: 4, tests: "test(=wr495_rows::local_operation_rows_keep_mains_facts_second_half) | test(=operand_trim_rows::fillet_p3::fillet_p3_rows_are_certified)" }
+          - { k: 5, tests: "test(=units::blend_fillet_executive_p3::end_to_end::wr646_certificates::law_cube20_e0_deg3_asymmetric) | test(=copied_trim_rows::copied_trim_rows_are_certified)" }
+          - { k: 6, tests: "test(=certify::trim_tolerance::brep_mirror) | test(=units::blend_fillet_executive_p3::end_to_end::wr646_certificates::law_box10x20x30_e0_deg2_edge_map_sub_range)" }
+          - { k: 7, tests: "test(=wr495_rows::local_operation_rows_keep_mains_facts_first_half) | test(=units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_5_mass)" }
+          - { k: 8, tests: "test(=units::blend_fillet_executive_p3::end_to_end::wr646_certificates::law_cube20_e0_deg2_smooth_g2) | test(=units::blend_fillet_executive_p3::end_to_end::wr646_certificates::law_box10x20x30_e0_deg2_edge_map_reversed)" }
+          - { k: 9, tests: "test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::stubs4_delete_edge_sphere_diff_3cylinders_e4_r0_5) | test(=units::blend_fillet_executive_p3::end_to_end::wr646_certificates::law_cube20_e0_deg2_smooth_4_2_4)" }
+          - { k: 10, tests: "test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::stubs4_delete_edge_bottle_e8_r0_1) | test(=units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_5_mass)" }
+          - { k: 11, tests: "test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::stubs4_delete_edge_sphere_diff_3cylinders_e4_r0_1) | test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::stubs4_delete_edge_sphere_diff_3cylinders_e1_r0_1)" }
+          - { k: 12, tests: "test(=units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_1_mass) | test(=units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_1_mass)" }
+          - { k: 13, tests: "test(=certify::trim_tolerance::api_primitives) | test(=units::primitive_api_primitives::revolve_analytic_rows::every_moved_body_is_the_exact_solid_and_covers_its_gaps)" }
+          - { k: 14, tests: "test(=certify::trim_tolerance::brep_local_operation) | test(=units::blend_fillet_executive_p3::end_to_end::wr458_certificates::stubs4_heart_all_edges_r0_1) | test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::stubs4_heart_all_edges_r0_1)" }
+          - { k: 15, tests: "test(=operand_trim_rows::feature_executive::feature_executive_rows_are_certified) | test(=operand_trim_rows::local_operation::bodies_are_certified::fc0025) | test(=units::blend_fillet_executive_p3::end_to_end::corner_patch_certificates::curve_sih_box_diff_cyl_all_edges_r1_0)" }
+          - { k: 16, tests: "test(=units::surface_surface_p7::tests::wr57_moved_degen_answers_are_not_less_aligned) | test(=units::blend_fillet_executive_p3::two_offset_chamfer::round_definition_rows::moved_chamfer_rows_are_certified_definitions) | test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::stubs4_delete_edge_sphere_diff_3cylinders_e1_r0_5)" }
+          - { k: 17, tests: "test(=kept_trim_rows::every_kept_trim_is_certified) | test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::sweep5_nurb_box1_all_r0_5) | test(=certify::trim_tolerance::brep_cutting) | test(=units::surface_offset_surface::wr458_moved_rows::each_moved_row_evaluates_certified_extensions_of_its_base)" }
+          - { k: 18, tests: "test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::sweep5_letter_g_e1_r1_0) | test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::sweep5_letter_g_e10_r1_0) | test(=units::blend_fillet_executive_p3::two_offset_chamfer::wr458_rows::issue_880_half_arc_rim_1_setbacks_1_1) | test(=certify::trim_tolerance::a_stitch_cover_raises_its_edges_to_their_trims_bounds)" }
+          - { k: 19, tests: "test(=units::blend_fillet_executive_p3::end_to_end::wr458_certificates::stubs4_degenerate_brepforfillet2_e7_r0_5) | test(=units::topology_brep_mirror::tests::every_transform_meets_the_wr507_wr508_certificate) | test(=units::blend_fillet_executive_p3::end_to_end::wr458_certificates::sweep5_nurb_box1_all_r0_5) | test(=units::blend_fillet_executive_p3::end_to_end::wr458_certificates::source_file_nurb_box_all_edges)" }
+          - { k: 20, tests: "test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::source_file_nurb_box_all_edges)" }
+          - { k: 21, rest: "count:1/6" }
+          - { k: 22, rest: "count:2/6" }
+          - { k: 23, rest: "count:3/6" }
+          - { k: 24, rest: "count:4/6" }
+          - { k: 25, rest: "count:5/6" }
+          - { k: 26, rest: "count:6/6" }
+    env:
+      # The cargo-nextest the kernel's suites pin.
+      CARGO_NEXTEST_VERSION: "0.9.146"
+      REACHED: ${{ needs.changes.outputs.solidcore-goldens }}
+      # A test that reads upstream/TestFiles fails without them, never passes unread.
+      SOLIDCORE_REQUIRE_UPSTREAM: "1"
+      # solidcore's README asks for an 8 MiB stack; its .cargo/config.toml sets it too.
+      RUST_MIN_STACK: "8388608"
+      # Every test a part of its own runs, which the parts of the rest leave out.
+      APART: >-
+        test(=units::blend_fillet_executive_p3::end_to_end::wr458_certificates::source_file_box_with_large_fillet_edge4)
+        | test(=certify::trim_tolerance::fillet_executive_p3)
+        | test(=units::blend_fillet_executive_p3::end_to_end::wr646_certificates::law_cube20_e7_deg3_asymmetric)
+        | test(=wr495_rows::local_operation_rows_keep_mains_facts_second_half)
+        | test(=operand_trim_rows::fillet_p3::fillet_p3_rows_are_certified)
+        | test(=units::blend_fillet_executive_p3::end_to_end::wr646_certificates::law_cube20_e0_deg3_asymmetric)
+        | test(=copied_trim_rows::copied_trim_rows_are_certified)
+        | test(=certify::trim_tolerance::brep_mirror)
+        | test(=units::blend_fillet_executive_p3::end_to_end::wr646_certificates::law_box10x20x30_e0_deg2_edge_map_sub_range)
+        | test(=wr495_rows::local_operation_rows_keep_mains_facts_first_half)
+        | test(=units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_5_mass)
+        | test(=units::blend_fillet_executive_p3::end_to_end::wr646_certificates::law_cube20_e0_deg2_smooth_g2)
+        | test(=units::blend_fillet_executive_p3::end_to_end::wr646_certificates::law_box10x20x30_e0_deg2_edge_map_reversed)
+        | test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::stubs4_delete_edge_sphere_diff_3cylinders_e4_r0_5)
+        | test(=units::blend_fillet_executive_p3::end_to_end::wr646_certificates::law_cube20_e0_deg2_smooth_4_2_4)
+        | test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::stubs4_delete_edge_bottle_e8_r0_1)
+        | test(=units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_5_mass)
+        | test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::stubs4_delete_edge_sphere_diff_3cylinders_e4_r0_1)
+        | test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::stubs4_delete_edge_sphere_diff_3cylinders_e1_r0_1)
+        | test(=units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e1_r0_1_mass)
+        | test(=units::blend_fillet_executive_p3::end_to_end::issue_21421_round_ends_on_the_sphere_seam::e4_r0_1_mass)
+        | test(=certify::trim_tolerance::api_primitives)
+        | test(=units::primitive_api_primitives::revolve_analytic_rows::every_moved_body_is_the_exact_solid_and_covers_its_gaps)
+        | test(=certify::trim_tolerance::brep_local_operation)
+        | test(=units::blend_fillet_executive_p3::end_to_end::wr458_certificates::stubs4_heart_all_edges_r0_1)
+        | test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::stubs4_heart_all_edges_r0_1)
+        | test(=operand_trim_rows::feature_executive::feature_executive_rows_are_certified)
+        | test(=operand_trim_rows::local_operation::bodies_are_certified::fc0025)
+        | test(=units::blend_fillet_executive_p3::end_to_end::corner_patch_certificates::curve_sih_box_diff_cyl_all_edges_r1_0)
+        | test(=units::surface_surface_p7::tests::wr57_moved_degen_answers_are_not_less_aligned)
+        | test(=units::blend_fillet_executive_p3::two_offset_chamfer::round_definition_rows::moved_chamfer_rows_are_certified_definitions)
+        | test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::stubs4_delete_edge_sphere_diff_3cylinders_e1_r0_5)
+        | test(=kept_trim_rows::every_kept_trim_is_certified)
+        | test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::sweep5_nurb_box1_all_r0_5)
+        | test(=certify::trim_tolerance::brep_cutting)
+        | test(=units::surface_offset_surface::wr458_moved_rows::each_moved_row_evaluates_certified_extensions_of_its_base)
+        | test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::sweep5_letter_g_e1_r1_0)
+        | test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::sweep5_letter_g_e10_r1_0)
+        | test(=units::blend_fillet_executive_p3::two_offset_chamfer::wr458_rows::issue_880_half_arc_rim_1_setbacks_1_1)
+        | test(=certify::trim_tolerance::a_stitch_cover_raises_its_edges_to_their_trims_bounds)
+        | test(=units::blend_fillet_executive_p3::end_to_end::wr458_certificates::stubs4_degenerate_brepforfillet2_e7_r0_5)
+        | test(=units::topology_brep_mirror::tests::every_transform_meets_the_wr507_wr508_certificate)
+        | test(=units::blend_fillet_executive_p3::end_to_end::wr458_certificates::sweep5_nurb_box1_all_r0_5)
+        | test(=units::blend_fillet_executive_p3::end_to_end::wr458_certificates::source_file_nurb_box_all_edges)
+        | test(=units::blend_fillet_executive_p3::end_to_end::round_definition_rows::source_file_nurb_box_all_edges)
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Whether the change can reach the goldens crate's tests
+        env:
+          PIN: ${{ needs.changes.outputs.solidcore-pin }}
+        run: |
+          if [ "$REACHED" = true ]; then
+            echo "The change touches a file of SOLIDCORE_PATHS, or has no base: the goldens crate's tests run at solidcore $PIN."
+          else
+            echo "The change touches no file of SOLIDCORE_PATHS, so it cannot reach the goldens crate's tests: nothing to do."
+          fi | tee -a "$GITHUB_STEP_SUMMARY"
+      # The project's solidcore at the pinned commit as the workspace, at the same path in the build
+      # and in every part, so the archive's paths hold.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.REACHED == 'true'
+        with:
+          repository: spareware-co-op/solidcore
+          ref: ${{ needs.changes.outputs.solidcore-pin }}
+          persist-credentials: false
+      # upstream/ with its TestFiles, which the goldens crate's fixtures read: solidcore's own
+      # action at the pinned commit, which clones upstream at the commit solidcore pins.
+      - name: Upstream's test files
+        if: env.REACHED == 'true'
+        uses: ./.github/actions/upstream
+      - name: The kernel's toolchain, over solidcore's own rust-toolchain.toml
+        if: env.REACHED == 'true'
+        run: echo "RUSTUP_TOOLCHAIN=$RUST_TOOLCHAIN" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-10-16
+        if: env.REACHED == 'true'
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - name: Install cargo-nextest ${{ env.CARGO_NEXTEST_VERSION }}
+        if: env.REACHED == 'true'
+        uses: taiki-e/install-action@c509219cf42fba86913069efd0ade2458c59337b # v2.90.1
+        with:
+          tool: nextest@${{ env.CARGO_NEXTEST_VERSION }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: env.REACHED == 'true'
+        with:
+          name: solidcore-goldens
+          path: ${{ runner.temp }}
+      - name: The goldens crate's tests (part ${{ matrix.part.k }} of 26)
+        if: env.REACHED == 'true'
+        env:
+          TESTS: ${{ matrix.part.tests }}
+          REST: ${{ matrix.part.rest }}
+        run: |
+          # A part of its own runs exactly its named tests, one at a time, as their seconds were
+          # measured; a part of the rest, its share of every other test. Either fails when it
+          # finds no test, so a test renamed at a new pin cannot pass unrun.
+          if [ -n "$TESTS" ]; then
+            filter=$TESTS; share=(--test-threads 1)
+          else
+            filter="not ($APART)"; share=(--partition "$REST")
+          fi
+          cargo nextest run --archive-file "$RUNNER_TEMP/solidcore-goldens.tar.zst" --workspace-remap . --no-fail-fast --no-tests fail -E "$filter" "${share[@]}"
 
   # The goldens on wasm32 and the proof of the guard through them, eight parts to a runtime, a
   # build each (the owner's rule of 15 minutes a job). On main's run 43953631233 the leg under
@@ -2277,7 +2540,7 @@ jobs:
   # the merge queue it leaves the mark that lets the push to main skip the same tree.
   done:
     name: Kernel checks pass
-    needs: [changes, lint, scope, linux, guard, solidcore, solidcore-wasm, golden-runner, test, suite, suite-cross-build, suite-cross, suite-cross-doc, wasm, wasm-build, wasm-suite, big-endian, large-models]
+    needs: [changes, lint, scope, linux, guard, solidcore, solidcore-wasm, solidcore-goldens-build, solidcore-goldens, golden-runner, test, suite, suite-cross-build, suite-cross, suite-cross-doc, wasm, wasm-build, wasm-suite, big-endian, large-models]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -2303,9 +2566,9 @@ jobs:
             # What each event runs (the paragraph at the top; tests/queue_wiring.rs holds these
             # lists to each job's condition). A run by hand must run what a push runs.
             case "$EVENT" in
-              pull_request) must="lint scope linux guard solidcore solidcore-wasm" ;;
+              pull_request) must="lint scope linux guard solidcore solidcore-wasm solidcore-goldens-build solidcore-goldens" ;;
               merge_group) must="lint scope golden-runner test suite suite-cross-build suite-cross suite-cross-doc wasm wasm-build wasm-suite big-endian large-models" ;;
-              *) must="lint scope linux guard solidcore solidcore-wasm golden-runner test suite suite-cross-build suite-cross suite-cross-doc wasm wasm-build wasm-suite big-endian large-models" ;;
+              *) must="lint scope linux guard solidcore solidcore-wasm solidcore-goldens-build solidcore-goldens golden-runner test suite suite-cross-build suite-cross suite-cross-doc wasm wasm-build wasm-suite big-endian large-models" ;;
             esac
             for job in $must; do
               result=$(jq -r --arg j "$job" '.[$j].result' <<< "$NEEDS")

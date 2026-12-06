@@ -18,7 +18,9 @@ const [sdCx, sdCy] = [Math.floor(stX / sdCell) * sdCell, Math.floor(stY / sdCell
 const sdX0 = Math.min(Math.max(stX - 3000, sdCx + 4000), sdCx + 40000);
 const sdY0 = Math.min(Math.max(stY - 3000, sdCy + 4000), sdCy + 40000);
 const sdSquare = [[sdX0, sdY0], [sdX0 + 6000, sdY0], [sdX0 + 6000, sdY0 + 6000], [sdX0, sdY0 + 6000]];
-const sdAcross = [[sdX0 + 3000, sdY0 + 3000], [sdX0 + 9000, sdY0 + 3000], [sdX0 + 9000, sdY0 + 9000], [sdX0 + 3000, sdY0 + 9000]];
+// Across the lawn sideways, within its own rows, so every corner is in the plan's view: a corner
+// 3 m past the lawn both ways is off the bottom of a plan whose middle is near the cell's corner.
+const sdAcross = [[sdX0 + 3000, sdY0 + 2000], [sdX0 + 9000, sdY0 + 2000], [sdX0 + 9000, sdY0 + 4000], [sdX0 + 3000, sdY0 + 4000]];
 const sdSite = 'S-SUBS';
 const sdTile = `${sdSite}.t.${sdCx / sdCell}_${sdCy / sdCell}`;
 const sdPoint = (x, y, z) => ({ x: `${x} mm`, y: `${y} mm`, elevation: `${z} mm` });
@@ -37,6 +39,7 @@ const sdClicks = async (corners) => {
     await anna.waitForFunction((n) => window.spare.siteSub.corners.length === n, k + 1);
   }
 };
+await anna.locator('#ribbon [role="tab"]', { hasText: /^Site$/ }).click();
 await anna.click('#ribbon [data-act="dtool"][data-a="architecture:sitesub"]');
 await anna.waitForSelector('#pv-side [data-site-sub-tool]');
 await stType('site-sub-name', 'Lawn');
@@ -86,6 +89,8 @@ await sdFilled(sdGround('concrete-regular'));
 for (const page of [anna, ben]) await sdDrawn(page, 'concrete-regular');
 pass('her undo brings the lawn back, in both pages');
 
+// The tile picked, the ribbon shows its own tab: she opens the Site tab for the Sub-division tool.
+await anna.locator('#ribbon [role="tab"]', { hasText: /^Site$/ }).click();
 await anna.click('#ribbon [data-act="dtool"][data-a="architecture:sitesub"]');
 await anna.waitForSelector('#pv-side [data-site-sub-tool]');
 await sdClicks(sdAcross);
