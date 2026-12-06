@@ -14,6 +14,10 @@ impl Kind for Rectangle {
         "rectangle"
     }
 
+    fn name(&self) -> &'static str {
+        "Rectangle"
+    }
+
     fn fields(&self) -> &'static [Field] {
         FIELDS
     }
