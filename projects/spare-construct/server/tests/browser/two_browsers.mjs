@@ -14723,8 +14723,13 @@ for (const page of [anna, ben]) {
 }
 await anna.waitForFunction(() => window.spare.pending.length === 0);
 await until(() => asAnna('kind/wall'), (seen) => smAway in (seen.pieces ?? {}), 'the wall on the second deck is made');
-// The server's drawing of the plan, with the new walls in it, under Anna's live elements.
-for (const id of Object.keys(smMore)) await anna.waitForSelector(`#pv-canvas svg.drawn g.drawn [data-element="${id}"]`, { state: 'attached' });
+// The server's drawing of the plan, with the new walls in it, under Anna's live elements; a server built
+// without the geometry kernel cannot draw a plan and answers so, and then the walls draw their own.
+await anna.waitForFunction((ids) => {
+  const drawn = window.spare.drawn;
+  if (!drawn || drawn.view !== window.spare.openView) return false;
+  return Boolean(drawn.error) || ids.every((id) => document.querySelector(`#pv-canvas svg.drawn g.drawn [data-element="${id}"]`));
+}, Object.keys(smMore));
 // The server joins the three walls end to end: the middle one with both others.
 await anna
   .waitForFunction(() => {
@@ -14747,7 +14752,7 @@ await smPoint(anna, smOn['W-sa']);
 await smWaitLit(anna, ['W-sa'], 'the wall under her pointer is lit');
 check((await smLit(ben)).length === 0, "nothing is lit in Ben's plan");
 const smLitStroke = await anna.evaluate(() => getComputedStyle(document.querySelector('#pv-canvas g.element[data-id="W-sa"] .body')).stroke);
-check(!/^(none|transparent|rgba\([^)]*,\s*0\))$/.test(smLitStroke), `the wall lit shows its outline over the server's drawing (${smLitStroke})`);
+check(!/^(none|transparent|rgba\([^)]*,\s*0\))$/.test(smLitStroke), `the wall lit shows its outline, over the server's drawing too (${smLitStroke})`);
 // Once her pointer rests on it, the status bar and a tooltip over the plan name it: its category and
 // type, as the server reads them.
 const smParams = await asAnna('parameters/W-sa');
