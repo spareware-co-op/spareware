@@ -179,7 +179,8 @@ await anna.mouse.wheel(0, -100);
 // so she looks up at it from under it: from 18 m to 3 m below its walls, straight under their middle
 // or up to 12 m to a side, each place looking at their middle. Each place is first judged by the
 // elements' boxes alone (no other box reaches into the picture, and none is partly behind her); the
-// first that passes and from which a ray reaches each of her walls first is the one she keeps. If
+// first that passes, once she has turned there so her walls sit in the view's clear part, and from
+// which they all lie inside that part and a ray reaches each of them first is the one she keeps. If
 // none serves, the check names the places tried and the tallest things that stood in the way.
 const s3Candidates = await anna.evaluate(
   async ([deck, mine]) => {
@@ -263,23 +264,74 @@ const s3Put = (at, middle) =>
     },
     [at, middle],
   );
+// The part of the view clear of its edges and its controls, where the section's boxes are drawn
+// (the same part s3Box keeps to), and the canvas it lies in.
+const s3Parts = await anna.evaluate(() => {
+  const r = document.querySelector('#iso-canvas canvas').getBoundingClientRect();
+  return { canvas: { left: r.left, right: r.right, top: r.top, bottom: r.bottom }, clear: { left: r.left + 120, right: r.right - 8, top: r.top + 48, bottom: r.bottom - 48 } };
+});
+// The rectangle the boxes of all her walls make on the screen, with the 8 pixels round them the
+// section's boxes reach past them, and whether it lies inside the clear part.
+const s3Union = (look) =>
+  s3Grow(
+    {
+      left: Math.min(...s3Mine.map((id) => look.found[id].left)),
+      right: Math.max(...s3Mine.map((id) => look.found[id].right)),
+      top: Math.min(...s3Mine.map((id) => look.found[id].top)),
+      bottom: Math.max(...s3Mine.map((id) => look.found[id].bottom)),
+    },
+    8,
+  );
+const s3Fits = (r) => r.left >= s3Parts.clear.left && r.right <= s3Parts.clear.right && r.top >= s3Parts.clear.top && r.bottom <= s3Parts.clear.bottom;
+const s3Mid = (r) => [(r.left + r.right) / 2, (r.top + r.bottom) / 2];
+// From where she stands, the point to look at so that what is at `q` on the screen comes to the
+// view's middle: on the ray through `q`, as far from her as the point she looks at now.
+const s3AimThrough = (at, aim, q) =>
+  anna.evaluate(
+    async ([at, aim, q]) => {
+      const THREE = await import('three');
+      const { camera } = window.spare.three;
+      const rect = document.querySelector('#iso-canvas canvas').getBoundingClientRect();
+      camera.updateMatrixWorld();
+      const ray = new THREE.Raycaster();
+      ray.setFromCamera(new THREE.Vector2(((q[0] - rect.left) / rect.width) * 2 - 1, 1 - ((q[1] - rect.top) / rect.height) * 2), camera);
+      return ray.ray.at(new THREE.Vector3(...at).distanceTo(new THREE.Vector3(...aim)), new THREE.Vector3()).toArray();
+    },
+    [at, aim, q],
+  );
+// At each place she turns, without moving, until her walls sit in the middle of the clear part
+// (the clear part is not the canvas's middle: the controls take more of its left), and keeps the
+// place only if they then lie inside it.
 let s3View = null;
 const s3Tried = [];
 for (const at of s3Candidates.clean) {
-  await s3Put(at, s3Candidates.middle);
+  let aim = s3Candidates.middle;
+  await s3Put(at, aim);
   await aFrame();
-  const look = await s3Look(s3Mine);
+  let look = await s3Look(s3Mine);
+  for (let turn = 0; turn < 4 && !s3Fits(s3Union(look)); turn += 1) {
+    const [ux, uy] = s3Mid(s3Union(look));
+    const [cx, cy] = s3Mid(s3Parts.clear);
+    const [mx, my] = s3Mid(s3Parts.canvas);
+    aim = await s3AimThrough(at, aim, [mx + ux - cx, my + uy - cy]);
+    await s3Put(at, aim);
+    await aFrame();
+    look = await s3Look(s3Mine);
+  }
   const reached = s3Mine.every((id) => look.found[id].front && look.found[id].at);
-  s3Tried.push(`${at.map(Math.round).join(',')}: others ${look.others.join(' ') || 'none'}${reached ? '' : ', not every wall reached'}`);
-  if (look.others.length === 0 && reached) {
+  const fits = s3Fits(s3Union(look));
+  s3Tried.push(
+    `${at.map(Math.round).join(',')}: others ${look.others.join(' ') || 'none'}${reached ? '' : ', not every wall reached'}${fits ? '' : `, the walls reach past the clear part (${JSON.stringify(s3Union(look))})`}`,
+  );
+  if (look.others.length === 0 && reached && fits) {
     s3View = look;
-    console.log(`      she looks up from ${at.map(Math.round).join(', ')} (the walls' middle at ${s3Candidates.middle.map(Math.round).join(', ')})`);
+    console.log(`      she looks up from ${at.map(Math.round).join(', ')} at ${aim.map(Math.round).join(', ')} (the walls' middle at ${s3Candidates.middle.map(Math.round).join(', ')})`);
     break;
   }
 }
 check(
   s3View !== null,
-  `from one of the places under the deck, nothing else of the model is in the picture (clean by boxes: ${s3Candidates.clean.length}; tried: ${s3Tried.join('; ') || 'none'}; in the way, tallest first: ${s3Candidates.tallest.join('; ')})`,
+  `from one of the places under the deck, nothing else of the model is in the picture and her walls lie in its clear part (clean by boxes: ${s3Candidates.clean.length}; tried: ${s3Tried.join('; ') || 'none'}; in the way, tallest first: ${s3Candidates.tallest.join('; ')})`,
 );
 check(
   s3Mine.every((id) => s3View.found[id].front && s3View.found[id].at),
