@@ -185,3 +185,32 @@ async fn hub_user_and_hub_external_still_put_someone_in_whatever_they_were() {
     one(&store, "hub.user", args).await.unwrap();
     assert_eq!(place_in(&store, "one", "dan").await, Some(HubRole::User));
 }
+
+/// The directory takes its own commands and no others: the server asks `handles` to decide who runs
+/// a command, so one that answered yes to a project's or a person's command would swallow it.
+#[test]
+fn handles_takes_the_directorys_commands_and_no_others() {
+    for cmd in [
+        "hub.add",
+        "hub.user",
+        "hub.external",
+        "hub.join",
+        "hub.permit",
+        "project.add",
+        "project.person",
+        "team.add",
+        "team.person",
+    ] {
+        assert!(handles(cmd), "{cmd}");
+    }
+    for cmd in [
+        "wall.add",
+        "project.create",
+        "person.admin",
+        "hub",
+        "hub.",
+        "",
+    ] {
+        assert!(!handles(cmd), "{cmd:?}");
+    }
+}

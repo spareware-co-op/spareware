@@ -315,7 +315,7 @@ document.addEventListener(
 
 /** An entry of the log arrived: the views are read again when a view changed, and an open one is drawn again. */
 function logged(entry) {
-  if (/^view\.|^edit\.(undo|redo)$/.test(entry.cmd)) {
+  if (/^view\.|^edit\.(undo|redo)$|^modify\.delete$/.test(entry.cmd)) {
     loadViews().then(() => {
       queueDraw();
       if (S.sel && lineOf(S.sel)) refreshSide();
@@ -329,10 +329,8 @@ function logged(entry) {
 /** The ribbon: Section and Elevation on the View tab, and what a selected one can do. */
 function ribbon(config) {
   const create = config.tabs?.find((tab) => tab.id === 'view')?.panels.find((panel) => panel.label === 'Create');
-  if (create) {
-    create.items = create.items.map((item) =>
-      item.label === 'Section' ? DT_('architecture', 'section') : item.label === 'Elevation' ? DT_('architecture', 'elevation') : item,
-    );
+  for (const tool of ['section', 'elevation']) {
+    if (create && !create.items.some((item) => item.a === `architecture:${tool}`)) create.items.push(DT_('architecture', tool));
   }
   const id = viewing() ? V.open.view : S.sel;
   const view = lineOf(id);
@@ -373,5 +371,6 @@ register.layers({
 });
 register.models({ id: 'section-view', order: 50, open: () => queueDraw(), forget: () => { V.open = null; V.last = null; } });
 register.logs({ id: 'section-view', order: 20, entry: (entry) => logged(entry) });
+register.picks({ id: 'section-view', order: 50, pick: 'g.secmark', key: 'section' });
 
 export { lineOf, lined, mm, viewing };

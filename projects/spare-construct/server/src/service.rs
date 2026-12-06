@@ -878,6 +878,46 @@ impl<K: Kv, F: FileStore> Service<K, F> {
         Ok(AreaView { through, pieces })
     }
 
+    /// The elements of a model of one kind and one type (the type's ID in their `@type`), as
+    /// `kind` gives them, on every level: what Select all instances in the model chooses (note
+    /// CON-A3-F3-P2-select-many). Each record of the kind is read once, here, so the page asks once.
+    ///
+    /// # Errors
+    ///
+    /// A [`Refusal`] when this person may not do it, or the store fails.
+    pub async fn instances(
+        &self,
+        person: &Id,
+        project: &Id,
+        model: &Id,
+        kind: &Id,
+        of_type: &Id,
+    ) -> Result<AreaView, Refusal> {
+        let all = self.kind(person, project, model, kind).await?;
+        let mut snapshot = self.kv.snapshot().await?;
+        let mut pieces = BTreeMap::new();
+        for (element, hash) in all.pieces {
+            let place = KitPlace::Record {
+                project: project.clone(),
+                hash: Id::parse(&hash).map_err(|e| StoreError::Damaged(e.to_string()))?,
+            };
+            let record: Option<Element> = read_row(&mut snapshot, &place.key()).await?;
+            let typed = record.is_some_and(|record| {
+                record
+                    .props
+                    .get("@type")
+                    .is_some_and(|ty| ty == of_type.as_str())
+            });
+            if typed {
+                pieces.insert(element, hash);
+            }
+        }
+        Ok(AreaView {
+            through: all.through,
+            pieces,
+        })
+    }
+
     /// What the page shows of an element: its category, its type, and its parameters with the
     /// values it reads and where each came from, shown in units. The same reader the commands
     /// check against and the regenerator builds from (`construct_regen::parameters`). A floor's

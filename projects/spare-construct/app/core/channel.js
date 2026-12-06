@@ -204,8 +204,9 @@ function apply(entry, sent, got) {
     C.paramsEpoch += 1;
     refreshSide();
   }
-  const families = /^family\./.test(entry.cmd) || UNDOING.has(entry.cmd);
-  if (reads || families || /^element\.(type|create|delete)$|^wall\.draw$|^roof\.(create|delete|retype)$|^view\./.test(entry.cmd)) {
+  // A selection deleted (`modify.delete`) may hold placed families, types' elements and views.
+  const families = /^family\.|^modify\.delete$/.test(entry.cmd) || UNDOING.has(entry.cmd);
+  if (reads || families || /^element\.(type|create|delete)$|^modify\.delete$|^wall\.draw$|^roof\.(create|delete|retype)$|^view\./.test(entry.cmd)) {
     if (entry.target === C.model?.id) loadManage();
   }
   // The document's families, as the server lists them, may have changed: what is held, placed or made.
@@ -221,7 +222,7 @@ function apply(entry, sent, got) {
 }
 
 /** The commands that can change where walls meet: a wall made, moved, retyped, changed or deleted. */
-const MEETS_WALLS = /^(element\.(create|move|set|type|delete)|wall\.(draw|join|join\.end|wrap)|modify\.(move|copy|rotate|mirror|array))$/;
+const MEETS_WALLS = /^(element\.(create|move|set|type|delete)|wall\.(draw|join|join\.end|wrap)|modify\.(move|copy|rotate|mirror|array|delete))$/;
 
 /** The commands that change a type, a parameter or a level: what a recipe that reads records reads. */
 const READ_BY_RECIPES = /^(type|parameter|level|wall\.type|floor\.type|ceiling\.type|roof\.type|curtain\.type|opening|shaft)\.|^(floor|ceiling|roof|curtain)\.defaults$/;
@@ -231,6 +232,7 @@ const WORDS = {
   'element.move': 'moved',
   'element.set': 'changed',
   'element.delete': 'deleted',
+  'modify.delete': 'deleted', // a selection, in one step (core/selection.js)
   'element.claim': 'took',
   'element.release': 'let go of',
   'element.param': 'set a value of',

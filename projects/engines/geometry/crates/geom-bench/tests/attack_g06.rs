@@ -5608,8 +5608,10 @@ fn a_dependency_bump_runs_the_gate() {
     //
     // The workflow runs, as kernel.yml does, on pull requests and on pushes to main whose changes
     // match its path filters, and its first job checks the same list again. Both filters and that
-    // decision must cover the kernel, Cargo.lock, the workspace manifest, the toolchain files,
-    // Cargo's configuration and the workflow itself, and nothing may be filtered out.
+    // decision must cover the kernel, the two crates outside it that geom-bench builds on (geom-test's
+    // tests/test_scope.rs reads the whole closure from `cargo metadata`), Cargo.lock, the workspace
+    // manifest, the toolchain files, Cargo's configuration and the workflow itself, and nothing may
+    // be filtered out.
     let lines: Vec<&str> = WORKFLOW.lines().collect();
     let start = lines.iter().position(|line| *line == "on:").unwrap();
     let end = lines
@@ -5635,6 +5637,8 @@ fn a_dependency_bump_runs_the_gate() {
     };
     let filters = [
         "\"projects/engines/geometry/**\"",
+        "\"projects/engines/crates/engine-geometry/**\"",
+        "\"projects/kit/crates/kit-core/**\"",
         "\"Cargo.toml\"",
         "\"Cargo.lock\"",
         "\"rust-toolchain\"",
@@ -5662,6 +5666,8 @@ fn a_dependency_bump_runs_the_gate() {
         "\\.cargo/",
         "kernel-bench\\.yml$",
         "projects/engines/geometry/",
+        "projects/engines/crates/engine-geometry/",
+        "projects/kit/crates/kit-core/",
     ];
     for needle in needles {
         assert!(
