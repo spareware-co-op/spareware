@@ -2,6 +2,7 @@
 //! it online, and note K08 for why it is shaped this way. Thin on purpose: the rules are in the
 //! kit, in `construct-api`, and in [`service`].
 
+pub mod administration;
 pub mod backup;
 pub mod directory;
 pub mod fills;

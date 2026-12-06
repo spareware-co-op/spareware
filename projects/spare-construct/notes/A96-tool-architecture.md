@@ -86,6 +86,7 @@ register.layers({ id: 'floor-sketch', order: 50, over: () => floorSketch() });
 | `dialogs` | `html(m)` by the dialog's name | the Manage tab's dialog frame |
 | `holds` | `where` (the names its panel's commands are sent with), `reread()` | held values, below |
 | `topbar` | `label`, `act`, `icon`, `tip` | the bar at the top of every screen, left of the person's account (`core/top-bar.js`, piece A152) |
+| `accountParts` | `html()` | Your account, under who is signed in: every answer |
 
 A hook that has nothing to say returns `undefined`; for a question one tool answers, the core takes the first answer that is not `undefined`. Every registration names its `order`, unique in its kind: the place the core asked it in before the cut (the if-chain's position, by tens), so the order the files load in never decides anything. A new tool picks the number that puts it where it belongs.
 

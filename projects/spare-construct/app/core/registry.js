@@ -79,6 +79,9 @@ const KINDS = {
   // A button of the bar at the top of every screen, left of the person's account (core/top-bar.js,
   // piece A152): its words, the ACT it calls, its icon and what it does. Drawn once they are signed in.
   topbar: { req: { id: 's', label: 's', act: 's' }, opt: { order: 'n', icon: 's', tip: 's' } },
+  // A part of Your account, under who is signed in (core/frame.js): `html()` is asked each time it
+  // opens, in order, and gives the part's markup, or '' when it has nothing for this person.
+  accountParts: { req: { id: 's', html: 'f' }, opt: { order: 'n' } },
 };
 
 const TYPE_OK = {
