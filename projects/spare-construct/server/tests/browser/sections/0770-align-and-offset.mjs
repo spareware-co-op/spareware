@@ -9,10 +9,16 @@ console.log('\n   Align and offset');
 // across the reference is turned away in words. With Offset, 500 mm and Copy on, a click on one
 // side of the wall makes a copy 500 mm to that side; with Copy off, a click beside the grid along
 // the wall moves it 1 m to that side. Every body is the server's in both browsers.
-await cwHome(anna);
-await cwHome(ben);
-for (const page of [anna, ben]) await page.click('#browser [data-act="view"][data-a="l1"]');
-await anna.waitForSelector('#pv-canvas svg');
+// The Architecture discipline and tab, on Level 1's plan (an earlier section deleted the seed's
+// door that `toArchitecture` waits for, so this does not use it).
+for (const page of [anna, ben]) {
+  await page.click('#b-disc');
+  await page.click('#disc-menu [data-a="architecture"]');
+  await page.click('#browser [data-act="view"][data-a="l1"]');
+  await page.waitForSelector('#browser [data-act="view"][data-a="l1"][aria-current="true"]');
+  await page.waitForSelector('#pv-canvas svg');
+  await page.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
+}
 await anna.keyboard.press('Escape');
 const aoKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
 const aoDatums = (page) => page.evaluate(() => [...document.querySelectorAll('#pv-canvas g.datum[data-datum]')].map((g) => g.dataset.datum));
