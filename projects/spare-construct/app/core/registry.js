@@ -85,6 +85,9 @@ const KINDS = {
   // it answered with "Something went wrong", a body built here that differs from the server's.
   // Every entry is told, in order: `failure({ code, words, element, request, edit })` (piece A100).
   failures: { req: { id: 's', failure: 'f' }, opt: { order: 'n' } },
+  // A part of Your account, under who is signed in (core/frame.js): `html()` is asked each time it
+  // opens, in order, and gives the part's markup, or '' when it has nothing for this person.
+  accountParts: { req: { id: 's', html: 'f' }, opt: { order: 'n' } },
 };
 
 const TYPE_OK = {
