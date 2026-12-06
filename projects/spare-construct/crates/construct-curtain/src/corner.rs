@@ -12,13 +12,14 @@
 //!   each other (the two lines' directions' dot product exactly zero), standing at the same base
 //!   and of the same height; otherwise each keeps its own border and the corner is refused in
 //!   words, listed with the edits that have no place ([`crate::Grid::unused`]).
-//! - **The owner.** The member is a border-vertical mullion: it stands only where at least one of
-//!   the two walls' types has one. Where neither has, each runs its parts to its own end, so the
-//!   two overlap on the inside of the turn at any angle, and that is listed in words. Where one
-//!   has, that wall owns the corner; where both have, the wall whose end meets the other's start
-//!   owns it (walking along the two, the first), and where both end there or both start there,
-//!   the wall of the lower ID. The member is the owner's border-vertical mullion profile, the
-//!   owner builds it, and the other leaves its own border mullion at that end out.
+//! - **The owner.** The member is a vertical border mullion: it stands only where at least one of
+//!   the two walls' types has one at the end that meets (its start's or its end's border). Where
+//!   neither has, each runs its parts to its own end, so the two overlap on the inside of the
+//!   turn at any angle, and that is listed in words. Where one has, that wall owns the corner;
+//!   where both have, the wall whose end meets the other's start owns it (walking along the two,
+//!   the first), and where both end there or both start there, the wall of the lower ID. The
+//!   member is the owner's border mullion profile at that end, the owner builds it, and the other
+//!   leaves its own border mullion at that end out.
 //! - **The member.** In the owner's frame its box lies across where the owner's border mullion
 //!   would (its offset and depth), and along from the far face of the other wall's band (the face
 //!   away from the owner, as the owner's offset and depth would put it on the other wall) back by
@@ -183,7 +184,7 @@ pub struct Corner {
     pub toward: Toward,
     /// Whether this wall builds the member.
     pub owner: bool,
-    /// The member's profile: the owner's border-vertical mullion's.
+    /// The member's profile: the owner's border mullion's at the end that meets.
     pub member: Profile,
     /// A part of this wall and a part of the other that share some room there, as the module
     /// header says; the wall is then refused ([`CurtainError::MeetsAtCorner`]).
@@ -428,7 +429,8 @@ struct Read<'a> {
     meeting: Meeting<'a>,
     line: [[Length; 2]; 2],
     height: Option<Length>,
-    border: Option<Profile>,
+    /// Its border mullions at its start and at its end.
+    borders: [Option<Profile>; 2],
 }
 
 impl<'a> Read<'a> {
@@ -440,18 +442,30 @@ impl<'a> Read<'a> {
         if line[0] == line[1] {
             return None;
         }
-        let border = recipe
+        let borders = recipe
             .args
             .get(SPEC_ARG)
             .and_then(Json::as_str)
             .and_then(|text| CurtainSpec::from_text(text).ok())
-            .and_then(|spec| spec.mullions().border_vertical.clone());
+            .map_or([None, None], |spec| {
+                let m = spec.mullions();
+                [m.border_start.clone(), m.border_end.clone()]
+            });
         Some(Read {
             meeting,
             line,
             height: height_of(recipe).ok(),
-            border,
+            borders,
         })
+    }
+
+    /// Its border mullion at `end`.
+    fn border(&self, end: End) -> Option<&Profile> {
+        let [start, finish] = &self.borders;
+        match end {
+            End::Start => start.as_ref(),
+            End::End => finish.as_ref(),
+        }
     }
 
     fn point(&self, end: End) -> [Length; 2] {
@@ -514,10 +528,10 @@ fn meeting(mine: &Read<'_>, end: End, other: &Read<'_>, at: End) -> Meets {
              own border"
         ));
     }
-    if mine.border.is_none() && other.border.is_none() {
+    if mine.border(end).is_none() && other.border(at).is_none() {
         return Meets::Refused(format!(
-            "it meets {id} at its {end}, and neither has a border-vertical mullion to stand there \
-             as a corner member: each runs to its own end, so the two overlap there"
+            "it meets {id} at its {end}, and neither has a border mullion at that end to stand \
+             there as a corner member: each runs to its own end, so the two overlap there"
         ));
     }
     if along != 0 {
@@ -616,9 +630,9 @@ fn corners_of(
             }
         }
         let id = other.meeting.id;
-        // The owner: the wall with a border-vertical mullion; of two, the one whose end meets
-        // the other's start, else the lower ID.
-        let owner = match (&mine.border, &other.border) {
+        // The owner: the wall with a border mullion at the end that meets; of two, the one whose
+        // end meets the other's start, else the lower ID.
+        let owner = match (mine.border(end), other.border(at)) {
             (Some(_), None) => true,
             (None, Some(_)) => false,
             _ => match (end, at) {
@@ -627,8 +641,12 @@ fn corners_of(
                 _ => me.id < id,
             },
         };
-        let member = if owner { &mine.border } else { &other.border };
-        let Some(member) = member.clone() else {
+        let member = if owner {
+            mine.border(end)
+        } else {
+            other.border(at)
+        };
+        let Some(member) = member.cloned() else {
             continue;
         };
         // Which side of this wall the other runs to: its body's direction from the point, across

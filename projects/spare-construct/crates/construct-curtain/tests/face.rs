@@ -579,10 +579,7 @@ fn a_face_refuses_what_it_cannot_lay() {
 /// with only vertical borders has mullions on its verges alone, the bars inside them.
 #[test]
 fn each_edge_takes_its_own_border_profile() {
-    let verges_only = Mullions {
-        border_vertical: Some(mullion(50, 150)),
-        ..Mullions::default()
-    };
+    let verges_only = Mullions::default().with_ends(Some(mullion(50, 150)));
     let grid = lay(&lean_to(), &bays(verges_only)).unwrap();
     let lengths: Vec<i64> = grid
         .mullions
@@ -591,10 +588,7 @@ fn each_edge_takes_its_own_border_profile() {
         .collect();
     assert_eq!(lengths, [5000, 5000]);
     assert!(grid.mullions.iter().all(|m| m.direction.is_none()));
-    let eaves_only = Mullions {
-        border_horizontal: Some(mullion(50, 150)),
-        ..Mullions::default()
-    };
+    let eaves_only = Mullions::default().with_foot_and_head(Some(mullion(50, 150)));
     let grid = lay(&lean_to(), &bays(eaves_only)).unwrap();
     let lengths: Vec<i64> = grid
         .mullions
@@ -615,11 +609,9 @@ fn each_edge_takes_its_own_border_profile() {
 #[test]
 fn a_hip_takes_the_horizontal_border_and_only_a_verge_the_vertical() {
     let (verge, other) = (mullion(50, 150), mullion(80, 150));
-    let two = Mullions {
-        border_vertical: Some(verge.clone()),
-        border_horizontal: Some(other.clone()),
-        ..Mullions::default()
-    };
+    let two = Mullions::default()
+        .with_ends(Some(verge.clone()))
+        .with_foot_and_head(Some(other.clone()));
     let borders = |grid: &FaceGrid| -> Vec<(i64, i64)> {
         grid.mullions
             .iter()
@@ -713,10 +705,7 @@ fn the_box_round_a_face_carries_no_border() {
             pt(2000, 500, 0),
         ],
     };
-    let verges_only = Mullions {
-        border_vertical: Some(mullion(50, 150)),
-        ..Mullions::default()
-    };
+    let verges_only = Mullions::default().with_ends(Some(mullion(50, 150)));
     let s = spec(Layout::None, Layout::None, verges_only, Crossing::Vertical);
     let grid = lay(&face, &s).unwrap();
     assert_eq!(grid.mullions.len(), 0);
@@ -807,4 +796,64 @@ fn a_face_is_laid_the_same_every_time() {
     }
     // A glazed panel's slab is the type's.
     assert_eq!(once.panels[0].panel, glazed(24));
+}
+
+/// Each border on its own: on the lean-to, its start's profile stands on the verge at the low end
+/// along its eaves, its end's on the verge at the high end, its foot's on its eaves and its head's
+/// on its high side; on a hip roof's long face, the eaves take the foot's and the hips and the
+/// ridge the head's.
+#[test]
+fn each_edge_of_a_face_takes_its_own_border() {
+    let own = Mullions {
+        border_start: Some(mullion(50, 150)),
+        border_end: Some(mullion(60, 150)),
+        border_foot: Some(mullion(70, 150)),
+        border_head: Some(mullion(80, 150)),
+        ..Mullions::default()
+    };
+    let grid = lay(&lean_to(), &bays(own.clone())).unwrap();
+    // Each border by its width: its length, and the low corner of its outline in the grid's frame.
+    let borders: BTreeMap<i64, (i64, [i64; 2])> = grid
+        .mullions
+        .iter()
+        .filter(|m| m.direction.is_none())
+        .map(|m| {
+            let low = [0, 1].map(|i| m.outline.iter().map(|c| c[i]).min().unwrap());
+            (
+                m.profile.width().whole_mm().unwrap(),
+                (m.length.whole_mm().unwrap(), low),
+            )
+        })
+        .collect();
+    assert_eq!(
+        borders.keys().copied().collect::<Vec<_>>(),
+        [50, 60, 70, 80]
+    );
+    let [start, end, foot, head] = [50, 60, 70, 80].map(|w| borders[&w]);
+    assert_eq!([start.0, end.0, foot.0, head.0], [5000, 5000, 6000, 6000]);
+    assert!(
+        start.1[0] < end.1[0],
+        "the start's verge is the low one along the eaves"
+    );
+    assert!(foot.1[1] < head.1[1], "the foot is the eaves");
+    let faces = hip_faces(8000, 6000);
+    let south = lay(&faces[0], &bays(own)).unwrap();
+    let widths: Vec<(i64, i64)> = south
+        .mullions
+        .iter()
+        .filter(|m| m.direction.is_none())
+        .map(|m| {
+            (
+                m.length.whole_mm().unwrap_or(-1),
+                m.profile.width().whole_mm().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(widths.iter().filter(|(_, w)| *w == 70).count(), 1);
+    assert!(widths.contains(&(8000, 70)), "{widths:?}");
+    assert!(
+        widths.iter().all(|(_, w)| *w == 70 || *w == 80),
+        "{widths:?}"
+    );
+    assert_eq!(widths.len(), 4, "{widths:?}");
 }

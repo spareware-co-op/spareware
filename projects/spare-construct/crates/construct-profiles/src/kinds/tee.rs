@@ -21,6 +21,10 @@ impl Kind for Tee {
         "tee"
     }
 
+    fn name(&self) -> &'static str {
+        "Tee"
+    }
+
     fn fields(&self) -> &'static [Field] {
         FIELDS
     }

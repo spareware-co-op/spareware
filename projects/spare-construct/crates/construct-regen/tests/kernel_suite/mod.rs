@@ -5855,12 +5855,12 @@ pub fn glazed_roof(corners: &[[i64; 2]], edges: &Value) -> Recipe {
         every(1500),
         every(1000),
         Panel::Glazed(Infill::new(mm(24), mm(0), material("glass-plate")).unwrap()),
-        Mullions {
-            interior_vertical: Some(bar.clone()),
-            interior_horizontal: Some(bar.clone()),
-            border_vertical: Some(bar.clone()),
-            border_horizontal: Some(bar),
-        },
+        Mullions::paired(
+            Some(bar.clone()),
+            Some(bar.clone()),
+            Some(bar.clone()),
+            Some(bar),
+        ),
         Crossing::Vertical,
     )
     .unwrap();
