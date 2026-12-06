@@ -15201,86 +15201,112 @@ await anna.waitForFunction(() => S.screen === '3d' && S.tool === 'select');
 await anna.locator('#iso-canvas canvas').hover();
 await anna.mouse.wheel(0, -100);
 // She turns the view until it holds the deck's walls and the wall over them and nothing else of the
-// model. First from straight under the middle of the deck's walls, a little to one side, as far under
-// as 18 m but no lower than just over the top of whatever stands under and round them in plan (the
-// deck is 50 m up), so all of that is behind her; then, should that not serve, from under them at
-// 18 m and 9 m, from over them, and from each side and a little above. The first of
-// these places from which nothing else is in the picture, and a ray reaches each of her walls first,
-// is the one she keeps.
-const s3Place = (offset, overTheRest = false) =>
-  anna.evaluate(
-    async ([deck, mine, offset, overTheRest]) => {
-      const THREE = await import('three');
-      const { camera, store } = window.spare.three;
-      store.group.updateMatrixWorld(true);
-      const box = new THREE.Box3();
-      const place = new THREE.Matrix4();
-      const boxOf = (id) => {
-        const all = new THREE.Box3();
-        for (const slot of store.slots(id)) {
-          slot.mesh.getBoundingBoxAt(slot.geometry, box);
-          all.union(box.applyMatrix4(slot.mesh.getMatrixAt(slot.instance, place).premultiply(slot.mesh.matrixWorld)));
-        }
-        return all;
-      };
+// model. The deck is 50 m up, and earlier sections leave elements under it and round it, some tall,
+// so she looks up at it from under it: from 18 m to 3 m below its walls, straight under their middle
+// or up to 12 m to a side, each place looking at their middle. Each place is first judged by the
+// elements' boxes alone (no other box reaches into the picture, and none is partly behind her); the
+// first that passes and from which a ray reaches each of her walls first is the one she keeps. If
+// none serves, the check names the places tried and the tallest things that stood in the way.
+const s3Candidates = await anna.evaluate(
+  async ([deck, mine]) => {
+    const THREE = await import('three');
+    const { camera, store } = window.spare.three;
+    const rect = document.querySelector('#iso-canvas canvas').getBoundingClientRect();
+    store.group.updateMatrixWorld(true);
+    const box = new THREE.Box3();
+    const place = new THREE.Matrix4();
+    const boxOf = (id) => {
       const all = new THREE.Box3();
-      for (const id of deck) all.union(boxOf(id));
-      const middle = all.getCenter(new THREE.Vector3());
-      let [dx, dy, dz] = offset;
-      let note = '';
-      if (overTheRest) {
-        // Only what stands under the deck's walls in plan, widened by as far as the view spreads
-        // from the camera to their tops, can come between: the camera goes up until it is over all
-        // of that (a few rounds, as each rise narrows the spread).
-        const rest = store.ids().filter((id) => !mine.includes(id)).map(boxOf).filter((b) => !b.isEmpty());
-        const spread = Math.tan(THREE.MathUtils.degToRad(Math.max(camera.fov, camera.fov * camera.aspect) / 2 + 10));
-        let restTop = -Infinity;
-        for (let round = 0; round < 8; round += 1) {
-          const reach = (all.max.y - (middle.y + dy)) * spread;
-          const under = rest.filter(
-            (b) => b.max.x >= all.min.x - reach && b.min.x <= all.max.x + reach && b.max.z >= all.min.z - reach && b.min.z <= all.max.z + reach,
-          );
-          restTop = Math.max(-Infinity, ...under.map((b) => b.max.y));
-          if (restTop + 300 - middle.y <= dy) break;
-          dy = restTop + 300 - middle.y;
-        }
-        dz = (dz * dy) / offset[1];
-        note = `, ${Math.round(-dy)} mm under the deck's middle (the top of what stands under and round it ${Math.round(restTop)} mm, the deck's walls from ${Math.round(all.min.y)} mm)`;
+      for (const slot of store.slots(id)) {
+        slot.mesh.getBoundingBoxAt(slot.geometry, box);
+        all.union(box.applyMatrix4(slot.mesh.getMatrixAt(slot.instance, place).premultiply(slot.mesh.matrixWorld)));
       }
-      camera.position.set(middle.x + dx, middle.y + dy, middle.z + dz);
-      camera.lookAt(middle);
+      return all;
+    };
+    const walls = new THREE.Box3();
+    for (const id of deck) walls.union(boxOf(id));
+    const middle = walls.getCenter(new THREE.Vector3());
+    const rest = store
+      .ids()
+      .filter((id) => !mine.includes(id))
+      .map((id) => ({ id, b: boxOf(id) }))
+      .filter((r) => !r.b.isEmpty());
+    // Whether a box reaches into the picture, as the section's own look judges it: partly behind the
+    // camera counts; wholly behind does not.
+    const reaches = (b) => {
+      let front = true;
+      let behind = true;
+      const r = { left: Infinity, right: -Infinity, top: Infinity, bottom: -Infinity };
+      for (let k = 0; k < 8; k += 1) {
+        const p = new THREE.Vector3(k & 1 ? b.max.x : b.min.x, k & 2 ? b.max.y : b.min.y, k & 4 ? b.max.z : b.min.z);
+        const inFront = p.clone().applyMatrix4(camera.matrixWorldInverse).z <= -camera.near;
+        front &&= inFront;
+        behind &&= !inFront;
+        p.project(camera);
+        const [x, y] = [rect.left + ((p.x + 1) / 2) * rect.width, rect.top + ((1 - p.y) / 2) * rect.height];
+        r.left = Math.min(r.left, x);
+        r.right = Math.max(r.right, x);
+        r.top = Math.min(r.top, y);
+        r.bottom = Math.max(r.bottom, y);
+      }
+      if (behind) return false;
+      return !front || (r.left <= rect.right && r.right >= rect.left && r.top <= rect.bottom && r.bottom >= rect.top);
+    };
+    const clean = [];
+    const blockers = new Map();
+    for (const under of [18000, 15000, 12000, 9000, 6000, 3000]) {
+      for (const dx of [0, -6000, 6000, -12000, 12000]) {
+        for (const dz of [0, -6000, 6000, -12000, 12000]) {
+          const at = [middle.x + dx, walls.min.y - under, middle.z + dz - 600];
+          camera.position.set(...at);
+          camera.lookAt(middle);
+          camera.updateMatrixWorld();
+          window.spare.three.update();
+          camera.updateMatrixWorld();
+          const inWay = rest.filter((r) => reaches(r.b));
+          if (inWay.length === 0) clean.push(at);
+          for (const r of inWay) blockers.set(r.id, (blockers.get(r.id) ?? 0) + 1);
+        }
+      }
+    }
+    const tallest = [...blockers.keys()]
+      .map((id) => rest.find((r) => r.id === id))
+      .sort((a, b) => b.b.max.y - a.b.max.y)
+      .slice(0, 6)
+      .map((r) => `${r.id} x ${Math.round(r.b.min.x)}..${Math.round(r.b.max.x)} up ${Math.round(r.b.min.y)}..${Math.round(r.b.max.y)} z ${Math.round(r.b.min.z)}..${Math.round(r.b.max.z)}`);
+    return { clean, tallest, middle: middle.toArray() };
+  },
+  [s3Deck, s3Mine],
+);
+const s3Put = (at, middle) =>
+  anna.evaluate(
+    ([at, middle]) => {
+      const { camera } = window.spare.three;
+      camera.position.set(...at);
+      camera.lookAt(...middle);
       camera.updateMatrixWorld();
       window.spare.three.update();
-      return note;
     },
-    [s3Deck, s3Mine, offset, overTheRest],
+    [at, middle],
   );
-const s3Places = [
-  ['under the deck, just over the rest of the model', [0, -18000, -2500], true],
-  ['under the deck, 18 m', [0, -18000, -2500]],
-  ['under the deck, 9 m', [0, -9000, -1250]],
-  ['over the deck, 18 m', [0, 18000, -2500]],
-  ['over the deck, 9 m', [0, 9000, -1250]],
-  ['from one side', [18000, 3000, 0]],
-  ['from the other side', [-18000, 3000, 0]],
-  ['from the front', [0, 3000, 18000]],
-  ['from the back', [0, 3000, -18000]],
-];
 let s3View = null;
 const s3Tried = [];
-for (const [where, offset, overTheRest] of s3Places) {
-  const note = await s3Place(offset, overTheRest);
+for (const at of s3Candidates.clean) {
+  await s3Put(at, s3Candidates.middle);
   await aFrame();
   const look = await s3Look(s3Mine);
   const reached = s3Mine.every((id) => look.found[id].front && look.found[id].at);
-  s3Tried.push(`${where}${note}: others ${look.others.join(' ') || 'none'}${reached ? '' : ', not every wall reached'}`);
+  s3Tried.push(`${at.map(Math.round).join(',')}: others ${look.others.join(' ') || 'none'}${reached ? '' : ', not every wall reached'}`);
   if (look.others.length === 0 && reached) {
     s3View = look;
-    console.log(`      she looks ${where}${note}`);
+    console.log(`      she looks up from ${at.map(Math.round).join(', ')} (the walls' middle at ${s3Candidates.middle.map(Math.round).join(', ')})`);
     break;
   }
 }
-check(s3View !== null, `from one of the places round the deck, nothing else of the model is in the picture (${s3Tried.join('; ')})`);
+check(
+  s3View !== null,
+  `from one of the places under the deck, nothing else of the model is in the picture (clean by boxes: ${s3Candidates.clean.length}; tried: ${s3Tried.join('; ') || 'none'}; in the way, tallest first: ${s3Candidates.tallest.join('; ')})`,
+);
 check(
   s3Mine.every((id) => s3View.found[id].front && s3View.found[id].at),
   `a ray of the view reaches each of the deck's walls and the wall over it first (${JSON.stringify(Object.fromEntries(s3Mine.map((id) => [id, s3View.found[id].at])))})`,
