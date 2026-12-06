@@ -680,7 +680,7 @@ async fn a_template_takes_the_settings_of_a_view_and_lists_its_graphics_and_cate
     let views = construct_api::cloud::views::summaries(&world);
     let listed = |id: &str| views.iter().find(|view| view.id == id).unwrap();
     assert_eq!(listed("V-a").hidden, [DOORS]);
-    assert!(listed("V-b").hidden.is_empty());
+    assert_eq!(listed("V-b").hidden, Vec::<u32>::new());
     let plain = serde_json::to_value(listed("V-b")).unwrap();
     assert!(plain.get("hidden").is_none(), "{plain}");
     let listing = template_graphics_of(&world, &i("T-1")).unwrap();
