@@ -284,6 +284,44 @@ mod tests {
         }
     }
 
+    /// A shift to the nearest whole number rounds a half up and anything under a half down.
+    #[test]
+    fn a_shift_is_to_the_nearest_whole_number() {
+        for (value, bits, nearest) in [
+            (5, 1, 3),
+            (6, 2, 2),
+            (5, 2, 1),
+            (7, 3, 1),
+            (3, 3, 0),
+            (12, 2, 3),
+        ] {
+            let got = nearest_shift(&BigInt::from(value), bits);
+            assert_eq!(got, BigInt::from(nearest), "{value} / 2^{bits}");
+        }
+    }
+
+    /// The half-tangent between two directions, where it is a whole fraction: a quarter turn,
+    /// `(1, 0)` to `(0, 1)`, is `tan 45 = 1`; `(1, 0)` to `(3, 4)` is `4 / (5 + 3) = 1/2`, and the
+    /// opposite turn the same (the cross product's size is taken); no turn is zero.
+    #[test]
+    fn a_half_tangent_between_two_directions_is_exact_where_it_is_whole() {
+        let at = |cross: i64, dot: i64, product: i64| {
+            half_tangent_between(
+                &BigInt::from(cross),
+                &BigInt::from(dot),
+                &BigInt::from(product),
+            )
+        };
+        assert_eq!(at(1, 0, 1), BigInt::one() << PRECISION);
+        assert_eq!(at(4, 3, 25), BigInt::one() << (PRECISION - 1));
+        assert_eq!(at(-4, 3, 25), BigInt::one() << (PRECISION - 1));
+        assert_eq!(at(0, 2, 4), BigInt::zero());
+        // An eighth of a turn, (1, 0) to (1, 1): the same half-tangent as the angle's own, to
+        // within one of the last bits (each is the nearest to a value within 2^-21 of the truth).
+        let eighth = half_tangent(u128::try_from(degrees(45)).unwrap(), 1);
+        assert!(num_traits::Signed::abs(&(at(1, 1, 2) - eighth)) <= BigInt::one());
+    }
+
     /// Any other turn is 2^52 times its cosine and its sine, each the nearest whole number: at 30
     /// degrees `(2^51 root 3, 2^51)`, at 45 `(2^51 root 2, 2^51 root 2)`, checked on whole numbers by
     /// squaring; a quarter turn more turns the way a quarter, and the opposite turn mirrors it.
