@@ -10,6 +10,7 @@ import { STEP_WORDS, UNDOING } from '../../core/undo.js';
 import { paramsFor, refreshSide } from '../../core/parameters.js';
 import { canEdit, manage, newId, problem } from '../../core/problems.js';
 import { claimedByOther, heldClaim, hint, queueDraw, snap, toModel } from '../../core/plan.js';
+import { hiddenHere } from '../project/views.js';
 
 // --- Grids and reference planes ---
 // A grid line or a reference plane is a record of the model (construct-grids' FORMAT.md), made and
@@ -172,17 +173,20 @@ function datumSvg(piece, s, how) {
   return `<g class="datum ${how}" ${marks}>${g}</g>`;
 }
 
-/** Every grid and plane in view, drawn first so that the elements stay on top and are picked. */
+/**
+ * Every grid and plane in view, drawn first so that the elements stay on top and are picked. A
+ * category the open view hides (its Visibility, View > Graphics) is left out, a linked model's too.
+ */
 function datumsSvg(s) {
-  if (S.cats?.grids === false) return '';
   let svg = '';
+  const shown = (record) => !hiddenHere(record.props?.['@category']);
   const linked = (elements) => {
-    for (const piece of elements) if (isDatum(piece.element)) svg += datumSvg(packaged(piece), s, 'linked');
+    for (const piece of elements) if (isDatum(piece.element) && shown(piece.element)) svg += datumSvg(packaged(piece), s, 'linked');
   };
   for (const elements of C.fixed.values()) linked(elements);
   if (!C.model && C.file) linked(C.file.elements);
   for (const [model, pieces] of C.datums) {
-    for (const piece of pieces.values()) svg += datumSvg(piece, s, model === C.model?.id ? 'own' : 'linked');
+    for (const piece of pieces.values()) if (shown(piece.el)) svg += datumSvg(piece, s, model === C.model?.id ? 'own' : 'linked');
   }
   if (S.tool === 'grid' && S.pend && G.preview) svg += L(S.pend, G.preview, 'ln ap dd');
   return svg;

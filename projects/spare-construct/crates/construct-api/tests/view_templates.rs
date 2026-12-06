@@ -675,6 +675,14 @@ async fn a_template_takes_the_settings_of_a_view_and_lists_its_graphics_and_cate
     assert_eq!(stack.rows("piece").await, before);
     // The template's graphics list as a view's do, with the doors hidden under it.
     let world = world(&stack).await;
+    // The list of views says what each one hides (a page draws grids and reference planes itself
+    // and leaves out what the open view hides); a view that hides nothing lists no `hidden` at all.
+    let views = construct_api::cloud::views::summaries(&world);
+    let listed = |id: &str| views.iter().find(|view| view.id == id).unwrap();
+    assert_eq!(listed("V-a").hidden, [DOORS]);
+    assert!(listed("V-b").hidden.is_empty());
+    let plain = serde_json::to_value(listed("V-b")).unwrap();
+    assert!(plain.get("hidden").is_none(), "{plain}");
     let listing = template_graphics_of(&world, &i("T-1")).unwrap();
     assert_eq!(listing.template.name, "Working");
     assert_eq!(listing.hidden, [DOORS]);

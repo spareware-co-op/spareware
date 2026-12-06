@@ -14343,6 +14343,8 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
 console.log('\n   The ribbon holds only real commands');
 // Covers: app/core/ribbon.js app/core/ribbon-check.js app/core/frame.js app/tools/modify/common.js
 //   app/tools/views/sectionview.js app/tools/architecture/area.js demo/workshop/js/ui.js
+//   app/tools/architecture/grid.js app/tools/project/views.js app/tools/project/graphics.js
+//   crates/construct-api/src/cloud/views.rs
 // Every entry of the live ribbon runs a command that the page and its server carry out (plan job
 // 25.22, piece A154): none is the mock-up's. The page's own check (window.spare.ribbonUnbacked(),
 // core/ribbon-check.js, whose rules check_ribbon_real.mjs tries) names any entry that runs nothing
@@ -14350,7 +14352,8 @@ console.log('\n   The ribbon holds only real commands');
 // own button, and put down again; with a wall selected; in the 3D view; and on Workshop's tabs. The
 // Build panel has one Component button, the tool's, with no menu of doors, and no Window button
 // (no window tool yet); no entry shows or hides a category (that is the view's Visibility, on the
-// View tab), and once a tool is put down no tool button stays pressed.
+// View tab), and once a tool is put down no tool button stays pressed. Grids follow the open view's
+// Visibility: hidden in one plan, they are drawn in another plan of the same level.
 const ribbonLeft = (page) => page.evaluate(() => window.spare.ribbonUnbacked());
 const ribbonSays = async (page, when) => {
   const left = await ribbonLeft(page);
@@ -14395,6 +14398,42 @@ await anna.evaluate(() => select('W-ad'));
 await anna.waitForFunction(() => S.sel === 'W-ad' && RB.cfg.contextual.some((tab) => tab.id === 'sel'));
 await ribbonSays(anna, 'with a wall selected');
 await anna.evaluate(() => ACT.seltool());
+// Grids are shown or hidden by the open view's own Visibility (View > Graphics), the rule every
+// category follows, never by a switch on the ribbon. Anna hides the Grids category in the auto deck
+// plan: its grids go from that plan in both pages, and a second plan of the same level still draws
+// them. Shown again, they come back.
+const gridsDrawn = (page) => page.locator('#pv-canvas g.datum[data-kind="grid"]').count();
+const gridsGone = (page, gone) =>
+  page.waitForFunction((none) => (document.querySelectorAll('#pv-canvas g.datum[data-kind="grid"]').length === 0) === none, gone);
+const gridsCategory = async (shown) => {
+  await anna.locator('#ribbon [role="tab"]', { hasText: 'View' }).click();
+  await anna.click('#ribbon [data-act="stackviewgraphics"]');
+  await anna.waitForSelector('#stack-manage [data-key="gfx-category"]');
+  await anna.locator('#stack-manage [data-key="gfx-category"]').selectOption('3700');
+  await anna.waitForFunction(() => window.spare.manage?.category === 3700 && Boolean(document.querySelector('#stack-manage [data-key="gfx-drawn"]')));
+  await anna.locator('#stack-manage [data-key="gfx-drawn"]').setChecked(shown);
+  await until(() => asAnna('views'), (all) => all.find((v) => v.id === adPlan)?.hidden?.includes(3700) === !shown, `the auto deck plan ${shown ? 'shows' : 'hides'} grids`);
+  await anna.locator('#dlg .dlg-f [data-act="dgclose"]').click();
+  await anna.waitForSelector('#dlg', { state: 'hidden' });
+};
+check((await gridsDrawn(anna)) > 0 && (await gridsDrawn(ben)) > 0, 'the auto deck plan draws its grids in both pages');
+await anna.evaluate((level) => window.spare.edit('view.create', { view: 'VP-ad2', kind: 'floor_plan', name: 'Auto deck plan 2', level }), adLevel.level);
+await until(() => asAnna('views'), (all) => all.some((v) => v.id === 'VP-ad2'), "the auto deck's second plan is made");
+await gridsCategory(false);
+await gridsGone(anna, true);
+await gridsGone(ben, true);
+pass('the Grids category hidden in the auto deck plan, its grids are drawn in neither page');
+await anna.click('#browser [data-act="stackview"]:has(span:text-is("Auto deck plan 2"))');
+await anna.waitForFunction(() => window.spare.openView === 'VP-ad2');
+await gridsGone(anna, false);
+pass('a second plan of the same level, whose Visibility hides nothing, draws them');
+await anna.click('#browser [data-act="stackview"]:has(span:text-is("Auto deck plan"))');
+await anna.waitForFunction((view) => window.spare.openView === view, adPlan);
+await gridsGone(anna, true);
+await gridsCategory(true);
+await gridsGone(anna, false);
+await gridsGone(ben, false);
+pass('shown again in the auto deck plan, its grids come back in both pages');
 await anna.click('#browser [data-act="go"][data-a="3d"]');
 await anna.waitForFunction(() => S.screen === '3d' && Boolean(document.querySelector('#iso-canvas canvas')));
 await ribbonSays(anna, 'in the 3D view');
