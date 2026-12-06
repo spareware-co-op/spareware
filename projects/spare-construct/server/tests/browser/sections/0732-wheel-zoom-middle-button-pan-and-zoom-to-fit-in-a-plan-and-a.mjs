@@ -550,7 +550,7 @@ check(
 await anna.click(`#vtabs button[data-act="vtab"][data-a="plan:sec-${nvSection.view}"]`);
 await nvShows(anna, `sec-${nvSection.view}`, nvSection.name);
 check(
-  nvSameBox(await nvBox(anna), nvSecLeft) && (await anna.evaluate(() => Math.abs(S.zoom - NV_NOTCH ** 2) < 1e-9)),
+  nvSameBox(await nvBox(anna), nvSecLeft) && (await anna.evaluate((z) => Math.abs(S.zoom - z) < 1e-9, NV_NOTCH ** 2)),
   "and on the section's tab, the section is where she left it, two notches nearer",
 );
 
@@ -564,7 +564,7 @@ await anna.locator(`#browser button.leaf[data-act="stackview"][data-a="${nvSecti
 await nvShows(anna, `sec-${nvSection.view}`, nvSection.name);
 await anna.waitForFunction(() => !document.querySelector('[data-section-note]')?.textContent.includes('Drawing the view'));
 check(
-  nvSameBox(await nvBox(anna), nvSecLeft) && (await anna.evaluate(() => Math.abs(S.zoom - NV_NOTCH ** 2) < 1e-9)),
+  nvSameBox(await nvBox(anna), nvSecLeft) && (await anna.evaluate((z) => Math.abs(S.zoom - z) < 1e-9, NV_NOTCH ** 2)),
   'closed and opened again from the project browser, the section is where Anna left it',
 );
 
