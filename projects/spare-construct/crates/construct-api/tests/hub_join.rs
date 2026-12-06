@@ -197,6 +197,10 @@ fn handles_takes_the_directorys_commands_and_no_others() {
         "hub.join",
         "hub.permit",
         "project.add",
+        "project.create",
+        "project.rename",
+        "project.bin",
+        "project.restore",
         "project.person",
         "team.add",
         "team.person",
@@ -205,7 +209,8 @@ fn handles_takes_the_directorys_commands_and_no_others() {
     }
     for cmd in [
         "wall.add",
-        "project.create",
+        "project.delete",
+        "project.created",
         "person.admin",
         "hub",
         "hub.",
