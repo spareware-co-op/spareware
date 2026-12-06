@@ -19,7 +19,7 @@ console.log('\n   Placed families');
 const famKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
 await anna.keyboard.press('Escape');
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
 const famWallFrom = await onPlan(anna, 6500, -1200);
 const famWallTo = await onPlan(anna, 11000, -1200);
@@ -32,7 +32,7 @@ const famWall = await ben.evaluate(famWallOf, famKnown);
 await anna.keyboard.press('Escape');
 pass("Anna's new wall for the family appears in Ben's browser");
 
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:family"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:family"]');
 await anna.waitForSelector('#pv-side select[data-key="family-choice"] option', { state: 'attached' });
 const famChoices = await anna.locator('#pv-side select[data-key="family-choice"] option').allTextContents();
 check(

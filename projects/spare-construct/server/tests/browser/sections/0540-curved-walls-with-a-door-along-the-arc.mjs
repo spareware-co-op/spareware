@@ -22,7 +22,7 @@ await roofHome(ben);
 const arcKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
 await anna.keyboard.press('Escape');
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 await anna.waitForSelector('#pv-side select[data-key="wall-shape"]');
 await anna.locator('#pv-side select[data-key="wall-shape"]').selectOption('three');
 await anna.waitForSelector('#hint:has-text("Curved wall")');
@@ -78,7 +78,7 @@ await anna.waitForFunction((id) => {
   const piece = window.spare.elements.get(id);
   return Boolean(piece?.shape?.names?.length && piece.fill?.recipe?.args?.layers);
 }, arcWall);
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:door"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:door"]');
 await anna.waitForSelector('#hint:has-text("Door:")');
 const arcDoorClick = await onPlan(anna, -1900, 3500);
 await anna.mouse.click(arcDoorClick.x, arcDoorClick.y);

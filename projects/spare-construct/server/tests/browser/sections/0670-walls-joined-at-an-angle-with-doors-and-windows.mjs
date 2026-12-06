@@ -30,7 +30,7 @@ for (const page of [anna, ben]) {
   await page.click('#browser [data-act="view"][data-a="l2"]');
   await page.waitForSelector('#pv-canvas g.element[data-id="W-201"]');
   await page.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-  await page.waitForSelector('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+  await page.waitForSelector('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 }
 // What each page holds once a change of view has settled: the same set of pieces for three reads
 // half a second apart.
@@ -95,7 +95,7 @@ const ajPoint = (along) => [ajStart[0] + (2600 * along) / ajLength, ajStart[1] +
 // A wall drawn by Anna from `from` to `to` with the wall tool, Shift held on the second point so it
 // keeps its angle; she lets go of the tool after it.
 const ajDraw = async (from, to, known) => {
-  await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+  await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
   await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
   await anna.waitForFunction(() => S.tool === 'wall' && !S.pend);
   const a = await onPlan(anna, ...from);
@@ -119,7 +119,7 @@ await bothTake(ajA, await filledByServer(ajA), "both pages take the server's fil
 await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
 
 // Anna's door, by the door tool: the click is the middle of the door, 900 mm along the wall.
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:door"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:door"]');
 await anna.waitForFunction(() => S.tool === 'door');
 await mdClick(anna, ...ajPoint(900));
 const ajDoorOn = (wall) =>
@@ -134,7 +134,7 @@ await ben.waitForFunction(ajDrawn, ajDoor);
 pass("Anna's door is in the wall at an angle, in both pages");
 
 // Ben's window of the library, by the family tool, 2000 mm along the wall, its sill 900 mm up.
-await ben.click('#ribbon [data-act="dtool"][data-a="architecture:family"]');
+await ben.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:family"]');
 await ben.waitForSelector('#pv-side select[data-key="family-choice"] option', { state: 'attached' });
 await ben.locator('#pv-side select[data-key="family-choice"]').selectOption({ label: 'Fixed window' });
 await ben.waitForSelector('#pv-side select[data-key="family-type"] option', { state: 'attached' });

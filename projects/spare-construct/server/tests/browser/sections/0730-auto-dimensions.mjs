@@ -92,7 +92,7 @@ check(adOnWall !== null && adEmpty.length >= 2, `a press at ${JSON.stringify(adO
 
 // The tool, from the Annotate tab's Dimension panel: the wall picked, then an empty place.
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Annotate' }).click();
-await anna.locator('#ribbon [data-act="dtool"][data-a="architecture:auto-dim"]').first().click();
+await anna.locator('#ribbon [data-rb-body="ann"] [data-act="dtool"][data-a="architecture:auto-dim"]').click();
 await anna.waitForFunction(() => S.tool === 'auto-dim');
 await anna.waitForSelector('#pv-side select[data-key="auto-dim-what"]');
 check(
@@ -191,7 +191,7 @@ check(
 await anna.evaluate(() => ACT.seltool());
 await anna.waitForFunction(() => S.tool === 'select');
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Annotate' }).click();
-await anna.locator('#ribbon [data-act="dtool"][data-a="architecture:auto-dim"]').first().click();
+await anna.locator('#ribbon [data-rb-body="ann"] [data-act="dtool"][data-a="architecture:auto-dim"]').click();
 await anna.waitForFunction(() => S.tool === 'auto-dim');
 await anna.waitForSelector('#pv-side select[data-key="auto-dim-what"]');
 await clickModel(anna, ...adOnDoor);
@@ -389,7 +389,7 @@ await anna.waitForSelector('#pv-side [data-auto-dim-note]');
 await anna.evaluate(() => ACT.seltool());
 await anna.waitForFunction(() => S.tool === 'select');
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Annotate' }).click();
-await anna.locator('#ribbon [data-act="dtool"][data-a="architecture:auto-dim"]').first().click();
+await anna.locator('#ribbon [data-rb-body="ann"] [data-act="dtool"][data-a="architecture:auto-dim"]').click();
 await anna.waitForFunction(() => S.tool === 'auto-dim');
 await anna.waitForSelector('#pv-side select[data-key="auto-dim-what"]');
 check((await anna.locator('#pv-side [data-auto-dim-note]').count()) === 0, 'put down and taken up again, the tool shows no note of a string made before');
@@ -399,4 +399,3 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   if (mismatched.length) console.log(`      bodies that differ on ${name}'s page: ${JSON.stringify(mismatched).slice(0, 2000)}`);
   check(mismatched.length === 0, `every body ${name}'s page built, after the auto dimensions, matches the server's`);
 }
-

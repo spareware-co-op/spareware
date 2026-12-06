@@ -40,7 +40,7 @@ const sgShowLevel = async (page) => {
 };
 await sgShowLevel(anna);
 await sgShowLevel(ben);
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:roof"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:roof"]');
 const sgTypeField = '#pv-side select[data-key="roof-type"]';
 await anna.waitForSelector(sgTypeField);
 await anna.waitForSelector('#pv-side [data-glazing-tool]');
@@ -269,7 +269,7 @@ try {
 await ben.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
 
 // A wall below the glazing, and a curtain system of the Storefront type on its face.
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
 const sgWallKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
 const sgWallSpot = await sgClear(anna, 3600, 600);
@@ -284,7 +284,7 @@ const sgWallOf = (known) =>
 await ben.waitForFunction(sgWallOf, sgWallKnown);
 const sgWall = await ben.evaluate(sgWallOf, sgWallKnown);
 await anna.keyboard.press('Escape');
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:curtain"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:curtain"]');
 await anna.waitForSelector('#pv-side select[data-key="curtain-mode"]');
 await anna.locator('#pv-side select[data-key="curtain-mode"]').selectOption('face');
 await anna.waitForSelector('#pv-side [data-curtain-tool="face"]');
@@ -358,7 +358,7 @@ const sgOpenModel = async (id) => {
 };
 // Anna's page holds the Interiors model's curtain types, so on the Arch model it has none until read.
 await sgOpenModel('interiors-model');
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:curtain"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:curtain"]');
 await anna.waitForFunction(() => window.spare.curtainTypes?.key.split('/')[1] === 'interiors-model');
 // Each read is held while `holding` is set, and goes on once let go. The hand is taken away only
 // once every read's going on has finished: Playwright answers a read still in the hand itself when
@@ -384,7 +384,7 @@ try {
   await sgShowLevel(anna);
   // The tool stays picked when a model is opened, and its ribbon button puts a picked tool down.
   const sgFacing = () => document.querySelector('#hint')?.textContent.startsWith('Curtain system:');
-  if (!(await anna.evaluate(sgFacing))) await anna.click('#ribbon [data-act="dtool"][data-a="architecture:curtain"]');
+  if (!(await anna.evaluate(sgFacing))) await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:curtain"]');
   await anna.waitForFunction(sgFacing);
   const sgSent = await anna.evaluate(() => window.spare.counter);
   const sgAsked = sgCurtainReads.length;

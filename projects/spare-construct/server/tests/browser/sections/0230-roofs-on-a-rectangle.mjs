@@ -17,7 +17,7 @@ const roofHome = async (page) => {
 };
 await roofHome(anna);
 await roofHome(ben);
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:roof"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:roof"]');
 const roofTypeField = '#pv-side select[data-key="roof-type"]';
 await anna.waitForSelector(`${roofTypeField} option[value="roof-steel-rafter-150"]`, { state: 'attached' });
 check(

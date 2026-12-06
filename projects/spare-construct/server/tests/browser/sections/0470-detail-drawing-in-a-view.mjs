@@ -21,7 +21,7 @@ const dtGroup = (type) => `#pv-canvas g.dtl[data-detail-type="${type}"]`;
 const dtList = (view) => asAnna(`views/${view}/detail`);
 const dtTool = async (page, tool) => {
   await page.locator('#ribbon [role="tab"]', { hasText: 'Annotate' }).click();
-  await page.locator(`#ribbon [data-act="dtool"][data-a="architecture:${tool}"]`).first().click();
+  await page.locator(`#ribbon [data-rb-body="ann"] [data-act="dtool"][data-a="architecture:${tool}"]`).click();
   await page.waitForFunction((id) => S.tool === id, tool);
 };
 const dtLeave = async (page) => {
