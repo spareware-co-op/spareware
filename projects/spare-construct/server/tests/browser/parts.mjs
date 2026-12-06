@@ -22,8 +22,8 @@ export const HELPERS = 'helpers.mjs';
 export const SECTIONS_DIR = 'sections';
 // A section's file name: its key (four digits, and letters for one put between two) and words.
 export const FILE = /^(\d{4}[a-z]*)-[a-z0-9]+(?:-[a-z0-9]+)*\.mjs$/;
-// After the last section: the closing line, which the runners look for, then the browser closed.
-export const CLOSING = "console.log('\\nThe browser checks passed.');\nawait browser.close();\n";
+// After the last section: the browser closed, then the closing line, which the runners look for.
+export const CLOSING = "await browser.close();\nconsole.log('\\nThe browser checks passed.');\n";
 
 const read = (text) => parse(text, { ecmaVersion: 'latest', sourceType: 'module' });
 export const lines = (text) => (text.match(/\n/g) || []).length;
@@ -84,10 +84,18 @@ export function sectionLabel(name, text) {
   return label;
 }
 
-// The section files of a folder's listing, in the order they run.
-export const sectionFiles = (names) => names.filter((n) => n.endsWith('.mjs')).sort();
+// The section files of a folder's listing, in the order they run. Anything else in the folder (a
+// file that is not .mjs, or a file in a folder under it) would never run, so it is refused in words.
+export function sectionFiles(names) {
+  const stray = names.find((n) => !n.endsWith('.mjs') || n.includes('/') || n.includes('\\'));
+  if (stray !== undefined) {
+    throw new Error(`FAILED: ${SECTIONS_DIR}/${stray} is not a section's file: ${SECTIONS_DIR}/ holds only files named as a section's file is (${FILE}), one section each, and no folders; a file that is not one never runs`);
+  }
+  return [...names].sort();
+}
 
-// The module the test runs: { text, header, parts: [{ file, label, line, lines }] } where `line` is
+// The module the test runs: { text, header, helpers, parts: [{ file, label, line, lines }] } (`helpers` is
+// helpers.mjs's text, which a saved state's stamp covers as it does the sections) where `line` is
 // the first line of the part in the text (counted from 1) and `lines` its count. `files` are
 // [{ name, text }] in the order they run.
 export function assemble(helpersText, files) {
@@ -104,7 +112,7 @@ export function assemble(helpersText, files) {
     text += own;
     line += lines(own);
   }
-  return { text: text + CLOSING, header: top, parts };
+  return { text: text + CLOSING, header: top, helpers: helpersText, parts };
 }
 
 // The test as it is in `dir` (the folder of this file).

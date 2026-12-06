@@ -204,59 +204,129 @@ test('a run that never began keeps only the states before its start', () => {
 // leaves it out (it threw there in run 46889146491). SECTIONS_UNDER_TEST=<path> runs this against
 // another copy of sections.mjs.
 
-test('a section ends, and keeps its state, without a page the started run never opened', () => {
+const ENV = {
+  SAVE_SECTIONS: '1',
+  SECTION_CODE: 'abc123 default',
+  START_AT: '',
+  ONLY: '',
+  STOP_AT: '',
+  SECTIONS_PLAN: '',
+  SECTION_STATES_CARRIED: '',
+  SECTIONS_RESTORED: '',
+};
+
+// A made-up test, laid out as the real one is (parts.mjs) in a new folder: the first section signs
+// `viewer` in; the second never names that page. `more` is what a test changes: `helpers` (its text),
+// `second` (the second section's text). Returns the folder, a way to run it, and where states are.
+function madeUpTest(more = {}) {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const sections = pathToFileURL(path.resolve(here, process.env.SECTIONS_UNDER_TEST ?? './sections.mjs')).href;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sections-end-'));
-  try {
-    // A made-up test, laid out as the real one is (parts.mjs): the first section signs `viewer` in;
-    // the second never names that page.
-    const madeUp = path.join(dir, 'made_up.mjs');
-    fs.writeFileSync(madeUp, `await (await import(${JSON.stringify(sections)})).runSections(${JSON.stringify(dir)});\nprocess.exit(0);\n`);
-    fs.writeFileSync(
-      path.join(dir, 'helpers.mjs'),
+  const madeUp = path.join(dir, 'made_up.mjs');
+  fs.writeFileSync(madeUp, `await (await import(${JSON.stringify(sections)})).runSections(${JSON.stringify(dir)});\nprocess.exit(0);\n`);
+  const write = (name, text) => fs.writeFileSync(path.join(dir, name), text);
+  write(
+    'helpers.mjs',
+    more.helpers ??
       [
         "const signIn = async (who) => ({ who, isClosed: () => false, evaluate: async () => ({ openView: null, screen: 'plan', view: 'l1' }) });",
-        'const browser = { close: async () => {} };',
+        "const browser = { close: async () => console.log('THE BROWSER CLOSED') };",
         'export { signIn, browser };',
         '',
       ].join('\n'),
-    );
-    fs.mkdirSync(path.join(dir, 'sections'));
-    fs.writeFileSync(
-      path.join(dir, 'sections', '0010-sign-one-person-in.mjs'),
-      ["console.log('\\nSign one person in');", "const viewer = await signIn('viewer');", 'const count = 1;', ''].join('\n'),
-    );
-    fs.writeFileSync(path.join(dir, 'sections', '0020-a-later-section.mjs'), ["console.log('\\nA later section');", 'const total = count + 1;', ''].join('\n'));
-    const states = path.join(dir, 'states');
-    const run = (more) =>
-      spawnSync(process.execPath, [madeUp], {
-        encoding: 'utf8',
-        env: {
-          ...process.env,
-          SAVE_SECTIONS: '1',
-          SECTION_STATES: states,
-          STACK_SAVE: `"${process.execPath}" -e 0`,
-          SECTION_CODE: 'abc123 default',
-          START_AT: '',
-          ONLY: '',
-          STOP_AT: '',
-          SECTIONS_PLAN: '',
-          SECTION_STATES_CARRIED: '',
-          SECTIONS_RESTORED: '',
-          ...more,
-        },
-      });
-    const pagesOf = (label) => JSON.parse(fs.readFileSync(path.join(states, stateName(label), 'pages.json'), 'utf8'));
+  );
+  fs.mkdirSync(path.join(dir, 'sections'));
+  write(
+    'sections/0010-sign-one-person-in.mjs',
+    ["console.log('\\nSign one person in');", "const viewer = await signIn('viewer');", 'const count = 1;', ''].join('\n'),
+  );
+  write('sections/0020-a-later-section.mjs', more.second ?? ["console.log('\\nA later section');", 'const total = count + 1;', ''].join('\n'));
+  const states = path.join(dir, 'states');
+  const run = (extra) =>
+    spawnSync(process.execPath, [madeUp], {
+      encoding: 'utf8',
+      env: { ...process.env, ...ENV, SECTION_STATES: states, STACK_SAVE: `"${process.execPath}" -e 0`, ...extra },
+    });
+  const pagesOf = (label) => JSON.parse(fs.readFileSync(path.join(states, stateName(label), 'pages.json'), 'utf8'));
+  return { dir, write, run, pagesOf, states };
+}
+
+test('a section ends, and keeps its state, without a page the started run never opened', () => {
+  const t = madeUpTest();
+  try {
     // The whole test saves the state after each section, the viewer's view with it.
-    const whole = run({});
+    const whole = t.run({});
     assert.equal(whole.status, 0, `${whole.stdout}${whole.stderr}`);
-    assert.deepEqual(pagesOf('Sign one person in'), { viewer: { openView: null, screen: 'plan', view: 'l1' } });
+    assert.deepEqual(t.pagesOf('Sign one person in'), { viewer: { openView: null, screen: 'plan', view: 'l1' } });
     // Started at the later section, it never signs the viewer in, and still saves its state.
-    const later = run({ START_AT: 'A later section', SECTIONS_RESTORED: '1' });
+    const later = t.run({ START_AT: 'A later section', SECTIONS_RESTORED: '1' });
     assert.equal(later.status, 0, `${later.stdout}${later.stderr}`);
-    assert.deepEqual(pagesOf('A later section'), {});
+    assert.deepEqual(t.pagesOf('A later section'), {});
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(t.dir, { recursive: true, force: true });
+  }
+});
+
+// 9. A saved state is stamped with helpers.mjs too: the sections import only its names, so an edit
+// to a helper changes none of their text, yet changes what every section does.
+
+test('a state saved before an edit to helpers.mjs is refused, with or without carried states', () => {
+  const t = madeUpTest();
+  try {
+    const whole = t.run({});
+    assert.equal(whole.status, 0, `${whole.stdout}${whole.stderr}`);
+    const start = { START_AT: 'A later section', SECTIONS_RESTORED: '1' };
+    assert.equal(t.run(start).status, 0, 'the same helpers: the state is taken');
+    const edited = fs.readFileSync(path.join(t.dir, 'helpers.mjs'), 'utf8').replace("view: 'l1'", "view: 'l2'");
+    t.write('helpers.mjs', edited);
+    for (const more of [{}, { SECTION_STATES_CARRIED: '1', PLAN_BASE: 'abc123', STATES_COMMIT: 'abc123' }]) {
+      const again = t.run({ ...start, ...more });
+      assert.notEqual(again.status, 0, 'the edited helpers: the state is refused');
+      assert.match(`${again.stdout}${again.stderr}`, /the test up to and including that section has changed/);
+    }
+  } finally {
+    fs.rmSync(t.dir, { recursive: true, force: true });
+  }
+});
+
+// 10. The module a run writes beside the test is never left behind: a page error in signIn ends the
+// process with process.exit(1), which skips cleanup after the run.
+
+test('the module a run writes is removed on every way out, and git ignores it', () => {
+  const t = madeUpTest({ second: ["console.log('\\nA later section');", 'process.exit(1);', ''].join('\n') });
+  try {
+    const failed = t.run({ SAVE_SECTIONS: '' });
+    assert.equal(failed.status, 1, `${failed.stdout}${failed.stderr}`);
+    assert.deepEqual(fs.readdirSync(t.dir).filter((n) => n.endsWith('.sections.mjs')), [], 'no module is left after process.exit(1)');
+    const passed = madeUpTest();
+    try {
+      const ok = passed.run({ SAVE_SECTIONS: '' });
+      assert.equal(ok.status, 0, `${ok.stdout}${ok.stderr}`);
+      assert.deepEqual(fs.readdirSync(passed.dir).filter((n) => n.endsWith('.sections.mjs')), [], 'nor after a run that passes');
+    } finally {
+      fs.rmSync(passed.dir, { recursive: true, force: true });
+    }
+  } finally {
+    fs.rmSync(t.dir, { recursive: true, force: true });
+  }
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const ignored = spawnSync('git', ['check-ignore', '-q', path.join(here, 'two_browsers.sections.mjs')], { cwd: here });
+  assert.equal(ignored.status, 0, 'git ignores two_browsers.sections.mjs');
+});
+
+// 11. The closing line comes after the browser is closed, and the last section's state is saved
+// while the pages are still open.
+
+test('the browser is closed before the closing line, and after the last section saved its state', () => {
+  const t = madeUpTest();
+  try {
+    const whole = t.run({});
+    assert.equal(whole.status, 0, `${whole.stdout}${whole.stderr}`);
+    const out = whole.stdout;
+    assert.ok(out.indexOf('THE BROWSER CLOSED') >= 0, out);
+    assert.ok(out.indexOf('THE BROWSER CLOSED') < out.indexOf('The browser checks passed'), 'closed first, then the closing line');
+    assert.ok(out.indexOf('section "A later section" took') < out.indexOf('THE BROWSER CLOSED'), "the last section's end comes before the close");
+  } finally {
+    fs.rmSync(t.dir, { recursive: true, force: true });
   }
 });

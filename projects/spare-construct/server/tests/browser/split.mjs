@@ -152,6 +152,26 @@ export const wholeFiles = (sections) => sections.map((s, i) => ({ name: `${pad((
 
 const same = (a, b) => a.trimEnd() === b.trimEnd();
 
+// The labels of `order` that are out of their place against `was` (both hold the same labels): the
+// sections not in the longest run that keeps the old order are the ones that moved.
+export function movedLabels(was, order) {
+  const at = order.map((label) => was.indexOf(label));
+  const run = at.map(() => 1);
+  const from = at.map(() => -1);
+  for (let i = 0; i < at.length; i += 1) {
+    for (let j = 0; j < i; j += 1) {
+      if (at[j] < at[i] && run[j] + 1 > run[i]) {
+        run[i] = run[j] + 1;
+        from[i] = j;
+      }
+    }
+  }
+  let end = run.indexOf(Math.max(0, ...run));
+  const kept = new Set();
+  for (; end >= 0; end = from[end]) kept.add(order[end]);
+  return order.filter((label) => !kept.has(label));
+}
+
 // What a branch's changes to the one-file test do to the sections now in sections/: `base` and
 // `mine` are cut() of the test where the branch left main and on the branch; `current` the files
 // now ([{ name, text }], in order). Returns { writes: [{ name, text }], removes: [name], conflicts:
@@ -168,6 +188,12 @@ export function planMove({ base, mine, current, preludeDone = false }) {
   const mineLabels = new Set(mine.sections.map((s) => s.label));
   const writes = new Map();
   const removes = [];
+  // Sections the branch moved, whether or not it changed their text: the order is the files' names,
+  // and this does not rename a file, so the move is refused in words (nothing is written).
+  const common = base.sections.map((s) => s.label).filter((label) => mineLabels.has(label));
+  for (const label of movedLabels(common, mine.sections.map((s) => s.label).filter((l) => common.includes(l)))) {
+    conflicts.push(`"${label}": the branch moved it (its place among the sections changed), and a move is not carried over: put it back where it was on the branch, then move its file in ${SECTIONS_DIR}/ by hand (rename it to a key between its new neighbours)`);
+  }
   // Sections the branch removed (or relabelled).
   for (const s of base.sections) {
     if (mineLabels.has(s.label)) continue;

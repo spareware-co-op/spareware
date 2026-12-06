@@ -8,8 +8,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { CLOSING, FILE, assemble, exportsOf, fromDisk, header, mapStack, sectionLabel, where } from './parts.mjs';
-import { counts, cut, helpersText, keyBetween, planMove, slug, wholeFiles } from './split.mjs';
+import { CLOSING, FILE, assemble, exportsOf, fromDisk, header, mapStack, sectionFiles, sectionLabel, where } from './parts.mjs';
+import { counts, cut, helpersText, keyBetween, movedLabels, planMove, slug, wholeFiles } from './split.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -56,7 +56,7 @@ test('the one-file test is cut at its headings, the browser closed after the clo
   const { text, header: top } = assemble(helpers, wholeFiles(sections));
   const after = source.slice(prelude.length);
   assert.equal(text.slice(top.length), after.replace(`await browser.close();\n${PASSED}`, '') + CLOSING, 'the module is the test after its prelude, line for line');
-  assert.ok(CLOSING.startsWith(PASSED) && CLOSING.endsWith('await browser.close();\n'));
+  assert.equal(CLOSING, `await browser.close();\n${PASSED}`, 'the browser is closed, and then the closing line says the checks passed');
 });
 
 test('helpers.mjs is the prelude less the hand-off, with every name it declares or imports exported', () => {
@@ -233,6 +233,52 @@ test("a change to the prelude is the branch's to make in helpers.mjs", () => {
   const mine = cutOf(three, PRELUDE.replace('const base = 1;', 'const base = 2;'));
   assert.match(planMove({ base, mine, current: folderOf(three) }).conflicts.join(), /changed the test's prelude/);
   assert.deepEqual(planMove({ base, mine, current: folderOf(three), preludeDone: true }).conflicts, []);
+});
+
+test('a section the branch moved is refused in words, with its text changed or not, and nothing is written', () => {
+  const base = cutOf(three);
+  const moved = cutOf([three[2], three[0], three[1]]);
+  const plan = planMove({ base, mine: moved, current: folderOf(three) });
+  assert.deepEqual(plan.writes, []);
+  assert.deepEqual(plan.removes, []);
+  assert.equal(plan.conflicts.length, 1, plan.conflicts.join());
+  assert.match(plan.conflicts[0], /"Three": the branch moved it .* a move is not carried over/);
+  // Moved and changed: its new text is not written either, for the whole is refused.
+  const both = cutOf([['Three', "check(two + first === 3, 'three, changed');"], three[0], three[1]]);
+  const again = planMove({ base, mine: both, current: folderOf(three) });
+  assert.deepEqual(again.writes, []);
+  assert.match(again.conflicts.join(), /"Three": the branch moved it/);
+  // A section added, or one removed, is no move; a section kept in its order is not named.
+  assert.deepEqual(planMove({ base, mine: cutOf([three[0], ['New', 'check(1, "n");'], three[1], three[2]]), current: folderOf(three) }).conflicts, []);
+  assert.deepEqual(planMove({ base, mine: cutOf([three[0], three[2]]), current: folderOf(three) }).conflicts, []);
+});
+
+test('the sections out of their old order are the ones outside the longest run that kept it', () => {
+  assert.deepEqual(movedLabels(['A', 'B', 'C'], ['A', 'B', 'C']), []);
+  assert.deepEqual(movedLabels(['A', 'B', 'C', 'D'], ['C', 'A', 'B', 'D']), ['C']);
+  assert.deepEqual(movedLabels(['A', 'B', 'C', 'D'], ['A', 'D', 'B', 'C']), ['D']);
+  assert.deepEqual(movedLabels(['A', 'B', 'C', 'D'], ['B', 'A', 'D', 'C']).length, 2);
+  assert.deepEqual(movedLabels([], []), []);
+});
+
+// 5b. What sections/ may hold.
+
+test('a file in sections/ that is not a section file is refused, never skipped', () => {
+  assert.deepEqual(sectionFiles(['0020-b.mjs', '0010-a.mjs']), ['0010-a.mjs', '0020-b.mjs']);
+  assert.throws(() => sectionFiles(['0010-a.mjs', 'notes.md']), /sections\/notes\.md is not a section's file/);
+  assert.throws(() => sectionFiles(['0010-a.mjs', 'old/0020-b.mjs']), /sections\/old\/0020-b\.mjs is not a section's file/);
+  assert.throws(() => sectionFiles(['0010-a.mjs', 'old\\b.mjs']), /is not a section's file/);
+  assert.throws(() => sectionFiles(['0010-a.mjs', 'folder']), /sections\/folder is not a section's file/);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stray-'));
+  try {
+    fs.mkdirSync(path.join(dir, 'sections'));
+    fs.writeFileSync(path.join(dir, 'helpers.mjs'), 'export {};\n');
+    fs.writeFileSync(path.join(dir, 'sections/0010-a.mjs'), "console.log('\\nA');\n");
+    fs.writeFileSync(path.join(dir, 'sections/0020-b.txt'), 'left over\n');
+    assert.throws(() => fromDisk(dir), /sections\/0020-b\.txt is not a section's file/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 // 6. --move on a real merge, as a branch runs it.
