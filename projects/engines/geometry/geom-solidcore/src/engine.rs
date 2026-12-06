@@ -101,7 +101,7 @@ use crate::{Corner, Hole, Modeller, Solid};
 pub const ENGINE: &str = "geom-solidcore";
 
 /// solidcore's repository and the commit this crate pins (its Cargo.toml's `rev`).
-pub const SOLIDCORE: &str = "solidcore https://github.com/spareware-co-op/solidcore 92e610edfa458e7cf63e9cb9609c3a459607f461";
+pub const SOLIDCORE: &str = "solidcore https://github.com/spareware-co-op/solidcore c92e8770501afe59931f1f23926884b7168b12e8";
 
 /// The operation path the engine's kernel calls run under.
 const PATH: [u8; 16] = *b"geom-solidcore-e";
