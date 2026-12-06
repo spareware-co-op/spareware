@@ -1355,22 +1355,25 @@ async fn the_document_lists_its_families_then_the_librarys() {
 }
 
 /// A family that stands on a floor or hangs from a ceiling (job 14.17, piece A141) is loaded and
-/// listed with what it is hosted on, and placing one is refused in words, naming the host, until
-/// the piece that cuts its voids places it; nothing is written by the refusal.
+/// listed with what it is hosted on, and placing one with no host is refused in words asking for
+/// it (piece A148 places it on the host named, tests/families_on_floors.rs); nothing is written by
+/// the refusal.
 #[tokio::test]
-async fn a_family_on_a_floor_or_a_ceiling_is_listed_and_not_placed_yet() {
-    for (host, word, id, name) in [
+async fn a_family_on_a_floor_or_a_ceiling_is_listed_and_asks_for_its_host() {
+    for (host, word, id, name, sits) in [
         (
             construct_families::Hosting::Floor,
             "floor",
             "office.waste",
             "Office waste",
+            "sits on a floor",
         ),
         (
             construct_families::Hosting::Ceiling,
             "ceiling",
             "office.downlight",
             "Office downlight",
+            "hangs from a floor or a ceiling",
         ),
     ] {
         let stack = Stack::new(Arc::new(Cutter)).await;
@@ -1401,7 +1404,7 @@ async fn a_family_on_a_floor_or_a_ceiling_is_listed_and_not_placed_yet() {
             .unwrap_err();
         assert_eq!(
             refused,
-            format!("{name} is hosted on a {word}, which is not placed yet.")
+            format!("{name} {sits}: which one? Name it as its host.")
         );
         assert!(stack.record("F-1").await.is_none());
     }
