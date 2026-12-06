@@ -56,8 +56,9 @@
 //!   disarmed by `|| true` or a comment, any line that names the file before its check (whatever
 //!   command it runs), a second curl, or any curl or wget in another script of the folder is
 //!   refused. The step that fetches has no `if` or `continue-on-error`, and no step that runs
-//!   gappa.sh runs after a failed step (`always()`, `failure()`, `!cancelled()`). The workflow also runs by hand
-//!   (which fills main's cache) and on a change to the action. So a cache another run wrote can
+//!   gappa.sh runs after a failed step or a cancelled run (`always()`, `failure()`, any
+//!   `cancelled()`, `!success()`). The workflow also runs by hand (which fills main's cache) and
+//!   on a change to the action. So a cache another run wrote can
 //!   change whether the host is asked, never what is unpacked.
 //!
 //! Each rule is also shown to fail on a planted violation.
@@ -798,6 +799,11 @@ fn action_problems(doc: &Yaml, bench: &str) -> Vec<String> {
     found
 }
 
+/// What a step's `if` may not hold if it runs gappa.sh, whitespace and case ignored: each makes the
+/// step run after the fetch failed or the run was cancelled (`cancelled()` negated or not, and
+/// `!success()`; a plain `success()` is the default and stays allowed).
+const SKIPPING_CONDITIONS: [&str; 4] = ["always()", "failure()", "cancelled()", "!success()"];
+
 /// What is wrong with how the workflow `doc` and the steps `all` of its job `gappa` use the action:
 /// one step, before any container runs, with the pin of gappa.sh and a time limit; both containers
 /// mount the folder it fills read-only; a change to the action runs the workflow and un-sets-aside
@@ -862,10 +868,7 @@ fn gappa_job_problems(doc: &Yaml, all: &[Yaml]) -> Vec<String> {
             .filter(|c| !c.is_whitespace())
             .collect::<String>()
             .to_lowercase();
-        if ["always()", "failure()", "!cancelled()"]
-            .iter()
-            .any(|f| condition.contains(f))
-        {
+        if SKIPPING_CONDITIONS.iter().any(|f| condition.contains(f)) {
             found.push(format!(
                 "{GAPPA_JOB} runs gappa.sh in a step that runs after a step failed"
             ));
@@ -1752,6 +1755,21 @@ fn the_gappa_job_puts_the_tarball_on_the_runner_before_any_container_runs() {
             "runs gappa.sh in a step that runs after a step failed",
         ),
         (
+            proving,
+            "      - name: Prove the filter bounds\n        if: ${{ !success() }}\n",
+            "runs gappa.sh in a step that runs after a step failed",
+        ),
+        (
+            proving,
+            "      - name: Prove the filter bounds\n        if: ${{ ! Success() && steps.base.outputs.none != 'true' }}\n",
+            "runs gappa.sh in a step that runs after a step failed",
+        ),
+        (
+            proving,
+            "      - name: Prove the filter bounds\n        if: cancelled()\n",
+            "runs gappa.sh in a step that runs after a step failed",
+        ),
+        (
             tripping,
             "      - name: A filter bound halved fails Gappa's proof and Rocq's check\n        if: always()\n",
             "runs gappa.sh in a step that runs after a step failed",
@@ -1769,6 +1787,13 @@ fn the_gappa_job_puts_the_tarball_on_the_runner_before_any_container_runs() {
     ] {
         says(&judged(&planted(&workflow, from, to)), said);
     }
+    // A plain `success()` is what a step without an `if` has: allowed.
+    let found = judged(&planted(
+        &workflow,
+        proving,
+        "      - name: Prove the filter bounds\n        if: success() && steps.base.outputs.none != 'true'\n",
+    ));
+    assert!(found.is_empty(), "{found:#?}");
     says(&judged(&workflow.replace(trigger, "")), "on a push");
     says(
         &judged(&fetched_after_the_containers(&workflow)),
