@@ -42,9 +42,10 @@ const aoClick = async (page, x, y) => {
   const at = await onPlan(page, x, y);
   await page.mouse.click(at.x, at.y);
 };
-// Clear ground on Anna's plan, 4.4 m by 3.9 m, every 250 mm of it the plan's own paper: nothing an
-// earlier section drew (an element, a grid, a section's mark, a dimension, a detail item) is there.
-// `[aoX, aoY]` is its corner, in model millimetres on a 500 mm lattice.
+// Clear ground on Anna's plan for the section's clicks: at each point it clicks, and 8 pixels round
+// it, the plan's own paper, so no grid of the model's, section's mark or other thing drawn is taken
+// by a click. `[aoX, aoY]` is the corner the points are from, in model millimetres, on a 500 mm
+// lattice.
 // Zoom to fit, by the plan's own button, so the most of the plan is on screen.
 for (const page of [anna, ben]) await page.click('.rb-nav [data-act="zoom"][data-a="fit"]');
 await anna.waitForTimeout(300);
@@ -69,14 +70,16 @@ const [aoX, aoY] = await anna.evaluate(() => {
   const to = { x: Math.max(a.x, b.x), y: Math.max(a.y, b.y) };
   const taken = (x, y) => {
     const at = toScreen(x, y);
-    const hit = document.elementFromPoint(at.x, at.y);
-    if (!hit || !hit.closest('#pv-canvas')) return true;
-    return Boolean(hit.closest('[data-id], [data-datum], [data-detail], [data-section], .secmark, .dim, .spot-mark, .note, .dtl, .sel-box'));
+    return [[0, 0], [8, 0], [-8, 0], [0, 8], [0, -8]].some(([dx, dy]) => {
+      const hit = document.elementFromPoint(at.x + dx, at.y + dy);
+      if (!hit || !hit.closest('#pv-canvas')) return true;
+      return Boolean(hit.closest('[data-id], [data-datum], [data-detail], [data-section], .secmark, .dim, .spot-mark, .note, .dtl, .sel-box'));
+    });
   };
-  const clear = (x0, y0) => {
-    for (let x = x0 - 300; x <= x0 + 4100; x += 250) for (let y = y0 - 300; y <= y0 + 3600; y += 250) if (taken(x, y)) return false;
-    return true;
-  };
+  // Every point the section clicks or reads, from the corner: the wall's ends and middle, the two
+  // grids' ends, the reference's click, a point on the cross grid, and the copy's line.
+  const points = [[600, 1000], [2400, 1000], [1500, 1000], [0, 2000], [3000, 2000], [2800, 2000], [3500, 0], [3500, 3000], [3500, 1500], [1500, 500]];
+  const clear = (x0, y0) => !points.some(([x, y]) => taken(x0 + x, y0 + y));
   for (let y0 = Math.ceil((from.y + 300) / 500) * 500; y0 + 3600 <= to.y; y0 += 500) {
     for (let x0 = Math.ceil((from.x + 300) / 500) * 500; x0 + 4100 <= to.x; x0 += 500) if (clear(x0, y0)) return [x0, y0];
   }
