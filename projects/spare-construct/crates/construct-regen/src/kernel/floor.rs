@@ -1229,7 +1229,7 @@ mod tests {
     use super::*;
     use crate::floor_plan::{PlanEdge, PlanLayer};
     use engine_geometry::value::engine::{
-        Cut, Edition as EngineEdition, EngineError, GridPlane, Volume,
+        Cut, Edition as EngineEdition, EngineError, Facet, GridPlane, Volume,
     };
     use engine_geometry::value::grid::GridStep;
 
@@ -1393,6 +1393,10 @@ mod tests {
         }
 
         fn extrude(&mut self, _: &Profile, _: [i64; 3]) -> Result<Nothing, EngineError> {
+            Ok(Nothing)
+        }
+
+        fn polyhedron(&mut self, _: &[Facet]) -> Result<Nothing, EngineError> {
             Ok(Nothing)
         }
 
