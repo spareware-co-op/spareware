@@ -54,9 +54,11 @@
 //!
 //! Interim, each here so that replacing it changes this file and no caller:
 //!
-//! - **A turn is a quarter turn**: [`Heading`] holds any angle the stored form can, but only whole
-//!   quarter turns are built today ([`Heading::quarter_turn`], the evaluator's [`Turn`]); any other
-//!   angle is refused in words. Piece A80's any-angle rule (construct-modify, an exact rotation of
+//! - **A standing family's turn is a quarter turn**: [`Heading`] holds any angle the stored form
+//!   can, but a family that stands on a level is built only at whole quarter turns
+//!   ([`Heading::quarter_turn`], the evaluator's [`Turn`]); any other angle is refused in words. A
+//!   family at a point on a floor or a ceiling (piece A146, [`crate::hosting::point`]) takes any
+//!   angle: each corner of its solids and voids is put through its seat and rounded once. Piece A80's any-angle rule (construct-modify, an exact rotation of
 //!   every corner) is not on main yet; when it lands, [`Heading`] gives that rule its angle and the
 //!   refusal goes, with no record rewritten.
 //! - **Where an old placed family's recipe comes from**: the trait [`FamilySource`], given a
@@ -391,7 +393,8 @@ pub fn turned(recipe: &Recipe, turn: Turn) -> Recipe {
 
 /// How far a standing family is turned about its z axis, anticlockwise seen from above: a
 /// construct-params angle, stored in the record's `props` under [`TURN_KEY`] ([`Heading::read`],
-/// [`Heading::write`]). Interim (this module's header): only whole quarter turns are built.
+/// [`Heading::write`]). Interim (this module's header): a family standing on a level is built
+/// only at whole quarter turns; one at a point on a floor or a ceiling at any angle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Heading(Angle);
 

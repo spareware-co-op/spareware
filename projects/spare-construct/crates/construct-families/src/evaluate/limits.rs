@@ -4,7 +4,7 @@
 //!
 //! Every limit is a count, never a clock: the same recipe and values reach a limit at the same
 //! place on every machine and every run, so a limit decides an answer as deterministically as the
-//! rest of evaluation does. Four are kept, all for one evaluation (one type), each counted where
+//! rest of evaluation does. Five are kept, all for one evaluation (one type), each counted where
 //! the work is about to be done, and refused before it is done:
 //!
 //! - **Solver steps** ([`Limits::solver_steps`]): construct-solver's own work count (one
@@ -18,7 +18,11 @@
 //!   formula (its length, nesting, conditionals and number sizes); this caps how many.
 //! - **Result size** ([`Limits::corners`]): the profile corners handed to the engine, holes
 //!   included. A solid is made only from its profiles' corners, swept and combined, so its size
-//!   grows with them.
+//!   grows with them. An upright profile or void cut into cells (the build module's `cells`)
+//!   counts four for each cell, as the boxes it is made of.
+//! - **Cell tests** ([`Limits::cell_tests`]): the work of cutting an upright profile or void into
+//!   cells, one test of each level edge for each stretch between two corners, counted before any
+//!   is done, so an outline of thousands of corners is refused at once, never left to run.
 //!
 //! Hitting one is [`crate::Reason::LimitReached`], at the place where it was reached, never a
 //! panic and never a partial result. The defaults ([`Limits::DEFAULT`]) are far above what the
@@ -44,16 +48,21 @@ pub struct Limits {
     pub formula_bytes: u64,
     /// The profile corners handed to the engine.
     pub corners: u64,
+    /// The tests that cut upright profiles and voids into cells.
+    pub cell_tests: u64,
 }
 
 impl Limits {
     /// The defaults: 4,000 solver steps (twenty sketches at the solver's own default budget),
-    /// 1,000 solid steps, 256 KiB of formula text and 100,000 profile corners.
+    /// 1,000 solid steps, 256 KiB of formula text, 100,000 profile corners and 1,000,000 cell
+    /// tests (an upright outline of about a thousand corners; the single-swing door's take a few
+    /// hundred).
     pub const DEFAULT: Self = Self {
         solver_steps: 4_000,
         solid_steps: 1_000,
         formula_bytes: 262_144,
         corners: 100_000,
+        cell_tests: 1_000_000,
     };
 }
 
@@ -75,6 +84,8 @@ pub enum Limit {
     FormulaWork,
     /// [`Limits::corners`].
     ResultSize,
+    /// [`Limits::cell_tests`].
+    CellTests,
 }
 
 impl fmt::Display for Limit {
@@ -84,6 +95,7 @@ impl fmt::Display for Limit {
             Self::SolidSteps => "solid steps",
             Self::FormulaWork => "bytes of formula text",
             Self::ResultSize => "profile corners",
+            Self::CellTests => "tests cutting an upright outline into cells",
         })
     }
 }
@@ -99,6 +111,8 @@ pub struct Used {
     pub formula_bytes: u64,
     /// Profile corners handed to the engine.
     pub corners: u64,
+    /// Tests cutting upright outlines into cells.
+    pub cell_tests: u64,
 }
 
 /// The count of one evaluation against its limits.
@@ -175,6 +189,18 @@ impl Meter {
             return Err(Self::reached(Limit::ResultSize, self.limits.corners));
         }
         self.used.corners = next;
+        Ok(())
+    }
+
+    /// Counts the tests of cutting one upright outline into cells, refusing them, before any is
+    /// done, if they would pass the limit.
+    pub(crate) fn cell_tests(&mut self, tests: usize) -> Result<(), Reason> {
+        let count = u64::try_from(tests).unwrap_or(u64::MAX);
+        let next = self.used.cell_tests.saturating_add(count);
+        if next > self.limits.cell_tests {
+            return Err(Self::reached(Limit::CellTests, self.limits.cell_tests));
+        }
+        self.used.cell_tests = next;
         Ok(())
     }
 }

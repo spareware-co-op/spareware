@@ -38,9 +38,17 @@
 //! floor changed under one is built as failed, naming it, as under a door. A shaft's base and top
 //! are ties to levels, so a level that one is tied to is not deleted.
 //!
+//! A family at a point on a floor (a waste) or a ceiling (a light) cuts its voids in it (piece
+//! A146): a new floor opening or shaft is fitted against them too, one void at a time as the
+//! floor's builder fits them, so one over a void is refused in construct-openings' words where it
+//! is made (`"opening O-1 and family P-1 overlap or touch; move one clear of the other"`), not
+//! as a floor that fails to build.
+//!
 //! For the page's properties, without the log: [`floor_cuts`], the outlines that cut a floor, from
 //! which a floor's area, volume and mass after the cut are worked out
-//! ([`construct_regen::parameters::Context::view_cut`]). Nothing here reads a clock or a random
+//! ([`construct_regen::parameters::Context::view_cut`]), and [`floor_takes`], those and the
+//! families' voids, which its quantities are net of
+//! ([`construct_regen::parameters::Context::view_recessed`]). Nothing here reads a clock or a random
 //! number: the claim's time is the orderer's.
 
 use crate::cloud::elements::ElementTool;
@@ -52,6 +60,7 @@ use crate::cloud::levels;
 use crate::cloud::tool::{Deletion, Tool};
 use construct_levels::{Tie, base_of, top_of, write_base, write_top};
 use construct_model::element::{Element, Placement};
+use construct_model::geometry::Hosted;
 use construct_model::geometry::Recipe;
 use construct_openings::{
     Cutter, Named, Outline, Reach, Shaft, WallOpening, fit_in_floor, floor_opening_recipe,
@@ -61,6 +70,7 @@ use construct_openings::{
 use construct_params::Length;
 use construct_regen::floor_plan::FloorPlan;
 use construct_regen::hosting::{self as placing, Hosting};
+use construct_regen::kernel::Recess;
 use construct_regen::levels as shape_levels;
 use construct_regen::parameters::{self as records, At};
 use construct_regen::stack;
@@ -788,6 +798,9 @@ struct Fitted {
     cutters: Vec<Cutter>,
     /// The shafts among the cutters, as the floor's builder is handed them.
     shafts: Vec<Guest>,
+    /// The voids of the families on the floor, as its builder cuts them: what a new opening or
+    /// shaft is fitted against.
+    recesses: Vec<Recess>,
 }
 
 /// A shaft as the builder of a floor it passes through is handed it: its key, its filled recipe and
@@ -928,6 +941,7 @@ async fn fitted<R: Reader>(
     }
     let mut cutters = Vec::new();
     let mut shafts = Vec::new();
+    let mut atop = Vec::new();
     for (id, record) in &all {
         let mine = after.is_some_and(|after| after.id == *id);
         let named = construct_openings::named(id.as_str(), &record.recipe);
@@ -957,8 +971,22 @@ async fn fitted<R: Reader>(
                 Ok(None) => {}
                 Err(why) => return Ok(Err(why)),
             }
+        } else if let Ok(Some(hosting)) = placing::read(record)
+            && matches!(hosting, Hosting::AtPoint { .. })
+            && *hosting.host() == floor.id
+        {
+            atop.push((record, hosting));
         }
     }
+    // Boxed, so the futures of the commands that fit an opening stay small.
+    let recesses = Box::pin(recesses_of(
+        reader,
+        project,
+        document,
+        (floor, &filled),
+        &atop,
+    ))
+    .await?;
     let ring = |loop_: &[construct_regen::floor_plan::PlanCorner]| -> Vec<[i64; 2]> {
         loop_.iter().map(|corner| corner.at).collect()
     };
@@ -967,7 +995,47 @@ async fn fitted<R: Reader>(
         holes: plan.holes().iter().map(|hole| ring(hole)).collect(),
         cutters,
         shafts,
+        recesses,
     })))
+}
+
+/// The voids of the families `atop`, each at a point on `floor` (its filled recipe beside it), as
+/// its builder cuts them ([`construct_regen::kernel::recesses`]). A family that cannot be read or
+/// seated as built is passed over, and none are given when the builder refuses them: the floor is
+/// built as failed, and its own failure says why.
+async fn recesses_of<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    document: &Id,
+    (floor, filled): (&Element, &Recipe),
+    atop: &[(&Element, Hosting)],
+) -> Result<Vec<Recess>, StoreError> {
+    if atop.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Some(edition) = hosting::edition_of(reader, project, document).await? else {
+        return Ok(Vec::new());
+    };
+    let mut seated = Vec::with_capacity(atop.len());
+    for (record, how) in atop {
+        let Ok(recipe) =
+            shape_levels::recipe_at(reader, project, document, record, At::Now).await?
+        else {
+            continue;
+        };
+        if let Ok((at, recipe)) = placing::seat(&edition, floor, filled, record, &recipe, how) {
+            seated.push((record.id.to_string(), recipe, at));
+        }
+    }
+    let list: Vec<Hosted<'_>> = seated
+        .iter()
+        .map(|(key, recipe, at)| Hosted {
+            key,
+            recipe,
+            at: *at,
+        })
+        .collect();
+    Ok(construct_regen::kernel::recesses(filled, &list).unwrap_or_default())
 }
 
 /// Why the floors `after` would cut (a floor opening's floor; every floor, for a shaft) would not
@@ -1039,6 +1107,27 @@ async fn cuts_hold<R: Reader>(
                 },
             )));
         }
+        // Each family's void is fitted with what cuts the floor, one at a time, as its builder
+        // fits them: so they may meet each other, never an opening or a shaft.
+        let mut with: Vec<Cutter> = cutting
+            .iter()
+            .filter_map(|&at| found.cutters.get(at))
+            .map(|cutter| Cutter {
+                element: cutter.element.clone(),
+                corners: cutter.corners.clone(),
+            })
+            .collect();
+        for recess in &found.recesses {
+            with.push(Cutter {
+                element: Named::family(&recess.key),
+                corners: recess.ring.clone(),
+            });
+            let floor_name = format!("floor {}", floor.id);
+            if let Err(e) = fit_in_floor(&floor_name, &found.outer, &found.holes, &with) {
+                return Ok(Err(e.to_string()));
+            }
+            with.pop();
+        }
     }
     Ok(Ok(()))
 }
@@ -1062,6 +1151,25 @@ pub async fn floor_cuts<R: Reader>(
     Ok(view.cuts.into_iter().map(|cut| cut.corners).collect())
 }
 
+/// What a page's quantities of the floor or ceiling `floor` are worked out after, as the document
+/// is now: the outlines that cut through it, as [`floor_cuts`] gives them, and the voids of the
+/// families on it as its builder cuts them, which are taken from the layers they reach. Neither,
+/// for a floor whose cuts the builders refuse.
+///
+/// # Errors
+///
+/// A store error.
+pub async fn floor_takes<R: Reader>(
+    reader: &mut R,
+    project: &Id,
+    document: &Id,
+    floor: &Element,
+) -> Result<(Vec<Vec<[i64; 2]>>, Vec<Recess>), StoreError> {
+    let view = floor_view(reader, project, document, floor).await?;
+    let cuts = view.cuts.into_iter().map(|cut| cut.corners).collect();
+    Ok((cuts, view.recesses))
+}
+
 /// What cuts a floor, as a page draws it and builds it: the outline of each opening and shaft that
 /// cuts it, and the shafts as its builder is handed them.
 #[derive(Serialize, Debug, Clone, PartialEq, Default)]
@@ -1070,6 +1178,8 @@ pub struct FloorCuts {
     pub cuts: Vec<CutView>,
     /// The shafts among them, for a page that builds the floor with what cuts it.
     pub shafts: Vec<Guest>,
+    /// The voids of the families on it, as its builder cuts them (piece A146).
+    pub recesses: Vec<Recess>,
 }
 
 /// One outline that cuts a floor.
@@ -1117,7 +1227,11 @@ pub async fn floor_view<R: Reader>(
         .into_iter()
         .filter(|guest| cuts.iter().any(|cut| cut.key == guest.key))
         .collect();
-    Ok(FloorCuts { cuts, shafts })
+    Ok(FloorCuts {
+        cuts,
+        shafts,
+        recesses: found.recesses,
+    })
 }
 
 /// The part of a generic command's arguments these rules read.

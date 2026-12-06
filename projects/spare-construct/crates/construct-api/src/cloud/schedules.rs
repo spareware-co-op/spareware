@@ -718,10 +718,12 @@ pub async fn subjects<R: Reader>(
                 types.get(&type_id).cloned().flatten()
             }
         };
-        let cuts = if construct_regen::floor_plan::is_floor(&record.recipe) {
-            crate::cloud::openings::floor_cuts(reader, project, document, record).await?
+        // A floor's or a ceiling's quantities are net of its openings and shafts, and of the
+        // voids of the families on it.
+        let (cuts, recesses) = if construct_regen::floor_plan::is_floor(&record.recipe) {
+            crate::cloud::openings::floor_takes(reader, project, document, record).await?
         } else {
-            Vec::new()
+            (Vec::new(), Vec::new())
         };
         let mut readings = BTreeMap::new();
         // A wall's length, area and volume, worked out of the document as it stands now.
@@ -734,7 +736,7 @@ pub async fn subjects<R: Reader>(
         )
         .await?;
         let rows = context
-            .view_cut(record, ty.as_ref(), &cuts)
+            .view_recessed(record, ty.as_ref(), &cuts, &recesses)
             .map(|view| view.parameters)
             .unwrap_or_default();
         for row in rows.into_iter().chain(wall_rows) {

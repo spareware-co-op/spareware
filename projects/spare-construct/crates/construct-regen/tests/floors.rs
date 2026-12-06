@@ -3,7 +3,8 @@
 //! type's layers change, standing on its level (its top face at the level's elevation plus its
 //! offset) and built again when that level moves, and refused in words when its type or its
 //! boundary cannot be read; a stored shape-edited floor over a thin variable layer still fills and
-//! builds (piece A113). The records go in as they are, through a command of this file's own
+//! builds (piece A113); a family at a point on a floor stands where the floor does (piece A146).
+//! The records go in as they are, through a command of this file's own
 //! that only stores them: the commands that make floors and floor types are the server's
 //! (construct-api).
 //!
@@ -22,11 +23,14 @@
 )]
 
 use construct_categories::{CategoryTable, FLOORS};
-use construct_levels::{Length, Level, Tie};
-use construct_model::element::Element;
+use construct_families::{Key, Recipe as FamilyRecipe, Source, StoredFamily};
+use construct_levels::{Length, Level, Tie, write_base};
+use construct_model::element::{Element, Placement};
 use construct_model::geometry::Geometry;
 use construct_model::keys::Place;
 use construct_model::rows::{BuiltElement, BuiltResult, Model};
+use construct_regen::families;
+use construct_regen::hosting;
 use construct_regen::regenerator::Regenerator;
 use construct_regen::slabs;
 use construct_regen::stand_in::Boxes;
@@ -41,6 +45,7 @@ use kit_store::memory::{Memory, MemoryFiles};
 use kit_store::{Kv, Scope, StoreError, Txn, read_row, to_row};
 use kit_sync::{Applied, Clock, Commands, Context as Moment, Orderers, Outcome, Reply};
 use serde_json::{Value as Json, json};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -481,4 +486,67 @@ fn a_stored_floor_with_a_thin_variable_layer_still_builds() {
     // Unedited, the same floor is the plain box, as ever.
     let flat = slab_filled(&floor_recipe(&boundary), &thin).unwrap();
     assert_eq!(Boxes.build(&flat).unwrap().bounds.min, [0, 0, -251]);
+}
+
+/// A family at a point on a floor stands where its floor does (piece A146's review): its built
+/// row's level and elevation are its floor's, read from the floor and not from the tie it was
+/// placed with, so when the floor's offset changes the family's solids move with the cut they make
+/// in it.
+#[tokio::test]
+async fn a_family_at_a_point_stands_where_its_floor_does() {
+    let stack = Stack::new().await;
+    let ty = floor_type(SLAB);
+    stack.put(&ty.to_record(&i(DOCUMENT))).await;
+    let level = Level::new(i("L-1"), "First floor", mm(3200), true).unwrap();
+    stack.put(&level.to_record(&i(DOCUMENT))).await;
+    stack.put(&floor("F-1", SLAB, "L-1", -20)).await;
+    let text = include_str!("../../construct-families/recipes/floor-waste.json");
+    let waste = StoredFamily::new(FamilyRecipe::from_json(text).unwrap(), Source::Text);
+    stack.put(&families::record(&i(DOCUMENT), &waste)).await;
+    let filled = slabs::filled(&floor("F-1", SLAB, "L-1", -20).recipe, Some(&ty)).unwrap();
+    let top = construct_regen::face_names(&Boxes.edition(), &filled)
+        .unwrap()
+        .into_iter()
+        .find(|n| n.role == "top")
+        .unwrap();
+    let ty_key = Key::parse("w100").unwrap();
+    let mut family = Element {
+        id: i("P-1"),
+        document: i(DOCUMENT),
+        kind: "family".to_owned(),
+        name: "P-1".to_owned(),
+        level: 0,
+        placement: Placement { x: 0, y: 0, z: 0 },
+        recipe: families::of_family(&families::recipe(&waste.content, &ty_key), &waste),
+        props: BTreeMap::new(),
+        references: Vec::new(),
+    };
+    // The tie it was placed with, its floor's then.
+    let tie = Tie {
+        level: i("L-1"),
+        offset: mm(-20),
+    };
+    write_base(&mut family.props, Some(&tie));
+    hosting::write_at_point(&mut family, &i("F-1"), &top, mm(5000), mm(500));
+    stack.put(&family).await;
+    let (floor_row, family_row) = (stack.built("F-1").await, stack.built("P-1").await);
+    assert_eq!(family_row.elevation, floor_row.elevation);
+
+    stack.put(&floor("F-1", SLAB, "L-1", 100)).await;
+    let (floor_row, family_row) = (stack.built("F-1").await, stack.built("P-1").await);
+    assert_eq!(floor_row.elevation.as_deref(), Some("length:q0:21120000"));
+    assert_eq!(family_row.elevation, floor_row.elevation);
+    assert_eq!(family_row.level, Some(i("L-1")));
+
+    // A floor at a point on a floor (here itself) is refused, never followed round.
+    let mut round = floor("F-2", SLAB, "L-1", 0);
+    hosting::write_at_point(&mut round, &i("F-2"), &top, mm(1000), mm(1000));
+    stack.put(&round).await;
+    match stack.built("F-2").await.result {
+        BuiltResult::Failed { code, message } => {
+            assert_eq!(code, "BadHost");
+            assert!(message.contains("F-2 is itself at a point"), "{message}");
+        }
+        other @ BuiltResult::Shape { .. } => panic!("{other:?}"),
+    }
 }

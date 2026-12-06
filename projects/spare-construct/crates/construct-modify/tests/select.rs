@@ -546,3 +546,75 @@ fn what_a_wall_hosts_follows_any_turn_unchanged() {
         ["W-1"]
     );
 }
+
+/// Where a placed family at a point on a floor stands, its point and its turn, as `record` holds
+/// them.
+fn at_point(record: &construct_model::element::Element) -> ([i64; 2], Angle) {
+    let Ok(Some(hosting::Hosting::AtPoint { x, y, .. })) = hosting::read(record) else {
+        panic!("{} is not at a point", record.name);
+    };
+    let turn = construct_regen::families::Heading::read(record).unwrap();
+    ([x.steps() / MM, y.steps() / MM], turn.angle())
+}
+
+/// A placed family at a point on a floor (piece A146) moves with its floor: its point moved as a
+/// plan point and its turn by the motion's; in a mirror its hand is the other and it turns half
+/// round more; moved alone it moves on its floor and stays on it.
+#[test]
+fn a_family_at_a_point_moves_and_turns_with_its_floor() {
+    let top = construct_model::geometry::FaceName {
+        name: "top".to_owned(),
+        role: "top".to_owned(),
+    };
+    let mut family = swing_door("P-1", "F-1", 0);
+    hosting::write_at_point(&mut family, &i("F-1"), &top, mm(1000), mm(500));
+    let model = document(vec![
+        floor("F-1", &[[0, 0], [4000, 0], [4000, 3000], [0, 3000]]),
+        family.clone(),
+    ]);
+    let moved = plan(&model, &ids(&["F-1"]), &move_by(1000, 0), &NOT_FLIPPED).unwrap();
+    let changed: Vec<&str> = moved.changed.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(changed, ["F-1", "P-1"]);
+    assert_eq!(at_point(&moved.changed[1]), ([2000, 500], degrees(0)));
+    assert_eq!(moved.changed[1].placement, family.placement);
+    let turned = plan(
+        &model,
+        &ids(&["F-1"]),
+        &Request::Move(quarter()),
+        &NOT_FLIPPED,
+    )
+    .unwrap();
+    assert_eq!(at_point(&turned.changed[1]), ([-500, 1000], degrees(90)));
+    let mirror = Motion::mirror([0, 0], [1000 * MM, 0]).unwrap();
+    let mirrored = plan(&model, &ids(&["F-1"]), &Request::Move(mirror), &NOT_FLIPPED).unwrap();
+    assert_eq!(at_point(&mirrored.changed[1]), ([1000, -500], degrees(180)));
+    assert_ne!(
+        mirrored.changed[1].recipe, family.recipe,
+        "its hand is the other"
+    );
+    // Turned a quarter more after three quarters, a whole turn is no turn.
+    let mut three = family.clone();
+    construct_regen::families::Heading::of_quarters(3).write(&mut three.props);
+    let round = document(vec![
+        floor("F-1", &[[0, 0], [4000, 0], [4000, 3000], [0, 3000]]),
+        three,
+    ]);
+    let whole = plan(
+        &round,
+        &ids(&["F-1"]),
+        &Request::Move(quarter()),
+        &NOT_FLIPPED,
+    )
+    .unwrap();
+    assert_eq!(at_point(&whole.changed[1]), ([-500, 1000], degrees(0)));
+    assert!(!whole.changed[1].props.contains_key("@place.turn"));
+    // Alone, it moves on its floor and stays on it.
+    let alone = plan(&model, &ids(&["P-1"]), &move_by(10, 20), &NOT_FLIPPED).unwrap();
+    assert_eq!(alone.changed.len(), 1);
+    assert_eq!(at_point(&alone.changed[0]), ([1010, 520], degrees(0)));
+    assert_eq!(host_of(&alone.changed[0]), i("F-1"));
+    assert_eq!(
+        alone.hosts.iter().map(Id::as_str).collect::<Vec<_>>(),
+        ["F-1"]
+    );
+}

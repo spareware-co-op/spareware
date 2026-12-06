@@ -16,7 +16,7 @@ use construct_materials::{MaterialId, Materials};
 use construct_params::{Area, Decimal, Kind, Length, Value, Volume};
 use construct_slabs::{
     AREA, Boundary, Corner, Function, Layers, MASS, PERIMETER, SlabError, THICKNESS, VOLUME, area,
-    layer_read_only, perimeter, quantities, read_only,
+    layer_read_only, perimeter, quantities, quantities_less, read_only,
 };
 use construct_solver::Point;
 
@@ -146,6 +146,58 @@ fn volume_and_mass_per_layer() {
         .mass_grams(&concrete, Volume::from_mm3(8_800_000_000))
         .unwrap();
     assert_eq!(q.mass_grams, Some(whole));
+}
+
+/// A floor that a family's voids cut keeps its perimeter and thickness; each layer holds its
+/// volume less what the voids take from it, and its mass is worked out from what is left; its
+/// area is less what they open of its top. Shares that are not one per layer, or more than a
+/// layer holds, are refused.
+#[test]
+fn a_familys_voids_are_taken_from_the_layers_they_reach() {
+    let library = Materials::default_metric();
+    let floor = l_with_hole();
+    // A waste 100 mm square through the screed and 50 mm into the concrete.
+    let taken = [Volume::from_mm3(500_000), Volume::from_mm3(500_000)];
+    let q = quantities_less(&floor, &slab(), &library, &taken, Area::from_mm2(10_000)).unwrap();
+    assert_eq!(q.area, Area::from_mm2(44_000_000 - 10_000));
+    assert_eq!(q.perimeter, mm(40_000));
+    assert_eq!(q.thickness, mm(200));
+    assert_eq!(
+        q.layers[0].volume,
+        Volume::from_mm3(2_200_000_000 - 500_000)
+    );
+    assert_eq!(
+        q.layers[1].volume,
+        Volume::from_mm3(6_600_000_000 - 500_000)
+    );
+    assert_eq!(q.volume, Volume::from_mm3(8_800_000_000 - 1_000_000));
+    let concrete = MaterialId::parse("concrete-regular").unwrap();
+    let left = library
+        .mass_grams(&concrete, Volume::from_mm3(6_599_500_000))
+        .unwrap();
+    assert_eq!(q.layers[1].mass_grams, Some(left));
+    assert_ne!(
+        q.layers[1].mass_grams,
+        quantities(&floor, &slab(), &library).unwrap().layers[1].mass_grams
+    );
+    let none = [Volume::ZERO, Volume::ZERO];
+    assert_eq!(
+        quantities_less(&floor, &slab(), &library, &none, Area::ZERO).unwrap(),
+        quantities(&floor, &slab(), &library).unwrap()
+    );
+    for (taken, opened) in [
+        (&taken[..1], Area::ZERO),
+        (
+            &[Volume::from_mm3(2_200_000_001), Volume::ZERO][..],
+            Area::ZERO,
+        ),
+        (&none[..], Area::from_mm2(44_000_001)),
+    ] {
+        assert_eq!(
+            quantities_less(&floor, &slab(), &library, taken, opened),
+            Err(SlabError::OutOfRange)
+        );
+    }
 }
 
 /// The read-only parameters: area, perimeter, thickness and volume in their own kinds, mass as a
