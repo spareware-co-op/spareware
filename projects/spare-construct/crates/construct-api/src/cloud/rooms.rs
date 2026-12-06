@@ -62,7 +62,7 @@ use crate::cloud::areas;
 use crate::cloud::elements::ElementTool;
 use crate::cloud::elements::write_record;
 use crate::cloud::levels;
-use crate::cloud::tool::Tool;
+use crate::cloud::tool::{Deletion, Tool};
 use construct_levels::{Length, Tie, parse_length, write_top};
 use construct_model::element::Element;
 use construct_model::geometry::GeometryError;
@@ -136,6 +136,17 @@ impl Tool for RoomTool {
         edit: &Edit,
     ) -> Result<Result<(), String>, StoreError> {
         generic_rules(txn, project, edit).await
+    }
+
+    // A room, and a room separation line (whose rooms are found again), by their own commands.
+    fn deletion(record: &Element) -> Option<Deletion> {
+        if is_room(record) {
+            Some(Deletion::by("room.delete", "element", record))
+        } else if is_room_line(record) {
+            Some(Deletion::by("roomline.delete", "element", record))
+        } else {
+            None
+        }
     }
 }
 

@@ -187,4 +187,4 @@ check(ribbonGreyed.length === 0, `no entry is greyed out in all ${ribbonSeen.len
 await anna.click('#b-disc');
 await anna.click('#disc-menu [data-a="architecture"]');
 await anna.waitForFunction(() => DISC === 'architecture' && RB.cfg.tabs.some((tab) => tab.id === 'arch'));
-// =============================================================================================
+
