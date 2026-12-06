@@ -238,8 +238,16 @@ function roomsAgain(model, into, entry) {
   fillAgain(model, into, entry.seq, isRoom);
 }
 
+/** The Architecture tab's Room and area panel starts with the room tool. */
+function roomRibbon(config) {
+  const panel = config.tabs?.find((tab) => tab.id === 'arch')?.panels.find((p) => p.label === 'Room and area');
+  if (!panel || panel.items.some((item) => item.a === 'architecture:room')) return;
+  panel.items.unshift(DT_('architecture', 'room'));
+}
+
 // What this tool plugs into the core with (core/registry.js; note A96-tool-architecture.md).
 register.tools({ id: 'room', discipline: 'architecture', order: 40, place: (at) => placeRoom(at) });
+register.ribbons({ id: 'room', order: 3, ribbon: (config) => roomRibbon(config) });
 register.hints({
   id: 'room',
   order: 50,

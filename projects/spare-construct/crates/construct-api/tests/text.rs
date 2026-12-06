@@ -1391,3 +1391,35 @@ async fn a_note_may_sit_on_a_sheet_and_a_sheet_that_holds_notes_is_not_deleted()
         .await
         .unwrap();
 }
+
+/// `modify.delete` deletes a text note by `text.note.delete`, which `element.delete` refuses, as one
+/// step: one undo brings each record back as it was.
+#[tokio::test]
+async fn a_text_note_is_deleted_with_a_selection_by_its_own_command() {
+    let stack = with_note().await;
+    let all = ["N-1"];
+    let mut records = Vec::new();
+    for id in all {
+        records.push(stack.record(id).await);
+    }
+    stack
+        .edit("modify.delete", json!({ "elements": all }))
+        .await
+        .unwrap();
+    for id in all {
+        assert!(!is_in(&stack, id).await, "{id}");
+    }
+    stack.edit("edit.undo", json!({})).await.unwrap();
+    for (id, record) in all.iter().zip(&records) {
+        assert_eq!(&stack.record(id).await, record, "{id}");
+    }
+}
+
+/// Whether `id` is in the model.
+async fn is_in(stack: &Stack, id: &str) -> bool {
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    construct_regen::parameters::read_element(&mut snapshot, &i("p"), &i(DOCUMENT), &i(id))
+        .await
+        .unwrap()
+        .is_some()
+}

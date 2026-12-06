@@ -2098,6 +2098,54 @@ mod tests {
         Recipe::construct(wall_plan::OP, args)
     }
 
+    /// An old box wall `length` by `thickness` mm, along y when `along_y`, standing at `at`.
+    fn box_wall(length: i64, thickness: i64, along_y: bool, at: Placement) -> Element {
+        let mut args = BTreeMap::new();
+        args.insert("length".to_owned(), json!(length));
+        args.insert("thickness".to_owned(), json!(thickness));
+        if along_y {
+            args.insert("axis".to_owned(), json!("y"));
+        }
+        Element {
+            id: Id::parse("W-1").unwrap(),
+            document: Id::parse("doc").unwrap(),
+            kind: "wall".to_owned(),
+            name: "W-1".to_owned(),
+            level: 0,
+            placement: at,
+            recipe: Recipe::construct("box", args),
+            props: BTreeMap::new(),
+            references: Vec::new(),
+        }
+    }
+
+    /// An old box wall's outline is its box from where it stands: `length` along x (or y), its
+    /// thickness across, in grid steps.
+    #[test]
+    fn an_old_box_wall_is_read_as_its_box_where_it_stands() {
+        let at = Placement::from_mm(1000, -2000, 0);
+        assert_eq!(
+            box_outline(&box_wall(4000, 200, false, at)),
+            Some(vec![
+                [1000 * MM, -2000 * MM],
+                [5000 * MM, -2000 * MM],
+                [5000 * MM, -1800 * MM],
+                [1000 * MM, -1800 * MM],
+            ])
+        );
+        assert_eq!(
+            box_outline(&box_wall(4000, 200, true, at)),
+            Some(vec![
+                [1000 * MM, -2000 * MM],
+                [1200 * MM, -2000 * MM],
+                [1200 * MM, 2000 * MM],
+                [1000 * MM, 2000 * MM],
+            ])
+        );
+        // No length, or none of it: no box.
+        assert_eq!(box_outline(&box_wall(0, 200, false, at)), None);
+    }
+
     /// A room reads a joined wall by the joint's own outline, whatever way the wall runs: here a
     /// wall at 3-4-5 with its start mitred (its exterior corner 500 steps back along the line, its
     /// interior corner 500 on), moved by its placement. Without a joint it is read by its strip.

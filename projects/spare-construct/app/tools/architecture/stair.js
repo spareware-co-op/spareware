@@ -83,7 +83,7 @@ function stairsView() {
 
 /** An entry arrived for the open model: what a stair's layout, or where a plan cuts it, may now be. */
 function stairsChanged(entry) {
-  if (/^(stair|level|view)\.|^edit\.(undo|redo)$/.test(entry.cmd)) C.stairsEpoch += 1;
+  if (/^(stair|level|view)\.|^edit\.(undo|redo)$|^modify\.delete$/.test(entry.cmd)) C.stairsEpoch += 1;
 }
 
 /** The level a stair's top is tied to: the tool's choice, else the level above the plan's. */

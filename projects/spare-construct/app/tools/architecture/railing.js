@@ -84,7 +84,7 @@ function railingsView() {
  * stair out from the stair as it stands, and the log names only the stair).
  */
 function railingsChanged(entry) {
-  if (/^(railing|stair|level|view)\.|^edit\.(undo|redo)$/.test(entry.cmd)) C.railingsEpoch += 1;
+  if (/^(railing|stair|level|view)\.|^edit\.(undo|redo)$|^modify\.delete$/.test(entry.cmd)) C.railingsEpoch += 1;
   if (/^stair\./.test(entry.cmd)) {
     fillAgain(entry.target, C.elements, entry.seq, isRailing);
   }

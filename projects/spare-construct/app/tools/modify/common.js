@@ -1,8 +1,9 @@
 // The Modify tools' common part (Move, Copy, Rotate, Mirror, Array): what each of them reads from
 // the plan and sends. It registers nothing itself; each tool's file registers the tool.
 //
-// A Modify tool works on the element chosen in the plan (the selection, or the first click when
-// none is chosen), takes its points from clicks or from typed numbers, and sends ONE command
+// A Modify tool works on what is chosen in the plan (the selection, however many: core/selection.js;
+// or the first click when none is chosen), takes its points from clicks or from typed numbers, and
+// sends ONE command for all of them
 // (`modify.move`, `modify.copy`, `modify.rotate`, `modify.mirror` or `modify.array`, construct-model's
 // FORMAT.md, "Modify"): one entry in the log, so one undo, claimed like any edit. Nothing is worked
 // out here that the server works out: the page turns a click into a typed length or a direction,
@@ -25,6 +26,7 @@ import { snapped } from '../../core/snaps.js';
 import { typedMm } from '../../core/placement.js';
 import { typedLength } from '../architecture/grid.js';
 import { LAYERED, STEPS_PER_MM, lineOf } from '../../core/shapes.js';
+import { selected } from '../../core/selection.js';
 
 /** What a person typed into the tools' panels, kept while they switch tools; and where a send is shown. */
 const V = {
@@ -49,11 +51,11 @@ const APPLY = {};
 const TOOLS = ['move', 'copy', 'rotate', 'mirror', 'array'];
 const LABELS = { move: 'Move', copy: 'Copy', rotate: 'Rotate', mirror: 'Mirror', array: 'Array' };
 const TIPS = {
-  move: 'Move the selected element: pick a base point and a target, or type a distance and an angle.',
-  copy: 'Copy the selected element: pick a base point and a target, or type a distance and an angle.',
-  rotate: 'Turn the selected element about a centre, by any angle: pick the centre, then two rays, or type an angle.',
-  mirror: 'Mirror the selected element about a line: pick a wall or grid line, or draw the axis.',
-  array: 'Copy the selected element in a row, or round a centre.',
+  move: 'Move the selected elements: pick a base point and a target, or type a distance and an angle.',
+  copy: 'Copy the selected elements: pick a base point and a target, or type a distance and an angle.',
+  rotate: 'Turn the selected elements about a centre, by any angle: pick the centre, then two rays, or type an angle.',
+  mirror: 'Mirror the selected elements about a line: pick a wall or grid line, or draw the axis.',
+  array: 'Copy the selected elements in a row, or round a centre.',
 };
 
 const isTool = () => TOOLS.includes(S.tool);
@@ -132,22 +134,26 @@ function leave() {
 /** What the server's refusal of the last send says, under the panel, until it is tried again. */
 const refusal = () => problem(WHERE);
 
-/** Sends a Modify command for the chosen element; what happens after it is applied is `after`. */
+/** Sends a Modify command for everything chosen, in one entry; what happens after it is applied is `after`. */
 function send(cmd, args, after) {
   const id = chosen();
   if (!id) {
     say('Choose the element to work on first.');
     return;
   }
-  manage(cmd, { elements: [id], ...args }, WHERE, after);
+  // More than one chosen: all of them, and the server says, by name, what it will not move.
+  const all = selected();
+  manage(cmd, { elements: all.length > 1 ? all : [id], ...args }, WHERE, after);
 }
 
 /** The key the copies of a command are named from, fresh each time as a new element's id is. */
 const copyKey = () => newId('K');
 
-/** The chosen element's name for the panel, or what is missing. */
+/** The chosen element's name for the panel, or how many are chosen, or what is missing. */
 function chosenRow() {
   const id = chosen();
+  const all = selected();
+  if (id && all.length > 1) return prow('Elements', `<span data-modify-count="${all.length}">${all.length} chosen</span>`);
   const el = id ? (C.elements.get(id)?.el ?? C.datums?.get(C.model?.id)?.get(id)?.el ?? C.detailOf?.(id)) : null;
   return prow('Element', el ? `${esc(el.name)} <span class="faint">${esc(el.kind)}</span>` : '<span class="faint">None yet: click one in the plan</span>');
 }
@@ -205,9 +211,9 @@ document.addEventListener('keydown', (event) => {
 });
 
 /**
- * The tools' buttons: in the Modify tab's Modify panel, where the page's own sample had them,
- * and in a Modify panel on the selection's tab or the tool's own, so a person can start one from what
- * they have picked.
+ * The tools' buttons: in the Modify tab's Modify panel (a place core/ribbon.js lays out and leaves
+ * empty for them), and in a Modify panel on the selection's tab or the tool's own, so a person can
+ * start one from what they have picked.
  */
 function modifyRibbon(config, tool) {
   const label = LABELS[tool];
@@ -220,10 +226,12 @@ function modifyRibbon(config, tool) {
     pressed: S.tool === tool,
     disabled: !canEdit(),
   };
-  // The sample's buttons of these names, in the Modify tab, are these tools now.
+  // The Modify tab's Modify panel: the tools in stacks of three, in the order they register.
   const arch = config.tabs?.find((tab) => tab.id === 'mod')?.panels.find((p) => p.label === 'Modify');
-  for (const item of arch?.items ?? []) {
-    for (const own of item.stack ?? [item]) if (own.act === 'modify' && own.a === tool) Object.assign(own, button);
+  if (arch && !arch.items.some((item) => (item.stack ?? [item]).some((own) => own.a === button.a))) {
+    const last = arch.items.at(-1);
+    if (last?.stack && last.stack.length < 3) last.stack.push({ ...button });
+    else arch.items.push({ stack: [{ ...button }] });
   }
   // A tab that is about the selection or about a tool in use has one Modify panel of the five.
   for (const tab of config.contextual ?? []) {

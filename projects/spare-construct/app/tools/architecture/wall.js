@@ -375,6 +375,13 @@ function onWall(wall, at, width) {
   };
 }
 
+/** The Architecture tab's Build panel starts with the wall tool. */
+function wallRibbon(config) {
+  const build = config.tabs?.find((tab) => tab.id === 'arch')?.panels.find((panel) => panel.label === 'Build');
+  if (!build || build.items.some((item) => item.a === 'architecture:wall')) return;
+  build.items.unshift(DT_('architecture', 'wall'));
+}
+
 // What this tool plugs into the core with (core/registry.js; note A96-tool-architecture.md).
 register.disciplines({ id: 'architecture', label: 'Architecture', order: 10 });
 register.tools({ id: 'wall', discipline: 'architecture', order: 10, place: (at, event) => placeWall(at, event.shiftKey) });
@@ -383,6 +390,7 @@ register.snapItems({
   id: 'wall',
   from: () => (S.tool === 'wall' && S.pend ? { from: C.wallTool.points.at(-1), before: C.wallTool.points.at(-2) } : undefined),
 });
+register.ribbons({ id: 'wall', order: 1, ribbon: (config) => wallRibbon(config) });
 register.hints({
   id: 'wall',
   order: 70,
@@ -412,6 +420,29 @@ register.properties({
   },
 });
 register.palettes({ id: 'wall', order: 60, palette: () => (S.tool === 'wall' && canEdit() ? wallToolHtml() : undefined) });
+
+/** A wall the server joins: a layered or an arc wall, whose `filled` holds its joins. */
+const joinsWalls = (piece) => piece?.el.recipe.op === LAYERED || piece?.el.recipe.op === ARC;
+
+// Tab over a wall offers, after the wall, the chain of walls joined to it end to end and to each
+// other (core/selection.js): the server's joins (`filled`'s `joins.with`), never worked out here.
+register.chains({
+  id: 'walls',
+  order: 10,
+  chain: (id) => {
+    if (!joinsWalls(C.elements.get(id))) return undefined;
+    const chain = new Set([id]);
+    const next = [id];
+    while (next.length) {
+      for (const other of C.elements.get(next.pop())?.fill?.recipe?.args?.joins?.with ?? []) {
+        if (chain.has(other) || !joinsWalls(C.elements.get(other))) continue;
+        chain.add(other);
+        next.push(other);
+      }
+    }
+    return [...chain];
+  },
+});
 
 // What files loaded before this one use from it, bound once it has loaded.
 provide({ get colourOf() { return colourOf; }, get wallJoinsHtml() { return wallJoinsHtml; } });

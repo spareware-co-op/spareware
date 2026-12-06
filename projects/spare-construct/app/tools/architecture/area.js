@@ -348,19 +348,11 @@ function areaClick(event) {
   });
 }
 
-// In the plan, before the elements' own handlers: the clicks of these tools.
-document.addEventListener(
-  'pointerdown',
-  (event) => {
-    if (!FLAT_TOOLS.includes(S.tool) || event.button !== 0 || S.screen !== 'plan' || !event.target.closest?.('#pv-canvas svg')) return;
-    event.stopPropagation();
-    if (!canEdit()) say('Open a model in your team’s WIP to add to it.');
-    else if (LINE_TOOLS.includes(S.tool)) lineClick(event);
-    else if (S.tool === 'area-pick') pickClick(event);
-    else areaClick(event);
-  },
-  true,
-);
+/** What a press in the plan does while one of these tools is in use (its `press`, register.tools). */
+const flatPress = (click) => (event) => {
+  if (!canEdit()) say('Open a model in your team’s WIP to add to it.');
+  else click(event);
+};
 window.addEventListener('pointermove', (event) => {
   if (!LINE_TOOLS.includes(S.tool) || !LINE.from || !$('#pv-canvas svg')) return;
   const at = toModel(event);
@@ -369,6 +361,7 @@ window.addEventListener('pointermove', (event) => {
 });
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && LINE.from) {
+    event.preventDefault(); // this Esc ends the line alone
     Object.assign(LINE, { from: null, at: null });
     queueDraw();
   }
@@ -449,6 +442,12 @@ ACT.stacknewareaplan = () => {
   });
 };
 
+// The four tools, each with what takes its presses in the plan before anything else hears them: a
+// line's ends, an area's point, a wall picked for an area's boundary.
+register.tools({ id: 'room-line', discipline: 'architecture', order: 42, press: flatPress(lineClick) });
+register.tools({ id: 'area', discipline: 'architecture', order: 44, press: flatPress(areaClick) });
+register.tools({ id: 'area-line', discipline: 'architecture', order: 46, press: flatPress(lineClick) });
+register.tools({ id: 'area-pick', discipline: 'architecture', order: 48, press: flatPress(pickClick) });
 // The side panel's part for these, after the room's (register.palettes), and how they are picked:
 // picked, never dragged (register.elements, pickOnly), as a room and a stair are.
 register.palettes({ id: 'area', order: 55, palette: (piece) => flatPalette(piece) || undefined });

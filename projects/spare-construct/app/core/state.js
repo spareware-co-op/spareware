@@ -4,12 +4,6 @@ import { entries } from './registry.js';
 
 const SEND_EVERY_MS = 40;
 const NOT_YET = 'That isn’t connected to the server yet.';
-// The demo's commands that still mean something here. Anything else would change sample data.
-const WORKS = new Set([
-  'go', 'view', 'vtab', 'vclose', 'vcloseothers', 'browser', 'uipal', 'dockreset', 'pref', 'zoom',
-  'tool', 'dtool', 'seltool', 'deselect', 'closeAll', 'dgclose', 'discmenu', 'account', 'vbmenu',
-  'detailset', 'disc', 'warnlist',
-]);
 
 const C = {
   me: null,
@@ -178,6 +172,6 @@ function readInBackground(path, mark, key, keep) {
 }
 
 export {
-  C, NOT_YET, SEND_EVERY_MS, WORKS, api, fileUrl, initials, levelIdOf, levelOf, modelUrl,
+  C, NOT_YET, SEND_EVERY_MS, api, fileUrl, initials, levelIdOf, levelOf, modelUrl,
   named, ofOpen, openKey, planName, post, readInBackground, say, spent,
 };
