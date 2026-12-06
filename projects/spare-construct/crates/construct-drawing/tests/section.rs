@@ -43,8 +43,8 @@ use construct_params::Length;
 use construct_regen::kernel::{Kernel, KernelSolid, NamedFace};
 use construct_styles::{Edge, LineStyles, ObjectStyles, Scale};
 use engine_geometry::value::engine::{
-    Answer, Cut, CutEdge, CutLoop, CutPoint, DisplayMesh, Edition, Engine, EngineError, GridPlane,
-    Profile, Section, Tolerance, Volume,
+    Answer, Cut, CutEdge, CutLoop, CutPoint, DisplayMesh, Edition, Engine, EngineError, Facet,
+    GridPlane, Profile, Section, Tolerance, Volume,
 };
 use engine_geometry::value::grid::GridStep;
 use kit_core::Id;
@@ -240,6 +240,10 @@ impl Engine for Prisms {
 
     fn loft(&mut self, _: &[Section]) -> Result<Prism, EngineError> {
         Err(unsupported("loft", "the test engine makes nothing"))
+    }
+
+    fn polyhedron(&mut self, _: &[Facet]) -> Result<Prism, EngineError> {
+        Err(unsupported("polyhedron", "the test engine makes nothing"))
     }
 
     fn unite(&mut self, _: &Prism, _: &Prism) -> Result<Prism, EngineError> {

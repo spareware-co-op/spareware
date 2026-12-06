@@ -22,7 +22,7 @@ use construct_families::{
 };
 use construct_params::Length;
 use engine_geometry::value::engine::{
-    Cut, DisplayMesh, Edition, Engine, EngineError, GridPlane, Profile, Section, Volume,
+    Cut, DisplayMesh, Edition, Engine, EngineError, Facet, GridPlane, Profile, Section, Volume,
 };
 use engine_geometry::value::grid::GridStep;
 use std::collections::BTreeSet;
@@ -239,6 +239,10 @@ impl Engine for Corners {
 
     fn loft(&mut self, _: &[Section]) -> Result<Asked, EngineError> {
         Err(unanswered("loft"))
+    }
+
+    fn polyhedron(&mut self, _: &[Facet]) -> Result<Asked, EngineError> {
+        Err(unanswered("polyhedron"))
     }
 
     fn unite(&mut self, _: &Asked, _: &Asked) -> Result<Asked, EngineError> {

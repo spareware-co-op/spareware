@@ -59,6 +59,16 @@
       "exact_by": "geom-sweep's ruled loft (chapter 13.6): one face per matched edge pair, a plane where its four corners are coplanar by an exact orient3d test, so the loft is Exact; ruled faces otherwise, Certified"
     },
     {
+      "operation": "polyhedron",
+      "case": "every case",
+      "answered_by": "the engine's own rows: each facet one flat face through its own grid corners, Exact",
+      "pinned_by": "a_polyhedron_is_the_engine_s_own_rows",
+      "known_faults": [],
+      "tolerance": "exact: every corner is the caller's grid point and every face the plane through its own grid corners, so nothing is rounded; the body is recorded Exact and checked by geom-check at its full level",
+      "recorded": "one face per facet, facets in one plane too, written as the kernel's rows by the same code as a loft's: a box of 4000 by 3000 by 2000 mm whose top is two triangles is 7 faces, an L of 12 m2 by 1 m with its top a fan of four triangles 11 faces, and a pyramid on a 2 m square 3 m high 5 faces, each of the closed form's volume, the same facets giving the same body (a_polyhedron_is_the_solid_its_facets_bound). Checked first, exactly on the grid, and an invalid input otherwise, each by name: a facet of fewer than three corners, one naming a corner twice, one not flat or with no area, facets that do not close up (a side not run once each way) and facets run clockwise seen from outside, enclosing a volume below zero (facets_that_do_not_close_are_an_invalid_input); facets that close but cross, a prism over a crossed quadrilateral, are refused by the kernel's checker (facets_that_cross_are_refused). It makes a solid of thousands of faces in one operation, where a loft of each face and a union of the pieces would be as many unions as faces, each over the whole solid so far",
+      "exact_by": "already exact: the kernel's own rows on its grid; the kernel's own engine takes it over as it is"
+    },
+    {
       "operation": "unite",
       "case": "both solids flat-faced",
       "answered_by": "the kernel's geom-bool (decision 32.70, rule 5)",
@@ -869,6 +879,34 @@
         "ear cutting may give long thin triangles"
       ],
       "replaced_by": "the kernel's own triangulation or convex pieces through the engine seam, taken in construct-profiles' ring module alone"
+    },
+    {
+      "program": "spare-construct",
+      "place": "construct-regen's stand_in::Boxes, a site",
+      "operation": "site (a filled site recipe: its ground's triangles, its outline and its flat bottom)",
+      "answered_by": "nothing: the stand-in answers UnknownOperation, as for any operation it does not know, and so does the browser's build of it, so the two never differ",
+      "pinned_by": {
+        "file": "projects/spare-construct/crates/construct-regen/tests/sites.rs",
+        "test": "the_stand_in_does_not_build_a_site"
+      },
+      "known_faults": [
+        "a site has no shape on the stand-in's edition: the page draws its outline and contours from the filled recipe, and the server's kernel builds its solid"
+      ],
+      "replaced_by": "construct_regen::kernel::Kernel's site builder in the browser too, once the browser's build can link the engine"
+    },
+    {
+      "program": "spare-construct",
+      "place": "construct-regen's kernel::site, a site's ground",
+      "operation": "site (Kernel: one Engine::polyhedron of the ground's triangles, its bottom, the outline flat at the bottom's elevation, and an upright side under each edge of the outline)",
+      "answered_by": "the engine behind the Engine trait: on the server's kernel setting the engine's own rows, each facet one flat face through its own grid corners, checked by geom-check at its full level; construct-site makes every corner a grid point at a whole grid step of elevation first, and its outline the surface's own edge, so the facets close up; the mesh in whole millimetres, each point the nearest millimetre, the site's names written from its recipe",
+      "pinned_by": {
+        "file": "projects/spare-construct/server/tests/kernel.rs",
+        "test": "a_site_is_its_ground_over_a_flat_bottom"
+      },
+      "known_faults": [
+        "a corner not on a whole millimetre is drawn at the nearest one, its display's deviation 1"
+      ],
+      "replaced_by": "the kernel's own engine behind the same trait, taking the polyhedron as it is"
     }
 
   ]

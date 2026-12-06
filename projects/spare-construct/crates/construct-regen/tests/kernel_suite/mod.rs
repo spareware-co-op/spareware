@@ -5860,12 +5860,12 @@ pub fn glazed_roof(corners: &[[i64; 2]], edges: &Value) -> Recipe {
         every(1500),
         every(1000),
         Panel::Glazed(Infill::new(mm(24), mm(0), material("glass-plate")).unwrap()),
-        Mullions {
-            interior_vertical: Some(bar.clone()),
-            interior_horizontal: Some(bar.clone()),
-            border_vertical: Some(bar.clone()),
-            border_horizontal: Some(bar),
-        },
+        Mullions::paired(
+            Some(bar.clone()),
+            Some(bar.clone()),
+            Some(bar.clone()),
+            Some(bar),
+        ),
         Crossing::Vertical,
     )
     .unwrap();
@@ -5998,4 +5998,98 @@ pub fn sloped_glazing_on_a_hip_is_its_four_faces<E: Engine + Send + 'static>(mak
         b.body,
         "the same recipe, the same bytes"
     );
+}
+
+/// A filled site (job 14.16): a 6 m square at 0 with a 3 m hill at its middle, four triangles
+/// from the top in the order a builder unites them, 1 m thick under its lowest point, of average
+/// earth, as construct-site fills it.
+pub fn hill_site() -> Recipe {
+    let at = |x: i64, y: i64, z: i64| [x * 6400, y * 6400, z * 6400];
+    let top = at(3000, 3000, 3000);
+    recipe(
+        "site.tile",
+        json!({
+            "bottom": -1000 * 6400,
+            "contours": [],
+            "faces": [
+                [at(0, 0, 0), top, at(0, 6000, 0)],
+                [at(0, 0, 0), at(6000, 0, 0), top],
+                [at(0, 6000, 0), top, at(6000, 6000, 0)],
+                [top, at(6000, 0, 0), at(6000, 6000, 0)],
+            ],
+            "material": "earth-average",
+            "outline": [at(0, 0, 0), at(6000, 0, 0), at(6000, 6000, 0), at(0, 6000, 0)],
+        }),
+    )
+}
+
+/// A site is one solid, the engine's polyhedron of its ground's triangles, its flat bottom 1 m
+/// under the lowest point and an upright side under each edge of its outline. Each of the four
+/// triangles is 9 m2 over a mean height of 1 m, so 2 m deep on average: 72 m3 in all, held
+/// exactly by its mesh. Its bounds run from the bottom to the hilltop; its faces are named
+/// `bottom`, `top` and `side.<k>` for each edge of the outline, as `names` gives them without
+/// building; it draws as one part of its material, its outline the ground's edge; and the body
+/// lists each facet the engine was asked for, anticlockwise seen from outside.
+pub fn a_site_is_its_ground_over_a_flat_bottom<E: Engine + Send + 'static>(make: impl Fn() -> E) {
+    let k = kernel(make());
+    let site = hill_site();
+    let b = built(&k, &site);
+    assert_eq!(
+        (b.bounds.min, b.bounds.max),
+        ([0, 0, -1000], [6000, 6000, 3000])
+    );
+    assert_eq!(
+        signed_six_volume(&b.displays[0].mesh),
+        6 * 72_000_000_000_i128
+    );
+    let roles: Vec<String> = by_role(&b).into_keys().collect();
+    assert_eq!(
+        roles,
+        ["bottom", "side.0", "side.1", "side.2", "side.3", "top"]
+    );
+    assert_eq!(construct_regen::kernel::names(&site).unwrap(), b.names);
+    assert_eq!(b.displays.len(), 2);
+    for display in &b.displays {
+        assert_eq!(
+            display.outline,
+            [[0, 0], [6000, 0], [6000, 6000], [0, 6000]]
+        );
+        assert_eq!(display.parts.len(), 1);
+        let part = &display.parts[0];
+        assert_eq!(
+            (part.material.as_str(), part.function.as_str()),
+            ("earth-average", "ground")
+        );
+        assert_eq!(
+            part.triangles,
+            [0, u32::try_from(display.mesh.indices.len() / 3).unwrap()]
+        );
+        assert_eq!(part.outline, display.outline);
+        assert_eq!(display.deviation, 0);
+    }
+    let body: Value = serde_json::from_slice(&b.body).unwrap();
+    let step = |mm: i64| k.units().from_q0(mm * 6400).unwrap();
+    let p = |x: i64, y: i64, z: i64| json!([step(x), step(y), step(z)]);
+    let low = |x: i64, y: i64| p(x, y, -1000);
+    assert_eq!(
+        body,
+        json!({ "facets": [
+            // The ground's four triangles, as the recipe lists them.
+            [p(0, 0, 0), p(3000, 3000, 3000), p(0, 6000, 0)],
+            [p(0, 0, 0), p(6000, 0, 0), p(3000, 3000, 3000)],
+            [p(0, 6000, 0), p(3000, 3000, 3000), p(6000, 6000, 0)],
+            [p(3000, 3000, 3000), p(6000, 0, 0), p(6000, 6000, 0)],
+            // The bottom: the outline run the other way round, 1 m under the lowest point.
+            [low(0, 6000), low(6000, 6000), low(6000, 0), low(0, 0)],
+            // An upright side under each edge of the outline, in its order.
+            [low(0, 0), low(6000, 0), p(6000, 0, 0), p(0, 0, 0)],
+            [low(6000, 0), low(6000, 6000), p(6000, 6000, 0), p(6000, 0, 0)],
+            [low(6000, 6000), low(0, 6000), p(0, 6000, 0), p(6000, 6000, 0)],
+            [low(0, 6000), low(0, 0), p(0, 0, 0), p(0, 6000, 0)],
+        ] })
+    );
+    let d = door();
+    let hosted = [hosted("d1", &d, P3::new(0, 0, 0).unwrap())];
+    let refused = k.build_hosting(&site, &hosted).unwrap_err();
+    assert_eq!(refused.code, "NotAHost");
 }

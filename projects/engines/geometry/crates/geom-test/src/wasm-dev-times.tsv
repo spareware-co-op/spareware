@@ -10,8 +10,8 @@
 # the larger.
 # `test certificates_workflow` came after those pushes: its seconds are the same job's on the head
 # of the pull request that added it (run 44086231115).
-# `test solidcore_job` is not measured yet: it carries the slowest listed time, as the rule above
-# plans an unlisted unit, until the wasm job has run on it.
+# `test solidcore_job` and `test solidcore_goldens_jobs` are not measured yet: each carries the
+# slowest listed time, as the rule above plans an unlisted unit, until the wasm job has run on it.
 # The sixteen units that came with Phase 5 (geom-fuzz's `test crossings`, `general`, `intersect`,
 # `level`, `natural`, `pencils`, `piercing`, `project`, `quadric` and `reductions`; geom-test's
 # `bin ssi`, `bin ssi-runner`, `test laws_intersections`, `test ssi`, `test ssi_tool` and
@@ -157,6 +157,7 @@ geom-test test second_mesh	1
 geom-test test seed_replay	1
 geom-test test seeded_gates	1
 geom-test test shipped	10
+geom-test test solidcore_goldens_jobs	350
 geom-test test solidcore_job	350
 geom-test test ssi	233
 geom-test test ssi_tool	1
