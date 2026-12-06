@@ -39,19 +39,38 @@ const aoWall = await anna.waitForFunction(
   aoKnown,
 ).then((handle) => handle.jsonValue());
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:grid"]');
-await aoClick(anna, 12000, 7000);
-await aoClick(anna, 15000, 7000);
-await aoClick(anna, 15500, 5000);
-await aoClick(anna, 15500, 8000);
+await anna.waitForFunction(() => S.tool === 'grid');
+// A new grid of this page's, found by where it runs once it is drawn: its id, or null.
+const aoGridAt = (page, [x0, y0, x1, y1]) =>
+  page.evaluate(
+    ([before, want]) =>
+      [...document.querySelectorAll('#pv-canvas g.datum[data-datum]')].find(
+        (g) => !before.includes(g.dataset.datum) && ['x0', 'y0', 'x1', 'y1'].every((k, i) => Math.abs(Number(g.dataset[k]) - want[i]) < 1),
+      )?.dataset.datum ?? null,
+    [aoDatumsBefore, [x0, y0, x1, y1]],
+  );
+const aoGrid = async (line) => {
+  await aoClick(anna, line[0], line[1]);
+  await aoClick(anna, line[2], line[3]);
+  for (let tries = 0; tries < 150; tries += 1) {
+    const id = await aoGridAt(anna, line);
+    if (id) return id;
+    await anna.waitForTimeout(200);
+  }
+  const said = await anna.evaluate((before) => ({
+    tool: S.tool,
+    pend: S.pend,
+    toast: document.getElementById('toast-m')?.textContent,
+    hint: document.getElementById('hint')?.textContent,
+    datums: [...document.querySelectorAll('#pv-canvas g.datum[data-datum]')].filter((g) => !before.includes(g.dataset.datum)).map((g) => ({ ...g.dataset })),
+  }), aoDatumsBefore);
+  console.log(`      Anna's page: ${JSON.stringify(said)}`);
+  throw new Error(`FAILED: a grid along ${line.join(', ')}`);
+};
+const aoAlong = await aoGrid([12000, 7000, 15000, 7000]);
+await aoGrid([15500, 5000, 15500, 8000]);
 await anna.keyboard.press('Escape');
 await anna.keyboard.press('Escape');
-const aoGrids = await anna
-  .waitForFunction((before) => {
-    const now = [...document.querySelectorAll('#pv-canvas g.datum[data-datum]')].filter((g) => !before.includes(g.dataset.datum));
-    return now.length === 2 ? now.map((g) => ({ id: g.dataset.datum, y0: Number(g.dataset.y0), y1: Number(g.dataset.y1) })) : null;
-  }, aoDatumsBefore)
-  .then((handle) => handle.jsonValue());
-const aoAlong = aoGrids.find((g) => g.y0 === g.y1).id;
 for (const page of [anna, ben]) await page.waitForSelector(`#pv-canvas g.element[data-id="${aoWall}"] .body`);
 pass(`Anna draws a wall (${aoWall}) and two grid lines at the right of the plan`);
 
