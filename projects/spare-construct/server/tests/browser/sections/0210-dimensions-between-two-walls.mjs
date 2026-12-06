@@ -65,7 +65,7 @@ await anna.evaluate(() => {
   };
 });
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 // Each point is clicked on the plan itself, so the click waits until nothing else is over it. For
 // 3.8 s after the floors section turns Anna's crossing boundary back, its notice is over the plan's
 // lower middle with a "Send a report" button that takes clicks. On a fast run the second wall's end
@@ -168,7 +168,7 @@ pass("Anna draws two vertical walls, 4000 mm apart, and both browsers have them"
 
 // The tool: picking a wall by the side nearer the click; the palette lists what is picked.
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Annotate' }).click();
-await anna.locator('#ribbon [data-act="dtool"][data-a="architecture:dim"]').first().click();
+await anna.locator('#ribbon [data-rb-body="ann"] [data-act="dtool"][data-a="architecture:dim"]').click();
 await anna.waitForSelector('#pv-side select[data-key="dim-layout"]');
 check((await anna.locator('#pv-side select[data-key="dim-layout"]').inputValue()) === 'horizontal', 'the dimension tool offers a horizontal dimension to begin with');
 const pickAt = async (page, id, fraction) => {

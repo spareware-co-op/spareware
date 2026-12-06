@@ -1,5 +1,6 @@
 // Connects the Spare Construct demo page to its server. The server sends the demo's own file
-// unchanged, so its ribbon, docks, view tabs and status bar are the real ones; this script runs
+// unchanged, so its docks, view tabs and status bar are the real ones, and the ribbon is drawn by the
+// demo's ribbon with the page's own entries (core/ribbon.js), never the demo's sample ones; this script runs
 // after it and puts live data where the sample was: the plan and 3D views, the project browser,
 // the properties palette, the Types and Project parameters dialogs and the status bar. The page keeps only what is in view; whatever it
 // fetched by hash stays in the browser's cache. Edits go up the socket and are drawn at once, then

@@ -91,7 +91,7 @@ check(slAt !== null, `a press at ${JSON.stringify(slAt)} in Anna's plan reaches 
 
 // The Spot Elevation tool: a click on the floor.
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Annotate' }).click();
-await anna.locator('#ribbon [data-act="dtool"][data-a="architecture:spot-elevation"]').first().click();
+await anna.locator('#ribbon [data-rb-body="ann"] [data-act="dtool"][data-a="architecture:spot-elevation"]').click();
 await anna.waitForFunction(() => S.tool === 'spot-elevation');
 await anna.waitForSelector('#pv-side select[data-key="spot-new-level"]');
 await clickModel(anna, ...slAt);
@@ -210,7 +210,7 @@ pass("Anna's undo puts the floor back, and both pages show the spot's value agai
 
 // The Spot Coordinate tool: north and east from the model's origin, then from the survey point.
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Annotate' }).click();
-await anna.locator('#ribbon [data-act="dtool"][data-a="architecture:spot-coordinate"]').first().click();
+await anna.locator('#ribbon [data-rb-body="ann"] [data-act="dtool"][data-a="architecture:spot-coordinate"]').click();
 await anna.waitForFunction(() => S.tool === 'spot-coordinate');
 await anna.waitForSelector('#pv-side [data-spot-survey-unset]');
 for (const page of [anna, ben]) await page.waitForSelector('#pv-canvas g.element[data-id="F-sl"] .body');

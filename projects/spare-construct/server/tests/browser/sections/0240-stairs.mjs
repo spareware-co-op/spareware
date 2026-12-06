@@ -38,7 +38,7 @@ check(stairTop.shown === `${stairBase + 400} mm`, 'Ben makes a level 400 mm abov
 
 await anna.keyboard.press('Escape');
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:stair"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:stair"]');
 const stairField = (key) => `#pv-side [data-key="stair-${key}"]`;
 await anna.waitForSelector(`${stairField('category')} option[value="main-private"]`, { state: 'attached' });
 await anna.waitForSelector(`${stairField('top')} option[value="${stairTop.id}"]`, { state: 'attached' });

@@ -46,7 +46,7 @@ const angGrid = async (from, to) => {
   const before = await ownGridIds(anna);
   await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
   await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-  await anna.click('#ribbon [data-act="dtool"][data-a="architecture:grid"]');
+  await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:grid"]');
   await anna.waitForSelector('#pv-canvas svg');
   await clickPlan(anna, ...from);
   await anna.waitForFunction(() => document.querySelector('#hint')?.textContent.includes('other end'));
@@ -96,7 +96,7 @@ const newLayered = (before) =>
 const drawWalls = async (page, walls) => {
   await page.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
   await page.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-  await page.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+  await page.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
   const before = await wallsOf(page);
   for (const [n, [x0, y0, x1, y1]] of walls.entries()) {
     await page.waitForSelector('#pv-canvas svg');
@@ -121,7 +121,7 @@ const bothHave = async (before, count) => {
 
 // The tool offers every kind; an angle is two grids and a click inside the angle meant.
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Annotate' }).click();
-await anna.locator('#ribbon [data-act="dtool"][data-a="architecture:dim"]').first().click();
+await anna.locator('#ribbon [data-rb-body="ann"] [data-act="dtool"][data-a="architecture:dim"]').click();
 const kindSelect = '#pv-side select[data-key="dim-layout"]';
 await anna.waitForSelector(kindSelect);
 const kinds = await anna.locator(`${kindSelect} option`).evaluateAll((options) => options.map((o) => o.value));
@@ -193,7 +193,7 @@ await drawWalls(anna, [
 await bothHave(eqWallsBefore, 4);
 const eqWalls = (await anna.evaluate(newLayered, eqWallsBefore)).sort((a, b) => a[1][0] - b[1][0]).map((w) => w[0]);
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Annotate' }).click();
-await anna.locator('#ribbon [data-act="dtool"][data-a="architecture:dim"]').first().click();
+await anna.locator('#ribbon [data-rb-body="ann"] [data-act="dtool"][data-a="architecture:dim"]').click();
 await anna.waitForSelector(kindSelect);
 const eqRun = await makeDimension('horizontal', [[11000, 9100], [11600, 9100], [13500, 9100], [14000, 9100]], [12500, 10000]);
 const runTexts = (page) => page.locator(`#pv-canvas g.dim[data-dim="${eqRun.id}"] text.dimt[data-segment]`).allTextContents();

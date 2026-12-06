@@ -240,17 +240,12 @@ function rectClick(event) {
   sketchChanged();
 }
 
-// In the plan, before the elements' own handlers: the two corners of a rectangle.
-document.addEventListener(
-  'pointerdown',
-  (event) => {
-    if (!RECT_TOOLS.includes(S.tool) || event.button !== 0 || S.screen !== 'plan' || !event.target.closest?.('#pv-canvas svg')) return;
-    event.stopPropagation();
-    if (!canEdit()) say('Open a model in your team’s WIP to add to it.');
-    else rectClick(event);
-  },
-  true,
-);
+/** A press in the plan while the floor opening or the shaft tool is in use (their `press`,
+ *  register.tools): a corner of the rectangle. */
+function rectPress(event) {
+  if (!canEdit()) say('Open a model in your team’s WIP to add to it.');
+  else rectClick(event);
+}
 window.addEventListener('pointermove', (event) => {
   if (!RECT_TOOLS.includes(S.tool) || !RECT.from || !$('#pv-canvas svg')) return;
   const at = toModel(event);
@@ -446,8 +441,8 @@ ACT.stackdelete = () => {
 
 // What this tool plugs into the core with (core/registry.js; note A96-tool-architecture.md).
 register.tools({ id: 'opening', discipline: 'architecture', order: 100, place: (at) => placeOpening(at) });
-register.tools({ id: 'floor-opening', discipline: 'architecture', order: 110 });
-register.tools({ id: 'shaft', discipline: 'architecture', order: 120 });
+register.tools({ id: 'floor-opening', discipline: 'architecture', order: 110, press: rectPress });
+register.tools({ id: 'shaft', discipline: 'architecture', order: 120, press: rectPress });
 register.ribbons({ id: 'opening', order: 60, ribbon: (config) => openingRibbon(config) });
 register.hints({ id: 'opening', order: 100, hint: () => (S.tool === 'opening' || RECT_TOOLS.includes(S.tool) ? openingHint() : undefined) });
 register.palettes({

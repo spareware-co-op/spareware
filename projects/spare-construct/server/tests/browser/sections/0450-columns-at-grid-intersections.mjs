@@ -44,7 +44,7 @@ await colToArchitecture(anna);
 await colToArchitecture(ben);
 const colGridsBefore = await anna.locator(colOwnGrids).count();
 const colDrawGrid = async (from, to) => {
-  await anna.click('#ribbon [data-act="dtool"][data-a="architecture:grid"]');
+  await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:grid"]');
   await colClick(anna, ...from);
   await colClick(anna, ...to);
   await anna.keyboard.press('Escape');
@@ -64,7 +64,7 @@ const colGrids = [];
 for (const line of colLines) colGrids.push(await colGridId(anna, line));
 pass("Anna draws two vertical and two horizontal grid lines with the grid tool, and Ben's browser draws them");
 
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:column"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:column"]');
 const colField = (key) => `#pv-side [data-key="column-${key}"]`;
 await anna.waitForSelector(colField('defaults'));
 check((await asAnna('columns')).types.length === 0, 'the model has no column types yet, and the tool offers to add the default ones');
@@ -163,7 +163,7 @@ await ben.locator(`#browser [data-act="stackscheddelete"][data-a="${colSchedule.
 await anna.waitForFunction((name) => ![...document.querySelectorAll('#browser [data-act="stackschedule"] span')].some((s) => s.textContent === name), 'Column list');
 
 // A column turned 30 degrees at a point, and one that ends below the cut plane.
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:column"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:column"]');
 await anna.locator(colField('mode')).selectOption('point');
 await anna.locator(colField('turn')).fill('30');
 await anna.locator(colField('turn')).press('Enter');

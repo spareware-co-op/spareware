@@ -14,7 +14,7 @@ console.log('\n   Components');
 const cmpKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
 await anna.keyboard.press('Escape');
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:component"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:component"]');
 await anna.waitForSelector('#pv-side select[data-key="component-category"] option', { state: 'attached' });
 const cmpCategories = await anna.locator('#pv-side select[data-key="component-category"] option').allTextContents();
 check(

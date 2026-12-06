@@ -18,7 +18,7 @@ const floorHome = async (page) => {
 await floorHome(anna);
 await floorHome(ben);
 check((await asAnna('floor-types')).types.length === 0, 'the seed has no floor types yet');
-await anna.click('#ribbon [data-act="dtool"][data-a="architecture:floor"]');
+await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:floor"]');
 const floorTypeField = '#pv-side select[data-key="floor-type"]';
 await anna.waitForSelector(`${floorTypeField} option[value="floor-concrete-150-screed-50"]`, { state: 'attached' });
 const floorTypesMade = await asAnna('floor-types');

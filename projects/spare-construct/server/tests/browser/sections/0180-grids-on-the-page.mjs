@@ -50,7 +50,7 @@ const gridName = '#pv-side input[data-key="datum-name"]';
 const drawGrid = async (from, to) => {
   await ben.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
   await ben.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-  await ben.click('#ribbon [data-act="dtool"][data-a="architecture:grid"]');
+  await ben.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:grid"]');
   await clickModel(ben, ...from);
   await clickModel(ben, ...to);
   await ben.keyboard.press('Escape');
