@@ -123,6 +123,7 @@ for (let tries = 0; tries < 40; tries += 1) {
       tool: S.tool,
       screen: S.screen,
       pending: window.spare.pending.length,
+      sentId: window.spare.pending.find((edit) => edit.cmd === 'wall.draw')?.args.element ?? null,
       problem: document.querySelector('[data-problem="wall-draw"]')?.textContent ?? '',
       under: under ? `${under.localName}#${under.id}.${String(under.className?.baseVal ?? under.className)}` : null,
     };
@@ -136,6 +137,25 @@ const wvWall = await until(
   (id) => id !== null,
   "Anna's wall is made",
 ).catch(async (error) => {
+  const sent = wvEnded.sentId;
+  let later = null;
+  for (let tries = 0; tries < 40 && !later?.has; tries += 1) {
+    await anna.waitForTimeout(500);
+    later = await anna.evaluate((id) => ({
+      id,
+      has: window.spare.elements.has(id),
+      kind: window.spare.elements.get(id)?.el?.kind ?? null,
+      level: window.spare.level,
+      planLevel: window.spare.planLevel,
+      openView: window.spare.openView,
+      view: S.view,
+      screen: S.screen,
+      size: window.spare.elements.size,
+      inPlan: Boolean(document.querySelector(`#pv-canvas g.element[data-id="${id}"]`)),
+      in3d: window.spare.three.store.has(id),
+    }), sent);
+  }
+  console.log(`      Anna's wall ${sent} over the next 20 s: ${JSON.stringify(later)}`);
   const said = await anna.evaluate(() => ({
     connected: window.spare.connected,
     head: window.spare.head,
