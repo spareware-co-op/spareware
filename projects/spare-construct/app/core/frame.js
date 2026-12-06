@@ -10,6 +10,7 @@ import { clearProblems, watchHeldControls } from './problems.js';
 import { drawPlan, plan } from './plan.js';
 import { takeOverNavigation } from './nav2d.js';
 import { listenForShortcuts } from './shortcuts.js';
+import { takeOverWindows } from './windows.js';
 import { threeD } from './viewport3d.js';
 
 // --- The demo's frame, with the sample taken out of what's connected ---
@@ -85,6 +86,9 @@ function takeOverTheFrame() {
   // each tab its own place; and the two-letter shortcuts every command registers (register.shortcuts).
   takeOverNavigation();
   listenForShortcuts();
+  // Tile views and Tab views, a press activating a view, Ctrl+Tab (core/windows.js): after the
+  // navigation's take-over, so the views are laid out once each refresh has drawn them.
+  takeOverWindows();
   // The demo's Ctrl+Z and Ctrl+Y, and its command palette, call these.
   ACT.undo = () => ACT.stackundo();
   ACT.redo = () => ACT.stackredo();
