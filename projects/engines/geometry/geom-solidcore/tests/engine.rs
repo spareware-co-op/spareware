@@ -10,7 +10,8 @@ use std::collections::BTreeSet;
 use geom_num::{Exactness, I256};
 use geom_op::engine::{Engine, EngineError, Profile, Section, Volume};
 use geom_solidcore::engine::{
-    BY_BOOL, BY_CUT, BY_LOFT, BY_PRISM, BY_SWEEP, BY_UNION, EngineSolid, SOLIDCORE, SolidcoreEngine,
+    BY_BOOL, BY_CUT, BY_LOFT, BY_POLYHEDRON, BY_PRISM, BY_SWEEP, BY_UNION, EngineSolid, SOLIDCORE,
+    SolidcoreEngine,
 };
 use geom_topo::Body;
 use serde_json::Value;
@@ -110,6 +111,32 @@ fn a_loft_whose_walls_cross_is_a_fault_not_a_solid() {
 #[test]
 fn sections_of_different_counts_are_an_invalid_input() {
     suite::sections_of_different_counts_are_an_invalid_input(engine());
+}
+
+#[test]
+fn a_polyhedron_is_the_solid_its_facets_bound() {
+    suite::a_polyhedron_is_the_solid_its_facets_bound(engine());
+}
+
+#[test]
+fn facets_that_do_not_close_are_an_invalid_input() {
+    suite::facets_that_do_not_close_are_an_invalid_input(engine());
+}
+
+#[test]
+fn facets_that_cross_are_refused() {
+    suite::facets_that_cross_are_refused(engine());
+}
+
+/// A polyhedron is the engine's own rows, each facet one flat face through its own grid corners,
+/// Exact.
+#[test]
+fn a_polyhedron_is_the_engine_s_own_rows() {
+    let mut e = engine();
+    let facets = suite::prism_facets(&[(0, 0), (1000, 0), (0, 1000)], 0, 500);
+    let s = e.polyhedron(&facets).expect("a prism");
+    assert_eq!(s.made_by(), BY_POLYHEDRON);
+    assert_eq!(s.exactness(), Exactness::Exact);
 }
 
 /// What uniting two strips at slivers of 0.5, 1 and 3 mm gives today, recorded as it is (no

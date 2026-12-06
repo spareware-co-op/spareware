@@ -31,7 +31,7 @@ use construct_regen::curtain_plan::{CurtainPlan, PlanSolid};
 use construct_regen::kernel::Kernel;
 use construct_regen::stand_in::Boxes;
 use engine_geometry::value::engine::{
-    Answer, Cut, DisplayMesh, Edition, Engine, EngineError, GridPlane, Profile as Ring,
+    Answer, Cut, DisplayMesh, Edition, Engine, EngineError, Facet, GridPlane, Profile as Ring,
     Section as Loft, Tolerance, Volume,
 };
 use engine_geometry::value::grid::GridStep;
@@ -423,6 +423,10 @@ impl Engine for Sweeps {
 
     fn loft(&mut self, _: &[Loft]) -> Result<Boxed, EngineError> {
         Err(unsupported("loft"))
+    }
+
+    fn polyhedron(&mut self, _: &[Facet]) -> Result<Boxed, EngineError> {
+        Err(unsupported("polyhedron"))
     }
 
     fn unite(&mut self, _: &Boxed, _: &Boxed) -> Result<Boxed, EngineError> {

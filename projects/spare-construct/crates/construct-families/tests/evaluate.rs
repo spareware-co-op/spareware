@@ -24,8 +24,8 @@ use construct_families::{
 };
 use construct_solver::{ConstraintId, SolveError};
 use engine_geometry::value::engine::{
-    Answer, Cut, DisplayMesh, Edition, Engine, EngineError, GridPlane, Profile, Section, Tolerance,
-    Volume,
+    Answer, Cut, DisplayMesh, Edition, Engine, EngineError, Facet, GridPlane, Profile, Section,
+    Tolerance, Volume,
 };
 use engine_geometry::value::grid::GridStep;
 use evaluate_suite::{
@@ -211,6 +211,10 @@ impl Engine for Prisms {
 
     fn loft(&mut self, _: &[Section]) -> Result<Shape, EngineError> {
         Err(unsupported("loft", "anything"))
+    }
+
+    fn polyhedron(&mut self, _: &[Facet]) -> Result<Shape, EngineError> {
+        Err(unsupported("polyhedron", "anything"))
     }
 
     fn unite(&mut self, a: &Shape, b: &Shape) -> Result<Shape, EngineError> {
