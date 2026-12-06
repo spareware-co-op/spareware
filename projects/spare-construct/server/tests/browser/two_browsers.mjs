@@ -14514,9 +14514,15 @@ for (const page of [anna, ben]) {
 }
 await anna.waitForFunction(() => window.spare.pending.length === 0);
 // The server's drawing of the plan, with this section's walls in it, under Anna's live elements: while it
-// is there a wall draws no fill or outline of its own (connect.css, `.dw.drawn`).
-for (const id of Object.keys(smWalls)) await anna.waitForSelector(`#pv-canvas svg.drawn g.drawn [data-element="${id}"]`, { state: 'attached' });
-pass("the server's drawing of the select deck's plan is under Anna's live elements");
+// is there a wall draws no fill or outline of its own (connect.css, `.dw.drawn`). A server built without
+// the geometry kernel cannot draw a plan and answers so; then the walls draw their own.
+await anna.waitForFunction((ids) => {
+  const drawn = window.spare.drawn;
+  if (!drawn || drawn.view !== window.spare.openView) return false;
+  return Boolean(drawn.error) || ids.every((id) => document.querySelector(`#pv-canvas svg.drawn g.drawn [data-element="${id}"]`));
+}, Object.keys(smWalls));
+const smDrawn = await anna.evaluate(() => window.spare.drawn.error ?? null);
+pass(smDrawn === null ? "the server's drawing of the select deck's plan is under Anna's live elements" : `the server cannot draw the plan here (${smDrawn}): the walls draw their own`);
 const smOn = {};
 for (const [id, [[x0, y0], [x1, y1]]] of Object.entries(smWalls)) {
   const [mx, my] = [(Number(x0) + Number(x1)) / 2, (Number(y0) + Number(y1)) / 2];

@@ -40,6 +40,11 @@ const MOST_POINTS = 4000;
 const GEOMETRY = 'path,line,polyline,polygon,rect,circle,ellipse';
 /** What is drawn round a mark but is not it: the halo of the one chosen, a claim, a grip, a band to press. */
 const AROUND = '.halo,.claim,.datum-end,.datum-hit';
+/**
+ * The parts of a mark that the server's drawing of the open view shows in their place while it is under
+ * the plan: they are made transparent then (connect.css, `.dw.drawn`), and a box reads them as drawn.
+ */
+const SHOWN_UNDER = '.dw.drawn .part, .dw.drawn .layered';
 
 C.selection = [];
 /** The kind of each chosen thing, in words, as it was when chosen. */
@@ -130,7 +135,8 @@ function partsOf(node) {
   return [...node.querySelectorAll(GEOMETRY)].filter((part) => {
     if (part.matches(AROUND) || part.closest('text')) return false;
     const style = getComputedStyle(part);
-    return style.display !== 'none' && style.visibility !== 'hidden' && (paints(style.fill) || paints(style.stroke));
+    if (style.display === 'none' || style.visibility === 'hidden') return false;
+    return part.matches(SHOWN_UNDER) || paints(style.fill) || paints(style.stroke);
   });
 }
 
