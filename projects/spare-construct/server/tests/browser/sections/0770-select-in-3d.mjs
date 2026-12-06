@@ -10,7 +10,7 @@ console.log('\n   Select in 3D');
 // and a click takes the first away, and a click on nothing lets go. A box drawn left to right round
 // two walls (a window) chooses both; a window over half a wall chooses nothing, and the same box drawn
 // right to left (a crossing) chooses it; a crossing in an empty corner of the slanted wall's boxes
-// chooses nothing, and one on the wall chooses it; with Ctrl a box adds, with Shift it takes away.
+// chooses nothing, and a small one on a wall chooses it; with Ctrl a box adds, with Shift it takes away.
 // Over the chain's middle wall Tab offers the chain, named in the status bar, and a click chooses all
 // three; Esc lets go. Two walls chosen in 3D are marked in her plan too, and Delete in the 3D view
 // deletes both in one entry; one undo brings them back. The wall over the deck chosen in 3D shows its
@@ -334,8 +334,10 @@ const s3Touching = (found, area, own) => s3Mine.filter((id) => !own.includes(id)
 //   her, and a window 6 pixels round their triangles that holds no other wall of hers wholly;
 // - `halfOf`, `half`: a wall of the deck (not the slanted one) and a box over one half of it (left,
 //   right, top or bottom), 6 pixels past it on its other sides, that no other wall's triangles reach;
-// - `onSd`, `onOther`: small boxes round points on the slanted wall and on another of the deck's
-//   walls where a ray meets that wall first and no other wall's triangles come within 7 pixels;
+// - `first`, `other`, `onFirst`, `onOther`: two of the deck's walls (the slanted one first if it has
+//   such a point) and small boxes round points on them where a ray meets that wall first and no
+//   other wall's triangles come within 7 pixels (a crossing takes hidden triangles too, and from
+//   below the wall over the deck can lie over the slanted wall's whole clear stretch);
 // - `corner`: a small box in a corner of the slanted wall's boxes (which cover more of the screen
 //   than the wall) that no other wall's triangles reach and where no ray meets anything, 4 pixels round
 //   included.
@@ -379,9 +381,9 @@ const s3PlanIn = async (found) => {
     }
   }
   if (!corner) return { why: "no empty corner of the slanted wall's boxes in the clear part" };
-  const other = s3Deck.find((id) => id !== 'W-sd' && found[id].alone);
-  if (!found['W-sd'].alone || !other) return { why: 'no point on the slanted wall and another wall clear of the other walls' };
-  return { ...pair, ...half, corner, other, onSd: s3Square(found['W-sd'].alone, 3), onOther: s3Square(found[other].alone, 3) };
+  const [first, other] = ['W-sd', ...s3Deck.filter((id) => id !== 'W-sd')].filter((id) => found[id].alone);
+  if (!other) return { why: 'no two walls with a point clear of the other walls' };
+  return { ...pair, ...half, corner, first, other, onFirst: s3Square(found[first].alone, 3), onOther: s3Square(found[other].alone, 3) };
 };
 const s3Rects = (found) => `their triangles: ${s3Mine.map((id) => `${id} ${['left', 'right', 'top', 'bottom'].map((k) => Math.round(found[id].drawn[k])).join('/')}${found[id].drawn.front ? '' : ' partly behind'}`).join(', ')}; clear part ${['left', 'right', 'top', 'bottom'].map((k) => Math.round(s3Parts.clear[k])).join('/')}`;
 let s3View = null;
@@ -473,16 +475,16 @@ const s3Corner = s3Plan.corner;
 check(s3Corner !== null, `an empty corner of the slanted wall's boxes (${JSON.stringify(s3Corner)}, in ${JSON.stringify(s3Sd)})`);
 await s3Box(s3Corner, true);
 await smWaitChosen(anna, [], "a crossing in the empty corner of the slanted wall's boxes chooses nothing: what is drawn counts, not its boxes");
-const { onSd: s3OnSd, onOther: s3OnOther, other: s3Other } = s3Plan;
+const { onFirst: s3OnFirst, onOther: s3OnOther, first: s3First, other: s3Other } = s3Plan;
 check(
-  s3View.found['W-sd'].alone !== null && s3View.found[s3Other].alone !== null,
-  `small boxes on the slanted wall and on ${s3Other} that no other wall's triangles reach (${JSON.stringify(s3OnSd)}, ${JSON.stringify(s3OnOther)})`,
+  s3View.found[s3First].alone !== null && s3View.found[s3Other].alone !== null,
+  `small boxes on ${s3First} and on ${s3Other} that no other wall's triangles reach (${JSON.stringify(s3OnFirst)}, ${JSON.stringify(s3OnOther)})`,
 );
-await s3Box(s3OnSd, true);
-await smWaitChosen(anna, ['W-sd'], 'a crossing on the slanted wall chooses it');
+await s3Box(s3OnFirst, true);
+await smWaitChosen(anna, [s3First], `a small crossing on ${s3First} chooses it`);
 await s3Box(s3OnOther, true, 'Control');
-await smWaitChosen(anna, [s3Other, 'W-sd'], 'with Ctrl a box adds to what is chosen');
-await s3Box(s3OnSd, true, 'Shift');
+await smWaitChosen(anna, [s3Other, s3First], 'with Ctrl a box adds to what is chosen');
+await s3Box(s3OnFirst, true, 'Shift');
 await smWaitChosen(anna, [s3Other], 'with Shift a box takes away');
 
 // Tab over the chain's middle wall offers the chain; a click chooses it; Esc lets go.
