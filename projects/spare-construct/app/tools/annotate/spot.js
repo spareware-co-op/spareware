@@ -96,7 +96,7 @@ function angleText(stored) {
  */
 function spotsChanged(entry) {
   if (!spotKey() || /^element[.](claim|release)$/.test(entry.cmd)) return;
-  if (!/^(spot|view)[.]|^edit[.](undo|redo)$/.test(entry.cmd) && SP.listing && !SP.listing.spots.length) return;
+  if (!/^(spot|view)[.]|^edit[.](undo|redo)$|^modify[.]delete$/.test(entry.cmd) && SP.listing && !SP.listing.spots.length) return;
   clearTimeout(SP.timer);
   SP.timer = setTimeout(loadSpots, 120);
 }
@@ -451,6 +451,7 @@ register.ribbons({ id: 'spots', order: 1031, ribbon: (config) => spotRibbon(conf
 register.hints({ id: 'spots', order: 4, hint: () => spotHint() });
 register.palettes({ id: 'spots', order: 4, palette: () => spotPalette() });
 register.layers({ id: 'spots', order: 43, over: (scale) => spotsSvg(scale) });
+register.picks({ id: 'spots', order: 43, pick: 'g.spot-mark', key: 'spot', kind: 'spot' });
 register.logs({ id: 'spots', order: 55, entry: (entry) => spotsChanged(entry) });
 register.models({ id: 'spots', order: 85, forget: () => forgetSpots() });
 

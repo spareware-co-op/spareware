@@ -13,6 +13,7 @@ import { edit } from './channel.js';
 import { STEPS_PER_MM, storedPlacement, typedMm } from './placement.js';
 import { snapped } from './snaps.js';
 import { parametersTable, paramsFor, typeCell } from './parameters.js';
+import { markChosen } from './selection.js';
 
 // --- The plan viewport ---
 
@@ -224,6 +225,7 @@ function drawPlanNow() {
   shapes += late.lineSketch();
   const underDrawing = C.drawn?.svg && C.drawn.view === C.openView ? ' drawn' : '';
   canvas.innerHTML = `${entries('layers').map((layer) => (layer.note ? layer.note() : '')).join('')}<svg class="dw pan${underDrawing}${S.tool !== 'select' ? ' press' : ''}" viewBox="${viewBox(S.view)}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="${esc(view?.name || '')}"><rect class="paper" x="-20000" y="-20000" width="80000" height="80000"/>${shapes}</svg>`;
+  markChosen(canvas, replaced); // more than one chosen: each marked (core/selection.js)
   for (const entry of C.arriving.splice(0)) {
     const now = Date.now();
     C.latencies.push(now - entry.author_ms);

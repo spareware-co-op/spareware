@@ -52,6 +52,10 @@ const KINDS = {
   // as the pointer moves before a click (`{ from, before, first }` in model millimetres, as
   // `snapped` takes them; the first answer, else none).
   snapItems: { req: { id: 's' }, opt: { order: 'n', items: 'f', more: 'f', from: 'f' } },
+  // A kind of mark the plan draws that can be chosen with others (core/selection.js): the selector
+  // of one mark (`pick`, such as `g.datum.own`), the data attribute holding its ID (`key`, such as
+  // `datum` for `data-datum`), and its kind in words when the mark does not say (`kind`).
+  picks: { req: { id: 's', pick: 's', key: 's' }, opt: { order: 'n', kind: 's' } },
   // How the plan stacks the elements: the first answer for an element, else walls over the rest.
   drawOrders: { req: { id: 's', drawOrder: 'f' }, opt: { order: 'n' } },
   // The plan's layers: `before` runs before anything is drawn; `under(scale)` is drawn under the
