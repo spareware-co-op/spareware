@@ -396,19 +396,36 @@ const nvCorners = [
 // The zoom that shows the box between two corners on screen whole and as large as the drawing lets it
 // (the zoom now times the lesser of the drawing's width over the box's and its height over the box's),
 // and the box's middle, in the model's mm.
+// How near the plan is shown, in screen pixels a millimetre: its zoom over its fit box, as the drawing
+// is fitted into the pane (meet). A new fit box (the kernel engine's drawing coming) keeps this and
+// changes the zoom (refit), so ZR's result is judged by it, not by the zoom.
+const nvMag = () =>
+  anna.evaluate((sel) => {
+    const [, , fw, fh] = VB[S.view];
+    const drawing = document.querySelector(sel).getBoundingClientRect();
+    const zoom = S.zoom || 1;
+    return Math.min(drawing.width / (fw / zoom), drawing.height / (fh / zoom));
+  }, nvSvg);
+// As close as the zoom was judged before (1e-6 at about 5 times, the zooms these boxes give).
+const nvNear = (a, b) => Math.abs(a / b - 1) < 2e-7;
+// ZR to the box between two screen points: how near the plan will be, and the model point at its middle.
 const nvRegionOf = async ([first, second]) => {
   const [a, b] = [await nvUnder(anna, first), await nvUnder(anna, second)];
   const now = await anna.evaluate((sel) => {
     const drawing = document.querySelector(sel).getBoundingClientRect();
     return { zoom: S.zoom, width: drawing.width, height: drawing.height };
   }, nvSvg);
-  const wanted = now.zoom * Math.min(now.width / Math.abs(second[0] - first[0]), now.height / Math.abs(second[1] - first[1]));
-  return { zoom: Math.min(100, Math.max(0.25, wanted)), middle: [(a.x + b.x) / 2, (a.y + b.y) / 2] };
+  const mag = await nvMag();
+  const wanted = Math.min(now.width / Math.abs(second[0] - first[0]), now.height / Math.abs(second[1] - first[1]));
+  const zoom = Math.min(100, Math.max(0.25, now.zoom * wanted));
+  return { mag: (mag * zoom) / now.zoom, middle: [(a.x + b.x) / 2, (a.y + b.y) / 2] };
 };
-// Whether the plan shows a region: its zoom, and its viewBox's middle at the region's.
+// Waits until the plan is shown as near as `region` says.
+const nvZoomedToRegion = (region) => until(nvMag, (mag) => nvNear(mag, region.mag), `the plan is zoomed to the box (${region.mag} px a mm)`);
+// Whether the plan shows a region: how near, and its viewBox's middle at the region's.
 const nvShowsRegion = async (region) => {
   const [x, y, w, h] = await nvBox(anna);
-  return (await anna.evaluate((z) => Math.abs(S.zoom - z) < 1e-6, region.zoom)) && Math.abs(x + w / 2 - region.middle[0]) <= 0.15 && Math.abs(y + h / 2 - region.middle[1]) <= 0.15;
+  return nvNear(await nvMag(), region.mag) && Math.abs(x + w / 2 - region.middle[0]) <= 0.15 && Math.abs(y + h / 2 - region.middle[1]) <= 0.15;
 };
 const nvDragged = await nvRegionOf(nvCorners);
 const nvDoorBefore = await position(anna, 'D-101');
@@ -420,8 +437,8 @@ for (let i = 1; i <= 8; i += 1) {
 check((await anna.locator('.nav2d-box').count()) === 1, 'the box is drawn as it is dragged');
 await shot(anna, 'anna-nav-zoom-region-box');
 await anna.mouse.up();
-await anna.waitForFunction((z) => Math.abs(S.zoom - z) < 1e-6, nvDragged.zoom);
-check(await nvShowsRegion(nvDragged), `the plan is zoomed to the box dragged, whole and at its middle (${Math.round(nvDragged.zoom * 100)}%)`);
+await nvZoomedToRegion(nvDragged);
+check(await nvShowsRegion(nvDragged), `the plan is zoomed to the box dragged, whole and at its middle (${Math.round(nvDragged.mag * 1000) / 1000} px a mm)`);
 const nvAfterRegion = await anna.evaluate(() => ({ sel: S.sel, pending: window.spare.pending.length, tool: S.tool }));
 check(
   nvAfterRegion.sel === null && nvAfterRegion.pending === 0 && JSON.stringify(await position(anna, 'D-101')) === JSON.stringify(nvDoorBefore),
@@ -444,7 +461,7 @@ await nvType('zz');
 await anna.waitForFunction(() => document.querySelector('#hint')?.textContent.startsWith('Zoom in region'));
 await anna.mouse.click(...nvClicked[0]);
 await anna.mouse.click(...nvClicked[1]);
-await anna.waitForFunction((z) => Math.abs(S.zoom - z) < 1e-6, nvClickedRegion.zoom);
+await nvZoomedToRegion(nvClickedRegion);
 check(
   (await nvShowsRegion(nvClickedRegion)) && (await anna.evaluate(() => S.sel === null && window.spare.pending.length === 0)),
   'ZZ with two corners clicked zooms the plan to the box between them, picking nothing, as ZR does',
@@ -629,7 +646,7 @@ for (let i = 1; i <= 8; i += 1) {
   );
 }
 await anna.mouse.up();
-await anna.waitForFunction((z) => Math.abs(S.zoom - z) < 1e-6, nvSketchRegion.zoom);
+await nvZoomedToRegion(nvSketchRegion);
 check(
   (await nvShowsRegion(nvSketchRegion)) &&
     (await anna.locator('#pv-canvas .floor-sketch').count()) === 0 &&
@@ -651,7 +668,7 @@ await nvType('zr');
 await anna.waitForFunction(() => document.querySelector('#hint')?.textContent.startsWith('Zoom in region'));
 await anna.mouse.click(...nvOnMark);
 await anna.mouse.click(nvOnMark[0] + 90, nvOnMark[1] + 60);
-await anna.waitForFunction((z) => Math.abs(S.zoom - z) < 1e-6, nvMarkRegion.zoom);
+await nvZoomedToRegion(nvMarkRegion);
 check(
   (await nvShowsRegion(nvMarkRegion)) && (await anna.evaluate((v) => S.sel === null && S.view === v, 'l1')),
   "ZR's first corner clicked on a section mark picks no mark: the plan is zoomed to the box, nothing selected",
