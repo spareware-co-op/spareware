@@ -380,11 +380,7 @@ fn a_layered_walls_drawing_solids_have_a_doors_opening_cut_from_each_layer() {
     let hosted = [Hosted {
         key: "D-1",
         recipe: &door,
-        at: Placement {
-            x: 1000,
-            y: -150,
-            z: 0,
-        },
+        at: Placement::from_mm(1000, -150, 0),
     }];
     let cut = k.layers_hosting(&wall, &hosted).unwrap();
     let asked = tools.lock().unwrap().clone();
@@ -1382,11 +1378,7 @@ fn walls_along_the_axes_host_byte_for_byte_as_before() {
         kind: "door".to_owned(),
         name: key.to_owned(),
         level: 0,
-        placement: Placement {
-            x: 1000,
-            y: 2000,
-            z: 0,
-        },
+        placement: Placement::from_mm(1000, 2000, 0),
         recipe: recipe.clone(),
         props: BTreeMap::new(),
         references: Vec::new(),
@@ -1607,7 +1599,7 @@ fn a_door_spanning_a_stacked_walls_parts_is_cut_from_each_part_it_reaches() {
     let placed = |key, recipe, x, z| HostedAt {
         key,
         recipe,
-        at: Placement { x, y: -200, z },
+        at: Placement::from_mm(x, -200, z),
     };
     let opened = kernel::openings(
         &edition,
@@ -1702,7 +1694,7 @@ fn an_opening_is_cut_from_the_parts_of_a_stacked_wall_that_hold_it() {
     let placed = |key, recipe, [x, y, z]: [i64; 3]| HostedAt {
         key,
         recipe,
-        at: Placement { x, y, z },
+        at: Placement::from_mm(x, y, z),
     };
     let both = [
         placed("D-1", &door, [2500, -200, 300]),
@@ -1833,7 +1825,7 @@ fn a_door_seated_in_a_stacked_walls_base_cuts_the_part_over_it_wherever_it_stand
         let placed = [HostedAt {
             key: "D-1",
             recipe: door,
-            at: Placement { x, y, z },
+            at: Placement::from_mm(x, y, z),
         }];
         kernel::fits(&edition, &wall, &placed).unwrap();
         let opened = kernel::openings(&edition, &wall, &placed, &*families).unwrap();
@@ -1976,7 +1968,7 @@ fn openings_apart_in_plan_in_a_stacked_wall_may_stand_at_one_height() {
     let placed = |key, recipe, [x, y, z]: [i64; 3]| HostedAt {
         key,
         recipe,
-        at: Placement { x, y, z },
+        at: Placement::from_mm(x, y, z),
     };
     let both = [
         placed("D-1", &door, [1000, -200, 300]),

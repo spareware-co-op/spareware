@@ -17,7 +17,7 @@ The kit's `p:<project>/record/<hash>` holds an element, named by the SHA-256 of 
 | `id`, `document` | Its permanent ID, and the document it belongs to |
 | `kind`, `name`, `props` | What it is |
 | `level` | An integer, read for ever as the level it names (below, "Levels"); every record written from this version writes `0`, and an element's level is its tie in `props` |
-| `placement` | `{x,y,z}` in whole millimetres, each exactly 6,400 of the geometry kernel's grid steps, the unit every other Construct length is stored in ([note CON-A2-F3-P1](../../notes/CON-A2-F3-P1-stored-units.md)). Outside the recipe, so a move rebuilds nothing and every door of one type shares one body |
+| `placement` | Where its shape sits, exactly, in the geometry kernel's grid steps (6,400 to the millimetre), the unit every other Construct length is stored in ([note CON-A2-F3-P1](../../notes/CON-A2-F3-P1-stored-units.md)), written one of two ways ([reader](src/placement.rs), piece A149): `{"x","y","z"}` in whole millimetres when every part is on them (every placement written before grid steps, and the same bytes, so the same hash, for one on them since), or `{"q0":[x,y,z]}` in grid steps when a part is off them (a snapped point on an angled line). Both are read for ever; a placement of both spellings, or of neither whole, is refused. Outside the recipe, so a move rebuilds nothing and every door of one type shares one body |
 | `recipe` | How to build it |
 | `references` | What it is hosted on or built against |
 

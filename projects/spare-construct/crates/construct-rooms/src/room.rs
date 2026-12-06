@@ -152,7 +152,7 @@ pub fn room_record(
         kind: ROOM_KIND.to_owned(),
         name: name.to_owned(),
         level: 0,
-        placement: Placement { x: 0, y: 0, z: 0 },
+        placement: Placement::ORIGIN,
         recipe,
         props,
         references: Vec::new(),

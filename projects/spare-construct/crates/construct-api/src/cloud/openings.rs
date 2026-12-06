@@ -857,35 +857,29 @@ async fn shaft_cut<R: Reader>(
             Ok(Err(refused.to_string()))
         }
         Reach::Through => {
-            let by = (
-                Length::checked_from_mm(record.placement.x.saturating_sub(floor.placement.x)),
-                Length::checked_from_mm(record.placement.y.saturating_sub(floor.placement.y)),
-            );
-            let (Some(dx), Some(dy)) = by else {
+            let Some(placement) = record.placement.less(floor.placement) else {
+                return Ok(Ok(None));
+            };
+            let placement = placement.with_z(0);
+            let (Some(dx), Some(dy)) = (placement.x(), placement.y()) else {
                 return Ok(Ok(None));
             };
             let guest = Guest {
                 key: id.to_owned(),
                 recipe: own,
-                placement: Placement {
-                    x: record.placement.x.saturating_sub(floor.placement.x),
-                    y: record.placement.y.saturating_sub(floor.placement.y),
-                    z: 0,
-                },
+                placement,
             };
-            Ok(
-                match shaft.outline.steps_moved(&named, [dx.steps(), dy.steps()]) {
-                    Ok(corners) => Ok(Some((
-                        Cutter {
-                            element: named,
-                            corners,
-                        },
-                        guest,
-                    ))),
-                    Err(e) if mine => Err(e.to_string()),
-                    Err(_) => Ok(None),
-                },
-            )
+            Ok(match shaft.outline.steps_moved(&named, [dx, dy]) {
+                Ok(corners) => Ok(Some((
+                    Cutter {
+                        element: named,
+                        corners,
+                    },
+                    guest,
+                ))),
+                Err(e) if mine => Err(e.to_string()),
+                Err(_) => Ok(None),
+            })
         }
     }
 }

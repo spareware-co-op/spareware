@@ -84,7 +84,7 @@ impl Geometry for Cutter {
         let mut built = Boxes.build(host)?;
         let cuts: Vec<Value> = hosted
             .iter()
-            .map(|h| json!({ "key": h.key, "at": [h.at.x, h.at.y, h.at.z] }))
+            .map(|h| json!({ "key": h.key, "at": h.at.whole_mm() }))
             .collect();
         built.body = serde_json::to_vec(&json!({ "cut": cuts })).unwrap();
         Ok(built)
@@ -629,7 +629,11 @@ async fn a_door_alone_slides_along_its_wall() {
     assert_eq!(along(&door), 2000 * MM);
     let after = cuts_of(&stack, "W-1").await;
     assert_eq!(after["F-1"][0], before["F-1"][0] + 500);
-    assert_eq!(door.placement.x, after["F-1"][0], "seated where it fits");
+    assert_eq!(
+        door.placement.whole_mm().unwrap()[0],
+        after["F-1"][0],
+        "seated where it fits"
+    );
 
     let refused = stack
         .edit(

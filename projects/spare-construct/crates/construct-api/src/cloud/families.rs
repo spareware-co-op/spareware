@@ -66,7 +66,7 @@ use construct_families::{ContentId, Hosting as FamilyHosting, Key, Recipe as Fam
 use construct_levels::Tie;
 use construct_model::element::{Element, Placement};
 use construct_model::geometry::Recipe;
-use construct_params::{Definition, Holder, Kind, Units, Value};
+use construct_params::{Definition, Holder, Kind, Length, Units, Value};
 use construct_regen::families::{self, Heading, Instance, Library};
 use construct_regen::hosting::{self as placing, Hosting};
 use construct_regen::parameters::At;
@@ -166,7 +166,7 @@ struct Args {
     along: Option<String>,
     up: Option<String>,
     values: Option<BTreeMap<String, Option<String>>>,
-    /// A standing family's point, each a length in whole millimetres.
+    /// A standing family's point, each a length, exact to a grid step.
     x: Option<String>,
     y: Option<String>,
     /// A standing family's turn, an angle.
@@ -583,12 +583,10 @@ async fn write_new<T: Txn>(
     }))
 }
 
-/// A typed point's one coordinate in whole millimetres, as a placement holds it.
-fn whole_mm(what: &str, typed: &str) -> Result<i64, String> {
-    let at = length(what, typed)?;
-    at.whole_mm().ok_or_else(|| {
-        format!("{what}, {at}, is not a whole number of millimetres, as every placement is.")
-    })
+/// A typed point's one coordinate in grid steps, exactly, as a placement holds it: a snapped
+/// point is placed where it was found (`length:q0:<steps>`, or `12.5 mm`).
+fn on_grid(what: &str, typed: &str) -> Result<i64, String> {
+    length(what, typed).map(Length::steps)
 }
 
 /// A typed angle, with the metric display settings, as a heading. Interim: only whole quarter
@@ -649,7 +647,7 @@ async fn stand<T: Txn>(
             "{name} needs the point it stands at: x and y."
         )));
     };
-    let (x, y) = match (whole_mm("The point's x", x), whole_mm("The point's y", y)) {
+    let (x, y) = match (on_grid("The point's x", x), on_grid("The point's y", y)) {
         (Ok(x), Ok(y)) => (x, y),
         (Err(why), _) | (_, Err(why)) => return Ok(Err(why)),
     };
@@ -682,7 +680,7 @@ async fn stand<T: Txn>(
         kind: kind_of(prepared.category).to_owned(),
         name: args.name.clone().unwrap_or_else(|| prepared.id.to_string()),
         level: 0,
-        placement: Placement { x, y, z: 0 },
+        placement: Placement::from_steps(x, y, 0),
         recipe: prepared.placed,
         props,
         references: Vec::new(),
@@ -717,14 +715,14 @@ async fn stand_to<T: Txn>(
     }
     let mut after = before.clone();
     if let Some(typed) = &args.x {
-        match whole_mm("The point's x", typed) {
-            Ok(mm) => after.placement.x = mm,
+        match on_grid("The point's x", typed) {
+            Ok(x) => after.placement = after.placement.with_x(x),
             Err(why) => return Ok(Err(why)),
         }
     }
     if let Some(typed) = &args.y {
-        match whole_mm("The point's y", typed) {
-            Ok(mm) => after.placement.y = mm,
+        match on_grid("The point's y", typed) {
+            Ok(y) => after.placement = after.placement.with_y(y),
             Err(why) => return Ok(Err(why)),
         }
     }

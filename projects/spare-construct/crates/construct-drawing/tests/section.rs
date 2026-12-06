@@ -505,7 +505,7 @@ fn element<'a>(
         id: id(name),
         category,
         material: material.map(|m| MaterialId::parse(m).unwrap()),
-        placement: Placement { x: 0, y: 0, z: 0 },
+        placement: Placement::ORIGIN,
         shape,
     }
 }

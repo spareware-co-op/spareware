@@ -545,7 +545,7 @@ async fn old_records_stand_on_the_levels_their_integers_imply() {
         kind: "wall".to_owned(),
         name: "Old wall".to_owned(),
         level: 2,
-        placement: Placement { x: 0, y: 0, z: 0 },
+        placement: Placement::ORIGIN,
         recipe: serde_json::from_value(recipe("wall.straight", args)).unwrap(),
         props: BTreeMap::new(),
         references: Vec::new(),

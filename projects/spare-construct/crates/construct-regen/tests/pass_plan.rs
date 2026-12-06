@@ -194,7 +194,7 @@ fn record(id: &str) -> Element {
         kind: "wall".to_owned(),
         name: id.to_owned(),
         level: 0,
-        placement: Placement { x: 0, y: 0, z: 0 },
+        placement: Placement::ORIGIN,
         recipe: Recipe::construct("wall.layered", BTreeMap::new()),
         props: BTreeMap::new(),
         references: Vec::new(),

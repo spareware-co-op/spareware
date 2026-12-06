@@ -214,7 +214,7 @@ fn reading_refuses_what_writing_would_not_give() {
     assert!(refused(&on_a_level).contains("no level"));
 
     let mut placed = grid_record();
-    placed.placement = Placement { x: 1, y: 0, z: 0 };
+    placed.placement = Placement::from_mm(1, 0, 0);
     assert!(refused(&placed).contains("no level"));
 
     let mut no_category = grid_record();

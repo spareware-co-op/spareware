@@ -10,16 +10,7 @@ use kit_core::Id;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// Where an element's shape sits, in whole millimetres, within its level.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Placement {
-    /// Along the model's x axis.
-    pub x: i64,
-    /// Along the model's y axis.
-    pub y: i64,
-    /// Up, from the level.
-    pub z: i64,
-}
+pub use crate::placement::Placement;
 
 /// The current version of another document (20.1): its permanent ID, and the version a reference
 /// was made against.

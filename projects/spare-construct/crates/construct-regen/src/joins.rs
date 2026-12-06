@@ -72,10 +72,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 /// A placement's plan corner in steps.
 fn placed_at(placement: &Placement) -> Option<[i64; 2]> {
-    Some([
-        Length::checked_from_mm(placement.x)?.steps(),
-        Length::checked_from_mm(placement.y)?.steps(),
-    ])
+    Some([placement.x()?, placement.y()?])
 }
 
 /// `point` of an element's frame in the model's plan.
@@ -124,7 +121,7 @@ fn plan_wall_at(
     }
     let base = elevation
         .unwrap_or(Length::from_mm(0))
-        .checked_add(Length::checked_from_mm(placement.z)?)?;
+        .checked_add(Length::from_steps(placement.z()?))?;
     // A wall that wraps nothing has no core to read: every layer stands in for it, and nothing
     // turns.
     let (core, wrap_ends) = match &wall.wrap {
@@ -157,7 +154,7 @@ fn of_wall(
     if crate::arc::is_arc(recipe) {
         let base = elevation
             .unwrap_or(Length::from_mm(0))
-            .checked_add(Length::checked_from_mm(placement.z)?)?;
+            .checked_add(Length::from_steps(placement.z()?))?;
         return Curved::of(id, placed_at(placement)?, recipe, base).map(Of::Curved);
     }
     plan_wall_at(id, placement, recipe, elevation).map(Of::Straight)
@@ -535,7 +532,7 @@ pub async fn recipe_among<R: Reader>(
 /// as a layered wall is returned as it is.
 #[must_use]
 pub fn among(walls: &[(&str, &Recipe)]) -> Vec<Recipe> {
-    let origin = Placement { x: 0, y: 0, z: 0 };
+    let origin = Placement::ORIGIN;
     let level: Vec<OnLevel<'_>> = walls
         .iter()
         .map(|&(id, recipe)| OnLevel {

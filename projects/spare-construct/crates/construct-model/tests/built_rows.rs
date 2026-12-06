@@ -81,13 +81,6 @@ fn a_row_from_before_the_seat_was_kept_reads_without_one_and_writes_the_same_byt
 fn a_row_with_its_seat_reads_it_back_and_writes_it_after_the_elevation() {
     let new = seated_row(r#""placement":{"x":1200,"y":-50,"z":0},"#);
     let built: BuiltElement = serde_json::from_str(&new).unwrap();
-    assert_eq!(
-        built.placement,
-        Some(Placement {
-            x: 1200,
-            y: -50,
-            z: 0
-        })
-    );
+    assert_eq!(built.placement, Some(Placement::from_mm(1200, -50, 0)));
     assert_eq!(serde_json::to_string(&built).unwrap(), new);
 }

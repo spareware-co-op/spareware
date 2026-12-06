@@ -347,7 +347,7 @@ mod tests {
             kind: "block".to_owned(),
             name: id.to_owned(),
             level: 0,
-            placement: Placement { x: 0, y: 0, z: 0 },
+            placement: Placement::ORIGIN,
             recipe: Recipe {
                 owner: "construct".to_owned(),
                 schema: 1,

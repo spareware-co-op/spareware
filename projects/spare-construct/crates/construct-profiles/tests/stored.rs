@@ -173,7 +173,7 @@ fn a_profile_record_is_written_and_read_strictly() {
         read_record(&e)
     };
     assert!(changed(&|e| e.level = 1).is_err());
-    assert!(changed(&|e| e.placement.x = 1).is_err());
+    assert!(changed(&|e| e.placement = e.placement.with_x(6_400)).is_err());
     assert!(changed(&|e| e.kind = "family.recipe".to_owned()).is_err());
     assert!(
         changed(&|e| {

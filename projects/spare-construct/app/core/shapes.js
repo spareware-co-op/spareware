@@ -7,6 +7,7 @@ import { showPackage } from './open.js';
 import { letGo, send, watchSince } from './channel.js';
 import { hasShape, refreshSide } from './parameters.js';
 import { drawPlan, queueDraw } from './plan.js';
+import { placementMm, readElement, storedPlacement } from './placement.js';
 
 // --- Shapes ---
 
@@ -129,7 +130,7 @@ async function fillOf(model, record) {
 
 /** Notes where the server seats an embedded curtain wall: its filled answer says. */
 function seatNote(id, fill) {
-  if (fill?.placement) late.SEATED.set(id, fill.placement);
+  if (fill?.placement) late.SEATED.set(id, placementMm(fill.placement));
   else late.SEATED.delete(id);
 }
 
@@ -264,7 +265,7 @@ function guestsOf(host, into, fill, builder = C.builder) {
     }
     const face = (piece.el.references || []).find((ref) => ref.kind === 'face' && !ref.doc);
     const at = placedOn(piece.el, face, drawn, builder);
-    const placement = { x: at.x - host.placement.x, y: at.y - host.placement.y, z: at.z - host.placement.z };
+    const placement = storedPlacement({ x: at.x - host.placement.x, y: at.y - host.placement.y, z: at.z - host.placement.z });
     // An element is handed to the builder as its wall seats it, as the server hands it: a placed
     // family turned to stand in its wall, anything in a wall at an angle with its seat.
     const seat = late.seatOfPiece(piece, drawn, builder);
@@ -408,7 +409,8 @@ function seatAtAngle(builder, el, role, host, along, up) {
   const seat = builder.seats.get(text).seat;
   if (!seat) return null;
   const base = host.el.placement;
-  return { at: { x: base.x + seat.placement.x, y: base.y + seat.placement.y, z: base.z + seat.placement.z }, recipe: seat.recipe };
+  const seated = placementMm(seat.placement);
+  return { at: { x: base.x + seated.x, y: base.y + seated.y, z: base.z + seated.z }, recipe: seat.recipe };
 }
 
 /**
@@ -675,7 +677,7 @@ async function loadPiece(model, id, hash, seq, into, mine = false) {
   // placed family turned to stand in it, anything in a wall at an angle with its seat.
   const unseated = into === C.elements && (late.isFamily(record) || hostIdOf(record) !== null);
   if (inThisPlan(record)) {
-    const piece = { el: record, ...answer, hash, seq, fill, ...(unseated ? { stale: true } : {}) };
+    const piece = { el: readElement(record), ...answer, hash, seq, fill, ...(unseated ? { stale: true } : {}) };
     into.set(id, piece);
     // An entry applied while this load was on its way asked again for what this piece is filled
     // with, and found it not yet held: it asks now, and is not compared until that answer is in.

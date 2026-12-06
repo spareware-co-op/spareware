@@ -822,7 +822,7 @@ fn spots_and_the_survey_point_are_written_in_one_spelling_and_read_back_strictly
         "The spot record SE-1 is not as a spot record is written."
     );
     let mut wrong = base.clone();
-    wrong.placement.x = 1;
+    wrong.placement = wrong.placement.with_x(6_400);
     assert_eq!(
         refused(&wrong),
         "The spot record SE-1 is not as a spot record is written."

@@ -427,11 +427,7 @@ fn wall(id: &str, length: i64) -> Element {
         kind: "wall".to_owned(),
         name: id.to_owned(),
         level: 0,
-        placement: Placement {
-            x: length,
-            y: 0,
-            z: 0,
-        },
+        placement: Placement::from_mm(length, 0, 0),
         recipe: Recipe::construct("wall.straight", args),
         props: BTreeMap::new(),
         references: Vec::new(),
