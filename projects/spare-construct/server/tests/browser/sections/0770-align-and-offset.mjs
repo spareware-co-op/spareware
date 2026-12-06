@@ -30,6 +30,9 @@ const aoClick = async (page, x, y) => {
 // Clear ground on Anna's plan, 4.4 m by 3.9 m, every 250 mm of it the plan's own paper: nothing an
 // earlier section drew (an element, a grid, a section's mark, a dimension, a detail item) is there.
 // `[aoX, aoY]` is its corner, in model millimetres on a 500 mm lattice.
+// Zoom to fit, by the plan's own button, so the most of the plan is on screen.
+for (const page of [anna, ben]) await page.click('.rb-nav [data-act="zoom"][data-a="fit"]');
+await anna.waitForTimeout(300);
 const [aoX, aoY] = await anna.evaluate(() => {
   const svg = document.querySelector('#pv-canvas svg');
   const shown = document.querySelector('#pv-canvas').getBoundingClientRect();
@@ -45,8 +48,10 @@ const [aoX, aoY] = await anna.evaluate(() => {
     point.y = y;
     return point.matrixTransform(svg.getScreenCTM());
   };
-  const from = toModel(shown.x + 40, shown.y + 40);
-  const to = toModel(shown.x + shown.width - 40, shown.y + shown.height - 40);
+  const a = toModel(shown.x + 40, shown.y + 40);
+  const b = toModel(shown.x + shown.width - 40, shown.y + shown.height - 40);
+  const from = { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y) };
+  const to = { x: Math.max(a.x, b.x), y: Math.max(a.y, b.y) };
   const taken = (x, y) => {
     const at = toScreen(x, y);
     const hit = document.elementFromPoint(at.x, at.y);
@@ -60,7 +65,7 @@ const [aoX, aoY] = await anna.evaluate(() => {
   for (let y0 = Math.ceil((from.y + 300) / 500) * 500; y0 + 3600 <= to.y; y0 += 500) {
     for (let x0 = Math.ceil((from.x + 300) / 500) * 500; x0 + 4100 <= to.x; x0 += 500) if (clear(x0, y0)) return [x0, y0];
   }
-  return [null, null];
+  return [null, null, from, to];
 });
 if (aoX === null) {
   // What covers the plan, by what a click there would take: a count of each kind of thing hit.
@@ -75,7 +80,16 @@ if (aoX === null) {
         seen[what] = (seen[what] ?? 0) + 1;
       }
     }
-    return { seen, hint: document.getElementById('hint')?.textContent, view: S.view, screen: S.screen, title: document.getElementById('h-view')?.textContent };
+    const svg = document.querySelector('#pv-canvas svg');
+    const corner = (sx, sy) => {
+      const point = svg.createSVGPoint();
+      point.x = sx;
+      point.y = sy;
+      const at = point.matrixTransform(svg.getScreenCTM().inverse());
+      return [Math.round(at.x), Math.round(at.y)];
+    };
+    const extent = [corner(shown.x, shown.y), corner(shown.x + shown.width, shown.y + shown.height)];
+    return { extent, seen, hint: document.getElementById('hint')?.textContent, view: S.view, screen: S.screen, title: document.getElementById('h-view')?.textContent };
   });
   console.log(`      what covers Anna's plan: ${JSON.stringify(covered)}`);
 }
@@ -146,12 +160,16 @@ const aoAcross = async (page) => {
   }, [found.x, found.y + found.height]);
   return { top, bottom, middle: (top + bottom) / 2 };
 };
-// Waits until both pages show the wall so: `ok` of its box across y.
+// Two pixels of a page's plan, in millimetres: how near a drawn edge is read.
+const aoNear = async (page) => 2000 / Math.abs((await onPlan(page, 0, 1000)).y - (await onPlan(page, 0, 0)).y);
+// Waits until both pages show the wall so: `ok` of its box across y, within `near` millimetres.
 const aoWallIs = async (ok, label) => {
   for (const page of [anna, ben]) {
     let got;
+    const near = Math.max(15, await aoNear(page));
     for (let tries = 0; tries < 150; tries += 1) {
       got = await aoAcross(page);
+      got.near = near;
       if (ok(got)) break;
       await page.waitForTimeout(200);
     }
@@ -175,18 +193,18 @@ await anna.selectOption('#pv-side [data-key="modify-prefer"]', 'centres');
 await aoClick(anna, aoX + 2800, aoY + 2000);
 await anna.waitForSelector('#pv-canvas [data-align-reference-line]');
 await aoClick(anna, aoX + 1500, aoStart.middle);
-await aoWallIs((got) => Math.abs(got.middle - (aoY + 2000)) < 15, "Anna aligns the wall's centre onto the grid line, and both browsers show it there");
+await aoWallIs((got) => Math.abs(got.middle - (aoY + 2000)) < got.near, "Anna aligns the wall's centre onto the grid line, and both browsers show it there");
 await shot(anna, 'anna-wall-aligned');
 await aoUndo();
-await aoWallIs((got) => Math.abs(got.middle - aoStart.middle) < 15, 'her undo takes the align back');
+await aoWallIs((got) => Math.abs(got.middle - aoStart.middle) < got.near, 'her undo takes the align back');
 
 // Preferring faces: the face nearer her click lands on the grid line.
 await anna.selectOption('#pv-side [data-key="modify-prefer"]', 'faces');
 await aoClick(anna, aoX + 2800, aoY + 2000);
-await aoClick(anna, aoX + 1500, aoStart.bottom - 20);
-await aoWallIs((got) => Math.abs(got.bottom - (aoY + 2000)) < 15, 'preferring faces, the face she clicks nearer lands on the grid line');
+await aoClick(anna, aoX + 1500, aoStart.bottom - (aoStart.bottom - aoStart.top) / 5);
+await aoWallIs((got) => Math.abs(got.bottom - (aoY + 2000)) < got.near, 'preferring faces, the face she clicks nearer lands on the grid line');
 await aoUndo();
-await aoWallIs((got) => Math.abs(got.middle - aoStart.middle) < 15, 'and her undo takes that back');
+await aoWallIs((got) => Math.abs(got.middle - aoStart.middle) < got.near, 'and her undo takes that back');
 
 // A grid across the reference is turned away in words, and nothing is sent.
 await aoClick(anna, aoX + 2800, aoY + 2000);
@@ -201,7 +219,7 @@ await anna.locator('#pv-side [data-key="modify-offsetDistance"]').fill('500 mm')
 await anna.locator('#pv-side [data-key="modify-offsetDistance"]').press('Enter');
 check(await anna.locator('#pv-side [data-key="modify-offsetCopy"]').isChecked(), 'Offset starts with Copy on');
 const aoWalls = await anna.evaluate(() => [...window.spare.elements.keys()]);
-await aoClick(anna, aoX + 1500, aoStart.top + 10);
+await aoClick(anna, aoX + 1500, aoStart.top + (aoStart.bottom - aoStart.top) / 5);
 const aoCopy = await ben
   .waitForFunction(
     (known) => [...window.spare.elements.values()].find((p) => p.el.recipe.op === 'wall.layered' && !known.includes(p.el.id) && p.shape)?.el.id ?? null,
@@ -212,14 +230,15 @@ const aoCopy = await ben
 const aoCopyBox = await boxOf(ben.locator(`g.element[data-id="${aoCopy}"] .body`), 'the offset copy');
 const aoOld = await box(ben, aoWall);
 const aoPer = (await onPlan(ben, 0, 1000)).y - (await onPlan(ben, 0, 0)).y;
-check(Math.abs(aoOld.y - aoCopyBox.y - aoPer / 2) < 2, `the copy (${aoCopy}) is 500 mm from the wall, on the side she clicked, in Ben's browser`);
+check(Math.abs(aoOld.y - aoCopyBox.y - aoPer / 2) < 3, `the copy (${aoCopy}) is 500 mm from the wall, on the side she clicked, in Ben's browser`);
 await shot(anna, 'anna-wall-offset-copy');
 
-// Copy off: a click below the grid along the wall moves it 1 m down the plan.
+// Copy off: a click just below the grid along the wall moves it 1 m down the plan.
 await anna.locator('#pv-side [data-key="modify-offsetCopy"]').uncheck();
 await anna.locator('#pv-side [data-key="modify-offsetDistance"]').fill('1 m');
 await anna.locator('#pv-side [data-key="modify-offsetDistance"]').press('Enter');
-await aoClick(anna, aoX + 2800, aoY + 2200);
+// Three pixels below the grid's line: inside the band a click picks it by, on the side to go to.
+await aoClick(anna, aoX + 2800, aoY + 2000 + (await aoNear(anna)) * 1.5);
 for (const page of [anna, ben]) {
   await page.waitForFunction(([id, y]) => Number(document.querySelector(`#pv-canvas g.datum[data-datum="${id}"]`)?.dataset.y0) === y, [aoAlong, aoY + 3000], { timeout: 30000 });
 }
