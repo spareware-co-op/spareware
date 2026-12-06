@@ -4120,7 +4120,8 @@ console.log('\n   Components');
 // Component tool; Ben sees both, the desk of its family's category (furniture), standing on
 // a level at the point she clicked and turned half a turn, the basin of plumbing fixtures hung on a named face
 // of the wall. Ben changes the desk's type and turns it; Anna sees the new size. Ben deletes it and undoes the
-// delete; a point that is not whole millimetres is refused in words under the field; a fresh load agrees.
+// delete; a point between grid steps is refused in words under the field, one between millimetres is taken
+// exactly; a fresh load agrees.
 // Nobody changes what the other touched in the last 30 s without the other letting go first, and an undo
 // claims the element it writes too.
 const cmpKnown = await anna.evaluate(() => [...window.spare.elements.keys()]);
@@ -4253,17 +4254,22 @@ await anna.waitForFunction(
 );
 pass('and turns it three quarters round, and her browser draws it across, long way along y');
 
-// A point that is not whole millimetres is refused in words, under the field, and nothing changes.
+// A point between grid steps is refused in words, under the field, and nothing changes; one between
+// millimetres, on a step, is taken exactly.
 const cmpX = '#pv-side input[data-key="family-point-x"]';
-await ben.locator(cmpX).fill('9000.5 mm');
+await ben.locator(cmpX).fill('9000.00001 mm');
 await ben.locator(cmpX).press('Enter');
 await ben.waitForSelector(`#pv-side [data-problem="family:${cmpId}"]`);
 const cmpWords = await ben.locator(`#pv-side [data-problem="family:${cmpId}"]`).textContent();
-check(cmpWords.includes('is not a whole number of millimetres'), `the refusal reads: ${cmpWords}`);
+check(cmpWords.includes('is not a whole number of grid steps'), `the refusal reads: ${cmpWords}`);
 check(
   (await anna.evaluate((id) => window.spare.elements.get(id).el.placement.x, cmpId)) === cmpRecord.placement.x,
   'and the desk is where it was',
 );
+await ben.locator(cmpX).fill('9000.5 mm');
+await ben.locator(cmpX).press('Enter');
+await anna.waitForFunction((id) => window.spare.elements.get(id)?.el.placement.x === 9000.5, cmpId);
+pass("a point half a millimetre off the millimetres is taken exactly: the desk stands at 9000.5 mm in Anna's browser");
 
 // Ben deletes the desk, and undoes the delete.
 await cmpPick(ben, cmpId);

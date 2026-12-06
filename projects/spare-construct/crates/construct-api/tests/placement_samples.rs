@@ -28,7 +28,7 @@ use construct_regen::stand_in::Boxes;
 use kit_core::Id;
 use kit_ops::{Decider, Edit, Question, sha256_hex};
 use kit_store::memory::Memory;
-use kit_store::{Key, Kv, Pair, Prefix, Reader, Scope, Txn, read_row, to_row};
+use kit_store::{Key, Kv, Pair, Prefix, Reader, Scope, Txn, from_row, read_row, to_row};
 use kit_sync::{Clock, Orderers, Reply, verify_log};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -254,7 +254,7 @@ async fn placements_stored_in_millimetres_read_and_hash_as_they_were() {
             continue;
         };
         assert_eq!(sha256_hex(value), hash, "{key}");
-        let element: Element = serde_json::from_slice(value).unwrap();
+        let element: Element = from_row(value).unwrap();
         assert_eq!(
             to_row(&element).unwrap(),
             *value,
