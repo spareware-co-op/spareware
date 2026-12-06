@@ -24,7 +24,7 @@ use construct_api::cloud::{Access, ProjectCommands};
 use construct_categories::FLOORS;
 use construct_families::Key;
 use construct_model::element::{Element, Placement};
-use construct_model::geometry::Geometry;
+use construct_model::geometry::{FaceName, Geometry, Recipe};
 use construct_model::keys::Place;
 use construct_model::rows::{BuiltElement, BuiltResult, Project, Team};
 use construct_params::{Area, Length, Value as Quantity, Volume};
@@ -371,6 +371,65 @@ async fn the_generic_commands_name_the_one_that_moves_a_family_at_a_point() {
             "{cmd}"
         );
     }
+}
+
+/// `hosted.move` turns away anything at a point on its host, naming the command that moves it,
+/// though it is no placed family (whose own refusal is asked before): a door written at a point on
+/// the floor's top face.
+#[tokio::test]
+async fn hosted_move_turns_away_what_stands_at_a_point() {
+    let stack = a_waste_in_a_floor(CONCRETE, 500).await;
+    let top = FaceName {
+        name: "box.top".to_owned(),
+        role: "top".to_owned(),
+    };
+    let mut door = Element {
+        id: i("D-9"),
+        document: i(DOCUMENT),
+        kind: "door".to_owned(),
+        name: "D-9".to_owned(),
+        level: 0,
+        placement: Placement { x: 0, y: 0, z: 0 },
+        recipe: Recipe::construct("door.single", BTreeMap::new()),
+        props: BTreeMap::new(),
+        references: Vec::new(),
+    };
+    hosting::write_at_point(&mut door, &i("F-1"), &top, mm(1000), mm(1000));
+    stack.put(&door).await;
+    assert_eq!(
+        stack
+            .edit("hosted.move", json!({ "element": "D-9", "along": "1 m" }))
+            .await
+            .unwrap_err(),
+        "D-9 stands at a point on its host: move it with modify.move."
+    );
+}
+
+/// A family whose record names a face its floor does not have is refused when its floor is asked
+/// to seat it, naming the face as lost (not as the wrong side of its floor): moved, P-1 written on
+/// a face `box.lost` of F-1.
+#[tokio::test]
+async fn a_family_on_a_face_its_floor_lacks_is_refused_naming_the_face() {
+    let stack = a_waste_in_a_floor(CONCRETE, 500).await;
+    let mut family = stack.record("P-1").await.unwrap();
+    let lost = FaceName {
+        name: "box.lost".to_owned(),
+        role: "top".to_owned(),
+    };
+    hosting::write_at_point(&mut family, &i("F-1"), &lost, mm(2000), mm(3000));
+    stack.put(&family).await;
+    let refused = stack
+        .edit(
+            "modify.move",
+            json!({ "elements": ["P-1"], "by": ["100 mm", "0"] }),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        refused.ends_with("has no face box.lost: what stood on it has lost its place."),
+        "{refused}"
+    );
+    assert_eq!(stack.record("P-1").await.unwrap(), family);
 }
 
 /// A floor schedule lists a floor's quantities net of the voids of the families on it: a waste 100

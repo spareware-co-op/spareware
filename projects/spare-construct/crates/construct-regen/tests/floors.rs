@@ -31,6 +31,8 @@ use construct_model::keys::Place;
 use construct_model::rows::{BuiltElement, BuiltResult, Model};
 use construct_regen::families;
 use construct_regen::hosting;
+use construct_regen::levels;
+use construct_regen::parameters::At;
 use construct_regen::regenerator::Regenerator;
 use construct_regen::slabs;
 use construct_regen::stand_in::Boxes;
@@ -537,6 +539,19 @@ async fn a_family_at_a_point_stands_where_its_floor_does() {
     assert_eq!(floor_row.elevation.as_deref(), Some("length:q0:21120000"));
     assert_eq!(family_row.elevation, floor_row.elevation);
     assert_eq!(family_row.level, Some(i("L-1")));
+    // Where it stands is its floor's whole: its level, its height and the level and offset its
+    // floor's base is tied by.
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    let (project, document) = (i(PROJECT), i(DOCUMENT));
+    let mut stands = Vec::new();
+    for record in [&floor("F-1", SLAB, "L-1", 100), &family] {
+        let placed = levels::placed(&mut snapshot, &project, &document, record, At::Now)
+            .await
+            .unwrap()
+            .unwrap();
+        stands.push(placed);
+    }
+    assert_eq!(stands[1], stands[0]);
 
     // A floor at a point on a floor (here itself) is refused, never followed round.
     let mut round = floor("F-2", SLAB, "L-1", 0);

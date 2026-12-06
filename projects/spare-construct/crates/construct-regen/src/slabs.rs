@@ -268,3 +268,242 @@ pub(crate) fn shown(def: &Definition, value: Option<Value>, units: &Units) -> Pa
         reason: None,
     }
 }
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "tests"
+)]
+mod tests {
+    use super::*;
+    use construct_categories::CategoryTable;
+    use construct_levels::Tie;
+    use construct_materials::MaterialId;
+    use construct_params::{Area, Length};
+    use construct_slabs::{
+        Boundary, Corner, EdgeQuantity, Edits, FloorLayer, Function, Layers, Point, TopArea,
+        TopPoint, ceiling_record, floor_record, new_ceiling_type, new_floor_type, with_ceiling_top,
+        with_top,
+    };
+    use kit_core::Id;
+
+    /// Steps in a millimetre.
+    const MM: i64 = 6400;
+
+    fn i(text: &str) -> Id {
+        Id::parse(text).unwrap()
+    }
+
+    /// 50 mm of screed over 150 mm of concrete.
+    fn slab() -> Layers {
+        let layer = |function: Function, thickness: i32, material: &str| {
+            FloorLayer::new(
+                function,
+                Length::from_mm(thickness),
+                MaterialId::parse(material).unwrap(),
+            )
+        };
+        Layers::new(vec![
+            layer(Function::Finish, 50, "screed-cement"),
+            layer(Function::Structure, 150, "concrete-regular"),
+        ])
+        .unwrap()
+    }
+
+    /// The 4 m by 3 m rectangle, edges `e0` to `e3` anticlockwise from the origin.
+    fn rect() -> Boundary {
+        let at = |k: usize, x: i32, y: i32| Corner {
+            id: Some(i(&format!("e{k}"))),
+            at: Point::mm(x, y),
+        };
+        let corners = [
+            at(0, 0, 0),
+            at(1, 4000, 0),
+            at(2, 4000, 3000),
+            at(3, 0, 3000),
+        ];
+        Boundary::from_corners(&corners, &[]).unwrap()
+    }
+
+    /// construct-slabs' waste: one point in the middle 20 mm down, four falls to it.
+    fn waste() -> Edits {
+        Edits::new(
+            vec![TopPoint {
+                id: i("w"),
+                at: Point::mm(2000, 1500),
+                height: Length::from_mm(-20),
+            }],
+            vec![],
+        )
+        .unwrap()
+    }
+
+    fn tie() -> Tie {
+        Tie {
+            level: i("L-1"),
+            offset: Length::from_mm(0),
+        }
+    }
+
+    /// Floor `F-1` over [`rect`], of the floor type `slab` of [`slab`]'s layers, and its type.
+    fn floor() -> (Element, ElementType) {
+        let ty = new_floor_type(i("slab"), "Slab", &slab(), &CategoryTable::new()).unwrap();
+        let record = floor_record(&i("F-1"), &i("doc"), "F-1", &i("slab"), &tie(), &rect());
+        (record, ty)
+    }
+
+    /// Ceiling `C-1` over [`rect`], of the ceiling type `board` of [`slab`]'s layers, and its type.
+    fn ceiling() -> (Element, ElementType) {
+        let ty = new_ceiling_type(i("board"), "Board", &slab(), &CategoryTable::new()).unwrap();
+        let record = ceiling_record(
+            &i("C-1"),
+            &i("doc"),
+            "C-1",
+            &i("board"),
+            &tie(),
+            &rect(),
+            None,
+        );
+        (record, ty)
+    }
+
+    /// The stored value of the row `id` of `rows`.
+    fn value(rows: &[ParameterView], id: &str) -> Option<String> {
+        rows.iter()
+            .find(|row| row.id == id)
+            .and_then(|row| row.value.clone())
+    }
+
+    fn area_mm2(mm2: i64) -> String {
+        Value::Area(Area::from_mm2(mm2)).stored()
+    }
+
+    fn volume_mm3(mm3: i64) -> String {
+        Value::Volume(Volume::from_mm3(mm3)).stored()
+    }
+
+    /// A 1 m square cut, (1, 1) m to (2, 2) m, in grid steps.
+    fn cut() -> Vec<[i64; 2]> {
+        vec![
+            [1000 * MM, 1000 * MM],
+            [2000 * MM, 1000 * MM],
+            [2000 * MM, 2000 * MM],
+            [1000 * MM, 2000 * MM],
+        ]
+    }
+
+    /// A floor or a ceiling cut by an opening reads back its area less the cut's square metre:
+    /// 12 m2 less 1 m2.
+    #[test]
+    fn a_cut_floor_or_ceiling_reads_its_area_less_the_cut() {
+        let units = Units::default();
+        let (record, ty) = floor();
+        let rows = read_only_view_cut(&record, Some(&ty), &units, &[cut()]);
+        assert_eq!(value(&rows, "floor.area"), Some(area_mm2(11_000_000)));
+        let (record, ty) = ceiling();
+        let rows = read_only_view_cut(&record, Some(&ty), &units, &[cut()]);
+        assert_eq!(value(&rows, "ceiling.area"), Some(area_mm2(11_000_000)));
+    }
+
+    /// A shape-edited floor or ceiling, uncut, reads back its layers measured square to its top
+    /// (construct-slabs' `the_waste_floors_volumes_are_worked_by_hand`: the waste's 200 mm slab is
+    /// 2.400166875 m3), not its plan area times its thickness (2.4 m3).
+    #[test]
+    fn a_shape_edited_floor_or_ceiling_reads_its_layers_square_to_its_top() {
+        let units = Units::default();
+        let (record, ty) = floor();
+        let edited = with_top(record, Some(waste())).unwrap();
+        let rows = read_only_view(&edited, Some(&ty), &units);
+        assert_eq!(
+            value(&rows, "floor.volume"),
+            Some(volume_mm3(2_400_166_875))
+        );
+        let (record, ty) = ceiling();
+        let edited = with_ceiling_top(record, Some(waste())).unwrap();
+        let rows = read_only_view(&edited, Some(&ty), &units);
+        assert_eq!(
+            value(&rows, "ceiling.volume"),
+            Some(volume_mm3(2_400_166_875))
+        );
+    }
+
+    /// A floor with a family's recess in it, 100 mm square and 30 mm deep from its top face, reads
+    /// back its area less the recess's square, which opens its top face, and its volume less the
+    /// recess; with no recess, its whole.
+    #[test]
+    fn a_recessed_floor_reads_back_its_quantities_net_of_the_recess() {
+        let units = Units::default();
+        let (record, ty) = floor();
+        let recess = Recess {
+            key: "P-1".to_owned(),
+            role: "cut.0".to_owned(),
+            ring: vec![
+                [1000 * MM, 1000 * MM],
+                [1100 * MM, 1000 * MM],
+                [1100 * MM, 1100 * MM],
+                [1000 * MM, 1100 * MM],
+            ],
+            low: -30 * MM,
+            high: 0,
+        };
+        let rows = read_only_view_recessed(&record, Some(&ty), &units, &[], &[recess]);
+        assert_eq!(
+            value(&rows, "floor.area"),
+            Some(area_mm2(12_000_000 - 10_000))
+        );
+        assert_eq!(
+            value(&rows, "floor.volume"),
+            Some(volume_mm3(2_400_000_000 - 300_000))
+        );
+        let whole = read_only_view_recessed(&record, Some(&ty), &units, &[], &[]);
+        assert_eq!(value(&whole, "floor.area"), Some(area_mm2(12_000_000)));
+        assert_eq!(
+            value(&whole, "floor.volume"),
+            Some(volume_mm3(2_400_000_000))
+        );
+    }
+
+    /// Each slab edge's volume is less what is taken from that edge, found by its ID, and an edge
+    /// nothing takes from keeps its own; more taken than an edge holds is out of range.
+    #[test]
+    fn an_edges_volume_is_less_what_is_taken_from_it() {
+        let edge = |id: &str| EdgeQuantity {
+            edge: i(id),
+            kind: "downturn",
+            length: Length::from_mm(4000),
+            volume: Volume::from_mm3(1_000_000),
+        };
+        let mut q = ShapeQuantities {
+            sloped: false,
+            edited: false,
+            top_area: TopArea {
+                area: Area::ZERO,
+                exact: true,
+            },
+            lowest: Length::from_mm(-600),
+            highest: Length::from_mm(0),
+            edges: vec![edge("e0"), edge("e2")],
+        };
+        let taken = Taken {
+            layers: Vec::new(),
+            edges: vec![("e2".to_owned(), Volume::from_mm3(300_000))],
+            area: Area::ZERO,
+        };
+        less_edges(&mut q, &taken).unwrap();
+        let left: Vec<Volume> = q.edges.iter().map(|e| e.volume).collect();
+        assert_eq!(
+            left,
+            [Volume::from_mm3(1_000_000), Volume::from_mm3(700_000)]
+        );
+        let too_much = Taken {
+            edges: vec![("e0".to_owned(), Volume::from_mm3(1_000_001))],
+            ..taken
+        };
+        assert!(matches!(
+            less_edges(&mut q, &too_much),
+            Err(SlabError::OutOfRange)
+        ));
+    }
+}

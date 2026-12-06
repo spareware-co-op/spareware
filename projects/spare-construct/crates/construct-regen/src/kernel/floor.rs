@@ -1217,3 +1217,379 @@ impl<E: Engine> Kernel<E> {
         })
     }
 }
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    reason = "tests"
+)]
+mod tests {
+    use super::*;
+    use crate::floor_plan::{PlanEdge, PlanLayer};
+    use engine_geometry::value::engine::{
+        Cut, Edition as EngineEdition, EngineError, GridPlane, Volume,
+    };
+    use engine_geometry::value::grid::GridStep;
+
+    /// Steps in a millimetre on the kernel's grid.
+    const MM: i64 = 6400;
+
+    /// A square with its corner at `(x, y)`, anticlockwise.
+    fn square(x: i64, y: i64, side: i64) -> Vec<[i64; 2]> {
+        vec![[x, y], [x + side, y], [x + side, y + side], [x, y + side]]
+    }
+
+    /// The void `cut.0` of the family `key`, its outline `ring`, from `low` to `high`.
+    fn void(key: &str, ring: Vec<[i64; 2]>, low: i64, high: i64) -> FamilyCut {
+        FamilyCut {
+            key: key.to_owned(),
+            who: Named::family(key).to_string(),
+            op: OpId::from_bytes([0; 16]),
+            role: "cut.0".to_owned(),
+            ring,
+            low,
+            high,
+        }
+    }
+
+    /// [`meeting`]'s groups of `list`, each a void and the heights its cutter runs between.
+    fn groups(list: &[(&FamilyCut, i64, i64)]) -> Vec<Vec<usize>> {
+        let all: Vec<Cutting<'_>> = list
+            .iter()
+            .enumerate()
+            .map(|(at, &(void, from, to))| Cutting { at, void, from, to })
+            .collect();
+        meeting(&all)
+    }
+
+    /// Cutters meet when their heights share any height (one ending where the other starts
+    /// among them) and their outlines any point: two that overlap are one group, one apart in
+    /// height or in plan is a group of its own, and a group takes in every cutter that meets one
+    /// in it, the groups in the order of their first cutters.
+    #[test]
+    fn cutters_that_meet_are_one_group() {
+        let a = void("A", square(0, 0, 10), -10, 0);
+        let b = void("B", square(5, 0, 10), -10, 0);
+        let far = void("C", square(100, 100, 10), -10, 0);
+        assert_eq!(groups(&[(&a, -11, 1), (&b, -11, 1)]), [vec![0, 1]]);
+        assert_eq!(
+            groups(&[(&a, -11, -5), (&b, -5, 1)]),
+            [vec![0, 1]],
+            "one ends where the other starts"
+        );
+        assert_eq!(
+            groups(&[(&a, -11, -6), (&b, -5, 1)]),
+            [vec![0], vec![1]],
+            "apart in height"
+        );
+        assert_eq!(
+            groups(&[(&b, -5, 1), (&a, -11, -6)]),
+            [vec![0], vec![1]],
+            "apart in height, the other way"
+        );
+        assert_eq!(
+            groups(&[(&a, -11, 1), (&far, -11, 1)]),
+            [vec![0], vec![1]],
+            "apart in plan"
+        );
+        assert_eq!(
+            groups(&[(&a, -11, 1), (&far, -11, 1), (&b, -11, 1)]),
+            [vec![0, 2], vec![1]]
+        );
+    }
+
+    /// The voids, by index, whose lower and upper faces [`left_of`] leaves in a solid from 100 steps
+    /// under the top face to the top face, of `one` among the cutters `others`.
+    fn faces_left(one: &Cutting<'_>, others: &[&Cutting<'_>]) -> (Vec<usize>, Vec<usize>) {
+        let mut inside = Inside::default();
+        left_of(one, others, [-100, 0], &mut inside);
+        (inside.bottoms, inside.tops)
+    }
+
+    /// A void's lower face inside the solid is left unless another cutter round it runs on under
+    /// it (starting below it and reaching it); its upper face unless another runs on over it
+    /// (starting at or below it and going on above it). A cutter that stops at the face, or starts
+    /// at the lower one, takes none of it.
+    #[test]
+    fn a_face_is_left_unless_another_cutter_runs_on_past_it() {
+        let round = void("B", square(-1, -1, 12), -200, 100);
+        let other = |from: i64, to: i64| Cutting {
+            at: 1,
+            void: &round,
+            from,
+            to,
+        };
+        // A recess from 50 steps down to the top face: its lower face is inside the solid.
+        let recess = void("A", square(0, 0, 10), -50, 0);
+        let one = Cutting {
+            at: 3,
+            void: &recess,
+            from: -50,
+            to: 1,
+        };
+        assert_eq!(
+            faces_left(&one, &[&other(-101, -50)]),
+            (vec![], vec![]),
+            "under it, to its face"
+        );
+        assert_eq!(
+            faces_left(&one, &[&other(-50, 1)]),
+            (vec![3], vec![]),
+            "starting at its face"
+        );
+        assert_eq!(
+            faces_left(&one, &[&other(-101, -60)]),
+            (vec![3], vec![]),
+            "stopping short of it"
+        );
+        // A pocket up from under the solid to 50 steps under the top: its upper face is inside.
+        let pocket = void("A", square(0, 0, 10), -150, -50);
+        let one = Cutting {
+            at: 3,
+            void: &pocket,
+            from: -101,
+            to: -50,
+        };
+        assert_eq!(
+            faces_left(&one, &[&other(-50, 1)]),
+            (vec![], vec![]),
+            "over it, from its face"
+        );
+        assert_eq!(
+            faces_left(&one, &[&other(-101, -50)]),
+            (vec![], vec![3]),
+            "stopping at its face"
+        );
+    }
+
+    /// A solid the engine is asked for and never builds: what the builder asks of [`Asks`].
+    #[derive(Clone, Copy, Debug)]
+    struct Nothing;
+
+    /// A test engine that answers every extrusion, union and subtraction with [`Nothing`]: a test
+    /// here reads what the builder asks of it, not a shape.
+    struct Asks;
+
+    fn unsupported(operation: &'static str) -> EngineError {
+        EngineError::Unsupported {
+            operation,
+            what: "anything: this engine only takes requests".to_owned(),
+        }
+    }
+
+    impl Engine for Asks {
+        type Solid = Nothing;
+
+        fn edition(&self) -> EngineEdition {
+            EngineEdition {
+                engine: "test.asks".to_owned(),
+                version: "this module".to_owned(),
+                step: GridStep::Q0,
+                tolerances: Vec::new(),
+                answers: Vec::new(),
+            }
+        }
+
+        fn extrude(&mut self, _: &Profile, _: [i64; 3]) -> Result<Nothing, EngineError> {
+            Ok(Nothing)
+        }
+
+        fn subtract(&mut self, _: &Nothing, _: &Nothing) -> Result<Nothing, EngineError> {
+            Ok(Nothing)
+        }
+
+        fn subtract_pieces(
+            &mut self,
+            _: &Nothing,
+            _: &Nothing,
+        ) -> Result<Vec<Nothing>, EngineError> {
+            Ok(vec![Nothing])
+        }
+
+        fn loft(&mut self, _: &[Section]) -> Result<Nothing, EngineError> {
+            Ok(Nothing)
+        }
+
+        fn unite(&mut self, _: &Nothing, _: &Nothing) -> Result<Nothing, EngineError> {
+            Ok(Nothing)
+        }
+
+        fn volume(&mut self, _: &Nothing) -> Result<Volume, EngineError> {
+            Err(unsupported("volume"))
+        }
+
+        fn mesh(&mut self, _: &Nothing) -> Result<DisplayMesh, EngineError> {
+            Ok(DisplayMesh::default())
+        }
+
+        fn section(&mut self, _: &Nothing, _: &GridPlane) -> Result<Cut, EngineError> {
+            Err(unsupported("section"))
+        }
+    }
+
+    /// A slab edge's piece (its shape in plan given) is cut only by a void whose outline shares
+    /// area with its shape, from a step under its bottom to a step over its top where the void
+    /// passes both; a void beside it is not asked of it.
+    #[test]
+    fn a_void_cuts_a_slab_edge_only_where_it_shares_area_with_it() {
+        let over = void("A", square(10, 10, 10), -200, 0);
+        let beside = void("B", square(200, 200, 10), -200, 0);
+        let reach = Reach {
+            heights: [-100, 0],
+            plan: Some(square(0, 0, 100)),
+        };
+        let (mut asked, mut inside) = (Vec::new(), Inside::default());
+        less_voids(
+            &mut Asks,
+            Nothing,
+            &[over, beside],
+            &reach,
+            &mut asked,
+            &mut inside,
+        )
+        .unwrap();
+        let keys: Vec<&str> = asked.iter().map(|r| r.key.as_str()).collect();
+        assert_eq!(keys, ["A"]);
+        assert_eq!(
+            asked[0].extrude,
+            [
+                [10, 10, -101],
+                [20, 10, -101],
+                [20, 20, -101],
+                [10, 20, -101]
+            ]
+        );
+        assert_eq!(asked[0].by, [0, 0, 102]);
+    }
+
+    /// Two voids that meet are one cutter, the second united with the first, and each side's face
+    /// is judged against the other void, never against itself: the side of each that lies inside
+    /// the other is not left, and the sides clear of the other are.
+    #[test]
+    fn voids_that_meet_are_judged_against_each_other() {
+        let a = void("A", square(0, 0, 10), -200, 0);
+        let b = void("B", square(5, 0, 10), -200, 0);
+        let reach = Reach {
+            heights: [-100, 0],
+            plan: None,
+        };
+        let (mut asked, mut inside) = (Vec::new(), Inside::default());
+        less_voids(&mut Asks, Nothing, &[a, b], &reach, &mut asked, &mut inside).unwrap();
+        let united: Vec<(&str, Option<bool>)> =
+            asked.iter().map(|r| (r.key.as_str(), r.united)).collect();
+        assert_eq!(united, [("A", None), ("B", Some(true))]);
+        assert!(!inside.sides.contains(&(0, 1)), "A's east side lies in B");
+        assert!(!inside.sides.contains(&(1, 3)), "B's west side lies in A");
+        assert!(
+            inside.sides.contains(&(0, 0)),
+            "A's south side, half clear of B"
+        );
+        assert!(inside.sides.contains(&(1, 1)), "B's east side, clear of A");
+        assert!(inside.bottoms.is_empty() && inside.tops.is_empty());
+    }
+
+    /// A thickened edge `e0` along `y = 0`, 400 mm wide at the floor's underside 200 mm down and
+    /// 200 mm wide at its foot 500 mm down, mitred at each end: its plan is the hull of both, the
+    /// quadrilateral (0, 0), (4000, 0), (3600, 400), (400, 400) mm.
+    fn haunch() -> PlanEdge {
+        let at = |[x, y]: [i64; 2], z: i64| [x * MM, y * MM, z * MM];
+        PlanEdge {
+            id: "e0".to_owned(),
+            kind: "thickened".to_owned(),
+            top: [
+                at([0, 0], -200),
+                at([4000, 0], -200),
+                at([3600, 400], -200),
+                at([400, 400], -200),
+            ],
+            foot: [
+                at([0, 0], -500),
+                at([4000, 0], -500),
+                at([3800, 200], -500),
+                at([200, 200], -500),
+            ],
+        }
+    }
+
+    /// A flat floor 200 mm thick with the slab edge [`haunch`].
+    fn haunched() -> FloorPlan {
+        FloorPlan {
+            loops: Vec::new(),
+            layers: vec![PlanLayer {
+                function: "structure".to_owned(),
+                material: "concrete-regular".to_owned(),
+                thickness: 200 * MM,
+            }],
+            tops: Vec::new(),
+            edges: vec![haunch()],
+            faces: Vec::new(),
+            variable: None,
+            depths: Vec::new(),
+            face_depths: Vec::new(),
+        }
+    }
+
+    /// A 100 mm floor waste's void about `(x, y)` mm, from `low` to `high` mm.
+    fn waste(x: i64, y: i64, [low, high]: [i64; 2]) -> FamilyCut {
+        void(
+            "F-1",
+            square((x - 50) * MM, (y - 50) * MM, 100 * MM),
+            low * MM,
+            high * MM,
+        )
+    }
+
+    /// How many of `voids` [`fit_voids`] keeps in [`haunched`], 4 m by 3 m with no hole and no
+    /// opening, or its refusal.
+    fn fitted(voids: Vec<FamilyCut>) -> Result<usize, GeometryError> {
+        let units = Units::on(crate::kernel::STEP).unwrap();
+        let outer = vec![
+            [0, 0],
+            [4000 * MM, 0],
+            [4000 * MM, 3000 * MM],
+            [0, 3000 * MM],
+        ];
+        let holes: Vec<Vec<[i64; 2]>> = Vec::new();
+        let (cutters, cutting): (Vec<Cutter>, Vec<usize>) = (Vec::new(), Vec::new());
+        fit_voids(
+            &haunched(),
+            units,
+            (outer.as_slice(), holes.as_slice()),
+            (cutters.as_slice(), cutting.as_slice()),
+            voids,
+        )
+        .map(|kept| kept.len())
+    }
+
+    /// A void is refused for a thickened edge only where it shares area with the edge's plan and a
+    /// height with it, each strictly: one over the edge 400 mm deep is refused; over it but ending
+    /// at or above the floor's underside (the edge's top), beside its mitre though deep, or ending
+    /// on its foot, it is kept.
+    #[test]
+    fn a_void_is_refused_for_a_thickened_edge_only_where_it_cuts_it() {
+        let refused = fitted(vec![waste(2000, 300, [-400, 0])]).unwrap_err();
+        assert_eq!(refused.code, SHAPED_FLOOR_CUT);
+        assert_eq!(
+            fitted(vec![waste(2000, 300, [-100, 0])]),
+            Ok(1),
+            "over it, above the underside"
+        );
+        assert_eq!(
+            fitted(vec![waste(2000, 300, [-200, 0])]),
+            Ok(1),
+            "over it, to the underside"
+        );
+        assert_eq!(
+            fitted(vec![waste(150, 350, [-400, 0])]),
+            Ok(1),
+            "beside the mitre"
+        );
+        assert_eq!(
+            fitted(vec![waste(2000, 300, [-600, -500])]),
+            Ok(1),
+            "under it, to its foot"
+        );
+    }
+}
