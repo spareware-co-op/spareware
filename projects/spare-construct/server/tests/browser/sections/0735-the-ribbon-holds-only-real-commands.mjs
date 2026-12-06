@@ -19,7 +19,9 @@ console.log('\n   The ribbon holds only real commands');
 // a tool is put down no tool button stays pressed. Grids follow the open view's Visibility: hidden in
 // one plan, they are drawn in a second plan of the same level, made with the project browser's Make
 // plan.
-const { alwaysDisabled } = await import(new URL('../../../app/core/ribbon-check.js', import.meta.url).href);
+// The check's rule for an entry greyed out in every state, as the page serves it (app/core/ribbon-check.js):
+// asked through Anna's page, so the test needs no path to the page's files wherever it runs from.
+const alwaysDisabled = (seen) => anna.evaluate(async (states) => (await import('/core/ribbon-check.js')).alwaysDisabled(states), seen);
 const ribbonLeft = (page) => page.evaluate(() => window.spare.ribbonUnbacked());
 // What the ribbon showed in each state the section took Anna's page through, greyed out or not.
 const ribbonSeen = [];
@@ -182,7 +184,7 @@ await wsLive('Save as SVG');
 await ribbonSays(anna, 'on Workshop’s drawing');
 await wsPress('Part', 'Fit');
 await anna.waitForFunction(() => WSF()?.state().mode === 'part');
-const ribbonGreyed = alwaysDisabled(ribbonSeen);
+const ribbonGreyed = await alwaysDisabled(ribbonSeen);
 check(ribbonGreyed.length === 0, `no entry is greyed out in all ${ribbonSeen.length} states the page was taken through (${ribbonGreyed.join('; ')})`);
 await anna.click('#b-disc');
 await anna.click('#disc-menu [data-a="architecture"]');
