@@ -484,6 +484,7 @@ Changes sync one operation at a time instead of through a central file, so there
 - After sync, each client replays the operations and gets an identical result, because the kernel is deterministic. Only operations travel between users, never geometry.
 - Permissions: per project, per discipline and per element category.
 - One step for many: a command on a selection is one entry of the log, so one undo takes it all back. Deleting a selection runs each element's own kind's delete command on the entry's one transaction, all or nothing. The page's selection is `app/core/selection.js`: what can be chosen is the core's elements and each mark a tool registers (`register.picks`), and what Tab offers as a chain each kind's tool registers (`register.chains`), so it names no kind ([note CON-A3-F3-P2](notes/CON-A3-F3-P2-select-many.md)).
+- Align and offset are moves (piece A210, job 25.6): the page picks the lines (a wall's face or centre, a grid line, a reference plane, a detail line) and sends them with `modify.align` or `modify.offset`; construct-modify's `align` turns them into one translation, each number the nearest whole step to its exact value, so hosted elements follow and copies are named as for a move or a copy, and the server needs no notion of faces for it.
 - Storage: the operation log is folded into chunk snapshots now and then; old operations stay for history.
 
 **Discuss**
