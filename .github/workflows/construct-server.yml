@@ -676,7 +676,8 @@ jobs:
         run: |
           sudo journalctl -n 80 --no-pager -u spare-pd -u spare-tikv -u spare-rustfs -u spare-server -u caddy
 
-  # The two-browser test (tests/browser/two_browsers.mjs), from the first section a change reaches to
+  # The two-browser test (tests/browser/two_browsers.mjs runs helpers.mjs and the sections, a file
+  # each in tests/browser/sections/), from the first section a change reaches to
   # the end of the test, on each engine. tests/browser/select.mjs chooses where a run starts (its top
   # says how): at the first section whose own text changed, or that uses a helper that changed, or
   # whose "// Covers:" lines name a path the change touches (or the Rust crate the path is in, or a
@@ -730,11 +731,11 @@ jobs:
         env:
           RUSTUP_TOOLCHAIN: stable
         run: node select.mjs --write-metadata "$RUNNER_TEMP/metadata.jsonl"
-      - name: The tests of the plan (select.test.mjs, states.test.mjs)
+      - name: The tests of the plan and of the test's parts (select.test.mjs, states.test.mjs, split.test.mjs)
         working-directory: projects/spare-construct/server/tests/browser
         env:
           SECTIONS_METADATA: ${{ runner.temp }}/metadata.jsonl
-        run: node --test select.test.mjs states.test.mjs
+        run: node --test select.test.mjs states.test.mjs split.test.mjs
       - name: Choose the sections, and the states they start from
         id: plan
         env:
