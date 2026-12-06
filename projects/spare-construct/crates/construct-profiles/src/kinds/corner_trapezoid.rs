@@ -17,6 +17,10 @@ impl Kind for CornerTrapezoid {
         "corner-trapezoid"
     }
 
+    fn name(&self) -> &'static str {
+        "Corner trapezoid"
+    }
+
     fn fields(&self) -> &'static [Field] {
         FIELDS
     }
