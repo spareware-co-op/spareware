@@ -2418,6 +2418,47 @@ mod tests {
         })
     }
 
+    /// A shape `min` to `max` mm about its placement.
+    fn shape(min: [i64; 3], max: [i64; 3]) -> Built {
+        Built {
+            body: Vec::new(),
+            bounds: construct_model::geometry::Bounds { min, max },
+            names: Vec::new(),
+            displays: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_cells_a_placed_shape_touches_are_its_box_moved_to_where_it_stands() {
+        // A 7000 mm wall's box (y -100 to 100) standing at (12000, -3000) mm: x 12000 to 19000,
+        // cells 2 and 3 across; y -3100 to -2900, cell -1.
+        let at = Placement::from_mm(12_000, -3_000, 0);
+        assert_eq!(
+            occupied(at, &shape([0, -100, 0], [7_000, 100, 3_000])),
+            Some(vec![(2, -1), (3, -1)])
+        );
+        // Half a millimetre short of 8000 mm, a box 2000 mm long reaches 10000 mm, rounded out:
+        // cells 1 and 2, where rounding the far corner down would stop it in cell 1.
+        let half = Length::STEPS_PER_MM.div_euclid(2);
+        let off = Placement::from_steps(
+            7_999_i64.saturating_mul(Length::STEPS_PER_MM).saturating_add(half),
+            0,
+            0,
+        );
+        assert_eq!(
+            occupied(off, &shape([0; 3], [2_000, 0, 0])),
+            Some(vec![(1, 0), (2, 0)])
+        );
+        // More cells than are listed: none.
+        assert_eq!(
+            occupied(
+                Placement::ORIGIN,
+                &shape([0; 3], [CELL_MM.saturating_mul(70), CELL_MM.saturating_mul(70), 0])
+            ),
+            None
+        );
+    }
+
     /// A box, and a curtain wall embedded in no wall yet (its line is its host's), each filled with
     /// its type's grid and parts so it reads no record, read with no plan of the document and then
     /// with it already read: neither reads it, and each reads as much either way. A free curtain
