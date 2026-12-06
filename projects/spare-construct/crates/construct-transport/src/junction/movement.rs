@@ -345,7 +345,7 @@ pub struct MoveEntry {
     pub priority: Priority,
     /// Arrival bearing.
     pub in_b: f64,
-    /// Leg ("g<k>" at a site, else the link id).
+    /// Leg (`g<k>` at a site, else the link id).
     pub leg: String,
     /// General traffic lanes (at least 1).
     pub gl: f64,

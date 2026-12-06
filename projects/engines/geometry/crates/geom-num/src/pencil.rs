@@ -113,15 +113,15 @@ impl Inertia {
 /// blocks of one root. Members of a rank below four sit at the roots.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Segre {
-    /// [1111]: four simple roots.
+    /// \[1111\]: four simple roots.
     Simple,
-    /// [211]: one double root, of rank three.
+    /// \[211\]: one double root, of rank three.
     Double,
-    /// [31]: one triple root, of rank three.
+    /// \[31\]: one triple root, of rank three.
     Triple,
-    /// [22]: two double roots, each of rank three.
+    /// \[22\]: two double roots, each of rank three.
     TwoDoubles,
-    /// [4]: one fourfold root, of rank three.
+    /// \[4\]: one fourfold root, of rank three.
     Fourfold,
     /// [(11)11]: one double root, of rank two.
     Pair,

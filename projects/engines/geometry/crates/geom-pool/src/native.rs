@@ -36,7 +36,7 @@
 //! 2026-10-27, in no release yet). `join` keeps its jobs on the caller's stack and has no such
 //! window. Once a rayon-core release carries #1330 a scope would do again, but `join` is no worse.
 //!
-//! The halving itself is [`run_halves`](crate::halves::run_halves), over a [`Join`]: it runs
+//! The halving itself is [`run_halves`], over a [`Join`]: it runs
 //! through this module's `Join` for rayon's pool and through `Inline`, which has no threads and lets
 //! the same halving run on WebAssembly's small stack. Each call hands `Join::join` two halves, each
 //! at most half the slice (rounded up), and a slice of one task or none ends the recursion, so `n`

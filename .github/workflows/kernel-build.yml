@@ -249,6 +249,20 @@ jobs:
           for package in $PACKAGES; do args+=(--package "$package"); done
           test "${#args[@]}" -gt 0
           cargo clippy --locked --all-targets "${args[@]}" -- -D warnings
+      # Their documentation builds, and any rustdoc warning fails the step: a link to nothing or to
+      # a private item a reader of the documentation cannot open, a bare URL, an unclosed HTML tag
+      # (#1535).
+      - name: Documentation, with no rustdoc warning
+        env:
+          PACKAGES: ${{ steps.outside.outputs.packages }}
+          RUSTDOCFLAGS: -D warnings
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=()
+          for package in $PACKAGES; do args+=(--package "$package"); done
+          test "${#args[@]}" -gt 0
+          cargo doc --locked --no-deps "${args[@]}"
 
   scaffold:
     name: Scaffold check

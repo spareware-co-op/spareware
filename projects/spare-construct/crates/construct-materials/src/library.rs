@@ -37,7 +37,7 @@ pub const FORMAT_VERSION: u32 = 1;
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Source {
-    /// The key a [`SourceRef`] names it by: 1 to 40 of a to z, 0 to 9 and `-`.
+    /// The key a [`SourceRef`](crate::SourceRef) names it by: 1 to 40 of a to z, 0 to 9 and `-`.
     pub key: String,
     /// The title.
     pub title: String,

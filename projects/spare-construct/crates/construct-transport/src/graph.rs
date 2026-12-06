@@ -90,7 +90,7 @@ pub enum Priority {
 pub struct Arc {
     /// Index in `Graph::arcs`.
     pub i: usize,
-    /// Key: "<link id>:ab" or ":ba", or "c:<zone id>:<node id>:o" or ":d" for a connector.
+    /// Key: `<link id>:ab` or `:ba`, or `c:<zone id>:<node id>:o` or `:d` for a connector.
     pub key: String,
     /// Link id.
     pub link: String,
@@ -284,7 +284,7 @@ pub struct GraphSite {
 /// The network graph of one scenario and period (the prototype's `G`).
 #[derive(Clone, Debug)]
 pub struct Graph {
-    /// Node ids: network nodes in file order, then "z:<zone id>" per zone.
+    /// Node ids: network nodes in file order, then `z:<zone id>` per zone.
     pub ids: Vec<String>,
     /// Node index by id.
     pub idx: HashMap<String, usize>,

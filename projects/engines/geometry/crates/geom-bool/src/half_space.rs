@@ -7,7 +7,8 @@
 //!
 //! How it runs: each side of the range box is clipped to the plane, and the plane itself, bounded
 //! by the four box sides least square to it, is clipped to the other two. Those pieces go straight
-//! to [`rebuild`]: they already bound the solid, so no arrangement is needed.
+//! to [`rebuild`](crate::rebuild::rebuild): they already bound the solid, so no arrangement is
+//! needed.
 //!
 //! Guarantees:
 //!
@@ -20,7 +21,7 @@
 //! Method: chapter 11.1 (`projects/engines/geometry/architecture/11-booleans.md`), which cites the
 //! IFC half-space entities.
 //!
-//! Cost: constant, and what [`rebuild`] costs on seven pieces.
+//! Cost: constant, and what [`rebuild`](crate::rebuild::rebuild) costs on seven pieces.
 
 use alloc::vec::Vec;
 
