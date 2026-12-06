@@ -5,6 +5,7 @@ import { register } from '../../core/registry.js';
 import { C, say } from '../../core/state.js';
 import { edit } from '../../core/channel.js';
 import { recipe } from '../../core/plan.js';
+import { typedMm } from '../../core/placement.js';
 import { canEdit } from '../../core/problems.js';
 import { onWall } from './wall.js';
 
@@ -22,13 +23,16 @@ CHG.stackdoortoolup = (input) => {
   C.doorTool.up = input.value;
 };
 
+/** How wide the door tool's doors are, in millimetres. */
+const DOOR_WIDTH = 900;
+
 function placeDoor(at) {
   const wall = late.wallAt(at);
   if (!wall) {
     say('Click on a wall to place a door.');
     return;
   }
-  const width = 900;
+  const width = DOOR_WIDTH;
   // A door is hosted on a face of the wall, by the name the geometry gave it, not on the wall:
   // the side clicked, as far along the wall from its start as the click, less half the door, as
   // thick as the wall.
@@ -45,7 +49,7 @@ function placeDoor(at) {
     kind: 'door',
     host: wall.el.id,
     face: face.name,
-    along: `${offset} mm`,
+    along: typedMm(offset),
     up: C.doorTool.up.trim() || '0 mm',
     recipe: recipe('door.single', args),
   });
@@ -61,6 +65,7 @@ function doorRibbon(config) {
 
 // What this tool plugs into the core with (core/registry.js; note A96-tool-architecture.md).
 register.tools({ id: 'door', discipline: 'architecture', order: 80, place: (at) => placeDoor(at) });
+register.placing({ id: 'door', order: 80, hosted: () => (S.tool === 'door' ? DOOR_WIDTH : undefined) });
 register.ribbons({ id: 'door', order: 2, ribbon: (config) => doorRibbon(config) });
 register.palettes({ id: 'door', order: 65, palette: () => (S.tool === 'door' && canEdit() ? doorToolHtml() : undefined) });
 register.hints({ id: 'door', order: 80, hint: () => (S.tool === 'door' ? '<b>Door:</b> click on a wall to place a door.' : undefined) });

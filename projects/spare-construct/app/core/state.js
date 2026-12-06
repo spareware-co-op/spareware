@@ -2,7 +2,6 @@
 
 import { entries } from './registry.js';
 
-const SNAP_MM = 50;
 const SEND_EVERY_MS = 40;
 const NOT_YET = 'That isn’t connected to the server yet.';
 
@@ -173,6 +172,6 @@ function readInBackground(path, mark, key, keep) {
 }
 
 export {
-  C, NOT_YET, SEND_EVERY_MS, SNAP_MM, api, fileUrl, initials, levelIdOf, levelOf, modelUrl,
+  C, NOT_YET, SEND_EVERY_MS, api, fileUrl, initials, levelIdOf, levelOf, modelUrl,
   named, ofOpen, openKey, planName, post, readInBackground, say, spent,
 };

@@ -9,7 +9,9 @@ import { WORDS } from '../../core/channel.js';
 import { STEP_WORDS, UNDOING } from '../../core/undo.js';
 import { paramsFor, refreshSide } from '../../core/parameters.js';
 import { canEdit, capital, manage, newId, problem } from '../../core/problems.js';
-import { heldClaim, queueDraw, snap, toModel } from '../../core/plan.js';
+import { heldClaim, queueDraw, toModel } from '../../core/plan.js';
+import { pointerAt, snapped } from '../../core/snaps.js';
+import { typedMm } from '../../core/placement.js';
 import { levelName } from '../project/levels.js';
 import { readOnlyTable, ringPath, sketchChanged } from './floor.js';
 import { isRoom } from './room.js';
@@ -289,7 +291,7 @@ function flatPalette(piece) {
 /** One click of a line tool: the first end, then the second, which sends the line. */
 function lineClick(event) {
   const at = toModel(event);
-  const point = [snap(at.x), snap(at.y)];
+  const point = snapped(at, { from: LINE.from });
   const area = S.tool === 'area-line';
   if (area && !areaPlanOpen()) {
     say('Open an area plan first: area boundary lines belong to one.');
@@ -306,7 +308,7 @@ function lineClick(event) {
     return;
   }
   Object.assign(LINE, { from: null, at: null });
-  const ends = { from: [`${from[0]} mm`, `${from[1]} mm`], to: [`${to[0]} mm`, `${to[1]} mm`], level: levelOf() };
+  const ends = { from: from.map(typedMm), to: to.map(typedMm), level: levelOf() };
   if (area) manage('arealine.draw', { element: newId('AL'), scheme: areaPlanOpen().scheme, ...ends }, 'arealine-draw');
   else manage('roomline.draw', { element: newId('RL'), ...ends }, 'roomline-draw');
   sketchChanged();
@@ -336,8 +338,7 @@ function areaClick(event) {
     return;
   }
   const at = toModel(event);
-  const point = [snap(at.x), snap(at.y)];
-  const args = { element: newId('AR'), scheme: plan.scheme, level: levelOf(), at: [`${point[0]} mm`, `${point[1]} mm`] };
+  const args = { element: newId('AR'), scheme: plan.scheme, level: levelOf(), at: pointerAt(at).map(typedMm) };
   if (C.areaTool.name.trim() !== '') args.name = C.areaTool.name;
   const number = C.areaTool.number ?? nextAreaNumber();
   if (number) args.number = number;
@@ -355,7 +356,7 @@ const flatPress = (click) => (event) => {
 window.addEventListener('pointermove', (event) => {
   if (!LINE_TOOLS.includes(S.tool) || !LINE.from || !$('#pv-canvas svg')) return;
   const at = toModel(event);
-  LINE.at = [snap(at.x), snap(at.y)];
+  LINE.at = snapped(at, { from: LINE.from });
   queueDraw();
 });
 document.addEventListener('keydown', (event) => {

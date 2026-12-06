@@ -70,9 +70,13 @@ const svId = await ben.locator(svMark).first().getAttribute('data-section');
 const svListed = async (id) =>
   (await asAnna('views')).find((v) => v.id === id);
 const svRecord = await svListed(svId);
+// A free click lands where the pointer is, to a part of a pixel (no rounding on the page, piece
+// A157): the line's ends are within a pixel of where she aimed.
+const svPixel = 1000 / Math.abs((await onPlan(anna, 1000, 0)).x - (await onPlan(anna, 0, 0)).x);
+const svNear = (value, aim) => Math.abs(Number.parseFloat(value) - aim) <= svPixel;
 check(
-  svRecord?.kind === 'section' && svRecord.line.look === 'left' && Number.parseFloat(svRecord.line.from.x) === svDoorAt && Number.parseFloat(svRecord.line.to.y) === 8400,
-  "Anna's section is a view of the model with her line, looking to the left of it, and is in the server's list",
+  svRecord?.kind === 'section' && svRecord.line.look === 'left' && svNear(svRecord.line.from.x, svDoorAt) && svNear(svRecord.line.to.y, 8400),
+  `Anna's section is a view of the model with her line, looking to the left of it, and is in the server's list (from ${svRecord?.line.from.x} across, to ${svRecord?.line.to.y} up; a pixel is ${svPixel.toFixed(1)} mm)`,
 );
 for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   const mark = page.locator(`g.secmark[data-section="${svId}"]`);

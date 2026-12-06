@@ -233,7 +233,7 @@ pub struct Hosted<'a> {
     pub key: &'a str,
     /// How to build it.
     pub recipe: &'a Recipe,
-    /// Where its shape's origin sits in its host's shape's own frame, in whole millimetres, as a
+    /// Where its shape's origin sits in its host's shape's own frame, in grid steps, as a
     /// [`Placement`](crate::element::Placement) is.
     pub at: crate::element::Placement,
 }
@@ -299,7 +299,7 @@ mod tests {
     fn a_builder_that_cuts_nothing_builds_the_host_alone() {
         let wall = Recipe::construct("wall.straight", BTreeMap::new());
         let door = Recipe::construct("door.single", BTreeMap::new());
-        let at = Placement { x: 1, y: 2, z: 3 };
+        let at = Placement::from_mm(1, 2, 3);
         let hosted = [Hosted {
             key: "D-1",
             recipe: &door,

@@ -49,7 +49,7 @@ pub fn record(
         kind: KIND.to_owned(),
         name: name.to_owned(),
         level: 0,
-        placement: Placement { x: 0, y: 0, z: 0 },
+        placement: Placement::ORIGIN,
         recipe: Recipe::construct(KIND, BTreeMap::new()),
         props,
         references: Vec::new(),

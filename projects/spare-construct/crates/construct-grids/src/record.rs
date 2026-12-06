@@ -36,7 +36,7 @@ pub const OP_PLANE_VERTICAL: &str = "refplane.vertical";
 /// The recipe operation of a horizontal reference plane.
 pub const OP_PLANE_HORIZONTAL: &str = "refplane.horizontal";
 
-const NO_PLACEMENT: Placement = Placement { x: 0, y: 0, z: 0 };
+const NO_PLACEMENT: Placement = Placement::ORIGIN;
 
 /// Whether an element kind is a grid line's or a reference plane's.
 #[must_use]

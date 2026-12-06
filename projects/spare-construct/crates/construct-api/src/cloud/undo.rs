@@ -681,7 +681,7 @@ mod tests {
             kind: "wall".to_owned(),
             name: name.to_owned(),
             level: 1,
-            placement: Placement { x, y: 0, z: 0 },
+            placement: Placement::from_mm(x, 0, 0),
             recipe: Recipe::construct("wall.straight", BTreeMap::new()),
             props,
             references: Vec::new(),

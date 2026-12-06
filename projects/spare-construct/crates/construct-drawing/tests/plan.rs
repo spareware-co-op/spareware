@@ -214,7 +214,7 @@ fn walls() -> [(Id, Recipe, Placement); 2] {
                 "wall.straight",
                 json!({ "length": 4000, "thickness": 200, "height": 2700 }),
             ),
-            Placement { x: 0, y: 0, z: 0 },
+            Placement::ORIGIN,
         ),
         (
             Id::parse("wall-b").unwrap(),
@@ -222,11 +222,7 @@ fn walls() -> [(Id, Recipe, Placement); 2] {
                 "wall.straight",
                 json!({ "length": 3000, "thickness": 200, "height": 2700, "axis": "y" }),
             ),
-            Placement {
-                x: 3800,
-                y: 200,
-                z: 0,
-            },
+            Placement::from_mm(3800, 200, 0),
         ),
     ]
 }
@@ -275,11 +271,7 @@ fn two_walls_and_one() -> Drawing {
             "wall.straight",
             json!({ "length": 1000, "thickness": 200, "height": 2700 }),
         ),
-        Placement {
-            x: -1000,
-            y: 0,
-            z: 0,
-        },
+        Placement::from_mm(-1000, 0, 0),
         "plaster-gypsum",
     ));
     plan_of(&walls).0

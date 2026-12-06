@@ -61,10 +61,7 @@ type Cell = (Option<Id>, i64, i64);
 
 /// A placement's plan corner in steps.
 fn placed_at(placement: &Placement) -> Option<[i64; 2]> {
-    Some([
-        Length::checked_from_mm(placement.x)?.steps(),
-        Length::checked_from_mm(placement.y)?.steps(),
-    ])
+    Some([placement.x()?, placement.y()?])
 }
 
 /// `point` of an element's frame in the model's plan.

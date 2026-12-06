@@ -1,6 +1,6 @@
 # CON-A3-F3-P1: object snaps
 
-Part CON-A3-F3-P1 (snapping) of [FEATURES.md](../FEATURES.md), plan job 25.2. Piece A143. Status: the crate is built (`crates/construct-snap`); the page's snap service, which uses it, is the next piece.
+Part CON-A3-F3-P1 (snapping) of [FEATURES.md](../FEATURES.md), plan job 25.2. Pieces A143 (the crate, `crates/construct-snap`), A149 (placements in grid steps) and A157 (the page's snap service, `app/core/snaps.js`). Status: part built (the page's lines left are listed below).
 
 ## The question
 
@@ -20,10 +20,18 @@ The page snaps every point a person draws, picks or moves to a fixed 50 mm grid 
 10. **Questions and answers in JSON.** `find_json` (items and question), `scene_json` with `ask_json` (the same split in two), `kinds_json` (the list, the kept keys and the default ladders) and `increment_json`, all strict: a field not known is refused, each shape is read by its own file, and every refusal is a code and words (`SnapError`, or `BadQuestion`).
 11. **Pinned crates.** num-bigint 0.4.8, num-integer 0.1.47, serde 1.0.229 and serde_json 1.0.154, each MIT OR Apache-2.0, pinned exactly to what the workspace already locks.
 
+## The page's snap service (piece A157)
+
+12. **One service, every pick.** `app/core/snaps.js` replaces the fixed 50 mm `snap()` at every call site: a tool asks `snapped(at, { from, before, first, skip })` and gets millimetres exact to a grid step, which `typedMm` sends to the server unrounded. A pick meant to land inside something (a room, an area, a ceiling, a spot slope) asks `pointerAt`, the pointer on its grid step, never an edge.
+13. **The browser package carries the crate.** construct-shapes' `snap` module exports `snap_kinds`, `SnapScene` (made from a view's items once, asked as the pointer moves) and `snap_increment`; the page loads them with the shapes and says so in words when they cannot be had (picks then land where the pointer is).
+14. **Items through the registry.** Each element kind gives its own items (`register.snapItems`, `items(piece)`) in its tool's file; one no entry answers for gives its outline's edges, its wall line or arc, or the point it stands at. Grid lines and reference planes come through `more()`. The scene is made again only when an element's record, shape or filling changes or an element comes or goes; a dragged element is left out of it.
+15. **Feedback before the click.** While a tool runs, the pointer over the plan is asked as a pick would be, from where the tool says it picks from (`from()` on the same registry kind), and the best snap's glyph is drawn there with its name; a tool that asks on its own as the pointer moves asks after, and its answer is drawn. Tab steps through the snaps offered where the pointer stands; Shift holds the next point across or up the plan from the last, a snap counting only on that line.
+16. **Overrides and settings.** Two letters typed while a tool runs make one kind the only snap for the next pick (each kind's keys), `so` turns snaps off for the next pick and `ss` turns the override off. The Snaps dialog (act `stacksnaps`) turns snaps off, each kind on and off with Check all and Check none, sets the length and angle increments (checked by the crate before they are kept) and restores the defaults (greyed while every setting is the default); the settings are kept in this browser.
+
 ## Not done here: later rows, in order
 
-1. Lengths in grid steps for the commands that take whole millimetres today (family place, family move, element move): a small piece of its own, shared with job 25.3, before the page's snap service.
-2. The page's snap service (the next piece of job 25.2): the browser package's export, one service replacing the fixed 50 mm `snap()` at all its call sites, the glyph and name drawn at the snap, tracking lines, key overrides and a settings dialog, with a browser section; each element kind gives its items through a registry kind of its own.
+1. The Snaps button on the Manage tab's Settings panel (the ribbon piece builds the button; it calls `stacksnaps`), and the overrides on the right-click menu while a tool picks (job 25.29).
+2. Tracking guides drawn as dashed lines, with their marks (job 25.2's next piece, with 01-the-page.md section 7 line 3).
 3. Temporary dimensions while drawing (job 25.3).
 4. Snapping to a work plane's grid (job 25.10) and in 3D, to faces (job 25.11).
 5. Point clouds, and ellipses and splines, which arrive as shapes through the trait (jobs 28.21 and 25.4).

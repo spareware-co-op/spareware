@@ -149,7 +149,7 @@ pub fn table_record(document: &Id, table: &ProjectParams) -> Result<Element, Str
         kind: TABLE_KIND.to_owned(),
         name: TABLE_NAME.to_owned(),
         level: 0,
-        placement: Placement { x: 0, y: 0, z: 0 },
+        placement: Placement::ORIGIN,
         recipe: Recipe::construct(TABLE_KIND, BTreeMap::new()),
         props,
         references: Vec::new(),

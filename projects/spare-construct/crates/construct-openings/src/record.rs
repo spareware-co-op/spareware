@@ -220,7 +220,7 @@ fn record(id: &Id, document: &Id, name: &str, kind: &str, recipe: Recipe) -> Ele
         kind: kind.to_owned(),
         name: name.to_owned(),
         level: 0,
-        placement: Placement { x: 0, y: 0, z: 0 },
+        placement: Placement::ORIGIN,
         recipe,
         props,
         references: Vec::new(),

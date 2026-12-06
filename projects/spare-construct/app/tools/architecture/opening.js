@@ -10,7 +10,9 @@ import { WORDS } from '../../core/channel.js';
 import { STEP_WORDS } from '../../core/undo.js';
 import { refreshSide } from '../../core/parameters.js';
 import { canEdit, manage, newId, plural, problem } from '../../core/problems.js';
-import { heldClaim, queueDraw, snap, toModel } from '../../core/plan.js';
+import { heldClaim, queueDraw, toModel } from '../../core/plan.js';
+import { snapped } from '../../core/snaps.js';
+import { typedMm } from '../../core/placement.js';
 import { modelLevels } from '../project/levels.js';
 import { onWall } from './wall.js';
 import { isFloor, ringPath, sketchChanged } from './floor.js';
@@ -87,7 +89,7 @@ function openingRibbon(config) {
 }
 
 /** A typed width in millimetres, for centring an opening on a click; 1000 when it does not read. */
-function typedMm(text) {
+function typedWidthMm(text) {
   const number = Number.parseFloat(text);
   if (!Number.isFinite(number)) return 1000;
   return /\d\s*m\s*$/.test(text) && !/mm\s*$/.test(text) ? number * 1000 : number;
@@ -182,7 +184,7 @@ function placeOpening(at) {
     say('Click on a wall to cut an opening in it.');
     return;
   }
-  const spot = onWall(wall, at, typedMm(C.openingTool.width));
+  const spot = onWall(wall, at, typedWidthMm(C.openingTool.width));
   if (!spot) {
     say('That wall has no side to cut an opening through.');
     return;
@@ -210,11 +212,11 @@ function floorAt(at) {
 
 /** The corners of a rectangle as the commands take an outline, in typed millimetres. */
 const rectOutline = ([ax, ay], [bx, by]) =>
-  [[ax, ay], [bx, ay], [bx, by], [ax, by]].map(([x, y]) => [`${x} mm`, `${y} mm`]);
+  [[ax, ay], [bx, ay], [bx, by], [ax, by]].map((point) => point.map(typedMm));
 
 function rectClick(event) {
   const at = toModel(event);
-  const point = [snap(at.x), snap(at.y)];
+  const point = snapped(at, { from: RECT.from });
   if (!RECT.from) {
     Object.assign(RECT, { from: point, at: point });
     sketchChanged();
@@ -249,7 +251,7 @@ function rectPress(event) {
 window.addEventListener('pointermove', (event) => {
   if (!RECT_TOOLS.includes(S.tool) || !RECT.from || !$('#pv-canvas svg')) return;
   const at = toModel(event);
-  RECT.at = [snap(at.x), snap(at.y)];
+  RECT.at = snapped(at, { from: RECT.from });
   queueDraw();
 });
 document.addEventListener('keydown', (event) => {
@@ -441,6 +443,7 @@ ACT.stackdelete = () => {
 
 // What this tool plugs into the core with (core/registry.js; note A96-tool-architecture.md).
 register.tools({ id: 'opening', discipline: 'architecture', order: 100, place: (at) => placeOpening(at) });
+register.placing({ id: 'opening', order: 100, hosted: () => (S.tool === 'opening' ? typedWidthMm(C.openingTool.width) : undefined) });
 register.tools({ id: 'floor-opening', discipline: 'architecture', order: 110, press: rectPress });
 register.tools({ id: 'shaft', discipline: 'architecture', order: 120, press: rectPress });
 register.ribbons({ id: 'opening', order: 60, ribbon: (config) => openingRibbon(config) });

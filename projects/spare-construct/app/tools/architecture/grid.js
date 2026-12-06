@@ -6,10 +6,12 @@ import { C, api, modelUrl, say } from '../../core/state.js';
 import { packaged } from '../../core/open.js';
 import { noteChange, overtaken, shapeFor } from '../../core/shapes.js';
 import { WORDS, edit, watchSince } from '../../core/channel.js';
+import { STEPS_PER_MM, readElement, typedMm } from '../../core/placement.js';
 import { STEP_WORDS, UNDOING } from '../../core/undo.js';
 import { paramsFor, refreshSide } from '../../core/parameters.js';
 import { canEdit, manage, newId, problem } from '../../core/problems.js';
-import { claimedByOther, heldClaim, hint, queueDraw, snap, toModel } from '../../core/plan.js';
+import { claimedByOther, heldClaim, hint, queueDraw, toModel } from '../../core/plan.js';
+import { snapped } from '../../core/snaps.js';
 import { hiddenHere } from '../project/views.js';
 
 // --- Grids and reference planes ---
@@ -96,7 +98,7 @@ async function keepDatum(model, id, record, hash, seq, mine = false) {
   C.datums.set(model, pieces);
   const known = pieces.get(id);
   if ((known && known.seq > seq) || overtaken(model, id, seq)) return; // a later change, a deletion too, came first
-  pieces.set(id, { el: record, ...answer, hash, seq });
+  pieces.set(id, { el: readElement(record), ...answer, hash, seq });
   if (mine && record.kind === 'grid') G.after = { model, name: record.name };
   if (G.held?.id === id && G.held.applied) G.held = null;
   queueDraw();
@@ -139,6 +141,26 @@ function datumOutline(piece) {
   }
   if (G.held?.id === id && (G.held.applied || C.asked.has(G.held.counter))) return G.held.outline;
   return piece.shape?.displays?.[0]?.outline ?? null;
+}
+
+/**
+ * What the object snaps find of every grid line and reference plane in the plan (core/snaps.js):
+ * each straight piece of each, in grid steps, the one whose end is being dragged left out.
+ */
+function datumSnapItems() {
+  const items = [];
+  for (const pieces of C.datums.values()) {
+    for (const piece of pieces.values()) {
+      const outline = G.drag?.id === piece.el.id ? null : datumOutline(piece);
+      if (!outline || outline.length < 2) continue;
+      const of = piece.el.kind === 'grid' ? 'grid' : 'reference-plane';
+      const q = outline.map(([x, y]) => [Math.round(x * STEPS_PER_MM), Math.round(y * STEPS_PER_MM)]);
+      for (let i = 1; i < q.length; i += 1) {
+        if (q[i][0] !== q[i - 1][0] || q[i][1] !== q[i - 1][1]) items.push({ of, element: piece.el.id, shape: { segment: [q[i - 1], q[i]] } });
+      }
+    }
+  }
+  return items;
 }
 
 /** One grid or plane in the plan. `how` is `own`, the open model's, or `linked`. */
@@ -200,7 +222,7 @@ function gridHint() {
 const lastGridName = () => (G.after?.model === C.model?.id ? G.after.name : null);
 
 function placeGrid(at) {
-  const point = [snap(at.x), snap(at.y)];
+  const point = snapped(at, { from: S.pend });
   if (!S.pend) {
     S.pend = point;
     G.preview = point;
@@ -210,7 +232,7 @@ function placeGrid(at) {
   const [[x0, y0], [x1, y1]] = [S.pend, point];
   S.pend = null;
   G.preview = null;
-  const args = { grid: newId('G'), name: null, x0: `${x0}`, y0: `${y0}`, x1: `${x1}`, y1: `${y1}` };
+  const args = { grid: newId('G'), name: null, x0: typedMm(x0), y0: typedMm(y0), x1: typedMm(x1), y1: typedMm(y1) };
   const after = lastGridName();
   if (after !== null) args.after = after;
   manage('grid.create', args, 'new-grid');
@@ -257,7 +279,7 @@ function letGoOfAnEnd() {
     [typedLength(args.x0), typedLength(args.y0)],
     [typedLength(args.x1), typedLength(args.y1)],
   ];
-  ends[drag.end] = drag.to.map((value) => `${value} mm`);
+  ends[drag.end] = drag.to.map(typedMm);
   const outline = drag.outline.slice();
   outline[drag.end] = drag.to;
   const reshape = { grid: drag.id, x0: ends[0][0], y0: ends[0][1], x1: ends[1][0], y1: ends[1][1] };
@@ -291,7 +313,8 @@ document.addEventListener(
 window.addEventListener('pointermove', (event) => {
   if (!(G.drag || (S.tool === 'grid' && S.pend)) || !$('#pv-canvas svg')) return;
   const at = toModel(event);
-  const point = [snap(at.x), snap(at.y)];
+  // A dragged end moves from where it was, by whole increments, as a point drawn from one does.
+  const point = snapped(at, { from: G.drag ? G.drag.outline[G.drag.end] : S.pend });
   if (G.drag) G.drag.to = point;
   else G.preview = point;
   queueDraw();
@@ -378,6 +401,7 @@ register.ribbons({ id: 'datum', order: 1010, ribbon: (config) => datumRibbon(con
 register.hints({ id: 'grid', order: 10, hint: () => (S.tool === 'grid' ? gridHint() : undefined) });
 register.selections({ id: 'datum', order: 20, selection: (id) => (ownDatum(id) ? datumProperties(ownDatum(id)) : undefined) });
 register.layers({ id: 'datums', order: 30, under: (scale) => datumsSvg(scale) });
+register.snapItems({ id: 'datums', order: 30, more: () => datumSnapItems() });
 register.picks({ id: 'datum', order: 20, pick: 'g.datum.own', key: 'datum', records: () => (C.model ? C.datums.get(C.model.id) : undefined) });
 register.models({ id: 'datums', order: 10, open: () => loadDatums(), forget: () => forgetDatums() });
 

@@ -457,8 +457,8 @@ pub fn part<E: Engine + Send + 'static>(
         (Vec::new(), Vec::new())
     };
     let units = kernel.units();
-    let in_steps = |mm: i64| {
-        units.steps(mm).map_err(|e| DrawingError::Geometry {
+    let placed = |at| {
+        units.placed(at).map_err(|e| DrawingError::Geometry {
             code: e.code,
             message: e.message,
         })
@@ -467,8 +467,8 @@ pub fn part<E: Engine + Send + 'static>(
     let mut named = Vec::new();
     let mut reach: Option<(Q, Q)> = None;
     for layer in layers {
-        let p = layer.placement;
-        let by = [in_steps(p.x)?, in_steps(p.y)?, in_steps(p.z)?];
+        let p = placed(layer.placement)?;
+        let by = [p.x.get(), p.y.get(), p.z.get()];
         let swept = sweep(kernel, view.view.looking, by, layer.shape, (&near, &far))?;
         for ring in swept.rings {
             let mut sourced = Vec::with_capacity(ring.len());
