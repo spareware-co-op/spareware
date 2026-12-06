@@ -1,7 +1,7 @@
 //! What a curtain wall type says, as data: its grid in each direction ([`Layout`]), the panel each
 //! cell holds unless a wall swaps it ([`Panel`]), the mullions on its interior grid lines and on
-//! its borders ([`Mullions`], each a [`Profile`]), and which mullion runs through where two cross
-//! ([`Crossing`]). Every value here has passed its checks, so a type's layout can be made for any
+//! each of its four borders ([`Mullions`], each a [`Profile`]), and which mullion runs through
+//! where two cross ([`Crossing`]). Every value here has passed its checks, so a type's layout can be made for any
 //! wall it is drawn as.
 //!
 //! The frame every size is given in: along the wall from its start, across it (positive toward
@@ -393,50 +393,73 @@ impl Crossing {
     }
 }
 
-/// The mullions of a type: one profile, or none, for each of four kinds of line.
+/// The mullions of a type: one profile, or none, on its interior lines each way and on each of its
+/// four borders. Seen from outside, a curtain wall's start is its left end and its end its right
+/// (its exterior is on the right walking from its start to its end); on a face, its start is its
+/// low end along the line it rises from ([`crate::face`]).
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct Mullions {
     /// On the interior vertical grid lines.
     pub interior_vertical: Option<Profile>,
     /// On the interior horizontal grid lines.
     pub interior_horizontal: Option<Profile>,
-    /// On the two vertical borders, at the wall's start and its end.
-    pub border_vertical: Option<Profile>,
-    /// On the two horizontal borders, at the wall's base and its top.
-    pub border_horizontal: Option<Profile>,
+    /// On the vertical border at the wall's start: its left end, seen from outside.
+    pub border_start: Option<Profile>,
+    /// On the vertical border at the wall's end: its right end, seen from outside.
+    pub border_end: Option<Profile>,
+    /// On the horizontal border at the wall's base: its foot.
+    pub border_foot: Option<Profile>,
+    /// On the horizontal border at the wall's top: its head.
+    pub border_head: Option<Profile>,
 }
 
-/// Which of a type's four kinds of mullion line a mullion stands on: a refusal names it, and the
-/// corner rule asks it ([`Slot::takes_corner`]).
+/// Which of a type's mullion lines a mullion stands on: its interior lines each way, or one of its
+/// four borders. A refusal names it, and the corner rule asks it ([`Slot::takes_corner`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Slot {
     /// The interior vertical grid lines.
     InteriorVertical,
     /// The interior horizontal grid lines.
     InteriorHorizontal,
-    /// The two vertical borders, at the wall's start and its end.
-    BorderVertical,
-    /// The two horizontal borders, at the wall's base and its top.
-    BorderHorizontal,
+    /// The vertical border at the wall's start: its left end, seen from outside.
+    BorderStart,
+    /// The vertical border at the wall's end: its right end, seen from outside.
+    BorderEnd,
+    /// The horizontal border at the wall's base.
+    BorderFoot,
+    /// The horizontal border at the wall's top.
+    BorderHead,
 }
 
 impl Slot {
     /// Every slot, in the order a type's text writes them.
-    pub const ALL: [Slot; 4] = [
+    pub const ALL: [Slot; 6] = [
         Slot::InteriorVertical,
         Slot::InteriorHorizontal,
-        Slot::BorderVertical,
-        Slot::BorderHorizontal,
+        Slot::BorderStart,
+        Slot::BorderEnd,
+        Slot::BorderFoot,
+        Slot::BorderHead,
     ];
 
-    /// The slot of a line of `direction`, a border or an interior line.
+    /// The slot of the interior lines of `direction`.
     #[must_use]
-    pub fn of(direction: Direction, border: bool) -> Slot {
-        match (direction, border) {
-            (Direction::Vertical, false) => Slot::InteriorVertical,
-            (Direction::Horizontal, false) => Slot::InteriorHorizontal,
-            (Direction::Vertical, true) => Slot::BorderVertical,
-            (Direction::Horizontal, true) => Slot::BorderHorizontal,
+    pub fn interior(direction: Direction) -> Slot {
+        match direction {
+            Direction::Vertical => Slot::InteriorVertical,
+            Direction::Horizontal => Slot::InteriorHorizontal,
+        }
+    }
+
+    /// The slot of the border of `direction` first along the other way (the wall's start, or its
+    /// base) or, `last`, the one last along it (its end, or its top).
+    #[must_use]
+    pub fn border(direction: Direction, last: bool) -> Slot {
+        match (direction, last) {
+            (Direction::Vertical, false) => Slot::BorderStart,
+            (Direction::Vertical, true) => Slot::BorderEnd,
+            (Direction::Horizontal, false) => Slot::BorderFoot,
+            (Direction::Horizontal, true) => Slot::BorderHead,
         }
     }
 
@@ -444,16 +467,22 @@ impl Slot {
     #[must_use]
     pub fn direction(self) -> Direction {
         match self {
-            Slot::InteriorVertical | Slot::BorderVertical => Direction::Vertical,
-            Slot::InteriorHorizontal | Slot::BorderHorizontal => Direction::Horizontal,
+            Slot::InteriorVertical | Slot::BorderStart | Slot::BorderEnd => Direction::Vertical,
+            Slot::InteriorHorizontal | Slot::BorderFoot | Slot::BorderHead => Direction::Horizontal,
         }
     }
 
-    /// Whether a corner profile may stand on it: only on the vertical borders, where a curtain
-    /// wall ends.
+    /// Whether it is one of the four borders.
+    #[must_use]
+    pub fn is_border(self) -> bool {
+        !matches!(self, Slot::InteriorVertical | Slot::InteriorHorizontal)
+    }
+
+    /// Whether a corner profile may stand on it: only on the vertical borders, at the wall's start
+    /// or its end, where a curtain wall ends.
     #[must_use]
     pub fn takes_corner(self) -> bool {
-        self == Slot::BorderVertical
+        matches!(self, Slot::BorderStart | Slot::BorderEnd)
     }
 }
 
@@ -462,33 +491,93 @@ impl fmt::Display for Slot {
         f.write_str(match self {
             Slot::InteriorVertical => "interior vertical",
             Slot::InteriorHorizontal => "interior horizontal",
-            Slot::BorderVertical => "border vertical",
-            Slot::BorderHorizontal => "border horizontal",
+            Slot::BorderStart => "start border",
+            Slot::BorderEnd => "end border",
+            Slot::BorderFoot => "foot border",
+            Slot::BorderHead => "head border",
         })
     }
 }
 
 impl Mullions {
+    /// Mullions with `ends` at both of its ends and `foot_and_head` at its foot and its head, as a
+    /// type whose borders are alike each way has them.
+    #[must_use]
+    pub fn paired(
+        interior_vertical: Option<Profile>,
+        interior_horizontal: Option<Profile>,
+        ends: Option<Profile>,
+        foot_and_head: Option<Profile>,
+    ) -> Mullions {
+        Mullions {
+            interior_vertical,
+            interior_horizontal,
+            ..Mullions::default()
+        }
+        .with_ends(ends)
+        .with_foot_and_head(foot_and_head)
+    }
+
+    /// The same mullions with `profile` at both ends, its start and its end.
+    #[must_use]
+    pub fn with_ends(self, profile: Option<Profile>) -> Mullions {
+        Mullions {
+            border_start: profile.clone(),
+            border_end: profile,
+            ..self
+        }
+    }
+
+    /// The same mullions with `profile` at its foot and its head.
+    #[must_use]
+    pub fn with_foot_and_head(self, profile: Option<Profile>) -> Mullions {
+        Mullions {
+            border_foot: profile.clone(),
+            border_head: profile,
+            ..self
+        }
+    }
+
+    /// Mullions with each slot's profile as `each` gives it, in [`Slot::ALL`]'s order.
+    ///
+    /// # Errors
+    /// The first refusal of `each`.
+    pub fn try_from_slots<E>(
+        mut each: impl FnMut(Slot) -> Result<Option<Profile>, E>,
+    ) -> Result<Mullions, E> {
+        Ok(Mullions {
+            interior_vertical: each(Slot::InteriorVertical)?,
+            interior_horizontal: each(Slot::InteriorHorizontal)?,
+            border_start: each(Slot::BorderStart)?,
+            border_end: each(Slot::BorderEnd)?,
+            border_foot: each(Slot::BorderFoot)?,
+            border_head: each(Slot::BorderHead)?,
+        })
+    }
+
     /// The profile on `slot`, or none.
     #[must_use]
     pub fn get(&self, slot: Slot) -> Option<&Profile> {
         match slot {
             Slot::InteriorVertical => self.interior_vertical.as_ref(),
             Slot::InteriorHorizontal => self.interior_horizontal.as_ref(),
-            Slot::BorderVertical => self.border_vertical.as_ref(),
-            Slot::BorderHorizontal => self.border_horizontal.as_ref(),
+            Slot::BorderStart => self.border_start.as_ref(),
+            Slot::BorderEnd => self.border_end.as_ref(),
+            Slot::BorderFoot => self.border_foot.as_ref(),
+            Slot::BorderHead => self.border_head.as_ref(),
         }
     }
 
-    /// Each slot's profile, in [`Slot::ALL`]'s order.
-    fn each(&self) -> [Option<&Profile>; 4] {
-        Slot::ALL.map(|slot| self.get(slot))
+    /// Whether its two ends are alike and its foot and its head are: then a type's text names each
+    /// pair once, as every type did before its borders could differ (`crate::stored`).
+    #[must_use]
+    pub fn is_paired(&self) -> bool {
+        self.border_start == self.border_end && self.border_foot == self.border_head
     }
 
-    /// The profile on a line of `direction`, a border or an interior line.
-    #[must_use]
-    pub fn of(&self, direction: Direction, border: bool) -> Option<&Profile> {
-        self.get(Slot::of(direction, border))
+    /// Each slot's profile, in [`Slot::ALL`]'s order.
+    fn each(&self) -> [Option<&Profile>; 6] {
+        Slot::ALL.map(|slot| self.get(slot))
     }
 }
 
@@ -637,8 +726,8 @@ impl CurtainSpec {
     }
 
     /// The same grid and parts with each profile its mullions are made from read in, as `find`
-    /// gives it ([`Profile::read_in`]). A corner profile stands only on the vertical borders,
-    /// where a curtain wall ends.
+    /// gives it ([`Profile::read_in`]). A corner profile stands only on a vertical border, at the
+    /// wall's start or its end, where a curtain wall ends.
     ///
     /// # Errors
     /// [`CurtainError::Profile`] for a profile `find` refuses (one the document does not hold, or
@@ -663,12 +752,7 @@ impl CurtainSpec {
                 })
                 .transpose()
         };
-        let mullions = Mullions {
-            interior_vertical: read(Slot::InteriorVertical)?,
-            interior_horizontal: read(Slot::InteriorHorizontal)?,
-            border_vertical: read(Slot::BorderVertical)?,
-            border_horizontal: read(Slot::BorderHorizontal)?,
-        };
+        let mullions = Mullions::try_from_slots(read)?;
         Ok(self.clone().with_mullions(mullions))
     }
 
@@ -677,8 +761,8 @@ impl CurtainSpec {
     /// read. For a change to a profile, asked of every type made from it.
     ///
     /// # Errors
-    /// [`CurtainError::CornerNotAtEnd`] for a corner profile on a mullion other than the vertical
-    /// borders; [`Profile::read_in`]'s refusals.
+    /// [`CurtainError::CornerNotAtEnd`] for a corner profile on a mullion other than a vertical
+    /// border; [`Profile::read_in`]'s refusals.
     pub fn takes(&self, id: &Id, section: &Section) -> Result<(), CurtainError> {
         for slot in Slot::ALL {
             if let Some(p) = self

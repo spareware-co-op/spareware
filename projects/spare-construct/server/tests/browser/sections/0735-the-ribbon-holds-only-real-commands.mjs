@@ -30,6 +30,13 @@ const ribbonSays = async (page, when) => {
   check(left.length === 0, `${when}, every entry of the ribbon runs something real (${left.join('; ')})`);
   ribbonSeen.push(await page.evaluate(() => window.spare.ribbonEntries()));
 };
+// The section works in the auto deck plan the auto dimensions section made; a section put between
+// them may leave another view open, so each page opens it here.
+for (const page of [anna, ben]) {
+  if (await page.evaluate((view) => window.spare.openView === view, adPlan)) continue;
+  await page.click(`#browser [data-act="stackview"]:has(span:text-is("Auto deck plan"))`);
+  await page.waitForFunction((view) => window.spare.openView === view && Array.isArray(window.spare.dimensions?.list), adPlan);
+}
 await anna.evaluate(() => ACT.seltool());
 await anna.waitForFunction(() => S.tool === 'select');
 await ribbonSays(anna, 'with nothing selected in a plan');

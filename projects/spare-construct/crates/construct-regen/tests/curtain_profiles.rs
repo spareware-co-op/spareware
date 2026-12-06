@@ -116,12 +116,12 @@ fn spec(mullions: Mullions) -> CurtainSpec {
 /// The tee on the interior lines, the corner angle on the vertical borders, rectangles across the
 /// borders.
 fn tee_spec() -> CurtainSpec {
-    spec(Mullions {
-        interior_vertical: Some(made_from("tee-60")),
-        interior_horizontal: Some(made_from("tee-60")),
-        border_vertical: Some(made_from("corner-100")),
-        border_horizontal: Some(rectangle()),
-    })
+    spec(Mullions::paired(
+        Some(made_from("tee-60")),
+        Some(made_from("tee-60")),
+        Some(made_from("corner-100")),
+        Some(rectangle()),
+    ))
 }
 
 /// A free curtain wall from the origin to `end` (mm), 3 m high, of `spec`, as the regenerator hands
