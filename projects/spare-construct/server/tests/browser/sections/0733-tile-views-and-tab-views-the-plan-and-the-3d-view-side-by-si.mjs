@@ -17,6 +17,14 @@ const wvType = async (letters) => {
   await anna.keyboard.type(letters);
 };
 const wvLevel1 = await anna.evaluate(() => VIEWS.l1.name);
+// The view each page has open when this section starts (the one after works in the model view the
+// section before leaves open): put back at the end, since Close inactive views closes it here.
+const wvViews = await asAnna('views');
+const wvFound = [];
+for (const page of [anna, ben]) {
+  const view = await page.evaluate(() => window.spare.openView ?? null);
+  wvFound.push([page, view, wvViews.find((v) => v.id === view)?.name ?? null]);
+}
 for (const page of [anna, ben]) {
   await page.keyboard.press('Escape');
   await page.evaluate(() => ACT.seltool());
@@ -231,3 +239,8 @@ check((await anna.locator('#ribbon [data-act="vcloseothers"]').count()) === 0, '
 await wvType('tw');
 await anna.waitForSelector('#main.tiled', { state: 'detached' });
 check((await anna.evaluate(() => localStorage.getItem('sw-windows:construct'))) === 'tabs', 'TW puts the views back as tabs');
+for (const [page, view, name] of wvFound) {
+  if (!view) continue;
+  await page.click(`#browser [data-act="stackview"]:has(span:text-is(${JSON.stringify(name)}))`);
+  await page.waitForFunction((v) => window.spare.openView === v, view);
+}
