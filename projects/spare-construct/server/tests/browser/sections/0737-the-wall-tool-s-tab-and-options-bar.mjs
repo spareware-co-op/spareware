@@ -271,6 +271,16 @@ await anna.evaluate((id) => select(id), wtDown.id);
 await anna.waitForFunction(() => document.querySelector('#optbar [data-optbar-tab]')?.textContent === 'Modify | Walls');
 pass('a wall selected, the options bar is named Modify | Walls');
 await anna.evaluate(() => select(null));
+// The walls drawn on the tool deck are taken away again, each by the page's own Delete, so the
+// sections after this one see the model as it was (the 3D view's sections look round the model).
+const wtDrawn = await anna.evaluate((level) => [...window.spare.elements.values()].filter((p) => p.el.kind === 'wall' && (p.el.props['@level'] === level || p.el.props['@top.level'] === level)).map((p) => p.el.id), wtLevel.level);
+for (const id of wtDrawn) {
+  await anna.evaluate((one) => select(one), id);
+  await anna.waitForFunction((one) => S.sel === one, id);
+  await anna.evaluate(() => ACT.stackdelete());
+  await anna.waitForFunction((one) => !window.spare.elements.has(one), id, { timeout: 30000 });
+}
+pass(`the ${wtDrawn.length} walls drawn on the tool deck are deleted again`);
 // Put back as it was: the line, Chain and a centreline.
 await anna.evaluate(() => Object.assign(window.spare.wallTool, { shape: 'line', line: 'wall-centre', chain: true, direction: 'height', top: undefined, radiusOn: false, allow: true }));
 
