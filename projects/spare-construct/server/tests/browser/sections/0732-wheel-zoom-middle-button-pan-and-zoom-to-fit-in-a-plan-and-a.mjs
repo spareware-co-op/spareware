@@ -73,6 +73,14 @@ const nvShows = (page, view, name) =>
     [nvSvg, view, name],
   );
 const nvLevel1 = await anna.evaluate(() => VIEWS.l1.name);
+// The view each page has open when this section starts (the section before leaves a model view open,
+// and the one after works in it): put back at the end.
+const nvViews = await asAnna('views');
+const nvFound = [];
+for (const page of [anna, ben]) {
+  const view = await page.evaluate(() => window.spare.openView ?? null);
+  nvFound.push([page, view, nvViews.find((v) => v.id === view)?.name ?? null]);
+}
 for (const page of [anna, ben]) {
   await page.keyboard.press('Escape');
   await page.evaluate(() => ACT.seltool());
@@ -809,3 +817,8 @@ await anna.evaluate((view) => {
   window.spare.edit('view.delete', { view });
 }, nvSection.view);
 await until(() => asAnna('views'), (all) => !all.some((v) => v.id === nvSection.view), "Anna's section for the wheel is deleted again");
+for (const [page, view, name] of nvFound) {
+  if (!view) continue;
+  await page.click(`#browser [data-act="stackview"]:has(span:text-is(${JSON.stringify(name)}))`);
+  await page.waitForFunction((v) => window.spare.openView === v, view);
+}
