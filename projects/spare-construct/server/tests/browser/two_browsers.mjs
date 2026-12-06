@@ -14353,8 +14353,8 @@ console.log('\n   Wheel zoom, middle-button pan and zoom to fit, in a plan and a
 // the plan about the point between the fingers, and not the browser's page. With Shift held a middle
 // drag moves nothing; with Ctrl held it zooms a step for every 100 pixels up, about the point pressed.
 // She types the shortcuts (construct-standard 01-the-page.md, section 2): ZF, ZE and ZX zoom to fit,
-// ZO zooms out by two, ZP and ZC go back a move at a time (a middle drag is one move), and ZR zooms to
-// a box dragged over a door, which is neither picked nor moved, or to the box between two corners
+// ZO and ZV zoom out by two, ZP and ZC go back a move at a time (a middle drag is one move), and ZR zooms to
+// a box dragged over a door, which is neither picked nor moved, or (ZZ) to the box between two corners
 // clicked; Esc gives ZR up. Letters typed into a box are not shortcuts. She makes a section and opens
 // it: it opens in a tab of its own zoomed to fit, and the wheel zooms it about the cursor too. Back on
 // the plan's tab the plan is where she left it, and on the section's tab the section is; closed and
@@ -14558,6 +14558,11 @@ check(
   Math.abs((await nvBox(anna))[2] - nvFit[2] * 2) <= 0.1 && (await anna.evaluate(() => S.zc === null)) && (await nvSays(anna)) === '50%',
   'ZO zooms the plan out by two, about its middle',
 );
+await nvType('zf');
+await anna.waitForFunction(() => S.zoom === 1 && S.zc === null);
+await nvType('zv');
+await nvZoomed(anna, 0.5);
+check(Math.abs((await nvBox(anna))[2] - nvFit[2] * 2) <= 0.1 && (await nvSays(anna)) === '50%', 'ZV zooms the plan out by two too, as ZO does');
 // A box being typed in keeps its letters: they are not shortcuts.
 await anna.evaluate(() => {
   const typing = document.createElement('input');
@@ -14658,14 +14663,15 @@ const nvClicked = [
   [Math.round(nvPane.x + nvPane.width * 0.66), Math.round(nvPane.y + nvPane.height * 0.62)],
 ];
 const nvClickedRegion = await nvRegionOf(nvClicked);
-await nvType('zr');
+// ZZ is Zoom in region too.
+await nvType('zz');
 await anna.waitForFunction(() => document.querySelector('#hint')?.textContent.startsWith('Zoom in region'));
 await anna.mouse.click(...nvClicked[0]);
 await anna.mouse.click(...nvClicked[1]);
 await anna.waitForFunction((z) => Math.abs(S.zoom - z) < 1e-6, nvClickedRegion.zoom);
 check(
   (await nvShowsRegion(nvClickedRegion)) && (await anna.evaluate(() => S.sel === null && window.spare.pending.length === 0)),
-  'ZR with two corners clicked zooms the plan to the box between them, picking nothing',
+  'ZZ with two corners clicked zooms the plan to the box between them, picking nothing, as ZR does',
 );
 // Esc gives ZR up, and the plan stays where it is.
 const nvBeforeEsc = await nvBox(anna);

@@ -5,8 +5,8 @@
 // middle button turn a 3D view). A double click of the middle button zooms it to fit. A touchpad pinch
 // zooms it about the point between the fingers. The zoom buttons (Zoom in, Zoom out, Zoom to fit) come
 // through here too, so they and the wheel move one and the same zoom. The shortcuts (core/shortcuts.js):
-// ZF, ZE and ZX zoom to fit; ZA zooms every open view to fit; ZR zooms to a box dragged, or to the box
-// between two corners clicked, and Esc stops it; ZO zooms out by two; ZP and ZC go back to the previous
+// ZF, ZE and ZX zoom to fit; ZA zooms every open view to fit; ZR and ZZ zoom to a box dragged, or to the box
+// between two corners clicked, and Esc stops it; ZO and ZV zoom out by two; ZP and ZC go back to the previous
 // pan or zoom. Each view tab keeps its own zoom and place, while it is open and when it is opened again
 // (until the page is loaded again), and its own way back.
 //
@@ -520,8 +520,8 @@ const onShown = (command) => () => {
 for (const shortcut of [
   { id: 'zoom-to-fit', label: 'Zoom to fit', keys: ['ZF', 'ZE', 'ZX'], run: onShown((view) => moveTo(view, FIT)) },
   { id: 'zoom-all-to-fit', label: 'Zoom all to fit', keys: ['ZA'], run: onShown(fitEveryView) },
-  { id: 'zoom-in-region', label: 'Zoom in region', keys: ['ZR'], run: onShown(beginRegion) },
-  { id: 'zoom-out-by-two', label: 'Zoom out by two', keys: ['ZO'], run: onShown(zoomOutByTwo) },
+  { id: 'zoom-in-region', label: 'Zoom in region', keys: ['ZR', 'ZZ'], run: onShown(beginRegion) },
+  { id: 'zoom-out-by-two', label: 'Zoom out by two', keys: ['ZO', 'ZV'], run: onShown(zoomOutByTwo) },
   { id: 'previous-pan-zoom', label: 'Previous pan or zoom', keys: ['ZP', 'ZC'], run: onShown(goBack) },
 ]) {
   register.shortcuts({ ...shortcut, when: in2d });

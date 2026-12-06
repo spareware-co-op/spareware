@@ -84,8 +84,8 @@ const registered = new Map(entries('shortcuts').map((entry) => [entry.id, entry]
 for (const [id, letters] of [
   ['zoom-to-fit', 'ZF,ZE,ZX'],
   ['zoom-all-to-fit', 'ZA'],
-  ['zoom-in-region', 'ZR'],
-  ['zoom-out-by-two', 'ZO'],
+  ['zoom-in-region', 'ZR,ZZ'],
+  ['zoom-out-by-two', 'ZO,ZV'],
   ['previous-pan-zoom', 'ZP,ZC'],
 ]) {
   const entry = registered.get(id);
