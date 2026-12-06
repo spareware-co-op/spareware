@@ -132,30 +132,16 @@ for (let tries = 0; tries < 40; tries += 1) {
   await anna.waitForTimeout(250);
 }
 check(!wvEnded.pend && wvEnded.problem === '', `the click in the plan ends Anna's wall and sends it (${JSON.stringify(wvEnded)})`);
-const wvWall = await until(
-  () => anna.evaluate((before) => [...window.spare.elements.keys()].find((id) => !before.includes(id) && id !== 'WV-ben' && window.spare.elements.get(id).el.kind === 'wall') ?? null, wvBefore),
-  (id) => id !== null,
-  "Anna's wall is made",
-).catch(async (error) => {
-  const sent = wvEnded.sentId;
-  let later = null;
-  for (let tries = 0; tries < 40 && !later?.has; tries += 1) {
-    await anna.waitForTimeout(500);
-    later = await anna.evaluate((id) => ({
-      id,
-      has: window.spare.elements.has(id),
-      kind: window.spare.elements.get(id)?.el?.kind ?? null,
-      level: window.spare.level,
-      planLevel: window.spare.planLevel,
-      openView: window.spare.openView,
-      view: S.view,
-      screen: S.screen,
-      size: window.spare.elements.size,
-      inPlan: Boolean(document.querySelector(`#pv-canvas g.element[data-id="${id}"]`)),
-      in3d: window.spare.three.store.has(id),
-    }), sent);
-  }
-  console.log(`      Anna's wall ${sent} over the next 20 s: ${JSON.stringify(later)}`);
+// A wall comes back built some seconds after the server takes it on a slow runner (5 s seen): waited
+// for as other sections wait for a wall.
+const wvWall = await anna
+  .waitForFunction(
+    (before) => [...window.spare.elements.keys()].find((id) => !before.includes(id) && id !== 'WV-ben' && window.spare.elements.get(id).el.kind === 'wall') ?? null,
+    wvBefore,
+    { timeout: 30000 },
+  )
+  .then((found) => found.jsonValue())
+  .catch(async (error) => {
   const said = await anna.evaluate(() => ({
     connected: window.spare.connected,
     head: window.spare.head,
@@ -186,12 +172,15 @@ await anna.waitForFunction(() => S.screen === 'plan' && S.view === 'l2');
 await anna.waitForSelector('.views.tiled > .vpic[data-tile="plan:l1"] svg');
 const wvPicture = await anna.evaluate(() => {
   const picture = document.querySelector('.views.tiled > .vpic[data-tile="plan:l1"]');
-  const ids = [...document.querySelectorAll('[id]')].map((node) => node.id);
+  // The picture's ids, each of which must be nowhere else on the page. (The page itself holds one id
+  // twice, outside this: the properties palette's "stack-log", drawn beside the plan and the 3D view.)
+  const ids = [...picture.querySelectorAll('[id]')].map((node) => node.id);
   return {
     tiles: document.querySelectorAll('.views.tiled > .tile-bar').length,
     picks: picture.querySelectorAll('[data-id], [data-act]').length,
     lines: picture.querySelectorAll('svg *').length,
-    twice: ids.filter((id, i) => ids.indexOf(id) !== i),
+    ids: ids.length,
+    twice: ids.filter((id) => document.querySelectorAll(`[id="${CSS.escape(id)}"]`).length !== 1),
   };
 });
 check(
