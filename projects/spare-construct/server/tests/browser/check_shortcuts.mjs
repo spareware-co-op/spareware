@@ -15,6 +15,7 @@ const core = (file) => import(pathToFileURL(resolve(here, '../../../app/core', f
 const { letterOf, lettersOf, tableOf, typed } = await core('shortcuts.js');
 const { entries } = await core('registry.js');
 await core('nav2d.js'); // registers the zoom shortcuts
+await core('windows.js'); // registers Tile views and Tab views
 
 let passed = 0;
 const check = (label, ok, detail = '') => {

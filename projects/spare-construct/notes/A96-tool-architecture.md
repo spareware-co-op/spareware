@@ -57,6 +57,7 @@ The core is what every tool needs and no tool owns:
 | `viewport3d.js` | The 3D viewport, loaded only when the view opens |
 | `nav2d.js` | Moving around every 2D view (plan job 11.1b): the wheel, a touchpad, a pinch, the middle button, the zoom buttons and the zoom shortcuts; each view tab's own place and way back, drawn once a frame |
 | `shortcuts.js` | Keyboard shortcuts: letters typed at the page, matched against the `shortcuts` registry and run, with no Enter |
+| `windows.js` | View windows (plan job 11.1d): Tile views and Tab views, a press activating a view with the running tool kept, Ctrl+Tab, each screen showing the view last shown in it and other plan views as their pictures |
 
 ### The contract a tool module meets
 
