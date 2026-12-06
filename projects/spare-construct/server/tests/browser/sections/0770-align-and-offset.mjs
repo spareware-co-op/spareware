@@ -116,6 +116,10 @@ check(aoX !== null, `clear ground is found on Anna's plan (${aoX}, ${aoY})`);
 // The wall, along x 1 m into the ground, and the grids: one along it 1 m on, one across it.
 await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:wall"]');
 await anna.waitForSelector('#pv-side select[data-key="wall-type"]');
+// The align deck is the top level, so the wall is given a height, not a level above to reach.
+await anna.selectOption('#pv-side select[data-key="wall-top"]', '');
+await anna.locator('#pv-side input[data-key="wall-height"]').fill('3000 mm');
+await anna.locator('#pv-side input[data-key="wall-height"]').press('Enter');
 await aoClick(anna, aoX + 600, aoY + 1000);
 await aoClick(anna, aoX + 2400, aoY + 1000);
 // The wall drawn, once the server has built it; else what the page holds, said.
