@@ -146,15 +146,41 @@ const askedAgainAt = new Map();
 /**
  * Every element of `into` that `which` picks (by default, each whose recipe reads records), filled
  * and built again, for entry `seq`; a load of one still on its way asks again when it comes (`loadPiece`).
+ *
+ * `first`, when given, is the loads of the pieces entry `seq` itself changed: the asks go out once
+ * they are in. A wall drawn has every wall that reads records asked of the server again, fifty in a
+ * small model, and the browser sends a few asks at a time: asked first, they kept the new wall's own
+ * filling behind them all, and the wall reached the page about 6 s after the server took it on a
+ * shared runner. What is asked again is noted at once all the same, so a load that comes meanwhile
+ * with a filling from before this entry still asks again; a piece the entry itself changed is
+ * loaded after the entry and not asked again. Until the asks go out the pieces they are for are
+ * stale, so the checkpoint compare leaves them alone. An ask with no loads of its own still waits
+ * for those of an earlier entry that are on their way (`loadsAhead`).
  */
-function fillAgain(model, into, seq, which = readsOwnRecords) {
+const loadsAhead = new Set();
+
+function fillAgain(model, into, seq, which = readsOwnRecords, first = null) {
+  // Loads of an earlier entry still on their way go ahead of these asks too.
+  if (first) {
+    loadsAhead.add(first);
+    first.finally(() => loadsAhead.delete(first));
+  }
+  if (loadsAhead.size) first = Promise.all([...loadsAhead]);
   const key = changesOf(model);
   if (!askedAgainAt.has(key)) askedAgainAt.set(key, new Map());
   const asked = askedAgainAt.get(key);
   asked.set(which, Math.max(asked.get(which) ?? 0, seq));
-  for (const [id, piece] of into) {
-    if (which(piece.el)) refill(model, into, id, piece);
+  const picked = [...into].filter(([, piece]) => which(piece.el));
+  if (!first) {
+    for (const [id, piece] of picked) refill(model, into, id, piece);
+    return;
   }
+  // Until asked, each is kept out of the checkpoint compare, as an ask does (`refill`). A piece a
+  // load has replaced meanwhile came with its filling from after this entry: it is not asked again.
+  for (const [, piece] of picked) piece.stale = true;
+  first.then(() => {
+    for (const [id, piece] of picked) if (into.get(id) === piece) refill(model, into, id, piece);
+  });
 }
 
 /**
