@@ -449,8 +449,15 @@ function addLeaderAt(event) {
   refreshSide();
 }
 
-// In the plan, before the elements' own handlers: the Text tool's box, a leader's end being picked,
-// a leader's end taken up, and a note picked.
+/** A press in the plan while the Text tool is in use (its `press`, register.tools): a leader's end
+ *  being picked comes first, as it does with any tool, else the corner of a new note's box. */
+function textPress(event) {
+  if (T.adding) addLeaderAt(event);
+  else startBox(event);
+}
+
+// In the plan, before the elements' own handlers: a leader's end being picked, a leader's end taken
+// up, and a note picked. The Text tool's own presses are its `press` (register.tools, below).
 document.addEventListener(
   'pointerdown',
   (event) => {
@@ -458,11 +465,6 @@ document.addEventListener(
     if (T.adding) {
       event.stopPropagation();
       addLeaderAt(event);
-      return;
-    }
-    if (S.tool === 'text') {
-      event.stopPropagation();
-      startBox(event);
       return;
     }
     if (S.tool !== 'select') return;
@@ -726,11 +728,12 @@ function textRibbon(config) {
 }
 
 // What this tool plugs into the core with (core/registry.js; note A96-tool-architecture.md).
-register.tools({ id: 'text', discipline: 'architecture', order: 65 });
+register.tools({ id: 'text', discipline: 'architecture', order: 65, press: textPress });
 register.ribbons({ id: 'text', order: 60, ribbon: (config) => textRibbon(config) });
 register.hints({ id: 'text', order: 22, hint: () => (S.tool === 'text' || T.adding ? textHint() : undefined) });
 register.palettes({ id: 'text', order: 95, palette: () => (S.tool === 'text' && canEdit() ? textToolHtml() : undefined) });
 register.selections({ id: 'text', order: 20, selection: (id) => (ownNote(id) ? noteProperties(ownNote(id)) : undefined) });
 register.layers({ id: 'text-notes', order: 45, over: () => notesSvg() });
+register.picks({ id: 'text', order: 45, pick: 'g.note.own', key: 'note' });
 register.models({ id: 'text', order: 75, forget: () => forgetText() });
 register.logs({ id: 'text', order: 75, entry: (entry) => textChanged(entry) });

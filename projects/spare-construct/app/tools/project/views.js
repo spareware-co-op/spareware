@@ -65,6 +65,18 @@ async function loadViews() {
   if (C.manage?.which === 'templates') renderManage();
 }
 
+/**
+ * Whether the open model view leaves out a category (its number, as a record's `@category` holds it),
+ * as the view's Visibility (View > Graphics) says: the page asks it of what it draws itself in a plan
+ * (grids and reference planes), as the server's drawing asks the view. The server lists what the view
+ * hides with its template's included part folded in. With no model view open (the frame's own plans)
+ * every category is drawn.
+ */
+function hiddenHere(category) {
+  const open = C.openView ? C.views?.find((view) => view.id === C.openView) : null;
+  return category !== undefined && Boolean(open?.hidden?.includes(Number(category)));
+}
+
 /** Stops showing a model view's plan; the plan pane draws only its live elements again. */
 function leaveView() {
   C.openView = null;
@@ -76,7 +88,7 @@ function leaveView() {
 
 /** An entry of the log arrived for the open model: what it changes of views and of the plan. */
 function viewsChanged(entry) {
-  if (/^view\.|^level\.|^edit\.(undo|redo)$/.test(entry.cmd)) loadViews();
+  if (/^view\.|^level\.|^edit\.(undo|redo)$|^modify\.delete$/.test(entry.cmd)) loadViews();
   else if (!/^element\.(claim|release)$/.test(entry.cmd)) planChanged();
   if (!/^element[.](claim|release)$/.test(entry.cmd)) late.dimsChanged();
 }
@@ -237,4 +249,4 @@ register.logs({ id: 'views', order: 10, entry: (entry) => viewsChanged(entry) })
 // What files loaded before this one use from it, bound once it has loaded.
 provide({ get leaveView() { return leaveView; }, get modelViews() { return modelViews; } });
 
-export { loadViews };
+export { hiddenHere, loadViews };
