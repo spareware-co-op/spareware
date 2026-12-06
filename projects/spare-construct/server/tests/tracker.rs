@@ -838,3 +838,14 @@ async fn a_tracker_under_a_path_is_asked_under_it() {
         .unwrap();
     assert_eq!(stand.lock().unwrap().issues.len(), 1);
 }
+
+/// A tracker's debug text names where it opens issues and how often it reads them back, and never
+/// the token: a token in a log line is a leak.
+#[test]
+fn a_trackers_debug_text_shows_where_and_how_often_and_never_the_token() {
+    let said = format!("{:?}", tracker_at("https://tracker.example/api"));
+    assert!(said.starts_with("Tracker {"), "{said}");
+    assert!(said.contains("tracker.example/api"), "{said}");
+    assert!(said.contains("300s"), "{said}");
+    assert!(!said.contains(TOKEN), "{said}");
+}
