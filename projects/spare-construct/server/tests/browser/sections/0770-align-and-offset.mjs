@@ -2,20 +2,35 @@ console.log('\n   Align and offset');
 // Covers: app/tools/modify/align.js app/tools/modify/offset.js app/tools/modify/lines.js
 //   app/tools/modify/common.js app/tools/annotate/detail.js crates/construct-modify/src/align.rs
 //   crates/construct-api/src/cloud/modify.rs
-// Anna finds clear ground on Level 1's plan (nothing drawn there that a click could take) and draws
-// a wall and two grid lines in it, one along the wall and one across it. With Align, preferring wall centres, she clicks the grid along the wall,
-// then the wall: its centre lands on the grid line, in Ben's browser too, and one undo takes it
-// back. Preferring faces, the face she clicks nearer lands on the grid instead; undone. A grid
+// Anna makes a level of her own and opens its plan, finds clear ground on it (nothing drawn there
+// that a click could take, such as the model's grids) and draws a wall and two grid lines in it,
+// one along the wall and one across it. With Align, preferring wall centres, she clicks the grid
+// along the wall, then the wall: its centre lands on the grid line, in Ben's browser too, and one
+// undo takes it back. Preferring faces, the face she clicks nearer lands on the grid instead; undone. A grid
 // across the reference is turned away in words. With Offset, 500 mm and Copy on, a click on one
 // side of the wall makes a copy 500 mm to that side; with Copy off, a click beside the grid along
 // the wall moves it 1 m to that side. Every body is the server's in both browsers.
-// The Architecture discipline and tab, on Level 1's plan (an earlier section deleted the seed's
-// door that `toArchitecture` waits for, so this does not use it).
+// A level of her own (the align deck, 50 m up, so its plan holds nothing of the building) and its
+// floor plan, opened on both pages, on the Architecture discipline and tab.
+const aoLevel = { level: 'AO-L', name: 'Align deck', elevation: '50000 mm' };
+const aoPlan = 'V-ao';
 for (const page of [anna, ben]) {
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => ACT.seltool());
+  await page.waitForFunction(() => S.tool === 'select');
   await page.click('#b-disc');
   await page.click('#disc-menu [data-a="architecture"]');
-  await page.click('#browser [data-act="view"][data-a="l1"]');
-  await page.waitForSelector('#browser [data-act="view"][data-a="l1"][aria-current="true"]');
+}
+await anna.evaluate((args) => window.spare.edit('level.create', args), aoLevel);
+await until(() => asAnna('levels'), (all) => all.some((l) => l.id === aoLevel.level), 'the align deck level is made');
+await anna.evaluate(
+  ([view, level]) => window.spare.edit('view.create', { view, kind: 'floor_plan', name: 'Align deck plan', level }),
+  [aoPlan, aoLevel.level],
+);
+await until(() => asAnna('views'), (all) => all.some((v) => v.id === aoPlan), "the align deck's plan is made");
+for (const page of [anna, ben]) {
+  await page.click(`#browser [data-act="stackview"]:has(span:text-is("Align deck plan"))`);
+  await page.waitForFunction((view) => window.spare.openView === view, aoPlan);
   await page.waitForSelector('#pv-canvas svg');
   await page.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
 }
