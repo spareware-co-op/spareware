@@ -90,7 +90,7 @@ use crate::cloud::floors::{
     Answer, BoundaryArgs, LayerArgs, Run, layers, length, need, plain_boundary, units, why,
 };
 use crate::cloud::params::ParamTool;
-use crate::cloud::tool::Tool;
+use crate::cloud::tool::{Deletion, Tool};
 use crate::cloud::walls::{MaterialView, materials_view};
 use crate::cloud::{elements, levels, params};
 use construct_categories::ROOFS;
@@ -195,6 +195,10 @@ impl Tool for RoofTool {
         edit: &Edit,
     ) -> Result<Result<(), String>, StoreError> {
         generic_rules(txn, project, edit).await
+    }
+
+    fn deletion(record: &Element) -> Option<Deletion> {
+        is_roof(record).then(|| Deletion::by("roof.delete", "element", record))
     }
 }
 

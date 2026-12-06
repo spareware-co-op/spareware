@@ -442,7 +442,7 @@ pub struct Service<K: Kv, F: FileStore> {
     /// People, sign-in and sessions.
     pub accounts: Accounts<K, DirectoryCommands<K>>,
     orderers: Arc<Orderers<K, ProjectCommands<K, Cedar>>>,
-    clock: Arc<dyn Clock>,
+    pub(crate) clock: Arc<dyn Clock>,
     files: F,
     pub(crate) regen: Arc<Regenerator<K, F>>,
     regenerating: Mutex<HashSet<Id>>,
@@ -576,7 +576,8 @@ impl<K: Kv, F: FileStore> Service<K, F> {
 
     // --- Who and where ---
 
-    /// A person's own row and hubs, home first. Everyone may read their own.
+    /// A person's own row and hubs, home first, and whether they are an administrator (Cedar's
+    /// `directory.edit`). Everyone may read their own.
     ///
     /// # Errors
     ///
@@ -601,9 +602,13 @@ impl<K: Kv, F: FileStore> Service<K, F> {
             }
         }
         hubs.sort_by_key(|hub| hub["id"].as_str() != home.as_deref());
+        let administrator = self
+            .access
+            .allowed(person, "directory.edit", Target::Directory, None)
+            .await?;
         Ok(json!({ "person": {
             "id": row.id.as_str(), "name": row.name, "home_hub": home,
-        }, "hubs": hubs }))
+        }, "hubs": hubs, "administrator": administrator }))
     }
 
     /// A hub's people, and the projects this person is on.
@@ -829,6 +834,46 @@ impl<K: Kv, F: FileStore> Service<K, F> {
         };
         let through: u64 = read_row(&mut snapshot, &cursor.key()).await?.unwrap_or(0);
         Ok(AreaView { through, pieces })
+    }
+
+    /// The elements of a model of one kind and one type (the type's ID in their `@type`), as
+    /// `kind` gives them, on every level: what Select all instances in the model chooses (note
+    /// CON-A3-F3-P2-select-many). Each record of the kind is read once, here, so the page asks once.
+    ///
+    /// # Errors
+    ///
+    /// A [`Refusal`] when this person may not do it, or the store fails.
+    pub async fn instances(
+        &self,
+        person: &Id,
+        project: &Id,
+        model: &Id,
+        kind: &Id,
+        of_type: &Id,
+    ) -> Result<AreaView, Refusal> {
+        let all = self.kind(person, project, model, kind).await?;
+        let mut snapshot = self.kv.snapshot().await?;
+        let mut pieces = BTreeMap::new();
+        for (element, hash) in all.pieces {
+            let place = KitPlace::Record {
+                project: project.clone(),
+                hash: Id::parse(&hash).map_err(|e| StoreError::Damaged(e.to_string()))?,
+            };
+            let record: Option<Element> = read_row(&mut snapshot, &place.key()).await?;
+            let typed = record.is_some_and(|record| {
+                record
+                    .props
+                    .get("@type")
+                    .is_some_and(|ty| ty == of_type.as_str())
+            });
+            if typed {
+                pieces.insert(element, hash);
+            }
+        }
+        Ok(AreaView {
+            through: all.through,
+            pieces,
+        })
     }
 
     /// What the page shows of an element: its category, its type, and its parameters with the

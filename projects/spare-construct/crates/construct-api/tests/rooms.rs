@@ -1632,3 +1632,48 @@ async fn a_room_is_closed_by_a_wall_from_the_level_below() {
     );
     assert!(stack.bounds("R-1").await.is_ok());
 }
+
+/// `modify.delete` deletes a room, a room separation line, an area and an area boundary line by their own kinds' commands, which `element.delete` refuses, as one
+/// step: one undo brings each record back as it was.
+#[tokio::test]
+async fn rooms_areas_and_their_lines_are_deleted_with_a_selection_by_their_own_commands() {
+    let stack = Stack::new().await;
+    a_box(&stack).await;
+    stack
+        .edit("room.place", place("R-1", 500, 1500))
+        .await
+        .unwrap();
+    let line =
+        json!({ "element": "RL-1", "level": "L-g", "from": ["2000", "0"], "to": ["2000", "3 m"] });
+    stack.edit("roomline.draw", line).await.unwrap();
+    let scheme = json!({ "element": "S-g", "name": "Gross", "measure": "gross" });
+    stack.edit("areascheme.add", scheme).await.unwrap();
+    let plan = json!({ "view": "V-a", "kind": "area_plan", "name": "Ground areas", "level": "L-g",
+                       "scheme": "S-g" });
+    stack.edit("view.create", plan).await.unwrap();
+    let corners = [["0", "0"], ["10 m", "0"], ["10 m", "4 m"], ["0", "4 m"]];
+    for k in 0..corners.len() {
+        let args = json!({ "element": format!("AL-{k}"), "scheme": "S-g", "level": "L-g",
+                           "from": corners[k], "to": corners[(k + 1) % corners.len()] });
+        stack.edit("arealine.draw", args).await.unwrap();
+    }
+    let at = json!({ "element": "A-1", "scheme": "S-g", "level": "L-g", "at": ["2 m", "2 m"],
+                     "name": "Ground gross" });
+    stack.edit("area.place", at).await.unwrap();
+    let all = ["R-1", "RL-1", "A-1", "AL-0"];
+    let mut records = Vec::new();
+    for id in all {
+        records.push(stack.record(id).await.unwrap());
+    }
+    stack
+        .edit("modify.delete", json!({ "elements": all }))
+        .await
+        .unwrap();
+    for id in all {
+        assert!(stack.record(id).await.is_none(), "{id}");
+    }
+    stack.edit("edit.undo", json!({})).await.unwrap();
+    for (id, record) in all.iter().zip(&records) {
+        assert_eq!(&stack.record(id).await.unwrap(), record, "{id}");
+    }
+}

@@ -44,6 +44,7 @@ import './views/sectionview.js';
 import './views/section.js';
 import './views/elevation.js';
 import './help/report.js';
+import './office/office.js';
 import './annotate/detail.js';
 import './annotate/line.js';
 import './annotate/region.js';
