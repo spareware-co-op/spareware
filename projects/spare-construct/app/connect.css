@@ -203,3 +203,13 @@ html:not([data-stack="signin"]) #stack-signin { display: none; }
 .vpic { display: block; width: 100%; height: 100%; padding: 0; border: 0; cursor: pointer; }
 .vpic .canvas, .vpic svg { width: 100%; height: 100%; pointer-events: none; }
 .vpic:focus-visible { outline: 2px solid var(--app-strong); outline-offset: -2px; }
+
+/* More than one chosen in the plan (core/selection.js): each marked, and the box being drawn, solid
+   for a window (what lies wholly inside), dashed for a crossing (what it touches). */
+.dw .sel-many { filter: drop-shadow(0 0 1.5px var(--app-strong)) drop-shadow(0 0 1.5px var(--app-strong)); }
+/* Over the server's drawing a layered wall draws no outline of its own (`.dw.drawn` above), and a glow
+   round a shape that draws nothing shows nothing: one chosen with others shows its outline in the
+   selection's colour. */
+.dw.drawn .sel-many .layered { stroke: var(--app-strong) !important; stroke-width: 1.5px; }
+.dw .sel-box { fill: var(--app); fill-opacity: 0.08; stroke: var(--app-strong); stroke-width: 1px; vector-effect: non-scaling-stroke; pointer-events: none; }
+.dw .sel-box.crossing { stroke-dasharray: 6 4; }
