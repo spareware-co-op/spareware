@@ -23,8 +23,8 @@ use construct_families::{
 };
 use construct_params::{Length, Value};
 use engine_geometry::value::engine::{
-    Answer, Cut, DisplayMesh, Edition, Engine, EngineError, GridPlane, Profile, Section, Tolerance,
-    Volume,
+    Answer, Cut, DisplayMesh, Edition, Engine, EngineError, Facet, GridPlane, Profile, Section,
+    Tolerance, Volume,
 };
 use engine_geometry::value::grid::GridStep;
 use std::collections::BTreeMap;
@@ -111,6 +111,10 @@ impl Engine for Boxes {
 
     fn loft(&mut self, _: &[Section]) -> Result<Bounds, EngineError> {
         Err(unsupported("loft"))
+    }
+
+    fn polyhedron(&mut self, _: &[Facet]) -> Result<Bounds, EngineError> {
+        Err(unsupported("polyhedron"))
     }
 
     fn unite(&mut self, a: &Bounds, b: &Bounds) -> Result<Bounds, EngineError> {

@@ -99,6 +99,7 @@ pub mod roofs;
 pub mod rooms;
 pub mod schedules;
 pub mod sheets;
+pub mod site;
 mod slab_shape;
 pub mod spaces;
 pub mod spots;
@@ -151,6 +152,7 @@ tool::tools! {
     bounding::BoundingTool,
     profiles::ProfileTool,
     spots::SpotTool,
+    site::SiteTool,
     dimensions::AutoDimensionTool,
     beams::BeamTool,
     deleting::DeleteTool,

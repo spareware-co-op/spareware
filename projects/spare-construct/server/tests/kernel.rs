@@ -140,6 +140,11 @@ fn a_shape_edited_floor_is_its_triangles() {
 }
 
 #[test]
+fn a_site_is_its_ground_over_a_flat_bottom() {
+    kernel_suite::a_site_is_its_ground_over_a_flat_bottom(engine);
+}
+
+#[test]
 fn a_floor_with_slab_edges_is_one_solid() {
     kernel_suite::a_floor_with_slab_edges_is_one_solid(engine);
 }

@@ -123,13 +123,14 @@ fn fills_then_pattern_lines_then_lines_are_written_after_the_model() {
     let mut printed = picture(&nothing(), defaults.styles(), Scale::new(100).unwrap()).unwrap();
     printed.over = square_over();
     // 1:100: the box is the drawing, 1000 mm square, and 5 mm of paper (500 mm) all round, so 2000
-    // mm square on the model and 20 mm on the sheet; a pen of 250 micrometres prints 25 mm wide on
-    // the model, 500 micrometres 50 mm; y runs up, so it is written negated.
+    // mm square on the model and 20 mm on the sheet; a pen keeps its width on screen at any zoom, in
+    // pixels of the paper: 250 micrometres is 0.25 mm, 96 / 25.4 pixels a mm, 0.94488189 pixels;
+    // 500 micrometres 1.88976378; y runs up, so it is written negated.
     let expected = concat!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"20mm\" height=\"20mm\" viewBox=\"-500 -1500 2000 2000\">\n",
         "<path d=\"M 0 0 L 1000 0 L 1000 -1000 L 0 -1000 Z\" fill=\"#ffffff\" stroke=\"none\" data-element=\"MR-1\" data-role=\"fill\"/>\n",
-        "<path d=\"M 0 0 L 1000 -1000\" fill=\"none\" stroke=\"#0000ff\" stroke-width=\"25\" stroke-linecap=\"butt\" data-element=\"FR-1\" data-role=\"pattern\"/>\n",
-        "<line x1=\"0\" y1=\"0\" x2=\"1000\" y2=\"0\" stroke=\"#000000\" stroke-width=\"50\" stroke-linecap=\"round\" data-element=\"DL-1\" data-role=\"detail line\"/>\n",
+        "<path d=\"M 0 0 L 1000 -1000\" fill=\"none\" stroke=\"#0000ff\" stroke-width=\"0.94488189\" vector-effect=\"non-scaling-stroke\" stroke-linecap=\"butt\" data-element=\"FR-1\" data-role=\"pattern\"/>\n",
+        "<line x1=\"0\" y1=\"0\" x2=\"1000\" y2=\"0\" stroke=\"#000000\" stroke-width=\"1.88976378\" vector-effect=\"non-scaling-stroke\" stroke-linecap=\"round\" data-element=\"DL-1\" data-role=\"detail line\"/>\n",
         "</svg>\n"
     );
     assert_eq!(Svg.document(&printed).unwrap(), expected);
@@ -160,4 +161,49 @@ fn an_arc_over_the_model_is_written_as_a_path_and_takes_the_box_with_it() {
     assert!(svg.contains("data-element=\"DL-2\""));
     // The arc's ends are 1000 mm from the origin: the box spans them and the margin.
     assert!(svg.contains("viewBox=\"-500 -1500 2000 2000\""), "{svg}");
+}
+
+/// A pen keeps its width on the screen however near a view is zoomed, as a drawing program draws its
+/// pens: every stroke is non-scaling, and its width is the printed width in pixels of the paper, the
+/// same at 1:20, 1:50 and 1:100 (a model-millimetre width grew a hundred times with a 100 times zoom).
+#[test]
+fn a_pen_is_as_wide_on_screen_at_every_zoom_and_scale() {
+    let defaults = Defaults::new();
+    let widths: Vec<Vec<String>> = [20, 50, 100]
+        .into_iter()
+        .map(|denominator| {
+            let mut printed = picture(
+                &nothing(),
+                defaults.styles(),
+                Scale::new(denominator).unwrap(),
+            )
+            .unwrap();
+            printed.over = square_over();
+            let svg = Svg.document(&printed).unwrap();
+            let strokes: Vec<&str> = svg
+                .lines()
+                .filter(|line| line.contains("stroke-width="))
+                .collect();
+            assert_eq!(strokes.len(), 2, "{svg}");
+            for stroke in &strokes {
+                assert!(
+                    stroke.contains("vector-effect=\"non-scaling-stroke\""),
+                    "{stroke}"
+                );
+            }
+            strokes
+                .iter()
+                .map(|line| {
+                    line.split("stroke-width=\"")
+                        .nth(1)
+                        .and_then(|rest| rest.split('"').next())
+                        .unwrap()
+                        .to_owned()
+                })
+                .collect()
+        })
+        .collect();
+    assert_eq!(widths[0], vec!["0.94488189", "1.88976378"]);
+    assert_eq!(widths[1], widths[0]);
+    assert_eq!(widths[2], widths[0]);
 }

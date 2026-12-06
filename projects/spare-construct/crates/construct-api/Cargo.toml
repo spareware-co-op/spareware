@@ -39,6 +39,7 @@ cloud = [
     "dep:construct-curtain",
     "dep:construct-profiles",
     "dep:construct-beams",
+    "dep:construct-site",
 ]
 
 [dependencies]
@@ -87,6 +88,8 @@ construct-curtain = { path = "../construct-curtain", optional = true }
 construct-profiles = { path = "../construct-profiles", optional = true }
 # The beam type and beam commands (job 18.1): construct-beams checks every section, end and rise.
 construct-beams = { path = "../construct-beams", optional = true }
+# The site commands: construct-site checks every site's points, thickness and contour rule.
+construct-site = { path = "../construct-site", optional = true }
 # The view commands: a view's staging and phase settings are the phases crate's values.
 construct-phases = { path = "../construct-phases", optional = true }
 # The generated door and window types: construct-doorgen makes and verifies each before it is stored.
