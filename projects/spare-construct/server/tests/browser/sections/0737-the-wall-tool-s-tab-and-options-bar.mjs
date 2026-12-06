@@ -218,8 +218,9 @@ await wtBar('wall-radius').fill('500 mm');
 await wtBar('wall-radius').press('Enter');
 wtKnown = await wtWalls();
 await wtClicks([[1000, 8500], [4000, 8500], [4000, 9500]]);
-// The second wall is kept back, dashed, until the chain ends.
-await anna.waitForSelector('#pv-canvas [data-wall-held]');
+// The second wall is kept back, dashed, until the chain ends. It runs along y, so its box has no
+// width and is never "visible" to the browser's test: it is waited for once it is in the drawing.
+await anna.waitForSelector('#pv-canvas [data-wall-held]', { state: 'attached' });
 const wtRoundedSoFar = await wtNew(wtKnown, 2, 'the corner rounded');
 check(wtRoundedSoFar.filter((w) => w.op === 'wall.arc').length === 1, 'Radius rounds the corner with a curved wall, and keeps the next wall back, drawn dashed');
 await anna.keyboard.press('Escape');
