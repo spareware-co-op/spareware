@@ -1,15 +1,16 @@
 // The drawing surface: the plan viewport, its redraw, picking and dragging, and the properties palette.
 
 import { late } from './late.js';
-import { entries, firstAnswer } from './registry.js';
+import { entries, firstAnswer, register } from './registry.js';
 import {
-  C, NOT_YET, SEND_EVERY_MS, SNAP_MM, levelIdOf, levelOf, named, say, spent,
+  C, NOT_YET, SEND_EVERY_MS, SNAP_MM, inThisPlan, named, say, spent,
 } from './state.js';
 import { packaged } from './open.js';
 import {
   ARC, LAYERED, alongOn, around, followTheLevel, hostOf, outlineOf, partsOf, placementOf, storedMm,
 } from './shapes.js';
 import { edit } from './channel.js';
+import { regionHolds } from './nav2d.js';
 import { parametersTable, paramsFor, typeCell } from './parameters.js';
 import { markChosen } from './selection.js';
 
@@ -30,6 +31,18 @@ function plan() {
   $('#pv-side').innerHTML = propertiesPalette();
   followTheLevel();
 }
+
+// The plan pane is a 2D view (core/nav2d.js): the wheel, the middle button, a pinch and the zoom
+// buttons move where it looks, whatever it shows (a floor plan, a model view, an area plan, a section
+// or an elevation). It draws its viewBox as the demo does, from S.zoom and S.zc over VB[S.view].
+register.views2d({
+  id: 'plan-pane',
+  shows: () => S.screen === 'plan' && !FRAMEV[S.view],
+  host: () => $('#pv-canvas'),
+  svg: () => $('#pv-canvas > svg.dw'),
+  fit: () => VB[S.view] || VB.ground,
+  box: () => viewBox(S.view),
+});
 
 function hint() {
   if (C.viewing) return 'This browser can’t build this model, so it shows the server’s stored shapes. You can look, not edit.';
@@ -163,7 +176,7 @@ function drawPlanNow() {
   // A layer that shows something in place of the plan (register.layers, `replaces`) leaves the elements out.
   const replaced = entries('layers').some((layer) => layer.replaces?.());
   const ghost = (piece) => {
-    if (!replaced && piece.shape && levelIdOf(piece.el) === levelOf()) shapes += outlineOf(piece, 'ln fn dsh stack-ghost');
+    if (!replaced && piece.shape && inThisPlan(piece.el)) shapes += outlineOf(piece, 'ln fn dsh stack-ghost');
   };
   for (const pieces of C.linked.values()) for (const piece of pieces.values()) ghost(piece);
   for (const pieces of C.fixed.values()) for (const piece of pieces) ghost(packaged(piece));
@@ -369,11 +382,13 @@ const drawOrder = (el) => {
 
 // A press in the plan while a tool that takes its own presses is in use (register.tools, `press`): the
 // tool's alone, heard on the window before anything in the page (a pick, a drag, another tool's own
-// handler), as a grid's ends, a sketch's corners or a dimension's references are picked.
+// handler), as a grid's ends, a sketch's corners or a dimension's references are picked. A press ZR
+// (Zoom in region, core/nav2d.js) takes as a corner of its box is not the tool's: the tool runs on after it.
 window.addEventListener(
   'pointerdown',
   (event) => {
     if (event.button !== 0 || S.screen !== 'plan' || !event.target.closest?.('#pv-canvas svg')) return;
+    if (regionHolds(event)) return;
     const tool = entries('tools').find((entry) => entry.id === S.tool && entry.press);
     if (!tool) return;
     event.stopPropagation();
