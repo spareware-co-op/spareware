@@ -1340,3 +1340,26 @@ async fn replaying_the_log_from_empty_gives_the_same_bytes() {
     stack.regen.rebuild(&i("p")).await.unwrap();
     assert_eq!(stack.derived().await, incremental);
 }
+
+/// `modify.delete` deletes a roof by `roof.delete`, which `element.delete` refuses, as one
+/// step: one undo brings each record back as it was.
+#[tokio::test]
+async fn a_roof_is_deleted_with_a_selection_by_its_own_command() {
+    let stack = with_gable().await;
+    let all = ["R-1"];
+    let mut records = Vec::new();
+    for id in all {
+        records.push(stack.record(id).await.unwrap());
+    }
+    stack
+        .edit("modify.delete", json!({ "elements": all }))
+        .await
+        .unwrap();
+    for id in all {
+        assert!(stack.record(id).await.is_none(), "{id}");
+    }
+    stack.edit("edit.undo", json!({})).await.unwrap();
+    for (id, record) in all.iter().zip(&records) {
+        assert_eq!(&stack.record(id).await.unwrap(), record, "{id}");
+    }
+}

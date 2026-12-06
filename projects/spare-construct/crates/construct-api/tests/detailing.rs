@@ -1578,3 +1578,39 @@ async fn replaying_the_log_from_empty_gives_the_same_bytes() {
         .unwrap();
     assert_eq!(after, entries);
 }
+
+/// `modify.delete` deletes a detail line, a filled and a masking region, a component, a repeat and a spot slope by their own kinds' commands, which `element.delete` refuses, as one
+/// step: one undo brings each record back as it was.
+#[tokio::test]
+async fn detail_items_are_deleted_with_a_selection_by_their_own_commands() {
+    let stack = with_views().await;
+    with_items(&stack).await;
+    let masking = json!({ "region": "MR-1", "view": "V-1", "kind": "masking", "boundary": null,
+                          "outline": [p("0", "0"), p("1 m", "0"), p("1 m", "1 m"), p("0", "1 m")] });
+    stack.edit("detail.region.create", masking).await.unwrap();
+    let all = ["DL-1", "FR-1", "MR-1", "C-1", "RP-1", "SS-1"];
+    let mut records = Vec::new();
+    for id in all {
+        records.push(stack.record(id).await);
+    }
+    stack
+        .edit("modify.delete", json!({ "elements": all }))
+        .await
+        .unwrap();
+    for id in all {
+        assert!(!is_in(&stack, id).await, "{id}");
+    }
+    stack.edit("edit.undo", json!({})).await.unwrap();
+    for (id, record) in all.iter().zip(&records) {
+        assert_eq!(&stack.record(id).await, record, "{id}");
+    }
+}
+
+/// Whether `id` is in the model.
+async fn is_in(stack: &Stack, id: &str) -> bool {
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    construct_regen::parameters::read_element(&mut snapshot, &i("p"), &i(DOCUMENT), &i(id))
+        .await
+        .unwrap()
+        .is_some()
+}
