@@ -37,7 +37,12 @@ struct Cli {
 
 /// The IDs a listing holds, from the route's answer.
 fn ids(answer: &Value) -> Vec<String> {
-    answer["pieces"].as_object().unwrap().keys().cloned().collect()
+    answer["pieces"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect()
 }
 
 /// Asked with no session the route answers 401, as every API route does; asked with Ben's session
