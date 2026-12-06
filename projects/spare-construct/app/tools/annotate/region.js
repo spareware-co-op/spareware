@@ -109,6 +109,7 @@ registerSketch(sketching, () => RG.picks.at(-1) ?? null);
 document.addEventListener('keydown', (event) => {
   if (!sketching() || event.target.closest?.('input,textarea,select,button')) return;
   if (event.key === 'Escape') {
+    event.preventDefault(); // this Esc ends the outline alone
     RG.picks = [];
     $('#hint').innerHTML = hint();
     refreshSide();

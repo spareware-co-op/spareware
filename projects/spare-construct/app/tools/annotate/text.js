@@ -515,6 +515,7 @@ document.addEventListener(
 document.addEventListener('keydown', (event) => {
   if (event.target.closest?.('input,textarea,select')) return;
   if (event.key === 'Escape' && (T.adding || T.drag)) {
+    event.preventDefault(); // this Esc ends the placing or the drag alone
     T.adding = null;
     T.drag = null;
     $('#hint').innerHTML = hint();
