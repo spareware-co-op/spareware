@@ -139,7 +139,14 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
 }
 const rlPoint = async (id) =>
   ben.evaluate((element) => window.spare.elements.get(element).el.recipe.args.path.points.map(([x, y]) => [x, y].map((v) => Number(v.split(':').pop()) / 6400)), id);
-check(JSON.stringify(await rlPoint(rlSketched)) === JSON.stringify(rlPoints), "the railing in Ben's browser follows the points Anna clicked");
+// A free click lands where the pointer is, to a part of a pixel (no rounding on the page, piece
+// A157): each point is within a pixel of where she aimed.
+const rlPixel = 1000 / Math.abs((await onPlan(anna, 1000, 0)).x - (await onPlan(anna, 0, 0)).x);
+const rlClicked = await rlPoint(rlSketched);
+check(
+  rlClicked.length === rlPoints.length && rlClicked.every(([x, y], i) => Math.abs(x - rlPoints[i][0]) <= rlPixel && Math.abs(y - rlPoints[i][1]) <= rlPixel),
+  `the railing in Ben's browser follows the points Anna clicked (${JSON.stringify(rlClicked)}, a pixel is ${rlPixel.toFixed(1)} mm)`,
+);
 
 // She picks it by its rail and edits the path from the palette: the last point goes up to 8200.
 const rlRailMiddle = (id) => {
@@ -166,14 +173,14 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   await page.waitForFunction(rlParts, [rlSketched, 'baluster', rlEdited.laid.balusters]);
   pass(`${name}'s plan draws the balusters laid out again for the new path`);
 }
-check(JSON.stringify((await rlPoint(rlSketched)).at(-1)) === JSON.stringify([11500, 8200]), "the new point is in Ben's browser");
+check(JSON.stringify((await rlPoint(rlSketched)).at(-1)) === JSON.stringify([rlClicked[2][0], 8200]), "the new point is in Ben's browser: as clicked across, 8200 mm as typed");
 
 // A point that leaves a segment no length is refused in the server's words, beside the path.
 await rlLast.fill('6000 mm');
 await rlLast.press('Enter');
 await anna.waitForSelector('#pv-side [data-problem="railing-edit"]');
 check(
-  (await anna.locator('#pv-side [data-problem="railing-edit"]').textContent()).length > 10 && JSON.stringify((await rlPoint(rlSketched)).at(-1)) === JSON.stringify([11500, 8200]),
+  (await anna.locator('#pv-side [data-problem="railing-edit"]').textContent()).length > 10 && JSON.stringify((await rlPoint(rlSketched)).at(-1)) === JSON.stringify([rlClicked[2][0], 8200]),
   "a point that leaves a segment no length is turned back in the server's words, and the path keeps its point",
 );
 
