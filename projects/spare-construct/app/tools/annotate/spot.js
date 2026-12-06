@@ -256,6 +256,7 @@ document.addEventListener(
 );
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || !SP.armed) return;
+  event.preventDefault(); // this Esc ends the placing alone
   SP.armed = null;
   $('#hint').innerHTML = hint();
   renderRibbon();
