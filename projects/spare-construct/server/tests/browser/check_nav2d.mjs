@@ -245,7 +245,7 @@ check(
   check('a swipe of a hundred small steps zooms not at all and pans by their sum', zoom === 1 && near(moved[0], -50) && near(moved[1], -224.75), `${zoom} ${moved}`);
 }
 check('a pinch (Ctrl, deltaY -5) scales by e^0.05, following the fingers', near(zoomOf({ deltaY: -5, deltaMode: 0, ctrlKey: true }), Math.exp(0.05), 1e-12), '');
-check('a fast pinch (Ctrl, deltaY -60, no whole notches) zooms at most a press, not a notch', near(zoomOf({ deltaY: -60, deltaMode: 0, ctrlKey: true, wheelDeltaY: 72 }), STEP, 1e-12) && near(zoomOf({ deltaY: -20, deltaMode: 0, ctrlKey: true }), Math.exp(0.2), 1e-12), '');
+check('a fast pinch (Ctrl, deltaY -60) zooms at most a notch an event, whatever wheelDeltaY says', near(zoomOf({ deltaY: -60, deltaMode: 0, ctrlKey: true, wheelDeltaY: 72 }), NOTCH, 1e-12) && near(zoomOf({ deltaY: -20, deltaMode: 0, ctrlKey: true, wheelDeltaY: 120 }), NOTCH, 1e-12) && near(zoomOf({ deltaY: -10, deltaMode: 0, ctrlKey: true, wheelDeltaY: 120 }), Math.exp(0.1), 1e-12), '');
 check('a pinch apart and together undo each other', near(zoomOf({ deltaY: -7.5, deltaMode: 0, ctrlKey: true }) * zoomOf({ deltaY: 7.5, deltaMode: 0, ctrlKey: true }), 1, 1e-12), '');
 check(
   'a mouse wheel notch with Ctrl held is one notch, not a leap',

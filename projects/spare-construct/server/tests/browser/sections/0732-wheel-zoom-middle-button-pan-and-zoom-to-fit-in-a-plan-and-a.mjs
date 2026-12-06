@@ -192,12 +192,12 @@ const nvPinched = await nvUnder(anna, nvPinchAt);
 const nvPageZoom = await anna.evaluate(() => [window.visualViewport.scale, window.devicePixelRatio]);
 await anna.mouse.move(...nvPinchAt);
 await anna.keyboard.down('Control');
-await anna.mouse.wheel(0, -20);
+await anna.mouse.wheel(0, -10);
 await anna.keyboard.up('Control');
-await nvZoomed(anna, Math.exp(0.2));
+await nvZoomed(anna, Math.exp(0.1));
 check(
   nvApart(nvPinched, await nvUnder(anna, nvPinchAt)) <= 1,
-  'a pinch zooms the plan by its own amount (e^0.2 for a delta of 20) about the point between the fingers',
+  'a pinch zooms the plan by its own amount (e^0.1 for a delta of 10) about the point between the fingers',
 );
 check(
   JSON.stringify(await anna.evaluate(() => [window.visualViewport.scale, window.devicePixelRatio])) === JSON.stringify(nvPageZoom),

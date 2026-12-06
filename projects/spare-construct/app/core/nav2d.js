@@ -28,13 +28,13 @@
 // browser says it is: that number differs by browser, by system and by the page's own zoom, so a
 // notch is counted, not measured. A touchpad's two-finger scroll pans the view by the amount the
 // fingers moved, and a pinch zooms it about the point between the fingers (01-the-page.md, section
-// 2). Which is which (wheelIntent): a wheel event with Ctrl held is a pinch (browsers send a pinch so),
-// unless it says it is whole notches, as below, when it is a mouse wheel turned with Ctrl held; one counted in lines or pages is a mouse wheel;
+// 2). Which is which (wheelIntent): a wheel event with Ctrl held is a pinch (browsers send a pinch so,
+// and a mouse wheel turned with Ctrl held zooms too, a notch at most); one counted in lines or pages is a mouse wheel;
 // one in pixels is a mouse wheel when it says it is whole notches (wheelDeltaY a multiple of 120 that
 // is not three times the pixels, as a touchpad's is in the browsers that give it) or, in a browser
 // that does not give wheelDeltaY, when it is a large up-and-down step with nothing sideways; anything
 // else in pixels is a touchpad's scroll. A pinch's delta d scales by e^(-d/100), the scale
-// Chromium-based browsers send a pinch at, at most one step an event; a browser that sends a pinch as
+// Chromium-based browsers send a pinch at, at most one notch an event; a browser that sends a pinch as
 // gesture events (gesturestart, gesturechange) instead gives the scale itself. One event zooms at most
 // MOST_STEPS notches, so a wheel spun hard does not leap. A Ctrl and middle-button drag zooms about the
 // middle of the view, not the point pressed: down nearer, up farther, by DRAG_PER_100_PX for every 100
@@ -67,7 +67,7 @@ const NOTCH_WHEEL_DELTA = 120;
  *  nothing sideways, is a mouse wheel's notch (a notch is 100 pixels at the page's own size, 50 at
  *  twice it); a touchpad's scroll comes as many smaller steps. */
 const NOTCH_PX = 50;
-/** The most notches one wheel event zooms by; a pinch's event at most one press (STEP). */
+/** The most notches one wheel event zooms by; a pinch's event at most one notch. */
 const MOST_STEPS = 3;
 /** A middle press that moves less than this many pixels is a click; two clicks within DOUBLE_MS and
  *  DOUBLE_PX of each other are a double click. A press for ZR that moves less is a corner clicked. */
@@ -172,12 +172,12 @@ const sameFit = (a, b) => a.length === b.length && a.every((v, i) => v === b[i])
 function wheelIntent({ deltaX, deltaY, deltaMode, ctrlKey, wheelDeltaY }) {
   const dx = Number.isFinite(deltaX) ? deltaX : 0;
   const dy = Number.isFinite(deltaY) ? deltaY : 0;
-  const given = Number.isFinite(wheelDeltaY) && wheelDeltaY !== 0;
-  const wholeNotches = given && wheelDeltaY % NOTCH_WHEEL_DELTA === 0 && Math.abs(wheelDeltaY + 3 * dy) > 0.5 && dy !== 0;
   if (ctrlKey) {
-    // A mouse wheel turned with Ctrl held is a notch; anything else is a pinch, at most a press an event.
-    if (!dy || deltaMode !== 0 || wholeNotches) return dy ? { zoom: NOTCH ** -Math.sign(dy) } : null;
-    const most = Math.log(STEP);
+    // A pinch, or a mouse wheel turned with Ctrl held: e^(-d/100), at most a notch an event, so a
+    // wheel's notch with Ctrl zooms as one without it. (A browser may say a small pinch step is whole
+    // notches, wheelDeltaY 120, so that cannot tell the two apart here.)
+    if (!dy || deltaMode !== 0) return dy ? { zoom: NOTCH ** -Math.sign(dy) } : null;
+    const most = Math.log(NOTCH);
     return { zoom: Math.exp(Math.max(-most, Math.min(most, -dy / 100))) };
   }
   const notchesOf = (count) => {
@@ -187,8 +187,9 @@ function wheelIntent({ deltaX, deltaY, deltaMode, ctrlKey, wheelDeltaY }) {
   if (deltaMode === 1) return dy ? notchesOf(dy / NOTCH_LINES) : null;
   if (deltaMode === 2) return dy ? notchesOf(dy * NOTCH_LINES) : null;
   if (deltaMode !== 0 && deltaMode !== undefined) return null;
+  const given = Number.isFinite(wheelDeltaY) && wheelDeltaY !== 0;
   const notched = given
-    ? wholeNotches
+    ? wheelDeltaY % NOTCH_WHEEL_DELTA === 0 && Math.abs(wheelDeltaY + 3 * dy) > 0.5 && dy !== 0
     : dx === 0 && Math.abs(dy) >= NOTCH_PX;
   if (notched) return notchesOf(given ? wheelDeltaY / NOTCH_WHEEL_DELTA : dy / (2 * NOTCH_PX));
   return dx || dy ? { pan: [-dx, -dy] } : null;
