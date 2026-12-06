@@ -14364,7 +14364,10 @@ console.log('\n   Wheel zoom, middle-button pan and zoom to fit, in a plan and a
 // plan does not move: where a page looks is its own. Level 1 clicked again in the project browser, or
 // another discipline's tool chosen, leaves the plan where it is, and ZP goes back as before. ZR is heard before any tool: while the floor tool
 // sketches, a box dragged for ZR places no corner; over the section's mark, ZR's clicks and a double
-// click pick no mark and open no section.
+// click pick no mark and open no section. The plan's scale is as it was after all of it. A wall is
+// started, the plan panned with the middle button, and the wall finished between the two points
+// clicked. The wheel over the properties palette moves no view, and a pinch there zooms nothing of the
+// browser's. An elevation opens zoomed to fit and moves as a plan does.
 const nvSvg = '#pv-canvas > svg.dw';
 // The page draws a move in the next frame (nav2d.js batches them), so each reading of the drawing
 // waits for a frame first: the page's own drawing in that frame was asked for before, and comes first.
@@ -14384,6 +14387,17 @@ const nvUnder = async (page, [x, y]) => {
       const ctm = document.querySelector(sel).getScreenCTM();
       const at = new DOMPoint(cx, cy).matrixTransform(ctm.inverse());
       return { x: at.x, y: at.y, px: ctm.a };
+    },
+    [nvSvg, x, y],
+  );
+};
+// Where on screen a point of the model is drawn, through the drawing as it is now.
+const nvOnPlan = async (page, x, y) => {
+  await nvFrame(page);
+  return page.evaluate(
+    ([sel, mx, my]) => {
+      const at = new DOMPoint(mx, my).matrixTransform(document.querySelector(sel).getScreenCTM());
+      return { x: at.x, y: at.y };
     },
     [nvSvg, x, y],
   );
@@ -14415,6 +14429,7 @@ for (const page of [anna, ben]) {
   });
 }
 const nvFit = await anna.evaluate(() => VB.l1.map((v) => Math.round(v * 10) / 10));
+const nvScale = await anna.evaluate(() => S.scale);
 check(
   nvSameBox(await nvBox(anna), nvFit) && (await anna.evaluate(() => S.zoom === 1 && S.zc === null)) && (await nvSays(anna)) === 'Zoomed to fit',
   "Anna's Level 1 plan shows its whole box, zoomed to fit",
@@ -14980,6 +14995,127 @@ check(
   (await anna.evaluate((v) => S.sel === null && S.view === v && S.zoom === 1, 'l1')) && (await anna.locator('#vtabs button[data-act="vtab"]').count()) === nvTabsBefore,
   'a double click on the section mark while ZR waits for its corners opens no section and picks nothing',
 );
+
+// Zooming never changes the view's scale: the plan's scale is what it was before all of the above.
+check(
+  (await anna.evaluate(() => S.scale)) === nvScale && (await anna.locator('#pv-scale').inputValue()) === nvScale,
+  `zooming and panning have left the plan's scale as it was (${nvScale})`,
+);
+
+// A wall started, the plan panned with the middle button mid-draw, and the wall finished: the drag
+// moves the view and not the wall, and the wall runs between the two points of the model clicked.
+await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
+await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
+await anna.waitForFunction(() => S.tool === 'wall');
+const nvWallsBefore = await anna.evaluate(() => [...window.spare.elements.keys()]);
+const nvWallFrom = await nvOnPlan(anna, 2500, 2500);
+await anna.mouse.click(nvWallFrom.x, nvWallFrom.y);
+await anna.waitForFunction(() => Boolean(S.pend));
+const nvMidDraw = await nvBox(anna);
+await anna.mouse.move(nvMiddle[0], nvMiddle[1]);
+await anna.mouse.down({ button: 'middle' });
+for (let i = 1; i <= 8; i += 1) await anna.mouse.move(nvMiddle[0] + 15 * i, nvMiddle[1] + 8 * i);
+await anna.mouse.up({ button: 'middle' });
+await until(() => nvBox(anna), (now) => !nvSameBox(now, nvMidDraw), 'the middle drag mid-draw moves the plan');
+check(
+  (await anna.evaluate(() => Boolean(S.pend) && S.tool === 'wall' && window.spare.pending.length === 0)),
+  'a middle drag mid-draw pans the plan, and the wall being drawn waits for its end',
+);
+await nvFrame(anna);
+const nvWallTo = await nvOnPlan(anna, 5500, 2500);
+await anna.mouse.click(nvWallTo.x, nvWallTo.y);
+const nvWallId = await until(
+  () => anna.evaluate((before) => [...window.spare.elements.keys()].find((id) => !before.includes(id) && window.spare.elements.get(id).el.kind === 'wall') ?? null, nvWallsBefore),
+  (id) => id !== null,
+  'the wall finished after the pan is made',
+);
+const nvWallEnds = await anna.evaluate(
+  (id) => ['start', 'end'].map((end) => window.spare.elements.get(id).el.recipe.args[end].map((v) => Number(String(v).split(':').pop()) / 6400)),
+  nvWallId,
+);
+check(
+  Math.abs(nvWallEnds[0][0] - 2500) <= 5 && Math.abs(nvWallEnds[0][1] - 2500) <= 5 && Math.abs(nvWallEnds[1][0] - 5500) <= 5 && Math.abs(nvWallEnds[1][1] - 2500) <= 5,
+  `the wall runs from the point clicked before the pan to the one clicked after it (${JSON.stringify(nvWallEnds)})`,
+);
+await anna.keyboard.press('Escape');
+await anna.keyboard.press('Escape');
+await anna.evaluate(() => ACT.seltool());
+await anna.waitForFunction(() => S.tool === 'select');
+await anna.waitForFunction(() => window.spare.steps.undo?.cmd === 'wall.draw');
+await anna.click('#qat [data-act="stackundo"]:not([aria-disabled="true"])');
+await anna.waitForFunction((id) => !window.spare.elements.has(id), nvWallId);
+await nvType('zf');
+await anna.waitForFunction(() => S.zoom === 1 && S.zc === null);
+
+// The wheel over the properties palette: it is the palette's, and the plan does not move; with Ctrl
+// (as a pinch comes) the browser's own zoom of the page does not change either.
+const nvSide = await boxOf(anna.locator('#pv-side'), 'the properties palette');
+const nvOnSide = [nvSide.x + nvSide.width / 2, nvSide.y + Math.min(nvSide.height / 2, 200)];
+const nvPageBefore = await anna.evaluate(() => [window.visualViewport.scale, window.devicePixelRatio]);
+const nvPlanBefore = await nvBox(anna);
+await anna.mouse.move(...nvOnSide);
+await anna.mouse.wheel(0, -100);
+await anna.keyboard.down('Control');
+await anna.mouse.wheel(0, -100);
+await anna.mouse.wheel(0, -20);
+await anna.keyboard.up('Control');
+const nvPinchKept = await anna.evaluate(([x, y]) => {
+  const target = document.elementFromPoint(x, y);
+  const pinch = new WheelEvent('wheel', { deltaY: -20, ctrlKey: true, clientX: x, clientY: y, bubbles: true, cancelable: true });
+  target.dispatchEvent(pinch);
+  const gesture = new Event('gesturestart', { bubbles: true, cancelable: true });
+  target.dispatchEvent(gesture);
+  return [pinch.defaultPrevented, gesture.defaultPrevented];
+}, nvOnSide);
+check(
+  nvSameBox(await nvBox(anna), nvPlanBefore) &&
+    (await anna.evaluate(() => S.zoom === 1 && S.zc === null)) &&
+    JSON.stringify(await anna.evaluate(() => [window.visualViewport.scale, window.devicePixelRatio])) === JSON.stringify(nvPageBefore) &&
+    nvPinchKept.every(Boolean),
+  `the wheel over the properties palette moves no view, and a pinch there zooms nothing of the browser's (${JSON.stringify(nvPinchKept)})`,
+);
+
+// An elevation: it opens zoomed to fit, and the wheel, a middle drag and ZF move it as they move a plan.
+const nvElevation = { view: 'VE-nav', name: 'Wheel elevation' };
+await anna.evaluate(
+  ({ view, name }) =>
+    window.spare.edit('view.elevation.create', { view, name, face: 'south', from: { x: '-1000 mm', y: '-3000 mm' }, width: '14000 mm', depth: '20000 mm' }),
+  nvElevation,
+);
+await until(() => asAnna('views'), (all) => all.some((v) => v.id === nvElevation.view), "Anna's elevation for the wheel is made");
+await anna.evaluate(() => {
+  const group = document.querySelector('#browser details[data-k="Views"]');
+  if (group) group.open = true;
+});
+await anna.locator(`#browser button.leaf[data-act="stackview"][data-a="${nvElevation.view}"]`).click();
+await nvShows(anna, `sec-${nvElevation.view}`, nvElevation.name);
+await anna.waitForFunction(() => !document.querySelector('[data-section-note]')?.textContent.includes('Drawing the view'));
+const nvElevFit = await nvBox(anna);
+check((await anna.evaluate(() => S.zoom === 1 && S.zc === null)), 'the elevation opens in a tab of its own, zoomed to fit');
+const nvElevAt = [nvPane.x + nvPane.width * 0.35, nvPane.y + nvPane.height * 0.45];
+const nvElevUnder = await nvUnder(anna, nvElevAt);
+await anna.mouse.move(...nvElevAt);
+await anna.mouse.wheel(0, -100);
+await nvZoomed(anna, 1.4);
+check(nvApart(nvElevUnder, await nvUnder(anna, nvElevAt)) <= 1, 'a notch over the elevation zooms it a step nearer about the cursor');
+const nvElevGrab = await nvUnder(anna, nvMiddle);
+await anna.mouse.move(...nvMiddle);
+await anna.mouse.down({ button: 'middle' });
+for (let i = 1; i <= 6; i += 1) await anna.mouse.move(nvMiddle[0] - 10 * i, nvMiddle[1] + 6 * i);
+await anna.mouse.up({ button: 'middle' });
+check(
+  nvApart(nvElevGrab, await until(() => nvUnder(anna, [nvMiddle[0] - 60, nvMiddle[1] + 36]), (under) => nvApart(nvElevGrab, under) <= 1, 'the elevation is panned')) <= 1,
+  'a middle drag pans the elevation by the amount dragged',
+);
+await nvType('zf');
+await anna.waitForFunction(() => S.zoom === 1 && S.zc === null);
+check(nvSameBox(await nvBox(anna), nvElevFit), 'and ZF zooms it to fit again');
+await anna.click(`#vtabs button[data-act="vclose"][data-a="plan:sec-${nvElevation.view}"]`);
+await anna.waitForFunction((tab) => !OPEN.includes(tab), `plan:sec-${nvElevation.view}`);
+await anna.evaluate((view) => window.spare.edit('view.delete', { view }), nvElevation.view);
+await until(() => asAnna('views'), (all) => !all.some((v) => v.id === nvElevation.view), "Anna's elevation for the wheel is deleted again");
+await anna.click('#vtabs button[data-act="vtab"][data-a="plan:l1"]');
+await nvShows(anna, 'l1', nvLevel1);
 
 // Left as it was found: the plan zoomed to fit, one tab, and the section deleted.
 await anna.click('#sc-plan .rb-nav [data-act="zoom"][data-a="fit"]');

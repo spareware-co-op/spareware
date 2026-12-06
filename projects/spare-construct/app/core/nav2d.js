@@ -658,6 +658,17 @@ function takeOverNavigation() {
     if (said?.localName === 'span' && /^(Zoomed to fit|\d+%)$/.test(said.textContent)) said.textContent = zoomWords(placeNow());
   };
   watchForRegion();
+  // A pinch anywhere on the page (over the palette, the ribbon, the browser) zooms nothing of the
+  // browser's: the page is the program's window, and only a view zooms. A view's host has zoomed it
+  // already. The browser's own zoom stays on Ctrl and + or -.
+  window.addEventListener(
+    'wheel',
+    (event) => {
+      if (event.ctrlKey) event.preventDefault();
+    },
+    { passive: false },
+  );
+  for (const kind of ['gesturestart', 'gesturechange', 'gestureend']) window.addEventListener(kind, (event) => event.preventDefault());
   window.addEventListener(
     'keydown',
     (event) => {
