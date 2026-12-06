@@ -21,6 +21,7 @@ import './architecture/roof-shape.js';
 import './architecture/glazing.js';
 import './architecture/room.js';
 import './architecture/area.js';
+import './architecture/site.js';
 import './workshop/elements.js';
 import './architecture/grid.js';
 import './architecture/dimension.js';

@@ -95,7 +95,7 @@ function marksSvg(s) {
 /** The server's picture of a section or an elevation, as the lines and hatches and words it holds. */
 const DRAWN_TAGS = new Set(['g', 'path', 'line', 'text']);
 const DRAWN_ATTRS = new Set([
-  'd', 'x1', 'y1', 'x2', 'y2', 'x', 'y', 'fill', 'stroke', 'stroke-width', 'stroke-linecap', 'opacity', 'data-element', 'data-role',
+  'd', 'x1', 'y1', 'x2', 'y2', 'x', 'y', 'fill', 'stroke', 'stroke-width', 'vector-effect', 'stroke-linecap', 'opacity', 'data-element', 'data-role',
   'data-material', 'font-family', 'font-size', 'text-anchor', 'dominant-baseline',
 ]);
 
@@ -167,10 +167,9 @@ function openSection(id) {
   S.tool = 'select';
   S.pend = null;
   S.sel = id;
-  // The demo's own route: the page's ACT.view opens only the level plans.
+  // The demo's own route: the page's ACT.view opens only the level plans. Where the view looks is its
+  // tab's own (core/nav2d.js): zoomed to fit the first time, where it was left when opened again.
   S.view = key;
-  S.zoom = 1;
-  S.zc = null;
   go(`plan:${key}`);
   loadSection();
 }
