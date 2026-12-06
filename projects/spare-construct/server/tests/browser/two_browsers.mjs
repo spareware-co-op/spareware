@@ -14359,7 +14359,8 @@ console.log('\n   Wheel zoom, middle-button pan and zoom to fit, in a plan and a
 // it: it opens in a tab of its own zoomed to fit, and the wheel zooms it about the cursor too. Back on
 // the plan's tab the plan is where she left it, and on the section's tab the section is; closed and
 // opened again from the project browser, the section is where she left it. ZA zooms both to fit. Ben's
-// plan does not move: where a page looks is its own. ZR is heard before any tool: while the floor tool
+// plan does not move: where a page looks is its own. Level 1 clicked again in the project browser, or
+// another discipline's tool chosen, leaves the plan where it is, and ZP goes back as before. ZR is heard before any tool: while the floor tool
 // sketches, a box dragged for ZR places no corner; over the section's mark, ZR's clicks and a double
 // click pick no mark and open no section.
 const nvSvg = '#pv-canvas > svg.dw';
@@ -14785,10 +14786,40 @@ check(
 );
 check(nvSameBox(await nvBox(ben), nvBen), "Ben's plan has not moved: where a page looks is its own");
 
+// The open view clicked again in the project browser, or another discipline's tool chosen, leaves the
+// view where it is, and its way back as it was.
+const nvFrames = () => anna.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+await anna.mouse.move(...nvAt);
+await anna.mouse.wheel(0, -100);
+await nvZoomed(anna, 1.4);
+const nvKeepBox = await nvBox(anna);
+await anna.click('button.leaf[data-act="view"][data-a="l1"]');
+await nvShows(anna, 'l1', nvLevel1);
+await nvFrames();
+check(
+  nvSameBox(await nvBox(anna), nvKeepBox) && (await anna.evaluate(() => Math.abs(S.zoom - 1.4) < 1e-9)),
+  'Level 1 clicked again in the project browser while it is open: the plan stays where it is, a step nearer',
+);
+await anna.evaluate(() => {
+  DISC = 'structure';
+  renderDisc();
+});
+await anna.evaluate(() => ACT.dtool({ dataset: { a: 'architecture:floor' } }));
+await anna.waitForFunction(() => S.tool === 'floor' && DISC === 'architecture');
+await nvFrames();
+check(
+  nvSameBox(await nvBox(anna), nvKeepBox) && (await anna.evaluate(() => Math.abs(S.zoom - 1.4) < 1e-9)),
+  "another discipline's tool chosen: the plan stays where it is",
+);
+await anna.keyboard.press('Escape');
+await anna.evaluate(() => ACT.seltool());
+await anna.waitForFunction(() => S.tool === 'select');
+await nvType('zp');
+await anna.waitForFunction(() => S.zoom === 1 && S.zc === null);
+check(nvSameBox(await nvBox(anna), nvFit), 'and ZP still goes back past the turn of the wheel, to zoomed to fit');
+
 // ZR is heard before every tool: while the floor tool sketches, a box dragged for ZR is zoomed to and
 // places no corner (the floor tool hears presses on the document, before the plan does).
-await anna.click('#b-disc');
-await anna.click('#disc-menu [data-a="architecture"]');
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
 await anna.click('#ribbon [data-act="dtool"][data-a="architecture:floor"]');
 await anna.waitForSelector('#pv-side [data-floor-sketch="empty"]');

@@ -159,13 +159,14 @@ const dragFactor = (dy) => (Number.isFinite(dy) ? STEP ** (-dy / DRAG_STEP_PX) :
 const zoomWords = (place) => (place.zoom === 1 && !place.zc ? 'Zoomed to fit' : `${Math.round(place.zoom * 100)}%`);
 
 /**
- * The place to show when the tab `tab` is shown, the place being `now` (what S.zoom and S.zc hold as
- * the opening left them): on the tab that was shown (`last`), `now`, as it changed there; on a tab
- * gone back to or opened again, the place it was left at (`kept`, by tab); on one never shown, zoomed
- * to fit.
+ * The place to show when the tab `tab` is shown: the place it was left at (`kept`, by tab), or zoomed
+ * to fit on one never shown. Whatever the opening of the tab did to the demo's zoom is not used: the
+ * demo zooms to fit when the open view is clicked again in the browser, when another discipline is
+ * chosen and when another discipline's tool is, and none of those moves the view (01-the-page.md,
+ * section 2: each view keeps its own zoom and place). Only this module moves a 2D view, and it keeps
+ * `kept` as it does.
  */
-function placeOnArrival(kept, last, tab, now) {
-  if (tab === last) return now;
+function placeOnArrival(kept, tab) {
   return kept.get(tab) ?? FIT;
 }
 
@@ -200,13 +201,11 @@ const shown = () => entries('views2d').find((view) => view.shows()) ?? null;
 /** The place shown now, as the demo holds it. */
 const placeNow = () => ({ zoom: S.zoom || 1, zc: S.zc ?? null });
 /** Each view tab's place and the places it was at before (for Previous pan or zoom), by its curView()
- *  name, kept when the tab is closed so the view opens again where it was; and the tab shown at the
- *  last refresh. */
+ *  name, kept when the tab is closed so the view opens again where it was. */
 const kept = new Map();
 const trails = new Map();
 /** The fit box each view tab's place was last shown over, by its curView() name. */
 const fits = new Map();
-let lastTab = null;
 /** The last move ({ tab, run, at }), which the next may go on from. */
 let lastMove = null;
 const bound = new WeakSet();
@@ -358,12 +357,11 @@ function arrived() {
   const tab = curView();
   if (region && region.tab !== tab) endRegion(true);
   if (shown()) {
-    const place = placeOnArrival(kept, lastTab, tab, placeNow());
+    const place = placeOnArrival(kept, tab);
     S.zoom = place.zoom;
     S.zc = place.zc;
     kept.set(tab, { zoom: place.zoom, zc: place.zc });
   }
-  lastTab = tab;
 }
 
 /** The view under a host's event, with its drawing, or null when another view or none is shown. */

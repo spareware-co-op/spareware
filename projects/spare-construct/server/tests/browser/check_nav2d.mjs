@@ -210,10 +210,13 @@ check('the farthest is 25%', zoomWords({ zoom: FARTHEST, zc: null }) === '25%', 
 // --- Each view tab keeps its own place ---
 {
   const kept = new Map([['plan:l1', { zoom: 2.2, zc: [100, 200] }]]);
-  const now = { zoom: 1.4, zc: [5, 6] };
-  check('on the tab already shown, the place it has now', placeOnArrival(kept, 'plan:l1', 'plan:l1', now) === now, '');
-  check('on a tab gone back to, the place it was left at', placeOnArrival(kept, 'plan:sec-VS-1', 'plan:l1', FIT) === kept.get('plan:l1'), '');
-  check('on a tab opened anew, zoomed to fit, whatever the opening left', placeOnArrival(kept, 'plan:l1', 'plan:l2', now) === FIT, '');
+  check('on a tab gone back to, the place it was left at', placeOnArrival(kept, 'plan:l1') === kept.get('plan:l1'), '');
+  check(
+    'on the tab already shown, opened again (the demo zoomed to fit), still the place it was left at',
+    JSON.stringify(placeOnArrival(kept, 'plan:l1')) === JSON.stringify({ zoom: 2.2, zc: [100, 200] }),
+    JSON.stringify(placeOnArrival(kept, 'plan:l1')),
+  );
+  check('on a tab opened anew, zoomed to fit', placeOnArrival(kept, 'plan:l2') === FIT, '');
 }
 
 // --- A double click of the middle button ---
