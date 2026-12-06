@@ -1,17 +1,22 @@
-// Navigation in the 2D views (plan job 11.1b). The mouse wheel zooms a 2D view about the point under
-// the cursor, and that point stays under the cursor; a drag with the middle button held pans it by the
-// amount dragged; a double click of the middle button zooms it to fit; a touchpad pinch zooms it about
-// the point between the fingers; and each view tab keeps its own zoom and place, so a tab gone back to
-// shows what it showed when it was left. The zoom buttons (Zoom in, Zoom out, Zoom to fit) come through
-// here too, so they and the wheel move one and the same zoom.
+// Navigation in the 2D views (plan job 11.1b; construct-standard 01-the-page.md, section 2). The mouse
+// wheel zooms a 2D view about the point under the cursor, and that point stays under the cursor. A drag
+// with the middle button held pans it by the amount dragged; with Ctrl held as well it zooms smoothly
+// about the point pressed (up nearer, down farther); with Shift held it does nothing (Shift and the
+// middle button turn a 3D view). A double click of the middle button zooms it to fit. A touchpad pinch
+// zooms it about the point between the fingers. The zoom buttons (Zoom in, Zoom out, Zoom to fit) come
+// through here too, so they and the wheel move one and the same zoom. The shortcuts (core/shortcuts.js):
+// ZF, ZE and ZX zoom to fit; ZA zooms every open view to fit; ZR zooms to a box dragged, or to the box
+// between two corners clicked, and Esc stops it; ZO zooms out by two; ZP and ZC go back to the previous
+// pan or zoom. Each view tab keeps its own zoom and place, while it is open and when it is opened again
+// (until the page is loaded again), and its own way back.
 //
 // Where a 2D view looks is the demo's one model of it, and nothing here adds another: `S.zoom`, how
 // many times nearer than zoomed to fit (1), and `S.zc`, the point at the middle of the view (null: the
 // middle of the box zoom to fit shows). A view draws its viewBox from those two over its own fit box
 // (the plan pane: the demo's `viewBox(S.view)` over `VB[S.view]`). This module changes those two only,
 // sets the drawing's viewBox from the view's own `box()` at once (so the next event reads the drawing
-// as it now is, without waiting for a redraw), and keeps a copy of them for each open view tab (`OPEN`,
-// by the tab's `curView()` name).
+// as it now is, without waiting for a redraw), and keeps a copy of them for each view tab (by the tab's
+// `curView()` name). Zooming never changes a view's scale.
 //
 // A 2D view registers itself (register.views2d, core/registry.js), and that is all a new one needs.
 // The plan pane registers in core/plan.js: whatever it shows is navigated so, a floor plan, a model
@@ -20,13 +25,18 @@
 // A notch of a mouse wheel is one press of Zoom in or Zoom out (STEP). A pinch comes as a wheel with
 // the Ctrl key and follows the fingers: a delta of d scales by e^(-d/100), the scale Chromium-based
 // browsers send a pinch at. One event moves at most a few steps (a pinch's at most one), so a wheel
-// spun hard, or a mouse wheel turned with Ctrl held, does not leap.
+// spun hard, or a mouse wheel turned with Ctrl held, does not leap. A Ctrl and middle-button drag zooms
+// a step for every DRAG_STEP_PX up or down.
+//
+// Previous pan or zoom goes back one move at a time: a press of a button or a shortcut is one move, a
+// drag is one however long it lasts, and turns of the wheel are one while each comes within
+// WHEEL_RUN_MS of the last.
 //
 // The maths are plain functions of a place ({ zoom, zc }), the fit box and a point, and touch nothing
 // of the page; tests/browser/check_nav2d.mjs runs them in Node. `takeOverNavigation()` joins them to
-// the page, once, when the frame is taken over (core/frame.js).
+// the page, once, when the frame is taken over (core/frame.js); the shortcuts register below.
 
-import { entries } from './registry.js';
+import { entries, register } from './registry.js';
 
 /** One press of Zoom in or Zoom out, and one notch of a mouse wheel. */
 const STEP = 1.4;
@@ -41,10 +51,18 @@ const PAGE_PX = 300;
 /** The most steps one wheel event zooms by; a pinch's event (Ctrl held) at most one. */
 const MOST_STEPS = 3;
 /** A middle press that moves less than this many pixels is a click; two clicks within DOUBLE_MS and
- *  DOUBLE_PX of each other are a double click. */
+ *  DOUBLE_PX of each other are a double click. A press for ZR that moves less is a corner clicked. */
 const CLICK_PX = 4;
 const DOUBLE_MS = 500;
 const DOUBLE_PX = 8;
+/** A drag with Ctrl and the middle button held: this many pixels up is a step nearer, down a step farther. */
+const DRAG_STEP_PX = 100;
+/** Turns of the wheel closer together than this are one move, for Previous pan or zoom. */
+const WHEEL_RUN_MS = 500;
+/** How many moves Previous pan or zoom can go back in a view. */
+const MOST_BACK = 50;
+/** What the status bar says while a box to zoom to is being chosen (ZR). */
+const REGION_WORDS = 'Zoom in region: drag a box round what you want to see, or click its two corners. Esc stops.';
 
 const clamp = (zoom) => Math.min(NEAREST, Math.max(FARTHEST, zoom));
 /** A zoom to 12 figures, so a step in and a step out come back to the zoom they began at, exactly. */
@@ -86,6 +104,23 @@ function panBy(place, fit, dx, dy) {
   return settled(place.zoom, [cx - dx, cy - dy], fit);
 }
 
+/**
+ * The place that shows the box between the corners `a` and `b` (in the view's own units) whole and as
+ * large as the drawing, W by H pixels (`size`), lets it, its middle at the middle of the view (ZR).
+ * With "meet", zoomed to fit draws k = min(W / fit width, H / fit height) pixels to a unit, and zoom z
+ * draws z times that, about the middle; the drawing then shows W / (z k) units across and H / (z k)
+ * down, so the box is whole for z up to min(W / (k w), H / (k h)), and reaches across the drawing one
+ * way at that zoom. Held between FARTHEST and NEAREST. Null for a box, or a drawing, with no width or
+ * no height.
+ */
+function placeForBox(fit, a, b, [W, H]) {
+  const w = Math.abs(b[0] - a[0]);
+  const h = Math.abs(b[1] - a[1]);
+  if (!(w > 0 && h > 0 && W > 0 && H > 0) || !Number.isFinite(w + h + W + H)) return null;
+  const k = Math.min(W / fit[2], H / fit[3]);
+  return settled(tidy(clamp(Math.min(W / (k * w), H / (k * h)))), [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], fit);
+}
+
 /** How much a wheel event zooms by: above 1 nearer, below 1 farther, 1 not at all. */
 function wheelFactor({ deltaY, deltaMode, ctrlKey }) {
   const px = deltaY * (deltaMode === 1 ? LINE_PX : deltaMode === 2 ? PAGE_PX : 1);
@@ -95,18 +130,43 @@ function wheelFactor({ deltaY, deltaMode, ctrlKey }) {
   return Math.exp(Math.max(-most, Math.min(most, by)));
 }
 
+/** How much a drag with Ctrl and the middle button held zooms by for `dy` pixels down the screen: a
+ *  step nearer for every DRAG_STEP_PX up, a step farther for every DRAG_STEP_PX down. */
+const dragFactor = (dy) => (Number.isFinite(dy) ? STEP ** (-dy / DRAG_STEP_PX) : 1);
+
 /** What the view bar says of a place: zoomed to fit, or how near as a percentage. */
 const zoomWords = (place) => (place.zoom === 1 && !place.zc ? 'Zoomed to fit' : `${Math.round(place.zoom * 100)}%`);
 
 /**
  * The place to show when the tab `tab` is shown, the place being `now` (what S.zoom and S.zc hold as
  * the opening left them): on the tab that was shown (`last`), `now`, as it changed there; on a tab
- * gone back to, the place it was left at (`kept`, by tab); on a tab opened anew, zoomed to fit.
+ * gone back to or opened again, the place it was left at (`kept`, by tab); on one never shown, zoomed
+ * to fit.
  */
 function placeOnArrival(kept, last, tab, now) {
   if (tab === last) return now;
   return kept.get(tab) ?? FIT;
 }
+
+/** Whether two places are the same place. */
+const samePlace = (a, b) =>
+  a.zoom === b.zoom && (a.zc === b.zc || (Boolean(a.zc) && Boolean(b.zc) && a.zc[0] === b.zc[0] && a.zc[1] === b.zc[1]));
+
+/**
+ * Whether a move (`next`, { tab, run, at }: the view tab, what it is part of, when in ms) goes on from
+ * the move before (`last`) as one move for Previous pan or zoom: in the same tab and the same run, a
+ * drag's own name (however long it lasts) or 'wheel' (while each turn comes within WHEEL_RUN_MS of the
+ * last). A move with no run is a move of its own.
+ */
+const goesOn = (last, next) =>
+  Boolean(last) &&
+  next.run !== undefined &&
+  last.tab === next.tab &&
+  last.run === next.run &&
+  (next.run !== 'wheel' || next.at - last.at < WHEEL_RUN_MS);
+
+/** A view's places before this one, oldest first, after it moved on from `from`: the last MOST_BACK. */
+const movedFrom = (back, from) => [...back, from].slice(-MOST_BACK);
 
 /** Whether two presses (each { at, x, y }: when, in ms, and where on screen) make a double click. */
 const doubled = (first, second) =>
@@ -118,14 +178,25 @@ const doubled = (first, second) =>
 const shown = () => entries('views2d').find((view) => view.shows()) ?? null;
 /** The place shown now, as the demo holds it. */
 const placeNow = () => ({ zoom: S.zoom || 1, zc: S.zc ?? null });
-/** Each open view tab's place, by its curView() name, and the tab shown at the last refresh. */
+/** Each view tab's place and the places it was at before (for Previous pan or zoom), by its curView()
+ *  name, kept when the tab is closed so the view opens again where it was; and the tab shown at the
+ *  last refresh. */
 const kept = new Map();
+const trails = new Map();
 let lastTab = null;
+/** The last move ({ tab, run, at }), which the next may go on from. */
+let lastMove = null;
 const bound = new WeakSet();
-/** The middle-button drag going on: { view, id, from, last, far } (screen pixels). */
+/** The middle-button drag going on: { view, id, run, zooms, about, from, last, far } (screen pixels). */
 let pan = null;
+let drags = 0;
 /** The last middle click: { at, x, y }. */
 let lastClick = null;
+/** A box to zoom to being chosen (ZR): { view, tab, from, pressed, id, box }, `from` its first corner
+ *  on screen once pressed or clicked, `pressed` while the button that pressed it is down. */
+let region = null;
+/** A press for ZR was heard: the click that follows it is not the view's. */
+let swallowClick = false;
 
 /** Where the screen point (x, y) is in the drawing's own units, or null while it is not drawn. */
 function inDrawing(svg, x, y) {
@@ -144,10 +215,101 @@ function show(view, place) {
   renderVbar();
 }
 
-/** A tab is shown (each refresh, before it draws): the place it keeps, or fit for one opened anew. */
+/** Moves `view` to `place`, a move Previous pan or zoom can go back from (`run`: 'wheel', a drag's
+ *  name, or none for a move of its own). A move to where the view already is is no move. */
+function moveTo(view, place, run) {
+  const now = placeNow();
+  if (samePlace(now, place)) return;
+  const tab = curView();
+  const move = { tab, run, at: performance.now() };
+  if (!goesOn(lastMove, move)) trails.set(tab, movedFrom(trails.get(tab) ?? [], now));
+  lastMove = move;
+  show(view, place);
+}
+
+/** ZP, ZC: the view goes back to where it was before its last move. */
+function goBack(view) {
+  const tab = curView();
+  const back = trails.get(tab) ?? [];
+  if (!back.length) {
+    toast(esc('This view has not been panned or zoomed since it was opened: there is no earlier place to go back to.'));
+    return;
+  }
+  trails.set(tab, back.slice(0, -1));
+  lastMove = null;
+  show(view, back.at(-1));
+}
+
+/** ZA: every open view zoomed to fit, the one shown and those in the other tabs, each a move of its own. */
+function fitEveryView(view) {
+  const tab = curView();
+  for (const [other, place] of kept) {
+    if (other === tab || !OPEN.includes(other) || samePlace(place, FIT)) continue;
+    trails.set(other, movedFrom(trails.get(other) ?? [], place));
+    kept.set(other, FIT);
+  }
+  moveTo(view, FIT);
+}
+
+/** ZO: zoomed out by two, about the middle of the view. */
+function zoomOutByTwo(view) {
+  const place = placeNow();
+  moveTo(view, zoomAbout(place, view.fit(), middleOf(place, view.fit()), 1 / 2));
+}
+
+/** ZR: the next box dragged on the view, or the box between the next two corners clicked, is zoomed to. */
+function beginRegion(view) {
+  endRegion(true);
+  region = { view, tab: curView(), from: null, pressed: false, id: null, box: null };
+  view.host()?.classList.add('nav2d-region');
+  refresh(); // the status bar says what to do (register.hints, below)
+}
+
+/** The box chosen for ZR is given up (Esc, another tab) or used; `quiet` while a refresh is under way. */
+function endRegion(quiet) {
+  if (!region) return;
+  region.box?.remove();
+  region.view.host()?.classList.remove('nav2d-region');
+  region = null;
+  if (!quiet) refresh();
+}
+
+/** The box chosen for ZR drawn on the screen, from its first corner to `to`. */
+function drawRegion(to) {
+  if (!region.box) {
+    region.box = document.createElement('div');
+    region.box.className = 'nav2d-box';
+    document.body.append(region.box);
+  }
+  const [x0, y0] = region.from;
+  const [x1, y1] = to;
+  Object.assign(region.box.style, {
+    left: `${Math.min(x0, x1)}px`,
+    top: `${Math.min(y0, y1)}px`,
+    width: `${Math.abs(x1 - x0)}px`,
+    height: `${Math.abs(y1 - y0)}px`,
+  });
+}
+
+/** ZR's box ends at the screen point `to`: the view is zoomed to it, as large as the drawing lets it.
+ *  A box with no width or height is no box, and the next corner is waited for. */
+function zoomToRegion(to) {
+  const { view, from } = region;
+  const svg = view.svg();
+  const a = inDrawing(svg, ...from);
+  const b = inDrawing(svg, ...to);
+  const drawing = svg?.getBoundingClientRect();
+  const place = a && b && drawing ? placeForBox(view.fit(), a, b, [drawing.width, drawing.height]) : null;
+  if (!place) return;
+  endRegion(true);
+  moveTo(view, place);
+  refresh();
+}
+
+/** A tab is shown (each refresh, before it draws): the place it keeps, or fit for one never shown. */
 function arrived() {
   const tab = curView();
-  for (const name of [...kept.keys()]) if (!OPEN.includes(name)) kept.delete(name);
+  if (region && region.tab !== tab) endRegion(true);
   if (shown()) {
     const place = placeOnArrival(kept, lastTab, tab, placeNow());
     S.zoom = place.zoom;
@@ -163,7 +325,66 @@ function viewOn(host) {
   return view && view.host() === host && view.svg() ? view : null;
 }
 
-/** The wheel, the middle button and a pinch, heard on a view's host, which is never replaced. */
+/** ZR's presses, heard on a view's host before anything in the view hears them (so they pick, place
+ *  and move nothing): a drag is the box; a click is a corner, and the next click the other. */
+function watchForRegion(host) {
+  host.addEventListener(
+    'pointerdown',
+    (event) => {
+      if (!region || event.button !== 0 || viewOn(host) !== region.view) {
+        swallowClick = false;
+        return;
+      }
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      swallowClick = true;
+      const at = [event.clientX, event.clientY];
+      if (region.from) {
+        zoomToRegion(at); // the second corner, clicked
+        return;
+      }
+      Object.assign(region, { from: at, pressed: true, id: event.pointerId });
+      drawRegion(at);
+      try {
+        host.setPointerCapture(event.pointerId);
+      } catch {
+        // A pointer the browser no longer has: the box is drawn while it stays over the view.
+      }
+    },
+    true,
+  );
+  host.addEventListener(
+    'pointermove',
+    (event) => {
+      if (region?.from) drawRegion([event.clientX, event.clientY]);
+    },
+    true,
+  );
+  host.addEventListener(
+    'pointerup',
+    (event) => {
+      if (!region?.pressed || event.pointerId !== region.id) return;
+      event.stopImmediatePropagation();
+      region.pressed = false;
+      const at = [event.clientX, event.clientY];
+      // Dragged: the box ends here. Clicked: that was the first corner, and the next click is the other.
+      if (Math.hypot(at[0] - region.from[0], at[1] - region.from[1]) >= CLICK_PX) zoomToRegion(at);
+    },
+    true,
+  );
+  host.addEventListener(
+    'click',
+    (event) => {
+      if (!swallowClick) return;
+      swallowClick = false;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    },
+    true,
+  );
+}
+
+/** The wheel, the middle button, a pinch and ZR's presses, heard on a view's host, which is never replaced. */
 function watch(host) {
   bound.add(host);
   host.addEventListener(
@@ -175,11 +396,11 @@ function watch(host) {
       event.preventDefault();
       const at = inDrawing(view.svg(), event.clientX, event.clientY);
       const factor = wheelFactor(event);
-      if (at && factor !== 1) show(view, zoomAbout(placeNow(), view.fit(), at, factor));
+      if (at && factor !== 1) moveTo(view, zoomAbout(placeNow(), view.fit(), at, factor), 'wheel');
     },
     { passive: false },
   );
-  // A middle press is a pan, never the browser's own scrolling by the middle button, nor a paste.
+  // A middle press is navigation, never the browser's own scrolling by the middle button, nor a paste.
   for (const kind of ['mousedown', 'auxclick']) {
     host.addEventListener(kind, (event) => {
       if (event.button === 1) event.preventDefault();
@@ -190,8 +411,15 @@ function watch(host) {
     const view = viewOn(host);
     if (!view) return;
     event.preventDefault();
+    if (event.shiftKey) {
+      // Shift and the middle button turn a 3D view; in a 2D view they do nothing.
+      lastClick = null;
+      return;
+    }
     const at = [event.clientX, event.clientY];
-    pan = { view, id: event.pointerId, from: at, last: at, far: 0 };
+    drags += 1;
+    const zooms = event.ctrlKey;
+    pan = { view, id: event.pointerId, run: `drag ${drags}`, zooms, about: zooms ? inDrawing(view.svg(), ...at) : null, from: at, last: at, far: 0 };
     try {
       host.setPointerCapture(event.pointerId);
     } catch {
@@ -206,36 +434,43 @@ function watch(host) {
       lastClick = null;
       return;
     }
-    const svg = pan.view.svg();
-    // Both points through the drawing as it is now: the drawing moves by what lay between them.
-    const from = inDrawing(svg, ...pan.last);
-    const to = inDrawing(svg, event.clientX, event.clientY);
+    const { view } = pan;
+    if (pan.zooms) {
+      // Ctrl held: up nearer, down farther, about the point pressed, which stays where it was.
+      if (pan.about) moveTo(view, zoomAbout(placeNow(), view.fit(), pan.about, dragFactor(event.clientY - pan.last[1])), pan.run);
+    } else {
+      // Both points through the drawing as it is now: the drawing moves by what lay between them.
+      const from = inDrawing(view.svg(), ...pan.last);
+      const to = inDrawing(view.svg(), event.clientX, event.clientY);
+      if (from && to) moveTo(view, panBy(placeNow(), view.fit(), to[0] - from[0], to[1] - from[1]), pan.run);
+    }
     pan.last = [event.clientX, event.clientY];
     pan.far = Math.max(pan.far, Math.hypot(event.clientX - pan.from[0], event.clientY - pan.from[1]));
-    if (from && to) show(pan.view, panBy(placeNow(), pan.view.fit(), to[0] - from[0], to[1] - from[1]));
   });
   const end = (event, cancelled) => {
     if (!pan || event.pointerId !== pan.id) return;
-    const { view, far } = pan;
+    const { view, far, zooms } = pan;
     pan = null;
-    if (cancelled || far >= CLICK_PX) {
+    if (cancelled || zooms || far >= CLICK_PX) {
       lastClick = null;
       return;
     }
     const click = { at: performance.now(), x: event.clientX, y: event.clientY };
     if (doubled(lastClick, click)) {
       lastClick = null;
-      show(view, FIT);
+      moveTo(view, FIT);
     } else lastClick = click;
   };
   host.addEventListener('pointerup', (event) => end(event, false));
   host.addEventListener('pointercancel', (event) => end(event, true));
+  watchForRegion(host);
 }
 
 /**
  * Joins navigation to the page, once, when the frame is taken over: every refresh first shows the
  * shown tab's own place and then listens on the shown view's host; the zoom buttons zoom about the
- * view's middle (Zoom to fit shows the fit box); and the view bar says the zoom as it now is.
+ * view's middle (Zoom to fit shows the fit box); the view bar says the zoom as it now is; and Esc gives
+ * up a box being chosen for ZR, and does nothing else then.
  */
 function takeOverNavigation() {
   const refreshPage = refresh;
@@ -250,7 +485,7 @@ function takeOverNavigation() {
     if (!view) return;
     const place = placeNow();
     const by = button.dataset.a === 'in' ? STEP : 1 / STEP;
-    show(view, button.dataset.a === 'fit' ? FIT : zoomAbout(place, view.fit(), middleOf(place, view.fit()), by));
+    moveTo(view, button.dataset.a === 'fit' ? FIT : zoomAbout(place, view.fit(), middleOf(place, view.fit()), by));
   };
   // The demo's bar says "Zoomed to fit" for any zoom up to 1; here a view zooms out past its fit
   // and pans, so its words are the place's own.
@@ -261,9 +496,38 @@ function takeOverNavigation() {
     const said = $('#vbar')?.lastElementChild;
     if (said?.localName === 'span' && /^(Zoomed to fit|\d+%)$/.test(said.textContent)) said.textContent = zoomWords(placeNow());
   };
+  window.addEventListener(
+    'keydown',
+    (event) => {
+      if (event.key !== 'Escape' || !region) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      endRegion(false);
+    },
+    true,
+  );
+}
+
+// While a box is being chosen for ZR, the status bar says how, before any tool's words.
+register.hints({ id: 'zoom-in-region', order: 0, hint: () => (region ? REGION_WORDS : undefined) });
+
+// The zoom shortcuts (core/shortcuts.js), each on the 2D view shown.
+const in2d = () => Boolean(shown());
+const onShown = (command) => () => {
+  const view = shown();
+  if (view) command(view);
+};
+for (const shortcut of [
+  { id: 'zoom-to-fit', label: 'Zoom to fit', keys: ['ZF', 'ZE', 'ZX'], run: onShown((view) => moveTo(view, FIT)) },
+  { id: 'zoom-all-to-fit', label: 'Zoom all to fit', keys: ['ZA'], run: onShown(fitEveryView) },
+  { id: 'zoom-in-region', label: 'Zoom in region', keys: ['ZR'], run: onShown(beginRegion) },
+  { id: 'zoom-out-by-two', label: 'Zoom out by two', keys: ['ZO'], run: onShown(zoomOutByTwo) },
+  { id: 'previous-pan-zoom', label: 'Previous pan or zoom', keys: ['ZP', 'ZC'], run: onShown(goBack) },
+]) {
+  register.shortcuts({ ...shortcut, when: in2d });
 }
 
 export {
-  FARTHEST, FIT, NEAREST, STEP, doubled, middleOf, panBy, placeOnArrival, takeOverNavigation, wheelFactor,
-  zoomAbout, zoomWords,
+  FARTHEST, FIT, MOST_BACK, NEAREST, REGION_WORDS, STEP, WHEEL_RUN_MS, doubled, dragFactor, goesOn, middleOf,
+  movedFrom, panBy, placeForBox, placeOnArrival, samePlace, takeOverNavigation, wheelFactor, zoomAbout, zoomWords,
 };

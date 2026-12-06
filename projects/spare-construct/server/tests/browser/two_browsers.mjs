@@ -14341,8 +14341,8 @@ for (const [name, page] of [['Anna', anna], ['Ben', ben]]) {
   check(mismatched.length === 0, `every body ${name}'s page built, after the auto dimensions, matches the server's`);
 }
 console.log('\n   Wheel zoom, middle-button pan and zoom to fit, in a plan and a section');
-// Covers: app/core/nav2d.js app/core/plan.js app/core/frame.js app/core/registry.js
-//   app/tools/views/sectionview.js
+// Covers: app/core/nav2d.js app/core/shortcuts.js app/core/plan.js app/core/frame.js
+//   app/core/registry.js app/connect.css app/tools/views/sectionview.js
 // Anna opens Level 1's plan, zoomed to fit. A notch of the mouse wheel over a point off the plan's
 // middle zooms it one step (1.4 times) nearer, and the point of the model under the cursor stays under
 // it; the view bar says 140%; a notch the other way takes it back. A drag with the middle button held,
@@ -14350,10 +14350,16 @@ console.log('\n   Wheel zoom, middle-button pan and zoom to fit, in a plan and a
 // cursor where the drag ends, at the same zoom, and the door is neither picked nor moved. The zoom
 // buttons zoom on from where the wheel left the view, about its middle. A double click of the middle
 // button zooms to fit, as Zoom to fit does. A pinch, which a touchpad sends as a wheel with Ctrl, zooms
-// the plan about the point between the fingers, and not the browser's page. She makes a section and
-// opens it: it opens in a tab of its own zoomed to fit, and the wheel zooms it about the cursor too.
-// Back on the plan's tab the plan is where she left it, and on the section's tab the section is.
-// Ben's plan does not move: where a page looks is its own.
+// the plan about the point between the fingers, and not the browser's page. With Shift held a middle
+// drag moves nothing; with Ctrl held it zooms a step for every 100 pixels up, about the point pressed.
+// She types the shortcuts (construct-standard 01-the-page.md, section 2): ZF, ZE and ZX zoom to fit,
+// ZO zooms out by two, ZP and ZC go back a move at a time (a middle drag is one move), and ZR zooms to
+// a box dragged over a door, which is neither picked nor moved, or to the box between two corners
+// clicked; Esc gives ZR up. Letters typed into a box are not shortcuts. She makes a section and opens
+// it: it opens in a tab of its own zoomed to fit, and the wheel zooms it about the cursor too. Back on
+// the plan's tab the plan is where she left it, and on the section's tab the section is; closed and
+// opened again from the project browser, the section is where she left it. ZA zooms both to fit. Ben's
+// plan does not move: where a page looks is its own.
 const nvSvg = '#pv-canvas > svg.dw';
 // The plan pane's viewBox as a page draws it now: x, y, width and height, in the model's mm.
 const nvBox = (page) => page.evaluate((sel) => document.querySelector(sel).getAttribute('viewBox').split(/\s+/).map(Number), nvSvg);
@@ -14496,6 +14502,182 @@ check(
   "and leaves the browser's own zoom of the page as it was",
 );
 
+// With Shift held, a middle drag moves nothing in a 2D view (it turns a 3D view).
+await anna.click('#sc-plan .rb-nav [data-act="zoom"][data-a="fit"]');
+await anna.waitForFunction(() => S.zoom === 1 && S.zc === null);
+const nvMiddle = [nvPane.x + nvPane.width * 0.5, nvPane.y + nvPane.height * 0.5];
+await anna.mouse.move(...nvMiddle);
+await anna.keyboard.down('Shift');
+await anna.mouse.down({ button: 'middle' });
+for (let i = 1; i <= 5; i += 1) await anna.mouse.move(nvMiddle[0] + 24 * i, nvMiddle[1] + 14 * i);
+await anna.mouse.up({ button: 'middle' });
+await anna.keyboard.up('Shift');
+check(
+  nvSameBox(await nvBox(anna), nvFit) && (await anna.evaluate(() => S.zoom === 1 && S.zc === null)),
+  'a drag with Shift and the middle button held moves nothing in the plan',
+);
+
+// With Ctrl held, a middle drag zooms smoothly: 100 pixels up a step nearer, about the point pressed.
+const nvCtrlAt = [nvPane.x + nvPane.width * 0.55, nvPane.y + nvPane.height * 0.6];
+const nvCtrlUnder = await nvUnder(anna, nvCtrlAt);
+await anna.mouse.move(...nvCtrlAt);
+await anna.keyboard.down('Control');
+await anna.mouse.down({ button: 'middle' });
+for (let i = 1; i <= 10; i += 1) await anna.mouse.move(nvCtrlAt[0], nvCtrlAt[1] - 10 * i);
+await anna.mouse.up({ button: 'middle' });
+await nvZoomed(anna, 1.4);
+check(
+  nvApart(nvCtrlUnder, await nvUnder(anna, nvCtrlAt)) <= 1 && (await nvSays(anna)) === '140%',
+  'a drag 100 pixels up with Ctrl and the middle button held zooms the plan a step nearer, about the point pressed, which stays where it was',
+);
+const nvCtrlAgain = [nvCtrlAt[0], nvCtrlAt[1] - 100];
+const nvCtrlAgainUnder = await nvUnder(anna, nvCtrlAgain);
+await anna.mouse.down({ button: 'middle' });
+for (let i = 1; i <= 10; i += 1) await anna.mouse.move(nvCtrlAgain[0], nvCtrlAgain[1] + 10 * i);
+await anna.mouse.up({ button: 'middle' });
+await anna.keyboard.up('Control');
+await nvZoomed(anna, 1);
+check(nvApart(nvCtrlAgainUnder, await nvUnder(anna, nvCtrlAgain)) <= 1, 'and a drag 100 pixels down a step farther again, about the point pressed then');
+
+// The zoom shortcuts, typed at the page with no Enter.
+const nvType = async (letters) => {
+  await anna.evaluate(() => document.activeElement?.blur());
+  await anna.keyboard.type(letters);
+};
+for (const letters of ['zf', 'ze', 'zx']) {
+  await anna.mouse.move(...nvAt);
+  await anna.mouse.wheel(0, -100);
+  await anna.waitForFunction(() => S.zoom > 1.2);
+  await nvType(letters);
+  await anna.waitForFunction(() => S.zoom === 1 && S.zc === null);
+  check(nvSameBox(await nvBox(anna), nvFit) && (await nvSays(anna)) === 'Zoomed to fit', `${letters.toUpperCase()} zooms the plan to fit`);
+}
+await nvType('zo');
+await nvZoomed(anna, 0.5);
+check(
+  Math.abs((await nvBox(anna))[2] - nvFit[2] * 2) <= 0.1 && (await anna.evaluate(() => S.zc === null)) && (await nvSays(anna)) === '50%',
+  'ZO zooms the plan out by two, about its middle',
+);
+// A box being typed in keeps its letters: they are not shortcuts.
+await anna.evaluate(() => {
+  const typing = document.createElement('input');
+  typing.id = 'nv-typing';
+  document.body.append(typing);
+  typing.focus();
+});
+await anna.keyboard.type('zf');
+check(
+  (await anna.evaluate(() => S.zoom === 0.5 && document.querySelector('#nv-typing').value === 'zf')),
+  'ZF typed into a box is text in the box, and the plan stays where it is',
+);
+await anna.evaluate(() => document.querySelector('#nv-typing').remove());
+
+// ZP and ZC go back a move at a time: a turn of the wheel, a whole middle drag, a shortcut.
+await nvType('zf');
+await anna.waitForFunction(() => S.zoom === 1 && S.zc === null);
+await anna.mouse.move(...nvAt);
+await anna.mouse.wheel(0, -100);
+await nvZoomed(anna, 1.4);
+const nvWheelLeft = await nvBox(anna);
+await anna.mouse.move(...nvMiddle);
+await anna.mouse.down({ button: 'middle' });
+for (let i = 1; i <= 8; i += 1) await anna.mouse.move(nvMiddle[0] + 10 * i, nvMiddle[1] + 5 * i);
+await anna.mouse.up({ button: 'middle' });
+const nvDragLeft = await until(() => nvBox(anna), (now) => !nvSameBox(now, nvWheelLeft), 'the middle drag moves the plan');
+await nvType('zo');
+await nvZoomed(anna, 0.7);
+await nvType('zp');
+await nvZoomed(anna, 1.4);
+check(nvSameBox(await nvBox(anna), nvDragLeft), 'ZP takes the plan back to where it was before ZO');
+await nvType('zc');
+check(
+  nvSameBox(await until(() => nvBox(anna), (now) => nvSameBox(now, nvWheelLeft), 'ZC goes back past the middle drag'), nvWheelLeft),
+  'ZC takes it back past the whole middle drag, one move however many steps it was made of',
+);
+await nvType('zp');
+await anna.waitForFunction(() => S.zoom === 1 && S.zc === null);
+check(nvSameBox(await nvBox(anna), nvFit), 'and ZP again past the turn of the wheel, to zoomed to fit');
+
+// ZR: a box dragged over the door is zoomed to, and the door is neither picked nor moved.
+const nvRegionWords = () => anna.evaluate(() => document.querySelector('#hint')?.textContent ?? '');
+await nvType('zr');
+await anna.waitForFunction(() => document.querySelector('#hint')?.textContent.startsWith('Zoom in region'));
+check(
+  (await anna.locator('#pv-canvas.nav2d-region').count()) === 1,
+  `ZR: the status bar says what to do ("${await nvRegionWords()}") and the plan shows a crosshair`,
+);
+const nvDoorNow = await box(anna, 'D-101');
+// Whole pixels, so the corners the page hears are the corners asked for.
+const nvDoorMiddle = [Math.round(nvDoorNow.x + nvDoorNow.width / 2), Math.round(nvDoorNow.y + nvDoorNow.height / 2)];
+const nvCorners = [
+  [nvDoorMiddle[0] - 70, nvDoorMiddle[1] - 45],
+  [nvDoorMiddle[0] + 70, nvDoorMiddle[1] + 45],
+];
+// The zoom that shows the box between two corners on screen whole and as large as the drawing lets it
+// (the zoom now times the lesser of the drawing's width over the box's and its height over the box's),
+// and the box's middle, in the model's mm.
+const nvRegionOf = async ([first, second]) => {
+  const [a, b] = [await nvUnder(anna, first), await nvUnder(anna, second)];
+  const now = await anna.evaluate((sel) => {
+    const drawing = document.querySelector(sel).getBoundingClientRect();
+    return { zoom: S.zoom, width: drawing.width, height: drawing.height };
+  }, nvSvg);
+  const wanted = now.zoom * Math.min(now.width / Math.abs(second[0] - first[0]), now.height / Math.abs(second[1] - first[1]));
+  return { zoom: Math.min(100, Math.max(0.25, wanted)), middle: [(a.x + b.x) / 2, (a.y + b.y) / 2] };
+};
+// Whether the plan shows a region: its zoom, and its viewBox's middle at the region's.
+const nvShowsRegion = async (region) => {
+  const [x, y, w, h] = await nvBox(anna);
+  return (await anna.evaluate((z) => Math.abs(S.zoom - z) < 1e-6, region.zoom)) && Math.abs(x + w / 2 - region.middle[0]) <= 0.15 && Math.abs(y + h / 2 - region.middle[1]) <= 0.15;
+};
+const nvDragged = await nvRegionOf(nvCorners);
+const nvDoorBefore = await position(anna, 'D-101');
+await anna.mouse.move(...nvCorners[0]);
+await anna.mouse.down();
+for (let i = 1; i <= 8; i += 1) {
+  await anna.mouse.move(nvCorners[0][0] + (140 * i) / 8, nvCorners[0][1] + (90 * i) / 8);
+}
+check((await anna.locator('.nav2d-box').count()) === 1, 'the box is drawn as it is dragged');
+await anna.mouse.up();
+await anna.waitForFunction((z) => Math.abs(S.zoom - z) < 1e-6, nvDragged.zoom);
+check(await nvShowsRegion(nvDragged), `the plan is zoomed to the box dragged, whole and at its middle (${Math.round(nvDragged.zoom * 100)}%)`);
+const nvAfterRegion = await anna.evaluate(() => ({ sel: S.sel, pending: window.spare.pending.length, tool: S.tool }));
+check(
+  nvAfterRegion.sel === null && nvAfterRegion.pending === 0 && JSON.stringify(await position(anna, 'D-101')) === JSON.stringify(nvDoorBefore),
+  `the door the box was dragged over is neither picked nor moved, and nothing is sent (${JSON.stringify(nvAfterRegion)})`,
+);
+check(
+  !(await nvRegionWords()).startsWith('Zoom in region') && (await anna.locator('.nav2d-box, #pv-canvas.nav2d-region').count()) === 0,
+  'and ZR is over: the status bar says what it said before, and the box and the crosshair are gone',
+);
+// The other way: two corners clicked.
+await nvType('zf');
+await anna.waitForFunction(() => S.zoom === 1 && S.zc === null);
+const nvClicked = [
+  [Math.round(nvPane.x + nvPane.width * 0.42), Math.round(nvPane.y + nvPane.height * 0.4)],
+  [Math.round(nvPane.x + nvPane.width * 0.66), Math.round(nvPane.y + nvPane.height * 0.62)],
+];
+const nvClickedRegion = await nvRegionOf(nvClicked);
+await nvType('zr');
+await anna.waitForFunction(() => document.querySelector('#hint')?.textContent.startsWith('Zoom in region'));
+await anna.mouse.click(...nvClicked[0]);
+await anna.mouse.click(...nvClicked[1]);
+await anna.waitForFunction((z) => Math.abs(S.zoom - z) < 1e-6, nvClickedRegion.zoom);
+check(
+  (await nvShowsRegion(nvClickedRegion)) && (await anna.evaluate(() => S.sel === null && window.spare.pending.length === 0)),
+  'ZR with two corners clicked zooms the plan to the box between them, picking nothing',
+);
+// Esc gives ZR up, and the plan stays where it is.
+const nvBeforeEsc = await nvBox(anna);
+await nvType('zr');
+await anna.waitForFunction(() => document.querySelector('#hint')?.textContent.startsWith('Zoom in region'));
+await anna.keyboard.press('Escape');
+await anna.waitForFunction(() => !document.querySelector('#hint')?.textContent.startsWith('Zoom in region'));
+check(
+  (await anna.locator('#pv-canvas.nav2d-region').count()) === 0 && nvSameBox(await nvBox(anna), nvBeforeEsc),
+  'Esc gives ZR up, and the plan stays where it is',
+);
+
 // The plan given a place of its own, then a section opened in a tab of its own.
 await anna.click('#sc-plan .rb-nav [data-act="zoom"][data-a="fit"]');
 await anna.waitForFunction(() => S.zoom === 1 && S.zc === null);
@@ -14549,11 +14731,34 @@ check(
   nvSameBox(await nvBox(anna), nvSecLeft) && (await anna.evaluate(() => Math.abs(S.zoom - 1.96) < 1e-9)),
   "and on the section's tab, the section is where she left it, two steps nearer",
 );
+
+// A view closed and opened again opens where it was left.
+const nvSecTab = `plan:sec-${nvSection.view}`;
+await anna.click('#vtabs button[data-act="vtab"][data-a="plan:l1"]');
+await nvShows(anna, 'l1', nvLevel1);
+await anna.click(`#vtabs button[data-act="vclose"][data-a="${nvSecTab}"]`);
+await anna.waitForFunction((tab) => !OPEN.includes(tab), nvSecTab);
+await anna.locator(`#browser button.leaf[data-act="stackview"][data-a="${nvSection.view}"]`).click();
+await nvShows(anna, `sec-${nvSection.view}`, nvSection.name);
+await anna.waitForFunction(() => !document.querySelector('[data-section-note]')?.textContent.includes('Drawing the view'));
+check(
+  nvSameBox(await nvBox(anna), nvSecLeft) && (await anna.evaluate(() => Math.abs(S.zoom - 1.96) < 1e-9)),
+  'closed and opened again from the project browser, the section is where Anna left it',
+);
+
+// ZA: every open view zoomed to fit, the one shown and the one in the other tab.
+await nvType('za');
+await anna.waitForFunction(() => S.zoom === 1 && S.zc === null);
+check(nvSameBox(await nvBox(anna), nvSecFit), 'ZA zooms the section shown to fit');
+await anna.click('#vtabs button[data-act="vtab"][data-a="plan:l1"]');
+await nvShows(anna, 'l1', nvLevel1);
+check(
+  nvSameBox(await nvBox(anna), nvFit) && (await anna.evaluate(() => S.zoom === 1 && S.zc === null)),
+  "and the plan in the other tab, which was a step nearer, too",
+);
 check(nvSameBox(await nvBox(ben), nvBen), "Ben's plan has not moved: where a page looks is its own");
 
 // Left as it was found: the plan zoomed to fit, one tab, and the section deleted.
-await anna.click('#vtabs button[data-act="vtab"][data-a="plan:l1"]');
-await nvShows(anna, 'l1', nvLevel1);
 await anna.click('#sc-plan .rb-nav [data-act="zoom"][data-a="fit"]');
 await anna.waitForFunction(() => S.zoom === 1 && S.zc === null);
 await anna.evaluate((view) => {

@@ -65,12 +65,16 @@ const KINDS = {
   // set, with `frame.camera` and `frame.store` (core/view3d/store.js).
   steps3d: { req: { id: 's', step: 'f' }, opt: { order: 'n' } },
   // A 2D view (core/nav2d.js): the wheel zooms it about the point under the cursor, a middle-button
-  // drag pans it, a double middle click zooms it to fit, a pinch zooms it, and each view tab keeps its
-  // own zoom and place. `shows()` true while it is the view on screen; `host()` the element that holds
-  // its drawing and is never replaced (the wheel and the middle button are heard there); `svg()` its
-  // drawing now; `fit()` the box [x, y, w, h] zoom to fit shows; `box()` the viewBox it draws from
-  // S.zoom and S.zc over that box.
+  // drag pans it (with Ctrl, zooms it), a double middle click zooms it to fit, a pinch zooms it, the
+  // zoom shortcuts work in it, and each view tab keeps its own zoom and place and its own way back.
+  // `shows()` true while it is the view on screen; `host()` the element that holds its drawing and is
+  // never replaced (the wheel and the mouse buttons are heard there); `svg()` its drawing now; `fit()`
+  // the box [x, y, w, h] zoom to fit shows; `box()` the viewBox it draws from S.zoom and S.zc over that box.
   views2d: { req: { id: 's', shows: 'f', host: 'f', svg: 'f', fit: 'f', box: 'f' }, opt: { order: 'n' } },
+  // A command with a keyboard shortcut (core/shortcuts.js): `label` its name, `keys` its letters (one to
+  // three each, typed with no Enter; a command may have several), `run()` what it does, and `when()`
+  // true while it can run (none: always). The first entry with the letters typed runs.
+  shortcuts: { req: { id: 's', label: 's', keys: 'a', run: 'f' }, opt: { order: 'n', when: 'f' } },
   // A dialog of the Manage tab, by the name it is opened with.
   // `title` is the dialog's heading and `load(base, get)` (awaited) reads its data from the model's URL `base`
   // with `get` (the page's api call) into `m.data`: a tool that has both needs nothing in core/dialogs.js.

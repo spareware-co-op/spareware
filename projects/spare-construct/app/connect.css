@@ -185,3 +185,7 @@ html:not([data-stack="signin"]) #stack-signin { display: none; }
 .sched-table td.editing input { width: 100%; min-width: 80px; }
 .sched-table td.sched-count { text-align: right; }
 .stack-sched svg.sched-sheet { width: 100%; max-height: 260px; margin: 4px 0 8px; border: 1px solid var(--hairline); color: var(--ink, currentColor); }
+/* Zoom in region (ZR, core/nav2d.js): the view shows a crosshair over everything in it, whatever
+   pointer its own parts show, while the box to zoom to is chosen; the box is drawn over the view. */
+.nav2d-region, .nav2d-region * { cursor: crosshair !important; }
+.nav2d-box { position: fixed; z-index: 50; pointer-events: none; border: 1px solid var(--info); background: var(--info-tint); opacity: .5; }
