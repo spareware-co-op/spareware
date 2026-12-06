@@ -515,6 +515,7 @@ document.addEventListener(
 document.addEventListener('keydown', (event) => {
   if (event.target.closest?.('input,textarea,select')) return;
   if (event.key === 'Escape' && (T.adding || T.drag)) {
+    event.preventDefault(); // this Esc ends the placing or the drag alone
     T.adding = null;
     T.drag = null;
     $('#hint').innerHTML = hint();
@@ -734,5 +735,6 @@ register.hints({ id: 'text', order: 22, hint: () => (S.tool === 'text' || T.addi
 register.palettes({ id: 'text', order: 95, palette: () => (S.tool === 'text' && canEdit() ? textToolHtml() : undefined) });
 register.selections({ id: 'text', order: 20, selection: (id) => (ownNote(id) ? noteProperties(ownNote(id)) : undefined) });
 register.layers({ id: 'text-notes', order: 45, over: () => notesSvg() });
+register.picks({ id: 'text', order: 45, pick: 'g.note.own', key: 'note' });
 register.models({ id: 'text', order: 75, forget: () => forgetText() });
 register.logs({ id: 'text', order: 75, entry: (entry) => textChanged(entry) });
