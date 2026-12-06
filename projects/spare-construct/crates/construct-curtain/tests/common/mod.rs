@@ -52,12 +52,12 @@ pub fn every(spacing: i64) -> Layout {
 
 /// The same mullion on every kind of line.
 pub fn all(profile: &Profile) -> Mullions {
-    Mullions {
-        interior_vertical: Some(profile.clone()),
-        interior_horizontal: Some(profile.clone()),
-        border_vertical: Some(profile.clone()),
-        border_horizontal: Some(profile.clone()),
-    }
+    Mullions::paired(
+        Some(profile.clone()),
+        Some(profile.clone()),
+        Some(profile.clone()),
+        Some(profile.clone()),
+    )
 }
 
 /// A spec of these layouts, 24 mm glazing, these mullions and this crossing.

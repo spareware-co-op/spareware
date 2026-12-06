@@ -85,12 +85,12 @@ fn glazing_type() -> ElementType {
             justify: Justify::Start,
         },
         Panel::Glazed(Infill::new(mm(24), mm(0), material("glass-plate")).unwrap()),
-        Mullions {
-            interior_vertical: Some(bar.clone()),
-            interior_horizontal: Some(bar.clone()),
-            border_vertical: Some(bar.clone()),
-            border_horizontal: Some(bar),
-        },
+        Mullions::paired(
+            Some(bar.clone()),
+            Some(bar.clone()),
+            Some(bar.clone()),
+            Some(bar),
+        ),
         Crossing::Vertical,
     )
     .unwrap();
@@ -332,12 +332,12 @@ fn a_hip_roof_all_but_square_or_square_glazes() {
         Layout::Most { spacing: mm(1500) },
         Layout::Most { spacing: mm(1000) },
         Panel::Glazed(Infill::new(mm(24), mm(0), material("glass-plate")).unwrap()),
-        Mullions {
-            interior_vertical: Some(bar.clone()),
-            interior_horizontal: Some(bar.clone()),
-            border_vertical: Some(bar.clone()),
-            border_horizontal: Some(bar),
-        },
+        Mullions::paired(
+            Some(bar.clone()),
+            Some(bar.clone()),
+            Some(bar.clone()),
+            Some(bar),
+        ),
         Crossing::Vertical,
     )
     .unwrap();
