@@ -40,11 +40,16 @@ await anna.locator('#pv-side input[data-key="curtain-height"]').fill('2200 mm');
 await anna.locator('#pv-side input[data-key="curtain-height"]').press('Enter');
 // The wall must be 6000 mm long exactly (Storefront makes the fewest equal panels none wider than
 // 1.2 m, and the panel swapped below starts at 1200 mm): a free click lands where the pointer is, so
-// she draws it between two grid lines the server puts at 0 and 6000 mm, each end snapped onto one,
-// as an architect would; the grid lines go again once it is drawn.
-const cwGrids = [['G-cw0', 'CW0', 0], ['G-cw6', 'CW6', 6000]];
+// she draws it from one crossing of grid lines the server puts there to the next, 6000 mm apart,
+// each end snapped onto a crossing, as an architect would (a point on a lone grid line is not a
+// snap without a last point: Nearest is off by default); the grid lines go again once it is drawn.
+const cwGrids = [
+  ['G-cw0', 'CW0', [0, 8000], [0, 12000]],
+  ['G-cw6', 'CW6', [6000, 8000], [6000, 12000]],
+  ['G-cwa', 'CWA', [-2000, 10000], [8000, 10000]],
+];
 await anna.evaluate((grids) => {
-  for (const [grid, name, x] of grids) window.spare.edit('grid.create', { grid, name, x0: `${x} mm`, y0: '8000 mm', x1: `${x} mm`, y1: '12000 mm' });
+  for (const [grid, name, [x0, y0], [x1, y1]] of grids) window.spare.edit('grid.create', { grid, name, x0: `${x0} mm`, y0: `${y0} mm`, x1: `${x1} mm`, y1: `${y1} mm` });
 }, cwGrids);
 await anna.waitForFunction((grids) => window.spare.pending.length === 0 && grids.every(([grid]) => document.querySelector(`#pv-canvas g.datum[data-datum="${grid}"]`)), cwGrids);
 const cwMark = () =>
