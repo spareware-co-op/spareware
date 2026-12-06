@@ -15202,9 +15202,9 @@ await anna.locator('#iso-canvas canvas').hover();
 await anna.mouse.wheel(0, -100);
 // She turns the view until it holds the deck's walls and the wall over them and nothing else of the
 // model. First from straight under the middle of the deck's walls, a little to one side, as far under
-// as 18 m but no lower than just over the top of everything else in the model (the deck is the
-// 50 m up, over the rest of the model, so all the rest is then behind her); then, should that not serve, from
-// under them at 18 m and 9 m, from over them, and from each side and a little above. The first of
+// as 18 m but no lower than just over the top of whatever stands under and round them in plan (the
+// deck is 50 m up), so all of that is behind her; then, should that not serve, from under them at
+// 18 m and 9 m, from over them, and from each side and a little above. The first of
 // these places from which nothing else is in the picture, and a ray reaches each of her walls first,
 // is the one she keeps.
 const s3Place = (offset, overTheRest = false) =>
@@ -15229,10 +15229,23 @@ const s3Place = (offset, overTheRest = false) =>
       let [dx, dy, dz] = offset;
       let note = '';
       if (overTheRest) {
-        const restTop = Math.max(...store.ids().filter((id) => !mine.includes(id)).map((id) => boxOf(id).max.y));
-        dy = Math.max(dy, restTop + 300 - middle.y);
+        // Only what stands under the deck's walls in plan, widened by as far as the view spreads
+        // from the camera to their tops, can come between: the camera goes up until it is over all
+        // of that (a few rounds, as each rise narrows the spread).
+        const rest = store.ids().filter((id) => !mine.includes(id)).map(boxOf).filter((b) => !b.isEmpty());
+        const spread = Math.tan(THREE.MathUtils.degToRad(Math.max(camera.fov, camera.fov * camera.aspect) / 2 + 10));
+        let restTop = -Infinity;
+        for (let round = 0; round < 8; round += 1) {
+          const reach = (all.max.y - (middle.y + dy)) * spread;
+          const under = rest.filter(
+            (b) => b.max.x >= all.min.x - reach && b.min.x <= all.max.x + reach && b.max.z >= all.min.z - reach && b.min.z <= all.max.z + reach,
+          );
+          restTop = Math.max(-Infinity, ...under.map((b) => b.max.y));
+          if (restTop + 300 - middle.y <= dy) break;
+          dy = restTop + 300 - middle.y;
+        }
         dz = (dz * dy) / offset[1];
-        note = `, ${Math.round(-dy)} mm under the deck's middle (the rest of the model's top ${Math.round(restTop)} mm, the deck's walls from ${Math.round(all.min.y)} mm)`;
+        note = `, ${Math.round(-dy)} mm under the deck's middle (the top of what stands under and round it ${Math.round(restTop)} mm, the deck's walls from ${Math.round(all.min.y)} mm)`;
       }
       camera.position.set(middle.x + dx, middle.y + dy, middle.z + dz);
       camera.lookAt(middle);
