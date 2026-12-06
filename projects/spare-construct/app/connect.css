@@ -145,6 +145,13 @@ html:not([data-stack="signin"]) #stack-signin { display: none; }
 .dw .site-point { fill: var(--page); stroke: var(--ink-2); stroke-width: 1px; vector-effect: non-scaling-stroke; pointer-events: none; }
 .dw .site-point.sel { stroke: var(--app-strong); }
 .dw .site-sketch { pointer-events: none; }
+/* A tile's breaklines (site.js): dashed over its ground, as its site is when selected. */
+.dw .site-break { fill: none; stroke: var(--ink-2); stroke-width: 1px; stroke-dasharray: 6 3; vector-effect: non-scaling-stroke; pointer-events: none; }
+.dw .site-break.sel { stroke: var(--app-strong); }
+.dw polyline.site-break-sketch { fill: none; }
+/* The survey import (site.js): the kept points drawn small, and a text file's first rows. */
+.site-preview { display: block; width: 100%; max-width: 440px; height: auto; margin: 6px 0; color: var(--ink-2); background: var(--panel-alt); border: 1px solid var(--hairline); }
+.site-peek { overflow: auto; max-height: 220px; }
 
 /* Dimensions: the open view's own are picked by a band along the offset line, arc or leader; the text is never picked. */
 .dw .dim.own { cursor: pointer; }

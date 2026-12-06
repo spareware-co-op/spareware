@@ -365,6 +365,7 @@ fn defaults() -> Settings {
         thickness: Length::from_mm(1000),
         material: MaterialId::parse("earth-average").unwrap(),
         contours: ContourRule::DEFAULT,
+        longest: None,
     }
 }
 
@@ -479,6 +480,7 @@ async fn a_site_is_made_with_the_settings_sent() {
         thickness: Length::from_mm(2000),
         material: MaterialId::parse("concrete-regular").unwrap(),
         contours: ContourRule::new(Length::from_mm(500), 2).unwrap(),
+        longest: None,
     };
     assert_eq!(
         stored(&stack).await,
@@ -571,6 +573,56 @@ async fn a_point_command_writes_only_what_it_changes() {
     let seq = stack.edit("site.point.delete", back).await.unwrap();
     assert_eq!(stack.changed(seq).await, reach);
     assert_eq!(stored(&stack).await, original);
+}
+
+/// `site.points` puts every point it sends as `site.point` puts one, in one entry writing each
+/// record once. On the big grid: a point inside the cell from 50 m, 50 m, one given another
+/// elevation in the cell from 150 m, 150 m, and one beyond the outline at 250 m, 100 m write the
+/// two cells' points and what the point beyond writes alone; the records are those of the site
+/// of every point, and the same as three `site.point` commands leave.
+#[tokio::test]
+async fn site_points_puts_each_point_and_writes_each_record_once() {
+    let stack = Stack::with_big().await;
+    let sent = json!({ "element": "S-1", "points": [
+        pt("60 m", "60 m", "500"), pt("155 m", "155 m", "900"), pt("250 m", "100 m", "300")] });
+    let seq = stack.edit("site.points", sent).await.unwrap();
+    assert_eq!(
+        stack.changed(seq).await,
+        [
+            "S-1.o",
+            "S-1.s",
+            "S-1.p.1_1",
+            "S-1.p.3_3",
+            "S-1.p.5_2",
+            "S-1.b.0_0",
+            "S-1.b.1_0",
+            "S-1.t.4_0",
+            "S-1.t.4_1",
+            "S-1.t.4_2",
+            "S-1.t.4_3",
+        ]
+    );
+    let mut points: Vec<SitePoint> = big_points()
+        .into_iter()
+        .filter(|p| p.at != held(155_000, 155_000, 0).at)
+        .collect();
+    points.extend([
+        held(60_000, 60_000, 500),
+        held(155_000, 155_000, 900),
+        held(250_000, 100_000, 300),
+    ]);
+    let all = stored(&stack).await;
+    assert_eq!(all, by_id(expected("Site", defaults(), points)));
+    let one_at_a_time = Stack::with_big().await;
+    for (x, y, elevation) in [
+        ("60 m", "60 m", "500"),
+        ("155 m", "155 m", "900"),
+        ("250 m", "100 m", "300"),
+    ] {
+        let one = json!({ "element": "S-1", "x": x, "y": y, "elevation": elevation });
+        one_at_a_time.edit("site.point", one).await.unwrap();
+    }
+    assert_eq!(stored(&one_at_a_time).await, all);
 }
 
 /// A corner taken away from the cell it shares with the points that take its place on the
@@ -753,6 +805,7 @@ async fn site_set_changes_what_it_is_sent_and_keeps_the_rest() {
             thickness: Length::from_mm(thickness),
             material: MaterialId::parse(material).unwrap(),
             contours: ContourRule::new(Length::from_mm(interval), major).unwrap(),
+            longest: None,
         };
         assert_eq!(
             stored(&stack).await,
@@ -795,6 +848,33 @@ async fn site_set_changes_what_it_is_sent_and_keeps_the_rest() {
     let wanted = expected("Lot", settings, big_points());
     assert_eq!(wanted.len(), 3 + 1 + 4 + 4);
     assert_eq!(stored(&stack).await, by_id(wanted));
+}
+
+/// `site.create` keeps the longest side kept it is sent (note CON-A17-F1-P4), and `site.set`
+/// changes it and, sent `""`, clears it, every side kept again: each a change to the site's record
+/// alone.
+#[tokio::test]
+async fn a_sites_longest_side_kept_is_set_changed_and_cleared() {
+    let stack = Stack::new().await;
+    let made = json!({ "element": "S-1", "name": "Site", "points": hill(), "longest": "8 m" });
+    stack.edit("site.create", made).await.unwrap();
+    let mut settings = defaults();
+    settings.longest = Some(Length::from_mm(8000));
+    assert_eq!(
+        stored(&stack).await,
+        by_id(expected("Site", settings.clone(), hill_points()))
+    );
+    for (sent, longest) in [("5 m", Some(5000)), ("", None)] {
+        let args = json!({ "element": "S-1", "longest": sent });
+        let seq = stack.edit("site.set", args).await.unwrap();
+        assert_eq!(stack.changed(seq).await, ["S-1"], "{sent}");
+        settings.longest = longest.map(Length::from_mm);
+        assert_eq!(
+            stored(&stack).await,
+            by_id(expected("Site", settings.clone(), hill_points())),
+            "{sent}"
+        );
+    }
 }
 
 /// `site.delete` takes every record of the site away, in one entry, and lets its claim go.
@@ -900,7 +980,7 @@ async fn every_site_command_refuses_what_it_cannot_do_by_name() {
         ),
         (
             "site.create",
-            lot(Value::Array(too_many)),
+            lot(Value::Array(too_many.clone())),
             format!(
                 "Lot: one site.create sends at most {MOST_SENT} points, and this one sends {}",
                 MOST_SENT + 1
@@ -1124,6 +1204,81 @@ async fn every_site_command_refuses_what_it_cannot_do_by_name() {
              with smaller cells"
                 .to_owned(),
         ),
+        // site.points
+        (
+            "site.points",
+            json!({ "points": hill() }),
+            "This command needs a site.".to_owned(),
+        ),
+        (
+            "site.points",
+            json!({ "element": "NOPE", "points": hill() }),
+            "There is no element NOPE.".to_owned(),
+        ),
+        (
+            "site.points",
+            json!({ "element": "L-g", "points": hill() }),
+            "Ground is not a site.".to_owned(),
+        ),
+        (
+            "site.points",
+            json!({ "element": "S-1.p.0_0", "points": hill() }),
+            "S-1.p.0_0 is part of the site S-1: send the site's own ID.".to_owned(),
+        ),
+        (
+            "site.points",
+            json!({ "element": "S-1" }),
+            "This command needs the site's points.".to_owned(),
+        ),
+        (
+            "site.points",
+            json!({ "element": "S-1", "points": [] }),
+            "Site: site.points sends no point".to_owned(),
+        ),
+        (
+            "site.points",
+            json!({ "element": "S-1", "points": [pt("1 m", "1 m", "0"), { "x": "2 m", "y": "1 m" }] }),
+            "This command needs point 2's elevation.".to_owned(),
+        ),
+        (
+            "site.points",
+            json!({ "element": "S-1", "points": [pt("1 m", "1 m", "deep")] }),
+            format!("Its point 1's elevation: {}.", typed("deep")),
+        ),
+        (
+            "site.points",
+            json!({ "element": "S-1", "points": [pt("1 m", "1 m", "0"), pt("1000", "1000", "5")] }),
+            "Site: two points stand at x 1000 mm, y 1000 mm".to_owned(),
+        ),
+        (
+            "site.points",
+            json!({ "element": "S-1", "points": too_many }),
+            format!(
+                "Site: one site.points sends at most {MOST_SENT} points, and this one sends {}",
+                MOST_SENT + 1
+            ),
+        ),
+        // The second point refused, so the first is not kept either.
+        (
+            "site.points",
+            json!({ "element": "S-1", "points": [pt("1 m", "1 m", "0"), pt("200000000", "0", "0")] }),
+            "Site: the point at x 200000000 mm, y 0 mm is too far from the origin".to_owned(),
+        ),
+        (
+            "site.points",
+            json!({ "element": "S-1", "points": [pt("1 m", "1 m", "0"), pt("2 m", "1 m", "1100 m")] }),
+            format!(
+                "Site: that interval draws 1101 contours over the site's rise, and the most is \
+                 {MOST_CONTOURS}: choose a wider interval"
+            ),
+        ),
+        (
+            "site.points",
+            json!({ "element": "S-4", "points": [pt("1", "1", "0")] }),
+            "Full: the cell from x 0 mm, y 0 mm would hold more than 10000 points: make the site \
+             with smaller cells"
+                .to_owned(),
+        ),
         // site.point.delete
         (
             "site.point.delete",
@@ -1149,9 +1304,14 @@ async fn every_site_command_refuses_what_it_cannot_do_by_name() {
         (
             "site.set",
             json!({ "element": "S-1" }),
-            "This command needs a name, a cell size, a thickness, a material, an interval or a \
-             major count."
+            "This command needs a name, a cell size, a thickness, a material, an interval, a \
+             major count or a longest side kept."
                 .to_owned(),
+        ),
+        (
+            "site.set",
+            json!({ "element": "S-1", "longest": "5 mm" }),
+            "Site: a site's longest side kept is from 10 mm to 100000000 mm".to_owned(),
         ),
         (
             "site.set",
@@ -1424,8 +1584,11 @@ async fn undone_and_redone(stack: &Stack, cmd: &str, args: Value) {
 }
 
 /// Every command, in an order that gives each something to work on: the hill made, a point added
-/// on its edge, moved inside it and taken away, its settings and name changed, a point 120 m off
-/// adding tiles, its cells made 20 m (every record made again), and the site taken away.
+/// on its edge, moved inside it and taken away, three points sent together (one new inside it, one
+/// lowering its top, one beyond its edge), a breakline from its corner to its top, its settings
+/// and name changed, a point 120 m off adding tiles, its cells made 20 m (every record made again,
+/// the breakline with them), its longest side kept set and cleared, the breakline taken away, and
+/// the site taken away.
 fn every_command() -> Vec<(&'static str, Value)> {
     vec![
         (
@@ -1446,6 +1609,15 @@ fn every_command() -> Vec<(&'static str, Value)> {
             json!({ "element": "S-1", "x": "5 m", "y": "1 m" }),
         ),
         (
+            "site.points",
+            json!({ "element": "S-1", "points": [at(1000, 1000, 250), at(3000, 3000, 2500),
+                    at(9000, 3000, 100)] }),
+        ),
+        (
+            "site.breaklines",
+            json!({ "element": "S-1", "lines": [[corner(6000, 0), corner(3000, 3000)]] }),
+        ),
+        (
             "site.set",
             json!({ "element": "S-1", "thickness": "2 m", "material": "concrete-regular",
                     "interval": "500 mm", "major": 2 }),
@@ -1456,6 +1628,12 @@ fn every_command() -> Vec<(&'static str, Value)> {
             json!({ "element": "S-1", "x": "120 m", "y": "3 m", "elevation": "0" }),
         ),
         ("site.set", json!({ "element": "S-1", "cell": "20 m" })),
+        ("site.set", json!({ "element": "S-1", "longest": "8 m" })),
+        ("site.set", json!({ "element": "S-1", "longest": "" })),
+        (
+            "site.breaklines.delete",
+            json!({ "element": "S-1", "lines": [[corner(3000, 3000), corner(6000, 0)]] }),
+        ),
         ("site.delete", json!({ "element": "S-1" })),
     ]
 }
@@ -1548,4 +1726,371 @@ async fn replaying_the_log_from_empty_gives_the_same_bytes() {
         .await
         .unwrap();
     assert_eq!(after, entries);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Breaklines
+
+/// A breakline's corner as `site.breaklines` sends it, at `x`, `y` millimetres.
+fn corner(x: i64, y: i64) -> Value {
+    json!({ "x": x.to_string(), "y": y.to_string() })
+}
+
+/// `[x, y, z]` millimetres as grid steps.
+fn steps(x: i64, y: i64, z: i64) -> [i64; 3] {
+    [x * 6_400, y * 6_400, z * 6_400]
+}
+
+/// `site.breaklines` keeps each segment in the record of every cell its line meets, writing those
+/// alone: on the big grid, a kerb from the point at 5 m, 5 m (elevation 0) to the one at 195 m,
+/// 15 m (rise 19, 1 is 400 mm), 19 columns over and one row up so it passes over no point, meets
+/// the four cells of the first row. `site.breaklines.delete` takes it away, every record as it
+/// was. Every tile is filled by the regenerator with it there.
+#[tokio::test]
+async fn a_breakline_is_kept_in_every_cell_it_meets() {
+    let stack = Stack::with_big().await;
+    let original = stored(&stack).await;
+    let kerb = json!([[corner(5000, 5000), corner(195_000, 15_000)]]);
+    let seq = stack
+        .edit(
+            "site.breaklines",
+            json!({ "element": "S-1", "lines": kerb }),
+        )
+        .await
+        .unwrap();
+    let row = ["S-1.p.0_0", "S-1.p.1_0", "S-1.p.2_0", "S-1.p.3_0"];
+    assert_eq!(stack.changed(seq).await, row);
+    let segment = json!([[steps(5000, 5000, 0), steps(195_000, 15_000, 400)]]);
+    for id in row {
+        assert_eq!(
+            stack.record(id).await.recipe.args["breaks"],
+            segment,
+            "{id}"
+        );
+    }
+    assert!(
+        !stack
+            .record("S-1.p.0_1")
+            .await
+            .recipe
+            .args
+            .contains_key("breaks")
+    );
+    for id in stack.pieces("S-1.t.").await {
+        match stack.built(&id).await.result {
+            BuiltResult::Failed { code, message } => {
+                assert_eq!(code, "UnknownOperation", "{id}: {message}");
+            }
+            BuiltResult::Shape { .. } => panic!("the stand-in built a site"),
+        }
+    }
+    assert!(stack.regen.verify(&i("p")).await.is_ok());
+    let seq = stack
+        .edit(
+            "site.breaklines.delete",
+            json!({ "element": "S-1", "lines": kerb }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(stack.changed(seq).await, row);
+    assert_eq!(stored(&stack).await, original);
+}
+
+/// A breakline over cells holding no point gives each of them a record with no points and its
+/// segment, and marks them as holding in their block: a 190 m square with a point inside each
+/// side, 10 m in, at 110 m up, joined by a breakline that meets the four cells of the third row,
+/// the middle two empty. Taken away, those records go and the block is as it was.
+#[tokio::test]
+async fn a_breakline_over_empty_cells_gives_them_records() {
+    let stack = Stack::new().await;
+    let points = json!([
+        at(5000, 5000, 0),
+        at(195_000, 5000, 0),
+        at(195_000, 195_000, 0),
+        at(5000, 195_000, 0),
+        at(10_000, 110_000, 100),
+        at(190_000, 110_000, 200),
+    ]);
+    stack
+        .edit(
+            "site.create",
+            json!({ "element": "S-1", "name": "Site", "points": points }),
+        )
+        .await
+        .unwrap();
+    let original = stored(&stack).await;
+    let line = json!([[corner(10_000, 110_000), corner(190_000, 110_000)]]);
+    let seq = stack
+        .edit(
+            "site.breaklines",
+            json!({ "element": "S-1", "lines": line }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        stack.changed(seq).await,
+        [
+            "S-1.p.0_2",
+            "S-1.p.1_2",
+            "S-1.p.2_2",
+            "S-1.p.3_2",
+            "S-1.b.0_0"
+        ]
+    );
+    let empty = stack.record("S-1.p.1_2").await;
+    assert_eq!(empty.recipe.args["points"], json!([]));
+    assert_eq!(
+        empty.recipe.args["breaks"],
+        json!([[steps(10_000, 110_000, 100), steps(190_000, 110_000, 200)]])
+    );
+    for id in stack.pieces("S-1.t.").await {
+        match stack.built(&id).await.result {
+            BuiltResult::Failed { code, message } => {
+                assert_eq!(code, "UnknownOperation", "{id}: {message}");
+            }
+            BuiltResult::Shape { .. } => panic!("the stand-in built a site"),
+        }
+    }
+    let seq = stack
+        .edit(
+            "site.breaklines.delete",
+            json!({ "element": "S-1", "lines": line }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        stack.changed(seq).await,
+        [
+            "S-1.p.0_2",
+            "S-1.p.1_2",
+            "S-1.p.2_2",
+            "S-1.p.3_2",
+            "S-1.b.0_0"
+        ]
+    );
+    assert_eq!(stored(&stack).await, original);
+}
+
+/// The breakline commands refuse, by name and in construct-site's words, each changing nothing:
+/// no lines; a line of one corner; a corner that does not read; a corner where the site has no
+/// point; two corners in a row at one place; a segment passing over a point; one crossing a
+/// breakline there; one there already; too many segments; and taking away a segment that is not
+/// there, among them one from a point to itself sent as many times as one command may. A point
+/// added on a breakline's middle is refused too.
+#[tokio::test]
+async fn the_breakline_commands_refuse_by_name() {
+    let stack = Stack::with_big().await;
+    let first = json!([[corner(5000, 5000), corner(25_000, 15_000)]]);
+    stack
+        .edit(
+            "site.breaklines",
+            json!({ "element": "S-1", "lines": first }),
+        )
+        .await
+        .unwrap();
+    let before = stack.rows("piece").await;
+    let many: Vec<Value> = (0..=MOST_SENT + 1).map(|_| corner(5000, 5000)).collect();
+    let most: Vec<Value> = (0..=MOST_SENT).map(|_| corner(5000, 5000)).collect();
+    let cases = [
+        (
+            "site.breaklines",
+            json!({ "element": "S-1" }),
+            "This command needs the breaklines.".to_owned(),
+        ),
+        (
+            "site.breaklines",
+            json!({ "element": "S-1", "lines": [[corner(5000, 5000)]] }),
+            "Site: breakline 1 has 1 corner, and a breakline has two or more".to_owned(),
+        ),
+        (
+            "site.breaklines",
+            json!({ "element": "S-1", "lines": [[corner(5000, 5000), corner(15_000, 5000)], []] }),
+            "Site: breakline 2 has 0 corners, and a breakline has two or more".to_owned(),
+        ),
+        (
+            "site.breaklines",
+            json!({ "element": "S-1", "lines": [[corner(5000, 5000), { "x": "far", "y": "0" }]] }),
+            format!(
+                "Its breakline 1's corner 2's x: {}.",
+                parse_length("far", &Units::metric()).unwrap_err()
+            ),
+        ),
+        (
+            "site.breaklines",
+            json!({ "element": "S-1", "lines": [[corner(5000, 5000), corner(6000, 5000)]] }),
+            "Site: the site has no point at x 6000 mm, y 5000 mm".to_owned(),
+        ),
+        (
+            "site.breaklines",
+            json!({ "element": "S-1", "lines": [[corner(5000, 5000), corner(5000, 5000)]] }),
+            "Site: a breakline's segment goes nowhere: both its ends stand at x 5000 mm, y 5000 mm"
+                .to_owned(),
+        ),
+        (
+            "site.breaklines",
+            json!({ "element": "S-1", "lines": [[corner(5000, 5000), corner(25_000, 5000)]] }),
+            "Site: the breakline from x 5000 mm, y 5000 mm to x 25000 mm, y 5000 mm passes over \
+             the point at x 15000 mm, y 5000 mm: make that point one of its corners"
+                .to_owned(),
+        ),
+        (
+            "site.breaklines",
+            json!({ "element": "S-1", "lines": [[corner(15_000, 5000), corner(5000, 15_000)]] }),
+            "Site: the breakline from x 5000 mm, y 15000 mm to x 15000 mm, y 5000 mm crosses the \
+             breakline from x 5000 mm, y 5000 mm to x 25000 mm, y 15000 mm: breaklines meet only \
+             at their corners"
+                .to_owned(),
+        ),
+        (
+            "site.breaklines",
+            json!({ "element": "S-1", "lines": [[corner(25_000, 15_000), corner(5000, 5000)]] }),
+            "Site: the site has the breakline from x 5000 mm, y 5000 mm to x 25000 mm, y 15000 mm \
+             already"
+                .to_owned(),
+        ),
+        (
+            "site.breaklines",
+            json!({ "element": "S-1", "lines": [many] }),
+            format!(
+                "Site: one site.breaklines sends at most {MOST_SENT} segments, and this one sends {}",
+                MOST_SENT + 1
+            ),
+        ),
+        (
+            "site.breaklines.delete",
+            json!({ "element": "S-1", "lines": [most] }),
+            "Site: the site has no breakline from x 5000 mm, y 5000 mm to x 5000 mm, y 5000 mm"
+                .to_owned(),
+        ),
+        (
+            "site.breaklines.delete",
+            json!({ "element": "S-1", "lines": [[corner(5000, 5000), corner(15_000, 5000)]] }),
+            "Site: the site has no breakline from x 5000 mm, y 5000 mm to x 15000 mm, y 5000 mm"
+                .to_owned(),
+        ),
+        (
+            "site.point",
+            json!({ "element": "S-1", "x": "15 m", "y": "10 m", "elevation": "0" }),
+            "Site: the breakline from x 5000 mm, y 5000 mm to x 25000 mm, y 15000 mm passes over \
+             the point at x 15000 mm, y 10000 mm: make that point one of its corners"
+                .to_owned(),
+        ),
+    ];
+    for (cmd, args, words) in cases {
+        assert_eq!(stack.edit(cmd, args).await, Err(words.clone()), "{cmd}");
+        assert_eq!(stack.rows("piece").await, before, "{cmd}: {words}");
+    }
+}
+
+/// A point's breaklines go with it: given another elevation, its segments take it; moved, they
+/// end at its new place, checked again (a move that would make one cross another breakline is
+/// refused, changing nothing); taken away, they go with it. A segment's lesser end moved takes
+/// it along as its greater end does, and so does a greater end sharing its x with the lesser.
+#[tokio::test]
+async fn a_point_takes_its_breaklines_along() {
+    let stack = Stack::with_big().await;
+    let lines = json!([
+        [corner(5000, 5000), corner(25_000, 15_000)],
+        [corner(5000, 25_000), corner(25_000, 35_000)],
+    ]);
+    stack
+        .edit(
+            "site.breaklines",
+            json!({ "element": "S-1", "lines": lines }),
+        )
+        .await
+        .unwrap();
+    let other = [steps(5000, 25_000, 600), steps(25_000, 35_000, 100)];
+    let higher = json!({ "element": "S-1", "x": "25 m", "y": "15 m", "elevation": "900" });
+    stack.edit("site.point", higher).await.unwrap();
+    assert_eq!(
+        stack.record("S-1.p.0_0").await.recipe.args["breaks"],
+        json!([[steps(5000, 5000, 0), steps(25_000, 15_000, 900)], other])
+    );
+    let moved = json!({ "element": "S-1", "x": "35 m", "y": "12 m", "elevation": "800",
+                        "from_x": "25 m", "from_y": "15 m" });
+    stack.edit("site.point", moved).await.unwrap();
+    assert_eq!(
+        stack.record("S-1.p.0_0").await.recipe.args["breaks"],
+        json!([[steps(5000, 5000, 0), steps(35_000, 12_000, 800)], other])
+    );
+    let before = stack.rows("piece").await;
+    let across = json!({ "element": "S-1", "x": "14 m", "y": "45 m", "elevation": "0",
+                         "from_x": "35 m", "from_y": "12 m" });
+    assert_eq!(
+        stack.edit("site.point", across).await,
+        Err(
+            "Site: the breakline from x 5000 mm, y 5000 mm to x 14000 mm, y 45000 mm crosses \
+             the breakline from x 5000 mm, y 25000 mm to x 25000 mm, y 35000 mm: breaklines meet \
+             only at their corners"
+                .to_owned()
+        )
+    );
+    assert_eq!(stack.rows("piece").await, before);
+    let gone = json!({ "element": "S-1", "x": "35 m", "y": "12 m" });
+    stack.edit("site.point.delete", gone).await.unwrap();
+    assert_eq!(
+        stack.record("S-1.p.0_0").await.recipe.args["breaks"],
+        json!([other])
+    );
+    let lesser = json!({ "element": "S-1", "x": "6 m", "y": "26 m", "elevation": "600",
+                         "from_x": "5 m", "from_y": "25 m" });
+    stack.edit("site.point", lesser).await.unwrap();
+    let other = [steps(6000, 26_000, 600), steps(25_000, 35_000, 100)];
+    assert_eq!(
+        stack.record("S-1.p.0_0").await.recipe.args["breaks"],
+        json!([other])
+    );
+    let upright = json!([[corner(45_000, 5000), corner(45_000, 15_000)]]);
+    stack
+        .edit(
+            "site.breaklines",
+            json!({ "element": "S-1", "lines": upright }),
+        )
+        .await
+        .unwrap();
+    let greater = json!({ "element": "S-1", "x": "46 m", "y": "16 m", "elevation": "500",
+                          "from_x": "45 m", "from_y": "15 m" });
+    stack.edit("site.point", greater).await.unwrap();
+    assert_eq!(
+        stack.record("S-1.p.0_0").await.recipe.args["breaks"],
+        json!([
+            other,
+            [steps(45_000, 5000, 600), steps(46_000, 16_000, 500)]
+        ])
+    );
+}
+
+/// A new cell size keeps every breakline, each segment in the cells of the new size it meets.
+#[tokio::test]
+async fn a_new_cell_size_keeps_the_breaklines() {
+    let stack = Stack::with_big().await;
+    let kerb = json!([[corner(5000, 5000), corner(65_000, 15_000)]]);
+    stack
+        .edit(
+            "site.breaklines",
+            json!({ "element": "S-1", "lines": kerb }),
+        )
+        .await
+        .unwrap();
+    stack
+        .edit("site.set", json!({ "element": "S-1", "cell": "20 m" }))
+        .await
+        .unwrap();
+    let segment = json!([[steps(5000, 5000, 0), steps(65_000, 15_000, 100)]]);
+    for id in ["S-1.p.0_0", "S-1.p.1_0", "S-1.p.2_0", "S-1.p.3_0"] {
+        assert_eq!(
+            stack.record(id).await.recipe.args["breaks"],
+            segment,
+            "{id}"
+        );
+    }
+    assert!(
+        !stack
+            .record("S-1.p.0_1")
+            .await
+            .recipe
+            .args
+            .contains_key("breaks")
+    );
 }
