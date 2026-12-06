@@ -27,6 +27,17 @@ const tdAt = (page, id) => page.evaluate((w) => window.spare.elements.get(w)?.el
 const tdShows = (to, text) =>
   anna.waitForFunction(([w, t]) => document.querySelector(`#pv-canvas g.tempdim[data-to="${w}"] .tempdim-value`)?.textContent === t, [to, text]);
 
+// The sections between leave another view open: both open the snap deck's plan again, where the
+// snaps section left its zoom.
+for (const page of [anna, ben]) {
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => (typeof closeDlg === 'function' ? closeDlg() : null));
+  await page.evaluate(() => ACT.seltool());
+  await page.waitForFunction(() => S.tool === 'select');
+  await page.click(`#browser [data-act="stackview"]:has(span:text-is("Snap deck plan"))`);
+  await page.waitForFunction((view) => window.spare.openView === view, snPlan);
+}
+
 // The listening dimension while a wall is drawn, and a typed length.
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
 await anna.click('#ribbon [data-act="dtool"][data-a="architecture:wall"]');
