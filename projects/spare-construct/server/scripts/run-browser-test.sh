@@ -19,6 +19,7 @@ if ! pgrep -u "$(id -u)" -x mock_oidc >/dev/null; then
 fi
 sleep 1
 "$target/release/spare-server" seed
+bash scripts/browser-administrator.sh
 setsid nohup "$target/release/spare-server" serve >"${STACK_HOME:-$HOME/spare-stack}/log/server.log" 2>&1 &
 sleep 1
 curl -fsS http://127.0.0.1:8080/health

@@ -55,7 +55,8 @@
 //!   outputs `kernel.yml`'s suites read ([`geom_test::test_scope`]), with `--parts <n>` also the
 //!   release suite's n shares of the crates by their measured seconds; with `--build-of <crate>` it
 //!   says instead whether the change reaches what that crate's tests and benchmarks build, for
-//!   `kernel-bench.yml`'s count gates. With `--base <commit>`, `test-scope` and `fuzz-scope` read
+//!   `kernel-bench.yml`'s count gates. With `--keep-outside <file>`, a changed file in no crate
+//!   counts only when that file lists it. With `--base <commit>`, `test-scope` and `fuzz-scope` read
 //!   `MAP.json` and `quality-ledger.json` by their changed entries ([`geom_test::shared`]).
 //!
 //! Guarantees:
@@ -362,6 +363,11 @@ enum Command {
         /// The files the change touches, one path per line from the repository root.
         #[arg(long, value_name = "FILES.txt")]
         changed: Option<PathBuf>,
+        /// The changed files in no crate that count, one path per line: a changed file in no crate
+        /// is dropped unless this file lists it, while every file in a crate stays
+        /// (`geom_test::test_scope::Scope::without_unlisted_outsiders`).
+        #[arg(long, value_name = "FILES.txt", requires = "changed")]
+        keep_outside: Option<PathBuf>,
         /// The change's base commit: `MAP.json` and `quality-ledger.json` are then read by their
         /// changed entries (`geom_test::shared`); without it each counts as a file in no crate.
         #[arg(long, value_name = "COMMIT", requires = "changed")]
@@ -656,6 +662,7 @@ fn fuzz_scope(
 /// outputs written.
 fn test_scope(
     changed: Option<&Path>,
+    keep_outside: Option<&Path>,
     base: Option<&str>,
     build_of: Option<&str>,
     parts: Option<(usize, &[String])>,
@@ -664,13 +671,16 @@ fn test_scope(
 ) -> Result<bool, String> {
     let root = canonical(repo)?;
     let scope = test_scope::Scope::read(&metadata(&root)?)?;
-    let files: Option<Vec<String>> = changed
+    let mut files: Option<Vec<String>> = changed
         .map(|file| {
             std::fs::read_to_string(file)
                 .map(|text| text.lines().map(str::to_owned).collect())
                 .map_err(|e| format!("{}: {e}", file.display()))
         })
         .transpose()?;
+    if let (Some(all), Some(listed)) = (&files, keep_outside) {
+        files = Some(scope.without_unlisted_outsiders(all, &read_lines(listed)?));
+    }
     let shared = shared_changes(&root, files.as_deref(), base, scope.folders());
     let outputs = if let Some(krate) = build_of {
         if !scope.folders().contains_key(krate) {
@@ -1305,6 +1315,7 @@ fn run(cli: Cli) -> Result<bool, String> {
         Command::TestScope {
             all,
             changed,
+            keep_outside,
             base,
             build_of,
             parts,
@@ -1313,6 +1324,7 @@ fn run(cli: Cli) -> Result<bool, String> {
             repo,
         } => test_scope(
             changed.as_deref().filter(|_| !all),
+            keep_outside.as_deref(),
             base.as_deref(),
             build_of.as_deref(),
             parts.map(|n| (usize::from(n), apart.as_slice())),

@@ -659,33 +659,30 @@ document.addEventListener('keydown', (e) => {
 });
 
 /* ---------- Spare Construct's ribbon ---------- */
-const W = (k) => ({ label: WAITS[k].label, icon: WAITS[k].icon, disabled: true, tip: `Waits for ${WAITS[k].what}.` });
+// Only what runs is on the ribbon: what waits for the kernel is listed in the part's properties ("What waits for the kernel").
 function tabs() {
   const m = S.mode, st = (k) => ({ stack: k });
   const looks = [{ label: 'Fit', icon: 'fit', run: () => view3d('iso') }, ...['front', 'top', 'right'].map((s) => ({ label: s[0].toUpperCase() + s.slice(1), icon: 'cube', run: () => view3d(s) }))];
   const home = { id: 'ws-home', label: 'Part', panels: [
     { label: 'Sketch', items: [{ label: 'Rectangle', icon: 'ws-rect', run: () => tool('sketch', { shape: 'rect' }), tip: 'A rectangle sketch, sized by width and height.' },
-      st([{ label: 'Circle', icon: 'ws-circle', run: () => tool('sketch', { shape: 'circle' }) }, { label: 'Polygon', icon: 'ws-polygon', run: () => tool('sketch', { shape: 'polygon' }) }, { label: 'Outline', icon: 'ws-outline', run: () => tool('sketch', { shape: 'outline' }), tip: 'An outline corner by corner. The kernel extrudes it today when it is convex.' }]),
-      st([W('constraints'), W('onface')])] },
-    { label: 'Create', items: [{ label: 'Extrude', icon: 'ws-extrude', run: () => tool('extrude'), tip: "Lift a sketch into a solid: the kernel's make.prism, or make.cylinder for a circle." }, st([W('revolve'), W('sweep')])] },
-    { label: 'Modify', items: [st([W('fillet'), W('chamfer'), W('shell')]), st([W('hole'), W('join'), W('cut')])] },
+      st([{ label: 'Circle', icon: 'ws-circle', run: () => tool('sketch', { shape: 'circle' }) }, { label: 'Polygon', icon: 'ws-polygon', run: () => tool('sketch', { shape: 'polygon' }) }, { label: 'Outline', icon: 'ws-outline', run: () => tool('sketch', { shape: 'outline' }), tip: 'An outline corner by corner. The kernel extrudes it today when it is convex.' }])] },
+    { label: 'Create', items: [{ label: 'Extrude', icon: 'ws-extrude', run: () => tool('extrude'), tip: "Lift a sketch into a solid: the kernel's make.prism, or make.cylinder for a circle." }] },
     { label: 'Copy', items: [{ label: 'Pattern', icon: 'ws-pattern', run: () => tool('pattern'), tip: "Copies of a feature's bodies in a row or a grid: the kernel's transform.pattern." },
-      st([{ label: 'Mirror', icon: 'mirror', run: () => tool('mirror'), tip: "Mirror images of a feature's bodies: the kernel's transform.mirror." }, { label: 'Move', icon: 'move', run: () => tool('move'), tip: "Move a feature's bodies: the kernel's transform.move." }, W('turn')])] },
+      st([{ label: 'Mirror', icon: 'mirror', run: () => tool('mirror'), tip: "Mirror images of a feature's bodies: the kernel's transform.mirror." }, { label: 'Move', icon: 'move', run: () => tool('move'), tip: "Move a feature's bodies: the kernel's transform.move." }])] },
     { label: 'Drive', items: [{ label: 'Parameter', icon: 'ws-param', run: addParam, tip: 'Add a named size. Any field takes a parameter name.' }, st([{ label: 'Roll back', icon: 'ws-rollback', run: () => rollTo((part().end ?? part().features.length) - 1), disabled: !(part().end ?? part().features.length) }, { label: 'Roll forward', icon: 'down', run: () => rollTo((part().end ?? part().features.length) + 1), disabled: (part().end ?? part().features.length) >= part().features.length }, { label: 'Part properties', icon: 'ws-mass', run: () => { S.sel = null; setMode('part'); render(); } }])] },
     { label: 'View', items: [st(looks.slice(0, 3)), st(looks.slice(3))] },
   ] };
   const asm = { id: 'ws-asm', label: 'Assembly', panels: [
     { label: 'Insert', items: [{ label: 'Insert part', icon: 'ws-insert', menu: S.project.parts.map((x) => ({ label: x.name, run: () => addInstance(x.id) })) }] },
     { label: 'Joints', items: [{ label: 'Hinge', icon: 'ws-hinge', run: () => addJoint('hinge'), tip: 'Turns about one axis, between limits.' }, { label: 'Slider', icon: 'ws-slider', run: () => addJoint('slider'), tip: 'Slides along one axis, between limits.' },
-      st([{ label: 'Fixed', icon: 'ws-fixed', run: () => addJoint('fixed') }, W('pinslot'), W('ball')]), st([W('mates')])] },
+      { label: 'Fixed', icon: 'ws-fixed', run: () => addJoint('fixed') }] },
     { label: 'Motion', items: [{ label: S.driving ? 'Stop' : 'Drive', icon: S.driving ? 'stop' : 'ws-drive', pressed: !!S.driving, run: () => { const j = S.sel && S.sel.kind === 'joint' ? S.sel.id : (S.project.assembly.joints.find((x) => x.type !== 'fixed') || {}).id; if (j) { setMode('assembly'); S.sel = { kind: 'joint', id: j }; drive(j); } }, tip: 'Move the selected joint through its range and back.' }] },
-    { label: 'Check', items: [W('interference')] },
     { label: 'View', items: [st(looks.slice(0, 3)), st(looks.slice(3))] },
   ] };
   const drw = { id: 'ws-draw', label: 'Drawing', panels: [
     { label: 'Sheet', items: [{ label: 'Part drawing', icon: 'ws-drawing', pressed: m === 'drawing' && S.drawOf === 'part', run: () => { S.drawOf = 'part'; S.mode = 'drawing'; render(); } }, { label: 'Assembly drawing', icon: 'sheet', pressed: m === 'drawing' && S.drawOf === 'assembly', run: () => { S.drawOf = 'assembly'; S.mode = 'drawing'; render(); } }] },
-    { label: 'Annotate', items: [st([{ label: 'Overall sizes', icon: 'dim', pressed: S.dims, run: () => { S.dims = !S.dims; render(); } }, { label: 'Parts list', icon: 'table', pressed: S.list, run: () => { S.list = !S.list; render(); } }, W('hidden')])] },
-    { label: 'Output', items: [{ label: 'Save as SVG', icon: 'down', run: saveSvg, disabled: m !== 'drawing', tip: 'The sheet as an SVG file, to print or open in a drawing program.' }, st([W('step'), W('mesh')])] },
+    { label: 'Annotate', items: [st([{ label: 'Overall sizes', icon: 'dim', pressed: S.dims, run: () => { S.dims = !S.dims; render(); } }, { label: 'Parts list', icon: 'table', pressed: S.list, run: () => { S.list = !S.list; render(); } }])] },
+    { label: 'Output', items: [{ label: 'Save as SVG', icon: 'down', run: saveSvg, disabled: m !== 'drawing', tip: 'The sheet as an SVG file, to print or open in a drawing program.' }] },
   ] };
   return [home, asm, drw];
 }

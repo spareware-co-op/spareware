@@ -484,6 +484,7 @@ Changes sync one operation at a time instead of through a central file, so there
 - Ordering: one server deciding the order is simpler and safer than pure peer-to-peer merging for a model with constraints and regeneration. Free text (notes, comments) can use a text CRDT; Automerge, Yrs and Loro are Rust and MIT-licensed.
 - After sync, each client replays the operations and gets an identical result, because the kernel is deterministic. Only operations travel between users, never geometry.
 - Permissions: per project, per discipline and per element category.
+- One step for many: a command on a selection is one entry of the log, so one undo takes it all back. Deleting a selection runs each element's own kind's delete command on the entry's one transaction, all or nothing. The page's selection is `app/core/selection.js`: what can be chosen is the core's elements and each mark a tool registers (`register.picks`), so it names no kind ([note CON-A3-F3-P2](notes/CON-A3-F3-P2-select-many.md)).
 - Storage: the operation log is folded into chunk snapshots now and then; old operations stay for history.
 
 **Discuss**
@@ -598,6 +599,7 @@ The interface is HTML; the 3D and 2D views come from a GPU renderer fed straight
 
 - Renderer options: three.js (fast start, widely used, WebGPU with WebGL2 fallback) or our own renderer on wgpu (Rust; DirectX 12, Vulkan and Metal natively, WebGPU in the browser). Lean: wgpu, so desktop and browser share one renderer in the core's language.
 - Interface: HTML and TypeScript panels (properties, project browser, schedules, ribbon) so any web developer can build or change one.
+  Built so far (piece A154, note [CON-A22-F1-P2-live-ribbon](notes/CON-A22-F1-P2-live-ribbon.md)): the browser page's ribbon is its own (`app/core/ribbon.js`), not the mock-up's: the core fills its places with its own commands, each tool adds its own buttons, and a pure check (`app/core/ribbon-check.js`) names any entry that runs nothing on the page (judged by its action first, as the ribbon runs it), is a stub (a page command or a tool's click handler that does nothing), or is greyed out in every state the test takes the page through, tried in Node and asked of the page in the two-browser test. A tool's clicks in the plan are the registry's (`place`, or `press` for one that takes the press before anything else hears it, `app/core/plan.js`), so a tool registered with neither is a button that does nothing and the check names it.
 - Desktop shell: Tauri (a Rust host plus the system web view, WebView2 on Windows). Small installs, with the native core in the same process.
 - Browser: the same interface and renderer, with the core in a worker or on a server.
 
