@@ -41,17 +41,18 @@ const clickPlan = async (page, x, y) => {
 };
 const angText = (id) => `#pv-canvas g.dim[data-dim="${id}"] text.dimt[data-segment]`;
 const ownGridIds = (page) => page.locator(ownGrids).evaluateAll((gs) => gs.map((g) => g.dataset.datum));
-// Anna draws a grid from one point to another; both browsers have it before she draws the next.
+// Anna makes a grid from one point to another, through the page's own edit path; both browsers have
+// it before she makes the next. The angles and the distance measured below hold only for lines
+// exactly 3:4, square and parallel, and a free click lands where the pointer is, to a part of a
+// pixel (no rounding on the page, piece A157), so these grids are made at exact points; drawing a
+// grid by its two clicks is the section "Grids on the page".
 const angGrid = async (from, to) => {
   const before = await ownGridIds(anna);
-  await anna.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
-  await anna.locator('#ribbon [role="tab"]', { hasText: 'Architecture' }).click();
-  await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="architecture:grid"]');
-  await anna.waitForSelector('#pv-canvas svg');
-  await clickPlan(anna, ...from);
-  await anna.waitForFunction(() => document.querySelector('#hint')?.textContent.includes('other end'));
-  await clickPlan(anna, ...to);
-  await anna.waitForFunction(() => !document.querySelector('#hint')?.textContent.includes('other end'));
+  await anna.evaluate(
+    ([[x0, y0], [x1, y1]]) =>
+      window.spare.edit('grid.create', { grid: `G-${crypto.randomUUID().slice(0, 8)}`, name: null, x0: `${x0} mm`, y0: `${y0} mm`, x1: `${x1} mm`, y1: `${y1} mm` }),
+    [from, to],
+  );
   for (const page of [anna, ben]) {
     await page
       .waitForFunction(
@@ -86,7 +87,7 @@ for (const [from, to] of [
 check(
   (await anna.locator(gridGroup(angGrids[1])).getAttribute('data-x1')) === '8600' &&
     (await ben.locator(gridGroup(angGrids[3])).getAttribute('data-y1')) === '10100',
-  'Anna draws four grids, one east, one at 3:4, one square to it and one parallel to it, and both browsers have them where she drew them',
+  'Anna makes four grids, one east, one at 3:4, one square to it and one parallel to it, and both browsers have them where she made them',
 );
 // Anna draws walls, one at a time: each is there before she draws the next.
 const newLayered = (before) =>
@@ -191,7 +192,16 @@ await drawWalls(anna, [
   [14000, 8500, 14000, 9700],
 ]);
 await bothHave(eqWallsBefore, 4);
-const eqWalls = (await anna.evaluate(newLayered, eqWallsBefore)).sort((a, b) => a[1][0] - b[1][0]).map((w) => w[0]);
+const eqDrawn = (await anna.evaluate(newLayered, eqWallsBefore)).sort((a, b) => a[1][0] - b[1][0]);
+const eqWalls = eqDrawn.map((w) => w[0]);
+// Each wall stands where Anna's free click put it, a part of a pixel off the round number she aimed
+// at (piece A157): the string's values are read against where the walls are.
+const eqAt = eqDrawn.map((w) => w[1][0]);
+check(eqAt.every((x, i) => Math.abs(x - [11000, 11600, 13500, 14000][i]) < 25), `the four walls stand where Anna clicked (${eqAt.join(', ')})`);
+// The server shows a length to the model units' whole millimetre.
+const shownNear = (texts, values) =>
+  texts.length === values.length && texts.every((t, i) => t === `${parseFloat(t)} mm` && Math.abs(parseFloat(t) - values[i]) <= 0.5);
+const eqFirst = [eqAt[1] - eqAt[0], eqAt[2] - eqAt[1], eqAt[3] - eqAt[2]];
 await anna.locator('#ribbon [role="tab"]', { hasText: 'Annotate' }).click();
 await anna.locator('#ribbon [data-rb-body="ann"] [data-act="dtool"][data-a="architecture:dim"]').click();
 await anna.waitForSelector(kindSelect);
@@ -200,7 +210,8 @@ const runTexts = (page) => page.locator(`#pv-canvas g.dim[data-dim="${eqRun.id}"
 for (const page of [anna, ben]) {
   await page.waitForFunction((at) => document.querySelectorAll(at).length === 3, `#pv-canvas g.dim[data-dim="${eqRun.id}"] text.dimt[data-segment]`);
 }
-check(JSON.stringify(await runTexts(ben)) === JSON.stringify(['600 mm', '1900 mm', '500 mm']), 'Anna dimensions the four walls as a string: 600, 1900 and 500 mm in both browsers');
+const eqTexts = await runTexts(ben);
+check(shownNear(eqTexts, eqFirst) && JSON.stringify(await runTexts(anna)) === JSON.stringify(eqTexts), `Anna dimensions the four walls as a string: about 600, 1900 and 500 mm (${eqTexts.join(', ')}) in both browsers`);
 
 // Anna lets go of the third wall; Ben takes it.
 await anna.keyboard.press('Escape');
@@ -225,27 +236,42 @@ check(
   refusedWords.includes(`Reference 3 (the reference line of ${eqWalls[2]}) cannot move`) && refusedWords.includes('Ben is working on it'),
   `Anna's "make the segments equal" is turned back, naming the wall Ben is working on (${refusedWords})`,
 );
-check(JSON.stringify(await runTexts(ben)) === JSON.stringify(['600 mm', '1900 mm', '500 mm']), 'and nothing moved');
+check(JSON.stringify(await runTexts(ben)) === JSON.stringify(eqTexts), 'and nothing moved');
 
 // Ben lets go; Anna makes them equal; both see three equal segments and the walls where they went.
 await ben.locator('#pv-canvas').click({ position: { x: 5, y: 5 } });
 await anna.waitForFunction((id) => !document.querySelector(`g.element[data-id="${id}"] text.claimt`), eqWalls[2]);
 await anna.click('#pv-side [data-act="stackdimequal"]');
+// A third of the run each: the inner walls go to a third and two thirds of the way along it.
+const eqThird = (eqAt[3] - eqAt[0]) / 3;
+const startOf = (ids) => ids.map((w) => Number(window.spare.elements.get(w).el.recipe.args.start[0].split(':').pop()) / 6400);
 for (const page of [anna, ben]) {
   await page.waitForFunction(
-    (at) => [...document.querySelectorAll(at)].map((t) => t.textContent).join('|') === '1000 mm|1000 mm|1000 mm',
-    `#pv-canvas g.dim[data-dim="${eqRun.id}"] text.dimt[data-segment]`,
+    ([at, texts]) => [...document.querySelectorAll(at)].map((t) => t.textContent).join('|') !== texts.join('|'),
+    [`#pv-canvas g.dim[data-dim="${eqRun.id}"] text.dimt[data-segment]`, eqTexts],
   );
 }
-await ben.waitForFunction(
-  ([a, b]) => [a, b].map((w) => Number(window.spare.elements.get(w).el.recipe.args.start[0].split(':').pop()) / 6400).join() === '12000,13000',
-  [eqWalls[1], eqWalls[2]],
+const eqEqual = await runTexts(ben);
+check(
+  shownNear(eqEqual, [eqThird, eqThird, eqThird]) && JSON.stringify(await runTexts(anna)) === JSON.stringify(eqEqual),
+  `Ben lets go and Anna makes the segments equal: both browsers show three of ${eqEqual[0]}, a third of the run`,
 );
-pass("Ben lets go and Anna makes the segments equal: in Ben's browser the inner walls are at 12000 and 13000");
+const eqInner = await ben.evaluate(startOf, [eqWalls[1], eqWalls[2]]);
+check(
+  Math.abs(eqInner[0] - (eqAt[0] + eqThird)) < 0.001 && Math.abs(eqInner[1] - (eqAt[0] + 2 * eqThird)) < 0.001,
+  `in Ben's browser the inner walls are at a third and two thirds of the run (${eqInner.join(', ')})`,
+);
 const equalNow = (await dimListing()).find((d) => d.id === eqRun.id);
-check(equalNow.equalities[0]?.holds === true && equalNow.equalities[0]?.equal === true, 'the server holds the three segments equal, exactly');
+// Equal to the grid's step: exactly when the run is a whole number of steps three times over, else
+// shared out to within one step (what the server's `holds` says).
+const eqExact = Math.round((eqAt[3] - eqAt[0]) * 6400) % 3 === 0;
+check(
+  equalNow.equalities[0]?.holds === true && equalNow.equalities[0]?.equal === eqExact,
+  `the server holds the three segments equal to the step (${eqExact ? 'exactly' : 'within one step: the run is not three whole shares'})`,
+);
 await anna.waitForSelector('#pv-side [data-dim-equal]');
-check((await anna.locator('#pv-side [data-dim-equal]').textContent()).endsWith(': equal'), "Anna's palette says they are equal");
+const eqWords = eqExact ? ': equal' : ': equal to the step';
+check((await anna.locator('#pv-side [data-dim-equal]').textContent()).endsWith(eqWords), `Anna's palette says they are${eqWords.slice(1)}`);
 await shot(ben, 'ben-equal');
 
 // One step: Anna's undo puts both walls back and the equality goes.
@@ -253,13 +279,13 @@ await anna.waitForFunction(() => window.spare.steps.undo?.cmd === 'dimension.equ
 await anna.locator('#qat [data-act="stackundo"]:not([aria-disabled="true"])').click();
 for (const page of [anna, ben]) {
   await page.waitForFunction(
-    (at) => [...document.querySelectorAll(at)].map((t) => t.textContent).join('|') === '600 mm|1900 mm|500 mm',
-    `#pv-canvas g.dim[data-dim="${eqRun.id}"] text.dimt[data-segment]`,
+    ([at, texts]) => [...document.querySelectorAll(at)].map((t) => t.textContent).join('|') === texts.join('|'),
+    [`#pv-canvas g.dim[data-dim="${eqRun.id}"] text.dimt[data-segment]`, eqTexts],
   );
 }
 await ben.waitForFunction(
-  ([a, b]) => [a, b].map((w) => Number(window.spare.elements.get(w).el.recipe.args.start[0].split(':').pop()) / 6400).join() === '11600,13500',
-  [eqWalls[1], eqWalls[2]],
+  ([ids, at]) => ids.map((w) => Number(window.spare.elements.get(w).el.recipe.args.start[0].split(':').pop()) / 6400).join() === at.join(),
+  [[eqWalls[1], eqWalls[2]], [eqAt[1], eqAt[2]]],
 );
 pass("Anna's undo puts both walls back in one step, in Ben's browser too");
 
