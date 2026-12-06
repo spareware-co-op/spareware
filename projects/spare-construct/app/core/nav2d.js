@@ -24,7 +24,7 @@
 // The plan pane registers in core/plan.js: whatever it shows is navigated so, a floor plan, a model
 // view, an area plan, a section or an elevation. A 2D view with a pane of its own registers its own.
 //
-// A notch of a mouse wheel is one press of Zoom in or Zoom out (STEP), however many pixels the
+// A notch of a mouse wheel zooms by NOTCH (1.15, read from the real program), however many pixels the
 // browser says it is: that number differs by browser, by system and by the page's own zoom, so a
 // notch is counted, not measured. A touchpad's two-finger scroll pans the view by the amount the
 // fingers moved, and a pinch zooms it about the point between the fingers (01-the-page.md, section
@@ -36,8 +36,9 @@
 // else in pixels is a touchpad's scroll. A pinch's delta d scales by e^(-d/100), the scale
 // Chromium-based browsers send a pinch at, at most one step an event; a browser that sends a pinch as
 // gesture events (gesturestart, gesturechange) instead gives the scale itself. One event zooms at most
-// MOST_STEPS notches, so a wheel spun hard does not leap. A Ctrl and middle-button drag zooms a step
-// for every DRAG_STEP_PX up or down.
+// MOST_STEPS notches, so a wheel spun hard does not leap. A Ctrl and middle-button drag zooms about the
+// middle of the view, not the point pressed: down nearer, up farther, by DRAG_PER_100_PX for every 100
+// pixels (01-the-page.md, section 2).
 //
 // Previous pan or zoom goes back one move at a time: a press of a button or a shortcut is one move, a
 // drag is one however long it lasts, and turns of the wheel are one while each comes within
@@ -49,8 +50,11 @@
 
 import { entries, register } from './registry.js';
 
-/** One press of Zoom in or Zoom out, and one notch of a mouse wheel. */
+/** One press of Zoom in or Zoom out. The standard does not say how far a press zooms (to confirm). */
 const STEP = 1.4;
+/** One notch of a mouse wheel: forward shows 1/1.15 as much, back the same, so a notch each way puts
+ *  the view back exactly (01-the-page.md, section 2, read from the real program). */
+const NOTCH = 1.15;
 /** How near a view zooms: in to a hundred times nearer than zoomed to fit, out to a quarter of it. */
 const NEAREST = 100;
 const FARTHEST = 0.25;
@@ -63,15 +67,18 @@ const NOTCH_WHEEL_DELTA = 120;
  *  nothing sideways, is a mouse wheel's notch (a notch is 100 pixels at the page's own size, 50 at
  *  twice it); a touchpad's scroll comes as many smaller steps. */
 const NOTCH_PX = 50;
-/** The most notches one wheel event zooms by; a pinch's event at most one step. */
+/** The most notches one wheel event zooms by; a pinch's event at most one notch. */
 const MOST_STEPS = 3;
 /** A middle press that moves less than this many pixels is a click; two clicks within DOUBLE_MS and
  *  DOUBLE_PX of each other are a double click. A press for ZR that moves less is a corner clicked. */
 const CLICK_PX = 4;
 const DOUBLE_MS = 500;
 const DOUBLE_PX = 8;
-/** A drag with Ctrl and the middle button held: this many pixels up is a step nearer, down a step farther. */
-const DRAG_STEP_PX = 100;
+/** A drag with Ctrl and the middle button held: 100 pixels down zooms this many times nearer, 100 up as
+ *  many farther, on an exponential scale (200 pixels, 1.2725 squared). Read from the real program in a
+ *  view 820 pixels tall; whether the rate follows the view's height was not read, so it is kept per
+ *  pixel, the same in a view of any size. */
+const DRAG_PER_100_PX = 1.2725;
 /** Turns of the wheel closer together than this are one move, for Previous pan or zoom. */
 const WHEEL_RUN_MS = 500;
 /** How many moves Previous pan or zoom can go back in a view. */
@@ -166,13 +173,13 @@ function wheelIntent({ deltaX, deltaY, deltaMode, ctrlKey, wheelDeltaY }) {
   const dx = Number.isFinite(deltaX) ? deltaX : 0;
   const dy = Number.isFinite(deltaY) ? deltaY : 0;
   if (ctrlKey) {
-    if (!dy || deltaMode !== 0) return dy ? { zoom: STEP ** -Math.sign(dy) } : null;
-    const most = Math.log(STEP);
+    if (!dy || deltaMode !== 0) return dy ? { zoom: NOTCH ** -Math.sign(dy) } : null;
+    const most = Math.log(NOTCH);
     return { zoom: Math.exp(Math.max(-most, Math.min(most, -dy / 100))) };
   }
   const notchesOf = (count) => {
     const notches = Math.min(MOST_STEPS, Math.max(1, Math.round(Math.abs(count))));
-    return { zoom: STEP ** (-Math.sign(dy) * notches) };
+    return { zoom: NOTCH ** (-Math.sign(dy) * notches) };
   };
   if (deltaMode === 1) return dy ? notchesOf(dy / NOTCH_LINES) : null;
   if (deltaMode === 2) return dy ? notchesOf(dy * NOTCH_LINES) : null;
@@ -189,9 +196,9 @@ function wheelIntent({ deltaX, deltaY, deltaMode, ctrlKey, wheelDeltaY }) {
  *  (each the fingers' distance over their distance when the pinch began), or 1 for a scale that is not one. */
 const gestureFactor = (last, scale) => (last > 0 && scale > 0 && Number.isFinite(scale / last) ? scale / last : 1);
 
-/** How much a drag with Ctrl and the middle button held zooms by for `dy` pixels down the screen: a
- *  step nearer for every DRAG_STEP_PX up, a step farther for every DRAG_STEP_PX down. */
-const dragFactor = (dy) => (Number.isFinite(dy) ? STEP ** (-dy / DRAG_STEP_PX) : 1);
+/** How much a drag with Ctrl and the middle button held zooms by for `dy` pixels down the screen:
+ *  DRAG_PER_100_PX nearer for every 100 pixels down, as much farther for every 100 up. */
+const dragFactor = (dy) => (Number.isFinite(dy) ? DRAG_PER_100_PX ** (dy / 100) : 1);
 
 /** What the view bar says of a place: zoomed to fit, or how near as a percentage. */
 const zoomWords = (place) => (place.zoom === 1 && !place.zc ? 'Zoomed to fit' : `${Math.round(place.zoom * 100)}%`);
@@ -586,7 +593,7 @@ function watch(host) {
     const at = [event.clientX, event.clientY];
     drags += 1;
     const zooms = event.ctrlKey;
-    pan = { view, id: event.pointerId, run: `drag ${drags}`, zooms, about: zooms ? inDrawing(view, ...at) : null, from: at, last: at, far: 0 };
+    pan = { view, id: event.pointerId, run: `drag ${drags}`, zooms, from: at, last: at, far: 0 };
     try {
       host.setPointerCapture(event.pointerId);
     } catch {
@@ -603,8 +610,9 @@ function watch(host) {
     }
     const { view } = pan;
     if (pan.zooms) {
-      // Ctrl held: up nearer, down farther, about the point pressed, which stays where it was.
-      if (pan.about) moveTo(view, zoomAbout(placeNow(), view.fit(), pan.about, dragFactor(event.clientY - pan.last[1])), pan.run);
+      // Ctrl held: down nearer, up farther, about the middle of the view, which stays where it was.
+      const place = placeNow();
+      moveTo(view, zoomAbout(place, view.fit(), middleOf(place, view.fit()), dragFactor(event.clientY - pan.last[1])), pan.run);
     } else {
       // Both points through the drawing as it is now: the drawing moves by what lay between them.
       const from = inDrawing(view, ...pan.last);
@@ -712,6 +720,6 @@ for (const shortcut of [
 }
 
 export {
-  FARTHEST, FIT, MOST_BACK, MOST_STEPS, NEAREST, REGION_WORDS, STEP, WHEEL_RUN_MS, doubled, dragFactor, gestureFactor, goesOn, middleOf,
+  DRAG_PER_100_PX, FARTHEST, FIT, MOST_BACK, MOST_STEPS, NEAREST, NOTCH, REGION_WORDS, STEP, WHEEL_RUN_MS, doubled, dragFactor, gestureFactor, goesOn, middleOf,
   movedFrom, panBy, placeForBox, placeOnArrival, pointIn, refit, regionHolds, samePlace, takeOverNavigation, wheelIntent, zoomAbout, zoomWords,
 };

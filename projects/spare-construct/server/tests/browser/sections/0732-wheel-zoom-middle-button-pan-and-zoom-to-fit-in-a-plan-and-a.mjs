@@ -3,15 +3,16 @@ console.log('\n   Wheel zoom, middle-button pan and zoom to fit, in a plan and a
 //   app/core/registry.js app/connect.css app/tools/views/sectionview.js app/tools/project/views.js
 //   crates/construct-drawing/src/svg.rs app/tools/architecture/floor.js
 // Anna opens Level 1's plan, zoomed to fit. A notch of the mouse wheel over a point off the plan's
-// middle zooms it one step (1.4 times) nearer, and the point of the model under the cursor stays under
-// it; the view bar says 140%; a notch the other way takes it back. A drag with the middle button held,
+// middle zooms it one notch (1.15 times) nearer, and the point of the model under the cursor stays under
+// it; the view bar says 115%; a notch the other way takes it back. A drag with the middle button held,
 // pressed on a door, moves the drawing by the amount dragged, so the point grabbed ends under the
 // cursor where the drag ends, at the same zoom, and the door is neither picked nor moved. The zoom
 // buttons zoom on from where the wheel left the view, about its middle. A double click of the middle
 // button zooms to fit, as Zoom to fit does. A pinch, which a touchpad sends as a wheel with Ctrl, zooms
 // the plan about the point between the fingers, and not the browser's page; sent as gesture events,
 // the same. A touchpad's two-finger scroll, many small steps, pans the plan and does not zoom it. With Shift held a middle
-// drag moves nothing; with Ctrl held it zooms a step for every 100 pixels up, about the point pressed.
+// drag moves nothing; with Ctrl held it zooms about the middle of the view, not the point pressed,
+// 1.2725 times nearer for 100 pixels down and back again for 100 up (01-the-page.md, section 2).
 // She types the shortcuts (construct-standard 01-the-page.md, section 2): ZF, ZE and ZX zoom to fit,
 // ZO and ZV zoom out by two, ZP and ZC go back a move at a time (a middle drag is one move), and ZR zooms to
 // a box dragged over a door, which is neither picked nor moved, or (ZZ) to the box between two corners
@@ -62,6 +63,9 @@ const nvOnPlan = async (page, x, y) => {
 };
 // How far apart on screen, in pixels, two points of the model are.
 const nvApart = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) * b.px;
+// A notch of the wheel (1.15, read from the real program) and a press of Zoom in (1.4, to confirm).
+const NV_NOTCH = 1.15;
+const NV_PRESS = 1.4;
 const nvZoomed = (page, zoom) => page.waitForFunction((z) => Math.abs(S.zoom - z) < 1e-6, zoom);
 const nvSays = async (page) => {
   await nvFrame(page);
@@ -108,18 +112,18 @@ const nvAt = [nvPane.x + nvPane.width * 0.3, nvPane.y + nvPane.height * 0.35];
 const nvUnderAt = await nvUnder(anna, nvAt);
 await anna.mouse.move(...nvAt);
 await anna.mouse.wheel(0, -100);
-await nvZoomed(anna, 1.4);
+await nvZoomed(anna, NV_NOTCH);
 const nvIn = await nvBox(anna);
 check(
-  Math.abs(nvIn[2] - nvFit[2] / 1.4) <= 0.1 && Math.abs(nvIn[3] - nvFit[3] / 1.4) <= 0.1,
-  `a notch of the wheel zooms Anna's plan one step nearer: ${nvFit[2]} mm across, then ${nvIn[2]} mm`,
+  Math.abs(nvIn[2] - nvFit[2] / NV_NOTCH) <= 0.1 && Math.abs(nvIn[3] - nvFit[3] / NV_NOTCH) <= 0.1,
+  `a notch of the wheel zooms Anna's plan one notch, 1.15 times, nearer: ${nvFit[2]} mm across, then ${nvIn[2]} mm`,
 );
 const nvStill = await nvUnder(anna, nvAt);
 check(
   nvApart(nvUnderAt, nvStill) <= 1,
   `and the point of the model under her cursor stays under it (${Math.round(nvUnderAt.x)}, ${Math.round(nvUnderAt.y)} mm, then ${nvApart(nvUnderAt, nvStill).toFixed(2)} px from there)`,
 );
-check((await nvSays(anna)) === '140%', `the view bar says how near (${await nvSays(anna)})`);
+check((await nvSays(anna)) === '115%', `the view bar says how near (${await nvSays(anna)})`);
 await shot(anna, 'anna-nav-plan-wheel');
 await anna.mouse.wheel(0, 100);
 await nvZoomed(anna, 1);
@@ -161,18 +165,18 @@ check(
 // The zoom buttons go on from where the wheel left the view, about the middle of the view.
 await anna.mouse.move(...nvAt);
 await anna.mouse.wheel(0, -100);
-await nvZoomed(anna, 1.4);
+await nvZoomed(anna, NV_NOTCH);
 const nvWheeled = await anna.evaluate(() => S.zc);
 await anna.click('#sc-plan .rb-nav [data-act="zoom"][data-a="in"]');
-await nvZoomed(anna, 1.96);
+await nvZoomed(anna, NV_NOTCH * NV_PRESS);
 const nvPressed = await anna.evaluate(() => S.zc);
 check(
-  Array.isArray(nvWheeled) && nvPressed[0] === nvWheeled[0] && nvPressed[1] === nvWheeled[1] && (await nvSays(anna)) === '196%',
+  Array.isArray(nvWheeled) && nvPressed[0] === nvWheeled[0] && nvPressed[1] === nvWheeled[1] && (await nvSays(anna)) === '161%',
   `after a notch of the wheel, Zoom in zooms on from there, about the middle of the view (${await nvSays(anna)})`,
 );
 await anna.click('#sc-plan .rb-nav [data-act="zoom"][data-a="out"]');
-await nvZoomed(anna, 1.4);
-check((await nvSays(anna)) === '140%', 'and Zoom out comes back to the zoom the wheel gave');
+await nvZoomed(anna, NV_NOTCH);
+check((await nvSays(anna)) === '115%', 'and Zoom out comes back to the zoom the wheel gave');
 
 // A double click of the middle button zooms to fit.
 await anna.mouse.click(...nvAt, { button: 'middle', clickCount: 2 });
@@ -273,8 +277,8 @@ const nvBurst = await anna.evaluate(
   nvGestureAt,
 );
 check(
-  nvBurst.drawn === 1 && nvBurst.built === 0 && Math.abs(nvBurst.by - 1.4 ** 10) < 1e-6 && nvBurst.said === `${Math.round(nvBurst.zoom * 100)}%`,
-  `ten notches of the wheel in one frame zoom ten steps, draw the plan once and build the view bar no time, only its words (${JSON.stringify(nvBurst)})`,
+  nvBurst.drawn === 1 && nvBurst.built === 0 && Math.abs(nvBurst.by - NV_NOTCH ** 10) < 1e-6 && nvBurst.said === `${Math.round(nvBurst.zoom * 100)}%`,
+  `ten notches of the wheel in one frame zoom ten notches, draw the plan once and build the view bar no time, only its words (${JSON.stringify(nvBurst)})`,
 );
 
 // With Shift held, a middle drag moves nothing in a 2D view (it turns a 3D view).
@@ -292,27 +296,31 @@ check(
   'a drag with Shift and the middle button held moves nothing in the plan',
 );
 
-// With Ctrl held, a middle drag zooms smoothly: 100 pixels up a step nearer, about the point pressed.
-const nvCtrlAt = [nvPane.x + nvPane.width * 0.55, nvPane.y + nvPane.height * 0.6];
+// With Ctrl held, a middle drag zooms smoothly about the middle of the view, not the point pressed:
+// 100 pixels down 1.2725 times nearer, and the same drag up puts the view back.
+const nvCtrlAt = [nvPane.x + nvPane.width * 0.3, nvPane.y + nvPane.height * 0.35];
 const nvCtrlUnder = await nvUnder(anna, nvCtrlAt);
+const nvMiddleUnder = await nvUnder(anna, nvMiddle);
 await anna.mouse.move(...nvCtrlAt);
 await anna.keyboard.down('Control');
 await anna.mouse.down({ button: 'middle' });
-for (let i = 1; i <= 10; i += 1) await anna.mouse.move(nvCtrlAt[0], nvCtrlAt[1] - 10 * i);
+for (let i = 1; i <= 10; i += 1) await anna.mouse.move(nvCtrlAt[0], nvCtrlAt[1] + 10 * i);
 await anna.mouse.up({ button: 'middle' });
-await nvZoomed(anna, 1.4);
+await nvZoomed(anna, 1.2725);
 check(
-  nvApart(nvCtrlUnder, await nvUnder(anna, nvCtrlAt)) <= 1 && (await nvSays(anna)) === '140%',
-  'a drag 100 pixels up with Ctrl and the middle button held zooms the plan a step nearer, about the point pressed, which stays where it was',
+  nvApart(nvMiddleUnder, await nvUnder(anna, nvMiddle)) <= 1 && nvApart(nvCtrlUnder, await nvUnder(anna, nvCtrlAt)) > 5 && (await nvSays(anna)) === '127%',
+  'a drag 100 pixels down with Ctrl and the middle button held zooms the plan 1.2725 times nearer, about the middle of the view, not the point pressed',
 );
-const nvCtrlAgain = [nvCtrlAt[0], nvCtrlAt[1] - 100];
-const nvCtrlAgainUnder = await nvUnder(anna, nvCtrlAgain);
+const nvCtrlAgain = [nvCtrlAt[0], nvCtrlAt[1] + 100];
 await anna.mouse.down({ button: 'middle' });
-for (let i = 1; i <= 10; i += 1) await anna.mouse.move(nvCtrlAgain[0], nvCtrlAgain[1] + 10 * i);
+for (let i = 1; i <= 10; i += 1) await anna.mouse.move(nvCtrlAgain[0], nvCtrlAgain[1] - 10 * i);
 await anna.mouse.up({ button: 'middle' });
 await anna.keyboard.up('Control');
 await nvZoomed(anna, 1);
-check(nvApart(nvCtrlAgainUnder, await nvUnder(anna, nvCtrlAgain)) <= 1, 'and a drag 100 pixels down a step farther again, about the point pressed then');
+check(
+  nvSameBox(await nvBox(anna), nvFit) && (await anna.evaluate(() => S.zc === null)),
+  'and the same drag 100 pixels up puts the plan back exactly, zoomed to fit',
+);
 
 // The zoom shortcuts, typed at the page with no Enter.
 const nvType = async (letters) => {
@@ -322,7 +330,7 @@ const nvType = async (letters) => {
 for (const letters of ['zf', 'ze', 'zx']) {
   await anna.mouse.move(...nvAt);
   await anna.mouse.wheel(0, -100);
-  await anna.waitForFunction(() => S.zoom > 1.2);
+  await anna.waitForFunction(() => S.zoom > 1.1);
   await nvType(letters);
   await anna.waitForFunction(() => S.zoom === 1 && S.zc === null);
   check(nvSameBox(await nvBox(anna), nvFit) && (await nvSays(anna)) === 'Zoomed to fit', `${letters.toUpperCase()} zooms the plan to fit`);
@@ -357,7 +365,7 @@ await nvType('zf');
 await anna.waitForFunction(() => S.zoom === 1 && S.zc === null);
 await anna.mouse.move(...nvAt);
 await anna.mouse.wheel(0, -100);
-await nvZoomed(anna, 1.4);
+await nvZoomed(anna, NV_NOTCH);
 const nvWheelLeft = await nvBox(anna);
 await anna.mouse.move(...nvMiddle);
 await anna.mouse.down({ button: 'middle' });
@@ -365,9 +373,9 @@ for (let i = 1; i <= 8; i += 1) await anna.mouse.move(nvMiddle[0] + 10 * i, nvMi
 await anna.mouse.up({ button: 'middle' });
 const nvDragLeft = await until(() => nvBox(anna), (now) => !nvSameBox(now, nvWheelLeft), 'the middle drag moves the plan');
 await nvType('zo');
-await nvZoomed(anna, 0.7);
+await nvZoomed(anna, NV_NOTCH / 2);
 await nvType('zp');
-await nvZoomed(anna, 1.4);
+await nvZoomed(anna, NV_NOTCH);
 check(nvSameBox(await nvBox(anna), nvDragLeft), 'ZP takes the plan back to where it was before ZO');
 await nvType('zc');
 check(
@@ -482,7 +490,7 @@ await anna.click('#sc-plan .rb-nav [data-act="zoom"][data-a="fit"]');
 await anna.waitForFunction(() => S.zoom === 1 && S.zc === null);
 await anna.mouse.move(...nvAt);
 await anna.mouse.wheel(0, -100);
-await nvZoomed(anna, 1.4);
+await nvZoomed(anna, NV_NOTCH);
 const nvPlanLeft = await nvBox(anna);
 const nvSection = { view: 'VS-nav', name: 'Wheel section' };
 await anna.evaluate(
@@ -508,13 +516,13 @@ const nvSecAt = [nvPane.x + nvPane.width * 0.4, nvPane.y + nvPane.height * 0.55]
 const nvSecUnder = await nvUnder(anna, nvSecAt);
 await anna.mouse.move(...nvSecAt);
 await anna.mouse.wheel(0, -100);
-await nvZoomed(anna, 1.4);
+await nvZoomed(anna, NV_NOTCH);
 await anna.mouse.wheel(0, -100);
-await nvZoomed(anna, 1.96);
+await nvZoomed(anna, NV_NOTCH ** 2);
 const nvSecLeft = await nvBox(anna);
 check(
-  Math.abs(nvSecLeft[2] - nvSecFit[2] / 1.96) <= 0.1 && nvApart(nvSecUnder, await nvUnder(anna, nvSecAt)) <= 1,
-  'two notches over the section zoom it two steps nearer, the point of the view under the cursor staying under it',
+  Math.abs(nvSecLeft[2] - nvSecFit[2] / NV_NOTCH ** 2) <= 0.1 && nvApart(nvSecUnder, await nvUnder(anna, nvSecAt)) <= 1,
+  'two notches over the section zoom it two notches nearer, the point of the view under the cursor staying under it',
 );
 await shot(anna, 'anna-nav-section-zoomed');
 // The section's lines, where the server drew a picture (the kernel engine), keep their width on screen
@@ -536,14 +544,14 @@ check(
 await anna.click('#vtabs button[data-act="vtab"][data-a="plan:l1"]');
 await nvShows(anna, 'l1', nvLevel1);
 check(
-  nvSameBox(await nvBox(anna), nvPlanLeft) && (await anna.evaluate(() => Math.abs(S.zoom - 1.4) < 1e-9)),
-  "back on the plan's tab, the plan is where Anna left it, a step nearer about her point",
+  nvSameBox(await nvBox(anna), nvPlanLeft) && (await anna.evaluate(() => Math.abs(S.zoom - 1.15) < 1e-9)),
+  "back on the plan's tab, the plan is where Anna left it, a notch nearer about her point",
 );
 await anna.click(`#vtabs button[data-act="vtab"][data-a="plan:sec-${nvSection.view}"]`);
 await nvShows(anna, `sec-${nvSection.view}`, nvSection.name);
 check(
-  nvSameBox(await nvBox(anna), nvSecLeft) && (await anna.evaluate(() => Math.abs(S.zoom - 1.96) < 1e-9)),
-  "and on the section's tab, the section is where she left it, two steps nearer",
+  nvSameBox(await nvBox(anna), nvSecLeft) && (await anna.evaluate(() => Math.abs(S.zoom - NV_NOTCH ** 2) < 1e-9)),
+  "and on the section's tab, the section is where she left it, two notches nearer",
 );
 
 // A view closed and opened again opens where it was left.
@@ -556,7 +564,7 @@ await anna.locator(`#browser button.leaf[data-act="stackview"][data-a="${nvSecti
 await nvShows(anna, `sec-${nvSection.view}`, nvSection.name);
 await anna.waitForFunction(() => !document.querySelector('[data-section-note]')?.textContent.includes('Drawing the view'));
 check(
-  nvSameBox(await nvBox(anna), nvSecLeft) && (await anna.evaluate(() => Math.abs(S.zoom - 1.96) < 1e-9)),
+  nvSameBox(await nvBox(anna), nvSecLeft) && (await anna.evaluate(() => Math.abs(S.zoom - NV_NOTCH ** 2) < 1e-9)),
   'closed and opened again from the project browser, the section is where Anna left it',
 );
 
@@ -589,7 +597,7 @@ await anna.click('#vtabs button[data-act="vtab"][data-a="plan:l1"]');
 await nvShows(anna, 'l1', nvLevel1);
 check(
   nvSameBox(await nvBox(anna), nvFit) && (await anna.evaluate(() => S.zoom === 1 && S.zc === null)),
-  "and the plan in the other tab, which was a step nearer, too",
+  "and the plan in the other tab, which was a notch nearer, too",
 );
 check(nvSameBox(await nvBox(ben), nvBen), "Ben's plan has not moved: where a page looks is its own");
 
@@ -598,14 +606,14 @@ check(nvSameBox(await nvBox(ben), nvBen), "Ben's plan has not moved: where a pag
 const nvFrames = () => anna.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
 await anna.mouse.move(...nvAt);
 await anna.mouse.wheel(0, -100);
-await nvZoomed(anna, 1.4);
+await nvZoomed(anna, NV_NOTCH);
 const nvKeepBox = await nvBox(anna);
 await anna.click('button.leaf[data-act="view"][data-a="l1"]');
 await nvShows(anna, 'l1', nvLevel1);
 await nvFrames();
 check(
-  nvSameBox(await nvBox(anna), nvKeepBox) && (await anna.evaluate(() => Math.abs(S.zoom - 1.4) < 1e-9)),
-  'Level 1 clicked again in the project browser while it is open: the plan stays where it is, a step nearer',
+  nvSameBox(await nvBox(anna), nvKeepBox) && (await anna.evaluate(() => Math.abs(S.zoom - 1.15) < 1e-9)),
+  'Level 1 clicked again in the project browser while it is open: the plan stays where it is, a notch nearer',
 );
 await anna.evaluate(() => {
   DISC = 'structure';
@@ -615,7 +623,7 @@ await anna.evaluate(() => ACT.dtool({ dataset: { a: 'architecture:floor' } }));
 await anna.waitForFunction(() => S.tool === 'floor' && DISC === 'architecture');
 await nvFrames();
 check(
-  nvSameBox(await nvBox(anna), nvKeepBox) && (await anna.evaluate(() => Math.abs(S.zoom - 1.4) < 1e-9)),
+  nvSameBox(await nvBox(anna), nvKeepBox) && (await anna.evaluate(() => Math.abs(S.zoom - 1.15) < 1e-9)),
   "another discipline's tool chosen: the plan stays where it is",
 );
 await anna.keyboard.press('Escape');
@@ -804,8 +812,8 @@ const nvElevAt = [nvPane.x + nvPane.width * 0.35, nvPane.y + nvPane.height * 0.4
 const nvElevUnder = await nvUnder(anna, nvElevAt);
 await anna.mouse.move(...nvElevAt);
 await anna.mouse.wheel(0, -100);
-await nvZoomed(anna, 1.4);
-check(nvApart(nvElevUnder, await nvUnder(anna, nvElevAt)) <= 1, 'a notch over the elevation zooms it a step nearer about the cursor');
+await nvZoomed(anna, NV_NOTCH);
+check(nvApart(nvElevUnder, await nvUnder(anna, nvElevAt)) <= 1, 'a notch over the elevation zooms it a notch nearer about the cursor');
 await shot(anna, 'anna-nav-elevation-zoomed');
 const nvElevGrab = await nvUnder(anna, nvMiddle);
 await anna.mouse.move(...nvMiddle);
