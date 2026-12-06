@@ -15,7 +15,9 @@ use std::collections::BTreeMap;
 
 use geom_check::{Level, check};
 use geom_num::{GridStep, I256, P3};
-use geom_op::engine::{Cut, CutPoint, Engine, EngineError, GridPlane, Profile, Section, Volume};
+use geom_op::engine::{
+    Cut, CutPoint, Engine, EngineError, Facet, GridPlane, Profile, Section, Volume,
+};
 use geom_run::{Budget, WorkMeter};
 use geom_topo::{Body, BodyKind};
 
@@ -1013,4 +1015,170 @@ pub fn a_plane_the_engine_does_not_cut_yet_is_a_value<E: Checked>(mut e: E) {
             "{plane:?}: {found:?}"
         );
     }
+}
+
+// Polyhedra: the solid a closed set of flat facets bounds.
+
+/// A prism of the polygon `base` (millimetres, anticlockwise seen from above, star-shaped from its
+/// first corner) from `z0` up to `z1` millimetres, as facets anticlockwise seen from outside: its
+/// top a fan of triangles from its first corner (facets in one plane), its bottom whole and run
+/// the other way round, and one upright side under each edge.
+pub fn prism_facets(base: &[(i64, i64)], z0: i64, z1: i64) -> Vec<Facet> {
+    let top = |&(x, y): &(i64, i64)| at(x, y, z1);
+    let low = |&(x, y): &(i64, i64)| at(x, y, z0);
+    let mut out: Vec<Facet> = base
+        .windows(2)
+        .skip(1)
+        .map(|pair| Facet {
+            corners: vec![top(&base[0]), top(&pair[0]), top(&pair[1])],
+        })
+        .collect();
+    out.push(Facet {
+        corners: base.iter().rev().map(low).collect(),
+    });
+    for (a, b) in base.iter().zip(base.iter().cycle().skip(1)) {
+        out.push(Facet {
+            corners: vec![low(a), low(b), top(b), top(a)],
+        });
+    }
+    out
+}
+
+/// A box of 4000 by 3000 by 2000 mm as facets, its top two triangles.
+fn box_facets() -> Vec<Facet> {
+    prism_facets(&[(0, 0), (4000, 0), (4000, 3000), (0, 3000)], 0, 2000)
+}
+
+/// A closed set of flat facets is the solid they bound, each facet a face of its own, those in
+/// one plane too, its volume exactly: the box of 4000 by 3000 by 2000 mm with its top two
+/// triangles is 7 faces; an L, a 4000 mm square less a 2000 mm square at a corner, 1000 mm high,
+/// its top a fan of four triangles, is 4 + 1 + 6 = 11 faces and 12 m3; a pyramid on a 2000 mm
+/// square, its apex 3000 mm over the middle, is 5 faces and 4 m3 (a third of its base times its
+/// height). The same facets give the same body.
+pub fn a_polyhedron_is_the_solid_its_facets_bound<E: Checked>(mut e: E) {
+    let l = [
+        (0, 0),
+        (4000, 0),
+        (4000, 2000),
+        (2000, 2000),
+        (2000, 4000),
+        (0, 4000),
+    ];
+    let apex = at(1000, 1000, 3000);
+    let square = [(0, 0), (2000, 0), (2000, 2000), (0, 2000)];
+    let mut pyramid = vec![Facet {
+        corners: square.iter().rev().map(|&(x, y)| at(x, y, 0)).collect(),
+    }];
+    for (&(ax, ay), &(bx, by)) in square.iter().zip(square.iter().cycle().skip(1)) {
+        pyramid.push(Facet {
+            corners: vec![at(ax, ay, 0), at(bx, by, 0), apex],
+        });
+    }
+    let cases = [
+        (box_facets(), 7, 4000 * 3000 * 2000),
+        (prism_facets(&l, 0, 1000), 11, 12_000_000_000),
+        (pyramid, 5, 4_000_000_000),
+    ];
+    for (facets, faces, mm3) in cases {
+        let s = checked::<E>(e.polyhedron(&facets).expect("the polyhedron"));
+        assert_eq!(E::body(&s).0.arenas().faces.len(), faces, "{faces} faces");
+        let v = e.volume(&s).expect("the volume");
+        assert_eq!(cubic_steps(v), I256::from_i128(six_times(mm3)), "{mm3} mm3");
+        let again = e.polyhedron(&facets).expect("the polyhedron again");
+        assert!(E::body(&s).0 == E::body(&again).0, "the same body");
+    }
+}
+
+/// Facets that are not a closed set of flat polygons anticlockwise seen from outside are an
+/// invalid input, each named: a facet of two corners, one that names a corner twice, one bent out
+/// of its plane, one whose corners lie on a line; the box with its top left off (open), or one
+/// side run the same way as its neighbours (a side run twice one way); and every facet run the
+/// other way round (inside out, enclosing a volume below zero).
+pub fn facets_that_do_not_close_are_an_invalid_input<E: Checked>(mut e: E) {
+    let with = |k: usize, corners: Vec<P3>| {
+        let mut facets = box_facets();
+        facets[k] = Facet { corners };
+        facets
+    };
+    let mut open = box_facets();
+    open.drain(..2);
+    let mut turned = box_facets();
+    turned[3].corners.reverse();
+    let inside_out: Vec<Facet> = box_facets()
+        .into_iter()
+        .map(|mut f| {
+            f.corners.reverse();
+            f
+        })
+        .collect();
+    let cases = [
+        (
+            with(0, vec![at(0, 0, 2000), at(4000, 0, 2000)]),
+            "facet 0 has fewer than three corners",
+        ),
+        (
+            with(0, vec![at(0, 0, 2000), at(4000, 0, 2000), at(0, 0, 2000)]),
+            "facet 0 names the corner",
+        ),
+        (
+            with(
+                0,
+                vec![
+                    at(0, 0, 2000),
+                    at(4000, 0, 2000),
+                    at(4000, 3000, 2000),
+                    at(0, 3000, 2100),
+                ],
+            ),
+            "facet 0 is not a flat polygon with an area",
+        ),
+        (
+            with(
+                0,
+                vec![at(0, 0, 2000), at(2000, 0, 2000), at(4000, 0, 2000)],
+            ),
+            "facet 0 is not a flat polygon with an area",
+        ),
+        (open, "the facets do not close up"),
+        (turned, "the facets do not close up"),
+        (inside_out, "they enclose no volume above zero"),
+    ];
+    for (facets, words) in cases {
+        let found = e.polyhedron(&facets);
+        assert!(
+            matches!(
+                &found,
+                Err(EngineError::Invalid {
+                    operation: "polyhedron",
+                    what,
+                }) if what.contains(words)
+            ),
+            "{words}: {:?}",
+            found.as_ref().err()
+        );
+    }
+}
+
+/// Facets that close up but cross are a fault, never a solid: a prism 1000 mm high over a crossed
+/// quadrilateral, (0, 0), (4000, 2000), (4000, 0), (0, 4000) mm, whose signed area is 4 m2 all the
+/// same (so the facets enclose a volume above zero), and whose first and third sides cross along
+/// an upright line through (2667, 1333) mm.
+pub fn facets_that_cross_are_refused<E: Checked>(mut e: E) {
+    let crossed = [(0, 0), (4000, 2000), (4000, 0), (0, 4000)];
+    let mut facets = vec![Facet {
+        corners: crossed.iter().map(|&(x, y)| at(x, y, 1000)).collect(),
+    }];
+    facets.extend(prism_facets(&crossed, 0, 1000).into_iter().skip(2));
+    let found = e.polyhedron(&facets);
+    assert!(
+        matches!(
+            found,
+            Err(EngineError::Refused {
+                operation: "polyhedron",
+                ..
+            })
+        ),
+        "crossed facets were not refused: {:?}",
+        found.as_ref().err()
+    );
 }
