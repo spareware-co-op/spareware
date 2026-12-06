@@ -376,6 +376,21 @@ const drawOrder = (el) => {
   return rank !== undefined ? rank : el.kind === 'wall' ? 1 : 2;
 };
 
+// A press in the plan while a tool that takes its own presses is in use (register.tools, `press`): the
+// tool's alone, heard on the window before anything in the page (a pick, a drag, another tool's own
+// handler), as a grid's ends, a sketch's corners or a dimension's references are picked.
+window.addEventListener(
+  'pointerdown',
+  (event) => {
+    if (event.button !== 0 || S.screen !== 'plan' || !event.target.closest?.('#pv-canvas svg')) return;
+    const tool = entries('tools').find((entry) => entry.id === S.tool && entry.press);
+    if (!tool) return;
+    event.stopPropagation();
+    tool.press(event);
+  },
+  true,
+);
+
 /** A click in the plan while a tool is in use: the tool places what it makes (register.tools). */
 function placeWith(at, event) {
   const tool = entries('tools').find((entry) => entry.id === S.tool && entry.place);

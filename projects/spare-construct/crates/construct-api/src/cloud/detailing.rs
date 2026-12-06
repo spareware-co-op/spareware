@@ -60,7 +60,7 @@
 //! drawing uses them, until a project keeps its own.
 
 use crate::cloud::elements::{ElementTool, write_record};
-use crate::cloud::tool::Tool;
+use crate::cloud::tool::{Deletion, Tool};
 use construct_detailing::{
     BuiltIn, Curve, DetailComponent, DetailError, DetailLine, DetailRepeat, Detailing, Faces, Fill,
     ItemKind, Library, LineStyle, OwnStyle, OwnStyles, Plane, Reading, Region, SLOPE_KIND,
@@ -156,6 +156,21 @@ impl Tool for DetailTool {
         _whole: bool,
     ) -> Result<Result<(), String>, StoreError> {
         undo_rules(txn, project, document, written, deleted).await
+    }
+
+    // Each detail item by its own command; a line style is not part of a selection.
+    fn deletion(record: &Element) -> Option<Deletion> {
+        let (cmd, key) = match record.kind.as_str() {
+            construct_detailing::LINE_KIND => ("detail.line.delete", "line"),
+            construct_detailing::REGION_KIND | construct_detailing::MASKING_KIND => {
+                ("detail.region.delete", "region")
+            }
+            construct_detailing::COMPONENT_KIND => ("detail.component.delete", "component"),
+            construct_detailing::REPEAT_KIND => ("detail.repeat.delete", "repeat"),
+            construct_detailing::SLOPE_KIND => ("detail.slope.delete", "slope"),
+            _ => return None,
+        };
+        Some(Deletion::by(cmd, key, record))
     }
 }
 

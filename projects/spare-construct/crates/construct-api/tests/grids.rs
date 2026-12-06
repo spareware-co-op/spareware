@@ -13,6 +13,7 @@
     reason = "test code; the rules are for the crate's own code"
 )]
 
+use construct_api::cloud::grids::delete_refusal;
 use construct_api::cloud::{Access, ProjectCommands};
 use construct_grids::{Datums, Grid, PlaneShape, Point, ReferencePlane, Shape};
 use construct_model::element::Element;
@@ -709,6 +710,42 @@ async fn element_delete_names_the_command_that_deletes_a_grid_or_a_plane() {
     assert!(stack.maybe("P-1").await.is_none());
 }
 
+/// A record is a reference plane's when its kind says so or its recipe does: either alone names
+/// `plane.delete` (the reason `element.delete` gives, and the command `modify.delete` sends), so a
+/// record whose kind and recipe disagree is never sent to `grid.delete`.
+#[tokio::test]
+async fn a_record_is_a_planes_by_its_kind_or_its_recipe_alone() {
+    let stack = Stack::new().await;
+    stack
+        .edit("grid.create", line("G-A", &json!("A"), 0))
+        .await
+        .unwrap();
+    stack
+        .edit("plane.create", vertical("P-1", &json!("Mid")))
+        .await
+        .unwrap();
+    let (grid, plane) = (stack.record("G-A").await, stack.record("P-1").await);
+    assert_eq!(
+        delete_refusal(&grid).as_deref(),
+        Some("A is a grid: delete it with grid.delete."),
+        "a grid's kind and recipe"
+    );
+    let mut by_kind = plane.clone();
+    by_kind.recipe = grid.recipe.clone();
+    assert_eq!(
+        delete_refusal(&by_kind).as_deref(),
+        Some("Mid is a reference plane: delete it with plane.delete."),
+        "a plane's kind with a grid line's recipe"
+    );
+    let mut by_recipe = grid.clone();
+    by_recipe.recipe = plane.recipe.clone();
+    assert_eq!(
+        delete_refusal(&by_recipe).as_deref(),
+        Some("A is a reference plane: delete it with plane.delete."),
+        "a grid's kind with a plane's recipe"
+    );
+}
+
 #[tokio::test]
 async fn the_regenerator_gives_each_a_display_shape_the_same_after_a_rebuild() {
     let stack = Stack::new().await;
@@ -937,4 +974,35 @@ async fn a_recipe_is_the_one_construct_grids_reads() {
     assert_eq!(datums.planes().len(), 1);
     let recipe: Recipe = stack.record("G-A").await.recipe;
     assert!(construct_grids::datum_of_recipe(&recipe).is_some());
+}
+
+/// `modify.delete` deletes a grid by `grid.delete` and a reference plane by `plane.delete`, which
+/// `element.delete` refuses, as one step: one undo brings each record back as it was.
+#[tokio::test]
+async fn grids_and_planes_are_deleted_with_a_selection_by_their_own_commands() {
+    let stack = Stack::new().await;
+    stack
+        .edit("grid.create", line("G-A", &json!("A"), 6000))
+        .await
+        .unwrap();
+    stack
+        .edit("plane.create", vertical("P-1", &json!("Mid")))
+        .await
+        .unwrap();
+    let all = ["G-A", "P-1"];
+    let mut records = Vec::new();
+    for id in all {
+        records.push(stack.record(id).await);
+    }
+    stack
+        .edit("modify.delete", json!({ "elements": all }))
+        .await
+        .unwrap();
+    for id in all {
+        assert!(stack.maybe(id).await.is_none(), "{id}");
+    }
+    stack.edit("edit.undo", json!({})).await.unwrap();
+    for (id, record) in all.iter().zip(&records) {
+        assert_eq!(&stack.record(id).await, record, "{id}");
+    }
 }

@@ -64,7 +64,7 @@
 //! its floor (a section's drawing does not draw floors yet).
 
 use crate::cloud::elements::{ElementTool, write_record};
-use crate::cloud::tool::Tool;
+use crate::cloud::tool::{Deletion, Tool};
 use crate::cloud::views::{self, ViewTool, as_changed, look_in};
 use construct_categories::SPOT_DIMENSIONS;
 use construct_curtain::is_glazing_type;
@@ -141,6 +141,10 @@ impl Tool for SpotTool {
         _whole: bool,
     ) -> Result<Result<(), String>, StoreError> {
         undo_rules(txn, project, document, written, deleted).await
+    }
+
+    fn deletion(record: &Element) -> Option<Deletion> {
+        is_spot_record(record).then(|| Deletion::by("spot.delete", "spot", record))
     }
 }
 
