@@ -250,11 +250,20 @@ await ben.waitForFunction(() => window.spare.pending.length === 0);
 const wallAfter = await position(ben, dimWallB);
 const shift = wallAfter[0] - wallBefore[0];
 check(shift > 0, "Ben drags the right-hand wall to the right");
-const widerValue = `${dimBase + shift} mm`;
+// A free drag moves the wall by what the pointer moved (no rounding on the page, piece A157), so the
+// move may hold a part of a millimetre: the server shows the new distance in the model's units, to
+// their whole millimetre.
 for (const page of [anna, ben]) {
-  await page.waitForFunction(([at, text]) => document.querySelector(at)?.textContent === text, [dimText, widerValue]);
+  await page.waitForFunction(([at, before]) => [undefined, before].indexOf(document.querySelector(at)?.textContent) < 0, [dimText, dimFirst]);
 }
-check((await dimListing())[0].segments[0].text === widerValue, `both browsers show ${widerValue}, the server's new value, and not a number worked out on the page`);
+const widerValue = (await dimListing())[0].segments[0].text;
+check(
+  widerValue === `${parseFloat(widerValue)} mm` && Math.abs(parseFloat(widerValue) - (dimBase + shift)) <= 0.5,
+  `the server's new value ${widerValue} is the first distance plus the wall's move of ${shift} mm`,
+);
+for (const page of [anna, ben]) {
+  check((await page.locator(dimText).textContent()) === widerValue, `both browsers show ${widerValue}, the server's new value, and not a number worked out on the page`);
+}
 
 // Ben deletes the wall: the dimension keeps its other reference and says what is wrong.
 await ben.waitForFunction((id) => document.querySelector(`g.element[data-id="${id}"]`), dimWallB);
