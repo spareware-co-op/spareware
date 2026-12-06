@@ -105,8 +105,16 @@ const opClicks = async (page, corners) => {
   for (const [x, y] of corners) {
     const at = await onPlan(page, x, y);
     await page.mouse.move(at.x, at.y, { steps: 3 });
+    await page.waitForTimeout(50);
+    opMarks.push(await page.evaluate(() => document.querySelector('#pv-canvas g.snap-mark')?.dataset.at ?? 'none'));
     await page.mouse.click(at.x, at.y);
   }
+};
+// The snap marked at each corner clicked, said if an outline is not made.
+const opMarks = [];
+const opSay = async (what) => {
+  const toast = await anna.evaluate(() => document.getElementById('toast-m')?.textContent ?? '');
+  return `${what}: the snaps marked at the corners were ${opMarks.join('; ')}; Anna's page last said "${toast}"`;
 };
 const opFloorEdge = [[500, -2200], [5500, -2200], [5500, -400], [500, -400]];
 await opClicks(anna, [...opFloorEdge, opFloorEdge[0]]);
@@ -126,7 +134,7 @@ await anna.click('#ribbon [data-rb-body="arch"] [data-act="dtool"][data-a="archi
 await anna.waitForSelector('#pv-side [data-opening-sketch="empty"]');
 await opClicks(anna, [[1000, -2000], [2000, -1500]]);
 const opFloorOpening = () => [...window.spare.elements.values()].find((p) => p.el.recipe.op === 'opening.floor')?.el.id;
-await ben.waitForFunction(opFloorOpening);
+await ben.waitForFunction(opFloorOpening).catch(async () => check(false, await opSay('no floor opening was made')));
 await anna.keyboard.press('Escape');
 await opFloorHoles(ben, 1);
 await opFloorHoles(anna, 1);
