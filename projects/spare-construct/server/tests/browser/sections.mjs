@@ -1,6 +1,5 @@
-// Runs one section of two_browsers.mjs, or saves the state each section leaves. Used only when
-// SAVE_SECTIONS or START_AT is set; with neither set, two_browsers.mjs runs exactly as it is
-// written and never loads this file.
+// Runs the two-browser test's sections (two_browsers.mjs hands every run here): every section in
+// order, or one, or from one, and saves the state each section leaves when asked.
 //
 //   SAVE_SECTIONS=<folder>  after each section, save what is needed to rebuild the state it leaves
 //   START_AT=<label>        run from that section, on the state saved after the section before it
@@ -8,12 +7,15 @@
 //   STOP_AT=<label>         with START_AT: run from it through that section, then stop
 //   START_AT=?              list the section labels and stop
 //
-// A section is what follows a heading line, console.log('\n<label>'), at the top level of the
-// test. The test is read here as source and cut into sections with a parser (acorn, MIT); the
-// sections themselves are never edited. For the sections before the start, the new copy of the
-// test (written beside the test and run in its place, line numbers unchanged) keeps their helper
-// functions, signs the people in again where a later section uses their page, and sets every other
-// top-level value from what the saved state holds; their actions are not run.
+// The test is helpers.mjs and the files in sections/, one module when it runs (parts.mjs puts it
+// together); a section is what follows a heading line, console.log('\n<label>'), at its top level,
+// and is one file. The module is read here as source and cut into sections with a parser (acorn,
+// MIT); the sections themselves are never edited. The module this runs is written beside the test
+// (two_browsers.sections.mjs, line for line the same as the one parts.mjs makes) and run; a place in
+// it, in a failure's stack, is named by the section's file and its own line. For the sections before
+// the start, it keeps their helper functions, signs the people in again where a later section uses
+// their page, and sets every other top-level value from what the saved state holds; their actions
+// are not run. With neither START_AT nor SAVE_SECTIONS set, every section runs, in order.
 //
 // The server's state is saved through its own backup command (spare-server backup, every key, so
 // the edit logs with them, and every file; see src/backup.rs), by STACK_SAVE, which the runner sets
@@ -28,7 +30,8 @@
 // section's reads of the open view (the plan, the dimensions) never happen in a started run, and
 // a fault that needs them passes alone and fails in the whole run.
 //
-// A saved state carries a stamp: the text of the test up to the end of its section, and the code
+// A saved state carries a stamp: the text of helpers.mjs and of the sections up to the end of its
+// section (an edit to a helper refuses the states, as one to a section does), and the code
 // it was made from (SECTION_CODE, which the runner sets: the commit the branch last took from main,
 // and the engine). A state whose stamp is not the current one is refused, in words.
 //
@@ -48,6 +51,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parse } from 'acorn';
+import { fromDisk, heading, lines, mapStack } from './parts.mjs';
+
+export { heading };
 
 // Written straight to the log, so a line is there even if the process ends abruptly.
 const note = (words) => fs.writeSync(1, `${words}\n`);
@@ -56,27 +62,16 @@ const fail = (words) => {
 };
 const sha = (text) => createHash('sha256').update(text).digest('hex').slice(0, 16);
 export const stateName = (label) => `s-${sha(label).slice(0, 12)}`;
-const lines = (text) => (text.match(/\n/g) || []).length;
 const keepLines = (text, count = lines(text)) => '\n'.repeat(count);
 
-const isLog = (node) =>
-  node.type === 'ExpressionStatement' &&
-  node.expression.type === 'CallExpression' &&
-  node.expression.callee.type === 'MemberExpression' &&
-  node.expression.callee.object.name === 'console' &&
-  node.expression.callee.property.name === 'log';
-
-// The heading's words when this statement is a heading, else null.
-export function heading(node) {
-  if (!isLog(node)) return null;
-  const first = node.expression.arguments[0];
-  let text = null;
-  if (first?.type === 'Literal' && typeof first.value === 'string') text = first.value;
-  if (first?.type === 'TemplateLiteral' && first.expressions.length === 0) text = first.quasis[0].value.cooked;
-  return text !== null && text.startsWith('\n') ? text.trim() : null;
-}
-
 const isFunction = (init) => init && (init.type === 'ArrowFunctionExpression' || init.type === 'FunctionExpression');
+const isBrowserClose = (node) =>
+  node.type === 'ExpressionStatement' &&
+  node.expression.type === 'AwaitExpression' &&
+  node.expression.argument.type === 'CallExpression' &&
+  node.expression.argument.callee.type === 'MemberExpression' &&
+  node.expression.argument.callee.object.name === 'browser' &&
+  node.expression.argument.callee.property.name === 'close';
 const isSignIn = (init) =>
   init?.type === 'AwaitExpression' &&
   init.argument.type === 'CallExpression' &&
@@ -150,9 +145,9 @@ function choose(sections, wanted) {
   fail(`START_AT "${wanted}" ${words}. The sections are:\n${listSections(found.length ? found : sections)}`);
 }
 
-export async function runSections(testUrl) {
-  const testFile = fileURLToPath(testUrl);
-  const source = fs.readFileSync(testFile, 'utf8');
+// Runs the test whose parts are in `here` (helpers.mjs and sections/; by default this file's folder).
+export async function runSections(here = path.dirname(fileURLToPath(import.meta.url))) {
+  const { text: source, parts, helpers } = fromDisk(here);
   const body = parse(source, { ecmaVersion: 'latest', sourceType: 'module' }).body;
 
   // Headings cut the test into sections; the last heading is the closing line, not a section.
@@ -163,6 +158,14 @@ export async function runSections(testUrl) {
   });
   const closing = marks.at(-1);
   if (!closing || !closing.label.startsWith('The browser checks passed')) fail('the test has lost its closing line');
+  // The browser's close, right above the closing line, goes with it: the last section ends before it.
+  const closeNode = body[closing.at - 1];
+  if (closeNode && isBrowserClose(closeNode)) {
+    closing.at -= 1;
+    closing.start = closeNode.start;
+  }
+  // What a saved state is stamped with: the helpers, and the sections up to `end` in the module.
+  const stamp = (end) => sha(helpers + source.slice(0, end));
   const sections = marks.slice(0, -1).map((m, index) => ({
     index,
     label: m.label,
@@ -205,7 +208,7 @@ export async function runSections(testUrl) {
     const meta = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
     const why = stateRefusal(meta, {
       label: before.label,
-      testHash: sha(source.slice(0, before.end)),
+      testHash: stamp(before.end),
       code,
       carried: Boolean(process.env.SECTION_STATES_CARRIED),
       planBase: process.env.PLAN_BASE,
@@ -300,7 +303,8 @@ export async function runSections(testUrl) {
   let clock = Date.now();
   // The section running now, named when the run fails (in the workflow, as an error on the job).
   let running = sections[first].label;
-  globalThis.__sectionsChild = true;
+  // Where it failed, in a section's own file, when the failure's stack says.
+  let failedAt = null;
   globalThis.__sections = {
     kept,
     // Opens on each kept page the view it showed when the state was saved (see the top of this file).
@@ -344,25 +348,42 @@ export async function runSections(testUrl) {
         }
         fs.writeFileSync(path.join(folder, 'pages.json'), JSON.stringify(shown));
         execSync(`${process.env.STACK_SAVE} ${name}`, { stdio: 'inherit' });
-        const meta = { index, label, code, testHash: sha(source.slice(0, sections[index].end)), savedAt: new Date().toISOString() };
+        const meta = { index, label, code, testHash: stamp(sections[index].end), savedAt: new Date().toISOString() };
         fs.writeFileSync(path.join(folder, 'meta.json'), JSON.stringify(meta, null, 1));
       }
       clock = Date.now();
       running = sections[index + 1]?.label ?? 'the closing line';
     },
   };
-  // Beside the test, so Node finds the same modules; the same name with ".sections" keeps the
-  // line numbers of a failure the same as the test's.
-  const copy = testFile.replace(/\.mjs$/, '.sections.mjs');
-  fs.writeFileSync(copy, text);
+  // Beside the test, so Node finds the same modules (helpers.mjs, and the packages). Its lines are
+  // those of the module parts.mjs makes, so a place in it maps to a section's file and line.
+  const copy = path.join(here, 'two_browsers.sections.mjs');
+  // The test's folder from the repository's root, for an error GitHub shows on the file's line.
+  const folder = path.relative(path.resolve(here, '../../../../..'), here).split(path.sep).join('/');
+  // Removed on every way out: a page error in signIn ends the process with process.exit(1), which
+  // skips a `finally`, and a stopped run (Ctrl-C, a kill) is turned into an exit here too.
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => process.exit(1));
   process.on('exit', (code) => {
+    fs.rmSync(copy, { force: true });
     note(`-- the test ended with code ${code}`);
     if (code === 0) return;
-    note(`-- it failed in the section "${running}"`);
-    if (process.env.GITHUB_ACTIONS) note(`::error title=Browser section failed::The run failed in the section "${running}"`);
+    const place = failedAt ? `, at ${failedAt.file}:${failedAt.line}` : '';
+    note(`-- it failed in the section "${running}"${place}`);
+    if (process.env.GITHUB_ACTIONS) {
+      const file = failedAt ? ` file=${folder}/${failedAt.file},line=${failedAt.line},` : ' ';
+      note(`::error${file}title=Browser section failed::The run failed in the section "${running}"${place}`);
+    }
   });
+  fs.writeFileSync(copy, text);
   try {
     await import(pathToFileURL(copy).href);
+  } catch (error) {
+    if (typeof error?.stack === 'string') {
+      error.stack = mapStack(error.stack, path.basename(copy), parts);
+      const at = error.stack.match(/(?:^|[\s(])(sections\/[^\s:()]+\.mjs):(\d+)/m);
+      if (at) failedAt = { file: at[1], line: Number(at[2]) };
+    }
+    throw error;
   } finally {
     fs.rmSync(copy, { force: true });
   }

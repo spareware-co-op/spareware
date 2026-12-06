@@ -2304,3 +2304,40 @@ async fn every_line_command_is_undone_and_redone() {
         undone_and_redone(&stack, cmd, args).await;
     }
 }
+
+/// `modify.delete` deletes a view by `view.delete`, which `element.delete` refuses, as one
+/// step: one undo brings each record back as it was.
+#[tokio::test]
+async fn a_view_is_deleted_with_a_selection_by_its_own_command() {
+    let stack = Stack::new().await;
+    two_levels(&stack).await;
+    stack
+        .edit("view.create", section("V-s", "Section A"))
+        .await
+        .unwrap();
+    let all = ["V-s"];
+    let mut records = Vec::new();
+    for id in all {
+        records.push(stack.record(id).await);
+    }
+    stack
+        .edit("modify.delete", json!({ "elements": all }))
+        .await
+        .unwrap();
+    for id in all {
+        assert!(!is_in(&stack, id).await, "{id}");
+    }
+    stack.edit("edit.undo", json!({})).await.unwrap();
+    for (id, record) in all.iter().zip(&records) {
+        assert_eq!(&stack.record(id).await, record, "{id}");
+    }
+}
+
+/// Whether `id` is in the model.
+async fn is_in(stack: &Stack, id: &str) -> bool {
+    let mut snapshot = stack.store.snapshot().await.unwrap();
+    construct_regen::parameters::read_element(&mut snapshot, &i("p"), &i(DOCUMENT), &i(id))
+        .await
+        .unwrap()
+        .is_some()
+}

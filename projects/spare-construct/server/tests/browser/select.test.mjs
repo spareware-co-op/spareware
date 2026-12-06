@@ -15,6 +15,9 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const mod = await import(pathToFileURL(path.resolve(here, process.env.SELECT_UNDER_TEST ?? './select.mjs')).href);
 const { stateName } = await import(pathToFileURL(path.join(path.dirname(path.resolve(here, process.env.SELECT_UNDER_TEST ?? './select.mjs')), 'sections.mjs')).href);
 const root = path.resolve(here, '../../../../..');
+// The real test, as the one module it runs as (helpers.mjs and the files in sections/, parts.mjs).
+const { fromDisk } = await import(pathToFileURL(path.join(here, 'parts.mjs')).href);
+const realTest = () => fromDisk(here).text;
 const C = 'projects/spare-construct/';
 
 // A test of a few sections, each `[label, covers, body]`.
@@ -128,7 +131,7 @@ test("the crates are read from cargo metadata: folders from the repository's roo
 // The paths the review found no section ran for, on the real test and its real Covers lines, with
 // the crates as cargo metadata gives them (the parts of the graph these paths need).
 test('the paths the review named each run the sections from the first', async (t) => {
-  const real = fs.readFileSync(path.join(here, 'two_browsers.mjs'), 'utf8');
+  const real = realTest();
   const crate = (name, deps = []) => ({ name, dir: `${C}crates/${name}/`, deps: deps.map((d) => `${C}crates/${d}/`) });
   const crates = [
     crate('construct-model'),
@@ -222,7 +225,7 @@ test('renaming a helper runs the sections that call the old name', () => {
 });
 
 test('a changed helper reaches the sections that call it through another helper', () => {
-  const real = fs.readFileSync(path.join(here, 'two_browsers.mjs'), 'utf8');
+  const real = realTest();
   const was = "const toArchitecture = async (page) => {\n  await page.click('#b-disc');";
   assert.ok(real.includes(was), 'toArchitecture is where this test expects it');
   const head = real.replace(was, "const toArchitecture = async (page) => {\n  await page.click('#b-disc'); // changed");
@@ -243,6 +246,21 @@ test('a change to the seed runs the whole test from the seed, in one run', () =>
   assert.deepEqual(runs, [['S0', last]]);
 });
 
+// The test's own files: a section's file is read section by section, as its text; helpers.mjs and
+// the runners are the stack every section runs on.
+
+test("a change to a section's file runs that section; to helpers.mjs or a runner, every section", () => {
+  const base = testText(five);
+  const head = testText(five.map((s) => (s[0] === 'S2' ? [s[0], s[1], 'check(true);'] : s)));
+  assert.deepEqual(plan({ base, head, changed: [`${C}server/tests/browser/sections/0030-s2.mjs`] }).labels, ['S2']);
+  for (const file of ['helpers.mjs', 'two_browsers.mjs', 'parts.mjs', 'sections.mjs']) {
+    const t = testText(five);
+    assert.equal(plan({ base: t, head: t, changed: [`${C}server/tests/browser/${file}`] }).labels.length, 5, file);
+  }
+  const t = testText(five);
+  assert.deepEqual(plan({ base: t, head: t, changed: [`${C}server/tests/browser/split.mjs`] }).labels, [], 'the script that cut the test runs in no section');
+});
+
 // The page modules: a change to one runs the sections that cover it or a module that brings it in.
 
 test('a module is followed through the modules that import its names, never through a bare import', () => {
@@ -261,7 +279,7 @@ const realModules = () => {
 };
 
 test('a page module reaches the sections of the modules that import it, at any depth', async (t) => {
-  const real = fs.readFileSync(path.join(here, 'two_browsers.mjs'), 'utf8');
+  const real = realTest();
   const imports = realModules();
   const cases = [
     ['app/tools/project/levels.js', 'app/tools/architecture/wall.js', 'Drawing and deleting'],
@@ -310,7 +328,7 @@ test("every crate the sections' programs are built from is in the workflow's pat
 });
 
 test('a change to a crate outside the Construct folder that the server is built from runs every section', () => {
-  const real = fs.readFileSync(path.join(here, 'two_browsers.mjs'), 'utf8');
+  const real = realTest();
   const inWorkflow = mod.workflowPaths(fs.readFileSync(path.join(root, mod.WORKFLOW), 'utf8'));
   const crates = realCrates();
   for (const file of ['projects/engines/crates/engine-text/src/family.rs', 'projects/kit/crates/kit-plugin/src/lib.rs']) {
